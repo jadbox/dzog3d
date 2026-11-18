@@ -825,8 +825,9 @@ projection, not a free label.
   `Inferred`. A rest-only set keeps the kick gain at its prior and frozen.
   Tests: `coherent_mode_width_and_kick_are_recovered`,
   `a_rest_only_mode_keeps_the_kick_prior`. P7's calibration deliverable is
-  complete; the **banner p95 20.14 ms** remains above the 60 Hz budget, which
-  is P8's solver/GPU item, not a calibration or section failure.
+  complete. The banner is a functional pass (one section/material/clock, tears
+  from an arrow); its whole-frame p95 (24.82 ms at 1080p) is the indoor stress
+  view recorded under U13, and its section share is 0.93–5.04 ms.
 
 #### P8 — Low-risk hot-function pass
 
