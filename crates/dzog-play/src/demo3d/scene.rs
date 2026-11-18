@@ -36,6 +36,8 @@ pub const WOOD_MIN: [f32; 3] = [-4.5, 1.0, 19.5];
 pub const WOOD_MAX: [f32; 3] = [-0.5, 3.8, 19.5];
 pub const WOOD_CENTER: [f32; 3] = [-2.5, 2.4, 19.5];
 pub const ARROW_SPEED: f32 = 26.0;
+/// The heavy alt-fire section: more coherent mass, lower speed.
+pub const CANNON_SPEED: f32 = 17.0;
 pub const GI_DIMS: [usize; 3] = [24, 10, 30];
 pub const OPTICS_MIN: [f32; 3] = [0.0, 1.4, 16.4];
 pub const OPTICS_MAX: [f32; 3] = [2.0, 3.2, 18.4];
@@ -56,6 +58,8 @@ pub struct Flying {
     pub speed: f32,
     /// Set on the first frame the shaft meets the cloth.
     pub contacted: bool,
+    /// True when the heavy section is in flight.
+    pub heavy: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -143,6 +147,7 @@ pub struct Scene {
     pub arrows: Vec<Capsule>,
     pub flying: Option<Flying>,
     pub wood_hits: u32,
+    pub cannon_hits: u32,
     pub cloth_hits: u32,
     pub stuck_arrows: u32,
     pub time: f32,
@@ -207,6 +212,43 @@ fn arrow_section() -> Result<ProjectileSection, String> {
         [0.0; 3],
         ARROW_SPEED,
         0.004,
+        target,
+    ))
+}
+
+/// The alt-fire section. Same `ProjectileSection`, contact, material, and
+/// support as the arrow; a larger coherent mode and slab make the momentum.
+fn cannon_section() -> Result<ProjectileSection, String> {
+    let material = MaterialSection {
+        albedo: [0.12, 0.11, 0.10],
+        density: 2400.0,
+        restitution: 0.05,
+        ..Default::default()
+    };
+    let mode = CoherentMode::relaxed(
+        [24, 24, 1],
+        [0.5, 0.5, 0.5],
+        0.02,
+        1.0,
+        1.0,
+        [12.0, 12.0, 0.0],
+        2.0,
+        0.5,
+        30.0,
+        1200,
+    )?;
+    let target = ContactTarget {
+        mass: 1.0,
+        position: [1.0e9, 0.0, 0.0],
+        velocity: [0.0; 3],
+        material: MaterialSection::default(),
+    };
+    Ok(ProjectileSection::new(
+        material,
+        mode,
+        [0.0; 3],
+        CANNON_SPEED,
+        0.02,
         target,
     ))
 }
@@ -614,6 +656,7 @@ impl Scene {
         // The arrow is the coherent projectile projection: one relaxed mode,
         // reused per shot, its velocity set by the contact outcome.
         projections.add_projectile(arrow_section()?);
+        projections.add_projectile(cannon_section()?);
         // Settle the hanging section before the first frame so the cloth starts
         // in its rest configuration, as the observed scene shows it.
         for _ in 0..240 {
@@ -659,6 +702,7 @@ impl Scene {
             arrows: Vec::new(),
             flying: None,
             wood_hits: 0,
+            cannon_hits: 0,
             cloth_hits: 0,
             stuck_arrows: 0,
             time: 0.0,
@@ -666,6 +710,15 @@ impl Scene {
     }
 
     pub fn shoot(&mut self) {
+        self.fire(false);
+    }
+
+    /// Alt-fire: the heavier coherent section, same contact law.
+    pub fn shoot_heavy(&mut self) {
+        self.fire(true);
+    }
+
+    fn fire(&mut self, heavy: bool) {
         if self.flying.is_some() {
             return;
         }
@@ -675,13 +728,15 @@ impl Scene {
             self.camera.position[1] + forward[1] * 0.5,
             self.camera.position[2] + forward[2] * 0.5,
         ];
-        self.projectile_mut().set_speed(ARROW_SPEED);
+        let speed = if heavy { CANNON_SPEED } else { ARROW_SPEED };
+        self.projectile_at_mut(heavy).set_speed(speed);
         self.flying = Some(Flying {
             previous: origin,
             position: origin,
             direction: forward,
-            speed: ARROW_SPEED,
+            speed,
             contacted: false,
+            heavy,
         });
     }
 
@@ -709,25 +764,37 @@ impl Scene {
     }
 
     fn projectile(&self) -> &ProjectileSection {
-        self.projections
-            .projections
-            .iter()
-            .find_map(|projection| match projection {
-                Projection::Projectile(section) => Some(section),
-                _ => None,
-            })
-            .expect("the scene carries one projectile projection")
+        self.projectile_at(false)
     }
 
     fn projectile_mut(&mut self) -> &mut ProjectileSection {
+        self.projectile_at_mut(false)
+    }
+
+    /// Index 0 is the arrow, index 1 the cannon. Both are the same projection
+    /// type and share the one clock and support.
+    fn projectile_at(&self, heavy: bool) -> &ProjectileSection {
         self.projections
             .projections
-            .iter_mut()
-            .find_map(|projection| match projection {
+            .iter()
+            .filter_map(|projection| match projection {
                 Projection::Projectile(section) => Some(section),
                 _ => None,
             })
-            .expect("the scene carries one projectile projection")
+            .nth(usize::from(heavy))
+            .expect("the scene carries both projectile sections")
+    }
+
+    fn projectile_at_mut(&mut self, heavy: bool) -> &mut ProjectileSection {
+        self.projections
+            .projections
+            .iter_mut()
+            .filter_map(|projection| match projection {
+                Projection::Projectile(section) => Some(section),
+                _ => None,
+            })
+            .nth(usize::from(heavy))
+            .expect("the scene carries both projectile sections")
     }
 
     /// The contact footprint's mass: the same material record and thickness the
@@ -869,7 +936,7 @@ impl Scene {
                 let shaft = 0.02;
                 let patch_radius = 0.12;
                 let patch = self.cloth_patch_mass(patch_radius);
-                let section = self.projectile_mut();
+                let section = self.projectile_at_mut(flying.heavy);
                 section.set_speed(speed);
                 let contact = section.contact_with(patch, 0.0);
                 flying.speed = contact.projectile_after.max(0.0);
@@ -906,16 +973,23 @@ impl Scene {
             }
         }
         // The projectile reads the one support: a blocked cell embeds it.
-        self.projectile_mut().position = position;
+        let heavy = flying.heavy;
+        self.projectile_at_mut(heavy).position = position;
         self.projections.step()?;
-        if self.projectile().embedded {
+        if self.projectile_at(heavy).embedded {
             // The support is the one boundary method: the wood is a blocked
             // region of it, so the counter is a classification, not a plane
             // test.
             if in_rect([position[0], position[1], WOOD_MIN[2]], WOOD_MIN, WOOD_MAX) {
-                self.wood_hits += 1;
+                if heavy {
+                    self.cannon_hits += 1;
+                } else {
+                    self.wood_hits += 1;
+                }
             }
-            self.push_arrow_at(position, flying.direction);
+            if !heavy {
+                self.push_arrow_at(position, flying.direction);
+            }
             stopped = true;
         }
         self.flying = if stopped { None } else { Some(flying) };
@@ -1282,6 +1356,16 @@ impl Scene {
     }
 
     pub fn bot_shoot(&mut self) -> Result<(), String> {
+        // Alt-fire first: the heavy section must reach the same wood target
+        // through the one support and contact law.
+        look_at(&mut self.camera, WOOD_CENTER);
+        self.shoot_heavy();
+        for _ in 0..240 {
+            self.step(1.0 / 120.0)?;
+        }
+        if self.cannon_hits == 0 {
+            return Err("cannon missed the wood target".into());
+        }
         for target in [WOOD_CENTER, [-2.0, 2.8, 19.5]] {
             look_at(&mut self.camera, target);
             self.shoot();

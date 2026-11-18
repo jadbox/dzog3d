@@ -276,6 +276,7 @@ impl ApplicationHandler for App {
                     PhysicalKey::Code(KeyCode::KeyA) => state.keys.left = pressed,
                     PhysicalKey::Code(KeyCode::KeyD) => state.keys.right = pressed,
                     PhysicalKey::Code(KeyCode::Space) if pressed => state.scene.shoot(),
+                    PhysicalKey::Code(KeyCode::KeyE) if pressed => state.scene.shoot_heavy(),
                     PhysicalKey::Code(KeyCode::KeyT) if pressed => state.scene.toggle_outdoor(),
                     PhysicalKey::Code(KeyCode::KeyO) if pressed => {
                         state.scene.camera.position = [6.0, 1.7, 22.8];
@@ -307,6 +308,11 @@ impl ApplicationHandler for App {
                 button: MouseButton::Left,
                 ..
             } => state.scene.shoot(),
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Right,
+                ..
+            } => state.scene.shoot_heavy(),
             WindowEvent::Focused(false) => {
                 state.keys.forward = false;
                 state.keys.back = false;

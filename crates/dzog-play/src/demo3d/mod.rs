@@ -1641,12 +1641,29 @@ fn run_bot() -> Result<(), String> {
     }
 
     let mut chart_albedo = room.clone();
+    // The projected chart carries a logical index, so the control changes the
+    // material record the index resolves to, not a second copy on the chart.
+    // The frame carries the active material section; mutate that too.
+    let mut chart_albedo_frame = frame.field.clone();
     for chart in &mut chart_albedo.field_charts {
-        if let Some(record) = chart.gi_material.record_mut() {
-            record.base = [0.0; 3];
+        match chart.gi_material {
+            rheo_dzog_render::room::ChartMaterial::Index(index) => {
+                if let Some(observed) = &mut chart_albedo.observed
+                    && let Some(material) = std::sync::Arc::make_mut(&mut observed.synthetic)
+                        .get_mut(index as usize)
+                {
+                    material.base = [0.0; 3];
+                }
+                if let Some(material) = chart_albedo_frame.materials.get_mut(index as usize) {
+                    material.base = [0.0; 3];
+                }
+            }
+            rheo_dzog_render::room::ChartMaterial::Record(ref mut record) => {
+                record.base = [0.0; 3];
+            }
         }
     }
-    renderer.update_with_frame(&queue, &chart_albedo, &frame.field)?;
+    renderer.update_with_frame(&queue, &chart_albedo, &chart_albedo_frame)?;
     let albedo_control =
         render_image(&device, &queue, &mut renderer, &chart_albedo, width, height)?;
     let (albedo_pixels, albedo_chroma) = optical_difference(&rgba, &albedo_control);
@@ -1768,11 +1785,12 @@ fn run_bot() -> Result<(), String> {
         return Err(format!("lamps did not flicker: {flicker:.3}"));
     }
     println!(
-        "demo3d bot: cloth hits {} holes {} settle {:.4} wood hits {} arrows {} lights {} spheres {} charts {}/{} pyramid {} flicker {:.1} gi {} bounces {} residual {:.4} optics cells {} scatter cells {} local cells {} shadow px {} chroma {} caustic px {} chroma {} metal px {} chroma {} fog px {} chroma {} chart px {} chroma {} chart gi px {} chroma {} albedo px {} chroma {} support {}/{}/{} px {} chroma {} aperture px {} chroma {} gi px {} chroma {} bounce px {} chroma {} conv px {} chroma {} prov px {} stale px {} prov mismatch {} medium t {:.2}/{:.2}/{:.2} png {}",
+        "demo3d bot: cloth hits {} holes {} settle {:.4} wood hits {} cannon hits {} arrows {} lights {} spheres {} charts {}/{} pyramid {} flicker {:.1} gi {} bounces {} residual {:.4} optics cells {} scatter cells {} local cells {} shadow px {} chroma {} caustic px {} chroma {} metal px {} chroma {} fog px {} chroma {} chart px {} chroma {} chart gi px {} chroma {} albedo px {} chroma {} support {}/{}/{} px {} chroma {} aperture px {} chroma {} gi px {} chroma {} bounce px {} chroma {} conv px {} chroma {} prov px {} stale px {} prov mismatch {} medium t {:.2}/{:.2}/{:.2} png {}",
         scene.cloth_hits,
         scene.cloth().failed_links(),
         scene.cloth().max_displacement(2),
         scene.wood_hits,
+        scene.cannon_hits,
         scene.stuck_arrows,
         scene.lamps.len() + scene.candles.len() + 1,
         scene.spheres.len(),

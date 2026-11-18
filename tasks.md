@@ -1209,13 +1209,20 @@ projection, not a free label.
 
 ## 2b. Backlog (user-requested, near term)
 
-- **Cannonball alt-fire.** Add a secondary fire to demo3d that launches a
-  heavier coherent projectile (the same `ProjectileSection`, different mode
-  norm/thickness and speed) at the wall/wood, so wall destruction is exercised
-  through the one material/support/contact path — no separate ball physics.
-  Gate: a wall impact dents/breaks by the same `UniaxialState`, support cells
-  become debris, provenance `Inferred`, and the arrow/cannonball share the
-  code path; p95 recorded.
+- **Cannonball alt-fire.** **Implemented through the one path:** a second
+  `ProjectileSection` (`cannon_section`) with density 2400, a 0.02 m slab, a
+  24×24 coherent mode, and speed 17 m/s; same `MaterialSection` contact pair,
+  same `FieldSupport` blocked-cell rule, same clock. Fired by right mouse or
+  `E`, and the bot fires it at `WOOD_CENTER` before the arrows and asserts
+  `cannon_hits == 1`. Evidence: `demo3d --bot` reports **wood hits 2, cannon
+  hits 1**, all A/B checks pass (`albedo px 405`, `chart gi px 675`, `prov
+  mismatch 0`); `--audit` pass at 1280×720 p95 **14.86 ms**; `--outdoor`
+  1080p 16.68–18.49 ms (load 1.1–3.7; U14.5's quiet protocol still owed).
+  **Remaining:** demo3d has **no `UniaxialState` wall deformation**; the
+  impact is classified by the blocked support cell and the section embeds,
+  but the wood does not dent or release debris. That destruction path is not
+  implemented and is not claimed here.
+
 - **Cloth splits into pieces.** When a tear path crosses the section, the
   connectivity graph splits; the released piece must become its own dynamic
   section under gravity (a detached component, not a hole). General rule:
