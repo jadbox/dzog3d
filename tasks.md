@@ -919,7 +919,15 @@ projection, not a free label.
   segment test. Expected shadow cost ~0.5–1 ms against the 8 ms trace. This is
   a multi-hour pipeline/binding change with its own quality gate (resolution,
   bias, contact, capsule coverage), not a constant; U13 remains partial until
-  it lands. P7's banner p95 inherits the room: **24.82 ms** total, section
+  it lands. **Invalidation rule (no hacks):** an atlas is admissible only if it
+  is keyed on the same occluder relation as the existing visibility dispatch
+  (template kind/flags/bounds, instance ranges, capsule geometry, light
+  geometry) and therefore re-renders whenever an object moves or is impacted;
+  a static shadow map that ignores destructible geometry is rejected.
+  **Harmony note:** the physics support is now the scene's one boundary field
+  (walls/floor/wood); the renderer's GI support is still built from the same
+  room spec at GI resolution. Deriving both from one `SupportSpec` is the next
+  unification step, not a separate system. P7's banner p95 inherits the room: **24.82 ms** total, section
   **0.93 ms**. 1080p start-to-GPU-complete p95 after the static-work
   caching: **combined 15.6–15.7 ms** (GPU 14.6, upload 0.9–1.0, CPU 0.4),
   **rheo-breakout 14.83 ms**, **demo3d 16.45 ms**. After occupied-page
