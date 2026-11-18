@@ -410,12 +410,14 @@ fn run_cloth(banner: bool) -> Result<(), String> {
     if scene.cloth_hits == 0 || cloth.failed_links() == 0 {
         return Err("shell did not tear in the product path".into());
     }
-    // Product p95 on the same frame: render without the test readback.
+    // Product p95 on the same frame at the production resolution: render
+    // without the test readback.
+    let (bench_width, bench_height) = (1920u32, 1080u32);
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("demo3d cloth bench"),
         size: wgpu::Extent3d {
-            width,
-            height,
+            width: bench_width,
+            height: bench_height,
             depth_or_array_layers: 1,
         },
         mip_level_count: 1,
@@ -440,7 +442,7 @@ fn run_cloth(banner: bool) -> Result<(), String> {
     }
     renderer.update_with_frame(&queue, &room, &frame.field)?;
     for _ in 0..8 {
-        renderer.render(&device, &queue, &view, width, height, &room)?;
+        renderer.render(&device, &queue, &view, bench_width, bench_height, &room)?;
     }
     device
         .poll(wgpu::PollType::wait_indefinitely())
@@ -448,7 +450,7 @@ fn run_cloth(banner: bool) -> Result<(), String> {
     let mut timings = Vec::with_capacity(60);
     for _ in 0..60 {
         let start = Instant::now();
-        renderer.render(&device, &queue, &view, width, height, &room)?;
+        renderer.render(&device, &queue, &view, bench_width, bench_height, &room)?;
         device
             .poll(wgpu::PollType::wait_indefinitely())
             .map_err(|error| format!("GPU poll failed: {error}"))?;
@@ -456,8 +458,28 @@ fn run_cloth(banner: bool) -> Result<(), String> {
     }
     timings.sort_by(f64::total_cmp);
     let p95 = timings[((timings.len() - 1) as f64 * 0.95).round() as usize];
+    // The same camera without the dynamic section: the room's cost, so the
+    // cloth's own share is measured rather than assumed.
+    let mut room_only = frame.field.clone();
+    room_only.dynamic_mesh = None;
+    renderer.update_with_frame(&queue, &room, &room_only)?;
+    for _ in 0..4 {
+        renderer.render(&device, &queue, &view, bench_width, bench_height, &room)?;
+    }
+    let mut room_timings = Vec::with_capacity(60);
+    for _ in 0..60 {
+        let start = Instant::now();
+        renderer.render(&device, &queue, &view, bench_width, bench_height, &room)?;
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|error| format!("GPU poll failed: {error}"))?;
+        room_timings.push(start.elapsed().as_secs_f64() * 1000.0);
+    }
+    room_timings.sort_by(f64::total_cmp);
+    let room_p95 = room_timings[((room_timings.len() - 1) as f64 * 0.95).round() as usize];
     println!(
-        "{label} p95 {p95:.2} ms {width}x{height}",
+        "{label} p95 {p95:.2} ms {bench_width}x{bench_height} (room only {room_p95:.2} ms, section share {:.2} ms)",
+        p95 - room_p95,
         label = if banner { "banner" } else { "cloth" }
     );
     Ok(())

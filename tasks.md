@@ -881,7 +881,10 @@ projection, not a free label.
 - Gate: 1080p p95 ≤16.7 ms; memory inside budget; no black; GI/caustic
   reference patches inside error; LOD seams below tolerance; provenance
   mismatch 0; no path tracer; no per-game branch.
-- Status: partial/open. 1080p start-to-GPU-complete p95 after the static-work
+- Status: partial/open. The demo's indoor view at 1920×1080 is **22.08 ms
+  without the dynamic section** (cloth camera, measured 2026-11-18), while the
+  outdoor production view is **15.12 ms**; the indoor room is the open U13
+  budget item (fog/chart/lights), not the cloth. 1080p start-to-GPU-complete p95 after the static-work
   caching: **combined 15.6–15.7 ms** (GPU 14.6, upload 0.9–1.0, CPU 0.4),
   **rheo-breakout 14.83 ms**, **demo3d 16.45 ms**. After occupied-page
   residency: demo3d **18.1–18.6 ms**, combined film **17.4 ms gate** (GPU

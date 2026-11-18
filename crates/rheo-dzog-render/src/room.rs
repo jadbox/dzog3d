@@ -49,7 +49,7 @@ pub const MAX_OBSERVED_NODES: usize = 2_097_152;
 /// The section's page root is a shallow median-split tree over that range; the
 /// range never moves and the static generation is untouched.
 pub const MAX_DYNAMIC_TRIS: usize = 8192;
-pub const MAX_DYNAMIC_NODES: usize = 32;
+pub const MAX_DYNAMIC_NODES: usize = 128;
 pub const DYNAMIC_TRI_BASE: usize = MAX_OBSERVED_TRIS - MAX_DYNAMIC_TRIS;
 pub const DYNAMIC_NODE_BASE: usize = MAX_OBSERVED_NODES - MAX_DYNAMIC_NODES;
 pub const MAX_OBSERVED_LIGHTMAPS: usize = 32;
