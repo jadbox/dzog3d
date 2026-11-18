@@ -381,7 +381,7 @@ impl Shell {
         // severed edge is split at its edge midpoints and only the
         // sub-triangles away from the cut are kept, so the hole is half a cell
         // deep and follows the cut line. A fully detached face is a free shard.
-        let mut push = |target: &mut Vec<[[f32; 3]; 3]>, p0, p1, p2| {
+        let push = |target: &mut Vec<[[f32; 3]; 3]>, p0, p1, p2| {
             target.push([p0, p1, p2]);
         };
         let mid = |a: [f32; 3], b: [f32; 3]| {
