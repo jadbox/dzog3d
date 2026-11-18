@@ -56,7 +56,7 @@ fn chart(
         medium_density,
         medium_radius: 0.7,
         medium_albedo: [1.0; 3],
-        gi_albedo,
+        gi_albedo: [gi_albedo; 3],
     }
 }
 
@@ -361,7 +361,7 @@ fn main() -> Result<(), String> {
 
     let mut seam = forward.clone();
     let seam_chart = seam.field_charts.len() - 1;
-    seam.field_charts[seam_chart].gi_albedo = 0.0;
+    seam.field_charts[seam_chart].gi_albedo = [0.0; 3];
     seam.options.provenance_gi = true;
     renderer.update(&queue, &seam)?;
     render_image(&device, &queue, &mut renderer, &seam)?;
@@ -420,7 +420,7 @@ fn main() -> Result<(), String> {
 
     let mut role_albedo = forward.clone();
     for chart in &mut role_albedo.field_charts {
-        chart.gi_albedo = 0.6;
+        chart.gi_albedo = [0.6; 3];
     }
     renderer.update(&queue, &role_albedo)?;
     let flat_albedo = render_image(&device, &queue, &mut renderer, &role_albedo)?;

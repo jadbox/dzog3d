@@ -288,7 +288,7 @@ fn room_scene(game: &Breakout, flash: f32, flash_pos: [f32; 2], trail: &[[f32; 2
             medium_density: 0.10,
             medium_radius: 0.8,
             medium_albedo: [0.9, 0.95, 1.0],
-            gi_albedo: 0.75,
+            gi_albedo: [0.75; 3],
         },
         FieldChart {
             min: [game.paddle_x - 2.0, paddle_y - 1.2, 18.4],
@@ -298,7 +298,7 @@ fn room_scene(game: &Breakout, flash: f32, flash_pos: [f32; 2], trail: &[[f32; 2
             medium_density: 0.04,
             medium_radius: 0.8,
             medium_albedo: [1.0, 0.8, 0.6],
-            gi_albedo: 0.6,
+            gi_albedo: [0.6; 3],
         },
         FieldChart {
             min: [2.0, 2.0, 18.4],
@@ -308,7 +308,7 @@ fn room_scene(game: &Breakout, flash: f32, flash_pos: [f32; 2], trail: &[[f32; 2
             medium_density: 0.01,
             medium_radius: 1.0,
             medium_albedo: [0.8, 0.9, 1.0],
-            gi_albedo: 0.6,
+            gi_albedo: [0.6; 3],
         },
     ];
     let mut spheres = Vec::with_capacity(trail.len() + 2);
@@ -370,7 +370,7 @@ fn room_scene(game: &Breakout, flash: f32, flash_pos: [f32; 2], trail: &[[f32; 2
             medium_density: 0.12,
             medium_radius: 1.0,
             medium_albedo: [1.0, 0.8, 0.4],
-            gi_albedo: 0.85,
+            gi_albedo: [0.85; 3],
         });
         spheres.push(Sphere {
             center: [fx, fy, 19.4],

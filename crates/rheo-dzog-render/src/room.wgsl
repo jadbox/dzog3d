@@ -122,11 +122,11 @@ struct FieldChart {
     min: vec4<f32>,      // xyz local min
     max: vec4<f32>,      // xyz local max
     sources: u32,        // source light bitmask
-    pad0: u32,
-    pad1: u32,
-    pad2: u32,
+    priority: f32,
+    gi_r: f32,
+    gi_g: f32,
     medium: vec4<f32>,   // density, radius, albedo r, albedo g
-    medium2: vec4<f32>,  // albedo b, gi albedo, encoding scale, unused
+    medium2: vec4<f32>,  // albedo b, gi albedo b, encoding scale, unused
 };
 
 struct Hit {
@@ -2719,7 +2719,8 @@ fn field_gi_cascade(@builtin(global_invocation_id) id: vec3<u32>) {
         }
     }
     let gather = center * 0.55 + (sum / max(weight, 1.0)) * 0.45;
-    let next = direct + chart.medium2.y * gather;
+    let gi_albedo = vec3<f32>(chart.gi_r, chart.gi_g, chart.medium2.y);
+    let next = direct + gi_albedo * gather;
     textureStore(
         field_gi_storage,
         id,

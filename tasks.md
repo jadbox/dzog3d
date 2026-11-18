@@ -1222,10 +1222,17 @@ projection, not a free label.
   `gi_albedo_probe` for fixtures. `gi_form`: form red **0.849 mesh / 0.851
   capsule** (delta 0.002), wall `R/B` **1.066 / 1.099** (delta 0.032); the
   residual is cell coverage (308 vs 120), declared ≤0.05. 135 renderer tests;
-  breakout 13.3–14.0 ms; demo3d 17.8 ms under load. **Remaining:** charts
-  still feed a scalar `gi_albedo`, the support/material base is still the grey
-  fallback, and emissive boundaries are outside GI. Next: chart material
-  reference, then the emissive light rule.
+  breakout 13.3–14.0 ms; demo3d 17.8 ms under load. **Chart form is now RGB:**
+  `FieldChart.gi_albedo` is `[f32; 3]`, composed per channel in
+  `build_gi_albedo`, packed into the 80-byte chart record (sources/priority/gi
+  r/gi g at 32..48, gi b in `medium2.y`), used by `field_gi_cascade`, bounded
+  by the max channel in `gi_bounce_count`, and validated per channel. `scale32`
+  reproduces 32 lights / 16-of-32 charts / 3,873 lamp px / 5,499 stale /
+  p95 5.99; `combined_gate` chroma 0.0079; breakout 13.6–13.9 ms; demo3d
+  15.49–15.65 ms. The chart still authors its RGB form on its own record
+  rather than referencing the material table; that pointer belongs with the
+  U14.4 material pool. Emissive boundaries are now a derived light section
+  (`derived_emissive_lights`), so the breakouts ball bleeds.
 - **Emissive boundaries are light sections.** **First step landed:** the
   dynamic capsule section derives a `RoomLight` per emitter with
   `emission × area ≥ 0.10` (`EMISSIVE_LIGHT_FLOOR`), intensity

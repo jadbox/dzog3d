@@ -443,7 +443,7 @@ impl Scene {
                 },
                 medium_radius: extent,
                 medium_albedo: [1.0; 3],
-                gi_albedo: 0.6,
+                gi_albedo: [0.6; 3],
             });
         }
         // A low-priority duplicate exercises the bounded atlas: the active set

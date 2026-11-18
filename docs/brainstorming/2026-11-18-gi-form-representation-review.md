@@ -122,10 +122,11 @@ moves. The form (template, material, support) does not.
    implicit section footprints (sphere/capsule bounds), and charts. Each
    provider splats its per-channel albedo; the result is one volume. Gate:
    form invariance across representations (below).
-2. **Chart GI albedo from the material record.** Replace `FieldChart.gi_albedo:
-   f32` with a material reference (or derive it from the chart's material) and
-   compose the RGB form by the same partition of unity. Gate: changing the
-   chart material moves exactly the same field as changing a wall material.
+2. **Chart GI albedo from the material record.** `FieldChart.gi_albedo` is
+   now `[f32; 3]` and composes by the same partition of unity (landed
+   2026-11-18); `scale32`, `combined_gate`, and the renderer tests confirm the
+   80-byte chart record. A material-table **reference** (instead of an authored
+   RGB triple) is still open and belongs with the U14.4 material pool.
 3. **Emission is a light section, derived once.** Project an emissive
    boundary above a declared power floor into a `RoomLight` at projection time;
    the flash remains the light (the sphere's emission is shading-only to avoid
