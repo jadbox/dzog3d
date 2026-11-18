@@ -781,7 +781,26 @@ projection, not a free label.
   section/material.
 - Gate: held-out residual beats the base; unidentifiable parameters at priors;
   the 2D section and banner pass; no per-game branch; p95.
-- Status: open.
+- Status: **partial: calibration and banner landed; shell/mode calibration open.**
+  `calibrate_uniaxial` now estimates **fracture energy** from the fitted flow
+  curve's failure strain (`∫ σ dε_p` from first yield to the first zero-stress
+  sample), reports a **held-out RMSE against the prior baseline**, and freezes
+  a parameter at its prior when the data cannot identify it (no plastic, no
+  failure). Fixture: a wood path driven to failure recovers **977,963 J/m³**
+  against **1,000,000** (-2.2%), held-out RMSE **1.56e6** vs prior baseline
+  **5.62e7**; an elastic-only path keeps fracture at the prior and is labelled
+  frozen; all parameters stay `Inferred`. Tests:
+  `fracture_energy_is_recovered_from_the_failure_strain`,
+  `a_path_without_failure_keeps_fracture_at_the_prior`,
+  `synthetic_parameters_are_recovered` (now also asserts held-out beats the
+  prior). The **2D `d_z = 0` banner** renders from the same `Shell`, material,
+  support, and clock: `Scene::new_banner` clamps only the columns
+  (`clamp_columns`), the arrow tears it (14 failed links, 3,842 intact
+  triangles), still `out/demo3d_banner.png`, clip
+  `out/298_demo3d_banner_tear.mp4`, frame p95 **20.14 ms at 1280×720**.
+  Open: recalibrate **shell stiffness** and the **coherent-mode parameters**
+  from bundle samples with the same held-out/baseline rule; the banner p95 is
+  above the 60 Hz budget, which is P8's solver item, not a section failure.
 
 #### P8 — Low-risk hot-function pass
 

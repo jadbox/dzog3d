@@ -206,6 +206,16 @@ fn arrow_section() -> Result<ProjectileSection, String> {
 
 impl Scene {
     pub fn new() -> Result<Self, String> {
+        Self::build(false)
+    }
+
+    /// The same room, material, support, and clock with the cloth clamped on
+    /// its columns: the 2D `d_z = 0` banner section.
+    pub fn new_banner() -> Result<Self, String> {
+        Self::build(true)
+    }
+
+    fn build(banner: bool) -> Result<Self, String> {
         let specs = [
             ([-6.8, 18.6], [1.0, 0.55, 0.22], 10.0),
             ([6.8, 18.6], [1.0, 0.55, 0.22], 15.0),
@@ -520,11 +530,17 @@ impl Scene {
         // One material process: the cloth is the shell projection of the same
         // clamped material record. Its support, clock, and provenance are the
         // frame's; it is not a heightfield with a private solver.
-        let cloth = Shell::hanging_rect(
+        let mut cloth = Shell::hanging_rect(
             cloth_material(),
             CLOTH_GRID,
             [CLOTH_MAX[0] - CLOTH_MIN[0], CLOTH_MAX[1] - CLOTH_MIN[1]],
         );
+        if banner {
+            // A banner hangs from its columns, not its top edge. Same section,
+            // same material, same shell; only the boundary changes.
+            cloth.clamped.fill(false);
+            cloth.clamp_columns();
+        }
         let support = FieldSupport::new(
             [CLOTH_GRID[0], CLOTH_GRID[1], 1],
             CLOTH_MIN,

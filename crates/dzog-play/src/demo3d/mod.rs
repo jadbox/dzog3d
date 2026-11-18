@@ -82,10 +82,19 @@ pub fn main() -> ExitCode {
         };
     }
     if args.iter().any(|arg| arg == "--cloth") {
-        return match run_cloth(sparse) {
+        return match run_cloth(sparse, false) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("demo3d cloth: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
+    if args.iter().any(|arg| arg == "--banner") {
+        return match run_cloth(sparse, true) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d banner: {error}");
                 ExitCode::from(1)
             }
         };
@@ -288,8 +297,12 @@ fn run_audit(sparse: bool) -> Result<(), String> {
 
 /// The shell section in the product path: aim at the cloth, shoot, and render
 /// the same frame the interactive player would show, plus a short clip.
-fn run_cloth(sparse: bool) -> Result<(), String> {
-    let mut scene = Scene::new()?;
+fn run_cloth(sparse: bool, banner: bool) -> Result<(), String> {
+    let mut scene = if banner {
+        Scene::new_banner()?
+    } else {
+        Scene::new()?
+    };
     scene.cloth_shot();
     let (device, queue) = headless_device()?;
     let mut renderer = new_renderer(
@@ -324,14 +337,18 @@ fn run_cloth(sparse: bool) -> Result<(), String> {
         last = rgba;
     }
     std::fs::create_dir_all("out").map_err(|error| format!("out dir: {error}"))?;
-    let png = if sparse {
+    let png = if banner {
+        "out/demo3d_banner.png"
+    } else if sparse {
         "out/demo3d_cloth_sparse.png"
     } else {
         "out/demo3d_cloth.png"
     };
     image::save_buffer(png, &last, width, height, image::ColorType::Rgba8)
         .map_err(|error| format!("png: {error}"))?;
-    let output = if sparse {
+    let output = if banner {
+        "out/298_demo3d_banner_tear.mp4"
+    } else if sparse {
         "out/297_demo3d_cloth_tear_sparse.mp4"
     } else {
         "out/297_demo3d_cloth_tear.mp4"
@@ -382,6 +399,45 @@ fn run_cloth(sparse: bool) -> Result<(), String> {
     if scene.cloth_hits == 0 || cloth.failed_links() == 0 {
         return Err("shell did not tear in the product path".into());
     }
+    // Product p95 on the same frame: render without the test readback.
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("demo3d cloth bench"),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: renderer.format(),
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    let (room, frame) = scene.prepare_room()?;
+    renderer.update_with_frame(&queue, &room, &frame.field)?;
+    for _ in 0..8 {
+        renderer.render(&device, &queue, &view, width, height, &room)?;
+    }
+    device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .map_err(|error| format!("GPU poll failed: {error}"))?;
+    let mut timings = Vec::with_capacity(60);
+    for _ in 0..60 {
+        let start = Instant::now();
+        renderer.render(&device, &queue, &view, width, height, &room)?;
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|error| format!("GPU poll failed: {error}"))?;
+        timings.push(start.elapsed().as_secs_f64() * 1000.0);
+    }
+    timings.sort_by(f64::total_cmp);
+    let p95 = timings[((timings.len() - 1) as f64 * 0.95).round() as usize];
+    println!(
+        "{label} p95 {p95:.2} ms {width}x{height}",
+        label = if banner { "banner" } else { "cloth" }
+    );
     Ok(())
 }
 

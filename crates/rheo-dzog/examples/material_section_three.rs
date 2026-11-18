@@ -109,6 +109,7 @@ fn main() -> Result<(), String> {
         youngs: 1.0e9,
         yield_strain: 1.0e-2,
         hardening: 5.0e7,
+        fracture_energy: 7.0e5,
     };
     let frozen = calibrate_uniaxial(&elastic, prior)?;
     let yield_parameter = frozen.parameter("yield_strain").expect("yield parameter");

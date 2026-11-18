@@ -23,6 +23,9 @@ pub struct MaterialPrior {
     pub youngs: f32,
     pub yield_strain: f32,
     pub hardening: f32,
+    /// Prior plastic work to failure (J/m³); retained when the path never
+    /// reaches failure.
+    pub fracture_energy: f32,
 }
 
 impl Default for MaterialPrior {
@@ -31,6 +34,7 @@ impl Default for MaterialPrior {
             youngs: 1.0e9,
             yield_strain: 1.0e-3,
             hardening: 0.0,
+            fracture_energy: 1.0e5,
         }
     }
 }
@@ -38,8 +42,14 @@ impl Default for MaterialPrior {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Calibration {
     pub parameters: [FitParameter; 3],
+    /// Plastic work to failure: the fitted flow curve integrated from first
+    /// yield to the observed failure strain. Frozen at its prior when the
+    /// loading path never fails.
+    pub fracture_energy: FitParameter,
     pub training_rmse: f32,
     pub held_out_rmse: f32,
+    /// Held-out RMSE of the prior curve: the base a fit must beat.
+    pub baseline_rmse: f32,
     pub provenance: Origin,
 }
 
@@ -58,6 +68,10 @@ impl Calibration {
 
     pub fn hardening(&self) -> f32 {
         self.parameters[2].value
+    }
+
+    pub fn fracture_energy(&self) -> f32 {
+        self.fracture_energy.value
     }
 }
 
@@ -220,10 +234,51 @@ pub fn calibrate_uniaxial(
     let held_out: Vec<CalibrationSample> = sorted.iter().skip(1).step_by(2).copied().collect();
     let training_rmse = residual(&training);
     let held_out_rmse = residual(&held_out);
+    let baseline = |values: &[CalibrationSample]| -> f32 {
+        if values.is_empty() {
+            return 0.0;
+        }
+        let sum: f32 = values
+            .iter()
+            .map(|sample| {
+                let predicted = model(prior.youngs, prior.yield_strain, prior.hardening, sample.strain);
+                (predicted - sample.stress).powi(2)
+            })
+            .sum();
+        (sum / values.len() as f32).sqrt()
+    };
+    let baseline_rmse = baseline(&held_out);
+    // Failure is the first zero-stress sample after yielding: the path's end.
+    // The plastic work from yield to that strain is the fracture energy of the
+    // fitted flow curve, not a separate tuned constant.
+    let failure_strain = sorted
+        .iter()
+        .find(|sample| sample.strain > yield_strain && sample.stress <= 0.0)
+        .map(|sample| sample.strain);
+    let (fracture_value, fracture_frozen) = match failure_strain {
+        Some(strain) if !yield_frozen => {
+            let plastic = (strain - yield_strain).max(0.0);
+            let yield_stress = parameters[0].value * yield_strain;
+            (
+                yield_stress * plastic + 0.5 * hardening * plastic * plastic,
+                false,
+            )
+        }
+        _ => (prior.fracture_energy, true),
+    };
+    let fracture_energy = FitParameter {
+        name: "fracture_energy".into(),
+        value: fracture_value,
+        prior: prior.fracture_energy,
+        frozen: fracture_frozen,
+        origin: Origin::Inferred,
+    };
     Ok(Calibration {
         parameters,
+        fracture_energy,
         training_rmse,
         held_out_rmse,
+        baseline_rmse,
         provenance: Origin::Inferred,
     })
 }
@@ -274,6 +329,12 @@ mod tests {
             material.damage.hardening
         );
         assert!(calibration.held_out_rmse < 0.01 * youngs * 2.0e-2);
+        assert!(
+            calibration.held_out_rmse < calibration.baseline_rmse,
+            "held-out {} vs prior {}",
+            calibration.held_out_rmse,
+            calibration.baseline_rmse
+        );
     }
 
     #[test]
@@ -284,6 +345,7 @@ mod tests {
             youngs: 1.0e9,
             yield_strain: 1.0e-2,
             hardening: 5.0e7,
+            fracture_energy: 7.0e5,
         };
         let calibration = calibrate_uniaxial(&all, prior).unwrap();
         let yield_parameter = calibration.parameter("yield_strain").unwrap();
@@ -293,6 +355,57 @@ mod tests {
         let hardening = calibration.parameter("hardening").unwrap();
         assert!(hardening.frozen);
         assert_eq!(hardening.value, prior.hardening);
+    }
+
+    fn work_to_failure(material: &MaterialSection) -> f32 {
+        let youngs = material.youngs_modulus();
+        let yield_strain = material.damage.yield_strain;
+        let hardening = material.damage.hardening;
+        let yield_stress = youngs * yield_strain;
+        let energy = material.damage.fracture_energy;
+        // Solve yield_stress * p + 0.5 * hardening * p^2 = energy for p.
+        let a = 0.5 * hardening;
+        let p = if a.abs() < 1.0e-9 {
+            energy / yield_stress
+        } else {
+            (-yield_stress + (yield_stress * yield_stress + 4.0 * a * energy).sqrt())
+                / (2.0 * a)
+        };
+        p
+    }
+
+    #[test]
+    fn fracture_energy_is_recovered_from_the_failure_strain() {
+        let material = wood();
+        let plastic = work_to_failure(&material);
+        let failure_strain = material.damage.yield_strain + plastic;
+        let mut samples = samples_from_record(&material, failure_strain, 48, 0.0);
+        samples.push(CalibrationSample {
+            strain: failure_strain,
+            stress: 0.0,
+        });
+        let calibration = calibrate_uniaxial(&samples, MaterialPrior::default()).unwrap();
+        let recovered = calibration.fracture_energy();
+        let expected = material.damage.fracture_energy;
+        assert!(!calibration.fracture_energy.frozen);
+        assert!(
+            (recovered - expected).abs() / expected < 0.2,
+            "fracture {recovered} vs {expected}"
+        );
+        assert_eq!(calibration.fracture_energy.origin, Origin::Inferred);
+    }
+
+    #[test]
+    fn a_path_without_failure_keeps_fracture_at_the_prior() {
+        let material = wood();
+        let samples = samples_from_record(&material, 1.0e-2, 32, 0.0);
+        let prior = MaterialPrior {
+            fracture_energy: 7.0e5,
+            ..MaterialPrior::default()
+        };
+        let calibration = calibrate_uniaxial(&samples, prior).unwrap();
+        assert!(calibration.fracture_energy.frozen);
+        assert_eq!(calibration.fracture_energy.value, prior.fracture_energy);
     }
 
     #[test]
