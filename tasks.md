@@ -896,11 +896,24 @@ projection, not a free label.
   2. **One-ray quality trade.** Tracing only `shadow0`: cloth **24.08 ms**
      (room **21.57**), outdoor **13.95 ms**. It still misses 16.7 ms and loses
      the second light's shadow — rejected.
-  The room without any shadow query is **15.53 ms**, inside the gate; a
+  The room without any shadow query is **15.78–15.87 ms**, inside the gate; a
   replacement must therefore cost **<1.2 ms**, which only a shadow atlas or a
-  screen-space light-visibility buffer can do. That is a renderer feature with
-  its own quality gate, recorded as the next U13 step. P7's banner p95
-  inherits the room: **24.82 ms** total, section **0.93 ms**. 1080p start-to-GPU-complete p95 after the static-work
+  screen-space light-visibility buffer can do.
+  A third evaluated candidate, **SHADOW_CUTOFF** (skip a ray when the light's
+  direct term is below 1/2048 linear radiance): ~**0.8 ms** saved, inside the
+  run-to-run noise and with an unverified sub-LSB image change; reverted rather
+  than shipped as evidence.
+  **The next feature, specified:** a depth-cube atlas for the two crisp lights.
+  Observed triangles are a storage buffer (`observed_tris`), so a vertex shader
+  can draw them by `vertex_index/3` with no new geometry upload; 12 faces at
+  256² (2 lights × 6) render in 12 passes (~180k vertices total), the main
+  shader samples a `texture_depth_cube_array` by light slot with a 2×2 compare
+  and bias, and the 17 dynamic capsules stay on the existing `capsule_shadow`
+  segment test. Expected shadow cost ~0.5–1 ms against the 8 ms trace. This is
+  a multi-hour pipeline/binding change with its own quality gate (resolution,
+  bias, contact, capsule coverage), not a constant; U13 remains partial until
+  it lands. P7's banner p95 inherits the room: **24.82 ms** total, section
+  **0.93 ms**. 1080p start-to-GPU-complete p95 after the static-work
   caching: **combined 15.6–15.7 ms** (GPU 14.6, upload 0.9–1.0, CPU 0.4),
   **rheo-breakout 14.83 ms**, **demo3d 16.45 ms**. After occupied-page
   residency: demo3d **18.1–18.6 ms**, combined film **17.4 ms gate** (GPU
