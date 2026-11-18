@@ -1582,6 +1582,201 @@ pub struct RenderReport {
     pub dynamic_mesh_provenance: SectionProvenance,
 }
 
+/// One audit of the frame's active set and the renderer's report: every
+/// selection is in bounds, nothing was silently dropped, and a simulated
+/// section is `Inferred`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FrameAudit {
+    pub pages: usize,
+    pub resident_pages: usize,
+    pub stale_pages: usize,
+    pub bricks: usize,
+    pub charts: usize,
+    pub lights: usize,
+    pub sections: usize,
+    pub materials: usize,
+    pub dynamic_mesh: usize,
+    pub strata: usize,
+}
+
+/// Audit one prepared frame against the renderer's own report. This reads the
+/// one active set; it does not build a second selection.
+pub fn audit_frame(
+    scene: &RoomScene,
+    frame: &PreparedFrame,
+    report: &RenderReport,
+) -> Result<FrameAudit, Vec<String>> {
+    let mut issues = Vec::new();
+    let cells = frame.support_counts[0] + frame.support_counts[1] + frame.support_counts[2];
+    if cells != frame.support.len() {
+        issues.push(format!(
+            "support counts {cells} do not cover {} cells",
+            frame.support.len()
+        ));
+    }
+    let mut seen_pages: Vec<[i32; 3]> = Vec::new();
+    for key in &frame.active.pages {
+        if seen_pages.contains(key) {
+            issues.push(format!("page {key:?} selected twice"));
+        }
+        seen_pages.push(*key);
+    }
+    for key in &frame.active.pages {
+        if !frame.page_snapshot.pages.iter().any(|(page, _, _)| page == key) {
+            issues.push(format!("active page {key:?} is not in the snapshot"));
+        }
+    }
+    let resident_pages = frame
+        .page_snapshot
+        .pages
+        .iter()
+        .filter(|(_, state, _)| *state == PageState::Resident)
+        .count();
+    let stale_pages = frame
+        .page_snapshot
+        .pages
+        .iter()
+        .filter(|(_, state, _)| *state == PageState::Stale)
+        .count();
+    if frame.brick_stats.active_bricks > frame.brick_stats.total_bricks {
+        issues.push("active bricks exceed the brick table".into());
+    }
+    if report.active_bricks != frame.brick_stats.active_bricks
+        || report.total_bricks != frame.brick_stats.total_bricks
+    {
+        issues.push(format!(
+            "report bricks {}/{} differ from the frame {}/{}",
+            report.active_bricks,
+            report.total_bricks,
+            frame.brick_stats.active_bricks,
+            frame.brick_stats.total_bricks
+        ));
+    }
+    let mut seen_charts: Vec<usize> = Vec::new();
+    for chart in &frame.active.charts {
+        if *chart >= scene.field_charts.len() {
+            issues.push(format!("chart {chart} is outside the authored set"));
+        }
+        if seen_charts.contains(chart) {
+            issues.push(format!("chart {chart} selected twice"));
+        }
+        seen_charts.push(*chart);
+    }
+    if report.charts != frame.active.charts.len() {
+        issues.push(format!(
+            "report charts {} differ from the active set {}",
+            report.charts,
+            frame.active.charts.len()
+        ));
+    }
+    if frame.lights.len() != frame.light_provenance.len() {
+        issues.push("light section and its provenance differ in length".into());
+    }
+    if frame.lights_active && report.lights != frame.lights.len() {
+        issues.push(format!(
+            "report lights {} differ from the frame {}",
+            report.lights,
+            frame.lights.len()
+        ));
+    }
+    let mut seen_lights: Vec<u32> = Vec::new();
+    for light in &frame.active.lights {
+        if *light as usize >= frame.lights.len() {
+            issues.push(format!("light {light} is outside the light section"));
+        }
+        if seen_lights.contains(light) {
+            issues.push(format!("light {light} selected twice"));
+        }
+        seen_lights.push(*light);
+    }
+    let mut strata: Vec<crate::field_scene::FieldStratum> = Vec::new();
+    for stratum in &frame.active.strata {
+        if strata.contains(stratum) {
+            issues.push(format!("stratum {stratum:?} selected twice"));
+        }
+        strata.push(*stratum);
+    }
+    if strata.is_empty() {
+        issues.push("the active set names no stratum".into());
+    }
+    if frame.materials.len() > 256 {
+        issues.push(format!(
+            "material table {} exceeds the shader's 256 slots",
+            frame.materials.len()
+        ));
+    }
+    let mut seen_materials: Vec<u32> = Vec::new();
+    for material in &frame.active.materials {
+        if *material as usize >= frame.materials.len() {
+            issues.push(format!("material {material} is outside the table"));
+        }
+        if seen_materials.contains(material) {
+            issues.push(format!("material {material} selected twice"));
+        }
+        seen_materials.push(*material);
+    }
+    if report.materials_dropped != 0 {
+        issues.push(format!("{0} materials dropped", report.materials_dropped));
+    }
+    if report.section_templates > crate::field_scene::MAX_SECTION_TEMPLATES
+        || report.section_instances > crate::field_scene::MAX_SECTION_INSTANCES
+    {
+        issues.push("section table exceeds its caps".into());
+    }
+    if report.section_dropped != 0 {
+        issues.push(format!("{} sections dropped", report.section_dropped));
+    }
+    if report.observed_overflow || report.observed_bvh_invalid {
+        issues.push("the observed tier fell back".into());
+    }
+    let dynamic_mesh = frame
+        .dynamic_mesh
+        .as_ref()
+        .map(|mesh| mesh.triangles.len())
+        .unwrap_or(0);
+    if let Some(mesh) = &frame.dynamic_mesh {
+        if mesh.generation == 0 {
+            issues.push("dynamic mesh has no generation".into());
+        }
+        if mesh.triangles.is_empty() || mesh.triangles.len() > MAX_DYNAMIC_TRIS {
+            issues.push(format!(
+                "dynamic mesh triangles {} outside 1..={MAX_DYNAMIC_TRIS}",
+                mesh.triangles.len()
+            ));
+        }
+        if mesh.provenance != SectionProvenance::Inferred {
+            issues.push(format!(
+                "dynamic mesh provenance {:?} is not Inferred",
+                mesh.provenance
+            ));
+        }
+        if report.dynamic_mesh_triangles != mesh.triangles.len()
+            || report.dynamic_mesh_generation != mesh.generation
+            || report.dynamic_mesh_provenance != mesh.provenance
+        {
+            issues.push("report dynamic mesh differs from the frame section".into());
+        }
+    } else if report.dynamic_mesh_triangles != 0 {
+        issues.push("report has a dynamic mesh the frame does not".into());
+    }
+    if issues.is_empty() {
+        Ok(FrameAudit {
+            pages: frame.active.pages.len(),
+            resident_pages,
+            stale_pages,
+            bricks: frame.brick_stats.active_bricks,
+            charts: frame.active.charts.len(),
+            lights: frame.lights.len(),
+            sections: report.section_instances,
+            materials: frame.materials.len(),
+            dynamic_mesh,
+            strata: strata.len(),
+        })
+    } else {
+        Err(issues)
+    }
+}
+
 impl RoomScene {
     /// Name the first broken scene relation before any GPU upload. The
     /// renderer never silently truncates a requested array.

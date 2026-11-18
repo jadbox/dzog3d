@@ -40,7 +40,8 @@ pub struct Shell {
     pub clamped: Vec<bool>,
     pub links: Vec<ShellLink>,
     pub damping: f32,
-    pub gravity: [f32; 3],
+    /// Solver sweep cap; the loop exits earlier when the membrane residual is
+    /// below its elastic resolution.
     pub iterations: usize,
 }
 
@@ -123,8 +124,7 @@ impl Shell {
             clamped,
             links,
             damping: 1.2,
-            gravity: [0.0, -9.81, 0.0],
-            iterations: 8,
+            iterations: 16,
         }
     }
 
@@ -136,7 +136,9 @@ impl Shell {
         }
     }
 
-    pub fn step(&mut self, dt: f32) {
+    /// One clock tick. Gravity is the field's one gravity, supplied by the
+    /// projection set; the shell owns no private constant.
+    pub fn step(&mut self, dt: f32, gravity: [f32; 3]) {
         if dt <= 0.0 {
             return;
         }
@@ -151,7 +153,7 @@ impl Shell {
             let mut next = [
                 position[0] + (position[0] - previous[0]) * (1.0 - self.damping * dt),
                 position[1] + (position[1] - previous[1]) * (1.0 - self.damping * dt)
-                    + self.gravity[1] * dt * dt,
+                    + gravity[1] * dt * dt,
                 position[2] + (position[2] - previous[2]) * (1.0 - self.damping * dt),
             ];
             if !next.iter().all(|value| value.is_finite()) {
@@ -163,18 +165,31 @@ impl Shell {
         // Damage reads the predicted strain before the constraint projection;
         // a solved link is at rest length and would hide the stretch.
         self.damage(dt);
-        self.solve(LinkKind::Structural);
-        self.solve(LinkKind::Shear);
-        self.solve(LinkKind::Bending);
+        // Solve until the membrane's own residual is below its elastic
+        // resolution: a link stretch the material would read as damage is a
+        // solver error, not a tear. The cap bounds the tear frame.
+        let tolerance = (self.material.damage.yield_strain * 0.25).max(1.0e-6);
+        for _ in 0..self.iterations {
+            let error = self
+                .solve(LinkKind::Structural)
+                .max(self.solve(LinkKind::Shear));
+            self.solve(LinkKind::Bending);
+            if error <= tolerance {
+                break;
+            }
+        }
     }
 
-    fn solve(&mut self, kind: LinkKind) {
+    /// One constraint sweep; returns the largest relative error left among
+    /// the links of this kind.
+    fn solve(&mut self, kind: LinkKind) -> f32 {
         let stiffness = match kind {
             LinkKind::Structural => 1.0,
             LinkKind::Shear => 0.7,
             LinkKind::Bending => 0.08,
         };
-        for _ in 0..self.iterations {
+        let mut error = 0.0f32;
+        {
             for link in &mut self.links {
                 if link.failed || link.kind != kind {
                     continue;
@@ -200,8 +215,10 @@ impl Shell {
                     self.positions[link.a][axis] -= correction[axis] * weight_a / total;
                     self.positions[link.b][axis] += correction[axis] * weight_b / total;
                 }
+                error = error.max((length - link.rest).abs() / link.rest.max(1.0e-9));
             }
         }
+        error
     }
 
     /// Structural strain drives shell damage through the one uniaxial law:
@@ -408,10 +425,23 @@ mod tests {
     }
 
     #[test]
+    fn a_fine_cloth_settles_under_the_one_clock_without_failing() {
+        // The demo's section: 32x28 samples at the 1/120 field clock. The
+        // solver's residual must stay below the material's yield, or the
+        // hanging load would read as a tear.
+        let mut shell = Shell::hanging_rect(cloth(), [32, 28], [3.5, 3.0]);
+        for _ in 0..240 {
+            shell.step(1.0 / 120.0, [0.0, -9.81, 0.0]);
+        }
+        assert_eq!(shell.failed_links(), 0);
+        assert!(shell.positions.iter().all(|p| p.iter().all(|v| v.is_finite())));
+    }
+
+    #[test]
     fn a_clamped_cloth_sags_and_stays_finite() {
         let mut shell = Shell::hanging(cloth(), 16, 0.4);
         for _ in 0..400 {
-            shell.step(1.0e-3);
+            shell.step(1.0e-3, [0.0, -9.81, 0.0]);
         }
         assert!(shell.positions.iter().all(|p| p.iter().all(|v| v.is_finite())));
         let bottom = &shell.positions[0];
@@ -429,7 +459,7 @@ mod tests {
             let a = [arrow_x, 0.18, 0.0];
             let b = [arrow_x + 0.08, 0.18, 0.0];
             shell.contact_capsule(a, b, 0.02, [2.0, 0.0, 0.0], 1.0e-3, 2.0);
-            shell.step(1.0e-3);
+            shell.step(1.0e-3, [0.0, -9.81, 0.0]);
             arrow_x += 2.0e-3;
         }
         let band_center = [0.2, 0.18, 0.0];

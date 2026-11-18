@@ -1162,6 +1162,11 @@ impl Scene {
 
     /// A play probe: aim at the cloth, shoot, and advance a few frames so the
     /// captured frame shows the live arrow, the fresh hole, and the ripple.
+    /// Aim at a world point; the caller shoots and advances the one clock.
+    pub fn aim(&mut self, target: [f32; 3]) {
+        look_at(&mut self.camera, target);
+    }
+
     /// Aim at the cloth and release one arrow; the caller advances the one
     /// clock and renders.
     pub fn cloth_shot(&mut self) {

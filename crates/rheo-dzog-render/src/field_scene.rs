@@ -1107,7 +1107,10 @@ impl PreparedFrame {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::room::{FieldChart, RoomCamera, RoomLight, RoomOptions, Terrain, TerrainLayer};
+    use crate::room::{
+        FieldChart, RenderReport, RoomCamera, RoomLight, RoomOptions, Terrain, TerrainLayer,
+        audit_frame,
+    };
 
     fn scene() -> RoomScene {
         RoomScene {
@@ -1170,6 +1173,38 @@ mod tests {
             }),
             page_snapshot: None,
         }
+    }
+
+    #[test]
+    fn frame_audit_checks_the_one_active_set() {
+        let room = scene();
+        let field = crate::field_scene::FieldScene::new(4.0, 8).unwrap();
+        let mut frame = field.prepare(&room, [8, 6, 12]);
+        let mut report = RenderReport {
+            width: 64,
+            height: 64,
+            field_on: true,
+            active_bricks: frame.brick_stats.active_bricks,
+            total_bricks: frame.brick_stats.total_bricks,
+            lights: frame.lights.len(),
+            charts: frame.active.charts.len(),
+            section_templates: 1,
+            section_instances: 1,
+            ..Default::default()
+        };
+        let audit = audit_frame(&room, &frame, &report).expect("one active set");
+        assert_eq!(audit.pages, frame.active.pages.len());
+        assert_eq!(audit.bricks, frame.brick_stats.active_bricks);
+        assert!(audit.strata > 0);
+
+        // A chart outside the authored set is a second selection.
+        frame.active.charts.push(room.field_charts.len() + 3);
+        report.charts = frame.active.charts.len();
+        let issues = audit_frame(&room, &frame, &report).expect_err("out-of-range chart");
+        assert!(
+            issues.iter().any(|issue| issue.contains("authored set")),
+            "{issues:?}"
+        );
     }
 
     #[test]

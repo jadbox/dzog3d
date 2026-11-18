@@ -173,7 +173,7 @@ impl FieldProjections {
                     bulk_step(grid, bodies.as_mut_slice(), &support, gravity, dt);
                 }
                 Projection::Shell(shell) => {
-                    shell.step(dt);
+                    shell.step(dt, gravity);
                 }
                 Projection::Projectile(section) => {
                     section.step(dt)?;
@@ -219,6 +219,151 @@ impl FieldProjections {
     }
 }
 
+/// One audit of the one field process: one support, one clock, one
+/// provenance. It reads the projections' own state, not a second copy.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FieldAudit {
+    pub support: [usize; 3],
+    pub cell: f32,
+    pub active_cells: usize,
+    pub clock_step: u64,
+    pub dt: f32,
+    pub projections: Vec<ProjectionReport>,
+    pub inferred: usize,
+    pub failed: usize,
+}
+
+impl FieldProjections {
+    /// Audit the process with no second support, clock, or provenance.
+    ///
+    /// A projection may be finer than the support quadrature, but it may not
+    /// carry its own grid, its own step, or a simulated `Observed` label. Bulk
+    /// grids are the support itself; a shell fits the support's extent; a
+    /// coherent projectile's internal time is a declared resampling residue
+    /// (accumulator below its own step), not a clock. Debris (failed links or
+    /// particles) stays `Inferred`.
+    pub fn audit(&self) -> Result<FieldAudit, Vec<String>> {
+        let mut issues = Vec::new();
+        let support = &self.support;
+        let cells = support.dims[0] * support.dims[1] * support.dims[2];
+        if support.dims.iter().any(|value| *value == 0) {
+            issues.push("support has a zero dimension".into());
+        }
+        if support.cells.len() != cells {
+            issues.push(format!(
+                "support cells {} do not fill dims {:?}",
+                support.cells.len(),
+                support.dims
+            ));
+        }
+        if !support.cell.is_finite() || support.cell <= 0.0 {
+            issues.push("support cell is not positive".into());
+        }
+        if !self.clock.dt.is_finite() || self.clock.dt <= 0.0 {
+            issues.push("clock dt is not positive".into());
+        }
+        let extent = [
+            support.dims[0] as f32 * support.cell,
+            support.dims[1] as f32 * support.cell,
+            support.dims[2] as f32 * support.cell,
+        ];
+        for projection in &self.projections {
+            match projection {
+                Projection::Bulk { bodies, grid } => {
+                    if grid.dims != support.dims
+                        || (0..3).any(|axis| (grid.origin[axis] - support.origin[axis]).abs() > 1.0e-6)
+                        || (grid.cell - support.cell).abs() > 1.0e-6
+                    {
+                        issues.push(format!(
+                            "bulk grid {:?}/{} is not the one support {:?}/{}",
+                            grid.dims, grid.cell, support.dims, support.cell
+                        ));
+                    }
+                    for body in bodies {
+                        for particle in &body.particles {
+                            if !particle.position.iter().all(|value| value.is_finite()) {
+                                issues.push("bulk particle is not finite".into());
+                                break;
+                            }
+                        }
+                    }
+                }
+                Projection::Shell(shell) => {
+                    let mut min = [f32::INFINITY; 3];
+                    let mut max = [f32::NEG_INFINITY; 3];
+                    for position in &shell.positions {
+                        if !position.iter().all(|value| value.is_finite()) {
+                            issues.push("shell sample is not finite".into());
+                            break;
+                        }
+                        for axis in 0..3 {
+                            min[axis] = min[axis].min(position[axis]);
+                            max[axis] = max[axis].max(position[axis]);
+                        }
+                    }
+                    for axis in 0..3 {
+                        if max[axis] - min[axis] > extent[axis] + 1.0e-4 {
+                            issues.push(format!(
+                                "shell span {:.4} on axis {axis} exceeds support {:.4}",
+                                max[axis] - min[axis],
+                                extent[axis]
+                            ));
+                        }
+                    }
+                }
+                Projection::Projectile(section) => {
+                    if !section.position.iter().all(|value| value.is_finite())
+                        || !section.velocity.iter().all(|value| value.is_finite())
+                    {
+                        issues.push("projectile state is not finite".into());
+                    }
+                    if section.coherent_mass() <= 0.0 || !section.coherent_mass().is_finite() {
+                        issues.push("projectile has no coherent mass".into());
+                    }
+                    if section.mode.config.dt <= 0.0 || !section.mode.config.dt.is_finite() {
+                        issues.push("projectile mode has no local step".into());
+                    }
+                    if section.mode.accumulator >= section.mode.config.dt {
+                        issues.push(format!(
+                            "projectile carries a step backlog {:.5} >= {:.5}",
+                            section.mode.accumulator, section.mode.config.dt
+                        ));
+                    }
+                }
+            }
+        }
+        let reports = self.reports();
+        let mut inferred = 0;
+        let mut failed = 0;
+        for report in &reports {
+            if report.origin != Origin::Inferred {
+                issues.push(format!(
+                    "projection {:?} claims {} provenance",
+                    report.kind,
+                    report.origin.label()
+                ));
+            } else {
+                inferred += report.samples;
+            }
+            failed += report.failed;
+        }
+        if issues.is_empty() {
+            Ok(FieldAudit {
+                support: support.dims,
+                cell: support.cell,
+                active_cells: support.active_cells(),
+                clock_step: self.clock.step,
+                dt: self.clock.dt,
+                projections: reports,
+                inferred,
+                failed,
+            })
+        } else {
+            Err(issues)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -241,6 +386,83 @@ mod tests {
 
     fn support() -> FieldSupport {
         FieldSupport::new([32, 32, 32], [0.0; 3], 0.02).unwrap()
+    }
+
+    fn projectile() -> crate::projectile::ProjectileSection {
+        use crate::projectile::{CoherentMode, ContactTarget, ProjectileSection};
+        let mode = CoherentMode::relaxed(
+            [16, 16, 1],
+            [0.1, 0.1, 0.1],
+            1.0e-3,
+            1.0,
+            1.0,
+            [0.8, 0.8, 0.0],
+            0.2,
+            0.5,
+            0.2,
+            200,
+        )
+        .unwrap();
+        ProjectileSection::new(
+            material(),
+            mode,
+            [0.2, 0.2, 0.2],
+            1.0,
+            0.01,
+            ContactTarget {
+                mass: 1.0,
+                position: [1.0e6, 0.0, 0.0],
+                velocity: [0.0; 3],
+            },
+            0.0,
+        )
+    }
+
+    fn all_three() -> FieldProjections {
+        let frame = FieldFrame::identity(3).unwrap();
+        let clock = SimClock::new(frame, 2.0e-5).unwrap();
+        let mut projections = FieldProjections::new(support(), clock, [0.0, 0.0, -9.81]);
+        let mut body = BulkBody::new(material());
+        body.add_block([0.2, 0.2, 0.2], [0.38, 0.38, 0.38], 0.02, [0.0; 3]);
+        projections
+            .add_bulk(vec![body])
+            .add_shell(Shell::hanging(material(), 8, 0.2))
+            .add_projectile(projectile());
+        for _ in 0..4 {
+            projections.step().unwrap();
+        }
+        projections
+    }
+
+    #[test]
+    fn audit_passes_with_bulk_shell_and_projectile() {
+        let projections = all_three();
+        let audit = projections.audit().expect("one process");
+        assert_eq!(audit.projections.len(), 3);
+        assert_eq!(audit.clock_step, 4);
+        assert!(audit.inferred > 0);
+        assert!(audit.projections.iter().all(|report| report.origin == Origin::Inferred));
+        assert_eq!(audit.support, [32, 32, 32]);
+    }
+
+    #[test]
+    fn audit_rejects_a_private_support() {
+        let mut projections = all_three();
+        if let Projection::Bulk { grid, .. } = &mut projections.projections[0] {
+            grid.cell *= 2.0;
+        }
+        let issues = projections.audit().expect_err("a private grid");
+        assert!(issues.iter().any(|issue| issue.contains("one support")), "{issues:?}");
+    }
+
+    #[test]
+    fn audit_rejects_a_second_step() {
+        let mut projections = all_three();
+        if let Projection::Projectile(section) = &mut projections.projections[2] {
+            section.mode.accumulator = section.mode.config.dt;
+        }
+        let issues = projections.audit().expect_err("a step backlog");
+        assert!(issues.iter().any(|issue| issue.contains("backlog")), "{issues:?}");
     }
 
     #[test]

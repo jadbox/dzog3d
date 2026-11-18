@@ -647,12 +647,18 @@ projection, not a free label.
   `room.sheet` is `None`. The arrow crossing calls
   `ProjectileSection::contact_with` with the cloth patch mass
   (`density · π r² · thickness`) and drives `Shell::contact_capsule` with the
-  returned reaction. `--cloth`: one hit, **14** failed links, **362** intact
-  triangles, out-of-plane **0.098 m**, sample speed **1.05 m/s**, one clock
-  (generation **320**); stills `out/demo3d_cloth.png` /
+  returned reaction. `--cloth`: one hit, **7** failed links, **1,654** intact
+  triangles on a **32×28** section, out-of-plane **0.019 m**, sample speed
+  **0.34 m/s**, one clock (generation **320**); stills `out/demo3d_cloth.png` /
   `out/demo3d_cloth_sparse.png`, clip
-  `out/297_demo3d_cloth_tear.mp4` (AV1, 3.3 s, 1280×720). `--bot --sparse`:
-  cloth hit **1**, failed links **14**, settle **0.0170 m/s** (gate 0.02), wood
+  `out/297_demo3d_cloth_tear.mp4` (AV1, 3.3 s, 1280×720). The surface is the
+  cell's two diagonal triangles; a sample whose structural link failed is
+  detached and takes every incident face, so one hit opens **one connected
+  hole** (no square, no diamond speckle). The solver sweeps until the
+  membrane residual is below a quarter of the material's yield strain (cap
+  **16**), so a hanging 28-row section settles with **0** failed links; gravity
+  is the projection set's one gravity, not a shell constant. `--bot --sparse`:
+  cloth hit **1**, failed links **7**, settle **0.0170 m/s** (gate 0.02), wood
   **2**. Contact is
   CFL-bounded to half a link per step and its footprint is the support cell, so
   a projectile thinner than the quadrature still couples. Open: product p95 for
@@ -714,7 +720,8 @@ projection, not a free label.
   **3,317 px** change, refit p95 **0.136 ms**, **79,248 B**, 61 refits,
   **Inferred**. demo3d `--outdoor --sparse`: 1080p p95 **15.63 ms**, sections
   **2/2**, materials **74**, dropped **0**; `--split --sparse`: p95
-  **33.57 ms**, charts **16**, sections **3/3**. `--bot --sparse` now passes,
+  **33.57 ms**, charts **16**, sections **3/3**. demo3d publishes **1,654**
+  cloth triangles. `--bot --sparse` now passes,
   including the chart section: `LevelFrame::prepare` selects the complex's
   authored charts (`FieldComplex::field_charts`), which the frame previously
   left empty, so authored charts had no image effect; chart A/B **1,711 px**,
@@ -730,7 +737,33 @@ projection, not a free label.
   the new bulk/shell/projectile sections; debris and stale labels; one clock.
 - Gate: no second active set/clock/provenance; p95; fallback tiers; the audit
   passes with the three patterns.
-- Status: open.
+- Status: **pass on the invariants; p95 gap open.**
+  `FieldProjections::audit` reads the projections themselves: bulk grids must
+  be the support (dims/origin/cell), a shell's span must fit the support
+  quadrature, a projectile's mode may carry only a declared step residue
+  (accumulator below its own dt), every sample must be finite, and every
+  report must be `Inferred`. Tests: `audit_passes_with_bulk_shell_and_projectile`
+  (3 projections, clock 4), `audit_rejects_a_private_support`,
+  `audit_rejects_a_second_step`. `audit_frame` checks the frame's one active
+  set against the renderer's own report: page keys unique and present in the
+  snapshot, bricks equal, charts in the authored set and unique, lights and
+  materials in bounds and unique, strata non-empty and unique, no dropped
+  section/material, no observed fallback, and a dynamic mesh whose provenance
+  is `Inferred` and whose triangles/generation/provenance match the report.
+  Test: `frame_audit_checks_the_one_active_set` (126 renderer tests).
+  `demo3d --audit --sparse` audits the three patterns on the product frame:
+  intact **failed 0**, cloth **failed 7**, wood **failed 7** (the cloth tear;
+  the wood impact stops the arrow without further failure); all three:
+  support **32×28×1** cell 0.25, active **896**, clock 240/284/328, dt
+  **1/120**, **1,920** simulated samples, pages **8**, bricks **99/126**,
+  charts **16**, lights **16**, sections **3**, materials **74**, dynamic
+  **1,674/1,654**, strata **8**, projection provenance
+  **["inferred","inferred"]**. Measured frame p95 **24.78 ms at 1280×720** for
+  the indoor audited view (over the 60 Hz budget) while the production outdoor
+  view is **15.31 ms at 1080p**; the indoor cost is the next performance item,
+  not an invariant failure. `--profile` runs a 240-frame CPU sample profile
+  (pprof flamegraph `out/profile_demo3d.svg`) and reports **step 0.895 ms**,
+  **prepare 0.154 ms**, **upload 2.017 ms** per frame.
 
 #### P7 — Bundle calibration; 2D d_z=0 section and banner
 

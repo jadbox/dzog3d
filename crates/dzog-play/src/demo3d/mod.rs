@@ -15,13 +15,13 @@ use std::time::Instant;
 
 use rheo_dzog_render::field_scene::{FieldView, ViewSet};
 use rheo_dzog_render::room::{
-    GI_MAX_BOUNCES, RoomCamera, RoomScene,
+    GI_MAX_BOUNCES, RoomCamera, RoomScene, audit_frame,
     field_chart_order, gi_bounce_count,
 };
 use self::scene::{GI_DIMS, LOCAL_SCATTER_DIMS, SCATTER_DIMS, Scene};
 use crate::render::{
     headless_device, new_renderer, optical_difference, page_pixel_counts, read_provenance,
-    render_image,
+    render_frame, render_image,
 };
 
 pub fn main() -> ExitCode {
@@ -63,6 +63,24 @@ pub fn main() -> ExitCode {
             }
         };
     }
+    if args.iter().any(|arg| arg == "--profile") {
+        return match run_profile(sparse) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d profile: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
+    if args.iter().any(|arg| arg == "--audit") {
+        return match run_audit(sparse) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d audit: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
     if args.iter().any(|arg| arg == "--cloth") {
         return match run_cloth(sparse) {
             Ok(()) => ExitCode::SUCCESS,
@@ -97,6 +115,175 @@ pub fn main() -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+/// CPU sample profile of the engine's per-frame work (step, prepare, upload),
+/// plus a phase table. Writes a flamegraph to `out/`.
+fn run_profile(sparse: bool) -> Result<(), String> {
+    let mut scene = Scene::new()?;
+    let (device, queue) = headless_device()?;
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        sparse,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    for _ in 0..8 {
+        scene.step(1.0 / 120.0)?;
+        let (room, frame) = scene.prepare_room()?;
+        renderer.update_with_frame(&queue, &room, &frame.field)?;
+    }
+    scene.cloth_shot();
+    let frames = 240u32;
+    let profiler = crate::profile::Profiler::start()?;
+    let (mut step_ms, mut prepare_ms, mut upload_ms) = (0.0f64, 0.0f64, 0.0f64);
+    for index in 0..frames {
+        let start = Instant::now();
+        scene.step(1.0 / 120.0)?;
+        step_ms += start.elapsed().as_secs_f64() * 1000.0;
+        let start = Instant::now();
+        let (room, frame) = scene.prepare_room()?;
+        prepare_ms += start.elapsed().as_secs_f64() * 1000.0;
+        let start = Instant::now();
+        renderer.update_with_frame(&queue, &room, &frame.field)?;
+        upload_ms += start.elapsed().as_secs_f64() * 1000.0;
+        if index == 60 {
+            scene.aim(scene::WOOD_CENTER);
+            scene.shoot();
+        }
+    }
+    let path = profiler.finish("out/profile_demo3d.svg")?;
+    crate::profile::report(&[
+        ("step", step_ms, frames as usize),
+        ("prepare", prepare_ms, frames as usize),
+        ("upload", upload_ms, frames as usize),
+    ]);
+    println!("profile flamegraph {path}");
+    Ok(())
+}
+
+/// P6: one support, one clock, one provenance, measured on the same frame the
+/// renderer draws. Three patterns: intact, torn cloth, and a wood impact.
+fn run_audit(sparse: bool) -> Result<(), String> {
+    let mut scene = Scene::new()?;
+    let (device, queue) = headless_device()?;
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        sparse,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    let width = 1280u32;
+    let height = 720u32;
+    // Fill the latency window so every selected page is resident before the
+    // audited frames.
+    for _ in 0..4 {
+        let (room, frame) = scene.prepare_room()?;
+        renderer.update_with_frame(&queue, &room, &frame.field)?;
+    }
+    let patterns = ["intact", "cloth", "wood"];
+    let mut samples = Vec::with_capacity(60);
+    let mut dynamic = 0usize;
+    for (index, pattern) in patterns.iter().enumerate() {
+        if index == 1 {
+            scene.cloth_shot();
+            for _ in 0..44 {
+                scene.step(1.0 / 120.0)?;
+            }
+        } else if index == 2 {
+            scene.aim(scene::WOOD_CENTER);
+            scene.shoot();
+            for _ in 0..44 {
+                scene.step(1.0 / 120.0)?;
+            }
+        }
+        let (room, frame) = scene.prepare_room()?;
+        renderer.update_with_frame(&queue, &room, &frame.field)?;
+        let start = Instant::now();
+        let (_, report) = render_frame(&device, &queue, &mut renderer, &room, width, height)?;
+        samples.push(start.elapsed().as_secs_f64() * 1000.0);
+        let projection = scene.projections.audit().map_err(|issues| {
+            format!("field audit failed: {}", issues.join("; "))
+        })?;
+        let frame_audit = audit_frame(&room, &frame.field, &report).map_err(|issues| {
+            format!("frame audit failed: {}", issues.join("; "))
+        })?;
+        dynamic = dynamic.max(frame_audit.dynamic_mesh);
+        println!(
+            "audit {pattern}: support {:?} cell {:.4} active {} clock {} dt {:.5} samples {} failed {} | pages {} resident {} stale {} bricks {} charts {} lights {} sections {} materials {} dynamic {} strata {} | provenance {:?}",
+            projection.support,
+            projection.cell,
+            projection.active_cells,
+            projection.clock_step,
+            projection.dt,
+            projection.inferred,
+            projection.failed,
+            frame_audit.pages,
+            frame_audit.resident_pages,
+            frame_audit.stale_pages,
+            frame_audit.bricks,
+            frame_audit.charts,
+            frame_audit.lights,
+            frame_audit.sections,
+            frame_audit.materials,
+            frame_audit.dynamic_mesh,
+            frame_audit.strata,
+            projection
+                .projections
+                .iter()
+                .map(|report| report.origin.label())
+                .collect::<Vec<_>>(),
+        );
+    }
+    // A short frame series for the p95 of the audited path.
+    scene.camera.position = [0.0, 1.7, 2.0];
+    scene.camera.yaw = 0.0;
+    scene.camera.pitch = 0.0;
+    let (room, frame) = scene.prepare_room()?;
+    renderer.update_with_frame(&queue, &room, &frame.field)?;
+    // The audited product frame, without the readback that only tests use.
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("demo3d audit output"),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: renderer.format(),
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    for _ in 0..8 {
+        renderer.render(&device, &queue, &view, width, height, &room)?;
+    }
+    device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .map_err(|error| format!("GPU poll failed: {error}"))?;
+    let mut timings = Vec::with_capacity(60);
+    for _ in 0..60 {
+        let start = Instant::now();
+        renderer.render(&device, &queue, &view, width, height, &room)?;
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|error| format!("GPU poll failed: {error}"))?;
+        timings.push(start.elapsed().as_secs_f64() * 1000.0);
+    }
+    timings.sort_by(f64::total_cmp);
+    let p95 = timings[((timings.len() - 1) as f64 * 0.95).round() as usize];
+    println!(
+        "audit pass: patterns {patterns:?} dynamic mesh {dynamic} frame p95 {p95:.2} ms {width}x{height} sparse {sparse}"
+    );
+    Ok(())
 }
 
 /// The shell section in the product path: aim at the cloth, shoot, and render

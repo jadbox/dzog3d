@@ -1,7 +1,9 @@
 //! Headless wgpu harness shared by the play demos: device, renderer, image
 //! readback, and the field A/B difference.
 
-use rheo_dzog_render::room::{PagePixel, RoomRenderer, RoomScene, decode_provenance};
+use rheo_dzog_render::room::{
+    PagePixel, RenderReport, RoomRenderer, RoomScene, decode_provenance,
+};
 
 pub fn headless_device() -> Result<(wgpu::Device, wgpu::Queue), String> {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
@@ -64,6 +66,18 @@ pub fn render_image(
     width: u32,
     height: u32,
 ) -> Result<Vec<u8>, String> {
+    Ok(render_frame(device, queue, renderer, scene, width, height)?.0)
+}
+
+/// Render one frame and keep the renderer's own report of what it uploaded.
+pub fn render_frame(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    renderer: &mut RoomRenderer,
+    scene: &RoomScene,
+    width: u32,
+    height: u32,
+) -> Result<(Vec<u8>, RenderReport), String> {
     let format = renderer.format();
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("demo3d output"),
@@ -80,7 +94,7 @@ pub fn render_image(
         view_formats: &[],
     });
     let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-    renderer.render(device, queue, &view, width, height, scene)?;
+    let report = renderer.render(device, queue, &view, width, height, scene)?;
 
     let padded = (width * 4).div_ceil(256) * 256;
     let readback = device.create_buffer(&wgpu::BufferDescriptor {
@@ -129,7 +143,7 @@ pub fn render_image(
     }
     drop(mapped);
     readback.unmap();
-    Ok(rgba)
+    Ok((rgba, report))
 }
 
 fn read_rgba8uint(
