@@ -220,11 +220,19 @@ U9. See the archive's §1.1 for the T3.8–T3.34 status.
   probe section whose bricks differ from `active.bricks`, whose provenance is
   not `Inferred`, or whose pages are not active. Test:
   `probes_are_a_projection_of_the_active_set`. **Still open:** a
-  texture/LOD page budget for the 256-tile atlas. The required shape is a
-  persistent tile map (texture hash → tile), LRU eviction, and per-page
-  triangle re-encode on eviction (mean-colour fallback when a material's tile
-  is out), measured with a >256-texture fixture; not implemented. U6 remains
-  partial on that one item.
+  texture/LOD page budget for the 256-tile atlas. Two shapes were evaluated:
+  1. The literal per-page re-encode (texture hash → tile, LRU, re-upload the
+     pages whose triangles name an evicted slot). Correct but stateful across
+     the level and renderer and multi-file.
+  2. **Preferred:** stop encoding atlas *slots* in triangles (`normal.w >= 0`)
+     and encode the **material index** instead; a per-frame
+     `material → tile` uniform (256 u32) maps to the atlas. Eviction then
+     rewrites only that map — no page re-encode — and a material without a
+     resident tile falls back to mean colour. Observed and synthetic
+     materials must then share one material-index namespace (the U7 direction),
+     which is the clean "one material section" outcome.
+  Neither is implemented; the atlas still uploads all textures on a content
+  hash. U6 remains partial on this one item.
 
 ### U7 — One `MaterialSection`: light/matter boundary projections
 
