@@ -103,6 +103,7 @@ fn main() -> Result<(), String> {
             b: [1.2, 0.6, -2.0],
             radius: 0.14,
             color: [1.0, 0.35, 0.2],
+            emission: 0.0,
         }]);
     let total = observed_geometry.triangles.len();
     let smoothed = observed_geometry

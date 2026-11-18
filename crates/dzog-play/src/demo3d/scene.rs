@@ -95,12 +95,14 @@ impl Pyramid {
                 b: base[(index + 1) % 4],
                 radius: 0.03,
                 color,
+                emission: 0.0,
             });
             edges.push(Capsule {
                 a: base[index],
                 b: apex,
                 radius: 0.03,
                 color,
+                emission: 0.0,
             });
         }
         edges
@@ -290,18 +292,21 @@ impl Scene {
                 b: [x, 0.12, z],
                 radius: 0.24,
                 color: [0.08, 0.075, 0.07],
+                emission: 0.0,
             });
             posts.push(Capsule {
                 a: [x, 0.12, z],
                 b: [x, 2.58, z],
                 radius: 0.055,
                 color: [0.10, 0.095, 0.09],
+                emission: 0.0,
             });
             posts.push(Capsule {
                 a: [x, 2.58, z],
                 b: [x, 2.72, z],
                 radius: 0.10,
                 color: [0.22, 0.18, 0.12],
+                emission: 0.0,
             });
         }
         for candle in &candles {
@@ -311,12 +316,14 @@ impl Scene {
                 b: [x, 0.10, z],
                 radius: 0.12,
                 color: [0.12, 0.10, 0.08],
+                emission: 0.0,
             });
             posts.push(Capsule {
                 a: [x, 0.10, z],
                 b: [x, 0.34, z],
                 radius: 0.035,
                 color: [0.22, 0.18, 0.12],
+                emission: 0.0,
             });
         }
         posts.push(Capsule {
@@ -324,30 +331,35 @@ impl Scene {
             b: [SPHERE_CENTER[0], 1.6, SPHERE_CENTER[2]],
             radius: 0.09,
             color: [0.16, 0.14, 0.12],
+            emission: 0.0,
         });
         posts.push(Capsule {
             a: [-2.6, 0.0, 14.0],
             b: [-2.6, 0.12, 14.0],
             radius: 0.24,
             color: [0.10, 0.10, 0.11],
+            emission: 0.0,
         });
         posts.push(Capsule {
             a: [-2.6, 0.12, 14.0],
             b: [-2.6, 1.30, 14.0],
             radius: 0.06,
             color: [0.18, 0.19, 0.21],
+            emission: 0.0,
         });
         posts.push(Capsule {
             a: [0.0, 0.0, 12.8],
             b: [0.0, 0.12, 12.8],
             radius: 0.20,
             color: [0.10, 0.10, 0.11],
+            emission: 0.0,
         });
         posts.push(Capsule {
             a: [0.0, 0.12, 12.8],
             b: [0.0, 1.50, 12.8],
             radius: 0.055,
             color: [0.18, 0.19, 0.21],
+            emission: 0.0,
         });
         let pyramid = Pyramid {
             center: [2.2, 1.25, 15.8],
@@ -361,18 +373,21 @@ impl Scene {
             b: [2.2, 0.12, 15.8],
             radius: 0.16,
             color: [0.10, 0.10, 0.11],
+            emission: 0.0,
         });
         posts.push(Capsule {
             a: [2.2, 0.12, 15.8],
             b: [2.2, 1.25, 15.8],
             radius: 0.045,
             color: [0.18, 0.19, 0.21],
+            emission: 0.0,
         });
         posts.push(Capsule {
             a: [0.0, 4.77, 11.5],
             b: [0.0, 4.97, 11.5],
             radius: 0.12,
             color: [0.08, 0.08, 0.09],
+            emission: 0.0,
         });
         let spot_target = [2.2, 1.5, 15.8];
         let spot_offset: [f32; 3] = [
@@ -972,18 +987,21 @@ impl Scene {
             b: tip,
             radius: 0.035,
             color: [0.82, 0.68, 0.42],
+            emission: 0.0,
         });
         self.arrows.push(Capsule {
             a: head_start,
             b: tip,
             radius: 0.09,
             color: [0.03, 0.03, 0.03],
+            emission: 0.0,
         });
         self.arrows.push(Capsule {
             a: fletch_back,
             b: fletch_tip,
             radius: 0.08,
             color: [0.85, 0.12, 0.08],
+            emission: 0.0,
         });
         self.stuck_arrows += 1;
     }
@@ -1349,6 +1367,7 @@ impl Scene {
                 b: flying.position,
                 radius: 0.02,
                 color: [0.16, 0.1, 0.06],
+                emission: 0.0,
             }
         })
     }

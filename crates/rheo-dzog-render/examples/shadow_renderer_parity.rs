@@ -106,6 +106,7 @@ fn main() -> Result<(), String> {
         b: CAPSULE_B,
         radius: CAPSULE_RADIUS,
         color: [1.0, 0.5, 0.2],
+        emission: 0.0,
     }]);
     let (device, queue) = headless_device()?;
     let mut renderer = RoomRenderer::new_sparse(

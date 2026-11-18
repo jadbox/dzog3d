@@ -2480,6 +2480,7 @@ mod tests {
                 b: [6.0, 1.0, 8.0],
                 radius: 0.2,
                 color: [0.2, 0.7, 1.0],
+                emission: 0.0,
             }],
             side_room: None,
             portal: None,

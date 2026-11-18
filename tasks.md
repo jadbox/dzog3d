@@ -412,7 +412,8 @@ U9. See the archive's §1.1 for the T3.8–T3.34 status.
 - Status: partial. **Breakout is converted**: `FieldComplex::from_scene_sections`
   projects the room shell, plain panels, emissive spheres, and capsule into
   observed triangles with per-material emission, support, and pages. The scene
-  reports `panels 0 spheres 0`; p95 **11.8 ms**, capture preserved. The
+  reports `panels 0 spheres 0`; the historical 11.8 ms is superseded by the
+  cached measurement below. The
   projection now covers **all panel kinds** (Wood=0, Cloth=1, Plain=2,
   Brick=3) and checker/brick shell kinds (3/4) through a synthetic material
   table evaluated by the observed shader; glass spheres remain a transmissive
@@ -427,38 +428,23 @@ U9. See the archive's §1.1 for the T3.8–T3.34 status.
   **393,403/0/75,304/174,240/278,653**, sections 2/2, materials 75,
   `materials_dropped` 0, no black; p95 **15.19 ms** at 1080p — the earlier
   20.5 ms did not reproduce, so demo3d is inside the 16.7 ms gate.
-  **Breakout (same renderer, same command as the ledger):**
-  `--bot --1080p --frames 60` median **17.07 ms** over 5 runs
-  (16.68–17.11), versus the recorded median 13.21 (11.84–14.43);
-  `--split` renders two 960×1080 views at **15.69 ms** per pair
-  (7.8 ms/render), 2 views, 1 active page, lights 4, sections 1/1 dropped 0,
-  no black. Both demos project through one `FieldComplex`; no parallel scene
-  registry, no per-game branch, `panels 0 spheres 0`.
-  **U11 remains partial on the breakout p95, now localized.** Phase
-  instrumentation (`BREAKOUT_PHASES=1`) and a product-shape mode
-  (`BREAKOUT_NO_READBACK=1`, present waits; black checked by a capture run)
-  split the frame at 1080p:
-
-  ```
-  prepare  1.6–3.6 ms   (FieldComplex rebuilt from the authored scene every frame)
-  upload   0.5–2.4 ms   (observed geometry, sections, lights)
-  render   0.5–1.0 ms   (submission)
-  GPU wait 11–20 ms     (the frame)
-  readback 9–19 ms      (8 MB copy + map + rows, diagnostic only)
-  total    ~17–26 ms p95 across runs
-  ```
-
-  The historical 11.8/13.21 record is **not like-for-like**: a worktree build
-  of `3dbfd80` measured at the same 1080p/60 frames reproduces 11 ms, but its
-  `--split` p95 is **15.93 ms** versus the current **15.69 ms** — the render
-  path is unchanged. The bot-path gap is the per-frame `FieldComplex` rebuild
-  plus the dynamic scene's GPU cost (the split fixture renders a static state),
-  not U4–U9. The harness readback is diagnostic overhead: it is now reported
-  separately and excluded from the product-shape p95.
-  **Remaining fix:** cache the static complex and update only the ball, paddle,
-  trail, and flash as dynamic sections (U14.1's section table), instead of
-  `from_scene_sections` every frame. The renderer is not the regression and
-  demo3d stays at 15.19 ms.
+  **Breakout (converted path, cached complex + dynamic section):**
+  the static shell and block layout are built once per layout, keyed on the
+  panel/chart geometry hash; the ball, trail, flash, and paddle are one
+  **dynamic capsule section** (`set_dynamic`), with the ball/trail spheres
+  expressed as zero-length capsules. `Capsule` gained `emission` and the
+  implicit path sets `hit.emission`, so the trail glow is a material field,
+  not a sphere kind. The product path is
+  `--bot --1080p --frames 60`: **median 13.16 ms over 5 runs (12.66–13.66)**,
+  inside the 16.7 gate and matching the ledger's 13.21 median;
+  `--split` **8.88–8.96 ms** for two 960×1080 views; report
+  `sections 2/2 dropped 0`, `dynamic Dynamic`, `capsule_uploads 121`,
+  `panels 0 spheres 0`. Visual check:
+  `out/300_breakout_dynamic_sections.mp4` (frame 60 shows the block grid,
+  ball, fading trail, and paddle) and score 5/50 over 120 frames — gameplay
+  retained. Phase split after the cache: prepare **~1.0 ms** (was 1.6–3.6),
+  upload 0.5–0.8, render submit 0.6–1.6, GPU+read ~7–8. demo3d
+  `--outdoor` **15.04 ms**. **U11: pass.**
 
 ### U12 — Fallback tiers and no-black robustness
 

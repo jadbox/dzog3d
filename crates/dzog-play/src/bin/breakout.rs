@@ -91,6 +91,17 @@ struct BreakoutState {
     samples: Vec<f64>,
     last_report: Option<RenderReport>,
     last_error: Option<String>,
+    // `FieldComplex` holds a `RefCell` frame cache, so it is Send but not
+    // Sync; the Bevy resource needs both. One mutex, no contention (the main
+    // thread is the only writer).
+    cached: std::sync::Mutex<
+        Option<(
+            FieldComplex,
+            rheo_dzog_render::level::LevelFrame,
+            RoomScene,
+        )>,
+    >,
+    cached_key: Option<u64>,
 }
 
 #[derive(Component)]
@@ -180,6 +191,8 @@ fn new_state(options: &Options) -> Result<BreakoutState, String> {
         samples: Vec::new(),
         last_report: None,
         last_error: None,
+        cached: std::sync::Mutex::new(None),
+        cached_key: None,
     })
 }
 
@@ -407,6 +420,7 @@ fn room_scene(game: &Breakout, flash: f32, flash_pos: [f32; 2], trail: &[[f32; 2
             b: [game.paddle_x + PADDLE_W, paddle_y, 19.7],
             radius: 0.18,
             color: [0.2, 0.65, 1.0],
+            emission: 0.0,
         }],
         side_room: None,
         portal: None,
@@ -418,33 +432,95 @@ fn room_scene(game: &Breakout, flash: f32, flash_pos: [f32; 2], trail: &[[f32; 2
     }
 }
 
+fn static_geometry_hash(scene: &RoomScene) -> u64 {
+    let mut hash = 1469598103934665603u64;
+    let mut mix = |value: u64| {
+        hash ^= value;
+        hash = hash.wrapping_mul(1099511628211);
+    };
+    for panel in &scene.panels {
+        for axis in 0..3 {
+            mix(panel.min[axis].to_bits() as u64);
+            mix(panel.max[axis].to_bits() as u64);
+        }
+    }
+    for chart in &scene.field_charts {
+        for axis in 0..3 {
+            mix(chart.min[axis].to_bits() as u64);
+            mix(chart.max[axis].to_bits() as u64);
+        }
+        mix(chart.sources as u64);
+    }
+    mix(scene.panels.len() as u64);
+    mix(scene.field_charts.len() as u64);
+    hash
+}
+
+fn dynamic_capsules(scene: &RoomScene) -> Vec<Capsule> {
+    let mut capsules = scene.capsules.clone();
+    for sphere in &scene.spheres {
+        capsules.push(Capsule {
+            a: sphere.center,
+            b: sphere.center,
+            radius: sphere.radius,
+            color: sphere.material.albedo,
+            emission: sphere.material.emission,
+        });
+    }
+    capsules
+}
+
+fn build_complex(
+    authored: &RoomScene,
+) -> Result<(FieldComplex, rheo_dzog_render::level::LevelFrame, RoomScene), String> {
+    // One structural complex: panels, spheres, and capsules become observed
+    // sections. The scene arrays are authoring input, not a renderer registry.
+    let mut complex = FieldComplex::from_scene_sections(authored, 16.0, 24, GI_DIMS)?;
+    complex.update(authored.camera.position, authored.camera.forward(), 64.0);
+    complex.flush();
+    let level_frame = complex.prepare(authored.camera.position);
+    let observed = complex.observed_geometry_pages(&level_frame);
+    let mut scene = authored.clone();
+    scene.observed = Some(observed);
+    scene.panels.clear();
+    scene.spheres.clear();
+    scene.capsules.clear();
+    Ok((complex, level_frame, scene))
+}
+
 fn render_frame(state: &mut BreakoutState) -> Result<(Vec<u8>, RenderReport), String> {
     let width = state.width;
     let height = state.height;
     let phases = std::env::var("BREAKOUT_PHASES").is_ok();
     let started = Instant::now();
     let authored = room_scene(&state.game, state.flash, state.flash_pos, &state.trail);
-    // One structural complex: panels, spheres, and capsules become observed
-    // sections. The scene arrays are authoring input, not a renderer registry.
-    let mut complex =
-        FieldComplex::from_scene_sections(&authored, 16.0, 24, GI_DIMS)?;
-    complex.update(authored.camera.position, authored.camera.forward(), 64.0);
-    complex.flush();
-    let mut level_frame = complex.prepare(authored.camera.position);
-    let observed = complex.observed_geometry_pages(&level_frame);
-    let mut scene = authored;
-    scene.observed = Some(observed);
-    scene.panels.clear();
-    scene.spheres.clear();
-    scene.capsules.clear();
+    // The static complex is the shell and the block layout; the ball, trail,
+    // flash, and paddle are one dynamic capsule section. Rebuild only when the
+    // static layout changes (a brick removed, the flash chart appears).
+    let key = static_geometry_hash(&authored);
+    if state.cached_key != Some(key) {
+        let mut static_scene = authored.clone();
+        static_scene.spheres.clear();
+        static_scene.capsules.clear();
+        *state.cached.lock().map_err(|_| "breakout cache poisoned")? =
+            Some(build_complex(&static_scene)?);
+        state.cached_key = Some(key);
+    }
+    let dynamic = dynamic_capsules(&authored);
+    let (queue, renderer) = (&state.queue, &mut state.renderer);
+    let mut cached = state.cached.lock().map_err(|_| "breakout cache poisoned")?;
+    let Some((complex, level_frame, scene)) = cached.as_mut() else {
+        return Err("breakout cache missing".into());
+    };
+    scene.lights = authored.lights;
+    scene.field_charts = authored.field_charts;
+    complex.set_dynamic(level_frame, &dynamic);
     level_frame
         .field
         .set_lights(&scene.lights, scene.camera.position);
     let prepared = started.elapsed().as_secs_f64() * 1000.0;
     let upload_start = Instant::now();
-    state
-        .renderer
-        .update_with_frame(&state.queue, &scene, &level_frame.field)?;
+    renderer.update_with_frame(queue, scene, &level_frame.field)?;
     let upload = upload_start.elapsed().as_secs_f64() * 1000.0;
     let render_start = Instant::now();
     let report = state.renderer.render(
@@ -453,7 +529,7 @@ fn render_frame(state: &mut BreakoutState) -> Result<(Vec<u8>, RenderReport), St
         &state.view,
         width,
         height,
-        &scene,
+        scene,
     )?;
     let render = render_start.elapsed().as_secs_f64() * 1000.0;
     if std::env::var("BREAKOUT_NO_READBACK").is_ok() {

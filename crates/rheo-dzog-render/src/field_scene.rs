@@ -1430,6 +1430,7 @@ mod tests {
             b: [0.0, 1.0, 0.0],
             radius: 0.1,
             color: [0.5; 3],
+            emission: 0.0,
         }];
         // First projection establishes the section; the second is stillness.
         let _ = field.update_dynamic(&still);
@@ -1530,6 +1531,7 @@ mod tests {
             b: [0.0, 1.0, 0.0],
             radius: 0.2,
             color: [1.0, 0.5, 0.2],
+            emission: 0.0,
         };
         let mut field = FieldScene::new(4.0, 8).unwrap();
         let first = field.update_dynamic(&[capsule]);
@@ -1563,6 +1565,7 @@ mod tests {
             b: [2.0, 3.0, 3.0],
             radius: 0.2,
             color: [1.0, 0.8, 0.4],
+            emission: 0.0,
         }];
         frame.set_dynamic_capsules(&capsules);
         let section = frame.dynamic.as_ref().expect("dynamic section");

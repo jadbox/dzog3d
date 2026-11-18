@@ -825,6 +825,9 @@ pub struct Capsule {
     pub b: [f32; 3],
     pub radius: f32,
     pub color: [f32; 3],
+    /// Emissive radiance of the boundary; a trail or ball is a section, not a
+    /// separate object kind.
+    pub emission: f32,
 }
 
 /// Structural shadow query: the same panels, capsules, spheres, and optical
@@ -5764,7 +5767,7 @@ impl RoomRenderer {
                 );
                 write_vec4(
                     &mut capsule_bytes[offset + 32..offset + 48],
-                    [capsule.color[0], capsule.color[1], capsule.color[2], 0.0],
+                    [capsule.color[0], capsule.color[1], capsule.color[2], capsule.emission],
                 );
             }
             queue.write_buffer(&self.capsules, 0, &capsule_bytes);
@@ -7868,6 +7871,7 @@ mod occluder_tests {
             b: [1.0, 1.0, 0.0],
             radius: 0.1,
             color: [0.0; 3],
+            emission: 0.0,
         };
         let occluders = RoomOccluders {
             panels: &[],
@@ -7932,6 +7936,7 @@ mod occluder_tests {
             b: [1.0, 0.5, 0.0],
             radius: 0.1,
             color: [0.0; 3],
+            emission: 0.0,
         };
         let mut field = OpticalField::new([-1.0, -1.0, -1.0], [1.0, 1.0, 1.0], [8, 8, 8]).unwrap();
         field

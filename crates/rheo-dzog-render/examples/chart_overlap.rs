@@ -124,18 +124,21 @@ fn scene(charts: Vec<FieldChart>) -> RoomScene {
             b: [0.4, 2.2, 1.4],
             radius: 0.03,
             color: [0.18, 0.19, 0.21],
+            emission: 0.0,
         },
         rheo_dzog_render::room::Capsule {
             a: [0.8, 0.8, 1.4],
             b: [0.8, 2.2, 1.4],
             radius: 0.03,
             color: [0.18, 0.19, 0.21],
+            emission: 0.0,
         },
         rheo_dzog_render::room::Capsule {
             a: [1.2, 0.8, 1.4],
             b: [1.2, 2.2, 1.4],
             radius: 0.03,
             color: [0.18, 0.19, 0.21],
+            emission: 0.0,
         },
     ];
     RoomScene {

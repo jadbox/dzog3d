@@ -450,6 +450,7 @@ fn trace_implicit(
                     hit.n = -rd;
                     hit.kind = 6u;
                     hit.color = capsule.color.rgb;
+                    hit.emission = capsule.color.w;
                 }
             }
         }
@@ -461,6 +462,7 @@ fn trace_implicit(
             hit.n = -rd;
             hit.kind = 6u;
             hit.color = capsule.color.rgb;
+            hit.emission = capsule.color.w;
         }
     }
     return hit;
