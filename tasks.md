@@ -790,27 +790,31 @@ projection, not a free label.
   changing one relation at a time; `--profile` stays the tracking tool.
 - Gate: each change is image-equivalent or better; the frame p95 improves or
   holds; no second active set, solver, or upload path is introduced.
-- Status: **open; baseline measured.** `demo3d --profile --sparse` (240 frames,
-  CPU samples, `out/profile_demo3d.svg`) puts **`Shell::solve` at 49.5%**,
-  **`RoomRenderer::update_inner` at 40.0%** (of which `build_field_index`
-  **13.2%** and `build_gi_support` **10.0%**), with per-frame phases
-  **step 2.172 ms / prepare 0.221 ms / upload 2.420 ms**. `demo3d --audit
-  --sparse` frame p95 is **16.54 ms at 1280×720** after the dynamic page tree;
-  the 1080p outdoor production view is **15.31 ms**. Ordered candidates, each
-  low risk and independently measurable:
-  1. **Cache the static field-index upload.** `build_field_index` rebuilds and
-     re-uploads a 32×16×32 texture every frame; key it on the chart bounds,
-     priority, selected set, and room bounds (hash), upload only on change.
-  2. **Cache the optics/scatter support upload.** `build_gi_support` runs twice
-     per frame for the same static room; reuse the same hash relation as the
-     GI support mask (which is already cached).
-  3. **Solver budget.** `Shell::solve` early-exits on the membrane residual;
-     measure the average sweeps actually used per step and lower the cap only
-     if the settle fixture and the tear still pass. The 48×42 section is the
-     cost driver; do not raise the grid further without this.
-  4. **Dynamic refit cost.** The page tree rebuild costs 0.55 ms per refit in
-     the `dynamic_mesh` fixture; cache node topology and refit bounds while the
-     triangle count/topology is unchanged.
+- Status: **items 1–2 done; 3–4 open.** `demo3d --profile --sparse`
+  (240 frames, CPU samples, `out/profile_demo3d.svg`) now puts
+  **`Shell::solve` at 64.6%**, **`update_inner` at 22.0%**
+  (`build_dynamic_node` 7.8%), with **step 2.024 ms / prepare 0.207 ms /
+  upload 1.441 ms** per frame. The static uploads were the first pass:
+  - **Field index**: a hash over the room bounds, chart bounds, and the
+    selected order keys the 32×16×32 index texture; it uploads only when the
+    active chart set or the room changes.
+  - **Optics/scatter support**: a hash over the room, sectors, portals
+    (including openness/axis), side room, legacy portal, the two support dims,
+    and the support/aperture options keys both support textures.
+  Upload fell **2.420 → 1.441 ms** per frame (-41%) and
+  `build_field_index`/`build_gi_support` left the sample top. Image equality:
+  `--outdoor --sparse` A/B counters are the same relation as before
+  (sky **887415** vs 887412, door **880745**, frame_ab **83164**,
+  medium_effect **222155**), 126 renderer tests pass, and the `dynamic_mesh`
+  fixture still refits incrementally with `Inferred` provenance. Audited frame
+  p95 **16.56 ms** at 1280×720; 1080p outdoor **15.76 ms** (noise-bound).
+  Remaining low-risk candidates:
+  1. **Solver budget.** `Shell::solve` is now the cost driver; measure the
+     average sweeps per step and lower the cap only if the settle fixture and
+     the tear still pass. Do not raise the 48×42 grid without this.
+  2. **Dynamic refit topology.** `build_dynamic_node` runs on every generation;
+     cache the ordered topology and refit bounds while the triangle count is
+     unchanged.
   Measure with `--profile` (functions) and `--audit`/`--outdoor` (p95); a
   change that moves samples or pixels is not a pass.
 

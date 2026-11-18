@@ -621,6 +621,15 @@ pub fn build_gi_support(spec: SupportSpec<'_>) -> (Vec<u8>, [usize; 3]) {
 /// Pack the 3³ support relation into one `u32` per cell: bits 0..26 are the
 /// active neighbours in `(dz+1)*9 + (dy+1)*3 + (dx+1)` order; bit 27 is the
 /// current cell. This is the one-field support graph the cascade reads.
+fn hash_mix(hash: &mut u64, value: u64) {
+    *hash ^= value;
+    *hash = hash.wrapping_mul(1099511628211);
+}
+
+fn hash_f32(hash: &mut u64, value: f32) {
+    hash_mix(hash, u64::from(value.to_bits()));
+}
+
 pub fn build_gi_support_mask(support: &[u8], dims: [usize; 3]) -> Vec<u32> {
     let mut mask = vec![0u32; support.len()];
     for z in 0..dims[2] {
@@ -2261,6 +2270,10 @@ pub struct RoomRenderer {
     fxaa_uniform: wgpu::Buffer,
     fxaa_bind: Option<wgpu::BindGroup>,
     scene_size: [u32; 2],
+    /// Hash of the static optics/scatter support relation.
+    support_upload_hash: u64,
+    /// Hash of the chart-index relation.
+    field_index_hash: u64,
     format: wgpu::TextureFormat,
 }
 
@@ -4540,6 +4553,8 @@ impl RoomRenderer {
             fxaa_uniform,
             fxaa_bind: None,
             scene_size: [0, 0],
+            support_upload_hash: 0,
+            field_index_hash: 0,
             format,
         };
         let default_scene = RoomScene {
@@ -5156,66 +5171,97 @@ impl RoomRenderer {
             );
             self.support_mask_hash = support_hash;
         }
-        let (scatter_support_bytes, _) = build_gi_support(SupportSpec {
-            room_min: scene.room_min,
-            room_max: scene.room_max,
-            sectors: &scene.sectors,
-            portals: &scene.portals,
-            side_room: scene.side_room,
-            legacy_portal: scene.portal,
-            dims: self.scatter_dims,
-            enabled: scene.options.gi_support,
-            aperture: scene.options.gi_aperture,
-        });
-        let (optics_support_bytes, _) = build_gi_support(SupportSpec {
-            room_min: scene.room_min,
-            room_max: scene.room_max,
-            sectors: &scene.sectors,
-            portals: &scene.portals,
-            side_room: scene.side_room,
-            legacy_portal: scene.portal,
-            dims: self.optics_dims,
-            enabled: scene.options.gi_support,
-            aperture: scene.options.gi_aperture,
-        });
-        queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: &self.optics_support,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            &optics_support_bytes,
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(self.optics_dims[0] as u32),
-                rows_per_image: Some(self.optics_dims[1] as u32),
-            },
-            wgpu::Extent3d {
-                width: self.optics_dims[0] as u32,
-                height: self.optics_dims[1] as u32,
-                depth_or_array_layers: self.optics_dims[2] as u32,
-            },
-        );
-        queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: &self.scatter_support,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            &scatter_support_bytes,
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(self.scatter_dims[0] as u32),
-                rows_per_image: Some(self.scatter_dims[1] as u32),
-            },
-            wgpu::Extent3d {
-                width: self.scatter_dims[0] as u32,
-                height: self.scatter_dims[1] as u32,
-                depth_or_array_layers: self.scatter_dims[2] as u32,
-            },
-        );
+        // The support texture is a static relation of the room and the portal
+        // state; rebuild and upload only when that relation changes.
+        let mut support_upload_hash = 1469598103934665603u64;
+        for value in scene.room_min.iter().chain(scene.room_max.iter()) {
+            hash_f32(&mut support_upload_hash, *value);
+        }
+        for (min, max) in &scene.sectors {
+            for value in min.iter().chain(max.iter()) {
+                hash_f32(&mut support_upload_hash, *value);
+            }
+        }
+        for portal in &scene.portals {
+            for value in portal.min.iter().chain(portal.max.iter()) {
+                hash_f32(&mut support_upload_hash, *value);
+            }
+            hash_f32(&mut support_upload_hash, portal.openness);
+            hash_mix(&mut support_upload_hash, portal.axis as u32 as u64);
+        }
+        for bounds in [scene.side_room, scene.portal].into_iter().flatten() {
+            for value in bounds.0.iter().chain(bounds.1.iter()) {
+                hash_f32(&mut support_upload_hash, *value);
+            }
+        }
+        for value in self.optics_dims.iter().chain(self.scatter_dims.iter()) {
+            hash_mix(&mut support_upload_hash, *value as u64);
+        }
+        hash_mix(&mut support_upload_hash, u64::from(scene.options.gi_support));
+        hash_mix(&mut support_upload_hash, u64::from(scene.options.gi_aperture));
+        if support_upload_hash != self.support_upload_hash {
+            let (scatter_support_bytes, _) = build_gi_support(SupportSpec {
+                room_min: scene.room_min,
+                room_max: scene.room_max,
+                sectors: &scene.sectors,
+                portals: &scene.portals,
+                side_room: scene.side_room,
+                legacy_portal: scene.portal,
+                dims: self.scatter_dims,
+                enabled: scene.options.gi_support,
+                aperture: scene.options.gi_aperture,
+            });
+            let (optics_support_bytes, _) = build_gi_support(SupportSpec {
+                room_min: scene.room_min,
+                room_max: scene.room_max,
+                sectors: &scene.sectors,
+                portals: &scene.portals,
+                side_room: scene.side_room,
+                legacy_portal: scene.portal,
+                dims: self.optics_dims,
+                enabled: scene.options.gi_support,
+                aperture: scene.options.gi_aperture,
+            });
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &self.optics_support,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &optics_support_bytes,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(self.optics_dims[0] as u32),
+                    rows_per_image: Some(self.optics_dims[1] as u32),
+                },
+                wgpu::Extent3d {
+                    width: self.optics_dims[0] as u32,
+                    height: self.optics_dims[1] as u32,
+                    depth_or_array_layers: self.optics_dims[2] as u32,
+                },
+            );
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &self.scatter_support,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &scatter_support_bytes,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(self.scatter_dims[0] as u32),
+                    rows_per_image: Some(self.scatter_dims[1] as u32),
+                },
+                wgpu::Extent3d {
+                    width: self.scatter_dims[0] as u32,
+                    height: self.scatter_dims[1] as u32,
+                    depth_or_array_layers: self.scatter_dims[2] as u32,
+                },
+            );
+            self.support_upload_hash = support_upload_hash;
+        }
         for sphere in &scene.spheres {
             sphere.validate()?;
         }
@@ -5427,32 +5473,50 @@ impl RoomRenderer {
         }
         queue.write_buffer(&self.field_charts, 0, &field_bytes);
 
-        let field_index_bytes = build_field_index(
-            &scene.field_charts,
-            &selected,
-            scene.room_min,
-            scene.room_max,
-        );
-        let index_dims = FIELD_INDEX_DIMS;
-        queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: &self.field_index,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            &field_index_bytes,
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(index_dims[0] as u32 * 2),
-                rows_per_image: Some(index_dims[1] as u32),
-            },
-            wgpu::Extent3d {
-                width: index_dims[0] as u32,
-                height: index_dims[1] as u32,
-                depth_or_array_layers: index_dims[2] as u32,
-            },
-        );
+        // The chart index is a relation of the chart bounds and the selected
+        // set; it changes when the active chart set or the room does, not
+        // every frame.
+        let mut field_index_hash = 1469598103934665603u64;
+        for value in scene.room_min.iter().chain(scene.room_max.iter()) {
+            hash_f32(&mut field_index_hash, *value);
+        }
+        for chart in &scene.field_charts {
+            for value in chart.min.iter().chain(chart.max.iter()) {
+                hash_f32(&mut field_index_hash, *value);
+            }
+        }
+        for index in &selected {
+            hash_mix(&mut field_index_hash, *index as u64);
+        }
+        if field_index_hash != self.field_index_hash {
+            let field_index_bytes = build_field_index(
+                &scene.field_charts,
+                &selected,
+                scene.room_min,
+                scene.room_max,
+            );
+            let index_dims = FIELD_INDEX_DIMS;
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &self.field_index,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &field_index_bytes,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(index_dims[0] as u32 * 2),
+                    rows_per_image: Some(index_dims[1] as u32),
+                },
+                wgpu::Extent3d {
+                    width: index_dims[0] as u32,
+                    height: index_dims[1] as u32,
+                    depth_or_array_layers: index_dims[2] as u32,
+                },
+            );
+            self.field_index_hash = field_index_hash;
+        }
 
         let write_brick =
             |texture: &wgpu::Texture, start: [usize; 3], end: [usize; 3], bytes: &[u8]| {
