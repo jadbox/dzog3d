@@ -919,7 +919,20 @@ projection, not a free label.
   segment test. Expected shadow cost ~0.5–1 ms against the 8 ms trace. This is
   a multi-hour pipeline/binding change with its own quality gate (resolution,
   bias, contact, capsule coverage), not a constant; U13 remains partial until
-  it lands. **Invalidation rule (no hacks):** an atlas is admissible only if it
+  it lands. **Attempted and reverted (recorded loser):** a 96-face depth-cube
+  atlas (16 lights × 6, observed triangles drawn from the storage buffer,
+  dynamic offsets, keyed re-render) was implemented and measured. 64² faces:
+  cloth **20.72 ms** (room 19.98, section 0.73); 128²: cloth **21.65 ms** (room
+  20.65). Performance improved, but the image regressed: large false-occlusion
+  patches and a dark band on the ceiling — the cube-face registration between
+  the raster view bases and `textureSampleCompareLevel`'s face/uv convention is
+  wrong, not a resolution or bias problem (128² and a 5× bias did not fix it).
+  Reverted rather than ship the regression. Next step is a **cube-face
+  registration fixture**: render one face of a known wall/light pair, read the
+  depth buffer back, and assert the projected corner depths before touching
+  shading. The atlas also needs the per-light slot to follow the frame light
+  order and the comparison reference to use the same far plane; both are
+  specified but unverified. **Invalidation rule (no hacks):** an atlas is admissible only if it
   is keyed on the same occluder relation as the existing visibility dispatch
   (template kind/flags/bounds, instance ranges, capsule geometry, light
   geometry) and therefore re-renders whenever an object moves or is impacted;
