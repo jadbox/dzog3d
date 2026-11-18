@@ -40,6 +40,9 @@ pub const MAX_FIELD_CHARTS: usize = 16;
 pub const MAX_OBSERVED_TEXTURES: usize = 256;
 pub const OBSERVED_TEXTURE_SIZE: usize = 128;
 pub const OBSERVED_ATLAS_TILES: usize = 16;
+/// Upper bound on the material -> tile map the shader can index. A level with
+/// more materials than this falls back to mean colour above the bound.
+pub const MAX_MATERIAL_INDICES: usize = 4096;
 pub const OBSERVED_ATLAS_SIZE: usize = OBSERVED_TEXTURE_SIZE * OBSERVED_ATLAS_TILES;
 // 176 B/triangle with three f32 corner normals; the device storage-binding
 // limit is 128 MiB, so 762k is the ceiling. Keep headroom above 500k.
@@ -1392,6 +1395,11 @@ pub struct ObservedGeometry {
     /// Empty means the single global BVH is used.
     pub page_roots: Vec<u32>,
     pub page_tri_base: Vec<u32>,
+    /// Triangle count of each active page, parallel to `page_tri_base`.
+    pub page_tri_count: Vec<u32>,
+    /// True for a page whose state is Resident; false for a labelled fallback
+    /// (stale or pending). Texture residency is stratified by this.
+    pub page_resident: Vec<bool>,
     /// True when the first page root is the always-resident base section.
     pub base_page: bool,
     pub generation: u64,
@@ -1400,6 +1408,9 @@ pub struct ObservedGeometry {
     pub geometry_generation: u64,
     pub textures: std::sync::Arc<Vec<ObservedTexture>>,
     pub texture_hash: u64,
+    /// Material -> texture index into `textures`; -1 means no diffuse texture.
+    /// The renderer maps a texture index to a resident atlas tile per frame.
+    pub material_textures: std::sync::Arc<Vec<i32>>,
     pub synthetic: std::sync::Arc<Vec<SyntheticMaterial>>,
 }
 
@@ -1559,6 +1570,9 @@ pub struct RenderReport {
     pub section_dropped: usize,
     pub gi_dropped_bricks: usize,
     pub materials_dropped: usize,
+    /// Atlas tiles holding a texture this frame, and cumulative evictions.
+    pub textures_active: usize,
+    pub textures_evicted: usize,
     pub capsule_uploads: u64,
     pub dynamic_stability: SectionStability,
     pub panels: usize,
@@ -1896,6 +1910,14 @@ pub fn audit_frame(
     }
     if report.materials_dropped != 0 {
         issues.push(format!("{0} materials dropped", report.materials_dropped));
+    }
+    if let Some(observed) = &scene.observed
+        && observed.material_textures.len() > MAX_MATERIAL_INDICES
+    {
+        issues.push(format!(
+            "material table {} exceeds the shader's tile map of {MAX_MATERIAL_INDICES}",
+            observed.material_textures.len()
+        ));
     }
     match &frame.probes {
         Some(probes) => {
@@ -2322,9 +2344,22 @@ pub struct RoomRenderer {
     observed_node_cap: usize,
     observed_page_roots: wgpu::Buffer,
     observed_textures: wgpu::Texture,
+    material_tiles: wgpu::Buffer,
     synthetic_materials: wgpu::Buffer,
     observed_texture_hash: u64,
     observed_texture_count: usize,
+    /// Material -> texture index from the observed scene (rebuilt on change).
+    observed_material_textures: Vec<i32>,
+    /// Texture index -> resident atlas tile; the frame's residency relation.
+    texture_tile: std::collections::BTreeMap<i32, u32>,
+    /// Tile -> texture index, -1 when free.
+    tile_texture: Vec<i32>,
+    tile_stamp: Vec<u64>,
+    tile_clock: u64,
+    material_tile_map: Vec<u32>,
+    textures_active: usize,
+    textures_evicted: usize,
+    textures_uploaded: usize,
     caustic_tex: wgpu::Texture,
     caustic_params: wgpu::Buffer,
     gi_support_mask: wgpu::Texture,
@@ -2697,6 +2732,7 @@ impl RoomRenderer {
                         multisampled: false,
                     },
                 ),
+                entry(34, storage(true)),
                 entry(36, storage(true)),
                 entry(37, storage(true)),
                 entry(
@@ -3647,6 +3683,12 @@ impl RoomRenderer {
         });
         let observed_texture_view =
             observed_textures.create_view(&wgpu::TextureViewDescriptor::default());
+        let material_tiles = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("dzog room material tile map"),
+            size: (MAX_MATERIAL_INDICES * std::mem::size_of::<u32>()) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let synthetic_materials = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("dzog room synthetic materials"),
             size: 16384,
@@ -4138,6 +4180,10 @@ impl RoomRenderer {
                     resource: observed_page_roots.as_entire_binding(),
                 },
                 wgpu::BindGroupEntry {
+                    binding: 34,
+                    resource: material_tiles.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
                     binding: 45,
                     resource: synthetic_materials.as_entire_binding(),
                 },
@@ -4609,12 +4655,22 @@ impl RoomRenderer {
             observed_node_cap: MAX_OBSERVED_NODES,
             observed_page_roots,
             observed_textures,
+            material_tiles,
             synthetic_materials,
             observed_texture_hash: 0,
             observed_lightmap_hash: 0,
             gi_albedo_hash: 0,
             gi_albedo_cache: Vec::new(),
             observed_texture_count: 0,
+            observed_material_textures: Vec::new(),
+            texture_tile: std::collections::BTreeMap::new(),
+            tile_texture: Vec::new(),
+            tile_stamp: Vec::new(),
+            tile_clock: 0,
+            material_tile_map: Vec::new(),
+            textures_active: 0,
+            textures_evicted: 0,
+            textures_uploaded: 0,
             caustic_tex,
             caustic_params,
             gi_support_mask,
@@ -4787,6 +4843,21 @@ impl RoomRenderer {
     }
 
     /// Synthetic material slots evicted by the material residency pool.
+    /// Atlas tiles resident this frame.
+    pub fn textures_active(&self) -> usize {
+        self.textures_active
+    }
+
+    /// Cumulative tile evictions since the observed texture set changed.
+    pub fn textures_evicted(&self) -> usize {
+        self.textures_evicted
+    }
+
+    /// Cumulative tile uploads since the observed texture set changed.
+    pub fn textures_uploaded(&self) -> usize {
+        self.textures_uploaded
+    }
+
     pub fn materials_dropped(&self) -> usize {
         self.materials_dropped
     }
@@ -4954,6 +5025,162 @@ impl RoomRenderer {
 
     /// Consume the one active set prepared by `FieldScene`; the renderer does
     /// not rebuild a second support, brick table, or chart selection.
+    /// Resolve material -> atlas tile for this frame.
+    ///
+    /// A textured material keeps its tile while its texture stays in the
+    /// active set, so steady frames upload nothing. When the active set names
+    /// more textures than the atlas holds, the least recently used texture
+    /// that is no longer active loses its tile. Eviction rewrites the frame's
+    /// map only; no page geometry is re-encoded. A material whose texture has
+    /// no resident tile falls back to mean colour in the shader.
+    fn assign_texture_tiles(&mut self, queue: &wgpu::Queue, observed: &ObservedGeometry) {
+        let capacity = OBSERVED_ATLAS_TILES * OBSERVED_ATLAS_TILES;
+        if observed.texture_hash != self.observed_texture_hash {
+            self.observed_texture_hash = observed.texture_hash;
+            self.observed_texture_count = observed.textures.len();
+            self.texture_tile.clear();
+            self.tile_texture = vec![-1; capacity];
+            self.tile_stamp = vec![0; capacity];
+            self.tile_clock = 0;
+            self.textures_evicted = 0;
+            self.textures_uploaded = 0;
+            self.material_tile_map.clear();
+            self.observed_material_textures.clear();
+        }
+        let materials = observed.material_textures.as_slice();
+        if self.observed_material_textures.as_slice() != materials {
+            self.observed_material_textures = materials.to_vec();
+            self.material_tile_map.clear();
+        }
+        let texture_count = observed.textures.len();
+        // Higher priority wins a tile: 2 = named by a resident page, 1 = only
+        // by a labelled fallback (stale/pending), 0 = not in the frame. The
+        // page path keeps every page's triangles in one static buffer, so scan
+        // just the ranges named by the active page roots.
+        let mut priority = vec![0u8; texture_count];
+        if texture_count > capacity {
+            let ranges: Vec<(usize, usize, u8)> = if observed.page_tri_base.is_empty() {
+                vec![(0, observed.triangles.len(), 2)]
+            } else {
+                observed
+                    .page_tri_base
+                    .iter()
+                    .zip(observed.page_tri_count.iter())
+                    .enumerate()
+                    .map(|(index, (base, count))| {
+                        let start = *base as usize;
+                        let end = (start + *count as usize).min(observed.triangles.len());
+                        let priority = if observed
+                            .page_resident
+                            .get(index)
+                            .copied()
+                            .unwrap_or(true)
+                        {
+                            2
+                        } else {
+                            1
+                        };
+                        (start, end, priority)
+                    })
+                    .collect()
+            };
+            for (start, end, value) in ranges {
+                for triangle in &observed.triangles[start..end] {
+                    let material = triangle.normal[3];
+                    if material < 0.0 {
+                        continue;
+                    }
+                    if let Some(texture) = materials.get(material as usize)
+                        && *texture >= 0
+                        && (*texture as usize) < texture_count
+                    {
+                        let slot = &mut priority[*texture as usize];
+                        *slot = (*slot).max(value);
+                    }
+                }
+            }
+        } else {
+            priority.fill(2);
+        }
+        let size = OBSERVED_TEXTURE_SIZE as u32;
+        let tiles = OBSERVED_ATLAS_TILES as u32;
+        let mut dirty: Vec<(u32, usize)> = Vec::new();
+        for level in [2u8, 1u8] {
+            for (texture, value) in priority.iter().copied().enumerate() {
+                if value != level {
+                    continue;
+                }
+                if let Some(tile) = self.texture_tile.get(&(texture as i32)).copied() {
+                    self.tile_stamp[tile as usize] = self.tile_clock;
+                    self.tile_clock += 1;
+                    continue;
+                }
+                let victim = (0..capacity)
+                    .filter(|tile| {
+                        let resident = self.tile_texture[*tile];
+                        resident < 0 || priority[resident as usize] < level
+                    })
+                    .min_by_key(|tile| self.tile_stamp[*tile]);
+                let Some(tile) = victim else {
+                    // Every tile is held by a texture at least as important;
+                    // any further textures fall back to mean colour.
+                    break;
+                };
+                if self.tile_texture[tile] >= 0 {
+                    self.texture_tile.remove(&self.tile_texture[tile]);
+                    self.textures_evicted += 1;
+                }
+                self.tile_texture[tile] = texture as i32;
+                self.tile_stamp[tile] = self.tile_clock;
+                self.tile_clock += 1;
+                self.texture_tile.insert(texture as i32, tile as u32);
+                dirty.push((tile as u32, texture));
+            }
+        }
+        for (tile, texture) in dirty {
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &self.observed_textures,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d {
+                        x: (tile % tiles) * size,
+                        y: (tile / tiles) * size,
+                        z: 0,
+                    },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &observed.textures[texture].rgba,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(size * 4),
+                    rows_per_image: Some(size),
+                },
+                wgpu::Extent3d {
+                    width: size,
+                    height: size,
+                    depth_or_array_layers: 1,
+                },
+            );
+            self.textures_uploaded += 1;
+        }
+        self.textures_active = self
+            .tile_texture
+            .iter()
+            .filter(|texture| **texture >= 0)
+            .count();
+        let limit = materials.len().min(MAX_MATERIAL_INDICES);
+        let mut map = vec![0xFFFF_FFFFu32; limit];
+        for (material, texture) in materials.iter().take(limit).enumerate() {
+            if let Some(tile) = self.texture_tile.get(texture).copied() {
+                map[material] = tile;
+            }
+        }
+        if self.material_tile_map != map {
+            queue.write_buffer(&self.material_tiles, 0, bytemuck::cast_slice(&map));
+            self.material_tile_map = map;
+        }
+    }
+
     pub fn update_with_frame(
         &mut self,
         queue: &wgpu::Queue,
@@ -6121,37 +6348,7 @@ impl RoomRenderer {
                 self.observed_lightmap_hash = lightmap_hash;
             }
             self.observed_lightmap_count = observed.lightmaps.len();
-            if observed.texture_hash != self.observed_texture_hash {
-                let size = OBSERVED_TEXTURE_SIZE as u32;
-                for (slot, texture) in observed.textures.iter().enumerate() {
-                    let tiles = OBSERVED_ATLAS_TILES as u32;
-                    queue.write_texture(
-                        wgpu::TexelCopyTextureInfo {
-                            texture: &self.observed_textures,
-                            mip_level: 0,
-                            origin: wgpu::Origin3d {
-                                x: (slot as u32 % tiles) * size,
-                                y: (slot as u32 / tiles) * size,
-                                z: 0,
-                            },
-                            aspect: wgpu::TextureAspect::All,
-                        },
-                        &texture.rgba,
-                        wgpu::TexelCopyBufferLayout {
-                            offset: 0,
-                            bytes_per_row: Some(size * 4),
-                            rows_per_image: Some(size),
-                        },
-                        wgpu::Extent3d {
-                            width: size,
-                            height: size,
-                            depth_or_array_layers: 1,
-                        },
-                    );
-                }
-                self.observed_texture_hash = observed.texture_hash;
-                self.observed_texture_count = observed.textures.len();
-            }
+            self.assign_texture_tiles(queue, observed);
             let synthetic = frame
                 .filter(|frame| frame.materials_active)
                 .map(|frame| frame.materials.as_slice())
@@ -6828,6 +7025,8 @@ impl RoomRenderer {
             section_dropped: self.section_dropped,
             gi_dropped_bricks: self.gi_brick_stats.dropped_bricks,
             materials_dropped: self.materials_dropped,
+            textures_active: self.textures_active,
+            textures_evicted: self.textures_evicted,
             capsule_uploads: self.capsule_uploads,
             dynamic_stability: self.dynamic_stability,
             panels: scene.panels.len().min(MAX_PANELS),

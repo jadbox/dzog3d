@@ -237,6 +237,7 @@ struct SynthMaterial {
 @group(0) @binding(30) var<uniform> page_table: PageTable;
 @group(0) @binding(32) var gi_coarse_tex: texture_3d<f32>;
 @group(0) @binding(33) var gi_coarse_storage: texture_storage_3d<rgba8unorm, write>;
+@group(0) @binding(34) var<storage, read> material_tiles: array<u32>;
 @group(0) @binding(36) var<storage, read> observed_tris: array<ObservedTri>;
 @group(0) @binding(37) var<storage, read> observed_nodes: array<ObservedNode>;
 @group(0) @binding(38) var observed_lightmaps: texture_2d_array<f32>;
@@ -381,6 +382,8 @@ fn observed_intersect(hit_in: Hit, tri: ObservedTri, ro: vec3<f32>, rd: vec3<f32
     if (tri.p2.w >= 0.0) {
         hit.page = u32(tri.p2.w);
     }
+    // `tex` carries the observed material index; `material_tiles` resolves it
+    // to a resident atlas tile, so eviction rewrites only that map.
     hit.tex = 0xFFFFFFFFu;
     hit.synth = 0xFFFFFFFFu;
     if (tri.normal.w >= 0.0) {
@@ -1936,16 +1939,21 @@ fn surface_split(hit: Hit) -> Shade {
                 hit.p,
                 normal,
             );
-        } else if (hit.tex < 256u) {
-            let tile = vec2<f32>(
-                f32(hit.tex % 16u),
-                f32(hit.tex / 16u),
-            );
-            let inset = (fract(hit.tex_uv) * 126.0 + 1.0) / 128.0;
-            let atlas_uv = (tile + inset) / 16.0;
-            albedo = textureSampleLevel(observed_textures, samp, atlas_uv, 0.0).rgb * light;
         } else {
-            albedo = hit.color * light;
+            // No resident tile (material has no texture, or its page left the
+            // active texture budget) falls back to mean colour.
+            if (hit.tex < 4096u && material_tiles[hit.tex] < 256u) {
+                let atlas_tile = material_tiles[hit.tex];
+                let tile = vec2<f32>(
+                    f32(atlas_tile % 16u),
+                    f32(atlas_tile / 16u),
+                );
+                let inset = (fract(hit.tex_uv) * 126.0 + 1.0) / 128.0;
+                let atlas_uv = (tile + inset) / 16.0;
+                albedo = textureSampleLevel(observed_textures, samp, atlas_uv, 0.0).rgb * light;
+            } else {
+                albedo = hit.color * light;
+            }
         }
         if (hit.water > 0.5) {
             albedo = mix(albedo, vec3<f32>(0.03, 0.10, 0.14), 0.55);

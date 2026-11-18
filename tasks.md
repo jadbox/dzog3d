@@ -192,47 +192,42 @@ U9. See the archive's §1.1 for the T3.8–T3.34 status.
   without a fixed 15/32 cap.
 - Gate: demo3d/observed scene with many lights and material pages at 1080p;
   no per-game material branch; streamed base/provenance labels correct.
-- Status: partial. Observed diffuse textures stream through the same page
-  set: 107 Q2 textures are resampled into one 4096² atlas (16×16 tiles of
-  256²), each material carries a slot, and the shader samples the texture
-  with the interpolated Q2 UV. Mean colour remains the fallback for materials
-  without a texture or coarse pages. Lightmaps already stream by page. Test:
-  slot + normalized-UV mapping. The room optical medium is a `PreparedFrame`
-  section with `Observed`/`Inferred` provenance, active page keys, and
-  page-aligned cell bricks; the renderer uploads only active bricks. The
-  synthetic material section (including the observed glass medium) is now
-  carried by the frame (`PreparedFrame::set_materials` from the complex).
-  demo3d has **82** synthetic materials; the shader/table bound is **256**
-  entries (16 KB uniform; `materials_dropped` 0) and the frame's
-  `materials_active` section is the one streamed base.
-  **Measured section streaming:** the new test
-  `material_and_light_sections_stream_in_the_active_set` builds **300 lights**
-  and **200 materials** on one frame: **256 lights active / 44 stale** with
-  provenance, `active.lights` 256, and all **200** materials in the frame
-  section (`active.materials` 200, table ≤256). demo3d at 1080p: **15.20–15.42
-  ms** with 16 lights, 82 materials, 16 charts, `materials_dropped` 0, no
-  per-game material branch. Observed diffuse textures: 107 resampled into one
-  4096² atlas, uploaded only on a content-hash change; lightmaps stream by
-  page; the medium streams by `ActiveSet.optics` bricks.
-  **Light probes are now a frame section:** `PreparedFrame.probes`
-  (`ProbeSection { pages, bricks, provenance }`) is the active brick cluster
-  with the page keys that carry it, `Inferred`, and the frame audit rejects a
-  probe section whose bricks differ from `active.bricks`, whose provenance is
-  not `Inferred`, or whose pages are not active. Test:
-  `probes_are_a_projection_of_the_active_set`. **Still open:** a
-  texture/LOD page budget for the 256-tile atlas. Two shapes were evaluated:
-  1. The literal per-page re-encode (texture hash → tile, LRU, re-upload the
-     pages whose triangles name an evicted slot). Correct but stateful across
-     the level and renderer and multi-file.
-  2. **Preferred:** stop encoding atlas *slots* in triangles (`normal.w >= 0`)
-     and encode the **material index** instead; a per-frame
-     `material → tile` uniform (256 u32) maps to the atlas. Eviction then
-     rewrites only that map — no page re-encode — and a material without a
-     resident tile falls back to mean colour. Observed and synthetic
-     materials must then share one material-index namespace (the U7 direction),
-     which is the clean "one material section" outcome.
-  Neither is implemented; the atlas still uploads all textures on a content
-  hash. U6 remains partial on this one item.
+- Status: **pass.** Appearance is a projection of the one active set.
+  Observed triangles encode the **material index**, not an atlas slot
+  (`ObservedTriangle.normal.w`); `ObservedGeometry.material_textures` is the
+  material -> texture relation, and a per-frame `material -> tile` storage map
+  (`material_tiles`, 4096 entries) resolves the 4096² atlas at shading time.
+  The renderer owns the tile relation: a texture keeps its tile while its page
+  stays active, and when the active set names more textures than the 256-tile
+  atlas the least recently used texture loses its tile. Tile priority follows
+  **page residency**: textures named by `Resident` pages outrank textures
+  named only by a `Stale`/`Unknown` fallback page (`ObservedGeometry.page_resident`),
+  so moving the camera hands tiles from stale pages to resident ones. Eviction
+  rewrites only the map and uploads the evicted tile pixels; **no page is
+  re-encoded** (geometry generation is unchanged). A material whose texture
+  has no resident tile falls back to mean colour in the shader.
+  **Fixture `texture_pages`** (permanent): 2 walls, **320 distinct observed
+  textures**, atlas **256 tiles**, 1920×1080. Left view: 2 active pages,
+  160 textures, center pixel `[254,0,255]`; right view: 4 page roots (2
+  resident + 2 stale), **64 evictions**, **320 cumulative tile uploads**,
+  **256 active tiles**, center pixel `[254,255,0]` (a different texture, not
+  mean colour). Steady p95 **2.84 ms left / 2.99 ms right**; both images are
+  lit. The audit rejects a material table beyond the map's 4096 entries.
+  **Lights/materials:** `material_and_light_sections_stream_in_the_active_set`
+  builds **300 lights** and **200 materials** on one frame: **256 active /
+  44 stale** lights with provenance and all 200 materials in the frame
+  section (`active.materials` 200, table ≤256). **Probes** are the frame's
+  `ProbeSection { pages, bricks, provenance }` — `Inferred`, bricks equal to
+  `active.bricks`, pages ⊆ `active.pages`, checked by the frame audit
+  (`probes_are_a_projection_of_the_active_set`). **Lightmaps** stream by page;
+  the optical medium streams by `ActiveSet.optics` bricks.
+  **1080p scene:** `demo3d --outdoor` p95 **15.72 ms**, 75 materials,
+  `materials_dropped` 0, 16 lights, no per-game material branch (recorded
+  range 15.20–15.42; the indoor `--bench` scatter+FXAA stress is 26.47 ms).
+  `combined_gate` unchanged (70,504 triangles, parity mean 0.9350), `page_scale`
+  p95 6.62 ms. Test
+  `observed_triangles_carry_material_index_and_normalized_uvs` pins the
+  encoding; `rebase_moves_the_occupied_set_with_the_keys` pins page keys.
 
 ### U7 — One `MaterialSection`: light/matter boundary projections
 

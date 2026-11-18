@@ -698,7 +698,7 @@ is the authoritative statement; the projection table is §14.3.
 
 The renderer has two layers:
 
-1. **Base appearance**: the existing RheoRay card/surfel resolve at the native chart/record resolution, using observed textures and provenance. This is the only source of base colour.
+1. **Base appearance**: the existing RheoRay card/surfel resolve at the native chart/record resolution, using observed textures and provenance. This is the only source of base colour. Textures are a **projection of the active set**: triangles carry a material index, a per-frame `material -> atlas tile` map resolves residence, and tile priority follows page residency (`Resident` before `Stale`/`Unknown`). Eviction rewrites the map and uploads the tile only; it never re-encodes page geometry. A material without a resident tile falls back to its observed mean colour.
 2. **Field shading**: a deferred pass at 1080p that samples the field at the world position of each visible surface and modulates the base.
 
 Field shading may add:

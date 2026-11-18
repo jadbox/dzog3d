@@ -14,7 +14,7 @@ use crate::field_scene::{FieldScene, PreparedFrame};
 use crate::pages::PageLod;
 use crate::q2::{LevelMaterial, LevelTriangle, Q2Level};
 use crate::room::{
-    GiBrickStats, MAX_OBSERVED_LIGHTMAPS, MAX_OBSERVED_NODES, MAX_OBSERVED_TEXTURES,
+    GiBrickStats, MAX_OBSERVED_LIGHTMAPS, MAX_OBSERVED_NODES,
     MAX_OBSERVED_TRIS, OBSERVED_TEXTURE_SIZE, ObservedGeometry, ObservedNode, ObservedTexture,
     ObservedTriangle, build_gi_brick_table,
 };
@@ -312,9 +312,10 @@ impl FieldComplex {
             if texture.width == 0 || texture.height == 0 {
                 continue;
             }
-            if texture_atlas.len() >= MAX_OBSERVED_TEXTURES {
-                break;
-            }
+            // Every textured material gets a stable texture index. The atlas
+            // only holds OBSERVED_ATLAS_TILES tiles; the renderer maps
+            // material -> resident tile per frame, so a level may carry more
+            // textures than the atlas can hold at once.
             texture_slots[index] = texture_atlas.len() as i32;
             material_uv_scale[index] = [1.0 / texture.width as f32, 1.0 / texture.height as f32];
             for byte in &texture.rgba {
@@ -1208,12 +1209,23 @@ impl FieldComplex {
             .iter()
             .map(|(key, _, lod)| (*key, *lod))
             .collect();
+        let state_by_key: std::collections::BTreeMap<[i32; 3], crate::room::PageState> = frame
+            .field
+            .page_snapshot
+            .pages
+            .iter()
+            .map(|(key, state, _)| (*key, *state))
+            .collect();
         let mut coarse_selected = 0usize;
         let mut page_roots = Vec::new();
         let mut page_tri_base = Vec::new();
+        let mut page_tri_count = Vec::new();
+        let mut page_resident = Vec::new();
         if let Some(base) = &self.base_geometry {
             page_roots.push(base.fine.root);
             page_tri_base.push(base.fine.tri_base);
+            page_tri_count.push(base.fine.triangle_count);
+            page_resident.push(true);
         }
         for key in active.iter() {
             let Some(index) = self.page_index.get(key) else {
@@ -1231,6 +1243,12 @@ impl FieldComplex {
             };
             page_roots.push(mesh.root);
             page_tri_base.push(mesh.tri_base);
+            page_tri_count.push(mesh.triangle_count);
+            page_resident.push(
+                state_by_key
+                    .get(key)
+                    .is_none_or(|state| *state == crate::room::PageState::Resident),
+            );
         }
         if std::env::var("LOD_DEBUG").is_ok() {
             eprintln!(
@@ -1276,11 +1294,14 @@ impl FieldComplex {
             caustic: self.caustic.clone(),
             page_roots,
             page_tri_base,
+            page_tri_count,
+            page_resident,
             base_page: self.base_geometry.is_some(),
             generation,
             geometry_generation: self.geometry_hash,
             textures: self.texture_atlas.clone(),
             texture_hash: self.texture_hash,
+            material_textures: std::sync::Arc::new(self.texture_slots.clone()),
             synthetic: std::sync::Arc::new(self.synthetic_materials.clone()),
         }
     }
@@ -1405,10 +1426,10 @@ impl FieldComplex {
                         if *synthetic >= 0 {
                             -(*synthetic as f32 + 2.0)
                         } else {
-                            slot as f32
+                            material_index as f32
                         }
                     } else {
-                        slot as f32
+                        material_index as f32
                     },
                 ],
                 albedo: [
@@ -1452,11 +1473,14 @@ impl FieldComplex {
             caustic: self.caustic.clone(),
             page_roots: Vec::new(),
             page_tri_base: Vec::new(),
+            page_tri_count: Vec::new(),
+            page_resident: Vec::new(),
             base_page: false,
             generation: 0,
             geometry_generation: 0,
             textures: self.texture_atlas.clone(),
             texture_hash: self.texture_hash,
+            material_textures: std::sync::Arc::new(self.texture_slots.clone()),
             synthetic: std::sync::Arc::new(self.synthetic_materials.clone()),
         }
     }
@@ -2252,7 +2276,7 @@ mod tests {
     }
 
     #[test]
-    fn observed_triangles_carry_texture_slot_and_normalized_uvs() {
+    fn observed_triangles_carry_material_index_and_normalized_uvs() {
         let material = crate::q2::LevelMaterial {
             texture: "wall".into(),
             flags: 0,
@@ -2296,7 +2320,8 @@ mod tests {
         assert_eq!(observed.textures.len(), 1);
         assert_eq!(observed.triangles.len(), 1);
         let triangle = &observed.triangles[0];
-        assert_eq!(triangle.normal[3], 0.0);
+        assert_eq!(triangle.normal[3], 0.0, "material index, not an atlas slot");
+        assert_eq!(observed.material_textures.as_slice(), &[0]);
         assert!(
             (triangle.uv1[2] - 1.0).abs() < 1.0e-6,
             "uv1.z {} uv0 {:?} uv1 {:?}",
@@ -2795,7 +2820,9 @@ fn observed_triangle_from_level(
             triangle.normal[0],
             triangle.normal[1],
             triangle.normal[2],
-            slot as f32,
+            // The material index, not an atlas slot: the frame's material ->
+            // tile map resolves residence, so paging never re-encodes pages.
+            material_index as f32,
         ],
         albedo: [
             material.albedo[0],
