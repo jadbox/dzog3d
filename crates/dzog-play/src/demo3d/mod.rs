@@ -397,12 +397,13 @@ fn run_cloth(banner: bool) -> Result<(), String> {
     let (intact, fragments) = scene.cloth_counts();
     let published = intact + fragments;
     println!(
-        "demo3d cloth: hits {} failed {} intact {} fragments {} published {} |z| {:.4} |v| {:.4} gen {} png {png} mp4 {output}",
+        "demo3d cloth: hits {} failed {} intact {} fragments {} published {} pieces {} |z| {:.4} |v| {:.4} gen {} png {png} mp4 {output}",
         scene.cloth_hits,
         cloth.failed_links(),
         intact,
         fragments,
         published,
+        cloth.components().iter().filter(|part| part.len() >= 4).count(),
         cloth.max_displacement(2),
         cloth.max_speed(1.0 / 120.0),
         scene.projections.clock.step,

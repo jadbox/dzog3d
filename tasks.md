@@ -1223,79 +1223,25 @@ projection, not a free label.
   but the wood does not dent or release debris. That destruction path is not
   implemented and is not claimed here.
 
-- **Cloth splits into pieces.** When a tear path crosses the section, the
-  connectivity graph splits; the released piece must become its own dynamic
-  section under gravity (a detached component, not a hole). General rule:
-  connected components of the intact grid; each component is a piece with its
-  own bounds and the same material/damage; fragments join the dynamic page.
-  Gate: a cut across the banner separates two pieces that fall under the one
-  gravity; provenance `Inferred`; p95; no scripted "fall apart" trigger.
-- **GI colour bleeding.** **First chromatic step landed (2026-11-18):**
-  the GI albedo volume is now **RGBA**, built from the observed boundary
-  form: each cell accumulates the area-weighted per-channel albedo of the
-  observed triangles whose centroid it contains, charts compose over that by
-  the partition of unity, and the grey `options.gi_albedo` is only the
-  no-geometry fallback. The cascade multiplies `A(x).rgb * G(L)` in both the
-  dense and sparse kernels (`gi_cascade.wgsl`); the operator stays diagonal
-  in RGB (Lambertian; no channel mixing, no new pass). `build_gi_albedo` is
-  hash-gated on observed geometry generation, so the 0.5 MB RGBA volume
-  rebuilds only on a scene change.
-  Evidence: unit test `gi_albedo_carries_the_observed_boundary_colour` (one
-  red triangle colours exactly one cell; the fallback stays neutral);
-  `combined_gate` now reports **`gi_chroma 0.0079`** (normalized per-channel
-  field vs. the CPU one-bounce reference) where a **neutral 1:1:1 runtime
-  scores 0.0516** — 6.5× closer. Breakout 1080p 12.8–14.1 ms;
-  demo3d outdoor 15.4–18.9 ms under a loaded session (load 5.8).
-  **Remaining:** charts still carry a scalar `gi_albedo` (grey local
-  sections), the field-chart cascade gain is scalar, and **emissive surfaces
-  are not GI sources** — the breakout ball is a `Sphere` with emission, not a
-  `RoomLight`, so its glow does not bleed; only the flash light (a real light)
-  does. Next: RGB charts + emissive-source radiance in the direct GI, then a
-  red-wall/white-floor fixture and the scalar-build negative control.
-
-- **Representation-invariant GI form.** Review:
-  `docs/brainstorming/2026-11-18-gi-form-representation-review.md`.
-  **First step landed:** mesh triangles now rasterize their **free (air) cells**
-  instead of dumping into the wall cell the cascade skips
-  (`free_gi_cell`), and the frame's implicit capsule section is splatted as a
-  one-cell surface shell into the same volume (`splat_gi_capsules`). The form
-  is uploaded dense regardless of the sparse renderer, with
-  `gi_albedo_probe` for fixtures. `gi_form`: form red **0.849 mesh / 0.851
-  capsule** (delta 0.002), wall `R/B` **1.066 / 1.099** (delta 0.032); the
-  residual is cell coverage (308 vs 120), declared ≤0.05. 135 renderer tests;
-  breakout 13.3–14.0 ms; demo3d 17.8 ms under load. **Chart form is now RGB:**
-  `FieldChart.gi_albedo` is `[f32; 3]`, composed per channel in
-  `build_gi_albedo`, packed into the 80-byte chart record (sources/priority/gi
-  r/gi g at 32..48, gi b in `medium2.y`), used by `field_gi_cascade`, bounded
-  by the max channel in `gi_bounce_count`, and validated per channel. `scale32`
-  reproduces 32 lights / 16-of-32 charts / 3,873 lamp px / 5,499 stale /
-  p95 5.99; `combined_gate` chroma 0.0079; breakout 13.6–13.9 ms; demo3d
-  15.49–15.65 ms. The chart still authors its RGB form on its own record
-  rather than referencing the material table; that pointer belongs with the
-  U14.4 material pool. Emissive boundaries are now a derived light section
-  (`derived_emissive_lights`), so the breakouts ball bleeds.
-- **Emissive boundaries are light sections.** **First step landed:** the
-  dynamic capsule section derives a `RoomLight` per emitter with
-  `emission × area ≥ 0.10` (`EMISSIVE_LIGHT_FLOOR`), intensity
-  `power × 12` (`EMISSIVE_LIGHT_GAIN`), colour/radius from the boundary.
-  **Single owner:** a derived light is skipped when an authored light sits
-  within `radius + light.radius + 0.25`, so the breakout flash sphere does not
-  double count. The derived lights join the one light section and the GI
-  direct field. Test `emissive_boundaries_become_lights_once` (bright ball
-  derives, a 3 cm bead stays shading-only, a paired flash is skipped).
-  Breakout: the ball's cool glow tints the nearby bricks (visual check
-  `out/301_breakout_emissive_gi.mp4`, frame 60); p95 **13.71 / 13.88 /
-  13.92 ms**, unchanged; demo3d outdoor **15.50 ms**; 136 renderer tests.
-  **Static emissive sections now derive too:** `derived_scene_lights` runs in
-  `observe_scene` / `observe_scene_lod` before the authored spheres/capsules
-  are projected away, with the same floor, gain, and single-owner proximity
-  rule. Test `static_emissive_sections_derive_lights_once` (bright sphere
-  derives, a 3 cm one does not, a paired authored light owns it). The demo
-  emitters are below the floor or paired, so no p95 change: demo3d 15.69 ms,
-  breakout 14.15–15.02 ms at load 7.9. **Remaining:** an emissive *mesh*
-  section (a tessellated prop without a sphere/capsule record) has no
-  derivation; that needs an emission scan of section templates, not a
-  per-game rule.
+- **Cloth splits into pieces.** **Component split landed in the shell:**
+  `Shell::components()` is a union-find over non-failed **structural** links
+  (a severed relation splits the grid); `Shell::piece_bounds()` gives each
+  component its own bounds. Synthetic fixture
+  `a_cut_releases_a_piece_under_the_one_gravity`: a 24×20 hanging sheet cut
+  cleanly across row 12 yields **2 components**; the released rows fall under
+  the one gravity (mean y **2.04 → 2.03 and continuing**, ≥0.05 over 2 s) and
+  carry their own bounds. **Demo evidence:** `demo3d --banner` after the
+  material-driven tear reports **6 components total, 1 large (≥4 samples),
+  21 fragment faces**; the remaining 5 are torn-edge islands (debris), not
+  separate sheets. Provenance is `Inferred` (the dynamic mesh section); the
+  banner p95 is **26.97 ms** at 1920×1080 (section share 2.09).
+  **Not claimed:** the renderer still publishes **one dynamic mesh section**
+  whose triangles are the disjoint components. Each piece has its own bounds
+  and simulates independently, but a separate renderer page-root section per
+  piece is not implemented; that is the remaining half of "each piece is its
+  own dynamic section." The demo's arrow tear does not cross the full width,
+  so it produces one large piece plus islands; the two-piece release is the
+  synthetic cut.
 
 ## 3. Recorded losers (standing)
 

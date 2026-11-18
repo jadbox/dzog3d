@@ -449,6 +449,58 @@ impl Shell {
         (intact, fragments)
     }
 
+    /// Connected components of the intact grid. A failed structural link is a
+    /// severed relation: samples on either side belong to different pieces.
+    /// The pieces share the one material, damage state, and gravity; they are
+    /// separate regions, not a hole.
+    pub fn components(&self) -> Vec<Vec<usize>> {
+        fn find(parent: &mut [usize], index: usize) -> usize {
+            let mut root = index;
+            while parent[root] != root {
+                root = parent[root];
+            }
+            let mut cursor = index;
+            while parent[cursor] != cursor {
+                let next = parent[cursor];
+                parent[cursor] = root;
+                cursor = next;
+            }
+            root
+        }
+        let mut parent: Vec<usize> = (0..self.positions.len()).collect();
+        for link in &self.links {
+            if link.failed || link.kind != LinkKind::Structural {
+                continue;
+            }
+            let a = find(&mut parent, link.a);
+            let b = find(&mut parent, link.b);
+            if a != b {
+                parent[b] = a;
+            }
+        }
+        let mut groups: std::collections::BTreeMap<usize, Vec<usize>> =
+            std::collections::BTreeMap::new();
+        for index in 0..self.positions.len() {
+            let root = find(&mut parent, index);
+            groups.entry(root).or_default().push(index);
+        }
+        groups.into_values().collect()
+    }
+
+    /// Bounds of one component in section coordinates.
+    pub fn piece_bounds(&self, component: &[usize]) -> ([f32; 3], [f32; 3]) {
+        let mut min = [f32::INFINITY; 3];
+        let mut max = [f32::NEG_INFINITY; 3];
+        for &index in component {
+            let p = self.positions[index];
+            for axis in 0..3 {
+                min[axis] = min[axis].min(p[axis]);
+                max[axis] = max[axis].max(p[axis]);
+            }
+        }
+        (min, max)
+    }
+
     /// Intact surface triangles in section coordinates.
     pub fn surface_tris(&self) -> Vec<[[f32; 3]; 3]> {
         self.surface_and_fragments().0
@@ -631,5 +683,44 @@ mod tests {
             failed_near * 2 >= failed,
             "tear is not at the arrow cross-section: {failed_near}/{failed}"
         );
+    }
+
+    #[test]
+    fn a_cut_releases_a_piece_under_the_one_gravity() {
+        let mut shell = Shell::hanging_rect(cloth(), [24, 20], [3.0, 2.5]);
+        let cols = shell.cols;
+        let cut_row = 12;
+        // A clean cut: every link whose endpoints straddle the row is severed,
+        // regardless of kind.
+        for link in &mut shell.links {
+            let (low, high) = (link.a.min(link.b), link.a.max(link.b));
+            if low / cols < cut_row && high / cols >= cut_row {
+                link.failed = true;
+            }
+        }
+        let components = shell.components();
+        assert_eq!(components.len(), 2, "the cut splits the sheet");
+        // `hanging_rect` clamps the last row (the top of the hanging sheet),
+        // so the rows below the cut are the free piece.
+        let lower: Vec<usize> = components
+            .iter()
+            .find(|part| part.iter().all(|index| index / cols < cut_row))
+            .expect("released piece")
+            .clone();
+        let mean_y = |shell: &Shell, part: &[usize]| {
+            part.iter().map(|&i| shell.positions[i][1] as f64).sum::<f64>() / part.len() as f64
+        };
+        let before = mean_y(&shell, &lower);
+        // The one gravity, through the one clock.
+        for _ in 0..240 {
+            shell.step(1.0 / 120.0, [0.0, -9.81, 0.0]);
+        }
+        let after = mean_y(&shell, &lower);
+        assert!(
+            after < before - 0.05,
+            "the released piece did not fall: {before:.4} -> {after:.4}"
+        );
+        let (min, max) = shell.piece_bounds(&lower);
+        assert!(max[1] - min[1] > 0.0, "the piece has its own bounds");
     }
 }
