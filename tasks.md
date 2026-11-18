@@ -1226,16 +1226,21 @@ projection, not a free label.
   still feed a scalar `gi_albedo`, the support/material base is still the grey
   fallback, and emissive boundaries are outside GI. Next: chart material
   reference, then the emissive light rule.
-- **Emissive boundaries are light sections.** Emission currently shades but
-  does not feed GI; the breakout ball does not bleed while the flash light
-  does. Derive a `RoomLight` from an emissive boundary above a declared power
-  floor at projection time, with a single owner (the flash sphere stays
-  shading-only) to avoid double counting. Gate: the ball tints nearby bricks;
-  flash unchanged; p95 within noise.
-- **Block removal is an instance-range update.** The cached breakout complex
-  is rebuilt on a brick removal (~10 ms spike); the intact block set should be
-  a dynamic mesh section whose range changes (refit 0.078 ms), shell cached.
-  Gate: a hit frame ≤13.5 ms.
+- **Emissive boundaries are light sections.** **First step landed:** the
+  dynamic capsule section derives a `RoomLight` per emitter with
+  `emission × area ≥ 0.10` (`EMISSIVE_LIGHT_FLOOR`), intensity
+  `power × 12` (`EMISSIVE_LIGHT_GAIN`), colour/radius from the boundary.
+  **Single owner:** a derived light is skipped when an authored light sits
+  within `radius + light.radius + 0.25`, so the breakout flash sphere does not
+  double count. The derived lights join the one light section and the GI
+  direct field. Test `emissive_boundaries_become_lights_once` (bright ball
+  derives, a 3 cm bead stays shading-only, a paired flash is skipped).
+  Breakout: the ball's cool glow tints the nearby bricks (visual check
+  `out/301_breakout_emissive_gi.mp4`, frame 60); p95 **13.71 / 13.88 /
+  13.92 ms**, unchanged; demo3d outdoor **15.50 ms**; 136 renderer tests.
+  **Remaining:** static emissive spheres are tessellated into observed
+  triangles and are not yet derived (many are paired with lights); an
+  emissive *mesh* section has no derivation. Next after charts.
 
 ## 3. Recorded losers (standing)
 

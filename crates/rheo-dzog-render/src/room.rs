@@ -1855,6 +1855,68 @@ impl GiReadback {
     }
 }
 
+/// Emitted power below which a glowing boundary is shading-only. A trail bead
+/// stays in `shade`; the ball becomes a real source.
+pub const EMISSIVE_LIGHT_FLOOR: f32 = 0.10;
+/// Radiance-to-light calibration: emitted power × this is the light intensity
+/// at unit falloff. Derived once, from the same record.
+pub const EMISSIVE_LIGHT_GAIN: f32 = 12.0;
+
+/// Derive the light section from emissive boundaries. One owner: a boundary
+/// already paired with an authored light (the breakout flash) is skipped, so
+/// its glow is not counted twice.
+pub fn derived_emissive_lights(capsules: &[Capsule], existing: &[RoomLight]) -> Vec<RoomLight> {
+    let mut lights = Vec::new();
+    for capsule in capsules {
+        if capsule.emission <= 0.0 {
+            continue;
+        }
+        let axis = [
+            capsule.b[0] - capsule.a[0],
+            capsule.b[1] - capsule.a[1],
+            capsule.b[2] - capsule.a[2],
+        ];
+        let length = (axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]).sqrt();
+        let area =
+            std::f32::consts::PI * capsule.radius * capsule.radius
+                + std::f32::consts::TAU * capsule.radius * length;
+        let power = capsule.emission * area;
+        if power < EMISSIVE_LIGHT_FLOOR {
+            continue;
+        }
+        let position = [
+            0.5 * (capsule.a[0] + capsule.b[0]),
+            0.5 * (capsule.a[1] + capsule.b[1]),
+            0.5 * (capsule.a[2] + capsule.b[2]),
+        ];
+        let paired = existing.iter().any(|light| {
+            let offset = [
+                light.position[0] - position[0],
+                light.position[1] - position[1],
+                light.position[2] - position[2],
+            ];
+            (offset[0] * offset[0] + offset[1] * offset[1] + offset[2] * offset[2]).sqrt()
+                <= capsule.radius + light.radius + 0.25
+        });
+        if paired {
+            continue;
+        }
+        lights.push(RoomLight {
+            position,
+            color: capsule.color,
+            intensity: power * EMISSIVE_LIGHT_GAIN,
+            radius: capsule.radius,
+            direction: [0.0; 3],
+            outer_cos: -1.0,
+            inner_cos: -1.0,
+            shadows: false,
+            caustics: false,
+            room: 0,
+        });
+    }
+    lights
+}
+
 /// One explicit record of what the renderer actually did. Counts are the
 /// projection used for this frame, not the scene's requested arrays.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -5597,12 +5659,19 @@ impl RoomRenderer {
             self.dynamic_mesh_generation = 0;
             self.dynamic_mesh_provenance = SectionProvenance::Stale;
         }
-        let active_lights: &[RoomLight] = match frame {
-            Some(frame) if frame.lights_active => &frame.lights,
-            _ => &scene.lights[..scene.lights.len().min(MAX_LIGHTS)],
+        let mut active_lights: Vec<RoomLight> = match frame {
+            Some(frame) if frame.lights_active => frame.lights.clone(),
+            _ => scene.lights[..scene.lights.len().min(MAX_LIGHTS)].to_vec(),
         };
+        if let Some(dynamic) = frame.and_then(|frame| frame.dynamic.as_ref()) {
+            let derived = derived_emissive_lights(&dynamic.capsules, &active_lights);
+            // The emitters join the one light section; the frame's importance
+            // selection already truncated the authored set.
+            active_lights.extend(derived);
+            active_lights.truncate(MAX_LIGHTS);
+        }
         self.active_light_count = active_lights.len();
-        self.active_lights = active_lights.to_vec();
+        self.active_lights = active_lights.clone();
         // The frame's medium section wins; `scene.optics` is the compatibility
         // path for callers that do not yet publish a frame section.
         let medium_section = frame.and_then(|frame| frame.medium.as_ref());
@@ -8862,5 +8931,48 @@ mod gi_readback_tests {
         }
         assert!(red_cells >= 1, "the red boundary must colour its cells");
         assert!(grey_cells >= 1, "the fallback stays neutral");
+    }
+
+    #[test]
+    fn emissive_boundaries_become_lights_once() {
+        let ball = Capsule {
+            a: [0.0, 2.0, 1.5],
+            b: [0.0, 2.0, 1.5],
+            radius: 0.16,
+            color: [0.75, 0.92, 1.0],
+            emission: 4.0,
+        };
+        let derived = derived_emissive_lights(&[ball], &[]);
+        assert_eq!(derived.len(), 1, "the ball is a source");
+        assert!(derived[0].intensity > 0.0);
+        assert_eq!(derived[0].color, ball.color);
+
+        let bead = Capsule {
+            radius: 0.03,
+            emission: 1.5,
+            ..ball
+        };
+        assert!(
+            derived_emissive_lights(&[bead], &[]).is_empty(),
+            "a small bead stays shading-only"
+        );
+
+        // One owner: the flash light already covers the emissive sphere.
+        let flash = RoomLight {
+            position: [0.0, 2.0, 1.6],
+            color: [1.0, 0.75, 0.25],
+            intensity: 18.0,
+            radius: 0.25,
+            direction: [0.0; 3],
+            outer_cos: -1.0,
+            inner_cos: -1.0,
+            shadows: false,
+            caustics: false,
+            room: 0,
+        };
+        assert!(
+            derived_emissive_lights(&[ball], &[flash]).is_empty(),
+            "a paired emitter must not double count"
+        );
     }
 }
