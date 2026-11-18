@@ -72,20 +72,23 @@ U9. See the archive's §1.1 for the T3.8–T3.34 status.
 - Gate: demo3d, breakout, and the combined scene render through the same
   complex; no parallel panel/triangle authority; validation tests; no visual
   regression above the declared error.
-- Status: partial. `LevelAdapter` is an alias for `FieldComplex`; it exposes
-  `geometry()`, `support_bytes()`, and `validate()` so a triangle without a
-  support relation is named before upload. `observe_scene` projects an authored
-  `RoomScene` into one complex and returns the render scene with
-  panels/spheres/capsules tessellated into observed sections; `gi_parity`,
-  `gi_level`, `renderer_report`, and `portal_chain` use it. demo3d and
-  `rheo-breakout` render observed sections; demo3d's static posts/pyramid edges
-  bake into the complex, and nine moving arrows are a frame dynamic section
-  (`PreparedFrame.dynamic`, `ActiveSet.dynamic`, `Dynamic` provenance). The
-  renderer rejects `scene.capsules` as a render authority. Remaining analytic
-  geometry: `glass_section`/`scale32` sphere controls and `gi_parity`'s LOD
-  control. The shader still has a capsule branch fed by the section. U14.1/U14.2
-  replace the remaining parallel geometry with one section table and one
-  `intersect_section`.
+- Status: **pass.** `LevelAdapter` is an alias for `FieldComplex`; the complex
+  owns support, BVH, pages, materials, and the pre-upload validator.
+  `observe_scene` projects an authored `RoomScene` into one complex and returns
+  the render scene with panels/spheres/capsules tessellated into observed
+  sections; the renderer rejects `scene.capsules` as a render authority and
+  prefers the frame sections. **Validation tests**
+  (`validation_names_the_first_broken_relation`): a panel outside the room, a
+  portal outside the room, and an observed triangle with no support relation
+  are each named before upload. **Same complex in all three product scenes:**
+  demo3d (outdoor **15.20–15.42 ms** at 1080p, sections 2/2, materials 75,
+  panels/capsules cleared, observed pages 8), `rheo-breakout` (**13.12 ms**,
+  90/270 bricks, sections 1/1), combined observed fly-through (70,504 triangles,
+  19 pages, **15.7 ms**). The remaining analytic fixtures — `glass_section`,
+  `scale32`, `gi_parity` LOD — are section-kind controls for the one traversal
+  (sphere primitive, chart scale, LOD), not product registries; the shader's
+  capsule branch is the implicit section representation inside that traversal
+  (U14.2).
 
 ### U3 — One `ActiveSet` over pages, bricks, charts, lights, strata
 

@@ -2158,6 +2158,49 @@ mod tests {
         }
     }
 
+    #[test]
+    fn validation_names_the_first_broken_relation() {
+        // A panel outside the room is named before upload.
+        let mut scene = gi_scene([0.0; 3]);
+        scene.panels.push(crate::room::Panel {
+            min: [-200.0, 0.0, -1.0],
+            max: [-190.0, 4.0, 1.0],
+            kind: crate::room::PanelKind::Plain,
+            base: [0.5; 3],
+            accent: [0.5; 3],
+            bullseye: 0.0,
+        });
+        let error = scene.validate().expect_err("outside panel");
+        assert!(error.contains("outside the room"), "{error}");
+
+        // A portal outside the room is named.
+        let mut scene = gi_scene([0.0; 3]);
+        scene.portals.push(crate::room::Portal {
+            min: [50.0, 0.0, 150.0],
+            max: [60.0, 2.0, 160.0],
+            openness: 1.0,
+            axis: crate::room::PortalAxis::Z,
+        });
+        let error = scene.validate().expect_err("outside portal");
+        assert!(error.contains("invalid or outside the room"), "{error}");
+
+        // An observed triangle with no support relation is named.
+        let mut scene = gi_scene([0.0; 3]);
+        scene.panels.push(crate::room::Panel {
+            min: [-2.0, 1.0, 0.0],
+            max: [2.0, 3.0, 0.0],
+            kind: crate::room::PanelKind::Plain,
+            base: [0.5; 3],
+            accent: [0.5; 3],
+            bullseye: 0.0,
+        });
+        let mut complex =
+            FieldComplex::from_scene_sections(&scene, 8.0, 8, [16, 16, 16]).expect("projection");
+        complex.support.fill(0);
+        let error = complex.validate().expect_err("unrelated triangle");
+        assert!(error.contains("no support relation"), "{error}");
+    }
+
     /// Direct GI is a relation over the observed support, not over a world
     /// origin. Translating geometry, light, sky, and query points together must
     /// leave every sample unchanged.
