@@ -434,12 +434,31 @@ U9. See the archive's §1.1 for the T3.8–T3.34 status.
   (7.8 ms/render), 2 views, 1 active page, lights 4, sections 1/1 dropped 0,
   no black. Both demos project through one `FieldComplex`; no parallel scene
   registry, no per-game branch, `panels 0 spheres 0`.
-  **U11 remains partial on the breakout p95 only:** 17.07 is 0.37 ms above
-  the 16.7 median gate, and a pre-U4 worktree cannot be built here because
-  `rheo-algebra` is a sibling-path dependency, so the +3.9 ms versus the
-  recorded median is not yet localized. The caustic section count gate
-  (`water_caustic` returns before the chart loop when there is no water)
-  recovered 0.67 ms of it; the rest is open.
+  **U11 remains partial on the breakout p95, now localized.** Phase
+  instrumentation (`BREAKOUT_PHASES=1`) and a product-shape mode
+  (`BREAKOUT_NO_READBACK=1`, present waits; black checked by a capture run)
+  split the frame at 1080p:
+
+  ```
+  prepare  1.6–3.6 ms   (FieldComplex rebuilt from the authored scene every frame)
+  upload   0.5–2.4 ms   (observed geometry, sections, lights)
+  render   0.5–1.0 ms   (submission)
+  GPU wait 11–20 ms     (the frame)
+  readback 9–19 ms      (8 MB copy + map + rows, diagnostic only)
+  total    ~17–26 ms p95 across runs
+  ```
+
+  The historical 11.8/13.21 record is **not like-for-like**: a worktree build
+  of `3dbfd80` measured at the same 1080p/60 frames reproduces 11 ms, but its
+  `--split` p95 is **15.93 ms** versus the current **15.69 ms** — the render
+  path is unchanged. The bot-path gap is the per-frame `FieldComplex` rebuild
+  plus the dynamic scene's GPU cost (the split fixture renders a static state),
+  not U4–U9. The harness readback is diagnostic overhead: it is now reported
+  separately and excluded from the product-shape p95.
+  **Remaining fix:** cache the static complex and update only the ball, paddle,
+  trail, and flash as dynamic sections (U14.1's section table), instead of
+  `from_scene_sections` every frame. The renderer is not the regression and
+  demo3d stays at 15.19 ms.
 
 ### U12 — Fallback tiers and no-black robustness
 

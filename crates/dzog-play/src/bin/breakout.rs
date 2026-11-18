@@ -421,6 +421,8 @@ fn room_scene(game: &Breakout, flash: f32, flash_pos: [f32; 2], trail: &[[f32; 2
 fn render_frame(state: &mut BreakoutState) -> Result<(Vec<u8>, RenderReport), String> {
     let width = state.width;
     let height = state.height;
+    let phases = std::env::var("BREAKOUT_PHASES").is_ok();
+    let started = Instant::now();
     let authored = room_scene(&state.game, state.flash, state.flash_pos, &state.trail);
     // One structural complex: panels, spheres, and capsules become observed
     // sections. The scene arrays are authoring input, not a renderer registry.
@@ -438,9 +440,13 @@ fn render_frame(state: &mut BreakoutState) -> Result<(Vec<u8>, RenderReport), St
     level_frame
         .field
         .set_lights(&scene.lights, scene.camera.position);
+    let prepared = started.elapsed().as_secs_f64() * 1000.0;
+    let upload_start = Instant::now();
     state
         .renderer
         .update_with_frame(&state.queue, &scene, &level_frame.field)?;
+    let upload = upload_start.elapsed().as_secs_f64() * 1000.0;
+    let render_start = Instant::now();
     let report = state.renderer.render(
         &state.device,
         &state.queue,
@@ -449,6 +455,24 @@ fn render_frame(state: &mut BreakoutState) -> Result<(Vec<u8>, RenderReport), St
         height,
         &scene,
     )?;
+    let render = render_start.elapsed().as_secs_f64() * 1000.0;
+    if std::env::var("BREAKOUT_NO_READBACK").is_ok() {
+        // Product shape: present waits for the GPU, the harness does not copy
+        // 8 MB to the CPU. Black is checked by a separate short capture run.
+        state
+            .device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|error| format!("GPU poll failed: {error}"))?;
+        if phases {
+            eprintln!(
+                "breakout phases: prepare {prepared:.2} upload {upload:.2} render {render:.2} gpu {:.2} total {:.2}",
+                render_start.elapsed().as_secs_f64() * 1000.0,
+                started.elapsed().as_secs_f64() * 1000.0,
+            );
+        }
+        return Ok((Vec::new(), report));
+    }
+    let read_start = Instant::now();
     let padded = (width * 4).div_ceil(256) * 256;
     let mut encoder = state
         .device
@@ -493,6 +517,13 @@ fn render_frame(state: &mut BreakoutState) -> Result<(Vec<u8>, RenderReport), St
     }
     drop(mapped);
     state.readback.unmap();
+    if phases {
+        eprintln!(
+            "breakout phases: prepare {prepared:.2} upload {upload:.2} render {render:.2} read {:.2} total {:.2}",
+            read_start.elapsed().as_secs_f64() * 1000.0,
+            started.elapsed().as_secs_f64() * 1000.0,
+        );
+    }
     Ok((rgba, report))
 }
 
