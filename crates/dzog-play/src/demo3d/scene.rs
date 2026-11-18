@@ -1,6 +1,7 @@
 //! Archery-range scene built from engine primitives.
 
 use rheo_dzog::FieldFrame;
+use rheo_dzog::UniaxialState;
 use rheo_dzog::gi::flicker;
 use rheo_dzog::material::{MaterialDamage, MaterialSection};
 use rheo_dzog::optics::{OpticalField, WAVE_AXIS};
@@ -148,6 +149,8 @@ pub struct Scene {
     pub flying: Option<Flying>,
     pub wood_hits: u32,
     pub cannon_hits: u32,
+    matter: MatterPanel,
+    pub wood_material: usize,
     pub cloth_hits: u32,
     pub stuck_arrows: u32,
     pub time: f32,
@@ -703,6 +706,8 @@ impl Scene {
             flying: None,
             wood_hits: 0,
             cannon_hits: 0,
+            matter: MatterPanel::new(wood_section(), WOOD_MIN, WOOD_MAX, [12, 10]),
+            wood_material: usize::MAX,
             cloth_hits: 0,
             stuck_arrows: 0,
             time: 0.0,
@@ -738,6 +743,11 @@ impl Scene {
             contacted: false,
             heavy,
         });
+    }
+
+    /// The wood's accumulated dent depth, in world units.
+    pub fn dent(&self) -> f32 {
+        self.matter.dent
     }
 
     /// The one shell projection.
@@ -1009,6 +1019,11 @@ impl Scene {
             // region of it, so the counter is a classification, not a plane
             // test.
             if in_rect([position[0], position[1], WOOD_MIN[2]], WOOD_MIN, WOOD_MAX) {
+                // The same UniaxialState the cloth reads: the impact energy
+                // density is the strain, the dent is the plastic response.
+                let section = self.projectile_at(heavy);
+                let energy = 0.5 * section.coherent_mass() * flying.speed * flying.speed;
+                self.matter.impact(position, energy);
                 if heavy {
                     self.cannon_hits += 1;
                 } else {
@@ -1193,6 +1208,18 @@ impl Scene {
                 roughness: 0.0,
             });
             // The torn faces are the same section's debris: a darker weave.
+            self.wood_material = complex.push_synthetic_material(SyntheticMaterial {
+                base: [0.36, 0.21, 0.10],
+                accent: [0.68, 0.08, 0.06],
+                kind: 8,
+                bullseye: 3.0,
+                transmission: 0.0,
+                ior: 1.0,
+                density: 0.0,
+                absorption: [0.0; 3],
+                metallic: 0.0,
+                roughness: 0.0,
+            });
             self.debris_material = complex.push_synthetic_material(SyntheticMaterial {
                 base: [albedo[0] * 0.55, albedo[1] * 0.55, albedo[2] * 0.55],
                 accent: [0.4, 0.05, 0.04],
@@ -1245,7 +1272,21 @@ impl Scene {
             );
         }
         complex.set_dynamic(&mut level_frame, &dynamic_capsules);
-        if let Some((pieces, ..)) = cloth_mesh {
+        // The wood is a matter section with the same damage law as the cloth;
+        // its dent is a refit of this dynamic range, not a rebuild.
+        let mut pieces = cloth_mesh.map(|(pieces, ..)| pieces).unwrap_or_default();
+        if self.wood_material != usize::MAX {
+            let triangles = self.matter.mesh(self.wood_material);
+            if !triangles.is_empty() {
+                pieces.push(rheo_dzog_render::field_scene::DynamicPiece {
+                    triangles,
+                    bounds_min: WOOD_MIN,
+                    bounds_max: WOOD_MAX,
+                    generation: self.matter.generation,
+                });
+            }
+        }
+        if !pieces.is_empty() {
             level_frame.field.set_dynamic_pieces(pieces)?;
         }
         let observed = complex.observed_geometry_pages(&level_frame);
@@ -1303,7 +1344,7 @@ impl Scene {
                 .map(|lamp| lamp.light)
                 .chain(std::iter::once(self.spot))
                 .collect(),
-            panels: panels().to_vec(),
+            panels: panels()[1..].to_vec(),
             optics: Some(self.optics.clone()),
             scatter: Some(self.scatter),
             local_scatter: Some(self.local_scatter),
@@ -1483,6 +1524,143 @@ impl Scene {
     }
 }
 
+/// The wood boundary record. The cloth, the wood, and the projectile share the
+/// same `MaterialSection.damage` law; the wood is a matter section, not a
+/// decorative panel.
+fn wood_section() -> MaterialSection {
+    MaterialSection {
+        albedo: [0.36, 0.21, 0.10],
+        density: 700.0,
+        stiffness: 1.0e10,
+        damping: 0.2,
+        damage: MaterialDamage {
+            shear: 4.0e9,
+            yield_strain: 0.02,
+            hardening: 2.0e8,
+            fracture_energy: 6.0e5,
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+}
+
+/// A static boundary with one `UniaxialState` per cell. An impact writes
+/// strain into the contacted cell and displaces its vertices; the geometry is
+/// a section range, so a dent is a refit, not a rebuild.
+struct MatterPanel {
+    material: MaterialSection,
+    min: [f32; 3],
+    max: [f32; 3],
+    cols: usize,
+    rows: usize,
+    rest: Vec<[f32; 3]>,
+    positions: Vec<[f32; 3]>,
+    states: Vec<UniaxialState>,
+    generation: u64,
+    pub dent: f32,
+}
+
+impl MatterPanel {
+    fn new(material: MaterialSection, min: [f32; 3], max: [f32; 3], grid: [usize; 2]) -> Self {
+        let cols = grid[0].max(2);
+        let rows = grid[1].max(2);
+        let mut rest = Vec::with_capacity(cols * rows);
+        for row in 0..rows {
+            for column in 0..cols {
+                rest.push([
+                    min[0] + (max[0] - min[0]) * column as f32 / (cols - 1) as f32,
+                    min[1] + (max[1] - min[1]) * row as f32 / (rows - 1) as f32,
+                    min[2],
+                ]);
+            }
+        }
+        Self {
+            material,
+            min,
+            max,
+            cols,
+            rows,
+            positions: rest.clone(),
+            rest,
+            states: vec![UniaxialState::default(); cols * rows],
+            generation: 0,
+            dent: 0.0,
+        }
+    }
+
+    /// One impact at `point` with the projectile's kinetic energy. The strain
+    /// is the energy density in the contacted cell; the same `UniaxialState`
+    /// the cloth reads accumulates plastic strain and damage. Returns the
+    /// strain actually stepped.
+    fn impact(&mut self, point: [f32; 3], energy: f32) -> f32 {
+        let cell = [
+            (self.max[0] - self.min[0]).max(1.0e-6) / (self.cols - 1) as f32,
+            (self.max[1] - self.min[1]).max(1.0e-6) / (self.rows - 1) as f32,
+        ];
+        let column = (((point[0] - self.min[0]) / cell[0]).round() as isize)
+            .clamp(0, self.cols as isize - 1) as usize;
+        let row = (((point[1] - self.min[1]) / cell[1]).round() as isize)
+            .clamp(0, self.rows as isize - 1) as usize;
+        let index = row * self.cols + column;
+        let volume = (cell[0] * cell[1] * 0.15).max(1.0e-6);
+        let youngs = self.material.youngs_modulus().max(1.0);
+        let strain = (2.0 * energy.max(0.0) / (youngs * volume))
+            .sqrt()
+            .clamp(0.0, 1.0);
+        self.states[index].step(&self.material, strain);
+        let dent = (self.states[index].plastic_strain * cell[1] * 2.0).clamp(0.0, 0.35);
+        self.dent = self.dent.max(dent);
+        for dr in 0..=1 {
+            let r = (row + dr).min(self.rows - 1);
+            for dc in 0..=1 {
+                let c = (column + dc).min(self.cols - 1);
+                self.positions[r * self.cols + c][2] = self.rest[r * self.cols + c][2] + dent;
+            }
+        }
+        self.generation = self.generation.wrapping_add(1);
+        strain
+    }
+
+    fn mesh(&self, material_index: usize) -> Vec<rheo_dzog_render::room::ObservedTriangle> {
+        let mut triangles = Vec::with_capacity((self.cols - 1) * (self.rows - 1) * 2);
+        let normal = [0.0, 0.0, -1.0];
+        let uv = |index: usize| {
+            [
+                (self.rest[index][0] - self.min[0]) / (self.max[0] - self.min[0]).max(1.0e-6),
+                (self.rest[index][1] - self.min[1]) / (self.max[1] - self.min[1]).max(1.0e-6),
+            ]
+        };
+        for row in 0..self.rows - 1 {
+            for column in 0..self.cols - 1 {
+                let a = row * self.cols + column;
+                let b = a + 1;
+                let c = a + self.cols;
+                let d = c + 1;
+                for corners in [[a, c, b], [b, c, d]] {
+                    let p = corners.map(|index| self.positions[index]);
+                    triangles.push(rheo_dzog_render::room::ObservedTriangle {
+                        p0: [p[0][0], p[0][1], p[0][2], 0.0],
+                        p1: [p[1][0], p[1][1], p[1][2], 0.0],
+                        p2: [p[2][0], p[2][1], p[2][2], -1.0],
+                        normal: [normal[0], normal[1], normal[2], -2.0 - material_index as f32],
+                        albedo: [
+                            self.material.albedo[0],
+                            self.material.albedo[1],
+                            self.material.albedo[2],
+                            0.0,
+                        ],
+                        uv0: [0.0, 0.0, uv(corners[0])[0], uv(corners[0])[1]],
+                        uv1: [0.0, 0.0, uv(corners[1])[0], uv(corners[1])[1]],
+                        uv2: [0.0, 0.0, uv(corners[2])[0], uv(corners[2])[1]],
+                        corner_normals: [[0.0; 4]; 3],
+                    });
+                }
+            }
+        }
+        triangles
+    }
+}
+
 fn panels() -> [Panel; 4] {
     let brick = [0.42, 0.24, 0.16];
     [
@@ -1633,4 +1811,35 @@ fn plane_t(a: [f32; 3], b: [f32; 3], plane: f32) -> Option<f32> {
 
 fn in_rect(point: [f32; 3], min: [f32; 3], max: [f32; 3]) -> bool {
     point[0] >= min[0] && point[0] <= max[0] && point[1] >= min[1] && point[1] <= max[1]
+
+}
+
+#[cfg(test)]
+mod matter_tests {
+    use super::*;
+
+    #[test]
+    fn wall_dent_accumulates_like_a_cloth_link() {
+        let material = wood_section();
+        let mut panel = MatterPanel::new(material, WOOD_MIN, WOOD_MAX, [12, 10]);
+        let energy = 1.0e5;
+        let first_strain = panel.impact(WOOD_CENTER, energy);
+        let first = panel.dent;
+        let second_strain = panel.impact(WOOD_CENTER, energy);
+        let second = panel.dent;
+        assert!(
+            second > first,
+            "the dent did not accumulate: {first:.5} -> {second:.5}"
+        );
+        let mut state = UniaxialState::default();
+        state.step(&material, second_strain);
+        let column = 6usize;
+        let row = 5usize;
+        let index = row * 12 + column;
+        assert!(
+            (panel.states[index].plastic_strain - state.plastic_strain).abs() < 1.0e-6,
+            "the wall state differs from the cloth law"
+        );
+        assert!(first_strain > 0.0 && second_strain > 0.0);
+    }
 }

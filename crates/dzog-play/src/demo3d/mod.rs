@@ -1796,12 +1796,13 @@ fn run_bot() -> Result<(), String> {
         return Err(format!("lamps did not flicker: {flicker:.3}"));
     }
     println!(
-        "demo3d bot: cloth hits {} holes {} settle {:.4} wood hits {} cannon hits {} arrows {} lights {} spheres {} charts {}/{} pyramid {} flicker {:.1} gi {} bounces {} residual {:.4} optics cells {} scatter cells {} local cells {} shadow px {} chroma {} caustic px {} chroma {} metal px {} chroma {} fog px {} chroma {} chart px {} chroma {} chart gi px {} chroma {} albedo px {} chroma {} support {}/{}/{} px {} chroma {} aperture px {} chroma {} gi px {} chroma {} bounce px {} chroma {} conv px {} chroma {} prov px {} stale px {} prov mismatch {} medium t {:.2}/{:.2}/{:.2} png {}",
+        "demo3d bot: cloth hits {} holes {} settle {:.4} wood hits {} cannon hits {} dent {:.4} arrows {} lights {} spheres {} charts {}/{} pyramid {} flicker {:.1} gi {} bounces {} residual {:.4} optics cells {} scatter cells {} local cells {} shadow px {} chroma {} caustic px {} chroma {} metal px {} chroma {} fog px {} chroma {} chart px {} chroma {} chart gi px {} chroma {} albedo px {} chroma {} support {}/{}/{} px {} chroma {} aperture px {} chroma {} gi px {} chroma {} bounce px {} chroma {} conv px {} chroma {} prov px {} stale px {} prov mismatch {} medium t {:.2}/{:.2}/{:.2} png {}",
         scene.cloth_hits,
         scene.cloth().failed_links(),
         scene.cloth().max_displacement(2),
         scene.wood_hits,
         scene.cannon_hits,
+        scene.dent(),
         scene.stuck_arrows,
         scene.lamps.len() + scene.candles.len() + 1,
         scene.spheres.len(),

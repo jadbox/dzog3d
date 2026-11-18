@@ -1263,13 +1263,26 @@ projection, not a free label.
   material-driven tear yields one large piece plus debris, not two large
   falling sheets (the synthetic cut is that fixture).
 
-- **Static matter sections with damage.** The cannon hits a blocked support
-  cell but the wood has no `UniaxialState`, so it cannot dent. Give a static
-  wall/wood section the same `MaterialSection.damage` as the cloth; a
-  projectile contact writes strain into the contacted cell, a dent updates the
-  geometry range (refit, not rebuild), and a fracture releases debris by the
-  same component split. Gate: the cannon's dent accumulates by the same law as
-  a cloth link at the same strain; embed-only fails; p95.
+- **Static matter sections with damage.** **Dent landed:** the wood is no
+  longer a decorative panel; `MatterPanel` (12×10 grid) carries the wood
+  `MaterialSection` and one **`UniaxialState` per cell**. The panel is
+  published as a dynamic piece (same section path as the cloth) and removed
+  from the static panels; the support still blocks the wood cells. A
+  projectile impact computes the energy density in the contacted cell
+  (`sqrt(2E/(Youngs·volume))`), steps the **same `UniaxialState`** the cloth
+  reads, and displaces the cell vertices by `plastic_strain × cell` — a refit
+  of the dynamic range, not a rebuild. Test
+  `wall_dent_accumulates_like_a_cloth_link`: two impact energies accumulate a
+  larger dent, and the cell's plastic strain equals a standalone
+  `UniaxialState` stepped with the same strain. `demo3d --bot` reports
+  **wood hits 2, cannon hits 1, dent 0.0172**, prov mismatch 0; `--audit`
+  reports **sections 6** (the wood + cloth pieces are instances) and
+  p95 16.98 at 720p; `--outdoor` 15.47 ms at 1080p (load 6.4 — not a quiet
+  certification). **Remaining:** the dent is a local 2×2-vertex displacement;
+  there is **no wall fracture or debris** (the support still blocks the cell),
+  so "support cells become debris" is not implemented. The wall does not open
+  a hole.
+
 - **Emissive mesh derivation.** A tessellated emissive mesh has no derived
   light (only spheres/capsules do). Add an emission × area scan of the section
   templates with the existing floor/gain/one-owner rule. Gate: an emissive
