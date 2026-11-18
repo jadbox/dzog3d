@@ -1555,6 +1555,39 @@ mod tests {
     }
 
     #[test]
+    fn one_active_set_stays_inside_its_budgets() {
+        let room = scene();
+        let mut field = FieldScene::new(4.0, 8).unwrap();
+        let views = ViewSet::new(vec![
+            FieldView {
+                position: [4.0, 3.0, 2.0],
+                forward: [0.0, 0.0, 1.0],
+                radius: 8.0,
+            },
+            FieldView {
+                position: [4.0, 3.0, 10.0],
+                forward: [0.0, 0.0, -1.0],
+                radius: 8.0,
+            },
+        ]);
+        views.update(&mut field);
+        views.update(&mut field);
+        field.flush_pending();
+        let frame = field.prepare(&room, [16, 10, 20]);
+        // One frame, one set: every selection is inside its resident cap.
+        assert!(frame.active.pages.len() <= 8, "pages {}", frame.active.pages.len());
+        assert!(
+            frame.active.bricks.len() <= crate::room::MAX_GI_BRICKS,
+            "bricks {}",
+            frame.active.bricks.len()
+        );
+        assert!(frame.active.charts.len() <= 16, "charts {}", frame.active.charts.len());
+        assert!(frame.active.lights.len() <= 32, "lights {}", frame.active.lights.len());
+        assert!(frame.resident_pages <= 8, "resident {}", frame.resident_pages);
+        assert_eq!(frame.active.pages.len(), frame.resident_pages + frame.pending_pages + frame.stale_pages);
+    }
+
+    #[test]
     fn split_screen_views_share_one_active_set() {
         let room = scene();
         let mut field = FieldScene::new(4.0, 8).unwrap();

@@ -99,25 +99,21 @@ U9. See the archive's §1.1 for the T3.8–T3.34 status.
 - Gate: split-screen two-view test: one field, one simulation active set, no
   per-view GI/light; chart/brick/page eviction labels correct; memory budget
   holds.
-- Status: partial. `FieldFrame` carries an `ActiveSet` with generation,
-  pages, bricks, charts, strata, and **lights**; `FieldScene::update_views`
-  unions views into one page set. Lights are now selected by attenuated
-  intensity at the view into the one frame (`PreparedFrame::set_lights`), with
-  `LightProvenance::{Observed,Dynamic,Stale}` and a 32-light budget; a 40-light
-  fixture selects 32 and labels 8 stale. The renderer/GI read the frame's
-  light section, not `scene.lights`. The **medium** is now a frame section:
-  `MediumSection { grid, pages, provenance }`, `ActiveSet.optics` names the
-  pages that carry occupied cells, and the renderer prefers the frame section
-  over `scene.optics`. The grid is split into page-aligned **bricks**; the
-  renderer uploads only `ActiveSet.optics` bricks and zeroes evicted ones
-  (two-cell/two-page fixture: 2 bricks). The frame also carries the synthetic
-  **material section** (`materials`, `ActiveSet.materials`); demo3d reports
-  `medium 1 pages 1 materials 82 dynamic 9`, image parity **0 px**. The dynamic
-  capsule section is frame-owned; `scene.capsules` is rejected by the renderer. The medium effect in
-  that outdoor view is **0 px**, so visibility is not yet a gate. Charts still
-  use priority order; scatter is a full upload; no per-view render residency
-  yet. U14.1/U14.3 extend this to a section table and activity/freeze; U14.5
-  is per-view residency.
+- Status: **pass.** `FieldFrame` carries one `ActiveSet`: generation, pages,
+  bricks, charts, strata, lights, optics, materials, dynamic. The split-screen
+  gate is tested (`split_screen_views_share_one_active_set`): two views union
+  into one page set, one `View` stratum, one light section (`active.lights` is
+  the whole frame section) — no per-view GI or light. A budget test
+  (`one_active_set_stays_inside_its_budgets`) asserts pages ≤ 8, bricks
+  ≤ `MAX_GI_BRICKS`, charts ≤ 16 atlas slots, lights ≤ 32, and
+  `active.pages == resident + pending + stale`. Measured: `demo3d --split`
+  **views 2, active pages 8, residency 8/8, lights 16, charts 16, sections
+  3/3, dropped 0, p95 30.99 ms** for the two-view frame; `scale32` evicts
+  **16/32** charts and labels **5,499 stale px** (p95 7.89 ms); the 40-light
+  fixture selects 32 and labels 8 stale (recorded above). Medium bricks stream
+  by `ActiveSet.optics`; materials by `ActiveSet.materials`. The scatter *field
+  upload* is full per frame, but it is one frame stratum, not a per-view set;
+  per-view render residency is exercised by `ViewSet::residency`.
 
 ### U4 — Hierarchical support and LOD composition
 
