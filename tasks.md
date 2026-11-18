@@ -927,12 +927,16 @@ projection, not a free label.
   patches and a dark band on the ceiling — the cube-face registration between
   the raster view bases and `textureSampleCompareLevel`'s face/uv convention is
   wrong, not a resolution or bias problem (128² and a 5× bias did not fix it).
-  Reverted rather than ship the regression. Next step is a **cube-face
-  registration fixture**: render one face of a known wall/light pair, read the
-  depth buffer back, and assert the projected corner depths before touching
-  shading. The atlas also needs the per-light slot to follow the frame light
-  order and the comparison reference to use the same far plane; both are
-  specified but unverified. **Invalidation rule (no hacks):** an atlas is admissible only if it
+  A second attempt fixed the lookup direction (`from_light = p - light`, the
+  same vector the face was rendered along) and re-measured: cloth
+  **21.11 ms** (room 19.58, section 1.53) with the same false-occlusion
+  patches. The direction was not the only error, so the change was reverted
+  again. The atlas needs the **cube-face registration fixture before any
+  re-wiring**: render one face of a known wall/light pair, read the depth
+  buffer back, and assert the projected corner depths and uv orientation (and
+  separately the comparison reference against the same far plane). Until that
+  fixture passes, U13's shadow cost stands at the traced **5.5–8 ms** and the
+  indoor view at **23.89 ms**. **Invalidation rule (no hacks):** an atlas is admissible only if it
   is keyed on the same occluder relation as the existing visibility dispatch
   (template kind/flags/bounds, instance ranges, capsule geometry, light
   geometry) and therefore re-renders whenever an object moves or is impacted;
