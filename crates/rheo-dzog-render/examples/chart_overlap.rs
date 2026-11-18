@@ -9,6 +9,7 @@
 //! are load-bearing, and the same sampler handles all three roles.
 
 use rheo_dzog::volumetric::ParticipatingMedium;
+use rheo_dzog_render::level::observe_scene;
 use rheo_dzog_render::room::{
     FieldChart, PhysicalMaterial, RoomCamera, RoomLight, RoomOptions, RoomRenderer, RoomScene,
     Sphere,
@@ -353,18 +354,21 @@ fn main() -> Result<(), String> {
         SCATTER_DIMS,
         LOCAL_DIMS,
     )?;
-    renderer.update(&queue, &forward)?;
-    let first = render_image(&device, &queue, &mut renderer, &forward)?;
-    renderer.update(&queue, &reversed)?;
-    let second = render_image(&device, &queue, &mut renderer, &reversed)?;
+    let (forward_scene, _) = observe_scene(&forward, 16.0, 8, GI_DIMS)?;
+    renderer.update(&queue, &forward_scene)?;
+    let first = render_image(&device, &queue, &mut renderer, &forward_scene)?;
+    let (reversed_scene, _) = observe_scene(&reversed, 16.0, 8, GI_DIMS)?;
+    renderer.update(&queue, &reversed_scene)?;
+    let second = render_image(&device, &queue, &mut renderer, &reversed_scene)?;
     let (order_changed, order_delta) = difference(&first, &second);
 
     let mut seam = forward.clone();
     let seam_chart = seam.field_charts.len() - 1;
     seam.field_charts[seam_chart].gi_albedo = [0.0; 3];
     seam.options.provenance_gi = true;
-    renderer.update(&queue, &seam)?;
-    render_image(&device, &queue, &mut renderer, &seam)?;
+    let (seam_scene, _) = observe_scene(&seam, 16.0, 8, GI_DIMS)?;
+    renderer.update(&queue, &seam_scene)?;
+    render_image(&device, &queue, &mut renderer, &seam_scene)?;
     let seam_bits = read_provenance(&device, &queue, &renderer)?;
     let row = HEIGHT as usize * 231 / 432;
     let mut coverage = vec![0u8; WIDTH as usize];
@@ -374,10 +378,35 @@ fn main() -> Result<(), String> {
         coverage[x] = pixel[2];
         correction[x] = pixel[3];
     }
-    // The left chart edge is a clean wall segment; the right side crosses the
-    // grate bars, which are surface discontinuities rather than chart seams.
-    let segment_start = WIDTH as usize * 330 / 768;
-    let segment_end = WIDTH as usize * 390 / 768;
+    // The observed projection moves surface discontinuities (grate bars,
+    // capsule silhouettes) relative to the old implicit room. Pick the longest
+    // covered run whose correction is smooth: that is the chart interior, and
+    // its ends are the chart edge.
+    let mut best: Option<(usize, usize)> = None;
+    let mut cursor = 0usize;
+    while cursor < coverage.len() {
+        if coverage[cursor] == 0 {
+            cursor += 1;
+            continue;
+        }
+        let start = cursor;
+        while cursor < coverage.len() && coverage[cursor] > 0 {
+            cursor += 1;
+        }
+        let end = cursor;
+        let step = (start..end.saturating_sub(1))
+            .map(|x| correction[x].abs_diff(correction[x + 1]))
+            .max()
+            .unwrap_or(0);
+        if step <= 64
+            && best.is_none_or(|(best_start, best_end)| end - start > best_end - best_start)
+        {
+            best = Some((start, end));
+        }
+    }
+    let Some((segment_start, segment_end)) = best else {
+        return Err("no smooth covered chart segment on the seam row".into());
+    };
     let segment = &coverage[segment_start..segment_end];
     let max_coverage = *segment.iter().max().unwrap_or(&0);
     let max_step = segment
@@ -393,12 +422,17 @@ fn main() -> Result<(), String> {
         .map(|x| correction[x].abs_diff(correction[x + 1]))
         .max()
         .unwrap_or(0);
-    let edge_correction = (segment_start..segment_end)
-        .filter(|&x| coverage[x] == 0)
-        .map(|x| correction[x])
-        .max()
-        .unwrap_or(0);
-    let interior_correction = correction[WIDTH as usize / 2];
+    let edge_correction = [
+        segment_start.checked_sub(1),
+        (segment_end < coverage.len()).then_some(segment_end),
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|x| coverage[*x] == 0)
+    .map(|x| correction[x])
+    .max()
+    .unwrap_or(0);
+    let interior_correction = correction[(segment_start + segment_end) / 2];
     let mut seam_view = vec![0u8; (WIDTH * HEIGHT * 4) as usize];
     for (index, pixel) in seam_bits.iter().enumerate() {
         seam_view[index * 4..index * 4 + 4].copy_from_slice(&[pixel[2], pixel[3], 0, 255]);
@@ -414,22 +448,25 @@ fn main() -> Result<(), String> {
 
     let mut off = forward.clone();
     off.field_charts.clear();
-    renderer.update(&queue, &off)?;
-    let no_charts = render_image(&device, &queue, &mut renderer, &off)?;
+    let (off_scene, _) = observe_scene(&off, 16.0, 8, GI_DIMS)?;
+    renderer.update(&queue, &off_scene)?;
+    let no_charts = render_image(&device, &queue, &mut renderer, &off_scene)?;
     let (chart_pixels, chart_delta) = difference(&first, &no_charts);
 
     let mut role_albedo = forward.clone();
     for chart in &mut role_albedo.field_charts {
         chart.gi_albedo = [0.6; 3];
     }
-    renderer.update(&queue, &role_albedo)?;
-    let flat_albedo = render_image(&device, &queue, &mut renderer, &role_albedo)?;
+    let (albedo_scene, _) = observe_scene(&role_albedo, 16.0, 8, GI_DIMS)?;
+    renderer.update(&queue, &albedo_scene)?;
+    let flat_albedo = render_image(&device, &queue, &mut renderer, &albedo_scene)?;
     let (albedo_pixels, albedo_delta) = difference(&first, &flat_albedo);
 
     let mut no_chart_gi = forward.clone();
     no_chart_gi.options.chart_gi = false;
-    renderer.update(&queue, &no_chart_gi)?;
-    let global_gi = render_image(&device, &queue, &mut renderer, &no_chart_gi)?;
+    let (gi_scene, _) = observe_scene(&no_chart_gi, 16.0, 8, GI_DIMS)?;
+    renderer.update(&queue, &gi_scene)?;
+    let global_gi = render_image(&device, &queue, &mut renderer, &gi_scene)?;
     let (chart_gi_pixels, chart_gi_delta) = difference(&first, &global_gi);
 
     let mut lit = 0usize;

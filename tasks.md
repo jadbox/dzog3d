@@ -513,19 +513,30 @@ U9. See the archive's §1.1 for the T3.8–T3.34 status.
 - Gate: `glass_section` plus a synthetic mixed-section fixture (mesh + implicit
   + sheet) hit by camera, shadow, and GI queries; no hang; demo3d and breakout
   no regression.
-- Status: partial. The group-1 section block is now a dedicated
-  `SectionTemplate`/`SectionInstance` table in the existing uniform binding
-  (no new binding; the demo device's uniform cap is unchanged): 8 shared
-  templates (kind, flags, material, provenance, frame bounds, motion basis)
-  and 8 frame instances (template index, base/count, frame epoch,
-  five-channel activity), 928 B. Mesh (0), implicit (1), sheet (2), and
+- Status: **pass.** The group-1 section block is a dedicated **storage
+  buffer** at binding 0 (`SectionTable`: header, `array<SectionTemplate, 64>`,
+  `array<SectionInstance, 128>`, 10,272 B). The uniform slot is freed; the
+  render and shadow-field layouts both declare it `Storage { read_only: true }`
+  and the buffer usage is `STORAGE | COPY_DST`. The storage struct layout is
+  identical to the old uniform layout (16-aligned elements, stride 64/48), so
+  no byte re-encoding was needed. Mesh (0), implicit (1), sheet (2), and
   terrain (3) traverse `trace` through instances; the capsule shadow module
-  reads the same table. It is a dedicated uniform block, not yet a storage
-  buffer; a storage table needs a freed binding (U14.4). `glass_section`
-  1,566 px; shadow parity 41/41, 241 px, GI 383 cells/1,453 B (incremental
-  sparse capture); demo3d 3/3
-  sections with sky/door A/B unchanged, 14.39 ms; breakout 1/1 at 9.94 ms;
-  combined unchanged; 118 tests.
+  reads the same table.
+  **Mixed-section fixture:** `chart_overlap` now projects every variant
+  through `observe_scene` and binds the observed scene (no `scene.capsules`
+  authority). Its seam row selects the longest covered run with a smooth
+  correction instead of a hard-coded window: **row 231 x 354..369, coverage
+  max 255 step 52, correction max 147 step 55, edge 0, interior 103**; order
+  delta **0 px** (max 1 LSB), chart **12,478 px**, albedo **610 px**, chart GI
+  **5,723 px**, 331,776 lit. `glass_section` **4.65 / 1,472 px / 0% dark**;
+  `shadow_renderer_parity` **41/41, mismatch 0, GI 383 cells / 1,453 B**;
+  demo3d `--outdoor` 15.49–15.65 ms; breakout 13.6–13.9 ms. 136 renderer
+  tests.
+  **Transmissive normals (user-reported angular interior):** the sphere
+  tessellator was replacing the radial normal with the **flat face normal**
+  for transmissive spheres, and the mesh was 16×32. It now keeps the radial
+  boundary normal and uses **32×64**: `glass_section` flat/smooth normal error
+  **3.13° / 0.24°** (was 10.98° / 7.29°), edge 0.02°.
 
 #### U14.2 — One traversal, all projections
 
