@@ -6967,6 +6967,34 @@ impl RoomRenderer {
                 static_activity,
             );
         }
+        // Each dynamic mesh piece is a section instance of the same mesh
+        // template kind: its own triangle range, frame key, and bounds. This
+        // is the group-1 record, not only a page root.
+        if let Some(mesh) = frame.and_then(|frame| frame.dynamic_mesh.as_ref()) {
+            let mut base = 0u32;
+            for piece in &mesh.pieces {
+                let count = piece.triangles.len() as u32;
+                sections.push(
+                    SectionTemplate {
+                        kind: SectionKind::Mesh,
+                        flags: SECTION_NORMAL_WELDED,
+                        material: u32::MAX,
+                        provenance: SectionProvenance::Inferred,
+                        min: piece.bounds_min,
+                        max: piece.bounds_max,
+                        motion: [0.0; 4],
+                    },
+                    DYNAMIC_TRI_BASE as u32 + base,
+                    count,
+                    piece.generation as u32,
+                    SectionActivity {
+                        geometry: 1.0,
+                        ..SectionActivity::default()
+                    },
+                );
+                base = base.saturating_add(count);
+            }
+        }
         self.section_templates = sections.templates.len();
         self.section_instances = sections.instances.len();
         self.section_dropped = sections.dropped;

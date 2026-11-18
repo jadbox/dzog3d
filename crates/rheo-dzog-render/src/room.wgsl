@@ -1233,6 +1233,9 @@ fn segment_distance(ro: vec3<f32>, rd: vec3<f32>, a: vec3<f32>, b: vec3<f32>) ->
 fn trace(ro: vec3<f32>, rd: vec3<f32>) -> Hit {
     var hit = intersect_room(ro, rd);
     let instance_count = min(section_table.count, 8u);
+    // Mesh instances share one page-BVH traversal: the per-piece records are
+    // residency/labels, not N copies of the same ray query.
+    var traced_mesh = false;
     for (var i = 0u; i < instance_count; i = i + 1u) {
         let instance = section_table.instances[i];
         if (instance.template_index >= section_table.template_count) {
@@ -1241,6 +1244,10 @@ fn trace(ro: vec3<f32>, rd: vec3<f32>) -> Hit {
         let section = section_table.templates[instance.template_index];
         var candidate = empty_hit(hit.t);
         if (section.kind == 0u) {
+            if (traced_mesh) {
+                continue;
+            }
+            traced_mesh = true;
             candidate = trace_observed(ro, rd, hit.t);
         } else if (section.kind == 1u) {
             if ((section.flags & SECTION_PRIMITIVE_MASK) == SECTION_PRIMITIVE_SPHERE) {
