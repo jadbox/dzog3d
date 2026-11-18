@@ -1279,9 +1279,16 @@ projection, not a free label.
   Breakout: the ball's cool glow tints the nearby bricks (visual check
   `out/301_breakout_emissive_gi.mp4`, frame 60); p95 **13.71 / 13.88 /
   13.92 ms**, unchanged; demo3d outdoor **15.50 ms**; 136 renderer tests.
-  **Remaining:** static emissive spheres are tessellated into observed
-  triangles and are not yet derived (many are paired with lights); an
-  emissive *mesh* section has no derivation. Next after charts.
+  **Static emissive sections now derive too:** `derived_scene_lights` runs in
+  `observe_scene` / `observe_scene_lod` before the authored spheres/capsules
+  are projected away, with the same floor, gain, and single-owner proximity
+  rule. Test `static_emissive_sections_derive_lights_once` (bright sphere
+  derives, a 3 cm one does not, a paired authored light owns it). The demo
+  emitters are below the floor or paired, so no p95 change: demo3d 15.69 ms,
+  breakout 14.15–15.02 ms at load 7.9. **Remaining:** an emissive *mesh*
+  section (a tessellated prop without a sphere/capsule record) has no
+  derivation; that needs an emission scan of section templates, not a
+  per-game rule.
 
 ## 3. Recorded losers (standing)
 

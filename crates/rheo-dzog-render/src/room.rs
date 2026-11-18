@@ -454,6 +454,28 @@ fn build_gi_albedo(
             }
         }
     }
+    // The support/material base: cells with no boundary sample take the
+    // scene's area-weighted observed form, not a grey constant. A grey
+    // fallback survives only when the scene has no observed geometry.
+    let mut mean = [0.0f32; 3];
+    let mut mean_weight = 0.0f32;
+    for cell in &observed_sum {
+        if cell[3] > 0.0 {
+            for axis in 0..3 {
+                mean[axis] += cell[axis];
+            }
+            mean_weight += cell[3];
+        }
+    }
+    let base_form = if mean_weight > 0.0 {
+        [
+            (mean[0] / mean_weight).clamp(0.0, 1.0),
+            (mean[1] / mean_weight).clamp(0.0, 1.0),
+            (mean[2] / mean_weight).clamp(0.0, 1.0),
+        ]
+    } else {
+        [fallback.clamp(0.0, 1.0); 3]
+    };
     let mut bytes = vec![0u8; cells * 4];
     for z in 0..dims[2] {
         for y in 0..dims[1] {
@@ -495,7 +517,7 @@ fn build_gi_albedo(
                         (observed[2] / observed[3]).clamp(0.0, 1.0),
                     ]
                 } else {
-                    [fallback.clamp(0.0, 1.0); 3]
+                    base_form
                 };
                 let base = index * 4;
                 for axis in 0..3 {
@@ -1899,61 +1921,6 @@ pub const EMISSIVE_LIGHT_FLOOR: f32 = 0.10;
 /// at unit falloff. Derived once, from the same record.
 pub const EMISSIVE_LIGHT_GAIN: f32 = 12.0;
 
-/// Derive the light section from emissive boundaries. One owner: a boundary
-/// already paired with an authored light (the breakout flash) is skipped, so
-/// its glow is not counted twice.
-pub fn derived_emissive_lights(capsules: &[Capsule], existing: &[RoomLight]) -> Vec<RoomLight> {
-    let mut lights = Vec::new();
-    for capsule in capsules {
-        if capsule.emission <= 0.0 {
-            continue;
-        }
-        let axis = [
-            capsule.b[0] - capsule.a[0],
-            capsule.b[1] - capsule.a[1],
-            capsule.b[2] - capsule.a[2],
-        ];
-        let length = (axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]).sqrt();
-        let area =
-            std::f32::consts::PI * capsule.radius * capsule.radius
-                + std::f32::consts::TAU * capsule.radius * length;
-        let power = capsule.emission * area;
-        if power < EMISSIVE_LIGHT_FLOOR {
-            continue;
-        }
-        let position = [
-            0.5 * (capsule.a[0] + capsule.b[0]),
-            0.5 * (capsule.a[1] + capsule.b[1]),
-            0.5 * (capsule.a[2] + capsule.b[2]),
-        ];
-        let paired = existing.iter().any(|light| {
-            let offset = [
-                light.position[0] - position[0],
-                light.position[1] - position[1],
-                light.position[2] - position[2],
-            ];
-            (offset[0] * offset[0] + offset[1] * offset[1] + offset[2] * offset[2]).sqrt()
-                <= capsule.radius + light.radius + 0.25
-        });
-        if paired {
-            continue;
-        }
-        lights.push(RoomLight {
-            position,
-            color: capsule.color,
-            intensity: power * EMISSIVE_LIGHT_GAIN,
-            radius: capsule.radius,
-            direction: [0.0; 3],
-            outer_cos: -1.0,
-            inner_cos: -1.0,
-            shadows: false,
-            caustics: false,
-            room: 0,
-        });
-    }
-    lights
-}
-
 /// One material's 64-byte slot record. The same packing feeds the storage
 /// pool for every resident slot.
 pub fn material_record_bytes(material: &crate::level::SyntheticMaterial) -> [u8; 64] {
@@ -2061,7 +2028,127 @@ impl MaterialPool {
     }
 }
 
-/// One explicit record of what the renderer actually did. Counts are the
+/// Derive a light from one emissive boundary above the declared power floor.
+/// One owner: a boundary already paired with an authored light is skipped.
+fn emitter_light(
+    position: [f32; 3],
+    radius: f32,
+    color: [f32; 3],
+    emission: f32,
+    length: f32,
+    existing: &[RoomLight],
+) -> Option<RoomLight> {
+    if emission <= 0.0 {
+        return None;
+    }
+    let area = std::f32::consts::PI * radius * radius
+        + std::f32::consts::TAU * radius * length;
+    let power = emission * area;
+    if power < EMISSIVE_LIGHT_FLOOR {
+        return None;
+    }
+    let paired = existing.iter().any(|light| {
+        let offset = [
+            light.position[0] - position[0],
+            light.position[1] - position[1],
+            light.position[2] - position[2],
+        ];
+        (offset[0] * offset[0] + offset[1] * offset[1] + offset[2] * offset[2]).sqrt()
+            <= radius + light.radius + 0.25
+    });
+    if paired {
+        return None;
+    }
+    Some(RoomLight {
+        position,
+        color,
+        intensity: power * EMISSIVE_LIGHT_GAIN,
+        radius,
+        direction: [0.0; 3],
+        outer_cos: -1.0,
+        inner_cos: -1.0,
+        shadows: false,
+        caustics: false,
+        room: 0,
+    })
+}
+
+/// Derive the light section from the frame's emissive implicit boundaries.
+pub fn derived_emissive_lights(capsules: &[Capsule], existing: &[RoomLight]) -> Vec<RoomLight> {
+    let mut lights = Vec::new();
+    for capsule in capsules {
+        let axis = [
+            capsule.b[0] - capsule.a[0],
+            capsule.b[1] - capsule.a[1],
+            capsule.b[2] - capsule.a[2],
+        ];
+        let length = (axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]).sqrt();
+        let position = [
+            0.5 * (capsule.a[0] + capsule.b[0]),
+            0.5 * (capsule.a[1] + capsule.b[1]),
+            0.5 * (capsule.a[2] + capsule.b[2]),
+        ];
+        if let Some(light) = emitter_light(
+            position,
+            capsule.radius,
+            capsule.color,
+            capsule.emission,
+            length,
+            existing,
+        ) {
+            lights.push(light);
+        }
+    }
+    lights
+}
+
+/// Derive lights from authored emissive sections before their geometry is
+/// projected. A static lamp and a dynamic capsule follow the same rule.
+pub fn derived_scene_lights(
+    spheres: &[Sphere],
+    capsules: &[Capsule],
+    existing: &[RoomLight],
+) -> Vec<RoomLight> {
+    let mut lights = Vec::new();
+    for sphere in spheres {
+        if let Some(light) = emitter_light(
+            sphere.center,
+            sphere.radius,
+            sphere.material.albedo,
+            sphere.material.emission,
+            0.0,
+            existing,
+        ) {
+            lights.push(light);
+        }
+    }
+    for capsule in capsules {
+        let axis = [
+            capsule.b[0] - capsule.a[0],
+            capsule.b[1] - capsule.a[1],
+            capsule.b[2] - capsule.a[2],
+        ];
+        let length = (axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]).sqrt();
+        let position = [
+            0.5 * (capsule.a[0] + capsule.b[0]),
+            0.5 * (capsule.a[1] + capsule.b[1]),
+            0.5 * (capsule.a[2] + capsule.b[2]),
+        ];
+        if let Some(light) = emitter_light(
+            position,
+            capsule.radius,
+            capsule.color,
+            capsule.emission,
+            length,
+            existing,
+        ) {
+            lights.push(light);
+        }
+    }
+    lights
+}
+
+/// One explicit record of what the renderer actually did./// One explicit record of what the renderer actually did. Counts are the
 /// projection used for this frame, not the scene's requested arrays.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RenderReport {
@@ -9187,7 +9274,9 @@ mod gi_readback_tests {
             }
         }
         assert!(red_cells >= 1, "the red boundary must colour its cells");
-        assert!(grey_cells >= 1, "the fallback stays neutral");
+        // Uncovered cells take the scene's mean observed form; only a scene
+        // with no observed geometry keeps the grey fallback.
+        assert_eq!(grey_cells, 0, "the support base is the scene's form");
     }
 
     #[test]
@@ -9250,5 +9339,47 @@ mod gi_readback_tests {
         assert!(pool.slot_of(0).is_none() && pool.slot_of(1).is_none());
         assert!(pool.slot_of(2).is_some() && pool.slot_of(5).is_some());
         assert_eq!(pool.evicted, 2);
+    }
+
+    #[test]
+    fn static_emissive_sections_derive_lights_once() {
+        let material = crate::room::MaterialSection {
+            albedo: [0.9, 0.4, 0.2],
+            emission: 6.0,
+            ..Default::default()
+        };
+        let bright = Sphere {
+            center: [1.0, 2.0, 3.0],
+            radius: 0.4,
+            material,
+            surface: None,
+        };
+        let lights = derived_scene_lights(&[bright], &[], &[]);
+        assert_eq!(lights.len(), 1, "a bright static sphere is a source");
+        assert_eq!(lights[0].color, material.albedo);
+        assert!(lights[0].intensity > 0.0);
+
+        let dim = Sphere {
+            radius: 0.03,
+            ..bright
+        };
+        assert!(derived_scene_lights(&[dim], &[], &[]).is_empty());
+
+        let paired = RoomLight {
+            position: [1.0, 2.0, 3.1],
+            color: [1.0; 3],
+            intensity: 4.0,
+            radius: 0.2,
+            direction: [0.0; 3],
+            outer_cos: -1.0,
+            inner_cos: -1.0,
+            shadows: false,
+            caustics: false,
+            room: 0,
+        };
+        assert!(
+            derived_scene_lights(&[bright], &[], &[paired]).is_empty(),
+            "an authored light owns the emitter"
+        );
     }
 }

@@ -3095,6 +3095,19 @@ pub fn observe_scene(
     let mut scene = authored.clone();
     scene.observed = Some(observed);
     scene.field_charts = complex.field_charts.clone();
+    // Static emissive sections are light sources too, derived once before
+    // their geometry is projected away.
+    let derived = crate::room::derived_scene_lights(
+        &scene.spheres,
+        &scene.capsules,
+        &scene.lights,
+    );
+    if !derived.is_empty() {
+        scene.lights.extend(derived);
+        frame
+            .field
+            .set_lights(&scene.lights, authored.camera.position);
+    }
     scene.panels.clear();
     scene.spheres.clear();
     scene.capsules.clear();
@@ -3131,6 +3144,17 @@ pub fn observe_scene_lod(
     let mut scene = authored.clone();
     scene.observed = Some(observed);
     scene.field_charts = complex.field_charts.clone();
+    let derived = crate::room::derived_scene_lights(
+        &scene.spheres,
+        &scene.capsules,
+        &scene.lights,
+    );
+    if !derived.is_empty() {
+        scene.lights.extend(derived);
+        frame
+            .field
+            .set_lights(&scene.lights, authored.camera.position);
+    }
     scene.panels.clear();
     scene.spheres.clear();
     scene.capsules.clear();
