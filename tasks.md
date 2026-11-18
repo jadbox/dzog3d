@@ -881,10 +881,19 @@ projection, not a free label.
 - Gate: 1080p p95 ≤16.7 ms; memory inside budget; no black; GI/caustic
   reference patches inside error; LOD seams below tolerance; provenance
   mismatch 0; no path tracer; no per-game branch.
-- Status: partial/open. The demo's indoor view at 1920×1080 is **22.08 ms
+- Status: partial/open. The demo's indoor view at 1920×1080 is **23.55 ms
   without the dynamic section** (cloth camera, measured 2026-11-18), while the
-  outdoor production view is **15.12 ms**; the indoor room is the open U13
-  budget item (fog/chart/lights), not the cloth. 1080p start-to-GPU-complete p95 after the static-work
+  outdoor production view is **15.36 ms**; the indoor room is the open U13
+  budget item. Decomposition at that camera (1080p, 30 frames each):
+  room **23.55**, **no structural shadows 15.99** (≈7.6 ms of per-pixel shadow
+  queries), **no fog 18.48** (≈5.1 ms), **4 lights 20.51** (≈3.0 ms for 12
+  lights), **no charts 21.27** (≈2.3 ms), base/one-bounce within noise. The
+  next general reduction is the per-pixel structural shadow query (trace →
+  cached visibility/one relation), not a resolution or step-count knob. The
+  shadow *visibility field* dispatch is now keyed on the occluder relation
+  (template kind/flags/bounds, instance ranges, capsule geometry, shadow light
+  geometry), so a static scene skips that compute pass; image A/Bs are
+  unchanged (sky 887413, door 880745, frame 83164, medium 222155). 1080p start-to-GPU-complete p95 after the static-work
   caching: **combined 15.6–15.7 ms** (GPU 14.6, upload 0.9–1.0, CPU 0.4),
   **rheo-breakout 14.83 ms**, **demo3d 16.45 ms**. After occupied-page
   residency: demo3d **18.1–18.6 ms**, combined film **17.4 ms gate** (GPU

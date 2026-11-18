@@ -2246,6 +2246,9 @@ pub struct RoomRenderer {
     shadow_pipeline: wgpu::ComputePipeline,
     shadow_bind: wgpu::BindGroup,
     shadow_field_enabled: bool,
+    /// Key of the last dispatched shadow visibility relation.
+    shadow_hash: u64,
+    shadow_dispatched: u64,
     capsules_uploaded_count: usize,
     capsule_uploads: u64,
     camera: wgpu::Buffer,
@@ -4531,6 +4534,8 @@ impl RoomRenderer {
             shadow_pipeline,
             shadow_bind,
             shadow_field_enabled: true,
+            shadow_hash: 0,
+            shadow_dispatched: 0,
             capsules_uploaded_count: 0,
             capsule_uploads: 0,
             camera,
@@ -5960,6 +5965,36 @@ impl RoomRenderer {
             shadow_bytes[64 + axis * 4..64 + axis * 4 + 4].copy_from_slice(&value.to_le_bytes());
         }
         queue.write_buffer(&self.shadow_params, 0, &shadow_bytes);
+        // The visibility field depends on the section table, the active
+        // capsules, and the shadow light's geometry (not its intensity). Key
+        // the dispatch on that relation; a flicker alone does not dirty it.
+        let mut shadow_hash = 1469598103934665603u64;
+        // Only the fields the shadow kernel reads: template kind/flags/bounds
+        // and instance ranges. The frame/activity keys are not occluders.
+        for template in &sections.templates {
+            hash_mix(&mut shadow_hash, template.kind as u32 as u64);
+            hash_mix(&mut shadow_hash, u64::from(template.flags));
+            for value in template.min.iter().chain(template.max.iter()) {
+                hash_f32(&mut shadow_hash, *value);
+            }
+        }
+        for instance in &sections.instances {
+            hash_mix(&mut shadow_hash, u64::from(instance.template));
+            hash_mix(&mut shadow_hash, u64::from(instance.base));
+            hash_mix(&mut shadow_hash, u64::from(instance.count));
+        }
+        for value in &shadow_bytes {
+            hash_mix(&mut shadow_hash, u64::from(*value));
+        }
+        for capsule in active_capsules {
+            for point in [capsule.a, capsule.b] {
+                for axis in 0..3 {
+                    hash_f32(&mut shadow_hash, point[axis]);
+                }
+            }
+            hash_f32(&mut shadow_hash, capsule.radius);
+        }
+        self.shadow_hash = shadow_hash;
         queue.write_buffer(&self.page_table, 0, &page_bytes);
         if let Some(observed) = &scene.observed
             && !self.observed_overflow
@@ -6758,7 +6793,8 @@ impl RoomRenderer {
             dynamic_mesh_generation: self.dynamic_mesh_generation,
             dynamic_mesh_provenance: self.dynamic_mesh_provenance,
         };
-        if self.shadow_field_enabled {
+        if self.shadow_field_enabled && self.shadow_hash != self.shadow_dispatched {
+            self.shadow_dispatched = self.shadow_hash;
             let mut shadow_encoder =
                 device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
                     label: Some("dzog room shadow field encode"),

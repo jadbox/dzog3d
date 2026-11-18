@@ -14,7 +14,7 @@ use std::time::Instant;
 
 use rheo_dzog_render::field_scene::{FieldView, ViewSet};
 use rheo_dzog_render::room::{
-    GI_MAX_BOUNCES, RoomCamera, RoomScene, audit_frame,
+    GI_MAX_BOUNCES, RoomCamera, RoomRenderer, RoomScene, audit_frame,
     field_chart_order, gi_bounce_count,
 };
 use self::scene::{GI_DIMS, LOCAL_SCATTER_DIMS, SCATTER_DIMS, Scene};
@@ -477,8 +477,111 @@ fn run_cloth(banner: bool) -> Result<(), String> {
     }
     room_timings.sort_by(f64::total_cmp);
     let room_p95 = room_timings[((room_timings.len() - 1) as f64 * 0.95).round() as usize];
+    // Where the room's 1080p time goes: fog, chart GI, and the light section.
+    let measure = |renderer: &mut RoomRenderer,
+                   room: &RoomScene,
+                   frame: &rheo_dzog_render::field_scene::PreparedFrame,
+                   device: &wgpu::Device,
+                   queue: &wgpu::Queue,
+                   view: &wgpu::TextureView|
+     -> Result<f64, String> {
+        renderer.update_with_frame(queue, room, frame)?;
+        for _ in 0..4 {
+            renderer.render(device, queue, view, bench_width, bench_height, room)?;
+        }
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|error| format!("GPU poll failed: {error}"))?;
+        let mut samples = Vec::with_capacity(30);
+        for _ in 0..30 {
+            let start = Instant::now();
+            renderer.render(device, queue, view, bench_width, bench_height, room)?;
+            device
+                .poll(wgpu::PollType::wait_indefinitely())
+                .map_err(|error| format!("GPU poll failed: {error}"))?;
+            samples.push(start.elapsed().as_secs_f64() * 1000.0);
+        }
+        samples.sort_by(f64::total_cmp);
+        Ok(samples[((samples.len() - 1) as f64 * 0.95).round() as usize])
+    };
+    let mut no_fog = room.clone();
+    no_fog.scatter = None;
+    no_fog.local_scatter = None;
+    no_fog.optics = None;
+    let mut no_fog_frame = room_only.clone();
+    no_fog_frame.medium = None;
+    let fog_p95 = measure(
+        &mut renderer,
+        &no_fog,
+        &no_fog_frame,
+        &device,
+        &queue,
+        &view,
+    )?;
+    let mut no_charts = room.clone();
+    no_charts.field_charts.clear();
+    let mut no_charts_frame = room_only.clone();
+    no_charts_frame.active.charts.clear();
+    let charts_p95 = measure(
+        &mut renderer,
+        &no_charts,
+        &no_charts_frame,
+        &device,
+        &queue,
+        &view,
+    )?;
+    let mut few_lights = room.clone();
+    few_lights.lights.truncate(4);
+    for chart in &mut few_lights.field_charts {
+        chart.sources &= 0b1111;
+    }
+    let mut few_lights_frame = room_only.clone();
+    few_lights_frame.lights.truncate(4);
+    few_lights_frame.light_provenance.truncate(4);
+    few_lights_frame
+        .active
+        .lights
+        .retain(|light| (*light as usize) < 4);
+    let lights_p95 = measure(
+        &mut renderer,
+        &few_lights,
+        &few_lights_frame,
+        &device,
+        &queue,
+        &view,
+    )?;
+    let mut no_shadow = room.clone();
+    no_shadow.options.structural_shadows = false;
+    let shadow_p95 = measure(
+        &mut renderer,
+        &no_shadow,
+        &room_only,
+        &device,
+        &queue,
+        &view,
+    )?;
+    let mut base_only = room.clone();
+    base_only.options.field_gain = 0.0;
+    let base_p95 = measure(
+        &mut renderer,
+        &base_only,
+        &room_only,
+        &device,
+        &queue,
+        &view,
+    )?;
+    let mut one_bounce = room.clone();
+    one_bounce.options.gi_threshold = one_bounce.options.gi_albedo;
+    let bounce_p95 = measure(
+        &mut renderer,
+        &one_bounce,
+        &room_only,
+        &device,
+        &queue,
+        &view,
+    )?;
     println!(
-        "{label} p95 {p95:.2} ms {bench_width}x{bench_height} (room only {room_p95:.2} ms, section share {:.2} ms)",
+        "{label} p95 {p95:.2} ms {bench_width}x{bench_height} (room only {room_p95:.2} ms, section share {:.2} ms; room without fog {fog_p95:.2} ms, without charts {charts_p95:.2} ms, 4 lights {lights_p95:.2} ms, no shadows {shadow_p95:.2} ms, base only {base_p95:.2} ms, one bounce {bounce_p95:.2} ms)",
         p95 - room_p95,
         label = if banner { "banner" } else { "cloth" }
     );
