@@ -46,6 +46,13 @@ pub const OBSERVED_ATLAS_SIZE: usize = OBSERVED_TEXTURE_SIZE * OBSERVED_ATLAS_TI
 // limit is 128 MiB, so 762k is the ceiling. Keep headroom above 500k.
 pub const MAX_OBSERVED_TRIS: usize = 700_000;
 pub const MAX_OBSERVED_NODES: usize = 2_097_152;
+/// A dynamic section refits a fixed range at the top of the observed buffers.
+/// One page root (a leaf over the section's triangles) is enough for a shell or
+/// a fragment set; the range never moves and the static generation is untouched.
+pub const MAX_DYNAMIC_TRIS: usize = 8192;
+pub const MAX_DYNAMIC_NODES: usize = 16;
+pub const DYNAMIC_TRI_BASE: usize = MAX_OBSERVED_TRIS - MAX_DYNAMIC_TRIS;
+pub const DYNAMIC_NODE_BASE: usize = MAX_OBSERVED_NODES - MAX_DYNAMIC_NODES;
 pub const MAX_OBSERVED_LIGHTMAPS: usize = 32;
 pub const OBSERVED_LIGHTMAP_DIMS: usize = 128;
 pub const FIELD_CHART_DIMS: [usize; 3] = [16, 16, 16];
@@ -1650,6 +1657,12 @@ pub struct RenderReport {
     pub observed_bvh_invalid: bool,
     pub gi_updates: u64,
     pub gi_dirty_bricks: usize,
+    /// Dynamic mesh section triangles and refits on the fixed page root.
+    pub dynamic_mesh_triangles: usize,
+    pub dynamic_mesh_refits: u64,
+    pub dynamic_mesh_generation: u64,
+    /// The section's provenance: `Inferred`, never `Observed`.
+    pub dynamic_mesh_provenance: SectionProvenance,
 }
 
 impl RoomScene {
@@ -1982,6 +1995,10 @@ pub struct RoomRenderer {
     observed_triangles: usize,
     observed_nodes_len: usize,
     observed_lightmap_count: usize,
+    dynamic_mesh_generation: u64,
+    dynamic_mesh_triangles: usize,
+    dynamic_mesh_refits: u64,
+    dynamic_mesh_provenance: SectionProvenance,
     observed_generation: u64,
     observed_geometry_generation: u64,
     observed_validated: Option<u64>,
@@ -4744,6 +4761,10 @@ impl RoomRenderer {
             observed_triangles: 0,
             observed_nodes_len: 0,
             observed_lightmap_count: 0,
+            dynamic_mesh_generation: 0,
+            dynamic_mesh_triangles: 0,
+            dynamic_mesh_refits: 0,
+            dynamic_mesh_provenance: SectionProvenance::Stale,
             observed_generation: 0,
             observed_geometry_generation: 0,
             observed_validated: None,
@@ -5136,6 +5157,58 @@ impl RoomRenderer {
         });
         self.observed_overflow = overflow;
         self.observed_bvh_invalid = bvh_invalid;
+        // A dynamic section refits the fixed page root at the top of the
+        // observed buffers. Only the changed range uploads; the static
+        // geometry generation is never touched.
+        let dynamic_mesh = frame.and_then(|frame| frame.dynamic_mesh.as_ref());
+        if let Some(mesh) = dynamic_mesh {
+            if mesh.triangles.len() > MAX_DYNAMIC_TRIS {
+                return Err(format!(
+                    "dynamic mesh triangles {} exceed {MAX_DYNAMIC_TRIS}",
+                    mesh.triangles.len()
+                ));
+            }
+            if let Some(observed) = &scene.observed {
+                if observed.triangles.len() > DYNAMIC_TRI_BASE
+                    || observed.nodes.len() > DYNAMIC_NODE_BASE
+                {
+                    return Err("static observed geometry overlaps the dynamic page range".into());
+                }
+            }
+            if mesh.generation != self.dynamic_mesh_generation {
+                let triangles = mesh.triangles.len();
+                if triangles > 0 {
+                    queue.write_buffer(
+                        &self.observed_tris,
+                        (DYNAMIC_TRI_BASE * std::mem::size_of::<ObservedTriangle>()) as u64,
+                        bytemuck::cast_slice(mesh.triangles.as_slice()),
+                    );
+                    let node = ObservedNode {
+                        min: [mesh.bounds_min[0], mesh.bounds_min[1], mesh.bounds_min[2], 0.0],
+                        max: [mesh.bounds_max[0], mesh.bounds_max[1], mesh.bounds_max[2], 0.0],
+                        first: 0,
+                        right: 0,
+                        count: triangles as u32,
+                        pad: 0,
+                    };
+                    queue.write_buffer(
+                        &self.observed_nodes,
+                        (DYNAMIC_NODE_BASE * std::mem::size_of::<ObservedNode>()) as u64,
+                        bytemuck::cast_slice(&[node]),
+                    );
+                    self.dynamic_mesh_triangles = triangles;
+                } else {
+                    self.dynamic_mesh_triangles = 0;
+                }
+                self.dynamic_mesh_generation = mesh.generation;
+                self.dynamic_mesh_provenance = mesh.provenance;
+                self.dynamic_mesh_refits = self.dynamic_mesh_refits.wrapping_add(1);
+            }
+        } else {
+            self.dynamic_mesh_triangles = 0;
+            self.dynamic_mesh_generation = 0;
+            self.dynamic_mesh_provenance = SectionProvenance::Stale;
+        }
         let active_lights: &[RoomLight] = match frame {
             Some(frame) if frame.lights_active => &frame.lights,
             _ => &scene.lights[..scene.lights.len().min(MAX_LIGHTS)],
@@ -6217,17 +6290,22 @@ impl RoomRenderer {
             }
             queue.write_buffer(&self.synthetic_materials, 0, &material_bytes);
             // Storage layout: count/base (16 B), roots (256 B), tri_base (256 B).
+            // The dynamic mesh is one more root over the fixed top range.
+            let mut roots = observed.page_roots.clone();
+            let mut bases = observed.page_tri_base.clone();
+            if self.dynamic_mesh_triangles > 0 {
+                roots.push(DYNAMIC_NODE_BASE as u32);
+                bases.push(DYNAMIC_TRI_BASE as u32);
+            }
             let mut page_bytes = [0u8; 528];
-            let page_count = observed.page_roots.len().min(64);
+            let page_count = roots.len().min(64);
             page_bytes[0..4].copy_from_slice(&(page_count as u32).to_le_bytes());
             page_bytes[4..8].copy_from_slice(&(u32::from(observed.base_page)).to_le_bytes());
             for index in 0..page_count {
                 let root = 16 + index * 4;
                 let base = 272 + index * 4;
-                page_bytes[root..root + 4]
-                    .copy_from_slice(&observed.page_roots[index].to_le_bytes());
-                page_bytes[base..base + 4]
-                    .copy_from_slice(&observed.page_tri_base[index].to_le_bytes());
+                page_bytes[root..root + 4].copy_from_slice(&roots[index].to_le_bytes());
+                page_bytes[base..base + 4].copy_from_slice(&bases[index].to_le_bytes());
             }
             queue.write_buffer(&self.observed_page_roots, 0, &page_bytes);
         } else if self.observed_triangles > 0 {
@@ -6235,6 +6313,12 @@ impl RoomRenderer {
             // label it stale. It is a fallback tier, never an error or a black
             // frame.
             self.observed_stale = true;
+        } else if self.dynamic_mesh_triangles > 0 {
+            let mut page_bytes = [0u8; 528];
+            page_bytes[0..4].copy_from_slice(&1u32.to_le_bytes());
+            page_bytes[16..20].copy_from_slice(&(DYNAMIC_NODE_BASE as u32).to_le_bytes());
+            page_bytes[272..276].copy_from_slice(&(DYNAMIC_TRI_BASE as u32).to_le_bytes());
+            queue.write_buffer(&self.observed_page_roots, 0, &page_bytes);
         } else {
             self.observed_stale = false;
             queue.write_buffer(&self.observed_page_roots, 0, &[0u8; 528]);
@@ -6660,16 +6744,26 @@ impl RoomRenderer {
                 0.0,
             ],
         );
+        let triangle_limit = if self.dynamic_mesh_triangles > 0 {
+            DYNAMIC_TRI_BASE as f32 + self.dynamic_mesh_triangles as f32
+        } else {
+            self.observed_triangles as f32
+        };
+        let node_limit = if self.dynamic_mesh_triangles > 0 {
+            DYNAMIC_NODE_BASE as f32 + 1.0
+        } else {
+            self.observed_nodes_len as f32
+        };
         write_vec4(
             &mut bytes[672..688],
             [
-                if self.observed_triangles > 0 {
+                if self.observed_triangles + self.dynamic_mesh_triangles > 0 {
                     1.0
                 } else {
                     0.0
                 },
-                self.observed_triangles as f32,
-                self.observed_nodes_len as f32,
+                triangle_limit,
+                node_limit,
                 self.observed_lightmap_count as f32,
             ],
         );
@@ -6848,6 +6942,10 @@ impl RoomRenderer {
             observed_bvh_invalid: self.observed_bvh_invalid,
             gi_updates: self.gi_updates,
             gi_dirty_bricks: self.gi_dirty_bricks,
+            dynamic_mesh_triangles: self.dynamic_mesh_triangles,
+            dynamic_mesh_refits: self.dynamic_mesh_refits,
+            dynamic_mesh_generation: self.dynamic_mesh_generation,
+            dynamic_mesh_provenance: self.dynamic_mesh_provenance,
         };
         if self.shadow_field_enabled {
             let mut shadow_encoder =

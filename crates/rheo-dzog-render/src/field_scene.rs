@@ -178,13 +178,14 @@ pub enum SectionKind {
 
 /// Where a section's values came from. This is the section-level provenance
 /// label; per-pixel provenance remains the renderer target.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u32)]
 pub enum SectionProvenance {
     Observed = 0,
     Dynamic = 1,
     Predicted = 2,
     Inferred = 3,
+    #[default]
     Stale = 4,
 }
 
@@ -492,6 +493,9 @@ pub struct PreparedFrame {
     pub sheet_steps: u32,
     /// One source stream for the sheet section; its projections are causal.
     pub sheet_sources: Vec<SheetSource>,
+    /// One dynamic mesh section (deforming shell/fragments), refit through a
+    /// fixed page root in the same observed BVH.
+    pub dynamic_mesh: Option<DynamicMesh>,
 }
 
 /// One source relation on the sheet boundary section. The same transition can
@@ -510,6 +514,20 @@ pub struct SheetSource {
     pub shaft_radius: f32,
     pub direction: [f32; 3],
     pub strength: f32,
+    pub provenance: SectionProvenance,
+}
+
+/// One frame's dynamic mesh section: a deforming shell or fragment set that
+/// refits the same observed BVH through a fixed page root. Triangles are the
+/// section's quadrature; the static generation never changes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DynamicMesh {
+    pub triangles: Vec<crate::room::ObservedTriangle>,
+    pub bounds_min: [f32; 3],
+    pub bounds_max: [f32; 3],
+    /// Changes only when the section's triangles change; the renderer uploads
+    /// just the dynamic range on a new generation.
+    pub generation: u64,
     pub provenance: SectionProvenance,
 }
 
@@ -974,6 +992,7 @@ impl FieldScene {
             shadow: None,
             sheet_steps: 0,
             sheet_sources: Vec::new(),
+            dynamic_mesh: None,
         }
     }
 }
@@ -1059,6 +1078,36 @@ impl PreparedFrame {
         self.materials_active = !materials.is_empty();
         self.active.materials = (0..materials.len() as u32).collect();
         self.materials = materials;
+    }
+
+    /// Attach the frame's dynamic mesh section. The triangles refit the fixed
+    /// dynamic page of the observed BVH; the static generation is untouched.
+    pub fn set_dynamic_mesh(&mut self, triangles: Vec<crate::room::ObservedTriangle>, bounds_min: [f32; 3], bounds_max: [f32; 3], generation: u64) -> Result<(), String> {
+        if triangles.is_empty() {
+            self.dynamic_mesh = None;
+            return Ok(());
+        }
+        if !bounds_min.iter().chain(bounds_max.iter()).all(|value| value.is_finite()) {
+            return Err("dynamic mesh bounds are not finite".into());
+        }
+        if (0..3).any(|axis| bounds_min[axis] > bounds_max[axis]) {
+            return Err("dynamic mesh bounds are inverted".into());
+        }
+        for triangle in &triangles {
+            for point in [triangle.p0, triangle.p1, triangle.p2] {
+                if !point.iter().all(|value| value.is_finite()) {
+                    return Err("dynamic mesh triangle is not finite".into());
+                }
+            }
+        }
+        self.dynamic_mesh = Some(DynamicMesh {
+            triangles,
+            bounds_min,
+            bounds_max,
+            generation,
+            provenance: SectionProvenance::Inferred,
+        });
+        Ok(())
     }
 
     /// Attach the frame's dynamic implicit section. The renderer and the

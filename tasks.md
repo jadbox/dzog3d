@@ -690,7 +690,23 @@ projection, not a free label.
   renderer and no product readback.
 - Gate: the three impact patterns render from the same BVH; no full-scene
   rebuild; incremental section refit; p95; provenance.
-- Status: open.
+- Status: **pass on the synthetic deforming-mesh gate; demo adoption open.**
+  `PreparedFrame.dynamic_mesh` (`DynamicMesh`: triangles, bounds, generation,
+  provenance) publishes a deforming section. The renderer reserves a fixed range
+  at the top of the observed buffers (`DYNAMIC_TRI_BASE` 691,808 /
+  `DYNAMIC_NODE_BASE` 2,080,768; 8,192 triangles / 16 nodes) and one page root
+  leaf; a new generation uploads only the dynamic triangles and the root bounds,
+  and appends one page root. The static `geometry_generation` never changes:
+  there is no full-scene rebuild. The section is a page in the same observed
+  BVH, so the same `trace_observed` serves camera, shadows, and GI — no second
+  cloth renderer. `dynamic_mesh` (example): a 450-triangle deforming cloth,
+  static generation unchanged, image change **3,317 px**, refit p95
+  **0.136 ms**, dynamic range **79,248 B**, report **450 / 61 refits / gen 61**,
+  provenance **Inferred**, no black. 126 renderer tests; demo3d outdoor
+  unchanged (p95 15.55 ms). Open: the cloth target in demo3d is still the
+  heightfield `SheetField` (adoption), fragment sets use the same section but
+  are not yet a fixture, and the section root is one leaf over its triangles
+  (a hierarchical dynamic BVH is an optimization, not a correctness gap).
 
 #### P6 — One active set/clock/provenance audit
 
