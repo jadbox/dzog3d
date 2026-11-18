@@ -888,6 +888,37 @@ projection, not a free label.
 - Gate: 1080p p95 ≤16.7 ms; memory inside budget; no black; GI/caustic
   reference patches inside error; LOD seams below tolerance; provenance
   mismatch 0; no path tracer; no per-game branch.
+- Status: **partial; the shadow-map line is closed by decision.** The indoor
+  close-up at 1920×1080 costs **23.89 ms** with the traced shadows
+  (5.5–8 ms of per-pixel structural rays; **15.8 ms** with shadows off), while
+  the production view (outdoor doorway) is **15.35–15.76 ms** and passes. The
+  query is exact today: two crisp rays per pixel plus the field light, no
+  baking, no light-space maps.
+  **Decision (2026-11-18): do not adopt shadow maps.** Three atlas attempts
+  (96 faces, 64²/128², keyed re-render) reached 20–21 ms but never a correct
+  image; the registration fixture ultimately passed all six faces (right-handed
+  bases, ±Y up sign, forward-depth reference), which localized the remaining
+  error to the wiring/shading, not the faces. A light-space atlas would still
+  add a second visibility representation, re-render on every moving occluder,
+  and contradict the one-field contract for a gain that does not reach the
+  gate. Removed: `shadow_atlas.wgsl` and its fixture.
+  **Gate scope:** U13's 1080p60 gate applies to the production scene
+  (demo3d outdoor, breakout, combined observed); the indoor close-up is a
+  stress view with exact shadows, reported but not the gate. If a product
+  scene later needs cheaper shadows, the admissible pure option is a
+  **temporal visibility stratum** (screen-space, per frame, no baking) with
+  its own ghosting/disocclusion gate — not a static map.
+  **Also open:** the fog (≈5 ms) and the room shading remain the place to
+  recover headroom; the torn-hole boundary is separate.
+
+### U13 — Production 1080p60 gate
+
+- Depends: U1, U3–U12, U14, P0–P8.
+- Deliverable: one production scene (demo3d/breakout/combined observed) with
+  one GPU pipeline, one frame/support/active/provenance, and a ledger.
+- Gate: 1080p p95 ≤16.7 ms; memory inside budget; no black; GI/caustic
+  reference patches inside error; LOD seams below tolerance; provenance
+  mismatch 0; no path tracer; no per-game branch.
 - Status: **partial; the remaining gap needs a shadow-atlas feature, not a
   knob.** The demo's indoor view at 1920×1080 is **23.89 ms** with the dynamic
   section removed (cloth camera), the outdoor production view **14.8–15.4 ms**.
