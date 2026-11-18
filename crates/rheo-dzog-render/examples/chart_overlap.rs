@@ -162,7 +162,6 @@ fn scene(charts: Vec<FieldChart>) -> RoomScene {
             ..RoomOptions::default()
         },
         spheres,
-        sheet: None,
         capsules,
         side_room: None,
         portal: None,

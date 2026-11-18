@@ -160,7 +160,6 @@ fn main() -> Result<(), String> {
             ..RoomOptions::default()
         },
         spheres: Vec::new(),
-        sheet: None,
         capsules: Vec::new(),
         side_room: None,
         portal: None,
@@ -198,7 +197,7 @@ fn main() -> Result<(), String> {
         adapter.gi_dims,
         "out/t3_34_combined_room_outdoor_sparse.png",
     )?;
-    let mut gi_probe = (0u64, 0usize, 0usize);
+    let gi_probe;
     // A static scene must not re-dispatch the sparse GI after its first
     // update: the per-brick dirty gate keeps the field resident.
     {

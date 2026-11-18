@@ -62,7 +62,6 @@ fn main() -> Result<(), String> {
         } else {
             vec![glass.clone()]
         },
-        sheet: None,
         capsules: Vec::new(),
         side_room: None,
         portal: None,

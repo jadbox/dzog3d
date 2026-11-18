@@ -180,7 +180,6 @@ pub struct FieldComplex {
     page_tri_base: Vec<u32>,
     page_obs: std::sync::Arc<Vec<ObservedTriangle>>,
     page_obs_material: std::sync::Arc<Vec<u32>>,
-    page_obs_lightmap: std::sync::Arc<Vec<u32>>,
     page_nodes: std::sync::Arc<Vec<ObservedNode>>,
     pub page_geometry: Vec<PageGeometry>,
     pub page_index: std::collections::BTreeMap<[i32; 3], usize>,
@@ -509,7 +508,6 @@ impl FieldComplex {
             synthetic_materials: Vec::new(),
             synthetic_slots: vec![-1; material_count],
             transmissive_spheres: Vec::new(),
-            page_obs_lightmap: std::sync::Arc::new(page_obs_lightmap),
             page_nodes: std::sync::Arc::new(page_nodes),
             page_geometry,
             page_index,
@@ -780,7 +778,7 @@ impl FieldComplex {
             } else {
                 (8usize, 16usize)
             };
-            let mut point = |stack: usize, slice: usize| {
+            let point = |stack: usize, slice: usize| {
                 let theta = std::f32::consts::PI * stack as f32 / stacks as f32;
                 let phi = std::f32::consts::TAU * slice as f32 / slices as f32;
                 let mut p = [
@@ -2140,7 +2138,6 @@ mod tests {
             field_charts: Vec::new(),
             options: crate::room::RoomOptions::default(),
             spheres: Vec::new(),
-            sheet: None,
             capsules: Vec::new(),
             side_room: None,
             portal: None,
@@ -2326,7 +2323,6 @@ mod tests {
                 },
                 surface: None,
             }],
-            sheet: None,
             capsules: Vec::new(),
             side_room: None,
             portal: None,
@@ -2410,7 +2406,6 @@ mod tests {
                 },
                 surface: None,
             }],
-            sheet: None,
             capsules: vec![crate::room::Capsule {
                 a: [2.0, 1.0, 8.0],
                 b: [6.0, 1.0, 8.0],

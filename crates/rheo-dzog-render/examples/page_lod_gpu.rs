@@ -133,7 +133,6 @@ fn render(
             ..RoomOptions::default()
         },
         spheres: Vec::new(),
-        sheet: None,
         capsules: Vec::new(),
         side_room: None,
         portal: None,

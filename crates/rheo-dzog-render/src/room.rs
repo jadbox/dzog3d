@@ -2,9 +2,9 @@
 //!
 //! This module follows `dzogplan.md` §3.9: a base appearance pass owns the room,
 //! panel and target colours; a field pass adds dynamic light from the GI probe
-//! volume, structural shadow rays over panels/capsules/spheres/sheet holes,
+//! volume, structural shadow rays over panels/capsules/spheres,
 //! colored optical transport, reciprocal caustics, metal reflection, spheres
-//! with physical materials, sheet deformation, and capsules. The field never
+//! with physical materials and capsules. The field never
 //! invents base colour. It is the engine-side harness for demo3d, not the
 //! production RheoRay card/surfel resolver.
 //!
@@ -14,14 +14,13 @@
 
 use crate::field_scene::{
     DynamicProvenance, PreparedFrame, SECTION_NORMAL_DERIVATIVE, SECTION_NORMAL_GRADIENT,
-    SECTION_NORMAL_MASK, SECTION_NORMAL_WELDED, SECTION_PRIMITIVE_CAPSULE,
-    SECTION_PRIMITIVE_MASK, SECTION_PRIMITIVE_SPHERE, SectionActivity, SectionKind,
-    SectionProvenance, SectionStability, SectionTable, SectionTemplate,
+    SECTION_NORMAL_WELDED, SECTION_PRIMITIVE_CAPSULE, SECTION_PRIMITIVE_SPHERE,
+    SectionActivity, SectionKind, SectionProvenance, SectionStability, SectionTable,
+    SectionTemplate,
 };
 use crate::pages::PageLod;
 use rheo_dzog::optics::OpticalField;
 pub use rheo_dzog::optics::SurfaceDetail;
-use rheo_dzog::sheet::SHEET_GRID;
 use rheo_dzog::volumetric::ParticipatingMedium;
 
 pub const SHADER: &str = include_str!("room.wgsl");
@@ -88,7 +87,6 @@ const SURFACE_EPSILON: f32 = 0.01;
 const GI_OPTICAL_STEPS: usize = 12;
 const SHADOW_DIMS: [u32; 3] = [16, 16, 16];
 const SHADOW_WGSL: &str = include_str!("shadow_field.wgsl");
-const SHEET_WGSL: &str = include_str!("sheet_step.wgsl");
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RoomLight {
@@ -817,79 +815,13 @@ pub struct Capsule {
     pub color: [f32; 3],
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct SheetView {
-    pub min: [f32; 3],
-    pub max: [f32; 3],
-    pub grid: usize,
-    pub displacement: Vec<u8>,
-    pub holes: Vec<u8>,
-    pub base: [f32; 3],
-    pub accent: [f32; 3],
-    pub bullseye: f32,
-    pub stiffness: [f32; 2],
-    pub bending: f32,
-    pub damping: f32,
-    pub sag: f32,
-    pub density: f32,
-    pub hem: f32,
-    pub shear: f32,
-    pub yield_strain: f32,
-    pub failure_time: f32,
-    pub support_gain: f32,
-    pub support_width: f32,
-    pub tension: [f32; 2],
-    pub bend_modulus: f32,
-    pub gravity: f32,
-}
-
-impl SheetView {
-    pub fn from_field(field: &rheo_dzog::sheet::SheetField) -> Self {
-        Self {
-            min: field.min,
-            max: field.max,
-            grid: field.grid,
-            displacement: field.displacement_bytes(),
-            holes: field.hole_bytes(),
-            base: field.base,
-            accent: field.accent,
-            bullseye: field.bullseye,
-            stiffness: field.stiffness,
-            bending: field.bending,
-            damping: field.damping,
-            sag: field.sag,
-            density: field.density,
-            hem: field.hem,
-            shear: field.shear,
-            yield_strain: field.yield_strain,
-            failure_time: field.failure_time,
-            support_gain: field.support_gain,
-            support_width: field.support_width,
-            tension: field.tension,
-            bend_modulus: field.bend_modulus,
-            gravity: field.gravity,
-        }
-    }
-
-    /// Nearest-cell hole test, matching the shader's sheet-hole read.
-    pub fn hole_at(&self, uv: [f32; 2]) -> bool {
-        let grid = self.grid;
-        let x = ((uv[0].clamp(0.0, 1.0) * (grid - 1) as f32).round() as usize).min(grid - 1);
-        let y = ((uv[1].clamp(0.0, 1.0) * (grid - 1) as f32).round() as usize).min(grid - 1);
-        self.holes
-            .get((y * grid + x) * 4)
-            .is_some_and(|value| *value > 127)
-    }
-}
-
-/// Structural shadow query: the same panels, capsules, spheres, sheet holes,
-/// and optical medium that produce the visible scene. No shadow map.
+/// Structural shadow query: the same panels, capsules, spheres, and optical
+/// medium that produce the visible scene. No shadow map.
 #[derive(Clone, Copy, Debug)]
 pub struct RoomOccluders<'a> {
     pub panels: &'a [Panel],
     pub capsules: &'a [Capsule],
     pub spheres: &'a [Sphere],
-    pub sheet: Option<&'a SheetView>,
     pub optics: Option<&'a OpticalField>,
 }
 
@@ -927,12 +859,6 @@ impl RoomOccluders<'_> {
             if !in_panel_rect(p, panel.min, panel.max) {
                 continue;
             }
-            if panel.kind == PanelKind::Cloth
-                && let Some(sheet) = self.sheet
-                && sheet.hole_at(panel_uv(p, panel.min, panel.max))
-            {
-                continue;
-            }
             return [0.0; 3];
         }
         for capsule in self.capsules {
@@ -967,13 +893,6 @@ impl RoomOccluders<'_> {
 
 fn in_panel_rect(p: [f32; 3], min: [f32; 3], max: [f32; 3]) -> bool {
     p[0] >= min[0] && p[0] <= max[0] && p[1] >= min[1] && p[1] <= max[1]
-}
-
-fn panel_uv(p: [f32; 3], min: [f32; 3], max: [f32; 3]) -> [f32; 2] {
-    [
-        (p[0] - min[0]) / (max[0] - min[0]),
-        (max[1] - p[1]) / (max[1] - min[1]),
-    ]
 }
 
 fn ray_segment_distance(ro: [f32; 3], rd: [f32; 3], a: [f32; 3], b: [f32; 3]) -> (f32, f32) {
@@ -1289,7 +1208,6 @@ pub struct RoomScene {
     pub field_charts: Vec<FieldChart>,
     pub options: RoomOptions,
     pub spheres: Vec<Sphere>,
-    pub sheet: Option<SheetView>,
     pub capsules: Vec<Capsule>,
     /// Optional second room as an AABB. Points inside it are room 1; the
     /// renderer separates direct light, scatter, and GI across the rooms.
@@ -1477,7 +1395,6 @@ pub struct ObservedGeometry {
 }
 
 /// One procedural observed material, shared by observation and shading.
-pub use crate::field_scene::SheetSource;
 pub use crate::level::SyntheticMaterial;
 
 /// One streamed observed texture, resampled to the fixed atlas size so a
@@ -1933,7 +1850,6 @@ impl RoomScene {
 }
 
 pub struct RoomRenderer {
-    device: wgpu::Device,
     pipeline: wgpu::RenderPipeline,
     bind_group: wgpu::BindGroup,
     extra_bind: wgpu::BindGroup,
@@ -1945,20 +1861,6 @@ pub struct RoomRenderer {
     shadow_field_enabled: bool,
     capsules_uploaded_count: usize,
     capsule_uploads: u64,
-    sheet_bounds: wgpu::Buffer,
-    sheet_params: wgpu::Buffer,
-    sheet_pos: wgpu::Buffer,
-    sheet_vel: wgpu::Buffer,
-    sheet_acc: wgpu::Buffer,
-    sheet_hole: wgpu::Buffer,
-    sheet_damage: wgpu::Buffer,
-    sheet_step_acc: wgpu::ComputePipeline,
-    sheet_step_integrate: wgpu::ComputePipeline,
-    sheet_step_pack: wgpu::ComputePipeline,
-    sheet_step_bind: wgpu::BindGroup,
-    sheet_initialized: bool,
-    sheet_packed: bool,
-    sheet_steps_total: u64,
     camera: wgpu::Buffer,
     lights: wgpu::Buffer,
     panels: wgpu::Buffer,
@@ -2083,250 +1985,10 @@ pub struct RoomRenderer {
     fxaa_uniform: wgpu::Buffer,
     fxaa_bind: Option<wgpu::BindGroup>,
     scene_size: [u32; 2],
-    sheet_pack: wgpu::Texture,
     format: wgpu::TextureFormat,
 }
 
-const SHEET_DT: f32 = 1.0 / 120.0;
-
 impl RoomRenderer {
-    /// Step the one sheet section on the field clock. The GPU state is the
-    /// product; the CPU SheetField is an oracle for tests and diagnostics.
-    fn step_sheet(
-        &mut self,
-        queue: &wgpu::Queue,
-        sheet: &SheetView,
-        frame: Option<&PreparedFrame>,
-    ) {
-        let cells = SHEET_GRID * SHEET_GRID;
-        if !self.sheet_initialized {
-            let mut pos = vec![0f32; cells * 4];
-            let mut hole = vec![0u32; cells];
-            for cell in 0..cells {
-                if let Some(value) = sheet.displacement.get(cell * 4) {
-                    pos[cell * 4 + 2] = f32::from(*value) / 255.0 - 0.5;
-                }
-                if let Some(value) = sheet.holes.get(cell * 4) {
-                    hole[cell] = u32::from(*value > 127);
-                }
-            }
-            queue.write_buffer(&self.sheet_pos, 0, bytemuck::cast_slice(&pos));
-            queue.write_buffer(&self.sheet_vel, 0, bytemuck::cast_slice(&vec![0f32; cells * 4]));
-            queue.write_buffer(&self.sheet_acc, 0, bytemuck::cast_slice(&vec![0f32; cells * 4]));
-            queue.write_buffer(&self.sheet_hole, 0, bytemuck::cast_slice(&hole));
-            queue.write_buffer(
-                &self.sheet_damage,
-                0,
-                bytemuck::cast_slice(&vec![0f32; cells]),
-            );
-            self.sheet_initialized = true;
-        }
-        let steps = frame.map(|frame| frame.sheet_steps).unwrap_or(0).min(8);
-        let sources = frame
-            .map(|frame| frame.sheet_sources.as_slice())
-            .unwrap_or(&[]);
-        if steps == 0 && self.sheet_packed {
-            return;
-        }
-        let width = (sheet.max[0] - sheet.min[0]).max(1.0e-6);
-        let height = (sheet.max[1] - sheet.min[1]).max(1.0e-6);
-        let grid = (SHEET_GRID - 1) as f32;
-        let cell = (width / grid).min(height / grid).max(1.0e-6);
-        let mut params = [0u8; 144];
-        for (axis, value) in [SHEET_GRID as u32, SHEET_GRID as u32, 0, 0]
-            .iter()
-            .enumerate()
-        {
-            params[axis * 4..axis * 4 + 4].copy_from_slice(&value.to_le_bytes());
-        }
-        for step in 0..steps {
-            let source = sources.get(step as usize);
-            let (x, y, dx, dy, dz, radius, strength, punch) = match source {
-                Some(source) => {
-                    let gx = (source.x - sheet.min[0]) / width * grid;
-                    let gy = (sheet.max[1] - source.y) / height * grid;
-                    let (mut dx, mut dy) = (source.direction[0], source.direction[1]);
-                    let length = (dx * dx + dy * dy).sqrt();
-                    if length < 1.0e-4 {
-                        dx = 1.0;
-                        dy = 0.0;
-                    } else {
-                        dx /= length;
-                        dy /= length;
-                    }
-                    (
-                        gx,
-                        gy,
-                        dx,
-                        dy,
-                        source.direction[2],
-                        source.radius / cell,
-                        source.strength,
-                        source.shaft_radius / cell,
-                    )
-                }
-                None => (0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0),
-            };
-            write_vec4(&mut params[16..32], [x, y, dx, dy]);
-            write_vec4(&mut params[32..48], [dz, radius, strength, punch]);
-            write_vec4(
-                &mut params[48..64],
-                [
-                    sheet.stiffness[0],
-                    sheet.stiffness[1],
-                    sheet.bending,
-                    sheet.damping,
-                ],
-            );
-            write_vec4(
-                &mut params[64..80],
-                [sheet.sag, 4.0, SHEET_DT, sheet.density.max(0.05)],
-            );
-            write_vec4(
-                &mut params[80..96],
-                [
-                    sheet.hem.max(0.0),
-                    sheet.shear,
-                    sheet.yield_strain,
-                    sheet.failure_time.max(1.0e-4),
-                ],
-            );
-            let (ax, ay, bx, by) = source
-                .map(|source| {
-                    (
-                        (source.a[0] - sheet.min[0]) / width * grid,
-                        (sheet.max[1] - source.a[1]) / height * grid,
-                        (source.b[0] - sheet.min[0]) / width * grid,
-                        (sheet.max[1] - source.b[1]) / height * grid,
-                    )
-                })
-                .unwrap_or((0.0, 0.0, 0.0, 0.0));
-            write_vec4(&mut params[96..112], [ax, ay, bx, by]);
-            write_vec4(
-                &mut params[112..128],
-                [
-                    sheet.support_gain.max(0.0),
-                    sheet.support_width.max(1.0e-4),
-                    0.0,
-                    0.0,
-                ],
-            );
-            write_vec4(
-                &mut params[128..144],
-                [
-                    sheet.tension[0],
-                    sheet.tension[1],
-                    sheet.bend_modulus,
-                    sheet.gravity,
-                ],
-            );
-            queue.write_buffer(&self.sheet_params, 0, &params);
-            let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("dzog room sheet step"),
-            });
-            {
-                let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                    label: Some("dzog room sheet acc"),
-                    timestamp_writes: None,
-                });
-                pass.set_pipeline(&self.sheet_step_acc);
-                pass.set_bind_group(0, &self.sheet_step_bind, &[]);
-                pass.dispatch_workgroups(
-                    (SHEET_GRID as u32).div_ceil(8),
-                    (SHEET_GRID as u32).div_ceil(8),
-                    1,
-                );
-            }
-            {
-                let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                    label: Some("dzog room sheet integrate"),
-                    timestamp_writes: None,
-                });
-                pass.set_pipeline(&self.sheet_step_integrate);
-                pass.set_bind_group(0, &self.sheet_step_bind, &[]);
-                pass.dispatch_workgroups(
-                    (SHEET_GRID as u32).div_ceil(8),
-                    (SHEET_GRID as u32).div_ceil(8),
-                    1,
-                );
-            }
-            queue.submit(Some(encoder.finish()));
-            self.sheet_steps_total = self.sheet_steps_total.wrapping_add(1);
-        }
-        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("dzog room sheet pack"),
-        });
-        {
-            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("dzog room sheet pack"),
-                timestamp_writes: None,
-            });
-            pass.set_pipeline(&self.sheet_step_pack);
-            pass.set_bind_group(0, &self.sheet_step_bind, &[]);
-            pass.dispatch_workgroups(
-                (SHEET_GRID as u32).div_ceil(8),
-                (SHEET_GRID as u32).div_ceil(8),
-                1,
-            );
-        }
-        queue.submit(Some(encoder.finish()));
-        self.sheet_packed = true;
-    }
-
-    /// Diagnostic readback of the sheet section. The product loop never reads
-    /// the sheet back; this exists for the bot and the fold fixture.
-    pub fn read_sheet(
-        &self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-    ) -> Result<(Vec<f32>, Vec<u32>), String> {
-        let cells = SHEET_GRID * SHEET_GRID;
-        let pos_size = (cells * 16) as u64;
-        let hole_size = (cells * 4) as u64;
-        let pos_read = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("dzog sheet pos readback"),
-            size: pos_size,
-            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let hole_read = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("dzog sheet hole readback"),
-            size: hole_size,
-            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("dzog sheet readback"),
-        });
-        encoder.copy_buffer_to_buffer(&self.sheet_pos, 0, &pos_read, 0, pos_size);
-        encoder.copy_buffer_to_buffer(&self.sheet_hole, 0, &hole_read, 0, hole_size);
-        queue.submit(Some(encoder.finish()));
-        let pos_slice = pos_read.slice(..);
-        let hole_slice = hole_read.slice(..);
-        pos_slice.map_async(wgpu::MapMode::Read, |_| {});
-        hole_slice.map_async(wgpu::MapMode::Read, |_| {});
-        device
-            .poll(wgpu::PollType::wait_indefinitely())
-            .map_err(|error| format!("sheet readback poll: {error}"))?;
-        let mut pos = vec![0f32; cells * 4];
-        {
-            let view = pos_slice
-                .get_mapped_range()
-                .map_err(|error| format!("sheet pos map: {error}"))?;
-            pos.copy_from_slice(bytemuck::cast_slice(&view));
-        }
-        pos_read.unmap();
-        let mut hole = vec![0u32; cells];
-        {
-            let view = hole_slice
-                .get_mapped_range()
-                .map_err(|error| format!("sheet hole map: {error}"))?;
-            hole.copy_from_slice(bytemuck::cast_slice(&view));
-        }
-        hole_read.unmap();
-        Ok((pos, hole))
-    }
-
     pub fn new(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -2443,14 +2105,6 @@ impl RoomRenderer {
                     wgpu::BindingType::Texture {
                         sample_type: wgpu::TextureSampleType::Float { filterable: true },
                         view_dimension: wgpu::TextureViewDimension::D3,
-                        multisampled: false,
-                    },
-                ),
-                entry(
-                    5,
-                    wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
                         multisampled: false,
                     },
                 ),
@@ -2688,16 +2342,6 @@ impl RoomRenderer {
                     },
                     count: None,
                 },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 2,
-                    visibility: wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
             ],
         });
         let extra_buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -2720,12 +2364,6 @@ impl RoomRenderer {
                 | wgpu::BufferUsages::COPY_SRC,
             mapped_at_creation: false,
         });
-        let sheet_bounds = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("dzog room sheet bounds"),
-            size: 64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
         let extra_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("dzog room section group bind"),
             layout: &extra_layout,
@@ -2737,10 +2375,6 @@ impl RoomRenderer {
                 wgpu::BindGroupEntry {
                     binding: 1,
                     resource: shadow_visibility.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: sheet_bounds.as_entire_binding(),
                 },
             ],
         });
@@ -2856,16 +2490,6 @@ impl RoomRenderer {
                     ty: wgpu::BindingType::Texture {
                         sample_type: wgpu::TextureSampleType::Float { filterable: true },
                         view_dimension: wgpu::TextureViewDimension::D3,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 5,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
                         multisampled: false,
                     },
                     count: None,
@@ -3470,25 +3094,6 @@ impl RoomRenderer {
             mapped_at_creation: false,
         });
 
-        let texture_2d = |label: &str, format: wgpu::TextureFormat| {
-            device.create_texture(&wgpu::TextureDescriptor {
-                label: Some(label),
-                size: wgpu::Extent3d {
-                    width: SHEET_GRID as u32,
-                    height: SHEET_GRID as u32,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING
-                    | wgpu::TextureUsages::STORAGE_BINDING
-                    | wgpu::TextureUsages::COPY_DST,
-                view_formats: &[],
-            })
-        };
-        let sheet_pack = texture_2d("dzog room sheet state", wgpu::TextureFormat::Rgba16Float);
         let gi_storage = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("dzog room gi storage"),
             size: wgpu::Extent3d {
@@ -3944,173 +3549,6 @@ impl RoomRenderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let sheet_view = sheet_pack.create_view(&wgpu::TextureViewDescriptor::default());
-        let sheet_cells = SHEET_GRID * SHEET_GRID;
-        let sheet_storage = |label: &str, size: u64| {
-            device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some(label),
-                size,
-                usage: wgpu::BufferUsages::STORAGE
-                    | wgpu::BufferUsages::COPY_DST
-                    | wgpu::BufferUsages::COPY_SRC,
-                mapped_at_creation: false,
-            })
-        };
-        let sheet_params = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("dzog room sheet params"),
-            size: 144,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let sheet_pos = sheet_storage("dzog room sheet pos", (sheet_cells * 16) as u64);
-        let sheet_vel = sheet_storage("dzog room sheet vel", (sheet_cells * 16) as u64);
-        let sheet_acc = sheet_storage("dzog room sheet acc", (sheet_cells * 16) as u64);
-        let sheet_hole = sheet_storage("dzog room sheet hole", (sheet_cells * 4) as u64);
-        let sheet_damage = sheet_storage("dzog room sheet damage", (sheet_cells * 4) as u64);
-        let sheet_step_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("dzog room sheet step layout"),
-            entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Storage { read_only: false },
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 2,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Storage { read_only: false },
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 3,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Storage { read_only: false },
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 4,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Storage { read_only: false },
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 5,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::StorageTexture {
-                        access: wgpu::StorageTextureAccess::WriteOnly,
-                        format: wgpu::TextureFormat::Rgba16Float,
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 6,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Storage { read_only: false },
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-            ],
-        });
-        let sheet_step_pipeline_layout =
-            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some("dzog room sheet step pipeline layout"),
-                bind_group_layouts: &[Some(&sheet_step_layout)],
-                immediate_size: 0,
-            });
-        let sheet_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("dzog room sheet step"),
-            source: wgpu::ShaderSource::Wgsl(SHEET_WGSL.into()),
-        });
-        let sheet_step_acc = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some("dzog room sheet acc"),
-            layout: Some(&sheet_step_pipeline_layout),
-            module: &sheet_module,
-            entry_point: Some("sheet_acc"),
-            compilation_options: Default::default(),
-            cache: None,
-        });
-        let sheet_step_integrate =
-            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                label: Some("dzog room sheet integrate"),
-                layout: Some(&sheet_step_pipeline_layout),
-                module: &sheet_module,
-                entry_point: Some("sheet_integrate"),
-                compilation_options: Default::default(),
-                cache: None,
-            });
-        let sheet_step_pack = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some("dzog room sheet pack"),
-            layout: Some(&sheet_step_pipeline_layout),
-            module: &sheet_module,
-            entry_point: Some("sheet_pack"),
-            compilation_options: Default::default(),
-            cache: None,
-        });
-        let sheet_step_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("dzog room sheet step bind"),
-            layout: &sheet_step_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: sheet_params.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: sheet_pos.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: sheet_vel.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: sheet_acc.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 4,
-                    resource: sheet_hole.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 5,
-                    resource: wgpu::BindingResource::TextureView(&sheet_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 6,
-                    resource: sheet_damage.as_entire_binding(),
-                },
-            ],
-        });
         let gi_view = gi_sample.create_view(&wgpu::TextureViewDescriptor::default());
         let gi_storage_view = gi_storage.create_view(&wgpu::TextureViewDescriptor::default());
         let gi_direct_view = gi_direct_sample.create_view(&wgpu::TextureViewDescriptor::default());
@@ -4167,10 +3605,6 @@ impl RoomRenderer {
                 wgpu::BindGroupEntry {
                     binding: 4,
                     resource: wgpu::BindingResource::TextureView(&gi_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 5,
-                    resource: wgpu::BindingResource::TextureView(&sheet_view),
                 },
                 wgpu::BindGroupEntry {
                     binding: 6,
@@ -4527,10 +3961,6 @@ impl RoomRenderer {
                     resource: wgpu::BindingResource::TextureView(&gi_view),
                 },
                 wgpu::BindGroupEntry {
-                    binding: 5,
-                    resource: wgpu::BindingResource::TextureView(&sheet_view),
-                },
-                wgpu::BindGroupEntry {
                     binding: 6,
                     resource: wgpu::BindingResource::TextureView(&observed_texture_view),
                 },
@@ -4699,7 +4129,6 @@ impl RoomRenderer {
             ],
         });
         let mut renderer = Self {
-            device: device.clone(),
             pipeline,
             bind_group,
             extra_bind,
@@ -4711,20 +4140,6 @@ impl RoomRenderer {
             shadow_field_enabled: true,
             capsules_uploaded_count: 0,
             capsule_uploads: 0,
-            sheet_bounds,
-            sheet_params,
-            sheet_pos,
-            sheet_vel,
-            sheet_acc,
-            sheet_hole,
-            sheet_damage,
-            sheet_step_acc,
-            sheet_step_integrate,
-            sheet_step_pack,
-            sheet_step_bind,
-            sheet_initialized: false,
-            sheet_packed: false,
-            sheet_steps_total: 0,
             camera,
             lights,
             panels,
@@ -4849,7 +4264,6 @@ impl RoomRenderer {
             fxaa_uniform,
             fxaa_bind: None,
             scene_size: [0, 0],
-            sheet_pack,
             format,
         };
         let default_scene = RoomScene {
@@ -4870,7 +4284,6 @@ impl RoomRenderer {
             field_charts: Vec::new(),
             options: RoomOptions::default(),
             spheres: Vec::new(),
-            sheet: None,
             capsules: Vec::new(),
             side_room: None,
             portal: None,
@@ -4961,11 +4374,6 @@ impl RoomRenderer {
     /// Capsule-buffer uploads performed; a frozen section avoids these.
     pub fn capsule_uploads(&self) -> u64 {
         self.capsule_uploads
-    }
-
-    /// Field-clock sheet steps executed by the GPU section.
-    pub fn sheet_steps_total(&self) -> u64 {
-        self.sheet_steps_total
     }
 
     /// Whether the dynamic section is updating or frozen at its last pose.
@@ -6080,21 +5488,6 @@ impl RoomRenderer {
                 static_activity,
             );
         }
-        if let Some(sheet) = &scene.sheet {
-            sections.push(
-                template(
-                    SectionKind::Sheet,
-                    SECTION_NORMAL_DERIVATIVE,
-                    sheet.min,
-                    sheet.max,
-                    SectionProvenance::Observed,
-                ),
-                0,
-                1,
-                frame_key,
-                static_activity,
-            );
-        }
         self.section_templates = sections.templates.len();
         self.section_instances = sections.instances.len();
         self.section_dropped = sections.dropped;
@@ -6126,29 +5519,6 @@ impl RoomRenderer {
             shadow_bytes[64 + axis * 4..64 + axis * 4 + 4].copy_from_slice(&value.to_le_bytes());
         }
         queue.write_buffer(&self.shadow_params, 0, &shadow_bytes);
-        let mut sheet_bytes = [0u8; 64];
-        if let Some(sheet) = &scene.sheet {
-            write_vec4(
-                &mut sheet_bytes[0..16],
-                [sheet.min[0], sheet.min[1], sheet.min[2], 0.0],
-            );
-            write_vec4(
-                &mut sheet_bytes[16..32],
-                [sheet.max[0], sheet.max[1], sheet.max[2], 0.0],
-            );
-            write_vec4(
-                &mut sheet_bytes[32..48],
-                [sheet.base[0], sheet.base[1], sheet.base[2], sheet.bullseye],
-            );
-            write_vec4(
-                &mut sheet_bytes[48..64],
-                [sheet.accent[0], sheet.accent[1], sheet.accent[2], 0.0],
-            );
-        }
-        queue.write_buffer(&self.sheet_bounds, 0, &sheet_bytes);
-        if let Some(sheet) = &scene.sheet {
-            self.step_sheet(queue, sheet, frame);
-        }
         queue.write_buffer(&self.page_table, 0, &page_bytes);
         if let Some(observed) = &scene.observed
             && !self.observed_overflow
@@ -6453,7 +5823,7 @@ impl RoomRenderer {
                 width as f32,
                 height as f32,
                 active_lights.len() as f32,
-                if scene.sheet.is_some() { 1.0 } else { 0.0 },
+                0.0,
             ],
         );
         write_vec4(
@@ -7429,27 +6799,6 @@ impl RoomRenderer {
     }
 }
 
-fn upload_2d(queue: &wgpu::Queue, texture: &wgpu::Texture, size: usize, bytes: &[u8]) {
-    queue.write_texture(
-        wgpu::TexelCopyTextureInfo {
-            texture,
-            mip_level: 0,
-            origin: wgpu::Origin3d::ZERO,
-            aspect: wgpu::TextureAspect::All,
-        },
-        bytes,
-        wgpu::TexelCopyBufferLayout {
-            offset: 0,
-            bytes_per_row: Some((size * 4) as u32),
-            rows_per_image: Some(size as u32),
-        },
-        wgpu::Extent3d {
-            width: size as u32,
-            height: size as u32,
-            depth_or_array_layers: 1,
-        },
-    );
-}
 
 fn copy_texture_3d(
     encoder: &mut wgpu::CommandEncoder,
@@ -7525,7 +6874,6 @@ mod tests {
             field_charts: Vec::new(),
             options: RoomOptions::default(),
             spheres: Vec::new(),
-            sheet: None,
             capsules: Vec::new(),
             side_room: None,
             portal: None,
@@ -7721,50 +7069,6 @@ mod tests {
 mod occluder_tests {
     use super::*;
 
-    fn cloth_panel() -> Panel {
-        Panel {
-            min: [-1.0, -1.0, 1.0],
-            max: [1.0, 1.0, 1.0],
-            kind: PanelKind::Cloth,
-            base: [1.0; 3],
-            accent: [1.0; 3],
-            bullseye: 0.0,
-        }
-    }
-
-    fn sheet(hole: bool) -> SheetView {
-        let size = SHEET_GRID * SHEET_GRID;
-        let mut holes = vec![0u8; size * 4];
-        if hole {
-            let center = (SHEET_GRID / 2 * SHEET_GRID + SHEET_GRID / 2) * 4;
-            holes[center] = 255;
-        }
-        SheetView {
-            min: [-1.0, -1.0, 1.0],
-            max: [1.0, 1.0, 1.0],
-            grid: SHEET_GRID,
-            displacement: vec![128u8; size * 4],
-            holes,
-            base: [0.92, 0.84, 0.66],
-            accent: [0.68, 0.08, 0.06],
-            bullseye: 3.0,
-            stiffness: [30.0, 18.0],
-            bending: 55.0,
-            damping: 2.8,
-            sag: 0.04,
-            density: 1.0,
-            hem: 0.0,
-            shear: 0.0,
-            yield_strain: 1.0e9,
-            failure_time: 0.08,
-            support_gain: 0.0,
-            support_width: 0.15,
-            tension: [3.0, 40.0],
-            bend_modulus: 0.2,
-            gravity: 2.0,
-        }
-    }
-
     #[test]
     fn capsule_blocks_the_shadow_segment() {
         let capsule = Capsule {
@@ -7777,7 +7081,6 @@ mod occluder_tests {
             panels: &[],
             capsules: &[capsule],
             spheres: &[],
-            sheet: None,
             optics: None,
         };
         assert_eq!(
@@ -7787,32 +7090,6 @@ mod occluder_tests {
         assert_eq!(
             occluders.transport([0.0, 0.0, 2.0], [0.0, 0.0, -2.0]),
             [1.0; 3]
-        );
-    }
-
-    #[test]
-    fn cloth_hole_passes_shadow_and_the_weave_blocks_it() {
-        let panel = cloth_panel();
-        let open = sheet(true);
-        let solid = sheet(false);
-        let open_occluders = RoomOccluders {
-            panels: &[panel],
-            capsules: &[],
-            spheres: &[],
-            sheet: Some(&open),
-            optics: None,
-        };
-        let solid_occluders = RoomOccluders {
-            sheet: Some(&solid),
-            ..open_occluders
-        };
-        assert_eq!(
-            open_occluders.transport([0.0, 0.0, 0.0], [0.0, 0.0, 2.0]),
-            [1.0; 3]
-        );
-        assert_eq!(
-            solid_occluders.transport([0.0, 0.0, 0.0], [0.0, 0.0, 2.0]),
-            [0.0; 3]
         );
     }
 
@@ -7840,7 +7117,6 @@ mod occluder_tests {
             panels: &[],
             capsules: &[],
             spheres: &[opaque],
-            sheet: None,
             optics: None,
         };
         let glass_occluders = RoomOccluders {
@@ -7873,7 +7149,6 @@ mod occluder_tests {
             panels: &[],
             capsules: &[capsule],
             spheres: &[],
-            sheet: None,
             optics: Some(&field),
         };
         assert_eq!(
@@ -8293,6 +7568,7 @@ mod gi_tests {
 #[cfg(test)]
 mod section_primitive_tests {
     use super::*;
+    use crate::field_scene::{SECTION_NORMAL_MASK, SECTION_PRIMITIVE_MASK};
 
     #[test]
     fn shader_section_primitives_match_the_cpu_table() {

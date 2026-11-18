@@ -27,7 +27,3 @@ required-features = ["gpu"]
 [[example]]
 name = "brick3_bakeoff"
 required-features = ["gpu"]
-
-[[example]]
-name = "breakout"
-path = "demos/breakout/main.rs"

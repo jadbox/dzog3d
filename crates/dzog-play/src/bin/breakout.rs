@@ -402,7 +402,6 @@ fn room_scene(game: &Breakout, flash: f32, flash_pos: [f32; 2], trail: &[[f32; 2
             ..RoomOptions::default()
         },
         spheres,
-        sheet: None,
         capsules: vec![Capsule {
             a: [game.paddle_x, paddle_y, 19.7],
             b: [game.paddle_x + PADDLE_W, paddle_y, 19.7],

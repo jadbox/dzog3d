@@ -5,7 +5,7 @@ struct Camera {
     up_pad: vec4<f32>,
     room_min: vec4<f32>,      // xyz, panel count
     room_max: vec4<f32>,      // xyz, capsule count
-    resolution: vec4<f32>,    // width, height, light count, has sheet
+    resolution: vec4<f32>,    // width, height, light count, unused
     misc: vec4<f32>,          // gi scale, optical scale, has optics, sphere count
     optics_min: vec4<f32>,    // xyz
     optics_max: vec4<f32>,    // xyz
@@ -154,7 +154,6 @@ struct Hit {
 @group(0) @binding(1) var<storage, read> lights: array<Light>;
 @group(0) @binding(3) var<uniform> capsules: array<Capsule, 256>;
 @group(0) @binding(4) var gi_tex: texture_3d<f32>;
-@group(0) @binding(5) var sheet_pack: texture_2d<f32>;
 @group(0) @binding(6) var observed_textures: texture_2d<f32>;
 @group(0) @binding(7) var samp: sampler;
 @group(0) @binding(8) var optics_tex: texture_3d<f32>;
@@ -226,14 +225,6 @@ struct SectionTable {
 
 @group(1) @binding(0) var<uniform> section_table: SectionTable;
 @group(1) @binding(1) var<uniform> shadow_visibility: array<vec4<u32>, 1024>;
-
-struct SheetBounds {
-    min: vec4<f32>,
-    max: vec4<f32>,
-    base: vec4<f32>,   // rgb, bullseye scale
-    accent: vec4<f32>, // rgb
-};
-@group(1) @binding(2) var<uniform> sheet_bounds: SheetBounds;
 
 struct SynthMaterial {
     base: vec4<f32>,      // rgb, kind
@@ -786,29 +777,6 @@ fn trace_terrain(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
     return hit;
 }
 
-fn target_uv(p: vec3<f32>, min: vec3<f32>, max: vec3<f32>) -> vec2<f32> {
-    return vec2<f32>((p.x - min.x) / (max.x - min.x), (max.y - p.y) / (max.y - min.y));
-}
-
-fn sheet_state(uv: vec2<f32>) -> vec4<f32> {
-    return textureSampleLevel(sheet_pack, samp, uv, 0.0);
-}
-
-fn sheet_height(uv: vec2<f32>) -> f32 {
-    return sheet_state(uv).z + surface_fold(uv);
-}
-
-fn sheet_hole_at(uv: vec2<f32>) -> bool {
-    let texels = vec2<f32>(textureDimensions(sheet_pack));
-    let cell = vec2<i32>(clamp(uv * texels, vec2<f32>(0.0), texels - vec2<f32>(1.0)));
-    return textureLoad(sheet_pack, cell, 0).w > 0.5;
-}
-
-fn surface_fold(uv: vec2<f32>) -> f32 {
-    return 0.10 * sin(uv.x * 26.0) * sin(uv.y * 3.14159)
-        + 0.035 * sin(uv.y * 9.0);
-}
-
 fn brick_color(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     var uv = vec2<f32>(p.x, p.y);
     if (abs(n.x) > 0.5) {
@@ -1240,76 +1208,6 @@ fn segment_distance(ro: vec3<f32>, rd: vec3<f32>, a: vec3<f32>, b: vec3<f32>) ->
     return vec2<f32>(length(ro + rd * t - q), t);
 }
 
-fn sheet_normal(uv: vec2<f32>, plane: f32) -> vec3<f32> {
-    let texels = vec2<f32>(textureDimensions(sheet_pack));
-    let step = 0.5 / max(texels, vec2<f32>(1.0));
-    let left = sheet_state(uv - vec2<f32>(step.x, 0.0));
-    let right = sheet_state(uv + vec2<f32>(step.x, 0.0));
-    let low = sheet_state(uv - vec2<f32>(0.0, step.y));
-    let high = sheet_state(uv + vec2<f32>(0.0, step.y));
-    let fold_left = surface_fold(uv - vec2<f32>(step.x, 0.0));
-    let fold_right = surface_fold(uv + vec2<f32>(step.x, 0.0));
-    let fold_low = surface_fold(uv - vec2<f32>(0.0, step.y));
-    let fold_high = surface_fold(uv + vec2<f32>(0.0, step.y));
-    let width = max(sheet_bounds.max.x - sheet_bounds.min.x, 1.0e-6);
-    let height = max(sheet_bounds.max.y - sheet_bounds.min.y, 1.0e-6);
-    // The surface is (x+u, y+v, w); a scalar heightfield would drop the
-    // in-plane terms that make a fold.
-    let dux = (right.x - left.x) / (2.0 * step.x) / width;
-    let dvx = (right.y - left.y) / (2.0 * step.x) / width;
-    let dwx = ((right.z - left.z) + (fold_right - fold_left))
-        / (2.0 * step.x) / width;
-    let duy = (high.x - low.x) / (2.0 * step.y) / height;
-    let dvy = (high.y - low.y) / (2.0 * step.y) / height;
-    let dwy = ((high.z - low.z) + (fold_high - fold_low))
-        / (2.0 * step.y) / height;
-    let tx = normalize(vec3<f32>(1.0 + dux, dvx, dwx));
-    let ty = normalize(vec3<f32>(duy, 1.0 + dvy, dwy));
-    var normal = normalize(cross(tx, ty));
-    if (normal.z < 0.0) {
-        normal = -normal;
-    }
-    return normal;
-}
-
-fn trace_sheet(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
-    var hit = empty_hit(tmax);
-    let plane = sheet_bounds.min.z;
-    let t = plane_t(ro, rd, plane);
-    if (t <= 0.05 || t >= tmax) {
-        return hit;
-    }
-    let p = ro + rd * t;
-    if (p.x < sheet_bounds.min.x || p.x > sheet_bounds.max.x
-        || p.y < sheet_bounds.min.y || p.y > sheet_bounds.max.y) {
-        return hit;
-    }
-    let uv = target_uv(p, sheet_bounds.min.xyz, sheet_bounds.max.xyz);
-    if (sheet_hole_at(uv)) {
-        return hit;
-    }
-    let z = plane + sheet_height(uv);
-    let ts = plane_t(ro, rd, z);
-    if (ts > 0.05 && ts < tmax) {
-        hit.valid = true;
-        hit.t = ts;
-        hit.p = ro + rd * ts;
-        var normal = sheet_normal(uv, plane);
-        if (dot(rd, normal) > 0.0) {
-            normal = -normal;
-        }
-        hit.n = normal;
-        hit.kind = 6u;
-        hit.uv = uv;
-        let base = sheet_bounds.base.rgb;
-        let accent = sheet_bounds.accent.rgb;
-        let target_color = bullseye(uv, sheet_bounds.base.w, accent);
-        let weave = 0.025 * sin(uv.x * 420.0) * sin(uv.y * 420.0);
-        hit.color = mix(base, target_color, 0.82) + weave;
-    }
-    return hit;
-}
-
 fn trace(ro: vec3<f32>, rd: vec3<f32>) -> Hit {
     var hit = intersect_room(ro, rd);
     let instance_count = min(section_table.count, 8u);
@@ -1330,8 +1228,6 @@ fn trace(ro: vec3<f32>, rd: vec3<f32>) -> Hit {
             }
         } else if (section.kind == 3u) {
             candidate = trace_terrain(ro, rd, hit.t);
-        } else if (section.kind == 2u) {
-            candidate = trace_sheet(ro, rd, hit.t);
         }
         if (candidate.valid && candidate.t < hit.t) {
             hit = candidate;
@@ -1930,13 +1826,7 @@ fn synth_material_color(
     let weave = 0.035 * sin(uv.x * 420.0) * sin(uv.y * 420.0);
     var color = base + weave;
     color *= 1.0 + 0.05 * sin(uv.x * 38.0);
-    color = pattern(color, uv, scale, accent, 0.68);
-    let torn = textureSampleLevel(sheet_pack, samp, uv, 0.0).g;
-    color *= 1.0 - 0.65 * torn;
-    if (uv.y > 0.985) {
-        color *= 0.4;
-    }
-    return color;
+    return pattern(color, uv, scale, accent, 0.68);
 }
 
 struct GlassResult {

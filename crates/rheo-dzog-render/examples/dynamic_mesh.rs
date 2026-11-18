@@ -50,7 +50,6 @@ fn authored() -> RoomScene {
         field_charts: Vec::new(),
         options: RoomOptions::default(),
         spheres: Vec::new(),
-        sheet: None,
         capsules: Vec::new(),
         side_room: None,
         portal: None,
@@ -204,7 +203,7 @@ fn changed(a: &[u8], b: &[u8]) -> usize {
 
 fn main() -> Result<(), String> {
     let authored = authored();
-    let (mut scene, mut frame) = observe_scene(&authored, 4.0, 16, [16, 16, 16])?;
+    let (scene, mut frame) = observe_scene(&authored, 4.0, 16, [16, 16, 16])?;
     let mut materials = frame.field.materials.clone();
     let synth = materials.len();
     materials.push(SyntheticMaterial {

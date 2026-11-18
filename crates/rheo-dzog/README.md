@@ -85,13 +85,12 @@ load budget; engine transport wiring remains.
 
 ## Demos
 
-- `demos/breakout`: isolated field-carried Breakout. The ball is a GPE packet;
-  bricks break only when field density overlaps them. Keyboard TUI, or
-  `--bot --headless` for automation.
+The playable tech demos live in `dzog-play`: `demo3d` (archery range) and
+`rheo-breakout` (Bevy field renderer).
 
 ```bash
-cargo run -p rheo-dzog --release --example breakout
-cargo run -p rheo-dzog --release --example breakout -- --bot --headless --frames 20000
+cargo run -p dzog-play --profile fast --bin demo3d
+cargo run -p dzog-play --profile fast --bin rheo-breakout
 ```
 
 ```bash

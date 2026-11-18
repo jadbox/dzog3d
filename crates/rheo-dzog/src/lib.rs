@@ -40,7 +40,6 @@ pub mod provenance;
 pub mod ref_kernel;
 pub mod rom;
 pub mod rrt_fit;
-pub mod sheet;
 pub mod shell;
 #[cfg(feature = "gpu")]
 mod slot_compact;
@@ -115,7 +114,6 @@ pub use rom::{
     RomOutcome, RomPack, RomStatus, RomTraining,
 };
 pub use rrt_fit::{EventFitSample, FitParameter, RrtFitInput, RrtFitReport, fit_rrt};
-pub use sheet::{SHEET_GRID, SheetField};
 pub use shell::{LinkKind, Shell, ShellLink};
 pub use snapshot::{Branch, BranchAction, ContinuumSnapshot};
 pub use teacher::{

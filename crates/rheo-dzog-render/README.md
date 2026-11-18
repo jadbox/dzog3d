@@ -75,7 +75,7 @@ Rheo engine while the renderer is a plugin.
   lights (`ColoredLight`/`RoomLight` cone fields) make the beam, and the same
   structural shadow query shapes it. One wgpu pipeline drives both windowed and
   headless output; the demo owns the window and input.
-- `demos/demo3d` (owned by `rheo-dzog`) is the thin archery-range driver.
+- `demo3d` (owned by `dzog-play`) is the thin archery-range driver.
   `--outdoor` opens the z=24 doorway to the sky/sun/terrain boundary;
   `--film` records the 288-frame, 12 s doorway-to-4 km fly-through; `--horizon`
 writes the 4 km horizon and its high-resolution reference; `O`/`I` teleport in/out,

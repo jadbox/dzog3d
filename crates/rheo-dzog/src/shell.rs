@@ -284,34 +284,50 @@ impl Shell {
         self.links.iter().filter(|link| link.failed).count()
     }
 
-    /// Intact surface triangles. A triangle belongs to a quad only while its
-    /// quad's structural edges hold; a tear removes the surface, so the hole is
-    /// the damage state, not a texture or a scripted mask.
-    pub fn surface_triangles(&self) -> Vec<[usize; 3]> {
-        let mut broken = vec![false; self.cols * self.rows * 2];
+    /// Intact surface triangles in section coordinates. Each cell is the four
+    /// triangles around its centroid, and a failed boundary edge removes only
+    /// the triangle that spans it: the tear follows the failed links instead of
+    /// deleting a whole quad. The centroid is the cell's quadratature point,
+    /// not a solver sample.
+    pub fn surface_tris(&self) -> Vec<[[f32; 3]; 3]> {
+        let mut failed = vec![false; self.cols * self.rows * 2];
         for link in &self.links {
             if !link.failed || link.kind != LinkKind::Structural {
                 continue;
             }
             let (a, b) = (link.a.min(link.b), link.a.max(link.b));
             if b == a + 1 {
-                broken[a * 2] = true;
+                failed[a * 2] = true;
             } else if b == a + self.cols {
-                broken[a * 2 + 1] = true;
+                failed[a * 2 + 1] = true;
             }
         }
-        let mut triangles = Vec::with_capacity((self.cols - 1) * (self.rows - 1) * 2);
+        let mut triangles = Vec::with_capacity((self.cols - 1) * (self.rows - 1) * 4);
         for row in 0..self.rows - 1 {
             for column in 0..self.cols - 1 {
                 let a = row * self.cols + column;
                 let b = a + 1;
                 let c = a + self.cols;
                 let d = c + 1;
-                if broken[a * 2] || broken[c * 2] || broken[a * 2 + 1] || broken[b * 2 + 1] {
-                    continue;
+                let (pa, pb, pc, pd) =
+                    (self.positions[a], self.positions[b], self.positions[c], self.positions[d]);
+                let center = [
+                    (pa[0] + pb[0] + pc[0] + pd[0]) * 0.25,
+                    (pa[1] + pb[1] + pc[1] + pd[1]) * 0.25,
+                    (pa[2] + pb[2] + pc[2] + pd[2]) * 0.25,
+                ];
+                if !failed[a * 2] {
+                    triangles.push([pa, pb, center]);
                 }
-                triangles.push([a, c, b]);
-                triangles.push([b, c, d]);
+                if !failed[b * 2 + 1] {
+                    triangles.push([pb, pd, center]);
+                }
+                if !failed[c * 2] {
+                    triangles.push([pd, pc, center]);
+                }
+                if !failed[a * 2 + 1] {
+                    triangles.push([pc, pa, center]);
+                }
             }
         }
         triangles

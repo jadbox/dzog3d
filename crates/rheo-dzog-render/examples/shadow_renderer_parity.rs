@@ -1,7 +1,6 @@
 //! Renderer-level 3D shadow-field parity: the renderer's 32x16x32 grid must
 //! match the CPU per-cell capsule reference before camera shadows are enabled.
 
-use rheo_dzog_render::field_scene::FieldScene;
 use rheo_dzog_render::level::observe_scene;
 use rheo_dzog_render::room::{RoomCamera, RoomLight, RoomOptions, RoomRenderer, RoomScene};
 
@@ -85,7 +84,6 @@ fn scene() -> RoomScene {
         field_charts: Vec::new(),
         options: RoomOptions::default(),
         spheres: Vec::new(),
-        sheet: None,
         capsules: Vec::new(),
         side_room: None,
         portal: None,

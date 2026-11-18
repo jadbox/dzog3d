@@ -36,7 +36,7 @@ pub use pages::{FieldPage, FieldPageTable, PageLod, PageProvenance};
 pub use probe::{RailHit, RailProbe, RailSample, WolfRoom, rail_cast, ray_aabb, room_certificate};
 pub use room::{
     Capsule, MAX_CAPSULES, MAX_PANELS, Panel, PanelKind, RenderReport, RoomCamera, RoomLight,
-    RoomRenderer, RoomScene, SheetView,
+    RoomRenderer, RoomScene,
 };
 pub use shade3d::{
     BrickShadeGpu, GBuffer, ShadeCamera, ShadeFrame, ShadeParams, gbuffer_cpu, shade_cpu,

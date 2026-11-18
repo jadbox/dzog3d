@@ -13,11 +13,6 @@ pollster.workspace = true
 wgpu.workspace = true
 
 [dev-dependencies]
-winit.workspace = true
 libc = "0.2"
 image.workspace = true
 naga = { version = "30", features = ["wgsl-in"] }
-
-[[example]]
-name = "demo3d"
-path = "../rheo-dzog/demos/demo3d/main.rs"

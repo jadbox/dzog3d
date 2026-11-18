@@ -165,14 +165,15 @@ impl SectionActivity {
 }
 
 /// The boundary representation of a section. It is a sampling choice, not an
-/// object type; a mesh, implicit, sheet, or terrain section answers the same
+/// object type; a mesh, implicit, or terrain section answers the same
 /// intersection query.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
 pub enum SectionKind {
     Mesh = 0,
     Implicit = 1,
-    Sheet = 2,
+    /// Reserved: the old heightfield sheet kind. Cloth is a mesh section.
+    Reserved = 2,
     Terrain = 3,
 }
 
@@ -489,32 +490,9 @@ pub struct PreparedFrame {
     pub dynamic: Option<DynamicSection>,
     /// The frame's shadow field key/provenance. `None` means no field.
     pub shadow: Option<ShadowField>,
-    /// Field-clock steps committed for the sheet section this frame.
-    pub sheet_steps: u32,
-    /// One source stream for the sheet section; its projections are causal.
-    pub sheet_sources: Vec<SheetSource>,
     /// One dynamic mesh section (deforming shell/fragments), refit through a
     /// fixed page root in the same observed BVH.
     pub dynamic_mesh: Option<DynamicMesh>,
-}
-
-/// One source relation on the sheet boundary section. The same transition can
-/// project onto GI/scatter/audio; the sheet is one projection, not a private
-/// event channel.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct SheetSource {
-    pub x: f32,
-    pub y: f32,
-    /// The arrow shaft segment in world space: the tear seed.
-    pub a: [f32; 3],
-    pub b: [f32; 3],
-    /// Impulse footprint; how much cloth the arrow's momentum excites.
-    pub radius: f32,
-    /// Shaft radius; the hole half-width is the arrow's real cross-section.
-    pub shaft_radius: f32,
-    pub direction: [f32; 3],
-    pub strength: f32,
-    pub provenance: SectionProvenance,
 }
 
 /// One frame's dynamic mesh section: a deforming shell or fragment set that
@@ -990,8 +968,6 @@ impl FieldScene {
             materials_active: false,
             dynamic: None,
             shadow: None,
-            sheet_steps: 0,
-            sheet_sources: Vec::new(),
             dynamic_mesh: None,
         }
     }
@@ -1172,7 +1148,6 @@ mod tests {
             }],
             options: RoomOptions::default(),
             spheres: Vec::new(),
-            sheet: None,
             capsules: Vec::new(),
             side_room: None,
             portal: None,
@@ -1265,7 +1240,7 @@ mod tests {
     #[test]
     fn light_pool_evicts_with_stale_label() {
         let room = scene();
-        let mut field = FieldScene::new(4.0, 8).unwrap();
+        let field = FieldScene::new(4.0, 8).unwrap();
         let mut frame = field.prepare(&room, [16, 10, 20]);
         let base = room.lights[0].clone();
         let lights: Vec<_> = (0..300)
@@ -1579,9 +1554,9 @@ mod tests {
             max: [1.5, 4.5, 2.5],
             ..mesh
         };
-        let sheet = SectionTemplate {
-            kind: SectionKind::Sheet,
-            flags: SECTION_NORMAL_DERIVATIVE,
+        let terrain = SectionTemplate {
+            kind: SectionKind::Terrain,
+            flags: SECTION_NORMAL_WELDED,
             provenance: SectionProvenance::Observed,
             min: [-2.0, 0.0, 3.0],
             max: [2.0, 4.0, 3.0],
@@ -1600,7 +1575,7 @@ mod tests {
                 ..SectionActivity::default()
             }
         ));
-        assert!(table.push(sheet, 3, 1, 7, SectionActivity::default()));
+        assert!(table.push(terrain, 3, 1, 7, SectionActivity::default()));
         assert_eq!(table.templates.len(), 3);
         assert_eq!(table.instances.len(), 3);
         let bytes = table.encode(2, [16, 16, 16]);
@@ -1621,7 +1596,7 @@ mod tests {
         );
         assert_eq!(
             read_u32(&bytes, templates + 2 * SECTION_TEMPLATE_BYTES),
-            SectionKind::Sheet as u32
+            SectionKind::Terrain as u32
         );
         let instances = templates + MAX_SECTION_TEMPLATES * SECTION_TEMPLATE_BYTES;
         assert_eq!(read_u32(&bytes, instances + SECTION_INSTANCE_BYTES), 1);

@@ -152,7 +152,6 @@ fn scene() -> RoomScene {
             ..RoomOptions::default()
         },
         spheres,
-        sheet: None,
         capsules: Vec::new(),
         side_room: None,
         portal: None,

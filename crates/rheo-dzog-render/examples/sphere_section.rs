@@ -83,7 +83,6 @@ fn scene() -> RoomScene {
         field_charts: Vec::new(),
         options: RoomOptions::default(),
         spheres: spheres(),
-        sheet: None,
         capsules: Vec::new(),
         side_room: None,
         portal: None,

@@ -101,7 +101,6 @@ fn scene() -> RoomScene {
             },
             surface: None,
         }],
-        sheet: None,
         capsules: Vec::new(),
         side_room: None,
         portal: None,
