@@ -194,6 +194,16 @@ impl ProjectileSection {
         self.coherent_mass() * self.velocity[0]
     }
 
+    /// Set the section's axial speed. The coherent mode's phase is reboosted by
+    /// the change, so momentum and mode move together; a new shot clears the
+    /// previous contact so the next crossing fires.
+    pub fn set_speed(&mut self, speed: f32) {
+        let delta = speed - self.velocity[0];
+        self.mode.kick(delta, self.length_scale / self.time_scale);
+        self.velocity[0] = speed;
+        self.contact = None;
+    }
+
     /// Advance on the one clock; contact fires when the projectile reaches the
     /// target along the normal.
     pub fn step(&mut self, clock_dt: f32) -> Result<(), String> {
@@ -271,6 +281,24 @@ impl ProjectileSection {
             self.velocity[0] - impulse / m1,
             self.target.velocity[0] + impulse / m2,
         )
+    }
+
+    /// One two-way impulse against a target of `mass` moving at
+    /// `target_velocity` along the contact normal. The section's velocity and
+    /// coherent mode change; the target's velocity is returned, not stored, so
+    /// the caller's own solver carries the reaction.
+    pub fn contact_with(&mut self, mass: f32, target_velocity: f32) -> ContactOutcome {
+        let previous = self.target;
+        self.target = ContactTarget {
+            mass,
+            position: self.position,
+            velocity: [target_velocity, 0.0, 0.0],
+        };
+        let outcome = self.impulse();
+        self.contact = Some(outcome);
+        self.reboost_after_contact();
+        self.target = previous;
+        outcome
     }
 }
 

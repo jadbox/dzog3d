@@ -30,7 +30,8 @@ pub struct ShellLink {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Shell {
     pub material: MaterialSection,
-    pub grid: usize,
+    pub cols: usize,
+    pub rows: usize,
     pub spacing: f32,
     pub thickness: f32,
     pub positions: Vec<[f32; 3]>,
@@ -46,17 +47,27 @@ pub struct Shell {
 impl Shell {
     /// A hanging cloth in the XY plane, clamped along the top row.
     pub fn hanging(material: MaterialSection, grid: usize, size: f32) -> Self {
-        let spacing = size / (grid.saturating_sub(1)).max(1) as f32;
-        let mut positions = Vec::with_capacity(grid * grid);
-        let mut clamped = Vec::with_capacity(grid * grid);
-        for row in 0..grid {
-            for column in 0..grid {
-                positions.push([
-                    column as f32 * spacing,
-                    row as f32 * spacing,
-                    0.0,
-                ]);
-                clamped.push(row + 1 == grid);
+        Self::hanging_rect(material, [grid, grid], [size, size])
+    }
+
+    /// A hanging rectangular cloth, clamped along the top row. The grid and the
+    /// extent are the section's quadratature, not a type.
+    pub fn hanging_rect(
+        material: MaterialSection,
+        grid: [usize; 2],
+        extent: [f32; 2],
+    ) -> Self {
+        let cols = grid[0].max(2);
+        let rows = grid[1].max(2);
+        let spacing_x = extent[0] / (cols - 1) as f32;
+        let spacing_y = extent[1] / (rows - 1) as f32;
+        let spacing = spacing_x.max(spacing_y).max(1.0e-6);
+        let mut positions = Vec::with_capacity(cols * rows);
+        let mut clamped = Vec::with_capacity(cols * rows);
+        for row in 0..rows {
+            for column in 0..cols {
+                positions.push([column as f32 * spacing_x, row as f32 * spacing_y, 0.0]);
+                clamped.push(row + 1 == rows);
             }
         }
         let rest = positions.clone();
@@ -77,32 +88,33 @@ impl Shell {
                 failed: false,
             });
         };
-        for row in 0..grid {
-            for column in 0..grid {
-                let index = row * grid + column;
-                if column + 1 < grid {
+        for row in 0..rows {
+            for column in 0..cols {
+                let index = row * cols + column;
+                if column + 1 < cols {
                     push(index, index + 1, LinkKind::Structural, &mut links);
                 }
-                if row + 1 < grid {
-                    push(index, index + grid, LinkKind::Structural, &mut links);
-                    if column + 1 < grid {
-                        push(index, index + grid + 1, LinkKind::Shear, &mut links);
+                if row + 1 < rows {
+                    push(index, index + cols, LinkKind::Structural, &mut links);
+                    if column + 1 < cols {
+                        push(index, index + cols + 1, LinkKind::Shear, &mut links);
                     }
                     if column > 0 {
-                        push(index, index + grid - 1, LinkKind::Shear, &mut links);
+                        push(index, index + cols - 1, LinkKind::Shear, &mut links);
                     }
                 }
-                if column + 2 < grid {
+                if column + 2 < cols {
                     push(index, index + 2, LinkKind::Bending, &mut links);
                 }
-                if row + 2 < grid {
-                    push(index, index + 2 * grid, LinkKind::Bending, &mut links);
+                if row + 2 < rows {
+                    push(index, index + 2 * cols, LinkKind::Bending, &mut links);
                 }
             }
         }
         Self {
             material,
-            grid,
+            cols,
+            rows,
             spacing,
             thickness: spacing * 0.2,
             positions,
@@ -118,9 +130,9 @@ impl Shell {
 
     /// Clamp the left and right columns: a banner under in-plane tension.
     pub fn clamp_columns(&mut self) {
-        for row in 0..self.grid {
-            self.clamped[row * self.grid] = true;
-            self.clamped[row * self.grid + self.grid - 1] = true;
+        for row in 0..self.rows {
+            self.clamped[row * self.cols] = true;
+            self.clamped[row * self.cols + self.cols - 1] = true;
         }
     }
 
@@ -228,6 +240,23 @@ impl Shell {
         dt: f32,
         friction: f32,
     ) {
+        // The footprint is the contact radius or one support cell, whichever
+        // is larger: a projectile thinner than the quadrature still couples to
+        // the samples it actually crosses.
+        let footprint = radius.max(self.spacing);
+        let speed = (velocity[0] * velocity[0]
+            + velocity[1] * velocity[1]
+            + velocity[2] * velocity[2])
+            .sqrt();
+        // The drag is a CFL-bounded transport: one contact step moves a sample
+        // at most half a link, so a fast projectile couples through the solver
+        // instead of teleporting a sample out of its rest neighbourhood.
+        let travel = speed * friction * dt;
+        let bound = if travel > 0.5 * self.spacing {
+            0.5 * self.spacing / travel
+        } else {
+            1.0
+        };
         for index in 0..self.positions.len() {
             if self.clamped[index] {
                 continue;
@@ -241,10 +270,10 @@ impl Shell {
             ];
             let distance =
                 (offset[0] * offset[0] + offset[1] * offset[1] + offset[2] * offset[2]).sqrt();
-            if distance >= radius {
+            if distance >= footprint {
                 continue;
             }
-            let pull = friction * dt * (1.0 - distance / radius);
+            let pull = friction * dt * (1.0 - distance / footprint) * bound;
             for axis in 0..3 {
                 self.positions[index][axis] += velocity[axis] * pull;
             }
@@ -253,6 +282,65 @@ impl Shell {
 
     pub fn failed_links(&self) -> usize {
         self.links.iter().filter(|link| link.failed).count()
+    }
+
+    /// Intact surface triangles. A triangle belongs to a quad only while its
+    /// quad's structural edges hold; a tear removes the surface, so the hole is
+    /// the damage state, not a texture or a scripted mask.
+    pub fn surface_triangles(&self) -> Vec<[usize; 3]> {
+        let mut broken = vec![false; self.cols * self.rows * 2];
+        for link in &self.links {
+            if !link.failed || link.kind != LinkKind::Structural {
+                continue;
+            }
+            let (a, b) = (link.a.min(link.b), link.a.max(link.b));
+            if b == a + 1 {
+                broken[a * 2] = true;
+            } else if b == a + self.cols {
+                broken[a * 2 + 1] = true;
+            }
+        }
+        let mut triangles = Vec::with_capacity((self.cols - 1) * (self.rows - 1) * 2);
+        for row in 0..self.rows - 1 {
+            for column in 0..self.cols - 1 {
+                let a = row * self.cols + column;
+                let b = a + 1;
+                let c = a + self.cols;
+                let d = c + 1;
+                if broken[a * 2] || broken[c * 2] || broken[a * 2 + 1] || broken[b * 2 + 1] {
+                    continue;
+                }
+                triangles.push([a, c, b]);
+                triangles.push([b, c, d]);
+            }
+        }
+        triangles
+    }
+
+    /// Largest absolute displacement from rest along `axis`.
+    pub fn max_displacement(&self, axis: usize) -> f32 {
+        self.positions
+            .iter()
+            .zip(&self.rest)
+            .map(|(position, rest)| (position[axis] - rest[axis]).abs())
+            .fold(0.0f32, f32::max)
+    }
+
+    /// Largest sample speed from the last step; the settle probe.
+    pub fn max_speed(&self, dt: f32) -> f32 {
+        let inverse = 1.0 / dt.max(1.0e-9);
+        self.positions
+            .iter()
+            .zip(&self.previous)
+            .map(|(position, previous)| {
+                let delta = [
+                    position[0] - previous[0],
+                    position[1] - previous[1],
+                    position[2] - previous[2],
+                ];
+                (delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2]).sqrt() * inverse
+            })
+            .fold(0.0f32, f32::max)
     }
 
     /// Maximum displacement along `axis` inside a band around `center`.

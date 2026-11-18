@@ -189,6 +189,9 @@ pub struct FieldComplex {
     pub base_geometry: Option<PageGeometry>,
     /// Per-material emission used by the observed shading projection.
     pub emission_slots: Vec<f32>,
+    /// The authored field-chart set the frame's active set selects from. It is
+    /// one section of the complex, not a per-frame room override.
+    pub field_charts: Vec<crate::room::FieldChart>,
     /// Procedural materials and their per-material slots; -1 means textured
     /// or mean-colour observed geometry.
     pub synthetic_materials: Vec<SyntheticMaterial>,
@@ -502,6 +505,7 @@ impl FieldComplex {
             page_obs: std::sync::Arc::new(page_obs),
             page_obs_material: std::sync::Arc::new(page_obs_material),
             emission_slots: vec![0.0; material_count],
+            field_charts: Vec::new(),
             synthetic_materials: Vec::new(),
             synthetic_slots: vec![-1; material_count],
             transmissive_spheres: Vec::new(),
@@ -978,6 +982,10 @@ impl FieldComplex {
         complex.apply_synthetic(synthetic);
         complex.apply_emissions(emissions);
         complex.transmissive_spheres = glass;
+        // The authored chart set is a section of the same complex; the frame
+        // selects it, the renderer reads its data from the room it was made
+        // from.
+        complex.field_charts = scene.field_charts.clone();
         Ok(complex)
     }
 
@@ -986,6 +994,16 @@ impl FieldComplex {
     /// query rather than authoring a second scene.
     pub fn transmissive_spheres(&self) -> &[crate::room::Sphere] {
         &self.transmissive_spheres
+    }
+
+    /// Append one dynamic section's material to the one table and return its
+    /// index. Static page triangles keep their slots; the dynamic section
+    /// carries the returned index in its own triangle encoding.
+    pub fn push_synthetic_material(&mut self, material: SyntheticMaterial) -> usize {
+        let index = self.synthetic_materials.len();
+        self.synthetic_materials.push(material);
+        self.synthetic_slots.push(index as i32);
+        index
     }
 
     /// Attach the procedural material table and the per-material slots. The
@@ -1069,7 +1087,7 @@ impl FieldComplex {
             self.gi_dims,
             self.gi_min,
             self.gi_max,
-            Vec::new(),
+            crate::room::field_chart_order(&self.field_charts),
             self.brick_table.clone(),
             self.brick_stats,
             camera,

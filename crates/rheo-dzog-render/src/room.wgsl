@@ -291,6 +291,10 @@ const SCATTER_PHASE: f32 = 1.0 / (4.0 * 3.14159265);
 // law an implicit section samples, not an object type.
 const SECTION_PRIMITIVE_MASK: u32 = 0xF00u;
 const SECTION_PRIMITIVE_SPHERE: u32 = 0x100u;
+// The synthetic material array is 256 entries; the procedural encoding is the
+// array's length, not an arbitrary smaller cap. A dynamic section appends its
+// material after the observed level's slots.
+const SYNTH_MATERIALS: u32 = 256u;
 
 fn hash21(p: vec2<f32>) -> f32 {
     var v = fract(p * vec2<f32>(123.34, 456.21));
@@ -1945,7 +1949,7 @@ struct GlassResult {
 /// material fields are the shared SyntheticMaterial/MaterialSection record.
 fn observed_glass(hit: Hit, dir: vec3<f32>) -> GlassResult {
     var result = GlassResult(false, vec3<f32>(0.0));
-    if (hit.synth >= 64u) {
+    if (hit.synth >= SYNTH_MATERIALS) {
         return result;
     }
     let material = synth_materials[hit.synth];
@@ -2033,7 +2037,7 @@ fn surface_split(hit: Hit) -> Shade {
         albedo = hit.color;
     } else if (hit.kind == 9u) {
         let light = observed_lightmap(hit);
-        if (hit.synth < 64u) {
+        if (hit.synth < SYNTH_MATERIALS) {
             // Procedural synthetic materials carry their own albedo; no
             // baked-lightmap fallback applies.
             albedo = synth_material_color(
@@ -2408,7 +2412,7 @@ fn fs(@builtin(position) frag: vec4<f32>) -> FsOut {
                 base_color = split.base;
                 field_color = split.field;
             }
-        } else if (hit.kind == 9u && hit.synth < 64u) {
+        } else if (hit.kind == 9u && hit.synth < SYNTH_MATERIALS) {
             let material = synth_materials[hit.synth];
             let metallic = clamp(material.medium.w, 0.0, 1.0);
             if (metallic > 0.0 && camera.options.z > 0.5) {

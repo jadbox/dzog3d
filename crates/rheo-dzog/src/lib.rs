@@ -82,6 +82,8 @@ pub use destruction::{
 pub use equations::{Material, doppler_shift};
 pub use event::{EventGroupoid, Process, SCHEMA as EVENT_SCHEMA, Transition, TransitionRelation};
 pub use field::{Field, FieldConfig};
+/// The one frame type every projection, section, and renderer share.
+pub use rheo_algebra::FieldFrame;
 pub use fit::{
     FitCache, FitCost, FitResult, GpeFit, GpePhaseSample, GpePrior, SyntheticEvent, fit_damping,
     fit_gpe_nonlinearity, fit_impedance_ratio, fit_synthetic, fit_wave_speed, fit_yield,
