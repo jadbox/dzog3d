@@ -73,9 +73,10 @@ fn main() -> Result<(), String> {
         * width[0].powi(3);
     let (rigid_projectile, rigid_target) = section.rigid_prediction();
     let mut clock = SimClock::new(FieldFrame::identity(3)?, section.mode.config.dt)?;
+    let support = rheo_dzog::FieldSupport::new([16, 16, 16], [-2.0, -2.0, -2.0], 0.25)?;
     let mut contact = None;
     for _ in 0..200 {
-        section.step(clock.advance())?;
+        section.step(clock.advance(), &support)?;
         if let Some(outcome) = section.contact {
             contact = Some(outcome);
             break;

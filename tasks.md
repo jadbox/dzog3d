@@ -663,8 +663,15 @@ projection, not a free label.
   hole is one small connected slit that follows the damage. The solver sweeps
   until the membrane residual is below a quarter of the material's yield
   strain (cap **16**), so a hanging section settles with **0** failed links.
-  `--bot`: cloth hit **1**, failed links **15**, settle **0.0168 m/s**
-  (gate 0.02), wood **2**. Contact is CFL-bounded to half a
+  `--bot`: cloth hit **1**, failed links **15**, settle **0.0157–0.0168 m/s**
+  (gate 0.02), wood **2**, and **5** arrows in total: the bot also fires at the
+  floor and a side wall, both embed, and the next shot is possible. All
+  surfaces are the scene's one `FieldSupport`: walls/floor are boundary cells
+  and the wood panel is a blocked region at physics resolution (**80×25×130**,
+  cell 0.2); the projectile reads the same support as bulk/shell. The special
+  wood plane and far-wall checks are deleted. Open: the cloth hole's shape is
+  still a ragged slit; the next step is a sub-cell boundary at the severed edge,
+  not a decal. Contact is CFL-bounded to half a
   link per step and its footprint is the support cell, so a projectile thinner
   than the quadrature still couples. Open: product p95 for a cloth-filling
   camera (the 1080p bench frames the room).
@@ -760,10 +767,10 @@ projection, not a free label.
   `demo3d --audit --sparse` audits the three patterns on the product frame:
   intact **failed 0**, cloth **failed 7**, wood **failed 7** (the cloth tear;
   the wood impact stops the arrow without further failure); all three:
-  support **48×42×1** cell 0.25, active **2016**, clock 240/284/328, dt
+  support **80×25×130** cell 0.2, active **259,706**, clock 240/284/328, dt
   **1/120**, **3,040** simulated samples, pages **8**, bricks **99/126**,
-  charts **16**, lights **16**, sections **3**, materials **74**, dynamic
-  **3,854/3,845**, strata **8**, projection provenance
+  charts **16**, lights **16**, sections **3**, materials **75**, dynamic
+  **3,854/3,846**, strata **8**, projection provenance
   **["inferred","inferred"]**. Measured frame p95 **16.54 ms at 1280×720** for
   the indoor audited view (inside the 60 Hz budget after the dynamic page
   tree; **41.46 ms** with one leaf) while the production outdoor view is

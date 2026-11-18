@@ -213,12 +213,12 @@ impl FieldProjections {
     /// supplied to each; no projection advances on its own.
     pub fn step(&mut self) -> Result<(), String> {
         let dt = self.clock.advance();
-        let support = self.support.clone();
+        let support = &self.support;
         let gravity = self.gravity;
         for projection in &mut self.projections {
             match projection {
                 Projection::Bulk { bodies, grid } => {
-                    bulk_step(grid, bodies.as_mut_slice(), &support, gravity, dt);
+                    bulk_step(grid, bodies.as_mut_slice(), support, gravity, dt);
                 }
                 Projection::Shell(shell) => {
                     let report = shell.step(dt, gravity);
@@ -235,7 +235,7 @@ impl FieldProjections {
                     }
                 }
                 Projection::Projectile(section) => {
-                    section.step(dt)?;
+                    section.step(dt, support)?;
                 }
             }
         }

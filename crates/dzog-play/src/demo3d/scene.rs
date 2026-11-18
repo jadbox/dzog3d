@@ -543,11 +543,53 @@ impl Scene {
             cloth.clamped.fill(false);
             cloth.clamp_columns();
         }
-        let support = FieldSupport::new(
-            [CLOTH_GRID[0], CLOTH_GRID[1], 1],
-            CLOTH_MIN,
-            0.25,
-        )?;
+        // One support for the scene, at physics resolution: the room boundary
+        // and the wood panel are blocked cells; the projectile reads the same
+        // cells as the bulk/shell projections.
+        let physics_dims = [
+            ((ROOM_MAX[0] - ROOM_MIN[0]) / 0.2) as usize,
+            ((ROOM_MAX[1] - ROOM_MIN[1]) / 0.2) as usize,
+            ((ROOM_MAX[2] - ROOM_MIN[2]) / 0.2) as usize,
+        ];
+        let sectors = [
+            (ROOM_MIN, [ROOM_MAX[0], ROOM_MAX[1], SIDE_MIN[2]]),
+            (SIDE_MIN, SIDE_MAX),
+        ];
+        let (cells, _) = rheo_dzog_render::room::build_gi_support(
+            rheo_dzog_render::room::SupportSpec {
+                room_min: ROOM_MIN,
+                room_max: ROOM_MAX,
+                sectors: &sectors,
+                portals: &[],
+                side_room: Some((SIDE_MIN, SIDE_MAX)),
+                legacy_portal: None,
+                dims: physics_dims,
+                enabled: true,
+                aperture: true,
+            },
+        );
+        let mut support = FieldSupport::new(physics_dims, ROOM_MIN, 0.2)?;
+        support.cells = cells;
+        // The wood target is a solid section of the one support.
+        for z in 0..physics_dims[2] {
+            for y in 0..physics_dims[1] {
+                for x in 0..physics_dims[0] {
+                    let center = [
+                        ROOM_MIN[0] + (x as f32 + 0.5) * 0.2,
+                        ROOM_MIN[1] + (y as f32 + 0.5) * 0.2,
+                        ROOM_MIN[2] + (z as f32 + 0.5) * 0.2,
+                    ];
+                    if center[0] >= WOOD_MIN[0]
+                        && center[0] <= WOOD_MAX[0]
+                        && center[1] >= WOOD_MIN[1]
+                        && center[1] <= WOOD_MAX[1]
+                        && (center[2] - WOOD_MIN[2]).abs() <= 0.1
+                    {
+                        support.set_blocked([x, y, z], true);
+                    }
+                }
+            }
+        }
         let clock = SimClock::new(FieldFrame::identity(3)?, 1.0 / 120.0)?;
         let mut projections = FieldProjections::new(support, clock, [0.0, -9.81, 0.0]);
         projections.add_shell(cloth);
@@ -646,6 +688,17 @@ impl Scene {
                 _ => None,
             })
             .expect("the scene carries one shell projection")
+    }
+
+    fn projectile(&self) -> &ProjectileSection {
+        self.projections
+            .projections
+            .iter()
+            .find_map(|projection| match projection {
+                Projection::Projectile(section) => Some(section),
+                _ => None,
+            })
+            .expect("the scene carries one projectile projection")
     }
 
     fn projectile_mut(&mut self) -> &mut ProjectileSection {
@@ -829,29 +882,26 @@ impl Scene {
                     flying.contacted = true;
                     self.cloth_hits += 1;
                 }
+                if flying.speed < 2.0 {
+                    self.push_arrow_at(position, flying.direction);
+                    stopped = true;
+                }
             }
         }
-        if crossing(previous[2], position[2], WOOD_MIN[2])
-            && let Some(t) = plane_t(previous, position, WOOD_MIN[2])
-        {
-            let hit = [
-                previous[0] + (position[0] - previous[0]) * t,
-                previous[1] + (position[1] - previous[1]) * t,
-                WOOD_MIN[2],
-            ];
-            if in_rect(hit, WOOD_MIN, WOOD_MAX) {
+        // The projectile reads the one support: a blocked cell embeds it.
+        self.projectile_mut().position = position;
+        self.projections.step()?;
+        if self.projectile().embedded {
+            // The support is the one boundary method: the wood is a blocked
+            // region of it, so the counter is a classification, not a plane
+            // test.
+            if in_rect([position[0], position[1], WOOD_MIN[2]], WOOD_MIN, WOOD_MAX) {
                 self.wood_hits += 1;
-                self.push_arrow_at(hit, flying.direction);
-                stopped = true;
             }
-        }
-        if !stopped && position[2] >= ROOM_MAX[2] - 0.05 {
-            let hit = [position[0], position[1], ROOM_MAX[2] - 0.02];
-            self.push_arrow_at(hit, flying.direction);
+            self.push_arrow_at(position, flying.direction);
             stopped = true;
         }
         self.flying = if stopped { None } else { Some(flying) };
-        self.projections.step()?;
         Ok(())
     }
 
@@ -1220,6 +1270,18 @@ impl Scene {
         self.shoot();
         for _ in 0..120 {
             self.step(1.0 / 120.0)?;
+        }
+        // Every surface is a boundary: floor and side wall embed the arrow,
+        // and the next shot is then possible.
+        for target in [[0.0, 0.05, 12.0], [-7.8, 1.5, 12.0]] {
+            look_at(&mut self.camera, target);
+            self.shoot();
+            for _ in 0..120 {
+                self.step(1.0 / 120.0)?;
+            }
+            if self.flying.is_some() {
+                return Err(format!("arrow did not embed at {target:?}"));
+            }
         }
         self.camera.position = [0.0, 2.0, 10.5];
         look_at(&mut self.camera, [1.6, 2.4, 19.0]);

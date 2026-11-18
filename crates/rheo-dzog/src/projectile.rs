@@ -140,6 +140,9 @@ pub struct ProjectileSection {
     pub target: ContactTarget,
     pub restitution: f32,
     pub contact: Option<ContactOutcome>,
+    /// Set when the section enters a blocked support cell: the coherent
+    /// section has met the field's boundary and stops there.
+    pub embedded: bool,
 }
 
 impl ProjectileSection {
@@ -165,6 +168,7 @@ impl ProjectileSection {
             target: itarget,
             restitution,
             contact: None,
+            embedded: false,
         };
         // Seed the mode with the section's physical velocity.
         section.mode.boost(velocity / (length_scale / time_scale));
@@ -202,13 +206,27 @@ impl ProjectileSection {
         self.mode.kick(delta, self.length_scale / self.time_scale);
         self.velocity[0] = speed;
         self.contact = None;
+        self.embedded = false;
     }
 
-    /// Advance on the one clock; contact fires when the projectile reaches the
-    /// target along the normal.
-    pub fn step(&mut self, clock_dt: f32) -> Result<(), String> {
+    /// Advance on the one clock. The projectile reads the same support as the
+    /// bulk and shell: a blocked cell is a boundary, and the section embeds.
+    pub fn step(&mut self, clock_dt: f32, support: &crate::projection::FieldSupport) -> Result<(), String> {
         self.mode.advance(clock_dt)?;
+        if self.embedded {
+            return Ok(());
+        }
         self.position[0] += self.velocity[0] * clock_dt;
+        let cell = [
+            ((self.position[0] - support.origin[0]) / support.cell).floor() as i32,
+            ((self.position[1] - support.origin[1]) / support.cell).floor() as i32,
+            ((self.position[2] - support.origin[2]) / support.cell).floor() as i32,
+        ];
+        if support.blocked(cell) {
+            self.velocity = [0.0; 3];
+            self.embedded = true;
+            return Ok(());
+        }
         let facing = self.target.position[0] - self.position[0];
         if self.contact.is_none() && facing <= 0.0 && self.velocity[0] > self.target.velocity[0] {
             self.contact = Some(self.impulse());
