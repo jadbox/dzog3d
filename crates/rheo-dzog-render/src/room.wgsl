@@ -1722,15 +1722,19 @@ fn shade(albedo: vec3<f32>, p: vec3<f32>, n: vec3<f32>) -> Shade {
         // The field is computed for one section-table light, while shadow0 is
         // the strongest light at this surface. Apply the field to both so the
         // two choices cannot silently miss each other.
-        if (camera.options.y > 0.5
-            && light_i.spot_inner.y > 0.5
-            && (i == shadow0 || i == shadow1 || i == section_table.shadow_light)
-        ) {
-            occlusion = opaque_occlusion(p, light_i.position.xyz, n, i, true);
-            occlusion = min(
-                occlusion,
-                capsule_shadow(p, n, light_i.position.xyz, i),
-            );
+        if (camera.options.y > 0.5 && light_i.spot_inner.y > 0.5) {
+            if (i == shadow0 || i == shadow1) {
+                // Two crisp rays per pixel, chosen by attenuated ndotl.
+                occlusion = opaque_occlusion(p, light_i.position.xyz, n, i, true);
+                occlusion = min(
+                    occlusion,
+                    capsule_shadow(p, n, light_i.position.xyz, i),
+                );
+            } else if (i == section_table.shadow_light) {
+                // The field's light uses the shared visibility gather; no
+                // third BVH ray per pixel.
+                occlusion = f32(field_visibility(p, i));
+            }
         }
         // Optical transport and caustics are evaluated for the strongest
         // light only; other lights use the geometric occlusion. One light
