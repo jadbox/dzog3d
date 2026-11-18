@@ -1243,6 +1243,26 @@ projection, not a free label.
   so it produces one large piece plus islands; the two-piece release is the
   synthetic cut.
 
+- **Per-piece dynamic section instances.** Review:
+  `docs/brainstorming/2026-11-18-section-unification-cloth-cannon-review.md`.
+  The cloth components are a shell-side union-find; the renderer still gets
+  one `dynamic_mesh`. Publish each component as a `SectionInstance` (same
+  template/material/damage, its own triangle range, frame key, bounds) and
+  draw it through the existing page-root/section traversal. Gate: a clean cut
+  reports N pieces with their own bounds/frames; a single mesh range fails
+  even if the pixels look right; provenance and p95 recorded.
+- **Static matter sections with damage.** The cannon hits a blocked support
+  cell but the wood has no `UniaxialState`, so it cannot dent. Give a static
+  wall/wood section the same `MaterialSection.damage` as the cloth; a
+  projectile contact writes strain into the contacted cell, a dent updates the
+  geometry range (refit, not rebuild), and a fracture releases debris by the
+  same component split. Gate: the cannon's dent accumulates by the same law as
+  a cloth link at the same strain; embed-only fails; p95.
+- **Emissive mesh derivation.** A tessellated emissive mesh has no derived
+  light (only spheres/capsules do). Add an emission × area scan of the section
+  templates with the existing floor/gain/one-owner rule. Gate: an emissive
+  mesh tints a neighbour exactly as the equivalent capsule does.
+
 ## 3. Recorded losers (standing)
 
 Full log: archive `tasks_backup_2026-11-18.md`, U14.7. These are constraints,
