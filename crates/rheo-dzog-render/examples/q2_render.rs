@@ -1,0 +1,225 @@
+//! Quake 2 observed geometry through the production room renderer.
+//!
+//! `cargo run -p rheo-dzog-render --profile fast --example q2_render -- [pak] [map] [out.png]`
+
+use rheo_dzog_render::level::{LevelAdapter, parse_lights};
+use rheo_dzog_render::q2::Q2Level;
+use rheo_dzog_render::room::{RoomCamera, RoomLight, RoomOptions, RoomRenderer, RoomScene};
+
+const WIDTH: u32 = 960;
+const HEIGHT: u32 = 540;
+
+fn headless_device() -> Result<(wgpu::Device, wgpu::Queue), String> {
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        compatible_surface: None,
+        force_fallback_adapter: false,
+        apply_limit_buckets: false,
+    }))
+    .map_err(|error| format!("no GPU adapter: {error}"))?;
+    pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        label: Some("q2_render"),
+        required_features: wgpu::Features::empty(),
+        required_limits: wgpu::Limits::default(),
+        experimental_features: wgpu::ExperimentalFeatures::disabled(),
+        memory_hints: wgpu::MemoryHints::Performance,
+        trace: wgpu::Trace::Off,
+    }))
+    .map_err(|error| format!("no GPU device: {error}"))
+}
+
+fn main() -> Result<(), String> {
+    let pak = std::env::args()
+        .nth(1)
+        .unwrap_or_else(|| "/mnt/storage/opencode/q2demo/Install/Data/baseq2/pak0.pak".into());
+    let map = std::env::args().nth(2).unwrap_or_else(|| "demo1".into());
+    let out = std::env::args()
+        .nth(3)
+        .unwrap_or_else(|| "out/t3_34_q2_render.png".into());
+    let level = Q2Level::load_pak(&pak, &map)?;
+    let mut adapter = LevelAdapter::new(level)?;
+    let mut camera_args = std::env::args().skip(4);
+    let camera = [
+        camera_args
+            .next()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(128.0),
+        camera_args
+            .next()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(32.0),
+        camera_args
+            .next()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(320.0),
+    ];
+    let yaw = camera_args
+        .next()
+        .and_then(|v| v.parse::<f32>().ok())
+        .unwrap_or(-135.0)
+        .to_radians();
+    let pitch = camera_args
+        .next()
+        .and_then(|v| v.parse::<f32>().ok())
+        .unwrap_or(0.0)
+        .to_radians();
+    let forward = [
+        yaw.sin() * pitch.cos(),
+        pitch.sin(),
+        yaw.cos() * pitch.cos(),
+    ];
+    for _ in 0..4 {
+        adapter.update(camera, forward, 4096.0);
+    }
+    adapter.flush();
+    let frame = adapter.prepare(camera);
+    let observed = if std::env::var("Q2_PAGES").is_ok() {
+        adapter.observed_geometry_pages(&frame)
+    } else {
+        adapter.observed_geometry(&frame)
+    };
+    let lights: Vec<RoomLight> = parse_lights(&adapter.level.entities, 16)
+        .into_iter()
+        .map(|light| RoomLight {
+            position: light.position,
+            color: light.color,
+            intensity: light.intensity * 250.0,
+            radius: 8.0,
+            direction: [0.0; 3],
+            outer_cos: -1.0,
+            inner_cos: -1.0,
+            shadows: true,
+            caustics: false,
+            room: 0,
+        })
+        .collect();
+    let scene = RoomScene {
+        observed: Some(observed),
+        camera: RoomCamera {
+            position: camera,
+            yaw,
+            pitch,
+            fov_deg: 75.0,
+        },
+        room_min: adapter.gi_min,
+        room_max: adapter.gi_max,
+        lights,
+        panels: Vec::new(),
+        optics: None,
+        scatter: None,
+        local_scatter: None,
+        field_charts: Vec::new(),
+        options: RoomOptions {
+            fxaa: false,
+            gi_albedo: 0.45,
+            gi_threshold: 0.004,
+            ..RoomOptions::default()
+        },
+        spheres: Vec::new(),
+        sheet: None,
+        capsules: Vec::new(),
+        side_room: None,
+        portal: None,
+        sectors: Vec::new(),
+        portals: Vec::new(),
+        sky: None,
+        terrain: None,
+        page_snapshot: None,
+    };
+    let (device, queue) = headless_device()?;
+    let mut renderer = RoomRenderer::new(
+        &device,
+        &queue,
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        adapter.gi_dims,
+        [4, 4, 4],
+        [8, 8, 8],
+        [4, 4, 4],
+    )?;
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("q2_render output"),
+        size: wgpu::Extent3d {
+            width: WIDTH,
+            height: HEIGHT,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: renderer.format(),
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    let started = std::time::Instant::now();
+    renderer.update_with_frame(&queue, &scene, &frame.field)?;
+    let report = renderer.render(&device, &queue, &view, WIDTH, HEIGHT, &scene)?;
+    let padded = (WIDTH * 4).div_ceil(256) * 256;
+    let readback = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("q2_render readback"),
+        size: u64::from(padded * HEIGHT),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("q2_render copy"),
+    });
+    encoder.copy_texture_to_buffer(
+        wgpu::TexelCopyTextureInfo {
+            texture: &texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        wgpu::TexelCopyBufferInfo {
+            buffer: &readback,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(padded),
+                rows_per_image: Some(HEIGHT),
+            },
+        },
+        wgpu::Extent3d {
+            width: WIDTH,
+            height: HEIGHT,
+            depth_or_array_layers: 1,
+        },
+    );
+    queue.submit(Some(encoder.finish()));
+    let slice = readback.slice(..);
+    slice.map_async(wgpu::MapMode::Read, |_| {});
+    device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .map_err(|error| format!("GPU poll failed: {error}"))?;
+    let mapped = slice
+        .get_mapped_range()
+        .map_err(|error| format!("GPU map failed: {error}"))?;
+    let mut rgba = Vec::with_capacity((WIDTH * HEIGHT * 4) as usize);
+    for row in 0..HEIGHT as usize {
+        let start = row * padded as usize;
+        rgba.extend_from_slice(&mapped[start..start + (WIDTH * 4) as usize]);
+    }
+    drop(mapped);
+    readback.unmap();
+    std::fs::create_dir_all("out").map_err(|error| format!("out: {error}"))?;
+    image::save_buffer(&out, &rgba, WIDTH, HEIGHT, image::ColorType::Rgba8)
+        .map_err(|error| format!("png: {error}"))?;
+    println!(
+        "q2_render: {} {}x{} observed {} nodes {} surfels {} | bricks {}/{} pages {}/{} {} | p95 {:.1} ms png {}",
+        adapter.level.name,
+        WIDTH,
+        HEIGHT,
+        report.observed_triangles,
+        report.observed_nodes,
+        adapter.surfels.len(),
+        report.active_bricks,
+        report.total_bricks,
+        frame.field.resident_pages,
+        frame.field.pending_pages,
+        frame.field.stale_pages,
+        started.elapsed().as_secs_f64() * 1000.0,
+        out
+    );
+    Ok(())
+}

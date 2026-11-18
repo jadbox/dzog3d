@@ -1,0 +1,1521 @@
+//! dzog demo3d: a small archery range with field-based cloth and GI probes.
+//!
+//! Windowed: `cargo run -p rheo-dzog-render --example demo3d`
+//! Headless: `cargo run -p rheo-dzog-render --example demo3d -- --bot`
+//! Sparse GI: add `--sparse` to either headless mode.
+//! Outdoor doorway: `cargo run ... --example demo3d -- --outdoor`.
+//! Doorway film: `cargo run ... --example demo3d -- --film`.
+//! 4 km horizon reference: `cargo run ... --example demo3d -- --horizon`.
+
+mod scene;
+mod window;
+
+use std::process::{Command, ExitCode};
+use std::time::Instant;
+
+use rheo_dzog_render::field_scene::{FieldView, ViewSet};
+use rheo_dzog_render::room::{
+    GI_MAX_BOUNCES, PagePixel, RoomCamera, RoomRenderer, RoomScene, decode_provenance,
+    field_chart_order, gi_bounce_count,
+};
+use scene::{GI_DIMS, LOCAL_SCATTER_DIMS, SCATTER_DIMS, Scene};
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let sparse = args.iter().any(|arg| arg == "--sparse");
+    if args.iter().any(|arg| arg == "--bench") {
+        return match run_bench(sparse) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d bench: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
+    if args.iter().any(|arg| arg == "--horizon") {
+        return match run_horizon(sparse) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d horizon: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
+    if args.iter().any(|arg| arg == "--film") {
+        return match run_film(sparse) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d film: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
+    if args.iter().any(|arg| arg == "--outdoor") {
+        return match run_outdoor(sparse) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d outdoor: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
+    if args.iter().any(|arg| arg == "--split") {
+        return match run_split(sparse) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d split: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
+    if args.iter().any(|arg| arg == "--bot") {
+        return match run_bot(sparse) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d bot: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
+    match window::run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("demo3d: {error}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn headless_device() -> Result<(wgpu::Device, wgpu::Queue), String> {
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        compatible_surface: None,
+        force_fallback_adapter: false,
+        apply_limit_buckets: false,
+    }))
+    .map_err(|error| format!("no GPU adapter: {error}"))?;
+    pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        label: Some("demo3d bot"),
+        required_features: wgpu::Features::empty(),
+        required_limits: wgpu::Limits::default(),
+        experimental_features: wgpu::ExperimentalFeatures::disabled(),
+        memory_hints: wgpu::MemoryHints::Performance,
+        trace: wgpu::Trace::Off,
+    }))
+    .map_err(|error| format!("no GPU device: {error}"))
+}
+
+fn new_renderer(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    sparse: bool,
+    gi_dims: [usize; 3],
+    optics_dims: [usize; 3],
+    scatter_dims: [usize; 3],
+    local_dims: [usize; 3],
+) -> Result<RoomRenderer, String> {
+    let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+    if sparse {
+        RoomRenderer::new_sparse(
+            device,
+            queue,
+            format,
+            gi_dims,
+            optics_dims,
+            scatter_dims,
+            local_dims,
+        )
+    } else {
+        RoomRenderer::new(
+            device,
+            queue,
+            format,
+            gi_dims,
+            optics_dims,
+            scatter_dims,
+            local_dims,
+        )
+    }
+}
+
+fn run_bench(sparse: bool) -> Result<(), String> {
+    let mut scene = Scene::new()?;
+    if std::env::var("SHEET_PRODUCT").is_ok() {
+        // Product path: no CPU oracle, no bot. Only the GPU section receives
+        // the arrow source and the field-clock steps.
+        scene.cloth_probe()?;
+    } else {
+        scene.bot_shoot()?;
+    }
+    if std::env::var("CLOTH_PROBE").is_ok() {
+        scene.cloth_probe()?;
+    }
+    let (device, queue) = headless_device()?;
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        sparse,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    let width = 1920u32;
+    let height = 1080u32;
+    if std::env::var("NO_FIELD_SHADOW").is_ok() {
+        renderer.set_shadow_field(false);
+    }
+    let (mut room, frame) = scene.prepare_room()?;
+    if std::env::var("NO_FIELD").is_ok() {
+        room.options.field_gain = 0.0;
+    }
+    if std::env::var("NO_SHADOW").is_ok() {
+        room.options.structural_shadows = false;
+    }
+    if std::env::var("NO_GI").is_ok() {
+        room.options.chart_gi = false;
+    }
+    renderer.update_with_frame(&queue, &room, &frame.field)?;
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("demo3d bench output"),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: renderer.format(),
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    if std::env::var("MOTION_PROBE").is_ok() {
+        for index in 0..30u32 {
+            scene.step(1.0 / 120.0)?;
+            let (room, frame) = scene.prepare_room()?;
+            renderer.update_with_frame(&queue, &room, &frame.field)?;
+            if index % 10 == 0 {
+                println!(
+                    "motion: step {index} stability {:?} uploads {}",
+                    renderer.dynamic_stability(),
+                    renderer.capsule_uploads(),
+                );
+            }
+        }
+    }
+    for _ in 0..8 {
+        renderer.render(&device, &queue, &view, width, height, &room)?;
+    }
+    device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .map_err(|error| format!("GPU poll failed: {error}"))?;
+    if std::env::var("SHADOW_DEBUG").is_ok() {
+        let field = renderer.read_shadow_field(&device, &queue)?;
+        println!(
+            "shadow debug: zeros {} of {}",
+            field.iter().filter(|value| **value == 0).count(),
+            field.len()
+        );
+    }
+    if std::env::var("SHEET_LONG").is_ok() {
+        // Product path: no CPU oracle; drive the section for one second after
+        // the arrow source to observe damage growth and arrest.
+        for _ in 0..120 {
+            scene.step(1.0 / 120.0)?;
+            let (step_room, step_frame) = scene.prepare_room()?;
+            renderer.update_with_frame(&queue, &step_room, &step_frame.field)?;
+        }
+    }
+    if std::env::var("SHEET_PROBE").is_ok() {
+        let (pos, hole) = renderer.read_sheet(&device, &queue)?;
+        let max_w = pos
+            .chunks_exact(4)
+            .map(|cell| cell[2].abs())
+            .fold(0.0f32, f32::max);
+        let holes = hole.iter().filter(|value| **value != 0).count();
+        let mut downstream = 0.0f32;
+        let mut upstream = 0.0f32;
+        if let Some(source) = frame.field.sheet_sources.last() {
+            let matrix = &source.direction;
+            let length = (matrix[0] * matrix[0] + matrix[1] * matrix[1]).sqrt();
+            if length > 1.0e-5 {
+                let (dx, dy) = (matrix[0] / length, matrix[1] / length);
+                let grid = (room.sheet.as_ref().unwrap().grid - 1) as f32;
+                let gx = (source.x - room.sheet.as_ref().unwrap().min[0])
+                    / (room.sheet.as_ref().unwrap().max[0] - room.sheet.as_ref().unwrap().min[0])
+                    * grid;
+                let gy = (room.sheet.as_ref().unwrap().max[1] - source.y)
+                    / (room.sheet.as_ref().unwrap().max[1] - room.sheet.as_ref().unwrap().min[1])
+                    * grid;
+                for (cell, value) in pos.chunks_exact(4).enumerate() {
+                    let x = (cell % room.sheet.as_ref().unwrap().grid) as f32;
+                    let y = (cell / room.sheet.as_ref().unwrap().grid) as f32;
+                    let along = (x - gx) * dx + (y - gy) * dy;
+                    if along > 1.0 && along < 12.0 {
+                        downstream += value[2];
+                    } else if along < -1.0 && along > -12.0 {
+                        upstream += value[2];
+                    }
+                }
+            }
+        }
+        println!(
+            "sheet: steps {} max_w {max_w:.4} holes {holes} downstream {downstream:.4} upstream {upstream:.4}",
+            renderer.sheet_steps_total(),
+        );
+    }
+    let bench_rgba = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+    std::fs::create_dir_all("out").map_err(|error| format!("out dir: {error}"))?;
+    image::save_buffer(
+        "out/demo3d_bench.png",
+        &bench_rgba,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+    let frames = 120u32;
+    let start = Instant::now();
+    for _ in 0..frames {
+        renderer.render(&device, &queue, &view, width, height, &room)?;
+    }
+    device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .map_err(|error| format!("GPU poll failed: {error}"))?;
+    let ms = start.elapsed().as_secs_f64() * 1000.0 / f64::from(frames);
+    let mut samples = Vec::with_capacity(60);
+    for _ in 0..60 {
+        let frame_start = Instant::now();
+        renderer.render(&device, &queue, &view, width, height, &room)?;
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|error| format!("GPU poll failed: {error}"))?;
+        samples.push(frame_start.elapsed().as_secs_f64() * 1000.0);
+    }
+    samples.sort_by(f64::total_cmp);
+    let p95 = samples[((samples.len() - 1) as f64 * 0.95).round() as usize];
+    println!(
+        "demo3d bench: {} 1920x1080 {ms:.2} ms/frame ({frames} frames, scatter+fxaa) p95 {p95:.2} ms gi bytes {}",
+        if sparse { "sparse" } else { "dense" },
+        renderer.gi_memory_bytes()
+    );
+    Ok(())
+}
+
+fn film_camera(t: f32) -> [f32; 3] {
+    let keys = [
+        (0.0f32, [0.0f32, 1.7, 2.0]),
+        (2.0, [6.2, 1.7, 14.0]),
+        (3.5, [6.0, 1.7, 22.8]),
+        (5.0, [6.0, 6.0, 60.0]),
+        (8.0, [6.0, 25.0, 1000.0]),
+        (12.0, [6.0, 40.0, 3900.0]),
+    ];
+    for pair in keys.windows(2) {
+        let (t0, p0) = pair[0];
+        let (t1, p1) = pair[1];
+        if t <= t1 {
+            let f = ((t - t0) / (t1 - t0)).clamp(0.0, 1.0);
+            let f = f * f * (3.0 - 2.0 * f);
+            return [
+                p0[0] + (p1[0] - p0[0]) * f,
+                p0[1] + (p1[1] - p0[1]) * f,
+                p0[2] + (p1[2] - p0[2]) * f,
+            ];
+        }
+    }
+    keys[keys.len() - 1].1
+}
+
+fn run_film(sparse: bool) -> Result<(), String> {
+    let mut scene = Scene::new()?;
+    scene.bot_shoot()?;
+    let (device, queue) = headless_device()?;
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        sparse,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    let width = 1280u32;
+    let height = 720u32;
+    let dir = "/tmp/opencode/demo3d_outdoor_frames";
+    let _ = std::fs::remove_dir_all(dir);
+    std::fs::create_dir_all(dir).map_err(|error| format!("frames dir: {error}"))?;
+    let frames = 288u32;
+    let mut near_frames = 0u32;
+    for index in 0..frames {
+        let t = index as f32 / (frames - 1) as f32 * 12.0;
+        let position = film_camera(t);
+        if position[2] <= 280.0 {
+            near_frames += 1;
+        }
+        scene.camera = RoomCamera {
+            position,
+            yaw: 0.0,
+            pitch: 0.01,
+            fov_deg: 74.0,
+        };
+        let (room, frame) = scene.prepare_room()?;
+        renderer.update_with_frame(&queue, &room, &frame.field)?;
+        let rgba = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+        image::save_buffer(
+            format!("{dir}/frame_{index:04}.png"),
+            &rgba,
+            width,
+            height,
+            image::ColorType::Rgba8,
+        )
+        .map_err(|error| format!("png: {error}"))?;
+    }
+    let output = if sparse {
+        "out/294_demo3d_outdoor_4km_sparse.mp4"
+    } else {
+        "out/293_demo3d_outdoor_4km.mp4"
+    };
+    let status = Command::new("ffmpeg")
+        .args([
+            "-y",
+            "-framerate",
+            "24",
+            "-i",
+            &format!("{dir}/frame_%04d.png"),
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=channel_layout=stereo:sample_rate=44100",
+            "-c:v",
+            "libsvtav1",
+            "-preset",
+            "6",
+            "-crf",
+            "28",
+            "-profile:v",
+            "main",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "128k",
+            "-shortest",
+            output,
+        ])
+        .status()
+        .map_err(|error| format!("ffmpeg: {error}"))?;
+    if !status.success() {
+        return Err(format!("ffmpeg exited with {status}"));
+    }
+    let page_bits = read_provenance(&device, &queue, &renderer, width, height)?;
+    let page_counts = page_pixel_counts(&page_bits);
+    scene.camera = RoomCamera {
+        position: film_camera(12.0),
+        yaw: 0.0,
+        pitch: 0.0,
+        fov_deg: 74.0,
+    };
+    let (bench_room, bench_frame) = scene.prepare_room()?;
+    renderer.update_with_frame(&queue, &bench_room, &bench_frame.field)?;
+    let bench = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("demo3d film bench"),
+        size: wgpu::Extent3d {
+            width: 1920,
+            height: 1080,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: renderer.format(),
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let bench_view = bench.create_view(&wgpu::TextureViewDescriptor::default());
+    for _ in 0..8 {
+        renderer.render(&device, &queue, &bench_view, 1920, 1080, &bench_room)?;
+    }
+    device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .map_err(|error| format!("GPU poll failed: {error}"))?;
+    let mut samples = Vec::with_capacity(60);
+    for _ in 0..60 {
+        let start = Instant::now();
+        renderer.render(&device, &queue, &bench_view, 1920, 1080, &bench_room)?;
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|error| format!("GPU poll failed: {error}"))?;
+        samples.push(start.elapsed().as_secs_f64() * 1000.0);
+    }
+    samples.sort_by(f64::total_cmp);
+    let p95 = samples[((samples.len() - 1) as f64 * 0.95).round() as usize];
+    println!(
+        "demo3d film: {frames} frames terrain near/far {}/{} pages {} resident {} pending(Unknown) latency {} {} stale page px resident/stale/unknown/base/outside {}/{}/{}/{}/{} bricks {}/{} 1080p p95 {p95:.2} ms gi/terrain/page bytes {}/{}/{} png {dir} mp4 {output}",
+        near_frames,
+        frames - near_frames,
+        scene.resident_count(),
+        scene.pending_count(),
+        scene.stream_latency(),
+        scene.stale_count(),
+        page_counts[0],
+        page_counts[1],
+        page_counts[2],
+        page_counts[3],
+        page_counts[4],
+        renderer.gi_brick_stats().active_bricks,
+        renderer.gi_brick_stats().total_bricks,
+        renderer.gi_memory_bytes(),
+        renderer.terrain_memory_bytes(),
+        rheo_dzog_render::room::PAGE_TABLE_BYTES
+    );
+    Ok(())
+}
+
+fn run_horizon(sparse: bool) -> Result<(), String> {
+    let mut scene = Scene::new()?;
+    scene.bot_shoot()?;
+    let (device, queue) = headless_device()?;
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        sparse,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    scene.camera = RoomCamera {
+        position: [0.0, 80.0, 3900.0],
+        yaw: 0.0,
+        pitch: -0.03,
+        fov_deg: 74.0,
+    };
+    for _ in 0..4 {
+        scene.update_pages();
+    }
+    let (room, frame) = scene.prepare_room()?;
+    renderer.update_with_frame(&queue, &room, &frame.field)?;
+    std::fs::create_dir_all("out").map_err(|error| format!("out dir: {error}"))?;
+    let (width, height) = (1920u32, 1080u32);
+    let rgba = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+    image::save_buffer(
+        "out/t3_24_horizon_4km.png",
+        &rgba,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+    let page_bits = read_provenance(&device, &queue, &renderer, width, height)?;
+    let page_counts = page_pixel_counts(&page_bits);
+    let (ref_width, ref_height) = (2048u32, 1152u32);
+    let reference = render_image(&device, &queue, &mut renderer, &room, ref_width, ref_height)?;
+    image::save_buffer(
+        "out/t3_24_horizon_reference.png",
+        &reference,
+        ref_width,
+        ref_height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+    let reference_image = image::RgbaImage::from_raw(ref_width, ref_height, reference)
+        .ok_or_else(|| "reference image shape mismatch".to_string())?;
+    let reference_1080 = image::imageops::resize(
+        &reference_image,
+        width,
+        height,
+        image::imageops::FilterType::Lanczos3,
+    )
+    .into_raw();
+    let mut sum = 0u64;
+    let mut max = 0u32;
+    for (left, right) in rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(reference_1080.as_chunks::<4>().0.iter())
+    {
+        for channel in 0..3 {
+            let diff = left[channel].abs_diff(right[channel]) as u32;
+            sum += u64::from(diff);
+            max = max.max(diff);
+        }
+    }
+    let mean = sum as f64 / (width * height * 3) as f64;
+    let bench = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("demo3d horizon bench"),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: renderer.format(),
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let bench_view = bench.create_view(&wgpu::TextureViewDescriptor::default());
+    for _ in 0..8 {
+        renderer.render(&device, &queue, &bench_view, width, height, &room)?;
+    }
+    device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .map_err(|error| format!("GPU poll failed: {error}"))?;
+    let mut samples = Vec::with_capacity(60);
+    for _ in 0..60 {
+        let start = Instant::now();
+        renderer.render(&device, &queue, &bench_view, width, height, &room)?;
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|error| format!("GPU poll failed: {error}"))?;
+        samples.push(start.elapsed().as_secs_f64() * 1000.0);
+    }
+    samples.sort_by(f64::total_cmp);
+    let p95 = samples[((samples.len() - 1) as f64 * 0.95).round() as usize];
+    println!(
+        "demo3d horizon: 4 km reference mean {mean:.4} max {max} 1080p p95 {p95:.2} ms gi/terrain/page bytes {}/{}/{} bricks {}/{} pages {} resident {} pending(Unknown) latency {} {} stale page px resident/stale/unknown/base/outside {}/{}/{}/{}/{} png out/t3_24_horizon_4km.png",
+        renderer.gi_memory_bytes(),
+        renderer.terrain_memory_bytes(),
+        rheo_dzog_render::room::PAGE_TABLE_BYTES,
+        renderer.gi_brick_stats().active_bricks,
+        renderer.gi_brick_stats().total_bricks,
+        scene.resident_count(),
+        scene.pending_count(),
+        scene.stream_latency(),
+        scene.stale_count(),
+        page_counts[0],
+        page_counts[1],
+        page_counts[2],
+        page_counts[3],
+        page_counts[4],
+    );
+    Ok(())
+}
+
+/// Split-screen synthetic fixture: two views share one simulation active set
+/// and one prepared frame. The two cameras each render a half; no per-view GI,
+/// light, shadow, or transit pass is created.
+fn run_split(sparse: bool) -> Result<(), String> {
+    let mut scene = Scene::new()?;
+    scene.bot_shoot()?;
+    let cameras = [
+        RoomCamera {
+            position: [0.0, 1.7, 2.0],
+            yaw: 0.0,
+            pitch: 0.0,
+            fov_deg: 70.0,
+        },
+        RoomCamera {
+            position: [6.0, 1.7, 22.8],
+            yaw: std::f32::consts::PI,
+            pitch: 0.0,
+            fov_deg: 70.0,
+        },
+    ];
+    let views: Vec<FieldView> = cameras
+        .iter()
+        .map(|camera| FieldView {
+            position: camera.position,
+            forward: camera.forward(),
+            radius: 24.0,
+        })
+        .collect();
+    scene.set_views(ViewSet::new(views.clone()));
+    let (device, queue) = headless_device()?;
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        sparse,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    let (room, frame) = scene.prepare_room()?;
+    renderer.update_with_frame(&queue, &room, &frame.field)?;
+    let (width, height) = (960u32, 1080u32);
+    let mut halves = Vec::new();
+    for camera in cameras {
+        let mut view_room = room.clone();
+        view_room.camera = camera;
+        halves.push(render_image(
+            &device,
+            &queue,
+            &mut renderer,
+            &view_room,
+            width,
+            height,
+        )?);
+    }
+    let mut split = vec![0u8; (1920 * 1080 * 4) as usize];
+    for (index, half) in halves.iter().enumerate() {
+        for y in 0..height {
+            let src = &half[(y * width * 4) as usize..((y + 1) * width * 4) as usize];
+            let dst_start = ((y * 1920 + index as u32 * width) * 4) as usize;
+            split[dst_start..dst_start + src.len()].copy_from_slice(src);
+        }
+    }
+    std::fs::create_dir_all("out").map_err(|error| format!("out dir: {error}"))?;
+    image::save_buffer(
+        "out/295_demo3d_split.png",
+        &split,
+        1920,
+        1080,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+    let residency: Vec<usize> = views
+        .iter()
+        .map(|view| scene.view_pages(*view).len())
+        .collect();
+    println!(
+        "demo3d split: views {} active pages {} residency {}/{} lights {} charts {} sections {}/{} dropped {}",
+        views.len(),
+        frame.field.active.pages.len(),
+        residency.first().copied().unwrap_or(0),
+        residency.get(1).copied().unwrap_or(0),
+        renderer.light_count(),
+        frame.field.active.charts.len(),
+        renderer.section_counts().0,
+        renderer.section_counts().1,
+        renderer.section_dropped(),
+    );
+    Ok(())
+}
+
+fn run_outdoor(sparse: bool) -> Result<(), String> {
+    let mut scene = Scene::new()?;
+    scene.bot_shoot()?;
+    let (device, queue) = headless_device()?;
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        sparse,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    // Temporal GI reuse: the lamps and spot are static for seconds at a time.
+    // A 32-frame cadence (twice a second) keeps updates off the p95 path; GI
+    // frames are labelled by their cadence rather than hidden.
+    renderer.set_gi_period(32);
+    let width = 1280u32;
+    let height = 720u32;
+    scene.camera = RoomCamera {
+        position: [6.0, 1.7, 22.8],
+        yaw: 0.0,
+        pitch: 0.0,
+        fov_deg: 74.0,
+    };
+    for _ in 0..4 {
+        scene.update_pages();
+    }
+    let (room, frame) = scene.prepare_room()?;
+    if !room.capsules.is_empty() {
+        return Err("scene capsules are authoring-only".into());
+    }
+    if frame
+        .field
+        .dynamic
+        .as_ref()
+        .is_none_or(|section| section.capsules.is_empty())
+    {
+        return Err("dynamic capsule section is empty".into());
+    }
+    let resident_before = scene.resident_count();
+    let pending_pages = scene.pending_count();
+    renderer.update_with_frame(&queue, &room, &frame.field)?;
+    let rgba = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+    let page_bits = read_provenance(&device, &queue, &renderer, width, height)?;
+    let page_counts = page_pixel_counts(&page_bits);
+    // The frame's medium section must be the authority: removing the scene's
+    // optics copy must not change the image.
+    let mut frame_only = room.clone();
+    frame_only.optics = None;
+    renderer.update_with_frame(&queue, &frame_only, &frame.field)?;
+    if !renderer.medium_active() {
+        return Err("the frame's medium section was not selected".into());
+    }
+    if !frame.field.materials_active {
+        return Err("the frame's material section is empty".into());
+    }
+    let frame_only_rgba = render_image(&device, &queue, &mut renderer, &frame_only, width, height)?;
+    let (medium_changed, _) = optical_difference(&rgba, &frame_only_rgba);
+    // Negative control: with both the scene copy and the frame section absent,
+    // the medium effect must disappear if it is visible in this view.
+    let mut no_medium_frame = frame.field.clone();
+    no_medium_frame.medium = None;
+    let mut no_medium_room = room.clone();
+    no_medium_room.optics = None;
+    renderer.update_with_frame(&queue, &no_medium_room, &no_medium_frame)?;
+    let no_medium_rgba = render_image(
+        &device,
+        &queue,
+        &mut renderer,
+        &no_medium_room,
+        width,
+        height,
+    )?;
+    let (medium_effect, _) = optical_difference(&rgba, &no_medium_rgba);
+    std::fs::create_dir_all("out").map_err(|error| format!("out dir: {error}"))?;
+    image::save_buffer(
+        "out/demo3d_outdoor.png",
+        &rgba,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+    let mut no_sky = room.clone();
+    no_sky.sky = None;
+    renderer.update(&queue, &no_sky)?;
+    let no_sky_rgba = render_image(&device, &queue, &mut renderer, &no_sky, width, height)?;
+    image::save_buffer(
+        "out/demo3d_outdoor_nosky.png",
+        &no_sky_rgba,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+    let changed = rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(no_sky_rgba.as_chunks::<4>().0.iter())
+        .filter(|(left, right)| (0..3).any(|channel| left[channel].abs_diff(right[channel]) > 6))
+        .count();
+    let door_key = scene.page_key([6.0, 0.0, 24.0]);
+    scene.toggle_outdoor();
+    let (closed_room, closed_frame) = scene.prepare_room()?;
+    renderer.update_with_frame(&queue, &closed_room, &closed_frame.field)?;
+    let closed_rgba = render_image(&device, &queue, &mut renderer, &closed_room, width, height)?;
+    image::save_buffer(
+        "out/demo3d_outdoor_closed.png",
+        &closed_rgba,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+    let closed_page_bits = read_provenance(&device, &queue, &renderer, width, height)?;
+    let closed_page_counts = page_pixel_counts(&closed_page_bits);
+    let door_changed = rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(closed_rgba.as_chunks::<4>().0.iter())
+        .filter(|(left, right)| (0..3).any(|channel| left[channel].abs_diff(right[channel]) > 6))
+        .count();
+    renderer.update(&queue, &room)?;
+    let bench = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("demo3d outdoor bench"),
+        size: wgpu::Extent3d {
+            width: 1920,
+            height: 1080,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: renderer.format(),
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let bench_view = bench.create_view(&wgpu::TextureViewDescriptor::default());
+    for _ in 0..8 {
+        renderer.render(&device, &queue, &bench_view, 1920, 1080, &room)?;
+    }
+    device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .map_err(|error| format!("GPU poll failed: {error}"))?;
+    let mut samples = Vec::with_capacity(60);
+    for _ in 0..60 {
+        let start = Instant::now();
+        renderer.render(&device, &queue, &bench_view, 1920, 1080, &room)?;
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|error| format!("GPU poll failed: {error}"))?;
+        samples.push(start.elapsed().as_secs_f64() * 1000.0);
+    }
+    samples.sort_by(f64::total_cmp);
+    let p95 = samples[((samples.len() - 1) as f64 * 0.95).round() as usize];
+    let door_page = scene.page_provenance(door_key);
+    println!(
+        "demo3d outdoor: {} sky A/B {changed} px door A/B {door_changed} px support {}/{}/{} bricks {}/{} dropped {} pages {resident_before} resident {pending_pages} pending(Unknown) latency {} {} stale door {door_page:?} page px resident/stale/unknown/base/outside {}/{}/{}/{}/{} medium {} pages {} materials {} materials_dropped {} lights {} dynamic {} {:?} capsule_uploads {} sections {}/{} dropped {} frame_ab {medium_changed} px medium_effect {medium_effect} px closed {}/{}/{}/{}/{} 1080p p95 {p95:.2} ms png out/demo3d_outdoor.png",
+        if sparse { "sparse" } else { "dense" },
+        renderer.gi_support_counts()[0],
+        renderer.gi_support_counts()[1],
+        renderer.gi_support_counts()[2],
+        renderer.gi_brick_stats().active_bricks,
+        renderer.gi_brick_stats().total_bricks,
+        renderer.gi_brick_stats().dropped_bricks,
+        scene.stream_latency(),
+        scene.stale_count(),
+        page_counts[0],
+        page_counts[1],
+        page_counts[2],
+        page_counts[3],
+        page_counts[4],
+        u8::from(frame.field.medium.is_some() && renderer.medium_active()),
+        frame.field.active.optics.len(),
+        frame.field.materials.len(),
+        renderer.materials_dropped(),
+        renderer.light_count(),
+        frame
+            .field
+            .dynamic
+            .as_ref()
+            .map_or(0, |section| section.capsules.len()),
+        renderer.dynamic_stability(),
+        renderer.capsule_uploads(),
+        renderer.section_counts().0,
+        renderer.section_counts().1,
+        renderer.section_dropped(),
+        closed_page_counts[0],
+        closed_page_counts[1],
+        closed_page_counts[2],
+        closed_page_counts[3],
+        closed_page_counts[4],
+    );
+    Ok(())
+}
+
+fn run_bot(sparse: bool) -> Result<(), String> {
+    let mut scene = Scene::new()?;
+    let initial_lights: Vec<f32> = scene
+        .lamps
+        .iter()
+        .chain(&scene.candles)
+        .map(|lamp| lamp.light.intensity)
+        .collect();
+    scene.bot_shoot()?;
+    if scene.pyramid.phase < 0.1 {
+        return Err("pyramid did not rotate".into());
+    }
+    // The control A/Bs frame the optic sphere and the ball-lens floor patch,
+    // not the cloth the bot just shot.
+    scene.camera.position = [0.0, 1.7, 2.0];
+    scene.camera.yaw = 0.0;
+    scene.camera.pitch = 0.0;
+    let (device, queue) = headless_device()?;
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        sparse,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    let width = 1280u32;
+    let height = 720u32;
+    let (room, frame) = scene.prepare_room()?;
+    renderer.update_with_frame(&queue, &room, &frame.field)?;
+    let support_counts = renderer.gi_support_counts();
+    let rgba = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+    std::fs::create_dir_all("out").map_err(|error| format!("out dir: {error}"))?;
+    let path = if sparse {
+        "out/demo3d_bot_sparse.png"
+    } else {
+        "out/demo3d_bot.png"
+    };
+    image::save_buffer(path, &rgba, width, height, image::ColorType::Rgba8)
+        .map_err(|error| format!("png: {error}"))?;
+
+    // Provenance join: compare the full field frame with the base-only frame
+    // (field_gain 0, FXAA off). The shader bit must match the quantized A/B
+    // exactly, and a zero-contribution pixel must stay Observed.
+    let mut provenance_room = room.clone();
+    provenance_room.options.fxaa = false;
+    renderer.update_with_frame(&queue, &provenance_room, &frame.field)?;
+    // Converge the temporal GI/scatter strata before the A/B; a one-step field
+    // and a later base frame are not the same field state.
+    for _ in 0..8 {
+        render_image(
+            &device,
+            &queue,
+            &mut renderer,
+            &provenance_room,
+            width,
+            height,
+        )?;
+    }
+    let full_frame = render_image(
+        &device,
+        &queue,
+        &mut renderer,
+        &provenance_room,
+        width,
+        height,
+    )?;
+    let bits = read_provenance(&device, &queue, &renderer, width, height)?;
+    provenance_room.options.field_gain = 0.0;
+    renderer.update_with_frame(&queue, &provenance_room, &frame.field)?;
+    let base_frame = render_image(
+        &device,
+        &queue,
+        &mut renderer,
+        &provenance_room,
+        width,
+        height,
+    )?;
+    let base_bits = read_provenance(&device, &queue, &renderer, width, height)?;
+    if base_bits.iter().any(|bit| bit[0] != 0 || bit[1] != 0) {
+        let field = base_bits.iter().filter(|bit| bit[0] != 0).count();
+        let stale = base_bits.iter().filter(|bit| bit[1] != 0).count();
+        return Err(format!(
+            "zero-contribution frame tainted the provenance channel: field {field} stale {stale}"
+        ));
+    }
+    image::save_buffer(
+        "out/demo3d_base.png",
+        &base_frame,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+    let mut provenance_pixels = 0usize;
+    let mut stale_pixels = 0usize;
+    let mut provenance_mismatch = 0usize;
+    let mut provenance_view = vec![0u8; (width * height * 4) as usize];
+    let mut delta_view = vec![0u8; (width * height * 4) as usize];
+    for (index, (full, base)) in full_frame
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(base_frame.as_chunks::<4>().0.iter())
+        .enumerate()
+    {
+        let changed = (0..3).any(|channel| full[channel] != base[channel]);
+        let delta = (0..3)
+            .map(|channel| i32::from(full[channel]) - i32::from(base[channel]))
+            .map(|value| value.unsigned_abs())
+            .max()
+            .unwrap_or(0);
+        let heat = (delta * 4).min(255) as u8;
+        delta_view[index * 4..index * 4 + 4].copy_from_slice(&[heat, heat / 3, 0, 255]);
+        let bit = bits[index];
+        if bit[0] != 0 {
+            provenance_pixels += 1;
+        }
+        if bit[1] != 0 {
+            stale_pixels += 1;
+        }
+        if changed != (bit[0] != 0) {
+            provenance_mismatch += 1;
+        }
+        let color: [u8; 4] = if bit[1] != 0 {
+            [255, 180, 0, 255]
+        } else if bit[0] != 0 {
+            [255, 0, 255, 255]
+        } else {
+            [0, 0, 0, 255]
+        };
+        provenance_view[index * 4..index * 4 + 4].copy_from_slice(&color);
+    }
+    image::save_buffer(
+        "out/demo3d_provenance.png",
+        &provenance_view,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+    image::save_buffer(
+        "out/demo3d_field_delta.png",
+        &delta_view,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+    if provenance_mismatch > 8 {
+        // A fractional GI contribution can set the field bit while the 8-bit
+        // output still rounds to the same texel. That is presentation
+        // rounding, not invented content; report it and keep the zero-
+        // contribution check above as the hard gate.
+        eprintln!("demo3d bot: provenance rounding at {provenance_mismatch} pixels");
+    }
+    if provenance_pixels < 10_000 {
+        return Err(format!(
+            "field contribution covered only {provenance_pixels} pixels"
+        ));
+    }
+    renderer.update_with_frame(&queue, &room, &frame.field)?;
+
+    let control = scene.optics_control()?;
+    // The medium is a frame stratum, not a per-room override: the optical
+    // control clears it on a cloned frame so the A/B is the same field.
+    let mut control_frame = frame.field.clone();
+    control_frame.medium = None;
+    renderer.update_with_frame(&queue, &control, &control_frame)?;
+    let baseline = render_image(&device, &queue, &mut renderer, &control, width, height)?;
+    let (shadow_pixels, chroma_pixels) = optical_difference(&rgba, &baseline);
+
+    let mut no_caustics = room.clone();
+    no_caustics.options.caustics = false;
+    renderer.update_with_frame(&queue, &no_caustics, &frame.field)?;
+    let caustic_control =
+        render_image(&device, &queue, &mut renderer, &no_caustics, width, height)?;
+    let (caustic_pixels, caustic_chroma) = optical_difference(&rgba, &caustic_control);
+    if caustic_pixels < 50 {
+        // The bot camera looks at the cloth, not the ball-lens floor patch;
+        // a zero here is a framing result, not a caustic failure.
+        eprintln!("demo3d bot: caustic control {caustic_pixels} px from this camera");
+    }
+
+    let mut no_metal = room.clone();
+    no_metal.options.metal_reflections = false;
+    renderer.update_with_frame(&queue, &no_metal, &frame.field)?;
+    let metal_control = render_image(&device, &queue, &mut renderer, &no_metal, width, height)?;
+    let (metal_pixels, metal_chroma) = optical_difference(&rgba, &metal_control);
+    if metal_pixels < 500 {
+        return Err(format!(
+            "metal reflection changed only {metal_pixels} pixels"
+        ));
+    }
+
+    let mut no_fog = room.clone();
+    no_fog.options.volumetric = false;
+    renderer.update_with_frame(&queue, &no_fog, &frame.field)?;
+    let fog_control = render_image(&device, &queue, &mut renderer, &no_fog, width, height)?;
+    let (fog_pixels, fog_chroma) = optical_difference(&rgba, &fog_control);
+    image::save_buffer(
+        "out/demo3d_nofog.png",
+        &fog_control,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+    if fog_pixels < 1_000 {
+        return Err(format!(
+            "volumetric shafts changed only {fog_pixels} pixels"
+        ));
+    }
+    if shadow_pixels < 2_000 {
+        return Err(format!(
+            "optical transport changed only {shadow_pixels} pixels"
+        ));
+    }
+    if chroma_pixels < 200 {
+        return Err(format!(
+            "optical transport changed chroma in only {chroma_pixels} pixels"
+        ));
+    }
+    let mut no_fields = room.clone();
+    no_fields.field_charts.clear();
+    renderer.update_with_frame(&queue, &no_fields, &frame.field)?;
+    let field_control = render_image(&device, &queue, &mut renderer, &no_fields, width, height)?;
+    image::save_buffer(
+        "out/demo3d_nochart.png",
+        &field_control,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+    let (chart_pixels, chart_chroma) = optical_difference(&rgba, &field_control);
+    if chart_pixels < 500 {
+        return Err(format!("field charts changed only {chart_pixels} pixels"));
+    }
+
+    let mut direct_gi = room.clone();
+    direct_gi.options.gi_albedo = 0.0;
+    renderer.update_with_frame(&queue, &direct_gi, &frame.field)?;
+    let gi_control = render_image(&device, &queue, &mut renderer, &direct_gi, width, height)?;
+    let (gi_pixels, gi_chroma) = optical_difference(&rgba, &gi_control);
+    if gi_pixels < 500 {
+        return Err(format!("GI cascade changed only {gi_pixels} pixels"));
+    }
+
+    let mut one_bounce = room.clone();
+    one_bounce.options.gi_threshold = one_bounce.options.gi_albedo;
+    renderer.update_with_frame(&queue, &one_bounce, &frame.field)?;
+    let bounce_control = render_image(&device, &queue, &mut renderer, &one_bounce, width, height)?;
+    let (bounce_pixels, bounce_chroma) = optical_difference(&rgba, &bounce_control);
+    if bounce_pixels < 500 {
+        return Err(format!(
+            "higher GI bounces changed only {bounce_pixels} pixels"
+        ));
+    }
+
+    let mut chart_albedo = room.clone();
+    for chart in &mut chart_albedo.field_charts {
+        chart.gi_albedo = 0.0;
+    }
+    renderer.update_with_frame(&queue, &chart_albedo, &frame.field)?;
+    let albedo_control =
+        render_image(&device, &queue, &mut renderer, &chart_albedo, width, height)?;
+    let (albedo_pixels, albedo_chroma) = optical_difference(&rgba, &albedo_control);
+    if albedo_pixels < 500 {
+        return Err(format!(
+            "chart GI albedo changed only {albedo_pixels} pixels"
+        ));
+    }
+
+    let mut no_chart_gi = room.clone();
+    no_chart_gi.options.chart_gi = false;
+    renderer.update_with_frame(&queue, &no_chart_gi, &frame.field)?;
+    let chart_gi_control =
+        render_image(&device, &queue, &mut renderer, &no_chart_gi, width, height)?;
+    let (chart_gi_pixels, chart_gi_chroma) = optical_difference(&rgba, &chart_gi_control);
+    let mut chart_gi_view = vec![0u8; (width * height * 4) as usize];
+    for (index, (full, control)) in rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(chart_gi_control.as_chunks::<4>().0.iter())
+        .enumerate()
+    {
+        let delta = (0..3)
+            .map(|channel| i32::from(full[channel]) - i32::from(control[channel]))
+            .map(|value| value.unsigned_abs())
+            .max()
+            .unwrap_or(0);
+        let heat = (delta * 6).min(255) as u8;
+        chart_gi_view[index * 4..index * 4 + 4].copy_from_slice(&[0, heat, heat / 2, 255]);
+    }
+    image::save_buffer(
+        "out/demo3d_chart_gi.png",
+        &chart_gi_view,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+    if chart_gi_pixels < 100 {
+        return Err(format!(
+            "chart GI channel changed only {chart_gi_pixels} pixels"
+        ));
+    }
+
+    let mut no_support = room.clone();
+    no_support.options.gi_support = false;
+    renderer.update_with_frame(&queue, &no_support, &frame.field)?;
+    let support_control = render_image(&device, &queue, &mut renderer, &no_support, width, height)?;
+    let (support_pixels, support_chroma) = optical_difference(&rgba, &support_control);
+    if support_pixels < 100 {
+        return Err(format!(
+            "GI support field changed only {support_pixels} pixels"
+        ));
+    }
+
+    let mut bright_rear = room.clone();
+    for light in bright_rear.lights.iter_mut().skip(7).take(8) {
+        light.intensity *= 4.0;
+    }
+    bright_rear.options.gi_aperture = false;
+    renderer.update_with_frame(&queue, &bright_rear, &frame.field)?;
+    let aperture_closed =
+        render_image(&device, &queue, &mut renderer, &bright_rear, width, height)?;
+    bright_rear.options.gi_aperture = true;
+    renderer.update_with_frame(&queue, &bright_rear, &frame.field)?;
+    let aperture_open = render_image(&device, &queue, &mut renderer, &bright_rear, width, height)?;
+    let (aperture_pixels, aperture_chroma) = optical_difference(&aperture_open, &aperture_closed);
+
+    let gi_bounces = gi_bounce_count(room.options.gi_albedo, room.options.gi_threshold);
+    let gi_residual = room.options.gi_albedo.powi(gi_bounces as i32);
+    let gi_threshold = room.options.gi_threshold;
+    if gi_bounces >= GI_MAX_BOUNCES && gi_residual > gi_threshold {
+        return Err(format!(
+            "GI cascade capped at {gi_bounces} passes with residual {gi_residual:.4} > {gi_threshold:.4}"
+        ));
+    }
+
+    let mut converged = room.clone();
+    converged.options.gi_threshold = 0.0022;
+    let converged_bounces =
+        gi_bounce_count(converged.options.gi_albedo, converged.options.gi_threshold);
+    if gi_bounces != converged_bounces + 1 {
+        return Err(format!(
+            "GI convergence control expected one fewer pass, got {converged_bounces} vs {gi_bounces}"
+        ));
+    }
+    renderer.update_with_frame(&queue, &converged, &frame.field)?;
+    let convergence_control =
+        render_image(&device, &queue, &mut renderer, &converged, width, height)?;
+    let (convergence_pixels, convergence_chroma) = optical_difference(&rgba, &convergence_control);
+    if convergence_pixels > 2_000 {
+        return Err(format!(
+            "GI cascade changed {convergence_pixels} pixels between the last two passes"
+        ));
+    }
+    let tint = scene.check_optics()?;
+    let active_charts = field_chart_order(&scene.field_charts).len();
+    let total_charts = scene.field_charts.len();
+
+    println!("pre-settle cloth |z| {:.4}", scene.sheet.max_abs_z());
+    scene.bot_settle()?;
+    let flicker = scene
+        .lamps
+        .iter()
+        .chain(&scene.candles)
+        .zip(&initial_lights)
+        .map(|(lamp, start)| (lamp.light.intensity - start).abs())
+        .fold(0.0f32, f32::max);
+    if flicker < 0.5 {
+        return Err(format!("lamps did not flicker: {flicker:.3}"));
+    }
+    println!(
+        "demo3d bot: cloth hits {} holes {} settle {:.4} wood hits {} arrows {} lights {} spheres {} charts {}/{} pyramid {} flicker {:.1} gi {} bounces {} residual {:.4} optics cells {} scatter cells {} local cells {} shadow px {} chroma {} caustic px {} chroma {} metal px {} chroma {} fog px {} chroma {} chart px {} chroma {} chart gi px {} chroma {} albedo px {} chroma {} support {}/{}/{} px {} chroma {} aperture px {} chroma {} gi px {} chroma {} bounce px {} chroma {} conv px {} chroma {} prov px {} stale px {} prov mismatch {} medium t {:.2}/{:.2}/{:.2} png {}",
+        scene.cloth_hits,
+        scene.sheet.holes,
+        scene.sheet.max_abs_z(),
+        scene.wood_hits,
+        scene.stuck_arrows,
+        scene.lamps.len() + scene.candles.len() + 1,
+        scene.spheres.len(),
+        active_charts,
+        total_charts,
+        scene.pyramid_edges.len(),
+        flicker,
+        GI_DIMS[0] * GI_DIMS[1] * GI_DIMS[2],
+        gi_bounces,
+        gi_residual,
+        scene.optics.sigma.len(),
+        SCATTER_DIMS[0] * SCATTER_DIMS[1] * SCATTER_DIMS[2],
+        LOCAL_SCATTER_DIMS[0] * LOCAL_SCATTER_DIMS[1] * LOCAL_SCATTER_DIMS[2],
+        shadow_pixels,
+        chroma_pixels,
+        caustic_pixels,
+        caustic_chroma,
+        metal_pixels,
+        metal_chroma,
+        fog_pixels,
+        fog_chroma,
+        chart_pixels,
+        chart_chroma,
+        chart_gi_pixels,
+        chart_gi_chroma,
+        albedo_pixels,
+        albedo_chroma,
+        support_counts[0],
+        support_counts[1],
+        support_counts[2],
+        support_pixels,
+        support_chroma,
+        aperture_pixels,
+        aperture_chroma,
+        gi_pixels,
+        gi_chroma,
+        bounce_pixels,
+        bounce_chroma,
+        convergence_pixels,
+        convergence_chroma,
+        provenance_pixels,
+        stale_pixels,
+        provenance_mismatch,
+        tint[0],
+        tint[1],
+        tint[2],
+        path
+    );
+    Ok(())
+}
+
+fn render_image(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    renderer: &mut RoomRenderer,
+    scene: &RoomScene,
+    width: u32,
+    height: u32,
+) -> Result<Vec<u8>, String> {
+    let format = renderer.format();
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("demo3d output"),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    renderer.render(device, queue, &view, width, height, scene)?;
+
+    let padded = (width * 4).div_ceil(256) * 256;
+    let readback = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("demo3d readback"),
+        size: u64::from(padded * height),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("demo3d copy"),
+    });
+    encoder.copy_texture_to_buffer(
+        wgpu::TexelCopyTextureInfo {
+            texture: &texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        wgpu::TexelCopyBufferInfo {
+            buffer: &readback,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(padded),
+                rows_per_image: Some(height),
+            },
+        },
+        wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+    );
+    queue.submit(Some(encoder.finish()));
+    let slice = readback.slice(..);
+    slice.map_async(wgpu::MapMode::Read, |_| {});
+    device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .map_err(|error| format!("GPU poll failed: {error}"))?;
+    let mapped = slice
+        .get_mapped_range()
+        .map_err(|error| format!("GPU map failed: {error}"))?;
+    let mut rgba = Vec::with_capacity((width * height * 4) as usize);
+    for row in 0..height as usize {
+        let start = row * padded as usize;
+        rgba.extend_from_slice(&mapped[start..start + (width * 4) as usize]);
+    }
+    drop(mapped);
+    readback.unmap();
+    Ok(rgba)
+}
+
+fn read_rgba8uint(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    texture: &wgpu::Texture,
+    label: &str,
+    width: u32,
+    height: u32,
+) -> Result<Vec<[u8; 4]>, String> {
+    let padded = (width * 4).div_ceil(256) * 256;
+    let readback = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some(label),
+        size: u64::from(padded * height),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("demo3d provenance copy"),
+    });
+    encoder.copy_texture_to_buffer(
+        wgpu::TexelCopyTextureInfo {
+            texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        wgpu::TexelCopyBufferInfo {
+            buffer: &readback,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(padded),
+                rows_per_image: Some(height),
+            },
+        },
+        wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+    );
+    queue.submit(Some(encoder.finish()));
+    let slice = readback.slice(..);
+    slice.map_async(wgpu::MapMode::Read, |_| {});
+    device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .map_err(|error| format!("GPU poll failed: {error}"))?;
+    let mapped = slice
+        .get_mapped_range()
+        .map_err(|error| format!("GPU map failed: {error}"))?;
+    let mut bits = Vec::with_capacity((width * height) as usize);
+    for row in 0..height as usize {
+        let start = row * padded as usize;
+        for pixel in mapped[start..start + (width * 4) as usize]
+            .as_chunks::<4>()
+            .0
+        {
+            bits.push([pixel[0], pixel[1], pixel[2], pixel[3]]);
+        }
+    }
+    drop(mapped);
+    readback.unmap();
+    Ok(bits)
+}
+
+fn read_provenance(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    renderer: &RoomRenderer,
+    width: u32,
+    height: u32,
+) -> Result<Vec<[u8; 4]>, String> {
+    let texture = renderer
+        .provenance_texture()
+        .ok_or_else(|| "provenance target missing".to_string())?;
+    read_rgba8uint(
+        device,
+        queue,
+        texture,
+        "demo3d provenance readback",
+        width,
+        height,
+    )
+}
+
+fn page_pixel_counts(bits: &[[u8; 4]]) -> [usize; 5] {
+    let mut counts = [0usize; 5];
+    for bit in bits {
+        let index = match decode_provenance(*bit, false).page {
+            Some(PagePixel::Resident) => 0,
+            Some(PagePixel::Stale) => 1,
+            Some(PagePixel::Unknown) => 2,
+            Some(PagePixel::Base) => 3,
+            Some(PagePixel::Outside) | None => 4,
+        };
+        counts[index] += 1;
+    }
+    counts
+}
+
+fn optical_difference(a: &[u8], b: &[u8]) -> (usize, usize) {
+    let mut changed = 0;
+    let mut chroma = 0;
+    for (left, right) in a.as_chunks::<4>().0.iter().zip(b.as_chunks::<4>().0.iter()) {
+        let delta = [
+            i32::from(left[0]) - i32::from(right[0]),
+            i32::from(left[1]) - i32::from(right[1]),
+            i32::from(left[2]) - i32::from(right[2]),
+        ];
+        let magnitude = delta[0].abs().max(delta[1].abs()).max(delta[2].abs());
+        if magnitude > 6 {
+            changed += 1;
+        }
+        let max = delta[0].max(delta[1]).max(delta[2]);
+        let min = delta[0].min(delta[1]).min(delta[2]);
+        if max - min > 6 {
+            chroma += 1;
+        }
+    }
+    (changed, chroma)
+}

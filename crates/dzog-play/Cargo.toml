@@ -1,0 +1,20 @@
+[package]
+name = "dzog-play"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Bevy player binaries for the Dzog field renderer"
+
+[[bin]]
+name = "rheo-breakout"
+path = "src/bin/breakout.rs"
+
+[dependencies]
+rheo-dzog = { path = "../rheo-dzog" }
+rheo-dzog-render = { path = "../rheo-dzog-render" }
+bevy.workspace = true
+wgpu.workspace = true
+pollster.workspace = true
+image.workspace = true

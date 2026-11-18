@@ -1,0 +1,8145 @@
+//! Synthetic base-appearance + field-shading room renderer.
+//!
+//! This module follows `dzogplan.md` §3.9: a base appearance pass owns the room,
+//! panel and target colours; a field pass adds dynamic light from the GI probe
+//! volume, structural shadow rays over panels/capsules/spheres/sheet holes,
+//! colored optical transport, reciprocal caustics, metal reflection, spheres
+//! with physical materials, sheet deformation, and capsules. The field never
+//! invents base colour. It is the engine-side harness for demo3d, not the
+//! production RheoRay card/surfel resolver.
+//!
+//! `RoomScene` carries the synthetic base room and the dynamic field inputs.
+//! The shader is a single combined pass for simplicity; the two layers remain
+//! separable in the API.
+
+use crate::field_scene::{
+    DynamicProvenance, PreparedFrame, SECTION_NORMAL_DERIVATIVE, SECTION_NORMAL_GRADIENT,
+    SECTION_NORMAL_WELDED, SectionActivity, SectionKind, SectionProvenance, SectionStability,
+    SectionTable, SectionTemplate,
+};
+use crate::pages::PageLod;
+use rheo_dzog::optics::OpticalField;
+pub use rheo_dzog::optics::SurfaceDetail;
+use rheo_dzog::sheet::SHEET_GRID;
+use rheo_dzog::volumetric::ParticipatingMedium;
+
+pub const SHADER: &str = include_str!("room.wgsl");
+pub const FXAA_SHADER: &str = include_str!("fxaa.wgsl");
+pub const GI_CASCADE_SHADER: &str = include_str!("gi_cascade.wgsl");
+// One active-set light pool. Scenes may declare more; the frame selects the
+// most important lights and labels the remainder `Stale`. This is streaming
+// capacity, not a scene cap.
+pub const MAX_LIGHTS: usize = 256;
+pub const MAX_PORTALS: usize = 8;
+pub const MAX_PANELS: usize = 64;
+pub const MAX_CAPSULES: usize = 256;
+pub const MAX_SPHERES: usize = 32;
+pub const MAX_FIELD_CHARTS: usize = 16;
+/// Upper bound for the static observed page buffers. One million triangles is
+/// 128 MB of triangle records; page residency, not this cap, is the budget.
+pub const MAX_OBSERVED_TEXTURES: usize = 256;
+pub const OBSERVED_TEXTURE_SIZE: usize = 128;
+pub const OBSERVED_ATLAS_TILES: usize = 16;
+pub const OBSERVED_ATLAS_SIZE: usize = OBSERVED_TEXTURE_SIZE * OBSERVED_ATLAS_TILES;
+// 176 B/triangle with three f32 corner normals; the device storage-binding
+// limit is 128 MiB, so 762k is the ceiling. Keep headroom above 500k.
+pub const MAX_OBSERVED_TRIS: usize = 700_000;
+pub const MAX_OBSERVED_NODES: usize = 2_097_152;
+pub const MAX_OBSERVED_LIGHTMAPS: usize = 32;
+pub const OBSERVED_LIGHTMAP_DIMS: usize = 128;
+pub const FIELD_CHART_DIMS: [usize; 3] = [16, 16, 16];
+pub const FIELD_ATLAS_DIMS: [usize; 3] = [64, 64, 16];
+pub const FIELD_INDEX_DIMS: [usize; 3] = [32, 16, 32];
+/// GI active-brick dimensions for the sparse allocation model.
+pub const GI_BRICK_DIMS: [usize; 3] = [4, 4, 4];
+pub const GI_ATLAS_SLOTS: [usize; 3] = [8, 8, 4];
+pub const GI_ATLAS_DIMS: [usize; 3] = [
+    GI_ATLAS_SLOTS[0] * GI_BRICK_DIMS[0],
+    GI_ATLAS_SLOTS[1] * GI_BRICK_DIMS[1],
+    GI_ATLAS_SLOTS[2] * GI_BRICK_DIMS[2],
+];
+pub const MAX_GI_BRICKS: usize = 256;
+/// Fixed heightfield texture size. The terrain is a boundary section, not a
+/// room; its bounds and samples are data.
+pub const TERRAIN_DIMS: [usize; 2] = [256, 256];
+pub const TERRAIN_BLEND: f32 = 24.0;
+pub const MAX_PAGE_RECORDS: usize = 64;
+pub const PAGE_TABLE_BYTES: usize = 32 + MAX_PAGE_RECORDS * 32;
+pub const GI_COARSE_DIV: usize = 4;
+/// Chart edge margin shared by the scatter composition and the local GI blend.
+/// The WGSL `FIELD_EDGE` constant mirrors this value.
+pub const CHART_EDGE_MARGIN: f32 = 0.12;
+pub const GI_SCALE: f32 = 16.0;
+pub const GI_MAX_BOUNCES: u32 = 64;
+/// Minimum extinction scale encoded in the RGBA8 optical texture (1/m).
+pub const OPTICAL_SCALE: f32 = 1.0;
+const SCATTER_SCALE: f32 = 0.2;
+const FIELD_SCATTER_SCALE: f32 = 0.5;
+const SHADOW_EPSILON: f32 = 0.05;
+const SURFACE_EPSILON: f32 = 0.01;
+const GI_OPTICAL_STEPS: usize = 12;
+const SHADOW_DIMS: [u32; 3] = [16, 16, 16];
+const SHADOW_WGSL: &str = include_str!("shadow_field.wgsl");
+const SHEET_WGSL: &str = include_str!("sheet_step.wgsl");
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RoomLight {
+    pub position: [f32; 3],
+    pub color: [f32; 3],
+    pub intensity: f32,
+    /// Emitting-radius for caustic transport and soft sources.
+    pub radius: f32,
+    /// Spot direction from the light. Ignored when `outer_cos <= -0.999`.
+    pub direction: [f32; 3],
+    pub outer_cos: f32,
+    pub inner_cos: f32,
+    /// Whether this source casts structural shadow rays.
+    pub shadows: bool,
+    /// Whether this source contributes reciprocal caustics.
+    pub caustics: bool,
+    /// Sector provenance label. Light transport uses portal geometry, not this
+    /// id; the renderer never branches on it.
+    pub room: u32,
+}
+
+/// Physical appearance of a surface. The renderer branches on these
+/// relations (opaque vs transmissive, emissive), never on an object name.
+pub use crate::material::MaterialSection;
+
+/// Compatibility name for the one material record.
+pub type PhysicalMaterial = MaterialSection;
+
+/// Derive the GI pass count from the energy threshold and maximum albedo.
+/// The cascade has no fixed bounce count; the safety cap only bounds the frame.
+pub fn gi_bounce_count(albedo: f32, threshold: f32) -> u32 {
+    let albedo = albedo.clamp(0.0, 0.999);
+    let threshold = threshold.clamp(0.0, 1.0);
+    if albedo <= 0.0 || threshold >= 1.0 {
+        return 0;
+    }
+    if threshold <= 0.0 {
+        return GI_MAX_BOUNCES;
+    }
+    let count = (threshold.ln() / albedo.ln()).ceil();
+    count.clamp(0.0, GI_MAX_BOUNCES as f32) as u32
+}
+
+fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
+    let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Normalized overlap weights for the partition-of-unity chart composition.
+/// Priority selects the active set; it does not create a hard winner.
+pub fn chart_partition_weights(edges: &[f32]) -> Vec<f32> {
+    let weights: Vec<f32> = edges
+        .iter()
+        .map(|&edge| smoothstep(0.0, CHART_EDGE_MARGIN, edge))
+        .collect();
+    let sum: f32 = weights.iter().sum();
+    if sum <= 0.0 {
+        return vec![0.0; edges.len()];
+    }
+    weights.iter().map(|weight| weight / sum).collect()
+}
+
+const CHART_SECTION_EPSILON: f32 = 1.0e-6;
+
+/// A chart axis with zero extent is a section, not an empty box. The 2D
+/// `d_z = 0` chart is the same record with one cell in z; the sampler uses the
+/// section coordinate 0.5 instead of dividing by zero.
+/// Section coordinate of a world point. A zero-extent axis returns 0.5; this is
+/// the `d_z = 0` palette path, not a separate sampler.
+pub fn chart_uv(chart: &FieldChart, p: [f32; 3]) -> [f32; 3] {
+    [0, 1, 2].map(|axis| {
+        let extent = chart.max[axis] - chart.min[axis];
+        if extent.abs() <= CHART_SECTION_EPSILON {
+            0.5
+        } else {
+            (p[axis] - chart.min[axis]) / extent
+        }
+    })
+}
+
+/// Whether a point lies in the chart section. A zero-extent axis uses the
+/// tolerance as a section thickness; 3D charts use exact bounds.
+pub fn chart_contains(chart: &FieldChart, p: [f32; 3], tolerance: [f32; 3]) -> bool {
+    (0..3).all(|axis| {
+        let extent = chart.max[axis] - chart.min[axis];
+        if extent.abs() <= CHART_SECTION_EPSILON {
+            (p[axis] - chart.min[axis]).abs() <= tolerance[axis]
+        } else {
+            p[axis] >= chart.min[axis] && p[axis] <= chart.max[axis]
+        }
+    })
+}
+
+fn build_field_index(
+    charts: &[FieldChart],
+    selected: &[usize],
+    room_min: [f32; 3],
+    room_max: [f32; 3],
+) -> Vec<u8> {
+    let dims = FIELD_INDEX_DIMS;
+    let tolerance = [
+        (room_max[0] - room_min[0]) / dims[0] as f32 * 0.5,
+        (room_max[1] - room_min[1]) / dims[1] as f32 * 0.5,
+        (room_max[2] - room_min[2]) / dims[2] as f32 * 0.5,
+    ];
+    let evicted: Vec<&FieldChart> = charts
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| !selected.contains(index))
+        .map(|(_, chart)| chart)
+        .collect();
+    let mut bytes = vec![0u8; dims[0] * dims[1] * dims[2] * 2];
+    for z in 0..dims[2] {
+        for y in 0..dims[1] {
+            for x in 0..dims[0] {
+                let p = [
+                    room_min[0] + (x as f32 + 0.5) / dims[0] as f32 * (room_max[0] - room_min[0]),
+                    room_min[1] + (y as f32 + 0.5) / dims[1] as f32 * (room_max[1] - room_min[1]),
+                    room_min[2] + (z as f32 + 0.5) / dims[2] as f32 * (room_max[2] - room_min[2]),
+                ];
+                let inside = |chart: &FieldChart| chart_contains(chart, p, tolerance);
+                let mut slot = 0u8;
+                let mut count = 0u32;
+                for (index, &chart_index) in selected.iter().enumerate() {
+                    if inside(&charts[chart_index]) {
+                        if count == 0 {
+                            slot = (index + 1) as u8;
+                        }
+                        count += 1;
+                    }
+                }
+                let stale = evicted.iter().any(|chart| inside(chart));
+                let offset = ((z * dims[1] + y) * dims[0] + x) * 2;
+                bytes[offset] = if count == 0 {
+                    0
+                } else if count == 1 {
+                    slot
+                } else {
+                    17
+                };
+                // Only a cell with no active section is degraded; the evicted
+                // chart falls back to the global field there.
+                bytes[offset + 1] = u8::from(count == 0 && stale);
+            }
+        }
+    }
+    bytes
+}
+
+fn chart_edge_weight(uv: [f32; 3]) -> f32 {
+    let edge = uv
+        .iter()
+        .map(|value| value.min(1.0 - value))
+        .fold(f32::INFINITY, f32::min);
+    smoothstep(0.0, CHART_EDGE_MARGIN, edge)
+}
+
+/// The cascade's diffuse albedo `A(x)`: a local form field, not a constant.
+/// Active charts compose by the same smooth partition of unity as the scatter
+/// sampler; the scene albedo is the whole and the fallback.
+fn build_gi_albedo(
+    charts: &[FieldChart],
+    selected: &[usize],
+    room_min: [f32; 3],
+    room_max: [f32; 3],
+    dims: [usize; 3],
+    fallback: f32,
+) -> Vec<u8> {
+    let tolerance = [
+        (room_max[0] - room_min[0]) / dims[0] as f32 * 0.5,
+        (room_max[1] - room_min[1]) / dims[1] as f32 * 0.5,
+        (room_max[2] - room_min[2]) / dims[2] as f32 * 0.5,
+    ];
+    let mut bytes = vec![0u8; dims[0] * dims[1] * dims[2]];
+    for z in 0..dims[2] {
+        for y in 0..dims[1] {
+            for x in 0..dims[0] {
+                let p = [
+                    room_min[0] + (x as f32 + 0.5) / dims[0] as f32 * (room_max[0] - room_min[0]),
+                    room_min[1] + (y as f32 + 0.5) / dims[1] as f32 * (room_max[1] - room_min[1]),
+                    room_min[2] + (z as f32 + 0.5) / dims[2] as f32 * (room_max[2] - room_min[2]),
+                ];
+                let mut sum = 0.0f32;
+                let mut weight_sum = 0.0f32;
+                for &chart_index in selected {
+                    let chart = &charts[chart_index];
+                    if !chart_contains(chart, p, tolerance) {
+                        continue;
+                    }
+                    let uv = chart_uv(chart, p);
+                    let weight = chart_edge_weight(uv);
+                    if weight > 0.0 {
+                        sum += weight * chart.gi_albedo;
+                        weight_sum += weight;
+                    }
+                }
+                let albedo = if weight_sum > 0.0 {
+                    sum / weight_sum
+                } else {
+                    fallback
+                };
+                bytes[(z * dims[1] + y) * dims[0] + x] =
+                    (albedo.clamp(0.0, 1.0) * 255.0).round() as u8;
+            }
+        }
+    }
+    bytes
+}
+
+/// Local chart-GI coverage: zero at the chart edge, one in the interior. This
+/// is the same law as the shader's `smoothstep(0, FIELD_EDGE, edge)`.
+pub fn chart_gi_weight(edge: f32) -> f32 {
+    smoothstep(0.0, CHART_EDGE_MARGIN, edge)
+}
+
+/// The §12.4 local correction. At the chart edge the weight is zero, so the
+/// output is exactly the global field; there is no double count or seam.
+pub fn chart_gi_mix(global: f32, local: f32, edge: f32) -> f32 {
+    global + chart_gi_weight(edge) * (local - global)
+}
+
+/// Build the one GI support field for the harness: free space `1`, wall `0`,
+/// aperture `2`. This is the first slice of `FieldSupport`; the full version
+/// derives occupancy from the structural complex instead of the room AABBs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GiBrickStats {
+    pub active_bricks: usize,
+    pub total_bricks: usize,
+    /// Candidate bricks evicted by the 256-brick sparse atlas budget.
+    pub dropped_bricks: usize,
+    pub active_probes: usize,
+    pub dense_probes: usize,
+    pub dense_bytes: usize,
+    pub sparse_bytes: usize,
+}
+
+/// Compact the support field into active GI bricks. The table is the
+/// `Brick3Field`-style active set; it is a projection of the one support field,
+/// not a per-room partition. `sparse_bytes` models four RGBA8 volumes at the
+/// active probes plus the R32 index; the 4-room scene is the measured
+/// break-even case.
+pub fn build_gi_brick_table(support: &[u8], dims: [usize; 3]) -> (Vec<[u32; 3]>, GiBrickStats) {
+    let bricks = [
+        dims[0].div_ceil(GI_BRICK_DIMS[0]),
+        dims[1].div_ceil(GI_BRICK_DIMS[1]),
+        dims[2].div_ceil(GI_BRICK_DIMS[2]),
+    ];
+    let mut active = Vec::new();
+    for bz in 0..bricks[2] {
+        for by in 0..bricks[1] {
+            for bx in 0..bricks[0] {
+                let mut hit = false;
+                'brick: for z in 0..GI_BRICK_DIMS[2] {
+                    for y in 0..GI_BRICK_DIMS[1] {
+                        for x in 0..GI_BRICK_DIMS[0] {
+                            let gx = bx * GI_BRICK_DIMS[0] + x;
+                            let gy = by * GI_BRICK_DIMS[1] + y;
+                            let gz = bz * GI_BRICK_DIMS[2] + z;
+                            if gx < dims[0]
+                                && gy < dims[1]
+                                && gz < dims[2]
+                                && support[(gz * dims[1] + gy) * dims[0] + gx] != 0
+                            {
+                                hit = true;
+                                break 'brick;
+                            }
+                        }
+                    }
+                }
+                if hit {
+                    active.push([bx as u32, by as u32, bz as u32]);
+                }
+            }
+        }
+    }
+    let total_bricks = bricks.iter().product::<usize>();
+    let active_bricks = active.len();
+    let active_probes = active_bricks * GI_BRICK_DIMS.iter().product::<usize>();
+    let dense_probes = dims.iter().product::<usize>();
+    let index_bytes = total_bricks * 4;
+    let dense_bytes = dense_probes * 4 * 4;
+    let sparse_bytes = active_probes * 4 * 4 + index_bytes + active_bricks * 12;
+    (
+        active,
+        GiBrickStats {
+            active_bricks,
+            total_bricks,
+            dropped_bricks: 0,
+            active_probes,
+            dense_probes,
+            dense_bytes,
+            sparse_bytes,
+        },
+    )
+}
+
+/// World-space centre of a 4³ GI brick. The page filter uses this point, not a
+/// room id.
+pub fn gi_brick_center(
+    brick: [u32; 3],
+    dims: [usize; 3],
+    room_min: [f32; 3],
+    room_max: [f32; 3],
+) -> [f32; 3] {
+    [
+        room_min[0]
+            + (brick[0] as f32 * GI_BRICK_DIMS[0] as f32 + 2.0) / dims[0] as f32
+                * (room_max[0] - room_min[0]),
+        room_min[1]
+            + (brick[1] as f32 * GI_BRICK_DIMS[1] as f32 + 2.0) / dims[1] as f32
+                * (room_max[1] - room_min[1]),
+        room_min[2]
+            + (brick[2] as f32 * GI_BRICK_DIMS[2] as f32 + 2.0) / dims[2] as f32
+                * (room_max[2] - room_min[2]),
+    ]
+}
+
+/// Keep resident and stale page bricks; drop `Unknown` pages. The sparse atlas
+/// is a page projection, not a per-room partition.
+pub fn filter_gi_bricks_by_pages(
+    table: Vec<[u32; 3]>,
+    dims: [usize; 3],
+    room_min: [f32; 3],
+    room_max: [f32; 3],
+    snapshot: &PageSnapshot,
+) -> Vec<[u32; 3]> {
+    table
+        .into_iter()
+        .filter(|brick| {
+            let center = gi_brick_center(*brick, dims, room_min, room_max);
+            if snapshot.state_at(center) == PageState::Unknown {
+                return false;
+            }
+            match snapshot.lod_at(center) {
+                PageLod::Near => true,
+                PageLod::Mid => (brick[0] + brick[2]) % 2 == 0,
+                PageLod::Far => false,
+            }
+        })
+        .collect()
+}
+
+/// Brick-grid index for the sparse GI atlas. `0` is inactive; `slot + 1` is
+/// the atlas slot. The index is the fragment/cascade lookup, not a room map.
+pub fn build_gi_brick_index(table: &[[u32; 3]], dims: [usize; 3]) -> ([usize; 3], Vec<u16>) {
+    let bricks = [
+        dims[0].div_ceil(GI_BRICK_DIMS[0]),
+        dims[1].div_ceil(GI_BRICK_DIMS[1]),
+        dims[2].div_ceil(GI_BRICK_DIMS[2]),
+    ];
+    let mut index = vec![0u16; bricks.iter().product::<usize>()];
+    for (slot, brick) in table.iter().enumerate() {
+        let offset =
+            (brick[2] as usize * bricks[1] + brick[1] as usize) * bricks[0] + brick[0] as usize;
+        index[offset] = (slot + 1) as u16;
+    }
+    (bricks, index)
+}
+
+/// Compact the dense GI albedo into the active-brick atlas. Inactive cells in a
+/// brick are zero; the index never addresses them.
+pub fn compact_gi_albedo(dense: &[u8], table: &[[u32; 3]], dims: [usize; 3]) -> Vec<u8> {
+    let mut atlas = vec![0u8; GI_ATLAS_DIMS.iter().product::<usize>()];
+    for (slot, brick) in table.iter().enumerate() {
+        let s = slot;
+        let sx = s % GI_ATLAS_SLOTS[0];
+        let sy = (s / GI_ATLAS_SLOTS[0]) % GI_ATLAS_SLOTS[1];
+        let sz = s / (GI_ATLAS_SLOTS[0] * GI_ATLAS_SLOTS[1]);
+        for z in 0..GI_BRICK_DIMS[2] {
+            for y in 0..GI_BRICK_DIMS[1] {
+                for x in 0..GI_BRICK_DIMS[0] {
+                    let gx = brick[0] as usize * GI_BRICK_DIMS[0] + x;
+                    let gy = brick[1] as usize * GI_BRICK_DIMS[1] + y;
+                    let gz = brick[2] as usize * GI_BRICK_DIMS[2] + z;
+                    let value = if gx < dims[0] && gy < dims[1] && gz < dims[2] {
+                        dense[(gz * dims[1] + gy) * dims[0] + gx]
+                    } else {
+                        0
+                    };
+                    let ax = sx * GI_BRICK_DIMS[0] + x;
+                    let ay = sy * GI_BRICK_DIMS[1] + y;
+                    let az = sz * GI_BRICK_DIMS[2] + z;
+                    atlas[(az * GI_ATLAS_DIMS[1] + ay) * GI_ATLAS_DIMS[0] + ax] = value;
+                }
+            }
+        }
+    }
+    atlas
+}
+
+pub struct SupportSpec<'a> {
+    pub room_min: [f32; 3],
+    pub room_max: [f32; 3],
+    pub sectors: &'a [([f32; 3], [f32; 3])],
+    pub portals: &'a [Portal],
+    pub side_room: Option<([f32; 3], [f32; 3])>,
+    pub legacy_portal: Option<([f32; 3], [f32; 3])>,
+    pub dims: [usize; 3],
+    pub enabled: bool,
+    pub aperture: bool,
+}
+
+pub fn build_gi_support(spec: SupportSpec<'_>) -> (Vec<u8>, [usize; 3]) {
+    let SupportSpec {
+        room_min,
+        room_max,
+        sectors,
+        portals,
+        side_room,
+        legacy_portal,
+        dims,
+        enabled,
+        aperture,
+    } = spec;
+
+    let legacy_sectors;
+    let sectors = if sectors.is_empty() {
+        if let Some((side_min, side_max)) = side_room {
+            legacy_sectors = vec![
+                (room_min, [room_max[0], room_max[1], side_min[2]]),
+                (side_min, side_max),
+            ];
+            legacy_sectors.as_slice()
+        } else {
+            &[]
+        }
+    } else {
+        sectors
+    };
+    let legacy_portals;
+    let portals = if portals.is_empty() {
+        if let Some((min, max)) = legacy_portal {
+            legacy_portals = vec![Portal {
+                min,
+                max,
+                openness: 1.0,
+                axis: PortalAxis::Z,
+            }];
+            legacy_portals.as_slice()
+        } else {
+            &[]
+        }
+    } else {
+        portals
+    };
+    let mut bytes = vec![if sectors.is_empty() { 1u8 } else { 0u8 }; dims[0] * dims[1] * dims[2]];
+    let cell = [
+        (room_max[0] - room_min[0]) / dims[0] as f32,
+        (room_max[1] - room_min[1]) / dims[1] as f32,
+        (room_max[2] - room_min[2]) / dims[2] as f32,
+    ];
+    let wall_layer = [cell[0] * 0.55, cell[1] * 0.55, cell[2] * 0.55];
+    for z in 0..dims[2] {
+        for y in 0..dims[1] {
+            for x in 0..dims[0] {
+                let p = [
+                    room_min[0] + (x as f32 + 0.5) / dims[0] as f32 * (room_max[0] - room_min[0]),
+                    room_min[1] + (y as f32 + 0.5) / dims[1] as f32 * (room_max[1] - room_min[1]),
+                    room_min[2] + (z as f32 + 0.5) / dims[2] as f32 * (room_max[2] - room_min[2]),
+                ];
+                let index = (z * dims[1] + y) * dims[0] + x;
+                if !sectors.is_empty()
+                    && !sectors.iter().any(|(min, max)| {
+                        (0..3).all(|axis| p[axis] >= min[axis] && p[axis] <= max[axis])
+                    })
+                {
+                    bytes[index] = 0;
+                    continue;
+                }
+                bytes[index] = 1;
+            }
+        }
+    }
+    if enabled {
+        for z in 0..dims[2] {
+            for y in 0..dims[1] {
+                for x in 0..dims[0] {
+                    let p = [
+                        room_min[0]
+                            + (x as f32 + 0.5) / dims[0] as f32 * (room_max[0] - room_min[0]),
+                        room_min[1]
+                            + (y as f32 + 0.5) / dims[1] as f32 * (room_max[1] - room_min[1]),
+                        room_min[2]
+                            + (z as f32 + 0.5) / dims[2] as f32 * (room_max[2] - room_min[2]),
+                    ];
+                    let mut on_plane = false;
+                    let mut open = false;
+                    for portal in portals {
+                        let axis = portal.axis as usize;
+                        if (p[axis] - portal.min[axis]).abs() > wall_layer[axis] {
+                            continue;
+                        }
+                        on_plane = true;
+                        let (tangent_a, tangent_b) = match axis {
+                            0 => (2usize, 1usize),
+                            1 => (0, 2),
+                            _ => (0, 1),
+                        };
+                        let open_min = portal.min[tangent_a]
+                            + (1.0 - portal.openness.clamp(0.0, 1.0))
+                                * (portal.max[tangent_a] - portal.min[tangent_a]);
+                        if aperture
+                            && portal.openness > 0.0
+                            && p[tangent_a] >= open_min
+                            && p[tangent_a] <= portal.max[tangent_a]
+                            && p[tangent_b] >= portal.min[tangent_b]
+                            && p[tangent_b] <= portal.max[tangent_b]
+                        {
+                            open = true;
+                            break;
+                        }
+                    }
+                    if on_plane {
+                        let index = (z * dims[1] + y) * dims[0] + x;
+                        bytes[index] = if open { 2 } else { 0 };
+                    }
+                }
+            }
+        }
+    }
+    let mut counts = [0usize; 3];
+    for &value in &bytes {
+        match value {
+            0 => counts[2] += 1,
+            2 => counts[1] += 1,
+            _ => counts[0] += 1,
+        }
+    }
+    (bytes, counts)
+}
+
+/// Pack the 3³ support relation into one `u32` per cell: bits 0..26 are the
+/// active neighbours in `(dz+1)*9 + (dy+1)*3 + (dx+1)` order; bit 27 is the
+/// current cell. This is the one-field support graph the cascade reads.
+pub fn build_gi_support_mask(support: &[u8], dims: [usize; 3]) -> Vec<u32> {
+    let mut mask = vec![0u32; support.len()];
+    for z in 0..dims[2] {
+        for y in 0..dims[1] {
+            for x in 0..dims[0] {
+                let index = (z * dims[1] + y) * dims[0] + x;
+                if support[index] == 0 {
+                    continue;
+                }
+                let mut bits = 1u32 << 27;
+                for dz in -1i32..=1 {
+                    for dy in -1i32..=1 {
+                        for dx in -1i32..=1 {
+                            let nx = x as i32 + dx;
+                            let ny = y as i32 + dy;
+                            let nz = z as i32 + dz;
+                            if nx < 0
+                                || ny < 0
+                                || nz < 0
+                                || nx >= dims[0] as i32
+                                || ny >= dims[1] as i32
+                                || nz >= dims[2] as i32
+                            {
+                                continue;
+                            }
+                            let neighbor =
+                                (nz as usize * dims[1] + ny as usize) * dims[0] + nx as usize;
+                            if support[neighbor] != 0 {
+                                bits |= 1u32 << ((dz + 1) * 9 + (dy + 1) * 3 + (dx + 1));
+                            }
+                        }
+                    }
+                }
+                mask[index] = bits;
+            }
+        }
+    }
+    mask
+}
+
+/// Select the active chart set by priority. The atlas is a bounded cache; the
+/// evicted charts fall back to the global field.
+pub fn field_chart_order(charts: &[FieldChart]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..charts.len()).collect();
+    order.sort_by(|&left, &right| charts[right].priority.total_cmp(&charts[left].priority));
+    order.truncate(MAX_FIELD_CHARTS);
+    order
+}
+
+/// Per-frame render quality settings. Kept separate from scene geometry so a
+/// diagnostic control can disable one transport path without rebuilding it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RoomOptions {
+    pub caustics: bool,
+    pub structural_shadows: bool,
+    pub metal_reflections: bool,
+    pub volumetric: bool,
+    /// Diffuse albedo for the GI energy cascade. `0` leaves the direct field.
+    pub gi_albedo: f32,
+    /// Relative energy threshold that terminates the GI cascade.
+    pub gi_threshold: f32,
+    /// Diagnostic gain for the field contribution. `1` is the full frame; `0`
+    /// renders the observed/base layer alone for the provenance A/B.
+    pub field_gain: f32,
+    /// Presentation filter. Disable for exact per-pixel provenance evidence.
+    pub fxaa: bool,
+    /// Whether the chart GI channel refines the global probe field.
+    pub chart_gi: bool,
+    /// Diagnostic provenance lens: write local-GI coverage/correction into the
+    /// provenance target's blue/alpha channels. Off for product frames.
+    pub provenance_gi: bool,
+    /// Whether the GI cascade uses the support field. Disable for the leak A/B.
+    pub gi_support: bool,
+    /// Whether portal cells are active in the GI support. Disable to isolate
+    /// diffuse aperture transport from the direct portal path.
+    pub gi_aperture: bool,
+}
+
+impl Default for RoomOptions {
+    fn default() -> Self {
+        Self {
+            caustics: true,
+            structural_shadows: true,
+            metal_reflections: true,
+            volumetric: true,
+            gi_albedo: 0.6,
+            gi_threshold: 0.002,
+            field_gain: 1.0,
+            fxaa: true,
+            chart_gi: true,
+            provenance_gi: false,
+            gi_support: true,
+            gi_aperture: true,
+        }
+    }
+}
+
+/// A local section of the scatter field. The chart is not tied to a light or
+/// an object type: it carries a source mask, a priority, and a local medium.
+/// The global chart is the coarse fallback; charts are its local refinements.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FieldChart {
+    pub min: [f32; 3],
+    pub max: [f32; 3],
+    /// Bitmask of source lights; bit `i` enables `lights[i]`.
+    pub sources: u32,
+    /// Overlap order. The highest-priority chart containing a sample wins.
+    pub priority: f32,
+    /// Excess scattering density at the chart centre.
+    pub medium_density: f32,
+    /// Radius over which the excess density tapers to zero.
+    pub medium_radius: f32,
+    /// Local scattering albedo.
+    pub medium_albedo: [f32; 3],
+    /// Local diffuse reflectance for the GI correction.
+    pub gi_albedo: f32,
+}
+
+/// Local high-resolution scatter chart. The medium is the scene's global
+/// `ParticipatingMedium`; this only narrows the field to a thin-geometry region.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LocalScatter {
+    pub min: [f32; 3],
+    pub max: [f32; 3],
+}
+
+/// Sphere geometry with a physical material. Opaque, emissive and
+/// transmissive spheres use the same primitive.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sphere {
+    pub center: [f32; 3],
+    pub radius: f32,
+    pub material: PhysicalMaterial,
+    pub surface: Option<SurfaceDetail>,
+}
+
+impl Sphere {
+    pub fn validate(&self) -> Result<(), String> {
+        if !self.center.iter().all(|value| value.is_finite())
+            || !self.radius.is_finite()
+            || self.radius <= 0.0
+        {
+            return Err("sphere geometry is invalid".into());
+        }
+        self.material.validate()?;
+        if let Some(surface) = &self.surface {
+            surface.validate()?;
+        }
+        Ok(())
+    }
+
+    /// Stamp this sphere's transmissive medium into an optical field.
+    pub fn stamp_medium(&self, field: &mut OpticalField) -> Result<usize, String> {
+        self.validate()?;
+        if self.material.transmission <= 0.0 || self.material.density <= 0.0 {
+            return Ok(0);
+        }
+        field.stamp_sphere(
+            self.center,
+            self.radius,
+            self.material.absorption,
+            self.material.density,
+            self.surface,
+        )
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PanelKind {
+    Wood,
+    Cloth,
+    Plain,
+    Brick,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Panel {
+    pub min: [f32; 3],
+    pub max: [f32; 3],
+    pub kind: PanelKind,
+    pub base: [f32; 3],
+    pub accent: [f32; 3],
+    /// 0 disables the bullseye; larger values scale the rings.
+    pub bullseye: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Capsule {
+    pub a: [f32; 3],
+    pub b: [f32; 3],
+    pub radius: f32,
+    pub color: [f32; 3],
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SheetView {
+    pub min: [f32; 3],
+    pub max: [f32; 3],
+    pub grid: usize,
+    pub displacement: Vec<u8>,
+    pub holes: Vec<u8>,
+    pub base: [f32; 3],
+    pub accent: [f32; 3],
+    pub bullseye: f32,
+    pub stiffness: [f32; 2],
+    pub bending: f32,
+    pub damping: f32,
+    pub sag: f32,
+    pub density: f32,
+    pub hem: f32,
+    pub shear: f32,
+    pub yield_strain: f32,
+    pub failure_time: f32,
+    pub support_gain: f32,
+    pub support_width: f32,
+    pub tension: [f32; 2],
+    pub bend_modulus: f32,
+    pub gravity: f32,
+}
+
+impl SheetView {
+    pub fn from_field(field: &rheo_dzog::sheet::SheetField) -> Self {
+        Self {
+            min: field.min,
+            max: field.max,
+            grid: field.grid,
+            displacement: field.displacement_bytes(),
+            holes: field.hole_bytes(),
+            base: field.base,
+            accent: field.accent,
+            bullseye: field.bullseye,
+            stiffness: field.stiffness,
+            bending: field.bending,
+            damping: field.damping,
+            sag: field.sag,
+            density: field.density,
+            hem: field.hem,
+            shear: field.shear,
+            yield_strain: field.yield_strain,
+            failure_time: field.failure_time,
+            support_gain: field.support_gain,
+            support_width: field.support_width,
+            tension: field.tension,
+            bend_modulus: field.bend_modulus,
+            gravity: field.gravity,
+        }
+    }
+
+    /// Nearest-cell hole test, matching the shader's sheet-hole read.
+    pub fn hole_at(&self, uv: [f32; 2]) -> bool {
+        let grid = self.grid;
+        let x = ((uv[0].clamp(0.0, 1.0) * (grid - 1) as f32).round() as usize).min(grid - 1);
+        let y = ((uv[1].clamp(0.0, 1.0) * (grid - 1) as f32).round() as usize).min(grid - 1);
+        self.holes
+            .get((y * grid + x) * 4)
+            .is_some_and(|value| *value > 127)
+    }
+}
+
+/// Structural shadow query: the same panels, capsules, spheres, sheet holes,
+/// and optical medium that produce the visible scene. No shadow map.
+#[derive(Clone, Copy, Debug)]
+pub struct RoomOccluders<'a> {
+    pub panels: &'a [Panel],
+    pub capsules: &'a [Capsule],
+    pub spheres: &'a [Sphere],
+    pub sheet: Option<&'a SheetView>,
+    pub optics: Option<&'a OpticalField>,
+}
+
+impl RoomOccluders<'_> {
+    /// RGB transport from `from` to `to`. Opaque geometry is binary; the
+    /// optical field is Beer-Lambert colored extinction.
+    pub fn transport(&self, from: [f32; 3], to: [f32; 3]) -> [f32; 3] {
+        let delta = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
+        let length = (delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2]).sqrt();
+        if length <= 1.0e-6 {
+            return [1.0; 3];
+        }
+        let dir = [delta[0] / length, delta[1] / length, delta[2] / length];
+        let origin = [
+            from[0] + dir[0] * SURFACE_EPSILON,
+            from[1] + dir[1] * SURFACE_EPSILON,
+            from[2] + dir[2] * SURFACE_EPSILON,
+        ];
+        let mut color = self.optics.map_or([1.0f32; 3], |field| {
+            field.transmittance(origin, to, GI_OPTICAL_STEPS)
+        });
+        for panel in self.panels {
+            if dir[2].abs() <= 1.0e-9 {
+                continue;
+            }
+            let t = (panel.min[2] - origin[2]) / dir[2];
+            if t <= SHADOW_EPSILON || t >= length - SHADOW_EPSILON {
+                continue;
+            }
+            let p = [
+                origin[0] + dir[0] * t,
+                origin[1] + dir[1] * t,
+                origin[2] + dir[2] * t,
+            ];
+            if !in_panel_rect(p, panel.min, panel.max) {
+                continue;
+            }
+            if panel.kind == PanelKind::Cloth
+                && let Some(sheet) = self.sheet
+                && sheet.hole_at(panel_uv(p, panel.min, panel.max))
+            {
+                continue;
+            }
+            return [0.0; 3];
+        }
+        for capsule in self.capsules {
+            let (distance, t) = ray_segment_distance(origin, dir, capsule.a, capsule.b);
+            if distance < capsule.radius && t > SHADOW_EPSILON && t < length - SHADOW_EPSILON {
+                return [0.0; 3];
+            }
+        }
+        for sphere in self.spheres {
+            if sphere.material.transmission >= 0.999 || sphere.material.emission > 0.0 {
+                continue;
+            }
+            let bound = sphere.radius
+                * (1.0
+                    + sphere
+                        .surface
+                        .map_or(0.0, |surface| surface.amplitude.abs()));
+            if let Some(t) = ray_sphere_entry(origin, dir, sphere.center, bound)
+                && t > SHADOW_EPSILON
+                && t < length - SHADOW_EPSILON
+            {
+                if sphere.material.transmission <= 0.0 {
+                    return [0.0; 3];
+                }
+                let factor = sphere.material.transmission;
+                color = [color[0] * factor, color[1] * factor, color[2] * factor];
+            }
+        }
+        color
+    }
+}
+
+fn in_panel_rect(p: [f32; 3], min: [f32; 3], max: [f32; 3]) -> bool {
+    p[0] >= min[0] && p[0] <= max[0] && p[1] >= min[1] && p[1] <= max[1]
+}
+
+fn panel_uv(p: [f32; 3], min: [f32; 3], max: [f32; 3]) -> [f32; 2] {
+    [
+        (p[0] - min[0]) / (max[0] - min[0]),
+        (max[1] - p[1]) / (max[1] - min[1]),
+    ]
+}
+
+fn ray_segment_distance(ro: [f32; 3], rd: [f32; 3], a: [f32; 3], b: [f32; 3]) -> (f32, f32) {
+    let ba = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+    let pa = [ro[0] - a[0], ro[1] - a[1], ro[2] - a[2]];
+    let rba = rd[0] * ba[0] + rd[1] * ba[1] + rd[2] * ba[2];
+    let paba = pa[0] * ba[0] + pa[1] * ba[1] + pa[2] * ba[2];
+    let rdra = rd[0] * rd[0] + rd[1] * rd[1] + rd[2] * rd[2];
+    let baba = ba[0] * ba[0] + ba[1] * ba[1] + ba[2] * ba[2];
+    let denom = rdra * baba - rba * rba;
+    let mut s = 0.0;
+    if denom.abs() > 1.0e-6 {
+        s = ((rdra * paba - rba * (pa[0] * rd[0] + pa[1] * rd[1] + pa[2] * rd[2])) / denom)
+            .clamp(0.0, 1.0);
+    }
+    let q = [a[0] + ba[0] * s, a[1] + ba[1] * s, a[2] + ba[2] * s];
+    let t = ((q[0] - ro[0]) * rd[0] + (q[1] - ro[1]) * rd[1] + (q[2] - ro[2]) * rd[2]).max(0.0);
+    let hit = [
+        ro[0] + rd[0] * t - q[0],
+        ro[1] + rd[1] * t - q[1],
+        ro[2] + rd[2] * t - q[2],
+    ];
+    (
+        (hit[0] * hit[0] + hit[1] * hit[1] + hit[2] * hit[2]).sqrt(),
+        t,
+    )
+}
+
+fn ray_sphere_entry(ro: [f32; 3], rd: [f32; 3], center: [f32; 3], radius: f32) -> Option<f32> {
+    let oc = [ro[0] - center[0], ro[1] - center[1], ro[2] - center[2]];
+    let b = oc[0] * rd[0] + oc[1] * rd[1] + oc[2] * rd[2];
+    let c = oc[0] * oc[0] + oc[1] * oc[1] + oc[2] * oc[2] - radius * radius;
+    let disc = b * b - c;
+    if disc < 0.0 {
+        return None;
+    }
+    let root = disc.sqrt();
+    let near = -b - root;
+    let far = -b + root;
+    if near > 0.0 {
+        Some(near)
+    } else if far > 0.0 {
+        Some(far)
+    } else {
+        None
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RoomCamera {
+    pub position: [f32; 3],
+    pub yaw: f32,
+    pub pitch: f32,
+    pub fov_deg: f32,
+}
+
+impl RoomCamera {
+    pub fn forward(&self) -> [f32; 3] {
+        let (sy, cy) = self.yaw.sin_cos();
+        let (sp, cp) = self.pitch.sin_cos();
+        [sy * cp, sp, cy * cp]
+    }
+
+    pub fn right(&self) -> [f32; 3] {
+        let (sy, cy) = self.yaw.sin_cos();
+        [cy, 0.0, -sy]
+    }
+
+    pub fn up(&self) -> [f32; 3] {
+        let right = self.right();
+        let forward = self.forward();
+        [
+            forward[1] * right[2] - forward[2] * right[1],
+            forward[2] * right[0] - forward[0] * right[2],
+            forward[0] * right[1] - forward[1] * right[0],
+        ]
+    }
+}
+
+/// The plane an axis-aligned aperture lies on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u32)]
+pub enum PortalAxis {
+    X = 0,
+    Y = 1,
+    #[default]
+    Z = 2,
+}
+
+/// An axis-aligned aperture between sectors. The sector graph is data; the light
+/// transport uses the aperture relation, not a room id.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Portal {
+    pub min: [f32; 3],
+    pub max: [f32; 3],
+    /// 0 closed, 1 open; intermediate values scale the aperture.
+    pub openness: f32,
+    pub axis: PortalAxis,
+}
+
+/// A directional sky/sun boundary. The sky is not a room or a light placed in
+/// a container; it is the outer field condition for a section that opens to
+/// the outside.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sky {
+    /// Unit vector toward the sun.
+    pub sun_direction: [f32; 3],
+    pub sun_color: [f32; 3],
+    pub sun_intensity: f32,
+    pub horizon_color: [f32; 3],
+    pub zenith_color: [f32; 3],
+    pub ground_color: [f32; 3],
+    /// Aerial-perspective density per metre.
+    pub haze: f32,
+}
+
+impl Sky {
+    /// Derive a daylight boundary from the hour. The time of day is data on the
+    /// same sky/sun boundary, not a second lighting path.
+    pub fn from_time_of_day(hour: f32) -> Self {
+        let day = ((hour.clamp(0.0, 24.0) - 6.0) / 12.0).clamp(0.0, 1.0) * std::f32::consts::PI;
+        let elevation = day.sin().max(0.0);
+        let azimuth = (hour - 12.0) / 24.0 * std::f32::consts::TAU;
+        let horizontal = (1.0 - elevation * elevation).sqrt();
+        let dusk = (1.0 - elevation).clamp(0.0, 1.0);
+        let mix = |a: [f32; 3], b: [f32; 3], t: f32| {
+            [
+                a[0] + (b[0] - a[0]) * t,
+                a[1] + (b[1] - a[1]) * t,
+                a[2] + (b[2] - a[2]) * t,
+            ]
+        };
+        Self {
+            sun_direction: [
+                horizontal * azimuth.sin(),
+                elevation,
+                horizontal * azimuth.cos(),
+            ],
+            sun_color: mix([1.0, 0.86, 0.62], [1.0, 0.55, 0.28], dusk * 0.7),
+            sun_intensity: 0.2 + 2.4 * elevation,
+            horizon_color: mix([0.72, 0.82, 0.95], [0.95, 0.58, 0.36], dusk * 0.65),
+            zenith_color: mix([0.18, 0.38, 0.72], [0.12, 0.16, 0.34], dusk * 0.55),
+            ground_color: [0.22, 0.26, 0.20],
+            haze: 0.006,
+        }
+    }
+}
+
+impl Default for Sky {
+    fn default() -> Self {
+        Self {
+            sun_direction: [0.35, 0.55, 0.76],
+            sun_color: [1.0, 0.86, 0.62],
+            sun_intensity: 2.4,
+            horizon_color: [0.72, 0.82, 0.95],
+            zenith_color: [0.18, 0.38, 0.72],
+            ground_color: [0.22, 0.26, 0.20],
+            haze: 0.004,
+        }
+    }
+}
+
+/// One heightfield layer. Heights are absolute y at the sample grid; the
+/// layer is sampled at its own resolution, not a private room grid.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TerrainLayer {
+    pub min: [f32; 3],
+    pub max: [f32; 3],
+    pub dims: [usize; 2],
+    pub heights: Vec<f32>,
+    pub albedo: [f32; 3],
+    pub roughness: f32,
+}
+
+/// A terrain support with an optional near clipmap layer. The far layer is the
+/// whole section; the near layer refines the same height function around the
+/// viewer. Both are sections of one field, not two terrains.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Terrain {
+    pub far: TerrainLayer,
+    pub near: Option<TerrainLayer>,
+}
+
+/// Decoded page pixel label. `Outside` is the ray-escape case; it is not a
+/// residency state of the field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PagePixel {
+    Resident,
+    Stale,
+    Unknown,
+    /// Always-resident observed base section (shell/global geometry).
+    Base,
+    Outside,
+}
+
+/// Typed decode of the one provenance target. With the diagnostic lens on,
+/// blue/alpha are coverage/correction and page state is absent; with it off,
+/// blue is the page pixel label.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProvenanceSample {
+    pub field: bool,
+    pub stale: bool,
+    pub page: Option<PagePixel>,
+    pub lens: Option<(u8, u8)>,
+}
+
+pub fn decode_provenance(pixel: [u8; 4], lens: bool) -> ProvenanceSample {
+    let page = if lens {
+        None
+    } else {
+        Some(match pixel[2] {
+            0 => PagePixel::Resident,
+            1 => PagePixel::Stale,
+            2 => PagePixel::Unknown,
+            3 => PagePixel::Outside,
+            4 => PagePixel::Base,
+            _ => PagePixel::Outside,
+        })
+    };
+    ProvenanceSample {
+        field: pixel[0] != 0,
+        stale: pixel[1] != 0,
+        page,
+        lens: lens.then_some((pixel[2], pixel[3])),
+    }
+}
+
+/// One page label for the renderer's per-pixel provenance and sparse atlas
+/// selection. The page key is a frame coordinate; it carries no room id.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PageState {
+    Resident,
+    Stale,
+    Unknown,
+}
+
+impl PageState {
+    fn code(self) -> u32 {
+        match self {
+            Self::Resident => 0,
+            Self::Stale => 1,
+            Self::Unknown => 2,
+        }
+    }
+}
+
+/// A frame snapshot of the page residency set. The renderer consumes the
+/// projection, not the page table itself.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PageSnapshot {
+    pub page_size: f32,
+    /// The production frame the page keys are expressed in.
+    pub frame: crate::pages::FieldFrame,
+    pub pages: Vec<([i32; 3], PageState, PageLod)>,
+}
+
+impl Default for PageSnapshot {
+    fn default() -> Self {
+        Self {
+            page_size: 1.0,
+            frame: crate::pages::FieldFrame::default(),
+            pages: Vec::new(),
+        }
+    }
+}
+
+impl PageSnapshot {
+    /// Page key for a world position in this snapshot's frame.
+    pub fn key_at(&self, p: [f32; 3]) -> [i32; 3] {
+        let local = self.frame.world_to_frame(p);
+        [
+            (local[0] / self.page_size).floor() as i32,
+            (local[1] / self.page_size).floor() as i32,
+            (local[2] / self.page_size).floor() as i32,
+        ]
+    }
+
+    pub fn state_at(&self, p: [f32; 3]) -> PageState {
+        if self.pages.is_empty() {
+            return PageState::Resident;
+        }
+        let key = self.key_at(p);
+        self.pages
+            .iter()
+            .find(|(page, _, _)| *page == key)
+            .map(|(_, state, _)| *state)
+            .unwrap_or(PageState::Unknown)
+    }
+
+    pub fn lod_at(&self, p: [f32; 3]) -> PageLod {
+        if self.pages.is_empty() {
+            return PageLod::Near;
+        }
+        let key = self.key_at(p);
+        self.pages
+            .iter()
+            .find(|(page, _, _)| *page == key)
+            .map(|(_, _, lod)| *lod)
+            .unwrap_or(PageLod::Far)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct RoomScene {
+    pub camera: RoomCamera,
+    pub room_min: [f32; 3],
+    pub room_max: [f32; 3],
+    pub lights: Vec<RoomLight>,
+    pub panels: Vec<Panel>,
+    pub optics: Option<OpticalField>,
+    pub scatter: Option<ParticipatingMedium>,
+    pub local_scatter: Option<LocalScatter>,
+    pub field_charts: Vec<FieldChart>,
+    pub options: RoomOptions,
+    pub spheres: Vec<Sphere>,
+    pub sheet: Option<SheetView>,
+    pub capsules: Vec<Capsule>,
+    /// Optional second room as an AABB. Points inside it are room 1; the
+    /// renderer separates direct light, scatter, and GI across the rooms.
+    pub side_room: Option<([f32; 3], [f32; 3])>,
+    /// Optional aperture in the room boundary. A direct segment that crosses
+    /// this AABB at the shared plane carries light between the rooms.
+    pub portal: Option<([f32; 3], [f32; 3])>,
+    /// Sector AABBs for the one support field. Empty means one open volume.
+    pub sectors: Vec<([f32; 3], [f32; 3])>,
+    /// Apertures between sectors. The support field and direct transport use
+    /// these relations, not a room-id branch.
+    pub portals: Vec<Portal>,
+    /// Optional outer sky/sun boundary. `None` keeps the closed-room background.
+    pub sky: Option<Sky>,
+    /// Optional heightfield support outside the room. The terrain is a boundary
+    /// section of the same field, not an outdoor room.
+    pub terrain: Option<Terrain>,
+    /// Optional page residency projection for the sparse GI atlas and per-pixel
+    /// page provenance.
+    pub page_snapshot: Option<PageSnapshot>,
+    /// Optional observed triangle/BVH geometry. When present the primary and
+    /// shadow queries use it instead of the synthetic room/panel registry.
+    pub observed: Option<ObservedGeometry>,
+}
+
+/// One observed triangle in the GPU layout. Lightmap coordinates are in the
+/// page named by `p2.w`; texture coordinates are carried for the appearance
+/// adapter but the first path uses the material mean colour.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct ObservedTriangle {
+    pub p0: [f32; 4],
+    pub p1: [f32; 4],
+    pub p2: [f32; 4],
+    pub normal: [f32; 4],
+    pub albedo: [f32; 4],
+    pub uv0: [f32; 4],
+    pub uv1: [f32; 4],
+    pub uv2: [f32; 4],
+    /// Per-corner boundary normals; `[0].w = 1` when the triangle carries a
+    /// smoothed boundary normal. `0` keeps the face normal exact.
+    pub corner_normals: [[f32; 4]; 3],
+}
+
+/// Bake one boundary normal per corner. Vertices weld by quantized position
+/// and material handle; face normals outside a 60-degree cone stay hard.
+/// Coplanar sections keep `corner_normals[3] = 0` and render bit-identically.
+pub fn smooth_observed_normals(triangles: &mut [ObservedTriangle]) {
+    const COS_THRESHOLD: f32 = 0.940; // 20-degree smoothing cone; architecture stays hard
+    const QUANTIZE: f32 = 1024.0;
+    type Key = [i64; 4];
+    let key = |point: [f32; 4], material: u32| -> Key {
+        [
+            (point[0] * QUANTIZE).round() as i64,
+            (point[1] * QUANTIZE).round() as i64,
+            (point[2] * QUANTIZE).round() as i64,
+            i64::from(material),
+        ]
+    };
+    let face = |triangle: &ObservedTriangle| -> ([f32; 3], f32) {
+        let e1 = [
+            triangle.p1[0] - triangle.p0[0],
+            triangle.p1[1] - triangle.p0[1],
+            triangle.p1[2] - triangle.p0[2],
+        ];
+        let e2 = [
+            triangle.p2[0] - triangle.p0[0],
+            triangle.p2[1] - triangle.p0[1],
+            triangle.p2[2] - triangle.p0[2],
+        ];
+        let cross = [
+            e1[1] * e2[2] - e1[2] * e2[1],
+            e1[2] * e2[0] - e1[0] * e2[2],
+            e1[0] * e2[1] - e1[1] * e2[0],
+        ];
+        let area = 0.5 * (cross[0] * cross[0] + cross[1] * cross[1] + cross[2] * cross[2]).sqrt();
+        let authored = [triangle.normal[0], triangle.normal[1], triangle.normal[2]];
+        let length =
+            (authored[0] * authored[0] + authored[1] * authored[1] + authored[2] * authored[2])
+                .sqrt();
+        let normal = if length > 1.0e-12 {
+            [
+                authored[0] / length,
+                authored[1] / length,
+                authored[2] / length,
+            ]
+        } else if area > 1.0e-12 {
+            [
+                cross[0] / (2.0 * area),
+                cross[1] / (2.0 * area),
+                cross[2] / (2.0 * area),
+            ]
+        } else {
+            [0.0, 0.0, 1.0]
+        };
+        (normal, area.max(1.0e-6))
+    };
+    // One welded normal per position and material handle. Every triangle at
+    // that position sees the same whole, so adjacent corners cannot disagree.
+    let mut welded: std::collections::HashMap<Key, [f32; 3]> = std::collections::HashMap::new();
+    let mut faces = Vec::with_capacity(triangles.len());
+    for triangle in triangles.iter() {
+        let (normal, weight) = face(triangle);
+        faces.push(normal);
+        let material = triangle.normal[3].to_bits();
+        for point in [triangle.p0, triangle.p1, triangle.p2] {
+            let sum = welded.entry(key(point, material)).or_insert([0.0; 3]);
+            sum[0] += normal[0] * weight;
+            sum[1] += normal[1] * weight;
+            sum[2] += normal[2] * weight;
+        }
+    }
+    for (triangle, face_normal) in triangles.iter_mut().zip(faces.iter()) {
+        let material = triangle.normal[3].to_bits();
+        let mut corners = [
+            [face_normal[0], face_normal[1], face_normal[2], 0.0],
+            [face_normal[0], face_normal[1], face_normal[2], 0.0],
+            [face_normal[0], face_normal[1], face_normal[2], 0.0],
+        ];
+        let mut smooth = false;
+        for (corner, point) in [triangle.p0, triangle.p1, triangle.p2].iter().enumerate() {
+            let Some(sum) = welded.get(&key(*point, material)) else {
+                continue;
+            };
+            let length = (sum[0] * sum[0] + sum[1] * sum[1] + sum[2] * sum[2]).sqrt();
+            if length <= 1.0e-12 {
+                continue;
+            }
+            let normal = [sum[0] / length, sum[1] / length, sum[2] / length];
+            let dot = normal[0] * face_normal[0]
+                + normal[1] * face_normal[1]
+                + normal[2] * face_normal[2];
+            // A corner outside the smooth cone keeps the authored face. This
+            // is the hard-edge case; it is still a sampling of the same form.
+            let corner_normal = if dot >= COS_THRESHOLD {
+                smooth = true;
+                normal
+            } else {
+                *face_normal
+            };
+            corners[corner] = [corner_normal[0], corner_normal[1], corner_normal[2], 0.0];
+        }
+        if smooth {
+            corners[0][3] = 1.0;
+        }
+        triangle.corner_normals = corners;
+    }
+}
+
+/// One flat BVH node. `count == 0` means an interior node whose children are
+/// `first` and `right`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct ObservedNode {
+    pub min: [f32; 4],
+    pub max: [f32; 4],
+    pub first: u32,
+    pub right: u32,
+    pub count: u32,
+    pub pad: u32,
+}
+
+/// The adapter's observed geometry, uploaded once and streamed by page at the
+/// lightmap level. Geometry is a projection of observed surfaces, not a
+/// parallel panel registry.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ObservedGeometry {
+    pub triangles: std::sync::Arc<Vec<ObservedTriangle>>,
+    pub nodes: std::sync::Arc<Vec<ObservedNode>>,
+    pub lightmaps: std::sync::Arc<Vec<Vec<u8>>>,
+    pub caustic: Option<crate::caustic::RefractiveChart>,
+    /// Active page roots and triangle bases for the two-level page traversal.
+    /// Empty means the single global BVH is used.
+    pub page_roots: Vec<u32>,
+    pub page_tri_base: Vec<u32>,
+    /// True when the first page root is the always-resident base section.
+    pub base_page: bool,
+    pub generation: u64,
+    /// Changes only when the static triangle/node buffers change. Page-root
+    /// residency changes must not re-upload geometry.
+    pub geometry_generation: u64,
+    pub textures: std::sync::Arc<Vec<ObservedTexture>>,
+    pub texture_hash: u64,
+    pub synthetic: std::sync::Arc<Vec<SyntheticMaterial>>,
+}
+
+/// One procedural observed material, shared by observation and shading.
+pub use crate::field_scene::SheetSource;
+pub use crate::level::SyntheticMaterial;
+
+/// One streamed observed texture, resampled to the fixed atlas size so a
+/// texture array can hold materials from any page in one binding.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ObservedTexture {
+    pub rgba: Vec<u8>,
+}
+
+impl ObservedGeometry {
+    pub fn triangle_count(&self) -> usize {
+        self.triangles.len()
+    }
+
+    pub fn node_count(&self) -> usize {
+        self.nodes.len()
+    }
+}
+
+/// A CPU projection of the sparse GI field, for offline reference patches
+/// only. It mirrors `gi_probe` in the shader: brick → atlas slot, decode with
+/// `GI_SCALE`. The frame loop never reads this back.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GiReadback {
+    pub dims: [usize; 3],
+    pub room_min: [f32; 3],
+    pub room_max: [f32; 3],
+    pub scale: f32,
+    pub atlas: Vec<u8>,
+    pub atlas_dims: [usize; 3],
+    pub atlas_stride: usize,
+    pub sparse: bool,
+    pub brick_dims: [usize; 3],
+    pub brick_index: Vec<u16>,
+}
+
+impl GiReadback {
+    /// Encoded direct/indirect GI at one cell. `None` means no active brick.
+    pub fn probe(&self, cell: [i32; 3]) -> Option<[f32; 3]> {
+        if self.atlas.is_empty() || !self.sparse {
+            return None;
+        }
+        let mut c = [0usize; 3];
+        for axis in 0..3 {
+            c[axis] = cell[axis].clamp(0, self.dims[axis] as i32 - 1) as usize;
+        }
+        let brick = [c[0] / 4, c[1] / 4, c[2] / 4];
+        if brick[0] >= self.brick_dims[0]
+            || brick[1] >= self.brick_dims[1]
+            || brick[2] >= self.brick_dims[2]
+        {
+            return None;
+        }
+        let slot = self.brick_index
+            [(brick[2] * self.brick_dims[1] + brick[1]) * self.brick_dims[0] + brick[0]]
+            as usize;
+        if slot == 0 {
+            return None;
+        }
+        let local = [c[0] % 4, c[1] % 4, c[2] % 4];
+        let s = slot - 1;
+        let coord = [
+            (s % 8) * 4 + local[0],
+            ((s / 8) % 8) * 4 + local[1],
+            (s / 64) * 4 + local[2],
+        ];
+        if coord[0] >= self.atlas_dims[0]
+            || coord[1] >= self.atlas_dims[1]
+            || coord[2] >= self.atlas_dims[2]
+        {
+            return None;
+        }
+        let index = coord[2] * self.atlas_stride * self.atlas_dims[1]
+            + coord[1] * self.atlas_stride
+            + coord[0] * 4;
+        let scale = if self.scale > 0.0 { self.scale } else { 1.0 };
+        Some([
+            self.atlas[index] as f32 / 255.0 * scale,
+            self.atlas[index + 1] as f32 / 255.0 * scale,
+            self.atlas[index + 2] as f32 / 255.0 * scale,
+        ])
+    }
+
+    /// Trilinear sample in the field's cell grid, matching `gi_global_at`.
+    pub fn value_at(&self, p: [f32; 3]) -> Option<[f32; 3]> {
+        let mut pos = [0.0f32; 3];
+        for axis in 0..3 {
+            let extent = (self.room_max[axis] - self.room_min[axis]).max(1.0e-6);
+            pos[axis] = (p[axis] - self.room_min[axis]) / extent * self.dims[axis] as f32 - 0.5;
+        }
+        let base = [
+            pos[0].floor() as i32,
+            pos[1].floor() as i32,
+            pos[2].floor() as i32,
+        ];
+        let f = [
+            pos[0] - base[0] as f32,
+            pos[1] - base[1] as f32,
+            pos[2] - base[2] as f32,
+        ];
+        let mut sum = [0.0f32; 3];
+        let mut weight = 0.0f32;
+        for dz in 0..2 {
+            for dy in 0..2 {
+                for dx in 0..2 {
+                    let cell = [base[0] + dx, base[1] + dy, base[2] + dz];
+                    let Some(value) = self.probe(cell) else {
+                        continue;
+                    };
+                    let w = (if dx == 0 { 1.0 - f[0] } else { f[0] })
+                        * (if dy == 0 { 1.0 - f[1] } else { f[1] })
+                        * (if dz == 0 { 1.0 - f[2] } else { f[2] });
+                    sum[0] += value[0] * w;
+                    sum[1] += value[1] * w;
+                    sum[2] += value[2] * w;
+                    weight += w;
+                }
+            }
+        }
+        (weight > 0.0).then_some([sum[0] / weight, sum[1] / weight, sum[2] / weight])
+    }
+}
+
+/// One explicit record of what the renderer actually did. Counts are the
+/// projection used for this frame, not the scene's requested arrays.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RenderReport {
+    pub width: u32,
+    pub height: u32,
+    pub field_on: bool,
+    pub sparse: bool,
+    pub active_bricks: usize,
+    pub total_bricks: usize,
+    pub gi_bounces: u32,
+    pub gi_residual: f32,
+    pub lights: usize,
+    pub section_templates: usize,
+    pub section_instances: usize,
+    pub section_dropped: usize,
+    pub gi_dropped_bricks: usize,
+    pub materials_dropped: usize,
+    pub capsule_uploads: u64,
+    pub dynamic_stability: SectionStability,
+    pub panels: usize,
+    pub spheres: usize,
+    pub charts: usize,
+    pub portals: usize,
+    pub gi_bytes: usize,
+    pub coarse_bytes: usize,
+    pub terrain_bytes: usize,
+    pub page_bytes: usize,
+    pub observed_triangles: usize,
+    pub observed_nodes: usize,
+    pub observed_lightmaps: usize,
+    /// True when the last observed upload is retained because this frame had
+    /// no observed target. The frame is a labelled fallback, not a failure.
+    pub observed_stale: bool,
+    /// True when the requested observed geometry exceeded the upload caps and
+    /// the previous upload (or the base tier) is shown instead.
+    pub observed_overflow: bool,
+    /// True when the observed BVH/page roots were structurally invalid and
+    /// the previous upload is retained.
+    pub observed_bvh_invalid: bool,
+    pub gi_updates: u64,
+    pub gi_dirty_bricks: usize,
+}
+
+impl RoomScene {
+    /// Name the first broken scene relation before any GPU upload. The
+    /// renderer never silently truncates a requested array.
+    pub fn validate(&self) -> Result<(), String> {
+        let finite = |values: &[f32]| values.iter().all(|value| value.is_finite());
+        if !finite(&self.camera.position)
+            || !self.camera.yaw.is_finite()
+            || !self.camera.pitch.is_finite()
+            || !self.camera.fov_deg.is_finite()
+            || !(1.0..179.0).contains(&self.camera.fov_deg)
+        {
+            return Err("camera is invalid".into());
+        }
+        if !finite(&self.room_min)
+            || !finite(&self.room_max)
+            || (0..3).any(|axis| self.room_min[axis] >= self.room_max[axis])
+        {
+            return Err("room bounds are invalid".into());
+        }
+        for (index, light) in self.lights.iter().enumerate() {
+            if !finite(&light.position)
+                || !finite(&light.color)
+                || !finite(&light.direction)
+                || !light.intensity.is_finite()
+                || !light.radius.is_finite()
+                || light.intensity < 0.0
+                || light.radius < 0.0
+                || !light.outer_cos.is_finite()
+                || !light.inner_cos.is_finite()
+                || light.inner_cos < light.outer_cos - 1.0e-6
+            {
+                return Err(format!("light {index} is invalid"));
+            }
+        }
+        if self.panels.len() > MAX_PANELS {
+            return Err(format!(
+                "scene panels {} exceed {}",
+                self.panels.len(),
+                MAX_PANELS
+            ));
+        }
+        for (index, panel) in self.panels.iter().enumerate() {
+            if !finite(&panel.min)
+                || !finite(&panel.max)
+                || !finite(&panel.base)
+                || !finite(&panel.accent)
+                || !panel.bullseye.is_finite()
+                || panel.min[0] > panel.max[0]
+                || panel.min[1] > panel.max[1]
+                || panel.min[2] > panel.max[2]
+                || (0..3).any(|axis| {
+                    panel.min[axis] < self.room_min[axis] || panel.max[axis] > self.room_max[axis]
+                })
+            {
+                return Err(format!("panel {index} is invalid or outside the room"));
+            }
+        }
+        if self.capsules.len() > MAX_CAPSULES {
+            return Err(format!(
+                "scene capsules {} exceed {}",
+                self.capsules.len(),
+                MAX_CAPSULES
+            ));
+        }
+        for (index, capsule) in self.capsules.iter().enumerate() {
+            if !finite(&capsule.a)
+                || !finite(&capsule.b)
+                || !finite(&capsule.color)
+                || !capsule.radius.is_finite()
+                || capsule.radius <= 0.0
+            {
+                return Err(format!("capsule {index} is invalid"));
+            }
+        }
+        if self.spheres.len() > MAX_SPHERES {
+            return Err(format!(
+                "scene spheres {} exceed {}",
+                self.spheres.len(),
+                MAX_SPHERES
+            ));
+        }
+        for (index, sphere) in self.spheres.iter().enumerate() {
+            if !finite(&sphere.center)
+                || !sphere.radius.is_finite()
+                || sphere.radius <= 0.0
+                || !finite(&sphere.material.albedo)
+                || !sphere.material.emission.is_finite()
+                || !sphere.material.transmission.is_finite()
+                || !sphere.material.ior.is_finite()
+                || sphere.material.ior <= 0.0
+                || !sphere.material.metallic.is_finite()
+                || !sphere.material.roughness.is_finite()
+                || !finite(&sphere.material.absorption)
+                || !sphere.material.density.is_finite()
+            {
+                return Err(format!("sphere {index} is invalid"));
+            }
+        }
+        for (index, chart) in self.field_charts.iter().enumerate() {
+            if !finite(&chart.min)
+                || !finite(&chart.max)
+                || !chart.priority.is_finite()
+                || !chart.medium_density.is_finite()
+                || !chart.medium_radius.is_finite()
+                || !finite(&chart.medium_albedo)
+                || !chart.gi_albedo.is_finite()
+                || !(0.0..=1.0).contains(&chart.gi_albedo)
+                || chart.min[0] > chart.max[0]
+                || chart.min[1] > chart.max[1]
+                || chart.min[2] > chart.max[2]
+            {
+                return Err(format!("field chart {index} is invalid"));
+            }
+        }
+        if self.portals.len() > MAX_PORTALS {
+            return Err(format!(
+                "scene portals {} exceed {}",
+                self.portals.len(),
+                MAX_PORTALS
+            ));
+        }
+        for (index, portal) in self.portals.iter().enumerate() {
+            if !finite(&portal.min)
+                || !finite(&portal.max)
+                || !portal.openness.is_finite()
+                || !(0.0..=1.0).contains(&portal.openness)
+                || portal.min[0] > portal.max[0]
+                || portal.min[1] > portal.max[1]
+                || portal.min[2] > portal.max[2]
+                || (0..3).any(|axis| {
+                    portal.min[axis] < self.room_min[axis] || portal.max[axis] > self.room_max[axis]
+                })
+            {
+                return Err(format!("portal {index} is invalid or outside the room"));
+            }
+        }
+        for (index, sector) in self.sectors.iter().enumerate() {
+            if !finite(&sector.0)
+                || !finite(&sector.1)
+                || (0..3).any(|axis| sector.0[axis] >= sector.1[axis])
+                || (0..3).any(|axis| {
+                    sector.0[axis] < self.room_min[axis] || sector.1[axis] > self.room_max[axis]
+                })
+            {
+                return Err(format!("sector {index} is invalid or outside the room"));
+            }
+        }
+        if let Some((min, max)) = self.side_room
+            && (!finite(&min) || !finite(&max) || (0..3).any(|axis| min[axis] >= max[axis]))
+        {
+            return Err("side room is invalid".into());
+        }
+        if let Some((min, max)) = self.portal
+            && (!finite(&min) || !finite(&max) || (0..3).any(|axis| min[axis] > max[axis]))
+        {
+            return Err("legacy portal is invalid".into());
+        }
+        if let Some(terrain) = &self.terrain {
+            let mut layers = vec![&terrain.far];
+            if let Some(near) = &terrain.near {
+                layers.push(near);
+            }
+            for (index, layer) in layers.into_iter().enumerate() {
+                if !finite(&layer.min)
+                    || !finite(&layer.max)
+                    || (0..3).any(|axis| layer.min[axis] >= layer.max[axis])
+                    || layer.dims != TERRAIN_DIMS
+                    || layer.heights.len() != TERRAIN_DIMS[0] * TERRAIN_DIMS[1]
+                    || !finite(&layer.heights)
+                    || !finite(&layer.albedo)
+                    || !layer.roughness.is_finite()
+                {
+                    return Err(format!("terrain layer {index} is invalid"));
+                }
+            }
+        }
+        if let Some(snapshot) = &self.page_snapshot {
+            if !snapshot.page_size.is_finite() || snapshot.page_size <= 0.0 {
+                return Err("page snapshot size is invalid".into());
+            }
+            if snapshot.pages.len() > MAX_PAGE_RECORDS {
+                return Err(format!(
+                    "page snapshot {} exceed {}",
+                    snapshot.pages.len(),
+                    MAX_PAGE_RECORDS
+                ));
+            }
+        }
+        if !self.options.gi_albedo.is_finite()
+            || !self.options.gi_threshold.is_finite()
+            || !self.options.field_gain.is_finite()
+        {
+            return Err("render options are invalid".into());
+        }
+
+        self.validate_observed()?;
+        Ok(())
+    }
+
+    /// Cheap per-frame checks: camera, lights, panels, pages. Geometry,
+    /// lightmaps, and BVH are validated once per observed generation.
+    pub fn validate_without_observed(&self) -> Result<(), String> {
+        let clone = RoomScene {
+            observed: None,
+            ..self.clone()
+        };
+        clone.validate()
+    }
+
+    /// Validate the observed triangle/node/lightmap upload.
+    pub fn validate_observed(&self) -> Result<(), String> {
+        let finite = |values: &[f32]| values.iter().all(|value| value.is_finite());
+        if let Some(observed) = &self.observed {
+            if observed.triangles.len() > MAX_OBSERVED_TRIS {
+                return Err(format!(
+                    "observed triangles {} exceed {MAX_OBSERVED_TRIS}",
+                    observed.triangles.len()
+                ));
+            }
+            if observed.nodes.len() > MAX_OBSERVED_NODES {
+                return Err(format!(
+                    "observed nodes {} exceed {MAX_OBSERVED_NODES}",
+                    observed.nodes.len()
+                ));
+            }
+            if observed.lightmaps.len() > MAX_OBSERVED_LIGHTMAPS {
+                return Err(format!(
+                    "observed lightmaps {} exceed {MAX_OBSERVED_LIGHTMAPS}",
+                    observed.lightmaps.len()
+                ));
+            }
+            if !observed.triangles.is_empty() && observed.nodes.is_empty() {
+                return Err("observed BVH has no nodes for its triangles".into());
+            }
+            if observed
+                .page_roots
+                .iter()
+                .any(|root| *root as usize >= observed.nodes.len())
+            {
+                return Err("observed page root is outside the BVH".into());
+            }
+            if observed
+                .page_tri_base
+                .iter()
+                .any(|base| *base as usize >= observed.triangles.len())
+            {
+                return Err("observed page triangle base is outside the buffer".into());
+            }
+            if observed.triangles.iter().any(|triangle| {
+                !finite(&triangle.p0) || !finite(&triangle.p1) || !finite(&triangle.p2)
+            }) {
+                return Err("observed triangle is not finite".into());
+            }
+            if observed.nodes.iter().any(|node| {
+                !finite(&node.min)
+                    || !finite(&node.max)
+                    || node.min[0] > node.max[0]
+                    || node.min[1] > node.max[1]
+                    || node.min[2] > node.max[2]
+            }) {
+                return Err("observed BVH node is invalid".into());
+            }
+        }
+        Ok(())
+    }
+}
+
+pub struct RoomRenderer {
+    device: wgpu::Device,
+    pipeline: wgpu::RenderPipeline,
+    bind_group: wgpu::BindGroup,
+    extra_bind: wgpu::BindGroup,
+    extra_buffer: wgpu::Buffer,
+    shadow_params: wgpu::Buffer,
+    shadow_visibility: wgpu::Buffer,
+    shadow_pipeline: wgpu::ComputePipeline,
+    shadow_bind: wgpu::BindGroup,
+    shadow_field_enabled: bool,
+    capsules_uploaded_count: usize,
+    capsule_uploads: u64,
+    sheet_bounds: wgpu::Buffer,
+    sheet_params: wgpu::Buffer,
+    sheet_pos: wgpu::Buffer,
+    sheet_vel: wgpu::Buffer,
+    sheet_acc: wgpu::Buffer,
+    sheet_hole: wgpu::Buffer,
+    sheet_damage: wgpu::Buffer,
+    sheet_step_acc: wgpu::ComputePipeline,
+    sheet_step_integrate: wgpu::ComputePipeline,
+    sheet_step_pack: wgpu::ComputePipeline,
+    sheet_step_bind: wgpu::BindGroup,
+    sheet_initialized: bool,
+    sheet_packed: bool,
+    sheet_steps_total: u64,
+    camera: wgpu::Buffer,
+    lights: wgpu::Buffer,
+    panels: wgpu::Buffer,
+    capsules: wgpu::Buffer,
+    spheres: wgpu::Buffer,
+    gi_dims: [usize; 3],
+    gi_storage: wgpu::Texture,
+    gi_sample: wgpu::Texture,
+    gi_direct_sample: wgpu::Texture,
+    gi_albedo_tex: wgpu::Texture,
+    gi_sparse: bool,
+    gi_copy_dims: [usize; 3],
+    gi_brick_index: wgpu::Texture,
+    gi_active: wgpu::Buffer,
+    gi_brick_dims: [usize; 3],
+    gi_active_count: usize,
+    gi_coarse_dims: [usize; 3],
+    gi_coarse_tex: wgpu::Texture,
+    gi_coarse_b: wgpu::Texture,
+    gi_coarse_sample: wgpu::Texture,
+    gi_coarse_pipeline: wgpu::ComputePipeline,
+    gi_coarse_cascade_pipeline: wgpu::ComputePipeline,
+    gi_coarse_bind: wgpu::BindGroup,
+    gi_coarse_cascade_bind_a: wgpu::BindGroup,
+    gi_coarse_cascade_bind_b: wgpu::BindGroup,
+    gi_sparse_cascade_pipeline: wgpu::ComputePipeline,
+    gi_sparse_cascade_bind: wgpu::BindGroup,
+    gi_sparse_update_pipeline: wgpu::ComputePipeline,
+    terrain_tex: wgpu::Texture,
+    page_table: wgpu::Buffer,
+    observed_tris: wgpu::Buffer,
+    observed_nodes: wgpu::Buffer,
+    observed_lightmaps: wgpu::Texture,
+    observed_triangles: usize,
+    observed_nodes_len: usize,
+    observed_lightmap_count: usize,
+    observed_generation: u64,
+    observed_geometry_generation: u64,
+    observed_validated: Option<u64>,
+    observed_stale: bool,
+    observed_overflow: bool,
+    observed_bvh_invalid: bool,
+    observed_tri_cap: usize,
+    observed_node_cap: usize,
+    observed_page_roots: wgpu::Buffer,
+    observed_textures: wgpu::Texture,
+    synthetic_materials: wgpu::Buffer,
+    observed_texture_hash: u64,
+    observed_texture_count: usize,
+    caustic_tex: wgpu::Texture,
+    caustic_params: wgpu::Buffer,
+    gi_support_mask: wgpu::Texture,
+    gi_support_counts: [usize; 3],
+    active_light_count: usize,
+    active_lights: Vec<RoomLight>,
+    active_capsule_count: usize,
+    section_templates: usize,
+    section_instances: usize,
+    section_dropped: usize,
+    materials_dropped: usize,
+    dynamic_stability: SectionStability,
+    support_mask_hash: u64,
+    terrain_uploaded: bool,
+    gi_brick_table: Vec<[u32; 3]>,
+    gi_brick_stats: GiBrickStats,
+    gi_pipeline: wgpu::ComputePipeline,
+    optics: wgpu::Texture,
+    optics_support: wgpu::Texture,
+    optics_dims: [usize; 3],
+    medium_active: bool,
+    medium_bounds: ([f32; 3], [f32; 3], [usize; 3]),
+    medium_bricks: Vec<crate::field_scene::MediumBrick>,
+    medium_was_full: bool,
+    optical_scale: f32,
+    scatter_dims: [usize; 3],
+    scatter_storage: wgpu::Texture,
+    scatter_sample: wgpu::Texture,
+    scatter_support: wgpu::Texture,
+    scatter_pipeline: wgpu::ComputePipeline,
+    local_dims: [usize; 3],
+    local_storage: wgpu::Texture,
+    local_sample: wgpu::Texture,
+    local_pipeline: wgpu::ComputePipeline,
+    field_charts: wgpu::Buffer,
+    field_storage: wgpu::Texture,
+    field_sample: wgpu::Texture,
+    field_index: wgpu::Texture,
+    field_pipeline: wgpu::ComputePipeline,
+    field_gi_direct: wgpu::Texture,
+    field_gi_direct_sample: wgpu::Texture,
+    field_gi_storage: wgpu::Texture,
+    field_gi_sample: wgpu::Texture,
+    field_gi_bind: wgpu::BindGroup,
+    field_gi_direct_pipeline: wgpu::ComputePipeline,
+    field_gi_cascade_pipeline: wgpu::ComputePipeline,
+    gi_params: wgpu::Buffer,
+    portals: wgpu::Buffer,
+    gi_cascade_pipeline: wgpu::ComputePipeline,
+    gi_cascade_bind: wgpu::BindGroup,
+    gi_bounces: u32,
+    gi_period: u32,
+    gi_frame: u64,
+    gi_initialized: bool,
+    gi_updates: u64,
+    gi_dirty_bricks: usize,
+    gi_update_cursor: usize,
+    gi_update_batch: usize,
+    gi_last_lights: Vec<([f32; 3], f32)>,
+    gi_last_bricks: usize,
+    field_chart_count: usize,
+    fxaa_pipeline: wgpu::RenderPipeline,
+    fxaa_layout: wgpu::BindGroupLayout,
+    fxaa_sampler: wgpu::Sampler,
+    scene_color: Option<wgpu::Texture>,
+    scene_view: Option<wgpu::TextureView>,
+    provenance: Option<wgpu::Texture>,
+    provenance_view: Option<wgpu::TextureView>,
+    fxaa_uniform: wgpu::Buffer,
+    fxaa_bind: Option<wgpu::BindGroup>,
+    scene_size: [u32; 2],
+    sheet_pack: wgpu::Texture,
+    format: wgpu::TextureFormat,
+}
+
+const SHEET_DT: f32 = 1.0 / 120.0;
+
+impl RoomRenderer {
+    /// Step the one sheet section on the field clock. The GPU state is the
+    /// product; the CPU SheetField is an oracle for tests and diagnostics.
+    fn step_sheet(
+        &mut self,
+        queue: &wgpu::Queue,
+        sheet: &SheetView,
+        frame: Option<&PreparedFrame>,
+    ) {
+        let cells = SHEET_GRID * SHEET_GRID;
+        if !self.sheet_initialized {
+            let mut pos = vec![0f32; cells * 4];
+            let mut hole = vec![0u32; cells];
+            for cell in 0..cells {
+                if let Some(value) = sheet.displacement.get(cell * 4) {
+                    pos[cell * 4 + 2] = f32::from(*value) / 255.0 - 0.5;
+                }
+                if let Some(value) = sheet.holes.get(cell * 4) {
+                    hole[cell] = u32::from(*value > 127);
+                }
+            }
+            queue.write_buffer(&self.sheet_pos, 0, bytemuck::cast_slice(&pos));
+            queue.write_buffer(&self.sheet_vel, 0, bytemuck::cast_slice(&vec![0f32; cells * 4]));
+            queue.write_buffer(&self.sheet_acc, 0, bytemuck::cast_slice(&vec![0f32; cells * 4]));
+            queue.write_buffer(&self.sheet_hole, 0, bytemuck::cast_slice(&hole));
+            queue.write_buffer(
+                &self.sheet_damage,
+                0,
+                bytemuck::cast_slice(&vec![0f32; cells]),
+            );
+            self.sheet_initialized = true;
+        }
+        let steps = frame.map(|frame| frame.sheet_steps).unwrap_or(0).min(8);
+        let sources = frame
+            .map(|frame| frame.sheet_sources.as_slice())
+            .unwrap_or(&[]);
+        if steps == 0 && self.sheet_packed {
+            return;
+        }
+        let width = (sheet.max[0] - sheet.min[0]).max(1.0e-6);
+        let height = (sheet.max[1] - sheet.min[1]).max(1.0e-6);
+        let grid = (SHEET_GRID - 1) as f32;
+        let cell = (width / grid).min(height / grid).max(1.0e-6);
+        let mut params = [0u8; 144];
+        for (axis, value) in [SHEET_GRID as u32, SHEET_GRID as u32, 0, 0]
+            .iter()
+            .enumerate()
+        {
+            params[axis * 4..axis * 4 + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        for step in 0..steps {
+            let source = sources.get(step as usize);
+            let (x, y, dx, dy, dz, radius, strength, punch) = match source {
+                Some(source) => {
+                    let gx = (source.x - sheet.min[0]) / width * grid;
+                    let gy = (sheet.max[1] - source.y) / height * grid;
+                    let (mut dx, mut dy) = (source.direction[0], source.direction[1]);
+                    let length = (dx * dx + dy * dy).sqrt();
+                    if length < 1.0e-4 {
+                        dx = 1.0;
+                        dy = 0.0;
+                    } else {
+                        dx /= length;
+                        dy /= length;
+                    }
+                    (
+                        gx,
+                        gy,
+                        dx,
+                        dy,
+                        source.direction[2],
+                        source.radius / cell,
+                        source.strength,
+                        source.shaft_radius / cell,
+                    )
+                }
+                None => (0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+            };
+            write_vec4(&mut params[16..32], [x, y, dx, dy]);
+            write_vec4(&mut params[32..48], [dz, radius, strength, punch]);
+            write_vec4(
+                &mut params[48..64],
+                [
+                    sheet.stiffness[0],
+                    sheet.stiffness[1],
+                    sheet.bending,
+                    sheet.damping,
+                ],
+            );
+            write_vec4(
+                &mut params[64..80],
+                [sheet.sag, 4.0, SHEET_DT, sheet.density.max(0.05)],
+            );
+            write_vec4(
+                &mut params[80..96],
+                [
+                    sheet.hem.max(0.0),
+                    sheet.shear,
+                    sheet.yield_strain,
+                    sheet.failure_time.max(1.0e-4),
+                ],
+            );
+            let (ax, ay, bx, by) = source
+                .map(|source| {
+                    (
+                        (source.a[0] - sheet.min[0]) / width * grid,
+                        (sheet.max[1] - source.a[1]) / height * grid,
+                        (source.b[0] - sheet.min[0]) / width * grid,
+                        (sheet.max[1] - source.b[1]) / height * grid,
+                    )
+                })
+                .unwrap_or((0.0, 0.0, 0.0, 0.0));
+            write_vec4(&mut params[96..112], [ax, ay, bx, by]);
+            write_vec4(
+                &mut params[112..128],
+                [
+                    sheet.support_gain.max(0.0),
+                    sheet.support_width.max(1.0e-4),
+                    0.0,
+                    0.0,
+                ],
+            );
+            write_vec4(
+                &mut params[128..144],
+                [
+                    sheet.tension[0],
+                    sheet.tension[1],
+                    sheet.bend_modulus,
+                    sheet.gravity,
+                ],
+            );
+            queue.write_buffer(&self.sheet_params, 0, &params);
+            let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("dzog room sheet step"),
+            });
+            {
+                let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("dzog room sheet acc"),
+                    timestamp_writes: None,
+                });
+                pass.set_pipeline(&self.sheet_step_acc);
+                pass.set_bind_group(0, &self.sheet_step_bind, &[]);
+                pass.dispatch_workgroups(
+                    (SHEET_GRID as u32).div_ceil(8),
+                    (SHEET_GRID as u32).div_ceil(8),
+                    1,
+                );
+            }
+            {
+                let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("dzog room sheet integrate"),
+                    timestamp_writes: None,
+                });
+                pass.set_pipeline(&self.sheet_step_integrate);
+                pass.set_bind_group(0, &self.sheet_step_bind, &[]);
+                pass.dispatch_workgroups(
+                    (SHEET_GRID as u32).div_ceil(8),
+                    (SHEET_GRID as u32).div_ceil(8),
+                    1,
+                );
+            }
+            queue.submit(Some(encoder.finish()));
+            self.sheet_steps_total = self.sheet_steps_total.wrapping_add(1);
+        }
+        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("dzog room sheet pack"),
+        });
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("dzog room sheet pack"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.sheet_step_pack);
+            pass.set_bind_group(0, &self.sheet_step_bind, &[]);
+            pass.dispatch_workgroups(
+                (SHEET_GRID as u32).div_ceil(8),
+                (SHEET_GRID as u32).div_ceil(8),
+                1,
+            );
+        }
+        queue.submit(Some(encoder.finish()));
+        self.sheet_packed = true;
+    }
+
+    /// Diagnostic readback of the sheet section. The product loop never reads
+    /// the sheet back; this exists for the bot and the fold fixture.
+    pub fn read_sheet(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> Result<(Vec<f32>, Vec<u32>), String> {
+        let cells = SHEET_GRID * SHEET_GRID;
+        let pos_size = (cells * 16) as u64;
+        let hole_size = (cells * 4) as u64;
+        let pos_read = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("dzog sheet pos readback"),
+            size: pos_size,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let hole_read = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("dzog sheet hole readback"),
+            size: hole_size,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("dzog sheet readback"),
+        });
+        encoder.copy_buffer_to_buffer(&self.sheet_pos, 0, &pos_read, 0, pos_size);
+        encoder.copy_buffer_to_buffer(&self.sheet_hole, 0, &hole_read, 0, hole_size);
+        queue.submit(Some(encoder.finish()));
+        let pos_slice = pos_read.slice(..);
+        let hole_slice = hole_read.slice(..);
+        pos_slice.map_async(wgpu::MapMode::Read, |_| {});
+        hole_slice.map_async(wgpu::MapMode::Read, |_| {});
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|error| format!("sheet readback poll: {error}"))?;
+        let mut pos = vec![0f32; cells * 4];
+        {
+            let view = pos_slice
+                .get_mapped_range()
+                .map_err(|error| format!("sheet pos map: {error}"))?;
+            pos.copy_from_slice(bytemuck::cast_slice(&view));
+        }
+        pos_read.unmap();
+        let mut hole = vec![0u32; cells];
+        {
+            let view = hole_slice
+                .get_mapped_range()
+                .map_err(|error| format!("sheet hole map: {error}"))?;
+            hole.copy_from_slice(bytemuck::cast_slice(&view));
+        }
+        hole_read.unmap();
+        Ok((pos, hole))
+    }
+
+    pub fn new(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        format: wgpu::TextureFormat,
+        gi_dims: [usize; 3],
+        optics_dims: [usize; 3],
+        scatter_dims: [usize; 3],
+        local_dims: [usize; 3],
+    ) -> Result<Self, String> {
+        Self::new_with_gi(
+            device,
+            queue,
+            format,
+            gi_dims,
+            optics_dims,
+            scatter_dims,
+            local_dims,
+            false,
+        )
+    }
+
+    pub fn new_sparse(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        format: wgpu::TextureFormat,
+        gi_dims: [usize; 3],
+        optics_dims: [usize; 3],
+        scatter_dims: [usize; 3],
+        local_dims: [usize; 3],
+    ) -> Result<Self, String> {
+        Self::new_with_gi(
+            device,
+            queue,
+            format,
+            gi_dims,
+            optics_dims,
+            scatter_dims,
+            local_dims,
+            true,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn new_with_gi(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        format: wgpu::TextureFormat,
+        gi_dims: [usize; 3],
+        optics_dims: [usize; 3],
+        scatter_dims: [usize; 3],
+        local_dims: [usize; 3],
+        sparse: bool,
+    ) -> Result<Self, String> {
+        if gi_dims.contains(&0) || gi_dims.iter().any(|size| *size > 64) {
+            return Err("GI dims must be in 1..=64".into());
+        }
+        let gi_tex_dims = if sparse { GI_ATLAS_DIMS } else { gi_dims };
+        let gi_brick_dims = [
+            gi_dims[0].div_ceil(GI_BRICK_DIMS[0]),
+            gi_dims[1].div_ceil(GI_BRICK_DIMS[1]),
+            gi_dims[2].div_ceil(GI_BRICK_DIMS[2]),
+        ];
+        let gi_coarse_dims = [
+            gi_dims[0].div_ceil(GI_COARSE_DIV),
+            gi_dims[1].div_ceil(GI_COARSE_DIV),
+            gi_dims[2].div_ceil(GI_COARSE_DIV),
+        ];
+        if optics_dims.contains(&0) || optics_dims.iter().any(|size| *size > 64) {
+            return Err("optical dims must be in 1..=64".into());
+        }
+        if scatter_dims.contains(&0) || scatter_dims.iter().any(|size| *size > 64) {
+            return Err("scatter dims must be in 1..=64".into());
+        }
+        if local_dims.contains(&0) || local_dims.iter().any(|size| *size > 64) {
+            return Err("local scatter dims must be in 1..=64".into());
+        }
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("dzog room shader"),
+            source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(SHADER)),
+        });
+        let entry = |binding: u32, ty: wgpu::BindingType| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
+            ty,
+            count: None,
+        };
+        let storage = |read_only: bool| wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Storage { read_only },
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        };
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("dzog room layout"),
+            entries: &[
+                entry(
+                    0,
+                    wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                ),
+                entry(1, storage(true)),
+                entry(
+                    3,
+                    wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                ),
+                entry(
+                    4,
+                    wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D3,
+                        multisampled: false,
+                    },
+                ),
+                entry(
+                    5,
+                    wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                ),
+                entry(
+                    6,
+                    wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                ),
+                entry(
+                    7,
+                    wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                ),
+                entry(
+                    8,
+                    wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D3,
+                        multisampled: false,
+                    },
+                ),
+                entry(
+                    9,
+                    wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                ),
+                entry(
+                    10,
+                    wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D3,
+                        multisampled: false,
+                    },
+                ),
+                entry(
+                    11,
+                    wgpu::BindingType::StorageTexture {
+                        access: wgpu::StorageTextureAccess::WriteOnly,
+                        format: wgpu::TextureFormat::Rgba8Unorm,
+                        view_dimension: wgpu::TextureViewDimension::D3,
+                    },
+                ),
+                entry(
+                    12,
+                    wgpu::BindingType::StorageTexture {
+                        access: wgpu::StorageTextureAccess::WriteOnly,
+                        format: wgpu::TextureFormat::Rgba8Unorm,
+                        view_dimension: wgpu::TextureViewDimension::D3,
+                    },
+                ),
+                entry(
+                    13,
+                    wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D3,
+                        multisampled: false,
+                    },
+                ),
+                entry(
+                    14,
+                    wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                ),
+                entry(
+                    15,
+                    wgpu::BindingType::StorageTexture {
+                        access: wgpu::StorageTextureAccess::WriteOnly,
+                        format: wgpu::TextureFormat::Rgba8Unorm,
+                        view_dimension: wgpu::TextureViewDimension::D3,
+                    },
+                ),
+                entry(
+                    16,
+                    wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                ),
+                entry(
+                    17,
+                    wgpu::BindingType::StorageTexture {
+                        access: wgpu::StorageTextureAccess::WriteOnly,
+                        format: wgpu::TextureFormat::Rgba8Unorm,
+                        view_dimension: wgpu::TextureViewDimension::D3,
+                    },
+                ),
+                entry(
+                    18,
+                    wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D3,
+                        multisampled: false,
+                    },
+                ),
+                entry(
+                    19,
+                    wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Uint,
+                        view_dimension: wgpu::TextureViewDimension::D3,
+                        multisampled: false,
+                    },
+                ),
+                entry(
+                    20,
+                    wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D3,
+                        multisampled: false,
+                    },
+                ),
+                entry(
+                    25,
+                    wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                ),
+                entry(
+                    26,
+                    wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Uint,
+                        view_dimension: wgpu::TextureViewDimension::D3,
+                        multisampled: false,
+                    },
+                ),
+                entry(
+                    27,
+                    wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Uint,
+                        view_dimension: wgpu::TextureViewDimension::D3,
+                        multisampled: false,
+                    },
+                ),
+                entry(
+                    28,
+                    wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Uint,
+                        view_dimension: wgpu::TextureViewDimension::D3,
+                        multisampled: false,
+                    },
+                ),
+                entry(
+                    29,
+                    wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                ),
+                entry(
+                    30,
+                    wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                ),
+                entry(
+                    32,
+                    wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D3,
+                        multisampled: false,
+                    },
+                ),
+                entry(36, storage(true)),
+                entry(37, storage(true)),
+                entry(
+                    38,
+                    wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                ),
+                entry(
+                    39,
+                    wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                ),
+                entry(
+                    40,
+                    wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                ),
+                entry(41, storage(true)),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 45,
+                    visibility: wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let extra_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("dzog room section group layout"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let extra_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("dzog room section group"),
+            size: crate::field_scene::SECTION_TABLE_BYTES as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let shadow_params = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("dzog room shadow params"),
+            size: 80,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let shadow_visibility = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("dzog room shadow visibility"),
+            size: (SHADOW_DIMS[0] * SHADOW_DIMS[1] * SHADOW_DIMS[2] * 4) as u64,
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::UNIFORM
+                | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let sheet_bounds = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("dzog room sheet bounds"),
+            size: 64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let extra_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("dzog room section group bind"),
+            layout: &extra_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: extra_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: shadow_visibility.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: sheet_bounds.as_entire_binding(),
+                },
+            ],
+        });
+        let shadow_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("dzog room shadow field layout"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: false },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let shadow_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("dzog room shadow field pipeline layout"),
+                bind_group_layouts: &[Some(&shadow_layout)],
+                immediate_size: 0,
+            });
+        let shadow_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("dzog room shadow field"),
+            source: wgpu::ShaderSource::Wgsl(SHADOW_WGSL.into()),
+        });
+        let shadow_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("dzog room shadow field pipeline"),
+            layout: Some(&shadow_pipeline_layout),
+            module: &shadow_module,
+            entry_point: Some("shadow_field"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let field_gi_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("dzog room field gi layout"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D3,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 6,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 7,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 8,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D3,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 9,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 16,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 21,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::StorageTexture {
+                        access: wgpu::StorageTextureAccess::WriteOnly,
+                        format: wgpu::TextureFormat::Rgba8Unorm,
+                        view_dimension: wgpu::TextureViewDimension::D3,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 22,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::StorageTexture {
+                        access: wgpu::StorageTextureAccess::WriteOnly,
+                        format: wgpu::TextureFormat::Rgba8Unorm,
+                        view_dimension: wgpu::TextureViewDimension::D3,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 14,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 23,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D3,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 24,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D3,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 25,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 27,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Uint,
+                        view_dimension: wgpu::TextureViewDimension::D3,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 28,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Uint,
+                        view_dimension: wgpu::TextureViewDimension::D3,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 30,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 32,
+                    visibility: wgpu::ShaderStages::COMPUTE | wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D3,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 36,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 37,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 38,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 41,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let field_gi_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("dzog room field gi pipeline layout"),
+                bind_group_layouts: &[Some(&field_gi_layout), Some(&extra_layout)],
+                immediate_size: 0,
+            });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("dzog room pipeline layout"),
+            bind_group_layouts: &[Some(&layout), Some(&extra_layout)],
+            immediate_size: 0,
+        });
+        let room_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("dzog room room pipeline layout"),
+            bind_group_layouts: &[Some(&layout), Some(&extra_layout)],
+            immediate_size: 0,
+        });
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("dzog room pipeline"),
+            layout: Some(&room_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some("vs"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("fs"),
+                compilation_options: Default::default(),
+                targets: &[
+                    Some(wgpu::ColorTargetState {
+                        format: wgpu::TextureFormat::Rgba16Float,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    }),
+                    Some(wgpu::ColorTargetState {
+                        format: wgpu::TextureFormat::Rgba8Uint,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    }),
+                ],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+
+        let scatter_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("dzog room scatter pipeline"),
+            layout: Some(&pipeline_layout),
+            module: &module,
+            entry_point: Some("scatter_update"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let local_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("dzog room local scatter pipeline"),
+            layout: Some(&pipeline_layout),
+            module: &module,
+            entry_point: Some("scatter_update_local"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let field_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("dzog room field scatter pipeline"),
+            layout: Some(&pipeline_layout),
+            module: &module,
+            entry_point: Some("field_update"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let field_gi_direct_pipeline =
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some("dzog room field gi direct pipeline"),
+                layout: Some(&field_gi_pipeline_layout),
+                module: &module,
+                entry_point: Some("field_gi_direct"),
+                compilation_options: Default::default(),
+                cache: None,
+            });
+        let field_gi_cascade_pipeline =
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some("dzog room field gi cascade pipeline"),
+                layout: Some(&field_gi_pipeline_layout),
+                module: &module,
+                entry_point: Some("field_gi_cascade"),
+                compilation_options: Default::default(),
+                cache: None,
+            });
+        let gi_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("dzog room gi pipeline"),
+            layout: Some(&pipeline_layout),
+            module: &module,
+            entry_point: Some("gi_update"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let gi_sparse_update_pipeline =
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some("dzog room sparse gi pipeline"),
+                layout: Some(&pipeline_layout),
+                module: &module,
+                entry_point: Some("gi_update_sparse"),
+                compilation_options: Default::default(),
+                cache: None,
+            });
+        let gi_cascade_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("dzog room gi cascade layout"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D3,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D3,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::StorageTexture {
+                        access: wgpu::StorageTextureAccess::WriteOnly,
+                        format: wgpu::TextureFormat::Rgba8Unorm,
+                        view_dimension: wgpu::TextureViewDimension::D3,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D3,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Uint,
+                        view_dimension: wgpu::TextureViewDimension::D3,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let gi_cascade_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("dzog room gi cascade shader"),
+            source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(GI_CASCADE_SHADER)),
+        });
+        let gi_cascade_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("dzog room gi cascade pipeline layout"),
+                bind_group_layouts: &[Some(&gi_cascade_layout)],
+                immediate_size: 0,
+            });
+        let gi_cascade_pipeline =
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some("dzog room gi cascade pipeline"),
+                layout: Some(&gi_cascade_pipeline_layout),
+                module: &gi_cascade_module,
+                entry_point: Some("gi_cascade"),
+                compilation_options: Default::default(),
+                cache: None,
+            });
+        let gi_sparse_cascade_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("dzog room sparse gi cascade layout"),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                            view_dimension: wgpu::TextureViewDimension::D3,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                            view_dimension: wgpu::TextureViewDimension::D3,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 2,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::StorageTexture {
+                            access: wgpu::StorageTextureAccess::WriteOnly,
+                            format: wgpu::TextureFormat::Rgba8Unorm,
+                            view_dimension: wgpu::TextureViewDimension::D3,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 3,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 4,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                            view_dimension: wgpu::TextureViewDimension::D3,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 5,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Uint,
+                            view_dimension: wgpu::TextureViewDimension::D3,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 6,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Uint,
+                            view_dimension: wgpu::TextureViewDimension::D3,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 7,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                ],
+            });
+        let gi_sparse_cascade_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("dzog room sparse gi cascade pipeline layout"),
+                bind_group_layouts: &[Some(&gi_sparse_cascade_layout)],
+                immediate_size: 0,
+            });
+        let gi_sparse_cascade_pipeline =
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some("dzog room sparse gi cascade pipeline"),
+                layout: Some(&gi_sparse_cascade_pipeline_layout),
+                module: &gi_cascade_module,
+                entry_point: Some("gi_cascade_sparse"),
+                compilation_options: Default::default(),
+                cache: None,
+            });
+
+        let fxaa_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("dzog room fxaa layout"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let fxaa_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("dzog room fxaa shader"),
+            source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(FXAA_SHADER)),
+        });
+        let fxaa_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("dzog room fxaa pipeline layout"),
+            bind_group_layouts: &[Some(&fxaa_layout)],
+            immediate_size: 0,
+        });
+        let fxaa_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("dzog room fxaa pipeline"),
+            layout: Some(&fxaa_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &fxaa_module,
+                entry_point: Some("vs"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &fxaa_module,
+                entry_point: Some("fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        let fxaa_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("dzog room fxaa sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+            ..Default::default()
+        });
+        let fxaa_uniform = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("dzog room fxaa uniform"),
+            size: 16,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let portals = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("dzog room portals"),
+            size: (MAX_PORTALS * 32) as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let camera = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("dzog room camera"),
+            size: 688,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let lights = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("dzog room lights"),
+            size: (MAX_LIGHTS * 64) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let panels = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("dzog room panels"),
+            size: (MAX_PANELS * 64) as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let capsules = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("dzog room capsules"),
+            size: (MAX_CAPSULES * 48) as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let spheres = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("dzog room spheres"),
+            size: (MAX_SPHERES * 96) as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let texture_2d = |label: &str, format: wgpu::TextureFormat| {
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d {
+                    width: SHEET_GRID as u32,
+                    height: SHEET_GRID as u32,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING
+                    | wgpu::TextureUsages::STORAGE_BINDING
+                    | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            })
+        };
+        let sheet_pack = texture_2d("dzog room sheet state", wgpu::TextureFormat::Rgba16Float);
+        let gi_storage = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("dzog room gi storage"),
+            size: wgpu::Extent3d {
+                width: gi_tex_dims[0] as u32,
+                height: gi_tex_dims[1] as u32,
+                depth_or_array_layers: gi_tex_dims[2] as u32,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D3,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let gi_sample = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("dzog room gi sample"),
+            size: wgpu::Extent3d {
+                width: gi_tex_dims[0] as u32,
+                height: gi_tex_dims[1] as u32,
+                depth_or_array_layers: gi_tex_dims[2] as u32,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D3,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let gi_params = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("dzog room gi params"),
+            size: 64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let gi_direct_sample = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("dzog room gi direct sample"),
+            size: wgpu::Extent3d {
+                width: gi_tex_dims[0] as u32,
+                height: gi_tex_dims[1] as u32,
+                depth_or_array_layers: gi_tex_dims[2] as u32,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D3,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_DST
+                | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let gi_albedo_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("dzog room gi albedo"),
+            size: wgpu::Extent3d {
+                width: gi_tex_dims[0] as u32,
+                height: gi_tex_dims[1] as u32,
+                depth_or_array_layers: gi_tex_dims[2] as u32,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D3,
+            format: wgpu::TextureFormat::R8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let terrain_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("dzog room terrain"),
+            size: wgpu::Extent3d {
+                width: TERRAIN_DIMS[0] as u32,
+                height: TERRAIN_DIMS[1] as u32,
+                depth_or_array_layers: 2,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba32Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let terrain_view = terrain_tex.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D2Array),
+            ..wgpu::TextureViewDescriptor::default()
+        });
+        let page_table = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("dzog room page table"),
+            size: PAGE_TABLE_BYTES as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let observed_tris = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("dzog room observed triangles"),
+            size: (MAX_OBSERVED_TRIS * std::mem::size_of::<ObservedTriangle>()) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let observed_nodes = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("dzog room observed bvh"),
+            size: (MAX_OBSERVED_NODES * std::mem::size_of::<ObservedNode>()) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let observed_lightmaps = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("dzog room observed lightmaps"),
+            size: wgpu::Extent3d {
+                width: OBSERVED_LIGHTMAP_DIMS as u32,
+                height: OBSERVED_LIGHTMAP_DIMS as u32,
+                depth_or_array_layers: MAX_OBSERVED_LIGHTMAPS as u32,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let observed_lightmap_view = observed_lightmaps.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D2Array),
+            ..wgpu::TextureViewDescriptor::default()
+        });
+        let observed_textures = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("dzog room observed texture atlas"),
+            size: wgpu::Extent3d {
+                width: OBSERVED_ATLAS_SIZE as u32,
+                height: OBSERVED_ATLAS_SIZE as u32,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            // Raw Q2 texels: the lightmap and the diffuse sample are both
+            // gamma-encoded, matching the observed mean-colour path.
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let observed_texture_view =
+            observed_textures.create_view(&wgpu::TextureViewDescriptor::default());
+        let synthetic_materials = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("dzog room synthetic materials"),
+            size: 16384,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let observed_page_roots = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("dzog room observed page roots"),
+            size: 528,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let caustic_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("dzog room caustic chart"),
+            size: wgpu::Extent3d {
+                width: crate::caustic::CAUSTIC_DIMS[0] as u32,
+                height: crate::caustic::CAUSTIC_DIMS[1] as u32,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let caustic_params = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("dzog room caustic params"),
+            size: 80,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let gi_coarse_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("dzog room gi coarse"),
+            size: wgpu::Extent3d {
+                width: gi_coarse_dims[0] as u32,
+                height: gi_coarse_dims[1] as u32,
+                depth_or_array_layers: gi_coarse_dims[2] as u32,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D3,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::STORAGE_BINDING
+                | wgpu::TextureUsages::COPY_DST
+                | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let gi_coarse_view = gi_coarse_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let gi_coarse_b = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("dzog room gi coarse b"),
+            size: wgpu::Extent3d {
+                width: gi_coarse_dims[0] as u32,
+                height: gi_coarse_dims[1] as u32,
+                depth_or_array_layers: gi_coarse_dims[2] as u32,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D3,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::STORAGE_BINDING
+                | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let gi_coarse_b_view = gi_coarse_b.create_view(&wgpu::TextureViewDescriptor::default());
+        let gi_coarse_sample = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("dzog room gi coarse sample"),
+            size: wgpu::Extent3d {
+                width: gi_coarse_dims[0] as u32,
+                height: gi_coarse_dims[1] as u32,
+                depth_or_array_layers: gi_coarse_dims[2] as u32,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D3,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let gi_coarse_sample_view =
+            gi_coarse_sample.create_view(&wgpu::TextureViewDescriptor::default());
+        let gi_support_mask = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("dzog room gi support mask"),
+            size: wgpu::Extent3d {
+                width: gi_dims[0] as u32,
+                height: gi_dims[1] as u32,
+                depth_or_array_layers: gi_dims[2] as u32,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D3,
+            format: wgpu::TextureFormat::R32Uint,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let optics = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("dzog room optics"),
+            size: wgpu::Extent3d {
+                width: optics_dims[0] as u32,
+                height: optics_dims[1] as u32,
+                depth_or_array_layers: optics_dims[2] as u32,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D3,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let gi_brick_index = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("dzog room gi brick index"),
+            size: wgpu::Extent3d {
+                width: if sparse { gi_brick_dims[0] as u32 } else { 1 },
+                height: if sparse { gi_brick_dims[1] as u32 } else { 1 },
+                depth_or_array_layers: if sparse { gi_brick_dims[2] as u32 } else { 1 },
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D3,
+            format: wgpu::TextureFormat::R16Uint,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let gi_active = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("dzog room gi active bricks"),
+            size: (MAX_GI_BRICKS * 16) as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let optics_support = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("dzog room optics support"),
+            size: wgpu::Extent3d {
+                width: optics_dims[0] as u32,
+                height: optics_dims[1] as u32,
+                depth_or_array_layers: optics_dims[2] as u32,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D3,
+            format: wgpu::TextureFormat::R8Uint,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let scatter_storage = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("dzog room scatter storage"),
+            size: wgpu::Extent3d {
+                width: scatter_dims[0] as u32,
+                height: scatter_dims[1] as u32,
+                depth_or_array_layers: scatter_dims[2] as u32,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D3,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let scatter_sample = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("dzog room scatter sample"),
+            size: wgpu::Extent3d {
+                width: scatter_dims[0] as u32,
+                height: scatter_dims[1] as u32,
+                depth_or_array_layers: scatter_dims[2] as u32,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D3,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let scatter_support = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("dzog room scatter support"),
+            size: wgpu::Extent3d {
+                width: scatter_dims[0] as u32,
+                height: scatter_dims[1] as u32,
+                depth_or_array_layers: scatter_dims[2] as u32,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D3,
+            format: wgpu::TextureFormat::R8Uint,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let local_storage = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("dzog room local scatter storage"),
+            size: wgpu::Extent3d {
+                width: local_dims[0] as u32,
+                height: local_dims[1] as u32,
+                depth_or_array_layers: local_dims[2] as u32,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D3,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let local_sample = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("dzog room local scatter sample"),
+            size: wgpu::Extent3d {
+                width: local_dims[0] as u32,
+                height: local_dims[1] as u32,
+                depth_or_array_layers: local_dims[2] as u32,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D3,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let field_storage = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("dzog room field scatter storage"),
+            size: wgpu::Extent3d {
+                width: FIELD_ATLAS_DIMS[0] as u32,
+                height: FIELD_ATLAS_DIMS[1] as u32,
+                depth_or_array_layers: FIELD_ATLAS_DIMS[2] as u32,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D3,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let field_sample = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("dzog room field scatter sample"),
+            size: wgpu::Extent3d {
+                width: FIELD_ATLAS_DIMS[0] as u32,
+                height: FIELD_ATLAS_DIMS[1] as u32,
+                depth_or_array_layers: FIELD_ATLAS_DIMS[2] as u32,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D3,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let field_index = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("dzog room field index"),
+            size: wgpu::Extent3d {
+                width: FIELD_INDEX_DIMS[0] as u32,
+                height: FIELD_INDEX_DIMS[1] as u32,
+                depth_or_array_layers: FIELD_INDEX_DIMS[2] as u32,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D3,
+            format: wgpu::TextureFormat::Rg8Uint,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let field_gi_direct = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("dzog room field gi direct"),
+            size: wgpu::Extent3d {
+                width: FIELD_ATLAS_DIMS[0] as u32,
+                height: FIELD_ATLAS_DIMS[1] as u32,
+                depth_or_array_layers: FIELD_ATLAS_DIMS[2] as u32,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D3,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let field_gi_direct_sample = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("dzog room field gi direct sample"),
+            size: wgpu::Extent3d {
+                width: FIELD_ATLAS_DIMS[0] as u32,
+                height: FIELD_ATLAS_DIMS[1] as u32,
+                depth_or_array_layers: FIELD_ATLAS_DIMS[2] as u32,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D3,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let field_gi_storage = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("dzog room field gi storage"),
+            size: wgpu::Extent3d {
+                width: FIELD_ATLAS_DIMS[0] as u32,
+                height: FIELD_ATLAS_DIMS[1] as u32,
+                depth_or_array_layers: FIELD_ATLAS_DIMS[2] as u32,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D3,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let field_gi_sample = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("dzog room field gi sample"),
+            size: wgpu::Extent3d {
+                width: FIELD_ATLAS_DIMS[0] as u32,
+                height: FIELD_ATLAS_DIMS[1] as u32,
+                depth_or_array_layers: FIELD_ATLAS_DIMS[2] as u32,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D3,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let field_charts = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("dzog room field charts"),
+            size: (MAX_FIELD_CHARTS * 80) as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let sheet_view = sheet_pack.create_view(&wgpu::TextureViewDescriptor::default());
+        let sheet_cells = SHEET_GRID * SHEET_GRID;
+        let sheet_storage = |label: &str, size: u64| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size,
+                usage: wgpu::BufferUsages::STORAGE
+                    | wgpu::BufferUsages::COPY_DST
+                    | wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: false,
+            })
+        };
+        let sheet_params = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("dzog room sheet params"),
+            size: 144,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let sheet_pos = sheet_storage("dzog room sheet pos", (sheet_cells * 16) as u64);
+        let sheet_vel = sheet_storage("dzog room sheet vel", (sheet_cells * 16) as u64);
+        let sheet_acc = sheet_storage("dzog room sheet acc", (sheet_cells * 16) as u64);
+        let sheet_hole = sheet_storage("dzog room sheet hole", (sheet_cells * 4) as u64);
+        let sheet_damage = sheet_storage("dzog room sheet damage", (sheet_cells * 4) as u64);
+        let sheet_step_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("dzog room sheet step layout"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: false },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: false },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: false },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: false },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::StorageTexture {
+                        access: wgpu::StorageTextureAccess::WriteOnly,
+                        format: wgpu::TextureFormat::Rgba16Float,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 6,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: false },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let sheet_step_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("dzog room sheet step pipeline layout"),
+                bind_group_layouts: &[Some(&sheet_step_layout)],
+                immediate_size: 0,
+            });
+        let sheet_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("dzog room sheet step"),
+            source: wgpu::ShaderSource::Wgsl(SHEET_WGSL.into()),
+        });
+        let sheet_step_acc = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("dzog room sheet acc"),
+            layout: Some(&sheet_step_pipeline_layout),
+            module: &sheet_module,
+            entry_point: Some("sheet_acc"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let sheet_step_integrate =
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some("dzog room sheet integrate"),
+                layout: Some(&sheet_step_pipeline_layout),
+                module: &sheet_module,
+                entry_point: Some("sheet_integrate"),
+                compilation_options: Default::default(),
+                cache: None,
+            });
+        let sheet_step_pack = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("dzog room sheet pack"),
+            layout: Some(&sheet_step_pipeline_layout),
+            module: &sheet_module,
+            entry_point: Some("sheet_pack"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let sheet_step_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("dzog room sheet step bind"),
+            layout: &sheet_step_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: sheet_params.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: sheet_pos.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: sheet_vel.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: sheet_acc.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: sheet_hole.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::TextureView(&sheet_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: sheet_damage.as_entire_binding(),
+                },
+            ],
+        });
+        let gi_view = gi_sample.create_view(&wgpu::TextureViewDescriptor::default());
+        let gi_storage_view = gi_storage.create_view(&wgpu::TextureViewDescriptor::default());
+        let gi_direct_view = gi_direct_sample.create_view(&wgpu::TextureViewDescriptor::default());
+        let gi_albedo_view = gi_albedo_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let gi_support_view = gi_support_mask.create_view(&wgpu::TextureViewDescriptor::default());
+        let gi_brick_index_view =
+            gi_brick_index.create_view(&wgpu::TextureViewDescriptor::default());
+        let optics_view = optics.create_view(&wgpu::TextureViewDescriptor::default());
+        let optics_support_view =
+            optics_support.create_view(&wgpu::TextureViewDescriptor::default());
+        let scatter_view = scatter_sample.create_view(&wgpu::TextureViewDescriptor::default());
+        let scatter_support_view =
+            scatter_support.create_view(&wgpu::TextureViewDescriptor::default());
+        let scatter_storage_view =
+            scatter_storage.create_view(&wgpu::TextureViewDescriptor::default());
+        let local_view = local_sample.create_view(&wgpu::TextureViewDescriptor::default());
+        let local_storage_view = local_storage.create_view(&wgpu::TextureViewDescriptor::default());
+        let field_view = field_sample.create_view(&wgpu::TextureViewDescriptor::default());
+        let field_storage_view = field_storage.create_view(&wgpu::TextureViewDescriptor::default());
+        let field_index_view = field_index.create_view(&wgpu::TextureViewDescriptor::default());
+        let field_gi_direct_view =
+            field_gi_direct.create_view(&wgpu::TextureViewDescriptor::default());
+        let field_gi_direct_sample_view =
+            field_gi_direct_sample.create_view(&wgpu::TextureViewDescriptor::default());
+        let field_gi_storage_view =
+            field_gi_storage.create_view(&wgpu::TextureViewDescriptor::default());
+        let field_gi_view = field_gi_sample.create_view(&wgpu::TextureViewDescriptor::default());
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("dzog room sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+            ..Default::default()
+        });
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("dzog room bind"),
+            layout: &layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: camera.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: lights.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: capsules.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(&gi_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::TextureView(&sheet_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: wgpu::BindingResource::TextureView(&observed_texture_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: wgpu::BindingResource::Sampler(&sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 8,
+                    resource: wgpu::BindingResource::TextureView(&optics_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 9,
+                    resource: spheres.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 10,
+                    resource: wgpu::BindingResource::TextureView(&scatter_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 11,
+                    resource: wgpu::BindingResource::TextureView(&scatter_storage_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 12,
+                    resource: wgpu::BindingResource::TextureView(&local_storage_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 13,
+                    resource: wgpu::BindingResource::TextureView(&local_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 14,
+                    resource: wgpu::BindingResource::TextureView(&terrain_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 15,
+                    resource: wgpu::BindingResource::TextureView(&gi_storage_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 16,
+                    resource: field_charts.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 17,
+                    resource: wgpu::BindingResource::TextureView(&field_storage_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 18,
+                    resource: wgpu::BindingResource::TextureView(&field_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 19,
+                    resource: wgpu::BindingResource::TextureView(&field_index_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 20,
+                    resource: wgpu::BindingResource::TextureView(&field_gi_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 25,
+                    resource: portals.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 26,
+                    resource: wgpu::BindingResource::TextureView(&scatter_support_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 27,
+                    resource: wgpu::BindingResource::TextureView(&optics_support_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 28,
+                    resource: wgpu::BindingResource::TextureView(&gi_brick_index_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 29,
+                    resource: gi_active.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 30,
+                    resource: page_table.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 32,
+                    resource: wgpu::BindingResource::TextureView(&gi_coarse_sample_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 36,
+                    resource: observed_tris.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 37,
+                    resource: observed_nodes.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 38,
+                    resource: wgpu::BindingResource::TextureView(&observed_lightmap_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 39,
+                    resource: wgpu::BindingResource::TextureView(
+                        &caustic_tex.create_view(&wgpu::TextureViewDescriptor::default()),
+                    ),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 40,
+                    resource: caustic_params.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 41,
+                    resource: observed_page_roots.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 45,
+                    resource: synthetic_materials.as_entire_binding(),
+                },
+            ],
+        });
+        let gi_coarse_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("dzog room gi coarse layout"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 33,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::StorageTexture {
+                        access: wgpu::StorageTextureAccess::WriteOnly,
+                        format: wgpu::TextureFormat::Rgba8Unorm,
+                        view_dimension: wgpu::TextureViewDimension::D3,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 36,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 37,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 38,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 41,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let gi_coarse_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("dzog room gi coarse pipeline layout"),
+                bind_group_layouts: &[Some(&gi_coarse_layout)],
+                immediate_size: 0,
+            });
+        let gi_coarse_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("dzog room gi coarse pipeline"),
+            layout: Some(&gi_coarse_pipeline_layout),
+            module: &module,
+            entry_point: Some("gi_coarse_update"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let gi_coarse_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("dzog room gi coarse bind"),
+            layout: &gi_coarse_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: camera.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: lights.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 33,
+                    resource: wgpu::BindingResource::TextureView(&gi_coarse_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 36,
+                    resource: observed_tris.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 37,
+                    resource: observed_nodes.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 38,
+                    resource: wgpu::BindingResource::TextureView(&observed_lightmap_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 41,
+                    resource: observed_page_roots.as_entire_binding(),
+                },
+            ],
+        });
+        let gi_coarse_cascade_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("dzog room gi coarse cascade layout"),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 34,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            view_dimension: wgpu::TextureViewDimension::D3,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 35,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::StorageTexture {
+                            access: wgpu::StorageTextureAccess::WriteOnly,
+                            format: wgpu::TextureFormat::Rgba8Unorm,
+                            view_dimension: wgpu::TextureViewDimension::D3,
+                        },
+                        count: None,
+                    },
+                ],
+            });
+        let gi_coarse_cascade_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("dzog room gi coarse cascade pipeline layout"),
+                bind_group_layouts: &[Some(&gi_coarse_cascade_layout)],
+                immediate_size: 0,
+            });
+        let gi_coarse_cascade_pipeline =
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some("dzog room gi coarse cascade pipeline"),
+                layout: Some(&gi_coarse_cascade_pipeline_layout),
+                module: &module,
+                entry_point: Some("gi_coarse_cascade"),
+                compilation_options: Default::default(),
+                cache: None,
+            });
+        let gi_coarse_cascade_bind_a = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("dzog room gi coarse cascade a"),
+            layout: &gi_coarse_cascade_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: camera.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 34,
+                    resource: wgpu::BindingResource::TextureView(&gi_coarse_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 35,
+                    resource: wgpu::BindingResource::TextureView(&gi_coarse_b_view),
+                },
+            ],
+        });
+        let gi_coarse_cascade_bind_b = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("dzog room gi coarse cascade b"),
+            layout: &gi_coarse_cascade_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: camera.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 34,
+                    resource: wgpu::BindingResource::TextureView(&gi_coarse_b_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 35,
+                    resource: wgpu::BindingResource::TextureView(&gi_coarse_view),
+                },
+            ],
+        });
+        let field_gi_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("dzog room field gi bind"),
+            layout: &field_gi_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: camera.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: lights.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: panels.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: capsules.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(&gi_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::TextureView(&sheet_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: wgpu::BindingResource::TextureView(&observed_texture_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: wgpu::BindingResource::Sampler(&sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 8,
+                    resource: wgpu::BindingResource::TextureView(&optics_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 9,
+                    resource: spheres.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 14,
+                    resource: wgpu::BindingResource::TextureView(&terrain_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 16,
+                    resource: field_charts.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 21,
+                    resource: wgpu::BindingResource::TextureView(&field_gi_direct_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 22,
+                    resource: wgpu::BindingResource::TextureView(&field_gi_storage_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 23,
+                    resource: wgpu::BindingResource::TextureView(&field_gi_direct_sample_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 24,
+                    resource: wgpu::BindingResource::TextureView(&field_gi_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 25,
+                    resource: portals.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 27,
+                    resource: wgpu::BindingResource::TextureView(&optics_support_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 28,
+                    resource: wgpu::BindingResource::TextureView(&gi_brick_index_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 30,
+                    resource: page_table.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 32,
+                    resource: wgpu::BindingResource::TextureView(&gi_coarse_sample_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 36,
+                    resource: observed_tris.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 37,
+                    resource: observed_nodes.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 38,
+                    resource: wgpu::BindingResource::TextureView(&observed_lightmap_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 41,
+                    resource: observed_page_roots.as_entire_binding(),
+                },
+            ],
+        });
+        let gi_cascade_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("dzog room gi cascade bind"),
+            layout: &gi_cascade_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&gi_direct_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&gi_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&gi_storage_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: gi_params.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(&gi_albedo_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::TextureView(&gi_support_view),
+                },
+            ],
+        });
+        let gi_sparse_cascade_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("dzog room sparse gi cascade bind"),
+            layout: &gi_sparse_cascade_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&gi_direct_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&gi_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&gi_storage_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: gi_params.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(&gi_albedo_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::TextureView(&gi_support_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: wgpu::BindingResource::TextureView(&gi_brick_index_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: gi_active.as_entire_binding(),
+                },
+            ],
+        });
+        let shadow_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("dzog room shadow field bind"),
+            layout: &shadow_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: shadow_params.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: capsules.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: extra_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: shadow_visibility.as_entire_binding(),
+                },
+            ],
+        });
+        let mut renderer = Self {
+            device: device.clone(),
+            pipeline,
+            bind_group,
+            extra_bind,
+            extra_buffer,
+            shadow_params,
+            shadow_visibility,
+            shadow_pipeline,
+            shadow_bind,
+            shadow_field_enabled: true,
+            capsules_uploaded_count: 0,
+            capsule_uploads: 0,
+            sheet_bounds,
+            sheet_params,
+            sheet_pos,
+            sheet_vel,
+            sheet_acc,
+            sheet_hole,
+            sheet_damage,
+            sheet_step_acc,
+            sheet_step_integrate,
+            sheet_step_pack,
+            sheet_step_bind,
+            sheet_initialized: false,
+            sheet_packed: false,
+            sheet_steps_total: 0,
+            camera,
+            lights,
+            panels,
+            capsules,
+            spheres,
+            gi_dims,
+            gi_storage,
+            gi_sample,
+            gi_direct_sample,
+            gi_albedo_tex,
+            gi_sparse: sparse,
+            gi_copy_dims: gi_tex_dims,
+            gi_brick_index,
+            gi_active,
+            gi_brick_dims,
+            gi_active_count: 0,
+            gi_coarse_dims,
+            gi_coarse_tex,
+            gi_coarse_b,
+            gi_coarse_sample,
+            gi_coarse_pipeline,
+            gi_coarse_cascade_pipeline,
+            gi_coarse_bind,
+            gi_coarse_cascade_bind_a,
+            gi_coarse_cascade_bind_b,
+            gi_sparse_cascade_pipeline,
+            gi_sparse_cascade_bind,
+            gi_sparse_update_pipeline,
+            terrain_tex,
+            page_table,
+            observed_tris,
+            observed_nodes,
+            observed_lightmaps,
+            observed_triangles: 0,
+            observed_nodes_len: 0,
+            observed_lightmap_count: 0,
+            observed_generation: 0,
+            observed_geometry_generation: 0,
+            observed_validated: None,
+            observed_stale: false,
+            observed_overflow: false,
+            observed_bvh_invalid: false,
+            observed_tri_cap: MAX_OBSERVED_TRIS,
+            observed_node_cap: MAX_OBSERVED_NODES,
+            observed_page_roots,
+            observed_textures,
+            synthetic_materials,
+            observed_texture_hash: 0,
+            observed_texture_count: 0,
+            caustic_tex,
+            caustic_params,
+            gi_support_mask,
+            gi_support_counts: [0; 3],
+            active_light_count: 0,
+            active_lights: Vec::new(),
+            active_capsule_count: 0,
+            section_templates: 0,
+            section_instances: 0,
+            section_dropped: 0,
+            materials_dropped: 0,
+            dynamic_stability: SectionStability::Stable,
+            support_mask_hash: 0,
+            terrain_uploaded: false,
+            gi_brick_table: Vec::new(),
+            gi_brick_stats: GiBrickStats::default(),
+            gi_pipeline,
+            gi_params,
+            portals,
+            gi_cascade_pipeline,
+            gi_cascade_bind,
+            gi_bounces: 0,
+            gi_period: 1,
+            gi_frame: 0,
+            gi_initialized: false,
+            gi_updates: 0,
+            gi_dirty_bricks: 0,
+            gi_update_cursor: 0,
+            gi_update_batch: 0,
+            gi_last_lights: Vec::new(),
+            gi_last_bricks: 0,
+            field_chart_count: 0,
+            optics,
+            optics_support,
+            optics_dims,
+            medium_active: false,
+            medium_bounds: ([0.0; 3], [0.0; 3], [0; 3]),
+            medium_bricks: Vec::new(),
+            medium_was_full: false,
+            optical_scale: OPTICAL_SCALE,
+            scatter_dims,
+            scatter_storage,
+            scatter_sample,
+            scatter_support,
+            scatter_pipeline,
+            local_dims,
+            local_storage,
+            local_sample,
+            local_pipeline,
+            field_charts,
+            field_storage,
+            field_sample,
+            field_index,
+            field_pipeline,
+            field_gi_direct,
+            field_gi_direct_sample,
+            field_gi_storage,
+            field_gi_sample,
+            field_gi_bind,
+            field_gi_direct_pipeline,
+            field_gi_cascade_pipeline,
+            fxaa_pipeline,
+            fxaa_layout,
+            fxaa_sampler,
+            scene_color: None,
+            scene_view: None,
+            provenance: None,
+            provenance_view: None,
+            fxaa_uniform,
+            fxaa_bind: None,
+            scene_size: [0, 0],
+            sheet_pack,
+            format,
+        };
+        let default_scene = RoomScene {
+            observed: None,
+            camera: RoomCamera {
+                position: [0.0, 1.7, 2.0],
+                yaw: 0.0,
+                pitch: 0.0,
+                fov_deg: 70.0,
+            },
+            room_min: [-8.0, 0.0, -2.0],
+            room_max: [8.0, 5.0, 20.0],
+            lights: Vec::new(),
+            panels: Vec::new(),
+            optics: None,
+            scatter: None,
+            local_scatter: None,
+            field_charts: Vec::new(),
+            options: RoomOptions::default(),
+            spheres: Vec::new(),
+            sheet: None,
+            capsules: Vec::new(),
+            side_room: None,
+            portal: None,
+            sectors: Vec::new(),
+            portals: Vec::new(),
+            sky: None,
+            terrain: None,
+            page_snapshot: None,
+        };
+        renderer.update(queue, &default_scene)?;
+        Ok(renderer)
+    }
+
+    /// Lower the observed upload caps for an overflow fallback fixture. The
+    /// product caps are the module constants.
+    pub fn set_observed_caps(&mut self, triangles: usize, nodes: usize) {
+        self.observed_tri_cap = triangles.max(1);
+        self.observed_node_cap = nodes.max(1);
+    }
+
+    /// Recompute global GI every `period` frames. The field texture persists
+    /// between updates; this is temporal field reuse, not a second pipeline.
+    pub fn set_gi_period(&mut self, period: u32) {
+        self.gi_period = period.max(1);
+    }
+
+    /// Camera shadow-field toggle for A/B against the structural ray path.
+    pub fn set_shadow_field(&mut self, enabled: bool) {
+        self.shadow_field_enabled = enabled;
+        self.gi_initialized = false;
+    }
+
+    pub fn gi_period(&self) -> u32 {
+        self.gi_period
+    }
+
+    /// Derived cascade passes for the last frame (diagnostic).
+    pub fn gi_bounces(&self) -> u32 {
+        self.gi_bounces
+    }
+
+    /// Number of GI dispatches since construction (diagnostic).
+    pub fn gi_updates(&self) -> u64 {
+        self.gi_updates
+    }
+
+    /// Bricks marked dirty in the last frame (diagnostic).
+    pub fn gi_dirty_bricks(&self) -> usize {
+        self.gi_dirty_bricks
+    }
+
+    pub fn format(&self) -> wgpu::TextureFormat {
+        self.format
+    }
+
+    /// Per-pixel provenance target: `r` field bit, `g` stale bit, `b` local-GI
+    /// coverage, `a` local-GI correction (diagnostic lens).
+    pub fn provenance_texture(&self) -> Option<&wgpu::Texture> {
+        self.provenance.as_ref()
+    }
+
+    /// Support counts as `[free, aperture, wall]` for the current scene.
+    /// True when the last update selected a medium section (frame or scene).
+    pub fn medium_active(&self) -> bool {
+        self.medium_active
+    }
+
+    /// Templates and frame instances in the one section table.
+    pub fn section_counts(&self) -> (usize, usize) {
+        (self.section_templates, self.section_instances)
+    }
+
+    /// Section records dropped by the residency pool this frame.
+    pub fn section_dropped(&self) -> usize {
+        self.section_dropped
+    }
+
+    /// Synthetic material slots evicted by the material residency pool.
+    pub fn materials_dropped(&self) -> usize {
+        self.materials_dropped
+    }
+
+    /// Active lights in the frame's streaming pool.
+    pub fn light_count(&self) -> usize {
+        self.active_light_count
+    }
+
+    /// Capsule-buffer uploads performed; a frozen section avoids these.
+    pub fn capsule_uploads(&self) -> u64 {
+        self.capsule_uploads
+    }
+
+    /// Field-clock sheet steps executed by the GPU section.
+    pub fn sheet_steps_total(&self) -> u64 {
+        self.sheet_steps_total
+    }
+
+    /// Whether the dynamic section is updating or frozen at its last pose.
+    pub fn dynamic_stability(&self) -> SectionStability {
+        self.dynamic_stability
+    }
+
+    pub fn gi_support_counts(&self) -> [usize; 3] {
+        self.gi_support_counts
+    }
+
+    /// Active GI brick table and its memory model.
+    pub fn gi_brick_stats(&self) -> GiBrickStats {
+        self.gi_brick_stats
+    }
+
+    /// Compacted active GI brick coordinates.
+    pub fn gi_brick_table(&self) -> &[[u32; 3]] {
+        &self.gi_brick_table
+    }
+
+    /// Approximate GI path memory, excluding the shared support/scatter/optics.
+    /// Offline reference readback of the sparse GI atlas. Diagnostic only.
+    pub fn read_gi(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        room_min: [f32; 3],
+        room_max: [f32; 3],
+    ) -> Result<GiReadback, String> {
+        let dims = self.gi_copy_dims;
+        let stride = (dims[0] * 4).div_ceil(256) * 256;
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("dzog room gi readback"),
+            size: (stride * dims[1] * dims[2]) as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("dzog room gi readback copy"),
+        });
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.gi_storage,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(stride as u32),
+                    rows_per_image: Some(dims[1] as u32),
+                },
+            },
+            wgpu::Extent3d {
+                width: dims[0] as u32,
+                height: dims[1] as u32,
+                depth_or_array_layers: dims[2] as u32,
+            },
+        );
+        queue.submit(Some(encoder.finish()));
+        let slice = buffer.slice(..);
+        slice.map_async(wgpu::MapMode::Read, |_| {});
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|error| format!("GI poll failed: {error}"))?;
+        let mapped = slice
+            .get_mapped_range()
+            .map_err(|error| format!("GI map failed: {error}"))?;
+        let atlas = mapped.to_vec();
+        drop(mapped);
+        buffer.unmap();
+        let (brick_dims, brick_index) = build_gi_brick_index(&self.gi_brick_table, self.gi_dims);
+        Ok(GiReadback {
+            dims: self.gi_dims,
+            room_min,
+            room_max,
+            scale: GI_SCALE,
+            atlas,
+            atlas_dims: dims,
+            atlas_stride: stride,
+            sparse: self.gi_sparse,
+            brick_dims,
+            brick_index,
+        })
+    }
+
+    /// Read back the 32x16x32 dynamic shadow field for parity tests.
+    pub fn read_shadow_field(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> Result<Vec<u32>, String> {
+        let count = SHADOW_DIMS[0] * SHADOW_DIMS[1] * SHADOW_DIMS[2];
+        let readback = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("dzog room shadow readback"),
+            size: u64::from(count * 4),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("dzog room shadow readback"),
+        });
+        encoder.copy_buffer_to_buffer(
+            &self.shadow_visibility,
+            0,
+            &readback,
+            0,
+            u64::from(count * 4),
+        );
+        queue.submit(Some(encoder.finish()));
+        let slice = readback.slice(..);
+        slice.map_async(wgpu::MapMode::Read, |_| {});
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|error| format!("GPU poll failed: {error}"))?;
+        let mapped = slice
+            .get_mapped_range()
+            .map_err(|error| format!("GPU map failed: {error}"))?;
+        let values = mapped
+            .chunks_exact(4)
+            .map(|chunk| u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
+            .collect();
+        Ok(values)
+    }
+
+    pub fn gi_memory_bytes(&self) -> usize {
+        let support = self.gi_dims.iter().product::<usize>() * 4;
+        if self.gi_sparse {
+            GI_ATLAS_DIMS.iter().product::<usize>() * 4 * 4
+                + self.gi_brick_dims.iter().product::<usize>() * 2
+                + MAX_GI_BRICKS * 16
+                + support
+        } else {
+            self.gi_dims.iter().product::<usize>() * 4 * 4 + support
+        }
+    }
+
+    pub fn is_sparse(&self) -> bool {
+        self.gi_sparse
+    }
+
+    /// Fixed two-layer terrain clipmap memory.
+    pub fn terrain_memory_bytes(&self) -> usize {
+        TERRAIN_DIMS[0] * TERRAIN_DIMS[1] * 16 * 2
+    }
+
+    pub fn update(&mut self, queue: &wgpu::Queue, scene: &RoomScene) -> Result<(), String> {
+        self.update_inner(queue, scene, None)
+    }
+
+    /// Consume the one active set prepared by `FieldScene`; the renderer does
+    /// not rebuild a second support, brick table, or chart selection.
+    pub fn update_with_frame(
+        &mut self,
+        queue: &wgpu::Queue,
+        scene: &RoomScene,
+        frame: &PreparedFrame,
+    ) -> Result<(), String> {
+        self.update_inner(queue, scene, Some(frame))
+    }
+
+    fn update_inner(
+        &mut self,
+        queue: &wgpu::Queue,
+        scene: &RoomScene,
+        frame: Option<&PreparedFrame>,
+    ) -> Result<(), String> {
+        let overflow = scene.observed.as_ref().is_some_and(|observed| {
+            observed.triangles.len() > self.observed_tri_cap
+                || observed.nodes.len() > self.observed_node_cap
+                || observed.lightmaps.len() > MAX_OBSERVED_LIGHTMAPS
+        });
+        let bvh_invalid = scene.observed.as_ref().is_some_and(|observed| {
+            if observed.triangles.is_empty() {
+                return false;
+            }
+            observed.nodes.is_empty()
+                || observed
+                    .page_roots
+                    .iter()
+                    .any(|root| *root as usize >= observed.nodes.len())
+                || observed
+                    .page_tri_base
+                    .iter()
+                    .any(|base| *base as usize >= observed.triangles.len())
+        });
+        self.observed_overflow = overflow;
+        self.observed_bvh_invalid = bvh_invalid;
+        let active_lights: &[RoomLight] = match frame {
+            Some(frame) if frame.lights_active => &frame.lights,
+            _ => &scene.lights[..scene.lights.len().min(MAX_LIGHTS)],
+        };
+        self.active_light_count = active_lights.len();
+        self.active_lights = active_lights.to_vec();
+        // The frame's medium section wins; `scene.optics` is the compatibility
+        // path for callers that do not yet publish a frame section.
+        let medium_section = frame.and_then(|frame| frame.medium.as_ref());
+        let medium = medium_section.map(|section| section.grid.as_ref());
+        let optics = medium.or(scene.optics.as_ref());
+        self.medium_active = optics.is_some();
+        self.medium_bounds = optics
+            .map(|optics| (optics.min, optics.max, optics.dims))
+            .unwrap_or(([0.0; 3], [0.0; 3], [0; 3]));
+        // `RoomScene.capsules` is authoring input for the static complex; the
+        // render path only reads the frame's dynamic section.
+        if frame.is_none() && !scene.capsules.is_empty() {
+            return Err(
+                "scene capsules are authoring-only; project them into a complex and set the frame's dynamic section"
+                    .into(),
+            );
+        }
+        let active_capsules: &[Capsule] = frame
+            .and_then(|frame| frame.dynamic.as_ref())
+            .map(|section| section.capsules.as_slice())
+            .unwrap_or(&[]);
+        self.active_capsule_count = active_capsules.len();
+        if active_capsules.len() > MAX_CAPSULES {
+            return Err(format!(
+                "dynamic capsules {} exceed {}",
+                active_capsules.len(),
+                MAX_CAPSULES
+            ));
+        }
+        for capsule in active_capsules {
+            if !capsule
+                .a
+                .iter()
+                .chain(&capsule.b)
+                .chain(std::iter::once(&capsule.radius))
+                .all(|value| value.is_finite())
+                || capsule.radius <= 0.0
+            {
+                return Err("dynamic capsule is invalid".into());
+            }
+        }
+        let observed_generation = scene
+            .observed
+            .as_ref()
+            .map(|observed| observed.geometry_generation);
+        if overflow || bvh_invalid {
+            scene.validate_without_observed()?;
+        } else if self.observed_validated == observed_generation {
+            scene.validate_without_observed()?;
+        } else {
+            scene.validate()?;
+            self.observed_validated = observed_generation;
+        }
+        if let Some(optics) = optics
+            && optics.dims != self.optics_dims
+        {
+            return Err("scene optical dims disagree with the renderer".into());
+        }
+        if let Some(scatter) = &scene.scatter {
+            scatter.validate()?;
+        }
+        if let Some(snapshot) = &scene.page_snapshot
+            && (!snapshot.page_size.is_finite() || snapshot.page_size <= 0.0)
+        {
+            return Err("page snapshot size must be positive".into());
+        }
+        if let Some(local) = &scene.local_scatter
+            && (!local
+                .min
+                .iter()
+                .chain(local.max.iter())
+                .all(|value| value.is_finite())
+                || (0..3).any(|axis| local.min[axis] >= local.max[axis]))
+        {
+            return Err("local scatter bounds are invalid".into());
+        }
+        let source_limit = if scene.lights.len() >= 32 {
+            u32::MAX
+        } else {
+            (1u32 << scene.lights.len()) - 1
+        };
+        for chart in &scene.field_charts {
+            if !chart
+                .min
+                .iter()
+                .chain(chart.max.iter())
+                .all(|value| value.is_finite())
+                || (0..3).any(|axis| chart.min[axis] > chart.max[axis])
+                || chart.sources & !source_limit != 0
+                || !chart.priority.is_finite()
+                || !chart.medium_density.is_finite()
+                || chart.medium_density < 0.0
+                || !chart.medium_radius.is_finite()
+                || chart.medium_radius <= 0.0
+                || !chart.medium_albedo.iter().all(|value| value.is_finite())
+                || !chart.gi_albedo.is_finite()
+                || !(0.0..=1.0).contains(&chart.gi_albedo)
+            {
+                return Err("field chart is invalid".into());
+            }
+        }
+        let selected = frame
+            .map(|frame| frame.active.charts.clone())
+            .unwrap_or_else(|| field_chart_order(&scene.field_charts));
+        self.field_chart_count = selected.len();
+        let page_snapshot = frame
+            .map(|frame| &frame.page_snapshot)
+            .or(scene.page_snapshot.as_ref());
+        let gi_albedo_dense = build_gi_albedo(
+            &scene.field_charts,
+            &selected,
+            scene.room_min,
+            scene.room_max,
+            self.gi_dims,
+            scene.options.gi_albedo.clamp(0.0, 0.999),
+        );
+        let (support_bytes, support_counts) = if let Some(frame) = frame {
+            (frame.support.clone(), frame.support_counts)
+        } else {
+            build_gi_support(SupportSpec {
+                room_min: scene.room_min,
+                room_max: scene.room_max,
+                sectors: &scene.sectors,
+                portals: &scene.portals,
+                side_room: scene.side_room,
+                legacy_portal: scene.portal,
+                dims: self.gi_dims,
+                enabled: scene.options.gi_support,
+                aperture: scene.options.gi_aperture,
+            })
+        };
+        self.gi_support_counts = support_counts;
+        let (brick_table, brick_stats) = if let Some(frame) = frame {
+            (frame.active.bricks.clone(), frame.brick_stats)
+        } else {
+            build_gi_brick_table(&support_bytes, self.gi_dims)
+        };
+        // The page set is the residency projection. Unknown pages are not
+        // evidence; their bricks are excluded from the sparse atlas. Resident
+        // and Stale pages remain addressable; Stale is labelled per pixel.
+        let (brick_table, brick_stats) = if frame.is_none() {
+            if let Some(snapshot) = page_snapshot {
+                let table = filter_gi_bricks_by_pages(
+                    brick_table,
+                    self.gi_dims,
+                    scene.room_min,
+                    scene.room_max,
+                    snapshot,
+                );
+                let mut stats = brick_stats;
+                stats.active_bricks = table.len();
+                stats.active_probes = table.len() * GI_BRICK_DIMS.iter().product::<usize>();
+                stats.sparse_bytes =
+                    stats.active_probes * 4 * 4 + stats.total_bricks * 4 + stats.active_bricks * 12;
+                (table, stats)
+            } else {
+                (brick_table, brick_stats)
+            }
+        } else {
+            (brick_table, brick_stats)
+        };
+        // The atlas is a bounded page: only resident active bricks are
+        // addressed. A level that overflows the page budget is reported by
+        // `gi_brick_stats`; its nonresident bricks read as zero until T3.22
+        // residency selects and streams pages.
+        let resident = brick_table.len().min(MAX_GI_BRICKS);
+        self.gi_brick_table = brick_table[..resident].to_vec();
+        self.gi_brick_stats = brick_stats;
+        let (brick_dims, brick_index) = build_gi_brick_index(&self.gi_brick_table, self.gi_dims);
+        self.gi_brick_dims = brick_dims;
+        self.gi_active_count = resident;
+        let albedo_bytes = if self.gi_sparse {
+            compact_gi_albedo(&gi_albedo_dense, &self.gi_brick_table, self.gi_dims)
+        } else {
+            gi_albedo_dense
+        };
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.gi_albedo_tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &albedo_bytes,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(self.gi_copy_dims[0] as u32),
+                rows_per_image: Some(self.gi_copy_dims[1] as u32),
+            },
+            wgpu::Extent3d {
+                width: self.gi_copy_dims[0] as u32,
+                height: self.gi_copy_dims[1] as u32,
+                depth_or_array_layers: self.gi_copy_dims[2] as u32,
+            },
+        );
+        if self.gi_sparse {
+            let index_bytes: Vec<u8> = brick_index.iter().flat_map(|v| v.to_le_bytes()).collect();
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &self.gi_brick_index,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &index_bytes,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(self.gi_brick_dims[0] as u32 * 2),
+                    rows_per_image: Some(self.gi_brick_dims[1] as u32),
+                },
+                wgpu::Extent3d {
+                    width: self.gi_brick_dims[0] as u32,
+                    height: self.gi_brick_dims[1] as u32,
+                    depth_or_array_layers: self.gi_brick_dims[2] as u32,
+                },
+            );
+            let mut active: Vec<u8> = Vec::with_capacity(MAX_GI_BRICKS * 16);
+            for brick in &self.gi_brick_table {
+                for value in [brick[0], brick[1], brick[2], 0] {
+                    active.extend_from_slice(&value.to_le_bytes());
+                }
+            }
+            active.resize(MAX_GI_BRICKS * 16, 0);
+            queue.write_buffer(&self.gi_active, 0, &active);
+        }
+        let mut support_hash = 1469598103934665603u64;
+        for value in &support_bytes {
+            support_hash ^= u64::from(*value);
+            support_hash = support_hash.wrapping_mul(1099511628211);
+        }
+        for value in self.gi_dims {
+            support_hash ^= value as u64;
+            support_hash = support_hash.wrapping_mul(1099511628211);
+        }
+        if support_hash != self.support_mask_hash {
+            let support_mask = build_gi_support_mask(&support_bytes, self.gi_dims);
+            let mask_bytes: Vec<u8> = support_mask
+                .iter()
+                .flat_map(|value| value.to_le_bytes())
+                .collect();
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &self.gi_support_mask,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &mask_bytes,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(self.gi_dims[0] as u32 * 4),
+                    rows_per_image: Some(self.gi_dims[1] as u32),
+                },
+                wgpu::Extent3d {
+                    width: self.gi_dims[0] as u32,
+                    height: self.gi_dims[1] as u32,
+                    depth_or_array_layers: self.gi_dims[2] as u32,
+                },
+            );
+            self.support_mask_hash = support_hash;
+        }
+        let (scatter_support_bytes, _) = build_gi_support(SupportSpec {
+            room_min: scene.room_min,
+            room_max: scene.room_max,
+            sectors: &scene.sectors,
+            portals: &scene.portals,
+            side_room: scene.side_room,
+            legacy_portal: scene.portal,
+            dims: self.scatter_dims,
+            enabled: scene.options.gi_support,
+            aperture: scene.options.gi_aperture,
+        });
+        let (optics_support_bytes, _) = build_gi_support(SupportSpec {
+            room_min: scene.room_min,
+            room_max: scene.room_max,
+            sectors: &scene.sectors,
+            portals: &scene.portals,
+            side_room: scene.side_room,
+            legacy_portal: scene.portal,
+            dims: self.optics_dims,
+            enabled: scene.options.gi_support,
+            aperture: scene.options.gi_aperture,
+        });
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.optics_support,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &optics_support_bytes,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(self.optics_dims[0] as u32),
+                rows_per_image: Some(self.optics_dims[1] as u32),
+            },
+            wgpu::Extent3d {
+                width: self.optics_dims[0] as u32,
+                height: self.optics_dims[1] as u32,
+                depth_or_array_layers: self.optics_dims[2] as u32,
+            },
+        );
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.scatter_support,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &scatter_support_bytes,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(self.scatter_dims[0] as u32),
+                rows_per_image: Some(self.scatter_dims[1] as u32),
+            },
+            wgpu::Extent3d {
+                width: self.scatter_dims[0] as u32,
+                height: self.scatter_dims[1] as u32,
+                depth_or_array_layers: self.scatter_dims[2] as u32,
+            },
+        );
+        for sphere in &scene.spheres {
+            sphere.validate()?;
+        }
+        for light in &scene.lights {
+            if !light.radius.is_finite() || light.radius < 0.0 {
+                return Err("light radius is invalid".into());
+            }
+        }
+        if scene.panels.len() > MAX_PANELS
+            || active_capsules.len() > MAX_CAPSULES
+            || scene.spheres.len() > MAX_SPHERES
+        {
+            return Err("scene exceeds renderer array limits".into());
+        }
+        if active_lights.len() > MAX_LIGHTS {
+            return Err(format!(
+                "active lights {} exceed the streaming pool {MAX_LIGHTS}",
+                active_lights.len()
+            ));
+        }
+        let mut light_bytes = vec![0u8; MAX_LIGHTS * 64];
+        for (index, light) in active_lights.iter().enumerate() {
+            let offset = index * 64;
+            write_vec4(
+                &mut light_bytes[offset..offset + 16],
+                [
+                    light.position[0],
+                    light.position[1],
+                    light.position[2],
+                    light.radius,
+                ],
+            );
+            write_vec4(
+                &mut light_bytes[offset + 16..offset + 32],
+                [
+                    light.color[0],
+                    light.color[1],
+                    light.color[2],
+                    light.intensity,
+                ],
+            );
+            write_vec4(
+                &mut light_bytes[offset + 32..offset + 48],
+                [
+                    light.direction[0],
+                    light.direction[1],
+                    light.direction[2],
+                    light.outer_cos,
+                ],
+            );
+            write_vec4(
+                &mut light_bytes[offset + 48..offset + 64],
+                [
+                    light.inner_cos,
+                    if light.shadows { 1.0 } else { 0.0 },
+                    if light.caustics { 1.0 } else { 0.0 },
+                    light.room as f32,
+                ],
+            );
+        }
+        queue.write_buffer(&self.lights, 0, &light_bytes);
+
+        let mut panel_bytes = vec![0u8; MAX_PANELS * 64];
+        for (index, panel) in scene.panels.iter().enumerate() {
+            let offset = index * 64;
+            let kind = match panel.kind {
+                PanelKind::Wood => 0.0,
+                PanelKind::Cloth => 1.0,
+                PanelKind::Plain => 2.0,
+                PanelKind::Brick => 3.0,
+            };
+            write_vec4(
+                &mut panel_bytes[offset..offset + 16],
+                [panel.min[0], panel.min[1], panel.min[2], kind],
+            );
+            write_vec4(
+                &mut panel_bytes[offset + 16..offset + 32],
+                [panel.max[0], panel.max[1], panel.max[2], panel.bullseye],
+            );
+            write_vec4(
+                &mut panel_bytes[offset + 32..offset + 48],
+                [panel.base[0], panel.base[1], panel.base[2], 0.0],
+            );
+            write_vec4(
+                &mut panel_bytes[offset + 48..offset + 64],
+                [panel.accent[0], panel.accent[1], panel.accent[2], 0.0],
+            );
+        }
+        queue.write_buffer(&self.panels, 0, &panel_bytes);
+
+        // A frozen dynamic section keeps its implicit representation in the
+        // capsule buffer. Skip the write while the same active set is frozen;
+        // a wake or a changed count uploads again.
+        let frozen = frame
+            .and_then(|frame| frame.dynamic.as_ref())
+            .is_some_and(|section| section.stability == SectionStability::Stable);
+        if !frozen || self.capsules_uploaded_count != active_capsules.len() {
+            let mut capsule_bytes = vec![0u8; MAX_CAPSULES * 48];
+            for (index, capsule) in active_capsules.iter().enumerate() {
+                let offset = index * 48;
+                write_vec4(
+                    &mut capsule_bytes[offset..offset + 16],
+                    [capsule.a[0], capsule.a[1], capsule.a[2], capsule.radius],
+                );
+                write_vec4(
+                    &mut capsule_bytes[offset + 16..offset + 32],
+                    [capsule.b[0], capsule.b[1], capsule.b[2], 0.0],
+                );
+                write_vec4(
+                    &mut capsule_bytes[offset + 32..offset + 48],
+                    [capsule.color[0], capsule.color[1], capsule.color[2], 0.0],
+                );
+            }
+            queue.write_buffer(&self.capsules, 0, &capsule_bytes);
+            self.capsules_uploaded_count = active_capsules.len();
+            self.capsule_uploads = self.capsule_uploads.wrapping_add(1);
+        }
+
+        let mut sphere_bytes = vec![0u8; MAX_SPHERES * 96];
+        for (index, sphere) in scene.spheres.iter().enumerate() {
+            let offset = index * 96;
+            write_vec4(
+                &mut sphere_bytes[offset..offset + 16],
+                [
+                    sphere.center[0],
+                    sphere.center[1],
+                    sphere.center[2],
+                    sphere.radius,
+                ],
+            );
+            write_vec4(
+                &mut sphere_bytes[offset + 16..offset + 32],
+                [
+                    sphere.material.albedo[0],
+                    sphere.material.albedo[1],
+                    sphere.material.albedo[2],
+                    sphere.material.emission,
+                ],
+            );
+            write_vec4(
+                &mut sphere_bytes[offset + 32..offset + 48],
+                [
+                    sphere.material.transmission,
+                    sphere.material.ior,
+                    sphere.material.density,
+                    sphere.material.metallic,
+                ],
+            );
+            write_vec4(
+                &mut sphere_bytes[offset + 48..offset + 64],
+                [
+                    sphere.material.absorption[0],
+                    sphere.material.absorption[1],
+                    sphere.material.absorption[2],
+                    sphere.material.roughness,
+                ],
+            );
+            let (detail, axis, enabled) = match sphere.surface {
+                Some(detail) => (
+                    [detail.amplitude, detail.frequency, detail.phase],
+                    detail.axis,
+                    1.0,
+                ),
+                None => ([0.0; 3], [0.0; 3], 0.0),
+            };
+            write_vec4(
+                &mut sphere_bytes[offset + 64..offset + 80],
+                [detail[0], detail[1], detail[2], enabled],
+            );
+            write_vec4(
+                &mut sphere_bytes[offset + 80..offset + 96],
+                [axis[0], axis[1], axis[2], 0.0],
+            );
+        }
+        queue.write_buffer(&self.spheres, 0, &sphere_bytes);
+
+        let mut field_bytes = vec![0u8; MAX_FIELD_CHARTS * 80];
+        for (index, &chart_index) in selected.iter().enumerate() {
+            let chart = &scene.field_charts[chart_index];
+            let offset = index * 80;
+            write_vec4(
+                &mut field_bytes[offset..offset + 16],
+                [chart.min[0], chart.min[1], chart.min[2], 0.0],
+            );
+            write_vec4(
+                &mut field_bytes[offset + 16..offset + 32],
+                [chart.max[0], chart.max[1], chart.max[2], 0.0],
+            );
+            field_bytes[offset + 32..offset + 36].copy_from_slice(&chart.sources.to_le_bytes());
+            field_bytes[offset + 36..offset + 40].copy_from_slice(&chart.priority.to_le_bytes());
+            write_vec4(
+                &mut field_bytes[offset + 48..offset + 64],
+                [
+                    chart.medium_density,
+                    chart.medium_radius,
+                    chart.medium_albedo[0],
+                    chart.medium_albedo[1],
+                ],
+            );
+            write_vec4(
+                &mut field_bytes[offset + 64..offset + 80],
+                [
+                    chart.medium_albedo[2],
+                    chart.gi_albedo,
+                    FIELD_SCATTER_SCALE,
+                    0.0,
+                ],
+            );
+        }
+        queue.write_buffer(&self.field_charts, 0, &field_bytes);
+
+        let field_index_bytes = build_field_index(
+            &scene.field_charts,
+            &selected,
+            scene.room_min,
+            scene.room_max,
+        );
+        let index_dims = FIELD_INDEX_DIMS;
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.field_index,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &field_index_bytes,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(index_dims[0] as u32 * 2),
+                rows_per_image: Some(index_dims[1] as u32),
+            },
+            wgpu::Extent3d {
+                width: index_dims[0] as u32,
+                height: index_dims[1] as u32,
+                depth_or_array_layers: index_dims[2] as u32,
+            },
+        );
+
+        let write_brick =
+            |texture: &wgpu::Texture, start: [usize; 3], end: [usize; 3], bytes: &[u8]| {
+                let extent = [end[0] - start[0], end[1] - start[1], end[2] - start[2]];
+                queue.write_texture(
+                    wgpu::TexelCopyTextureInfo {
+                        texture,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d {
+                            x: start[0] as u32,
+                            y: start[1] as u32,
+                            z: start[2] as u32,
+                        },
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    bytes,
+                    wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some((extent[0] * 4) as u32),
+                        rows_per_image: Some(extent[1] as u32),
+                    },
+                    wgpu::Extent3d {
+                        width: extent[0] as u32,
+                        height: extent[1] as u32,
+                        depth_or_array_layers: extent[2] as u32,
+                    },
+                );
+            };
+        let zero_brick = |start: [usize; 3], end: [usize; 3]| {
+            vec![0u8; (end[0] - start[0]) * (end[1] - start[1]) * (end[2] - start[2]) * 4]
+        };
+        if let Some(section) = medium_section {
+            let scale = section
+                .grid
+                .sigma
+                .iter()
+                .flat_map(|value| value.iter())
+                .fold(OPTICAL_SCALE, |scale, value| scale.max(*value));
+            self.optical_scale = scale;
+            // A full legacy upload may have left cells outside the new bricks.
+            if self.medium_was_full {
+                let zeros = vec![0u8; self.optics_dims.iter().product::<usize>() * 4];
+                queue.write_texture(
+                    wgpu::TexelCopyTextureInfo {
+                        texture: &self.optics,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d::ZERO,
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    &zeros,
+                    wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some((self.optics_dims[0] * 4) as u32),
+                        rows_per_image: Some(self.optics_dims[1] as u32),
+                    },
+                    wgpu::Extent3d {
+                        width: self.optics_dims[0] as u32,
+                        height: self.optics_dims[1] as u32,
+                        depth_or_array_layers: self.optics_dims[2] as u32,
+                    },
+                );
+                self.medium_was_full = false;
+            }
+            for brick in self.medium_bricks.iter() {
+                let changed = section
+                    .bricks
+                    .iter()
+                    .find(|next| next.key == brick.key)
+                    .is_none_or(|next| next.start != brick.start || next.end != brick.end);
+                if changed {
+                    let zeros = zero_brick(brick.start, brick.end);
+                    write_brick(&self.optics, brick.start, brick.end, &zeros);
+                }
+            }
+            for brick in &section.bricks {
+                let bytes = section.grid.brick_bytes(scale, brick.start, brick.end)?;
+                write_brick(&self.optics, brick.start, brick.end, &bytes);
+            }
+            self.medium_bricks = section.bricks.clone();
+        } else if let Some(optics) = optics {
+            for brick in &self.medium_bricks {
+                let zeros = zero_brick(brick.start, brick.end);
+                write_brick(&self.optics, brick.start, brick.end, &zeros);
+            }
+            self.medium_bricks.clear();
+            self.medium_was_full = true;
+            let scale = optics
+                .sigma
+                .iter()
+                .flat_map(|value| value.iter())
+                .fold(OPTICAL_SCALE, |scale, value| scale.max(*value));
+            self.optical_scale = scale;
+            let bytes = optics.bytes(scale)?;
+            let expected = self.optics_dims[0] * self.optics_dims[1] * self.optics_dims[2] * 4;
+            if bytes.len() != expected {
+                return Err("optical field byte length is invalid".into());
+            }
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &self.optics,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &bytes,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some((self.optics_dims[0] * 4) as u32),
+                    rows_per_image: Some(self.optics_dims[1] as u32),
+                },
+                wgpu::Extent3d {
+                    width: self.optics_dims[0] as u32,
+                    height: self.optics_dims[1] as u32,
+                    depth_or_array_layers: self.optics_dims[2] as u32,
+                },
+            );
+        }
+        if scene.terrain.is_some() || !self.terrain_uploaded {
+            let layer_floats = TERRAIN_DIMS[0] * TERRAIN_DIMS[1] * 4;
+            let mut terrain_data = vec![0f32; layer_floats * 2];
+            if let Some(terrain) = &scene.terrain {
+                for (layer, data) in [Some(&terrain.far), terrain.near.as_ref()]
+                    .into_iter()
+                    .enumerate()
+                    .filter_map(|(index, layer)| layer.map(|layer| (index, layer)))
+                {
+                    if data.dims != TERRAIN_DIMS {
+                        return Err("terrain dims disagree with the renderer".into());
+                    }
+                    if data.heights.len() != TERRAIN_DIMS[0] * TERRAIN_DIMS[1] {
+                        return Err("terrain height count is invalid".into());
+                    }
+                    let base = layer * layer_floats;
+                    for (index, height) in data.heights.iter().enumerate() {
+                        terrain_data[base + index * 4] = *height;
+                    }
+                }
+            }
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &self.terrain_tex,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                bytemuck::cast_slice(&terrain_data),
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(TERRAIN_DIMS[0] as u32 * 16),
+                    rows_per_image: Some(TERRAIN_DIMS[1] as u32),
+                },
+                wgpu::Extent3d {
+                    width: TERRAIN_DIMS[0] as u32,
+                    height: TERRAIN_DIMS[1] as u32,
+                    depth_or_array_layers: 2,
+                },
+            );
+            self.terrain_uploaded = true;
+        }
+        let mut page_bytes = vec![0u8; PAGE_TABLE_BYTES];
+        let page_frame = frame
+            .map(|frame| frame.frame)
+            .unwrap_or_else(crate::pages::FieldFrame::default);
+        for (axis, value) in page_frame.origin.iter().enumerate() {
+            page_bytes[16 + axis * 4..16 + axis * 4 + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        page_bytes[28..32].copy_from_slice(&page_frame.scale.to_le_bytes());
+        if let Some(snapshot) = page_snapshot {
+            let count = snapshot.pages.len().min(MAX_PAGE_RECORDS);
+            page_bytes[0..4].copy_from_slice(&snapshot.page_size.to_le_bytes());
+            page_bytes[4..8].copy_from_slice(&(count as u32).to_le_bytes());
+            for (index, (key, state, _)) in snapshot.pages.iter().take(count).enumerate() {
+                let offset = 32 + index * 32;
+                for (axis, value) in key.iter().enumerate() {
+                    page_bytes[offset + axis * 4..offset + axis * 4 + 4]
+                        .copy_from_slice(&value.to_le_bytes());
+                }
+                page_bytes[offset + 16..offset + 20].copy_from_slice(&state.code().to_le_bytes());
+            }
+        }
+        let shadow_light = if self.shadow_field_enabled {
+            active_lights
+                .iter()
+                .enumerate()
+                .filter(|(_, light)| light.shadows)
+                .max_by(|(_, left), (_, right)| left.intensity.total_cmp(&right.intensity))
+                .map(|(index, _)| index as u32)
+        } else {
+            None
+        };
+        let frame_key = frame
+            .map(|frame| frame.active.frame_epoch.min(u64::from(u32::MAX)) as u32)
+            .unwrap_or(0);
+        let dynamic = frame.and_then(|frame| frame.dynamic.as_ref());
+        let dynamic_activity = dynamic.map(|section| section.activity).unwrap_or_default();
+        self.dynamic_stability = dynamic
+            .map(|section| section.stability)
+            .unwrap_or(SectionStability::Stable);
+        let dynamic_frame = dynamic.map(|section| section.frame).unwrap_or(frame_key);
+        let dynamic_provenance = match dynamic.map(|section| section.provenance) {
+            Some(DynamicProvenance::Predicted) => SectionProvenance::Predicted,
+            Some(DynamicProvenance::Dynamic) => SectionProvenance::Dynamic,
+            None => SectionProvenance::Inferred,
+        };
+        let mut capsule_min = [f32::INFINITY; 3];
+        let mut capsule_max = [f32::NEG_INFINITY; 3];
+        for capsule in active_capsules {
+            for point in [capsule.a, capsule.b] {
+                for axis in 0..3 {
+                    capsule_min[axis] = capsule_min[axis].min(point[axis] - capsule.radius);
+                    capsule_max[axis] = capsule_max[axis].max(point[axis] + capsule.radius);
+                }
+            }
+        }
+        if !capsule_min[0].is_finite() {
+            capsule_min = scene.room_min;
+            capsule_max = scene.room_max;
+        }
+        let static_activity = SectionActivity::default();
+        let template = |kind, normal, min, max, provenance| SectionTemplate {
+            kind,
+            flags: normal,
+            material: u32::MAX,
+            provenance,
+            min,
+            max,
+            motion: [0.0; 4],
+        };
+        let mut sections = SectionTable::default();
+        if scene.observed.is_some() {
+            sections.push(
+                template(
+                    SectionKind::Mesh,
+                    SECTION_NORMAL_WELDED,
+                    scene.room_min,
+                    scene.room_max,
+                    SectionProvenance::Observed,
+                ),
+                0,
+                1,
+                frame_key,
+                static_activity,
+            );
+        }
+        if self.active_capsule_count > 0 {
+            sections.push(
+                template(
+                    SectionKind::Implicit,
+                    SECTION_NORMAL_GRADIENT,
+                    capsule_min,
+                    capsule_max,
+                    dynamic_provenance,
+                ),
+                0,
+                self.active_capsule_count as u32,
+                dynamic_frame,
+                dynamic_activity,
+            );
+        }
+        if let Some(terrain) = &scene.terrain {
+            sections.push(
+                template(
+                    SectionKind::Terrain,
+                    SECTION_NORMAL_DERIVATIVE,
+                    terrain.far.min,
+                    terrain.far.max,
+                    SectionProvenance::Observed,
+                ),
+                0,
+                1,
+                frame_key,
+                static_activity,
+            );
+        }
+        if let Some(sheet) = &scene.sheet {
+            sections.push(
+                template(
+                    SectionKind::Sheet,
+                    SECTION_NORMAL_DERIVATIVE,
+                    sheet.min,
+                    sheet.max,
+                    SectionProvenance::Observed,
+                ),
+                0,
+                1,
+                frame_key,
+                static_activity,
+            );
+        }
+        self.section_templates = sections.templates.len();
+        self.section_instances = sections.instances.len();
+        self.section_dropped = sections.dropped;
+        let section_bytes = sections.encode(shadow_light.unwrap_or(0xFFFFFFFFu32), SHADOW_DIMS);
+        queue.write_buffer(&self.extra_buffer, 0, &section_bytes);
+        let mut shadow_bytes = [0u8; 80];
+        write_vec4(
+            &mut shadow_bytes[0..16],
+            [scene.room_min[0], scene.room_min[1], scene.room_min[2], 0.0],
+        );
+        write_vec4(
+            &mut shadow_bytes[16..32],
+            [scene.room_max[0], scene.room_max[1], scene.room_max[2], 0.0],
+        );
+        let light = shadow_light
+            .map(|index| active_lights[index as usize].position)
+            .unwrap_or([0.0; 3]);
+        write_vec4(
+            &mut shadow_bytes[32..48],
+            [
+                light[0],
+                light[1],
+                light[2],
+                f32::from(shadow_light.is_some()),
+            ],
+        );
+        write_vec4(&mut shadow_bytes[48..64], [0.0; 4]);
+        for (axis, value) in SHADOW_DIMS.iter().enumerate() {
+            shadow_bytes[64 + axis * 4..64 + axis * 4 + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        queue.write_buffer(&self.shadow_params, 0, &shadow_bytes);
+        let mut sheet_bytes = [0u8; 64];
+        if let Some(sheet) = &scene.sheet {
+            write_vec4(
+                &mut sheet_bytes[0..16],
+                [sheet.min[0], sheet.min[1], sheet.min[2], 0.0],
+            );
+            write_vec4(
+                &mut sheet_bytes[16..32],
+                [sheet.max[0], sheet.max[1], sheet.max[2], 0.0],
+            );
+            write_vec4(
+                &mut sheet_bytes[32..48],
+                [sheet.base[0], sheet.base[1], sheet.base[2], sheet.bullseye],
+            );
+            write_vec4(
+                &mut sheet_bytes[48..64],
+                [sheet.accent[0], sheet.accent[1], sheet.accent[2], 0.0],
+            );
+        }
+        queue.write_buffer(&self.sheet_bounds, 0, &sheet_bytes);
+        if let Some(sheet) = &scene.sheet {
+            self.step_sheet(queue, sheet, frame);
+        }
+        queue.write_buffer(&self.page_table, 0, &page_bytes);
+        if let Some(observed) = &scene.observed
+            && !self.observed_overflow
+            && !self.observed_bvh_invalid
+        {
+            let geometry_unchanged = observed.geometry_generation != 0
+                && observed.geometry_generation == self.observed_geometry_generation;
+            self.observed_generation = observed.generation;
+            self.observed_geometry_generation = observed.geometry_generation;
+            self.observed_stale = false;
+            if observed.triangles.len() > MAX_OBSERVED_TRIS
+                || observed.nodes.len() > MAX_OBSERVED_NODES
+                || observed.lightmaps.len() > MAX_OBSERVED_LIGHTMAPS
+            {
+                return Err("observed geometry exceeds the renderer caps".into());
+            }
+            if !geometry_unchanged && !observed.triangles.is_empty() {
+                queue.write_buffer(
+                    &self.observed_tris,
+                    0,
+                    bytemuck::cast_slice(observed.triangles.as_slice()),
+                );
+                self.observed_triangles = observed.triangles.len();
+            } else if geometry_unchanged {
+                self.observed_triangles = observed.triangles.len();
+            }
+            if !geometry_unchanged && !observed.nodes.is_empty() {
+                queue.write_buffer(
+                    &self.observed_nodes,
+                    0,
+                    bytemuck::cast_slice(observed.nodes.as_slice()),
+                );
+                self.observed_nodes_len = observed.nodes.len();
+            } else if geometry_unchanged {
+                self.observed_nodes_len = observed.nodes.len();
+            }
+            if geometry_unchanged {
+                self.observed_lightmap_count = observed.lightmaps.len();
+            }
+            for (layer, page) in observed.lightmaps.iter().enumerate() {
+                if page.len() != OBSERVED_LIGHTMAP_DIMS * OBSERVED_LIGHTMAP_DIMS * 4 {
+                    return Err("observed lightmap page has the wrong size".into());
+                }
+                queue.write_texture(
+                    wgpu::TexelCopyTextureInfo {
+                        texture: &self.observed_lightmaps,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d {
+                            x: 0,
+                            y: 0,
+                            z: layer as u32,
+                        },
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    page,
+                    wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(OBSERVED_LIGHTMAP_DIMS as u32 * 4),
+                        rows_per_image: Some(OBSERVED_LIGHTMAP_DIMS as u32),
+                    },
+                    wgpu::Extent3d {
+                        width: OBSERVED_LIGHTMAP_DIMS as u32,
+                        height: OBSERVED_LIGHTMAP_DIMS as u32,
+                        depth_or_array_layers: 1,
+                    },
+                );
+            }
+            self.observed_lightmap_count = observed.lightmaps.len();
+            if observed.texture_hash != self.observed_texture_hash {
+                let size = OBSERVED_TEXTURE_SIZE as u32;
+                for (slot, texture) in observed.textures.iter().enumerate() {
+                    let tiles = OBSERVED_ATLAS_TILES as u32;
+                    queue.write_texture(
+                        wgpu::TexelCopyTextureInfo {
+                            texture: &self.observed_textures,
+                            mip_level: 0,
+                            origin: wgpu::Origin3d {
+                                x: (slot as u32 % tiles) * size,
+                                y: (slot as u32 / tiles) * size,
+                                z: 0,
+                            },
+                            aspect: wgpu::TextureAspect::All,
+                        },
+                        &texture.rgba,
+                        wgpu::TexelCopyBufferLayout {
+                            offset: 0,
+                            bytes_per_row: Some(size * 4),
+                            rows_per_image: Some(size),
+                        },
+                        wgpu::Extent3d {
+                            width: size,
+                            height: size,
+                            depth_or_array_layers: 1,
+                        },
+                    );
+                }
+                self.observed_texture_hash = observed.texture_hash;
+                self.observed_texture_count = observed.textures.len();
+            }
+            let synthetic = frame
+                .filter(|frame| frame.materials_active)
+                .map(|frame| frame.materials.as_slice())
+                .unwrap_or(observed.synthetic.as_slice());
+            let mut material_bytes = [0u8; 16384];
+            let material_limit = 256usize;
+            self.materials_dropped = synthetic.len().saturating_sub(material_limit);
+            for (index, material) in synthetic.iter().take(material_limit).enumerate() {
+                let base = index * 64;
+                for (axis, value) in material.base.iter().enumerate() {
+                    material_bytes[base + axis * 4..base + axis * 4 + 4]
+                        .copy_from_slice(&value.to_le_bytes());
+                }
+                material_bytes[base + 12..base + 16]
+                    .copy_from_slice(&(material.kind as f32).to_le_bytes());
+                for (axis, value) in material.accent.iter().enumerate() {
+                    material_bytes[base + 16 + axis * 4..base + 16 + axis * 4 + 4]
+                        .copy_from_slice(&value.to_le_bytes());
+                }
+                material_bytes[base + 28..base + 32]
+                    .copy_from_slice(&material.bullseye.to_le_bytes());
+                for (axis, value) in [
+                    material.transmission,
+                    material.ior,
+                    material.density,
+                    material.metallic,
+                ]
+                .iter()
+                .enumerate()
+                {
+                    material_bytes[base + 32 + axis * 4..base + 32 + axis * 4 + 4]
+                        .copy_from_slice(&value.to_le_bytes());
+                }
+                for (axis, value) in material.absorption.iter().enumerate() {
+                    material_bytes[base + 48 + axis * 4..base + 48 + axis * 4 + 4]
+                        .copy_from_slice(&value.to_le_bytes());
+                }
+                material_bytes[base + 60..base + 64]
+                    .copy_from_slice(&material.roughness.to_le_bytes());
+            }
+            queue.write_buffer(&self.synthetic_materials, 0, &material_bytes);
+            // Storage layout: count/base (16 B), roots (256 B), tri_base (256 B).
+            let mut page_bytes = [0u8; 528];
+            let page_count = observed.page_roots.len().min(64);
+            page_bytes[0..4].copy_from_slice(&(page_count as u32).to_le_bytes());
+            page_bytes[4..8].copy_from_slice(&(u32::from(observed.base_page)).to_le_bytes());
+            for index in 0..page_count {
+                let root = 16 + index * 4;
+                let base = 272 + index * 4;
+                page_bytes[root..root + 4]
+                    .copy_from_slice(&observed.page_roots[index].to_le_bytes());
+                page_bytes[base..base + 4]
+                    .copy_from_slice(&observed.page_tri_base[index].to_le_bytes());
+            }
+            queue.write_buffer(&self.observed_page_roots, 0, &page_bytes);
+        } else if self.observed_triangles > 0 {
+            // Missing or oversized target: keep the last observed upload and
+            // label it stale. It is a fallback tier, never an error or a black
+            // frame.
+            self.observed_stale = true;
+        } else {
+            self.observed_stale = false;
+            queue.write_buffer(&self.observed_page_roots, 0, &[0u8; 528]);
+        }
+        let mut caustic_bytes = [0u8; 80];
+        if let Some(chart) = scene
+            .observed
+            .as_ref()
+            .and_then(|observed| observed.caustic.as_ref())
+        {
+            let dims = crate::caustic::CAUSTIC_DIMS;
+            let mut rgba = vec![0u8; dims[0] * dims[1] * 4];
+            for (index, value) in chart.caustic.iter().enumerate() {
+                let encoded = (value.clamp(0.0, 8.0) / 8.0 * 255.0 + 0.5) as u8;
+                rgba[index * 4] = encoded;
+                rgba[index * 4 + 1] = encoded;
+                rgba[index * 4 + 2] = encoded;
+                rgba[index * 4 + 3] = 255;
+            }
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &self.caustic_tex,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &rgba,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(dims[0] as u32 * 4),
+                    rows_per_image: Some(dims[1] as u32),
+                },
+                wgpu::Extent3d {
+                    width: dims[0] as u32,
+                    height: dims[1] as u32,
+                    depth_or_array_layers: 1,
+                },
+            );
+            write_vec4(
+                &mut caustic_bytes[0..16],
+                [chart.min[0], chart.min[1], chart.min[2], 1.0],
+            );
+            write_vec4(
+                &mut caustic_bytes[16..32],
+                [chart.max[0], chart.max[1], chart.max[2], 0.0],
+            );
+            write_vec4(
+                &mut caustic_bytes[32..48],
+                [
+                    chart.plane_y,
+                    chart.material.ior,
+                    chart.emitter_radius,
+                    chart.wave_amplitude,
+                ],
+            );
+            write_vec4(
+                &mut caustic_bytes[48..64],
+                [
+                    chart.sun_color[0],
+                    chart.sun_color[1],
+                    chart.sun_color[2],
+                    2.2,
+                ],
+            );
+            write_vec4(
+                &mut caustic_bytes[64..80],
+                [
+                    chart.material.absorption[0],
+                    chart.material.absorption[1],
+                    chart.material.absorption[2],
+                    0.0,
+                ],
+            );
+        }
+        queue.write_buffer(&self.caustic_params, 0, &caustic_bytes);
+        Ok(())
+    }
+
+    pub fn render(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        view: &wgpu::TextureView,
+        width: u32,
+        height: u32,
+        scene: &RoomScene,
+    ) -> Result<RenderReport, String> {
+        let active_lights = self.active_lights.clone();
+        let camera = &scene.camera;
+        let forward = camera.forward();
+        let right = camera.right();
+        let up = camera.up();
+        let tan = (camera.fov_deg.to_radians() * 0.5).tan();
+        let aspect = width as f32 / height as f32;
+        let mut bytes = [0u8; 688];
+        write_vec4(
+            &mut bytes[0..16],
+            [
+                camera.position[0],
+                camera.position[1],
+                camera.position[2],
+                0.0,
+            ],
+        );
+        write_vec4(
+            &mut bytes[16..32],
+            [forward[0], forward[1], forward[2], tan],
+        );
+        write_vec4(&mut bytes[32..48], [right[0], right[1], right[2], aspect]);
+        write_vec4(&mut bytes[48..64], [up[0], up[1], up[2], 0.0]);
+        write_vec4(
+            &mut bytes[64..80],
+            [
+                scene.room_min[0],
+                scene.room_min[1],
+                scene.room_min[2],
+                scene.panels.len() as f32,
+            ],
+        );
+        write_vec4(
+            &mut bytes[80..96],
+            [
+                scene.room_max[0],
+                scene.room_max[1],
+                scene.room_max[2],
+                self.active_capsule_count as f32,
+            ],
+        );
+        write_vec4(
+            &mut bytes[96..112],
+            [
+                width as f32,
+                height as f32,
+                active_lights.len() as f32,
+                if scene.sheet.is_some() { 1.0 } else { 0.0 },
+            ],
+        );
+        write_vec4(
+            &mut bytes[112..128],
+            [
+                GI_SCALE,
+                self.optical_scale,
+                if self.medium_active || scene.optics.is_some() {
+                    1.0
+                } else {
+                    0.0
+                },
+                scene.spheres.len() as f32,
+            ],
+        );
+        let (optics_min, optics_max, optics_dims) = if self.medium_active {
+            self.medium_bounds
+        } else {
+            match &scene.optics {
+                Some(optics) => (optics.min, optics.max, optics.dims),
+                None => ([0.0; 3], [0.0; 3], [0; 3]),
+            }
+        };
+        write_vec4(
+            &mut bytes[128..144],
+            [optics_min[0], optics_min[1], optics_min[2], 0.0],
+        );
+        write_vec4(
+            &mut bytes[144..160],
+            [optics_max[0], optics_max[1], optics_max[2], 0.0],
+        );
+        write_vec4(
+            &mut bytes[160..176],
+            [
+                optics_dims[0] as f32,
+                optics_dims[1] as f32,
+                optics_dims[2] as f32,
+                0.0,
+            ],
+        );
+        write_vec4(
+            &mut bytes[176..192],
+            [
+                if scene.options.caustics { 1.0 } else { 0.0 },
+                if scene.options.structural_shadows {
+                    1.0
+                } else {
+                    0.0
+                },
+                if scene.options.metal_reflections {
+                    1.0
+                } else {
+                    0.0
+                },
+                if scene.options.volumetric { 1.0 } else { 0.0 },
+            ],
+        );
+        let (scatter_min, scatter_max, scatter_params, scatter_albedo) = match &scene.scatter {
+            Some(scatter) => (
+                scene.room_min,
+                scene.room_max,
+                [scatter.density, SCATTER_SCALE, 1.0, 0.0],
+                [scatter.albedo[0], scatter.albedo[1], scatter.albedo[2], 0.0],
+            ),
+            None => ([0.0; 3], [0.0; 3], [0.0, 1.0, 0.0, 0.0], [0.0; 4]),
+        };
+        write_vec4(
+            &mut bytes[192..208],
+            [scatter_min[0], scatter_min[1], scatter_min[2], 0.0],
+        );
+        write_vec4(
+            &mut bytes[208..224],
+            [scatter_max[0], scatter_max[1], scatter_max[2], 0.0],
+        );
+        write_vec4(&mut bytes[224..240], scatter_params);
+        write_vec4(
+            &mut bytes[240..256],
+            [
+                self.scatter_dims[0] as f32,
+                self.scatter_dims[1] as f32,
+                self.scatter_dims[2] as f32,
+                0.0,
+            ],
+        );
+        write_vec4(&mut bytes[256..272], scatter_albedo);
+        let (local_min, local_max, local_dims) = match &scene.local_scatter {
+            Some(local) => (
+                local.min,
+                local.max,
+                [
+                    self.local_dims[0] as f32,
+                    self.local_dims[1] as f32,
+                    self.local_dims[2] as f32,
+                    1.0,
+                ],
+            ),
+            None => ([0.0; 3], [0.0; 3], [0.0; 4]),
+        };
+        write_vec4(
+            &mut bytes[272..288],
+            [local_min[0], local_min[1], local_min[2], 0.0],
+        );
+        write_vec4(
+            &mut bytes[288..304],
+            [local_max[0], local_max[1], local_max[2], 0.0],
+        );
+        write_vec4(&mut bytes[304..320], local_dims);
+        write_vec4(
+            &mut bytes[320..336],
+            [
+                self.gi_dims[0] as f32,
+                self.gi_dims[1] as f32,
+                self.gi_dims[2] as f32,
+                self.field_chart_count as f32,
+            ],
+        );
+        let (side_min, side_max) = scene.side_room.unwrap_or(([0.0; 3], [0.0; 3]));
+        write_vec4(
+            &mut bytes[336..352],
+            [side_min[0], side_min[1], side_min[2], 0.0],
+        );
+        write_vec4(
+            &mut bytes[352..368],
+            [side_max[0], side_max[1], side_max[2], 0.0],
+        );
+        let (portal_min, portal_max) = scene.portal.unwrap_or(([0.0; 3], [0.0; 3]));
+        write_vec4(
+            &mut bytes[368..384],
+            [portal_min[0], portal_min[1], portal_min[2], 0.0],
+        );
+        write_vec4(
+            &mut bytes[384..400],
+            [portal_max[0], portal_max[1], portal_max[2], 0.0],
+        );
+        let mut portals: Vec<Portal> = scene.portals.clone();
+        if portals.is_empty()
+            && let Some((min, max)) = scene.portal
+        {
+            portals.push(Portal {
+                min,
+                max,
+                openness: 1.0,
+                axis: PortalAxis::Z,
+            });
+        }
+        let portal_count = if portals.is_empty() && scene.side_room.is_none() {
+            0.0
+        } else {
+            (portals.len() + 1) as f32
+        };
+        write_vec4(
+            &mut bytes[400..416],
+            [
+                scene.options.field_gain.clamp(0.0, 1.0),
+                if scene.options.chart_gi { 1.0 } else { 0.0 },
+                if scene.options.provenance_gi {
+                    1.0
+                } else {
+                    0.0
+                },
+                portal_count,
+            ],
+        );
+        write_vec4(
+            &mut bytes[416..432],
+            [
+                if self.gi_sparse { 1.0 } else { 0.0 },
+                self.gi_active_count as f32,
+                0.0,
+                0.0,
+            ],
+        );
+        let sky = scene.sky.unwrap_or(Sky {
+            sun_direction: [0.0; 3],
+            sun_color: [0.0; 3],
+            sun_intensity: 0.0,
+            horizon_color: [0.0; 3],
+            zenith_color: [0.0; 3],
+            ground_color: [0.0; 3],
+            haze: 0.0,
+        });
+        write_vec4(
+            &mut bytes[432..448],
+            [
+                sky.sun_direction[0],
+                sky.sun_direction[1],
+                sky.sun_direction[2],
+                if scene.sky.is_some() { 1.0 } else { 0.0 },
+            ],
+        );
+        write_vec4(
+            &mut bytes[448..464],
+            [
+                sky.sun_color[0],
+                sky.sun_color[1],
+                sky.sun_color[2],
+                sky.sun_intensity,
+            ],
+        );
+        write_vec4(
+            &mut bytes[464..480],
+            [
+                sky.horizon_color[0],
+                sky.horizon_color[1],
+                sky.horizon_color[2],
+                sky.haze,
+            ],
+        );
+        write_vec4(
+            &mut bytes[480..496],
+            [
+                sky.zenith_color[0],
+                sky.zenith_color[1],
+                sky.zenith_color[2],
+                0.0,
+            ],
+        );
+        write_vec4(
+            &mut bytes[496..512],
+            [
+                sky.ground_color[0],
+                sky.ground_color[1],
+                sky.ground_color[2],
+                0.0,
+            ],
+        );
+        if let Some(terrain) = &scene.terrain {
+            let far = &terrain.far;
+            write_vec4(
+                &mut bytes[512..528],
+                [far.min[0], far.min[1], far.min[2], 0.0],
+            );
+            write_vec4(
+                &mut bytes[528..544],
+                [far.max[0], far.max[1], far.max[2], 0.0],
+            );
+            write_vec4(
+                &mut bytes[544..560],
+                [far.dims[0] as f32, far.dims[1] as f32, 1.0, far.roughness],
+            );
+            write_vec4(
+                &mut bytes[560..576],
+                [far.albedo[0], far.albedo[1], far.albedo[2], 0.0],
+            );
+            if let Some(near) = &terrain.near {
+                write_vec4(
+                    &mut bytes[576..592],
+                    [near.min[0], near.min[1], near.min[2], 0.0],
+                );
+                write_vec4(
+                    &mut bytes[592..608],
+                    [near.max[0], near.max[1], near.max[2], 0.0],
+                );
+                write_vec4(
+                    &mut bytes[608..624],
+                    [near.dims[0] as f32, near.dims[1] as f32, 1.0, TERRAIN_BLEND],
+                );
+                write_vec4(
+                    &mut bytes[624..640],
+                    [near.albedo[0], near.albedo[1], near.albedo[2], 0.0],
+                );
+            } else {
+                write_vec4(&mut bytes[576..592], [0.0; 4]);
+                write_vec4(&mut bytes[592..608], [0.0; 4]);
+                write_vec4(&mut bytes[608..624], [0.0; 4]);
+                write_vec4(&mut bytes[624..640], [0.0; 4]);
+            }
+        } else {
+            for offset in (512..640).step_by(16) {
+                write_vec4(&mut bytes[offset..offset + 16], [0.0; 4]);
+            }
+        }
+        write_vec4(
+            &mut bytes[640..656],
+            [
+                self.gi_coarse_dims[0] as f32,
+                self.gi_coarse_dims[1] as f32,
+                self.gi_coarse_dims[2] as f32,
+                if self.gi_sparse { 1.0 } else { 0.0 },
+            ],
+        );
+        write_vec4(
+            &mut bytes[656..672],
+            [
+                scene.options.gi_albedo.clamp(0.0, 0.999),
+                scene.options.gi_threshold.clamp(0.0, 1.0),
+                self.gi_bounces.min(8) as f32,
+                0.0,
+            ],
+        );
+        write_vec4(
+            &mut bytes[672..688],
+            [
+                if self.observed_triangles > 0 {
+                    1.0
+                } else {
+                    0.0
+                },
+                self.observed_triangles as f32,
+                self.observed_nodes_len as f32,
+                self.observed_lightmap_count as f32,
+            ],
+        );
+        queue.write_buffer(&self.camera, 0, &bytes);
+        let mut portal_bytes = [0u8; MAX_PORTALS * 32];
+        for (index, portal) in portals.iter().take(MAX_PORTALS).enumerate() {
+            let offset = index * 32;
+            write_vec4(
+                &mut portal_bytes[offset..offset + 16],
+                [
+                    portal.min[0],
+                    portal.min[1],
+                    portal.min[2],
+                    portal.openness.clamp(0.0, 1.0),
+                ],
+            );
+            write_vec4(
+                &mut portal_bytes[offset + 16..offset + 32],
+                [
+                    portal.max[0],
+                    portal.max[1],
+                    portal.max[2],
+                    portal.axis as u32 as f32,
+                ],
+            );
+        }
+        queue.write_buffer(&self.portals, 0, &portal_bytes);
+        let albedo = scene.options.gi_albedo.clamp(0.0, 0.999);
+        let threshold = scene.options.gi_threshold.clamp(0.0, 1.0);
+        let max_chart_albedo = field_chart_order(&scene.field_charts)
+            .iter()
+            .map(|&index| scene.field_charts[index].gi_albedo)
+            .fold(albedo, f32::max);
+        self.gi_bounces = gi_bounce_count(max_chart_albedo, threshold);
+        let mut gi_bytes = [0u8; 64];
+        write_vec4(
+            &mut gi_bytes[0..16],
+            [albedo, GI_SCALE, threshold, self.gi_bounces as f32],
+        );
+        write_vec4(
+            &mut gi_bytes[16..32],
+            [scene.room_min[0], scene.room_min[1], scene.room_min[2], 0.0],
+        );
+        write_vec4(
+            &mut gi_bytes[32..48],
+            [scene.room_max[0], scene.room_max[1], scene.room_max[2], 0.0],
+        );
+        write_vec4(
+            &mut gi_bytes[48..64],
+            [
+                self.gi_dims[0] as f32,
+                self.gi_dims[1] as f32,
+                self.gi_dims[2] as f32,
+                0.0,
+            ],
+        );
+        queue.write_buffer(&self.gi_params, 0, &gi_bytes);
+        if self.scene_size != [width, height] {
+            let texture = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("dzog room scene color"),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba16Float,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            });
+            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("dzog room fxaa bind"),
+                layout: &self.fxaa_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(&self.fxaa_sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: self.fxaa_uniform.as_entire_binding(),
+                    },
+                ],
+            });
+            queue.write_buffer(
+                &self.fxaa_uniform,
+                0,
+                &[
+                    (width as f32).to_le_bytes(),
+                    (height as f32).to_le_bytes(),
+                    1.0f32.to_le_bytes(),
+                    0.0f32.to_le_bytes(),
+                ]
+                .concat(),
+            );
+            let provenance = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("dzog room provenance"),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Uint,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+            });
+            let provenance_view = provenance.create_view(&wgpu::TextureViewDescriptor::default());
+            self.scene_color = Some(texture);
+            self.scene_view = Some(view);
+            self.provenance = Some(provenance);
+            self.provenance_view = Some(provenance_view);
+            self.fxaa_bind = Some(bind);
+            self.scene_size = [width, height];
+        }
+        let scene_view = self
+            .scene_view
+            .as_ref()
+            .ok_or_else(|| "scene target not initialized".to_string());
+        let scene_view = match scene_view {
+            Ok(view) => view,
+            Err(error) => return Err(error),
+        };
+        let provenance_view = match self.provenance_view.as_ref() {
+            Some(view) => view,
+            None => return Err("provenance target not initialized".into()),
+        };
+        let max_chart_albedo = field_chart_order(&scene.field_charts)
+            .iter()
+            .map(|&index| scene.field_charts[index].gi_albedo)
+            .fold(scene.options.gi_albedo.clamp(0.0, 0.999), f32::max);
+        let mut report = RenderReport {
+            width,
+            height,
+            field_on: scene.options.field_gain > 0.0,
+            sparse: self.gi_sparse,
+            active_bricks: if self.gi_sparse {
+                self.gi_brick_table.len()
+            } else {
+                self.gi_brick_stats.active_bricks
+            },
+            total_bricks: self.gi_brick_stats.total_bricks,
+            gi_bounces: self.gi_bounces,
+            gi_residual: max_chart_albedo.powi(self.gi_bounces as i32),
+            lights: self.active_light_count,
+            section_templates: self.section_templates,
+            section_instances: self.section_instances,
+            section_dropped: self.section_dropped,
+            gi_dropped_bricks: self.gi_brick_stats.dropped_bricks,
+            materials_dropped: self.materials_dropped,
+            capsule_uploads: self.capsule_uploads,
+            dynamic_stability: self.dynamic_stability,
+            panels: scene.panels.len().min(MAX_PANELS),
+            spheres: scene.spheres.len().min(MAX_SPHERES),
+            charts: self.field_chart_count,
+            portals: scene.portals.len().min(MAX_PORTALS),
+            gi_bytes: self.gi_memory_bytes(),
+            coarse_bytes: self.gi_coarse_dims.iter().product::<usize>() * 4 * 3,
+            terrain_bytes: self.terrain_memory_bytes(),
+            page_bytes: PAGE_TABLE_BYTES,
+            observed_triangles: self.observed_triangles,
+            observed_nodes: self.observed_nodes_len,
+            observed_lightmaps: self.observed_lightmap_count,
+            observed_stale: self.observed_stale,
+            observed_overflow: self.observed_overflow,
+            observed_bvh_invalid: self.observed_bvh_invalid,
+            gi_updates: self.gi_updates,
+            gi_dirty_bricks: self.gi_dirty_bricks,
+        };
+        if self.shadow_field_enabled {
+            let mut shadow_encoder =
+                device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("dzog room shadow field encode"),
+                });
+            {
+                let mut pass = shadow_encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("dzog room shadow field"),
+                    timestamp_writes: None,
+                });
+                pass.set_pipeline(&self.shadow_pipeline);
+                pass.set_bind_group(0, &self.shadow_bind, &[]);
+                pass.dispatch_workgroups(
+                    SHADOW_DIMS[0].div_ceil(4),
+                    SHADOW_DIMS[1].div_ceil(4),
+                    SHADOW_DIMS[2].div_ceil(4),
+                );
+            }
+            queue.submit(Some(shadow_encoder.finish()));
+        }
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("dzog room render"),
+        });
+        let gi_dims = self.gi_copy_dims;
+        let table_len = self.gi_brick_table.len();
+        // A moving emitter is scoped to its influence radius below. Only a
+        // changed light count is a structural GI change that dirties all bricks.
+        let light_count_changed = self.gi_last_lights.len() != scene.lights.len();
+        let mut dirty = vec![0u32; MAX_GI_BRICKS];
+        if self.gi_sparse {
+            if !self.gi_initialized || table_len != self.gi_last_bricks || light_count_changed {
+                for value in dirty.iter_mut().take(table_len) {
+                    *value = 1;
+                }
+            } else {
+                // Only bricks whose reachable direct energy changed can move
+                // the field. A static emitter set leaves the GI untouched.
+                // A moved emitter dirties bricks where its direct irradiance
+                // can still exceed 5% of its emitted intensity. Bricks below
+                // that floor cannot move the encoded field.
+                let floor = 0.05;
+                for (light_index, light) in active_lights.iter().enumerate() {
+                    let (previous, previous_intensity) = self
+                        .gi_last_lights
+                        .get(light_index)
+                        .copied()
+                        .unwrap_or((light.position, light.intensity));
+                    let moved = previous_intensity != light.intensity
+                        || (0..3)
+                            .any(|axis| (previous[axis] - light.position[axis]).abs() > 1.0e-3);
+                    if !moved {
+                        continue;
+                    }
+                    let radius = (light.intensity.max(0.0) / floor - 0.6).max(0.0).sqrt();
+                    if radius <= 0.0 {
+                        continue;
+                    }
+                    for (index, brick) in self.gi_brick_table.iter().enumerate() {
+                        let center =
+                            gi_brick_center(*brick, self.gi_dims, scene.room_min, scene.room_max);
+                        let reached = [light.position, previous].iter().any(|source| {
+                            ((center[0] - source[0]).powi(2)
+                                + (center[1] - source[1]).powi(2)
+                                + (center[2] - source[2]).powi(2))
+                            .sqrt()
+                                <= radius
+                        });
+                        if reached {
+                            dirty[index] = 1;
+                        }
+                    }
+                }
+                // The cascade reads neighbor bricks; one ring keeps the
+                // boundary consistent.
+                let marked: Vec<usize> = dirty
+                    .iter()
+                    .take(table_len)
+                    .enumerate()
+                    .filter_map(|(index, value)| (*value > 0).then_some(index))
+                    .collect();
+                for index in marked {
+                    let key = self.gi_brick_table[index];
+                    for (other, brick) in self.gi_brick_table.iter().enumerate() {
+                        if (brick[0] as i32 - key[0] as i32).abs() <= 1
+                            && (brick[1] as i32 - key[1] as i32).abs() <= 1
+                            && (brick[2] as i32 - key[2] as i32).abs() <= 1
+                        {
+                            dirty[other] = 1;
+                        }
+                    }
+                }
+            }
+        }
+        let any_dirty = dirty.iter().any(|value| *value > 0);
+
+        // The active-brick uniform's `w` is free; it carries the dirty flag so
+        // no extra storage binding is needed on 4-storage-buffer devices.
+        // Sparse GI refreshes an eighth of the active bricks per frame. The
+        // active entry's `w` carries the atlas slot (index + 1), so the atlas
+        // layout does not move when the batch window slides.
+        let batch_start = if self.gi_sparse {
+            self.gi_update_cursor.min(table_len.saturating_sub(1))
+        } else {
+            0
+        };
+        let batch_size = if self.gi_sparse {
+            table_len.div_ceil(16).max(8)
+        } else {
+            table_len
+        };
+        let batch_end = if self.gi_sparse {
+            (batch_start + batch_size).min(table_len)
+        } else {
+            table_len
+        };
+        let mut active: Vec<u8> = vec![0u8; MAX_GI_BRICKS * 16];
+        for (index, brick) in self.gi_brick_table.iter().enumerate() {
+            if index < batch_start || index >= batch_end {
+                continue;
+            }
+            let flag = if self.gi_sparse {
+                (index + 1) as u32
+            } else {
+                dirty.get(index).copied().unwrap_or(0)
+            };
+            let offset = index * 16;
+            for (axis, value) in [brick[0], brick[1], brick[2], flag].into_iter().enumerate() {
+                active[offset + axis * 4..offset + axis * 4 + 4]
+                    .copy_from_slice(&value.to_le_bytes());
+            }
+        }
+        queue.write_buffer(&self.gi_active, 0, &active);
+        let period_due = self.gi_period == 1 || self.gi_frame % u64::from(self.gi_period) == 0;
+        self.gi_dirty_bricks = if self.gi_sparse {
+            batch_end.saturating_sub(batch_start)
+        } else {
+            self.gi_active_count
+        };
+        self.gi_update_batch = batch_end.saturating_sub(batch_start);
+        let update_gi = if self.gi_sparse {
+            self.gi_update_batch > 0
+        } else {
+            period_due && (any_dirty || !self.gi_sparse)
+        };
+        if update_gi {
+            self.gi_updates = self.gi_updates.wrapping_add(1);
+        }
+        self.gi_update_cursor = if self.gi_sparse && batch_end >= table_len {
+            0
+        } else {
+            batch_end
+        };
+        self.gi_frame = self.gi_frame.wrapping_add(1);
+        self.gi_initialized = true;
+        self.gi_last_bricks = table_len;
+        self.gi_last_lights = active_lights
+            .iter()
+            .map(|light| (light.position, light.intensity))
+            .collect();
+        if update_gi {
+            if self.gi_sparse {
+                let coarse_groups = [
+                    (self.gi_coarse_dims[0] as u32).div_ceil(4),
+                    (self.gi_coarse_dims[1] as u32).div_ceil(4),
+                    (self.gi_coarse_dims[2] as u32).div_ceil(4),
+                ];
+                let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("dzog room gi coarse"),
+                    timestamp_writes: None,
+                });
+                pass.set_pipeline(&self.gi_coarse_pipeline);
+                pass.set_bind_group(0, &self.gi_coarse_bind, &[]);
+                pass.dispatch_workgroups(coarse_groups[0], coarse_groups[1], coarse_groups[2]);
+                drop(pass);
+                let coarse_bounces = self.gi_bounces.min(1);
+                for pass_index in 0..coarse_bounces {
+                    let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                        label: Some("dzog room gi coarse cascade"),
+                        timestamp_writes: None,
+                    });
+                    pass.set_pipeline(&self.gi_coarse_cascade_pipeline);
+                    pass.set_bind_group(
+                        0,
+                        if pass_index % 2 == 0 {
+                            &self.gi_coarse_cascade_bind_a
+                        } else {
+                            &self.gi_coarse_cascade_bind_b
+                        },
+                        &[],
+                    );
+                    pass.dispatch_workgroups(coarse_groups[0], coarse_groups[1], coarse_groups[2]);
+                    drop(pass);
+                }
+                let final_coarse = if coarse_bounces > 0 && coarse_bounces % 2 == 1 {
+                    &self.gi_coarse_b
+                } else {
+                    &self.gi_coarse_tex
+                };
+                copy_texture_3d(
+                    &mut encoder,
+                    final_coarse,
+                    &self.gi_coarse_sample,
+                    self.gi_coarse_dims,
+                );
+            }
+            let gi_groups = if self.gi_sparse {
+                [self.gi_update_batch as u32, 1, 1]
+            } else {
+                [
+                    (self.gi_dims[0] as u32).div_ceil(4),
+                    (self.gi_dims[1] as u32).div_ceil(4),
+                    (self.gi_dims[2] as u32).div_ceil(4),
+                ]
+            };
+            {
+                let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("dzog room gi"),
+                    timestamp_writes: None,
+                });
+                pass.set_pipeline(if self.gi_sparse {
+                    &self.gi_sparse_update_pipeline
+                } else {
+                    &self.gi_pipeline
+                });
+                pass.set_bind_group(0, &self.bind_group, &[]);
+                pass.set_bind_group(1, &self.extra_bind, &[]);
+                pass.dispatch_workgroups(gi_groups[0], gi_groups[1], gi_groups[2]);
+            }
+            copy_texture_3d(
+                &mut encoder,
+                &self.gi_storage,
+                &self.gi_direct_sample,
+                gi_dims,
+            );
+            copy_texture_3d(
+                &mut encoder,
+                &self.gi_direct_sample,
+                &self.gi_sample,
+                gi_dims,
+            );
+            // Sparse GI amortizes the Neumann series: one cascade pass per
+            // frame instead of all passes inside one update. Dense keeps the
+            // one-shot cascade.
+            let cascade_passes = if self.gi_sparse { 1 } else { self.gi_bounces };
+            for _ in 0..cascade_passes {
+                let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("dzog room gi cascade"),
+                    timestamp_writes: None,
+                });
+                if self.gi_sparse {
+                    pass.set_pipeline(&self.gi_sparse_cascade_pipeline);
+                    pass.set_bind_group(0, &self.gi_sparse_cascade_bind, &[]);
+                } else {
+                    pass.set_pipeline(&self.gi_cascade_pipeline);
+                    pass.set_bind_group(0, &self.gi_cascade_bind, &[]);
+                }
+                pass.dispatch_workgroups(gi_groups[0], gi_groups[1], gi_groups[2]);
+                drop(pass);
+                copy_texture_3d(&mut encoder, &self.gi_storage, &self.gi_sample, gi_dims);
+            }
+            if self.field_chart_count > 0 && scene.options.chart_gi {
+                let field_groups = [
+                    (FIELD_ATLAS_DIMS[0] as u32).div_ceil(4),
+                    (FIELD_ATLAS_DIMS[1] as u32).div_ceil(4),
+                    (FIELD_ATLAS_DIMS[2] as u32).div_ceil(4),
+                ];
+                {
+                    let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                        label: Some("dzog room field gi direct"),
+                        timestamp_writes: None,
+                    });
+                    pass.set_pipeline(&self.field_gi_direct_pipeline);
+                    pass.set_bind_group(0, &self.field_gi_bind, &[]);
+                    pass.set_bind_group(1, &self.extra_bind, &[]);
+                    pass.dispatch_workgroups(field_groups[0], field_groups[1], field_groups[2]);
+                }
+                copy_texture_3d(
+                    &mut encoder,
+                    &self.field_gi_direct,
+                    &self.field_gi_direct_sample,
+                    FIELD_ATLAS_DIMS,
+                );
+                copy_texture_3d(
+                    &mut encoder,
+                    &self.field_gi_storage,
+                    &self.field_gi_sample,
+                    FIELD_ATLAS_DIMS,
+                );
+                for _ in 0..self.gi_bounces {
+                    let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                        label: Some("dzog room field gi cascade"),
+                        timestamp_writes: None,
+                    });
+                    pass.set_pipeline(&self.field_gi_cascade_pipeline);
+                    pass.set_bind_group(0, &self.field_gi_bind, &[]);
+                    pass.set_bind_group(1, &self.extra_bind, &[]);
+                    pass.dispatch_workgroups(field_groups[0], field_groups[1], field_groups[2]);
+                    drop(pass);
+                    copy_texture_3d(
+                        &mut encoder,
+                        &self.field_gi_storage,
+                        &self.field_gi_sample,
+                        FIELD_ATLAS_DIMS,
+                    );
+                }
+                {
+                    let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                        label: Some("dzog room field scatter"),
+                        timestamp_writes: None,
+                    });
+                    pass.set_pipeline(&self.field_pipeline);
+                    pass.set_bind_group(0, &self.bind_group, &[]);
+                    pass.set_bind_group(1, &self.extra_bind, &[]);
+                    pass.dispatch_workgroups(field_groups[0], field_groups[1], field_groups[2]);
+                }
+                encoder.copy_texture_to_texture(
+                    wgpu::TexelCopyTextureInfo {
+                        texture: &self.field_storage,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d::ZERO,
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    wgpu::TexelCopyTextureInfo {
+                        texture: &self.field_sample,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d::ZERO,
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    wgpu::Extent3d {
+                        width: FIELD_ATLAS_DIMS[0] as u32,
+                        height: FIELD_ATLAS_DIMS[1] as u32,
+                        depth_or_array_layers: FIELD_ATLAS_DIMS[2] as u32,
+                    },
+                );
+            }
+        }
+        if scene.scatter.is_some() && scene.options.volumetric {
+            let groups = [
+                (self.scatter_dims[0] as u32).div_ceil(4),
+                (self.scatter_dims[1] as u32).div_ceil(4),
+                (self.scatter_dims[2] as u32).div_ceil(4),
+            ];
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("dzog room scatter"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.scatter_pipeline);
+            pass.set_bind_group(0, &self.bind_group, &[]);
+            pass.set_bind_group(1, &self.extra_bind, &[]);
+            pass.dispatch_workgroups(groups[0], groups[1], groups[2]);
+            drop(pass);
+            encoder.copy_texture_to_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &self.scatter_storage,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                wgpu::TexelCopyTextureInfo {
+                    texture: &self.scatter_sample,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                wgpu::Extent3d {
+                    width: self.scatter_dims[0] as u32,
+                    height: self.scatter_dims[1] as u32,
+                    depth_or_array_layers: self.scatter_dims[2] as u32,
+                },
+            );
+            if scene.local_scatter.is_some() {
+                let local_groups = [
+                    (self.local_dims[0] as u32).div_ceil(4),
+                    (self.local_dims[1] as u32).div_ceil(4),
+                    (self.local_dims[2] as u32).div_ceil(4),
+                ];
+                let mut local_pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("dzog room local scatter"),
+                    timestamp_writes: None,
+                });
+                local_pass.set_pipeline(&self.local_pipeline);
+                local_pass.set_bind_group(0, &self.bind_group, &[]);
+                local_pass.set_bind_group(1, &self.extra_bind, &[]);
+                local_pass.dispatch_workgroups(local_groups[0], local_groups[1], local_groups[2]);
+                drop(local_pass);
+                encoder.copy_texture_to_texture(
+                    wgpu::TexelCopyTextureInfo {
+                        texture: &self.local_storage,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d::ZERO,
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    wgpu::TexelCopyTextureInfo {
+                        texture: &self.local_sample,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d::ZERO,
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    wgpu::Extent3d {
+                        width: self.local_dims[0] as u32,
+                        height: self.local_dims[1] as u32,
+                        depth_or_array_layers: self.local_dims[2] as u32,
+                    },
+                );
+            }
+        }
+        {
+            let fxaa_flag: f32 = if scene.options.fxaa { 1.0 } else { 0.0 };
+            queue.write_buffer(
+                &self.fxaa_uniform,
+                0,
+                &[
+                    (width as f32).to_le_bytes(),
+                    (height as f32).to_le_bytes(),
+                    fxaa_flag.to_le_bytes(),
+                    0.0f32.to_le_bytes(),
+                ]
+                .concat(),
+            );
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("dzog room pass"),
+                multiview_mask: None,
+                color_attachments: &[
+                    Some(wgpu::RenderPassColorAttachment {
+                        view: scene_view,
+                        resolve_target: None,
+                        depth_slice: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    }),
+                    Some(wgpu::RenderPassColorAttachment {
+                        view: provenance_view,
+                        resolve_target: None,
+                        depth_slice: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    }),
+                ],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+            });
+            pass.set_pipeline(&self.pipeline);
+            pass.set_bind_group(0, &self.bind_group, &[]);
+            pass.set_bind_group(1, &self.extra_bind, &[]);
+            pass.draw(0..3, 0..1);
+        }
+        {
+            let bind = self.fxaa_bind.as_ref();
+            if let Some(bind) = bind {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("dzog room fxaa pass"),
+                    multiview_mask: None,
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view,
+                        resolve_target: None,
+                        depth_slice: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                });
+                pass.set_pipeline(&self.fxaa_pipeline);
+                pass.set_bind_group(0, bind, &[]);
+                pass.draw(0..3, 0..1);
+            }
+        }
+        queue.submit(Some(encoder.finish()));
+        report.gi_updates = self.gi_updates;
+        report.gi_dirty_bricks = self.gi_dirty_bricks;
+        Ok(report)
+    }
+}
+
+fn upload_2d(queue: &wgpu::Queue, texture: &wgpu::Texture, size: usize, bytes: &[u8]) {
+    queue.write_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        bytes,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some((size * 4) as u32),
+            rows_per_image: Some(size as u32),
+        },
+        wgpu::Extent3d {
+            width: size as u32,
+            height: size as u32,
+            depth_or_array_layers: 1,
+        },
+    );
+}
+
+fn copy_texture_3d(
+    encoder: &mut wgpu::CommandEncoder,
+    source: &wgpu::Texture,
+    target: &wgpu::Texture,
+    dims: [usize; 3],
+) {
+    encoder.copy_texture_to_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture: source,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        wgpu::TexelCopyTextureInfo {
+            texture: target,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        wgpu::Extent3d {
+            width: dims[0] as u32,
+            height: dims[1] as u32,
+            depth_or_array_layers: dims[2] as u32,
+        },
+    );
+}
+
+fn write_vec4(target: &mut [u8], values: [f32; 4]) {
+    for (index, value) in values.iter().enumerate() {
+        target[index * 4..index * 4 + 4].copy_from_slice(&value.to_le_bytes());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn page_filter_drops_unknown_bricks_only() {
+        let dims = [8, 4, 8];
+        let snapshot = PageSnapshot {
+            frame: crate::pages::FieldFrame::default(),
+            page_size: 4.0,
+            pages: vec![([0, 0, 0], PageState::Resident, PageLod::Near)],
+        };
+        let table = filter_gi_bricks_by_pages(
+            vec![[0, 0, 0], [1, 0, 0]],
+            dims,
+            [0.0, 0.0, 0.0],
+            [8.0, 4.0, 8.0],
+            &snapshot,
+        );
+        assert_eq!(table, vec![[0, 0, 0]]);
+    }
+
+    fn valid_scene() -> RoomScene {
+        RoomScene {
+            observed: None,
+            camera: RoomCamera {
+                position: [8.0, 6.0, 7.0],
+                yaw: 0.0,
+                pitch: 0.0,
+                fov_deg: 50.0,
+            },
+            room_min: [0.0, 0.0, 0.0],
+            room_max: [16.0, 12.0, 24.0],
+            lights: Vec::new(),
+            panels: Vec::new(),
+            optics: None,
+            scatter: None,
+            local_scatter: None,
+            field_charts: Vec::new(),
+            options: RoomOptions::default(),
+            spheres: Vec::new(),
+            sheet: None,
+            capsules: Vec::new(),
+            side_room: None,
+            portal: None,
+            sectors: vec![([0.0, 0.0, 0.0], [16.0, 12.0, 24.0])],
+            portals: Vec::new(),
+            sky: None,
+            terrain: None,
+            page_snapshot: None,
+        }
+    }
+
+    #[test]
+    fn scene_validation_names_the_first_broken_relation() {
+        let mut scene = valid_scene();
+        assert!(scene.validate().is_ok());
+        scene.lights.push(RoomLight {
+            position: [f32::NAN, 0.0, 0.0],
+            color: [1.0; 3],
+            intensity: 1.0,
+            radius: 0.1,
+            direction: [0.0; 3],
+            outer_cos: -1.0,
+            inner_cos: -1.0,
+            shadows: false,
+            caustics: false,
+            room: 0,
+        });
+        assert!(scene.validate().unwrap_err().contains("light 0"));
+        scene.lights.clear();
+        scene.panels = vec![
+            Panel {
+                min: [0.0, 0.0, 19.9],
+                max: [1.0, 1.0, 20.1],
+                kind: PanelKind::Plain,
+                base: [0.2; 3],
+                accent: [0.2; 3],
+                bullseye: 0.0,
+            };
+            MAX_PANELS + 1
+        ];
+        assert!(scene.validate().unwrap_err().contains("panels"));
+        scene.panels = vec![Panel {
+            min: [-1.0, 0.0, 19.9],
+            max: [1.0, 1.0, 20.1],
+            kind: PanelKind::Plain,
+            base: [0.2; 3],
+            accent: [0.2; 3],
+            bullseye: 0.0,
+        }];
+        assert!(scene.validate().unwrap_err().contains("outside the room"));
+    }
+
+    #[test]
+    fn provenance_decode_separates_page_and_lens() {
+        for (code, page) in [
+            (0, PagePixel::Resident),
+            (1, PagePixel::Stale),
+            (2, PagePixel::Unknown),
+            (3, PagePixel::Outside),
+        ] {
+            let sample = decode_provenance([1, 0, code, 0], false);
+            assert!(sample.field);
+            assert_eq!(sample.page, Some(page));
+            assert_eq!(sample.lens, None);
+        }
+        let sample = decode_provenance([1, 1, 200, 17], true);
+        assert!(sample.field);
+        assert!(sample.stale);
+        assert_eq!(sample.page, None);
+        assert_eq!(sample.lens, Some((200, 17)));
+    }
+
+    #[test]
+    fn page_snapshot_labels_resident_stale_unknown() {
+        let snapshot = PageSnapshot {
+            frame: crate::pages::FieldFrame::default(),
+            page_size: 16.0,
+            pages: vec![
+                ([0, 0, 0], PageState::Resident, PageLod::Near),
+                ([1, 0, 0], PageState::Stale, PageLod::Far),
+            ],
+        };
+        assert_eq!(snapshot.state_at([1.0, 1.0, 1.0]), PageState::Resident);
+        assert_eq!(snapshot.state_at([17.0, 1.0, 1.0]), PageState::Stale);
+        assert_eq!(snapshot.state_at([33.0, 1.0, 1.0]), PageState::Unknown);
+    }
+
+    #[test]
+    fn sky_time_of_day_is_a_boundary_parameter() {
+        let noon = Sky::from_time_of_day(12.0);
+        let dusk = Sky::from_time_of_day(18.0);
+        let length = (noon.sun_direction[0] * noon.sun_direction[0]
+            + noon.sun_direction[1] * noon.sun_direction[1]
+            + noon.sun_direction[2] * noon.sun_direction[2])
+            .sqrt();
+        assert!((length - 1.0).abs() < 1.0e-4);
+        assert!(noon.sun_direction[1] > dusk.sun_direction[1]);
+        assert!(dusk.horizon_color[0] > noon.horizon_color[0]);
+        assert!(noon.sun_intensity > dusk.sun_intensity);
+    }
+
+    fn material(transmission: f32) -> PhysicalMaterial {
+        PhysicalMaterial {
+            albedo: [0.35, 0.55, 0.45],
+            emission: 0.0,
+            transmission,
+            ior: 1.42,
+            metallic: 0.0,
+            roughness: 0.0,
+            absorption: [4.0, 0.2, 0.2],
+            density: 1.0,
+            ..Default::default()
+        }
+    }
+
+    fn sphere(transmission: f32) -> Sphere {
+        Sphere {
+            center: [0.0, 1.5, 13.0],
+            radius: 0.8,
+            material: material(transmission),
+            surface: None,
+        }
+    }
+
+    #[test]
+    fn transmissive_sphere_stamps_colored_transport() {
+        let mut field =
+            OpticalField::new([-1.5, 0.5, 11.5], [1.5, 2.5, 14.5], [24, 12, 24]).unwrap();
+        let count = sphere(1.0).stamp_medium(&mut field).unwrap();
+        assert!(count > 0);
+        let t = field.transmittance([0.0, 1.5, 11.6], [0.0, 1.5, 14.4], 64);
+        assert!(t[0] < 0.1, "red channel {t:?}");
+        assert!(t[1] > 0.5, "green channel {t:?}");
+        assert!(t[2] > 0.5, "blue channel {t:?}");
+    }
+
+    #[test]
+    fn opaque_sphere_leaves_optics_empty() {
+        let mut field =
+            OpticalField::new([-1.5, 0.5, 11.5], [1.5, 2.5, 14.5], [24, 12, 24]).unwrap();
+        assert_eq!(sphere(0.0).stamp_medium(&mut field).unwrap(), 0);
+        assert_eq!(field.energy(), 0.0);
+    }
+
+    #[test]
+    fn surface_detail_changes_the_stamped_medium() {
+        let mut smooth =
+            OpticalField::new([-1.5, 0.5, 11.5], [1.5, 2.5, 14.5], [24, 12, 24]).unwrap();
+        let mut wavy = smooth.clone();
+        sphere(1.0).stamp_medium(&mut smooth).unwrap();
+        let mut wavy_sphere = sphere(1.0);
+        wavy_sphere.surface = Some(SurfaceDetail {
+            axis: [1.7, 1.1, 1.3],
+            amplitude: 0.4,
+            frequency: 6.0,
+            phase: 1.2,
+        });
+        wavy_sphere.stamp_medium(&mut wavy).unwrap();
+        assert_ne!(smooth.sigma, wavy.sigma);
+    }
+
+    #[test]
+    fn invalid_sphere_inputs_are_refused() {
+        let mut bad = sphere(1.0);
+        bad.material.transmission = 1.5;
+        assert!(bad.validate().is_err());
+        bad = sphere(1.0);
+        bad.material.ior = 0.5;
+        assert!(bad.validate().is_err());
+        bad = sphere(1.0);
+        bad.material.metallic = 0.5;
+        assert!(bad.validate().is_err());
+        bad = sphere(0.0);
+        bad.material.metallic = 1.5;
+        assert!(bad.validate().is_err());
+        bad = sphere(1.0);
+        bad.material.roughness = 2.0;
+        assert!(bad.validate().is_err());
+        bad = sphere(1.0);
+        bad.surface = Some(SurfaceDetail {
+            axis: [1.0, 0.0, 0.0],
+            amplitude: 1.0,
+            frequency: 1.0,
+            phase: 0.0,
+        });
+        assert!(bad.validate().is_err());
+        let mut field = OpticalField::new([-1.0; 3], [1.0; 3], [4, 4, 4]).unwrap();
+        assert!(bad.stamp_medium(&mut field).is_err());
+    }
+}
+
+#[cfg(test)]
+mod occluder_tests {
+    use super::*;
+
+    fn cloth_panel() -> Panel {
+        Panel {
+            min: [-1.0, -1.0, 1.0],
+            max: [1.0, 1.0, 1.0],
+            kind: PanelKind::Cloth,
+            base: [1.0; 3],
+            accent: [1.0; 3],
+            bullseye: 0.0,
+        }
+    }
+
+    fn sheet(hole: bool) -> SheetView {
+        let size = SHEET_GRID * SHEET_GRID;
+        let mut holes = vec![0u8; size * 4];
+        if hole {
+            let center = (SHEET_GRID / 2 * SHEET_GRID + SHEET_GRID / 2) * 4;
+            holes[center] = 255;
+        }
+        SheetView {
+            min: [-1.0, -1.0, 1.0],
+            max: [1.0, 1.0, 1.0],
+            grid: SHEET_GRID,
+            displacement: vec![128u8; size * 4],
+            holes,
+            base: [0.92, 0.84, 0.66],
+            accent: [0.68, 0.08, 0.06],
+            bullseye: 3.0,
+            stiffness: [30.0, 18.0],
+            bending: 55.0,
+            damping: 2.8,
+            sag: 0.04,
+            density: 1.0,
+            hem: 0.0,
+            shear: 0.0,
+            yield_strain: 1.0e9,
+            failure_time: 0.08,
+            support_gain: 0.0,
+            support_width: 0.15,
+            tension: [3.0, 40.0],
+            bend_modulus: 0.2,
+            gravity: 2.0,
+        }
+    }
+
+    #[test]
+    fn capsule_blocks_the_shadow_segment() {
+        let capsule = Capsule {
+            a: [-1.0, 1.0, 0.0],
+            b: [1.0, 1.0, 0.0],
+            radius: 0.1,
+            color: [0.0; 3],
+        };
+        let occluders = RoomOccluders {
+            panels: &[],
+            capsules: &[capsule],
+            spheres: &[],
+            sheet: None,
+            optics: None,
+        };
+        assert_eq!(
+            occluders.transport([0.0, 0.0, 2.0], [0.0, 2.0, -2.0]),
+            [0.0; 3]
+        );
+        assert_eq!(
+            occluders.transport([0.0, 0.0, 2.0], [0.0, 0.0, -2.0]),
+            [1.0; 3]
+        );
+    }
+
+    #[test]
+    fn cloth_hole_passes_shadow_and_the_weave_blocks_it() {
+        let panel = cloth_panel();
+        let open = sheet(true);
+        let solid = sheet(false);
+        let open_occluders = RoomOccluders {
+            panels: &[panel],
+            capsules: &[],
+            spheres: &[],
+            sheet: Some(&open),
+            optics: None,
+        };
+        let solid_occluders = RoomOccluders {
+            sheet: Some(&solid),
+            ..open_occluders
+        };
+        assert_eq!(
+            open_occluders.transport([0.0, 0.0, 0.0], [0.0, 0.0, 2.0]),
+            [1.0; 3]
+        );
+        assert_eq!(
+            solid_occluders.transport([0.0, 0.0, 0.0], [0.0, 0.0, 2.0]),
+            [0.0; 3]
+        );
+    }
+
+    #[test]
+    fn opaque_sphere_blocks_but_transmissive_sphere_does_not() {
+        let opaque = Sphere {
+            center: [0.0; 3],
+            radius: 0.5,
+            material: crate::room::PhysicalMaterial {
+                albedo: [1.0; 3],
+                emission: 0.0,
+                transmission: 0.0,
+                ior: 1.4,
+                metallic: 0.0,
+                roughness: 0.0,
+                absorption: [0.0; 3],
+                density: 0.0,
+                ..Default::default()
+            },
+            surface: None,
+        };
+        let mut glass = opaque;
+        glass.material.transmission = 1.0;
+        let opaque_occluders = RoomOccluders {
+            panels: &[],
+            capsules: &[],
+            spheres: &[opaque],
+            sheet: None,
+            optics: None,
+        };
+        let glass_occluders = RoomOccluders {
+            spheres: &[glass],
+            ..opaque_occluders
+        };
+        assert_eq!(
+            opaque_occluders.transport([0.0, 0.0, 2.0], [0.0, 0.0, -2.0]),
+            [0.0; 3]
+        );
+        assert_eq!(
+            glass_occluders.transport([0.0, 0.0, 2.0], [0.0, 0.0, -2.0]),
+            [1.0; 3]
+        );
+    }
+
+    #[test]
+    fn optical_transport_multiplies_with_structural_occlusion() {
+        let capsule = Capsule {
+            a: [-1.0, 0.5, 0.0],
+            b: [1.0, 0.5, 0.0],
+            radius: 0.1,
+            color: [0.0; 3],
+        };
+        let mut field = OpticalField::new([-1.0, -1.0, -1.0], [1.0, 1.0, 1.0], [8, 8, 8]).unwrap();
+        field
+            .stamp_sphere([0.0, -0.5, 0.0], 0.4, [1.0, 0.2, 0.2], 1.0, None)
+            .unwrap();
+        let occluders = RoomOccluders {
+            panels: &[],
+            capsules: &[capsule],
+            spheres: &[],
+            sheet: None,
+            optics: Some(&field),
+        };
+        assert_eq!(
+            occluders.transport([0.0, 0.0, 2.0], [0.0, 1.0, -2.0]),
+            [0.0; 3]
+        );
+        let tinted = occluders.transport([0.0, -0.5, 2.0], [0.0, -0.5, -2.0]);
+        assert!(tinted[0] < tinted[1], "tint {tinted:?}");
+    }
+}
+
+#[cfg(test)]
+mod gi_tests {
+    use super::*;
+
+    #[test]
+    fn bounce_count_is_derived_from_the_energy_threshold() {
+        let bounces = gi_bounce_count(0.6, 0.002);
+        assert_eq!(bounces, 13);
+        assert!(0.6f32.powi(bounces as i32) <= 0.002);
+        assert_eq!(gi_bounce_count(0.0, 0.002), 0);
+        assert_eq!(gi_bounce_count(0.6, 1.0), 0);
+        assert_eq!(gi_bounce_count(0.999, 1.0e-9), GI_MAX_BOUNCES);
+    }
+
+    #[test]
+    fn shader_uses_the_chart_edge_margin() {
+        let declaration = format!("const FIELD_EDGE: f32 = {CHART_EDGE_MARGIN};");
+        assert!(
+            SHADER.contains(&declaration),
+            "shader edge constant drifted"
+        );
+        assert!(
+            SHADER.contains("smoothstep(0.0, FIELD_EDGE, chart_edge(uv))"),
+            "shader blend does not use the edge constant"
+        );
+    }
+
+    #[test]
+    fn gi_brick_table_compacts_the_support() {
+        let dims = [16, 8, 16];
+        let (support, counts) = build_gi_support(SupportSpec {
+            room_min: [-8.0, 0.0, -2.0],
+            room_max: [8.0, 5.0, 24.0],
+            sectors: &[],
+            portals: &[],
+            side_room: Some(([-8.0, 0.0, 20.0], [8.0, 5.0, 24.0])),
+            legacy_portal: Some(([4.8, 0.0, 20.0], [7.2, 2.8, 20.0])),
+            dims,
+            enabled: true,
+            aperture: true,
+        });
+        let (table, stats) = build_gi_brick_table(&support, dims);
+        assert_eq!(counts.iter().sum::<usize>(), dims.iter().product::<usize>());
+        assert!(!table.is_empty());
+        assert!(stats.active_bricks <= stats.total_bricks);
+        assert!(stats.active_probes <= stats.dense_probes);
+        assert_eq!(table.len(), stats.active_bricks);
+        for pair in table.windows(2) {
+            let left = (pair[0][2], pair[0][1], pair[0][0]);
+            let right = (pair[1][2], pair[1][1], pair[1][0]);
+            assert!(left < right, "brick table is not compacted in order");
+        }
+    }
+
+    #[test]
+    fn gi_brick_index_maps_active_slots() {
+        let dims = [16, 8, 16];
+        let (support, _) = build_gi_support(SupportSpec {
+            room_min: [-8.0, 0.0, -2.0],
+            room_max: [8.0, 5.0, 24.0],
+            sectors: &[],
+            portals: &[],
+            side_room: Some(([-8.0, 0.0, 20.0], [8.0, 5.0, 24.0])),
+            legacy_portal: Some(([4.8, 0.0, 20.0], [7.2, 2.8, 20.0])),
+            dims,
+            enabled: true,
+            aperture: true,
+        });
+        let (table, _) = build_gi_brick_table(&support, dims);
+        let (bricks, index) = build_gi_brick_index(&table, dims);
+        assert_eq!(index.len(), bricks.iter().product::<usize>());
+        for (slot, brick) in table.iter().enumerate() {
+            let offset =
+                (brick[2] as usize * bricks[1] + brick[1] as usize) * bricks[0] + brick[0] as usize;
+            assert_eq!(index[offset], (slot + 1) as u16);
+        }
+    }
+
+    #[test]
+    fn gi_atlas_compaction_preserves_active_bricks() {
+        let dims = [16, 8, 16];
+        let (support, _) = build_gi_support(SupportSpec {
+            room_min: [-8.0, 0.0, -2.0],
+            room_max: [8.0, 5.0, 24.0],
+            sectors: &[],
+            portals: &[],
+            side_room: Some(([-8.0, 0.0, 20.0], [8.0, 5.0, 24.0])),
+            legacy_portal: Some(([4.8, 0.0, 20.0], [7.2, 2.8, 20.0])),
+            dims,
+            enabled: true,
+            aperture: true,
+        });
+        let (table, _) = build_gi_brick_table(&support, dims);
+        let dense: Vec<u8> = (0..dims.iter().product::<usize>())
+            .map(|index| (index % 251) as u8)
+            .collect();
+        let atlas = compact_gi_albedo(&dense, &table, dims);
+        assert_eq!(atlas.len(), GI_ATLAS_DIMS.iter().product::<usize>());
+        for (slot, brick) in table.iter().enumerate() {
+            let sx = slot % GI_ATLAS_SLOTS[0];
+            let sy = (slot / GI_ATLAS_SLOTS[0]) % GI_ATLAS_SLOTS[1];
+            let sz = slot / (GI_ATLAS_SLOTS[0] * GI_ATLAS_SLOTS[1]);
+            for z in 0..GI_BRICK_DIMS[2] {
+                for y in 0..GI_BRICK_DIMS[1] {
+                    for x in 0..GI_BRICK_DIMS[0] {
+                        let gx = brick[0] as usize * GI_BRICK_DIMS[0] + x;
+                        let gy = brick[1] as usize * GI_BRICK_DIMS[1] + y;
+                        let gz = brick[2] as usize * GI_BRICK_DIMS[2] + z;
+                        let expected = if gx < dims[0] && gy < dims[1] && gz < dims[2] {
+                            dense[(gz * dims[1] + gy) * dims[0] + gx]
+                        } else {
+                            0
+                        };
+                        let ax = sx * GI_BRICK_DIMS[0] + x;
+                        let ay = sy * GI_BRICK_DIMS[1] + y;
+                        let az = sz * GI_BRICK_DIMS[2] + z;
+                        assert_eq!(
+                            atlas[(az * GI_ATLAS_DIMS[1] + ay) * GI_ATLAS_DIMS[0] + ax],
+                            expected,
+                            "brick {brick:?} slot {slot} local {x},{y},{z}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn gi_atlas_residency_is_bounded() {
+        let dims = [64, 20, 64];
+        let support = vec![1u8; dims.iter().product::<usize>()];
+        let (table, stats) = build_gi_brick_table(&support, dims);
+        assert_eq!(table.len(), stats.total_bricks);
+        assert!(table.len() > MAX_GI_BRICKS);
+        let resident = &table[..table.len().min(MAX_GI_BRICKS)];
+        assert_eq!(resident.len(), MAX_GI_BRICKS);
+        let (bricks, index) = build_gi_brick_index(resident, dims);
+        assert_eq!(index.len(), bricks.iter().product::<usize>());
+        assert_eq!(
+            index.iter().filter(|slot| **slot != 0).count(),
+            MAX_GI_BRICKS
+        );
+        assert!(index.iter().all(|slot| *slot as usize <= MAX_GI_BRICKS));
+        let dense = vec![1u8; dims.iter().product::<usize>()];
+        let atlas = compact_gi_albedo(&dense, resident, dims);
+        assert_eq!(atlas.len(), GI_ATLAS_DIMS.iter().product::<usize>());
+    }
+
+    #[test]
+    fn gi_brick_table_wins_on_a_level_scale_support() {
+        let dims = [64, 20, 64];
+        let mut support = vec![0u8; dims[0] * dims[1] * dims[2]];
+        for z in 8..24 {
+            for y in 0..5 {
+                for x in 8..24 {
+                    support[(z * dims[1] + y) * dims[0] + x] = 1;
+                }
+            }
+        }
+        let (table, stats) = build_gi_brick_table(&support, dims);
+        assert!(!table.is_empty());
+        assert!(table.len() <= MAX_GI_BRICKS);
+        assert!(stats.active_probes < stats.dense_probes);
+        assert!(stats.sparse_bytes < stats.dense_bytes);
+        // The four-room chain fills every 4³ brick; the dense allocation wins
+        // there and is the measured policy for that scene.
+    }
+
+    #[test]
+    fn gi_support_marks_x_y_z_apertures() {
+        let dims = [8, 8, 8];
+        for axis in [PortalAxis::X, PortalAxis::Y, PortalAxis::Z] {
+            let portal = Portal {
+                min: [1.0, 1.0, 1.0],
+                max: [3.0, 3.0, 3.0],
+                openness: 1.0,
+                axis,
+            };
+            let (support, counts) = build_gi_support(SupportSpec {
+                room_min: [0.0, 0.0, 0.0],
+                room_max: [4.0, 4.0, 4.0],
+                sectors: &[([0.0, 0.0, 0.0], [4.0, 4.0, 4.0])],
+                portals: &[portal],
+                side_room: None,
+                legacy_portal: None,
+                dims,
+                enabled: true,
+                aperture: true,
+            });
+            assert!(counts[1] > 0, "axis {axis:?} has no aperture cells");
+            assert!(support.contains(&2));
+        }
+    }
+
+    #[test]
+    fn gi_support_separates_walls_and_portal() {
+        let dims = [16, 8, 16];
+        let (bytes, counts) = build_gi_support(SupportSpec {
+            room_min: [-8.0, 0.0, -2.0],
+            room_max: [8.0, 5.0, 24.0],
+            sectors: &[],
+            portals: &[],
+            side_room: Some(([-8.0, 0.0, 20.0], [8.0, 5.0, 24.0])),
+            legacy_portal: Some(([4.8, 0.0, 20.0], [7.2, 2.8, 20.0])),
+            dims,
+            enabled: true,
+            aperture: true,
+        });
+        assert_eq!(counts.iter().sum::<usize>(), dims.iter().product::<usize>());
+        assert!(counts[0] > 0, "no free cells");
+        assert!(counts[1] > 0, "no aperture cells");
+        assert!(counts[2] > 0, "no wall cells");
+        assert!(bytes.contains(&0));
+        assert!(bytes.contains(&2));
+        assert!(bytes.contains(&1));
+        let (free, all_free) = build_gi_support(SupportSpec {
+            room_min: [-8.0, 0.0, -2.0],
+            room_max: [8.0, 5.0, 24.0],
+            sectors: &[],
+            portals: &[],
+            side_room: Some(([-8.0, 0.0, 20.0], [8.0, 5.0, 24.0])),
+            legacy_portal: Some(([4.8, 0.0, 20.0], [7.2, 2.8, 20.0])),
+            dims,
+            enabled: false,
+            aperture: true,
+        });
+        assert!(free.iter().all(|&value| value == 1));
+        assert_eq!(all_free[0], dims.iter().product::<usize>());
+    }
+
+    #[test]
+    fn chart_gi_blend_is_zero_at_the_edge_and_continuous() {
+        let global = 0.2;
+        let local = 0.9;
+        assert!((chart_gi_mix(global, local, 0.0) - global).abs() < 1.0e-6);
+        assert!((chart_gi_mix(global, local, CHART_EDGE_MARGIN) - local).abs() < 1.0e-6);
+        // Crossing the chart boundary has no jump; the correction rises from
+        // zero to the local value over the same margin as the scatter chart.
+        let mut previous = chart_gi_mix(global, local, -0.02);
+        let mut last = previous;
+        for step in 0..=30_000 {
+            let edge = -0.02 + step as f32 * 0.000005;
+            let value = chart_gi_mix(global, local, edge);
+            assert!((value - previous).abs() < 2.0e-4, "jump at edge {edge}");
+            assert!(value >= previous - 1.0e-6, "non-monotone at edge {edge}");
+            previous = value;
+            last = value;
+        }
+        assert!((last - local).abs() < 1.0e-3);
+    }
+
+    #[test]
+    fn chart_gi_blend_is_idempotent_outside_the_margin() {
+        assert_eq!(chart_gi_weight(-1.0), 0.0);
+        assert_eq!(chart_gi_weight(0.0), 0.0);
+        assert_eq!(chart_gi_weight(CHART_EDGE_MARGIN), 1.0);
+        assert_eq!(chart_gi_weight(1.0), 1.0);
+        assert_eq!(chart_gi_mix(0.2, 0.9, 0.0), 0.2);
+        assert_eq!(chart_gi_mix(0.2, 0.9, 1.0), 0.9);
+    }
+
+    #[test]
+    fn chart_overlaps_compose_by_partition_of_unity() {
+        let weights = chart_partition_weights(&[0.0, 0.06, 0.2]);
+        assert!((weights.iter().sum::<f32>() - 1.0).abs() < 1.0e-6);
+        assert_eq!(weights[0], 0.0);
+        let left = 1.0 * weights[0] + 0.5 * weights[1] + 0.25 * weights[2];
+        let reversed = chart_partition_weights(&[0.2, 0.06, 0.0]);
+        let right = 0.25 * reversed[0] + 0.5 * reversed[1] + 1.0 * reversed[2];
+        assert!((left - right).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn field_index_marks_single_charts_and_overlap_fallback() {
+        let chart = |min: [f32; 3], max: [f32; 3]| FieldChart {
+            min,
+            max,
+            sources: 0,
+            priority: 1.0,
+            medium_density: 0.0,
+            medium_radius: 1.0,
+            medium_albedo: [1.0; 3],
+            gi_albedo: 0.6,
+        };
+        let charts = vec![
+            chart([0.0, 0.0, 0.0], [2.0, 2.0, 2.0]),
+            chart([3.0, 0.0, 0.0], [5.0, 2.0, 2.0]),
+            chart([1.0, 0.0, 0.0], [3.0, 2.0, 2.0]),
+        ];
+        let index = build_field_index(&charts, &[0, 1, 2], [-2.0, 0.0, -2.0], [6.0, 4.0, 6.0]);
+        let dims = FIELD_INDEX_DIMS;
+        let cell = |x: usize, y: usize, z: usize| {
+            let offset = ((z * dims[1] + y) * dims[0] + x) * 2;
+            [index[offset], index[offset + 1]]
+        };
+        assert_eq!(cell(10, 4, 12), [1, 0]);
+        assert_eq!(cell(24, 4, 12), [2, 0]);
+        assert_eq!(cell(4, 4, 12), [0, 0]);
+        assert_eq!(cell(14, 4, 12), [17, 0]);
+        // With chart 2 evicted, a cell covered by it alone falls back to the
+        // global field and carries the stale label.
+        let index = build_field_index(&charts, &[0, 1], [-2.0, 0.0, -2.0], [6.0, 4.0, 6.0]);
+        let dims = FIELD_INDEX_DIMS;
+        let cell = |x: usize, y: usize, z: usize| {
+            let offset = ((z * dims[1] + y) * dims[0] + x) * 2;
+            [index[offset], index[offset + 1]]
+        };
+        assert_eq!(cell(18, 4, 12), [0, 1]);
+        assert_eq!(cell(14, 4, 12), [1, 0]);
+    }
+
+    #[test]
+    fn gi_albedo_is_a_chart_local_form_field() {
+        let chart = |min: [f32; 3], max: [f32; 3], albedo: f32| FieldChart {
+            min,
+            max,
+            sources: 0,
+            priority: 1.0,
+            medium_density: 0.0,
+            medium_radius: 1.0,
+            medium_albedo: [1.0; 3],
+            gi_albedo: albedo,
+        };
+        let charts = vec![chart([0.0, 0.0, 0.0], [2.0, 2.0, 2.0], 0.9)];
+        let bytes = build_gi_albedo(
+            &charts,
+            &[0],
+            [-2.0, 0.0, -2.0],
+            [6.0, 4.0, 6.0],
+            [4, 4, 4],
+            0.3,
+        );
+        let cell = |x: usize, y: usize, z: usize| bytes[(z * 4 + y) * 4 + x];
+        assert!((f32::from(cell(1, 1, 1)) / 255.0 - 0.9).abs() < 0.01);
+        assert!((f32::from(cell(3, 3, 3)) / 255.0 - 0.3).abs() < 0.01);
+    }
+
+    #[test]
+    fn zero_extent_axis_is_a_section_not_an_empty_box() {
+        let chart = FieldChart {
+            min: [-1.0, 0.0, 0.0],
+            max: [1.0, 2.0, 0.0],
+            sources: 0,
+            priority: 1.0,
+            medium_density: 0.0,
+            medium_radius: 1.0,
+            medium_albedo: [1.0; 3],
+            gi_albedo: 0.9,
+        };
+        assert_eq!(chart_uv(&chart, [0.0, 1.0, 0.0]), [0.5, 0.5, 0.5]);
+        assert!(chart_contains(&chart, [0.0, 1.0, 0.0], [0.0; 3]));
+        assert!(!chart_contains(&chart, [0.0, 1.0, 0.5], [0.1; 3]));
+        let bytes = build_gi_albedo(
+            &[chart],
+            &[0],
+            [-2.0, 0.0, -2.0],
+            [2.0, 2.0, 2.0],
+            [4, 4, 4],
+            0.3,
+        );
+        let cell = |x: usize, y: usize, z: usize| bytes[(z * 4 + y) * 4 + x];
+        // z cell 2 is centred at +0.5, within half a cell of the section plane.
+        assert!((f32::from(cell(2, 2, 2)) / 255.0 - 0.9).abs() < 0.01);
+        assert!((f32::from(cell(2, 2, 0)) / 255.0 - 0.3).abs() < 0.01);
+    }
+
+    #[test]
+    fn chart_selection_is_priority_bounded() {
+        let charts: Vec<FieldChart> = (0..20)
+            .map(|index| FieldChart {
+                min: [0.0; 3],
+                max: [1.0; 3],
+                sources: 0,
+                priority: index as f32,
+                medium_density: 0.0,
+                medium_radius: 1.0,
+                medium_albedo: [1.0; 3],
+                gi_albedo: 0.6,
+            })
+            .collect();
+        let order = field_chart_order(&charts);
+        assert_eq!(order.len(), MAX_FIELD_CHARTS);
+        assert_eq!(order[0], 19);
+        assert_eq!(order[MAX_FIELD_CHARTS - 1], 4);
+    }
+
+    #[test]
+    fn gi_residual_is_relative_to_the_direct_field() {
+        let bounces = gi_bounce_count(0.6, 0.002);
+        for scale in [0.1f32, 1.0, 10.0] {
+            let residual = scale * 0.6f32.powi(bounces as i32);
+            assert!(residual / scale <= 0.002);
+        }
+    }
+
+    #[test]
+    fn cascade_has_no_fixed_one_bounce_limit() {
+        let one = gi_bounce_count(0.6, 0.6);
+        let full = gi_bounce_count(0.6, 0.002);
+        assert_eq!(one, 1);
+        assert!(full > one);
+        assert!(0.6f32.powi(full as i32) < 0.6);
+    }
+}

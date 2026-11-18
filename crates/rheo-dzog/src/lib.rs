@@ -1,0 +1,110 @@
+//! Dzog continuum field: reference equations, schemas, and provenance rules.
+//!
+//! This crate is the field/runtime layer above `rheo-algebra`. It owns no Bevy
+//! or wgpu code yet; the GPU pipeline and `DzogRenderer` arrive in P1. The CPU
+//! reference kernel is a fixture, not a runtime pipeline.
+
+pub mod audio;
+pub mod breadth;
+pub mod breakout;
+pub mod brick;
+pub mod brick3;
+#[cfg(feature = "gpu")]
+pub mod brick3_gpu;
+#[cfg(feature = "gpu")]
+pub mod brick3_halo;
+#[cfg(feature = "gpu")]
+pub mod brick_gpu;
+pub mod continuum;
+pub mod corpus;
+pub mod coupling;
+pub mod destruction;
+pub mod equations;
+pub mod event;
+pub mod field;
+pub mod fit;
+pub mod gi;
+pub mod gpe;
+#[cfg(feature = "gpu")]
+pub mod gpe_gpu;
+pub mod material;
+pub mod multi_view;
+pub mod optics;
+pub mod portal;
+pub mod provenance;
+pub mod ref_kernel;
+pub mod rom;
+pub mod rrt_fit;
+pub mod sheet;
+#[cfg(feature = "gpu")]
+mod slot_compact;
+pub mod snapshot;
+pub mod teacher;
+pub mod topology;
+pub mod volumetric;
+
+pub use audio::{
+    AudioStream, FieldProbe, MaterialVoice, ProbeInput, SAMPLE_RATE, Spectrum, spectrum,
+};
+pub use breadth::{BlastOutcome, BreadthReport, TorchDoorOutcome, synthetic_breadth_smoke};
+pub use brick::{BrickField, BrickKey, BrickState, BrickTable};
+#[cfg(feature = "gpu")]
+pub use brick_gpu::{
+    BrickCompactGpu, BrickDecayGpu, BrickEvictGpu, BrickFieldGpu, BrickFieldHaloGpu, BrickGpu,
+};
+pub use brick3::{Brick3Field, Brick3Key, Brick3MovingSet, Brick3State, Brick3Table};
+#[cfg(feature = "gpu")]
+pub use brick3_gpu::{Brick3CompactGpu, Brick3FieldGpu};
+#[cfg(feature = "gpu")]
+pub use brick3_halo::Brick3FieldHaloGpu;
+pub use continuum::{
+    ComplexField, ContinuumSection, MaterialRecord, Potential, PotentialKind, Representation,
+    SCHEMA as CONTINUUM_SCHEMA,
+};
+pub use corpus::{
+    BundleDecision, BundleVerdict, CORPUS_SCHEMA, CorpusPolicy, CorpusReport, VerdictReason,
+    aggregate_corpus,
+};
+pub use coupling::{ContinuumCoupling, CouplingRole};
+pub use destruction::{
+    AcousticsGiEvent, DestructionOutcome, DestructionState, DestructionTier,
+    relative_eigenvalue_change,
+};
+pub use equations::{Material, doppler_shift};
+pub use event::{EventGroupoid, Process, SCHEMA as EVENT_SCHEMA, Transition, TransitionRelation};
+pub use field::{Field, FieldConfig};
+pub use fit::{
+    FitCache, FitCost, FitResult, GpeFit, GpePhaseSample, GpePrior, SyntheticEvent, fit_damping,
+    fit_gpe_nonlinearity, fit_impedance_ratio, fit_synthetic, fit_wave_speed, fit_yield,
+    measure_fit_cost, synthetic_event, synthetic_phase_samples,
+};
+pub use gi::{
+    ColoredLight, GiAabb, Patch, PointLight, Probe, ProbeSolution, ProbeVolume, RadianceSample,
+    RadiositySolution, RadiositySystem, direct_radiance, flicker, probe_coupling, solve_probes,
+};
+pub use gpe::{GpeConfig, GpeField, GpeIntegrator};
+#[cfg(feature = "gpu")]
+pub use gpe_gpu::GpeGpu;
+pub use multi_view::{BodySample, BodyView, MultiView, MultiViewSnapshot, SharedRules};
+pub use optics::OpticalField;
+pub use portal::{
+    PortalResponse, PortalState, ReverbMode, RoomResponse, SectorReverb, TwoRoomTransport,
+    measure_rt60,
+};
+pub use provenance::{Authority, Origin, Role, authority_for};
+pub use rom::{
+    AssemblyCertificate, BalancedCertificate, BalancedMode, BalancedPack, BalancedRom,
+    BalancedTraining, BundleBudget, BundleLoad, CoefficientDomain, FrequencyOutcome, PodRom,
+    RationalCertificate, RationalKrylovMode, RationalKrylovPack, RationalKrylovRom,
+    RationalKrylovTraining, ResponseAssembly, ResponseMode, RomCertificate, RomFallback, RomMode,
+    RomOutcome, RomPack, RomStatus, RomTraining,
+};
+pub use rrt_fit::{EventFitSample, FitParameter, RrtFitInput, RrtFitReport, fit_rrt};
+pub use sheet::{SHEET_GRID, SheetField};
+pub use snapshot::{Branch, BranchAction, ContinuumSnapshot};
+pub use teacher::{
+    TEACHER_SCHEMA, TeacherAction, TeacherDataset, TeacherResponse, TeacherState, TeacherTuple,
+    generate_teacher_dataset,
+};
+pub use topology::{Portal, Room, RoomPortalComplex, TopologySignature};
+pub use volumetric::{ParticipatingMedium, ScatterVolume};

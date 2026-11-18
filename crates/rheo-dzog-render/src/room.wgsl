@@ -1,0 +1,2728 @@
+struct Camera {
+    position_time: vec4<f32>,
+    forward_tan: vec4<f32>,
+    right_aspect: vec4<f32>,
+    up_pad: vec4<f32>,
+    room_min: vec4<f32>,      // xyz, panel count
+    room_max: vec4<f32>,      // xyz, capsule count
+    resolution: vec4<f32>,    // width, height, light count, has sheet
+    misc: vec4<f32>,          // gi scale, optical scale, has optics, sphere count
+    optics_min: vec4<f32>,    // xyz
+    optics_max: vec4<f32>,    // xyz
+    optics_dims: vec4<f32>,   // xyz
+    options: vec4<f32>,       // caustics, structural shadows, metal reflections, volumetric
+    scatter_min: vec4<f32>,   // xyz
+    scatter_max: vec4<f32>,   // xyz
+    scatter_params: vec4<f32>,// density, encoding scale, has scatter
+    scatter_dims: vec4<f32>,  // xyz
+    scatter_albedo: vec4<f32>,// rgb
+    local_min: vec4<f32>,     // xyz
+    local_max: vec4<f32>,     // xyz
+    local_dims: vec4<f32>,    // xyz, enabled
+    gi_dims: vec4<f32>,       // xyz, field chart count
+    side_min: vec4<f32>,      // xyz side-room min
+    side_max: vec4<f32>,      // xyz side-room max
+    portal_min: vec4<f32>,    // xyz doorway min
+    portal_max: vec4<f32>,    // xyz doorway max
+    field_params: vec4<f32>,  // field gain, reserved
+    gi_flags: vec4<f32>,      // sparse, active brick count, reserved
+    sky_sun: vec4<f32>,       // xyz toward sun, w enabled
+    sky_sun_color: vec4<f32>, // rgb, intensity
+    sky_horizon: vec4<f32>,   // rgb, aerial-perspective density
+    sky_zenith: vec4<f32>,    // rgb
+    sky_ground: vec4<f32>,    // rgb
+    terrain_min: vec4<f32>,   // xyz
+    terrain_max: vec4<f32>,   // xyz
+    terrain_params: vec4<f32>,// nx, nz, enabled, roughness
+    terrain_albedo: vec4<f32>,// rgb, reserved
+    terrain_near_min: vec4<f32>,
+    terrain_near_max: vec4<f32>,
+    terrain_near_params: vec4<f32>, // nx, nz, enabled, blend metres
+    terrain_near_albedo: vec4<f32>,
+    gi_coarse: vec4<f32>,     // xyz coarse dims, w enabled
+    coarse_params: vec4<f32>, // albedo, threshold, bounces, reserved
+    level_params: vec4<f32>,  // enabled, triangle count, node count, lightmaps
+};
+
+struct ObservedTri {
+    p0: vec4<f32>,       // xyz, water
+    p1: vec4<f32>,       // xyz, sky
+    p2: vec4<f32>,       // xyz, lightmap page (-1 = none)
+    normal: vec4<f32>,   // xyz
+    albedo: vec4<f32>,   // rgb
+    uv0: vec4<f32>,      // lightmap uv, texture uv
+    uv1: vec4<f32>,
+    uv2: vec4<f32>,
+    corner0: vec4<f32>,  // xyz normal; w = 1 when smoothed
+    corner1: vec4<f32>,
+    corner2: vec4<f32>,
+};
+
+struct ObservedNode {
+    min: vec4<f32>,
+    max: vec4<f32>,
+    first: u32,
+    right: u32,
+    count: u32,
+    pad: u32,
+};
+
+struct PageBvh {
+    count: u32,
+    base: u32,
+    pad1: u32,
+    pad2: u32,
+    roots: array<u32, 64>,
+    tri_base: array<u32, 64>,
+};
+
+struct Caustic {
+    min: vec4<f32>,         // xyz, enabled
+    max: vec4<f32>,         // xyz
+    plane: vec4<f32>,       // plane y, ior, emitter radius, wave amplitude
+    sun: vec4<f32>,         // rgb, intensity
+    absorption: vec4<f32>,  // rgb
+};
+
+struct Portal {
+    min: vec4<f32>, // xyz, openness
+    max: vec4<f32>, // xyz
+};
+
+struct Light {
+    position: vec4<f32>,        // xyz, emitting radius
+    color: vec4<f32>,           // rgb, intensity
+    direction_outer: vec4<f32>, // xyz, outer cone cosine
+    spot_inner: vec4<f32>,      // inner cone cosine, shadow, caustic, room id
+};
+
+struct Panel {
+    min_kind: vec4<f32>,   // xyz min, kind: 0 wood, 1 cloth, 2 plain
+    max_params: vec4<f32>, // xyz max, bullseye scale
+    base: vec4<f32>,       // rgb
+    accent: vec4<f32>,     // rgb
+};
+
+struct Capsule {
+    a: vec4<f32>, // xyz, radius
+    b: vec4<f32>,
+    color: vec4<f32>,
+};
+
+struct Sphere {
+    center_radius: vec4<f32>,   // xyz, radius
+    albedo_emission: vec4<f32>, // rgb albedo, emission
+    medium: vec4<f32>,          // transmission, ior, density, metallic
+    absorption: vec4<f32>,      // rgb extinction, roughness
+    surface: vec4<f32>,         // amplitude, frequency, phase, enabled
+    surface_axis: vec4<f32>,    // wave axis xyz
+};
+
+struct FieldChart {
+    min: vec4<f32>,      // xyz local min
+    max: vec4<f32>,      // xyz local max
+    sources: u32,        // source light bitmask
+    pad0: u32,
+    pad1: u32,
+    pad2: u32,
+    medium: vec4<f32>,   // density, radius, albedo r, albedo g
+    medium2: vec4<f32>,  // albedo b, gi albedo, encoding scale, unused
+};
+
+struct Hit {
+    valid: bool,
+    t: f32,
+    p: vec3<f32>,
+    n: vec3<f32>,
+    kind: u32,
+    panel: u32,
+    sphere: u32,
+    uv: vec2<f32>,
+    color: vec3<f32>,
+    page: u32,
+    lm_uv: vec2<f32>,
+    water: f32,
+    tex: u32,
+    tex_uv: vec2<f32>,
+    synth: u32,
+    emission: f32,
+    base: u32,
+    glass: u32,
+};
+
+@group(0) @binding(0) var<uniform> camera: Camera;
+@group(0) @binding(1) var<storage, read> lights: array<Light>;
+@group(0) @binding(3) var<uniform> capsules: array<Capsule, 256>;
+@group(0) @binding(4) var gi_tex: texture_3d<f32>;
+@group(0) @binding(5) var sheet_pack: texture_2d<f32>;
+@group(0) @binding(6) var observed_textures: texture_2d<f32>;
+@group(0) @binding(7) var samp: sampler;
+@group(0) @binding(8) var optics_tex: texture_3d<f32>;
+@group(0) @binding(9) var<uniform> spheres: array<Sphere, 32>;
+@group(0) @binding(10) var scatter_tex: texture_3d<f32>;
+@group(0) @binding(11) var scatter_storage: texture_storage_3d<rgba8unorm, write>;
+@group(0) @binding(12) var local_storage: texture_storage_3d<rgba8unorm, write>;
+@group(0) @binding(13) var local_scatter_tex: texture_3d<f32>;
+@group(0) @binding(14) var terrain_tex: texture_2d_array<f32>;
+@group(0) @binding(15) var gi_storage: texture_storage_3d<rgba8unorm, write>;
+@group(0) @binding(16) var<uniform> field_charts: array<FieldChart, MAX_FIELD_CHARTS>;
+@group(0) @binding(17) var field_storage: texture_storage_3d<rgba8unorm, write>;
+@group(0) @binding(18) var field_tex: texture_3d<f32>;
+@group(0) @binding(19) var field_index: texture_3d<u32>;
+@group(0) @binding(20) var field_gi_tex: texture_3d<f32>;
+@group(0) @binding(21) var field_gi_direct_storage: texture_storage_3d<rgba8unorm, write>;
+@group(0) @binding(22) var field_gi_storage: texture_storage_3d<rgba8unorm, write>;
+@group(0) @binding(23) var field_gi_direct_tex: texture_3d<f32>;
+@group(0) @binding(24) var field_gi_previous: texture_3d<f32>;
+@group(0) @binding(25) var<uniform> portals: array<Portal, 8>;
+@group(0) @binding(26) var scatter_support: texture_3d<u32>;
+@group(0) @binding(27) var optics_support: texture_3d<u32>;
+@group(0) @binding(28) var brick_index: texture_3d<u32>;
+@group(0) @binding(29) var<uniform> active_bricks: array<vec4<u32>, 256>;
+
+struct PageRecord {
+    key: vec4<i32>,
+    state: vec4<u32>,
+};
+
+struct PageTable {
+    page_size: f32,
+    count: u32,
+    pad0: u32,
+    pad1: u32,
+    frame: vec4<f32>, // origin xyz, scale
+    pages: array<PageRecord, 64>,
+};
+
+struct SectionTemplate {
+    kind: u32,
+    flags: u32,
+    material: u32,
+    provenance: u32,
+    min: vec4<f32>,
+    max: vec4<f32>,
+    motion: vec4<f32>,
+};
+
+struct SectionInstance {
+    template_index: u32,
+    base: u32,
+    count: u32,
+    frame: u32,
+    activity: vec4<f32>,
+    activity2: vec4<f32>,
+};
+
+struct SectionTable {
+    count: u32,          // instance count
+    template_count: u32,
+    shadow_light: u32,
+    pad0: u32,
+    dims: vec3<u32>,
+    pad1: u32,
+    templates: array<SectionTemplate, 64>,
+    instances: array<SectionInstance, 128>,
+};
+
+@group(1) @binding(0) var<uniform> section_table: SectionTable;
+@group(1) @binding(1) var<uniform> shadow_visibility: array<vec4<u32>, 1024>;
+
+struct SheetBounds {
+    min: vec4<f32>,
+    max: vec4<f32>,
+    base: vec4<f32>,   // rgb, bullseye scale
+    accent: vec4<f32>, // rgb
+};
+@group(1) @binding(2) var<uniform> sheet_bounds: SheetBounds;
+
+struct SynthMaterial {
+    base: vec4<f32>,      // rgb, kind
+    accent: vec4<f32>,    // rgb, bullseye scale
+    medium: vec4<f32>,    // transmission, ior, density, unused
+    absorption: vec4<f32>,// rgb extinction, unused
+};
+@group(0) @binding(45) var<uniform> synth_materials: array<SynthMaterial, 256>;
+
+@group(0) @binding(30) var<uniform> page_table: PageTable;
+@group(0) @binding(32) var gi_coarse_tex: texture_3d<f32>;
+@group(0) @binding(33) var gi_coarse_storage: texture_storage_3d<rgba8unorm, write>;
+@group(0) @binding(36) var<storage, read> observed_tris: array<ObservedTri>;
+@group(0) @binding(37) var<storage, read> observed_nodes: array<ObservedNode>;
+@group(0) @binding(38) var observed_lightmaps: texture_2d_array<f32>;
+@group(0) @binding(39) var caustic_chart: texture_2d<f32>;
+
+@group(0) @binding(40) var<uniform> caustic: Caustic;
+@group(0) @binding(41) var<storage, read> page_bvh: PageBvh;
+
+// The probe volume is a broad ambient term; direct light carries the shadows.
+// This is the display mapping from probe irradiance to ambient radiance, not a
+// bounce count. The cascade's termination is energy-derived.
+const GI_DISPLAY_GAIN: f32 = 0.16;
+const DIRECT_GAIN: f32 = 1.0;
+const DIELECTRIC_F0: f32 = 0.04;
+// Near the focal plane the ideal ball-lens gain diverges; the finite light
+// disk supplies the soft edge, and the clamp keeps the sample stable.
+const CAUSTIC_GAIN_MAX: f32 = 32.0;
+const CAUSTIC_EDGE: f32 = 0.35;
+const TRANSMISSIVE_OPAQUE: f32 = 0.999;
+const MIN_LIGHT_RADIUS: f32 = 0.05;
+const SHADOW_EPSILON: f32 = 0.05;
+const SURFACE_EPSILON: f32 = 0.02;
+const GLASS_EPSILON: f32 = 0.01;
+const MIN_MARCH_STEP: f32 = 0.01;
+const MAX_GLASS_BOUNCES: u32 = 3;
+const SPHERE_MARCH_STEPS: u32 = 24;
+const SPHERE_EXIT_STEPS: u32 = 64;
+const SPHERE_EXIT_STEP: f32 = 0.04;
+const BISECTION_STEPS: u32 = 6;
+const OPTICAL_STEPS: u32 = 24;
+// Mirror of room.rs: sixteen 16^3 charts in a 4x4 atlas of 64x64x16.
+const MAX_FIELD_CHARTS: u32 = 16u;
+const FIELD_CHART: u32 = 16u;
+const FIELD_SLOTS_X: u32 = 4u;
+const FIELD_ATLAS: vec3<f32> = vec3<f32>(64.0, 64.0, 16.0);
+const FIELD_INDEX: vec3<f32> = vec3<f32>(32.0, 16.0, 32.0);
+// Mirrors room::CHART_EDGE_MARGIN; the CPU seam fixture asserts this string.
+const FIELD_EDGE: f32 = 0.12;
+const SCATTER_STEPS: u32 = 24;
+const SCATTER_SECONDARY_STEPS: u32 = 10;
+const SCATTER_PHASE: f32 = 1.0 / (4.0 * 3.14159265);
+
+fn hash21(p: vec2<f32>) -> f32 {
+    var v = fract(p * vec2<f32>(123.34, 456.21));
+    v += dot(v, v + 45.32);
+    return fract(v.x * v.y);
+}
+
+fn room_aperture(p: vec3<f32>) -> bool {
+    let count = u32(camera.field_params.w);
+    if (count <= 1u) {
+        return false;
+    }
+    let n = min(count - 1u, 8u);
+    for (var i = 0u; i < n; i = i + 1u) {
+        let portal = portals[i];
+        let axis = u32(portal.max.w);
+        if (portal.min.w <= 0.0 || abs(p[axis] - portal.min[axis]) > 0.06) {
+            continue;
+        }
+        let ta = select(0u, 2u, axis == 0u);
+        let tb = select(1u, 2u, axis == 1u);
+        let open_min = portal.min[ta]
+            + (1.0 - clamp(portal.min.w, 0.0, 1.0))
+                * (portal.max[ta] - portal.min[ta]);
+        if (p[ta] >= open_min && p[ta] <= portal.max[ta]
+            && p[tb] >= portal.min[tb] && p[tb] <= portal.max[tb]) {
+            return true;
+        }
+    }
+    return false;
+}
+
+fn observed_aabb(min_p: vec3<f32>, max_p: vec3<f32>, ro: vec3<f32>, inv: vec3<f32>, tmax: f32) -> bool {
+    let t0 = (min_p - ro) * inv;
+    let t1 = (max_p - ro) * inv;
+    let lo = min(t0, t1);
+    let hi = max(t0, t1);
+    let near = max(max(lo.x, lo.y), max(lo.z, 0.0));
+    let far = min(min(hi.x, hi.y), min(hi.z, tmax));
+    return far >= near;
+}
+
+
+fn observed_intersect(hit_in: Hit, tri: ObservedTri, ro: vec3<f32>, rd: vec3<f32>) -> Hit {
+    var hit = hit_in;
+    // A sky surface is a boundary to the sky, not a black wall.
+    if (tri.p1.w > 0.5) {
+        return hit;
+    }
+    let e1 = tri.p1.xyz - tri.p0.xyz;
+    let e2 = tri.p2.xyz - tri.p0.xyz;
+    let pvec = cross(rd, e2);
+    let det = dot(e1, pvec);
+    if (abs(det) < 1.0e-7) {
+        return hit;
+    }
+    let inv_det = 1.0 / det;
+    let tvec = ro - tri.p0.xyz;
+    let u = dot(tvec, pvec) * inv_det;
+    if (u < -1.0e-5 || u > 1.00001) {
+        return hit;
+    }
+    let qvec = cross(tvec, e1);
+    let v = dot(rd, qvec) * inv_det;
+    if (v < -1.0e-5 || u + v > 1.00001) {
+        return hit;
+    }
+    let t = dot(e2, qvec) * inv_det;
+    if (t <= 1.0e-4 || t >= hit.t) {
+        return hit;
+    }
+    hit.valid = true;
+    hit.t = t;
+    hit.p = ro + rd * t;
+    let w = 1.0 - u - v;
+    var normal = tri.normal.xyz;
+    if (tri.corner0.w != 0.0) {
+        let blended = w * tri.corner0.xyz
+            + u * tri.corner1.xyz
+            + v * tri.corner2.xyz;
+        if (dot(blended, blended) > 1.0e-12) {
+            normal = normalize(blended);
+        }
+    }
+    if (dot(rd, normal) > 0.0) {
+        normal = -normal;
+    }
+    hit.n = normal;
+    hit.kind = 9u;
+    hit.color = tri.albedo.rgb;
+    hit.water = tri.p0.w;
+    hit.page = 0xFFFFFFFFu;
+    if (tri.p2.w >= 0.0) {
+        hit.page = u32(tri.p2.w);
+    }
+    hit.tex = 0xFFFFFFFFu;
+    hit.synth = 0xFFFFFFFFu;
+    if (tri.normal.w >= 0.0) {
+        hit.tex = u32(tri.normal.w);
+    } else if (tri.normal.w <= -2.0) {
+        hit.synth = u32(-tri.normal.w - 2.0);
+    }
+    hit.emission = tri.albedo.w;
+    hit.glass = select(0u, 1u, tri.p2.w <= -1.5);
+    hit.lm_uv = vec2<f32>(
+        w * tri.uv0.x + u * tri.uv1.x + v * tri.uv2.x,
+        w * tri.uv0.y + u * tri.uv1.y + v * tri.uv2.y,
+    );
+    hit.tex_uv = vec2<f32>(
+        w * tri.uv0.z + u * tri.uv1.z + v * tri.uv2.z,
+        w * tri.uv0.w + u * tri.uv1.w + v * tri.uv2.w,
+    );
+    return hit;
+}
+
+fn empty_hit(tmax: f32) -> Hit {
+    var hit: Hit;
+    hit.valid = false;
+    hit.t = tmax;
+    hit.p = vec3<f32>(0.0);
+    hit.n = vec3<f32>(0.0, 0.0, 1.0);
+    hit.kind = 9u;
+    hit.panel = 0u;
+    hit.sphere = 0u;
+    hit.uv = vec2<f32>(0.0);
+    hit.color = vec3<f32>(0.0);
+    hit.page = 0xFFFFFFFFu;
+    hit.lm_uv = vec2<f32>(0.0);
+    hit.water = 0.0;
+    hit.tex = 0xFFFFFFFFu;
+    hit.tex_uv = vec2<f32>(0.0);
+    hit.synth = 0xFFFFFFFFu;
+    hit.emission = 0.0;
+    hit.base = 0u;
+    hit.glass = 0u;
+    return hit;
+}
+
+fn trace_implicit(
+    ro: vec3<f32>,
+    rd: vec3<f32>,
+    tmax: f32,
+    base: u32,
+    count: u32,
+) -> Hit {
+    var hit = empty_hit(tmax);
+    for (var i = 0u; i < count; i = i + 1u) {
+        let capsule = capsules[base + i];
+        for (var endpoint = 0u; endpoint < 2u; endpoint = endpoint + 1u) {
+            let center = select(capsule.a.xyz, capsule.b.xyz, endpoint == 1u);
+            let oc = center - ro;
+            let tca = dot(oc, rd);
+            if (tca > 0.05 && tca < hit.t) {
+                let d2 = dot(oc, oc) - tca * tca;
+                if (d2 < capsule.a.w * capsule.a.w) {
+                    hit.valid = true;
+                    hit.t = tca;
+                    hit.p = ro + rd * tca;
+                    hit.n = -rd;
+                    hit.kind = 6u;
+                    hit.color = capsule.color.rgb;
+                }
+            }
+        }
+        let result = segment_distance(ro, rd, capsule.a.xyz, capsule.b.xyz);
+        if (result.x < capsule.a.w && result.y < hit.t) {
+            hit.valid = true;
+            hit.t = result.y;
+            hit.p = ro + rd * result.y;
+            hit.n = -rd;
+            hit.kind = 6u;
+            hit.color = capsule.color.rgb;
+        }
+    }
+    return hit;
+}
+
+fn trace_observed(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
+    var hit: Hit;
+    hit.valid = false;
+    hit.t = tmax;
+    hit.p = ro;
+    hit.n = vec3<f32>(0.0, 0.0, 1.0);
+    hit.kind = 9u;
+    hit.panel = 0u;
+    hit.sphere = 0u;
+    hit.uv = vec2<f32>(0.0);
+    hit.color = vec3<f32>(0.0);
+    hit.page = 0xFFFFFFFFu;
+    hit.lm_uv = vec2<f32>(0.0);
+    hit.water = 0.0;
+    hit.tex = 0xFFFFFFFFu;
+    hit.tex_uv = vec2<f32>(0.0);
+    hit.synth = 0xFFFFFFFFu;
+    hit.emission = 0.0;
+    hit.base = 0u;
+    hit.glass = 0u;
+    let triangle_count = u32(camera.level_params.y);
+    let node_count = u32(camera.level_params.z);
+    if (triangle_count == 0u || node_count == 0u) {
+        return hit;
+    }
+    let inv = 1.0 / (rd + vec3<f32>(1.0e-9));
+    var stack: array<u32, 64>;
+    var top = 0u;
+    if (page_bvh.count > 0u) {
+        for (var slot = 0u; slot < page_bvh.count; slot = slot + 1u) {
+            let tri_base = page_bvh.tri_base[slot];
+            stack[0] = page_bvh.roots[slot];
+            top = 1u;
+            while (top > 0u) {
+                top = top - 1u;
+                let node = observed_nodes[stack[top]];
+                if (!observed_aabb(node.min.xyz, node.max.xyz, ro, inv, hit.t)) {
+                    continue;
+                }
+                if (node.count > 0u) {
+                    let start = node.first;
+                    for (var i = 0u; i < node.count; i = i + 1u) {
+                        let index = tri_base + start + i;
+                        if (index >= triangle_count) {
+                            break;
+                        }
+                        let before = hit.t;
+                        hit = observed_intersect(hit, observed_tris[index], ro, rd);
+                        if (hit.t < before) {
+                            hit.base = select(0u, 1u, slot == 0u && page_bvh.base > 0u);
+                        }
+                    }
+                } else {
+                    if (top + 2u > 63u) {
+                        break;
+                    }
+                    stack[top] = node.first;
+                    stack[top + 1u] = node.right;
+                    top = top + 2u;
+                }
+            }
+        }
+        return hit;
+    }
+    stack[0] = 0u;
+    top = 1u;
+    while (top > 0u) {
+        top = top - 1u;
+        let node = observed_nodes[stack[top]];
+        if (!observed_aabb(node.min.xyz, node.max.xyz, ro, inv, hit.t)) {
+            continue;
+        }
+        if (node.count > 0u) {
+            let start = node.first;
+            for (var i = 0u; i < node.count; i = i + 1u) {
+                let index = start + i;
+                if (index >= triangle_count) {
+                    break;
+                }
+                hit = observed_intersect(hit, observed_tris[index], ro, rd);
+            }
+        } else {
+            if (top + 2u > 63u) {
+                break;
+            }
+            stack[top] = node.first;
+            stack[top + 1u] = node.right;
+            top = top + 2u;
+        }
+    }
+    return hit;
+}
+
+fn intersected_room(ro: vec3<f32>, rd: vec3<f32>) -> Hit {
+    let inv = 1.0 / rd;
+    let t0 = (camera.room_min.xyz - ro) * inv;
+    let t1 = (camera.room_max.xyz - ro) * inv;
+    let tmin = min(t0, t1);
+    let tmax = max(t0, t1);
+    let near = max(max(tmin.x, tmin.y), tmin.z);
+    let far = min(min(tmax.x, tmax.y), tmax.z);
+    var hit: Hit;
+    hit.valid = far >= max(near, 0.0);
+    hit.t = far;
+    hit.p = ro + rd * far;
+    hit.color = vec3<f32>(0.0);
+    hit.panel = 0u;
+    hit.sphere = 0u;
+    var n = vec3<f32>(0.0, 0.0, 1.0);
+    if (abs(hit.p.x - camera.room_max.x) < 0.02) { n = vec3<f32>(-1.0, 0.0, 0.0); }
+    else if (abs(hit.p.x - camera.room_min.x) < 0.02) { n = vec3<f32>(1.0, 0.0, 0.0); }
+    else if (abs(hit.p.y - camera.room_max.y) < 0.02) { n = vec3<f32>(0.0, -1.0, 0.0); }
+    else if (abs(hit.p.y - camera.room_min.y) < 0.02) { n = vec3<f32>(0.0, 1.0, 0.0); }
+    else if (abs(hit.p.z - camera.room_max.z) < 0.02) { n = vec3<f32>(0.0, 0.0, -1.0); }
+    else { n = vec3<f32>(0.0, 0.0, 1.0); }
+    hit.n = n;
+    hit.kind = 0u;
+    hit.uv = vec2<f32>(0.0);
+    hit.page = 0xFFFFFFFFu;
+    hit.lm_uv = vec2<f32>(0.0);
+    hit.water = 0.0;
+    if (hit.valid && room_aperture(hit.p)) {
+        hit.valid = false;
+    }
+    return hit;
+}
+
+fn intersect_room(ro: vec3<f32>, rd: vec3<f32>) -> Hit {
+    if (camera.level_params.x > 0.5) {
+        // The synthetic shell is an observed section too; there is no hidden
+        // room fallback once a complex is present.
+        return trace_observed(ro, rd, 1.0e6);
+    }
+    return intersected_room(ro, rd);
+}
+
+fn plane_t(ro: vec3<f32>, rd: vec3<f32>, plane: f32) -> f32 {
+    return (plane - ro.z) / rd.z;
+}
+
+fn in_rect(p: vec3<f32>, min: vec3<f32>, max: vec3<f32>) -> bool {
+    return p.x >= min.x && p.x <= max.x && p.y >= min.y && p.y <= max.y;
+}
+
+fn terrain_height_layer(
+    p: vec2<f32>,
+    min_p: vec2<f32>,
+    max_p: vec2<f32>,
+    dims: vec2<f32>,
+    layer: i32,
+) -> f32 {
+    let dims_i = vec2<i32>(dims);
+    if (any(dims_i < vec2<i32>(2))) {
+        return -1.0e6;
+    }
+    let uv = (p - min_p) / max(max_p - min_p, vec2<f32>(1.0e-6));
+    if (any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0))) {
+        return -1.0e6;
+    }
+    let pos = uv * vec2<f32>(dims_i - vec2<i32>(1));
+    let cell = vec2<i32>(floor(pos));
+    let f = fract(pos);
+    let i0 = clamp(cell, vec2<i32>(0), dims_i - vec2<i32>(2));
+    let i1 = i0 + vec2<i32>(1);
+    let h00 = textureLoad(terrain_tex, i0, layer, 0).r;
+    let h10 = textureLoad(terrain_tex, vec2<i32>(i1.x, i0.y), layer, 0).r;
+    let h01 = textureLoad(terrain_tex, vec2<i32>(i0.x, i1.y), layer, 0).r;
+    let h11 = textureLoad(terrain_tex, i1, layer, 0).r;
+    return mix(mix(h00, h10, f.x), mix(h01, h11, f.x), f.y);
+}
+
+fn terrain_near_weight(p: vec2<f32>) -> f32 {
+    if (camera.terrain_near_params.z < 0.5) {
+        return 0.0;
+    }
+    let edge = min(
+        min(p.x - camera.terrain_near_min.x, camera.terrain_near_max.x - p.x),
+        min(p.y - camera.terrain_near_min.z, camera.terrain_near_max.z - p.y),
+    );
+    return smoothstep(0.0, max(camera.terrain_near_params.w, 0.01), edge);
+}
+
+fn terrain_height(p: vec2<f32>) -> f32 {
+    if (camera.terrain_params.z < 0.5) {
+        return -1.0e6;
+    }
+    let far = terrain_height_layer(
+        p,
+        camera.terrain_min.xz,
+        camera.terrain_max.xz,
+        camera.terrain_params.xy,
+        0,
+    );
+    if (camera.terrain_near_params.z < 0.5 || terrain_near_weight(p) <= 0.0) {
+        return far;
+    }
+    let near = terrain_height_layer(
+        p,
+        camera.terrain_near_min.xz,
+        camera.terrain_near_max.xz,
+        camera.terrain_near_params.xy,
+        1,
+    );
+    return mix(far, near, terrain_near_weight(p));
+}
+
+fn terrain_normal(p: vec3<f32>) -> vec3<f32> {
+    let extent = camera.terrain_max.xz - camera.terrain_min.xz;
+    let dims = max(camera.terrain_params.xy, vec2<f32>(2.0));
+    let e = max(max(extent.x / dims.x, extent.y / dims.y), 0.25);
+    let h0 = terrain_height(p.xz);
+    let hx = terrain_height(p.xz + vec2<f32>(e, 0.0));
+    let hz = terrain_height(p.xz + vec2<f32>(0.0, e));
+    return normalize(vec3<f32>(-(hx - h0) / e, 1.0, -(hz - h0) / e));
+}
+
+fn trace_terrain(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
+    var hit: Hit;
+    hit.valid = false;
+    hit.t = tmax;
+    hit.p = ro;
+    hit.n = vec3<f32>(0.0, 1.0, 0.0);
+    hit.color = vec3<f32>(0.0);
+    hit.panel = 0u;
+    hit.sphere = 0u;
+    hit.page = 0xFFFFFFFFu;
+    hit.lm_uv = vec2<f32>(0.0);
+    hit.water = 0.0;
+    if (camera.terrain_params.z < 0.5) {
+        return hit;
+    }
+    let min_p = camera.terrain_min.xz;
+    let max_p = camera.terrain_max.xz;
+    let inv = 1.0 / rd.xz;
+    let t0 = (min_p - ro.xz) * inv;
+    let t1 = (max_p - ro.xz) * inv;
+    let t_near = max(max(min(t0.x, t1.x), min(t0.y, t1.y)), 0.0);
+    let t_far = min(min(max(t0.x, t1.x), max(t0.y, t1.y)), tmax);
+    if (t_far <= t_near) {
+        return hit;
+    }
+    let first = ro + rd * t_near;
+    if (first.y <= terrain_height(first.xz)) {
+        hit.valid = true;
+        hit.t = t_near;
+        hit.p = first;
+        hit.n = terrain_normal(first);
+        hit.kind = 8u;
+        return hit;
+    }
+    let steps = 128u;
+    let dt = (t_far - t_near) / f32(steps);
+    var previous = t_near;
+    for (var i = 1u; i <= steps; i = i + 1u) {
+        let t = t_near + dt * f32(i);
+        let p = ro + rd * t;
+        if (p.y <= terrain_height(p.xz)) {
+            var a = previous;
+            var b = t;
+            for (var j = 0u; j < 6u; j = j + 1u) {
+                let mid = 0.5 * (a + b);
+                let q = ro + rd * mid;
+                if (q.y <= terrain_height(q.xz)) {
+                    b = mid;
+                } else {
+                    a = mid;
+                }
+            }
+            let ht = 0.5 * (a + b);
+            let hp = ro + rd * ht;
+            hit.valid = true;
+            hit.t = ht;
+            hit.p = hp;
+            hit.n = terrain_normal(hp);
+            hit.kind = 8u;
+            return hit;
+        }
+        previous = t;
+    }
+    return hit;
+}
+
+fn target_uv(p: vec3<f32>, min: vec3<f32>, max: vec3<f32>) -> vec2<f32> {
+    return vec2<f32>((p.x - min.x) / (max.x - min.x), (max.y - p.y) / (max.y - min.y));
+}
+
+fn sheet_state(uv: vec2<f32>) -> vec4<f32> {
+    return textureSampleLevel(sheet_pack, samp, uv, 0.0);
+}
+
+fn sheet_height(uv: vec2<f32>) -> f32 {
+    return sheet_state(uv).z + surface_fold(uv);
+}
+
+fn sheet_hole_at(uv: vec2<f32>) -> bool {
+    let texels = vec2<f32>(textureDimensions(sheet_pack));
+    let cell = vec2<i32>(clamp(uv * texels, vec2<f32>(0.0), texels - vec2<f32>(1.0)));
+    return textureLoad(sheet_pack, cell, 0).w > 0.5;
+}
+
+fn surface_fold(uv: vec2<f32>) -> f32 {
+    return 0.10 * sin(uv.x * 26.0) * sin(uv.y * 3.14159)
+        + 0.035 * sin(uv.y * 9.0);
+}
+
+fn brick_color(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    var uv = vec2<f32>(p.x, p.y);
+    if (abs(n.x) > 0.5) {
+        uv = vec2<f32>(p.z, p.y);
+    }
+    let row = floor(uv.y / 0.22);
+    let offset = fract(row * 0.5);
+    let bu = uv.x / 0.44 + offset;
+    let bv = uv.y / 0.22;
+    let mortar = clamp(step(0.94, fract(bu)) + step(0.88, fract(bv)), 0.0, 1.0);
+    let id = vec2<f32>(floor(bu), floor(bv));
+    let shade = 0.55 + 0.28 * hash21(id);
+    let brick = vec3<f32>(0.34, 0.17, 0.115) * shade;
+    let color = mix(brick, vec3<f32>(0.12, 0.10, 0.085), mortar);
+    // One brick per pixel or less carries no resolvable pattern. Sample the
+    // area mean instead of aliasing the hash; the pattern fades with distance
+    // and grazing angle, the material does not change.
+    let footprint = max(fwidth(bu), fwidth(bv));
+    let mean = mix(
+        vec3<f32>(0.34, 0.17, 0.115) * 0.69,
+        vec3<f32>(0.12, 0.10, 0.085),
+        0.12,
+    );
+    return mix(color, mean, smoothstep(0.35, 1.0, footprint));
+}
+
+fn checker_color(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    let cell = (floor(p.x) + floor(p.z)) * 0.5;
+    let odd = fract(cell) > 0.25;
+    var color = select(
+        vec3<f32>(0.06, 0.06, 0.075),
+        vec3<f32>(0.26, 0.26, 0.25),
+        odd,
+    );
+    var mean = vec3<f32>(0.16, 0.16, 0.1625);
+    if (n.y > 0.5) {
+        color = select(
+            vec3<f32>(0.055, 0.05, 0.045),
+            vec3<f32>(0.34, 0.28, 0.20),
+            odd,
+        );
+        mean = vec3<f32>(0.1975, 0.165, 0.1225);
+    }
+    // Same rule as the brick: a checker cell smaller than a pixel is its mean.
+    let footprint = max(fwidth(p.x), fwidth(p.z)) * 0.5;
+    return mix(color, mean, smoothstep(0.5, 1.0, footprint));
+}
+
+fn terrain_color(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    let near_weight = terrain_near_weight(p.xz);
+    let tint = mix(camera.terrain_albedo.rgb, camera.terrain_near_albedo.rgb, near_weight);
+    let grain = 0.5
+        + 0.25 * sin(p.x * 0.8 + sin(p.z * 0.6))
+        + 0.25 * sin(p.z * 1.2 + p.x * 0.3);
+    let grass = tint * (0.72 + 0.22 * grain);
+    let rock = mix(tint, vec3<f32>(0.32, 0.30, 0.27), 0.7);
+    let slope = 1.0 - clamp(n.y, 0.0, 1.0);
+    let high = clamp(
+        (p.y - camera.terrain_min.y)
+            / max(camera.terrain_max.y - camera.terrain_min.y, 1.0),
+        0.0,
+        1.0,
+    );
+    return mix(grass, rock, smoothstep(0.25, 0.7, slope)) * (0.8 + 0.2 * high);
+}
+
+fn bullseye(uv: vec2<f32>, scale: f32, accent: vec3<f32>) -> vec3<f32> {
+    if (scale <= 0.0) {
+        return vec3<f32>(0.0);
+    }
+    let d = length((uv - vec2<f32>(0.5)) * scale);
+    let ring = floor(d / 0.18);
+    if (d < 0.05) {
+        return accent * 1.25;
+    }
+    return select(vec3<f32>(0.90, 0.84, 0.72), accent, (ring % 2.0) == 0.0);
+}
+
+fn chart_edge(uv: vec3<f32>) -> f32 {
+    return min(
+        min(uv.x, 1.0 - uv.x),
+        min(min(uv.y, 1.0 - uv.y), min(uv.z, 1.0 - uv.z)),
+    );
+}
+
+// Active charts compose by a smooth partition of unity. Priority selects the
+// active set on the CPU, not the sample; overlapping charts therefore compose
+// associatively and without a hard seam. A coarse chart index accelerates the
+// common single-chart query; overlap cells fall back to the full loop.
+fn field_index_at(p: vec3<f32>) -> vec2<u32> {
+    let uv = (p - camera.room_min.xyz) / (camera.room_max.xyz - camera.room_min.xyz);
+    if (any(uv < vec3<f32>(0.0)) || any(uv > vec3<f32>(1.0))) {
+        return vec2<u32>(0u, 0u);
+    }
+    let cell = vec3<u32>(
+        clamp(uv * FIELD_INDEX, vec3<f32>(0.0), FIELD_INDEX - vec3<f32>(1.0)),
+    );
+    return textureLoad(field_index, cell, 0).rg;
+}
+
+// `g` marks an evicted chart region: no active local section covers it, so it
+// falls back to the global field. It is evidence of degradation, not a hole.
+fn field_stale(p: vec3<f32>) -> u32 {
+    return field_index_at(p).y;
+}
+
+fn page_state_at(p: vec3<f32>) -> u32 {
+    if (page_table.count == 0u) {
+        return 0u;
+    }
+    let local = (p - page_table.frame.xyz) / max(page_table.frame.w, 1.0e-6);
+    let key = vec3<i32>(floor(local / page_table.page_size));
+    for (var i = 0u; i < page_table.count; i = i + 1u) {
+        let record = page_table.pages[i];
+        if (all(key == record.key.xyz)) {
+            return record.state.x;
+        }
+    }
+    return 2u;
+}
+
+fn field_chart(p: vec3<f32>, i: u32) -> vec4<f32> {
+    if (i >= u32(camera.gi_dims.w)) {
+        return vec4<f32>(0.0, 0.0, 0.0, -1.0);
+    }
+    let chart = field_charts[i];
+    let extent = chart.max.xyz - chart.min.xyz;
+    let section = abs(extent) <= vec3<f32>(1.0e-6);
+    let lo = chart.min.xyz - select(vec3<f32>(0.0), vec3<f32>(1.0e-4), section);
+    let hi = chart.max.xyz + select(vec3<f32>(0.0), vec3<f32>(1.0e-4), section);
+    if (any(p < lo) || any(p > hi)) {
+        return vec4<f32>(0.0, 0.0, 0.0, -1.0);
+    }
+    // A zero-extent axis is a section: its coordinate is the chart's one cell.
+    let uv = select(
+        (p - chart.min.xyz) / max(extent, vec3<f32>(1.0e-6)),
+        vec3<f32>(0.5),
+        section,
+    );
+    let weight = smoothstep(0.0, FIELD_EDGE, chart_edge(uv));
+    if (weight <= 0.0) {
+        return vec4<f32>(0.0, 0.0, 0.0, -1.0);
+    }
+    let slot = vec2<u32>(i % FIELD_SLOTS_X, i / FIELD_SLOTS_X);
+    let atlas_min = vec2<f32>(slot) * f32(FIELD_CHART);
+    let atlas_uv = (atlas_min + uv.xy * f32(FIELD_CHART)) / FIELD_ATLAS.xy;
+    let value = textureSampleLevel(
+        field_tex,
+        samp,
+        vec3<f32>(atlas_uv, uv.z),
+        0.0,
+    ).rgb * chart.medium2.z;
+    return vec4<f32>(value, weight);
+}
+
+fn field_scatter(p: vec3<f32>) -> vec4<f32> {
+    let index = field_index_at(p).x;
+    if (index == 0u) {
+        return vec4<f32>(0.0, 0.0, 0.0, -1.0);
+    }
+    if (index <= 16u) {
+        return field_chart(p, index - 1u);
+    }
+    let count = u32(camera.gi_dims.w);
+    var sum = vec3<f32>(0.0);
+    var weight_sum = 0.0;
+    var coverage = 0.0;
+    for (var i = 0u; i < count; i = i + 1u) {
+        let sample = field_chart(p, i);
+        if (sample.w <= 0.0) {
+            continue;
+        }
+        sum += sample.rgb * sample.w;
+        weight_sum += sample.w;
+        coverage = max(coverage, sample.w);
+    }
+    if (weight_sum <= 0.0) {
+        return vec4<f32>(0.0, 0.0, 0.0, -1.0);
+    }
+    return vec4<f32>(sum / weight_sum, coverage);
+}
+
+// The chart GI channel is a local solve of the same cascade. Its boundary is
+// the global probe field; its interior uses the chart's sources and albedo.
+// The fragment blends it over the chart edge, so the correction is zero at the
+// boundary and there is no double count.
+fn field_gi_chart(p: vec3<f32>, i: u32) -> vec4<f32> {
+    if (i >= u32(camera.gi_dims.w)) {
+        return vec4<f32>(0.0, 0.0, 0.0, -1.0);
+    }
+    let chart = field_charts[i];
+    let extent = chart.max.xyz - chart.min.xyz;
+    let section = abs(extent) <= vec3<f32>(1.0e-6);
+    let lo = chart.min.xyz - select(vec3<f32>(0.0), vec3<f32>(1.0e-4), section);
+    let hi = chart.max.xyz + select(vec3<f32>(0.0), vec3<f32>(1.0e-4), section);
+    if (any(p < lo) || any(p > hi)) {
+        return vec4<f32>(0.0, 0.0, 0.0, -1.0);
+    }
+    let uv = select(
+        (p - chart.min.xyz) / max(extent, vec3<f32>(1.0e-6)),
+        vec3<f32>(0.5),
+        section,
+    );
+    let weight = smoothstep(0.0, FIELD_EDGE, chart_edge(uv));
+    if (weight <= 0.0) {
+        return vec4<f32>(0.0, 0.0, 0.0, -1.0);
+    }
+    let slot = vec2<u32>(i % FIELD_SLOTS_X, i / FIELD_SLOTS_X);
+    let atlas_min = vec2<f32>(slot) * f32(FIELD_CHART);
+    let atlas_uv = (atlas_min + uv.xy * f32(FIELD_CHART)) / FIELD_ATLAS.xy;
+    let value = textureSampleLevel(
+        field_gi_tex,
+        samp,
+        vec3<f32>(atlas_uv, uv.z),
+        0.0,
+    ).rgb * camera.misc.x;
+    return vec4<f32>(value, weight);
+}
+
+fn field_gi_scatter(p: vec3<f32>) -> vec4<f32> {
+    let index = field_index_at(p).x;
+    if (index == 0u) {
+        return vec4<f32>(0.0, 0.0, 0.0, -1.0);
+    }
+    if (index <= 16u) {
+        return field_gi_chart(p, index - 1u);
+    }
+    let count = u32(camera.gi_dims.w);
+    var sum = vec3<f32>(0.0);
+    var weight_sum = 0.0;
+    var coverage = 0.0;
+    for (var i = 0u; i < count; i = i + 1u) {
+        let sample = field_gi_chart(p, i);
+        if (sample.w <= 0.0) {
+            continue;
+        }
+        sum += sample.rgb * sample.w;
+        weight_sum += sample.w;
+        coverage = max(coverage, sample.w);
+    }
+    if (weight_sum <= 0.0) {
+        return vec4<f32>(0.0, 0.0, 0.0, -1.0);
+    }
+    return vec4<f32>(sum / weight_sum, coverage);
+}
+
+fn atlas_coord(slot: u32, local: vec3<u32>) -> vec3<u32> {
+    let s = slot - 1u;
+    let sx = s % 8u;
+    let sy = (s / 8u) % 8u;
+    let sz = s / 64u;
+    return vec3<u32>(sx, sy, sz) * vec3<u32>(4u) + local;
+}
+
+fn gi_probe(cell: vec3<i32>) -> vec3<f32> {
+    let dims = vec3<i32>(camera.gi_dims.xyz);
+    let c = clamp(cell, vec3<i32>(0), dims - vec3<i32>(1));
+    let ci = vec3<u32>(c);
+    let brick = ci / vec3<u32>(4u);
+    let slot = textureLoad(brick_index, brick, 0).r;
+    if (slot == 0u) {
+        if (camera.gi_coarse.w > 0.5) {
+            let p = camera.room_min.xyz
+                + (vec3<f32>(cell) + 0.5) / camera.gi_dims.xyz
+                    * (camera.room_max.xyz - camera.room_min.xyz);
+            let uv = (p - camera.room_min.xyz)
+                / (camera.room_max.xyz - camera.room_min.xyz);
+            return textureSampleLevel(gi_coarse_tex, samp, uv, 0.0).rgb
+                * camera.misc.x;
+        }
+        return vec3<f32>(0.0);
+    }
+    let local = ci % vec3<u32>(4u);
+    return textureLoad(gi_tex, atlas_coord(slot, local), 0).rgb * camera.misc.x;
+}
+
+fn gi_global_at(p: vec3<f32>) -> vec3<f32> {
+    if (camera.gi_flags.x < 0.5) {
+        let uv = (p - camera.room_min.xyz) / (camera.room_max.xyz - camera.room_min.xyz);
+        return textureSampleLevel(gi_tex, samp, uv, 0.0).rgb * camera.misc.x;
+    }
+    let dims = camera.gi_dims.xyz;
+    let pos = (p - camera.room_min.xyz) / (camera.room_max.xyz - camera.room_min.xyz)
+        * dims - vec3<f32>(0.5);
+    let base = vec3<i32>(floor(pos));
+    let f = fract(pos);
+    let x00 = mix(gi_probe(base), gi_probe(base + vec3<i32>(1, 0, 0)), f.x);
+    let x10 = mix(
+        gi_probe(base + vec3<i32>(0, 1, 0)),
+        gi_probe(base + vec3<i32>(1, 1, 0)),
+        f.x,
+    );
+    let x01 = mix(
+        gi_probe(base + vec3<i32>(0, 0, 1)),
+        gi_probe(base + vec3<i32>(1, 0, 1)),
+        f.x,
+    );
+    let x11 = mix(
+        gi_probe(base + vec3<i32>(0, 1, 1)),
+        gi_probe(base + vec3<i32>(1, 1, 1)),
+        f.x,
+    );
+    return mix(mix(x00, x10, f.y), mix(x01, x11, f.y), f.z);
+}
+
+fn gi_at(p: vec3<f32>) -> vec3<f32> {
+    var global = gi_global_at(p);
+    if (camera.gi_dims.w > 0.5 && camera.field_params.y > 0.5) {
+        let local = field_gi_scatter(p);
+        if (local.w >= 0.0) {
+            global = mix(global, local.rgb, local.w);
+        }
+    }
+    return global;
+}
+
+// A light segment carries between sectors only through the declared
+// apertures. The portals are relations; there is no room-id branch.
+fn portal_visible(a: vec3<f32>, b: vec3<f32>) -> f32 {
+    let count = u32(camera.field_params.w);
+    if (count == 0u) {
+        return 1.0;
+    }
+    let n = min(count - 1u, 8u);
+    if (n == 0u) {
+        return 0.0;
+    }
+    for (var i = 0u; i < n; i = i + 1u) {
+        let portal = portals[i];
+        let axis = u32(portal.max.w);
+        let plane = portal.min[axis];
+        let da = a[axis] - plane;
+        let db = b[axis] - plane;
+        // A point in the aperture plane belongs to the aperture's support, not
+        // to one side of it. Without this, a surface that lies on the portal
+        // plane flips sides at f32 ULP and every light flickers per pixel.
+        let scale = max(
+            camera.room_max[axis] - camera.room_min[axis],
+            1.0e-6,
+        );
+        let edge = scale * 1.0e-5;
+        if (abs(da) <= edge || abs(db) <= edge) {
+            continue;
+        }
+        if ((da > 0.0) == (db > 0.0)) {
+            continue;
+        }
+        let t = da / (da - db);
+        if (t <= 0.0 || t >= 1.0) {
+            return 0.0;
+        }
+        let p = a + (b - a) * t;
+        let ta = select(0u, 2u, axis == 0u);
+        let tb = select(1u, 2u, axis == 1u);
+        var admitted = false;
+        for (var j = 0u; j < n; j = j + 1u) {
+            let other = portals[j];
+            if (u32(other.max.w) != axis || abs(other.min[axis] - plane) > 1.0e-4) {
+                continue;
+            }
+            let open_min = other.min[ta]
+                + (1.0 - clamp(other.min.w, 0.0, 1.0))
+                    * (other.max[ta] - other.min[ta]);
+            if (other.min.w > 0.0
+                && p[ta] >= open_min && p[ta] <= other.max[ta]
+                && p[tb] >= other.min[tb] && p[tb] <= other.max[tb]) {
+                admitted = true;
+                break;
+            }
+        }
+        if (!admitted) {
+            return 0.0;
+        }
+    }
+    return 1.0;
+}
+
+fn optical_transmittance(a: vec3<f32>, b: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    if (camera.misc.z < 0.5) {
+        return vec3<f32>(1.0);
+    }
+    let origin = a + n * SHADOW_EPSILON;
+    let delta = b - origin;
+    let safe = select(vec3<f32>(1.0e-9), delta, abs(delta) > vec3<f32>(1.0e-9));
+    let inv = 1.0 / safe;
+    let t0 = (camera.optics_min.xyz - origin) * inv;
+    let t1 = (camera.optics_max.xyz - origin) * inv;
+    let tmin = min(t0, t1);
+    let tmax = max(t0, t1);
+    let near = max(max(tmin.x, tmin.y), tmin.z);
+    let far = min(min(tmax.x, tmax.y), tmax.z);
+    let start = max(near, 0.0);
+    let end = min(far, 1.0);
+    if (end <= start) {
+        return vec3<f32>(1.0);
+    }
+    let steps = OPTICAL_STEPS;
+    let span = end - start;
+    let ds = span * length(delta) / f32(steps);
+    var optical = vec3<f32>(0.0);
+    for (var i = 0u; i < steps; i = i + 1u) {
+        let t = start + span * (f32(i) + 0.5) / f32(steps);
+        let p = origin + delta * t;
+        let uv = (p - camera.optics_min.xyz) / (camera.optics_max.xyz - camera.optics_min.xyz);
+        let cell = vec3<u32>(
+            clamp(uv * camera.optics_dims.xyz, vec3<f32>(0.0), camera.optics_dims.xyz - vec3<f32>(1.0)),
+        );
+        if (textureLoad(optics_support, cell, 0).r == 0u) {
+            continue;
+        }
+        optical += textureSampleLevel(optics_tex, samp, uv, 0.0).rgb * (camera.misc.y * ds);
+    }
+    return exp(-optical);
+}
+
+fn segment_distance(ro: vec3<f32>, rd: vec3<f32>, a: vec3<f32>, b: vec3<f32>) -> vec2<f32> {
+    let ba = b - a;
+    let pa = ro - a;
+    let rba = dot(rd, ba);
+    let paba = dot(pa, ba);
+    let rdra = dot(rd, rd);
+    let denom = rdra * dot(ba, ba) - rba * rba;
+    var s = 0.0;
+    if (abs(denom) > 1.0e-6) {
+        s = clamp((rdra * paba - rba * dot(pa, rd)) / denom, 0.0, 1.0);
+    }
+    let q = a + ba * s;
+    let t = max(dot(q - ro, rd), 0.0);
+    return vec2<f32>(length(ro + rd * t - q), t);
+}
+
+fn sheet_normal(uv: vec2<f32>, plane: f32) -> vec3<f32> {
+    let texels = vec2<f32>(textureDimensions(sheet_pack));
+    let step = 0.5 / max(texels, vec2<f32>(1.0));
+    let left = sheet_state(uv - vec2<f32>(step.x, 0.0));
+    let right = sheet_state(uv + vec2<f32>(step.x, 0.0));
+    let low = sheet_state(uv - vec2<f32>(0.0, step.y));
+    let high = sheet_state(uv + vec2<f32>(0.0, step.y));
+    let fold_left = surface_fold(uv - vec2<f32>(step.x, 0.0));
+    let fold_right = surface_fold(uv + vec2<f32>(step.x, 0.0));
+    let fold_low = surface_fold(uv - vec2<f32>(0.0, step.y));
+    let fold_high = surface_fold(uv + vec2<f32>(0.0, step.y));
+    let width = max(sheet_bounds.max.x - sheet_bounds.min.x, 1.0e-6);
+    let height = max(sheet_bounds.max.y - sheet_bounds.min.y, 1.0e-6);
+    // The surface is (x+u, y+v, w); a scalar heightfield would drop the
+    // in-plane terms that make a fold.
+    let dux = (right.x - left.x) / (2.0 * step.x) / width;
+    let dvx = (right.y - left.y) / (2.0 * step.x) / width;
+    let dwx = ((right.z - left.z) + (fold_right - fold_left))
+        / (2.0 * step.x) / width;
+    let duy = (high.x - low.x) / (2.0 * step.y) / height;
+    let dvy = (high.y - low.y) / (2.0 * step.y) / height;
+    let dwy = ((high.z - low.z) + (fold_high - fold_low))
+        / (2.0 * step.y) / height;
+    let tx = normalize(vec3<f32>(1.0 + dux, dvx, dwx));
+    let ty = normalize(vec3<f32>(duy, 1.0 + dvy, dwy));
+    var normal = normalize(cross(tx, ty));
+    if (normal.z < 0.0) {
+        normal = -normal;
+    }
+    return normal;
+}
+
+fn trace_sheet(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
+    var hit = empty_hit(tmax);
+    let plane = sheet_bounds.min.z;
+    let t = plane_t(ro, rd, plane);
+    if (t <= 0.05 || t >= tmax) {
+        return hit;
+    }
+    let p = ro + rd * t;
+    if (p.x < sheet_bounds.min.x || p.x > sheet_bounds.max.x
+        || p.y < sheet_bounds.min.y || p.y > sheet_bounds.max.y) {
+        return hit;
+    }
+    let uv = target_uv(p, sheet_bounds.min.xyz, sheet_bounds.max.xyz);
+    if (sheet_hole_at(uv)) {
+        return hit;
+    }
+    let z = plane + sheet_height(uv);
+    let ts = plane_t(ro, rd, z);
+    if (ts > 0.05 && ts < tmax) {
+        hit.valid = true;
+        hit.t = ts;
+        hit.p = ro + rd * ts;
+        var normal = sheet_normal(uv, plane);
+        if (dot(rd, normal) > 0.0) {
+            normal = -normal;
+        }
+        hit.n = normal;
+        hit.kind = 6u;
+        hit.uv = uv;
+        let base = sheet_bounds.base.rgb;
+        let accent = sheet_bounds.accent.rgb;
+        let target_color = bullseye(uv, sheet_bounds.base.w, accent);
+        let weave = 0.025 * sin(uv.x * 420.0) * sin(uv.y * 420.0);
+        hit.color = mix(base, target_color, 0.82) + weave;
+    }
+    return hit;
+}
+
+fn trace(ro: vec3<f32>, rd: vec3<f32>) -> Hit {
+    var hit = intersect_room(ro, rd);
+    let instance_count = min(section_table.count, 8u);
+    for (var i = 0u; i < instance_count; i = i + 1u) {
+        let instance = section_table.instances[i];
+        if (instance.template_index >= section_table.template_count) {
+            continue;
+        }
+        let section = section_table.templates[instance.template_index];
+        var candidate = empty_hit(hit.t);
+        if (section.kind == 0u) {
+            candidate = trace_observed(ro, rd, hit.t);
+        } else if (section.kind == 1u) {
+            candidate = trace_implicit(ro, rd, hit.t, instance.base, instance.count);
+        } else if (section.kind == 3u) {
+            candidate = trace_terrain(ro, rd, hit.t);
+        } else if (section.kind == 2u) {
+            candidate = trace_sheet(ro, rd, hit.t);
+        }
+        if (candidate.valid && candidate.t < hit.t) {
+            hit = candidate;
+        }
+    }
+    return hit;
+}
+
+fn sphere_radius(p: vec3<f32>, sphere: Sphere) -> f32 {
+    if (sphere.surface.w < 0.5) {
+        return sphere.center_radius.w;
+    }
+    let wave = 1.0 + sphere.surface.x
+        * sin(sphere.surface.y * dot(p, sphere.surface_axis.xyz) + sphere.surface.z);
+    return sphere.center_radius.w * max(wave, 0.05);
+}
+
+fn sphere_field(p: vec3<f32>, sphere: Sphere) -> f32 {
+    return length(p - sphere.center_radius.xyz) - sphere_radius(p, sphere);
+}
+
+fn sphere_normal(p: vec3<f32>, sphere: Sphere) -> vec3<f32> {
+    let e = 0.006;
+    let dx = sphere_field(p + vec3<f32>(e, 0.0, 0.0), sphere)
+        - sphere_field(p - vec3<f32>(e, 0.0, 0.0), sphere);
+    let dy = sphere_field(p + vec3<f32>(0.0, e, 0.0), sphere)
+        - sphere_field(p - vec3<f32>(0.0, e, 0.0), sphere);
+    let dz = sphere_field(p + vec3<f32>(0.0, 0.0, e), sphere)
+        - sphere_field(p - vec3<f32>(0.0, 0.0, e), sphere);
+    return normalize(vec3<f32>(dx, dy, dz));
+}
+
+fn sphere_entry(ro: vec3<f32>, rd: vec3<f32>, tmax: f32, sphere: Sphere) -> f32 {
+    let bound = sphere.center_radius.w * (1.0 + abs(sphere.surface.x));
+    let oc = ro - sphere.center_radius.xyz;
+    let b = dot(oc, rd);
+    let c = dot(oc, oc) - bound * bound;
+    let disc = b * b - c;
+    if (disc < 0.0) {
+        return -1.0;
+    }
+    let root = sqrt(disc);
+    var t = max(-b - root, 0.05);
+    let limit = min(-b + root, tmax);
+    if (limit <= t) {
+        return -1.0;
+    }
+    if (sphere_field(ro + rd * t, sphere) <= 0.0) {
+        return t;
+    }
+    let step = max((limit - t) / f32(SPHERE_MARCH_STEPS), MIN_MARCH_STEP);
+    for (var i = 0u; i < SPHERE_MARCH_STEPS; i = i + 1u) {
+        let next_t = min(t + step, limit);
+        if (sphere_field(ro + rd * next_t, sphere) <= 0.0) {
+            var lo = t;
+            var hi = next_t;
+            for (var j = 0u; j < BISECTION_STEPS; j = j + 1u) {
+                let mid = (lo + hi) * 0.5;
+                if (sphere_field(ro + rd * mid, sphere) <= 0.0) {
+                    hi = mid;
+                } else {
+                    lo = mid;
+                }
+            }
+            return (lo + hi) * 0.5;
+        }
+        t = next_t;
+        if (t >= limit) {
+            break;
+        }
+    }
+    return -1.0;
+}
+
+fn sphere_exit(ro: vec3<f32>, rd: vec3<f32>, sphere: Sphere) -> f32 {
+    let bound = sphere.center_radius.w * (1.0 + abs(sphere.surface.x));
+    var t = GLASS_EPSILON;
+    let limit = 2.0 * bound + 0.2;
+    let step = SPHERE_EXIT_STEP;
+    for (var i = 0u; i < SPHERE_EXIT_STEPS; i = i + 1u) {
+        let next_t = t + step;
+        if (sphere_field(ro + rd * next_t, sphere) >= 0.0) {
+            var lo = t;
+            var hi = next_t;
+            for (var j = 0u; j < BISECTION_STEPS; j = j + 1u) {
+                let mid = (lo + hi) * 0.5;
+                if (sphere_field(ro + rd * mid, sphere) >= 0.0) {
+                    hi = mid;
+                } else {
+                    lo = mid;
+                }
+            }
+            return (lo + hi) * 0.5;
+        }
+        t = next_t;
+        if (t > limit) {
+            break;
+        }
+    }
+    return -1.0;
+}
+
+fn refract_dir(rd: vec3<f32>, n: vec3<f32>, eta: f32) -> vec3<f32> {
+    let cosi = clamp(dot(-rd, n), -1.0, 1.0);
+    let k = 1.0 - eta * eta * (1.0 - cosi * cosi);
+    if (k < 0.0) {
+        return vec3<f32>(0.0);
+    }
+    return normalize(eta * rd + (eta * cosi - sqrt(k)) * n);
+}
+
+/// Exact unpolarized dielectric Fresnel reflectance, shared with
+/// MaterialSection::fresnel_reflectance on the CPU.
+fn fresnel_dielectric(cos_i: f32, n1: f32, n2: f32) -> f32 {
+    let eta = n1 / max(n2, 1.0e-4);
+    let sin2_t = eta * eta * (1.0 - cos_i * cos_i);
+    if (sin2_t >= 1.0) {
+        return 1.0;
+    }
+    let cos_t = sqrt(1.0 - sin2_t);
+    let rs = (n1 * cos_i - n2 * cos_t) / (n1 * cos_i + n2 * cos_t);
+    let rp = (n1 * cos_t - n2 * cos_i) / (n1 * cos_t + n2 * cos_i);
+    return 0.5 * (rs * rs + rp * rp);
+}
+
+fn opaque_occlusion(
+    p: vec3<f32>,
+    light: vec3<f32>,
+    n: vec3<f32>,
+    light_index: u32,
+    use_field: bool,
+) -> f32 {
+    let origin = p + n * SHADOW_EPSILON;
+    let delta = light - origin;
+    let distance = length(delta);
+    if (distance <= SURFACE_EPSILON) {
+        return 1.0;
+    }
+    // A light is a source relation with a finite emitting radius. Its own
+    // emission boundary is where the ray ends, not an occluder at its centre.
+    let radius = select(
+        0.0,
+        lights[light_index].position.w,
+        light_index != 0xFFFFFFFFu,
+    );
+    let reach = max(distance - max(radius, SURFACE_EPSILON), 0.0);
+    return opaque_occlusion_dir(origin, delta / distance, reach, true, light_index, use_field);
+}
+
+// The shadow field is the section table's coarse visibility stratum. It
+// answers for the one light the active set selected; every other light keeps
+// the observed ray. 1 = visible.
+fn field_visibility(p: vec3<f32>, light_index: u32) -> u32 {
+    if (section_table.count == 0u
+        || section_table.shadow_light != light_index
+        || light_index == 0xFFFFFFFFu) {
+        return 1u;
+    }
+    let dims = section_table.dims;
+    let uv = (p - camera.room_min.xyz)
+        / (camera.room_max.xyz - camera.room_min.xyz);
+    let cell = clamp(
+        uv * vec3<f32>(dims),
+        vec3<f32>(0.0),
+        vec3<f32>(dims) - vec3<f32>(1.0),
+    );
+    let index = u32(cell.x) + dims.x * (u32(cell.y) + dims.y * u32(cell.z));
+    return shadow_visibility[index / 4u][index % 4u];
+}
+
+fn opaque_occlusion_dir(
+    origin: vec3<f32>,
+    dir: vec3<f32>,
+    distance: f32,
+    include_panels: bool,
+    light_index: u32,
+    use_field: bool,
+) -> f32 {
+    if (use_field && field_visibility(origin, light_index) == 0u) {
+        return 0.0;
+    }
+    // Structural shadows are their own stratum; the field above still answers
+    // when the structural ray is off. The ray starts just off the surface and
+    // must not run past the light.
+    if (camera.level_params.x > 0.5 && camera.options.y > 0.5) {
+        let reach = distance;
+        if (reach > 0.0) {
+            let blocked = trace_observed(origin + dir * SHADOW_EPSILON, dir, reach);
+            // An emissive boundary is a source, not an occluder. The same rule
+            // that keeps a bulb from shadowing its own light keeps an observed
+            // glowing surface from casting an opaque shadow.
+            if (blocked.valid && blocked.glass == 0u && blocked.emission <= 0.0) {
+                return 0.0;
+            }
+        }
+    }
+    return 1.0;
+}
+
+// Dynamic capsules are a boundary section, not a second shadow world. The
+// same ray/segment relation the shadow field validates is queried per pixel
+// for the one light the active set selected. The loop is bounded by the
+// section instance count and a fixed cap; other lights keep the observed ray.
+fn capsule_shadow(
+    p: vec3<f32>,
+    n: vec3<f32>,
+    light: vec3<f32>,
+    light_index: u32,
+) -> f32 {
+    if (section_table.count == 0u
+        || section_table.shadow_light != light_index
+        || light_index == 0xFFFFFFFFu) {
+        return 1.0;
+    }
+    let origin = p + n * SHADOW_EPSILON;
+    let offset = light - origin;
+    let distance = length(offset);
+    if (distance <= SURFACE_EPSILON) {
+        return 1.0;
+    }
+    let dir = offset / distance;
+    let start = origin + dir * SHADOW_EPSILON;
+    let instance_count = min(section_table.count, 8u);
+    for (var i = 0u; i < instance_count; i = i + 1u) {
+        let instance = section_table.instances[i];
+        if (instance.template_index >= section_table.template_count) {
+            continue;
+        }
+        let section = section_table.templates[instance.template_index];
+        if (section.kind != 1u) {
+            continue;
+        }
+        let end = min(instance.base + instance.count, instance.base + 64u);
+        for (var c = instance.base; c < end; c = c + 1u) {
+            let capsule = capsules[c];
+            let hit = segment_distance(start, dir, capsule.a.xyz, capsule.b.xyz);
+            if (hit.x < capsule.a.w && hit.y < distance) {
+                return 0.0;
+            }
+        }
+    }
+    return 1.0;
+}
+
+fn caustic_transport(
+    p: vec3<f32>,
+    light: vec3<f32>,
+    n: vec3<f32>,
+    radius: f32,
+    light_index: u32,
+) -> vec3<f32> {
+    let origin = p + n * SHADOW_EPSILON;
+    let delta = light - origin;
+    let distance = length(delta);
+    if (distance <= SURFACE_EPSILON) {
+        return vec3<f32>(0.0);
+    }
+    let dir = delta / distance;
+    let sphere_count = u32(camera.misc.w);
+    for (var i = 0u; i < sphere_count; i = i + 1u) {
+        let sphere = spheres[i];
+        if (sphere.medium.x <= 0.0) {
+            continue;
+        }
+        let t_entry = sphere_entry(origin, dir, distance, sphere);
+        if (t_entry <= 0.0) {
+            continue;
+        }
+        let p_entry = origin + dir * t_entry;
+        var normal = sphere_normal(p_entry, sphere);
+        if (dot(dir, normal) > 0.0) {
+            normal = -normal;
+        }
+        let ior = max(sphere.medium.y, 1.0);
+        let inside = refract_dir(dir, normal, 1.0 / ior);
+        if (dot(inside, inside) < 0.5) {
+            continue;
+        }
+        var inside_p = p_entry + inside * GLASS_EPSILON;
+        var inside_dir = inside;
+        var path = 0.0;
+        var reached_air = false;
+        var exit_p = inside_p;
+        var exit_dir = inside_dir;
+        for (var bounce = 0u; bounce < MAX_GLASS_BOUNCES; bounce = bounce + 1u) {
+            let t_exit = sphere_exit(inside_p, inside_dir, sphere);
+            if (t_exit <= 0.0) {
+                break;
+            }
+            let p_exit = inside_p + inside_dir * t_exit;
+            path += GLASS_EPSILON + t_exit;
+            var exit_normal = sphere_normal(p_exit, sphere);
+            if (dot(inside_dir, exit_normal) > 0.0) {
+                exit_normal = -exit_normal;
+            }
+            let outside = refract_dir(inside_dir, exit_normal, ior);
+            if (dot(outside, outside) > 0.5) {
+                exit_p = p_exit;
+                exit_dir = outside;
+                reached_air = true;
+                break;
+            }
+            inside_dir = reflect(inside_dir, exit_normal);
+            inside_p = p_exit + inside_dir * GLASS_EPSILON;
+        }
+        if (!reached_air) {
+            continue;
+        }
+        let to_light = light - exit_p;
+        let t_light = dot(to_light, exit_dir);
+        if (t_light <= 0.0) {
+            continue;
+        }
+        let miss = length(exit_p + exit_dir * t_light - light);
+        if (miss > radius) {
+            continue;
+        }
+        let outside_distance = length(to_light);
+        var occluded = 1.0;
+        if (camera.options.y > 0.5) {
+            occluded = opaque_occlusion_dir(
+                exit_p + exit_dir * SURFACE_EPSILON,
+                exit_dir,
+                max(outside_distance - SURFACE_EPSILON, 0.0),
+                true,
+                light_index,
+                true,
+            );
+        }
+        if (occluded <= 0.0) {
+            continue;
+        }
+        let absorb = exp(-sphere.absorption.rgb * sphere.medium.z * path);
+        let focus = 1.0 - smoothstep(radius * CAUSTIC_EDGE, radius, miss);
+        let focal = ior * sphere.center_radius.w / (2.0 * (ior - 1.0));
+        let object_distance = length(light - sphere.center_radius.xyz);
+        let image_distance = length(p - sphere.center_radius.xyz);
+        var gain = 1.0;
+        if (object_distance > focal && image_distance > focal) {
+            let image = 1.0 / (1.0 / focal - 1.0 / object_distance);
+            let magnification = image / object_distance;
+            gain = clamp(1.0 / (magnification * magnification), 1.0, CAUSTIC_GAIN_MAX);
+        }
+        return absorb * focus * occluded * sphere.medium.x * gain;
+    }
+    return vec3<f32>(0.0);
+}
+
+fn spot_factor(light: Light, p: vec3<f32>) -> f32 {
+    if (light.direction_outer.w <= -0.999) {
+        return 1.0;
+    }
+    let axis = light.direction_outer.xyz;
+    if (length(axis) <= 1.0e-6) {
+        return 0.0;
+    }
+    let to_surface = normalize(p - light.position.xyz);
+    let outer = light.direction_outer.w;
+    let inner = max(light.spot_inner.x, outer + 1.0e-4);
+    return smoothstep(outer, inner, dot(to_surface, normalize(axis)));
+}
+
+@compute @workgroup_size(4, 4, 4)
+fn gi_coarse_update(@builtin(global_invocation_id) id: vec3<u32>) {
+    let dims = vec3<u32>(camera.gi_coarse.xyz);
+    if (camera.gi_coarse.w < 0.5 || any(id >= dims)) {
+        return;
+    }
+    let p = camera.room_min.xyz
+        + (vec3<f32>(id) + 0.5) / camera.gi_coarse.xyz
+            * (camera.room_max.xyz - camera.room_min.xyz);
+    var value = vec3<f32>(0.0);
+    let count = u32(camera.resolution.z);
+    for (var i = 0u; i < count; i = i + 1u) {
+        let light = lights[i];
+        let offset = light.position.xyz - p;
+        let d2 = max(dot(offset, offset), 0.25);
+        let spot = spot_factor(light, p);
+        value += light.color.rgb * light.color.w / (0.6 + d2) * spot;
+    }
+    textureStore(
+        gi_coarse_storage,
+        id,
+        vec4<f32>(
+            clamp(value / max(camera.misc.x, 1.0e-6), vec3<f32>(0.0), vec3<f32>(1.0)),
+            1.0,
+        ),
+    );
+}
+
+@group(0) @binding(34) var gi_coarse_input: texture_3d<f32>;
+@group(0) @binding(35) var gi_coarse_output: texture_storage_3d<rgba8unorm, write>;
+
+@compute @workgroup_size(4, 4, 4)
+fn gi_coarse_cascade(@builtin(global_invocation_id) id: vec3<u32>) {
+    let dims = vec3<i32>(camera.gi_coarse.xyz);
+    if (camera.gi_coarse.w < 0.5 || any(vec3<i32>(id) >= dims)) {
+        return;
+    }
+    let center = textureLoad(gi_coarse_input, vec3<i32>(id), 0).rgb;
+    var sum = vec3<f32>(0.0);
+    var weight = 0.0;
+    for (var dz = -1; dz <= 1; dz = dz + 1) {
+        for (var dy = -1; dy <= 1; dy = dy + 1) {
+            for (var dx = -1; dx <= 1; dx = dx + 1) {
+                let n = vec3<i32>(id) + vec3<i32>(dx, dy, dz);
+                if (any(n < vec3<i32>(0)) || any(n >= dims)) {
+                    continue;
+                }
+                sum += textureLoad(gi_coarse_input, n, 0).rgb;
+                weight += 1.0;
+            }
+        }
+    }
+    let gather = center * 0.55 + sum / max(weight, 1.0) * 0.45;
+    let next = center + camera.coarse_params.x * gather;
+    textureStore(
+        gi_coarse_output,
+        id,
+        vec4<f32>(clamp(next, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0),
+    );
+}
+
+struct Shade {
+    // Direct light with the clear-air structural shadow: the observed/base
+    // layer. The ambient constant is part of the base, not the field.
+    base: vec3<f32>,
+    // GI, colored-medium transport, caustics, and scatter halo. The dynamic
+    // field contribution; zero leaves the base layer alone.
+    field: vec3<f32>,
+};
+
+fn water_caustic(p: vec3<f32>) -> vec3<f32> {
+    if (caustic.min.w < 0.5 || p.y >= caustic.plane.x) {
+        return vec3<f32>(0.0);
+    }
+    let extent = max(caustic.max.xz - caustic.min.xz, vec2<f32>(1.0e-6));
+    let uv = clamp((p.xz - caustic.min.xz) / extent, vec2<f32>(0.0), vec2<f32>(1.0));
+    let value = textureSampleLevel(caustic_chart, samp, uv, 0.0).r * 8.0;
+    let depth = max(caustic.plane.x - p.y, 0.0);
+    return caustic.sun.rgb * caustic.sun.w * value
+        * exp(-caustic.absorption.rgb * depth);
+}
+
+fn shade(albedo: vec3<f32>, p: vec3<f32>, n: vec3<f32>) -> Shade {
+    var base = vec3<f32>(0.025, 0.025, 0.03);
+    var field = gi_at(p) * GI_DISPLAY_GAIN;
+    field += albedo * water_caustic(p);
+    let count = u32(camera.resolution.z);
+    // Two shadow rays per pixel, chosen by attenuated ndotl. Remaining
+    // lights are unshadowed and rely on the field; this is a light-importance
+    // relation, not a fixed light index.
+    var shadow0 = 0xFFFFFFFFu;
+    var shadow1 = 0xFFFFFFFFu;
+    var best0 = 0.0;
+    var best1 = 0.0;
+    if (camera.options.y > 0.5) {
+        for (var i = 0u; i < count; i = i + 1u) {
+            let li = lights[i];
+            if (li.spot_inner.y < 0.5) {
+                continue;
+            }
+            let off = li.position.xyz - p;
+            let d2 = max(dot(off, off), 0.25);
+            let ndotl = max(dot(n, normalize(off)), 0.0);
+            let weight = li.color.w * ndotl / (0.6 + d2) * spot_factor(li, p);
+            if (weight > best0) {
+                best1 = best0;
+                shadow1 = shadow0;
+                best0 = weight;
+                shadow0 = i;
+            } else if (weight > best1) {
+                best1 = weight;
+                shadow1 = i;
+            }
+        }
+    }
+    for (var i = 0u; i < count; i = i + 1u) {
+        let light_i = lights[i];
+        if (portal_visible(p, light_i.position.xyz) <= 0.5) {
+            continue;
+        }
+        let offset = light_i.position.xyz - p;
+        let d2 = max(dot(offset, offset), 0.25);
+        let l = offset * inverseSqrt(d2);
+        let ndotl = max(dot(n, l), 0.0);
+        let spot = spot_factor(light_i, p);
+        let direct = light_i.color.w * ndotl / (0.6 + d2) * DIRECT_GAIN * spot;
+        let fill = light_i.color.w * 0.01 / (0.2 + d2) * spot;
+        var occlusion = 1.0;
+        // The field is computed for one section-table light, while shadow0 is
+        // the strongest light at this surface. Apply the field to both so the
+        // two choices cannot silently miss each other.
+        if (camera.options.y > 0.5
+            && light_i.spot_inner.y > 0.5
+            && (i == shadow0 || i == shadow1 || i == section_table.shadow_light)
+        ) {
+            occlusion = opaque_occlusion(p, light_i.position.xyz, n, i, true);
+            occlusion = min(
+                occlusion,
+                capsule_shadow(p, n, light_i.position.xyz, i),
+            );
+        }
+        // Optical transport and caustics are evaluated for the strongest
+        // light only; other lights use the geometric occlusion. One light
+        // importance relation, not a fixed light index.
+        var transport = vec3<f32>(occlusion);
+        var caustic = vec3<f32>(0.0);
+        if (i == shadow0) {
+            transport = optical_transmittance(p, light_i.position.xyz, n) * occlusion;
+            if (camera.options.x > 0.5 && light_i.spot_inner.z > 0.5) {
+                caustic = caustic_transport(
+                    p,
+                    light_i.position.xyz,
+                    n,
+                    max(light_i.position.w, MIN_LIGHT_RADIUS),
+                    i,
+                );
+            }
+        }
+        base += light_i.color.rgb * (direct * occlusion + fill * occlusion);
+        field += light_i.color.rgb * (
+            direct * (transport - occlusion) + fill * (transport - occlusion) + caustic
+        );
+    }
+    if (camera.sky_sun.w > 0.5) {
+        let sun_dir = normalize(camera.sky_sun.xyz);
+        let ndotl = max(dot(n, sun_dir), 0.0);
+        if (ndotl > 0.0) {
+            let shadow = trace(p + n * SHADOW_EPSILON, sun_dir);
+            if (!shadow.valid) {
+                field += albedo * camera.sky_sun_color.rgb
+                    * camera.sky_sun_color.w * ndotl;
+            }
+        }
+    }
+    return Shade(albedo * base, albedo * field);
+}
+
+fn observed_lightmap(hit: Hit) -> vec3<f32> {
+    if (hit.page == 0xFFFFFFFFu || i32(hit.page) >= i32(camera.level_params.w)) {
+        return vec3<f32>(0.30);
+    }
+    let uv = clamp(hit.lm_uv, vec2<f32>(0.0), vec2<f32>(1.0));
+    return textureSampleLevel(observed_lightmaps, samp, uv, i32(hit.page), 0.0).rgb * 5.0;
+}
+
+fn synth_material_color(
+    material: SynthMaterial,
+    uv: vec2<f32>,
+    p: vec3<f32>,
+    n: vec3<f32>,
+) -> vec3<f32> {
+    let kind = u32(material.base.w);
+    let base = material.base.rgb;
+    let accent = material.accent.rgb;
+    let scale = material.accent.w;
+    if (kind == 3u) {
+        return brick_color(p, n);
+    }
+    if (kind == 4u) {
+        return checker_color(p, n);
+    }
+    if (kind == 6u) {
+        return base;
+    }
+    if (kind == 0u) {
+        let plank = floor(uv.y * 8.0);
+        let grain = hash21(vec2<f32>(plank, floor(uv.x * 40.0)));
+        var color = mix(base, base * 0.55, grain * 0.45);
+        if (fract(uv.y * 8.0) < 0.08) {
+            color *= 0.45;
+        }
+        let edge = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
+        if (edge < 0.035) {
+            return color * 0.35;
+        }
+        return mix(color, bullseye(uv, scale, accent), 0.82);
+    }
+    if (kind == 2u) {
+        return mix(base, bullseye(uv, scale, accent), 0.82);
+    }
+    let weave = 0.035 * sin(uv.x * 420.0) * sin(uv.y * 420.0);
+    var color = base + weave;
+    color *= 1.0 + 0.05 * sin(uv.x * 38.0);
+    color = mix(color, bullseye(uv, scale, accent), 0.68);
+    let torn = textureSampleLevel(sheet_pack, samp, uv, 0.0).g;
+    color *= 1.0 - 0.65 * torn;
+    if (uv.y > 0.985) {
+        color *= 0.4;
+    }
+    return color;
+}
+
+struct GlassResult {
+    valid: bool,
+    color: vec3<f32>,
+};
+
+/// Observed dielectric propagation: entry refraction, exit trace through the
+/// observed BVH, absorption along the path, and an environment trace. The
+/// material fields are the shared SyntheticMaterial/MaterialSection record.
+fn observed_glass(hit: Hit, dir: vec3<f32>) -> GlassResult {
+    var result = GlassResult(false, vec3<f32>(0.0));
+    if (hit.synth >= 64u) {
+        return result;
+    }
+    let material = synth_materials[hit.synth];
+    if (u32(material.base.w) != 5u || material.medium.x <= 0.0) {
+        return result;
+    }
+    let ior = max(material.medium.y, 1.0);
+    let density = max(material.medium.z, 0.0);
+    let absorption = material.absorption.rgb;
+    let normal = hit.n;
+    let inside = refract_dir(dir, normal, 1.0 / ior);
+    if (dot(inside, inside) < 0.5) {
+        let reflected_dir = reflect(dir, normal);
+        let reflected_hit = trace(hit.p + normal * SURFACE_EPSILON, reflected_dir);
+        var reflected = vec3<f32>(0.03, 0.04, 0.05);
+        if (reflected_hit.valid) {
+            reflected = surface_linear(reflected_hit);
+        }
+        return GlassResult(true, reflected);
+    }
+    var inside_p = hit.p + inside * GLASS_EPSILON;
+    var inside_dir = inside;
+    var path = 0.0;
+    var exit_p = inside_p;
+    var exit_dir = inside_dir;
+    var reached_air = false;
+    for (var bounce = 0u; bounce < MAX_GLASS_BOUNCES; bounce = bounce + 1u) {
+        let exit_hit = trace_observed(inside_p, inside_dir, 1.0e4);
+        if (!exit_hit.valid) {
+            break;
+        }
+        path += GLASS_EPSILON + exit_hit.t;
+        let exit_normal = exit_hit.n;
+        let outside = refract_dir(inside_dir, exit_normal, ior);
+        if (dot(outside, outside) > 0.5) {
+            exit_p = exit_hit.p;
+            exit_dir = outside;
+            reached_air = true;
+            break;
+        }
+        inside_dir = reflect(inside_dir, exit_normal);
+        inside_p = exit_hit.p + inside_dir * GLASS_EPSILON;
+    }
+    if (!reached_air) {
+        return result;
+    }
+    let absorb = exp(-absorption * density * path);
+    let out_origin = exit_p + exit_dir * SURFACE_EPSILON;
+    let out_hit = trace(out_origin, exit_dir);
+    var transmitted = vec3<f32>(0.02, 0.04, 0.05);
+    if (out_hit.valid) {
+        transmitted = surface_linear(out_hit);
+    }
+    let reflected_dir = reflect(dir, normal);
+    let reflected_hit = trace(hit.p + normal * SURFACE_EPSILON, reflected_dir);
+    var reflected = vec3<f32>(0.03, 0.04, 0.05);
+    if (reflected_hit.valid) {
+        reflected = surface_linear(reflected_hit);
+    }
+    let cosv = clamp(dot(-dir, normal), 0.0, 1.0);
+    let fresnel = fresnel_dielectric(cosv, 1.0, ior);
+    return GlassResult(
+        true,
+        transmitted * absorb * (1.0 - fresnel) + reflected * fresnel,
+    );
+}
+
+fn surface_split(hit: Hit) -> Shade {
+    var albedo = vec3<f32>(0.2);
+    var normal = hit.n;
+    if (hit.kind == 0u) {
+        if (abs(normal.y) > 0.5) {
+            albedo = checker_color(hit.p, normal);
+        } else {
+            albedo = brick_color(hit.p, normal);
+        }
+    } else if (hit.kind == 8u) {
+        let albedo = terrain_color(hit.p, normal);
+        let sun_dir = normalize(camera.sky_sun.xyz);
+        let ndotl = max(dot(normal, sun_dir), 0.0);
+        let sun = camera.sky_sun_color.rgb * camera.sky_sun_color.w * ndotl;
+        let sky = camera.sky_horizon.rgb * 0.35 + camera.sky_zenith.rgb * 0.20;
+        return Shade(vec3<f32>(0.0), albedo * (sun + sky));
+    } else if (hit.kind == 6u) {
+        albedo = hit.color;
+    } else if (hit.kind == 9u) {
+        let light = observed_lightmap(hit);
+        if (hit.synth < 64u) {
+            // Procedural synthetic materials carry their own albedo; no
+            // baked-lightmap fallback applies.
+            albedo = synth_material_color(
+                synth_materials[hit.synth],
+                hit.tex_uv,
+                hit.p,
+                normal,
+            );
+        } else if (hit.tex < 256u) {
+            let tile = vec2<f32>(
+                f32(hit.tex % 16u),
+                f32(hit.tex / 16u),
+            );
+            let inset = (fract(hit.tex_uv) * 126.0 + 1.0) / 128.0;
+            let atlas_uv = (tile + inset) / 16.0;
+            albedo = textureSampleLevel(observed_textures, samp, atlas_uv, 0.0).rgb * light;
+        } else {
+            albedo = hit.color * light;
+        }
+        if (hit.water > 0.5) {
+            albedo = mix(albedo, vec3<f32>(0.03, 0.10, 0.14), 0.55);
+        }
+    } else {
+        albedo = vec3<f32>(0.08, 0.07, 0.06);
+    }
+
+    var split = shade(albedo, hit.p, normal);
+    if (hit.kind == 9u && hit.emission > 0.0) {
+        split = Shade(split.base + hit.color * hit.emission, split.field);
+    }
+    return split;
+}
+
+fn surface_linear(hit: Hit) -> vec3<f32> {
+    let split = surface_split(hit);
+    return split.base + split.field;
+}
+
+struct Atmosphere {
+    color: vec3<f32>,
+    transmittance: f32,
+};
+
+fn scatter_at(p: vec3<f32>) -> vec3<f32> {
+    if (camera.scatter_params.z < 0.5) {
+        return vec3<f32>(0.0);
+    }
+    let global_uv = (p - camera.scatter_min.xyz)
+        / (camera.scatter_max.xyz - camera.scatter_min.xyz);
+    let inside_global = all(global_uv >= vec3<f32>(0.0))
+        && all(global_uv <= vec3<f32>(1.0));
+    var field = select(
+        vec3<f32>(0.0),
+        textureSampleLevel(scatter_tex, samp, global_uv, 0.0).rgb * camera.scatter_params.y,
+        inside_global,
+    );
+    if (camera.local_dims.w > 0.5) {
+        let local_uv = (p - camera.local_min.xyz) / (camera.local_max.xyz - camera.local_min.xyz);
+        if (all(local_uv >= vec3<f32>(0.0)) && all(local_uv <= vec3<f32>(1.0))) {
+            let local = textureSampleLevel(local_scatter_tex, samp, local_uv, 0.0).rgb
+                * camera.scatter_params.y;
+            field = mix(field, local, smoothstep(0.0, FIELD_EDGE, chart_edge(local_uv)));
+        }
+    }
+    if (camera.gi_dims.w > 0.5) {
+        let local = field_scatter(p);
+        if (local.w >= 0.0) {
+            field = mix(field, local.rgb, local.w);
+        }
+    }
+    return field;
+}
+
+fn atmosphere(ro: vec3<f32>, rd: vec3<f32>, tmax: f32, steps: u32) -> Atmosphere {
+    if (camera.options.w < 0.5 || camera.scatter_params.z < 0.5 || tmax <= 0.0 || steps == 0u) {
+        return Atmosphere(vec3<f32>(0.0), 1.0);
+    }
+    let density = camera.scatter_params.x;
+    let ds = tmax / f32(steps);
+    var color = vec3<f32>(0.0);
+    for (var i = 0u; i < steps; i = i + 1u) {
+        let t = (f32(i) + 0.5) * ds;
+        let p = ro + rd * t;
+        color += scatter_at(p) * exp(-density * t) * ds;
+    }
+    return Atmosphere(color, exp(-density * tmax));
+}
+
+/// One metal boundary law for every representation: a sphere section and an
+/// observed synthetic triangle read the same material record and the same
+/// reflection/fresnel relation.
+fn metal_response(
+    hit: Hit,
+    rd: vec3<f32>,
+    f0_rgb: vec3<f32>,
+    metallic: f32,
+    roughness: f32,
+) -> vec3<f32> {
+    let normal = hit.n;
+    let reflected_dir = reflect(rd, normal);
+    let reflect_origin = hit.p + normal * SURFACE_EPSILON;
+    let reflected_hit = trace(reflect_origin, reflected_dir);
+    var reflection = vec3<f32>(0.015);
+    if (reflected_hit.valid) {
+        let fog = atmosphere(
+            reflect_origin,
+            reflected_dir,
+            reflected_hit.t,
+            SCATTER_SECONDARY_STEPS,
+        );
+        reflection = surface_linear(reflected_hit) * fog.transmittance + fog.color;
+    }
+    let cosv = clamp(dot(-rd, normal), 0.0, 1.0);
+    let f0 = mix(vec3<f32>(DIELECTRIC_F0), f0_rgb, metallic);
+    let fresnel = f0 + (1.0 - f0) * pow(1.0 - cosv, 5.0);
+    let sharp = reflection * fresnel;
+    let dull = f0_rgb * (gi_at(hit.p) * GI_DISPLAY_GAIN + vec3<f32>(0.01));
+    return mix(sharp, dull, roughness);
+}
+
+fn metal_surface(hit: Hit, rd: vec3<f32>) -> vec3<f32> {
+    let sphere = spheres[hit.sphere];
+    return metal_response(
+        hit,
+        rd,
+        sphere.albedo_emission.rgb,
+        clamp(sphere.medium.w, 0.0, 1.0),
+        clamp(sphere.absorption.w, 0.0, 1.0),
+    );
+}
+
+@vertex
+fn vs(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
+    let uv = vec2<f32>(f32((index << 1u) & 2u), f32(index & 2u));
+    return vec4<f32>(uv * 2.0 - 1.0, 0.0, 1.0);
+}
+
+fn srgb_encode(c: vec3<f32>) -> vec3<f32> {
+    let x = clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));
+    let lo = x * 12.92;
+    let hi = 1.055 * pow(x, vec3<f32>(1.0 / 2.4)) - 0.055;
+    return select(hi, lo, x <= vec3<f32>(0.0031308));
+}
+
+fn quantize_srgb(c: vec3<f32>) -> vec3<f32> {
+    return floor(srgb_encode(c) * 255.0 + 0.5);
+}
+
+// The per-pixel provenance join: the field bit is set iff the quantized output
+// differs from the observed/base layer. A zero-contribution field sample must
+// not taint an Observed pixel.
+fn provenance_bits(
+    full: vec3<f32>,
+    base: vec3<f32>,
+    stale: u32,
+    coverage: u32,
+    correction: u32,
+    page_state: u32,
+    lens: bool,
+) -> vec4<u32> {
+    let full_q = quantize_srgb(full / (1.0 + full));
+    let base_q = quantize_srgb(base / (1.0 + base));
+    // The diagnostic lens owns blue/alpha; the product channel carries the
+    // page label there instead. One provenance target, no second channel.
+    let page = select(page_state, coverage, lens);
+    let correction_value = select(0u, correction, lens);
+    return vec4<u32>(
+        select(0u, 1u, any(full_q != base_q)),
+        stale,
+        page,
+        correction_value,
+    );
+}
+
+struct FsOut {
+    @location(0) color: vec4<f32>,
+    @location(1) provenance: vec4<u32>,
+}
+
+fn sky_color(rd: vec3<f32>) -> vec3<f32> {
+    let up = clamp(rd.y, -1.0, 1.0);
+    let sky = mix(
+        camera.sky_horizon.rgb,
+        camera.sky_zenith.rgb,
+        pow(clamp(up, 0.0, 1.0), 0.55),
+    );
+    let below = mix(
+        camera.sky_horizon.rgb,
+        camera.sky_ground.rgb,
+        smoothstep(0.0, -0.35, up),
+    );
+    var color = select(sky, below, up < 0.0);
+    let sun_dir = normalize(camera.sky_sun.xyz);
+    let cosv = max(dot(rd, sun_dir), 0.0);
+    let disk = smoothstep(0.9993, 0.9997, cosv);
+    let halo = pow(cosv, 48.0) * 0.18;
+    color += camera.sky_sun_color.rgb * camera.sky_sun_color.w * (disk + halo);
+    return color;
+}
+
+@fragment
+fn fs(@builtin(position) frag: vec4<f32>) -> FsOut {
+    let res = camera.resolution.xy;
+    let ndc = vec2<f32>(frag.x / res.x * 2.0 - 1.0, 1.0 - frag.y / res.y * 2.0);
+    let dir = normalize(
+        camera.forward_tan.xyz
+            + camera.right_aspect.xyz * (ndc.x * camera.right_aspect.w * camera.forward_tan.w)
+            + camera.up_pad.xyz * (ndc.y * camera.forward_tan.w),
+    );
+    let ro = camera.position_time.xyz;
+    var hit = trace(ro, dir);
+
+    var glass_valid = false;
+    var glass_color = vec3<f32>(0.0);
+    var water_valid = false;
+    var water_color = vec3<f32>(0.0);
+    if (hit.valid && hit.kind == 9u && hit.water > 0.5) {
+        let wave = vec3<f32>(
+            0.12 * sin(hit.p.x * 0.055 + hit.p.z * 0.031),
+            1.0,
+            0.12 * cos(hit.p.x * 0.031 - hit.p.z * 0.047),
+        );
+        let normal = normalize(normalize(hit.n) + wave * 0.9);
+        let water_ior = max(caustic.plane.y, 1.0);
+        let inside = refract_dir(dir, normal, 1.0 / water_ior);
+        if (dot(inside, inside) > 0.5) {
+            let under = trace(hit.p + inside * SHADOW_EPSILON, inside);
+            var transmitted = vec3<f32>(0.02, 0.04, 0.05);
+            if (under.valid) {
+                let split = surface_split(under);
+                transmitted = split.base + split.field;
+            }
+            let reflected_dir = reflect(dir, normal);
+            let reflected_hit = trace(
+                hit.p + reflected_dir * SHADOW_EPSILON,
+                reflected_dir,
+            );
+            var reflected = vec3<f32>(0.03, 0.04, 0.05);
+            if (reflected_hit.valid) {
+                let split = surface_split(reflected_hit);
+                reflected = split.base + split.field;
+            }
+            let cosv = clamp(dot(-dir, normal), 0.0, 1.0);
+            let fresnel = fresnel_dielectric(cosv, 1.0, water_ior);
+            water_color = transmitted * (1.0 - fresnel) * vec3<f32>(0.62, 0.80, 0.86)
+                + reflected * fresnel;
+            water_valid = true;
+        }
+    }
+    if (hit.valid && hit.kind == 7u) {
+        let sphere = spheres[hit.sphere];
+        if (sphere.medium.x > 0.0) {
+            let p_entry = hit.p;
+            var normal = hit.n;
+            if (dot(dir, normal) > 0.0) {
+                normal = -normal;
+            }
+            let ior = max(sphere.medium.y, 1.0);
+            let inside = refract_dir(dir, normal, 1.0 / ior);
+            if (dot(inside, inside) > 0.5) {
+                var inside_p = p_entry + inside * GLASS_EPSILON;
+                var inside_dir = inside;
+                var path = 0.0;
+                var reached_air = false;
+                var exit_p = inside_p;
+                var exit_dir = inside_dir;
+                for (var bounce = 0u; bounce < MAX_GLASS_BOUNCES; bounce = bounce + 1u) {
+                    let t_exit = sphere_exit(inside_p, inside_dir, sphere);
+                    if (t_exit <= 0.0) {
+                        break;
+                    }
+                    let p_exit = inside_p + inside_dir * t_exit;
+                    path += GLASS_EPSILON + t_exit;
+                    var exit_normal = sphere_normal(p_exit, sphere);
+                    if (dot(inside_dir, exit_normal) > 0.0) {
+                        exit_normal = -exit_normal;
+                    }
+                    let outside = refract_dir(inside_dir, exit_normal, ior);
+                    if (dot(outside, outside) > 0.5) {
+                        exit_p = p_exit;
+                        exit_dir = outside;
+                        reached_air = true;
+                        break;
+                    }
+                    inside_dir = reflect(inside_dir, exit_normal);
+                    inside_p = p_exit + inside_dir * GLASS_EPSILON;
+                }
+                if (reached_air) {
+                    let absorb = exp(-sphere.absorption.rgb * sphere.medium.z * path);
+                    let out_origin = exit_p + exit_dir * SURFACE_EPSILON;
+                    let out_hit = trace(out_origin, exit_dir);
+                    var transmitted = vec3<f32>(0.0);
+                    if (out_hit.valid) {
+                        let fog = atmosphere(out_origin, exit_dir, out_hit.t, SCATTER_SECONDARY_STEPS);
+                        transmitted = surface_linear(out_hit) * fog.transmittance + fog.color;
+                    }
+                    let reflected_dir = reflect(dir, normal);
+                    let reflect_origin = p_entry + normal * SURFACE_EPSILON;
+                    let reflected_hit = trace(reflect_origin, reflected_dir);
+                    var reflected = vec3<f32>(0.03, 0.04, 0.05);
+                    if (reflected_hit.valid) {
+                        let fog = atmosphere(reflect_origin, reflected_dir, reflected_hit.t, SCATTER_SECONDARY_STEPS);
+                        reflected = surface_linear(reflected_hit) * fog.transmittance + fog.color;
+                    }
+                    let cosv = clamp(dot(-dir, normal), 0.0, 1.0);
+                    let fresnel = fresnel_dielectric(cosv, 1.0, ior);
+                    glass_color = transmitted * absorb * (1.0 - fresnel) + reflected * fresnel;
+                    glass_valid = true;
+                }
+            }
+        }
+    }
+
+    var observed_glass_valid = false;
+    var observed_glass_color = vec3<f32>(0.0);
+    if (hit.valid) {
+        let glass = observed_glass(hit, dir);
+        if (glass.valid) {
+            observed_glass_valid = true;
+            observed_glass_color = glass.color;
+        }
+    }
+
+    if (!hit.valid && !glass_valid) {
+        if (camera.sky_sun.w > 0.5 && camera.field_params.x > 0.0) {
+            let sky = sky_color(dir);
+            return FsOut(
+                vec4<f32>(sky / (1.0 + sky), 1.0),
+                vec4<u32>(
+                    1u,
+                    0u,
+                    select(3u, 0u, camera.field_params.z > 0.5),
+                    0u,
+                ),
+            );
+        }
+        return FsOut(
+            vec4<f32>(0.01, 0.01, 0.015, 1.0),
+            vec4<u32>(
+                0u,
+                0u,
+                select(3u, 0u, camera.field_params.z > 0.5),
+                0u,
+            ),
+        );
+    }
+
+    var base_color = vec3<f32>(0.0);
+    var field_color = vec3<f32>(0.0);
+    if (water_valid) {
+        base_color = water_color;
+    } else if (observed_glass_valid) {
+        base_color = observed_glass_color;
+    } else if (glass_valid) {
+        let sphere = spheres[hit.sphere];
+        let split = surface_split(hit);
+        let surface = split.base + split.field;
+        base_color = split.base;
+        field_color = split.field + (glass_color - surface) * sphere.medium.x;
+    } else if (hit.valid) {
+        let split = surface_split(hit);
+        if (hit.kind == 7u) {
+            let sphere = spheres[hit.sphere];
+            let metallic = clamp(sphere.medium.w, 0.0, 1.0);
+            if (metallic > 0.0 && camera.options.z > 0.5) {
+                base_color = split.base * (1.0 - metallic);
+                field_color = split.field * (1.0 - metallic)
+                    + metal_surface(hit, dir) * metallic;
+            } else {
+                base_color = split.base;
+                field_color = split.field;
+            }
+        } else if (hit.kind == 9u && hit.synth < 64u) {
+            let material = synth_materials[hit.synth];
+            let metallic = clamp(material.medium.w, 0.0, 1.0);
+            if (metallic > 0.0 && camera.options.z > 0.5) {
+                base_color = split.base * (1.0 - metallic);
+                field_color = split.field * (1.0 - metallic)
+                    + metal_response(
+                        hit,
+                        dir,
+                        material.base.rgb,
+                        metallic,
+                        clamp(material.absorption.w, 0.0, 1.0),
+                    ) * metallic;
+            } else {
+                base_color = split.base;
+                field_color = split.field;
+            }
+        } else {
+            base_color = split.base;
+            field_color = split.field;
+        }
+    }
+    let max_t = select(0.0, hit.t, hit.valid);
+    let gain = clamp(camera.field_params.x, 0.0, 1.0);
+    var fog = Atmosphere(vec3<f32>(0.0), 1.0);
+    if (gain > 0.0) {
+        fog = atmosphere(ro, dir, max_t, SCATTER_STEPS);
+    }
+    // (base + field)*T + fog = base + [field*T + base*(T-1) + fog].
+    // The bracket is the field term; the gain scales it as one quantity.
+    let field_total = field_color * fog.transmittance
+        + base_color * (fog.transmittance - 1.0)
+        + fog.color;
+    var full = base_color + field_total * gain;
+    if (hit.valid && hit.kind == 8u && camera.sky_sun.w > 0.5 && gain > 0.0) {
+        let haze = clamp(1.0 - exp(-hit.t * camera.sky_horizon.w), 0.0, 0.85);
+        full = mix(full, camera.sky_horizon.rgb, haze);
+    }
+    let color = full / (1.0 + full);
+    var page_state = select(3u, page_state_at(hit.p), hit.valid);
+    if (hit.valid && hit.base > 0u) {
+        page_state = 4u;
+    }
+    var stale = 0u;
+    if (hit.valid && gain > 0.0) {
+        stale = field_stale(hit.p);
+        if (page_state == 1u || page_state == 2u) {
+            stale = 1u;
+        }
+    }
+    var gi_coverage = 0u;
+    var gi_correction = 0u;
+    if (camera.field_params.z > 0.5 && hit.valid && camera.gi_dims.w > 0.5) {
+        let global_gi = gi_global_at(hit.p);
+        let local_gi = field_gi_scatter(hit.p);
+        if (local_gi.w > 0.0) {
+            gi_coverage = u32(clamp(local_gi.w, 0.0, 1.0) * 255.0 + 0.5);
+            let correction = length(local_gi.rgb - global_gi) * local_gi.w;
+            // A normalized lens: monotonic, zero at zero, and never saturated.
+            gi_correction = u32(
+                clamp(correction / (1.0 + correction), 0.0, 1.0) * 255.0 + 0.5,
+            );
+        }
+    }
+    return FsOut(
+        vec4<f32>(color, 1.0),
+        provenance_bits(
+            full,
+            base_color,
+            stale,
+            gi_coverage,
+            gi_correction,
+            page_state,
+            camera.field_params.z > 0.5,
+        ),
+    );
+}
+
+
+fn scatter_source_one(
+    p: vec3<f32>,
+    light: Light,
+    density: f32,
+    albedo: vec3<f32>,
+) -> vec3<f32> {
+    let offset = light.position.xyz - p;
+    let d2 = max(dot(offset, offset), 0.25);
+    let distance = sqrt(d2);
+    let to_light = offset * inverseSqrt(d2);
+    let attenuation = 1.0 / (0.6 + d2);
+    let transport = optical_transmittance(p, light.position.xyz, to_light);
+    var occlusion = 1.0;
+    if (camera.options.y > 0.5 && light.spot_inner.y > 0.5) {
+        occlusion = opaque_occlusion(p, light.position.xyz, to_light, 0xFFFFFFFFu, false);
+    }
+    var caustic = vec3<f32>(0.0);
+    if (camera.options.x > 0.5 && light.spot_inner.z > 0.5) {
+        caustic = caustic_transport(
+            p,
+            light.position.xyz,
+            to_light,
+            max(light.position.w, MIN_LIGHT_RADIUS),
+            0xFFFFFFFFu,
+        );
+    }
+    let spot = spot_factor(light, p);
+    let fog_atten = exp(-density * distance);
+    let weight = light.color.w * attenuation * SCATTER_PHASE * density * fog_atten * spot;
+    return light.color.rgb * albedo * (transport * occlusion + caustic) * weight;
+}
+
+// A chart's local medium tapers linearly from its centre to zero at its
+// radius. The scene may use it for a flame plume, dust, or haze; it is a field
+// relation, not a fluid solve. The optical depth is low enough that the source
+// term dominates and view-path extinction is left ambient.
+fn medium_density(p: vec3<f32>, center: vec3<f32>, medium: vec4<f32>) -> f32 {
+    let r = length(p - center);
+    return medium.x * saturate(1.0 - r / max(medium.y, 1.0e-4));
+}
+
+fn scatter_source(p: vec3<f32>) -> vec3<f32> {
+    let density = camera.scatter_params.x;
+    var source = vec3<f32>(0.0);
+    let light_count = u32(camera.resolution.z);
+    for (var i = 0u; i < light_count; i = i + 1u) {
+        if (portal_visible(p, lights[i].position.xyz) <= 0.5) {
+            continue;
+        }
+        source += scatter_source_one(p, lights[i], density, camera.scatter_albedo.rgb);
+    }
+    return source;
+}
+
+fn encode_scatter(source: vec3<f32>, scale: f32) -> vec4<f32> {
+    return vec4<f32>(clamp(source / max(scale, 1.0e-6), vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
+}
+
+@compute @workgroup_size(4, 4, 4)
+fn scatter_update(@builtin(global_invocation_id) id: vec3<u32>) {
+    let dims = vec3<u32>(camera.scatter_dims.xyz);
+    if (any(id >= dims)) {
+        return;
+    }
+    let dims_f = camera.scatter_dims.xyz;
+    let p = camera.scatter_min.xyz
+        + (vec3<f32>(id) + 0.5) / dims_f
+            * (camera.scatter_max.xyz - camera.scatter_min.xyz);
+    if (textureLoad(scatter_support, id, 0).r == 0u) {
+        textureStore(scatter_storage, id, vec4<f32>(0.0));
+        return;
+    }
+    textureStore(
+        scatter_storage,
+        id,
+        encode_scatter(scatter_source(p), camera.scatter_params.y),
+    );
+}
+
+@compute @workgroup_size(4, 4, 4)
+fn scatter_update_local(@builtin(global_invocation_id) id: vec3<u32>) {
+    let dims = vec3<u32>(camera.local_dims.xyz);
+    if (any(id >= dims)) {
+        return;
+    }
+    let dims_f = camera.local_dims.xyz;
+    let p = camera.local_min.xyz
+        + (vec3<f32>(id) + 0.5) / dims_f
+            * (camera.local_max.xyz - camera.local_min.xyz);
+    textureStore(
+        local_storage,
+        id,
+        encode_scatter(scatter_source(p), camera.scatter_params.y),
+    );
+}
+
+
+@compute @workgroup_size(4, 4, 4)
+fn field_update(@builtin(global_invocation_id) id: vec3<u32>) {
+    let slot = (id.y / FIELD_CHART) * FIELD_SLOTS_X + (id.x / FIELD_CHART);
+    if (slot >= u32(camera.gi_dims.w) || id.z >= FIELD_CHART) {
+        return;
+    }
+    let chart = field_charts[slot];
+    let local = vec3<f32>(
+        f32(id.x % FIELD_CHART),
+        f32(id.y % FIELD_CHART),
+        f32(id.z),
+    ) + vec3<f32>(0.5);
+    let p = chart.min.xyz + local / f32(FIELD_CHART) * (chart.max.xyz - chart.min.xyz);
+    let center = (chart.min.xyz + chart.max.xyz) * 0.5;
+    let density = camera.scatter_params.x + medium_density(p, center, chart.medium);
+    let albedo = vec3<f32>(chart.medium.z, chart.medium.w, chart.medium2.x);
+    var source = vec3<f32>(0.0);
+    let light_count = u32(camera.resolution.z);
+    for (var i = 0u; i < light_count; i = i + 1u) {
+        if ((chart.sources & (1u << i)) == 0u) {
+            continue;
+        }
+        if (portal_visible(p, lights[i].position.xyz) <= 0.5) {
+            continue;
+        }
+        source += scatter_source_one(p, lights[i], density, albedo);
+    }
+    textureStore(field_storage, id, encode_scatter(source, chart.medium2.z));
+}
+
+// Direct GI from a source mask. The global pass uses every light; a local
+// chart uses only its source relation. This is the same transport law, not a
+// second light model.
+fn gi_direct_at(p: vec3<f32>, sources: u32, sky: bool) -> vec3<f32> {
+    var value = vec3<f32>(0.0);
+    let light_count = u32(camera.resolution.z);
+    for (var i = 0u; i < light_count; i = i + 1u) {
+        if ((sources & (1u << i)) == 0u) {
+            continue;
+        }
+        let light = lights[i];
+        if (portal_visible(p, light.position.xyz) <= 0.5) {
+            continue;
+        }
+        let offset = light.position.xyz - p;
+        let d2 = max(dot(offset, offset), 0.25);
+        let distance = sqrt(d2);
+        let to_light = offset * inverseSqrt(d2);
+        let attenuation = 1.0 / (0.6 + d2);
+        let transport = optical_transmittance(p, light.position.xyz, to_light);
+        var occlusion = 1.0;
+        if (light.spot_inner.y > 0.5) {
+            occlusion = opaque_occlusion_dir(p, to_light, distance, false, i, true);
+        }
+        let spot = spot_factor(light, p);
+        value += light.color.rgb * light.color.w * attenuation * transport * occlusion * spot;
+    }
+    if (sky && camera.sky_sun.w > 0.5) {
+        let sun_dir = normalize(camera.sky_sun.xyz);
+        let shadow = trace(p + sun_dir * SURFACE_EPSILON, sun_dir);
+        if (!shadow.valid) {
+            value += camera.sky_sun_color.rgb * camera.sky_sun_color.w * 0.35;
+        }
+    }
+    return value;
+}
+
+@compute @workgroup_size(4, 4, 4)
+fn gi_update(@builtin(global_invocation_id) id: vec3<u32>) {
+    let dims = vec3<u32>(camera.gi_dims.xyz);
+    if (any(id >= dims)) {
+        return;
+    }
+    let dims_f = camera.gi_dims.xyz;
+    let p = camera.room_min.xyz
+        + (vec3<f32>(id) + 0.5) / dims_f * (camera.room_max.xyz - camera.room_min.xyz);
+    let value = gi_direct_at(p, 0xFFFFFFFFu, true);
+    textureStore(
+        gi_storage,
+        id,
+        vec4<f32>(
+            clamp(value / max(camera.misc.x, 1.0e-6), vec3<f32>(0.0), vec3<f32>(1.0)),
+            1.0,
+        ),
+    );
+}
+
+@compute @workgroup_size(4, 4, 4)
+fn gi_update_sparse(
+    @builtin(workgroup_id) wg: vec3<u32>,
+    @builtin(local_invocation_id) local: vec3<u32>,
+) {
+    if (wg.x >= u32(camera.gi_flags.y)) {
+        return;
+    }
+    let entry = active_bricks[wg.x];
+    if (entry.w == 0u) {
+        return;
+    }
+    let brick = entry.xyz;
+    let cell = brick * vec3<u32>(4u) + local;
+    let dims = vec3<u32>(camera.gi_dims.xyz);
+    if (any(cell >= dims)) {
+        return;
+    }
+    let p = camera.room_min.xyz
+        + (vec3<f32>(cell) + 0.5) / camera.gi_dims.xyz
+            * (camera.room_max.xyz - camera.room_min.xyz);
+    let value = gi_direct_at(p, 0xFFFFFFFFu, true);
+    let atlas = atlas_coord(entry.w, local);
+    let encoded = vec4<f32>(
+        clamp(value / max(camera.misc.x, 1.0e-6), vec3<f32>(0.0), vec3<f32>(1.0)),
+        f32(field_visibility(p, 0u)),
+    );
+    textureStore(gi_storage, atlas, encoded);
+}
+
+fn chart_point(chart: FieldChart, local: vec3<f32>) -> vec3<f32> {
+    let extent = chart.max.xyz - chart.min.xyz;
+    let section = abs(extent) <= vec3<f32>(1.0e-6);
+    let uv = select(local / f32(FIELD_CHART), vec3<f32>(0.5), section);
+    return chart.min.xyz + uv * extent;
+}
+
+fn field_gi_cell(id: vec3<u32>) -> vec3<u32> {
+    return vec3<u32>(id.x % FIELD_CHART, id.y % FIELD_CHART, id.z);
+}
+
+fn field_gi_slot(id: vec3<u32>) -> u32 {
+    return (id.y / FIELD_CHART) * FIELD_SLOTS_X + (id.x / FIELD_CHART);
+}
+
+@compute @workgroup_size(4, 4, 4)
+fn field_gi_direct(@builtin(global_invocation_id) id: vec3<u32>) {
+    let slot = field_gi_slot(id);
+    if (slot >= u32(camera.gi_dims.w) || id.z >= FIELD_CHART) {
+        return;
+    }
+    let chart = field_charts[slot];
+    let local = field_gi_cell(id);
+    let p = chart_point(
+        chart,
+        vec3<f32>(local) + vec3<f32>(0.5),
+    );
+    let value = gi_direct_at(p, chart.sources, false);
+    let encoded = vec4<f32>(
+        clamp(value / max(camera.misc.x, 1.0e-6), vec3<f32>(0.0), vec3<f32>(1.0)),
+        1.0,
+    );
+    textureStore(field_gi_direct_storage, id, encoded);
+    textureStore(field_gi_storage, id, encoded);
+}
+
+@compute @workgroup_size(4, 4, 4)
+fn field_gi_cascade(@builtin(global_invocation_id) id: vec3<u32>) {
+    let slot = field_gi_slot(id);
+    if (slot >= u32(camera.gi_dims.w) || id.z >= FIELD_CHART) {
+        return;
+    }
+    let chart = field_charts[slot];
+    let local = field_gi_cell(id);
+    let uv = (vec3<f32>(local) + vec3<f32>(0.5)) / f32(FIELD_CHART);
+    let p = chart_point(chart, vec3<f32>(local) + vec3<f32>(0.5));
+    if (chart_edge(uv) <= FIELD_EDGE) {
+        let g = gi_global_at(p) / max(camera.misc.x, 1.0e-6);
+        textureStore(field_gi_storage, id, vec4<f32>(clamp(g, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0));
+        return;
+    }
+    let direct = textureLoad(field_gi_direct_tex, id, 0).rgb;
+    let center = textureLoad(field_gi_previous, id, 0).rgb;
+    var sum = vec3<f32>(0.0);
+    var weight = 0.0;
+    for (var dz = -1; dz <= 1; dz = dz + 1) {
+        for (var dy = -1; dy <= 1; dy = dy + 1) {
+            for (var dx = -1; dx <= 1; dx = dx + 1) {
+                let n = vec3<i32>(local) + vec3<i32>(dx, dy, dz);
+                if (any(n < vec3<i32>(0)) || any(n >= vec3<i32>(i32(FIELD_CHART)))) {
+                    continue;
+                }
+                let nid = vec3<u32>(
+                    (id.x / FIELD_CHART) * FIELD_CHART + u32(n.x),
+                    (id.y / FIELD_CHART) * FIELD_CHART + u32(n.y),
+                    u32(n.z),
+                );
+                sum += textureLoad(field_gi_previous, nid, 0).rgb;
+                weight += 1.0;
+            }
+        }
+    }
+    let gather = center * 0.55 + (sum / max(weight, 1.0)) * 0.45;
+    let next = direct + chart.medium2.y * gather;
+    textureStore(
+        field_gi_storage,
+        id,
+        vec4<f32>(clamp(next, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0),
+    );
+}

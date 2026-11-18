@@ -1,0 +1,47 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/rheo-dzog",
+    "crates/rheo-dzog-render",
+    "crates/dzog-play",
+]
+
+[workspace.package]
+version = "0.2.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT OR Apache-2.0"
+authors = ["Jonathan Dunlap <https://www.linkedin.com/in/jonathandunlap/>"]
+
+[workspace.dependencies]
+# Shared with the Rheo engine. Kept in the implicatemodel workspace and linked
+# here so both projects read one algebra and one material record.
+rheo-algebra = { path = "../implicatemodel/crates/rheo-algebra" }
+image = { version = "0.25", default-features = false, features = ["png", "pnm"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+bytemuck = { version = "1.25", features = ["derive"] }
+wgpu = "30"
+winit = "0.30"
+pollster = "1.0"
+bevy = { version = "0.20.1", default-features = false, features = ["2d", "bevy_ui_render", "bevy_ui_widgets", "bevy_gilrs"] }
+
+[profile.dev]
+opt-level = 2
+debug = "line-tables-only"
+incremental = false
+strip = "debuginfo"
+
+[profile.test]
+opt-level = 2
+debug = "line-tables-only"
+incremental = false
+strip = "debuginfo"
+
+# Use `--profile fast` for demos and gate measurements.
+[profile.fast]
+inherits = "dev"
+opt-level = 1
+debug = 0
+lto = false
+codegen-units = 256

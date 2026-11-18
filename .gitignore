@@ -1,0 +1,37 @@
+# Rust build artifacts
+/target/
+**/*.rs.bk
+
+# Media and local artifacts
+*.pdf
+*.mp4
+*.mkv
+*.avi
+*.mov
+*.webm
+*.m4v
+*.flv
+*.wmv
+*.mpg
+*.mpeg
+*.wav
+*.flac
+*.mp3
+*.ogg
+*.m4a
+*.aac
+*.bin
+*.gguf
+*.safetensors
+*_tmp/
+screenshots/
+
+# Human-review exports
+/out/
+sources/
+
+# Environment and editor
+.DS_Store
+*.swp
+*~
+.env

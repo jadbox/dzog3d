@@ -1,0 +1,13 @@
+[build]
+incremental = false
+rustc-wrapper = "sccache"
+
+[env]
+SCCACHE_CACHE_SIZE = "30G"
+
+[target.x86_64-unknown-linux-gnu]
+rustflags = ["-C", "link-arg=-fuse-ld=lld"]
+
+[alias]
+build-fast = "build --profile fast"
+run-fast = "run --profile fast"
