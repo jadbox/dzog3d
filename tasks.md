@@ -881,24 +881,26 @@ projection, not a free label.
 - Gate: 1080p p95 ≤16.7 ms; memory inside budget; no black; GI/caustic
   reference patches inside error; LOD seams below tolerance; provenance
   mismatch 0; no path tracer; no per-game branch.
-- Status: partial/open. The demo's indoor view at 1920×1080 is **21.21 ms
-  without the dynamic section** (cloth camera, measured 2026-11-18), while the
-  outdoor production view is **14.78–14.90 ms**; the indoor room is the open U13
-  budget item. Decomposition at that camera (1080p, 30 frames each):
-  room **21.21**, **no structural shadows 15.75** (≈5.5 ms for the two crisp
-  rays), **no fog 16.17** (≈5.0 ms), **4 lights 19.33** (≈1.9 ms for 12
-  lights), **no charts 20.39** (≈0.8 ms), base within noise. The shared
-  visibility gather replaced the **third** per-pixel trace (the field light)
-  with the 16³ mask: cloth **25.18 → 22.93 ms**, banner **27.53 → 24.91 ms**,
-  outdoor **15.36 → 14.80 ms**; image A/B counters unchanged (sky 887413, door
-  880745, frame 83164, medium 222155) and the bot's shadow A/B still passes.
-  The shadow *visibility field* dispatch is keyed on the occluder relation
-  (template kind/flags/bounds, instance ranges, capsule geometry, shadow light
-  geometry), so a static scene skips it. The remaining ~5.5 ms is the two
-  crisp rays; reaching 16.7 needs a multi-light visibility gather for both (a
-  new renderer feature, coarse-grid quality gate) or a one-ray quality trade —
-  not a constant change. P7's banner p95 inherits this room cost: **24.91 ms**
-  total, section **1.77 ms**. 1080p start-to-GPU-complete p95 after the static-work
+- Status: **partial; the remaining gap needs a shadow-atlas feature, not a
+  knob.** The demo's indoor view at 1920×1080 is **23.89 ms** with the dynamic
+  section removed (cloth camera), the outdoor production view **14.8–15.4 ms**.
+  Decomposition: room 23.89, **no structural shadows 15.87**, **no fog 18.27**,
+  **4 lights 20.77**, **no charts 21.16**. The shadow *visibility* compute
+  dispatch is keyed on the occluder relation and skipped for static scenes.
+  Evaluated this session, both **rejected with numbers**:
+  1. **Extend the 16³ mask to both crisp lights — architecturally invalid.**
+     `shadow_field.wgsl` only tests implicit (capsule) sections
+     (`section.kind == 1`); observed walls/panels are not in the mask. Using it
+     for a crisp light drops wall shadows. The earlier third-trace substitution
+     was therefore a quality regression, now reverted.
+  2. **One-ray quality trade.** Tracing only `shadow0`: cloth **24.08 ms**
+     (room **21.57**), outdoor **13.95 ms**. It still misses 16.7 ms and loses
+     the second light's shadow — rejected.
+  The room without any shadow query is **15.53 ms**, inside the gate; a
+  replacement must therefore cost **<1.2 ms**, which only a shadow atlas or a
+  screen-space light-visibility buffer can do. That is a renderer feature with
+  its own quality gate, recorded as the next U13 step. P7's banner p95
+  inherits the room: **24.82 ms** total, section **0.93 ms**. 1080p start-to-GPU-complete p95 after the static-work
   caching: **combined 15.6–15.7 ms** (GPU 14.6, upload 0.9–1.0, CPU 0.4),
   **rheo-breakout 14.83 ms**, **demo3d 16.45 ms**. After occupied-page
   residency: demo3d **18.1–18.6 ms**, combined film **17.4 ms gate** (GPU
