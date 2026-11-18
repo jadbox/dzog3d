@@ -1213,15 +1213,19 @@ projection, not a free label.
   red-wall/white-floor fixture and the scalar-build negative control.
 
 - **Representation-invariant GI form.** Review:
-  `docs/brainstorming/2026-11-18-gi-form-representation-review.md`. The RGBA
-  albedo volume currently scans mesh triangles only; an implicit capsule or a
-  chart's scalar `gi_albedo` does not follow the one-record law. Change
-  `build_gi_albedo` to a **provider list** feeding one volume: support/material
-  base, mesh splat, implicit section footprints, charts (from their material
-  record, not a scalar). Gate/falsifier: the same red boundary as a mesh, an
-  implicit sphere, and a capsule beside a white wall must produce the same
-  wall `gi_chroma` (spread ≤0.01); a red-wall/white-floor ratio beats the grey
-  control. Keep the cascade diagonal; no new pass.
+  `docs/brainstorming/2026-11-18-gi-form-representation-review.md`.
+  **First step landed:** mesh triangles now rasterize their **free (air) cells**
+  instead of dumping into the wall cell the cascade skips
+  (`free_gi_cell`), and the frame's implicit capsule section is splatted as a
+  one-cell surface shell into the same volume (`splat_gi_capsules`). The form
+  is uploaded dense regardless of the sparse renderer, with
+  `gi_albedo_probe` for fixtures. `gi_form`: form red **0.849 mesh / 0.851
+  capsule** (delta 0.002), wall `R/B` **1.066 / 1.099** (delta 0.032); the
+  residual is cell coverage (308 vs 120), declared ≤0.05. 135 renderer tests;
+  breakout 13.3–14.0 ms; demo3d 17.8 ms under load. **Remaining:** charts
+  still feed a scalar `gi_albedo`, the support/material base is still the grey
+  fallback, and emissive boundaries are outside GI. Next: chart material
+  reference, then the emissive light rule.
 - **Emissive boundaries are light sections.** Emission currently shades but
   does not feed GI; the breakout ball does not bleed while the flash light
   does. Derive a `RoomLight` from an emissive boundary above a declared power

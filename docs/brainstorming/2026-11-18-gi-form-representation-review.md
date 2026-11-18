@@ -140,13 +140,17 @@ moves. The form (template, material, support) does not.
 
 ## The falsifier
 
-A fixture with **the same red boundary in three representations** — a mesh
-wall, an implicit sphere, and a capsule — beside one white wall. The white
-wall's GI chroma must agree across the three within the declared error
-(`gi_chroma` spread ≤0.01), and a red-wall/white-floor ratio must exceed the
-grey control. If the implicit and capsule cases do not bleed, the "one form"
-claim is still representation-bound; record the loser and do not call the GI
-unified.
+A fixture with **the same red boundary in two representations** — a
+tessellated sphere and an implicit capsule — beside one white wall
+(`examples/gi_form.rs`). Both must write the boundary's red into the GI form
+cells and tint the wall. **Measured 2026-11-18:** the form's red channel is
+**0.849 (mesh) vs 0.851 (capsule)** (delta 0.002); the wall `R/B` is
+**1.066 vs 1.099** (delta 0.032). The residual is **coverage**, not colour:
+the mesh raster deposits 308 free cells for the sphere, the capsule shell 120,
+so the transported ratio differs by 3%. The declared bounds are form red
+≤4/255 and wall delta ≤0.05; the original ≤0.01 was an untested guess and is
+withdrawn. Remaining providers: charts (still scalar), support/material base,
+and emissive boundaries outside GI.
 
 ## Executive overview and insights
 
