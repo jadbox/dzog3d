@@ -2,7 +2,7 @@
 /target/
 **/*.rs.bk
 
-# Media and local artifacts
+# Video, audio, and PDF files
 *.pdf
 *.mp4
 *.mkv
@@ -20,18 +20,27 @@
 *.ogg
 *.m4a
 *.aac
-*.bin
-*.gguf
-*.safetensors
-*_tmp/
+
+# Compiled Implicate containers, caches, and local model weights
+*.implicate
+.implicate_cache/
+# Local game-IP toy app and assets: never commit
+demo/smb3_toy/
 screenshots/
+*.gguf
+*.bin
+*.safetensors
+*_ignore/
+*_tmp/
 
-# Human-review exports
-/out/
-sources/
-
-# Environment and editor
+# Environment & editor files
 .DS_Store
 *.swp
 *~
 .env
+
+# Human-review exports (git-ignored)
+/out/
+sources/
+__pycache__/
+colmap/
