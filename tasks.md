@@ -202,10 +202,21 @@ U9. See the archive's §1.1 for the T3.8–T3.34 status.
   page-aligned cell bricks; the renderer uploads only active bricks. The
   synthetic material section (including the observed glass medium) is now
   carried by the frame (`PreparedFrame::set_materials` from the complex).
-  demo3d has **82** synthetic materials and now uses a 128-entry uniform array
-  (all 82 resident); the cap is still fixed, not streamed.
-  Still open: light probe/cluster streaming, a texture/LOD page budget, and
-  removing the fixed `MAX_LIGHTS` cap and streaming the material array.
+  demo3d has **82** synthetic materials; the shader/table bound is **256**
+  entries (16 KB uniform; `materials_dropped` 0) and the frame's
+  `materials_active` section is the one streamed base.
+  **Measured section streaming:** the new test
+  `material_and_light_sections_stream_in_the_active_set` builds **300 lights**
+  and **200 materials** on one frame: **256 lights active / 44 stale** with
+  provenance, `active.lights` 256, and all **200** materials in the frame
+  section (`active.materials` 200, table ≤256). demo3d at 1080p: **15.20–15.42
+  ms** with 16 lights, 82 materials, 16 charts, `materials_dropped` 0, no
+  per-game material branch. Observed diffuse textures: 107 resampled into one
+  4096² atlas, uploaded only on a content-hash change; lightmaps stream by
+  page; the medium streams by `ActiveSet.optics` bricks.
+  **Still open:** light probe/cluster residency (the probe volume is still
+  per-brick) and a texture/LOD page budget for levels beyond the 256-slot
+  atlas. U6 remains partial on those two, not on the light/material sections.
 
 ### U7 — One `MaterialSection`: light/matter boundary projections
 

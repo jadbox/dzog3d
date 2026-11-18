@@ -1555,6 +1555,52 @@ mod tests {
     }
 
     #[test]
+    fn material_and_light_sections_stream_in_the_active_set() {
+        let room = scene();
+        let field = FieldScene::new(4.0, 8).unwrap();
+        let mut frame = field.prepare(&room, [8, 6, 12]);
+        // Many lights: the section keeps the frame budget and labels the rest.
+        let lights: Vec<crate::room::RoomLight> = (0..300)
+            .map(|index| crate::room::RoomLight {
+                position: [index as f32 * 0.1, 3.0, 2.0],
+                color: [1.0; 3],
+                intensity: 1.0 + index as f32,
+                radius: 0.2,
+                direction: [0.0; 3],
+                outer_cos: -1.0,
+                inner_cos: -1.0,
+                shadows: false,
+                caustics: false,
+                room: 0,
+            })
+            .collect();
+        frame.set_lights(&lights, room.camera.position);
+        assert_eq!(frame.lights.len(), 256, "declared light budget");
+        assert_eq!(frame.stale_lights, 44);
+        assert_eq!(frame.active.lights.len(), 256);
+        // Many observed materials: one frame section, no per-game branch.
+        let materials: Vec<crate::level::SyntheticMaterial> = (0..200)
+            .map(|index| crate::level::SyntheticMaterial {
+                base: [index as f32 / 200.0, 0.5, 0.5],
+                accent: [0.5; 3],
+                kind: 8,
+                bullseye: 0.0,
+                transmission: 0.0,
+                ior: 1.0,
+                density: 0.0,
+                absorption: [0.0; 3],
+                metallic: 0.0,
+                roughness: 0.0,
+            })
+            .collect();
+        frame.set_materials(materials);
+        assert!(frame.materials_active);
+        assert_eq!(frame.materials.len(), 200);
+        assert_eq!(frame.active.materials.len(), 200);
+        assert!(frame.materials.len() <= 256, "material table budget");
+    }
+
+    #[test]
     fn one_active_set_stays_inside_its_budgets() {
         let room = scene();
         let mut field = FieldScene::new(4.0, 8).unwrap();
