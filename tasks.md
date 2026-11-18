@@ -600,7 +600,23 @@ projection, not a free label.
   P4): fracture/fragments and permanent plastic indentation; measured
   penetration/energy relation; active-cell/memory/p95 inside budget; no
   per-material private solver.
-- Status: open.
+- Status: **partial; CPU reference passes the physics gate.** `rheo-dzog::bulk`
+  is one MLS-MPM step (quadratic B-spline P2G/G2P, APIC affine, small-strain
+  isotropic elasticity from the shared `MaterialSection`, J2 return map,
+  plastic work → damage → failed support) on one grid sampled from a
+  `BulkSupport` mask. Brick and wood differ only by record values.
+  `bulk_impact`: a 0.06 m cannonball into a 0.4×0.46×0.32 m brick wall:
+  penetration **0.243 / 0.533 / 0.533 m** at 20/40/60 m/s, plastic mass
+  **22.6 / 39.1 / 32.2 kg**, failed mass **7.4 / 12.5 / 12.8 kg**, one
+  fragment cluster, residual ball KE ratio **0.79 / 0.06 / 0.00**; the
+  relation is monotonic and saturates once the ball perforates the wall. An
+  arrow into wood at 15 m/s leaves **0.193 m permanent indentation** and no
+  failed mass: a dent, not a fracture. Reference cost: ~10k active cells of
+  49k, **2.3 MB**, **2.2–2.3 ms/step** for ~6k particles on CPU (declared soft
+  scale for tractability; the law is scale-free). A regression test pins the
+  B-spline reproduction: rigid translation has C = 0, F = I (sampling cell
+  centres instead of corners had exploded the fixture). Open: the GPU active
+  set, product p95, and the dynamic-BVH refit (P5). 197 `rheo-dzog` tests.
 
 #### P3 — Thin-shell cloth projection
 
@@ -717,6 +733,11 @@ not open tasks.
   the door plane; signed distances with an aperture edge fixed it. Open:
   observed→dynamic promotion for baked geometry, capsule shadows only for the
   selector light, and the 16.7 ms gate.
+- **MPM node sampling.** MPM nodes are **cell corners** (`base = floor(u−0.5)`,
+  offsets `[−1.5,1.5]`); sampling cell centres broke the B-spline
+  reproduction, gave a rigid translation a 2000 s⁻¹ affine, and exploded the
+  impact. Pin `C = 0, F = I` for uniform motion before trusting any bulk
+  fixture.
 
 ---
 

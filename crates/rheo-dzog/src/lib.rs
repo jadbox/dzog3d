@@ -8,6 +8,7 @@ pub mod audio;
 pub mod breadth;
 pub mod breakout;
 pub mod brick;
+pub mod bulk;
 pub mod calibrate;
 pub mod damage;
 pub mod brick3;
@@ -50,6 +51,7 @@ pub use audio::{
 };
 pub use breadth::{BlastOutcome, BreadthReport, TorchDoorOutcome, synthetic_breadth_smoke};
 pub use brick::{BrickField, BrickKey, BrickState, BrickTable};
+pub use bulk::{BulkBody, BulkGrid, BulkParticle, BulkSupport, step as bulk_step};
 #[cfg(feature = "gpu")]
 pub use brick_gpu::{
     BrickCompactGpu, BrickDecayGpu, BrickEvictGpu, BrickFieldGpu, BrickFieldHaloGpu, BrickGpu,
