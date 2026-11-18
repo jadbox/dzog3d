@@ -132,17 +132,20 @@ U9. See the archive's §1.1 for the T3.8–T3.34 status.
   `PageMesh` contract exists (fine/coarse bases, leaf/child range validation),
   with synthetic fine/coarse root-hit tests. A
   one-page GPU fixture (`page_lod_gpu`, pages 1/2/4/8) selects the fine/coarse
-  root. **Seam/pop fixture added:** the same camera renders the fine and the
-  coarse page with matched albedo (identity now by the selected hit distance:
-  **10.0 vs 10.4**), and the full-image join reports
-  **changed 155 / 4,096 px, max 210, dark 0.00%** — a real silhouette pop at
-  the hard switch. **U4 remains partial**: the measured pop needs the
-  partition-of-unity overlap the deliverable specifies (near pages as local
-  corrections), not a tolerance. The `tri_base` uniform offset is 272. After the page-residency
-  and lightmap fixes the combined scene also selects coarse pages without
-  losing the room (`GATE_LOD=1`, parity unchanged, near-black 0.0000). Coarse
-  geometry is additive in the shared buffers, so it validates selection but
-  does not yet reduce work; per-page alternate upload remains. New measurement:
+  root. **Seam/pop fixture:** the same camera renders the fine and coarse page
+  with matched albedo. With the coarse page a **coincident** decimation (same
+  boundary vertices), the switch is **changed 0 / 4,096 px, max 0, dark
+  0.00%**; the earlier **155 px / max 210** came from an artificial 0.4 m
+  offset and is kept as the displaced-decimation reference.
+  **Coarse-LOD parity fails the gate:** `GATE_LOD=1` on **`combined_gate`** (the
+  LOD fixture, not the film) returns
+  **"rebase parity mean 1.0579 max 176 outside tolerance"**. Selection swaps
+  fine→coarse roots per page (no additive geometry), so the failure is the
+  coarse operator's image/rebase relation. **U4 remains partial** on that
+  relation; the partition-of-unity overlap for a displaced decimation is a
+  separate quality item. `combined_film` at 1920×1080 on fine pages: p95
+  **18.2 ms** (gpu 15.4, gate stage **16.5**, upload 1.3, read 1.3, dark
+  0.025). New measurement:
   `gi_parity`'s forced-stale LOD control now projects the **observed** complex
   with every page `Stale`/`Far` (`observe_scene_lod`) instead of comparing
   against the analytic room. Observed dense-vs-sparse: **mean 0.1473, max 7,
