@@ -2148,6 +2148,92 @@ pub fn derived_scene_lights(
     lights
 }
 
+/// Derive lights from emissive **mesh** sections. Emission is a per-sample
+/// boundary field on observed triangles; the light is the material's total
+/// emitted power at the area centroid, with the same floor, gain, and owner
+/// rule as a capsule or sphere.
+pub fn derived_observed_lights(
+    observed: &ObservedGeometry,
+    materials: &[SyntheticMaterial],
+    existing: &[RoomLight],
+) -> Vec<RoomLight> {
+    #[derive(Default)]
+    struct Accum {
+        area: f32,
+        center: [f64; 3],
+        emission: f32,
+        color: [f32; 3],
+    }
+    let mut groups: std::collections::BTreeMap<u32, Accum> = std::collections::BTreeMap::new();
+    for triangle in observed.triangles.iter() {
+        let emission = triangle.albedo[3];
+        if emission <= 0.0 {
+            continue;
+        }
+        let encoded = triangle.normal[3];
+        if encoded > -2.0 {
+            continue;
+        }
+        let material = (-encoded - 2.0) as u32;
+        let e1 = [
+            triangle.p1[0] - triangle.p0[0],
+            triangle.p1[1] - triangle.p0[1],
+            triangle.p1[2] - triangle.p0[2],
+        ];
+        let e2 = [
+            triangle.p2[0] - triangle.p0[0],
+            triangle.p2[1] - triangle.p0[1],
+            triangle.p2[2] - triangle.p0[2],
+        ];
+        let cross = [
+            e1[1] * e2[2] - e1[2] * e2[1],
+            e1[2] * e2[0] - e1[0] * e2[2],
+            e1[0] * e2[1] - e1[1] * e2[0],
+        ];
+        let area =
+            0.5 * (cross[0] * cross[0] + cross[1] * cross[1] + cross[2] * cross[2]).sqrt();
+        if area <= 1.0e-9 {
+            continue;
+        }
+        let entry = groups.entry(material).or_default();
+        entry.area += area;
+        entry.emission = entry.emission.max(emission);
+        entry.center[0] += (triangle.p0[0] + triangle.p1[0] + triangle.p2[0]) as f64 / 3.0
+            * f64::from(area);
+        entry.center[1] += (triangle.p0[1] + triangle.p1[1] + triangle.p2[1]) as f64 / 3.0
+            * f64::from(area);
+        entry.center[2] += (triangle.p0[2] + triangle.p1[2] + triangle.p2[2]) as f64 / 3.0
+            * f64::from(area);
+        entry.color = [
+            triangle.albedo[0],
+            triangle.albedo[1],
+            triangle.albedo[2],
+        ];
+    }
+    let mut lights = Vec::new();
+    for (material, entry) in groups {
+        if entry.area <= 0.0 {
+            continue;
+        }
+        let position = [
+            (entry.center[0] / f64::from(entry.area)) as f32,
+            (entry.center[1] / f64::from(entry.area)) as f32,
+            (entry.center[2] / f64::from(entry.area)) as f32,
+        ];
+        let radius = (entry.area / std::f32::consts::PI).sqrt().max(1.0e-4);
+        let color = materials
+            .get(material as usize)
+            .map(|material| material.base)
+            .unwrap_or(entry.color);
+        if let Some(light) =
+            emitter_light(position, radius, color, entry.emission, 0.0, existing)
+        {
+            lights.push(light);
+        }
+    }
+    lights
+}
+
 /// One explicit record of what the renderer actually did./// One explicit record of what the renderer actually did. Counts are the
 /// projection used for this frame, not the scene's requested arrays.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -2985,6 +3071,8 @@ pub struct RoomRenderer {
     dynamic_mesh_triangles: usize,
     dynamic_mesh_roots: Vec<u32>,
     dynamic_mesh_pieces: usize,
+    observed_emitters: Vec<RoomLight>,
+    observed_emitters_generation: u64,
     dynamic_mesh_refits: u64,
     dynamic_mesh_provenance: SectionProvenance,
     observed_generation: u64,
@@ -5314,6 +5402,8 @@ impl RoomRenderer {
             dynamic_mesh_triangles: 0,
             dynamic_mesh_roots: Vec::new(),
             dynamic_mesh_pieces: 0,
+            observed_emitters: Vec::new(),
+            observed_emitters_generation: 0,
             dynamic_mesh_refits: 0,
             dynamic_mesh_provenance: SectionProvenance::Stale,
             observed_generation: 0,
@@ -5984,6 +6074,21 @@ impl RoomRenderer {
             // The emitters join the one light section; the frame's importance
             // selection already truncated the authored set.
             active_lights.extend(derived);
+            active_lights.truncate(MAX_LIGHTS);
+        }
+        if let Some(observed) = &scene.observed {
+            // Emissive mesh sections are static geometry: derive their lights
+            // on a geometry generation, not per frame.
+            if observed.geometry_generation != self.observed_emitters_generation {
+                let materials: &[SyntheticMaterial] = frame
+                    .filter(|frame| frame.materials_active)
+                    .map(|frame| frame.materials.as_slice())
+                    .unwrap_or(observed.synthetic.as_slice());
+                self.observed_emitters =
+                    derived_observed_lights(observed, materials, &active_lights);
+                self.observed_emitters_generation = observed.geometry_generation;
+            }
+            active_lights.extend(self.observed_emitters.iter().copied());
             active_lights.truncate(MAX_LIGHTS);
         }
         self.active_light_count = active_lights.len();
@@ -9468,5 +9573,91 @@ mod gi_readback_tests {
             derived_scene_lights(&[bright], &[], &[paired]).is_empty(),
             "an authored light owns the emitter"
         );
+    }
+
+    #[test]
+    fn emissive_mesh_derives_the_same_light_as_an_equivalent_capsule() {
+        let material = SyntheticMaterial {
+            base: [0.9, 0.5, 0.2],
+            ..Default::default()
+        };
+        // A 1 x 1 emissive quad: area 1, emission 5.
+        let emit = |points: [[f32; 4]; 3]| ObservedTriangle {
+            p0: points[0],
+            p1: points[1],
+            p2: points[2],
+            normal: [0.0, 0.0, 1.0, -2.0],
+            albedo: [material.base[0], material.base[1], material.base[2], 5.0],
+            uv0: [0.0; 4],
+            uv1: [0.0; 4],
+            uv2: [0.0; 4],
+            corner_normals: [[0.0; 4]; 3],
+        };
+        let triangles = vec![
+            emit([
+                [-0.5, 0.0, 0.0, 0.0],
+                [0.5, 0.0, 0.0, 0.0],
+                [0.5, 1.0, 0.0, 0.0],
+            ]),
+            emit([
+                [-0.5, 0.0, 0.0, 0.0],
+                [0.5, 1.0, 0.0, 0.0],
+                [-0.5, 1.0, 0.0, 0.0],
+            ]),
+        ];
+        let observed = ObservedGeometry {
+            triangles: std::sync::Arc::new(triangles),
+            nodes: std::sync::Arc::new(Vec::new()),
+            lightmaps: std::sync::Arc::new(Vec::new()),
+            caustic: std::sync::Arc::new(Vec::new()),
+            page_roots: Vec::new(),
+            page_tri_base: Vec::new(),
+            page_tri_count: Vec::new(),
+            page_resident: Vec::new(),
+            base_page: false,
+            generation: 0,
+            geometry_generation: 1,
+            textures: std::sync::Arc::new(Vec::new()),
+            texture_hash: 0,
+            material_textures: std::sync::Arc::new(Vec::new()),
+            synthetic: std::sync::Arc::new(vec![material]),
+        };
+        let lights = derived_observed_lights(&observed, &[material], &[]);
+        assert_eq!(lights.len(), 1);
+        let radius = (1.0 / std::f32::consts::PI).sqrt();
+        let capsule = derived_emissive_lights(
+            &[Capsule {
+                a: [0.0, 0.5, 0.0],
+                b: [0.0, 0.5, 0.0],
+                radius,
+                color: material.base,
+                emission: 5.0,
+            }],
+            &[],
+        );
+        assert_eq!(capsule.len(), 1);
+        assert!(
+            (lights[0].intensity - capsule[0].intensity).abs() < 1.0e-3,
+            "mesh {} vs capsule {}",
+            lights[0].intensity,
+            capsule[0].intensity
+        );
+        assert_eq!(lights[0].color, material.base);
+        // Below the floor: no light.
+        let dim = ObservedGeometry {
+            triangles: std::sync::Arc::new(vec![emit([
+                [-0.5, 0.0, 0.0, 0.0],
+                [0.5, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+            ])]),
+            ..observed.clone()
+        };
+        let mut dim_triangles = (*dim.triangles).clone();
+        dim_triangles[0].albedo[3] = 0.05;
+        let dim = ObservedGeometry {
+            triangles: std::sync::Arc::new(dim_triangles),
+            ..dim
+        };
+        assert!(derived_observed_lights(&dim, &[material], &[]).is_empty());
     }
 }

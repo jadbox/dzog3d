@@ -673,20 +673,26 @@ U9. See the archive's §1.1 for the T3.8–T3.34 status.
   render residency is a labelled subset, never a private field/GI/light pass.
 - Gate: split-screen two-view fixture on demo3d and breakout; one simulation
   active set; no per-view GI/light; provenance correct; p95.
-- Status: partial/pass on the synthetic fixture. `ViewSet`/`ViewResidency`
-  are implemented; `FieldPageTable::view_residency` is a pure projection over
-  the one resident set, and `update_views` merges selection rays into one
-  `ActiveSet`. `demo3d --split --sparse` renders two cameras from one prepared
-  frame: **views 2, active pages 8, residency 8/8, lights 16, sections 4/4,
-  dropped 0, p95 28.20 ms** for two 960×1080 views (2.07 Mpx; render-only,
-  no readback); `out/295_demo3d_split.png`. `rheo-breakout --split` does the
-  same for the acceptance pair: **views 2, active pages 1, residency 1/1,
-  lights 4, sections 1/1, dropped 0, p95 8.06 ms** for the same 2.07 Mpx
-  (`out/296_breakout_split.png`). Both use one prepared field frame and no
-  per-view GI/light/shadow pass. A unit test asserts each view's pages are a
-  subset of the one active set, one `View` stratum, and one light set. Locked
-  clocks remain unavailable on this machine (no passwordless `nvidia-smi
-  -lgc`); the U14.6 median-of-runs protocol is the recorded substitute.
+- Status: **pass.** `ViewSet`/`ViewResidency` are implemented;
+  `FieldPageTable::view_residency` is a pure projection over the one resident
+  set, and `update_views` merges selection rays into one `ActiveSet`. Quiet
+  session (load 0.77, GPU SM 2355 MHz):
+  - `demo3d --split`: **views 2, active pages 8, residency 8/8, lights 16,
+    charts 16, sections 6/6, dropped 0, p95 31.28 ms** for two 960×1080 views
+    (2.07 Mpx, ≈**15.1 ms per 1080p equivalent**; render-only, no readback),
+    `out/295_demo3d_split.png`.
+  - `rheo-breakout --split`: **views 2, active pages 1, residency 1/1,
+    lights 4, sections 1/1, dropped 0, p95 9.02 ms** for the same area,
+    `out/296_breakout_split.png`.
+  - `demo3d --outdoor` 1080p median of 5 runs **15.88 ms**
+    (15.70–18.70; one clock spike, median protocol), load 0.95; `--audit`
+    720p **17.26 ms**; banner 1080p **25.67 ms**.
+  Both views use one prepared field frame and no per-view GI/light/shadow
+  pass. Tests: each view's pages are a subset of the one active set, one
+  `View` stratum, one light set
+  (`per_view_residency_is_a_subset_of_the_one_active_set`). Locked clocks
+  remain unavailable (no passwordless `nvidia-smi -lgc`); median-of-runs with
+  the load and clock recorded is the substitute.
 
 ### P0–P7 — Physics/process track (not the dzogplan phase P0–P5)
 
@@ -1283,10 +1289,20 @@ projection, not a free label.
   so "support cells become debris" is not implemented. The wall does not open
   a hole.
 
-- **Emissive mesh derivation.** A tessellated emissive mesh has no derived
-  light (only spheres/capsules do). Add an emission × area scan of the section
-  templates with the existing floor/gain/one-owner rule. Gate: an emissive
-  mesh tints a neighbour exactly as the equivalent capsule does.
+- **Emissive mesh derivation.** **Landed:** `derived_observed_lights` scans
+  observed synthetic-material triangles with `albedo.w > 0`, groups by logical
+  material, and derives one light at the **area centroid** with
+  `radius = sqrt(area/π)`, power `emission × area`, and the same floor, gain,
+  and single-owner proximity rule as a capsule. The result is cached on
+  `observed.geometry_generation`, not per frame. Test
+  `emissive_mesh_derives_the_same_light_as_an_equivalent_capsule`: a 1×1
+  emissive quad and a capsule of the same area produce the same intensity and
+  colour; a below-floor emitter produces none. Demo lights stay 16 (the
+  observed lamp spheres are paired with authored lights); `scale32` stays 32
+  lights; 141 renderer / 208 engine tests. **Remaining:** the grouping is per
+  synthetic material, so two separate props sharing one emissive material
+  merge into one light; a per-connected-region split would need the mesh
+  component relation.
 
 ## 3. Recorded losers (standing)
 
