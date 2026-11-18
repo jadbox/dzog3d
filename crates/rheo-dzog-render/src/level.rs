@@ -111,7 +111,7 @@ fn parse_floats(text: &str) -> Vec<f32> {
 /// One procedural observed material: the synthetic section's appearance
 /// relation. The shader evaluates the pattern from world position and UV; this
 /// is one material record, not a panel registry.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct SyntheticMaterial {
     pub base: [f32; 3],
     pub accent: [f32; 3],

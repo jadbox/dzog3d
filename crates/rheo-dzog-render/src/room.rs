@@ -473,7 +473,7 @@ fn build_gi_albedo(
                     let weight = chart_edge_weight(uv);
                     if weight > 0.0 {
                         for axis in 0..3 {
-                            sum[axis] += weight * chart.gi_albedo[axis];
+                            sum[axis] += weight * chart.gi_material.base[axis];
                         }
                         weight_sum += weight;
                     }
@@ -1052,9 +1052,9 @@ pub struct FieldChart {
     pub medium_radius: f32,
     /// Local scattering albedo.
     pub medium_albedo: [f32; 3],
-    /// Local diffuse reflectance for the GI correction, per channel. The
-    /// chart carries the material's form, not a scalar duplicate.
-    pub gi_albedo: [f32; 3],
+    /// The chart's material record: its `base` is the local GI form. The
+    /// chart does not carry a second reflectance field.
+    pub gi_material: SyntheticMaterial,
 }
 
 /// Local high-resolution scatter chart. The medium is the scene's global
@@ -2485,9 +2485,10 @@ impl RoomScene {
                 || !chart.medium_density.is_finite()
                 || !chart.medium_radius.is_finite()
                 || !finite(&chart.medium_albedo)
-                || chart.gi_albedo.iter().any(|value| !value.is_finite())
+                || chart.gi_material.base.iter().any(|value| !value.is_finite())
                 || chart
-                    .gi_albedo
+                    .gi_material
+                    .base
                     .iter()
                     .any(|value| !(0.0..=1.0).contains(value))
                 || chart.min[0] > chart.max[0]
@@ -3143,7 +3144,9 @@ impl RoomRenderer {
                     binding: 45,
                     visibility: wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
                     ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
+                        // The one material pool: a storage relation like the
+                        // section table, not a uniform slot.
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
                         has_dynamic_offset: false,
                         min_binding_size: None,
                     },
@@ -4074,7 +4077,7 @@ impl RoomRenderer {
         let synthetic_materials = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("dzog room synthetic materials"),
             size: 16384,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
         let observed_page_roots = device.create_buffer(&wgpu::BufferDescriptor {
@@ -5776,9 +5779,10 @@ impl RoomRenderer {
                 || !chart.medium_radius.is_finite()
                 || chart.medium_radius <= 0.0
                 || !chart.medium_albedo.iter().all(|value| value.is_finite())
-                || !chart.gi_albedo.iter().all(|value| value.is_finite())
+                || !chart.gi_material.base.iter().all(|value| value.is_finite())
                 || chart
-                    .gi_albedo
+                    .gi_material
+                    .base
                     .iter()
                     .any(|value| !(0.0..=1.0).contains(value))
             {
@@ -5813,7 +5817,7 @@ impl RoomRenderer {
                 for value in chart.min.iter().chain(chart.max.iter()) {
                     hash_f32(&mut gi_albedo_hash, *value);
                 }
-                for value in chart.gi_albedo {
+                for value in chart.gi_material.base {
                     hash_f32(&mut gi_albedo_hash, value);
                 }
             }
@@ -6271,9 +6275,9 @@ impl RoomRenderer {
             field_bytes[offset + 32..offset + 36].copy_from_slice(&chart.sources.to_le_bytes());
             field_bytes[offset + 36..offset + 40].copy_from_slice(&chart.priority.to_le_bytes());
             field_bytes[offset + 40..offset + 44]
-                .copy_from_slice(&chart.gi_albedo[0].to_le_bytes());
+                .copy_from_slice(&chart.gi_material.base[0].to_le_bytes());
             field_bytes[offset + 44..offset + 48]
-                .copy_from_slice(&chart.gi_albedo[1].to_le_bytes());
+                .copy_from_slice(&chart.gi_material.base[1].to_le_bytes());
             write_vec4(
                 &mut field_bytes[offset + 48..offset + 64],
                 [
@@ -6287,7 +6291,7 @@ impl RoomRenderer {
                 &mut field_bytes[offset + 64..offset + 80],
                 [
                     chart.medium_albedo[2],
-                    chart.gi_albedo[2],
+                    chart.gi_material.base[2],
                     FIELD_SCATTER_SCALE,
                     0.0,
                 ],
@@ -7384,7 +7388,7 @@ impl RoomRenderer {
         let threshold = scene.options.gi_threshold.clamp(0.0, 1.0);
         let max_chart_albedo = field_chart_order(&scene.field_charts)
             .iter()
-            .flat_map(|&index| scene.field_charts[index].gi_albedo)
+            .flat_map(|&index| scene.field_charts[index].gi_material.base)
             .fold(albedo, f32::max);
         self.gi_bounces = gi_bounce_count(max_chart_albedo, threshold);
         let mut gi_bytes = [0u8; 64];
@@ -7492,7 +7496,7 @@ impl RoomRenderer {
         };
         let max_chart_albedo = field_chart_order(&scene.field_charts)
             .iter()
-            .flat_map(|&index| scene.field_charts[index].gi_albedo)
+            .flat_map(|&index| scene.field_charts[index].gi_material.base)
             .fold(scene.options.gi_albedo.clamp(0.0, 0.999), f32::max);
         let mut report = RenderReport {
             width,
@@ -8670,7 +8674,7 @@ mod gi_tests {
             medium_density: 0.0,
             medium_radius: 1.0,
             medium_albedo: [1.0; 3],
-            gi_albedo: [0.6; 3],
+            gi_material: crate::level::SyntheticMaterial { base: [0.6; 3], ..Default::default() },
         };
         let charts = vec![
             chart([0.0, 0.0, 0.0], [2.0, 2.0, 2.0]),
@@ -8709,7 +8713,10 @@ mod gi_tests {
             medium_density: 0.0,
             medium_radius: 1.0,
             medium_albedo: [1.0; 3],
-            gi_albedo: [albedo; 3],
+            gi_material: crate::level::SyntheticMaterial {
+                base: [albedo; 3],
+                ..Default::default()
+            },
         };
         let charts = vec![chart([0.0, 0.0, 0.0], [2.0, 2.0, 2.0], 0.9)];
         let bytes = build_gi_albedo(
@@ -8737,7 +8744,7 @@ mod gi_tests {
             medium_density: 0.0,
             medium_radius: 1.0,
             medium_albedo: [1.0; 3],
-            gi_albedo: [0.9; 3],
+            gi_material: crate::level::SyntheticMaterial { base: [0.9; 3], ..Default::default() },
         };
         assert_eq!(chart_uv(&chart, [0.0, 1.0, 0.0]), [0.5, 0.5, 0.5]);
         assert!(chart_contains(&chart, [0.0, 1.0, 0.0], [0.0; 3]));
@@ -8769,7 +8776,7 @@ mod gi_tests {
                 medium_density: 0.0,
                 medium_radius: 1.0,
                 medium_albedo: [1.0; 3],
-                gi_albedo: [0.6; 3],
+                gi_material: crate::level::SyntheticMaterial { base: [0.6; 3], ..Default::default() },
             })
             .collect();
         let order = field_chart_order(&charts);

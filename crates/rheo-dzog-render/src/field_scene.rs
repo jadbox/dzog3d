@@ -1255,7 +1255,7 @@ mod tests {
                 medium_density: 0.01,
                 medium_radius: 1.0,
                 medium_albedo: [1.0; 3],
-                gi_albedo: [0.6; 3],
+                gi_material: crate::level::SyntheticMaterial { base: [0.6; 3], ..Default::default() },
             }],
             options: RoomOptions::default(),
             spheres: Vec::new(),

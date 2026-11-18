@@ -630,28 +630,28 @@ U9. See the archive's §1.1 for the T3.8–T3.34 status.
   are no longer the production path.
 - Gate: a Doom3-like room with 30 moving lights and a WoW-like terrain view;
   demo3d and breakout no regression; p95 and memory recorded.
-- Status: partial. Lights are a 256-entry streaming storage pool; the frame
-  selects by importance, drops are `Stale`, and a 40-light fixture keeps all
-  40 active. Sections are a 64-template / 128-instance residency pool in the
-  group-1 uniform; the device allows four compute storage buffers, all used,
-  so a second storage table was rejected. Overflow is counted as `dropped`.
-  Materials are a 256-slot uniform pool with `materials_dropped`; demo3d
-  carries 82/0. Probes are the 256-brick page-filtered atlas; evicted candidates
-  are counted as `dropped_bricks`. demo3d: lights 16, sections 3/3, materials
-  82/0, probes 144/144 dropped 0. breakout: lights 4, sections 1/1, probes
-  90/270 **dropped 180** (coarse fallback). A 300-light fixture keeps 256 and
-  labels 44 `Stale`. `scale32` runs **32 lights, 16/32 charts active, 16
-  evicted, 5,554 stale pixels, p95 2.73 ms**. `MOVING_LIGHTS=1` runs **32
-  moving lights** at p95 **6.27 ms**. The combined Q2 room + SRTM terrain
-  scene with **30 moving lights** (31 with the headlamp) runs **8.7 / 8.7 /
-  8.8 ms** render-only at 1080p, median **8.7 ms**, with 16 dirty GI bricks.
-  126 tests. Materials/probes remain labelled bounded pools. A fresh
-  median-of-runs session (unlocked clocks; no passwordless `nvidia-smi -lgc`)
-  measures demo3d `--outdoor --sparse` at **17.95 / 15.35 / 15.40 / 15.33 /
-  15.32 ms p95, median 15.35** and breakout `--1080p --frames 60` at **11.84 /
-  13.21 / 14.43 / 13.10 / 13.49, median 13.21**. Locked clocks remain open on
-  this machine; the protocol stays median-of-runs with the clock state
-  recorded.
+- Status: **partial — the material relation is one storage pool; streaming and
+  eviction remain open.** Lights are a 256-entry streaming storage pool; the
+  frame selects by importance, drops are `Stale`, and a 40-light fixture keeps
+  all 40 active.
+  **Materials are now a storage relation, not a uniform slot.** The 16 KB
+  synthetic-material array moved from binding-45 `uniform` to
+  `storage, read_only`; the uniform slot is freed and the device now uses its
+  8 storage buffers. `FieldChart.gi_material` is a **`SyntheticMaterial`
+  record** (the same type the observed shader uses), and its `base` is the
+  chart's GI form in `build_gi_albedo`, the 80-byte chart record, the
+  bounce-count max, and validation — the loose RGB triple is gone. The chart
+  carries the record, not an index into the pool; a pointer is still open.
+  Sections remain a 64/128 storage pool; overflow is counted as `dropped`.
+  Probes are the 256-brick page-filtered atlas; evicted candidates are counted.
+  **Still open (the "sectioned and budgeted like pages" half):** the material
+  array is a fixed 256-entry pool with `materials_dropped`, not a paged,
+  evicted relation; the chart-to-pool pointer waits on that.
+  Fixtures after the move: `scale32` **32 lights, 16/32 charts, 3,873 lamp px,
+  5,499 stale, p95 6.05 / 6.63 ms**; `chart_overlap` **order 0 px, chart
+  12,478 px, seam 147/55, edge 0/interior 103**; `combined_gate` gi_chroma
+  0.0079; breakout **14.23 / 14.58 / 14.36 ms**; demo3d `--outdoor`
+  **15.53 ms** (an 18.98 reading at load 3.3); 137 renderer tests.
 
 #### U14.5 — Per-view residency and the demo pair
 

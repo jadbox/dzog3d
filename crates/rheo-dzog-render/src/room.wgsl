@@ -232,7 +232,7 @@ struct SynthMaterial {
     medium: vec4<f32>,    // transmission, ior, density, unused
     absorption: vec4<f32>,// rgb extinction, unused
 };
-@group(0) @binding(45) var<uniform> synth_materials: array<SynthMaterial, 256>;
+@group(0) @binding(45) var<storage, read> synth_materials: array<SynthMaterial, 256>;
 
 @group(0) @binding(30) var<uniform> page_table: PageTable;
 @group(0) @binding(32) var gi_coarse_tex: texture_3d<f32>;

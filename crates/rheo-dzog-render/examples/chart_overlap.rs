@@ -57,7 +57,10 @@ fn chart(
         medium_density,
         medium_radius: 0.7,
         medium_albedo: [1.0; 3],
-        gi_albedo: [gi_albedo; 3],
+        gi_material: rheo_dzog_render::level::SyntheticMaterial {
+            base: [gi_albedo; 3],
+            ..Default::default()
+        },
     }
 }
 
@@ -364,7 +367,7 @@ fn main() -> Result<(), String> {
 
     let mut seam = forward.clone();
     let seam_chart = seam.field_charts.len() - 1;
-    seam.field_charts[seam_chart].gi_albedo = [0.0; 3];
+    seam.field_charts[seam_chart].gi_material.base = [0.0; 3];
     seam.options.provenance_gi = true;
     let (seam_scene, _) = observe_scene(&seam, 16.0, 8, GI_DIMS)?;
     renderer.update(&queue, &seam_scene)?;
@@ -455,7 +458,7 @@ fn main() -> Result<(), String> {
 
     let mut role_albedo = forward.clone();
     for chart in &mut role_albedo.field_charts {
-        chart.gi_albedo = [0.6; 3];
+        chart.gi_material.base = [0.6; 3];
     }
     let (albedo_scene, _) = observe_scene(&role_albedo, 16.0, 8, GI_DIMS)?;
     renderer.update(&queue, &albedo_scene)?;
