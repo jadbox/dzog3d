@@ -72,7 +72,7 @@ cargo run -p dzog-play --profile fast --bin demo3d -- --outdoor
 
 # 4 km tech-demo film: dense and sparse page LOD, near/far terrain, GI/scatter
 cargo run -p dzog-play --profile fast --bin demo3d -- --film
-cargo run -p dzog-play --profile fast --bin demo3d -- --film --sparse
+cargo run -p dzog-play --profile fast --bin demo3d -- --film
 
 # 4 km horizon + high-resolution reference
 cargo run -p dzog-play --profile fast --bin demo3d -- --horizon

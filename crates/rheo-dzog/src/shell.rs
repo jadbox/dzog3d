@@ -278,15 +278,16 @@ impl Shell {
         &mut self,
         a: [f32; 3],
         b: [f32; 3],
-        radius: f32,
+        shaft_radius: f32,
+        patch_radius: f32,
         velocity: [f32; 3],
         dt: f32,
         friction: f32,
     ) {
-        // The footprint is the contact radius or one support cell, whichever
-        // is larger: a projectile thinner than the quadrature still couples to
-        // the samples it actually crosses.
-        let footprint = radius.max(self.spacing);
+        // Two scales: the shaft's cross-section separates fibers; the momentum
+        // lives in the patch it meets. The patch is the sampling footprint or
+        // one support cell, whichever is larger.
+        let footprint = patch_radius.max(self.spacing);
         let speed = (velocity[0] * velocity[0]
             + velocity[1] * velocity[1]
             + velocity[2] * velocity[2])
@@ -339,10 +340,10 @@ impl Shell {
             ];
             let distance =
                 (offset[0] * offset[0] + offset[1] * offset[1] + offset[2] * offset[2]).sqrt();
-            if distance >= radius || distance <= 1.0e-6 {
+            if distance >= shaft_radius || distance <= 1.0e-6 {
                 continue;
             }
-            let push = (radius - distance).min(separation);
+            let push = (shaft_radius - distance).min(separation);
             for axis in 0..3 {
                 self.positions[index][axis] += offset[axis] / distance * push;
             }
@@ -516,7 +517,7 @@ mod tests {
         for _ in 0..800 {
             let a = [arrow_x, 0.18, 0.0];
             let b = [arrow_x + 0.08, 0.18, 0.0];
-            shell.contact_capsule(a, b, 0.02, [2.0, 0.0, 0.0], 1.0e-3, 2.0);
+            shell.contact_capsule(a, b, 0.02, 0.06, [2.0, 0.0, 0.0], 1.0e-3, 2.0);
             shell.step(1.0e-3, [0.0, -9.81, 0.0]);
             arrow_x += 2.0e-3;
         }

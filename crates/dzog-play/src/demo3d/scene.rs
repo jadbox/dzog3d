@@ -765,8 +765,9 @@ impl Scene {
                 // Two scales: the shaft's cross-section displaces fibers by
                 // its own radius; the momentum lives in the fiber patch it
                 // meets.
-                let radius = 0.02;
-                let patch = self.cloth_patch_mass(0.06);
+                let shaft = 0.02;
+                let patch_radius = 0.12;
+                let patch = self.cloth_patch_mass(patch_radius);
                 let section = self.projectile_mut();
                 section.set_speed(speed);
                 let contact = section.contact_with(patch, 0.0);
@@ -788,7 +789,8 @@ impl Scene {
                 self.cloth_mut().contact_capsule(
                     local(previous),
                     local(position),
-                    radius,
+                    shaft,
+                    patch_radius,
                     reaction,
                     dt,
                     2.0,

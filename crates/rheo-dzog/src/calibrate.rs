@@ -107,6 +107,39 @@ pub fn samples_from_record(
         .collect()
 }
 
+/// The shell's own measured strain response: one sample per loaded structural
+/// link, using the link's own uniaxial state (stress) and its current strain.
+/// A link is a quadrature of the same material record, so this is the shell
+/// section's response, not a second law.
+pub fn shell_samples(shell: &crate::shell::Shell) -> Vec<CalibrationSample> {
+    shell
+        .links
+        .iter()
+        .filter(|link| link.kind == crate::shell::LinkKind::Structural)
+        .filter_map(|link| {
+            // The pair must come from the same read: the state's recorded
+            // strain and the stress computed from it.
+            let strain = link.state.strain;
+            (strain > 1.0e-7 && link.state.stress > 0.0 && strain.is_finite()).then_some(
+                CalibrationSample {
+                    strain,
+                    stress: link.state.stress,
+                },
+            )
+        })
+        .collect()
+}
+
+/// Calibrate the shell's extensional stiffness from its own measured links.
+/// Only the elastic slope is identified when the section is below yield; the
+/// remaining directions stay at their priors and are labelled frozen.
+pub fn calibrate_shell(
+    samples: &[CalibrationSample],
+    prior: MaterialPrior,
+) -> Result<Calibration, String> {
+    calibrate_uniaxial(samples, prior).map_err(|error| format!("shell calibration: {error}"))
+}
+
 pub fn calibrate_uniaxial(
     samples: &[CalibrationSample],
     prior: MaterialPrior,
@@ -393,6 +426,55 @@ mod tests {
             "fracture {recovered} vs {expected}"
         );
         assert_eq!(calibration.fracture_energy.origin, Origin::Inferred);
+    }
+
+    #[test]
+    fn shell_stiffness_is_recovered_from_its_own_links() {
+        let material = MaterialSection {
+            stiffness: 0.5e9,
+            density: 25.0,
+            damping: 0.9,
+            damage: crate::material::MaterialDamage {
+                shear: 0.2e9,
+                yield_strain: 0.02,
+                hardening: 1.0e7,
+                fracture_energy: 2.0e5,
+                ..Default::default()
+            },
+            ..MaterialSection::default()
+        };
+        // A banner: one section, one material, loaded at several weights.
+        let mut shell = crate::shell::Shell::hanging_rect(material, [24, 20], [1.0, 1.0]);
+        shell.clamped.fill(false);
+        shell.clamp_columns();
+        let mut samples = Vec::new();
+        for level in [0.25f32, 0.5, 1.0, 2.0] {
+            for _ in 0..120 {
+                shell.step(1.0 / 240.0, [0.0, -9.81 * level, 0.0]);
+            }
+            samples.extend(shell_samples(&shell));
+        }
+        assert!(samples.len() >= 8, "loaded links {}", samples.len());
+        let prior = MaterialPrior {
+            youngs: 0.2e9,
+            ..MaterialPrior::default()
+        };
+        let calibration = calibrate_shell(&samples, prior).unwrap();
+        let youngs = material.youngs_modulus();
+        assert!(
+            (calibration.youngs() - youngs).abs() / youngs < 0.10,
+            "shell youngs {} vs {youngs}",
+            calibration.youngs()
+        );
+        assert!(
+            calibration.held_out_rmse < calibration.baseline_rmse,
+            "held-out {} vs prior {}",
+            calibration.held_out_rmse,
+            calibration.baseline_rmse
+        );
+        // Below yield only the elastic slope is identified.
+        assert!(calibration.parameter("yield_strain").unwrap().frozen);
+        assert_eq!(calibration.provenance, Origin::Inferred);
     }
 
     #[test]

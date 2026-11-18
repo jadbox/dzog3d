@@ -2,7 +2,6 @@
 //!
 //! Windowed: `cargo run -p dzog-play --bin demo3d`
 //! Headless: `cargo run -p dzog-play --bin demo3d -- --bot`
-//! Sparse GI: add `--sparse` to either headless mode.
 //! Outdoor doorway: `cargo run -p dzog-play --bin demo3d -- --outdoor`.
 //! Doorway film: `cargo run -p dzog-play --bin demo3d -- --film`.
 //! 4 km horizon reference: `cargo run -p dzog-play --bin demo3d -- --horizon`.
@@ -26,9 +25,8 @@ use crate::render::{
 
 pub fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let sparse = args.iter().any(|arg| arg == "--sparse");
     if args.iter().any(|arg| arg == "--bench") {
-        return match run_bench(sparse) {
+        return match run_bench() {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("demo3d bench: {error}");
@@ -37,7 +35,7 @@ pub fn main() -> ExitCode {
         };
     }
     if args.iter().any(|arg| arg == "--horizon") {
-        return match run_horizon(sparse) {
+        return match run_horizon() {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("demo3d horizon: {error}");
@@ -46,7 +44,7 @@ pub fn main() -> ExitCode {
         };
     }
     if args.iter().any(|arg| arg == "--film") {
-        return match run_film(sparse) {
+        return match run_film() {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("demo3d film: {error}");
@@ -55,7 +53,7 @@ pub fn main() -> ExitCode {
         };
     }
     if args.iter().any(|arg| arg == "--outdoor") {
-        return match run_outdoor(sparse) {
+        return match run_outdoor() {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("demo3d outdoor: {error}");
@@ -64,7 +62,7 @@ pub fn main() -> ExitCode {
         };
     }
     if args.iter().any(|arg| arg == "--profile") {
-        return match run_profile(sparse) {
+        return match run_profile() {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("demo3d profile: {error}");
@@ -73,7 +71,7 @@ pub fn main() -> ExitCode {
         };
     }
     if args.iter().any(|arg| arg == "--audit") {
-        return match run_audit(sparse) {
+        return match run_audit() {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("demo3d audit: {error}");
@@ -82,7 +80,7 @@ pub fn main() -> ExitCode {
         };
     }
     if args.iter().any(|arg| arg == "--cloth") {
-        return match run_cloth(sparse, false) {
+        return match run_cloth(false) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("demo3d cloth: {error}");
@@ -91,7 +89,7 @@ pub fn main() -> ExitCode {
         };
     }
     if args.iter().any(|arg| arg == "--banner") {
-        return match run_cloth(sparse, true) {
+        return match run_cloth(true) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("demo3d banner: {error}");
@@ -100,7 +98,7 @@ pub fn main() -> ExitCode {
         };
     }
     if args.iter().any(|arg| arg == "--split") {
-        return match run_split(sparse) {
+        return match run_split() {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("demo3d split: {error}");
@@ -109,7 +107,7 @@ pub fn main() -> ExitCode {
         };
     }
     if args.iter().any(|arg| arg == "--bot") {
-        return match run_bot(sparse) {
+        return match run_bot() {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("demo3d bot: {error}");
@@ -128,13 +126,12 @@ pub fn main() -> ExitCode {
 
 /// CPU sample profile of the engine's per-frame work (step, prepare, upload),
 /// plus a phase table. Writes a flamegraph to `out/`.
-fn run_profile(sparse: bool) -> Result<(), String> {
+fn run_profile() -> Result<(), String> {
     let mut scene = Scene::new()?;
     let (device, queue) = headless_device()?;
     let mut renderer = new_renderer(
         &device,
         &queue,
-        sparse,
         GI_DIMS,
         scene.optics.dims,
         SCATTER_DIMS,
@@ -192,13 +189,12 @@ fn run_profile(sparse: bool) -> Result<(), String> {
 
 /// P6: one support, one clock, one provenance, measured on the same frame the
 /// renderer draws. Three patterns: intact, torn cloth, and a wood impact.
-fn run_audit(sparse: bool) -> Result<(), String> {
+fn run_audit() -> Result<(), String> {
     let mut scene = Scene::new()?;
     let (device, queue) = headless_device()?;
     let mut renderer = new_renderer(
         &device,
         &queue,
-        sparse,
         GI_DIMS,
         scene.optics.dims,
         SCATTER_DIMS,
@@ -306,14 +302,14 @@ fn run_audit(sparse: bool) -> Result<(), String> {
     timings.sort_by(f64::total_cmp);
     let p95 = timings[((timings.len() - 1) as f64 * 0.95).round() as usize];
     println!(
-        "audit pass: patterns {patterns:?} dynamic mesh {dynamic} frame p95 {p95:.2} ms {width}x{height} sparse {sparse}"
+        "audit pass: patterns {patterns:?} dynamic mesh {dynamic} frame p95 {p95:.2} ms {width}x{height}"
     );
     Ok(())
 }
 
 /// The shell section in the product path: aim at the cloth, shoot, and render
 /// the same frame the interactive player would show, plus a short clip.
-fn run_cloth(sparse: bool, banner: bool) -> Result<(), String> {
+fn run_cloth(banner: bool) -> Result<(), String> {
     let mut scene = if banner {
         Scene::new_banner()?
     } else {
@@ -324,7 +320,6 @@ fn run_cloth(sparse: bool, banner: bool) -> Result<(), String> {
     let mut renderer = new_renderer(
         &device,
         &queue,
-        sparse,
         GI_DIMS,
         scene.optics.dims,
         SCATTER_DIMS,
@@ -355,8 +350,6 @@ fn run_cloth(sparse: bool, banner: bool) -> Result<(), String> {
     std::fs::create_dir_all("out").map_err(|error| format!("out dir: {error}"))?;
     let png = if banner {
         "out/demo3d_banner.png"
-    } else if sparse {
-        "out/demo3d_cloth_sparse.png"
     } else {
         "out/demo3d_cloth.png"
     };
@@ -364,8 +357,6 @@ fn run_cloth(sparse: bool, banner: bool) -> Result<(), String> {
         .map_err(|error| format!("png: {error}"))?;
     let output = if banner {
         "out/298_demo3d_banner_tear.mp4"
-    } else if sparse {
-        "out/297_demo3d_cloth_tear_sparse.mp4"
     } else {
         "out/297_demo3d_cloth_tear.mp4"
     };
@@ -457,7 +448,7 @@ fn run_cloth(sparse: bool, banner: bool) -> Result<(), String> {
     Ok(())
 }
 
-fn run_bench(sparse: bool) -> Result<(), String> {
+fn run_bench() -> Result<(), String> {
     let mut scene = Scene::new()?;
     if std::env::var("SHEET_PRODUCT").is_ok() {
         // Product path: no CPU oracle, no bot. Only the GPU section receives
@@ -473,7 +464,6 @@ fn run_bench(sparse: bool) -> Result<(), String> {
     let mut renderer = new_renderer(
         &device,
         &queue,
-        sparse,
         GI_DIMS,
         scene.optics.dims,
         SCATTER_DIMS,
@@ -599,7 +589,7 @@ fn run_bench(sparse: bool) -> Result<(), String> {
     let p95 = samples[((samples.len() - 1) as f64 * 0.95).round() as usize];
     println!(
         "demo3d bench: {} 1920x1080 {ms:.2} ms/frame ({frames} frames, scatter+fxaa) p95 {p95:.2} ms gi bytes {}",
-        if sparse { "sparse" } else { "dense" },
+        "streamed",
         renderer.gi_memory_bytes()
     );
     Ok(())
@@ -630,14 +620,13 @@ fn film_camera(t: f32) -> [f32; 3] {
     keys[keys.len() - 1].1
 }
 
-fn run_film(sparse: bool) -> Result<(), String> {
+fn run_film() -> Result<(), String> {
     let mut scene = Scene::new()?;
     scene.bot_shoot()?;
     let (device, queue) = headless_device()?;
     let mut renderer = new_renderer(
         &device,
         &queue,
-        sparse,
         GI_DIMS,
         scene.optics.dims,
         SCATTER_DIMS,
@@ -674,11 +663,7 @@ fn run_film(sparse: bool) -> Result<(), String> {
         )
         .map_err(|error| format!("png: {error}"))?;
     }
-    let output = if sparse {
-        "out/294_demo3d_outdoor_4km_sparse.mp4"
-    } else {
-        "out/293_demo3d_outdoor_4km.mp4"
-    };
+    let output = "out/294_demo3d_outdoor_4km.mp4";
     let status = Command::new("ffmpeg")
         .args([
             "-y",
@@ -776,14 +761,13 @@ fn run_film(sparse: bool) -> Result<(), String> {
     Ok(())
 }
 
-fn run_horizon(sparse: bool) -> Result<(), String> {
+fn run_horizon() -> Result<(), String> {
     let mut scene = Scene::new()?;
     scene.bot_shoot()?;
     let (device, queue) = headless_device()?;
     let mut renderer = new_renderer(
         &device,
         &queue,
-        sparse,
         GI_DIMS,
         scene.optics.dims,
         SCATTER_DIMS,
@@ -902,7 +886,7 @@ fn run_horizon(sparse: bool) -> Result<(), String> {
 /// Split-screen synthetic fixture: two views share one simulation active set
 /// and one prepared frame. The two cameras each render a half; no per-view GI,
 /// light, shadow, or transit pass is created.
-fn run_split(sparse: bool) -> Result<(), String> {
+fn run_split() -> Result<(), String> {
     let mut scene = Scene::new()?;
     scene.bot_shoot()?;
     let cameras = [
@@ -932,7 +916,6 @@ fn run_split(sparse: bool) -> Result<(), String> {
     let mut renderer = new_renderer(
         &device,
         &queue,
-        sparse,
         GI_DIMS,
         scene.optics.dims,
         SCATTER_DIMS,
@@ -1036,14 +1019,13 @@ fn run_split(sparse: bool) -> Result<(), String> {
     Ok(())
 }
 
-fn run_outdoor(sparse: bool) -> Result<(), String> {
+fn run_outdoor() -> Result<(), String> {
     let mut scene = Scene::new()?;
     scene.bot_shoot()?;
     let (device, queue) = headless_device()?;
     let mut renderer = new_renderer(
         &device,
         &queue,
-        sparse,
         GI_DIMS,
         scene.optics.dims,
         SCATTER_DIMS,
@@ -1197,7 +1179,7 @@ fn run_outdoor(sparse: bool) -> Result<(), String> {
     let door_page = scene.page_provenance(door_key);
     println!(
         "demo3d outdoor: {} sky A/B {changed} px door A/B {door_changed} px support {}/{}/{} bricks {}/{} dropped {} pages {resident_before} resident {pending_pages} pending(Unknown) latency {} {} stale door {door_page:?} page px resident/stale/unknown/base/outside {}/{}/{}/{}/{} medium {} pages {} materials {} materials_dropped {} lights {} dynamic {} {:?} capsule_uploads {} sections {}/{} dropped {} frame_ab {medium_changed} px medium_effect {medium_effect} px closed {}/{}/{}/{}/{} 1080p p95 {p95:.2} ms png out/demo3d_outdoor.png",
-        if sparse { "sparse" } else { "dense" },
+        "streamed",
         renderer.gi_support_counts()[0],
         renderer.gi_support_counts()[1],
         renderer.gi_support_counts()[2],
@@ -1235,7 +1217,7 @@ fn run_outdoor(sparse: bool) -> Result<(), String> {
     Ok(())
 }
 
-fn run_bot(sparse: bool) -> Result<(), String> {
+fn run_bot() -> Result<(), String> {
     let mut scene = Scene::new()?;
     let initial_lights: Vec<f32> = scene
         .lamps
@@ -1256,7 +1238,6 @@ fn run_bot(sparse: bool) -> Result<(), String> {
     let mut renderer = new_renderer(
         &device,
         &queue,
-        sparse,
         GI_DIMS,
         scene.optics.dims,
         SCATTER_DIMS,
@@ -1275,11 +1256,7 @@ fn run_bot(sparse: bool) -> Result<(), String> {
     }
     let rgba = render_image(&device, &queue, &mut renderer, &room, width, height)?;
     std::fs::create_dir_all("out").map_err(|error| format!("out dir: {error}"))?;
-    let path = if sparse {
-        "out/demo3d_bot_sparse.png"
-    } else {
-        "out/demo3d_bot.png"
-    };
+    let path = "out/demo3d_bot.png";
     image::save_buffer(path, &rgba, width, height, image::ColorType::Rgba8)
         .map_err(|error| format!("png: {error}"))?;
 

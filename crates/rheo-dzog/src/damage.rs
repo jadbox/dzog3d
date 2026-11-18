@@ -12,6 +12,9 @@ use crate::material::MaterialSection;
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct UniaxialState {
     pub stress: f32,
+    /// The strain this state was last stepped with: the measurement a
+    /// calibration reads, independent of the caller's sampling.
+    pub strain: f32,
     pub plastic_strain: f32,
     /// Dissipated plastic work per unit volume (J/m³).
     pub dissipation: f32,
@@ -22,6 +25,7 @@ pub struct UniaxialState {
 
 impl UniaxialState {
     pub fn step(&mut self, material: &MaterialSection, strain: f32) {
+        self.strain = strain;
         let youngs = material.youngs_modulus().max(1.0e-6);
         let previous = self.stress;
         let trial = youngs * (strain - self.plastic_strain);

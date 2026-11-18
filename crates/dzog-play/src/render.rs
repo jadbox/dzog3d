@@ -25,37 +25,25 @@ pub fn headless_device() -> Result<(wgpu::Device, wgpu::Queue), String> {
     .map_err(|error| format!("no GPU device: {error}"))
 }
 
+/// The one product renderer: the streamed active-set GI path. The dense
+/// renderer remains a reference in tests, not a demo mode.
 pub fn new_renderer(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
-    sparse: bool,
     gi_dims: [usize; 3],
     optics_dims: [usize; 3],
     scatter_dims: [usize; 3],
     local_dims: [usize; 3],
 ) -> Result<RoomRenderer, String> {
-    let format = wgpu::TextureFormat::Rgba8UnormSrgb;
-    if sparse {
-        RoomRenderer::new_sparse(
-            device,
-            queue,
-            format,
-            gi_dims,
-            optics_dims,
-            scatter_dims,
-            local_dims,
-        )
-    } else {
-        RoomRenderer::new(
-            device,
-            queue,
-            format,
-            gi_dims,
-            optics_dims,
-            scatter_dims,
-            local_dims,
-        )
-    }
+    RoomRenderer::new_sparse(
+        device,
+        queue,
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        gi_dims,
+        optics_dims,
+        scatter_dims,
+        local_dims,
+    )
 }
 
 pub fn render_image(

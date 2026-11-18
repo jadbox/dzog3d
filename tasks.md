@@ -652,8 +652,10 @@ projection, not a free label.
   read decides the tear. A hit tears the fabric; a blade (not in the demo)
   would cut only where it swung. The section is **48×42** samples, areal
   density ~0.55 kg/m², damping from the material (0.9), gravity from the
-  projection set. `--cloth`: one hit, **12** failed links, **3,845** intact
-  triangles, out-of-plane **0.016 m**, sample speed **0.19 m/s**, one clock
+  projection set. The contact has two scales: a **0.02 m** shaft cross-section
+  displaces fibers, and the momentum lives in a **0.12 m** patch, so a hit is
+  visible. `--cloth`: one hit, **34** failed links, **3,827** intact
+  triangles, out-of-plane **0.037 m**, sample speed **0.35 m/s**, one clock
   (generation **320**); stills `out/demo3d_cloth.png` /
   `out/demo3d_cloth_sparse.png`, clip
   `out/297_demo3d_cloth_tear.mp4` (AV1, 3.3 s, 1280×720). The surface is the
@@ -661,8 +663,8 @@ projection, not a free label.
   hole is one small connected slit that follows the damage. The solver sweeps
   until the membrane residual is below a quarter of the material's yield
   strain (cap **16**), so a hanging section settles with **0** failed links.
-  `--bot --sparse`: cloth hit **1**, failed links **8**, settle
-  **0.0137 m/s** (gate 0.02), wood **2**. Contact is CFL-bounded to half a
+  `--bot`: cloth hit **1**, failed links **15**, settle **0.0168 m/s**
+  (gate 0.02), wood **2**. Contact is CFL-bounded to half a
   link per step and its footprint is the support cell, so a projectile thinner
   than the quadrature still couples. Open: product p95 for a cloth-filling
   camera (the 1080p bench frames the room).
@@ -798,9 +800,17 @@ projection, not a free label.
   (`clamp_columns`), the arrow tears it (14 failed links, 3,842 intact
   triangles), still `out/demo3d_banner.png`, clip
   `out/298_demo3d_banner_tear.mp4`, frame p95 **20.14 ms at 1280×720**.
-  Open: recalibrate **shell stiffness** and the **coherent-mode parameters**
-  from bundle samples with the same held-out/baseline rule; the banner p95 is
-  above the 60 Hz budget, which is P8's solver item, not a section failure.
+  **Shell stiffness** is now calibrated from the shell's own links: the
+  uniaxial state records the strain it was stepped with, and
+  `shell_samples` takes one (strain, stress) pair per loaded structural link.
+  A banner loaded at 0.25/0.5/1/2 g yields **2,122** samples; the fit recovers
+  **5.294e8 Pa** exactly against the material's `youngs_modulus`, with
+  held-out RMSE **1.671e5** vs prior baseline **2.379e5**, yield frozen
+  (elastic-only) and provenance `Inferred`. Test:
+  `shell_stiffness_is_recovered_from_its_own_links`. Open: the
+  **coherent-mode parameters** (width/norm versus nonlinearity and kick) under
+  the same held-out/baseline rule; the banner p95 is above the 60 Hz budget,
+  which is P8's solver item, not a section failure.
 
 #### P8 — Low-risk hot-function pass
 
@@ -850,7 +860,9 @@ projection, not a free label.
   renderer tests pass. Next upload candidate if needed: `build_gi_albedo`
   (a chart-derived volume written every frame), not part of the P8 gate.
   Measure with `--profile` (functions) and `--audit`/`--outdoor` (p95); a
-  change that moves samples or pixels is not a pass.
+  change that moves samples or pixels is not a pass. The demo now has **one
+  renderer path**: `--sparse` was removed and the streamed atlas is the
+  product; earlier entries that name `--sparse` refer to this same path.
 
 ### U13 — Production 1080p60 gate
 

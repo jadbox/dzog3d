@@ -127,7 +127,7 @@ writes the 4 km horizon and its high-resolution reference; `O`/`I` teleport in/o
 - `examples/gi_level` — full-frame dense vs sparse room renderer on a 64×20×64
   union with 96/1,280 active bricks: sparse 596,480 B vs dense 1,638,400 B,
   p95 tied, image mean 0.0015 / max 18 LSB.
-- `demo3d --sparse` — the demo scene through the sparse atlas; 0 provenance
+- `demo3d` — the demo scene through the streamed atlas; 0 provenance
   mismatches, no pixel above 6 LSB from dense. Dense remains the small-scene
   default because the fixed 256-brick atlas costs 295,328 B vs 144,000 B.
 
@@ -196,7 +196,7 @@ resident / 12 pending(Unknown) / 256 stale pages. The 4 km films are
 terrain 2,097,152 B and page table 2,064 B. The 4 km horizon reference is mean
 0.0196 / max 14. Page labels are packed into the one provenance target's blue
 channel when the lens is off. The sparse atlas is a bounded 256-brick page;
-`demo3d --sparse` exercises it, and dense remains the small-scene policy
+`demo3d` exercises it, and the dense renderer remains the small-scene reference
 because the fixed atlas loses memory there.
 
 ```bash
