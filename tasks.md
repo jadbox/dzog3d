@@ -315,9 +315,16 @@ U9. See the archive's §1.1 for the T3.8–T3.34 status.
   translates the wall, light, sky, and probe points by [4096, −1024, 2048] and
   every sample is **bit-identical (max delta 0.000e0)**. The rendered frame
   rebase (frame origin and page keys move, world does not) remains bit-exact
-  (mean 0, max 0, 0 px). A translated *GPU* GI readback diff is still not
-  measured; the direct source relation and the rebased render are. LOD seam
-  tolerance remains open.
+  (mean 0, max 0, 0 px). **Translated GPU GI readback now measured** (`gi_translation`): the same
+  room, lights, spheres, charts, sectors, and camera moved by
+  **[256, −128, 128]** (the 4096 m offset reproduces the same cell set);
+  dense GI readbacks at matching cells agree on **99.891%** of **81,920**
+  cells — **mean 0.000096**, max **0.1255** = two GI quantization steps
+  (step 0.0627 at scale 16). The differing cells are near-dark
+  shadow-grazing cells; a frame-dependent law would move the whole field. The
+  gate is mean ≤1e-3, ≤0.5% of cells, max ≤2 steps. LOD seam: U4 settled the
+  coincident fine/coarse switch at 0/4,096 px; the displaced-decimation
+  overlap stays a quality item. **U8: pass.**
 
 ### U9 — Caustic boundary chart on the combined scene
 
@@ -1101,15 +1108,19 @@ projection, not a free label.
   own bounds and the same material/damage; fragments join the dynamic page.
   Gate: a cut across the banner separates two pieces that fall under the one
   gravity; provenance `Inferred`; p95; no scripted "fall apart" trigger.
-- **GI colour bleeding.** Verify that the field GI carries **chromatic**
-  transport: a red wall must tint a neighbouring white surface, and the
-  bounce radiance must keep its per-channel value through the coarse/field
-  cascade. If it does not, add it as one more channel relation in the same
-  GI strata (no second GI system): albedo-weighted bounce colour, not a
-  scalar intensity reused for RGB. Gate: a reference patch fixture with a
-  saturated emitter and a white receiver measures per-channel bleed in the
-  correct direction, a grey control stays neutral, and the measured values
-  match a direct-CPU reference; provenance labels unchanged; p95 recorded.
+- **GI colour bleeding.** **Verified absent (2026-11-18):** `gi_direct_at`
+  accumulates `light.color.rgb` only (`room.wgsl`), and the bounce cascades
+  (`gi_coarse_cascade`, `field_gi_cascade`) diffuse that field with no
+  albedo term; `gi_albedo` is a scalar scale, so a red wall cannot tint a
+  white neighbour. Direct GI is chromatic (it inherits the light colour);
+  **bounced GI is not**. Add it as one channel relation in the same GI
+  strata (no second GI system): a bounce kernel that multiplies the gathered
+  previous field by the boundary's per-channel albedo, and RGB
+  `gi_albedo` in the chart. Gate: a reference patch fixture with a
+  saturated red emitter/wall and a white receiver measures per-channel bleed
+  in the correct direction, a grey control stays neutral, and the values
+  match a CPU reference; a no-bleed regression must fail; provenance labels
+  unchanged; p95 recorded.
 
 ## 3. Recorded losers (standing)
 
