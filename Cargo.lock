@@ -5561,6 +5561,7 @@ name = "rheo-dzog-render"
 version = "0.2.0"
 dependencies = [
  "bytemuck",
+ "half",
  "image",
  "libc",
  "naga",

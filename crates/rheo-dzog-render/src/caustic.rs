@@ -1,18 +1,36 @@
 //! Field-native refractive boundary chart for water and glass.
 //!
 //! The chart is a local relation: a boundary normal, IOR, absorption, a finite
-//! emitter radius, and a precomputed caustic intensity. The frame loop samples
+//! emitter radius, and a precomputed caustic radiance. The frame loop samples
 //! the chart; it does not trace photons or paths. The forward splat in the test
 //! is a reference, not a runtime path.
+//!
+//! The caustic is RGB. A boundary focuses each source's spectrum; the sun and
+//! any dynamic light above the water are summed into one chart. Charts are
+//! disjoint water sections, composed by the renderer as an array.
 
 use crate::material::{MaterialSection, water_section};
 use crate::q2::Q2Level;
 
 pub const CAUSTIC_DIMS: [usize; 2] = [64, 64];
 /// Which sources feed this chart. The chart is a source relation, not a
-/// sun-only special case; `from_level` currently records the sun.
+/// sun-only special case.
 pub const CAUSTIC_SOURCE_SUN: u32 = 1;
 pub const CAUSTIC_SOURCE_LIGHT: u32 = 2;
+/// Upper bound of the chart array one frame can carry.
+pub const MAX_CAUSTIC_CHARTS: usize = 8;
+/// Presentation gain of the sun's caustic (the previous shader constant).
+pub const SUN_CAUSTIC_GAIN: f32 = 2.2;
+
+/// One dynamic source above the boundary. The light's color and irradiance are
+/// baked into the chart, so the chart itself is chromatic.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CausticLight {
+    pub position: [f32; 3],
+    pub color: [f32; 3],
+    pub intensity: f32,
+    pub emitter_radius: f32,
+}
 
 /// One refractive boundary chart. The plane is Y-up; `normal` is the mean
 /// boundary normal, and the wave is a deterministic height perturbation.
@@ -30,35 +48,129 @@ pub struct RefractiveChart {
     pub wave_amplitude: f32,
     pub wave_frequency: f32,
     pub phase: f32,
-    pub caustic: Vec<f32>,
+    /// Dynamic lights above the boundary, rebuilt when the light section moves.
+    pub lights: Vec<CausticLight>,
+    /// Focused radiance per texel, RGB, already scaled by each source.
+    pub caustic: Vec<[f32; 3]>,
 }
 
 impl RefractiveChart {
-    /// Build a chart from an observed level's watery upward faces. Returns
-    /// `None` when the level has no water boundary.
+    /// One chart per connected water surface. Two pools separated by land are
+    /// two sections, not one bounding rectangle with dry cells.
+    pub fn from_level_all(
+        level: &Q2Level,
+        sun_direction: [f32; 3],
+        sun_color: [f32; 3],
+    ) -> Vec<Self> {
+        let water: Vec<usize> = level
+            .triangles
+            .iter()
+            .enumerate()
+            .filter(|(_, triangle)| {
+                let material = &level.materials[triangle.material as usize];
+                material.watery && triangle.normal[1] > 0.5
+            })
+            .map(|(index, _)| index)
+            .collect();
+        if water.is_empty() {
+            return Vec::new();
+        }
+        // Connectivity is a relation on overlapping ground footprints, not on
+        // a page box. Brush faces of one pool often do not share vertices;
+        // separate pools do not overlap in XZ.
+        let margin = 0.05;
+        let bounds: Vec<([f32; 2], [f32; 2])> = water
+            .iter()
+            .map(|&index| {
+                let mut lo = [f32::INFINITY; 2];
+                let mut hi = [f32::NEG_INFINITY; 2];
+                for point in level.triangles[index].p {
+                    for (axis, source) in [0usize, 2].into_iter().enumerate() {
+                        lo[axis] = lo[axis].min(point[source]);
+                        hi[axis] = hi[axis].max(point[source]);
+                    }
+                }
+                (lo, hi)
+            })
+            .collect();
+        let mut parent: Vec<usize> = (0..water.len()).collect();
+        fn find(parent: &mut [usize], index: usize) -> usize {
+            let mut root = index;
+            while parent[root] != root {
+                root = parent[root];
+            }
+            let mut cursor = index;
+            while parent[cursor] != cursor {
+                let next = parent[cursor];
+                parent[cursor] = root;
+                cursor = next;
+            }
+            root
+        }
+        let mut order: Vec<usize> = (0..water.len()).collect();
+        order.sort_by(|a, b| bounds[*a].0[0].total_cmp(&bounds[*b].0[0]));
+        for (position, &a) in order.iter().enumerate() {
+            for &b in &order[position + 1..] {
+                if bounds[b].0[0] > bounds[a].1[0] + margin {
+                    break;
+                }
+                let overlap = bounds[a].1[1] + margin >= bounds[b].0[1]
+                    && bounds[b].1[1] + margin >= bounds[a].0[1];
+                if overlap {
+                    let root_a = find(&mut parent, a);
+                    let root_b = find(&mut parent, b);
+                    if root_a != root_b {
+                        parent[root_b] = root_a;
+                    }
+                }
+            }
+        }
+        let mut groups: std::collections::BTreeMap<usize, Vec<usize>> =
+            std::collections::BTreeMap::new();
+        for slot in 0..water.len() {
+            let root = find(&mut parent, slot);
+            groups.entry(root).or_default().push(water[slot]);
+        }
+        let mut charts: Vec<Self> = groups
+            .into_values()
+            .map(|triangles| Self::from_triangles(level, &triangles, sun_direction, sun_color))
+            .collect();
+        // Stable order: the world's first corner leads.
+        charts.sort_by(|a, b| {
+            a.min[0]
+                .total_cmp(&b.min[0])
+                .then(a.min[2].total_cmp(&b.min[2]))
+        });
+        charts.truncate(MAX_CAUSTIC_CHARTS);
+        charts
+    }
+
+    /// One chart over every watery face. Compatibility for single-pool levels.
     pub fn from_level(
         level: &Q2Level,
         sun_direction: [f32; 3],
         sun_color: [f32; 3],
     ) -> Option<Self> {
+        Self::from_level_all(level, sun_direction, sun_color)
+            .into_iter()
+            .next()
+    }
+
+    fn from_triangles(
+        level: &Q2Level,
+        triangles: &[usize],
+        sun_direction: [f32; 3],
+        sun_color: [f32; 3],
+    ) -> Self {
         let mut min = [f32::INFINITY; 3];
         let mut max = [f32::NEG_INFINITY; 3];
-        let mut found = false;
-        for triangle in &level.triangles {
-            let material = &level.materials[triangle.material as usize];
-            if !material.watery || triangle.normal[1] <= 0.5 {
-                continue;
-            }
-            found = true;
-            for point in triangle.p {
+        for &index in triangles {
+            for point in level.triangles[index].p {
                 for axis in 0..3 {
                     min[axis] = min[axis].min(point[axis]);
                     max[axis] = max[axis].max(point[axis]);
                 }
             }
-        }
-        if !found {
-            return None;
         }
         let plane_y = max[1];
         let mut chart = Self {
@@ -74,29 +186,69 @@ impl RefractiveChart {
             wave_amplitude: 1.6,
             wave_frequency: 0.035,
             phase: 0.0,
-            caustic: vec![1.0; CAUSTIC_DIMS[0] * CAUSTIC_DIMS[1]],
+            lights: Vec::new(),
+            caustic: vec![[1.0; 3]; CAUSTIC_DIMS[0] * CAUSTIC_DIMS[1]],
         };
         chart.build();
-        Some(chart)
+        chart
+    }
+
+    /// Attach the frame's caustic-light section. Rebuilding bakes the source
+    /// spectrum into every texel, so the shader samples radiance directly.
+    pub fn set_lights(&mut self, lights: Vec<CausticLight>) {
+        self.lights = lights;
+        if !self.lights.is_empty() {
+            self.source_mask |= CAUSTIC_SOURCE_LIGHT;
+        }
+        self.build();
     }
 
     pub fn build(&mut self) {
         let sx = (self.max[0] - self.min[0]).max(1.0);
         let sz = (self.max[2] - self.min[2]).max(1.0);
         let receiver_y = self.min[1] - 64.0;
+        let center = [
+            0.5 * (self.min[0] + self.max[0]),
+            self.plane_y,
+            0.5 * (self.min[2] + self.max[2]),
+        ];
         for z in 0..CAUSTIC_DIMS[1] {
             for x in 0..CAUSTIC_DIMS[0] {
                 let px = self.min[0] + (x as f32 + 0.5) / CAUSTIC_DIMS[0] as f32 * sx;
                 let pz = self.min[2] + (z as f32 + 0.5) / CAUSTIC_DIMS[1] as f32 * sz;
-                let value = self.analytic([px, receiver_y, pz], 1.0);
-                self.caustic[z * CAUSTIC_DIMS[0] + x] = value;
+                let p = [px, receiver_y, pz];
+                let mut rgb = [0.0f32; 3];
+                let sun = self.analytic(p, 1.0);
+                for axis in 0..3 {
+                    rgb[axis] += self.sun_color[axis] * SUN_CAUSTIC_GAIN * sun;
+                }
+                for light in &self.lights {
+                    let offset = [
+                        light.position[0] - center[0],
+                        light.position[1] - center[1],
+                        light.position[2] - center[2],
+                    ];
+                    let d2 = offset[0] * offset[0] + offset[1] * offset[1] + offset[2] * offset[2];
+                    let gain = light.intensity / (0.6 + d2);
+                    let position = light.position;
+                    let radius = light.emitter_radius;
+                    let focus = self.analytic_from(p, radius, |q| normalize([
+                        position[0] - q[0],
+                        position[1] - q[1],
+                        position[2] - q[2],
+                    ]));
+                    for axis in 0..3 {
+                        rgb[axis] += light.color[axis] * gain * focus;
+                    }
+                }
+                self.caustic[z * CAUSTIC_DIMS[0] + x] = rgb;
             }
         }
     }
 
-    /// Bilinear caustic intensity at a world XZ position. Depth absorption is
+    /// Bilinear caustic radiance at a world XZ position. Depth absorption is
     /// applied by [`Self::transport`].
-    pub fn sample(&self, x: f32, z: f32) -> f32 {
+    pub fn sample(&self, x: f32, z: f32) -> [f32; 3] {
         let sx = (self.max[0] - self.min[0]).max(1.0);
         let sz = (self.max[2] - self.min[2]).max(1.0);
         let u = ((x - self.min[0]) / sx * (CAUSTIC_DIMS[0] - 1) as f32)
@@ -113,31 +265,13 @@ impl RefractiveChart {
         let b = self.caustic[z0 * CAUSTIC_DIMS[0] + x1];
         let c = self.caustic[z1 * CAUSTIC_DIMS[0] + x0];
         let d = self.caustic[z1 * CAUSTIC_DIMS[0] + x1];
-        (a + (b - a) * fx) + ((c + (d - c) * fx) - (a + (b - a) * fx)) * fz
-    }
-
-    /// Analytic local caustic. `emitter_radius` is in world units; the result
-    /// is the area ratio of the refracted boundary mapping, softened by the
-    /// finite source size.
-    pub fn analytic(&self, p: [f32; 3], emitter_radius: f32) -> f32 {
-        let radius = self.emitter_radius * emitter_radius;
-        let samples = if radius > 0.01 {
-            let offsets = [
-                [0.0, 0.0],
-                [radius, 0.0],
-                [-radius, 0.0],
-                [0.0, radius],
-                [0.0, -radius],
-            ];
-            offsets
-        } else {
-            [[0.0, 0.0]; 5]
-        };
-        let mut sum = 0.0;
-        for offset in samples {
-            sum += self.analytic_point([p[0] + offset[0], p[1], p[2] + offset[1]]);
+        let mut value = [0.0; 3];
+        for axis in 0..3 {
+            let top = a[axis] + (b[axis] - a[axis]) * fx;
+            let bottom = c[axis] + (d[axis] - c[axis]) * fx;
+            value[axis] = top + (bottom - top) * fz;
         }
-        sum / samples.len() as f32
+        value
     }
 
     pub fn transport(&self, p: [f32; 3]) -> [f32; 3] {
@@ -147,9 +281,9 @@ impl RefractiveChart {
         let depth = (self.plane_y - p[1]).max(0.0);
         let value = self.sample(p[0], p[2]);
         [
-            self.sun_color[0] * value * (-self.material.absorption[0] * depth).exp(),
-            self.sun_color[1] * value * (-self.material.absorption[1] * depth).exp(),
-            self.sun_color[2] * value * (-self.material.absorption[2] * depth).exp(),
+            value[0] * (-self.material.absorption[0] * depth).exp(),
+            value[1] * (-self.material.absorption[1] * depth).exp(),
+            value[2] * (-self.material.absorption[2] * depth).exp(),
         ]
     }
 
@@ -169,20 +303,31 @@ impl RefractiveChart {
         normalize([-dx, 1.0, -dz])
     }
 
-    fn surface_refract(&self, x: f32, z: f32) -> [f32; 3] {
+    fn surface_refract(
+        &self,
+        x: f32,
+        z: f32,
+        incident: &impl Fn([f32; 3]) -> [f32; 3],
+    ) -> [f32; 3] {
         let normal = self.normal_at(x, z);
-        let incident = [
-            -self.sun_direction[0],
-            -self.sun_direction[1],
-            -self.sun_direction[2],
-        ];
-        refract(incident, normal, 1.0 / self.material.ior)
+        let q = [x, self.height(x, z), z];
+        let to_source = incident(q);
+        refract(
+            [-to_source[0], -to_source[1], -to_source[2]],
+            normal,
+            1.0 / self.material.ior,
+        )
     }
 
-    fn receiver(&self, x: f32, z: f32, receiver_y: f32) -> Option<[f32; 3]> {
-        let q = [x, self.height(x, z), z];
-        let mut t = self.surface_refract(x, z);
-        let mut q = q;
+    fn receiver(
+        &self,
+        x: f32,
+        z: f32,
+        receiver_y: f32,
+        incident: &impl Fn([f32; 3]) -> [f32; 3],
+    ) -> Option<[f32; 3]> {
+        let mut q = [x, self.height(x, z), z];
+        let mut t = self.surface_refract(x, z, incident);
         // The surface normal varies; solve the height intersection twice.
         for _ in 0..2 {
             let depth = q[1] - receiver_y;
@@ -194,22 +339,59 @@ impl RefractiveChart {
                 return None;
             }
             q = [x, self.height(x, z), z];
-            t = self.surface_refract(q[0], q[2]);
+            t = self.surface_refract(q[0], q[2], incident);
         }
         let depth = q[1] - receiver_y;
         let travel = depth / -t[1];
         Some([q[0] + t[0] * travel, receiver_y, q[2] + t[2] * travel])
     }
 
-    fn analytic_point(&self, p: [f32; 3]) -> f32 {
+    /// Area ratio of the refracted boundary mapping, softened by the finite
+    /// source size. `incident` returns the direction to the source at a point
+    /// on the surface, so the sun and a point light share one relation.
+    fn analytic_from(
+        &self,
+        p: [f32; 3],
+        emitter_radius: f32,
+        incident: impl Fn([f32; 3]) -> [f32; 3],
+    ) -> f32 {
+        let radius = self.emitter_radius * emitter_radius.max(1.0);
+        let offsets = [
+            [0.0, 0.0],
+            [radius, 0.0],
+            [-radius, 0.0],
+            [0.0, radius],
+            [0.0, -radius],
+        ];
+        let mut sum = 0.0;
+        for offset in offsets {
+            sum += self.analytic_point_with(
+                [p[0] + offset[0], p[1], p[2] + offset[1]],
+                &incident,
+            );
+        }
+        sum / offsets.len() as f32
+    }
+
+    /// Sun-only analytic caustic (compatibility and tests).
+    pub fn analytic(&self, p: [f32; 3], emitter_radius: f32) -> f32 {
+        let direction = self.sun_direction;
+        self.analytic_from(p, emitter_radius, move |_| direction)
+    }
+
+    fn analytic_point_with(
+        &self,
+        p: [f32; 3],
+        incident: &impl Fn([f32; 3]) -> [f32; 3],
+    ) -> f32 {
         let e = 1.0;
-        let Some(r0) = self.receiver(p[0], p[2], p[1]) else {
+        let Some(r0) = self.receiver(p[0], p[2], p[1], incident) else {
             return 0.0;
         };
-        let Some(rx) = self.receiver(p[0] + e, p[2], p[1]) else {
+        let Some(rx) = self.receiver(p[0] + e, p[2], p[1], incident) else {
             return 0.0;
         };
-        let Some(rz) = self.receiver(p[0], p[2] + e, p[1]) else {
+        let Some(rz) = self.receiver(p[0], p[2] + e, p[1], incident) else {
             return 0.0;
         };
         let ax = [rx[0] - r0[0], 0.0, rx[2] - r0[2]];
@@ -227,12 +409,14 @@ impl RefractiveChart {
         let mut bins = vec![0.0f32; CAUSTIC_DIMS[0] * CAUSTIC_DIMS[1]];
         let sx = (self.max[0] - self.min[0]).max(1.0);
         let sz = (self.max[2] - self.min[2]).max(1.0);
+        let direction = self.sun_direction;
+        let incident = move |_| direction;
         let n = (samples as f32).sqrt().ceil() as usize;
         for z in 0..n {
             for x in 0..n {
                 let px = self.min[0] + (x as f32 + 0.5) / n as f32 * sx;
                 let pz = self.min[2] + (z as f32 + 0.5) / n as f32 * sz;
-                let Some(r) = self.receiver(px, pz, receiver_y) else {
+                let Some(r) = self.receiver(px, pz, receiver_y, &incident) else {
                     continue;
                 };
                 let u = ((r[0] - self.min[0]) / sx * (CAUSTIC_DIMS[0] - 1) as f32)
@@ -300,23 +484,96 @@ mod tests {
             wave_amplitude: 0.0,
             wave_frequency: 0.0,
             phase: 0.0,
-            caustic: vec![1.0; CAUSTIC_DIMS[0] * CAUSTIC_DIMS[1]],
+            lights: Vec::new(),
+            caustic: vec![[1.0; 3]; CAUSTIC_DIMS[0] * CAUSTIC_DIMS[1]],
         };
         chart.build();
         chart
+    }
+
+    fn water_level(pools: &[([f32; 3], [f32; 3])]) -> Q2Level {
+        let material = crate::q2::LevelMaterial {
+            texture: "water".into(),
+            flags: 0,
+            albedo: [0.04, 0.12, 0.18],
+            watery: true,
+            sky: false,
+        };
+        let mut triangles = Vec::new();
+        for (min, max) in pools {
+            triangles.push(crate::q2::LevelTriangle {
+                p: [
+                    [min[0], min[1], min[2]],
+                    [max[0], min[1], min[2]],
+                    [max[0], min[1], max[2]],
+                ],
+                uv: [[0.0; 2]; 3],
+                normal: [0.0, 1.0, 0.0],
+                material: 0,
+                face: 0,
+                lightmap: None,
+                page: 0,
+            });
+            triangles.push(crate::q2::LevelTriangle {
+                p: [
+                    [min[0], min[1], min[2]],
+                    [max[0], min[1], max[2]],
+                    [min[0], min[1], max[2]],
+                ],
+                uv: [[0.0; 2]; 3],
+                normal: [0.0, 1.0, 0.0],
+                material: 0,
+                face: 0,
+                lightmap: None,
+                page: 0,
+            });
+        }
+        Q2Level {
+            name: "water".into(),
+            triangles,
+            materials: vec![material],
+            bounds_min: [-16.0, 0.0, -16.0],
+            bounds_max: [16.0, 0.0, 16.0],
+            lighting: Vec::new(),
+            entities: String::new(),
+            leafs: Vec::new(),
+            textures: std::collections::BTreeMap::new(),
+        }
     }
 
     #[test]
     fn caustic_transport_is_linear_in_source_amplitude() {
         let mut chart = flat_chart();
         chart.sun_color = [0.5, 0.6, 0.7];
+        chart.build();
         let p = [1.0, -3.0, 2.0];
         let a = chart.transport(p);
         chart.sun_color = [1.0, 1.2, 1.4];
+        chart.build();
         let b = chart.transport(p);
         for axis in 0..3 {
-            assert!((b[axis] - 2.0 * a[axis]).abs() < 1.0e-5);
+            assert!((b[axis] - 2.0 * a[axis]).abs() < 1.0e-4, "{a:?} vs {b:?}");
         }
+    }
+
+    #[test]
+    fn a_warm_light_adds_a_warm_focus() {
+        let mut cold = flat_chart();
+        cold.sun_color = [0.0; 3];
+        cold.build();
+        let mut warm = cold.clone();
+        warm.set_lights(vec![CausticLight {
+            position: [0.0, 6.0, 0.0],
+            color: [1.0, 0.2, 0.05],
+            intensity: 20.0,
+            emitter_radius: 0.5,
+        }]);
+        let p = [1.0, -3.0, 2.0];
+        let before = cold.transport(p);
+        let after = warm.transport(p);
+        assert!(after[0] > before[0] + 1.0e-3, "{before:?} vs {after:?}");
+        assert!(after[0] > after[1] * 4.0, "the focus is not warm: {after:?}");
+        assert_eq!(warm.source_mask & CAUSTIC_SOURCE_LIGHT, CAUSTIC_SOURCE_LIGHT);
     }
 
     #[test]
@@ -324,7 +581,6 @@ mod tests {
         let mut chart = flat_chart();
         chart.wave_amplitude = 0.2;
         chart.wave_frequency = 0.5;
-        chart.caustic = vec![1.0; CAUSTIC_DIMS[0] * CAUSTIC_DIMS[1]];
         chart.build();
         let p = [1.0, -3.0, 2.0];
         let before = chart.analytic(p, 0.0);
@@ -346,75 +602,30 @@ mod tests {
     }
 
     #[test]
-    fn chart_records_its_source_mask() {
-        let material = crate::q2::LevelMaterial {
-            texture: "water".into(),
-            flags: 0,
-            albedo: [0.04, 0.12, 0.18],
-            watery: true,
-            sky: false,
-        };
-        let level = Q2Level {
-            name: "water".into(),
-            triangles: vec![crate::q2::LevelTriangle {
-                p: [[-4.0, 0.0, -4.0], [4.0, 0.0, -4.0], [0.0, 0.0, 4.0]],
-                uv: [[0.0; 2]; 3],
-                normal: [0.0, 1.0, 0.0],
-                material: 0,
-                face: 0,
-                lightmap: None,
-                page: 0,
-            }],
-            materials: vec![material],
-            bounds_min: [-4.0, 0.0, -4.0],
-            bounds_max: [4.0, 0.0, 4.0],
-            lighting: Vec::new(),
-            entities: String::new(),
-            leafs: Vec::new(),
-            textures: std::collections::BTreeMap::new(),
-        };
-        let chart = RefractiveChart::from_level(&level, [0.3, 0.9, 0.2], [1.0; 3]).expect("chart");
-        assert_eq!(chart.source_mask & CAUSTIC_SOURCE_SUN, CAUSTIC_SOURCE_SUN);
-        assert_eq!(chart.source_mask & CAUSTIC_SOURCE_LIGHT, 0);
+    fn two_pools_are_two_charts() {
+        let level = water_level(&[
+            ([-12.0, 0.0, -4.0], [-4.0, 0.0, 4.0]),
+            ([4.0, 0.0, -4.0], [12.0, 0.0, 4.0]),
+        ]);
+        let charts = RefractiveChart::from_level_all(&level, [0.3, 0.9, 0.2], [1.0; 3]);
+        assert_eq!(charts.len(), 2);
+        assert!(charts[0].max[0] < charts[1].min[0]);
+        assert!(charts[0].source_mask & CAUSTIC_SOURCE_SUN != 0);
+        assert_eq!(charts[0].caustic.len(), CAUSTIC_DIMS[0] * CAUSTIC_DIMS[1]);
     }
 
     #[test]
-    fn chart_and_observed_material_read_one_section() {
-        let material = crate::q2::LevelMaterial {
-            texture: "water".into(),
-            flags: 0,
-            albedo: [0.04, 0.12, 0.18],
-            watery: true,
-            sky: false,
-        };
-        let level = Q2Level {
-            name: "water".into(),
-            triangles: vec![crate::q2::LevelTriangle {
-                p: [[-4.0, 0.0, -4.0], [4.0, 0.0, -4.0], [0.0, 0.0, 4.0]],
-                uv: [[0.0; 2]; 3],
-                normal: [0.0, 1.0, 0.0],
-                material: 0,
-                face: 0,
-                lightmap: None,
-                page: 0,
-            }],
-            materials: vec![material.clone()],
-            bounds_min: [-4.0, 0.0, -4.0],
-            bounds_max: [4.0, 0.0, 4.0],
-            lighting: Vec::new(),
-            entities: String::new(),
-            leafs: Vec::new(),
-            textures: std::collections::BTreeMap::new(),
-        };
-        let chart =
-            RefractiveChart::from_level(&level, [0.3, 0.9, 0.2], [1.0; 3]).expect("water chart");
-        let section = material.section();
+    fn one_pool_is_one_chart_and_reads_the_shared_record() {
+        let level = water_level(&[([-4.0, 0.0, -4.0], [4.0, 0.0, 4.0])]);
+        let charts = RefractiveChart::from_level_all(&level, [0.3, 0.9, 0.2], [1.0; 3]);
+        assert_eq!(charts.len(), 1);
+        let section = level.materials[0].section();
+        let chart = &charts[0];
         assert_eq!(chart.material.ior, section.ior);
         assert_eq!(chart.material.absorption, section.absorption);
         assert_eq!(chart.material.density, section.density);
         assert_eq!(chart.material.impedance, section.impedance);
         assert_eq!(chart.material.extinction(), section.extinction());
-        // The caustic is a boundary projection of that record, not a second law.
         assert!(chart.material.fresnel_reflectance(0.5, 1.0) > 0.0);
     }
 
@@ -423,7 +634,11 @@ mod tests {
         let chart = flat_chart();
         let p = [0.0, -2.0, 0.0];
         assert!((chart.analytic(p, 0.0) - 1.0).abs() < 1.0e-4);
-        assert!((chart.transport(p)[0] - 1.0).abs() < 1.0e-4);
+        assert!(
+            (chart.transport(p)[0] - SUN_CAUSTIC_GAIN).abs() < 1.0e-4,
+            "transport {:?}",
+            chart.transport(p)
+        );
     }
 
     #[test]

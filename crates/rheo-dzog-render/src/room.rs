@@ -1390,7 +1390,7 @@ pub struct ObservedGeometry {
     pub triangles: std::sync::Arc<Vec<ObservedTriangle>>,
     pub nodes: std::sync::Arc<Vec<ObservedNode>>,
     pub lightmaps: std::sync::Arc<Vec<Vec<u8>>>,
-    pub caustic: Option<crate::caustic::RefractiveChart>,
+    pub caustic: std::sync::Arc<Vec<crate::caustic::RefractiveChart>>,
     /// Active page roots and triangle bases for the two-level page traversal.
     /// Empty means the single global BVH is used.
     pub page_roots: Vec<u32>,
@@ -2362,6 +2362,8 @@ pub struct RoomRenderer {
     textures_uploaded: usize,
     caustic_tex: wgpu::Texture,
     caustic_params: wgpu::Buffer,
+    caustic_charts: Vec<crate::caustic::RefractiveChart>,
+    caustic_hash: u64,
     gi_support_mask: wgpu::Texture,
     gi_support_counts: [usize; 3],
     active_light_count: usize,
@@ -2747,7 +2749,7 @@ impl RoomRenderer {
                     39,
                     wgpu::BindingType::Texture {
                         sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
                         multisampled: false,
                     },
                 ),
@@ -3706,18 +3708,18 @@ impl RoomRenderer {
             size: wgpu::Extent3d {
                 width: crate::caustic::CAUSTIC_DIMS[0] as u32,
                 height: crate::caustic::CAUSTIC_DIMS[1] as u32,
-                depth_or_array_layers: 1,
+                depth_or_array_layers: crate::caustic::MAX_CAUSTIC_CHARTS as u32,
             },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
+            format: wgpu::TextureFormat::Rgba16Float,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
         let caustic_params = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("dzog room caustic params"),
-            size: 80,
+            size: (80 * crate::caustic::MAX_CAUSTIC_CHARTS) as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -4168,7 +4170,10 @@ impl RoomRenderer {
                 wgpu::BindGroupEntry {
                     binding: 39,
                     resource: wgpu::BindingResource::TextureView(
-                        &caustic_tex.create_view(&wgpu::TextureViewDescriptor::default()),
+                        &caustic_tex.create_view(&wgpu::TextureViewDescriptor {
+                            dimension: Some(wgpu::TextureViewDimension::D2Array),
+                            ..wgpu::TextureViewDescriptor::default()
+                        }),
                     ),
                 },
                 wgpu::BindGroupEntry {
@@ -4673,6 +4678,8 @@ impl RoomRenderer {
             textures_uploaded: 0,
             caustic_tex,
             caustic_params,
+            caustic_charts: Vec::new(),
+            caustic_hash: 0,
             gi_support_mask,
             gi_support_counts: [0; 3],
             active_light_count: 0,
@@ -6424,50 +6431,81 @@ impl RoomRenderer {
             self.observed_stale = false;
             queue.write_buffer(&self.observed_page_roots, 0, &[0u8; 528]);
         }
-        let mut caustic_bytes = [0u8; 80];
-        if let Some(chart) = scene
+        // The caustic section: one RGB chart per connected water surface, with
+        // the frame's caustic lights baked in. Rebuild only when either the
+        // chart set or the light section changes.
+        let observed_charts = scene
             .observed
             .as_ref()
-            .and_then(|observed| observed.caustic.as_ref())
-        {
-            let dims = crate::caustic::CAUSTIC_DIMS;
-            let mut rgba = vec![0u8; dims[0] * dims[1] * 4];
-            for (index, value) in chart.caustic.iter().enumerate() {
-                let encoded = (value.clamp(0.0, 8.0) / 8.0 * 255.0 + 0.5) as u8;
-                rgba[index * 4] = encoded;
-                rgba[index * 4 + 1] = encoded;
-                rgba[index * 4 + 2] = encoded;
-                rgba[index * 4 + 3] = 255;
+            .map(|observed| observed.caustic.as_ref())
+            .cloned()
+            .unwrap_or_default();
+        let caustic_lights: Vec<crate::caustic::CausticLight> = scene
+            .lights
+            .iter()
+            .filter(|light| light.caustics)
+            .map(|light| crate::caustic::CausticLight {
+                position: light.position,
+                color: light.color,
+                intensity: light.intensity,
+                emitter_radius: light.radius,
+            })
+            .collect();
+        let mut caustic_hash = 1469598103934665603u64;
+        caustic_hash ^= observed_charts.len() as u64;
+        for chart in &observed_charts {
+            for axis in 0..3 {
+                caustic_hash ^= chart.min[axis].to_bits() as u64;
+                caustic_hash = caustic_hash.wrapping_mul(1099511628211);
+                caustic_hash ^= chart.max[axis].to_bits() as u64;
+                caustic_hash = caustic_hash.wrapping_mul(1099511628211);
             }
-            queue.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture: &self.caustic_tex,
-                    mip_level: 0,
-                    origin: wgpu::Origin3d::ZERO,
-                    aspect: wgpu::TextureAspect::All,
-                },
-                &rgba,
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(dims[0] as u32 * 4),
-                    rows_per_image: Some(dims[1] as u32),
-                },
-                wgpu::Extent3d {
-                    width: dims[0] as u32,
-                    height: dims[1] as u32,
-                    depth_or_array_layers: 1,
-                },
-            );
+            caustic_hash ^= chart.sun_color[0].to_bits() as u64;
+            caustic_hash = caustic_hash.wrapping_mul(1099511628211);
+        }
+        for light in &caustic_lights {
+            for value in light
+                .position
+                .iter()
+                .chain(light.color.iter())
+                .chain([light.intensity, light.emitter_radius].iter())
+            {
+                caustic_hash ^= value.to_bits() as u64;
+                caustic_hash = caustic_hash.wrapping_mul(1099511628211);
+            }
+        }
+        if caustic_hash != self.caustic_hash {
+            self.caustic_hash = caustic_hash;
+            self.caustic_charts = observed_charts;
+            for chart in &mut self.caustic_charts {
+                chart.set_lights(caustic_lights.clone());
+            }
+        // The chart texture and params change only with the chart section;
+        // a static frame uploads neither.
+        let dims = crate::caustic::CAUSTIC_DIMS;
+        let layers = crate::caustic::MAX_CAUSTIC_CHARTS;
+        let mut radiance = vec![half::f16::ZERO; dims[0] * dims[1] * 4 * layers];
+        let mut caustic_bytes = [0u8; 80 * crate::caustic::MAX_CAUSTIC_CHARTS];
+        for (layer, chart) in self.caustic_charts.iter().take(layers).enumerate() {
+            let base_layer = layer * dims[0] * dims[1] * 4;
+            for (index, value) in chart.caustic.iter().enumerate() {
+                let base = base_layer + index * 4;
+                radiance[base] = half::f16::from_f32(value[0]);
+                radiance[base + 1] = half::f16::from_f32(value[1]);
+                radiance[base + 2] = half::f16::from_f32(value[2]);
+                radiance[base + 3] = half::f16::from_f32(1.0);
+            }
+            let base = layer * 80;
             write_vec4(
-                &mut caustic_bytes[0..16],
+                &mut caustic_bytes[base..base + 16],
                 [chart.min[0], chart.min[1], chart.min[2], 1.0],
             );
             write_vec4(
-                &mut caustic_bytes[16..32],
+                &mut caustic_bytes[base + 16..base + 32],
                 [chart.max[0], chart.max[1], chart.max[2], 0.0],
             );
             write_vec4(
-                &mut caustic_bytes[32..48],
+                &mut caustic_bytes[base + 32..base + 48],
                 [
                     chart.plane_y,
                     chart.material.ior,
@@ -6475,17 +6513,10 @@ impl RoomRenderer {
                     chart.wave_amplitude,
                 ],
             );
+            // Radiance is baked; this lane is a compatibility placeholder.
+            write_vec4(&mut caustic_bytes[base + 48..base + 64], [0.0; 4]);
             write_vec4(
-                &mut caustic_bytes[48..64],
-                [
-                    chart.sun_color[0],
-                    chart.sun_color[1],
-                    chart.sun_color[2],
-                    2.2,
-                ],
-            );
-            write_vec4(
-                &mut caustic_bytes[64..80],
+                &mut caustic_bytes[base + 64..base + 80],
                 [
                     chart.material.absorption[0],
                     chart.material.absorption[1],
@@ -6494,7 +6525,27 @@ impl RoomRenderer {
                 ],
             );
         }
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.caustic_tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            bytemuck::cast_slice(&radiance.iter().map(|v| v.to_bits()).collect::<Vec<u16>>()),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(dims[0] as u32 * 8),
+                rows_per_image: Some(dims[1] as u32),
+            },
+            wgpu::Extent3d {
+                width: dims[0] as u32,
+                height: dims[1] as u32,
+                depth_or_array_layers: layers as u32,
+            },
+        );
         queue.write_buffer(&self.caustic_params, 0, &caustic_bytes);
+        }
         Ok(())
     }
 

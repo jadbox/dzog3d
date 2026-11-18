@@ -9,6 +9,7 @@ authors.workspace = true
 [dependencies]
 rheo-dzog = { path = "../rheo-dzog" }
 bytemuck.workspace = true
+half = "2"
 pollster.workspace = true
 wgpu.workspace = true
 

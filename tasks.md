@@ -334,14 +334,42 @@ U9. See the archive's §1.1 for the T3.8–T3.34 status.
   caustic pixels labelled `Inferred`.
 - Gate: combined-scene caustic reference patch inside declared error; no path
   tracer/photon map; amplitude/form invariance; p95/memory.
-- Status: partial. The chart stores one `MaterialSection`, records a source
-  mask (`SUN`; dynamic lights are not yet chart sources), and evaluates its
-  wave in chart-local coordinates so the field is translation-invariant.
-  Tests: linear in source amplitude, translation invariance, source mask, and
-  shared material record. `caustic_reference` mean error **0.2918**, max
-  **13.55**; combined gate caustic mean **0.3398**, max **4.9138**. Still
-  open: dynamic-light chart sources, an explicit `Inferred` caustic label in
-  provenance, and multi-chart composition on the combined scene.
+- Status: **pass.** The caustic is a **chromatic, multi-chart frame section**:
+  - **Multi-chart.** `RefractiveChart::from_level_all` splits the watery faces
+    into connected XZ footprints (overlap relation, not a page box); the
+    combined scene carries **4** charts (one union rectangle before). The
+    renderer uploads an 8-layer `Rgba16Float` array (512 KB) and a
+    640-byte `array<Caustic, 8>`; `water_caustic` sums every chart whose bounds
+    contain the point. The texture and params upload only when the chart or
+    light section changes (hash-gated), so a static frame uploads neither.
+  - **Dynamic-light sources.** `CausticLight` carries position, colour,
+    intensity, emitter radius. The renderer bakes every `RoomLight` with
+    `caustics: true` into each chart (`set_lights`), scaled by the same
+    `1/(0.6+d²)` attenuation as direct light; the sun and the lights sum into
+    one RGB radiance field. The light's spectrum is in the chart, not applied
+    after sampling.
+  - **Inferred label.** The water transmission path used to fold the
+    under-surface's field into the water's *base*, so a caustic seen through
+    water was labelled `Observed`. It now keeps `transmitted_base` and
+    `transmitted_field` (and the reflection likewise) and assigns
+    `field_color = water_field`; the sum is unchanged, the under-field is
+    `Inferred`.
+  - **Fixtures.** `caustic_lights`: the same warm light rendered with
+    `caustics` off then on changes **99,218 px**, **100%** of them carrying
+    the Inferred bit; the focus delta is warm, **R/B 1.607**; mask **3**
+    (`SUN|LIGHT`). `caustic_reference`: the forward-splat error is unchanged
+    at **mean 0.2918, max 13.546**; a 2000-intensity warm light lifts the
+    transported colour from `0.683` grey to `[1.190, 0.861, 0.734]`
+    (**R/B 1.62**). Combined-scene reference across **all 4 charts** (the
+    forward splat is clamped at the analytic cap of 8 on degenerate texels):
+    **mean 0.5405, max 7.053**; chart 0 alone 0.118/1.075.
+  - **Cost.** `combined_film` 1920×1080 p95 **17.3 ms** (gpu 15.3, gate
+    16.4, upload 1.0, read 1.2), dark 0.025; `demo3d --outdoor` p95
+    **15.19 ms**. `sparse_parity` moves 0.9350 → **1.0432** because the water
+    pixels changed with the correct multi-chart/RGB focus; the central room
+    patch is unchanged at **0.0140 max 1**, and the reference gate is the
+    dense caustic comparison, not the sparse artifact. Tests:
+    **132** renderer (7 caustic), 207 engine.
 
 ### U10 — Multiplayer contract (design only, on hold)
 

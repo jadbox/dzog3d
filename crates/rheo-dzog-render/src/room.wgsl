@@ -241,9 +241,9 @@ struct SynthMaterial {
 @group(0) @binding(36) var<storage, read> observed_tris: array<ObservedTri>;
 @group(0) @binding(37) var<storage, read> observed_nodes: array<ObservedNode>;
 @group(0) @binding(38) var observed_lightmaps: texture_2d_array<f32>;
-@group(0) @binding(39) var caustic_chart: texture_2d<f32>;
+@group(0) @binding(39) var caustic_chart: texture_2d_array<f32>;
 
-@group(0) @binding(40) var<uniform> caustic: Caustic;
+@group(0) @binding(40) var<uniform> caustics: array<Caustic, 8>;
 @group(0) @binding(41) var<storage, read> page_bvh: PageBvh;
 
 // The probe volume is a broad ambient term; direct light carries the shadows.
@@ -1665,15 +1665,24 @@ struct Shade {
 };
 
 fn water_caustic(p: vec3<f32>) -> vec3<f32> {
-    if (caustic.min.w < 0.5 || p.y >= caustic.plane.x) {
-        return vec3<f32>(0.0);
+    // One chart per connected water section. Disjoint charts sum; the bounds
+    // test is the same relation the chart was built from.
+    var value = vec3<f32>(0.0);
+    for (var layer = 0u; layer < 8u; layer = layer + 1u) {
+        let chart = caustics[layer];
+        if (chart.min.w < 0.5 || p.y >= chart.plane.x) {
+            continue;
+        }
+        if (any(p.xz < chart.min.xz) || any(p.xz > chart.max.xz)) {
+            continue;
+        }
+        let extent = max(chart.max.xz - chart.min.xz, vec2<f32>(1.0e-6));
+        let uv = clamp((p.xz - chart.min.xz) / extent, vec2<f32>(0.0), vec2<f32>(1.0));
+        let depth = max(chart.plane.x - p.y, 0.0);
+        value += textureSampleLevel(caustic_chart, samp, uv, i32(layer), 0.0).rgb
+            * exp(-chart.absorption.rgb * depth);
     }
-    let extent = max(caustic.max.xz - caustic.min.xz, vec2<f32>(1.0e-6));
-    let uv = clamp((p.xz - caustic.min.xz) / extent, vec2<f32>(0.0), vec2<f32>(1.0));
-    let value = textureSampleLevel(caustic_chart, samp, uv, 0.0).r * 8.0;
-    let depth = max(caustic.plane.x - p.y, 0.0);
-    return caustic.sun.rgb * caustic.sun.w * value
-        * exp(-caustic.absorption.rgb * depth);
+    return value;
 }
 
 fn shade(albedo: vec3<f32>, p: vec3<f32>, n: vec3<f32>) -> Shade {
@@ -2168,7 +2177,8 @@ fn fs(@builtin(position) frag: vec4<f32>) -> FsOut {
     var glass_valid = false;
     var glass_color = vec3<f32>(0.0);
     var water_valid = false;
-    var water_color = vec3<f32>(0.0);
+    var water_base = vec3<f32>(0.0);
+    var water_field = vec3<f32>(0.0);
     if (hit.valid && hit.kind == 9u && hit.water > 0.5) {
         let wave = vec3<f32>(
             0.12 * sin(hit.p.x * 0.055 + hit.p.z * 0.031),
@@ -2176,29 +2186,38 @@ fn fs(@builtin(position) frag: vec4<f32>) -> FsOut {
             0.12 * cos(hit.p.x * 0.031 - hit.p.z * 0.047),
         );
         let normal = normalize(normalize(hit.n) + wave * 0.9);
-        let water_ior = max(caustic.plane.y, 1.0);
+        let water_ior = max(caustics[0].plane.y, 1.0);
         let inside = refract_dir(dir, normal, 1.0 / water_ior);
         if (dot(inside, inside) > 0.5) {
             let under = trace(hit.p + inside * SHADOW_EPSILON, inside);
-            var transmitted = vec3<f32>(0.02, 0.04, 0.05);
+            var transmitted_base = vec3<f32>(0.02, 0.04, 0.05);
+            var transmitted_field = vec3<f32>(0.0);
             if (under.valid) {
                 let split = surface_split(under);
-                transmitted = split.base + split.field;
+                transmitted_base = split.base;
+                transmitted_field = split.field;
             }
             let reflected_dir = reflect(dir, normal);
             let reflected_hit = trace(
                 hit.p + reflected_dir * SHADOW_EPSILON,
                 reflected_dir,
             );
-            var reflected = vec3<f32>(0.03, 0.04, 0.05);
+            var reflected_base = vec3<f32>(0.03, 0.04, 0.05);
+            var reflected_field = vec3<f32>(0.0);
             if (reflected_hit.valid) {
                 let split = surface_split(reflected_hit);
-                reflected = split.base + split.field;
+                reflected_base = split.base;
+                reflected_field = split.field;
             }
             let cosv = clamp(dot(-dir, normal), 0.0, 1.0);
             let fresnel = fresnel_dielectric(cosv, 1.0, water_ior);
-            water_color = transmitted * (1.0 - fresnel) * vec3<f32>(0.62, 0.80, 0.86)
-                + reflected * fresnel;
+            let tint = vec3<f32>(0.62, 0.80, 0.86);
+            // The under-surface's field (GI, caustic) stays a field
+            // contribution through the water; only its observed base is base.
+            water_base = transmitted_base * (1.0 - fresnel) * tint
+                + reflected_base * fresnel;
+            water_field = transmitted_field * (1.0 - fresnel) * tint
+                + reflected_field * fresnel;
             water_valid = true;
         }
     }
@@ -2303,7 +2322,8 @@ fn fs(@builtin(position) frag: vec4<f32>) -> FsOut {
     var base_color = vec3<f32>(0.0);
     var field_color = vec3<f32>(0.0);
     if (water_valid) {
-        base_color = water_color;
+        base_color = water_base;
+        field_color = water_field;
     } else if (observed_glass_valid) {
         base_color = observed_glass_color;
     } else if (glass_valid) {

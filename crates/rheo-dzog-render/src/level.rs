@@ -171,7 +171,7 @@ pub struct FieldComplex {
     pub support_counts: [usize; 3],
     pub surfels: Vec<Surfel>,
     pub lightmap_pages: Vec<LightmapPage>,
-    pub caustic: Option<RefractiveChart>,
+    pub caustics: Vec<RefractiveChart>,
     pub scene: FieldScene,
     pub page_size: f32,
     triangle_pages: Vec<[i32; 3]>,
@@ -483,7 +483,8 @@ impl FieldComplex {
         }
         let surfels = sample_surfels(&level, &triangle_pages, cell_size);
         let lightmap_pages = pack_lightmaps(&level);
-        let caustic = RefractiveChart::from_level(&level, [0.38, 0.82, 0.24], [1.0, 0.88, 0.68]);
+        let caustics =
+            RefractiveChart::from_level_all(&level, [0.38, 0.82, 0.24], [1.0, 0.88, 0.68]);
         Ok(Self {
             level,
             bvh,
@@ -495,7 +496,7 @@ impl FieldComplex {
             support_counts,
             surfels,
             lightmap_pages,
-            caustic,
+            caustics,
             scene,
             page_size,
             triangle_pages,
@@ -1291,7 +1292,7 @@ impl FieldComplex {
             triangles: self.page_obs.clone(),
             nodes: self.page_nodes.clone(),
             lightmaps,
-            caustic: self.caustic.clone(),
+            caustic: std::sync::Arc::new(self.caustics.clone()),
             page_roots,
             page_tri_base,
             page_tri_count,
@@ -1470,7 +1471,7 @@ impl FieldComplex {
             triangles: std::sync::Arc::new(triangles),
             nodes: std::sync::Arc::new(nodes),
             lightmaps: std::sync::Arc::new(lightmaps),
-            caustic: self.caustic.clone(),
+            caustic: std::sync::Arc::new(self.caustics.clone()),
             page_roots: Vec::new(),
             page_tri_base: Vec::new(),
             page_tri_count: Vec::new(),

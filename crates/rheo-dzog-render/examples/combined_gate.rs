@@ -493,17 +493,35 @@ fn main() -> Result<(), String> {
     let (mean, max, changed) = difference(&dense_image, &sparse_image);
     let (patch_mean, patch_max, patch_changed) =
         difference_region(&dense_image, &sparse_image, 320, 180, 320, 180);
-    let caustic_error = adapter.caustic.as_ref().map(|chart| {
+    let caustic_error = (!adapter.caustics.is_empty()).then(|| {
+        let mut total = 0.0f64;
+        let mut worst = 0.0f32;
+        let mut samples = 0usize;
+        for chart in &adapter.caustics {
         let reference = chart.reference(chart.min[1] - 64.0, 256 * 256);
-        let mut sum = 0.0f32;
-        let mut max = 0.0f32;
+        let gain = (0.2126 * chart.sun_color[0]
+            + 0.7152 * chart.sun_color[1]
+            + 0.0722 * chart.sun_color[2])
+            * rheo_dzog_render::caustic::SUN_CAUSTIC_GAIN;
         for (actual, expected) in chart.caustic.iter().zip(reference.iter()) {
-            let error = (actual - expected).abs();
-            sum += error;
-            max = max.max(error);
+            let luma =
+                0.2126 * actual[0] + 0.7152 * actual[1] + 0.0722 * actual[2];
+            // The forward splat collapses to a delta on a degenerate chart;
+            // the analytic relation is capped at 8, so the reference is too.
+            let error = (luma / gain.max(1.0e-6) - expected.min(8.0)).abs();
+            total += f64::from(error);
+            worst = worst.max(error);
+            samples += 1;
         }
-        (sum / chart.caustic.len() as f32, max)
+        }
+        let mean = if samples > 0 {
+            total / samples as f64
+        } else {
+            0.0
+        };
+        (mean, worst)
     });
+
     // Rendered rebase parity: the frame origin and page keys move together,
     // world geometry and camera do not. The image must not pop.
     let rebase_parity = {

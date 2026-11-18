@@ -24,7 +24,8 @@ fn main() -> Result<(), String> {
         wave_amplitude: 0.18,
         wave_frequency: 0.7,
         phase: 0.0,
-        caustic: vec![1.0; CAUSTIC_DIMS[0] * CAUSTIC_DIMS[1]],
+        lights: Vec::new(),
+        caustic: vec![[1.0; 3]; CAUSTIC_DIMS[0] * CAUSTIC_DIMS[1]],
     };
     chart.build();
     let started = std::time::Instant::now();
@@ -77,6 +78,17 @@ fn main() -> Result<(), String> {
             }
         }
     }
+    // A dynamic light above the boundary bakes its spectrum into the same
+    // chart; the focus must stay warm, not grey.
+    let sun_luma = chart.transport([1.0, -3.0, 2.0]);
+    chart.set_lights(vec![rheo_dzog_render::caustic::CausticLight {
+        position: [0.0, 8.0, 0.0],
+        color: [1.0, 0.35, 0.1],
+        intensity: 2000.0,
+        emitter_radius: 0.4,
+    }]);
+    let lit = chart.transport([1.0, -3.0, 2.0]);
+    let warm_ratio = lit[0] / lit[2].max(1.0e-6);
     image::save_buffer(
         "out/t3_33_caustic_reference.png",
         &rgba,
@@ -93,8 +105,12 @@ fn main() -> Result<(), String> {
         max,
         mean_reference,
         mean_analytic,
-        chart.caustic.len() * 4,
+        chart.caustic.len() * 12,
         reference_ms
+    );
+    println!(
+        "caustic_reference lights: sun {:?} warm {:?} ratio {warm_ratio:.2} mask {}",
+        sun_luma, lit, chart.source_mask
     );
     if error > 1.0 {
         return Err(format!("caustic chart error {error} exceeds 1.0"));
