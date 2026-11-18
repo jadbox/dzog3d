@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use crate::event::{EventGroupoid, TransitionRelation};
 use crate::provenance::Origin;
 
-pub const RELATIONS: [TransitionRelation; 7] = [
+pub const RELATIONS: [TransitionRelation; 9] = [
     TransitionRelation::Contact,
     TransitionRelation::Impulse,
     TransitionRelation::Fracture,
@@ -31,7 +31,13 @@ pub const RELATIONS: [TransitionRelation; 7] = [
     TransitionRelation::Portal,
     TransitionRelation::Spawn,
     TransitionRelation::Phase,
+    // Appended so the recorded fit indices 0..6 keep their meaning.
+    TransitionRelation::Dent,
+    TransitionRelation::Tear,
 ];
+
+/// Fit slots follow the relation list; appended relations keep old indices.
+pub const RELATION_COUNT: usize = RELATIONS.len();
 
 /// One observed response tied to an event-groupoid transition.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -99,7 +105,7 @@ struct Record {
 struct Params {
     c: [f32; 8],
     p: f32,
-    r: [f32; 7],
+    r: [f32; RELATION_COUNT],
 }
 
 const PRIOR_C: f32 = 1.0;
@@ -195,7 +201,7 @@ pub fn fit_rrt(input: &RrtFitInput) -> Result<RrtFitReport, String> {
     let training = records(&input.groupoid, &input.training, &materials)?;
     let held_out = records(&input.groupoid, &input.held_out, &materials)?;
 
-    let mut seen = [false; 7];
+    let mut seen = [false; RELATION_COUNT];
     for record in &training {
         seen[record.relation] = true;
     }
@@ -222,7 +228,7 @@ pub fn fit_rrt(input: &RrtFitInput) -> Result<RrtFitReport, String> {
     let mut params = Params {
         c: [PRIOR_C; 8],
         p: PRIOR_P,
-        r: [PRIOR_R; 7],
+        r: [PRIOR_R; RELATION_COUNT],
     };
     params.r[reference] = 1.0;
     let mut iterations = 0;
@@ -286,7 +292,7 @@ pub fn fit_rrt(input: &RrtFitInput) -> Result<RrtFitReport, String> {
     let baseline = Params {
         c: [PRIOR_C; 8],
         p: PRIOR_P,
-        r: [PRIOR_R; 7],
+        r: [PRIOR_R; RELATION_COUNT],
     };
     let training_rmse = rmse(&params, &training);
     let held_out_rmse = rmse(&params, &held_out);
@@ -344,6 +350,8 @@ fn relation_name(relation: TransitionRelation) -> &'static str {
     match relation {
         TransitionRelation::Contact => "contact",
         TransitionRelation::Impulse => "impulse",
+        TransitionRelation::Dent => "dent",
+        TransitionRelation::Tear => "tear",
         TransitionRelation::Fracture => "fracture",
         TransitionRelation::Light => "light",
         TransitionRelation::Portal => "portal",

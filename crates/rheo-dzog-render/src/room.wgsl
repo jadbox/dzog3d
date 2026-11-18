@@ -287,6 +287,10 @@ const FIELD_EDGE: f32 = 0.12;
 const SCATTER_STEPS: u32 = 24;
 const SCATTER_SECONDARY_STEPS: u32 = 10;
 const SCATTER_PHASE: f32 = 1.0 / (4.0 * 3.14159265);
+// Mirrors field_scene::SECTION_PRIMITIVE_*; the primitive is the local field
+// law an implicit section samples, not an object type.
+const SECTION_PRIMITIVE_MASK: u32 = 0xF00u;
+const SECTION_PRIMITIVE_SPHERE: u32 = 0x100u;
 
 fn hash21(p: vec2<f32>) -> f32 {
     var v = fract(p * vec2<f32>(123.34, 456.21));
@@ -460,6 +464,38 @@ fn trace_implicit(
             hit.kind = 6u;
             hit.color = capsule.color.rgb;
         }
+    }
+    return hit;
+}
+
+// A sphere is the second implicit primitive: the same section range, the same
+// boundary query, a radial field instead of a capsule field. Transmissive
+// spheres are the material/glass projection of the same record; they shade
+// through that path, not this opaque boundary.
+fn trace_sphere(
+    ro: vec3<f32>,
+    rd: vec3<f32>,
+    tmax: f32,
+    base: u32,
+    count: u32,
+) -> Hit {
+    var hit = empty_hit(tmax);
+    for (var i = 0u; i < count; i = i + 1u) {
+        let sphere = spheres[base + i];
+        if (sphere.medium.x > 0.0) {
+            continue;
+        }
+        let t = sphere_entry(ro, rd, hit.t, sphere);
+        if (t <= 0.0 || t >= hit.t) {
+            continue;
+        }
+        hit.valid = true;
+        hit.t = t;
+        hit.p = ro + rd * t;
+        hit.n = sphere_normal(hit.p, sphere);
+        hit.kind = 6u;
+        hit.color = sphere.albedo_emission.rgb;
+        hit.emission = sphere.albedo_emission.w;
     }
     return hit;
 }
@@ -1283,7 +1319,11 @@ fn trace(ro: vec3<f32>, rd: vec3<f32>) -> Hit {
         if (section.kind == 0u) {
             candidate = trace_observed(ro, rd, hit.t);
         } else if (section.kind == 1u) {
-            candidate = trace_implicit(ro, rd, hit.t, instance.base, instance.count);
+            if ((section.flags & SECTION_PRIMITIVE_MASK) == SECTION_PRIMITIVE_SPHERE) {
+                candidate = trace_sphere(ro, rd, hit.t, instance.base, instance.count);
+            } else {
+                candidate = trace_implicit(ro, rd, hit.t, instance.base, instance.count);
+            }
         } else if (section.kind == 3u) {
             candidate = trace_terrain(ro, rd, hit.t);
         } else if (section.kind == 2u) {
@@ -1517,7 +1557,8 @@ fn capsule_shadow(
             continue;
         }
         let section = section_table.templates[instance.template_index];
-        if (section.kind != 1u) {
+        if (section.kind != 1u
+            || (section.flags & SECTION_PRIMITIVE_MASK) != 0u) {
             continue;
         }
         let end = min(instance.base + instance.count, instance.base + 64u);
@@ -1835,6 +1876,18 @@ fn observed_lightmap(hit: Hit) -> vec3<f32> {
     return textureSampleLevel(observed_lightmaps, samp, uv, i32(hit.page), 0.0).rgb * 5.0;
 }
 
+// A pattern mixes into the base only when the record declares one. An absent
+// pattern must not darken the surface: scale 0 is a plain material, not black.
+fn pattern(
+    base: vec3<f32>,
+    uv: vec2<f32>,
+    scale: f32,
+    accent: vec3<f32>,
+    amount: f32,
+) -> vec3<f32> {
+    return mix(base, bullseye(uv, scale, accent), select(0.0, amount, scale > 0.0));
+}
+
 fn synth_material_color(
     material: SynthMaterial,
     uv: vec2<f32>,
@@ -1865,15 +1918,15 @@ fn synth_material_color(
         if (edge < 0.035) {
             return color * 0.35;
         }
-        return mix(color, bullseye(uv, scale, accent), 0.82);
+        return pattern(color, uv, scale, accent, 0.82);
     }
     if (kind == 2u) {
-        return mix(base, bullseye(uv, scale, accent), 0.82);
+        return pattern(base, uv, scale, accent, 0.82);
     }
     let weave = 0.035 * sin(uv.x * 420.0) * sin(uv.y * 420.0);
     var color = base + weave;
     color *= 1.0 + 0.05 * sin(uv.x * 38.0);
-    color = mix(color, bullseye(uv, scale, accent), 0.68);
+    color = pattern(color, uv, scale, accent, 0.68);
     let torn = textureSampleLevel(sheet_pack, samp, uv, 0.0).g;
     color *= 1.0 - 0.65 * torn;
     if (uv.y > 0.985) {
@@ -2008,7 +2061,9 @@ fn surface_split(hit: Hit) -> Shade {
     }
 
     var split = shade(albedo, hit.p, normal);
-    if (hit.kind == 9u && hit.emission > 0.0) {
+    // Emission is a property of the boundary record, not of one shading kind:
+    // an observed triangle and an implicit sphere section both carry it.
+    if (hit.emission > 0.0) {
         split = Shade(split.base + hit.color * hit.emission, split.field);
     }
     return split;

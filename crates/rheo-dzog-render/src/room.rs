@@ -14,8 +14,9 @@
 
 use crate::field_scene::{
     DynamicProvenance, PreparedFrame, SECTION_NORMAL_DERIVATIVE, SECTION_NORMAL_GRADIENT,
-    SECTION_NORMAL_WELDED, SectionActivity, SectionKind, SectionProvenance, SectionStability,
-    SectionTable, SectionTemplate,
+    SECTION_NORMAL_MASK, SECTION_NORMAL_WELDED, SECTION_PRIMITIVE_CAPSULE,
+    SECTION_PRIMITIVE_MASK, SECTION_PRIMITIVE_SPHERE, SectionActivity, SectionKind,
+    SectionProvenance, SectionStability, SectionTable, SectionTemplate,
 };
 use crate::pages::PageLod;
 use rheo_dzog::optics::OpticalField;
@@ -1509,12 +1510,27 @@ pub struct GiReadback {
 impl GiReadback {
     /// Encoded direct/indirect GI at one cell. `None` means no active brick.
     pub fn probe(&self, cell: [i32; 3]) -> Option<[f32; 3]> {
-        if self.atlas.is_empty() || !self.sparse {
+        if self.atlas.is_empty() {
             return None;
         }
         let mut c = [0usize; 3];
         for axis in 0..3 {
             c[axis] = cell[axis].clamp(0, self.dims[axis] as i32 - 1) as usize;
+        }
+        let scale = if self.scale > 0.0 { self.scale } else { 1.0 };
+        if !self.sparse {
+            // Dense readback: the copy is the whole cell grid, not an atlas.
+            let index = c[2] * self.atlas_stride * self.atlas_dims[1]
+                + c[1] * self.atlas_stride
+                + c[0] * 4;
+            if index + 2 >= self.atlas.len() {
+                return None;
+            }
+            return Some([
+                self.atlas[index] as f32 / 255.0 * scale,
+                self.atlas[index + 1] as f32 / 255.0 * scale,
+                self.atlas[index + 2] as f32 / 255.0 * scale,
+            ]);
         }
         let brick = [c[0] / 4, c[1] / 4, c[2] / 4];
         if brick[0] >= self.brick_dims[0]
@@ -1545,7 +1561,6 @@ impl GiReadback {
         let index = coord[2] * self.atlas_stride * self.atlas_dims[1]
             + coord[1] * self.atlas_stride
             + coord[0] * 4;
-        let scale = if self.scale > 0.0 { self.scale } else { 1.0 };
         Some([
             self.atlas[index] as f32 / 255.0 * scale,
             self.atlas[index + 1] as f32 / 255.0 * scale,
@@ -5933,7 +5948,7 @@ impl RoomRenderer {
             sections.push(
                 template(
                     SectionKind::Implicit,
-                    SECTION_NORMAL_GRADIENT,
+                    SECTION_NORMAL_GRADIENT | SECTION_PRIMITIVE_CAPSULE,
                     capsule_min,
                     capsule_max,
                     dynamic_provenance,
@@ -5942,6 +5957,39 @@ impl RoomRenderer {
                 self.active_capsule_count as u32,
                 dynamic_frame,
                 dynamic_activity,
+            );
+        }
+        // An authored sphere is an implicit section, not a second registry.
+        // Transmissive spheres stay the material/glass projection inside the
+        // same traversal, so the primitive includes them and the shader skips
+        // them for the opaque boundary.
+        if !scene.spheres.is_empty() {
+            let mut sphere_min = [f32::INFINITY; 3];
+            let mut sphere_max = [f32::NEG_INFINITY; 3];
+            for sphere in &scene.spheres {
+                let wave = sphere
+                    .surface
+                    .as_ref()
+                    .map(|surface| surface.amplitude.abs())
+                    .unwrap_or(0.0);
+                let reach = sphere.radius * (1.0 + wave);
+                for axis in 0..3 {
+                    sphere_min[axis] = sphere_min[axis].min(sphere.center[axis] - reach);
+                    sphere_max[axis] = sphere_max[axis].max(sphere.center[axis] + reach);
+                }
+            }
+            sections.push(
+                template(
+                    SectionKind::Implicit,
+                    SECTION_NORMAL_GRADIENT | SECTION_PRIMITIVE_SPHERE,
+                    sphere_min,
+                    sphere_max,
+                    SectionProvenance::Observed,
+                ),
+                0,
+                scene.spheres.len() as u32,
+                frame_key,
+                static_activity,
             );
         }
         if let Some(terrain) = &scene.terrain {
@@ -8141,5 +8189,95 @@ mod gi_tests {
         assert_eq!(one, 1);
         assert!(full > one);
         assert!(0.6f32.powi(full as i32) < 0.6);
+    }
+}
+
+#[cfg(test)]
+mod section_primitive_tests {
+    use super::*;
+
+    #[test]
+    fn shader_section_primitives_match_the_cpu_table() {
+        let mask = format!(
+            "const SECTION_PRIMITIVE_MASK: u32 = 0x{:X}u;",
+            SECTION_PRIMITIVE_MASK
+        );
+        let sphere = format!(
+            "const SECTION_PRIMITIVE_SPHERE: u32 = 0x{:X}u;",
+            SECTION_PRIMITIVE_SPHERE
+        );
+        assert!(SHADER.contains(&mask), "shader primitive mask drifted");
+        assert!(SHADER.contains(&sphere), "shader sphere primitive drifted");
+        assert!(
+            SHADER.contains("trace_sphere(ro, rd, hit.t, instance.base, instance.count)"),
+            "the one traversal does not dispatch the sphere primitive"
+        );
+        assert!(
+            SHADER.contains("(section.flags & SECTION_PRIMITIVE_MASK) != 0u"),
+            "the shadow loop does not skip non-capsule implicit primitives"
+        );
+    }
+
+    #[test]
+    fn primitive_bits_and_normal_bits_are_disjoint() {
+        assert_eq!(SECTION_PRIMITIVE_MASK & SECTION_NORMAL_MASK, 0);
+        assert_eq!(
+            SECTION_PRIMITIVE_SPHERE & SECTION_PRIMITIVE_MASK,
+            SECTION_PRIMITIVE_SPHERE
+        );
+        assert_eq!(SECTION_PRIMITIVE_CAPSULE & SECTION_PRIMITIVE_MASK, 0);
+    }
+}
+
+#[cfg(test)]
+mod gi_readback_tests {
+    use super::*;
+
+    #[test]
+    fn dense_readback_probes_the_cell_grid() {
+        let dims = [4, 3, 2];
+        let stride = 16;
+        let mut atlas = vec![0u8; stride * dims[1] * dims[2]];
+        let put = |atlas: &mut Vec<u8>, x: usize, y: usize, z: usize, value: [u8; 3]| {
+            let index = z * stride * dims[1] + y * stride + x * 4;
+            atlas[index..index + 3].copy_from_slice(&value);
+        };
+        put(&mut atlas, 1, 2, 1, [51, 102, 153]);
+        let readback = GiReadback {
+            dims,
+            room_min: [0.0; 3],
+            room_max: [4.0, 3.0, 2.0],
+            scale: 1.0,
+            atlas,
+            atlas_dims: dims,
+            atlas_stride: stride,
+            sparse: false,
+            brick_dims: [0; 3],
+            brick_index: Vec::new(),
+        };
+        let value = readback.probe([1, 2, 1]).expect("dense cell");
+        assert!((value[0] - 51.0 / 255.0).abs() < 1.0e-6);
+        assert!((value[1] - 102.0 / 255.0).abs() < 1.0e-6);
+        assert!((value[2] - 153.0 / 255.0).abs() < 1.0e-6);
+        // A clamped edge cell is readable, not a hole.
+        assert!(readback.probe([99, 99, 99]).is_some());
+    }
+
+    #[test]
+    fn sparse_readback_reports_evicted_bricks_as_none() {
+        let dims = [4, 4, 4];
+        let readback = GiReadback {
+            dims,
+            room_min: [0.0; 3],
+            room_max: [1.0; 3],
+            scale: 1.0,
+            atlas: vec![255u8; 8 * 8 * 4 * 4],
+            atlas_dims: [32, 32, 4],
+            atlas_stride: 128,
+            sparse: true,
+            brick_dims: [1, 1, 1],
+            brick_index: vec![0],
+        };
+        assert!(readback.probe([0, 0, 0]).is_none());
     }
 }

@@ -256,6 +256,15 @@ U9. See the archive's §1.1 for the T3.8–T3.34 status.
   when none are dirty: a static scene performs **1 GI update** and reports
   **0/256 dirty** on later frames. Global dense/sparse parity is budget-limited
   (mean 0.881 max 32); the central room patch is mean 0.0045 max 1.
+  A 2026-11-18 reproduction found the reference readback had drifted to the
+  **sparse** renderer: the sparse cursor refreshes 1/16 of the active bricks
+  per frame, so a one-frame read is 94% uninitialised and reported
+  **0.7430/8.2860** (32³: 0.5637/12.4369). Repeated sparse frames accumulate
+  instead of settling (26 updates: 1.2191/8.5548). The reference gate now reads
+  a **dense** control through a dense `GiReadback::probe`, and reproduces
+  **mean 0.0668, max 1.649, ref 1.1092, 1,662 cells, 4 saturated**; the bounce
+  reference reproduces **scale 0.999, corr 0.988, scaled 0.188**. The
+  sparse/dense parity remains the budget evidence, not the accuracy gate.
   **World-translation form invariance** is now a library test: the direct and
   one-bounce references moved from the gate example into `level.rs`; a fixture
   translates the wall, light, sky, and probe points by [4096, −1024, 2048] and
@@ -358,7 +367,7 @@ U9. See the archive's §1.1 for the T3.8–T3.34 status.
   nine demo3d arrows with `Dynamic` provenance; static posts bake into the
   complex; the renderer rejects `scene.capsules` as a render authority. The
   first `Section`/`intersect_section` prototype **hung the observed path** and
-  was reverted; the working path is the group-1 template/instance table. 121 renderer tests; gi_parity forced-LOD **0.1473/7/32**;
+  was reverted; the working path is the group-1 template/instance table. 126 renderer tests; gi_parity forced-LOD **0.1473/7/32**;
   demo3d **15.19–18.50 ms** unlocked; combined **17.7 ms** gate; breakout
   **14.47–18.09 ms** unlocked (14.47 full-table clean worktree).
 
@@ -394,33 +403,44 @@ U9. See the archive's §1.1 for the T3.8–T3.34 status.
 - Gate: demo3d (dynamic arrows) + breakout (static complex) + combined; A/B
   parity within declared error; no analytic branch on the product path;
   section/provenance counts reported.
-- Status: partial. The analytic panel and sphere **intersection and panel
-  shading** paths are deleted; `trace` routes mesh (0), implicit (1), sheet
-  (2), and terrain (3) through the group-1 section table. The unused panel
-  uniform binding was removed to fit the demo 12-uniform limit; sheet bounds
-  are a separate uniform and `trace_sheet` restores the cloth plane/holes.
-  The capsule shadow field is validated end to end: 32³ module 188/0,
-  renderer 16³ **41/41, mismatch 0, camera A/B 241 px**, and camera/GI/caustic
-  paths sample it when enabled. The GI A/B is now recorded on the observed
-  shell: **185 changed cells, 555 atlas bytes, 4,096 probes, 2 updates**. The
-  shadow relation has one bias law: the field is sampled at the surface point,
-  the structural ray starts `SHADOW_EPSILON` along its direction and its reach
-  is reduced by the same amount. The old `LEVEL_EPSILON = 2.0` directional
-  offset kept the full light distance and overshot the light, so the probes
-  were already dark from false structural occlusion and the field A/B was
-  vacuous. Section normals are now a template policy: mesh (welded, 50-degree
-  cone), implicit (field gradient), sheet/terrain (height derivative). Mesh
-  corners are three f32 normals; flat triangles keep the face normal
-  exact. `glass_section` measures **10.98 deg flat vs 7.29 deg smooth**
-  vertex normal error, with **0** non-glass triangles smoothed. The analytic
-  sphere control is gone (`hit.sphere` is never set), so the old 4.68
-  "mean diff" gate is retired; 5.01 is glass contribution against the base
-  room, not parity. `observe_scene` now selects pages within the authored
-  scene extent instead of a 4096 m cube, removing a multi-billion-key stall.
-  It is **disabled by default** after interactive demo3d glitches and
-  an exit freeze; `set_shadow_field(true)` is explicit in
-  `shadow_renderer_parity`. `scale32` still needs conversion to observed
-  geometry; sphere shading branches remain for older fixtures. 119 tests.
+- Status: **complete for the product path; legacy analytic glass shading
+  remains as an unset control.** The analytic panel and sphere intersection and
+  panel shading paths are deleted; `trace` routes mesh (0), implicit (1), sheet
+  (2), and terrain (3) through the group-1 section table. The implicit kind now
+  carries a **primitive** field: capsule (0) and sphere (0x100). The unused
+  panel uniform binding was removed to fit the demo 12-uniform limit; sheet
+  bounds are a separate uniform and `trace_sheet` restores the cloth
+  plane/holes. The capsule shadow field is validated end to end: 32³ module
+  188/0, renderer 16³ **41/41, mismatch 0, camera A/B 241 px**; one bias law
+  samples the field at the surface point and starts the structural ray
+  `SHADOW_EPSILON` along its direction. The GI A/B on the observed shell is
+  **185 changed cells, 555 atlas bytes, 4,096 probes, 2 updates**. Section
+  normals are a template policy: mesh (welded, 50-degree cone), implicit (field
+  gradient), sheet/terrain (height derivative); mesh corners are three f32
+  normals and flat triangles keep the face normal exact. `glass_section`
+  measures **10.98 deg flat vs 7.29 deg smooth** vertex normal error with **0**
+  non-glass triangles smoothed; its formerly analytic control no longer draws
+  a glass sphere (no hit sets a sphere), so the A/B is the observed glass
+  contribution against the base room.
+
+  `scale32` was still authoring 32 emissive spheres against the deleted
+  analytic path, so it silently rendered an empty shell and its "lit px" gate
+  passed on shell pixels. It now runs `observe_scene` and publishes the lamps
+  as one implicit sphere section of the same frame: **lamp px 3,873, bright
+  3,870, 16/32 charts, 5,499 stale, 1080p p95 6.11 ms** (unlocked; moving
+  lights 8.61 ms, 9,929 lamp px), 32 lights, sections 2/2. The A/B fixture
+  `sphere_section` measures the two lawful representations of one record:
+  observed mesh vs implicit sphere **mean 0.701/255, max 173, 2,245 changed
+  px**, lamp bright 19,103; the section-only control is 0.0000 dark. The
+  transmissive sphere stays the material/glass projection and is skipped by the
+  opaque primitive. The A/B exposed a shading law bug: `bullseye(scale=0)`
+  returned black, so every plain observed panel/sphere rendered at 18% albedo;
+  `pattern()` now mixes only when a pattern is declared. Breakout's paddle (an
+  authored capsule) was dim for that reason and is present in 40/40 sampled
+  frames of a 400-frame run (2,177–9,503 px). Breakout also requested
+  `downlevel_defaults` (4 compute storage buffers) while the sheet-step layout
+  needs 5, so it could not start; it now requests `Limits::default()`. A
+  `--frames` budget and a Won/Lost hold now exit the demo. 126 tests.
 
 #### U14.3 — Activity and freeze
 
@@ -447,7 +467,7 @@ U9. See the archive's §1.1 for the T3.8–T3.34 status.
   again. The freeze/wake events and capsule uploads are counted and asserted
   by the synthetic fixture; the avoided upload is the measured freeze cost.
   The frozen section is the retained implicit representation, not a rebake
-  into an observed mesh; intermediate-activity rebake remains open. 121 tests;
+  into an observed mesh; intermediate-activity rebake remains open. 126 tests;
   demo3d, breakout, parity, and glass verify the path.
 
 #### U14.4 — Streamed lights, materials, probes
@@ -472,8 +492,13 @@ U9. See the archive's §1.1 for the T3.8–T3.34 status.
   moving lights** at p95 **6.27 ms**. The combined Q2 room + SRTM terrain
   scene with **30 moving lights** (31 with the headlamp) runs **8.7 / 8.7 /
   8.8 ms** render-only at 1080p, median **8.7 ms**, with 16 dirty GI bricks.
-  121 tests. Materials/probes remain labelled bounded pools; locked-clock p95
-  remains open.
+  126 tests. Materials/probes remain labelled bounded pools. A fresh
+  median-of-runs session (unlocked clocks; no passwordless `nvidia-smi -lgc`)
+  measures demo3d `--outdoor --sparse` at **17.95 / 15.35 / 15.40 / 15.33 /
+  15.32 ms p95, median 15.35** and breakout `--1080p --frames 60` at **11.84 /
+  13.21 / 14.43 / 13.10 / 13.49, median 13.21**. Locked clocks remain open on
+  this machine; the protocol stays median-of-runs with the clock state
+  recorded.
 
 #### U14.5 — Per-view residency and the demo pair
 
@@ -486,12 +511,15 @@ U9. See the archive's §1.1 for the T3.8–T3.34 status.
   the one resident set, and `update_views` merges selection rays into one
   `ActiveSet`. `demo3d --split --sparse` renders two cameras from one prepared
   frame: **views 2, active pages 8, residency 8/8, lights 16, sections 4/4,
-  dropped 0**; `out/295_demo3d_split.png`. `rheo-breakout --split` does the
+  dropped 0, p95 28.20 ms** for two 960×1080 views (2.07 Mpx; render-only,
+  no readback); `out/295_demo3d_split.png`. `rheo-breakout --split` does the
   same for the acceptance pair: **views 2, active pages 1, residency 1/1,
-  lights 4, sections 1/1, dropped 0**; `out/296_breakout_split.png`. Both use
-  one prepared field frame and no per-view GI/light/shadow pass. A unit test
-  asserts each view's pages are a subset of the one active set, one `View`
-  stratum, and one light set. Split p95 and a locked-clock run remain open.
+  lights 4, sections 1/1, dropped 0, p95 8.06 ms** for the same 2.07 Mpx
+  (`out/296_breakout_split.png`). Both use one prepared field frame and no
+  per-view GI/light/shadow pass. A unit test asserts each view's pages are a
+  subset of the one active set, one `View` stratum, and one light set. Locked
+  clocks remain unavailable on this machine (no passwordless `nvidia-smi
+  -lgc`); the U14.6 median-of-runs protocol is the recorded substitute.
 
 ### P0–P7 — Physics/process track (not the dzogplan phase P0–P5)
 
@@ -516,8 +544,22 @@ projection, not a free label.
 - Gate: compose shoot → contact → dent/fracture/tear/debris with no game
   branch; unknown relation refused; composition order-independent and
   normalized; one active set/clock; the failed material is `Inferred`/`Stale`.
-- Status: open. The T3.12 composition and the event schema exist in the
-  harness/design; they are not in the product task ladder yet.
+- Status: **pass on the synthetic gate.** `TransitionRelation` now carries
+  `Contact, Impulse, Dent, Tear, Fracture, Light, Portal, Spawn, Phase` (Dent
+  and Tear appended to the fit list so recorded indices 0–6 keep their
+  meaning). `EventGroupoid::outcome(process, path)` folds the composed
+  provenance with one rule: a relation may lower a process's origin, never
+  raise it; an observed transition adds no evidence, and `Stale`/`Unknown`
+  stay residency labels on the frame. `event_groupoid` (example):
+  `Contact→Fracture→Spawn`, `Contact→Dent→Spawn`, `Contact→Tear→Spawn` all
+  compose from the same projectile/target/room; the target is **Inferred**, the
+  debris **NewInstance**, the room stays **Observed**; a later observed flash
+  cannot upgrade the failed target; a non-chaining path and an unknown
+  relation (`"shatter"`) are refused; reversing storage order changes nothing.
+  Section/chart composition is the normalized partition of unity already
+  gated by T3.12 (reversed order 0 px above 6 LSB; chart-off control 13,294
+  px), and the frame's one active set/clock owns residency. 188 `rheo-dzog`
+  lib tests. The material projections themselves are P1–P5.
 
 #### P1 — MaterialSection, damage/fracture, calibration schema
 
@@ -529,8 +571,25 @@ projection, not a free label.
 - Gate: a synthetic brick/wood/cloth fixture reads one record; no duplicate
   material law; the fit recovers synthetic parameters within tolerance;
   unidentifiable directions stay at priors and are labelled.
-- Status: open. U7's `MaterialSection` is the base; the damage/fracture and
-  calibration fields are the extension.
+- Status: **pass on the synthetic gate.** `MaterialSection` now carries one
+  `MaterialDamage` state: shear modulus (`stiffness` is the bulk modulus),
+  plastic strain, yield strain, hardening, fracture energy, dissipation, and
+  damage 0..1. `elastic_moduli`, `youngs_modulus`, `poisson_ratio`, and
+  `yield_stress` are projections of the same record; `validate_continuum`
+  validates the damage state. `rheo-dzog::damage` is the one uniaxial
+  projection: elastic → plastic return → dissipated work → damage → failed
+  support; tension yields, compression stays elastic, and no relation is a
+  scripted dent or hole. `material_section_three` reads the same law for
+  brick (K 10 GPa, μ 8 GPa), wood (K 8, μ 4, hardening 0.1 GPa), and cloth
+  (K 0.5, μ 0.2): failure strains **0.00150 / 0.00930 / 0.02385** in that
+  order, peak stresses **7.58e6 / 6.20e7 / 1.06e7 Pa**, all damage 1.0.
+  `rheo-dzog::calibrate` fits Young's modulus, yield strain, and hardening
+  from a monotonic path: on the synthetic wood path it recovers E exactly,
+  yield to 0.01%, hardening to 1.8%, held-out RMSE 3.14e4 against a 6.2e7
+  peak, and every parameter is `Inferred`. An elastic-only path leaves yield
+  and hardening **frozen at their priors** and labelled. `rheo-algebra` 30
+  tests, `rheo-dzog` 194 tests; `rheo-session` checks against the extended
+  record. The bulk/shell/projectile solvers are P2–P5.
 
 #### P2 — MLS-MPM bulk (brick, wood), GPU active set
 
@@ -619,6 +678,14 @@ projection, not a free label.
   threshold, small-prop LOD, 32-frame GI cadence. U13 stays open for GI form
   invariance, LOD seam tolerance, and the remaining provenance labels; the
   combined performance gate is now met on the gate metric.
+  **2026-11-18 reproduction (median-of-runs, unlocked):** demo3d
+  `--outdoor --sparse` **15.35 ms** (5 runs; first-run 17.95 cold), breakout
+  `--1080p --frames 60` **13.21 ms** (5 runs), split-screen two-view 2.07 Mpx
+  **28.20 ms demo3d / 8.06 ms breakout**. The combined gate passes its dense
+  GI reference again (**0.0668/1.649**, bounce **0.999/0.988/0.188**);
+  sparse parity is the budget limit (mean 0.9350 max 32). No black
+  (0.0009 dark). The brake is demo3d's 15.35 ms median against a 16.7 ms
+  gate with clocks unlocked; P0–P7 remain before U13.
 
 ---
 

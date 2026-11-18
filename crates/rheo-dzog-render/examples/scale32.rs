@@ -10,6 +10,7 @@
 use std::time::Instant;
 
 use rheo_dzog::volumetric::ParticipatingMedium;
+use rheo_dzog_render::level::observe_scene;
 use rheo_dzog_render::room::{
     FieldChart, PhysicalMaterial, RoomCamera, RoomLight, RoomOptions, RoomRenderer, RoomScene,
     Sphere, field_chart_order,
@@ -291,13 +292,33 @@ fn animate_lights(scene: &mut RoomScene, frame: u32) {
         let base_z = -6.0 + (index / 4) as f32 * 2.0;
         light.position[0] = base_x + 0.35 * (phase + index as f32).sin();
         light.position[2] = base_z + 0.35 * (phase * 0.7 + index as f32).cos();
+        if let Some(sphere) = scene.spheres.get_mut(index) {
+            sphere.center = light.position;
+        }
     }
+}
+
+fn count_changed(a: &[u8], b: &[u8], threshold: u8) -> usize {
+    a.chunks_exact(4)
+        .zip(b.chunks_exact(4))
+        .filter(|(left, right)| {
+            (0..3).any(|channel| left[channel].abs_diff(right[channel]) > threshold)
+        })
+        .count()
 }
 
 fn main() -> Result<(), String> {
     let moving = std::env::var("MOVING_LIGHTS").is_ok();
-    let mut scene = scene();
-    let active = field_chart_order(&scene.field_charts).len();
+    let authored = scene();
+    let active = field_chart_order(&authored.field_charts).len();
+    // One complex: the shell is observed geometry. The 32 lamp markers are an
+    // implicit sphere section of the same frame, so a moving light moves its
+    // boundary instead of forcing a scene rebuild.
+    let lamps = authored.spheres.clone();
+    let mut meshed = authored.clone();
+    meshed.spheres.clear();
+    let (mut scene, frame) = observe_scene(&meshed, 4.0, 48, GI_DIMS)?;
+    scene.spheres = lamps;
     let (device, queue) = headless_device()?;
     let mut renderer = RoomRenderer::new(
         &device,
@@ -308,7 +329,9 @@ fn main() -> Result<(), String> {
         SCATTER_DIMS,
         LOCAL_DIMS,
     )?;
-    renderer.update(&queue, &scene)?;
+    let mut frame = frame;
+    frame.field.set_lights(&scene.lights, scene.camera.position);
+    renderer.update_with_frame(&queue, &scene, &frame.field)?;
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("scale32 bench"),
         size: wgpu::Extent3d {
@@ -324,10 +347,11 @@ fn main() -> Result<(), String> {
         view_formats: &[],
     });
     let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-    for frame in 0..8u32 {
+    for frame_index in 0..8u32 {
         if moving {
-            animate_lights(&mut scene, frame);
-            renderer.update(&queue, &scene)?;
+            animate_lights(&mut scene, frame_index);
+            frame.field.set_lights(&scene.lights, scene.camera.position);
+            renderer.update_with_frame(&queue, &scene, &frame.field)?;
         }
         renderer.render(&device, &queue, &view, WIDTH, HEIGHT, &scene)?;
     }
@@ -336,10 +360,11 @@ fn main() -> Result<(), String> {
         .map_err(|error| format!("GPU poll failed: {error}"))?;
     let frames = 120u32;
     let start = Instant::now();
-    for frame in 0..frames {
+    for frame_index in 0..frames {
         if moving {
-            animate_lights(&mut scene, 8 + frame);
-            renderer.update(&queue, &scene)?;
+            animate_lights(&mut scene, 8 + frame_index);
+            frame.field.set_lights(&scene.lights, scene.camera.position);
+            renderer.update_with_frame(&queue, &scene, &frame.field)?;
         }
         renderer.render(&device, &queue, &view, WIDTH, HEIGHT, &scene)?;
     }
@@ -348,11 +373,12 @@ fn main() -> Result<(), String> {
         .map_err(|error| format!("GPU poll failed: {error}"))?;
     let ms = start.elapsed().as_secs_f64() * 1000.0 / f64::from(frames);
     let mut samples = Vec::with_capacity(60);
-    for frame in 0..60u32 {
+    for frame_index in 0..60u32 {
         let frame_start = Instant::now();
         if moving {
-            animate_lights(&mut scene, 128 + frame);
-            renderer.update(&queue, &scene)?;
+            animate_lights(&mut scene, 128 + frame_index);
+            frame.field.set_lights(&scene.lights, scene.camera.position);
+            renderer.update_with_frame(&queue, &scene, &frame.field)?;
         }
         renderer.render(&device, &queue, &view, WIDTH, HEIGHT, &scene)?;
         device
@@ -367,7 +393,10 @@ fn main() -> Result<(), String> {
     let height = 720u32;
     let mut evidence_room = scene.clone();
     evidence_room.options.fxaa = false;
-    renderer.update(&queue, &evidence_room)?;
+    frame
+        .field
+        .set_lights(&evidence_room.lights, evidence_room.camera.position);
+    renderer.update_with_frame(&queue, &evidence_room, &frame.field)?;
     let rgba = render_image(
         &device,
         &queue,
@@ -376,6 +405,26 @@ fn main() -> Result<(), String> {
         width,
         height,
     )?;
+    // The sphere section is the only thing that draws a lamp boundary. Render
+    // the same observed shell without it: every changed pixel is lamp
+    // geometry, so a silently dropped marker cannot pass on shell pixels.
+    let mut no_lamps = evidence_room.clone();
+    no_lamps.spheres.clear();
+    renderer.update_with_frame(&queue, &no_lamps, &frame.field)?;
+    let shell_only = render_image(
+        &device,
+        &queue,
+        &mut renderer,
+        &no_lamps,
+        width,
+        height,
+    )?;
+    let lamp_pixels = count_changed(&rgba, &shell_only, 6);
+    let bright = rgba
+        .chunks_exact(4)
+        .filter(|pixel| pixel[0].max(pixel[1]).max(pixel[2]) > 200)
+        .count();
+    renderer.update_with_frame(&queue, &evidence_room, &frame.field)?;
     let bits = read_provenance(&device, &queue, &renderer, width, height)?;
     let mut stale = 0usize;
     let mut field = 0usize;
@@ -418,11 +467,13 @@ fn main() -> Result<(), String> {
     )
     .map_err(|error| format!("png: {error}"))?;
     println!(
-        "scale32: moving {moving} lights {} charts {}/{} evicted {} 1080p {:.2} ms p95 {:.2} ms lit px {} field px {} stale px {} png out/scale32.png",
+        "scale32: moving {moving} lights {} charts {}/{} evicted {} lamp px {} bright {} 1080p {:.2} ms p95 {:.2} ms lit px {} field px {} stale px {} png out/scale32.png",
         scene.lights.len(),
         active,
         scene.field_charts.len(),
         scene.field_charts.len() - active,
+        lamp_pixels,
+        bright,
         ms,
         p95,
         lit,
@@ -434,6 +485,16 @@ fn main() -> Result<(), String> {
     }
     if stale == 0 {
         return Err("scale32 evicted charts were not labelled stale".into());
+    }
+    if lamp_pixels < 512 {
+        return Err(format!(
+            "scale32 sphere section drew {lamp_pixels} px; the lamp markers are missing"
+        ));
+    }
+    if bright < 256 {
+        return Err(format!(
+            "scale32 has {bright} bright px; the emissive lamps are not lit"
+        ));
     }
     if lit < (width * height) as usize / 2 {
         return Err("scale32 frame is mostly black".into());

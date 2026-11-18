@@ -8,6 +8,8 @@ pub mod audio;
 pub mod breadth;
 pub mod breakout;
 pub mod brick;
+pub mod calibrate;
+pub mod damage;
 pub mod brick3;
 #[cfg(feature = "gpu")]
 pub mod brick3_gpu;
@@ -66,6 +68,8 @@ pub use corpus::{
     aggregate_corpus,
 };
 pub use coupling::{ContinuumCoupling, CouplingRole};
+pub use calibrate::{Calibration, CalibrationSample, MaterialPrior, calibrate_uniaxial};
+pub use damage::{UniaxialState, uniaxial};
 pub use destruction::{
     AcousticsGiEvent, DestructionOutcome, DestructionState, DestructionTier,
     relative_eigenvalue_change,

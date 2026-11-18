@@ -233,10 +233,14 @@ fn main() -> Result<(), String> {
         },
         ..scene.clone()
     };
+    // A reference readback measures the full-field operator: the sparse
+    // cursor sees one sixteenth of the bricks per frame, so a single sparse
+    // read is not a settled field. The sparse/dense parity above is the
+    // budget evidence; the reference is the dense control.
     let (_, direct_renderer) = render(
         &device,
         &queue,
-        true,
+        false,
         &direct_scene,
         &frame.field,
         adapter.gi_dims,
@@ -340,7 +344,7 @@ fn main() -> Result<(), String> {
     let (_, bounce_renderer) = render(
         &device,
         &queue,
-        true,
+        false,
         &bounce_scene,
         &frame.field,
         adapter.gi_dims,

@@ -84,6 +84,8 @@ struct BreakoutState {
     capture: Option<String>,
     record: Option<String>,
     capture_frames: u32,
+    exit_frames: Option<u32>,
+    finished_frames: u32,
     width: u32,
     height: u32,
     samples: Vec<f64>,
@@ -106,7 +108,7 @@ fn headless_device() -> Result<(wgpu::Device, wgpu::Queue), String> {
     pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
         label: Some("rheo-breakout"),
         required_features: wgpu::Features::empty(),
-        required_limits: wgpu::Limits::downlevel_defaults(),
+        required_limits: wgpu::Limits::default(),
         experimental_features: wgpu::ExperimentalFeatures::disabled(),
         memory_hints: wgpu::MemoryHints::Performance,
         trace: wgpu::Trace::Off,
@@ -171,6 +173,8 @@ fn new_state(options: &Options) -> Result<BreakoutState, String> {
         } else {
             options.frames
         },
+        exit_frames: (options.frames > 0).then_some(options.frames),
+        finished_frames: 0,
         width,
         height,
         samples: Vec::new(),
@@ -631,7 +635,24 @@ fn update_breakout(
             1.0 / time.delta_secs().max(1.0e-4),
         );
     }
-    if (state.capture.is_some() || state.record.is_some()) && state.frames >= state.capture_frames {
+    // A demo run ends on its own: an explicit `--frames` budget, a recorder
+    // budget, or a finished game held long enough to read. No window that
+    // only closes by hand.
+    const FINAL_HOLD_FRAMES: u32 = 120;
+    let finished = matches!(state.game.phase, Phase::Won | Phase::Lost);
+    state.finished_frames = if finished {
+        state.finished_frames + 1
+    } else {
+        0
+    };
+    let budget = if state.capture.is_some() || state.record.is_some() {
+        Some(state.capture_frames)
+    } else {
+        state.exit_frames
+    };
+    let over_budget = budget.is_some_and(|budget| state.frames >= budget);
+    let held_final = finished && state.finished_frames >= FINAL_HOLD_FRAMES;
+    if over_budget || held_final {
         state.samples.sort_by(f64::total_cmp);
         let p95 = state
             .samples
@@ -680,9 +701,6 @@ fn update_breakout(
             eprintln!("breakout bevy: {error}");
         }
         exit.write(AppExit::Success);
-    }
-    if state.game.phase == Phase::Won || state.game.phase == Phase::Lost {
-        // Keep the final frame visible; capture runs still exit on their budget.
     }
 }
 
@@ -823,8 +841,53 @@ fn run_split() -> Result<(), String> {
         .map(|view| complex.scene.view_residency(*view).len())
         .collect();
     let report = report.ok_or_else(|| "split render report missing".to_string())?;
+    // Render-only split cost: two view renders per sample, no readback.
+    let bench_texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("breakout split bench"),
+        size: wgpu::Extent3d {
+            width: half_w,
+            height: half_h,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let bench_view = bench_texture.create_view(&wgpu::TextureViewDescriptor::default());
+    let mut view_scenes: Vec<RoomScene> = cameras
+        .iter()
+        .map(|camera| {
+            let mut view_scene = scene.clone();
+            view_scene.camera = *camera;
+            view_scene
+        })
+        .collect();
+    for _ in 0..8 {
+        for view_scene in &mut view_scenes {
+            renderer.render(&device, &queue, &bench_view, half_w, half_h, view_scene)?;
+        }
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|error| format!("GPU poll failed: {error}"))?;
+    }
+    let mut samples = Vec::with_capacity(60);
+    for _ in 0..60 {
+        let start = Instant::now();
+        for view_scene in &mut view_scenes {
+            renderer.render(&device, &queue, &bench_view, half_w, half_h, view_scene)?;
+        }
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|error| format!("GPU poll failed: {error}"))?;
+        samples.push(start.elapsed().as_secs_f64() * 1000.0);
+    }
+    samples.sort_by(f64::total_cmp);
+    let p95 = samples[((samples.len() - 1) as f64 * 0.95).round() as usize];
     println!(
-        "breakout split: views {} active pages {} residency {}/{} lights {} sections {}/{} dropped {}",
+        "breakout split: views {} active pages {} residency {}/{} lights {} sections {}/{} dropped {} p95 {p95:.2} ms",
         views.views.len(),
         level_frame.field.active.pages.len(),
         residency.first().copied().unwrap_or(0),

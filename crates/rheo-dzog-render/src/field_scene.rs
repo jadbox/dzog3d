@@ -225,6 +225,13 @@ pub const SECTION_NORMAL_WELDED: u32 = 1;
 pub const SECTION_NORMAL_GRADIENT: u32 = 2;
 pub const SECTION_NORMAL_DERIVATIVE: u32 = 3;
 
+// The primitive field selects the local field law an implicit section samples.
+// It is a representation subtype, not an object type: a sphere and a capsule
+// answer the same one-traversal query with different boundary fields.
+pub const SECTION_PRIMITIVE_MASK: u32 = 0xF00;
+pub const SECTION_PRIMITIVE_CAPSULE: u32 = 0x000;
+pub const SECTION_PRIMITIVE_SPHERE: u32 = 0x100;
+
 // Streaming pool for the one section table. The device has four compute
 // storage buffers (all used), so the stream stays in the group-1 uniform. The
 // active set selects and reports what fits; this is residency capacity, not a

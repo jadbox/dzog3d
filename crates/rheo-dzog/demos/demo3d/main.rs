@@ -671,12 +671,58 @@ fn run_split(sparse: bool) -> Result<(), String> {
         image::ColorType::Rgba8,
     )
     .map_err(|error| format!("png: {error}"))?;
+    // Render-only split cost: two view renders per sample, no readback. The
+    // capture path above is diagnostic and is not the product loop.
+    let bench_texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("demo3d split bench"),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: renderer.format(),
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let bench_view = bench_texture.create_view(&wgpu::TextureViewDescriptor::default());
+    let mut view_rooms: Vec<RoomScene> = cameras
+        .iter()
+        .map(|camera| {
+            let mut room = room.clone();
+            room.camera = *camera;
+            room
+        })
+        .collect();
+    for _ in 0..8 {
+        for view_room in &mut view_rooms {
+            renderer.render(&device, &queue, &bench_view, width, height, view_room)?;
+        }
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|error| format!("GPU poll failed: {error}"))?;
+    }
+    let mut samples = Vec::with_capacity(60);
+    for _ in 0..60 {
+        let start = Instant::now();
+        for view_room in &mut view_rooms {
+            renderer.render(&device, &queue, &bench_view, width, height, view_room)?;
+        }
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|error| format!("GPU poll failed: {error}"))?;
+        samples.push(start.elapsed().as_secs_f64() * 1000.0);
+    }
+    samples.sort_by(f64::total_cmp);
+    let p95 = samples[((samples.len() - 1) as f64 * 0.95).round() as usize];
     let residency: Vec<usize> = views
         .iter()
         .map(|view| scene.view_pages(*view).len())
         .collect();
     println!(
-        "demo3d split: views {} active pages {} residency {}/{} lights {} charts {} sections {}/{} dropped {}",
+        "demo3d split: views {} active pages {} residency {}/{} lights {} charts {} sections {}/{} dropped {} p95 {p95:.2} ms",
         views.len(),
         frame.field.active.pages.len(),
         residency.first().copied().unwrap_or(0),
