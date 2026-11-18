@@ -961,8 +961,16 @@ impl FieldComplex {
         complex.transmissive_spheres = glass;
         // The authored chart set is a section of the same complex; the frame
         // selects it, the renderer reads its data from the room it was made
-        // from.
-        complex.field_charts = scene.field_charts.clone();
+        // from. Register each chart's authored material in the one material
+        // table and replace the record with its logical index.
+        let mut charts = scene.field_charts.clone();
+        for chart in &mut charts {
+            if let crate::room::ChartMaterial::Record(record) = chart.gi_material {
+                let index = complex.push_synthetic_material(record);
+                chart.gi_material = crate::room::ChartMaterial::Index(index as u32);
+            }
+        }
+        complex.field_charts = charts;
         Ok(complex)
     }
 
@@ -2591,6 +2599,63 @@ mod tests {
         assert!(point_triangle_distance([0.2, 0.2, 0.0], tri) < 1.0e-6);
         assert!((point_triangle_distance([0.2, 0.2, 2.0], tri) - 2.0).abs() < 1.0e-6);
     }
+
+    #[test]
+    fn chart_materials_register_and_become_logical_indices() {
+        let material = crate::level::SyntheticMaterial {
+            base: [0.2, 0.4, 0.6],
+            ..Default::default()
+        };
+        let scene = crate::room::RoomScene {
+            observed: None,
+            camera: crate::room::RoomCamera {
+                position: [0.0, 1.6, -2.0],
+                yaw: 0.0,
+                pitch: 0.0,
+                fov_deg: 60.0,
+            },
+            room_min: [-2.0, 0.0, -2.0],
+            room_max: [2.0, 3.0, 2.0],
+            lights: Vec::new(),
+            panels: vec![crate::room::Panel {
+                min: [-2.0, 0.0, -2.0],
+                max: [2.0, 3.0, -1.9],
+                kind: crate::room::PanelKind::Plain,
+                base: [0.6; 3],
+                accent: [0.6; 3],
+                bullseye: 0.0,
+            }],
+            optics: None,
+            scatter: None,
+            local_scatter: None,
+            field_charts: vec![crate::room::FieldChart {
+                min: [-1.0, 0.0, -1.0],
+                max: [1.0, 2.0, 1.0],
+                sources: 0,
+                priority: 1.0,
+                medium_density: 0.0,
+                medium_radius: 1.0,
+                medium_albedo: [1.0; 3],
+                gi_material: crate::room::ChartMaterial::Record(material),
+            }],
+            options: crate::room::RoomOptions::default(),
+            spheres: Vec::new(),
+            capsules: Vec::new(),
+            side_room: None,
+            portal: None,
+            sectors: Vec::new(),
+            portals: Vec::new(),
+            sky: None,
+            terrain: None,
+            page_snapshot: None,
+        };
+        let complex = FieldComplex::from_scene_sections(&scene, 4.0, 8, [16, 8, 16])
+            .expect("projection");
+        let crate::room::ChartMaterial::Index(index) = complex.field_charts[0].gi_material else {
+            panic!("the chart still carries an authored record");
+        };
+        assert_eq!(complex.synthetic_materials[index as usize].base, [0.2, 0.4, 0.6]);
+    }
 }
 
 fn observed_triangle_t(
@@ -3029,6 +3094,7 @@ pub fn observe_scene(
     let observed = complex.observed_geometry_pages(&frame);
     let mut scene = authored.clone();
     scene.observed = Some(observed);
+    scene.field_charts = complex.field_charts.clone();
     scene.panels.clear();
     scene.spheres.clear();
     scene.capsules.clear();
@@ -3064,6 +3130,7 @@ pub fn observe_scene_lod(
     let observed = complex.observed_geometry_pages(&frame);
     let mut scene = authored.clone();
     scene.observed = Some(observed);
+    scene.field_charts = complex.field_charts.clone();
     scene.panels.clear();
     scene.spheres.clear();
     scene.capsules.clear();
@@ -3149,4 +3216,6 @@ pub fn cut_opening(mut level: Q2Level, min: [f32; 3], max: [f32; 3]) -> Q2Level 
         !(0..3).all(|axis| centroid[axis] >= min[axis] && centroid[axis] <= max[axis])
     });
     level
+
+
 }

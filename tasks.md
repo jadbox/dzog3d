@@ -630,39 +630,42 @@ U9. See the archive's §1.1 for the T3.8–T3.34 status.
   are no longer the production path.
 - Gate: a Doom3-like room with 30 moving lights and a WoW-like terrain view;
   demo3d and breakout no regression; p95 and memory recorded.
-- Status: **partial — the material pool is an LRU active set; the chart index
-  is still open.** Lights are a 256-entry streaming storage pool; the frame
+- Status: **pass.** Lights are a 256-entry streaming storage pool; the frame
   selects by importance, drops are `Stale`, and a 40-light fixture keeps all 40
   active. Sections are a 64/128 storage pool; overflow is counted as `dropped`.
-  **Materials are now a paged active set, not "the first 256 records":**
-  - `MaterialPool` (capacity 256) maps a **logical material index** to a slot,
-    keeps used materials, and evicts the least recently used slot that the
-    frame no longer names. When the active set is larger than the pool, the
-    remainder is a **labelled absence** (`materials_dropped`), not a wrong
-    record.
-  - The used set is scanned from the **active page triangle ranges**, so a
-    material that only appears in stale pages loses its slot to a live one.
-  - The records are uploaded by slot; the per-frame map is **one packed u32**:
-    slot in the high 16 bits, atlas tile in the low 16. That is the same
-    `material_tiles` binding, so the pool cost no new storage binding (the
-    device is at its 8-buffer limit). A non-resident material falls back to its
-    mean colour in the shader.
-  - `RenderReport` carries `materials_resident` and `materials_evicted`;
-    demo3d `--outdoor` reports **materials 75, dropped 0, resident 73,
-    evicted 0**; breakout reports **resident 56, evicted 0**.
-  - Test `material_pool_evicts_by_residency_and_labels_absence`: capacity 4,
-    a fifth live material is labelled absent, two new materials evict the two
-    unused slots (evicted 2) and no live material is displaced.
+  **Materials are one paged active set with a logical index:**
+  - `MaterialPool` (capacity 256) maps a logical material index to a slot,
+    keeps used materials, and evicts the least recently used slot the frame no
+    longer names. An over-capacity active set is a **labelled absence**
+    (`materials_dropped`), never a wrong record.
+  - The used set comes from the **active page triangle ranges** plus the
+    chart indices, so a material seen only in stale pages loses its slot to a
+    live one.
+  - Records upload by slot; the per-frame map is **one packed u32** — slot in
+    the high 16 bits, atlas tile in the low 16. It reuses `material_tiles`, so
+    the pool cost no new storage binding (the device is at its 8-buffer limit).
+  - **Charts are indices, not records.** `FieldChart.gi_material` is
+    `ChartMaterial` (`Record` while authoring, `Index` at runtime).
+    `from_scene_sections` registers each authored chart record in the complex's
+    one material table and rewrites the chart to its logical index;
+    `observe_scene`, `observe_scene_lod`, breakout's cached complex, and
+    demo3d copy the projected charts back into the render scene.
+    `build_gi_albedo`, the chart uniform, and the bounce-count max all resolve
+    the index through the table; the pool's used set includes chart indices.
+  - Tests: `material_pool_evicts_by_residency_and_labels_absence` (capacity 4,
+    fifth live labelled absent, two new evict two unused, no live material
+    displaced) and `chart_materials_register_and_become_logical_indices`
+    (a chart record becomes an index whose table entry has the same base).
+  - Labels: demo3d `--outdoor` **materials 92, dropped 0, resident 90,
+    evicted 0** (the 17 chart materials are now in the set); breakout
+    **resident 56, evicted 0**.
   Fixtures: `scale32` 32 lights / 16-of-32 charts / 3,873 lamp px / 5,499
-  stale, p95 **6.08 / 8.16 ms**; `chart_overlap` order 0 px, seam 147/55, edge
-  0/interior 103; `combined_gate` gi_chroma 0.0079; breakout 1080p median
-  **14.29 ms** (14.12–14.53; an 18–20 sequence was a concurrent demo3d
-  window, recorded with the load); demo3d **15.11 ms**, materials 73/0.
-  **138** renderer tests (the pool test included).
-  **Remaining:** `FieldChart.gi_material` still carries a `SyntheticMaterial`
-  record rather than an index into this pool. A chart index needs the chart
-  materials to be registered in the scene's pool first; that registration is
-  the open half, together with eviction policy weights beyond LRU.
+  stale, p95 6.44 / 8.17 ms; `chart_overlap` order 0 px, seam 147/55, edge
+  0/interior 103; `combined_gate` gi_chroma 0.0079; breakout p95
+  **13.31 / 14.38 / 15.35 ms**; demo3d 16.94 ms (load 10.6 at the end of the
+  session; quiet runs 15.1–15.6). **139** renderer tests, 207 engine, 32
+  algebra. The budget is capacity-based with LRU residency; it is not keyed by
+  page, which is the declared material budget.
 
 #### U14.5 — Per-view residency and the demo pair
 

@@ -325,6 +325,7 @@ fn cell_size_sq(room_min: [f32; 3], room_max: [f32; 3], dims: [usize; 3]) -> f32
 fn build_gi_albedo(
     charts: &[FieldChart],
     selected: &[usize],
+    materials: &[SyntheticMaterial],
     observed: Option<&ObservedGeometry>,
     support: Option<&[u8]>,
     room_min: [f32; 3],
@@ -472,8 +473,9 @@ fn build_gi_albedo(
                     let uv = chart_uv(chart, p);
                     let weight = chart_edge_weight(uv);
                     if weight > 0.0 {
+                        let base = chart.gi_material.base(materials);
                         for axis in 0..3 {
-                            sum[axis] += weight * chart.gi_material.base[axis];
+                            sum[axis] += weight * base[axis];
                         }
                         weight_sum += weight;
                     }
@@ -1051,9 +1053,39 @@ pub struct FieldChart {
     pub medium_radius: f32,
     /// Local scattering albedo.
     pub medium_albedo: [f32; 3],
-    /// The chart's material record: its `base` is the local GI form. The
-    /// chart does not carry a second reflectance field.
-    pub gi_material: SyntheticMaterial,
+    /// The chart's material: an authored record before projection, a logical
+    /// index into the complex's one material table after. The runtime resolves
+    /// the index through `MaterialPool`.
+    pub gi_material: ChartMaterial,
+}
+
+/// A chart's material reference. Authoring supplies one record; the projection
+/// registers it and replaces it with the pool's logical index. There is no
+/// second material namespace at runtime.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ChartMaterial {
+    Record(SyntheticMaterial),
+    Index(u32),
+}
+
+impl ChartMaterial {
+    pub fn base(self, materials: &[SyntheticMaterial]) -> [f32; 3] {
+        match self {
+            ChartMaterial::Record(material) => material.base,
+            ChartMaterial::Index(index) => materials
+                .get(index as usize)
+                .map(|material| material.base)
+                .unwrap_or([0.5; 3]),
+        }
+    }
+
+    /// The authored record, when the chart has not been projected yet.
+    pub fn record_mut(&mut self) -> Option<&mut SyntheticMaterial> {
+        match self {
+            ChartMaterial::Record(material) => Some(material),
+            ChartMaterial::Index(_) => None,
+        }
+    }
 }
 
 /// Local high-resolution scatter chart. The medium is the scene's global
@@ -2594,12 +2626,16 @@ impl RoomScene {
                 || !chart.medium_density.is_finite()
                 || !chart.medium_radius.is_finite()
                 || !finite(&chart.medium_albedo)
-                || chart.gi_material.base.iter().any(|value| !value.is_finite())
-                || chart
-                    .gi_material
-                    .base
-                    .iter()
-                    .any(|value| !(0.0..=1.0).contains(value))
+                || match chart.gi_material {
+                    ChartMaterial::Record(material) => {
+                        !material.base.iter().all(|value| value.is_finite())
+                            || material
+                                .base
+                                .iter()
+                                .any(|value| !(0.0..=1.0).contains(value))
+                    }
+                    ChartMaterial::Index(_) => false,
+                }
                 || chart.min[0] > chart.max[0]
                 || chart.min[1] > chart.max[1]
                 || chart.min[2] > chart.max[2]
@@ -5909,12 +5945,16 @@ impl RoomRenderer {
                 || !chart.medium_radius.is_finite()
                 || chart.medium_radius <= 0.0
                 || !chart.medium_albedo.iter().all(|value| value.is_finite())
-                || !chart.gi_material.base.iter().all(|value| value.is_finite())
-                || chart
-                    .gi_material
-                    .base
-                    .iter()
-                    .any(|value| !(0.0..=1.0).contains(value))
+                || match chart.gi_material {
+                    ChartMaterial::Record(material) => {
+                        !material.base.iter().all(|value| value.is_finite())
+                            || material
+                                .base
+                                .iter()
+                                .any(|value| !(0.0..=1.0).contains(value))
+                    }
+                    ChartMaterial::Index(_) => false,
+                }
             {
                 return Err("field chart is invalid".into());
             }
@@ -5923,6 +5963,16 @@ impl RoomRenderer {
             .map(|frame| frame.active.charts.clone())
             .unwrap_or_else(|| field_chart_order(&scene.field_charts));
         self.field_chart_count = selected.len();
+        let material_table: &[SyntheticMaterial] = frame
+            .filter(|frame| frame.materials_active)
+            .map(|frame| frame.materials.as_slice())
+            .unwrap_or_else(|| {
+                scene
+                    .observed
+                    .as_ref()
+                    .map(|observed| observed.synthetic.as_slice())
+                    .unwrap_or(&[])
+            });
         let page_snapshot = frame
             .map(|frame| &frame.page_snapshot)
             .or(scene.page_snapshot.as_ref());
@@ -5947,7 +5997,7 @@ impl RoomRenderer {
                 for value in chart.min.iter().chain(chart.max.iter()) {
                     hash_f32(&mut gi_albedo_hash, *value);
                 }
-                for value in chart.gi_material.base {
+                for value in chart.gi_material.base(material_table) {
                     hash_f32(&mut gi_albedo_hash, value);
                 }
             }
@@ -5958,6 +6008,7 @@ impl RoomRenderer {
             self.gi_albedo_cache = build_gi_albedo(
                 &scene.field_charts,
                 &selected,
+                material_table,
                 scene.observed.as_ref(),
                 frame.map(|frame| frame.support.as_slice()),
                 scene.room_min,
@@ -6404,10 +6455,11 @@ impl RoomRenderer {
             );
             field_bytes[offset + 32..offset + 36].copy_from_slice(&chart.sources.to_le_bytes());
             field_bytes[offset + 36..offset + 40].copy_from_slice(&chart.priority.to_le_bytes());
+            let chart_base = chart.gi_material.base(material_table);
             field_bytes[offset + 40..offset + 44]
-                .copy_from_slice(&chart.gi_material.base[0].to_le_bytes());
+                .copy_from_slice(&chart_base[0].to_le_bytes());
             field_bytes[offset + 44..offset + 48]
-                .copy_from_slice(&chart.gi_material.base[1].to_le_bytes());
+                .copy_from_slice(&chart_base[1].to_le_bytes());
             write_vec4(
                 &mut field_bytes[offset + 48..offset + 64],
                 [
@@ -6421,7 +6473,7 @@ impl RoomRenderer {
                 &mut field_bytes[offset + 64..offset + 80],
                 [
                     chart.medium_albedo[2],
-                    chart.gi_material.base[2],
+                    chart.gi_material.base(material_table)[2],
                     FIELD_SCATTER_SCALE,
                     0.0,
                 ],
@@ -6950,6 +7002,13 @@ impl RoomRenderer {
                     if encoded <= -2.0 {
                         used.insert((-encoded - 2.0) as u32);
                     }
+                }
+            }
+            // Chart sections name their material by logical index; they are
+            // part of the same active set.
+            for chart in &scene.field_charts {
+                if let ChartMaterial::Index(index) = chart.gi_material {
+                    used.insert(index);
                 }
             }
             self.material_pool.assign(&used);
@@ -7544,9 +7603,14 @@ impl RoomRenderer {
         queue.write_buffer(&self.portals, 0, &portal_bytes);
         let albedo = scene.options.gi_albedo.clamp(0.0, 0.999);
         let threshold = scene.options.gi_threshold.clamp(0.0, 1.0);
+        let render_materials: &[SyntheticMaterial] = scene
+            .observed
+            .as_ref()
+            .map(|observed| observed.synthetic.as_slice())
+            .unwrap_or(&[]);
         let max_chart_albedo = field_chart_order(&scene.field_charts)
             .iter()
-            .flat_map(|&index| scene.field_charts[index].gi_material.base)
+            .flat_map(|&index| scene.field_charts[index].gi_material.base(render_materials))
             .fold(albedo, f32::max);
         self.gi_bounces = gi_bounce_count(max_chart_albedo, threshold);
         let mut gi_bytes = [0u8; 64];
@@ -7652,9 +7716,14 @@ impl RoomRenderer {
             Some(view) => view,
             None => return Err("provenance target not initialized".into()),
         };
+        let report_materials: &[SyntheticMaterial] = scene
+            .observed
+            .as_ref()
+            .map(|observed| observed.synthetic.as_slice())
+            .unwrap_or(&[]);
         let max_chart_albedo = field_chart_order(&scene.field_charts)
             .iter()
-            .flat_map(|&index| scene.field_charts[index].gi_material.base)
+            .flat_map(|&index| scene.field_charts[index].gi_material.base(report_materials))
             .fold(scene.options.gi_albedo.clamp(0.0, 0.999), f32::max);
         let mut report = RenderReport {
             width,
@@ -8834,7 +8903,7 @@ mod gi_tests {
             medium_density: 0.0,
             medium_radius: 1.0,
             medium_albedo: [1.0; 3],
-            gi_material: crate::level::SyntheticMaterial { base: [0.6; 3], ..Default::default() },
+            gi_material: crate::room::ChartMaterial::Record(crate::level::SyntheticMaterial { base: [0.6; 3], ..Default::default() }),
         };
         let charts = vec![
             chart([0.0, 0.0, 0.0], [2.0, 2.0, 2.0]),
@@ -8873,15 +8942,16 @@ mod gi_tests {
             medium_density: 0.0,
             medium_radius: 1.0,
             medium_albedo: [1.0; 3],
-            gi_material: crate::level::SyntheticMaterial {
+            gi_material: crate::room::ChartMaterial::Record(crate::level::SyntheticMaterial {
                 base: [albedo; 3],
                 ..Default::default()
-            },
+            }),
         };
         let charts = vec![chart([0.0, 0.0, 0.0], [2.0, 2.0, 2.0], 0.9)];
         let bytes = build_gi_albedo(
             &charts,
             &[0],
+            &[],
             None,
             None,
             [-2.0, 0.0, -2.0],
@@ -8904,7 +8974,7 @@ mod gi_tests {
             medium_density: 0.0,
             medium_radius: 1.0,
             medium_albedo: [1.0; 3],
-            gi_material: crate::level::SyntheticMaterial { base: [0.9; 3], ..Default::default() },
+            gi_material: crate::room::ChartMaterial::Record(crate::level::SyntheticMaterial { base: [0.9; 3], ..Default::default() }),
         };
         assert_eq!(chart_uv(&chart, [0.0, 1.0, 0.0]), [0.5, 0.5, 0.5]);
         assert!(chart_contains(&chart, [0.0, 1.0, 0.0], [0.0; 3]));
@@ -8912,6 +8982,7 @@ mod gi_tests {
         let bytes = build_gi_albedo(
             &[chart],
             &[0],
+            &[],
             None,
             None,
             [-2.0, 0.0, -2.0],
@@ -8936,7 +9007,7 @@ mod gi_tests {
                 medium_density: 0.0,
                 medium_radius: 1.0,
                 medium_albedo: [1.0; 3],
-                gi_material: crate::level::SyntheticMaterial { base: [0.6; 3], ..Default::default() },
+                gi_material: crate::room::ChartMaterial::Record(crate::level::SyntheticMaterial { base: [0.6; 3], ..Default::default() }),
             })
             .collect();
         let order = field_chart_order(&charts);
@@ -9087,6 +9158,7 @@ mod gi_readback_tests {
         };
         let dims = [2, 1, 2];
         let volume = build_gi_albedo(
+            &[],
             &[],
             &[],
             Some(&observed),

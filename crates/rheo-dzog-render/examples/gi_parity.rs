@@ -100,7 +100,7 @@ fn scene() -> RoomScene {
             medium_density: 0.04,
             medium_radius: 1.0,
             medium_albedo: [1.0; 3],
-            gi_material: rheo_dzog_render::level::SyntheticMaterial { base: [0.6; 3], ..Default::default() },
+            gi_material: rheo_dzog_render::room::ChartMaterial::Record(rheo_dzog_render::level::SyntheticMaterial { base: [0.6; 3], ..Default::default() }),
         }],
         options: RoomOptions {
             fxaa: false,

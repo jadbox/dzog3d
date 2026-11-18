@@ -1642,7 +1642,9 @@ fn run_bot() -> Result<(), String> {
 
     let mut chart_albedo = room.clone();
     for chart in &mut chart_albedo.field_charts {
-        chart.gi_material.base = [0.0; 3];
+        if let Some(record) = chart.gi_material.record_mut() {
+            record.base = [0.0; 3];
+        }
     }
     renderer.update_with_frame(&queue, &chart_albedo, &frame.field)?;
     let albedo_control =

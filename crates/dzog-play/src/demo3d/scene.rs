@@ -443,7 +443,7 @@ impl Scene {
                 },
                 medium_radius: extent,
                 medium_albedo: [1.0; 3],
-                gi_material: rheo_dzog_render::level::SyntheticMaterial { base: [0.6; 3], ..Default::default() },
+                gi_material: rheo_dzog_render::room::ChartMaterial::Record(rheo_dzog_render::level::SyntheticMaterial { base: [0.6; 3], ..Default::default() }),
             });
         }
         // A low-priority duplicate exercises the bounded atlas: the active set
@@ -1155,6 +1155,9 @@ impl Scene {
         let glass = complex.transmissive_spheres().to_vec();
         let mut room = authored;
         room.observed = Some(observed);
+        // The complex's charts carry the registered material indices, not the
+        // authored records.
+        room.field_charts = complex.field_charts.clone();
         room.spheres = glass;
         room.panels.clear();
         room.capsules.clear();
