@@ -1897,6 +1897,24 @@ pub fn audit_frame(
     if report.materials_dropped != 0 {
         issues.push(format!("{0} materials dropped", report.materials_dropped));
     }
+    match &frame.probes {
+        Some(probes) => {
+            if probes.bricks != frame.active.bricks {
+                issues.push("probe bricks differ from the active brick set".into());
+            }
+            if probes.provenance != SectionProvenance::Inferred {
+                issues.push("probe section is not Inferred".into());
+            }
+            if let Some(key) = probes
+                .pages
+                .iter()
+                .find(|key| !frame.active.pages.contains(key))
+            {
+                issues.push(format!("probe page {key:?} is not active"));
+            }
+        }
+        None => issues.push("the frame carries no probe section".into()),
+    }
     if report.section_templates > crate::field_scene::MAX_SECTION_TEMPLATES
         || report.section_instances > crate::field_scene::MAX_SECTION_INSTANCES
     {

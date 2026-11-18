@@ -214,9 +214,17 @@ U9. See the archive's §1.1 for the T3.8–T3.34 status.
   per-game material branch. Observed diffuse textures: 107 resampled into one
   4096² atlas, uploaded only on a content-hash change; lightmaps stream by
   page; the medium streams by `ActiveSet.optics` bricks.
-  **Still open:** light probe/cluster residency (the probe volume is still
-  per-brick) and a texture/LOD page budget for levels beyond the 256-slot
-  atlas. U6 remains partial on those two, not on the light/material sections.
+  **Light probes are now a frame section:** `PreparedFrame.probes`
+  (`ProbeSection { pages, bricks, provenance }`) is the active brick cluster
+  with the page keys that carry it, `Inferred`, and the frame audit rejects a
+  probe section whose bricks differ from `active.bricks`, whose provenance is
+  not `Inferred`, or whose pages are not active. Test:
+  `probes_are_a_projection_of_the_active_set`. **Still open:** a
+  texture/LOD page budget for the 256-tile atlas. The required shape is a
+  persistent tile map (texture hash → tile), LRU eviction, and per-page
+  triangle re-encode on eviction (mean-colour fallback when a material's tile
+  is out), measured with a >256-texture fixture; not implemented. U6 remains
+  partial on that one item.
 
 ### U7 — One `MaterialSection`: light/matter boundary projections
 

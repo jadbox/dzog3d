@@ -481,6 +481,8 @@ pub struct PreparedFrame {
     /// One medium section for the frame: the per-cell RGB extinction field and
     /// the pages that carry it. `pages` empty means no active medium cells.
     pub medium: Option<MediumSection>,
+    /// The light-probe section: active bricks and the pages carrying them.
+    pub probes: Option<ProbeSection>,
     /// One synthetic material section: observed/procedural materials, including
     /// the glass medium, carried by the frame rather than the scene.
     pub materials: Vec<crate::level::SyntheticMaterial>,
@@ -493,6 +495,16 @@ pub struct PreparedFrame {
     /// One dynamic mesh section (deforming shell/fragments), refit through a
     /// fixed page root in the same observed BVH.
     pub dynamic_mesh: Option<DynamicMesh>,
+}
+
+/// The light-probe section: the active brick cluster of the one field with the
+/// page keys that carry it. Probes are a projection of the active set, not a
+/// second residency manager.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProbeSection {
+    pub pages: Vec<[i32; 3]>,
+    pub bricks: Vec<[u32; 3]>,
+    pub provenance: SectionProvenance,
 }
 
 /// One frame's dynamic mesh section: a deforming shell or fragment set that
@@ -949,6 +961,11 @@ impl FieldScene {
             dynamic: Vec::new(),
             shadow: false,
         };
+        let probes = ProbeSection {
+            pages: snapshot.pages.iter().map(|(key, _, _)| *key).collect(),
+            bricks: bricks.clone(),
+            provenance: SectionProvenance::Inferred,
+        };
         PreparedFrame {
             frame: self.pages.field_frame(),
             support,
@@ -959,6 +976,7 @@ impl FieldScene {
             resident_pages: self.pages.resident().len(),
             pending_pages: self.pages.pending_count(),
             stale_pages: stale_pages.max(self.pages.stale().len()),
+            probes: Some(probes),
             lights: Vec::new(),
             light_provenance: Vec::new(),
             stale_lights: 0,
@@ -1552,6 +1570,21 @@ mod tests {
         assert!(union.active.pages.len() >= single_pages);
         assert_eq!(union.active.generation, field.pages.frame());
         assert!(union.active.strata.contains(&FieldStratum::View));
+    }
+
+    #[test]
+    fn probes_are_a_projection_of_the_active_set() {
+        let room = scene();
+        let mut field = FieldScene::new(4.0, 8).unwrap();
+        field.update_pages([4.0, 3.0, 2.0], [0.0, 0.0, 1.0], 8.0);
+        field.update_pages([4.0, 3.0, 2.0], [0.0, 0.0, 1.0], 8.0);
+        field.flush_pending();
+        let frame = field.prepare(&room, [8, 6, 12]);
+        let probes = frame.probes.as_ref().expect("probe section");
+        assert_eq!(probes.bricks, frame.active.bricks);
+        assert_eq!(probes.provenance, SectionProvenance::Inferred);
+        assert!(!probes.pages.is_empty());
+        assert!(probes.pages.iter().all(|key| frame.active.pages.contains(key)));
     }
 
     #[test]
