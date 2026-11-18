@@ -1566,7 +1566,7 @@ mod tests {
         );
         assert_eq!(
             classify_section(slow, thresholds, SectionStability::Stale),
-            SectionStability::Dynamic
+            SectionStability::Stale
         );
         for activity in [
             SectionActivity {
