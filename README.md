@@ -38,9 +38,9 @@ production gate remains open.
 
 ```bash
 # Archery range: cloth, wood, brick, arrows, GI, outdoor doorway
-cargo run -p rheo-dzog-render --profile fast --example demo3d
-cargo run -p rheo-dzog-render --profile fast --example demo3d -- --bench
-cargo run -p rheo-dzog-render --profile fast --example demo3d -- --outdoor
+cargo run -p dzog-play --profile fast --bin demo3d
+cargo run -p dzog-play --profile fast --bin demo3d -- --bench
+cargo run -p dzog-play --profile fast --bin demo3d -- --outdoor
 
 # Breakout: Bevy window over the same field renderer
 cargo run -p dzog-play --profile fast --bin rheo-breakout

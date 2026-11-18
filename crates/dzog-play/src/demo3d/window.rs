@@ -10,7 +10,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{CursorGrabMode, Window, WindowId};
 
-use crate::scene::Scene;
+use super::scene::Scene;
 use rheo_dzog_render::room::RoomRenderer;
 
 const DT: f64 = 1.0 / 120.0;
@@ -128,10 +128,10 @@ impl WindowState {
             &device,
             &queue,
             format,
-            crate::scene::GI_DIMS,
+            super::scene::GI_DIMS,
             scene.optics.dims,
-            crate::scene::SCATTER_DIMS,
-            crate::scene::LOCAL_SCATTER_DIMS,
+            super::scene::SCATTER_DIMS,
+            super::scene::LOCAL_SCATTER_DIMS,
         )?;
         Ok(Self {
             renderer,
@@ -170,7 +170,7 @@ impl WindowState {
         while self.accumulator >= DT {
             let forward = f32::from(self.keys.forward) - f32::from(self.keys.back);
             let strafe = f32::from(self.keys.right) - f32::from(self.keys.left);
-            crate::scene::move_camera(&mut self.scene.camera, forward, strafe, 4.0, DT as f32);
+            super::scene::move_camera(&mut self.scene.camera, forward, strafe, 4.0, DT as f32);
             if let Err(error) = self.scene.step(DT as f32) {
                 eprintln!("demo3d step: {error}");
             }

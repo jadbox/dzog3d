@@ -2562,10 +2562,12 @@ version = "0.2.0"
 dependencies = [
  "bevy",
  "image",
+ "libc",
  "pollster",
  "rheo-dzog",
  "rheo-dzog-render",
  "wgpu",
+ "winit",
 ]
 
 [[package]]
@@ -5376,7 +5378,6 @@ dependencies = [
  "pollster",
  "rheo-dzog",
  "wgpu",
- "winit",
 ]
 
 [[package]]

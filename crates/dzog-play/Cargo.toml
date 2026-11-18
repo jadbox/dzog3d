@@ -11,6 +11,10 @@ description = "Bevy player binaries for the Dzog field renderer"
 name = "rheo-breakout"
 path = "src/bin/breakout.rs"
 
+[[bin]]
+name = "demo3d"
+path = "src/bin/demo3d.rs"
+
 [dependencies]
 rheo-dzog = { path = "../rheo-dzog" }
 rheo-dzog-render = { path = "../rheo-dzog-render" }
@@ -18,3 +22,5 @@ bevy.workspace = true
 wgpu.workspace = true
 pollster.workspace = true
 image.workspace = true
+winit.workspace = true
+libc = "0.2"

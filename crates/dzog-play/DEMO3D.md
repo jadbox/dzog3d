@@ -2,8 +2,9 @@
 
 A first-person GPU ray-cast range that exercises the native engine layers:
 
-- `rheo-dzog::sheet`: the hanging cloth field, holes, global impulse with a
-  taut pinned top, and settling.
+- `rheo-dzog::shell`: the hanging cloth is a 3D thin shell on the one
+  `FieldProjections`/`SimClock`; its intact triangles publish as a dynamic
+  mesh section, and an arrow tears it through the shared material law.
 - `rheo-dzog::gi`: CPU probe reference and spot-light relation. The renderer
   recomputes the GI probe field per frame from the same structural/optical/spot
   transport; `gi::flicker` drives the slow deterministic lamp variation.
@@ -52,13 +53,13 @@ rear Z aperture; `--outdoor` is a camera preset, `--film` records, and
 out/demo3d.sh
 
 # direct
-cargo run -p rheo-dzog-render --profile fast --example demo3d
+cargo run -p dzog-play --profile fast --bin demo3d
 
 # automated; writes out/demo3d_bot.png
-cargo run -p rheo-dzog-render --profile fast --example demo3d -- --bot
+cargo run -p dzog-play --profile fast --bin demo3d -- --bot
 
 # 1080p frame-time bench; prints mean and p95
-cargo run -p rheo-dzog-render --profile fast --example demo3d -- --bench
+cargo run -p dzog-play --profile fast --bin demo3d -- --bench
 
 # 32-emitter scale probe (16/32 charts active, stale labels)
 cargo run -p rheo-dzog-render --profile fast --example scale32
@@ -67,17 +68,17 @@ cargo run -p rheo-dzog-render --profile fast --example scale32
 cargo run -p rheo-dzog-render --profile fast --example chart_overlap
 
 # outdoor doorway showcase: sky/sun, 1 km near/far terrain, page labels
-cargo run -p rheo-dzog-render --profile fast --example demo3d -- --outdoor
+cargo run -p dzog-play --profile fast --bin demo3d -- --outdoor
 
 # 4 km tech-demo film: dense and sparse page LOD, near/far terrain, GI/scatter
-cargo run -p rheo-dzog-render --profile fast --example demo3d -- --film
-cargo run -p rheo-dzog-render --profile fast --example demo3d -- --film --sparse
+cargo run -p dzog-play --profile fast --bin demo3d -- --film
+cargo run -p dzog-play --profile fast --bin demo3d -- --film --sparse
 
 # 4 km horizon + high-resolution reference
-cargo run -p rheo-dzog-render --profile fast --example demo3d -- --horizon
+cargo run -p dzog-play --profile fast --bin demo3d -- --horizon
 
 # interactive doorway: O teleports to the terrace, I back, T toggles the door
-cargo run -p rheo-dzog-render --profile fast --example demo3d
+cargo run -p dzog-play --profile fast --bin demo3d
 
 # 4-room / 3-portal one-field support and aperture gate
 cargo run -p rheo-dzog-render --profile fast --example portal_chain

@@ -1,11 +1,11 @@
 //! dzog demo3d: a small archery range with field-based cloth and GI probes.
 //!
-//! Windowed: `cargo run -p rheo-dzog-render --example demo3d`
-//! Headless: `cargo run -p rheo-dzog-render --example demo3d -- --bot`
+//! Windowed: `cargo run -p dzog-play --bin demo3d`
+//! Headless: `cargo run -p dzog-play --bin demo3d -- --bot`
 //! Sparse GI: add `--sparse` to either headless mode.
-//! Outdoor doorway: `cargo run ... --example demo3d -- --outdoor`.
-//! Doorway film: `cargo run ... --example demo3d -- --film`.
-//! 4 km horizon reference: `cargo run ... --example demo3d -- --horizon`.
+//! Outdoor doorway: `cargo run -p dzog-play --bin demo3d -- --outdoor`.
+//! Doorway film: `cargo run -p dzog-play --bin demo3d -- --film`.
+//! 4 km horizon reference: `cargo run -p dzog-play --bin demo3d -- --horizon`.
 
 mod scene;
 mod window;
@@ -15,12 +15,16 @@ use std::time::Instant;
 
 use rheo_dzog_render::field_scene::{FieldView, ViewSet};
 use rheo_dzog_render::room::{
-    GI_MAX_BOUNCES, PagePixel, RoomCamera, RoomRenderer, RoomScene, decode_provenance,
+    GI_MAX_BOUNCES, RoomCamera, RoomScene,
     field_chart_order, gi_bounce_count,
 };
-use scene::{GI_DIMS, LOCAL_SCATTER_DIMS, SCATTER_DIMS, Scene};
+use self::scene::{GI_DIMS, LOCAL_SCATTER_DIMS, SCATTER_DIMS, Scene};
+use crate::render::{
+    headless_device, new_renderer, optical_difference, page_pixel_counts, read_provenance,
+    render_image,
+};
 
-fn main() -> ExitCode {
+pub fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let sparse = args.iter().any(|arg| arg == "--sparse");
     if args.iter().any(|arg| arg == "--bench") {
@@ -92,59 +96,6 @@ fn main() -> ExitCode {
             eprintln!("demo3d: {error}");
             ExitCode::from(2)
         }
-    }
-}
-
-fn headless_device() -> Result<(wgpu::Device, wgpu::Queue), String> {
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-        power_preference: wgpu::PowerPreference::HighPerformance,
-        compatible_surface: None,
-        force_fallback_adapter: false,
-        apply_limit_buckets: false,
-    }))
-    .map_err(|error| format!("no GPU adapter: {error}"))?;
-    pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-        label: Some("demo3d bot"),
-        required_features: wgpu::Features::empty(),
-        required_limits: wgpu::Limits::default(),
-        experimental_features: wgpu::ExperimentalFeatures::disabled(),
-        memory_hints: wgpu::MemoryHints::Performance,
-        trace: wgpu::Trace::Off,
-    }))
-    .map_err(|error| format!("no GPU device: {error}"))
-}
-
-fn new_renderer(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    sparse: bool,
-    gi_dims: [usize; 3],
-    optics_dims: [usize; 3],
-    scatter_dims: [usize; 3],
-    local_dims: [usize; 3],
-) -> Result<RoomRenderer, String> {
-    let format = wgpu::TextureFormat::Rgba8UnormSrgb;
-    if sparse {
-        RoomRenderer::new_sparse(
-            device,
-            queue,
-            format,
-            gi_dims,
-            optics_dims,
-            scatter_dims,
-            local_dims,
-        )
-    } else {
-        RoomRenderer::new(
-            device,
-            queue,
-            format,
-            gi_dims,
-            optics_dims,
-            scatter_dims,
-            local_dims,
-        )
     }
 }
 
@@ -236,7 +187,7 @@ fn run_cloth(sparse: bool) -> Result<(), String> {
         "demo3d cloth: hits {} failed {} tris {} |z| {:.4} |v| {:.4} gen {} png {png} mp4 {output}",
         scene.cloth_hits,
         cloth.failed_links(),
-        cloth.surface_triangles().len(),
+        cloth.surface_tris().len(),
         cloth.max_displacement(2),
         cloth.max_speed(1.0 / 120.0),
         scene.projections.clock.step,
@@ -352,7 +303,7 @@ fn run_bench(sparse: bool) -> Result<(), String> {
             "shell: samples {} failed {} tris {} |z| {:.4} max |v| {:.4}",
             cloth.positions.len(),
             cloth.failed_links(),
-            cloth.surface_triangles().len(),
+            cloth.surface_tris().len(),
             cloth.max_displacement(2),
             cloth.max_speed(1.0 / 120.0),
         );
@@ -1484,198 +1435,3 @@ fn run_bot(sparse: bool) -> Result<(), String> {
     Ok(())
 }
 
-fn render_image(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    renderer: &mut RoomRenderer,
-    scene: &RoomScene,
-    width: u32,
-    height: u32,
-) -> Result<Vec<u8>, String> {
-    let format = renderer.format();
-    let texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("demo3d output"),
-        size: wgpu::Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-        view_formats: &[],
-    });
-    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-    renderer.render(device, queue, &view, width, height, scene)?;
-
-    let padded = (width * 4).div_ceil(256) * 256;
-    let readback = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("demo3d readback"),
-        size: u64::from(padded * height),
-        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-        mapped_at_creation: false,
-    });
-    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-        label: Some("demo3d copy"),
-    });
-    encoder.copy_texture_to_buffer(
-        wgpu::TexelCopyTextureInfo {
-            texture: &texture,
-            mip_level: 0,
-            origin: wgpu::Origin3d::ZERO,
-            aspect: wgpu::TextureAspect::All,
-        },
-        wgpu::TexelCopyBufferInfo {
-            buffer: &readback,
-            layout: wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(padded),
-                rows_per_image: Some(height),
-            },
-        },
-        wgpu::Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
-        },
-    );
-    queue.submit(Some(encoder.finish()));
-    let slice = readback.slice(..);
-    slice.map_async(wgpu::MapMode::Read, |_| {});
-    device
-        .poll(wgpu::PollType::wait_indefinitely())
-        .map_err(|error| format!("GPU poll failed: {error}"))?;
-    let mapped = slice
-        .get_mapped_range()
-        .map_err(|error| format!("GPU map failed: {error}"))?;
-    let mut rgba = Vec::with_capacity((width * height * 4) as usize);
-    for row in 0..height as usize {
-        let start = row * padded as usize;
-        rgba.extend_from_slice(&mapped[start..start + (width * 4) as usize]);
-    }
-    drop(mapped);
-    readback.unmap();
-    Ok(rgba)
-}
-
-fn read_rgba8uint(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    texture: &wgpu::Texture,
-    label: &str,
-    width: u32,
-    height: u32,
-) -> Result<Vec<[u8; 4]>, String> {
-    let padded = (width * 4).div_ceil(256) * 256;
-    let readback = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some(label),
-        size: u64::from(padded * height),
-        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-        mapped_at_creation: false,
-    });
-    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-        label: Some("demo3d provenance copy"),
-    });
-    encoder.copy_texture_to_buffer(
-        wgpu::TexelCopyTextureInfo {
-            texture,
-            mip_level: 0,
-            origin: wgpu::Origin3d::ZERO,
-            aspect: wgpu::TextureAspect::All,
-        },
-        wgpu::TexelCopyBufferInfo {
-            buffer: &readback,
-            layout: wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(padded),
-                rows_per_image: Some(height),
-            },
-        },
-        wgpu::Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
-        },
-    );
-    queue.submit(Some(encoder.finish()));
-    let slice = readback.slice(..);
-    slice.map_async(wgpu::MapMode::Read, |_| {});
-    device
-        .poll(wgpu::PollType::wait_indefinitely())
-        .map_err(|error| format!("GPU poll failed: {error}"))?;
-    let mapped = slice
-        .get_mapped_range()
-        .map_err(|error| format!("GPU map failed: {error}"))?;
-    let mut bits = Vec::with_capacity((width * height) as usize);
-    for row in 0..height as usize {
-        let start = row * padded as usize;
-        for pixel in mapped[start..start + (width * 4) as usize]
-            .as_chunks::<4>()
-            .0
-        {
-            bits.push([pixel[0], pixel[1], pixel[2], pixel[3]]);
-        }
-    }
-    drop(mapped);
-    readback.unmap();
-    Ok(bits)
-}
-
-fn read_provenance(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    renderer: &RoomRenderer,
-    width: u32,
-    height: u32,
-) -> Result<Vec<[u8; 4]>, String> {
-    let texture = renderer
-        .provenance_texture()
-        .ok_or_else(|| "provenance target missing".to_string())?;
-    read_rgba8uint(
-        device,
-        queue,
-        texture,
-        "demo3d provenance readback",
-        width,
-        height,
-    )
-}
-
-fn page_pixel_counts(bits: &[[u8; 4]]) -> [usize; 5] {
-    let mut counts = [0usize; 5];
-    for bit in bits {
-        let index = match decode_provenance(*bit, false).page {
-            Some(PagePixel::Resident) => 0,
-            Some(PagePixel::Stale) => 1,
-            Some(PagePixel::Unknown) => 2,
-            Some(PagePixel::Base) => 3,
-            Some(PagePixel::Outside) | None => 4,
-        };
-        counts[index] += 1;
-    }
-    counts
-}
-
-fn optical_difference(a: &[u8], b: &[u8]) -> (usize, usize) {
-    let mut changed = 0;
-    let mut chroma = 0;
-    for (left, right) in a.as_chunks::<4>().0.iter().zip(b.as_chunks::<4>().0.iter()) {
-        let delta = [
-            i32::from(left[0]) - i32::from(right[0]),
-            i32::from(left[1]) - i32::from(right[1]),
-            i32::from(left[2]) - i32::from(right[2]),
-        ];
-        let magnitude = delta[0].abs().max(delta[1].abs()).max(delta[2].abs());
-        if magnitude > 6 {
-            changed += 1;
-        }
-        let max = delta[0].max(delta[1]).max(delta[2]);
-        let min = delta[0].min(delta[1]).min(delta[2]);
-        if max - min > 6 {
-            chroma += 1;
-        }
-    }
-    (changed, chroma)
-}
