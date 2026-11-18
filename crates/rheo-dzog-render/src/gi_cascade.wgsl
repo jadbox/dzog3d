@@ -63,7 +63,9 @@ fn gi_cascade(@builtin(global_invocation_id) id: vec3<u32>) {
     let gather = center * 0.55 + (sum / max(weight, 1.0)) * 0.45;
     // A(x) is the local diffuse form, not a global constant. The pass count
     // uses the maximum albedo, so the energy bound still holds everywhere.
-    let albedo = clamp(textureLoad(albedo_tex, id, 0).r, 0.0, 1.0);
+    // A(x) is a per-channel boundary form: a red wall returns red, not a
+    // scalar brightness. The operator stays diagonal in RGB.
+    let albedo = clamp(textureLoad(albedo_tex, id, 0).rgb, vec3<f32>(0.0), vec3<f32>(1.0));
     let next = direct_rgb + albedo * gather;
     textureStore(
         output,
@@ -127,7 +129,11 @@ fn gi_cascade_sparse(
         }
     }
     let gather = center * 0.55 + (sum / max(weight, 1.0)) * 0.45;
-    let albedo = clamp(textureLoad(albedo_tex, sparse_atlas_coord(slot, local), 0).r, 0.0, 1.0);
+    let albedo = clamp(
+        textureLoad(albedo_tex, sparse_atlas_coord(slot, local), 0).rgb,
+        vec3<f32>(0.0),
+        vec3<f32>(1.0),
+    );
     let next = direct_rgb + albedo * gather;
     textureStore(
         output,

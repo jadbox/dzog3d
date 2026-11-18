@@ -255,6 +255,9 @@ fn main() -> Result<(), String> {
     let mut ref_skipped = 0usize;
     let mut ref_saturated = 0usize;
     let mut ref_mean = 0.0f64;
+    let mut chroma_sum = 0.0f64;
+    let mut grey_chroma = 0.0f64;
+    let mut chroma_count = 0usize;
     let center = scene.camera.position;
     let dims = readback.dims;
     let extent = [
@@ -313,6 +316,20 @@ fn main() -> Result<(), String> {
                 ref_max = ref_max.max(error);
                 ref_mean += ref_luma as f64;
                 ref_count += 1;
+                // Form, not magnitude: normalized channel ratios. A grey
+                // runtime has 1:1:1 ratios and cannot match a coloured field.
+                if field_luma > 0.05 && ref_luma > 0.05 {
+                    for axis in 0..3 {
+                        let reference_ratio =
+                            f64::from(reference[axis]) / f64::from(ref_luma);
+                        chroma_sum +=
+                            (f64::from(field[axis]) / f64::from(field_luma) - reference_ratio)
+                                .abs();
+                        // What a neutral (1:1:1) runtime would score.
+                        grey_chroma += (reference_ratio - 1.0).abs();
+                    }
+                    chroma_count += 3;
+                }
             }
         }
     }
@@ -557,7 +574,7 @@ fn main() -> Result<(), String> {
         .count() as f64
         / (WIDTH * HEIGHT) as f64;
     println!(
-        "combined_gate: tri {tri} surfels {surf} chunks {chunks} observed {obs} nodes {nodes} lm {lm} bytes {bytes} pages {res}/{pend}/{stale} bricks {active}/{total} probes_dropped {dropped} support {support} sparse_parity mean {mean:.4} max {max} >6 {changed} patch mean {patch_mean:.4} max {patch_max} >6 {patch_changed} dark {darkness:.4} caustic {caustic} gi_ref {gi_ref} gi_bounce {gi_bounce} albedo {albedo:.3} rebase_mean {rebase_mean:.4} rebase_max {rebase_max} rebase_px {rebase_px} gi_updates {gi_updates} gi_dirty {gi_dirty} png {out}",
+        "combined_gate: tri {tri} surfels {surf} chunks {chunks} observed {obs} nodes {nodes} lm {lm} bytes {bytes} pages {res}/{pend}/{stale} bricks {active}/{total} probes_dropped {dropped} support {support} sparse_parity mean {mean:.4} max {max} >6 {changed} patch mean {patch_mean:.4} max {patch_max} >6 {patch_changed} dark {darkness:.4} caustic {caustic} gi_ref {gi_ref} gi_chroma {gi_chroma} gi_bounce {gi_bounce} albedo {albedo:.3} rebase_mean {rebase_mean:.4} rebase_max {rebase_max} rebase_px {rebase_px} gi_updates {gi_updates} gi_dirty {gi_dirty} png {out}",
         tri = adapter.level.triangles.len(),
         surf = adapter.surfels.len(),
         chunks = chunk_count,
@@ -572,6 +589,15 @@ fn main() -> Result<(), String> {
         total = frame.field.brick_stats.total_bricks,
         dropped = frame.field.brick_stats.dropped_bricks,
         support = format!("{:?}", adapter.support_counts),
+        gi_chroma = if chroma_count > 0 {
+            format!(
+                "{:.4}/grey {:.4}",
+                chroma_sum / chroma_count as f64,
+                grey_chroma / chroma_count as f64
+            )
+        } else {
+            "none".into()
+        },
         caustic = caustic_error
             .map(|(mean, max)| format!("mean {mean:.4} max {max:.4}"))
             .unwrap_or_else(|| "none".into()),

@@ -1189,19 +1189,28 @@ projection, not a free label.
   own bounds and the same material/damage; fragments join the dynamic page.
   Gate: a cut across the banner separates two pieces that fall under the one
   gravity; provenance `Inferred`; p95; no scripted "fall apart" trigger.
-- **GI colour bleeding.** **Verified absent (2026-11-18):** `gi_direct_at`
-  accumulates `light.color.rgb` only (`room.wgsl`), and the bounce cascades
-  (`gi_coarse_cascade`, `field_gi_cascade`) diffuse that field with no
-  albedo term; `gi_albedo` is a scalar scale, so a red wall cannot tint a
-  white neighbour. Direct GI is chromatic (it inherits the light colour);
-  **bounced GI is not**. Add it as one channel relation in the same GI
-  strata (no second GI system): a bounce kernel that multiplies the gathered
-  previous field by the boundary's per-channel albedo, and RGB
-  `gi_albedo` in the chart. Gate: a reference patch fixture with a
-  saturated red emitter/wall and a white receiver measures per-channel bleed
-  in the correct direction, a grey control stays neutral, and the values
-  match a CPU reference; a no-bleed regression must fail; provenance labels
-  unchanged; p95 recorded.
+- **GI colour bleeding.** **First chromatic step landed (2026-11-18):**
+  the GI albedo volume is now **RGBA**, built from the observed boundary
+  form: each cell accumulates the area-weighted per-channel albedo of the
+  observed triangles whose centroid it contains, charts compose over that by
+  the partition of unity, and the grey `options.gi_albedo` is only the
+  no-geometry fallback. The cascade multiplies `A(x).rgb * G(L)` in both the
+  dense and sparse kernels (`gi_cascade.wgsl`); the operator stays diagonal
+  in RGB (Lambertian; no channel mixing, no new pass). `build_gi_albedo` is
+  hash-gated on observed geometry generation, so the 0.5 MB RGBA volume
+  rebuilds only on a scene change.
+  Evidence: unit test `gi_albedo_carries_the_observed_boundary_colour` (one
+  red triangle colours exactly one cell; the fallback stays neutral);
+  `combined_gate` now reports **`gi_chroma 0.0079`** (normalized per-channel
+  field vs. the CPU one-bounce reference) where a **neutral 1:1:1 runtime
+  scores 0.0516** — 6.5× closer. Breakout 1080p 12.8–14.1 ms;
+  demo3d outdoor 15.4–18.9 ms under a loaded session (load 5.8).
+  **Remaining:** charts still carry a scalar `gi_albedo` (grey local
+  sections), the field-chart cascade gain is scalar, and **emissive surfaces
+  are not GI sources** — the breakout ball is a `Sphere` with emission, not a
+  `RoomLight`, so its glow does not bleed; only the flash light (a real light)
+  does. Next: RGB charts + emissive-source radiance in the direct GI, then a
+  red-wall/white-floor fixture and the scalar-build negative control.
 
 ## 3. Recorded losers (standing)
 

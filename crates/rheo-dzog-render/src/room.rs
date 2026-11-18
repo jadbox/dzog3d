@@ -253,6 +253,7 @@ fn chart_edge_weight(uv: [f32; 3]) -> f32 {
 fn build_gi_albedo(
     charts: &[FieldChart],
     selected: &[usize],
+    observed: Option<&ObservedGeometry>,
     room_min: [f32; 3],
     room_max: [f32; 3],
     dims: [usize; 3],
@@ -263,7 +264,64 @@ fn build_gi_albedo(
         (room_max[1] - room_min[1]) / dims[1] as f32 * 0.5,
         (room_max[2] - room_min[2]) / dims[2] as f32 * 0.5,
     ];
-    let mut bytes = vec![0u8; dims[0] * dims[1] * dims[2]];
+    let cells = dims[0] * dims[1] * dims[2];
+    // The base form is the observed boundary's per-channel albedo, area
+    // weighted per cell. A grey constant cannot carry a red wall's bounce.
+    let mut observed_sum = vec![[0.0f32; 4]; cells];
+    if let Some(observed) = observed {
+        let scale = [
+            dims[0] as f32 / (room_max[0] - room_min[0]).max(1.0e-6),
+            dims[1] as f32 / (room_max[1] - room_min[1]).max(1.0e-6),
+            dims[2] as f32 / (room_max[2] - room_min[2]).max(1.0e-6),
+        ];
+        for triangle in observed.triangles.iter() {
+            let centroid = [
+                (triangle.p0[0] + triangle.p1[0] + triangle.p2[0]) / 3.0,
+                (triangle.p0[1] + triangle.p1[1] + triangle.p2[1]) / 3.0,
+                (triangle.p0[2] + triangle.p1[2] + triangle.p2[2]) / 3.0,
+            ];
+            let e1 = [
+                triangle.p1[0] - triangle.p0[0],
+                triangle.p1[1] - triangle.p0[1],
+                triangle.p1[2] - triangle.p0[2],
+            ];
+            let e2 = [
+                triangle.p2[0] - triangle.p0[0],
+                triangle.p2[1] - triangle.p0[1],
+                triangle.p2[2] - triangle.p0[2],
+            ];
+            let cross = [
+                e1[1] * e2[2] - e1[2] * e2[1],
+                e1[2] * e2[0] - e1[0] * e2[2],
+                e1[0] * e2[1] - e1[1] * e2[0],
+            ];
+            let area =
+                0.5 * (cross[0] * cross[0] + cross[1] * cross[1] + cross[2] * cross[2]).sqrt();
+            if area <= 1.0e-9 {
+                continue;
+            }
+            let mut cell = [0usize; 3];
+            let mut inside = true;
+            for axis in 0..3 {
+                let value = (centroid[axis] - room_min[axis]) * scale[axis];
+                if !value.is_finite() || value < 0.0 || value >= dims[axis] as f32 {
+                    inside = false;
+                    break;
+                }
+                cell[axis] = value as usize;
+            }
+            if !inside {
+                continue;
+            }
+            let index = (cell[2] * dims[1] + cell[1]) * dims[0] + cell[0];
+            let slot = &mut observed_sum[index];
+            for axis in 0..3 {
+                slot[axis] += triangle.albedo[axis].clamp(0.0, 1.0) * area;
+            }
+            slot[3] += area;
+        }
+    }
+    let mut bytes = vec![0u8; cells * 4];
     for z in 0..dims[2] {
         for y in 0..dims[1] {
             for x in 0..dims[0] {
@@ -286,13 +344,25 @@ fn build_gi_albedo(
                         weight_sum += weight;
                     }
                 }
+                let index = (z * dims[1] + y) * dims[0] + x;
+                let observed = &observed_sum[index];
                 let albedo = if weight_sum > 0.0 {
-                    sum / weight_sum
+                    let value = (sum / weight_sum).clamp(0.0, 1.0);
+                    [value; 3]
+                } else if observed[3] > 0.0 {
+                    [
+                        (observed[0] / observed[3]).clamp(0.0, 1.0),
+                        (observed[1] / observed[3]).clamp(0.0, 1.0),
+                        (observed[2] / observed[3]).clamp(0.0, 1.0),
+                    ]
                 } else {
-                    fallback
+                    [fallback.clamp(0.0, 1.0); 3]
                 };
-                bytes[(z * dims[1] + y) * dims[0] + x] =
-                    (albedo.clamp(0.0, 1.0) * 255.0).round() as u8;
+                let base = index * 4;
+                for axis in 0..3 {
+                    bytes[base + axis] = (albedo[axis] * 255.0).round() as u8;
+                }
+                bytes[base + 3] = 255;
             }
         }
     }
@@ -452,7 +522,7 @@ pub fn build_gi_brick_index(table: &[[u32; 3]], dims: [usize; 3]) -> ([usize; 3]
 /// Compact the dense GI albedo into the active-brick atlas. Inactive cells in a
 /// brick are zero; the index never addresses them.
 pub fn compact_gi_albedo(dense: &[u8], table: &[[u32; 3]], dims: [usize; 3]) -> Vec<u8> {
-    let mut atlas = vec![0u8; GI_ATLAS_DIMS.iter().product::<usize>()];
+    let mut atlas = vec![0u8; GI_ATLAS_DIMS.iter().product::<usize>() * 4];
     for (slot, brick) in table.iter().enumerate() {
         let s = slot;
         let sx = s % GI_ATLAS_SLOTS[0];
@@ -464,15 +534,22 @@ pub fn compact_gi_albedo(dense: &[u8], table: &[[u32; 3]], dims: [usize; 3]) -> 
                     let gx = brick[0] as usize * GI_BRICK_DIMS[0] + x;
                     let gy = brick[1] as usize * GI_BRICK_DIMS[1] + y;
                     let gz = brick[2] as usize * GI_BRICK_DIMS[2] + z;
-                    let value = if gx < dims[0] && gy < dims[1] && gz < dims[2] {
-                        dense[(gz * dims[1] + gy) * dims[0] + gx]
+                    let source = if gx < dims[0] && gy < dims[1] && gz < dims[2] {
+                        (gz * dims[1] + gy) * dims[0] + gx
                     } else {
-                        0
+                        usize::MAX
                     };
                     let ax = sx * GI_BRICK_DIMS[0] + x;
                     let ay = sy * GI_BRICK_DIMS[1] + y;
                     let az = sz * GI_BRICK_DIMS[2] + z;
-                    atlas[(az * GI_ATLAS_DIMS[1] + ay) * GI_ATLAS_DIMS[0] + ax] = value;
+                    let target = ((az * GI_ATLAS_DIMS[1] + ay) * GI_ATLAS_DIMS[0] + ax) * 4;
+                    for axis in 0..4 {
+                        atlas[target + axis] = if source == usize::MAX {
+                            0
+                        } else {
+                            dense[source * 4 + axis]
+                        };
+                    }
                 }
             }
         }
@@ -3615,7 +3692,7 @@ impl RoomRenderer {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D3,
-            format: wgpu::TextureFormat::R8Unorm,
+            format: wgpu::TextureFormat::Rgba8Unorm,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
@@ -5403,6 +5480,10 @@ impl RoomRenderer {
             hash_mix(&mut gi_albedo_hash, value as u64);
         }
         hash_f32(&mut gi_albedo_hash, gi_albedo_value);
+        if let Some(observed) = &scene.observed {
+            hash_mix(&mut gi_albedo_hash, observed.geometry_generation);
+            hash_mix(&mut gi_albedo_hash, observed.generation);
+        }
         for index in &selected {
             if let Some(chart) = scene.field_charts.get(*index) {
                 hash_mix(&mut gi_albedo_hash, *index as u64);
@@ -5412,10 +5493,13 @@ impl RoomRenderer {
                 hash_f32(&mut gi_albedo_hash, chart.gi_albedo);
             }
         }
-        if gi_albedo_hash != self.gi_albedo_hash || self.gi_albedo_cache.len() != self.gi_dims.iter().product::<usize>() {
+        if gi_albedo_hash != self.gi_albedo_hash
+            || self.gi_albedo_cache.len() != self.gi_dims.iter().product::<usize>() * 4
+        {
             self.gi_albedo_cache = build_gi_albedo(
                 &scene.field_charts,
                 &selected,
+                scene.observed.as_ref(),
                 scene.room_min,
                 scene.room_max,
                 self.gi_dims,
@@ -5494,7 +5578,7 @@ impl RoomRenderer {
             &albedo_bytes,
             wgpu::TexelCopyBufferLayout {
                 offset: 0,
-                bytes_per_row: Some(self.gi_copy_dims[0] as u32),
+                bytes_per_row: Some(self.gi_copy_dims[0] as u32 * 4),
                 rows_per_image: Some(self.gi_copy_dims[1] as u32),
             },
             wgpu::Extent3d {
@@ -8053,11 +8137,11 @@ mod gi_tests {
             aperture: true,
         });
         let (table, _) = build_gi_brick_table(&support, dims);
-        let dense: Vec<u8> = (0..dims.iter().product::<usize>())
-            .map(|index| (index % 251) as u8)
+        let dense: Vec<u8> = (0..dims.iter().product::<usize>() * 4)
+            .map(|index| ((index / 4) % 251) as u8)
             .collect();
         let atlas = compact_gi_albedo(&dense, &table, dims);
-        assert_eq!(atlas.len(), GI_ATLAS_DIMS.iter().product::<usize>());
+        assert_eq!(atlas.len(), GI_ATLAS_DIMS.iter().product::<usize>() * 4);
         for (slot, brick) in table.iter().enumerate() {
             let sx = slot % GI_ATLAS_SLOTS[0];
             let sy = (slot / GI_ATLAS_SLOTS[0]) % GI_ATLAS_SLOTS[1];
@@ -8068,19 +8152,23 @@ mod gi_tests {
                         let gx = brick[0] as usize * GI_BRICK_DIMS[0] + x;
                         let gy = brick[1] as usize * GI_BRICK_DIMS[1] + y;
                         let gz = brick[2] as usize * GI_BRICK_DIMS[2] + z;
-                        let expected = if gx < dims[0] && gy < dims[1] && gz < dims[2] {
-                            dense[(gz * dims[1] + gy) * dims[0] + gx]
+                        let source = if gx < dims[0] && gy < dims[1] && gz < dims[2] {
+                            Some(((gz * dims[1] + gy) * dims[0] + gx) * 4)
                         } else {
-                            0
+                            None
                         };
                         let ax = sx * GI_BRICK_DIMS[0] + x;
                         let ay = sy * GI_BRICK_DIMS[1] + y;
                         let az = sz * GI_BRICK_DIMS[2] + z;
-                        assert_eq!(
-                            atlas[(az * GI_ATLAS_DIMS[1] + ay) * GI_ATLAS_DIMS[0] + ax],
-                            expected,
-                            "brick {brick:?} slot {slot} local {x},{y},{z}"
-                        );
+                        let target =
+                            ((az * GI_ATLAS_DIMS[1] + ay) * GI_ATLAS_DIMS[0] + ax) * 4;
+                        for axis in 0..4 {
+                            assert_eq!(
+                                atlas[target + axis],
+                                source.map_or(0, |index| dense[index + axis]),
+                                "brick {brick:?} slot {slot} local {x},{y},{z}"
+                            );
+                        }
                     }
                 }
             }
@@ -8103,9 +8191,9 @@ mod gi_tests {
             MAX_GI_BRICKS
         );
         assert!(index.iter().all(|slot| *slot as usize <= MAX_GI_BRICKS));
-        let dense = vec![1u8; dims.iter().product::<usize>()];
+        let dense = vec![1u8; dims.iter().product::<usize>() * 4];
         let atlas = compact_gi_albedo(&dense, resident, dims);
-        assert_eq!(atlas.len(), GI_ATLAS_DIMS.iter().product::<usize>());
+        assert_eq!(atlas.len(), GI_ATLAS_DIMS.iter().product::<usize>() * 4);
     }
 
     #[test]
@@ -8287,12 +8375,13 @@ mod gi_tests {
         let bytes = build_gi_albedo(
             &charts,
             &[0],
+            None,
             [-2.0, 0.0, -2.0],
             [6.0, 4.0, 6.0],
             [4, 4, 4],
             0.3,
         );
-        let cell = |x: usize, y: usize, z: usize| bytes[(z * 4 + y) * 4 + x];
+        let cell = |x: usize, y: usize, z: usize| bytes[((z * 4 + y) * 4 + x) * 4];
         assert!((f32::from(cell(1, 1, 1)) / 255.0 - 0.9).abs() < 0.01);
         assert!((f32::from(cell(3, 3, 3)) / 255.0 - 0.3).abs() < 0.01);
     }
@@ -8315,12 +8404,13 @@ mod gi_tests {
         let bytes = build_gi_albedo(
             &[chart],
             &[0],
+            None,
             [-2.0, 0.0, -2.0],
             [2.0, 2.0, 2.0],
             [4, 4, 4],
             0.3,
         );
-        let cell = |x: usize, y: usize, z: usize| bytes[(z * 4 + y) * 4 + x];
+        let cell = |x: usize, y: usize, z: usize| bytes[((z * 4 + y) * 4 + x) * 4];
         // z cell 2 is centred at +0.5, within half a cell of the section plane.
         assert!((f32::from(cell(2, 2, 2)) / 255.0 - 0.9).abs() < 0.01);
         assert!((f32::from(cell(2, 2, 0)) / 255.0 - 0.3).abs() < 0.01);
@@ -8453,5 +8543,68 @@ mod gi_readback_tests {
             brick_index: vec![0],
         };
         assert!(readback.probe([0, 0, 0]).is_none());
+    }
+
+    #[test]
+    fn gi_albedo_carries_the_observed_boundary_colour() {
+        // One red triangle in the centre cell, a grey fallback elsewhere.
+        let triangle = ObservedTriangle {
+            p0: [-1.0, 0.0, -1.0, 0.0],
+            p1: [1.0, 0.0, -1.0, 0.0],
+            p2: [0.0, 0.0, 1.0, 0.0],
+            normal: [0.0, 1.0, 0.0, 0.0],
+            albedo: [0.9, 0.05, 0.05, 0.0],
+            uv0: [0.0; 4],
+            uv1: [0.0; 4],
+            uv2: [0.0; 4],
+            corner_normals: [[0.0; 4]; 3],
+        };
+        let observed = ObservedGeometry {
+            triangles: std::sync::Arc::new(vec![triangle]),
+            nodes: std::sync::Arc::new(Vec::new()),
+            lightmaps: std::sync::Arc::new(Vec::new()),
+            caustic: std::sync::Arc::new(Vec::new()),
+            page_roots: Vec::new(),
+            page_tri_base: Vec::new(),
+            page_tri_count: Vec::new(),
+            page_resident: Vec::new(),
+            base_page: false,
+            generation: 0,
+            geometry_generation: 1,
+            textures: std::sync::Arc::new(Vec::new()),
+            texture_hash: 0,
+            material_textures: std::sync::Arc::new(Vec::new()),
+            synthetic: std::sync::Arc::new(Vec::new()),
+        };
+        let dims = [2, 1, 2];
+        let volume = build_gi_albedo(
+            &[],
+            &[],
+            Some(&observed),
+            [-2.0, -1.0, -2.0],
+            [2.0, 1.0, 2.0],
+            dims,
+            0.5,
+        );
+        assert_eq!(volume.len(), dims[0] * dims[1] * dims[2] * 4);
+        let mut red_cells = 0;
+        let mut grey_cells = 0;
+        for index in 0..(dims[0] * dims[1] * dims[2]) {
+            let [r, g, b, a] = [
+                volume[index * 4],
+                volume[index * 4 + 1],
+                volume[index * 4 + 2],
+                volume[index * 4 + 3],
+            ];
+            assert_eq!(a, 255);
+            if r > g + 40 && r > b + 40 {
+                red_cells += 1;
+            }
+            if r == g && g == b {
+                grey_cells += 1;
+            }
+        }
+        assert_eq!(red_cells, 1, "the red boundary must colour its cell");
+        assert_eq!(grey_cells, 3, "the fallback stays neutral");
     }
 }
