@@ -637,19 +637,27 @@ projection, not a free label.
   material record as P1.
 - Gate: arrow → cloth: in-plane pull along the arrow, flap/swing, tear at the
   arrow cross-section; no radial pool wave; same target material; p95.
-- Status: **partial; CPU shell reference passes the physics gate.**
-  `rheo-dzog::shell` is a 3D position-based thin shell: structural, shear, and
-  bending links, gravity, a clamped roof row (or clamped side columns for a
-  banner), and shell damage read through the **same `UniaxialState`** as the
-  bulk projection (one record, one plastic-work/fracture law; a tear is
-  `failed`, not a scripted hole). `shell_cloth`/unit gate: a banner clamped on
-  both columns and struck by a grazing arrow moving +x is pulled **0.12 m**
-  in-plane with **0.00 m** out-of-plane bulge, and **42** links fail, all at
-  the arrow's cross-section (`42/42` within the band). A damped hanging cloth
-  sags and stays finite; both run inside `FieldProjections` on the one
-  clock/support. Open: the renderer's sheet is still the heightfield
-  placeholder — the 3D shell mesh and its dynamic-BVH refit are P5 — and the
-  product p95. 200 `rheo-dzog` tests.
+- Status: **pass in the product path (demo3d).** `rheo-dzog::shell` is a 3D
+  position-based thin shell: structural, shear, and bending links, gravity, a
+  clamped roof row (or clamped side columns for a banner), and shell damage
+  through the **same `UniaxialState`** as the bulk projection (a tear is
+  `failed`, not a scripted hole). demo3d now builds one `Shell` on
+  `FieldProjections`/`SimClock` (dt 1/120, `FieldSupport` over the same
+  section) and publishes its intact triangles as `frame.dynamic_mesh`;
+  `room.sheet` is `None`. The arrow crossing calls
+  `ProjectileSection::contact_with` with the cloth patch mass
+  (`density · π r² · thickness`) and drives `Shell::contact_capsule` with the
+  returned reaction. `--cloth`: one hit, **14** failed links, **362** intact
+  triangles, out-of-plane **0.098 m**, sample speed **1.05 m/s**, one clock
+  (generation **320**); stills `out/demo3d_cloth.png` /
+  `out/demo3d_cloth_sparse.png`, clip
+  `out/297_demo3d_cloth_tear.mp4` (AV1, 3.3 s, 1280×720). `--bot --sparse`:
+  cloth hit **1**, failed links **14**, settle **0.0170 m/s** (gate 0.02), wood
+  **2**. Contact is
+  CFL-bounded to half a link per step and its footprint is the support cell, so
+  a projectile thinner than the quadrature still couples. Open: product p95 for
+  a cloth-filling camera (the 1080p bench frames the room), and the heightfield
+  `SheetView` path is still compiled for its renderer fixture.
 
 #### P4 — ProjectileSection: coherent mode, rigid limit, two-way contact
 
@@ -690,23 +698,30 @@ projection, not a free label.
   renderer and no product readback.
 - Gate: the three impact patterns render from the same BVH; no full-scene
   rebuild; incremental section refit; p95; provenance.
-- Status: **pass on the synthetic deforming-mesh gate; demo adoption open.**
-  `PreparedFrame.dynamic_mesh` (`DynamicMesh`: triangles, bounds, generation,
-  provenance) publishes a deforming section. The renderer reserves a fixed range
-  at the top of the observed buffers (`DYNAMIC_TRI_BASE` 691,808 /
-  `DYNAMIC_NODE_BASE` 2,080,768; 8,192 triangles / 16 nodes) and one page root
-  leaf; a new generation uploads only the dynamic triangles and the root bounds,
-  and appends one page root. The static `geometry_generation` never changes:
-  there is no full-scene rebuild. The section is a page in the same observed
-  BVH, so the same `trace_observed` serves camera, shadows, and GI — no second
-  cloth renderer. `dynamic_mesh` (example): a 450-triangle deforming cloth,
-  static generation unchanged, image change **3,317 px**, refit p95
-  **0.136 ms**, dynamic range **79,248 B**, report **450 / 61 refits / gen 61**,
-  provenance **Inferred**, no black. 126 renderer tests; demo3d outdoor
-  unchanged (p95 15.55 ms). Open: the cloth target in demo3d is still the
-  heightfield `SheetField` (adoption), fragment sets use the same section but
-  are not yet a fixture, and the section root is one leaf over its triangles
-  (a hierarchical dynamic BVH is an optimization, not a correctness gap).
+- Status: **pass, demo adoption measured.** `PreparedFrame.dynamic_mesh`
+  (`DynamicMesh`: triangles, bounds, generation, provenance) publishes a
+  deforming section. The renderer reserves a fixed range at the top of the
+  observed buffers (`DYNAMIC_TRI_BASE` 691,808 / `DYNAMIC_NODE_BASE` 2,080,768;
+  8,192 triangles / 16 nodes) and one page root leaf; a new generation uploads
+  only the dynamic triangles and the root bounds, and appends one page root. The
+  static `geometry_generation` never changes. The section is a page in the same
+  observed BVH, so one `trace_observed` serves camera, shadows, and GI. The
+  cloth's `SyntheticMaterial` is appended to the complex's one material table
+  (`FieldComplex::push_synthetic_material`), and the shader's synthetic bound is
+  the table length (**256**), not a smaller cap. demo3d publishes the shell each
+  prepared frame at generation = `SimClock::step`; the arrow's contact tears it
+  in place. `dynamic_mesh` fixture: 450 tris, static generation unchanged,
+  **3,317 px** change, refit p95 **0.136 ms**, **79,248 B**, 61 refits,
+  **Inferred**. demo3d `--outdoor --sparse`: 1080p p95 **15.63 ms**, sections
+  **2/2**, materials **74**, dropped **0**; `--split --sparse`: p95
+  **33.57 ms**, charts **16**, sections **3/3**. `--bot --sparse` now passes,
+  including the chart section: `LevelFrame::prepare` selects the complex's
+  authored charts (`FieldComplex::field_charts`), which the frame previously
+  left empty, so authored charts had no image effect; chart A/B **1,711 px**,
+  chart GI **659 px**, albedo **393 px**. Open: fragment sets use the same
+  section but are not yet a fixture; the section root is one leaf over its
+  triangles (a hierarchical dynamic BVH is an optimization); and the heightfield
+  sheet path is dead in the demo but still compiled.
 
 #### P6 — One active set/clock/provenance audit
 

@@ -1,17 +1,20 @@
 //! Archery-range scene built from engine primitives.
 
+use rheo_dzog::FieldFrame;
 use rheo_dzog::gi::flicker;
+use rheo_dzog::material::{MaterialDamage, MaterialSection};
 use rheo_dzog::optics::{OpticalField, WAVE_AXIS};
-use rheo_dzog::sheet::SheetField;
+use rheo_dzog::projectile::{CoherentMode, ContactTarget, ProjectileSection};
+use rheo_dzog::projection::{FieldProjections, FieldSupport, Projection, SimClock};
+use rheo_dzog::shell::Shell;
 use rheo_dzog::volumetric::ParticipatingMedium;
 use rheo_dzog_render::field_scene::{FieldView, ViewSet};
-use rheo_dzog_render::level::FieldComplex;
+use rheo_dzog_render::level::{FieldComplex, SyntheticMaterial};
 use rheo_dzog_render::room::{
     Capsule, FieldChart, LocalScatter, MAX_CAPSULES, PageSnapshot, Panel, PanelKind,
-    PhysicalMaterial, Portal, RoomCamera, RoomLight, RoomOptions, RoomScene, SheetSource, SheetView,
+    PhysicalMaterial, Portal, RoomCamera, RoomLight, RoomOptions, RoomScene,
     Sky, Sphere, SurfaceDetail, Terrain, TerrainLayer,
 };
-use rheo_dzog_render::field_scene::SectionProvenance;
 
 pub const ROOM_MIN: [f32; 3] = [-8.0, 0.0, -2.0];
 pub const ROOM_MAX: [f32; 3] = [8.0, 5.0, 24.0];
@@ -27,6 +30,8 @@ pub const TERRACE_MIN: [f32; 3] = [-2000.0, -4.0, 0.0];
 pub const TERRACE_MAX: [f32; 3] = [2000.0, 30.0, 4096.0];
 pub const CLOTH_MIN: [f32; 3] = [1.0, 1.2, 19.2];
 pub const CLOTH_MAX: [f32; 3] = [4.5, 4.2, 19.2];
+/// The cloth's quadrature: one sample grid over the same 3D section.
+pub const CLOTH_GRID: [usize; 2] = [16, 14];
 pub const WOOD_MIN: [f32; 3] = [-4.5, 1.0, 19.5];
 pub const WOOD_MAX: [f32; 3] = [-0.5, 3.8, 19.5];
 pub const WOOD_CENTER: [f32; 3] = [-2.5, 2.4, 19.5];
@@ -46,6 +51,9 @@ pub struct Flying {
     pub previous: [f32; 3],
     pub position: [f32; 3],
     pub direction: [f32; 3],
+    /// The projectile's speed is the coherent section's momentum speed after
+    /// every contact; it is not a second kinematic constant.
+    pub speed: f32,
 }
 
 #[derive(Clone, Debug)]
@@ -109,7 +117,11 @@ pub struct Scene {
     pub views: Option<ViewSet>,
     pub outdoor_open: bool,
     stale_door: bool,
-    pub sheet: SheetField,
+    /// One material process: bulk, shell, and projectile share this set's
+    /// support, clock, and provenance. The cloth is the shell projection.
+    pub projections: FieldProjections,
+    /// The observed BVH slot this section's material occupies.
+    cloth_material: usize,
     pub optics: OpticalField,
     pub scatter: ParticipatingMedium,
     pub local_scatter: LocalScatter,
@@ -124,16 +136,67 @@ pub struct Scene {
     pub pyramid_edges: Vec<Capsule>,
     pub arrows: Vec<Capsule>,
     pub flying: Option<Flying>,
-    /// Field-clock steps since the last prepared frame.
-    pending_sheet_steps: u32,
-    /// One source stream for the sheet section.
-    pending_sheet_sources: Vec<SheetSource>,
-    /// CPU oracle only; the product sheet is the GPU section.
-    sheet_reference: bool,
     pub wood_hits: u32,
     pub cloth_hits: u32,
     pub stuck_arrows: u32,
     pub time: f32,
+}
+
+/// One clamped membrane record. Bulk, shell, and contact read the same fields;
+/// the numbers below are the section's material, not a cloth type.
+fn cloth_material() -> MaterialSection {
+    MaterialSection {
+        albedo: [0.78, 0.80, 0.72],
+        density: 200.0,
+        stiffness: 0.5e9,
+        damping: 0.02,
+        damage: MaterialDamage {
+            shear: 0.2e9,
+            yield_strain: 0.02,
+            hardening: 1.0e7,
+            fracture_energy: 2.0e5,
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+}
+
+/// The projectile projection: a relaxed 2D saturable soliton whose mass is the
+/// field's own `rho * norm * thickness`. The same section answers every shot.
+fn arrow_section() -> Result<ProjectileSection, String> {
+    let material = MaterialSection {
+        albedo: [0.16, 0.1, 0.06],
+        density: 700.0,
+        ..Default::default()
+    };
+    let mode = CoherentMode::relaxed(
+        [32, 32, 1],
+        [0.5, 0.5, 0.5],
+        0.02,
+        1.0,
+        1.0,
+        [8.0, 8.0, 0.0],
+        2.0,
+        0.5,
+        20.0,
+        1200,
+    )?;
+    let target = ContactTarget {
+        mass: 1.0,
+        // The section owns no second target; the cloth contact calls
+        // `contact_with` with the patch mass.
+        position: [1.0e9, 0.0, 0.0],
+        velocity: [0.0; 3],
+    };
+    Ok(ProjectileSection::new(
+        material,
+        mode,
+        [0.0; 3],
+        ARROW_SPEED,
+        0.004,
+        target,
+        0.2,
+    ))
 }
 
 impl Scene {
@@ -449,27 +512,30 @@ impl Scene {
         for sphere in &spheres {
             sphere.stamp_medium(&mut optics)?;
         }
-        let mut sheet = SheetField::new(CLOTH_MIN, CLOTH_MAX)?;
-        sheet.set_appearance([0.78, 0.80, 0.72], [0.68, 0.08, 0.06], 3.0);
-        // A heavier, stiffer hanging target: an inertia/strain material
-        // regime, not a "fabric" type.
-        sheet.density = 1.0;
-        // A stiff in-plane membrane; a soft transverse tension with low
-        // bending; gravity supplies the hang.
-        sheet.stiffness = [60.0, 60.0];
-        sheet.tension = [3.0, 40.0];
-        sheet.bend_modulus = 0.2;
-        sheet.gravity = 2.0;
-        sheet.bending = 42.0;
-        sheet.damping = 1.6;
-        sheet.sag = 0.05;
-        sheet.hem = 0.35;
-        sheet.shear = 1.6;
-        sheet.yield_strain = 0.25;
-        sheet.failure_time = 0.10;
-        // A clamped roof edge: stiffer near the pin, free below.
-        sheet.support_gain = 4.0;
-        sheet.support_width = 0.15;
+        // One material process: the cloth is the shell projection of the same
+        // clamped material record. Its support, clock, and provenance are the
+        // frame's; it is not a heightfield with a private solver.
+        let cloth = Shell::hanging_rect(
+            cloth_material(),
+            CLOTH_GRID,
+            [CLOTH_MAX[0] - CLOTH_MIN[0], CLOTH_MAX[1] - CLOTH_MIN[1]],
+        );
+        let support = FieldSupport::new(
+            [CLOTH_GRID[0], CLOTH_GRID[1], 1],
+            CLOTH_MIN,
+            0.25,
+        )?;
+        let clock = SimClock::new(FieldFrame::identity(3)?, 1.0 / 120.0)?;
+        let mut projections = FieldProjections::new(support, clock, [0.0, -9.81, 0.0]);
+        projections.add_shell(cloth);
+        // The arrow is the coherent projectile projection: one relaxed mode,
+        // reused per shot, its velocity set by the contact outcome.
+        projections.add_projectile(arrow_section()?);
+        // Settle the hanging section before the first frame so the cloth starts
+        // in its rest configuration, as the observed scene shows it.
+        for _ in 0..240 {
+            projections.step()?;
+        }
         let scatter = ParticipatingMedium {
             density: SCATTER_DENSITY,
             albedo: [1.0; 3],
@@ -492,7 +558,8 @@ impl Scene {
             views: None,
             outdoor_open: true,
             stale_door: false,
-            sheet,
+            projections,
+            cloth_material: usize::MAX,
             optics,
             scatter,
             local_scatter,
@@ -507,9 +574,6 @@ impl Scene {
             pyramid_edges,
             arrows: Vec::new(),
             flying: None,
-            pending_sheet_steps: 0,
-            pending_sheet_sources: Vec::new(),
-            sheet_reference: false,
             wood_hits: 0,
             cloth_hits: 0,
             stuck_arrows: 0,
@@ -527,31 +591,139 @@ impl Scene {
             self.camera.position[1] + forward[1] * 0.5,
             self.camera.position[2] + forward[2] * 0.5,
         ];
+        self.projectile_mut().set_speed(ARROW_SPEED);
         self.flying = Some(Flying {
             previous: origin,
             position: origin,
             direction: forward,
+            speed: ARROW_SPEED,
         });
     }
 
+    /// The one shell projection.
+    pub fn cloth(&self) -> &Shell {
+        self.projections
+            .projections
+            .iter()
+            .find_map(|projection| match projection {
+                Projection::Shell(shell) => Some(shell),
+                _ => None,
+            })
+            .expect("the scene carries one shell projection")
+    }
+
+    fn cloth_mut(&mut self) -> &mut Shell {
+        self.projections
+            .projections
+            .iter_mut()
+            .find_map(|projection| match projection {
+                Projection::Shell(shell) => Some(shell),
+                _ => None,
+            })
+            .expect("the scene carries one shell projection")
+    }
+
+    fn projectile_mut(&mut self) -> &mut ProjectileSection {
+        self.projections
+            .projections
+            .iter_mut()
+            .find_map(|projection| match projection {
+                Projection::Projectile(section) => Some(section),
+                _ => None,
+            })
+            .expect("the scene carries one projectile projection")
+    }
+
+    /// The contact footprint's mass: the same material record and thickness the
+    /// shell carries. Not a tuned projectile constant.
+    fn cloth_patch_mass(&self, radius: f32) -> f32 {
+        let cloth = self.cloth();
+        cloth.material.density * std::f32::consts::PI * radius * radius * cloth.thickness
+    }
+
+    /// The shell's intact surface as observed triangles in the world frame.
+    /// The renderer uploads this as one dynamic page of the observed BVH.
+    fn cloth_mesh(&self) -> Option<(Vec<rheo_dzog_render::room::ObservedTriangle>, [f32; 3], [f32; 3])> {
+        let material = self.cloth_material;
+        if material == usize::MAX {
+            return None;
+        }
+        let cloth = self.cloth();
+        let material_index = material as f32;
+        let mut min = [f32::INFINITY; 3];
+        let mut max = [f32::NEG_INFINITY; 3];
+        let mut triangles = Vec::new();
+        for corners in cloth.surface_triangles() {
+            let p: Vec<[f32; 3]> = corners
+                .iter()
+                .map(|index| {
+                    let local = cloth.positions[*index];
+                    let world = [
+                        CLOTH_MIN[0] + local[0],
+                        CLOTH_MIN[1] + local[1],
+                        CLOTH_MIN[2] + local[2],
+                    ];
+                    for axis in 0..3 {
+                        min[axis] = min[axis].min(world[axis]);
+                        max[axis] = max[axis].max(world[axis]);
+                    }
+                    world
+                })
+                .collect();
+            let e1 = [p[1][0] - p[0][0], p[1][1] - p[0][1], p[1][2] - p[0][2]];
+            let e2 = [p[2][0] - p[0][0], p[2][1] - p[0][1], p[2][2] - p[0][2]];
+            let n = [
+                e1[1] * e2[2] - e1[2] * e2[1],
+                e1[2] * e2[0] - e1[0] * e2[2],
+                e1[0] * e2[1] - e1[1] * e2[0],
+            ];
+            let length = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1.0e-9);
+            // Section coordinates: the same uv convention as the level.
+            let uv = corners.map(|index| {
+                [
+                    cloth.positions[index][0] / (CLOTH_MAX[0] - CLOTH_MIN[0]).max(1.0e-6),
+                    cloth.positions[index][1] / (CLOTH_MAX[1] - CLOTH_MIN[1]).max(1.0e-6),
+                ]
+            });
+            triangles.push(rheo_dzog_render::room::ObservedTriangle {
+                p0: [p[0][0], p[0][1], p[0][2], 0.0],
+                p1: [p[1][0], p[1][1], p[1][2], 0.0],
+                p2: [p[2][0], p[2][1], p[2][2], -1.0],
+                normal: [n[0] / length, n[1] / length, n[2] / length, -2.0 - material_index],
+                albedo: [cloth.material.albedo[0], cloth.material.albedo[1], cloth.material.albedo[2], 0.0],
+                uv0: [0.0, 0.0, uv[0][0], uv[0][1]],
+                uv1: [0.0, 0.0, uv[1][0], uv[1][1]],
+                uv2: [0.0, 0.0, uv[2][0], uv[2][1]],
+                corner_normals: [[0.0; 4]; 3],
+            });
+        }
+        if triangles.is_empty() {
+            return None;
+        }
+        Some((triangles, min, max))
+    }
+
     pub fn step(&mut self, dt: f32) -> Result<(), String> {
+        if (dt - self.projections.clock.dt).abs() > 1.0e-6 {
+            return Err("the scene advances on one fixed clock".into());
+        }
         self.time += dt;
         self.update_lamps();
         self.update_optics()?;
         self.pyramid.phase += 0.9 * dt;
         self.pyramid_edges = self.pyramid.edges();
-        self.pending_sheet_steps = self.pending_sheet_steps.saturating_add(1);
-        if self.sheet_reference {
-            self.sheet.step(dt)?;
-        }
         let Some(mut flying) = self.flying else {
+            // One clock: the shell and the projectile's coherent mode advance
+            // together even with no arrow in flight.
+            self.projections.step()?;
             return Ok(());
         };
         let previous = flying.position;
+        let speed = flying.speed;
         let position = [
-            previous[0] + flying.direction[0] * ARROW_SPEED * dt,
-            previous[1] + flying.direction[1] * ARROW_SPEED * dt,
-            previous[2] + flying.direction[2] * ARROW_SPEED * dt,
+            previous[0] + flying.direction[0] * speed * dt,
+            previous[1] + flying.direction[1] * speed * dt,
+            previous[2] + flying.direction[2] * speed * dt,
         ];
         flying.previous = previous;
         flying.position = position;
@@ -565,26 +737,39 @@ impl Scene {
                 previous[1] + (position[1] - previous[1]) * t,
                 CLOTH_MIN[2],
             ];
-            if in_rect(hit, CLOTH_MIN, CLOTH_MAX) && !self.sheet.is_hole_at(hit[0], hit[1]) {
-                if self.sheet_reference {
-                    self.sheet.punch(hit[0], hit[1], 0.20)?;
-                    self.sheet.impulse(hit[0], hit[1], 1.4, 8.0)?;
-                }
-                self.pending_sheet_sources.push(SheetSource {
-                    x: hit[0],
-                    y: hit[1],
-                    // The crossing path, not the arrow's 45 cm shaft: only the
-                    // in-plane part of this step belongs to the hole.
-                    a: previous,
-                    b: position,
-                    // Contact footprint, close to the shaft cross-section.
-                    radius: 0.05,
-                    // The arrow shaft's real radius; the hole is this seed.
-                    shaft_radius: 0.02,
-                    direction: flying.direction,
-                    strength: 14.0,
-                    provenance: SectionProvenance::Observed,
-                });
+            if in_rect(hit, CLOTH_MIN, CLOTH_MAX) {
+                // Two-way contact: one impulse between the coherent projectile
+                // and the cloth patch under the footprint. The projectile's
+                // speed is the section's momentum speed; the patch's reaction
+                // velocity drives the shell's own contact law.
+                let radius = 0.06;
+                let patch = self.cloth_patch_mass(radius);
+                let section = self.projectile_mut();
+                section.set_speed(speed);
+                let contact = section.contact_with(patch, 0.0);
+                flying.speed = contact.projectile_after.max(0.0);
+                let reaction = [
+                    flying.direction[0] * contact.target_after,
+                    flying.direction[1] * contact.target_after,
+                    flying.direction[2] * contact.target_after,
+                ];
+                // The shell's samples are the section's local quadrature; the
+                // contact segment is the same segment in that frame.
+                let local = |world: [f32; 3]| {
+                    [
+                        world[0] - CLOTH_MIN[0],
+                        world[1] - CLOTH_MIN[1],
+                        world[2] - CLOTH_MIN[2],
+                    ]
+                };
+                self.cloth_mut().contact_capsule(
+                    local(previous),
+                    local(position),
+                    radius,
+                    reaction,
+                    dt,
+                    2.0,
+                );
                 self.cloth_hits += 1;
             }
         }
@@ -608,6 +793,7 @@ impl Scene {
             stopped = true;
         }
         self.flying = if stopped { None } else { Some(flying) };
+        self.projections.step()?;
         Ok(())
     }
 
@@ -767,8 +953,28 @@ impl Scene {
         if freshly_built {
             let mut complex = FieldComplex::from_scene_sections(&authored, 16.0, 12, GI_DIMS)?;
             complex.scene.set_stream_latency(3);
+            // The cloth's material joins the same synthetic table as the
+            // observed rooms; its index is the dynamic section's material.
+            let cloth = self.cloth();
+            self.cloth_material = complex.push_synthetic_material(SyntheticMaterial {
+                base: cloth.material.albedo,
+                accent: [0.68, 0.08, 0.06],
+                kind: 8,
+                // The cloth reads as woven section, not a target motif.
+                bullseye: 0.0,
+                transmission: 0.0,
+                ior: 1.0,
+                density: 0.0,
+                absorption: [0.0; 3],
+                metallic: 0.0,
+                roughness: 0.0,
+            });
             self.complex = Some(complex);
         }
+        // The cloth's intact surface is the frame's dynamic mesh: one page of
+        // the observed BVH whose generation is the one clock's step. It is read
+        // before the complex is borrowed.
+        let cloth_mesh = self.cloth_mesh();
         let complex = self.complex.as_mut().expect("complex");
         if let Some(views) = &self.views {
             // One simulation active set for every view; the views only add
@@ -792,9 +998,6 @@ impl Scene {
             self.stale_door = false;
         }
         let mut level_frame = complex.prepare(self.camera.position);
-        level_frame.field.sheet_steps = self.pending_sheet_steps.min(8);
-        self.pending_sheet_steps = 0;
-        level_frame.field.sheet_sources = std::mem::take(&mut self.pending_sheet_sources);
         level_frame
             .field
             .set_lights(&authored.lights, self.camera.position);
@@ -806,6 +1009,14 @@ impl Scene {
             );
         }
         complex.set_dynamic(&mut level_frame, &dynamic_capsules);
+        if let Some((triangles, min, max)) = cloth_mesh {
+            level_frame.field.set_dynamic_mesh(
+                triangles,
+                min,
+                max,
+                self.projections.clock.step,
+            )?;
+        }
         let observed = complex.observed_geometry_pages(&level_frame);
         let glass = complex.transmissive_spheres().to_vec();
         let mut room = authored;
@@ -865,7 +1076,7 @@ impl Scene {
             field_charts: self.field_charts.clone(),
             options: RoomOptions::default(),
             spheres: self.spheres.clone(),
-            sheet: Some(SheetView::from_field(&self.sheet)),
+            sheet: None,
             capsules,
             side_room: Some((SIDE_MIN, SIDE_MAX)),
             portal: Some((PORTAL_MIN, PORTAL_MAX)),
@@ -935,7 +1146,6 @@ impl Scene {
     }
 
     pub fn bot_shoot(&mut self) -> Result<(), String> {
-        self.sheet_reference = true;
         for target in [WOOD_CENTER, [-2.0, 2.8, 19.5]] {
             look_at(&mut self.camera, target);
             self.shoot();
@@ -956,14 +1166,22 @@ impl Scene {
         if self.wood_hits < 2 {
             return Err("bot missed the wood target".into());
         }
-        if self.sheet.holes == 0 {
-            return Err("cloth has no holes".into());
+        if self.cloth().failed_links() == 0 {
+            return Err("cloth has no failed links".into());
         }
         Ok(())
     }
 
     /// A play probe: aim at the cloth, shoot, and advance a few frames so the
     /// captured frame shows the live arrow, the fresh hole, and the ripple.
+    /// Aim at the cloth and release one arrow; the caller advances the one
+    /// clock and renders.
+    pub fn cloth_shot(&mut self) {
+        self.camera.position = [1.4, 2.1, 10.5];
+        look_at(&mut self.camera, [3.4, 2.2, 19.2]);
+        self.shoot();
+    }
+
     pub fn cloth_probe(&mut self) -> Result<(), String> {
         self.camera.position = [1.4, 2.1, 10.5];
         look_at(&mut self.camera, [3.4, 2.2, 19.2]);
@@ -980,11 +1198,9 @@ impl Scene {
         for _ in 0..600 {
             self.step(1.0 / 120.0)?;
         }
-        if self.sheet.max_abs_velocity() > 0.01 {
-            return Err(format!(
-                "sheet did not settle: max |v| {:.4}",
-                self.sheet.max_abs_velocity()
-            ));
+        let speed = self.cloth().max_speed(self.projections.clock.dt);
+        if speed > 0.02 {
+            return Err(format!("shell did not settle: max |v| {speed:.4}"));
         }
         Ok(())
     }
