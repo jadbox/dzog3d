@@ -146,6 +146,7 @@ fn run_profile(sparse: bool) -> Result<(), String> {
         renderer.update_with_frame(&queue, &room, &frame.field)?;
     }
     scene.cloth_shot();
+    scene.projections.solver = Default::default();
     let frames = 240u32;
     let profiler = crate::profile::Profiler::start()?;
     let (mut step_ms, mut prepare_ms, mut upload_ms) = (0.0f64, 0.0f64, 0.0f64);
@@ -170,6 +171,21 @@ fn run_profile(sparse: bool) -> Result<(), String> {
         ("prepare", prepare_ms, frames as usize),
         ("upload", upload_ms, frames as usize),
     ]);
+    let solver = &scene.projections.solver;
+    println!(
+        "solver: steps {} avg_sweeps {:.2} max_sweeps {} at_cap {} mean_residual {:.2e} max_residual {:.2e}",
+        solver.steps,
+        solver.average_sweeps(),
+        solver.max_sweeps,
+        solver.at_cap,
+        solver.mean_residual(),
+        solver.max_residual,
+    );
+    println!(
+        "solver residuals: structural {:.2e} shear {:.2e}",
+        solver.mean_structural_residual(),
+        solver.mean_shear_residual()
+    );
     println!("profile flamegraph {path}");
     Ok(())
 }

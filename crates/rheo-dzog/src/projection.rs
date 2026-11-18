@@ -131,6 +131,53 @@ pub struct FieldProjections {
     pub clock: SimClock,
     pub gravity: [f32; 3],
     pub projections: Vec<Projection>,
+    /// Solver cost history for the shell projections: sweeps per step and the
+    /// residual left. Diagnostics are not state; they never feed the solve.
+    pub solver: SolverStats,
+}
+
+/// Aggregated shell solver cost over the projection set's steps.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SolverStats {
+    pub steps: u64,
+    pub sweeps: u64,
+    pub max_sweeps: u32,
+    pub residual_sum: f64,
+    pub max_residual: f32,
+    pub structural_residual_sum: f64,
+    pub shear_residual_sum: f64,
+    /// Steps that hit the sweep cap.
+    pub at_cap: u64,
+}
+
+impl SolverStats {
+    pub fn average_sweeps(&self) -> f32 {
+        if self.steps == 0 {
+            return 0.0;
+        }
+        self.sweeps as f32 / self.steps as f32
+    }
+
+    pub fn mean_residual(&self) -> f32 {
+        if self.steps == 0 {
+            return 0.0;
+        }
+        (self.residual_sum / self.steps as f64) as f32
+    }
+
+    pub fn mean_structural_residual(&self) -> f32 {
+        if self.steps == 0 {
+            return 0.0;
+        }
+        (self.structural_residual_sum / self.steps as f64) as f32
+    }
+
+    pub fn mean_shear_residual(&self) -> f32 {
+        if self.steps == 0 {
+            return 0.0;
+        }
+        (self.shear_residual_sum / self.steps as f64) as f32
+    }
 }
 
 impl FieldProjections {
@@ -140,6 +187,7 @@ impl FieldProjections {
             clock,
             gravity,
             projections: Vec::new(),
+            solver: SolverStats::default(),
         }
     }
 
@@ -173,7 +221,18 @@ impl FieldProjections {
                     bulk_step(grid, bodies.as_mut_slice(), &support, gravity, dt);
                 }
                 Projection::Shell(shell) => {
-                    shell.step(dt, gravity);
+                    let report = shell.step(dt, gravity);
+                    self.solver.steps += 1;
+                    self.solver.sweeps += u64::from(report.sweeps);
+                    self.solver.max_sweeps = self.solver.max_sweeps.max(report.sweeps);
+                    self.solver.residual_sum += f64::from(report.residual);
+                    self.solver.structural_residual_sum +=
+                        f64::from(report.structural_residual);
+                    self.solver.shear_residual_sum += f64::from(report.shear_residual);
+                    self.solver.max_residual = self.solver.max_residual.max(report.residual);
+                    if report.sweeps >= shell.iterations as u32 {
+                        self.solver.at_cap += 1;
+                    }
                 }
                 Projection::Projectile(section) => {
                     section.step(dt)?;

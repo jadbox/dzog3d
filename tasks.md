@@ -809,31 +809,39 @@ projection, not a free label.
   changing one relation at a time; `--profile` stays the tracking tool.
 - Gate: each change is image-equivalent or better; the frame p95 improves or
   holds; no second active set, solver, or upload path is introduced.
-- Status: **items 1–2 done; 3–4 open.** `demo3d --profile --sparse`
-  (240 frames, CPU samples, `out/profile_demo3d.svg`) now puts
-  **`Shell::solve` at 64.6%**, **`update_inner` at 22.0%**
-  (`build_dynamic_node` 7.8%), with **step 2.024 ms / prepare 0.207 ms /
-  upload 1.441 ms** per frame. The static uploads were the first pass:
-  - **Field index**: a hash over the room bounds, chart bounds, and the
-    selected order keys the 32×16×32 index texture; it uploads only when the
-    active chart set or the room changes.
-  - **Optics/scatter support**: a hash over the room, sectors, portals
-    (including openness/axis), side room, legacy portal, the two support dims,
-    and the support/aperture options keys both support textures.
-  Upload fell **2.420 → 1.441 ms** per frame (-41%) and
-  `build_field_index`/`build_gi_support` left the sample top. Image equality:
-  `--outdoor --sparse` A/B counters are the same relation as before
-  (sky **887415** vs 887412, door **880745**, frame_ab **83164**,
-  medium_effect **222155**), 126 renderer tests pass, and the `dynamic_mesh`
-  fixture still refits incrementally with `Inferred` provenance. Audited frame
-  p95 **16.56 ms** at 1280×720; 1080p outdoor **15.76 ms** (noise-bound).
-  Remaining low-risk candidates:
-  1. **Solver budget.** `Shell::solve` is now the cost driver; measure the
-     average sweeps per step and lower the cap only if the settle fixture and
-     the tear still pass. Do not raise the 48×42 grid without this.
-  2. **Dynamic refit topology.** `build_dynamic_node` runs on every generation;
-     cache the ordered topology and refit bounds while the triangle count is
-     unchanged.
+- Status: **items 1–2 done, item 3 measured (keep the cap), item 4 open.**
+  `demo3d --profile --sparse` now reports the solver's own cost through
+  `SolverReport`/`SolverStats`: steps, average and max sweeps, steps that hit
+  the cap, and the mean/max residual split by structural and shear links.
+  Static uploads: **field index** keyed by room bounds, chart bounds, and the
+  selected order; **optics/scatter support** keyed by the room/portal/support
+  relation. Upload fell **2.420 → 1.44 ms** per frame and
+  `build_field_index`/`build_gi_support` left the sample top.
+  Item 3, measured on the product's **48×42** section (240 steps):
+  - **avg sweeps 16.00, max 16, at_cap 240/240**, mean residual **3.63e-2**
+    structural (was 3.22e-2 before the bending change), **2.11e-2** shear.
+  - **Cap scan** (false failed links after 240 settle steps):
+    **4 → 5449, 6 → 2347, 8 → 1446, 10 → 262, 12 → 22, 16 → 0**. The cap is
+    load-bearing; 12 leaves a torn hanging cloth. It stays at **16**, guarded by
+    `a_fine_cloth_settles_under_the_one_clock_without_failing` (48×42, the
+    product section).
+  - The residual early-exit never fires on this mesh: the residual is chain
+    under-convergence, not elastic strain. **Losers recorded:** symmetric
+    (alternating) sweeps leave 22 failures at cap 12 (no gain); reading damage
+    after the solve removes the arrow's tear
+    (`an_arrow_drag_pulls_the_cloth_and_tears_it` fails), so damage reads the
+    pre-solve prediction by design; a hierarchical/direct chain solve is the
+    only route to fewer sweeps and is not a P8 change.
+  - **Bending every other sweep** (cosmetic stiffness, not the residual gate):
+    step **2.126 → 1.746 ms** (-18%), settle and tear unchanged
+    (12–13 failed links).
+  Image equality: `--outdoor --sparse` A/B counters hold (sky 887415, door
+  880745, frame_ab 83164, medium_effect 222155), 126 renderer tests pass,
+  `dynamic_mesh` refits incrementally. p95: audited indoor **17.05 ms** at
+  1280×720, cloth close-up **22.17 ms** (GPU-bound), 1080p outdoor **15.76 ms**.
+  Remaining P8 item: **dynamic refit topology** (`build_dynamic_node` 7.8% of
+  samples) — cache the ordered topology and refit bounds while the triangle
+  count is unchanged.
   Measure with `--profile` (functions) and `--audit`/`--outdoor` (p95); a
   change that moves samples or pixels is not a pass.
 

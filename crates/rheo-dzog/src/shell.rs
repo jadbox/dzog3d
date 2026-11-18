@@ -15,6 +15,15 @@ pub enum LinkKind {
     Bending,
 }
 
+/// One step's solver cost: sweeps used and the residual they left.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SolverReport {
+    pub sweeps: u32,
+    pub residual: f32,
+    pub structural_residual: f32,
+    pub shear_residual: f32,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ShellLink {
     pub a: usize,
@@ -138,10 +147,11 @@ impl Shell {
     }
 
     /// One clock tick. Gravity is the field's one gravity, supplied by the
-    /// projection set; the shell owns no private constant.
-    pub fn step(&mut self, dt: f32, gravity: [f32; 3]) {
+    /// projection set; the shell owns no private constant. The returned report
+    /// is the step's solver cost, aggregated by the projection set.
+    pub fn step(&mut self, dt: f32, gravity: [f32; 3]) -> SolverReport {
         if dt <= 0.0 {
-            return;
+            return SolverReport::default();
         }
         for index in 0..self.positions.len() {
             if self.clamped[index] {
@@ -163,21 +173,36 @@ impl Shell {
             self.previous[index] = position;
             self.positions[index] = next;
         }
-        // Damage reads the predicted strain before the constraint projection;
-        // a solved link is at rest length and would hide the stretch.
+        // Damage reads the predicted strain before the constraint projection:
+        // a solved link is at rest length and would hide the impact's stretch.
         self.damage(dt);
         // Solve until the membrane's own residual is below its elastic
         // resolution: a link stretch the material would read as damage is a
         // solver error, not a tear. The cap bounds the tear frame.
         let tolerance = (self.material.damage.yield_strain * 0.25).max(1.0e-6);
+        let mut sweeps = 0u32;
+        let mut residual = 0.0f32;
+        let mut structural_residual = 0.0f32;
+        let mut shear_residual = 0.0f32;
         for _ in 0..self.iterations {
-            let error = self
-                .solve(LinkKind::Structural)
-                .max(self.solve(LinkKind::Shear));
-            self.solve(LinkKind::Bending);
-            if error <= tolerance {
+            sweeps += 1;
+            structural_residual = self.solve(LinkKind::Structural);
+            shear_residual = self.solve(LinkKind::Shear);
+            residual = structural_residual.max(shear_residual);
+            // Bending is cosmetic stiffness, not the membrane's residual; it
+            // gets every other sweep and keeps the structural budget.
+            if sweeps % 2 == 0 {
+                self.solve(LinkKind::Bending);
+            }
+            if residual <= tolerance {
                 break;
             }
+        }
+        SolverReport {
+            sweeps,
+            residual,
+            structural_residual,
+            shear_residual,
         }
     }
 
@@ -459,10 +484,10 @@ mod tests {
 
     #[test]
     fn a_fine_cloth_settles_under_the_one_clock_without_failing() {
-        // The demo's section: 32x28 samples at the 1/120 field clock. The
-        // solver's residual must stay below the material's yield, or the
-        // hanging load would read as a tear.
-        let mut shell = Shell::hanging_rect(cloth(), [32, 28], [3.5, 3.0]);
+        // The demo's section: 48x42 samples at the 1/120 field clock. The
+        // sweep cap is the measured requirement of this chain (see P8); a
+        // lower cap leaves tens of false failed links.
+        let mut shell = Shell::hanging_rect(cloth(), [48, 42], [3.5, 3.0]);
         for _ in 0..240 {
             shell.step(1.0 / 120.0, [0.0, -9.81, 0.0]);
         }
