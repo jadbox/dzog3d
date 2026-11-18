@@ -31,7 +31,7 @@ pub const TERRACE_MAX: [f32; 3] = [2000.0, 30.0, 4096.0];
 pub const CLOTH_MIN: [f32; 3] = [1.0, 1.2, 19.2];
 pub const CLOTH_MAX: [f32; 3] = [4.5, 4.2, 19.2];
 /// The cloth's quadrature: one sample grid over the same 3D section.
-pub const CLOTH_GRID: [usize; 2] = [32, 28];
+pub const CLOTH_GRID: [usize; 2] = [48, 42];
 pub const WOOD_MIN: [f32; 3] = [-4.5, 1.0, 19.5];
 pub const WOOD_MAX: [f32; 3] = [-0.5, 3.8, 19.5];
 pub const WOOD_CENTER: [f32; 3] = [-2.5, 2.4, 19.5];
@@ -54,6 +54,8 @@ pub struct Flying {
     /// The projectile's speed is the coherent section's momentum speed after
     /// every contact; it is not a second kinematic constant.
     pub speed: f32,
+    /// Set on the first frame the shaft meets the cloth.
+    pub contacted: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -147,9 +149,12 @@ pub struct Scene {
 fn cloth_material() -> MaterialSection {
     MaterialSection {
         albedo: [0.78, 0.80, 0.72],
-        density: 200.0,
+        // Areal density ~0.55 kg/m²: a light fabric that answers an arrow
+        // instead of behaving like a plate. Damping is the material's, read by
+        // the shell; it is air/fiber loss, not a solver constant.
+        density: 25.0,
         stiffness: 0.5e9,
-        damping: 0.02,
+        damping: 0.9,
         damage: MaterialDamage {
             shear: 0.2e9,
             yield_strain: 0.02,
@@ -597,6 +602,7 @@ impl Scene {
             position: origin,
             direction: forward,
             speed: ARROW_SPEED,
+            contacted: false,
         });
     }
 
@@ -725,21 +731,26 @@ impl Scene {
         flying.position = position;
         let mut stopped = false;
 
-        if crossing(previous[2], position[2], CLOTH_MIN[2])
-            && let Some(t) = plane_t(previous, position, CLOTH_MIN[2])
-        {
+        // The shaft's body overlaps the cloth for the time its length takes to
+        // cross the plane; the contact stays live until it clears, so the
+        // fabric keeps receiving momentum instead of one instantaneous tap.
+        let near_cloth = (position[2] - CLOTH_MIN[2]).abs() <= 0.25
+            || crossing(previous[2], position[2], CLOTH_MIN[2]);
+        if near_cloth {
+            let t = plane_t(previous, position, CLOTH_MIN[2])
+                .unwrap_or(1.0)
+                .clamp(0.0, 1.0);
             let hit = [
                 previous[0] + (position[0] - previous[0]) * t,
                 previous[1] + (position[1] - previous[1]) * t,
                 CLOTH_MIN[2],
             ];
             if in_rect(hit, CLOTH_MIN, CLOTH_MAX) {
-                // Two-way contact: one impulse between the coherent projectile
-                // and the cloth patch under the footprint. The projectile's
-                // speed is the section's momentum speed; the patch's reaction
-                // velocity drives the shell's own contact law.
-                let radius = 0.06;
-                let patch = self.cloth_patch_mass(radius);
+                // Two scales: the shaft's cross-section displaces fibers by
+                // its own radius; the momentum lives in the fiber patch it
+                // meets.
+                let radius = 0.02;
+                let patch = self.cloth_patch_mass(0.06);
                 let section = self.projectile_mut();
                 section.set_speed(speed);
                 let contact = section.contact_with(patch, 0.0);
@@ -766,7 +777,10 @@ impl Scene {
                     dt,
                     2.0,
                 );
-                self.cloth_hits += 1;
+                if !flying.contacted {
+                    flying.contacted = true;
+                    self.cloth_hits += 1;
+                }
             }
         }
         if crossing(previous[2], position[2], WOOD_MIN[2])

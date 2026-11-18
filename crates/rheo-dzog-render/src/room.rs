@@ -46,10 +46,10 @@ pub const OBSERVED_ATLAS_SIZE: usize = OBSERVED_TEXTURE_SIZE * OBSERVED_ATLAS_TI
 pub const MAX_OBSERVED_TRIS: usize = 700_000;
 pub const MAX_OBSERVED_NODES: usize = 2_097_152;
 /// A dynamic section refits a fixed range at the top of the observed buffers.
-/// One page root (a leaf over the section's triangles) is enough for a shell or
-/// a fragment set; the range never moves and the static generation is untouched.
+/// The section's page root is a shallow median-split tree over that range; the
+/// range never moves and the static generation is untouched.
 pub const MAX_DYNAMIC_TRIS: usize = 8192;
-pub const MAX_DYNAMIC_NODES: usize = 16;
+pub const MAX_DYNAMIC_NODES: usize = 32;
 pub const DYNAMIC_TRI_BASE: usize = MAX_OBSERVED_TRIS - MAX_DYNAMIC_TRIS;
 pub const DYNAMIC_NODE_BASE: usize = MAX_OBSERVED_NODES - MAX_DYNAMIC_NODES;
 pub const MAX_OBSERVED_LIGHTMAPS: usize = 32;
@@ -1580,6 +1580,87 @@ pub struct RenderReport {
     pub dynamic_mesh_generation: u64,
     /// The section's provenance: `Inferred`, never `Observed`.
     pub dynamic_mesh_provenance: SectionProvenance,
+}
+
+/// Build the dynamic section's page tree: median splits over the longest axis
+/// until the fixed node range is full, with leaves in contiguous triangle
+/// order. Returns the reordered triangles and the nodes (root first).
+fn dynamic_section(
+    mesh: &crate::field_scene::DynamicMesh,
+) -> (Vec<ObservedTriangle>, Vec<ObservedNode>) {
+    let triangles = &mesh.triangles;
+    let mut order: Vec<usize> = (0..triangles.len()).collect();
+    let mut nodes: Vec<ObservedNode> = Vec::with_capacity(MAX_DYNAMIC_NODES);
+    let leaf_max = triangles.len().div_ceil(MAX_DYNAMIC_NODES / 2).max(1);
+    build_dynamic_node(&mut nodes, &mut order, triangles, 0, triangles.len(), leaf_max);
+    let ordered = order.iter().map(|index| triangles[*index]).collect();
+    (ordered, nodes)
+}
+
+fn build_dynamic_node(
+    nodes: &mut Vec<ObservedNode>,
+    order: &mut [usize],
+    triangles: &[ObservedTriangle],
+    start: usize,
+    end: usize,
+    leaf_max: usize,
+) -> u32 {
+    let slot = nodes.len();
+    nodes.push(ObservedNode {
+        min: [0.0; 4],
+        max: [0.0; 4],
+        first: 0,
+        right: 0,
+        count: 0,
+        pad: 0,
+    });
+    let mut min = [f32::INFINITY; 3];
+    let mut max = [f32::NEG_INFINITY; 3];
+    for index in &order[start..end] {
+        for point in [triangles[*index].p0, triangles[*index].p1, triangles[*index].p2] {
+            for axis in 0..3 {
+                min[axis] = min[axis].min(point[axis]);
+                max[axis] = max[axis].max(point[axis]);
+            }
+        }
+    }
+    let count = end - start;
+    let can_split = count > leaf_max && nodes.len() + 2 <= MAX_DYNAMIC_NODES;
+    if !can_split {
+        nodes[slot] = ObservedNode {
+            min: [min[0], min[1], min[2], 0.0],
+            max: [max[0], max[1], max[2], 0.0],
+            first: start as u32,
+            right: 0,
+            count: count as u32,
+            pad: 0,
+        };
+        return (DYNAMIC_NODE_BASE + slot) as u32;
+    }
+    let axis = (0..3)
+        .max_by(|left, right| {
+            (max[*left] - min[*left]).total_cmp(&(max[*right] - min[*right]))
+        })
+        .unwrap_or(0);
+    let mid = start + count / 2;
+    order[start..end].select_nth_unstable_by(mid - start, |left, right| {
+        let centroid = |index: usize| {
+            let triangle = &triangles[index];
+            (triangle.p0[axis] + triangle.p1[axis] + triangle.p2[axis]) / 3.0
+        };
+        centroid(*left).total_cmp(&centroid(*right))
+    });
+    let left = build_dynamic_node(nodes, order, triangles, start, mid, leaf_max);
+    let right = build_dynamic_node(nodes, order, triangles, mid, end, leaf_max);
+    nodes[slot] = ObservedNode {
+        min: [min[0], min[1], min[2], 0.0],
+        max: [max[0], max[1], max[2], 0.0],
+        first: left,
+        right,
+        count: 0,
+        pad: 0,
+    };
+    (DYNAMIC_NODE_BASE + slot) as u32
 }
 
 /// One audit of the frame's active set and the renderer's report: every
@@ -4781,23 +4862,19 @@ impl RoomRenderer {
             if mesh.generation != self.dynamic_mesh_generation {
                 let triangles = mesh.triangles.len();
                 if triangles > 0 {
+                    // A shallow median-split tree over the fixed dynamic node
+                    // range: a ray tests a handful of leaves, not every
+                    // triangle in the section.
+                    let (ordered, nodes) = dynamic_section(mesh);
                     queue.write_buffer(
                         &self.observed_tris,
                         (DYNAMIC_TRI_BASE * std::mem::size_of::<ObservedTriangle>()) as u64,
-                        bytemuck::cast_slice(mesh.triangles.as_slice()),
+                        bytemuck::cast_slice(ordered.as_slice()),
                     );
-                    let node = ObservedNode {
-                        min: [mesh.bounds_min[0], mesh.bounds_min[1], mesh.bounds_min[2], 0.0],
-                        max: [mesh.bounds_max[0], mesh.bounds_max[1], mesh.bounds_max[2], 0.0],
-                        first: 0,
-                        right: 0,
-                        count: triangles as u32,
-                        pad: 0,
-                    };
                     queue.write_buffer(
                         &self.observed_nodes,
                         (DYNAMIC_NODE_BASE * std::mem::size_of::<ObservedNode>()) as u64,
-                        bytemuck::cast_slice(&[node]),
+                        bytemuck::cast_slice(nodes.as_slice()),
                     );
                     self.dynamic_mesh_triangles = triangles;
                 } else {

@@ -527,7 +527,7 @@ This track follows **U14 and precedes U13**. U13 is the production gate for the
 product, so it must include this track; the physics is not a post-production
 demo. The order is dependency order, not preference:
 
-`U14 → P0 → P1 → P2 → P3 → P4 → P5 → P6 → P7 → U13`
+`U14 → P0 → P1 → P2 → P3 → P4 → P5 → P6 → P7 → P8 → U13`
 
 The one-field contract stays: one `FieldFrame`, one `FieldSupport`, one active
 set, one provenance, one clock. P0 is the process grammar; P1 the material
@@ -641,29 +641,31 @@ projection, not a free label.
   position-based thin shell: structural, shear, and bending links, gravity, a
   clamped roof row (or clamped side columns for a banner), and shell damage
   through the **same `UniaxialState`** as the bulk projection (a tear is
-  `failed`, not a scripted hole). demo3d now builds one `Shell` on
+  `failed`, not a scripted hole). demo3d builds one `Shell` on
   `FieldProjections`/`SimClock` (dt 1/120, `FieldSupport` over the same
   section) and publishes its intact triangles as `frame.dynamic_mesh`;
   `room.sheet` is `None`. The arrow crossing calls
   `ProjectileSection::contact_with` with the cloth patch mass
-  (`density · π r² · thickness`) and drives `Shell::contact_capsule` with the
-  returned reaction. `--cloth`: one hit, **7** failed links, **1,654** intact
-  triangles on a **32×28** section, out-of-plane **0.019 m**, sample speed
-  **0.34 m/s**, one clock (generation **320**); stills `out/demo3d_cloth.png` /
+  (`density · π r² · thickness`) and keeps `Shell::contact_capsule` live while
+  the shaft's body overlaps the plane. The contact **displaces** the fibers by
+  the shaft's radius and drags them; it fails no link itself — the next damage
+  read decides the tear. A hit tears the fabric; a blade (not in the demo)
+  would cut only where it swung. The section is **48×42** samples, areal
+  density ~0.55 kg/m², damping from the material (0.9), gravity from the
+  projection set. `--cloth`: one hit, **12** failed links, **3,845** intact
+  triangles, out-of-plane **0.016 m**, sample speed **0.19 m/s**, one clock
+  (generation **320**); stills `out/demo3d_cloth.png` /
   `out/demo3d_cloth_sparse.png`, clip
   `out/297_demo3d_cloth_tear.mp4` (AV1, 3.3 s, 1280×720). The surface is the
-  cell's two diagonal triangles; a sample whose structural link failed is
-  detached and takes every incident face, so one hit opens **one connected
-  hole** (no square, no diamond speckle). The solver sweeps until the
-  membrane residual is below a quarter of the material's yield strain (cap
-  **16**), so a hanging 28-row section settles with **0** failed links; gravity
-  is the projection set's one gravity, not a shell constant. `--bot --sparse`:
-  cloth hit **1**, failed links **7**, settle **0.0170 m/s** (gate 0.02), wood
-  **2**. Contact is
-  CFL-bounded to half a link per step and its footprint is the support cell, so
-  a projectile thinner than the quadrature still couples. Open: product p95 for
-  a cloth-filling camera (the 1080p bench frames the room), and the heightfield
-  `SheetView` path is still compiled for its renderer fixture.
+  cell's two diagonal triangles; a severed link removes its two faces, so the
+  hole is one small connected slit that follows the damage. The solver sweeps
+  until the membrane residual is below a quarter of the material's yield
+  strain (cap **16**), so a hanging section settles with **0** failed links.
+  `--bot --sparse`: cloth hit **1**, failed links **8**, settle
+  **0.0137 m/s** (gate 0.02), wood **2**. Contact is CFL-bounded to half a
+  link per step and its footprint is the support cell, so a projectile thinner
+  than the quadrature still couples. Open: product p95 for a cloth-filling
+  camera (the 1080p bench frames the room).
 
 #### P4 — ProjectileSection: coherent mode, rigid limit, two-way contact
 
@@ -720,8 +722,10 @@ projection, not a free label.
   **3,317 px** change, refit p95 **0.136 ms**, **79,248 B**, 61 refits,
   **Inferred**. demo3d `--outdoor --sparse`: 1080p p95 **15.63 ms**, sections
   **2/2**, materials **74**, dropped **0**; `--split --sparse`: p95
-  **33.57 ms**, charts **16**, sections **3/3**. demo3d publishes **1,654**
-  cloth triangles. `--bot --sparse` now passes,
+  **33.57 ms**, charts **16**, sections **3/3**. demo3d publishes **3,845**
+  cloth triangles, and the dynamic page is a shallow median-split tree (32
+  nodes / 16 leaves) instead of one leaf, so a ray tests leaves, not every
+  triangle. `--bot --sparse` now passes,
   including the chart section: `LevelFrame::prepare` selects the complex's
   authored charts (`FieldComplex::field_charts`), which the frame previously
   left empty, so authored charts had no image effect; chart A/B **1,711 px**,
@@ -754,16 +758,19 @@ projection, not a free label.
   `demo3d --audit --sparse` audits the three patterns on the product frame:
   intact **failed 0**, cloth **failed 7**, wood **failed 7** (the cloth tear;
   the wood impact stops the arrow without further failure); all three:
-  support **32×28×1** cell 0.25, active **896**, clock 240/284/328, dt
-  **1/120**, **1,920** simulated samples, pages **8**, bricks **99/126**,
+  support **48×42×1** cell 0.25, active **2016**, clock 240/284/328, dt
+  **1/120**, **3,040** simulated samples, pages **8**, bricks **99/126**,
   charts **16**, lights **16**, sections **3**, materials **74**, dynamic
-  **1,674/1,654**, strata **8**, projection provenance
-  **["inferred","inferred"]**. Measured frame p95 **24.78 ms at 1280×720** for
-  the indoor audited view (over the 60 Hz budget) while the production outdoor
-  view is **15.31 ms at 1080p**; the indoor cost is the next performance item,
-  not an invariant failure. `--profile` runs a 240-frame CPU sample profile
-  (pprof flamegraph `out/profile_demo3d.svg`) and reports **step 0.895 ms**,
-  **prepare 0.154 ms**, **upload 2.017 ms** per frame.
+  **3,854/3,845**, strata **8**, projection provenance
+  **["inferred","inferred"]**. Measured frame p95 **16.54 ms at 1280×720** for
+  the indoor audited view (inside the 60 Hz budget after the dynamic page
+  tree; **41.46 ms** with one leaf) while the production outdoor view is
+  **15.31 ms at 1080p**. `--profile` runs a 240-frame CPU sample profile
+  (pprof flamegraph `out/profile_demo3d.svg`) and reports **step 2.172 ms**
+  (`Shell::solve` 49.5% of samples), **prepare 0.221 ms**, **upload 2.420 ms**
+  (`build_field_index` 13.2%, `build_gi_support` 10.0%) per frame. The next
+  performance work is caching the static field index/support uploads and the
+  solver budget, not an invariant failure.
 
 #### P7 — Bundle calibration; 2D d_z=0 section and banner
 
@@ -776,9 +783,40 @@ projection, not a free label.
   the 2D section and banner pass; no per-game branch; p95.
 - Status: open.
 
+#### P8 — Low-risk hot-function pass
+
+- Depends: P3–P6 (the measured demo path, not a redesign).
+- Deliverable: a measured performance pass over the frame's hottest functions,
+  changing one relation at a time; `--profile` stays the tracking tool.
+- Gate: each change is image-equivalent or better; the frame p95 improves or
+  holds; no second active set, solver, or upload path is introduced.
+- Status: **open; baseline measured.** `demo3d --profile --sparse` (240 frames,
+  CPU samples, `out/profile_demo3d.svg`) puts **`Shell::solve` at 49.5%**,
+  **`RoomRenderer::update_inner` at 40.0%** (of which `build_field_index`
+  **13.2%** and `build_gi_support` **10.0%**), with per-frame phases
+  **step 2.172 ms / prepare 0.221 ms / upload 2.420 ms**. `demo3d --audit
+  --sparse` frame p95 is **16.54 ms at 1280×720** after the dynamic page tree;
+  the 1080p outdoor production view is **15.31 ms**. Ordered candidates, each
+  low risk and independently measurable:
+  1. **Cache the static field-index upload.** `build_field_index` rebuilds and
+     re-uploads a 32×16×32 texture every frame; key it on the chart bounds,
+     priority, selected set, and room bounds (hash), upload only on change.
+  2. **Cache the optics/scatter support upload.** `build_gi_support` runs twice
+     per frame for the same static room; reuse the same hash relation as the
+     GI support mask (which is already cached).
+  3. **Solver budget.** `Shell::solve` early-exits on the membrane residual;
+     measure the average sweeps actually used per step and lower the cap only
+     if the settle fixture and the tear still pass. The 48×42 section is the
+     cost driver; do not raise the grid further without this.
+  4. **Dynamic refit cost.** The page tree rebuild costs 0.55 ms per refit in
+     the `dynamic_mesh` fixture; cache node topology and refit bounds while the
+     triangle count/topology is unchanged.
+  Measure with `--profile` (functions) and `--audit`/`--outdoor` (p95); a
+  change that moves samples or pixels is not a pass.
+
 ### U13 — Production 1080p60 gate
 
-- Depends: U1, U3–U12, U14, P0–P7.
+- Depends: U1, U3–U12, U14, P0–P8.
 - Deliverable: one production scene (demo3d/breakout/combined observed) with
   one GPU pipeline, one frame/support/active/provenance, and a ledger.
 - Gate: 1080p p95 ≤16.7 ms; memory inside budget; no black; GI/caustic

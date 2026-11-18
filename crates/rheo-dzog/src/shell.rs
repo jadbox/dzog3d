@@ -123,7 +123,8 @@ impl Shell {
             rest,
             clamped,
             links,
-            damping: 1.2,
+            // The material's damping, not a solver constant.
+            damping: material.damping,
             iterations: 16,
         }
     }
@@ -295,22 +296,54 @@ impl Shell {
                 self.positions[index][axis] += velocity[axis] * pull;
             }
         }
+        // A rigid shaft displaces the fibers it passes through by its own
+        // radius. That separation is a real stretch of the links around it;
+        // the next step's damage read decides whether the material tears. No
+        // link is failed here.
+        let separation = 0.5 * self.spacing;
+        for index in 0..self.positions.len() {
+            if self.clamped[index] {
+                continue;
+            }
+            let point = self.positions[index];
+            let (closest, _) = closest_on_segment(point, a, b);
+            let offset = [
+                point[0] - closest[0],
+                point[1] - closest[1],
+                point[2] - closest[2],
+            ];
+            let distance =
+                (offset[0] * offset[0] + offset[1] * offset[1] + offset[2] * offset[2]).sqrt();
+            if distance >= radius || distance <= 1.0e-6 {
+                continue;
+            }
+            let push = (radius - distance).min(separation);
+            for axis in 0..3 {
+                self.positions[index][axis] += offset[axis] / distance * push;
+            }
+        }
     }
 
     pub fn failed_links(&self) -> usize {
         self.links.iter().filter(|link| link.failed).count()
     }
 
-    /// Intact surface triangles in section coordinates. A sample with a failed
-    /// structural link is detached from the membrane, so every face incident
-    /// to it is gone. Neighbouring failures therefore open one connected hole
-    /// that follows the damage, instead of isolated notches or a dropped quad.
+    /// Intact surface triangles in section coordinates. A cell carries the two
+    /// triangles of its diagonal split; a triangle exists only while both of
+    /// its structural edges hold. The faces bordering a severed link are
+    /// removed, so a cut leaves a slit along the damage rather than a fan or a
+    /// whole quad.
     pub fn surface_tris(&self) -> Vec<[[f32; 3]; 3]> {
-        let mut detached = vec![false; self.cols * self.rows];
+        let mut severed = vec![false; self.cols * self.rows * 2];
         for link in &self.links {
-            if link.failed && link.kind == LinkKind::Structural {
-                detached[link.a] = true;
-                detached[link.b] = true;
+            if !link.failed || link.kind != LinkKind::Structural {
+                continue;
+            }
+            let (a, b) = (link.a.min(link.b), link.a.max(link.b));
+            if b == a + 1 {
+                severed[a * 2] = true;
+            } else if b == a + self.cols {
+                severed[a * 2 + 1] = true;
             }
         }
         let mut triangles = Vec::with_capacity((self.cols - 1) * (self.rows - 1) * 2);
@@ -320,10 +353,10 @@ impl Shell {
                 let b = a + 1;
                 let c = a + self.cols;
                 let d = c + 1;
-                if !(detached[a] || detached[b] || detached[c]) {
+                if !severed[a * 2] && !severed[a * 2 + 1] {
                     triangles.push([self.positions[a], self.positions[c], self.positions[b]]);
                 }
-                if !(detached[b] || detached[c] || detached[d]) {
+                if !severed[b * 2 + 1] && !severed[c * 2] {
                     triangles.push([self.positions[b], self.positions[c], self.positions[d]]);
                 }
             }
