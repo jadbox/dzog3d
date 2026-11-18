@@ -1,0 +1,41 @@
+[package]
+name = "rheo-algebra"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+bytemuck.workspace = true
+serde.workspace = true
+nalgebra = { version = "0.35", optional = true }
+clifford = { version = "0.3", optional = true, default-features = false, features = ["serde"] }
+faer = { version = "0.24", optional = true, default-features = false, features = ["std", "linalg"] }
+sprs = { version = "0.11", optional = true, default-features = false, features = ["serde"] }
+dexterior = { version = "0.4", optional = true, default-features = false }
+petgraph = { version = "0.8", optional = true }
+rayon = { version = "1", optional = true }
+rustfft = { version = "6", optional = true }
+
+[dev-dependencies]
+ndarray = "0.17"
+serde_json.workspace = true
+
+[features]
+default = []
+reference = ["dep:clifford"]
+small-dense = ["dep:nalgebra"]
+dense = ["dep:faer"]
+sparse = ["dep:sprs"]
+topology = ["dep:dexterior", "dep:petgraph"]
+offline = ["dense", "sparse", "dep:rayon", "dep:rustfft"]
+
+[[bench]]
+name = "bakeoff"
+harness = false
+required-features = ["reference", "small-dense", "dense", "sparse", "topology"]
+
+[[example]]
+name = "topology_compare"
+required-features = ["topology"]

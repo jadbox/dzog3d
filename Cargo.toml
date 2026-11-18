@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
+    "crates/rheo-algebra",
     "crates/rheo-dzog",
     "crates/rheo-dzog-render",
     "crates/dzog-play",
@@ -14,9 +15,9 @@ license = "MIT OR Apache-2.0"
 authors = ["Jonathan Dunlap <https://www.linkedin.com/in/jonathandunlap/>"]
 
 [workspace.dependencies]
-# Shared with the Rheo engine. Kept in the implicatemodel workspace and linked
-# here so both projects read one algebra and one material record.
-rheo-algebra = { path = "../implicatemodel/crates/rheo-algebra" }
+# The engine's algebra: one frame, material, and groupoid record. Vendored so
+# the algebra can grow with the engine.
+rheo-algebra = { path = "crates/rheo-algebra" }
 image = { version = "0.25", default-features = false, features = ["png", "pnm"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
