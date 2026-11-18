@@ -734,7 +734,7 @@ fn update_breakout(
     state.frames += 1;
     if let Ok(mut text) = hud.single_mut() {
         text.0 = format!(
-            "SCORE {}   LIVES {}   {:?}   {} fps   SPACE launch · A/D move · R reset",
+            "SCORE {}   LIVES {}   {:?}   {:.1} fps   SPACE launch · A/D move · R reset",
             state.game.score,
             state.game.lives,
             state.game.phase,

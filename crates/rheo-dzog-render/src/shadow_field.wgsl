@@ -45,7 +45,7 @@ struct SectionTable {
 };
 
 @group(0) @binding(1) var<uniform> capsules: array<Capsule, 256>;
-@group(0) @binding(2) var<uniform> section_table: SectionTable;
+@group(0) @binding(2) var<storage, read> section_table: SectionTable;
 @group(0) @binding(3) var<storage, read_write> visibility: array<u32>;
 
 fn ray_segment(ro: vec3<f32>, rd: vec3<f32>, a: vec3<f32>, b: vec3<f32>) -> vec2<f32> {

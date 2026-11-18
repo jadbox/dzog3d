@@ -774,7 +774,9 @@ impl FieldComplex {
             }
             // Small lamps and candles do not need the large-prop tessellation.
             let (stacks, slices) = if transmissive {
-                (16usize, 32usize)
+                // Refraction reads this surface, not only its shading. A
+                // coarse mesh plus a face normal makes the interior angular.
+                (32usize, 64usize)
             } else if sphere.radius < 0.2 {
                 (6usize, 8usize)
             } else {
@@ -833,34 +835,9 @@ impl FieldComplex {
                             centroid[1] / length,
                             centroid[2] / length,
                         ];
-                        if transmissive {
-                            let e1 = [
-                                tri[1][0] - tri[0][0],
-                                tri[1][1] - tri[0][1],
-                                tri[1][2] - tri[0][2],
-                            ];
-                            let e2 = [
-                                tri[2][0] - tri[0][0],
-                                tri[2][1] - tri[0][1],
-                                tri[2][2] - tri[0][2],
-                            ];
-                            let face = [
-                                e1[1] * e2[2] - e1[2] * e2[1],
-                                e1[2] * e2[0] - e1[0] * e2[2],
-                                e1[0] * e2[1] - e1[1] * e2[0],
-                            ];
-                            let fl = (face[0] * face[0] + face[1] * face[1] + face[2] * face[2])
-                                .sqrt()
-                                .max(1.0e-6);
-                            normal = [face[0] / fl, face[1] / fl, face[2] / fl];
-                            if normal[0] * centroid[0]
-                                + normal[1] * centroid[1]
-                                + normal[2] * centroid[2]
-                                < 0.0
-                            {
-                                normal = [-normal[0], -normal[1], -normal[2]];
-                            }
-                        }
+                        // The boundary is a sphere, not its triangulation: keep
+                        // the radial normal so refraction and its caustic read
+                        // the round surface. Shading smooths the corners.
                         push_triangle(tri, [[0.0; 2]; 3], normal, material);
                     }
                 }

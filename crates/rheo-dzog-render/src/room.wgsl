@@ -223,7 +223,7 @@ struct SectionTable {
     instances: array<SectionInstance, 128>,
 };
 
-@group(1) @binding(0) var<uniform> section_table: SectionTable;
+@group(1) @binding(0) var<storage, read> section_table: SectionTable;
 @group(1) @binding(1) var<uniform> shadow_visibility: array<vec4<u32>, 1024>;
 
 struct SynthMaterial {

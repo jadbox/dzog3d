@@ -2780,11 +2780,14 @@ impl RoomRenderer {
         let extra_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("dzog room section group layout"),
             entries: &[
+                // The section table is a dedicated storage block, not a
+                // uniform: the uniform slot is freed and the table is bounded
+                // by its own bytes, not by the uniform count limit.
                 wgpu::BindGroupLayoutEntry {
                     binding: 0,
                     visibility: wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
                     ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
                         has_dynamic_offset: false,
                         min_binding_size: None,
                     },
@@ -2805,7 +2808,7 @@ impl RoomRenderer {
         let extra_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("dzog room section group"),
             size: crate::field_scene::SECTION_TABLE_BYTES as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
         let shadow_params = device.create_buffer(&wgpu::BufferDescriptor {
@@ -2863,7 +2866,7 @@ impl RoomRenderer {
                     binding: 2,
                     visibility: wgpu::ShaderStages::COMPUTE,
                     ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
                         has_dynamic_offset: false,
                         min_binding_size: None,
                     },

@@ -444,7 +444,11 @@ U9. See the archive's §1.1 for the T3.8–T3.34 status.
   ball, fading trail, and paddle) and score 5/50 over 120 frames — gameplay
   retained. Phase split after the cache: prepare **~1.0 ms** (was 1.6–3.6),
   upload 0.5–0.8, render submit 0.6–1.6, GPU+read ~7–8. demo3d
-  `--outdoor` **15.04 ms**. **U11: pass.**
+  `--outdoor` **15.04 ms**.
+  **Quiet-session re-measure:** 5 runs, no concurrent demo3d,
+  **median 13.41 ms (12.62–13.91)** — the earlier 19–24 ms readings were a
+  concurrent `demo3d` window on the same GPU, not the engine. The bot harness
+  is contention-sensitive; record the load with the number. **U11: pass.**
 
 ### U12 — Fallback tiers and no-black robustness
 
