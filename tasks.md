@@ -1212,6 +1212,27 @@ projection, not a free label.
   does. Next: RGB charts + emissive-source radiance in the direct GI, then a
   red-wall/white-floor fixture and the scalar-build negative control.
 
+- **Representation-invariant GI form.** Review:
+  `docs/brainstorming/2026-11-18-gi-form-representation-review.md`. The RGBA
+  albedo volume currently scans mesh triangles only; an implicit capsule or a
+  chart's scalar `gi_albedo` does not follow the one-record law. Change
+  `build_gi_albedo` to a **provider list** feeding one volume: support/material
+  base, mesh splat, implicit section footprints, charts (from their material
+  record, not a scalar). Gate/falsifier: the same red boundary as a mesh, an
+  implicit sphere, and a capsule beside a white wall must produce the same
+  wall `gi_chroma` (spread ≤0.01); a red-wall/white-floor ratio beats the grey
+  control. Keep the cascade diagonal; no new pass.
+- **Emissive boundaries are light sections.** Emission currently shades but
+  does not feed GI; the breakout ball does not bleed while the flash light
+  does. Derive a `RoomLight` from an emissive boundary above a declared power
+  floor at projection time, with a single owner (the flash sphere stays
+  shading-only) to avoid double counting. Gate: the ball tints nearby bricks;
+  flash unchanged; p95 within noise.
+- **Block removal is an instance-range update.** The cached breakout complex
+  is rebuilt on a brick removal (~10 ms spike); the intact block set should be
+  a dynamic mesh section whose range changes (refit 0.078 ms), shell cached.
+  Gate: a hit frame ≤13.5 ms.
+
 ## 3. Recorded losers (standing)
 
 Full log: archive `tasks_backup_2026-11-18.md`, U14.7. These are constraints,
