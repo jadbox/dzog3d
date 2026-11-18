@@ -548,13 +548,22 @@ pub struct ProbeSection {
 /// section's quadrature; the static generation never changes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DynamicMesh {
+    /// One stable piece per connected component. Each piece has its own bounds
+    /// and generation; the renderer gives each a page root in the same table.
+    pub pieces: Vec<DynamicPiece>,
+    /// Changes when any piece changes.
+    pub generation: u64,
+    pub provenance: SectionProvenance,
+}
+
+/// One connected component of a dynamic mesh section.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DynamicPiece {
     pub triangles: Vec<crate::room::ObservedTriangle>,
     pub bounds_min: [f32; 3],
     pub bounds_max: [f32; 3],
-    /// Changes only when the section's triangles change; the renderer uploads
-    /// just the dynamic range on a new generation.
+    /// Changes when this piece's triangles change.
     pub generation: u64,
-    pub provenance: SectionProvenance,
 }
 
 /// Provenance of the shadow field: coarse/inferred, never Observed.
@@ -1171,26 +1180,64 @@ impl PreparedFrame {
             self.dynamic_mesh = None;
             return Ok(());
         }
-        if !bounds_min.iter().chain(bounds_max.iter()).all(|value| value.is_finite()) {
-            return Err("dynamic mesh bounds are not finite".into());
-        }
-        if (0..3).any(|axis| bounds_min[axis] > bounds_max[axis]) {
-            return Err("dynamic mesh bounds are inverted".into());
-        }
-        for triangle in &triangles {
-            for point in [triangle.p0, triangle.p1, triangle.p2] {
-                if !point.iter().all(|value| value.is_finite()) {
-                    return Err("dynamic mesh triangle is not finite".into());
-                }
-            }
-        }
-        self.dynamic_mesh = Some(DynamicMesh {
+        self.set_dynamic_pieces(vec![DynamicPiece {
             triangles,
             bounds_min,
             bounds_max,
             generation,
-            provenance: SectionProvenance::Inferred,
-        });
+        }])?;
+        // A one-piece section keeps the caller's generation (compatibility);
+        // multi-piece sections use the combined hash.
+        if let Some(mesh) = &mut self.dynamic_mesh {
+            mesh.generation = generation;
+        }
+        Ok(())
+    }
+
+    /// Publish one section instance per connected piece. The pieces share the
+    /// section template and material; only their triangle ranges, bounds, and
+    /// frame keys differ.
+    pub fn set_dynamic_pieces(&mut self, pieces: Vec<DynamicPiece>) -> Result<(), String> {
+        let mut combined = 1469598103934665603u64;
+        let mut kept = Vec::with_capacity(pieces.len());
+        for (index, piece) in pieces.into_iter().enumerate() {
+            if piece.triangles.is_empty() {
+                continue;
+            }
+            if !piece
+                .bounds_min
+                .iter()
+                .chain(piece.bounds_max.iter())
+                .all(|value| value.is_finite())
+            {
+                return Err("dynamic piece bounds are not finite".into());
+            }
+            if (0..3).any(|axis| piece.bounds_min[axis] > piece.bounds_max[axis]) {
+                return Err("dynamic piece bounds are inverted".into());
+            }
+            for triangle in &piece.triangles {
+                for point in [triangle.p0, triangle.p1, triangle.p2] {
+                    if !point.iter().all(|value| value.is_finite()) {
+                        return Err("dynamic piece triangle is not finite".into());
+                    }
+                }
+            }
+            combined ^= (index as u64 + 1).wrapping_mul(1099511628211);
+            combined ^= piece.generation;
+            combined = combined.wrapping_mul(1099511628211);
+            combined ^= piece.triangles.len() as u64;
+            combined = combined.wrapping_mul(1099511628211);
+            kept.push(piece);
+        }
+        self.dynamic_mesh = if kept.is_empty() {
+            None
+        } else {
+            Some(DynamicMesh {
+                pieces: kept,
+                generation: combined,
+                provenance: SectionProvenance::Inferred,
+            })
+        };
         Ok(())
     }
 
@@ -1339,12 +1386,15 @@ mod tests {
             .set_dynamic_mesh(vec![triangle, debris], [0.0, 0.0, 1.0], [0.2, 0.2, 1.0], 1)
             .expect("dynamic mesh");
         report.dynamic_mesh_triangles = 2;
+        report.dynamic_mesh_pieces = 1;
         report.dynamic_mesh_generation = 1;
         report.dynamic_mesh_provenance = SectionProvenance::Inferred;
         let audit = audit_frame(&room, &frame, &report).expect("fragment section");
         assert_eq!(audit.dynamic_mesh, 2);
+        assert_eq!(audit.dynamic_pieces, 1);
+        assert_eq!(audit.dynamic_piece_bounds.len(), 1);
 
-        frame.dynamic_mesh.as_mut().unwrap().triangles[1].normal[3] = -2.0 - 99.0;
+        frame.dynamic_mesh.as_mut().unwrap().pieces[0].triangles[1].normal[3] = -2.0 - 99.0;
         let issues = audit_frame(&room, &frame, &report).expect_err("out-of-range material");
         assert!(
             issues.iter().any(|issue| issue.contains("outside the table")),
@@ -1352,6 +1402,7 @@ mod tests {
         );
         frame.dynamic_mesh = None;
         report.dynamic_mesh_triangles = 0;
+        report.dynamic_mesh_pieces = 0;
         report.dynamic_mesh_generation = 0;
 
         // A chart outside the authored set is a second selection.

@@ -810,9 +810,7 @@ impl Scene {
     fn cloth_mesh(
         &self,
     ) -> Option<(
-        Vec<rheo_dzog_render::room::ObservedTriangle>,
-        [f32; 3],
-        [f32; 3],
+        Vec<rheo_dzog_render::field_scene::DynamicPiece>,
         usize,
         usize,
     )> {
@@ -821,66 +819,96 @@ impl Scene {
             return None;
         }
         let cloth = self.cloth();
-        let (intact, fragments) = cloth.surface_and_fragments();
-        let mut min = [f32::INFINITY; 3];
-        let mut max = [f32::NEG_INFINITY; 3];
-        let mut triangles = Vec::with_capacity(intact.len() + fragments.len());
-        let mut emit = |corners: [[f32; 3]; 3], material_index: usize| {
-            let p = corners.map(|local| {
-                let world = [
-                    CLOTH_MIN[0] + local[0],
-                    CLOTH_MIN[1] + local[1],
-                    CLOTH_MIN[2] + local[2],
-                ];
-                for axis in 0..3 {
-                    min[axis] = min[axis].min(world[axis]);
-                    max[axis] = max[axis].max(world[axis]);
-                }
-                world
-            });
-            let e1 = [p[1][0] - p[0][0], p[1][1] - p[0][1], p[1][2] - p[0][2]];
-            let e2 = [p[2][0] - p[0][0], p[2][1] - p[0][1], p[2][2] - p[0][2]];
-            let n = [
-                e1[1] * e2[2] - e1[2] * e2[1],
-                e1[2] * e2[0] - e1[0] * e2[2],
-                e1[0] * e2[1] - e1[1] * e2[0],
-            ];
-            let length = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1.0e-9);
-            let uv = corners.map(|local| {
-                [
-                    local[0] / (CLOTH_MAX[0] - CLOTH_MIN[0]).max(1.0e-6),
-                    local[1] / (CLOTH_MAX[1] - CLOTH_MIN[1]).max(1.0e-6),
-                ]
-            });
-            triangles.push(rheo_dzog_render::room::ObservedTriangle {
-                p0: [p[0][0], p[0][1], p[0][2], 0.0],
-                p1: [p[1][0], p[1][1], p[1][2], 0.0],
-                p2: [p[2][0], p[2][1], p[2][2], -1.0],
-                normal: [n[0] / length, n[1] / length, n[2] / length, -2.0 - material_index as f32],
-                albedo: [
-                    cloth.material.albedo[0],
-                    cloth.material.albedo[1],
-                    cloth.material.albedo[2],
-                    0.0,
-                ],
-                uv0: [0.0, 0.0, uv[0][0], uv[0][1]],
-                uv1: [0.0, 0.0, uv[1][0], uv[1][1]],
-                uv2: [0.0, 0.0, uv[2][0], uv[2][1]],
-                corner_normals: [[0.0; 4]; 3],
-            });
+        let (fragments, _) = {
+            let (_, fragments) = cloth.surface_and_fragments();
+            (fragments, ())
         };
-        let intact_len = intact.len();
-        let fragment_len = fragments.len();
-        for corners in intact {
-            emit(corners, material);
+        let generation = self.projections.clock.step;
+        let build = |corners: &[[[f32; 3]; 3]], material_index: usize| {
+            let mut triangles = Vec::with_capacity(corners.len());
+            let mut min = [f32::INFINITY; 3];
+            let mut max = [f32::NEG_INFINITY; 3];
+            for corners in corners {
+                let p = corners.map(|local| {
+                    let world = [
+                        CLOTH_MIN[0] + local[0],
+                        CLOTH_MIN[1] + local[1],
+                        CLOTH_MIN[2] + local[2],
+                    ];
+                    for axis in 0..3 {
+                        min[axis] = min[axis].min(world[axis]);
+                        max[axis] = max[axis].max(world[axis]);
+                    }
+                    world
+                });
+                let e1 = [p[1][0] - p[0][0], p[1][1] - p[0][1], p[1][2] - p[0][2]];
+                let e2 = [p[2][0] - p[0][0], p[2][1] - p[0][1], p[2][2] - p[0][2]];
+                let n = [
+                    e1[1] * e2[2] - e1[2] * e2[1],
+                    e1[2] * e2[0] - e1[0] * e2[2],
+                    e1[0] * e2[1] - e1[1] * e2[0],
+                ];
+                let length = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1.0e-9);
+                let uv = corners.map(|local| {
+                    [
+                        local[0] / (CLOTH_MAX[0] - CLOTH_MIN[0]).max(1.0e-6),
+                        local[1] / (CLOTH_MAX[1] - CLOTH_MIN[1]).max(1.0e-6),
+                    ]
+                });
+                triangles.push(rheo_dzog_render::room::ObservedTriangle {
+                    p0: [p[0][0], p[0][1], p[0][2], 0.0],
+                    p1: [p[1][0], p[1][1], p[1][2], 0.0],
+                    p2: [p[2][0], p[2][1], p[2][2], -1.0],
+                    normal: [
+                        n[0] / length,
+                        n[1] / length,
+                        n[2] / length,
+                        -2.0 - material_index as f32,
+                    ],
+                    albedo: [
+                        cloth.material.albedo[0],
+                        cloth.material.albedo[1],
+                        cloth.material.albedo[2],
+                        0.0,
+                    ],
+                    uv0: [0.0, 0.0, uv[0][0], uv[0][1]],
+                    uv1: [0.0, 0.0, uv[1][0], uv[1][1]],
+                    uv2: [0.0, 0.0, uv[2][0], uv[2][1]],
+                    corner_normals: [[0.0; 4]; 3],
+                });
+            }
+            (triangles, min, max)
+        };
+        let mut pieces = Vec::new();
+        let mut intact_faces = 0usize;
+        for (triangles, (min, max)) in cloth.piece_tris() {
+            intact_faces += triangles.len();
+            let (emitted, min, max) = build(&triangles, material);
+            if emitted.is_empty() {
+                continue;
+            }
+            pieces.push(rheo_dzog_render::field_scene::DynamicPiece {
+                triangles: emitted,
+                bounds_min: min,
+                bounds_max: max,
+                generation,
+            });
         }
-        for corners in fragments {
-            emit(corners, self.debris_material);
+        if !fragments.is_empty() {
+            let (emitted, min, max) = build(&fragments, self.debris_material);
+            if !emitted.is_empty() {
+                pieces.push(rheo_dzog_render::field_scene::DynamicPiece {
+                    triangles: emitted,
+                    bounds_min: min,
+                    bounds_max: max,
+                    generation,
+                });
+            }
         }
-        if triangles.is_empty() {
+        if pieces.is_empty() {
             return None;
         }
-        Some((triangles, min, max, intact_len, fragment_len))
+        Some((pieces, intact_faces, fragments.len()))
     }
 
     /// (intact faces, debris faces) of the shell section.
@@ -1217,13 +1245,8 @@ impl Scene {
             );
         }
         complex.set_dynamic(&mut level_frame, &dynamic_capsules);
-        if let Some((triangles, min, max, ..)) = cloth_mesh {
-            level_frame.field.set_dynamic_mesh(
-                triangles,
-                min,
-                max,
-                self.projections.clock.step,
-            )?;
+        if let Some((pieces, ..)) = cloth_mesh {
+            level_frame.field.set_dynamic_pieces(pieces)?;
         }
         let observed = complex.observed_geometry_pages(&level_frame);
         let glass = complex.transmissive_spheres().to_vec();

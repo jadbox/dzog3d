@@ -449,6 +449,54 @@ impl Shell {
         (intact, fragments)
     }
 
+    /// Triangles and bounds of each connected piece, in section coordinates.
+    /// A cell belongs to a piece only when all four corners do; the tear's
+    /// severed boundary faces remain the fragment set.
+    pub fn piece_tris(&self) -> Vec<(Vec<[[f32; 3]; 3]>, ([f32; 3], [f32; 3]))> {
+        let components = self.components();
+        let mut label = vec![usize::MAX; self.positions.len()];
+        for (index, component) in components.iter().enumerate() {
+            for &sample in component {
+                label[sample] = index;
+            }
+        }
+        let mut pieces: Vec<(Vec<[[f32; 3]; 3]>, ([f32; 3], [f32; 3]))> = components
+            .iter()
+            .map(|_| {
+                (
+                    Vec::new(),
+                    ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]),
+                )
+            })
+            .collect();
+        for row in 0..self.rows.saturating_sub(1) {
+            for column in 0..self.cols.saturating_sub(1) {
+                let a = row * self.cols + column;
+                let b = a + 1;
+                let c = a + self.cols;
+                let d = c + 1;
+                let piece = label[a];
+                if piece == usize::MAX || label[b] != piece || label[c] != piece || label[d] != piece
+                {
+                    continue;
+                }
+                let (triangles, (min, max)) = &mut pieces[piece];
+                triangles.push([self.positions[a], self.positions[c], self.positions[b]]);
+                triangles.push([self.positions[b], self.positions[c], self.positions[d]]);
+                for index in [a, b, c, d] {
+                    for axis in 0..3 {
+                        min[axis] = min[axis].min(self.positions[index][axis]);
+                        max[axis] = max[axis].max(self.positions[index][axis]);
+                    }
+                }
+            }
+        }
+        pieces
+            .into_iter()
+            .filter(|(triangles, _)| !triangles.is_empty())
+            .collect()
+    }
+
     /// Connected components of the intact grid. A failed structural link is a
     /// severed relation: samples on either side belong to different pieces.
     /// The pieces share the one material, damage state, and gravity; they are

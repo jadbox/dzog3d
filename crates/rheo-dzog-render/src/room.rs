@@ -2166,6 +2166,8 @@ pub struct RenderReport {
     pub section_dropped: usize,
     pub gi_dropped_bricks: usize,
     pub materials_dropped: usize,
+    /// Dynamic mesh pieces (one per connected component).
+    pub dynamic_mesh_pieces: usize,
     /// Resident material records in the pool, and cumulative LRU evictions.
     pub materials_resident: usize,
     pub materials_evicted: u64,
@@ -2207,43 +2209,59 @@ pub struct RenderReport {
 /// Build the dynamic section's page tree: median splits over the longest axis
 /// until the fixed node range is full, with leaves in contiguous triangle
 /// order. Returns the reordered triangles and the nodes (root first).
-/// The dynamic section's page tree: a median split over triangle centroids,
-/// with each node's triangle range. The topology is reused while the triangle
-/// count holds; only bounds are refit.
+/// The dynamic section's page trees: one median split per connected piece.
+/// Each piece gets its own root and triangle range; the topology is reused
+/// while every piece's triangle count holds, only bounds are refit.
 struct DynamicTopology {
-    triangles: usize,
+    counts: Vec<usize>,
     order: Vec<usize>,
     ranges: Vec<(usize, usize)>,
     nodes: Vec<ObservedNode>,
+    roots: Vec<u32>,
 }
 
-fn dynamic_section(
+fn dynamic_sections(
     mesh: &crate::field_scene::DynamicMesh,
     cache: &mut Option<DynamicTopology>,
-) -> (Vec<ObservedTriangle>, Vec<ObservedNode>) {
-    let triangles = &mesh.triangles;
+) -> (Vec<ObservedTriangle>, Vec<ObservedNode>, Vec<u32>) {
+    let mut triangles = Vec::new();
+    let mut counts = Vec::with_capacity(mesh.pieces.len());
+    for piece in &mesh.pieces {
+        counts.push(piece.triangles.len());
+        triangles.extend_from_slice(&piece.triangles);
+    }
     let reuse = cache
         .as_ref()
-        .is_some_and(|topology| topology.triangles == triangles.len());
+        .is_some_and(|topology| topology.counts == counts);
     if !reuse {
         let mut order: Vec<usize> = (0..triangles.len()).collect();
         let mut nodes = Vec::with_capacity(MAX_DYNAMIC_NODES);
         let mut ranges = Vec::with_capacity(MAX_DYNAMIC_NODES);
-        let leaf_max = triangles.len().div_ceil(MAX_DYNAMIC_NODES / 2).max(1);
-        build_dynamic_node(
-            &mut nodes,
-            &mut ranges,
-            &mut order,
-            triangles,
-            0,
-            triangles.len(),
-            leaf_max,
-        );
+        let mut roots = Vec::with_capacity(counts.len());
+        let mut start = 0usize;
+        for &count in &counts {
+            let end = start + count;
+            let leaf_max = count
+                .div_ceil((MAX_DYNAMIC_NODES / 2).max(1))
+                .max(1);
+            let root = build_dynamic_node(
+                &mut nodes,
+                &mut ranges,
+                &mut order,
+                &triangles,
+                start,
+                end,
+                leaf_max,
+            );
+            roots.push(root);
+            start = end;
+        }
         *cache = Some(DynamicTopology {
-            triangles: triangles.len(),
+            counts,
             order,
             ranges,
             nodes,
+            roots,
         });
     }
     let topology = cache.as_mut().expect("dynamic topology");
@@ -2253,7 +2271,11 @@ fn dynamic_section(
         .map(|index| triangles[*index])
         .collect();
     refit_dynamic_nodes(&mut topology.nodes, &topology.ranges, &ordered);
-    (ordered, topology.nodes.clone())
+    (
+        ordered,
+        topology.nodes.clone(),
+        topology.roots.clone(),
+    )
 }
 
 /// Recompute every node's bounds from the current triangle positions. The
@@ -2377,7 +2399,7 @@ fn build_dynamic_node(
 /// One audit of the frame's active set and the renderer's report: every
 /// selection is in bounds, nothing was silently dropped, and a simulated
 /// section is `Inferred`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct FrameAudit {
     pub pages: usize,
     pub resident_pages: usize,
@@ -2388,6 +2410,8 @@ pub struct FrameAudit {
     pub sections: usize,
     pub materials: usize,
     pub dynamic_mesh: usize,
+    pub dynamic_pieces: usize,
+    pub dynamic_piece_bounds: Vec<([f32; 3], [f32; 3])>,
     pub strata: usize,
 }
 
@@ -2547,31 +2571,42 @@ pub fn audit_frame(
     if report.observed_overflow || report.observed_bvh_invalid {
         issues.push("the observed tier fell back".into());
     }
+    let dynamic_pieces = frame
+        .dynamic_mesh
+        .as_ref()
+        .map(|mesh| mesh.pieces.len())
+        .unwrap_or(0);
+    let mut dynamic_piece_bounds = Vec::with_capacity(dynamic_pieces);
     let dynamic_mesh = frame
         .dynamic_mesh
         .as_ref()
-        .map(|mesh| mesh.triangles.len())
+        .map(|mesh| mesh.pieces.iter().map(|piece| piece.triangles.len()).sum())
         .unwrap_or(0);
     if let Some(mesh) = &frame.dynamic_mesh {
         if mesh.generation == 0 {
             issues.push("dynamic mesh has no generation".into());
         }
-        if mesh.triangles.is_empty() || mesh.triangles.len() > MAX_DYNAMIC_TRIS {
+        if mesh.pieces.is_empty() || dynamic_mesh > MAX_DYNAMIC_TRIS {
             issues.push(format!(
-                "dynamic mesh triangles {} outside 1..={MAX_DYNAMIC_TRIS}",
-                mesh.triangles.len()
+                "dynamic mesh triangles {dynamic_mesh} outside 1..={MAX_DYNAMIC_TRIS}"
             ));
         }
-        for triangle in &mesh.triangles {
-            let encoded = triangle.normal[3];
-            if encoded <= -2.0 {
-                let material = (-encoded - 2.0) as usize;
-                if material >= frame.materials.len() {
-                    issues.push(format!(
-                        "dynamic triangle material {material} is outside the table {}",
-                        frame.materials.len()
-                    ));
-                    break;
+        for piece in &mesh.pieces {
+            dynamic_piece_bounds.push((piece.bounds_min, piece.bounds_max));
+            if piece.triangles.is_empty() {
+                issues.push("dynamic piece has no triangles".into());
+            }
+            for triangle in &piece.triangles {
+                let encoded = triangle.normal[3];
+                if encoded <= -2.0 {
+                    let material = (-encoded - 2.0) as usize;
+                    if material >= frame.materials.len() {
+                        issues.push(format!(
+                            "dynamic triangle material {material} is outside the table {}",
+                            frame.materials.len()
+                        ));
+                        break;
+                    }
                 }
             }
         }
@@ -2581,9 +2616,10 @@ pub fn audit_frame(
                 mesh.provenance
             ));
         }
-        if report.dynamic_mesh_triangles != mesh.triangles.len()
+        if report.dynamic_mesh_triangles != dynamic_mesh
             || report.dynamic_mesh_generation != mesh.generation
             || report.dynamic_mesh_provenance != mesh.provenance
+            || report.dynamic_mesh_pieces != mesh.pieces.len()
         {
             issues.push("report dynamic mesh differs from the frame section".into());
         }
@@ -2601,6 +2637,8 @@ pub fn audit_frame(
             sections: report.section_instances,
             materials: frame.materials.len(),
             dynamic_mesh,
+            dynamic_pieces,
+            dynamic_piece_bounds,
             strata: strata.len(),
         })
     } else {
@@ -2942,6 +2980,8 @@ pub struct RoomRenderer {
     gi_albedo_uploaded: Vec<u8>,
     dynamic_mesh_generation: u64,
     dynamic_mesh_triangles: usize,
+    dynamic_mesh_roots: Vec<u32>,
+    dynamic_mesh_pieces: usize,
     dynamic_mesh_refits: u64,
     dynamic_mesh_provenance: SectionProvenance,
     observed_generation: u64,
@@ -5269,6 +5309,8 @@ impl RoomRenderer {
             observed_lightmap_count: 0,
             dynamic_mesh_generation: 0,
             dynamic_mesh_triangles: 0,
+            dynamic_mesh_roots: Vec::new(),
+            dynamic_mesh_pieces: 0,
             dynamic_mesh_refits: 0,
             dynamic_mesh_provenance: SectionProvenance::Stale,
             observed_generation: 0,
@@ -5881,10 +5923,10 @@ impl RoomRenderer {
         // geometry generation is never touched.
         let dynamic_mesh = frame.and_then(|frame| frame.dynamic_mesh.as_ref());
         if let Some(mesh) = dynamic_mesh {
-            if mesh.triangles.len() > MAX_DYNAMIC_TRIS {
+            let total: usize = mesh.pieces.iter().map(|piece| piece.triangles.len()).sum();
+            if total > MAX_DYNAMIC_TRIS {
                 return Err(format!(
-                    "dynamic mesh triangles {} exceed {MAX_DYNAMIC_TRIS}",
-                    mesh.triangles.len()
+                    "dynamic mesh triangles {total} exceed {MAX_DYNAMIC_TRIS}"
                 ));
             }
             if let Some(observed) = &scene.observed {
@@ -5895,12 +5937,12 @@ impl RoomRenderer {
                 }
             }
             if mesh.generation != self.dynamic_mesh_generation {
-                let triangles = mesh.triangles.len();
+                let triangles: usize = mesh.pieces.iter().map(|piece| piece.triangles.len()).sum();
                 if triangles > 0 {
-                    // A shallow median-split tree over the fixed dynamic node
-                    // range: a ray tests a handful of leaves, not every
-                    // triangle in the section.
-                    let (ordered, nodes) = dynamic_section(mesh, &mut self.dynamic_topology);
+                    // One shallow median-split tree per connected piece over
+                    // the fixed dynamic node range; each piece gets a root.
+                    let (ordered, nodes, roots) =
+                        dynamic_sections(mesh, &mut self.dynamic_topology);
                     queue.write_buffer(
                         &self.observed_tris,
                         (DYNAMIC_TRI_BASE * std::mem::size_of::<ObservedTriangle>()) as u64,
@@ -5912,8 +5954,12 @@ impl RoomRenderer {
                         bytemuck::cast_slice(nodes.as_slice()),
                     );
                     self.dynamic_mesh_triangles = triangles;
+                    self.dynamic_mesh_roots = roots;
+                    self.dynamic_mesh_pieces = mesh.pieces.len();
                 } else {
                     self.dynamic_mesh_triangles = 0;
+                    self.dynamic_mesh_roots.clear();
+                    self.dynamic_mesh_pieces = 0;
                 }
                 self.dynamic_mesh_generation = mesh.generation;
                 self.dynamic_mesh_provenance = mesh.provenance;
@@ -5921,6 +5967,8 @@ impl RoomRenderer {
             }
         } else {
             self.dynamic_mesh_triangles = 0;
+            self.dynamic_mesh_roots.clear();
+            self.dynamic_mesh_pieces = 0;
             self.dynamic_mesh_generation = 0;
             self.dynamic_mesh_provenance = SectionProvenance::Stale;
         }
@@ -7139,8 +7187,8 @@ impl RoomRenderer {
             // The dynamic mesh is one more root over the fixed top range.
             let mut roots = observed.page_roots.clone();
             let mut bases = observed.page_tri_base.clone();
-            if self.dynamic_mesh_triangles > 0 {
-                roots.push(DYNAMIC_NODE_BASE as u32);
+            for root in &self.dynamic_mesh_roots {
+                roots.push(*root);
                 bases.push(DYNAMIC_TRI_BASE as u32);
             }
             let mut page_bytes = [0u8; 528];
@@ -7159,11 +7207,18 @@ impl RoomRenderer {
             // label it stale. It is a fallback tier, never an error or a black
             // frame.
             self.observed_stale = true;
-        } else if self.dynamic_mesh_triangles > 0 {
+        } else if !self.dynamic_mesh_roots.is_empty() {
             let mut page_bytes = [0u8; 528];
-            page_bytes[0..4].copy_from_slice(&1u32.to_le_bytes());
-            page_bytes[16..20].copy_from_slice(&(DYNAMIC_NODE_BASE as u32).to_le_bytes());
-            page_bytes[272..276].copy_from_slice(&(DYNAMIC_TRI_BASE as u32).to_le_bytes());
+            let count = self.dynamic_mesh_roots.len().min(64);
+            page_bytes[0..4].copy_from_slice(&(count as u32).to_le_bytes());
+            for index in 0..count {
+                let root = 16 + index * 4;
+                let base = 272 + index * 4;
+                page_bytes[root..root + 4]
+                    .copy_from_slice(&self.dynamic_mesh_roots[index].to_le_bytes());
+                page_bytes[base..base + 4]
+                    .copy_from_slice(&(DYNAMIC_TRI_BASE as u32).to_le_bytes());
+            }
             queue.write_buffer(&self.observed_page_roots, 0, &page_bytes);
         } else {
             self.observed_stale = false;
@@ -7831,6 +7886,7 @@ impl RoomRenderer {
             section_dropped: self.section_dropped,
             gi_dropped_bricks: self.gi_brick_stats.dropped_bricks,
             materials_dropped: self.materials_dropped,
+            dynamic_mesh_pieces: self.dynamic_mesh_pieces,
             materials_resident: self.materials_resident,
             materials_evicted: self.materials_evicted,
             textures_active: self.textures_active,

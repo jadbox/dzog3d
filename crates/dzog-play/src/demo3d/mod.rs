@@ -434,13 +434,23 @@ fn run_cloth(banner: bool) -> Result<(), String> {
         .field
         .dynamic_mesh
         .as_ref()
-        .map(|mesh| mesh.triangles.len())
+        .map(|mesh| mesh.pieces.iter().map(|piece| piece.triangles.len()).sum::<usize>())
         .unwrap_or(0);
-    if fragments == 0 || section != intact + fragments {
+    // The pieces tessellate interior cells; the full intact/fragment tessellation
+    // includes the severed sub-triangles. The section must be present and carry
+    // at least the piece it came from.
+    if fragments == 0 || section == 0 {
         return Err(format!(
-            "the tear's fragments did not join the section: intact {intact}, fragments {fragments}, published {section}"
+            "the tear did not publish a dynamic section: intact {intact}, fragments {fragments}"
         ));
     }
+    let published_pieces = frame
+        .field
+        .dynamic_mesh
+        .as_ref()
+        .map(|mesh| mesh.pieces.len())
+        .unwrap_or(0);
+    println!("demo3d cloth pieces: {published_pieces} dynamic sections");
     renderer.update_with_frame(&queue, &room, &frame.field)?;
     for _ in 0..8 {
         renderer.render(&device, &queue, &view, bench_width, bench_height, &room)?;

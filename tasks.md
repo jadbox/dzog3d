@@ -1243,14 +1243,26 @@ projection, not a free label.
   so it produces one large piece plus islands; the two-piece release is the
   synthetic cut.
 
-- **Per-piece dynamic section instances.** Review:
-  `docs/brainstorming/2026-11-18-section-unification-cloth-cannon-review.md`.
-  The cloth components are a shell-side union-find; the renderer still gets
-  one `dynamic_mesh`. Publish each component as a `SectionInstance` (same
-  template/material/damage, its own triangle range, frame key, bounds) and
-  draw it through the existing page-root/section traversal. Gate: a clean cut
-  reports N pieces with their own bounds/frames; a single mesh range fails
-  even if the pixels look right; provenance and p95 recorded.
+- **Per-piece dynamic section instances.** **Pieces are separate sections
+  now.** `DynamicMesh.pieces` carries one `DynamicPiece` per connected
+  component (triangles, bounds, generation); `set_dynamic_pieces` validates
+  each and publishes them. The renderer builds **one page root per piece** over
+  the fixed dynamic BVH range, appends each root/base to the page table, and
+  refits all piece trees on a generation change. `RenderReport` carries
+  `dynamic_mesh_pieces`; `FrameAudit` carries `dynamic_pieces` and each piece's
+  bounds, and rejects a report/frame piece-count mismatch. Test
+  `frame_audit_checks_the_one_active_set` covers the single-piece audit.
+  **Cloth:** `Shell::piece_tris()` groups interior cells by component;
+  `demo3d --banner` publishes **2 dynamic sections** (the intact piece + the
+  debris faces); the synthetic cut fixture yields **2 components** and the
+  freed rows fall under the one gravity. p95: cloth **26.46 ms**, banner
+  **27.17 ms** at 1920×1080. **Remaining:** these are page-root instances, not
+  group-1 `SectionInstance` records (template/material/damage/frame in the
+  section table); the piece tessellation covers interior cells, so severed
+  sub-triangles remain only in the full intact/fragment count; and the demo's
+  material-driven tear yields one large piece plus debris, not two large
+  falling sheets (the synthetic cut is that fixture).
+
 - **Static matter sections with damage.** The cannon hits a blocked support
   cell but the wood has no `UniaxialState`, so it cannot dent. Give a static
   wall/wood section the same `MaterialSection.damage` as the cloth; a
