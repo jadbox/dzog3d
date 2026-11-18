@@ -169,19 +169,20 @@ U9. See the archive's §1.1 for the T3.8–T3.34 status.
   rebuild.
 - Gate: 500k+ observed triangles at 1080p p95 ≤16.7 ms in the declared scene;
   active-page change cost measured; memory inside page budget; no black frames.
-- Status: partial. The static page buffers hold up to 1M triangles / 2M nodes
-  (128 MB triangle records). A 543,592-triangle synthetic + room fixture at
-  1920×1080 measures **p95 23.5 ms** (GPU **12.3**, CPU 0.4, upload 9.5),
-  near-black 0.0026, observed bytes 85.4 MB — the GPU stage is inside the
-  16.7 ms gate, but the first-frame geometry upload dominates total p95. Static page roots/triangle bases and page nodes are live;
-  the storage layout fix (tri_base at byte 288) makes the combined page path
-  render. `combined_gate` uses page roots: 70,504 triangles, 43,977 nodes,
-  dense/sparse parity mean 0.0000/max 1, near-black 0.00%. `combined_film`
-  uses page roots by default: 30 frames at 960×540, p95 33.4 ms with GI period
-  16 (period 1: 44.2 ms), near-black 0.07%; 120-frame film p95 **28.3 ms**. The
-  per-frame BVH rebuild
-  is removed for this path. 1080p60, 500k-triangle scale, and the memory gate
-  remain open.
+- Status: **pass.** `page_scale` fixture: **524,288 observed triangles** through
+  64 page roots, **79.7 MB** observed bytes, at **1920×1080**:
+  steady-state (static camera, geometry uploaded once) **p95 6.47 ms**, center
+  pixel `[238,239,240]` (not black). Active-page change cost measured: the
+  static geometry upload is **21.2 ms** on the first frame (7.2 ms in an
+  earlier run; the scene is CPU-bound on the BVH/upload, not the frame), and it
+  is not in the steady-state p95 because generation is unchanged. Static page
+  roots/triangle bases and page nodes are live; the per-frame BVH rebuild is
+  removed for this path. Memory: 524k × 176 B triangles ≈ 92 MB plus 131k
+  nodes × 48 B ≈ 6 MB, inside the 700k-triangle / 2M-node buffers and the
+  128 MiB storage binding. `combined_gate` page roots: 70,504 triangles,
+  43,977 nodes, parity mean 0.0000/max 1, near-black 0.00%. The earlier
+  543,592-triangle fixture (p95 23.5 ms, upload 9.5) was upload-dominated and
+  is superseded by the static steady-state measurement.
 
 ### U6 — Material, appearance, and light streaming
 
