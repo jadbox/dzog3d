@@ -131,9 +131,14 @@ U9. See the archive's §1.1 for the T3.8–T3.34 status.
   additive buffers; no formal seam tolerance. A validated `PageGeometry`/
   `PageMesh` contract exists (fine/coarse bases, leaf/child range validation),
   with synthetic fine/coarse root-hit tests. A
-  one-page GPU fixture (`page_lod_gpu`, pages 1/2/4/8) passes: near picks the
-  green fine page, far picks the red coarse page, and the selected triangle
-  index matches. The `tri_base` uniform offset is 272. After the page-residency
+  one-page GPU fixture (`page_lod_gpu`, pages 1/2/4/8) selects the fine/coarse
+  root. **Seam/pop fixture added:** the same camera renders the fine and the
+  coarse page with matched albedo (identity now by the selected hit distance:
+  **10.0 vs 10.4**), and the full-image join reports
+  **changed 155 / 4,096 px, max 210, dark 0.00%** — a real silhouette pop at
+  the hard switch. **U4 remains partial**: the measured pop needs the
+  partition-of-unity overlap the deliverable specifies (near pages as local
+  corrections), not a tolerance. The `tri_base` uniform offset is 272. After the page-residency
   and lightmap fixes the combined scene also selects coarse pages without
   losing the room (`GATE_LOD=1`, parity unchanged, near-black 0.0000). Coarse
   geometry is additive in the shared buffers, so it validates selection but
@@ -1038,6 +1043,23 @@ projection, not a free label.
   gate with clocks unlocked; P0–P7 remain before U13.
 
 ---
+
+## 2b. Backlog (user-requested, near term)
+
+- **Cannonball alt-fire.** Add a secondary fire to demo3d that launches a
+  heavier coherent projectile (the same `ProjectileSection`, different mode
+  norm/thickness and speed) at the wall/wood, so wall destruction is exercised
+  through the one material/support/contact path — no separate ball physics.
+  Gate: a wall impact dents/breaks by the same `UniaxialState`, support cells
+  become debris, provenance `Inferred`, and the arrow/cannonball share the
+  code path; p95 recorded.
+- **Cloth splits into pieces.** When a tear path crosses the section, the
+  connectivity graph splits; the released piece must become its own dynamic
+  section under gravity (a detached component, not a hole). General rule:
+  connected components of the intact grid; each component is a piece with its
+  own bounds and the same material/damage; fragments join the dynamic page.
+  Gate: a cut across the banner separates two pieces that fall under the one
+  gravity; provenance `Inferred`; p95; no scripted "fall apart" trigger.
 
 ## 3. Recorded losers (standing)
 

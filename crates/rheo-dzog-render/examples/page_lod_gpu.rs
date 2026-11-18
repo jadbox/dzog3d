@@ -49,12 +49,25 @@ fn main() -> Result<(), String> {
         leafs: Vec::new(),
         textures: std::collections::BTreeMap::new(),
     };
+    let coarse_triangle = |offset: f32| LevelTriangle {
+        p: [
+            [-9.7 + offset, -9.7, 10.4],
+            [9.7 + offset, -9.7, 10.4],
+            [offset, 9.7, 10.4],
+        ],
+        uv: [[0.0; 2]; 3],
+        normal: [0.0, 0.0, 1.0],
+        material: 0,
+        face: 0,
+        lightmap: None,
+        page: 0,
+    };
     let coarse = Q2Level {
         name: "coarse".into(),
         triangles: (0..pages)
-            .map(|page| triangle(page as f32 * 100.0))
+            .map(|page| coarse_triangle(page as f32 * 100.0))
             .collect(),
-        materials: vec![material([0.9, 0.1, 0.1])],
+        materials: vec![material([0.1, 0.9, 0.1])],
         bounds_min: [-10.0, -10.0, 9.0],
         bounds_max: [max_x, 10.0, 11.0],
         lighting: Vec::new(),
@@ -73,22 +86,34 @@ fn main() -> Result<(), String> {
     let near = adapter.observed_geometry_pages(&frame);
     let near_hit = adapter.observed_hit_cpu(&near, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 100.0);
     let (device, queue) = device()?;
-    let near_pixel = render(&device, &queue, &adapter, &frame, near, [0.0, 0.0, 0.0])?;
+    let near_image = render(&device, &queue, &adapter, &frame, near, [0.0, 0.0, 0.0])?;
+    let near_pixel = center_pixel(&near_image);
     for (_, _, lod) in &mut frame.field.page_snapshot.pages {
         *lod = PageLod::Far;
     }
     let far = adapter.observed_geometry_pages(&frame);
     let far_hit = adapter.observed_hit_cpu(&far, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 100.0);
-    let far_pixel = render(&device, &queue, &adapter, &frame, far, [0.0, 0.0, 0.0])?;
+    let far_image = render(&device, &queue, &adapter, &frame, far, [0.0, 0.0, 0.0])?;
+    let far_pixel = center_pixel(&far_image);
+    let (changed, max_delta, dark) = difference(&near_image, &far_image);
     println!(
-        "page_lod_gpu: pages {} near hit {:?} pixel {:?} | far hit {:?} pixel {:?}",
-        pages, near_hit, near_pixel, far_hit, far_pixel
+        "page_lod_gpu: pages {} near hit {:?} pixel {:?} | far hit {:?} pixel {:?} | seam changed {} max {} dark {:.2}%",
+        pages, near_hit, near_pixel, far_hit, far_pixel, changed, max_delta, dark
     );
     if near_hit.is_none() || far_hit.is_none() {
         return Err("selected page root missed the triangle".into());
     }
-    if near_pixel[1] < 30 || far_pixel[0] < 30 {
-        return Err("GPU fine/coarse page color did not match the selected root".into());
+    if near_pixel[1] < 30 || far_pixel[1] < 30 {
+        return Err("GPU page render is black".into());
+    }
+    // Identity is the selected geometry, not a color: the coarse page sits at
+    // z=10.4 and the fine page at z=10.0.
+    let (_, _, near_t) = near_hit.expect("near hit");
+    let (_, _, far_t) = far_hit.expect("far hit");
+    if (near_t - 10.0).abs() > 1.0e-3 || (far_t - 10.4).abs() > 1.0e-2 {
+        return Err(format!(
+            "selected root geometry mismatch: near t {near_t}, far t {far_t}"
+        ));
     }
     Ok(())
 }
@@ -100,7 +125,7 @@ fn render(
     frame: &rheo_dzog_render::level::LevelFrame,
     observed: rheo_dzog_render::room::ObservedGeometry,
     camera: [f32; 3],
-) -> Result<[u8; 4], String> {
+) -> Result<Vec<u8>, String> {
     let scene = RoomScene {
         observed: Some(observed),
         camera: RoomCamera {
@@ -208,13 +233,43 @@ fn render(
     let mapped = slice
         .get_mapped_range()
         .map_err(|error| format!("GPU map failed: {error}"))?;
-    let center = (SIZE / 2 * padded + SIZE / 2 * 4) as usize;
-    Ok([
-        mapped[center],
-        mapped[center + 1],
-        mapped[center + 2],
-        mapped[center + 3],
-    ])
+    let mut rgba = Vec::with_capacity((SIZE * SIZE * 4) as usize);
+    for row in 0..SIZE as usize {
+        let start = row * padded as usize;
+        rgba.extend_from_slice(&mapped[start..start + (SIZE * 4) as usize]);
+    }
+    drop(mapped);
+    readback.unmap();
+    Ok(rgba)
+}
+
+fn center_pixel(rgba: &[u8]) -> [u8; 4] {
+    let center = ((SIZE / 2 * SIZE + SIZE / 2) * 4) as usize;
+    [rgba[center], rgba[center + 1], rgba[center + 2], rgba[center + 3]]
+}
+
+fn difference(a: &[u8], b: &[u8]) -> (usize, u8, f64) {
+    let mut changed = 0usize;
+    let mut max = 0u8;
+    let mut dark = 0usize;
+    for (left, right) in a.as_chunks::<4>().0.iter().zip(b.as_chunks::<4>().0.iter()) {
+        let delta = (0..3)
+            .map(|c| left[c].abs_diff(right[c]))
+            .max()
+            .unwrap_or(0);
+        if delta > 6 {
+            changed += 1;
+        }
+        max = max.max(delta);
+        if left[0].max(left[1]).max(left[2]) < 8 {
+            dark += 1;
+        }
+    }
+    (
+        changed,
+        max,
+        dark as f64 / (SIZE * SIZE) as f64 * 100.0,
+    )
 }
 
 fn device() -> Result<(wgpu::Device, wgpu::Queue), String> {
