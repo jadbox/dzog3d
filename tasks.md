@@ -909,6 +909,11 @@ projection, not a free label.
   scene later needs cheaper shadows, the admissible pure option is a
   **temporal visibility stratum** (screen-space, per frame, no baking) with
   its own ghosting/disocclusion gate — not a static map.
+  **Field purity (standing):** shadows are the observed section traversal, the
+  same geometry the camera and GI query. No baked lightmaps, no light-space
+  depth maps, no rasterized occluder atlas, no second distance field. A cheaper
+  tier, if a product scene needs it, is a per-frame field stratum invalidated
+  by the same active set — recorded in `docs/dzogplan.md` §14.5.
   **Also open:** the fog (≈5 ms) and the room shading remain the place to
   recover headroom; the torn-hole boundary is separate.
 

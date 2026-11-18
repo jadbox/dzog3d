@@ -2120,6 +2120,17 @@ material see them. A dynamic section refits incrementally; the frame never
 rebuilds the full scene BVH. There is no second cloth renderer and no product
 readback. The sheet texture/heightfield path is retired.
 
+Shadow and GI queries are **projections of the one field**, not a parallel
+visibility system. The observed section traversal is the field's explicate
+geometry: a shadow ray asks the same section the camera and GI ask, at the same
+frame and provenance. Therefore: no baked lightmaps, no light-space shadow
+depth maps, no atlas of rasterized occluders, and no second distance field. A
+cheaper shadow tier, if a product scene ever needs one, is a **field stratum**
+sampled per frame from the same section set and invalidated by the same active
+set — never a map that must be told when geometry moves or is destroyed. The
+measured cost of the exact query is ledgered (U13); the indoor close-up is a
+stress view, the production view is the gate.
+
 ### 14.6 Groupoids, solitons, and honesty
 
 - **Groupoid:** the event/section composition — partial, associative, and
