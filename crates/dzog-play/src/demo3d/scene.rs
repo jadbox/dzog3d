@@ -174,6 +174,9 @@ fn arrow_section() -> Result<ProjectileSection, String> {
     let material = MaterialSection {
         albedo: [0.16, 0.1, 0.06],
         density: 700.0,
+        // The arrow's own boundary record. The pair projection with the
+        // target's record yields the contact restitution; no argument.
+        restitution: 0.2,
         ..Default::default()
     };
     let mode = CoherentMode::relaxed(
@@ -194,6 +197,7 @@ fn arrow_section() -> Result<ProjectileSection, String> {
         // `contact_with` with the patch mass.
         position: [1.0e9, 0.0, 0.0],
         velocity: [0.0; 3],
+        material: MaterialSection::default(),
     };
     Ok(ProjectileSection::new(
         material,
@@ -202,7 +206,6 @@ fn arrow_section() -> Result<ProjectileSection, String> {
         ARROW_SPEED,
         0.004,
         target,
-        0.2,
     ))
 }
 
@@ -876,7 +879,6 @@ impl Scene {
                     patch_radius,
                     reaction,
                     dt,
-                    2.0,
                 );
                 if !flying.contacted {
                     flying.contacted = true;

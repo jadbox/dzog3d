@@ -17,6 +17,7 @@ fn material() -> MaterialSection {
     MaterialSection {
         density: 1000.0,
         stiffness: 1.0e6,
+        restitution: 0.2,
         ..MaterialSection::default()
     }
 }
@@ -56,6 +57,7 @@ fn main() -> Result<(), String> {
         mass: 50.0,
         position: [0.3, 1.6, 0.0],
         velocity: [0.0; 3],
+        material: MaterialSection::default(),
     };
     let mut section = ProjectileSection::new(
         section_material,
@@ -64,7 +66,6 @@ fn main() -> Result<(), String> {
         physical_velocity,
         thickness,
         target,
-        0.2,
     );
     let coherent_mass = section.coherent_mass();
     let naive_mass = section_material.density
@@ -119,7 +120,6 @@ fn main() -> Result<(), String> {
             physical_velocity,
             thickness,
             target,
-            0.2,
         );
         // The no-kick control carries the mode's own breathing; the kick's
         // effect is the difference. This is the measured limit, not a raw
@@ -161,7 +161,6 @@ fn main() -> Result<(), String> {
         physical_velocity,
         thickness,
         target,
-        0.2,
     );
     projections.add_projectile(member);
     for _ in 0..8 {

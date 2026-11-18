@@ -112,6 +112,9 @@ pub struct ContactTarget {
     pub mass: f32,
     pub position: [f32; 3],
     pub velocity: [f32; 3],
+    /// The target's material record. The contact coefficient is the pair
+    /// projection, not a field on the projectile.
+    pub material: MaterialSection,
 }
 
 /// One two-way impulse.
@@ -138,7 +141,6 @@ pub struct ProjectileSection {
     pub length_scale: f32,
     pub time_scale: f32,
     pub target: ContactTarget,
-    pub restitution: f32,
     pub contact: Option<ContactOutcome>,
     /// Set when the section enters a blocked support cell: the coherent
     /// section has met the field's boundary and stops there.
@@ -153,7 +155,6 @@ impl ProjectileSection {
         velocity: f32,
         thickness: f32,
         itarget: ContactTarget,
-        restitution: f32,
     ) -> Self {
         let length_scale = mode.config.dx[0];
         let time_scale = mode.config.dt;
@@ -166,7 +167,6 @@ impl ProjectileSection {
             length_scale,
             time_scale,
             target: itarget,
-            restitution,
             contact: None,
             embedded: false,
         };
@@ -240,8 +240,9 @@ impl ProjectileSection {
         let m1 = self.coherent_mass().max(1.0e-9);
         let m2 = self.target.mass.max(1.0e-9);
         let relative = self.velocity[0] - self.target.velocity[0];
+        let restitution = MaterialSection::contact_restitution(self.material, self.target.material);
         let impulse = if relative > 0.0 {
-            (1.0 + self.restitution) * relative / (1.0 / m1 + 1.0 / m2)
+            (1.0 + restitution) * relative / (1.0 / m1 + 1.0 / m2)
         } else {
             0.0
         };
@@ -249,7 +250,7 @@ impl ProjectileSection {
         let target_before = self.target.velocity[0];
         self.velocity[0] -= impulse / m1;
         self.target.velocity[0] += impulse / m2;
-        let energy_loss = 0.5 * (1.0 - self.restitution * self.restitution)
+        let energy_loss = 0.5 * (1.0 - restitution * restitution)
             * (m1 * m2 / (m1 + m2))
             * relative * relative;
         ContactOutcome {
@@ -294,7 +295,8 @@ impl ProjectileSection {
         let m1 = self.rigid_limit_mass().max(1.0e-9);
         let m2 = self.target.mass.max(1.0e-9);
         let relative = self.velocity[0] - self.target.velocity[0];
-        let impulse = (1.0 + self.restitution) * relative / (1.0 / m1 + 1.0 / m2);
+        let restitution = MaterialSection::contact_restitution(self.material, self.target.material);
+        let impulse = (1.0 + restitution) * relative / (1.0 / m1 + 1.0 / m2);
         (
             self.velocity[0] - impulse / m1,
             self.target.velocity[0] + impulse / m2,
@@ -311,6 +313,7 @@ impl ProjectileSection {
             mass,
             position: self.position,
             velocity: [target_velocity, 0.0, 0.0],
+            material: self.target.material,
         };
         let outcome = self.impulse();
         self.contact = Some(outcome);
@@ -344,8 +347,34 @@ mod tests {
         MaterialSection {
             density: 1000.0,
             stiffness: 1.0e6,
+            restitution: 0.2,
             ..MaterialSection::default()
         }
+    }
+
+    #[test]
+    fn contact_restitution_comes_from_both_records() {
+        let mode = mode();
+        // The projectile's record returns 0.2; the target's record decides
+        // whether the pair is softer (0.1) or elastic (1.0). No argument.
+        let target = |restitution: f32| ContactTarget {
+            mass: 50.0,
+            position: [1.0, 0.0, 0.0],
+            velocity: [0.0; 3],
+            material: MaterialSection {
+                restitution,
+                ..MaterialSection::default()
+            },
+        };
+        let mut soft = ProjectileSection::new(material(), mode.clone(), [0.0; 3], 10.0, 0.01, target(0.1));
+        let mut hard = ProjectileSection::new(material(), mode, [0.0; 3], 10.0, 0.01, target(1.0));
+        let soft_impulse = soft.impulse().impulse;
+        let hard_impulse = hard.impulse().impulse;
+        assert!(
+            soft_impulse < hard_impulse,
+            "restitution did not come from both records: {soft_impulse} vs {hard_impulse}"
+        );
+        assert!((soft_impulse / hard_impulse - 1.1 / 1.2).abs() < 1.0e-4);
     }
 
     #[test]
@@ -355,16 +384,9 @@ mod tests {
             mass: 50.0,
             position: [1.0, 0.0, 0.0],
             velocity: [0.0; 3],
+            material: MaterialSection::default(),
         };
-        let mut section = ProjectileSection::new(
-            material(),
-            mode,
-            [0.0; 3],
-            10.0,
-            0.01,
-            target,
-            0.2,
-        );
+        let mut section = ProjectileSection::new(material(), mode, [0.0; 3], 10.0, 0.01, target);
         let coherent = section.coherent_mass();
         let rigid = section.rigid_limit_mass();
         assert!(coherent > 0.0 && rigid > 0.0);

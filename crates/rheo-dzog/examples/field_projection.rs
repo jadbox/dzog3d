@@ -72,7 +72,6 @@ fn main() -> Result<(), String> {
                     0.06,
                     [2.0, 0.0, 0.0],
                     projections.clock.dt,
-                    2.0,
                 );
             }
         }

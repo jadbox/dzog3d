@@ -742,6 +742,7 @@ mod tests {
         }
         let material = MaterialSection {
             density: 1000.0,
+            restitution: 0.0,
             ..MaterialSection::default()
         };
         for kick in [1.0f32, 5.0, 20.0] {
@@ -757,8 +758,8 @@ mod tests {
                     mass: 1.0,
                     position: [1.0e6, 0.0, 0.0],
                     velocity: [0.0; 3],
+                    material: MaterialSection::default(),
                 },
-                0.0,
             );
             let coherence = section.survival_after_kick(kick, 40).unwrap();
             samples.push(ModeSample {

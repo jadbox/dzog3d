@@ -282,8 +282,9 @@ impl Shell {
         patch_radius: f32,
         velocity: [f32; 3],
         dt: f32,
-        friction: f32,
     ) {
+        // The coupling is the cloth record's field, not a solver argument.
+        let friction = self.material.friction;
         // Two scales: the shaft's cross-section separates fibers; the momentum
         // lives in the patch it meets. The patch is the sampling footprint or
         // one support cell, whichever is larger.
@@ -558,7 +559,7 @@ mod tests {
         for _ in 0..400 {
             let a = [0.1, 0.1, 0.0];
             let b = [0.12, 0.1, 0.0];
-            shell.contact_capsule(a, b, 0.02, 0.06, [2.0, 0.0, 0.0], 1.0e-3, 2.0);
+            shell.contact_capsule(a, b, 0.02, 0.06, [2.0, 0.0, 0.0], 1.0e-3);
             shell.step(1.0e-3, [0.0, -9.81, 0.0]);
         }
         assert!(shell.failed_links() > 0);
@@ -602,7 +603,7 @@ mod tests {
         for _ in 0..800 {
             let a = [arrow_x, 0.18, 0.0];
             let b = [arrow_x + 0.08, 0.18, 0.0];
-            shell.contact_capsule(a, b, 0.02, 0.06, [2.0, 0.0, 0.0], 1.0e-3, 2.0);
+            shell.contact_capsule(a, b, 0.02, 0.06, [2.0, 0.0, 0.0], 1.0e-3);
             shell.step(1.0e-3, [0.0, -9.81, 0.0]);
             arrow_x += 2.0e-3;
         }

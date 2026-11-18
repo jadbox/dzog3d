@@ -247,7 +247,7 @@ FieldSupport
 | GI/radiance | diffuse radiance | classical radiosity / Neumann cascade | coarse bricks + charts |
 | Optical medium | RGB extinction | Beer–Lambert | medium cells |
 | Volumetric scatter | density, albedo, source | single-scattering transport | medium cells |
-| Material | density, elastic tensor, plastic state, yield, hardening, fracture energy, dissipation, damage, impedance, IOR, absorption, emission, cohesion | constitutive/failure + boundary relation | material cells/charts; one record |
+| Material | density, elastic tensor, plastic state, yield, hardening, fracture energy, dissipation, damage, impedance, IOR, absorption, emission, cohesion, restitution, friction | constitutive/failure + boundary relation | material cells/charts; one record |
 | Excitation/source | power, spectrum, coherence, support | source relation | mode/chart/brick |
 | Views | camera, visibility, importance | projection | per-view render residency |
 | Modes/provenance | identity, response, evidence | `field_law` | mode list |
@@ -647,7 +647,7 @@ C' = max(0, C - η (|p| - p_yield) Δt)
 C' = min(1, C + η_a R_stim L (1 - C) Δt)
 ```
 
-One `Material` struct and one Fresnel formula serve both the mode kernel and the continuum. The continuum samples the same values; it does not define a second material law. The local `C` is a per-cell refinement of the mode's `Material.cohesion`; the reduction returns the minimum/mean over the mode's support, and the mode kernel applies the structural split. A mismatch between the two is a diagnostic finding, not a silent divergence.
+One `Material` struct and one Fresnel formula serve both the mode kernel and the continuum. Contact restitution and tangential friction are fields of that record too: a pair takes the more dissipative restitution and the slipperier friction, so no projector, shell, or projectile carries a second coefficient. The continuum samples the same values; it does not define a second material law. The local `C` is a per-cell refinement of the mode's `Material.cohesion`; the reduction returns the minimum/mean over the mode's support, and the mode kernel applies the structural split. A mismatch between the two is a diagnostic finding, not a silent divergence.
 
 Energy and stability:
 

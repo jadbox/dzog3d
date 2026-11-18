@@ -93,6 +93,13 @@ pub struct MaterialSection {
     pub yield_pressure: f32,
     /// Cohesion lost per second per unit overpressure.
     pub erosion_rate: f32,
+    /// Elastic velocity fraction returned by a contact on this boundary,
+    /// 0..1. A pair takes the more dissipative value; the projector must not
+    /// carry a second restitution.
+    pub restitution: f32,
+    /// Tangential coupling per unit normal impulse at a contact. The shaft,
+    /// cloth, and ground read this field, not a solver argument.
+    pub friction: f32,
     /// Constitutive/damage state. Bulk, shell, contact, and caustics read the
     /// same record; a dent, tear, or fracture is this state's consequence.
     pub damage: MaterialDamage,
@@ -115,6 +122,8 @@ impl Default for MaterialSection {
             damping: 0.1,
             yield_pressure: 10.0,
             erosion_rate: 0.01,
+            restitution: 1.0,
+            friction: 2.0,
             damage: MaterialDamage::default(),
         }
     }
@@ -144,6 +153,10 @@ impl MaterialSection {
             || self.impedance < 0.0
             || !self.cohesion.is_finite()
             || self.cohesion < 0.0
+            || !self.restitution.is_finite()
+            || !(0.0..=1.0).contains(&self.restitution)
+            || !self.friction.is_finite()
+            || self.friction < 0.0
         {
             return Err("material section is invalid".into());
         }
@@ -227,6 +240,17 @@ impl MaterialSection {
         let za = a.impedance();
         let zb = b.impedance();
         ((zb - za) / (zb + za).max(1.0e-6)).abs().clamp(0.0, 1.0)
+    }
+
+    /// Contact restitution of a pair: the softer (more dissipative) boundary
+    /// governs. This is the one contact coefficient.
+    pub fn contact_restitution(a: Self, b: Self) -> f32 {
+        a.restitution.min(b.restitution)
+    }
+
+    /// Tangential coupling of a pair: the slipperier surface limits it.
+    pub fn contact_friction(a: Self, b: Self) -> f32 {
+        a.friction.min(b.friction)
     }
 
     pub fn transmission(a: Self, b: Self) -> f32 {
@@ -404,5 +428,51 @@ mod tests {
             ..MaterialSection::default()
         };
         assert!(air.refract([1.0, -0.2, 0.0], normal, 1.333).is_none());
+    }
+
+    #[test]
+    fn contact_coefficients_are_the_record_and_are_form_invariant() {
+        let arrow = MaterialSection {
+            restitution: 0.2,
+            ..MaterialSection::default()
+        };
+        let target = MaterialSection::default();
+        assert!((MaterialSection::contact_restitution(arrow, target) - 0.2).abs() < 1.0e-6);
+        // Symmetric, and independent of the optical form: only the field
+        // decides. A different albedo/density/ior is the same boundary.
+        let restyled = MaterialSection {
+            restitution: 0.2,
+            albedo: [0.95, 0.1, 0.4],
+            density: 5000.0,
+            ior: 2.1,
+            ..MaterialSection::default()
+        };
+        assert!(
+            (MaterialSection::contact_restitution(restyled, target) - 0.2).abs() < 1.0e-6,
+            "restitution changed with the optical form"
+        );
+        assert!(
+            (MaterialSection::contact_restitution(target, restyled) - 0.2).abs() < 1.0e-6,
+            "restitution is not symmetric"
+        );
+        let slippery = MaterialSection {
+            friction: 0.1,
+            ..MaterialSection::default()
+        };
+        assert!((MaterialSection::contact_friction(target, slippery) - 0.1).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn invalid_contact_coefficients_are_rejected() {
+        let bad = MaterialSection {
+            restitution: 1.5,
+            ..MaterialSection::default()
+        };
+        assert!(bad.validate().is_err());
+        let negative = MaterialSection {
+            friction: -1.0,
+            ..MaterialSection::default()
+        };
+        assert!(negative.validate().is_err());
     }
 }

@@ -472,8 +472,8 @@ mod tests {
                 mass: 1.0,
                 position: [1.0e6, 0.0, 0.0],
                 velocity: [0.0; 3],
+                material: MaterialSection::default(),
             },
-            0.0,
         )
     }
 

@@ -239,31 +239,40 @@ U9. See the archive's §1.1 for the T3.8–T3.34 status.
 - Gate: Fresnel/contact and caustic reference fixtures read the same record;
   amplitude/form invariance; no duplicate material law between renderer and
   continuum; no quantum claim.
-- Status: partial. `MaterialSection` now lives in `rheo-dzog` and is shared by
-  the renderer, the continuum (`equations::Material` is an alias), and
-  `field_law::Material` (also an alias). It carries optics plus constitutive
-  stiffness/damping/yield/erosion, with Fresnel, acoustic, extinction,
-  sound-speed, Snell/TIR, wave-speed, reflection, and transmission
-  projections. Authored panels call the same `synth_material_color` evaluator
-  as observed sections. Session verification (clean worktree): 713 pass, 6
-  pre-existing motif/sheet failures also present at HEAD. The shader's glass
-  and water Fresnel now use the **exact** `fresnel_dielectric` formula, the same
-  law as `MaterialSection::fresnel_reflectance`; `field_law` contact calls the
-  shared `Material::reflection`. Glass *propagation* (refract/exit/absorption)
-  is now **observed**: `from_scene_sections` tessellates transmissive spheres
-  (wave-displaced, 16×32) as synthetic kind 5 with the shared medium fields,
-  and the shader refracts through the observed BVH (entry, exit trace,
-  absorption, environment, exact Fresnel). The `glass_section` fixture matches
-  the analytic sphere path at **mean diff 2.40/255, 0% dark** in both. demo3d's
-  glass sphere is observed; the analytic glass code remains for the older
-  optics/field fixtures, not the converted demos. `PhysicalMaterial` is a compatibility alias, sphere
-  glass and the refractive chart store the same record, and a watery
-  `LevelMaterial` derives its section from the shared `water_section()`.
-  Tests: Fresnel reciprocity, matched-impedance reflection, density-scaled
-  extinction, TIR, and chart/observed optical equality. The shader still
-  evaluates Fresnel from the record's inputs rather than sampling the struct,
-  and continuum contact still uses `field_law`; full force/contact reading is
-  open.
+- Status: **pass.** `MaterialSection` (in `rheo-algebra`, re-exported by
+  `rheo-dzog`) is the one record. It now also owns the **contact boundary**
+  coefficients: `restitution` and `friction`, with pair projections
+  `MaterialSection::contact_restitution(a, b)` (the more dissipative boundary
+  governs) and `contact_friction(a, b)` (the slipperier surface limits it).
+  `validate` rejects restitution outside 0..=1 and negative friction.
+  **Projectile:** `ProjectileSection` no longer carries a restitution; its
+  `ContactTarget` carries a record, and `impulse`/`rigid_prediction` read the
+  pair coefficient. Test `contact_restitution_comes_from_both_records` pins
+  the pair ratio `1.1/1.2` for a 0.1 target against a 0.2 projectile.
+  **Shell:** `Shell::contact_capsule` lost its `friction` argument and reads
+  `self.material.friction`; the demo, tests, and example pass none.
+  **Behaviour preserved:** `demo3d --cloth` intact **3,843** / fragments
+  **19** (identical to the recorded cut-consistent tear), `--audit` failed
+  links **34**, dynamic **3,862**, patterns intact/cloth/wood, p95 16.29 ms at
+  1280×720; cloth p95 23.71 ms at 1080p.
+  **One record across projections:** Fresnel (shader and
+  `MaterialSection::fresnel_reflectance`) is the same `fresnel_dielectric`
+  formula; `field_law` contact (in `rheo-session`) calls
+  `Material::reflection` plus `yield_pressure`/erosion on the aliased record;
+  caustics store/read `water_section()`; observed glass carries the shared
+  medium fields. New tests
+  `contact_coefficients_are_the_record_and_are_form_invariant` (symmetric,
+  independent of albedo/density/IOR form) and
+  `invalid_contact_coefficients_are_rejected`; existing Fresnel reciprocity,
+  matched-impedance reflection, density-scaled extinction, TIR, and
+  chart/observed optical equality still pass.
+  **Fixtures:** `material_section_three` — 3 projections from one record,
+  calibration recovered (`youngs 1.0286e10`, yield 6.0007e-3), unidentifiable
+  direction at prior; `glass_section` — 0% dark base/observed, glass
+  contribution **4.63/255** (an earlier 2.40 reading predates the observed
+  glass tessellation), 1,445 px mixed-section change. Tests: **206** engine,
+  **30** algebra, **131** renderer; workspace check clean. No quantum claim;
+  the record is a classical constitutive/boundary relation.
 
 ### U8 — Coarse global GI + local correction, with a reference patch
 
@@ -1092,6 +1101,15 @@ projection, not a free label.
   own bounds and the same material/damage; fragments join the dynamic page.
   Gate: a cut across the banner separates two pieces that fall under the one
   gravity; provenance `Inferred`; p95; no scripted "fall apart" trigger.
+- **GI colour bleeding.** Verify that the field GI carries **chromatic**
+  transport: a red wall must tint a neighbouring white surface, and the
+  bounce radiance must keep its per-channel value through the coarse/field
+  cascade. If it does not, add it as one more channel relation in the same
+  GI strata (no second GI system): albedo-weighted bounce colour, not a
+  scalar intensity reused for RGB. Gate: a reference patch fixture with a
+  saturated emitter and a white receiver measures per-channel bleed in the
+  correct direction, a grey control stays neutral, and the measured values
+  match a direct-CPU reference; provenance labels unchanged; p95 recorded.
 
 ## 3. Recorded losers (standing)
 
