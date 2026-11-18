@@ -12,7 +12,7 @@ not "the relevant sections". The dzogplan.md should be fully read.**
 - [`skills.md`](./skills.md) — second-opinion and search tools; read before asking Hydrogen or Perplexity
 
 <TIP>
-All renderer systems should be in harmony, working together under a unified dynamic field.  Be sure to review the @docs/dzogplan.md and remember our ""one FieldFrame, one FieldSupport, one active set, one provenance"" motto as we work on features. 
+Remember the engine should always follow the simplicity of ""one FieldFrame, one FieldSupport, one active set, one provenance"". Our engine should be powerful and robust, while keeping complexity to a minimum by unifying systems with robust capabilities. Ensure out system design plan is robust. Our graphics engine must be magical and do things unimaginable compared to Old Old Cartesian graphics engines of the past.
 
 All renderer systems should be in harmony, working together under a unified dynamic field. Read @docs/brainstorming.md and @docs/brainstorming/2026-11-16-hiley-fieldchart-groupoid-review.md. Stay true to our magical dzog render.
 </TIP>
@@ -135,7 +135,7 @@ sheets, and one-off probes only.
 
 ## Delegation
 
-btw, You can proactively use the `subagent` tool to launch the `general` subagent whenever a task can be handed off or the 'plan' subagent to investigate secondary needs- but be sure to include necessary context and limits of what to touch. When it finishes, you can review the work and connect it with the active task. Delegate well so that you don't give a subagents work that have overlapping files to modify, but be careful the subagent won't clobber your immediate work or testing.
+btw, You can proactively use the `subagent` tool to launch the `general` subagent (for editing) or 'scout' (for read-only) whenever a task can be handed off or the 'plan' subagent to investigate secondary needs- but be sure to include necessary context and limits of what to touch. When it finishes, you can review the work and connect it with the active task. Delegate well so that you don't give a subagents work that have overlapping files to modify, but be careful the subagent won't clobber your immediate work or testing.
 
 ## Visual Insection for debugging
 tip: if needed for debugging, note you are able to take a screenshot and read the img file to inspect it.
