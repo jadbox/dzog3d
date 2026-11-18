@@ -11,6 +11,12 @@ not "the relevant sections". The dzogplan.md should be fully read.**
 - [`docs/testingtips.md`](../implicatemodel/docs/testingtips.md) — **read before writing, running, or judging any test.** Metrics certify a reconstruction, not a scene
 - [`skills.md`](./skills.md) — second-opinion and search tools; read before asking Hydrogen or Perplexity
 
+<TIP>
+All renderer systems should be in harmony, working together under a unified dynamic field.  Be sure to review the @docs/dzogplan.md and remember our ""one FieldFrame, one FieldSupport, one active set, one provenance"" motto as we work on features. 
+
+All renderer systems should be in harmony, working together under a unified dynamic field. Read @docs/brainstorming.md and @docs/brainstorming/2026-11-16-hiley-fieldchart-groupoid-review.md. Stay true to our magical dzog render.
+</TIP>
+
 ## Values
 
 Use your own judgement, within these values.
