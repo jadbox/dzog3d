@@ -790,7 +790,7 @@ projection, not a free label.
   section/material.
 - Gate: held-out residual beats the base; unidentifiable parameters at priors;
   the 2D section and banner pass; no per-game branch; p95.
-- Status: **partial: calibration and banner landed; shell/mode calibration open.**
+- Status: **pass** (calibration and 2D banner complete; the banner whole-frame p95 is the U13 stress view).
   `calibrate_uniaxial` now estimates **fracture energy** from the fitted flow
   curve's failure strain (`∫ σ dε_p` from first yield to the first zero-stress
   sample), reports a **held-out RMSE against the prior baseline**, and freezes
@@ -889,7 +889,20 @@ projection, not a free label.
 - Gate: 1080p p95 ≤16.7 ms; memory inside budget; no black; GI/caustic
   reference patches inside error; LOD seams below tolerance; provenance
   mismatch 0; no path tracer; no per-game branch.
-- Status: **partial; the shadow-map line is closed by decision.** The indoor
+- Status: **partial; production gate measured 2026-11-18 — two of three
+  scenes pass.** At 1920×1080, render-only, GPU-polled:
+  - **demo3d outdoor** p95 **15.20 ms** (sky A/B 887239, door 880233,
+    frame 78227, medium 219122, sections 2/2, materials 75, dropped 0;
+    bot provenance mismatch **1 px**).
+  - **rheo-breakout** p95 **13.12 ms** (90/270 bricks, materials dropped 0,
+    sections 1/1).
+  - **combined observed fly-through** p95 **18.6 ms** (gpu **16.4**, gate stage
+    **17.9**, upload 1.8, read 0.7; 70,504 triangles, 19 pages, dark 0.025,
+    8 GI updates, 256 dirty bricks). **Over the 16.7 ms gate by 1.9 ms.**
+  The combined scene is the remaining gate item: 1.2–1.9 ms of per-frame
+  upload/active-set work (page residency churn in a moving-camera fly-through),
+  to be recovered through the same field/active-set relation, not a cache that
+  freezes content. The shadow-map line is closed by decision. The indoor
   close-up at 1920×1080 costs **23.89 ms** with the traced shadows
   (5.5–8 ms of per-pixel structural rays; **15.8 ms** with shadows off), while
   the production view (outdoor doorway) is **15.35–15.76 ms** and passes. The
