@@ -1668,7 +1668,13 @@ fn water_caustic(p: vec3<f32>) -> vec3<f32> {
     // One chart per connected water section. Disjoint charts sum; the bounds
     // test is the same relation the chart was built from.
     var value = vec3<f32>(0.0);
-    for (var layer = 0u; layer < 8u; layer = layer + 1u) {
+    // Layer 0's `sun.w` is the section count; no water is one branch, not
+    // eight disabled-chart tests on every shaded pixel.
+    let count = min(u32(caustics[0].sun.w), 8u);
+    if (count == 0u) {
+        return value;
+    }
+    for (var layer = 0u; layer < count; layer = layer + 1u) {
         let chart = caustics[layer];
         if (chart.min.w < 0.5 || p.y >= chart.plane.x) {
             continue;

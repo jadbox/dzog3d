@@ -6513,8 +6513,15 @@ impl RoomRenderer {
                     chart.wave_amplitude,
                 ],
             );
-            // Radiance is baked; this lane is a compatibility placeholder.
-            write_vec4(&mut caustic_bytes[base + 48..base + 64], [0.0; 4]);
+            // Radiance is baked. Layer 0's `sun.w` carries the chart count so
+            // a frame with no water skips the loop instead of testing eight
+            // disabled charts per shaded pixel.
+            let count = if layer == 0 {
+                self.caustic_charts.len().min(layers) as f32
+            } else {
+                0.0
+            };
+            write_vec4(&mut caustic_bytes[base + 48..base + 64], [0.0, 0.0, 0.0, count]);
             write_vec4(
                 &mut caustic_bytes[base + 64..base + 80],
                 [

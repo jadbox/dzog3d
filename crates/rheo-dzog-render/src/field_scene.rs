@@ -190,6 +190,32 @@ pub enum SectionProvenance {
     Stale = 4,
 }
 
+impl SectionProvenance {
+    /// Evidence rank: 0 is the strongest. The join takes the weaker label, so
+    /// a predicted sample can never be upgraded to `Observed`, and a stale
+    /// source taints the result.
+    const fn rank(self) -> u8 {
+        match self {
+            SectionProvenance::Observed => 0,
+            SectionProvenance::Dynamic => 1,
+            SectionProvenance::Inferred => 2,
+            SectionProvenance::Predicted => 3,
+            SectionProvenance::Stale => 4,
+        }
+    }
+
+    /// The provenance join used when sections with different evidence meet.
+    /// Commutative, associative, and idempotent; the evidence order is a total
+    /// order, so the join is well defined for any number of sections.
+    pub const fn join(self, other: Self) -> Self {
+        if self.rank() >= other.rank() {
+            self
+        } else {
+            other
+        }
+    }
+}
+
 /// The invariant relation of a section: what its boundary is, its material
 /// handle, its frame-relative bounds, and its motion basis. The template is
 /// shared by every instance; an instance binds it to a current data range.
@@ -1631,6 +1657,99 @@ mod tests {
         assert_eq!(frame.materials.len(), 200);
         assert_eq!(frame.active.materials.len(), 200);
         assert!(frame.materials.len() <= 256, "material table budget");
+    }
+
+    #[test]
+    fn provenance_join_never_upgrades_a_prediction() {
+        let all = [
+            SectionProvenance::Observed,
+            SectionProvenance::Dynamic,
+            SectionProvenance::Inferred,
+            SectionProvenance::Predicted,
+            SectionProvenance::Stale,
+        ];
+        // Commutative, associative, idempotent.
+        for &a in &all {
+            assert_eq!(a.join(a), a);
+            for &b in &all {
+                assert_eq!(a.join(b), b.join(a), "{a:?} vs {b:?}");
+                for &c in &all {
+                    assert_eq!(a.join(b).join(c), a.join(b.join(c)));
+                }
+            }
+        }
+        // The contract: a prediction is never promoted by meeting better
+        // evidence, and stale taints everything.
+        for &a in &all {
+            if a != SectionProvenance::Observed {
+                assert_ne!(
+                    a.join(SectionProvenance::Observed),
+                    SectionProvenance::Observed,
+                    "{a:?} was upgraded to Observed"
+                );
+            }
+            if a != SectionProvenance::Observed {
+                assert_ne!(
+                    SectionProvenance::Observed.join(a),
+                    SectionProvenance::Observed
+                );
+            }
+            assert_eq!(a.join(SectionProvenance::Stale), SectionProvenance::Stale);
+        }
+        assert_eq!(
+            SectionProvenance::Predicted.join(SectionProvenance::Observed),
+            SectionProvenance::Predicted
+        );
+        assert_eq!(
+            SectionProvenance::Observed.join(SectionProvenance::Observed),
+            SectionProvenance::Observed
+        );
+    }
+
+    #[test]
+    fn per_view_residency_is_a_subset_of_the_one_active_set() {
+        let room = scene();
+        let mut field = FieldScene::new(4.0, 8).unwrap();
+        let views = ViewSet::new(vec![
+            FieldView {
+                position: [4.0, 3.0, 2.0],
+                forward: [0.0, 0.0, 1.0],
+                radius: 8.0,
+            },
+            FieldView {
+                position: [4.0, 3.0, 10.0],
+                forward: [0.0, 0.0, -1.0],
+                radius: 8.0,
+            },
+        ]);
+        views.update(&mut field);
+        views.update(&mut field);
+        field.flush_pending();
+        let frame = field.prepare(&room, [16, 10, 20]);
+        let active: std::collections::BTreeSet<[i32; 3]> =
+            frame.active.pages.iter().copied().collect();
+        let residency = views.residency(&field);
+        assert_eq!(residency.len(), 2);
+        for view in &residency {
+            let set: std::collections::BTreeSet<[i32; 3]> =
+                view.pages.iter().copied().collect();
+            assert!(!set.is_empty());
+            assert!(
+                set.is_subset(&active),
+                "view {} selected a page outside the one active set",
+                view.view
+            );
+        }
+        // Two observers, one set: no view owns a second active set.
+        assert_eq!(
+            frame
+                .active
+                .strata
+                .iter()
+                .filter(|s| **s == FieldStratum::View)
+                .count(),
+            1
+        );
     }
 
     #[test]

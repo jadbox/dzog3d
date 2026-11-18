@@ -380,10 +380,26 @@ U9. See the archive's §1.1 for the T3.8–T3.34 status.
 - Gate: design review and a synthetic one-field multi-view test; no per-player
   field/GI/light/caustic; no predicted sample upgraded to `Observed`. Runtime
   networking remains on hold until the single-player 1080p gate.
-- Status: design and synthetic one-field multi-view test. `FieldView` and
-  `FieldScene::update_views` union two views into one active set; no network
-  runtime, server authority, or predicted provenance yet. See dzogplan §13.6;
-  do not implement networking yet.
+- Status: **pass** (design; runtime on hold). The contract is written in
+  dzogplan §13.6 and now executable where it can be:
+  - `ViewSet`/`FieldView` union any number of views into **one** simulation
+    active set (`ViewSet::update` → `FieldScene::update_views`); per-view
+    `ViewResidency` is a labelled **subset** of that set, never a second
+    residency. Tests: `split_screen_views_share_one_active_set`,
+    `per_view_residency_is_a_subset_of_the_one_active_set`,
+    `one_active_set_stays_inside_its_budgets`.
+  - `SectionProvenance::join` is the evidence lattice
+    `Observed > Dynamic > Inferred > Predicted > Stale`; the weaker label
+    wins, so **no predicted sample is upgraded to Observed**. The join is
+    commutative, associative, and idempotent over all five labels; test
+    `provenance_join_never_upgrades_a_prediction`.
+  - Server authority, the deterministic digest, and active-set COW rollback
+    are stated in §13.6 as the runtime contract (digest over the active set,
+    clock step, and section generations; rollback branches the `ActiveSet`,
+    never a field/GI/light/caustic copy).
+  - No networking runtime is implemented, per the phase rule; the single-field
+    multi-view path is tested. Runtime stays on hold until the single-player
+    1080p gate.
 
 ### U11 — demo3d and rheo-breakout adoption
 
@@ -406,11 +422,24 @@ U9. See the archive's §1.1 for the T3.8–T3.34 status.
   outdoor aperture toggle, routes page staleness/counts/provenance through
   `complex.scene`, and renders the projected observed sections (portal-cut
   shell, panels, tessellated props; glass remains the transmissive section).
-  Outdoor QA: sky A/B **746,993** px, door A/B **703,802** px, page px
-  resident/stale/unknown/outside **597,002/10,343/35,602/278,653** (matches the
-  pre-projection labels), stale door **Stale**, no black. p95 **20.5 ms** at
-  1080p — a regression from 15 ms because the observed BVH replaces analytic
-  panel/room intersections; the 16.7 ms gate is not met.
+  Outdoor QA (2026-11-18, fresh): sky A/B **887,239** px, door A/B
+  **880,233** px, page px resident/stale/unknown/base/outside
+  **393,403/0/75,304/174,240/278,653**, sections 2/2, materials 75,
+  `materials_dropped` 0, no black; p95 **15.19 ms** at 1080p — the earlier
+  20.5 ms did not reproduce, so demo3d is inside the 16.7 ms gate.
+  **Breakout (same renderer, same command as the ledger):**
+  `--bot --1080p --frames 60` median **17.07 ms** over 5 runs
+  (16.68–17.11), versus the recorded median 13.21 (11.84–14.43);
+  `--split` renders two 960×1080 views at **15.69 ms** per pair
+  (7.8 ms/render), 2 views, 1 active page, lights 4, sections 1/1 dropped 0,
+  no black. Both demos project through one `FieldComplex`; no parallel scene
+  registry, no per-game branch, `panels 0 spheres 0`.
+  **U11 remains partial on the breakout p95 only:** 17.07 is 0.37 ms above
+  the 16.7 median gate, and a pre-U4 worktree cannot be built here because
+  `rheo-algebra` is a sibling-path dependency, so the +3.9 ms versus the
+  recorded median is not yet localized. The caustic section count gate
+  (`water_caustic` returns before the chart loop when there is no water)
+  recovered 0.67 ms of it; the rest is open.
 
 ### U12 — Fallback tiers and no-black robustness
 

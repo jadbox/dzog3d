@@ -1970,10 +1970,18 @@ not block it.
   events; per-view render residency is a labelled subset.
 - Server authority. Client prediction is a `Hypothesized` branch with
   provenance, reconciled by the server; no predicted sample becomes `Observed`.
+  The rule is executable: `SectionProvenance::join` takes the weaker label
+  (Observed > Dynamic > Inferred > Predicted > Stale), is commutative,
+  associative, and idempotent, and a prediction joined with an observation
+  stays a prediction. Only the server's replacement arrives as `Observed`.
+  Synthetic test: `provenance_join_never_upgrades_a_prediction`.
 - Players are stable patterns (`NewInstance`/`Observed` as provenance), not
   engine types. A player adds a view, sources, and importance weights; never a
   field, GI solve, light pass, or caustic map.
 - Rollback branches the active set copy-on-write, not a full field per player.
+  The branch is the `ActiveSet` (pages, bricks, charts, lights, materials) plus
+  the section generations; the digest hashes that set, the clock step, and the
+  section generations. No per-player GI/light/caustic state. Design only.
 - Split-screen and network views share one support, one transport, one
   provenance; only camera/visibility and render residency differ.
 
