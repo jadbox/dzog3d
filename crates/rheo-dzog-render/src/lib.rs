@@ -1,12 +1,12 @@
 //! Dzog renderer plugin boundary and CPU reference compositor.
 //!
-//! The crate is isolated from the Rheo engine and from `rheo-dzog` while the
-//! renderer is a plugin. This reference implements the composite law: a base
+//! The renderer is a plugin over `rheo-dzog`; the engine names no pipeline.
+//! This reference implements the composite law: a base
 //! RGBA frame plus a scalar field contribution, with a per-pixel provenance bit
 //! set only when the output differs from the base.
 //!
-//! The headless wgpu backend lives in [`gpu`]; the `implicate-bevy` adapter
-//! arrives in T1.4. This crate owns the renderer; the engine names no pipeline.
+//! The headless wgpu backend lives in [`gpu`]; `dzog-play` owns the window and
+//! presentation. This crate owns the renderer; the engine names no pipeline.
 
 pub mod bvh;
 pub mod caustic;

@@ -136,7 +136,7 @@ writes the 4 km horizon and its high-resolution reference; `O`/`I` teleport in/o
 - No Bevy, `rheo`, or `rheo-session` dependency. It consumes `rheo-dzog` field
   state; `wgpu` is a direct dependency of this plugin crate only.
 - The CPU compositor is the reference law; the headless GPU path matches it.
-- Frame presentation and the `implicate-bevy` thin adapter arrive in T1.4.
+- Frame presentation lives in `dzog-play`; the renderer remains a plugin.
 - The engine names no pipeline; this crate owns the renderer.
 
 ## Status
