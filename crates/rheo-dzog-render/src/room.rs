@@ -1923,6 +1923,19 @@ pub fn audit_frame(
                 mesh.triangles.len()
             ));
         }
+        for triangle in &mesh.triangles {
+            let encoded = triangle.normal[3];
+            if encoded <= -2.0 {
+                let material = (-encoded - 2.0) as usize;
+                if material >= frame.materials.len() {
+                    issues.push(format!(
+                        "dynamic triangle material {material} is outside the table {}",
+                        frame.materials.len()
+                    ));
+                    break;
+                }
+            }
+        }
         if mesh.provenance != SectionProvenance::Inferred {
             issues.push(format!(
                 "dynamic mesh provenance {:?} is not Inferred",

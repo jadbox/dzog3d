@@ -122,8 +122,10 @@ pub struct Scene {
     /// One material process: bulk, shell, and projectile share this set's
     /// support, clock, and provenance. The cloth is the shell projection.
     pub projections: FieldProjections,
-    /// The observed BVH slot this section's material occupies.
+    /// The observed BVH slots this section's intact and debris materials
+    /// occupy.
     cloth_material: usize,
+    debris_material: usize,
     pub optics: OpticalField,
     pub scatter: ParticipatingMedium,
     pub local_scatter: LocalScatter,
@@ -581,6 +583,7 @@ impl Scene {
             stale_door: false,
             projections,
             cloth_material: usize::MAX,
+            debris_material: usize::MAX,
             optics,
             scatter,
             local_scatter,
@@ -663,19 +666,28 @@ impl Scene {
         cloth.material.density * std::f32::consts::PI * radius * radius * cloth.thickness
     }
 
-    /// The shell's intact surface as observed triangles in the world frame.
-    /// The renderer uploads this as one dynamic page of the observed BVH.
-    fn cloth_mesh(&self) -> Option<(Vec<rheo_dzog_render::room::ObservedTriangle>, [f32; 3], [f32; 3])> {
+    /// The shell's faces as observed triangles in the world frame: the intact
+    /// surface and the tear's detached faces (its debris), each with its own
+    /// material slot in the one dynamic page.
+    fn cloth_mesh(
+        &self,
+    ) -> Option<(
+        Vec<rheo_dzog_render::room::ObservedTriangle>,
+        [f32; 3],
+        [f32; 3],
+        usize,
+        usize,
+    )> {
         let material = self.cloth_material;
-        if material == usize::MAX {
+        if material == usize::MAX || self.debris_material == usize::MAX {
             return None;
         }
         let cloth = self.cloth();
-        let material_index = material as f32;
+        let (intact, fragments) = cloth.surface_and_fragments();
         let mut min = [f32::INFINITY; 3];
         let mut max = [f32::NEG_INFINITY; 3];
-        let mut triangles = Vec::new();
-        for corners in cloth.surface_tris() {
+        let mut triangles = Vec::with_capacity(intact.len() + fragments.len());
+        let mut emit = |corners: [[f32; 3]; 3], material_index: usize| {
             let p = corners.map(|local| {
                 let world = [
                     CLOTH_MIN[0] + local[0],
@@ -696,7 +708,6 @@ impl Scene {
                 e1[0] * e2[1] - e1[1] * e2[0],
             ];
             let length = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1.0e-9);
-            // Section coordinates: the same uv convention as the level.
             let uv = corners.map(|local| {
                 [
                     local[0] / (CLOTH_MAX[0] - CLOTH_MIN[0]).max(1.0e-6),
@@ -707,18 +718,37 @@ impl Scene {
                 p0: [p[0][0], p[0][1], p[0][2], 0.0],
                 p1: [p[1][0], p[1][1], p[1][2], 0.0],
                 p2: [p[2][0], p[2][1], p[2][2], -1.0],
-                normal: [n[0] / length, n[1] / length, n[2] / length, -2.0 - material_index],
-                albedo: [cloth.material.albedo[0], cloth.material.albedo[1], cloth.material.albedo[2], 0.0],
+                normal: [n[0] / length, n[1] / length, n[2] / length, -2.0 - material_index as f32],
+                albedo: [
+                    cloth.material.albedo[0],
+                    cloth.material.albedo[1],
+                    cloth.material.albedo[2],
+                    0.0,
+                ],
                 uv0: [0.0, 0.0, uv[0][0], uv[0][1]],
                 uv1: [0.0, 0.0, uv[1][0], uv[1][1]],
                 uv2: [0.0, 0.0, uv[2][0], uv[2][1]],
                 corner_normals: [[0.0; 4]; 3],
             });
+        };
+        let intact_len = intact.len();
+        let fragment_len = fragments.len();
+        for corners in intact {
+            emit(corners, material);
+        }
+        for corners in fragments {
+            emit(corners, self.debris_material);
         }
         if triangles.is_empty() {
             return None;
         }
-        Some((triangles, min, max))
+        Some((triangles, min, max, intact_len, fragment_len))
+    }
+
+    /// (intact faces, debris faces) of the shell section.
+    pub fn cloth_counts(&self) -> (usize, usize) {
+        let (intact, fragments) = self.cloth().surface_and_fragments();
+        (intact.len(), fragments.len())
     }
 
     pub fn step(&mut self, dt: f32) -> Result<(), String> {
@@ -976,12 +1006,25 @@ impl Scene {
             complex.scene.set_stream_latency(3);
             // The cloth's material joins the same synthetic table as the
             // observed rooms; its index is the dynamic section's material.
-            let cloth = self.cloth();
+            let albedo = self.cloth().material.albedo;
             self.cloth_material = complex.push_synthetic_material(SyntheticMaterial {
-                base: cloth.material.albedo,
+                base: albedo,
                 accent: [0.68, 0.08, 0.06],
                 kind: 8,
                 // The cloth reads as woven section, not a target motif.
+                bullseye: 0.0,
+                transmission: 0.0,
+                ior: 1.0,
+                density: 0.0,
+                absorption: [0.0; 3],
+                metallic: 0.0,
+                roughness: 0.0,
+            });
+            // The torn faces are the same section's debris: a darker weave.
+            self.debris_material = complex.push_synthetic_material(SyntheticMaterial {
+                base: [albedo[0] * 0.55, albedo[1] * 0.55, albedo[2] * 0.55],
+                accent: [0.4, 0.05, 0.04],
+                kind: 8,
                 bullseye: 0.0,
                 transmission: 0.0,
                 ior: 1.0,
@@ -1030,7 +1073,7 @@ impl Scene {
             );
         }
         complex.set_dynamic(&mut level_frame, &dynamic_capsules);
-        if let Some((triangles, min, max)) = cloth_mesh {
+        if let Some((triangles, min, max, ..)) = cloth_mesh {
             level_frame.field.set_dynamic_mesh(
                 triangles,
                 min,

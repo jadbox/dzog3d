@@ -394,11 +394,15 @@ fn run_cloth(banner: bool) -> Result<(), String> {
         return Err(format!("ffmpeg exited with {status}"));
     }
     let cloth = scene.cloth();
+    let (intact, fragments) = scene.cloth_counts();
+    let published = intact + fragments;
     println!(
-        "demo3d cloth: hits {} failed {} tris {} |z| {:.4} |v| {:.4} gen {} png {png} mp4 {output}",
+        "demo3d cloth: hits {} failed {} intact {} fragments {} published {} |z| {:.4} |v| {:.4} gen {} png {png} mp4 {output}",
         scene.cloth_hits,
         cloth.failed_links(),
-        cloth.surface_tris().len(),
+        intact,
+        fragments,
+        published,
         cloth.max_displacement(2),
         cloth.max_speed(1.0 / 120.0),
         scene.projections.clock.step,
@@ -423,6 +427,17 @@ fn run_cloth(banner: bool) -> Result<(), String> {
     });
     let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
     let (room, frame) = scene.prepare_room()?;
+    let section = frame
+        .field
+        .dynamic_mesh
+        .as_ref()
+        .map(|mesh| mesh.triangles.len())
+        .unwrap_or(0);
+    if fragments == 0 || section != intact + fragments {
+        return Err(format!(
+            "the tear's fragments did not join the section: intact {intact}, fragments {fragments}, published {section}"
+        ));
+    }
     renderer.update_with_frame(&queue, &room, &frame.field)?;
     for _ in 0..8 {
         renderer.render(&device, &queue, &view, width, height, &room)?;

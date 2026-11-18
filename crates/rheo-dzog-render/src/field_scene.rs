@@ -1197,6 +1197,55 @@ mod tests {
         assert_eq!(audit.bricks, frame.brick_stats.active_bricks);
         assert!(audit.strata > 0);
 
+        // A fragment set in the same dynamic section: intact and debris share
+        // the one page tree and each material must be in the table.
+        let triangle = crate::room::ObservedTriangle {
+            p0: [0.0, 0.0, 1.0, 0.0],
+            p1: [0.2, 0.0, 1.0, 0.0],
+            p2: [0.0, 0.2, 1.0, -1.0],
+            normal: [0.0, 0.0, 1.0, -2.0],
+            albedo: [0.5, 0.5, 0.5, 0.0],
+            uv0: [0.0; 4],
+            uv1: [0.0; 4],
+            uv2: [0.0; 4],
+            corner_normals: [[0.0; 4]; 3],
+        };
+        let debris_material = crate::level::SyntheticMaterial {
+            base: [0.5; 3],
+            accent: [0.5; 3],
+            kind: 8,
+            bullseye: 0.0,
+            transmission: 0.0,
+            ior: 1.0,
+            density: 0.0,
+            absorption: [0.0; 3],
+            metallic: 0.0,
+            roughness: 0.0,
+        };
+        // One table: the cloth's two materials (intact + debris).
+        frame.materials.push(debris_material);
+        frame.materials.push(debris_material);
+        let mut debris = triangle;
+        debris.normal[3] = -3.0;
+        frame
+            .set_dynamic_mesh(vec![triangle, debris], [0.0, 0.0, 1.0], [0.2, 0.2, 1.0], 1)
+            .expect("dynamic mesh");
+        report.dynamic_mesh_triangles = 2;
+        report.dynamic_mesh_generation = 1;
+        report.dynamic_mesh_provenance = SectionProvenance::Inferred;
+        let audit = audit_frame(&room, &frame, &report).expect("fragment section");
+        assert_eq!(audit.dynamic_mesh, 2);
+
+        frame.dynamic_mesh.as_mut().unwrap().triangles[1].normal[3] = -2.0 - 99.0;
+        let issues = audit_frame(&room, &frame, &report).expect_err("out-of-range material");
+        assert!(
+            issues.iter().any(|issue| issue.contains("outside the table")),
+            "{issues:?}"
+        );
+        frame.dynamic_mesh = None;
+        report.dynamic_mesh_triangles = 0;
+        report.dynamic_mesh_generation = 0;
+
         // A chart outside the authored set is a second selection.
         frame.active.charts.push(room.field_charts.len() + 3);
         report.charts = frame.active.charts.len();

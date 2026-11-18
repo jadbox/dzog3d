@@ -354,17 +354,19 @@ impl Shell {
         self.links.iter().filter(|link| link.failed).count()
     }
 
-    /// Intact surface triangles in section coordinates. A cell carries the two
-    /// triangles of its diagonal split; a triangle exists only while both of
-    /// its structural edges hold. The faces bordering a severed link are
-    /// removed, so a cut leaves a slit along the damage rather than a fan or a
-    /// whole quad.
-    pub fn surface_tris(&self) -> Vec<[[f32; 3]; 3]> {
+    /// The section's faces, partitioned by damage: the intact surface and the
+    /// faces bordering a severed structural edge. The two sets are disjoint and
+    /// cover every cell face, so publishing both keeps the tear a transition of
+    /// the same quadrature rather than a vanishing hole.
+    pub fn surface_and_fragments(&self) -> (Vec<[[f32; 3]; 3]>, Vec<[[f32; 3]; 3]>) {
         let mut severed = vec![false; self.cols * self.rows * 2];
+        let mut detached = vec![false; self.cols * self.rows];
         for link in &self.links {
             if !link.failed || link.kind != LinkKind::Structural {
                 continue;
             }
+            detached[link.a] = true;
+            detached[link.b] = true;
             let (a, b) = (link.a.min(link.b), link.a.max(link.b));
             if b == a + 1 {
                 severed[a * 2] = true;
@@ -372,22 +374,44 @@ impl Shell {
                 severed[a * 2 + 1] = true;
             }
         }
-        let mut triangles = Vec::with_capacity((self.cols - 1) * (self.rows - 1) * 2);
+        let cells = (self.cols - 1) * (self.rows - 1) * 2;
+        let mut intact = Vec::with_capacity(cells);
+        let mut fragments = Vec::with_capacity(cells / 8);
+        let place = |triangles: &mut Vec<[[f32; 3]; 3]>, face: [[f32; 3]; 3]| {
+            triangles.push(face);
+        };
         for row in 0..self.rows - 1 {
             for column in 0..self.cols - 1 {
                 let a = row * self.cols + column;
                 let b = a + 1;
                 let c = a + self.cols;
                 let d = c + 1;
+                let top = [self.positions[a], self.positions[c], self.positions[b]];
+                let bottom = [self.positions[b], self.positions[c], self.positions[d]];
                 if !severed[a * 2] && !severed[a * 2 + 1] {
-                    triangles.push([self.positions[a], self.positions[c], self.positions[b]]);
+                    place(&mut intact, top);
+                } else if detached[a] && detached[b] && detached[c] {
+                    // A free shard: every corner lost its structural link.
+                    place(&mut fragments, top);
                 }
                 if !severed[b * 2 + 1] && !severed[c * 2] {
-                    triangles.push([self.positions[b], self.positions[c], self.positions[d]]);
+                    place(&mut intact, bottom);
+                } else if detached[b] && detached[c] && detached[d] {
+                    place(&mut fragments, bottom);
                 }
             }
         }
-        triangles
+        (intact, fragments)
+    }
+
+    /// Intact surface triangles in section coordinates.
+    pub fn surface_tris(&self) -> Vec<[[f32; 3]; 3]> {
+        self.surface_and_fragments().0
+    }
+
+    /// Detached surface triangles: the faces the tear removed from the sheet.
+    pub fn fragment_tris(&self) -> Vec<[[f32; 3]; 3]> {
+        self.surface_and_fragments().1
     }
 
     /// Largest absolute displacement from rest along `axis`.
@@ -481,6 +505,25 @@ mod tests {
             },
             ..MaterialSection::default()
         }
+    }
+
+    #[test]
+    fn a_torn_cell_publishes_its_detached_faces_as_fragments() {
+        let mut shell = Shell::hanging(cloth(), 12, 0.4);
+        shell.clamp_columns();
+        for _ in 0..400 {
+            let a = [0.1, 0.1, 0.0];
+            let b = [0.12, 0.1, 0.0];
+            shell.contact_capsule(a, b, 0.02, 0.06, [2.0, 0.0, 0.0], 1.0e-3, 2.0);
+            shell.step(1.0e-3, [0.0, -9.81, 0.0]);
+        }
+        assert!(shell.failed_links() > 0);
+        let intact = shell.surface_tris();
+        let fragments = shell.fragment_tris();
+        let cells = (shell.cols - 1) * (shell.rows - 1) * 2;
+        assert!(intact.len() + fragments.len() <= cells);
+        assert!(intact.len() < cells);
+        assert!(!fragments.is_empty());
     }
 
     #[test]
