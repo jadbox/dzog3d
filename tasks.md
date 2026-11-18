@@ -595,24 +595,33 @@ U9. See the archive's §1.1 for the T3.8–T3.34 status.
 - Gate: a synthetic static/moving section fixture; demo3d frozen props; no
   temporal pop; freeze/unfreeze cost measured; no single scalar hides an
   animated light/material.
-- Status: partial. `SectionActivity` (geometry/pose/material/emission/transport),
-  `ActivityThresholds`, `SectionStability`, and `classify_section` with
-  hysteresis and a surprise term are implemented. The persistent `FieldScene`
-  now classifies the frame's dynamic capsules: a static set freezes at its last
-  pose (`Stable`), a pose change wakes it (`Dynamic`), a count change is a
-  surprise, and material/transport/emission peaks promote. The `ActiveSet`
-  drops frozen dynamic indices; `FieldComplex::set_dynamic` projects the
-  section. A freeze/wake test covers all three states. demo3d reports
-  `dynamic 9 Stable`, sections 3/3, frame_ab 0 px; breakout reports
-  `dynamic Stable`. 120 renderer tests. A frozen section also pins its
-  section-instance frame key to the active pose; waking assigns a new key, so
-  downstream reuse can cache on the freeze. A frozen section also skips the
-  12 KB capsule-buffer upload each frame; a wake or changed count uploads
-  again. The freeze/wake events and capsule uploads are counted and asserted
-  by the synthetic fixture; the avoided upload is the measured freeze cost.
-  The frozen section is the retained implicit representation, not a rebake
-  into an observed mesh; intermediate-activity rebake remains open. 126 tests;
-  demo3d, breakout, parity, and glass verify the path.
+- Status: **pass.** `SectionActivity`
+  (geometry/pose/material/emission/transport), `ActivityThresholds`
+  (`freeze` < `rebake` < `surprise`), `SectionStability`, and
+  `classify_section` implement the three bands with hysteresis at the freeze
+  edge:
+  - **Stable** (`peak ≤ freeze/2`): frozen at its retained pose, no active
+    indices, no capsule upload.
+  - **Stale** (`freeze < peak < rebake`): the **intermediate** band. The
+    section rebakes every `rebake_cadence` frames (default 4) and retains the
+    last sample between rebakes; it stays in the active set so it still
+    renders. Events/skips are counted (`rebake_events`, `rebake_skips`).
+  - **Dynamic** (`peak ≥ rebake` or surprise): every frame.
+  Activity is measured against the **last authored input**, not the retained
+  sample; measuring against the sample made a slow section look faster with
+  every skipped frame and self-promote to Dynamic (caught by the test).
+  Synthetic fixture `intermediate_activity_rebakes_at_the_cadence`: a 0.004
+  units/frame capsule (0.032 normalized, page scale 0.125) stays `Stale`,
+  rebakes ≥5 times in 24 frames, skips more than it rebakes, retains an
+  identical pose between rebakes, and its largest rebake step is **0.016
+  units** (< the 0.05 section scale: no temporal pop). A 0.02/frame section is
+  `Dynamic` every frame with **0** skips; a still section is `Stable` with no
+  active indices. demo3d reports `dynamic 9 Stable`, sections 3/3, frame_ab
+  0 px; breakout (fast ball/trail) stays Dynamic at p95 **13.08 / 14.02 /
+  14.16 ms**. 137 renderer tests. A frozen section pins its instance frame key
+  and skips the 12 KB capsule upload; a wake or rebake uploads again. The
+  retained representation is the implicit capsule sample, not a rebake into an
+  observed mesh; that remesh is not part of this gate.
 
 #### U14.4 — Streamed lights, materials, probes
 

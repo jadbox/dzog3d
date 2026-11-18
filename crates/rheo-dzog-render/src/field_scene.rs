@@ -393,6 +393,9 @@ pub struct ActivityThresholds {
     /// This is a representation tolerance (well above f32 noise), not a
     /// perceptual gate: a section that visibly moves must never be frozen.
     pub freeze: f32,
+    /// Above `freeze` and below this, a section rebakes at the shared cadence
+    /// instead of every frame. It is a *sampling* band, not a freeze.
+    pub rebake: f32,
     /// A jump that is always a new section state (teleport, rebuild, door).
     pub surprise: f32,
 }
@@ -401,6 +404,7 @@ impl Default for ActivityThresholds {
     fn default() -> Self {
         Self {
             freeze: 1.0e-4,
+            rebake: 0.05,
             surprise: 0.75,
         }
     }
@@ -428,14 +432,20 @@ pub fn classify_section(
     if peak >= thresholds.surprise {
         return SectionStability::Dynamic;
     }
-    // Motion is a representation question, not a hysteresis band: if the pose
-    // changes above the representation tolerance, the section is dynamic. The
-    // previous state only matters for eviction recovery (`Stale`).
+    // Hysteresis at the freeze edge: a section in the sampling band must fall
+    // well below the tolerance before it freezes again.
+    let hold = thresholds.freeze * 0.5;
+    if peak <= hold {
+        return SectionStability::Stable;
+    }
     if peak <= thresholds.freeze {
         return match previous {
-            SectionStability::Stale => SectionStability::Stable,
-            _ => SectionStability::Stable,
+            SectionStability::Stable => SectionStability::Stable,
+            _ => SectionStability::Stale,
         };
+    }
+    if peak < thresholds.rebake {
+        return SectionStability::Stale;
     }
     SectionStability::Dynamic
 }
@@ -568,10 +578,20 @@ pub struct FieldScene {
     dynamic_section: Option<DynamicSection>,
     dynamic_stability: SectionStability,
     dynamic_capsules: Vec<crate::room::Capsule>,
+    /// Last authored input, for activity. The rendered sample may be older
+    /// when the cadence skips a frame; measuring against it would make a slow
+    /// section look fast.
+    dynamic_input: Vec<crate::room::Capsule>,
     dynamic_thresholds: ActivityThresholds,
     dynamic_frame: u32,
     freeze_events: u32,
     wake_events: u32,
+    /// Frames between rebakes for the intermediate activity band:
+    /// `Stable → (rebake band: Stale, cadence) → Dynamic`.
+    rebake_cadence: u8,
+    rebake_cooldown: u8,
+    rebake_events: u32,
+    rebake_skips: u32,
 }
 
 impl FieldScene {
@@ -581,10 +601,15 @@ impl FieldScene {
             dynamic_section: None,
             dynamic_stability: SectionStability::Stable,
             dynamic_capsules: Vec::new(),
+            dynamic_input: Vec::new(),
             dynamic_thresholds: ActivityThresholds::default(),
             dynamic_frame: 0,
             freeze_events: 0,
             wake_events: 0,
+            rebake_cadence: 4,
+            rebake_cooldown: 0,
+            rebake_events: 0,
+            rebake_skips: 0,
         })
     }
 
@@ -593,10 +618,11 @@ impl FieldScene {
     /// when the normalized change exceeds the hysteresis band.
     pub fn update_dynamic(&mut self, capsules: &[crate::room::Capsule]) -> DynamicSection {
         let activity = capsule_activity(
-            &self.dynamic_capsules,
+            &self.dynamic_input,
             capsules,
             self.pages.page_size() / 32.0,
         );
+        self.dynamic_input = capsules.to_vec();
         let previous_stability = self.dynamic_stability;
         let stability = classify_section(activity, self.dynamic_thresholds, self.dynamic_stability);
         if previous_stability != SectionStability::Stable && stability == SectionStability::Stable {
@@ -608,10 +634,30 @@ impl FieldScene {
         {
             self.wake_events = self.wake_events.wrapping_add(1);
         }
+        // Dynamic: every frame. Stable: never. Intermediate (Stale): one
+        // rebake every `rebake_cadence` frames, retaining the last sample in
+        // between. The cadence is a sampling choice; the template is the same.
+        let rebake = match stability {
+            SectionStability::Dynamic => true,
+            SectionStability::Stable => false,
+            SectionStability::Stale => {
+                if self.rebake_cooldown == 0 {
+                    self.rebake_cooldown = self.rebake_cadence.saturating_sub(1);
+                    self.rebake_events = self.rebake_events.wrapping_add(1);
+                    true
+                } else {
+                    self.rebake_cooldown = self.rebake_cooldown.saturating_sub(1);
+                    self.rebake_skips = self.rebake_skips.wrapping_add(1);
+                    false
+                }
+            }
+        };
         let current_frame = self.dynamic_frame;
-        self.dynamic_frame = self.dynamic_frame.wrapping_add(1);
-        let section = match (&self.dynamic_section, stability) {
-            (Some(previous), SectionStability::Stable) => DynamicSection {
+        if rebake {
+            self.dynamic_frame = self.dynamic_frame.wrapping_add(1);
+        }
+        let section = match (&self.dynamic_section, rebake) {
+            (Some(previous), false) => DynamicSection {
                 capsules: previous.capsules.clone(),
                 provenance: previous.provenance,
                 activity,
@@ -632,6 +678,24 @@ impl FieldScene {
         self.dynamic_stability = stability;
         self.dynamic_section = Some(section.clone());
         section
+    }
+
+    /// Frames between rebakes of an intermediate-activity section.
+    pub fn set_rebake_cadence(&mut self, frames: u8) {
+        self.rebake_cadence = frames.max(1);
+        self.rebake_cooldown = 0;
+    }
+
+    pub fn rebake_cadence(&self) -> u8 {
+        self.rebake_cadence
+    }
+
+    pub fn rebake_events(&self) -> u32 {
+        self.rebake_events
+    }
+
+    pub fn rebake_skips(&self) -> u32 {
+        self.rebake_skips
     }
 
     /// Active dynamic indices. A frozen section is retained for rendering but
@@ -1952,5 +2016,72 @@ mod tests {
 
     fn read_f32(bytes: &[u8], offset: usize) -> f32 {
         f32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
+    }
+
+    #[test]
+    fn intermediate_activity_rebakes_at_the_cadence() {
+        let capsule = |x: f32| {
+            vec![crate::room::Capsule {
+                a: [x, 1.0, 0.0],
+                b: [x, 1.0, 0.0],
+                radius: 0.1,
+                color: [0.8, 0.2, 0.2],
+                emission: 0.0,
+            }]
+        };
+        // Slow: below the rebake band but above the freeze tolerance.
+        let mut field = FieldScene::new(4.0, 8).unwrap();
+        field.set_rebake_cadence(4);
+        assert_eq!(field.rebake_cadence(), 4);
+        let first = field.update_dynamic(&capsule(0.0));
+        assert_eq!(first.stability, SectionStability::Dynamic, "count surprise");
+        let mut x = 0.0f32;
+        let mut last = first;
+        let mut max_step = 0.0f32;
+        for _ in 0..24 {
+            x += 0.004;
+            let section = field.update_dynamic(&capsule(x));
+            assert_eq!(section.stability, SectionStability::Stale);
+            assert!(!field.dynamic_active().is_empty(), "stale still renders");
+            if section.frame != last.frame {
+                max_step = max_step.max((section.capsules[0].a[0] - last.capsules[0].a[0]).abs());
+                last = section;
+            } else {
+                assert_eq!(
+                    section.capsules, last.capsules,
+                    "the retained pose moved between rebakes"
+                );
+            }
+        }
+        assert!(field.rebake_events() >= 5, "events {}", field.rebake_events());
+        assert!(
+            field.rebake_skips() > field.rebake_events(),
+            "cadence 4 should skip more than it rebakes: {} vs {}",
+            field.rebake_skips(),
+            field.rebake_events()
+        );
+        assert!(max_step <= 0.004 * 4.0 + 1.0e-4, "step {max_step}");
+        assert!(max_step < 0.05, "temporal pop {max_step} at the section scale");
+
+        // Moving: every frame is dynamic, no skips.
+        let mut fast = FieldScene::new(4.0, 8).unwrap();
+        let mut x = 0.0f32;
+        let mut section = fast.update_dynamic(&capsule(x));
+        for _ in 0..10 {
+            x += 0.02;
+            section = fast.update_dynamic(&capsule(x));
+            assert_eq!(section.stability, SectionStability::Dynamic);
+        }
+        assert_eq!(fast.rebake_skips(), 0);
+
+        // Still: zero activity freezes at its pose.
+        let mut still = FieldScene::new(4.0, 8).unwrap();
+        let start = still.update_dynamic(&capsule(1.0));
+        for _ in 0..10 {
+            let section = still.update_dynamic(&capsule(1.0));
+            assert_eq!(section.stability, SectionStability::Stable);
+            assert_eq!(section.frame, start.frame);
+            assert!(still.dynamic_active().is_empty());
+        }
     }
 }
