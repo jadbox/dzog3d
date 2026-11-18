@@ -1385,7 +1385,7 @@ The design is accepted by measured controls, not by a demo.
   machine/driver; p50/p95 and stage split.
 - **Experience:** causal attachment, material/room response, honesty,
   continuity; 10 s source/render inventory and human signoff.
-- **Evidence:** synthetic controls first, then source clips; VLM review is
+- **Evidence:** synthetic controls first, then source clips; visual review is
   advisory. The measured gates decide.
 
 ## 9. Risks, stop rules, open questions
@@ -1400,7 +1400,7 @@ The design is accepted by measured controls, not by a demo.
 | Rebuild cost | Destruction invalidates the room transport. | Async rebuild; perturbation for small holes; `Stale` label; crossfade. |
 | Determinism | GPU float order and async rebuild. | Same-backend digest; fixed order; transport epoch; tolerance for cross-backend. |
 | Portability | WGSL limits, no subgroups, 3D texture caps. | Conservative path; feature detect; no required optional features. |
-| Aesthetic filter | Field shading looks like a post-process. | Physical couplings only; base radiance; VLM/advisory; A/B controls. |
+| Aesthetic filter | Field shading looks like a post-process. | Physical couplings only; base radiance; visual review/advisory; A/B controls. |
 | Overfitting | Hand-tuned field per game. | Bundle-derived materials/parameters; held-out fit; no game names. |
 | RRT overreach | A learned model writes the field. | Proposer only; deterministic kernels; no pixels/`Observed`. |
 | Scope | 3D/RTX is a program, not a sprint. | 2D gate first; phase budgets; record losers. |

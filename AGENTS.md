@@ -52,8 +52,8 @@ as just one example. Consider John Carmack's desire for perfect, elegant and
 robust system design.
 
 Use your best judgment to overcome blockers:
-talking to Hydrogen for mathematical blockers (see `skills.md`), and using the VLM
-for extra visual analysis. If you need to brainstorm, read `docs/brainstorming.md`
+talking to Hydrogen for mathematical blockers (see `skills.md`), and using visual
+review for extra analysis. If you need to brainstorm, read `docs/brainstorming.md`
 after reading `docs/philosophy.md`. If you discover better
 system design, use your best judgment to adopt it and update the whitepaper so
 it stays up to date on pure system design.
@@ -83,9 +83,8 @@ it stays up to date on pure system design.
 > infallible. Give it the whitepaper and `docs/brainstorming.md` as reference
 > files. Be critical of its answers.
 
-> Now continue onwards, using your best judgement toward the dream engine. Use
-> `/tools` for automated VLM visual inspection of result impressions and for
-> spotting glitches. See `docs/brainstorming.md` for design planning tips.
+> Now continue onwards, using your best judgement toward the dream engine. See
+> `docs/brainstorming.md` for design planning tips.
 
 ## Visual milestones
 

@@ -69,7 +69,7 @@ Rules:
 > questions. Advisory only. For a second opinion or extra eyes, use Hydrogen.
 >
 > **Evidence:** shared PSNR, all-pixel PSNR, and support together; report the
-> reject partition; VLM is advisory; no per-clip tuning.
+> reject partition; visual review is advisory; no per-clip tuning.
 >
 > **Video-only:** new features must run on source footage. Engine telemetry is a
 > teacher, not a dependency. Synthetic fixtures are allowed.

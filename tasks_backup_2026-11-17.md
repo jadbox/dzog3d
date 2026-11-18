@@ -934,7 +934,7 @@ grid. Fix the record/cascade; do not add a second renderer.
 - [ ] **T4.6 — Experience contract.**
   - Depends: T4.1, T4.2, T4.3, T4.5.
   - Deliverable: causal attachment, material/room response, honesty, continuity; 10 s source/render slices; human signoff.
-  - Gate: inventory agrees; `form_gain` above null; no detached overlay; VLM advisory only.
+  - Gate: inventory agrees; `form_gain` above null; no detached overlay; visual review advisory only.
 
 - [ ] **T4.7 — Magic control.**
   - Depends: T4.1, T4.2, T4.3, T4.5, T4.6; T4.4 audio is optional and **ON HOLD**.

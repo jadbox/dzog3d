@@ -5,9 +5,8 @@
 
 If you get stuck on a hard problem, re-read this file and follow it again.
 
-> **Read [`skills.md`](../skills.md) for the QA and thinking tools**:
-> Perplexity for research and `../../implicatemodel/tools/review_img.sh` for VLM visual coherency
-> review. Every one of them is advisory; measured gates decide.
+> **Read [`skills.md`](../skills.md) for the QA and thinking tools.**
+> Perplexity is for research. Every tool is advisory; measured gates decide.
 
 ## If you are reading this, you likely need time to think.
 
