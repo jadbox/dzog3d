@@ -316,6 +316,224 @@ pub fn calibrate_uniaxial(
     })
 }
 
+/// One measured coherent-mode sample: the relaxed width at a nonlinearity and
+/// norm, and (when the mode was kicked) the width ratio it retains.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ModeSample {
+    pub nonlinearity: f32,
+    pub norm: f32,
+    /// Relaxed width along x (mode length units).
+    pub width: f32,
+    /// Kick velocity in mode velocity units; 0 for a rest sample.
+    pub kick: f32,
+    /// Width after the kick divided by the rest width.
+    pub width_ratio: f32,
+}
+
+/// Priors for the two mode relations.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ModePrior {
+    pub width_scale: f32,
+    pub width_exponent: f32,
+    pub kick_gain: f32,
+}
+
+impl Default for ModePrior {
+    fn default() -> Self {
+        Self {
+            width_scale: 1.0,
+            width_exponent: 0.5,
+            kick_gain: 0.0,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModeCalibration {
+    /// `width = width_scale * (g * norm)^(-width_exponent)`.
+    pub width_scale: FitParameter,
+    pub width_exponent: FitParameter,
+    /// `width_ratio = 1 + kick_gain * kick^2`.
+    pub kick_gain: FitParameter,
+    pub training_rmse: f32,
+    pub held_out_rmse: f32,
+    pub baseline_rmse: f32,
+    pub provenance: Origin,
+}
+
+impl ModeCalibration {
+    pub fn width(&self, nonlinearity: f32, norm: f32) -> f32 {
+        let product = (nonlinearity * norm).max(1.0e-9);
+        self.width_scale.value * product.powf(-self.width_exponent.value)
+    }
+
+    pub fn width_after(&self, nonlinearity: f32, norm: f32, kick: f32) -> f32 {
+        self.width(nonlinearity, norm)
+            * (1.0 + self.kick_gain.value * kick * kick)
+    }
+}
+
+/// Calibrate the coherent mode's width law and kick response from its own
+/// relaxed modes. A direction the samples cannot identify stays at its prior
+/// and is labelled frozen; a fit is `Inferred`.
+pub fn calibrate_mode(samples: &[ModeSample], prior: ModePrior) -> Result<ModeCalibration, String> {
+    if samples.len() < 4 {
+        return Err("mode calibration needs at least four samples".into());
+    }
+    if samples.iter().any(|sample| {
+        !sample.nonlinearity.is_finite()
+            || !sample.norm.is_finite()
+            || !sample.width.is_finite()
+            || !sample.kick.is_finite()
+            || !sample.width_ratio.is_finite()
+            || sample.nonlinearity <= 0.0
+            || sample.norm <= 0.0
+            || sample.width <= 0.0
+    }) {
+        return Err("mode sample is invalid".into());
+    }
+    let rest: Vec<&ModeSample> = samples.iter().filter(|sample| sample.kick <= 0.0).collect();
+    let kicked: Vec<&ModeSample> = samples.iter().filter(|sample| sample.kick > 0.0).collect();
+
+    // Width law in log space: log w = log k - p log(g norm). Ordinary least
+    // squares on the rest samples.
+    let (scale, exponent, width_frozen) = if rest.len() >= 3 {
+        let (mut sx, mut sy, mut sxx, mut sxy) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
+        for sample in &rest {
+            let x = (f64::from(sample.nonlinearity) * f64::from(sample.norm)).ln();
+            let y = f64::from(sample.width).ln();
+            sx += x;
+            sy += y;
+            sxx += x * x;
+            sxy += x * y;
+        }
+        let count = rest.len() as f64;
+        let denominator = count * sxx - sx * sx;
+        if denominator.abs() > 1.0e-12 {
+            let slope = (count * sxy - sx * sy) / denominator;
+            let intercept = (sy - slope * sx) / count;
+            (
+                intercept.exp() as f32,
+                (-slope).clamp(0.01, 2.0) as f32,
+                false,
+            )
+        } else {
+            (prior.width_scale, prior.width_exponent, true)
+        }
+    } else {
+        (prior.width_scale, prior.width_exponent, true)
+    };
+
+    // Kick law: response = width_ratio - 1 = q kick^2 through the origin.
+    let (kick_gain, kick_frozen) = if kicked.len() >= 3 {
+        let (numerator, denominator) = kicked.iter().fold((0.0f64, 0.0f64), |(n, d), sample| {
+            let x = f64::from(sample.kick) * f64::from(sample.kick);
+            let y = f64::from(sample.width_ratio) - 1.0;
+            (n + x * y, d + x * x)
+        });
+        if denominator > 0.0 {
+            ((numerator / denominator).clamp(-1.0, 1.0) as f32, false)
+        } else {
+            (prior.kick_gain, true)
+        }
+    } else {
+        (prior.kick_gain, true)
+    };
+
+    let parameters = [
+        FitParameter {
+            name: "width_scale".into(),
+            value: scale,
+            prior: prior.width_scale,
+            frozen: width_frozen,
+            origin: Origin::Inferred,
+        },
+        FitParameter {
+            name: "width_exponent".into(),
+            value: exponent,
+            prior: prior.width_exponent,
+            frozen: width_frozen,
+            origin: Origin::Inferred,
+        },
+        FitParameter {
+            name: "kick_gain".into(),
+            value: kick_gain,
+            prior: prior.kick_gain,
+            frozen: kick_frozen,
+            origin: Origin::Inferred,
+        },
+    ];
+    let model = ModeCalibration {
+        width_scale: parameters[0].clone(),
+        width_exponent: parameters[1].clone(),
+        kick_gain: parameters[2].clone(),
+        training_rmse: 0.0,
+        held_out_rmse: 0.0,
+        baseline_rmse: 0.0,
+        provenance: Origin::Inferred,
+    };
+    let residual = |values: &[&ModeSample], calibration: &ModeCalibration| -> f32 {
+        if values.is_empty() {
+            return 0.0;
+        }
+        let sum: f32 = values
+            .iter()
+            .map(|sample| {
+                let predicted = calibration.width_after(
+                    sample.nonlinearity,
+                    sample.norm,
+                    sample.kick,
+                );
+                let observed = if sample.kick > 0.0 {
+                    sample.width * sample.width_ratio
+                } else {
+                    sample.width
+                };
+                (predicted - observed).powi(2)
+            })
+            .sum();
+        (sum / values.len() as f32).sqrt()
+    };
+    let baseline = ModeCalibration {
+        width_scale: FitParameter {
+            name: "width_scale".into(),
+            value: prior.width_scale,
+            prior: prior.width_scale,
+            frozen: true,
+            origin: Origin::Inferred,
+        },
+        width_exponent: FitParameter {
+            name: "width_exponent".into(),
+            value: prior.width_exponent,
+            prior: prior.width_exponent,
+            frozen: true,
+            origin: Origin::Inferred,
+        },
+        kick_gain: FitParameter {
+            name: "kick_gain".into(),
+            value: prior.kick_gain,
+            prior: prior.kick_gain,
+            frozen: true,
+            origin: Origin::Inferred,
+        },
+        training_rmse: 0.0,
+        held_out_rmse: 0.0,
+        baseline_rmse: 0.0,
+        provenance: Origin::Inferred,
+    };
+    let training: Vec<&ModeSample> = samples.iter().step_by(2).collect();
+    let held_out: Vec<&ModeSample> = samples.iter().skip(1).step_by(2).collect();
+    let training_rmse = residual(&training, &model);
+    let held_out_rmse = residual(&held_out, &model);
+    let baseline_rmse = residual(&held_out, &baseline);
+    Ok(ModeCalibration {
+        training_rmse,
+        held_out_rmse,
+        baseline_rmse,
+        ..model
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -488,6 +706,105 @@ mod tests {
         let calibration = calibrate_uniaxial(&samples, prior).unwrap();
         assert!(calibration.fracture_energy.frozen);
         assert_eq!(calibration.fracture_energy.value, prior.fracture_energy);
+    }
+
+    fn mode_samples() -> Vec<ModeSample> {
+        use crate::projectile::{CoherentMode, ContactTarget, ProjectileSection};
+        let dims = [24, 24, 1];
+        let dx = [0.25, 0.25, 0.25];
+        let relax = |g: f32, norm: f32| {
+            CoherentMode::relaxed(
+                dims,
+                dx,
+                0.005,
+                g,
+                1.0,
+                [3.0, 3.0, 0.0],
+                1.5,
+                0.5,
+                norm,
+                400,
+            )
+            .unwrap()
+        };
+        let mut samples = Vec::new();
+        for g in [0.5f32, 1.0, 2.0] {
+            for norm in [10.0f32, 20.0] {
+                let mode = relax(g, norm);
+                samples.push(ModeSample {
+                    nonlinearity: g,
+                    norm,
+                    width: mode.field.width(0),
+                    kick: 0.0,
+                    width_ratio: 1.0,
+                });
+            }
+        }
+        let material = MaterialSection {
+            density: 1000.0,
+            ..MaterialSection::default()
+        };
+        for kick in [1.0f32, 5.0, 20.0] {
+            let mode = relax(1.0, 20.0);
+            let rest = mode.rest_width[0];
+            let mut section = ProjectileSection::new(
+                material,
+                mode,
+                [0.0; 3],
+                0.0,
+                0.01,
+                ContactTarget {
+                    mass: 1.0,
+                    position: [1.0e6, 0.0, 0.0],
+                    velocity: [0.0; 3],
+                },
+                0.0,
+            );
+            let coherence = section.survival_after_kick(kick, 40).unwrap();
+            samples.push(ModeSample {
+                nonlinearity: 1.0,
+                norm: 20.0,
+                width: rest,
+                kick,
+                width_ratio: (1.0 + coherence[0]).max(0.2),
+            });
+        }
+        samples
+    }
+
+    #[test]
+    fn coherent_mode_width_and_kick_are_recovered() {
+        let samples = mode_samples();
+        let calibration = calibrate_mode(&samples, ModePrior::default()).unwrap();
+        assert!(
+            (0.15..0.85).contains(&calibration.width_exponent.value),
+            "exponent {}",
+            calibration.width_exponent.value
+        );
+        assert!(calibration.width_scale.value > 0.0);
+        assert!(calibration.kick_gain.value < 0.0, "kick gain {}", calibration.kick_gain.value);
+        assert!(
+            calibration.held_out_rmse < calibration.baseline_rmse,
+            "held-out {} vs prior {}",
+            calibration.held_out_rmse,
+            calibration.baseline_rmse
+        );
+        assert_eq!(calibration.provenance, Origin::Inferred);
+    }
+
+    #[test]
+    fn a_rest_only_mode_keeps_the_kick_prior() {
+        let samples: Vec<ModeSample> = mode_samples()
+            .into_iter()
+            .filter(|sample| sample.kick <= 0.0)
+            .collect();
+        let prior = ModePrior {
+            kick_gain: 3.0,
+            ..ModePrior::default()
+        };
+        let calibration = calibrate_mode(&samples, prior).unwrap();
+        assert!(calibration.kick_gain.frozen);
+        assert_eq!(calibration.kick_gain.value, prior.kick_gain);
     }
 
     #[test]

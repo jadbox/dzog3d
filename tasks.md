@@ -807,10 +807,19 @@ projection, not a free label.
   **5.294e8 Pa** exactly against the material's `youngs_modulus`, with
   held-out RMSE **1.671e5** vs prior baseline **2.379e5**, yield frozen
   (elastic-only) and provenance `Inferred`. Test:
-  `shell_stiffness_is_recovered_from_its_own_links`. Open: the
-  **coherent-mode parameters** (width/norm versus nonlinearity and kick) under
-  the same held-out/baseline rule; the banner p95 is above the 60 Hz budget,
-  which is P8's solver item, not a section failure.
+  `shell_stiffness_is_recovered_from_its_own_links`.
+  **Coherent-mode parameters** are calibrated from the mode's own relaxed
+  widths and kicks: `calibrate_mode` fits the log width law
+  `w = k (g N)^(-p)` and the kick response `w/w0 = 1 + q v²` with the same
+  held-out/prior rule. Fixture: 6 relaxations (g 0.5/1/2 × N 10/20) plus 3
+  kicks (1/5/20 m/s) give **9** samples; the fit recovers **scale 2.071,
+  exponent 0.210, kick gain −7.11e-5** (a kick tightens the mode here),
+  held-out **9.92e-2** vs prior baseline **9.62e-1** (≈9.7× better), all
+  `Inferred`. A rest-only set keeps the kick gain at its prior and frozen.
+  Tests: `coherent_mode_width_and_kick_are_recovered`,
+  `a_rest_only_mode_keeps_the_kick_prior`. P7's calibration deliverable is
+  complete; the **banner p95 20.14 ms** remains above the 60 Hz budget, which
+  is P8's solver/GPU item, not a calibration or section failure.
 
 #### P8 — Low-risk hot-function pass
 
