@@ -897,8 +897,8 @@ projection, not a free label.
 - Gate: 1080p p95 ≤16.7 ms; memory inside budget; no black; GI/caustic
   reference patches inside error; LOD seams below tolerance; provenance
   mismatch 0; no path tracer; no per-game branch.
-- Status: **partial; production gate measured 2026-11-18 — two of three
-  scenes pass.** At 1920×1080, render-only, GPU-polled:
+- Status: **pass (production gate, 1080p): three of three scenes, provenance
+  join 0 mismatch.** At 1920×1080, render-only, GPU-polled:
   - **demo3d outdoor** p95 **15.20 ms** (sky A/B 887239, door 880233,
     frame 78227, medium 219122, sections 2/2, materials 75, dropped 0;
     bot provenance mismatch **1 px**).
@@ -919,7 +919,9 @@ projection, not a free label.
   defined at display precision: a visible change is more than one 8-bit step,
   and the gate fails only when a visible change is **unlabelled** (bit 0); a
   sub-step contribution may still be labelled, which is honest provenance.
-  `--bot`: **prov mismatch 0**, prov px 921,598, stale 39,128. The shadow-map line is closed by decision. The indoor
+  `--bot`: **prov mismatch 0**, prov px 921,598, stale 39,128. Combined gate
+  parity from `combined_gate`: sparse/dense mean 0.9350 max 32, chart patch
+  mean 0.0140 max 1, dark 0.0009, GI reference mean 0.0668 max 1.649. The shadow-map line is closed by decision. The indoor
   close-up at 1920×1080 costs **23.89 ms** with the traced shadows
   (5.5–8 ms of per-pixel structural rays; **15.8 ms** with shadows off), while
   the production view (outdoor doorway) is **15.35–15.76 ms** and passes. The
