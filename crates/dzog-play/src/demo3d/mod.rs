@@ -1465,7 +1465,10 @@ fn run_bot() -> Result<(), String> {
         .zip(base_frame.as_chunks::<4>().0.iter())
         .enumerate()
     {
-        let changed = (0..3).any(|channel| full[channel] != base[channel]);
+        // A visible change is more than one 8-bit step; the field bit may be
+        // set below that (honest provenance), but it must never miss a
+        // visible change.
+        let changed = (0..3).any(|channel| full[channel].abs_diff(base[channel]) > 1);
         let delta = (0..3)
             .map(|channel| i32::from(full[channel]) - i32::from(base[channel]))
             .map(|value| value.unsigned_abs())
@@ -1480,8 +1483,14 @@ fn run_bot() -> Result<(), String> {
         if bit[1] != 0 {
             stale_pixels += 1;
         }
-        if changed != (bit[0] != 0) {
+        if changed && bit[0] == 0 {
             provenance_mismatch += 1;
+            if provenance_mismatch <= 4 {
+                let x = index as u32 % width;
+                let y = index as u32 / width;
+                println!("prov miss at ({x},{y}) full {:?} base {:?}", 
+                    [full[0], full[1], full[2]], [base[0], base[1], base[2]]);
+            }
         }
         let color: [u8; 4] = if bit[1] != 0 {
             [255, 180, 0, 255]

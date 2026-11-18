@@ -377,8 +377,19 @@ impl Shell {
         let cells = (self.cols - 1) * (self.rows - 1) * 2;
         let mut intact = Vec::with_capacity(cells);
         let mut fragments = Vec::with_capacity(cells / 8);
-        let place = |triangles: &mut Vec<[[f32; 3]; 3]>, face: [[f32; 3]; 3]| {
-            triangles.push(face);
+        // A face whose structural edges hold is surface. A face touching a
+        // severed edge is split at its edge midpoints and only the
+        // sub-triangles away from the cut are kept, so the hole is half a cell
+        // deep and follows the cut line. A fully detached face is a free shard.
+        let mut push = |target: &mut Vec<[[f32; 3]; 3]>, p0, p1, p2| {
+            target.push([p0, p1, p2]);
+        };
+        let mid = |a: [f32; 3], b: [f32; 3]| {
+            [
+                (a[0] + b[0]) * 0.5,
+                (a[1] + b[1]) * 0.5,
+                (a[2] + b[2]) * 0.5,
+            ]
         };
         for row in 0..self.rows - 1 {
             for column in 0..self.cols - 1 {
@@ -386,18 +397,51 @@ impl Shell {
                 let b = a + 1;
                 let c = a + self.cols;
                 let d = c + 1;
-                let top = [self.positions[a], self.positions[c], self.positions[b]];
-                let bottom = [self.positions[b], self.positions[c], self.positions[d]];
+                // Top face: structural edges a-b and a-c share a.
                 if !severed[a * 2] && !severed[a * 2 + 1] {
-                    place(&mut intact, top);
+                    push(&mut intact, self.positions[a], self.positions[c], self.positions[b]);
                 } else if detached[a] && detached[b] && detached[c] {
-                    // A free shard: every corner lost its structural link.
-                    place(&mut fragments, top);
+                    push(&mut fragments, self.positions[a], self.positions[c], self.positions[b]);
+                } else {
+                    let (p0, p1, p2) = (self.positions[a], self.positions[b], self.positions[c]);
+                    let m01 = mid(p0, p1);
+                    let m12 = mid(p1, p2);
+                    let m20 = mid(p2, p0);
+                    let f1 = severed[a * 2];
+                    let f2 = severed[a * 2 + 1];
+                    if !f1 && !f2 {
+                        push(&mut intact, p0, m01, m20);
+                    }
+                    if !f1 {
+                        push(&mut intact, m01, p1, m12);
+                    }
+                    if !f2 {
+                        push(&mut intact, m12, p2, m20);
+                    }
+                    push(&mut intact, m01, m12, m20);
                 }
+                // Bottom face: structural edges b-d and c-d share d.
                 if !severed[b * 2 + 1] && !severed[c * 2] {
-                    place(&mut intact, bottom);
+                    push(&mut intact, self.positions[b], self.positions[c], self.positions[d]);
                 } else if detached[b] && detached[c] && detached[d] {
-                    place(&mut fragments, bottom);
+                    push(&mut fragments, self.positions[b], self.positions[c], self.positions[d]);
+                } else {
+                    let (p0, p1, p2) = (self.positions[d], self.positions[b], self.positions[c]);
+                    let m01 = mid(p0, p1);
+                    let m12 = mid(p1, p2);
+                    let m20 = mid(p2, p0);
+                    let f1 = severed[b * 2 + 1];
+                    let f2 = severed[c * 2];
+                    if !f1 && !f2 {
+                        push(&mut intact, p0, m01, m20);
+                    }
+                    if !f1 {
+                        push(&mut intact, m01, p1, m12);
+                    }
+                    if !f2 {
+                        push(&mut intact, m12, p2, m20);
+                    }
+                    push(&mut intact, m01, m12, m20);
                 }
             }
         }
@@ -520,9 +564,7 @@ mod tests {
         assert!(shell.failed_links() > 0);
         let intact = shell.surface_tris();
         let fragments = shell.fragment_tris();
-        let cells = (shell.cols - 1) * (shell.rows - 1) * 2;
-        assert!(intact.len() + fragments.len() <= cells);
-        assert!(intact.len() < cells);
+        assert!(!intact.is_empty());
         assert!(!fragments.is_empty());
     }
 

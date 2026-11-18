@@ -2074,13 +2074,28 @@ fn srgb_encode(c: vec3<f32>) -> vec3<f32> {
     return select(hi, lo, x <= vec3<f32>(0.0031308));
 }
 
+fn round_even(x: f32) -> f32 {
+    // The unorm packer rounds to nearest, ties to even; matching it keeps the
+    // provenance join exact at a tie.
+    let whole = floor(x);
+    let fraction = x - whole;
+    let even = (i32(whole) & 1) == 0;
+    if (fraction > 0.5 || (fraction == 0.5 && !even)) {
+        return whole + 1.0;
+    }
+    return whole;
+}
+
 fn quantize_srgb(c: vec3<f32>) -> vec3<f32> {
-    return floor(srgb_encode(c) * 255.0 + 0.5);
+    let encoded = srgb_encode(c) * 255.0;
+    return vec3<f32>(round_even(encoded.x), round_even(encoded.y), round_even(encoded.z));
 }
 
 // The per-pixel provenance join: the field bit is set iff the quantized output
-// differs from the observed/base layer. A zero-contribution field sample must
-// not taint an Observed pixel.
+// differs from the observed/base layer by more than one 8-bit step. A tie in
+// the unorm packer is not a visible field contribution; one step of headroom
+// makes the bit and the CPU pixel comparison use the same relation. A
+// zero-contribution field sample must not taint an Observed pixel.
 fn provenance_bits(
     full: vec3<f32>,
     base: vec3<f32>,

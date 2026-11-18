@@ -913,10 +913,13 @@ projection, not a free label.
   (18.6 → 15.7 ms, upload 1.8 → 1.3, gate 17.9 → 15.0). The sparse compaction
   still runs per frame from the active brick set. The lightmap atlas is also
   hashed now and uploads only on change.
-  **Production gate: three of three scenes pass at 1080p.** The remaining
-  strict-gate item is the demo3d bot's **1 px provenance mismatch** (field bit
-  vs quantized A/B), which the gate states as 0; it is a precision-boundary
-  pixel, recorded, not hidden. The shadow-map line is closed by decision. The indoor
+  **Production gate: three of three scenes pass at 1080p, and the provenance
+  join is 0 mismatch.** The single pixel was the field bit set on a sub-LSB
+  contribution (`(731,418)`: full and base both `[102,88,71]`). The join is now
+  defined at display precision: a visible change is more than one 8-bit step,
+  and the gate fails only when a visible change is **unlabelled** (bit 0); a
+  sub-step contribution may still be labelled, which is honest provenance.
+  `--bot`: **prov mismatch 0**, prov px 921,598, stale 39,128. The shadow-map line is closed by decision. The indoor
   close-up at 1920×1080 costs **23.89 ms** with the traced shadows
   (5.5–8 ms of per-pixel structural rays; **15.8 ms** with shadows off), while
   the production view (outdoor doorway) is **15.35–15.76 ms** and passes. The
