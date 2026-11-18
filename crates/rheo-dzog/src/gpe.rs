@@ -408,7 +408,7 @@ impl GpeField {
 }
 
 /// Reusable RK4 scratch for long real-time or imaginary-time runs.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct GpeIntegrator {
     k1r: Vec<f32>,
     k1i: Vec<f32>,

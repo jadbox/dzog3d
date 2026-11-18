@@ -10,6 +10,7 @@ use rheo_algebra::FieldFrame;
 
 use crate::bulk::{BulkBody, BulkGrid, step as bulk_step};
 use crate::provenance::Origin;
+use crate::projectile::ProjectileSection;
 use crate::shell::Shell;
 
 /// One support sampling: `0` is blocked (wall), non-zero is free. This is the
@@ -103,6 +104,7 @@ pub enum Projection {
         grid: BulkGrid,
     },
     Shell(Shell),
+    Projectile(ProjectileSection),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -118,6 +120,7 @@ pub struct ProjectionReport {
 pub enum ProjectionKind {
     Bulk,
     Shell,
+    Projectile,
 }
 
 /// The one projection set: it owns the support sampling and the clock, steps
@@ -153,6 +156,11 @@ impl FieldProjections {
         self
     }
 
+    pub fn add_projectile(&mut self, section: ProjectileSection) -> &mut Self {
+        self.projections.push(Projection::Projectile(section));
+        self
+    }
+
     /// One clock tick for every projection. The same support and gravity are
     /// supplied to each; no projection advances on its own.
     pub fn step(&mut self) -> Result<(), String> {
@@ -166,6 +174,9 @@ impl FieldProjections {
                 }
                 Projection::Shell(shell) => {
                     shell.step(dt);
+                }
+                Projection::Projectile(section) => {
+                    section.step(dt)?;
                 }
             }
         }
@@ -195,6 +206,13 @@ impl FieldProjections {
                     samples: shell.positions.len(),
                     active_cells: self.support.active_cells(),
                     failed: shell.failed_links(),
+                },
+                Projection::Projectile(section) => ProjectionReport {
+                    kind: ProjectionKind::Projectile,
+                    origin: Origin::Inferred,
+                    samples: section.mode.field.len(),
+                    active_cells: self.support.active_cells(),
+                    failed: 0,
                 },
             })
             .collect()

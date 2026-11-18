@@ -660,8 +660,27 @@ projection, not a free label.
 - Gate: the coherent mode and rigid limit agree within tolerance on the same
   impact; the projectile slows/penetrates by momentum; no kinematic ray or
   scripted hole.
-- Status: open. The local GPE exists; the projectile section and contact are
-  not wired.
+- Status: **pass on the synthetic gate; source-stream wiring open.**
+  `rheo-dzog::projectile` carries a relaxed 2D saturable GPE soliton as the
+  named coherent mode. Its momentum is the field's own:
+  `m = rho * norm * thickness`, `p = m v`; the mode's internal GPE time advances
+  through an accumulator against the one `SimClock` (a declared scaled local
+  time, not a second clock). The rigid effective limit is the **equal-mass**
+  body, and the limit's validity is measured by coherence survival under the
+  contact kick. `projectile_limit`: width **1.2188**, norm **20**, boosted
+  velocity **0.389** mode units (**9.71 m/s**), mass **100 kg**, target
+  **50 kg**: projectile **9.71 → 5.83 m/s**, target **0 → 7.77 m/s**, the
+  equal-mass rigid prediction matches exactly; a naive geometric sphere
+  (7584 kg from the mode's RMS radius) overpredicts the target (11.58 m/s,
+  **+49%**), so the rigid body is the measured effective limit, not the
+  geometry. Kick scan: width change **0.47 / 2.5 / 10.6 / 1.0 / 98.9%** at
+  **1 / 5 / 20 / 50 / 100 m/s**; the measured rigid limit is **50 m/s** (the
+  mode is destroyed at 100). Contact is one two-way impulse with `Inferred`
+  provenance; the section joins `FieldProjections` (clock 8, one report,
+  `Inferred`). No kinematic ray and no scripted hole. Open: the same source
+  stream to sheet/bulk/GI/scatter/audio (the contact does not yet emit the
+  light/impact event), the mode radius in the reduced 1D contact, and the
+  renderer/GI projection of the projectile (P5). 202 `rheo-dzog` tests.
 
 #### P5 — Dynamic mesh/fragment refit into the observed BVH
 

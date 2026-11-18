@@ -34,6 +34,7 @@ pub mod material;
 pub mod multi_view;
 pub mod optics;
 pub mod portal;
+pub mod projectile;
 pub mod projection;
 pub mod provenance;
 pub mod ref_kernel;
@@ -99,6 +100,7 @@ pub use portal::{
     PortalResponse, PortalState, ReverbMode, RoomResponse, SectorReverb, TwoRoomTransport,
     measure_rt60,
 };
+pub use projectile::{CoherentMode, ContactOutcome, ContactTarget, ProjectileSection};
 pub use projection::{
     FieldProjections, FieldSupport, Projection, ProjectionKind, ProjectionReport, SimClock,
 };

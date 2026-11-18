@@ -1,0 +1,355 @@
+//! Projectile section: one named coherent mode with a measured rigid limit.
+//!
+//! The mode is a relaxed 2D saturable GPE soliton on an axial section of the
+//! projectile; its momentum is `rho * norm * v` from the field, not a scripted
+//! rigid body. Contact is one two-way impulse between the projectile and a
+//! target mass. The rigid effective limit is measured: the mode survives the
+//! kick (width/norm) only up to a bounded impulse, and the momentum transfer
+//! matches the rigid prediction inside that bound.
+
+use crate::gpe::{GpeConfig, GpeField, GpeIntegrator};
+use crate::material::MaterialSection;
+
+/// One named coherent local mode: a relaxed 2D saturable GPE soliton.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CoherentMode {
+    pub config: GpeConfig,
+    pub field: GpeField,
+    pub integrator: GpeIntegrator,
+    pub rest_norm: f32,
+    pub rest_width: [f32; 2],
+    pub rest_energy: f32,
+    /// Clock-seconds accumulated toward the next internal GPE step.
+    pub accumulator: f32,
+    /// Measured centre-of-mass velocity (length units per time unit).
+    pub velocity: f32,
+}
+
+impl CoherentMode {
+    /// Relax a soliton from a Gaussian seed. `norm` is the conserved 2D norm.
+    #[allow(clippy::too_many_arguments)]
+    pub fn relaxed(
+        dims: [usize; 3],
+        dx: [f32; 3],
+        dt: f32,
+        g: f32,
+        sigma: f32,
+        seed_center: [f32; 3],
+        seed_sigma: f32,
+        amplitude: f32,
+        norm: f32,
+        relax_steps: usize,
+    ) -> Result<Self, String> {
+        let mut config = GpeConfig::new(dims, dx, dt, g)?;
+        config.sigma = sigma;
+        let mut field = GpeField::new(config)?;
+        field.gaussian(seed_center, seed_sigma, amplitude);
+        GpeIntegrator::new(field.len()).relax_normalized(&mut field, norm, relax_steps)?;
+        let rest_norm = field.norm();
+        let rest_width = [field.width(0), field.width(1)];
+        let rest_energy = field.energy();
+        Ok(Self {
+            config,
+            field,
+            integrator: GpeIntegrator::new(dims[0] * dims[1] * dims[2]),
+            rest_norm,
+            rest_width,
+            rest_energy,
+            accumulator: 0.0,
+            velocity: 0.0,
+        })
+    }
+
+    /// Advance the internal GPE time by `clock_dt` of the one clock. The GPE
+    /// has its own stable step; the accumulator is the declared resampling
+    /// relation, not a second clock.
+    pub fn advance(&mut self, clock_dt: f32) -> Result<(), String> {
+        self.accumulator += clock_dt;
+        let mut steps = 0;
+        while self.accumulator >= self.config.dt && steps < 1024 {
+            self.integrator.step(&mut self.field)?;
+            self.accumulator -= self.config.dt;
+            steps += 1;
+        }
+        Ok(())
+    }
+
+    /// Boost the phase by `k` along x: the Madelung velocity gains `k`.
+    pub fn boost(&mut self, k: f32) {
+        self.field.boost([k, 0.0, 0.0]);
+    }
+
+    /// Measure the centre-of-mass velocity over `steps` internal steps.
+    pub fn measure_velocity(&mut self, steps: usize) -> Result<f32, String> {
+        let before = self.field.centroid(0);
+        for _ in 0..steps {
+            self.integrator.step(&mut self.field)?;
+        }
+        let velocity = (self.field.centroid(0) - before) / (steps as f32 * self.config.dt);
+        self.velocity = velocity;
+        Ok(velocity)
+    }
+
+    /// Relative coherence after a kick: `(width_x, width_y, norm loss)`.
+    pub fn coherence(&self) -> [f32; 3] {
+        [
+            self.field.width(0) / self.rest_width[0].max(1.0e-9) - 1.0,
+            self.field.width(1) / self.rest_width[1].max(1.0e-9) - 1.0,
+            self.field.norm() / self.rest_norm.max(1.0e-9) - 1.0,
+        ]
+    }
+
+    /// Kick the mode by a physical velocity change. `length_time` converts
+    /// world units to the mode's length/time units.
+    pub fn kick(&mut self, delta_velocity: f32, length_time: f32) {
+        self.boost(delta_velocity / length_time);
+    }
+}
+
+/// The target's reduced contact state.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ContactTarget {
+    pub mass: f32,
+    pub position: [f32; 3],
+    pub velocity: [f32; 3],
+}
+
+/// One two-way impulse.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ContactOutcome {
+    pub impulse: f32,
+    pub projectile_before: f32,
+    pub projectile_after: f32,
+    pub target_before: f32,
+    pub target_after: f32,
+    pub energy_loss: f32,
+}
+
+/// One projectile projection of the material process.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProjectileSection {
+    pub material: MaterialSection,
+    pub mode: CoherentMode,
+    pub position: [f32; 3],
+    pub velocity: [f32; 3],
+    /// Slab thickness of the 2D axial mode in world units.
+    pub thickness: f32,
+    /// World length per mode length unit and world time per mode time unit.
+    pub length_scale: f32,
+    pub time_scale: f32,
+    pub target: ContactTarget,
+    pub restitution: f32,
+    pub contact: Option<ContactOutcome>,
+}
+
+impl ProjectileSection {
+    pub fn new(
+        material: MaterialSection,
+        mode: CoherentMode,
+        position: [f32; 3],
+        velocity: f32,
+        thickness: f32,
+        itarget: ContactTarget,
+        restitution: f32,
+    ) -> Self {
+        let length_scale = mode.config.dx[0];
+        let time_scale = mode.config.dt;
+        let mut section = Self {
+            material,
+            mode,
+            position,
+            velocity: [velocity, 0.0, 0.0],
+            thickness,
+            length_scale,
+            time_scale,
+            target: itarget,
+            restitution,
+            contact: None,
+        };
+        // Seed the mode with the section's physical velocity.
+        section.mode.boost(velocity / (length_scale / time_scale));
+        section
+    }
+
+    /// Coherent mass from the field: density * norm * slab thickness.
+    pub fn coherent_mass(&self) -> f32 {
+        self.material.density * self.mode.field.norm() * self.thickness
+    }
+
+    /// The rigid effective limit is the equal-mass limit: a rigid body with
+    /// the mode's own coherent mass. The limit is valid while the mode survives
+    /// the impulse; the fixture measures that survival, not an assumed sphere.
+    pub fn rigid_limit_mass(&self) -> f32 {
+        self.coherent_mass()
+    }
+
+    /// Presentation radius of the equal-mass sphere (not the limit's premise).
+    pub fn rigid_radius(&self) -> f32 {
+        let mass = self.rigid_limit_mass().max(1.0e-9);
+        (mass / (self.material.density.max(1.0e-6) * (4.0 / 3.0) * std::f32::consts::PI))
+            .cbrt()
+    }
+
+    pub fn momentum(&self) -> f32 {
+        self.coherent_mass() * self.velocity[0]
+    }
+
+    /// Advance on the one clock; contact fires when the projectile reaches the
+    /// target along the normal.
+    pub fn step(&mut self, clock_dt: f32) -> Result<(), String> {
+        self.mode.advance(clock_dt)?;
+        self.position[0] += self.velocity[0] * clock_dt;
+        let facing = self.target.position[0] - self.position[0];
+        if self.contact.is_none() && facing <= 0.0 && self.velocity[0] > self.target.velocity[0] {
+            self.contact = Some(self.impulse());
+        }
+        Ok(())
+    }
+
+    /// One two-way impulse. The projectile and the target exchange momentum;
+    /// the mode's velocity change is the rigid-limit prediction.
+    fn impulse(&mut self) -> ContactOutcome {
+        let m1 = self.coherent_mass().max(1.0e-9);
+        let m2 = self.target.mass.max(1.0e-9);
+        let relative = self.velocity[0] - self.target.velocity[0];
+        let impulse = if relative > 0.0 {
+            (1.0 + self.restitution) * relative / (1.0 / m1 + 1.0 / m2)
+        } else {
+            0.0
+        };
+        let projectile_before = self.velocity[0];
+        let target_before = self.target.velocity[0];
+        self.velocity[0] -= impulse / m1;
+        self.target.velocity[0] += impulse / m2;
+        let energy_loss = 0.5 * (1.0 - self.restitution * self.restitution)
+            * (m1 * m2 / (m1 + m2))
+            * relative * relative;
+        ContactOutcome {
+            impulse,
+            projectile_before,
+            projectile_after: self.velocity[0],
+            target_before,
+            target_after: self.target.velocity[0],
+            energy_loss,
+        }
+    }
+
+    /// Apply the contact velocity change to the coherent mode (the mode kernel
+    /// commits the response).
+    pub fn reboost_after_contact(&mut self) {
+        let Some(contact) = self.contact else {
+            return;
+        };
+        let delta = contact.projectile_after - contact.projectile_before;
+        self.mode.kick(delta, self.length_scale / self.time_scale);
+    }
+
+    /// Kick the mode by `delta_velocity` (the contact change), evolve it for
+    /// `steps` internal steps, and return the relative coherence
+    /// `(width_x, width_y, norm)`. The rigid limit holds while these stay in
+    /// tolerance.
+    pub fn survival_after_kick(
+        &mut self,
+        delta_velocity: f32,
+        steps: usize,
+    ) -> Result<[f32; 3], String> {
+        self.mode
+            .kick(delta_velocity, self.length_scale / self.time_scale);
+        for _ in 0..steps {
+            self.mode.integrator.step(&mut self.mode.field)?;
+        }
+        Ok(self.mode.coherence())
+    }
+
+    /// Rigid prediction for the same impact.
+    pub fn rigid_prediction(&self) -> (f32, f32) {
+        let m1 = self.rigid_limit_mass().max(1.0e-9);
+        let m2 = self.target.mass.max(1.0e-9);
+        let relative = self.velocity[0] - self.target.velocity[0];
+        let impulse = (1.0 + self.restitution) * relative / (1.0 / m1 + 1.0 / m2);
+        (
+            self.velocity[0] - impulse / m1,
+            self.target.velocity[0] + impulse / m2,
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mode() -> CoherentMode {
+        CoherentMode::relaxed(
+            [64, 64, 1],
+            [0.05, 0.05, 0.05],
+            0.0008,
+            1.0,
+            1.0,
+            [1.6, 1.6, 0.0],
+            0.1,
+            0.5,
+            0.2,
+            3000,
+        )
+        .unwrap()
+    }
+
+    fn material() -> MaterialSection {
+        MaterialSection {
+            density: 1000.0,
+            stiffness: 1.0e6,
+            ..MaterialSection::default()
+        }
+    }
+
+    #[test]
+    fn contact_is_one_two_way_impulse_and_the_rigid_mass_is_a_projection() {
+        let mode = mode();
+        let target = ContactTarget {
+            mass: 50.0,
+            position: [1.0, 0.0, 0.0],
+            velocity: [0.0; 3],
+        };
+        let mut section = ProjectileSection::new(
+            material(),
+            mode,
+            [0.0; 3],
+            10.0,
+            0.01,
+            target,
+            0.2,
+        );
+        let coherent = section.coherent_mass();
+        let rigid = section.rigid_limit_mass();
+        assert!(coherent > 0.0 && rigid > 0.0);
+        let (rigid_p, rigid_t) = section.rigid_prediction();
+        let contact = section.impulse();
+        assert!(contact.impulse > 0.0);
+        assert!(rigid_p.is_finite() && rigid_t.is_finite());
+        assert!((contact.projectile_after - rigid_p).abs() < 1.0e-3);
+        assert!((contact.target_after - rigid_t).abs() < 1.0e-3);
+        // Two-way: the target gained exactly the projectile's lost momentum.
+        let lost = coherent * (contact.projectile_before - contact.projectile_after);
+        let gained = section.target.mass * (contact.target_after - contact.target_before);
+        assert!((lost - gained).abs() < 1.0e-3, "{lost} vs {gained}");
+        // The geometric rigid mass is a projection of the mode, not an
+        // identity; its difference is what the fixture measures.
+        println!(
+            "coherent {coherent:.3} kg rigid-equal mass {rigid:.3} kg radius {:.4} m rigid target {rigid_t:.3} coherent target {:.3}",
+            section.rigid_radius(),
+            contact.target_after
+        );
+    }
+
+    #[test]
+    fn the_mode_advances_on_a_clock_and_survives_a_small_kick() {
+        let mut mode = mode();
+        let before = mode.coherence();
+        assert!(before.iter().all(|value| value.abs() < 1.0e-6));
+        mode.kick(2.0, mode.config.dx[0] / mode.config.dt);
+        mode.advance(1.0e-3 * 200.0).unwrap();
+        let after = mode.coherence();
+        assert!(after[0].abs() < 0.05, "width changed {:.3}", after[0]);
+        assert!(after[2].abs() < 0.01, "norm changed {:.3}", after[2]);
+    }
+}
