@@ -669,9 +669,17 @@ projection, not a free label.
   surfaces are the scene's one `FieldSupport`: walls/floor are boundary cells
   and the wood panel is a blocked region at physics resolution (**80×25×130**,
   cell 0.2); the projectile reads the same support as bulk/shell. The special
-  wood plane and far-wall checks are deleted. Open: the cloth hole's shape is
-  still a ragged slit; the next step is a sub-cell boundary at the severed edge,
-  not a decal. Contact is CFL-bounded to half a
+  wood plane and far-wall checks are deleted. **Open (P3 residual): the cloth
+  hole's shape is still a ragged cell-scale slit.** Measured this session: a
+  finer section (**64×56**) needs the sweep cap at **26** to settle and costs
+  **4.03 ms/step** against **1.43 ms** for 48×42 at cap 16 — a 2.8× physics
+  cost that does not fit the 1/120 clock, so the finer-section route is
+  **rejected with numbers**. The remaining route is a **cut-consistent surface
+  rule** without new simulation samples: split only the faces bordering a
+  severed edge into four at the edge midpoints and keep the sub-triangles away
+  from the severed edge, so the hole is half a cell deep and follows the cut
+  line (~3 extra triangles per boundary face, far under the 8,192 cap); not
+  implemented or measured yet. Contact is CFL-bounded to half a
   link per step and its footprint is the support cell, so a projectile thinner
   than the quadrature still couples. Open: product p95 for a cloth-filling
   camera (the 1080p bench frames the room).
