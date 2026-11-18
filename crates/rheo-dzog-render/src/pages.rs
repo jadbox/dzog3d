@@ -219,6 +219,13 @@ impl FieldPageTable {
         (min, max)
     }
 
+    /// One key in the occupied relation, in the current frame.
+    pub fn occupied_contains(&self, key: [i32; 3]) -> bool {
+        self.occupied
+            .as_ref()
+            .is_none_or(|occupied| occupied.contains(&key))
+    }
+
     /// Restrict residency candidates to pages that actually carry sections.
     /// Empty air pages must not consume the page budget.
     pub fn set_occupied(&mut self, keys: impl IntoIterator<Item = [i32; 3]>) {
@@ -258,6 +265,11 @@ impl FieldPageTable {
             *key = shifted(*key);
         }
         self.stale = self.stale.iter().map(|key| shifted(*key)).collect();
+        // The occupied set is the page-key relation the selector reads; it must
+        // move with the frame or selection drops every shifted page.
+        if let Some(occupied) = &mut self.occupied {
+            *occupied = occupied.iter().map(|key| shifted(*key)).collect();
+        }
         if let Some(pending) = &mut self.pending {
             for page in pending.iter_mut() {
                 page.key = shifted(page.key);
@@ -706,4 +718,19 @@ mod frame_tests {
             assert!((back[axis] - p[axis]).abs() < 1.0e-4);
         }
     }
+    #[test]
+    fn rebase_moves_the_occupied_set_with_the_keys() {
+        // The selector reads the occupied relation in frame keys; a rebase
+        // that moves pages but not occupancy flips every active page to a
+        // distant key and selects no roots.
+        let mut table = crate::pages::FieldPageTable::new(4.0, 8).unwrap();
+        let keys = [[0, 0, 0], [1, 0, 0], [0, 1, 0]];
+        table.set_occupied(keys);
+        table.rebase_pages([4, -2, 3]);
+        for key in keys {
+            let shifted = [key[0] - 4, key[1] + 2, key[2] - 3];
+            assert!(table.occupied_contains(shifted), "missing {shifted:?}");
+        }
+    }
+
 }

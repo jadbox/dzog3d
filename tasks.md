@@ -137,15 +137,21 @@ U9. See the archive's §1.1 for the T3.8–T3.34 status.
   boundary vertices), the switch is **changed 0 / 4,096 px, max 0, dark
   0.00%**; the earlier **155 px / max 210** came from an artificial 0.4 m
   offset and is kept as the displaced-decimation reference.
-  **Coarse-LOD parity fails the gate:** `GATE_LOD=1` on **`combined_gate`** (the
-  LOD fixture, not the film) returns
-  **"rebase parity mean 1.0579 max 176 outside tolerance"**. Selection swaps
-  fine→coarse roots per page (no additive geometry), so the failure is the
-  coarse operator's image/rebase relation. **U4 remains partial** on that
-  relation; the partition-of-unity overlap for a displaced decimation is a
-  separate quality item. `combined_film` at 1920×1080 on fine pages: p95
-  **18.2 ms** (gpu 15.4, gate stage **16.5**, upload 1.3, read 1.3, dark
-  0.025). New measurement:
+  **Coarse-LOD rebase parity fixed.** Root cause: `FieldPageTable::rebase_pages`
+  shifted pages, resident, stale, and pending keys but **not the occupied
+  set**; after a rebase the selector's occupancy stayed at the old keys and the
+  LOD assignment flipped (dense **0 Far of 19** → rebased **19 Far of 20**).
+  The occupied set now shifts with the same delta; test
+  `rebase_moves_the_occupied_set_with_the_keys` pins it. After the fix,
+  `GATE_LOD=1 combined_gate` reports dense and rebased **0 Far of 19** (same
+  selection) and rebase parity **mean 0.0000, max 0, px 0** (was 1.0579/176).
+  `combined_film` at 1920×1080 on fine pages: p95 **18.2 ms** (gpu 15.4, gate
+  stage **16.5**, upload 1.3, read 1.3, dark 0.025). Coarse-operator coverage
+  remains `gi_parity`'s observed Stale/Far projection (mean 0.1473, max 7,
+  32 px >6) and the `page_lod_gpu` seam (0/4,096 px for a coincident
+  decimation); the combined camera selects no Far page at these settings,
+  recorded as a coverage note. **U4: pass** on selection/rebase/seam/label/p95;
+  the displaced-decimation partition-of-unity overlap remains a quality item. New measurement:
   `gi_parity`'s forced-stale LOD control now projects the **observed** complex
   with every page `Stale`/`Far` (`observe_scene_lod`) instead of comparing
   against the analytic room. Observed dense-vs-sparse: **mean 0.1473, max 7,

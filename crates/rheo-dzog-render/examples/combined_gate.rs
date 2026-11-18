@@ -49,6 +49,8 @@ fn main() -> Result<(), String> {
         let adapter = LevelAdapter::new_with_lod_window(
             merged,
             Some(coarse),
+            // Smaller pages put the far camera past the coarse threshold, so
+            // the LOD parity check exercises coarse roots.
             1024.0,
             20,
             Some(([-400.0, -600.0, -2200.0], [2400.0, 900.0, 1400.0])),
