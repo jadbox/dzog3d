@@ -1594,20 +1594,98 @@ pub struct RenderReport {
 /// Build the dynamic section's page tree: median splits over the longest axis
 /// until the fixed node range is full, with leaves in contiguous triangle
 /// order. Returns the reordered triangles and the nodes (root first).
+/// The dynamic section's page tree: a median split over triangle centroids,
+/// with each node's triangle range. The topology is reused while the triangle
+/// count holds; only bounds are refit.
+struct DynamicTopology {
+    triangles: usize,
+    order: Vec<usize>,
+    ranges: Vec<(usize, usize)>,
+    nodes: Vec<ObservedNode>,
+}
+
 fn dynamic_section(
     mesh: &crate::field_scene::DynamicMesh,
+    cache: &mut Option<DynamicTopology>,
 ) -> (Vec<ObservedTriangle>, Vec<ObservedNode>) {
     let triangles = &mesh.triangles;
-    let mut order: Vec<usize> = (0..triangles.len()).collect();
-    let mut nodes: Vec<ObservedNode> = Vec::with_capacity(MAX_DYNAMIC_NODES);
-    let leaf_max = triangles.len().div_ceil(MAX_DYNAMIC_NODES / 2).max(1);
-    build_dynamic_node(&mut nodes, &mut order, triangles, 0, triangles.len(), leaf_max);
-    let ordered = order.iter().map(|index| triangles[*index]).collect();
-    (ordered, nodes)
+    let reuse = cache
+        .as_ref()
+        .is_some_and(|topology| topology.triangles == triangles.len());
+    if !reuse {
+        let mut order: Vec<usize> = (0..triangles.len()).collect();
+        let mut nodes = Vec::with_capacity(MAX_DYNAMIC_NODES);
+        let mut ranges = Vec::with_capacity(MAX_DYNAMIC_NODES);
+        let leaf_max = triangles.len().div_ceil(MAX_DYNAMIC_NODES / 2).max(1);
+        build_dynamic_node(
+            &mut nodes,
+            &mut ranges,
+            &mut order,
+            triangles,
+            0,
+            triangles.len(),
+            leaf_max,
+        );
+        *cache = Some(DynamicTopology {
+            triangles: triangles.len(),
+            order,
+            ranges,
+            nodes,
+        });
+    }
+    let topology = cache.as_mut().expect("dynamic topology");
+    let ordered: Vec<ObservedTriangle> = topology
+        .order
+        .iter()
+        .map(|index| triangles[*index])
+        .collect();
+    refit_dynamic_nodes(&mut topology.nodes, &topology.ranges, &ordered);
+    (ordered, topology.nodes.clone())
+}
+
+/// Recompute every node's bounds from the current triangle positions. The
+/// children of a node follow it in the array, so a reverse pass has their
+/// bounds ready.
+fn refit_dynamic_nodes(
+    nodes: &mut [ObservedNode],
+    ranges: &[(usize, usize)],
+    triangles: &[ObservedTriangle],
+) {
+    for index in (0..nodes.len()).rev() {
+        let (start, end) = ranges[index];
+        let (min, max) = if nodes[index].count > 0 {
+            let mut min = [f32::INFINITY; 3];
+            let mut max = [f32::NEG_INFINITY; 3];
+            for triangle in &triangles[start..end] {
+                for point in [triangle.p0, triangle.p1, triangle.p2] {
+                    for axis in 0..3 {
+                        min[axis] = min[axis].min(point[axis]);
+                        max[axis] = max[axis].max(point[axis]);
+                    }
+                }
+            }
+            (min, max)
+        } else {
+            let left = (nodes[index].first - DYNAMIC_NODE_BASE as u32) as usize;
+            let right = (nodes[index].right - DYNAMIC_NODE_BASE as u32) as usize;
+            let mut min = [f32::INFINITY; 3];
+            let mut max = [f32::NEG_INFINITY; 3];
+            for child in [left, right] {
+                for axis in 0..3 {
+                    min[axis] = min[axis].min(nodes[child].min[axis]);
+                    max[axis] = max[axis].max(nodes[child].max[axis]);
+                }
+            }
+            (min, max)
+        };
+        nodes[index].min = [min[0], min[1], min[2], 0.0];
+        nodes[index].max = [max[0], max[1], max[2], 0.0];
+    }
 }
 
 fn build_dynamic_node(
     nodes: &mut Vec<ObservedNode>,
+    ranges: &mut Vec<(usize, usize)>,
     order: &mut [usize],
     triangles: &[ObservedTriangle],
     start: usize,
@@ -1623,19 +1701,20 @@ fn build_dynamic_node(
         count: 0,
         pad: 0,
     });
-    let mut min = [f32::INFINITY; 3];
-    let mut max = [f32::NEG_INFINITY; 3];
-    for index in &order[start..end] {
-        for point in [triangles[*index].p0, triangles[*index].p1, triangles[*index].p2] {
-            for axis in 0..3 {
-                min[axis] = min[axis].min(point[axis]);
-                max[axis] = max[axis].max(point[axis]);
-            }
-        }
-    }
+    ranges.push((start, end));
     let count = end - start;
     let can_split = count > leaf_max && nodes.len() + 2 <= MAX_DYNAMIC_NODES;
     if !can_split {
+        let mut min = [f32::INFINITY; 3];
+        let mut max = [f32::NEG_INFINITY; 3];
+        for index in &order[start..end] {
+            for point in [triangles[*index].p0, triangles[*index].p1, triangles[*index].p2] {
+                for axis in 0..3 {
+                    min[axis] = min[axis].min(point[axis]);
+                    max[axis] = max[axis].max(point[axis]);
+                }
+            }
+        }
         nodes[slot] = ObservedNode {
             min: [min[0], min[1], min[2], 0.0],
             max: [max[0], max[1], max[2], 0.0],
@@ -1645,6 +1724,16 @@ fn build_dynamic_node(
             pad: 0,
         };
         return (DYNAMIC_NODE_BASE + slot) as u32;
+    }
+    let mut min = [f32::INFINITY; 3];
+    let mut max = [f32::NEG_INFINITY; 3];
+    for index in &order[start..end] {
+        for point in [triangles[*index].p0, triangles[*index].p1, triangles[*index].p2] {
+            for axis in 0..3 {
+                min[axis] = min[axis].min(point[axis]);
+                max[axis] = max[axis].max(point[axis]);
+            }
+        }
     }
     let axis = (0..3)
         .max_by(|left, right| {
@@ -1659,8 +1748,8 @@ fn build_dynamic_node(
         };
         centroid(*left).total_cmp(&centroid(*right))
     });
-    let left = build_dynamic_node(nodes, order, triangles, start, mid, leaf_max);
-    let right = build_dynamic_node(nodes, order, triangles, mid, end, leaf_max);
+    let left = build_dynamic_node(nodes, ranges, order, triangles, start, mid, leaf_max);
+    let right = build_dynamic_node(nodes, ranges, order, triangles, mid, end, leaf_max);
     nodes[slot] = ObservedNode {
         min: [min[0], min[1], min[2], 0.0],
         max: [max[0], max[1], max[2], 0.0],
@@ -2270,6 +2359,8 @@ pub struct RoomRenderer {
     fxaa_uniform: wgpu::Buffer,
     fxaa_bind: Option<wgpu::BindGroup>,
     scene_size: [u32; 2],
+    /// Dynamic page tree reused while the triangle count holds.
+    dynamic_topology: Option<DynamicTopology>,
     /// Hash of the static optics/scatter support relation.
     support_upload_hash: u64,
     /// Hash of the chart-index relation.
@@ -4553,6 +4644,7 @@ impl RoomRenderer {
             fxaa_uniform,
             fxaa_bind: None,
             scene_size: [0, 0],
+            dynamic_topology: None,
             support_upload_hash: 0,
             field_index_hash: 0,
             format,
@@ -4880,7 +4972,7 @@ impl RoomRenderer {
                     // A shallow median-split tree over the fixed dynamic node
                     // range: a ray tests a handful of leaves, not every
                     // triangle in the section.
-                    let (ordered, nodes) = dynamic_section(mesh);
+                    let (ordered, nodes) = dynamic_section(mesh, &mut self.dynamic_topology);
                     queue.write_buffer(
                         &self.observed_tris,
                         (DYNAMIC_TRI_BASE * std::mem::size_of::<ObservedTriangle>()) as u64,

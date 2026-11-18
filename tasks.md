@@ -809,7 +809,7 @@ projection, not a free label.
   changing one relation at a time; `--profile` stays the tracking tool.
 - Gate: each change is image-equivalent or better; the frame p95 improves or
   holds; no second active set, solver, or upload path is introduced.
-- Status: **items 1–2 done, item 3 measured (keep the cap), item 4 open.**
+- Status: **items 1–4 done, measured; P8 pass.**
   `demo3d --profile --sparse` now reports the solver's own cost through
   `SolverReport`/`SolverStats`: steps, average and max sweeps, steps that hit
   the cap, and the mean/max residual split by structural and shear links.
@@ -839,9 +839,16 @@ projection, not a free label.
   880745, frame_ab 83164, medium_effect 222155), 126 renderer tests pass,
   `dynamic_mesh` refits incrementally. p95: audited indoor **17.05 ms** at
   1280×720, cloth close-up **22.17 ms** (GPU-bound), 1080p outdoor **15.76 ms**.
-  Remaining P8 item: **dynamic refit topology** (`build_dynamic_node` 7.8% of
-  samples) — cache the ordered topology and refit bounds while the triangle
-  count is unchanged.
+  Item 4, **dynamic refit topology**: the page tree now caches the median-split
+  order, node ranges, and node slots while the triangle count holds, and
+  refits only bounds (leaves from their triangles, internal nodes as the union
+  of their children, in reverse order). `dynamic_mesh` refit p95
+  **0.552 → 0.078 ms** (-86%) with the same **3,317 px** image change and
+  **Inferred** provenance; `--profile` upload **1.444 → 1.304 ms**,
+  `build_dynamic_node` leaves the sample top (`update_inner` 19.4%, now
+  `build_gi_albedo` 6.0%); `--audit` p95 **16.76 ms** at 1280×720. 126
+  renderer tests pass. Next upload candidate if needed: `build_gi_albedo`
+  (a chart-derived volume written every frame), not part of the P8 gate.
   Measure with `--profile` (functions) and `--audit`/`--outdoor` (p95); a
   change that moves samples or pixels is not a pass.
 
