@@ -34,11 +34,13 @@ pub mod material;
 pub mod multi_view;
 pub mod optics;
 pub mod portal;
+pub mod projection;
 pub mod provenance;
 pub mod ref_kernel;
 pub mod rom;
 pub mod rrt_fit;
 pub mod sheet;
+pub mod shell;
 #[cfg(feature = "gpu")]
 mod slot_compact;
 pub mod snapshot;
@@ -51,7 +53,7 @@ pub use audio::{
 };
 pub use breadth::{BlastOutcome, BreadthReport, TorchDoorOutcome, synthetic_breadth_smoke};
 pub use brick::{BrickField, BrickKey, BrickState, BrickTable};
-pub use bulk::{BulkBody, BulkGrid, BulkParticle, BulkSupport, step as bulk_step};
+pub use bulk::{BulkBody, BulkGrid, BulkParticle, failed_clusters, step as bulk_step};
 #[cfg(feature = "gpu")]
 pub use brick_gpu::{
     BrickCompactGpu, BrickDecayGpu, BrickEvictGpu, BrickFieldGpu, BrickFieldHaloGpu, BrickGpu,
@@ -97,6 +99,9 @@ pub use portal::{
     PortalResponse, PortalState, ReverbMode, RoomResponse, SectorReverb, TwoRoomTransport,
     measure_rt60,
 };
+pub use projection::{
+    FieldProjections, FieldSupport, Projection, ProjectionKind, ProjectionReport, SimClock,
+};
 pub use provenance::{Authority, Origin, Role, authority_for};
 pub use rom::{
     AssemblyCertificate, BalancedCertificate, BalancedMode, BalancedPack, BalancedRom,
@@ -107,6 +112,7 @@ pub use rom::{
 };
 pub use rrt_fit::{EventFitSample, FitParameter, RrtFitInput, RrtFitReport, fit_rrt};
 pub use sheet::{SHEET_GRID, SheetField};
+pub use shell::{LinkKind, Shell, ShellLink};
 pub use snapshot::{Branch, BranchAction, ContinuumSnapshot};
 pub use teacher::{
     TEACHER_SCHEMA, TeacherAction, TeacherDataset, TeacherResponse, TeacherState, TeacherTuple,

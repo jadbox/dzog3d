@@ -12,40 +12,7 @@
 //! P5/U13; this reference certifies the law and the fixture.
 
 use crate::material::MaterialSection;
-
-/// A support sampling: `0` is blocked (wall), non-zero is free.
-#[derive(Clone, Debug, PartialEq)]
-pub struct BulkSupport {
-    pub dims: [usize; 3],
-    pub origin: [f32; 3],
-    pub cell: f32,
-    pub cells: Vec<u8>,
-}
-
-impl BulkSupport {
-    pub fn blocked(&self, cell: [i32; 3]) -> bool {
-        if cell.iter().any(|value| *value < 0) {
-            return true;
-        }
-        let index = self.index(cell);
-        match index {
-            Some(index) => self.cells.get(index).is_none_or(|value| *value == 0),
-            None => true,
-        }
-    }
-
-    fn index(&self, cell: [i32; 3]) -> Option<usize> {
-        if cell[0] as usize >= self.dims[0]
-            || cell[1] as usize >= self.dims[1]
-            || cell[2] as usize >= self.dims[2]
-        {
-            return None;
-        }
-        Some(
-            (cell[2] as usize * self.dims[1] + cell[1] as usize) * self.dims[0] + cell[0] as usize,
-        )
-    }
-}
+use crate::projection::FieldSupport;
 
 /// One quadrature sample of a bulk body.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -252,7 +219,7 @@ impl BulkGrid {
 pub fn step(
     grid: &mut BulkGrid,
     bodies: &mut [BulkBody],
-    support: &BulkSupport,
+    support: &FieldSupport,
     gravity: [f32; 3],
     dt: f32,
 ) {
@@ -575,13 +542,8 @@ mod tests {
         }
     }
 
-    fn support(dims: [usize; 3]) -> BulkSupport {
-        BulkSupport {
-            dims,
-            origin: [0.0; 3],
-            cell: 0.02,
-            cells: vec![1u8; dims[0] * dims[1] * dims[2]],
-        }
+    fn support(dims: [usize; 3]) -> FieldSupport {
+        FieldSupport::new(dims, [0.0; 3], 0.02).unwrap()
     }
 
     #[test]

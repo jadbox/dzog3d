@@ -616,7 +616,18 @@ projection, not a free label.
   scale for tractability; the law is scale-free). A regression test pins the
   B-spline reproduction: rigid translation has C = 0, F = I (sampling cell
   centres instead of corners had exploded the fixture). Open: the GPU active
-  set, product p95, and the dynamic-BVH refit (P5). 197 `rheo-dzog` tests.
+  set, product p95, and the dynamic-BVH refit (P5).
+  **One field (2026-11-18 correction).** The first bulk pass owned a private
+  `BulkSupport` and a free `dt` — a second support and clock. `rheo-dzog` now
+  has one `FieldSupport` (the mask the GI support also projects), one
+  `SimClock` over the algebra `FieldFrame`, and `FieldProjections`, which steps
+  every projection on that clock/support and reports one `Origin` channel
+  (`Inferred` for simulated state). A bulk projection carries **several
+  material records on one grid** (wall and ball are not merged into one
+  material). `field_projection` runs one bulk (2,871 samples, 3,970 active
+  cells, 500 failed) and one shell (144 samples) for **400 ticks on clock step
+  400**, both `Inferred`; no projection owns a dt, support, or residency.
+  200 `rheo-dzog` tests.
 
 #### P3 — Thin-shell cloth projection
 
@@ -626,8 +637,19 @@ projection, not a free label.
   material record as P1.
 - Gate: arrow → cloth: in-plane pull along the arrow, flap/swing, tear at the
   arrow cross-section; no radial pool wave; same target material; p95.
-- Status: open. The current heightfield sheet is a placeholder and is retired
-  by this task.
+- Status: **partial; CPU shell reference passes the physics gate.**
+  `rheo-dzog::shell` is a 3D position-based thin shell: structural, shear, and
+  bending links, gravity, a clamped roof row (or clamped side columns for a
+  banner), and shell damage read through the **same `UniaxialState`** as the
+  bulk projection (one record, one plastic-work/fracture law; a tear is
+  `failed`, not a scripted hole). `shell_cloth`/unit gate: a banner clamped on
+  both columns and struck by a grazing arrow moving +x is pulled **0.12 m**
+  in-plane with **0.00 m** out-of-plane bulge, and **42** links fail, all at
+  the arrow's cross-section (`42/42` within the band). A damped hanging cloth
+  sags and stays finite; both run inside `FieldProjections` on the one
+  clock/support. Open: the renderer's sheet is still the heightfield
+  placeholder — the 3D shell mesh and its dynamic-BVH refit are P5 — and the
+  product p95. 200 `rheo-dzog` tests.
 
 #### P4 — ProjectileSection: coherent mode, rigid limit, two-way contact
 
@@ -738,6 +760,10 @@ not open tasks.
   reproduction, gave a rigid translation a 2000 s⁻¹ affine, and exploded the
   impact. Pin `C = 0, F = I` for uniform motion before trusting any bulk
   fixture.
+- **Private projection grids.** A bulk or shell with its own `dt`, support
+  struct, or residency is a second world, however good its law. The first P2/P3
+  pass did this. Projections now share `FieldSupport`, `SimClock`, and
+  `FieldProjections`; a new projection must join them or it is a loser.
 
 ---
 

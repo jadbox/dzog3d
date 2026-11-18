@@ -1,0 +1,246 @@
+//! One frame, one support, one clock, one provenance for every projection.
+//!
+//! Bulk (MLS-MPM) and shell (thin sheet) are projections of the same
+//! `MaterialSection` on the same support and clock. Their equations differ;
+//! their frame, support sampling, step, and provenance do not. A projection
+//! never owns a private world: it is a set of quadrature samples over the one
+//! support, and its simulated state is `Inferred`.
+
+use rheo_algebra::FieldFrame;
+
+use crate::bulk::{BulkBody, BulkGrid, step as bulk_step};
+use crate::provenance::Origin;
+use crate::shell::Shell;
+
+/// One support sampling: `0` is blocked (wall), non-zero is free. This is the
+/// same relation the renderer's GI support projects; the physics reads it, it
+/// does not build a second one.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FieldSupport {
+    pub dims: [usize; 3],
+    pub origin: [f32; 3],
+    pub cell: f32,
+    pub cells: Vec<u8>,
+}
+
+impl FieldSupport {
+    pub fn new(dims: [usize; 3], origin: [f32; 3], cell: f32) -> Result<Self, String> {
+        if dims.iter().any(|value| *value == 0)
+            || !origin.iter().all(|value| value.is_finite())
+            || !cell.is_finite()
+            || cell <= 0.0
+        {
+            return Err("field support is invalid".into());
+        }
+        Ok(Self {
+            dims,
+            origin,
+            cell,
+            cells: vec![1u8; dims[0] * dims[1] * dims[2]],
+        })
+    }
+
+    pub fn set_blocked(&mut self, cell: [usize; 3], blocked: bool) {
+        if cell[0] < self.dims[0] && cell[1] < self.dims[1] && cell[2] < self.dims[2] {
+            let index = (cell[2] * self.dims[1] + cell[1]) * self.dims[0] + cell[0];
+            self.cells[index] = u8::from(!blocked);
+        }
+    }
+
+    pub fn blocked(&self, cell: [i32; 3]) -> bool {
+        if cell.iter().any(|value| *value < 0) {
+            return true;
+        }
+        if cell[0] as usize >= self.dims[0]
+            || cell[1] as usize >= self.dims[1]
+            || cell[2] as usize >= self.dims[2]
+        {
+            return true;
+        }
+        let index = (cell[2] as usize * self.dims[1] + cell[1] as usize) * self.dims[0]
+            + cell[0] as usize;
+        self.cells.get(index).is_none_or(|value| *value == 0)
+    }
+
+    pub fn active_cells(&self) -> usize {
+        self.cells.iter().filter(|value| **value != 0).count()
+    }
+}
+
+/// The one clock. Every projection advances by the same fixed step; no
+/// projection keeps a private dt or step counter.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SimClock {
+    pub frame: FieldFrame,
+    pub dt: f32,
+    pub step: u64,
+}
+
+impl SimClock {
+    pub fn new(frame: FieldFrame, dt: f32) -> Result<Self, String> {
+        if !dt.is_finite() || dt <= 0.0 {
+            return Err("clock dt must be positive and finite".into());
+        }
+        Ok(Self {
+            frame,
+            dt,
+            step: 0,
+        })
+    }
+
+    pub fn advance(&mut self) -> f32 {
+        self.step = self.step.wrapping_add(1);
+        self.dt
+    }
+}
+
+/// One projection of the material process. The variants keep their own
+/// equations; the frame, support, clock, and provenance are shared.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Projection {
+    Bulk {
+        bodies: Vec<BulkBody>,
+        grid: BulkGrid,
+    },
+    Shell(Shell),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ProjectionReport {
+    pub kind: ProjectionKind,
+    pub origin: Origin,
+    pub samples: usize,
+    pub active_cells: usize,
+    pub failed: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProjectionKind {
+    Bulk,
+    Shell,
+}
+
+/// The one projection set: it owns the support sampling and the clock, steps
+/// every projection once per clock tick, and reports one provenance channel.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FieldProjections {
+    pub support: FieldSupport,
+    pub clock: SimClock,
+    pub gravity: [f32; 3],
+    pub projections: Vec<Projection>,
+}
+
+impl FieldProjections {
+    pub fn new(support: FieldSupport, clock: SimClock, gravity: [f32; 3]) -> Self {
+        Self {
+            support,
+            clock,
+            gravity,
+            projections: Vec::new(),
+        }
+    }
+
+    /// Attach a bulk body, sampling the one support with a grid of the same
+    /// dims/origin/cell.
+    pub fn add_bulk(&mut self, bodies: Vec<BulkBody>) -> &mut Self {
+        let grid = BulkGrid::new(self.support.origin, self.support.cell, self.support.dims);
+        self.projections.push(Projection::Bulk { bodies, grid });
+        self
+    }
+
+    pub fn add_shell(&mut self, shell: Shell) -> &mut Self {
+        self.projections.push(Projection::Shell(shell));
+        self
+    }
+
+    /// One clock tick for every projection. The same support and gravity are
+    /// supplied to each; no projection advances on its own.
+    pub fn step(&mut self) -> Result<(), String> {
+        let dt = self.clock.advance();
+        let support = self.support.clone();
+        let gravity = self.gravity;
+        for projection in &mut self.projections {
+            match projection {
+                Projection::Bulk { bodies, grid } => {
+                    bulk_step(grid, bodies.as_mut_slice(), &support, gravity, dt);
+                }
+                Projection::Shell(shell) => {
+                    shell.step(dt);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// One report per projection. A simulated sample is `Inferred`; failed
+    /// samples are counted, not relabelled `Observed`.
+    pub fn reports(&self) -> Vec<ProjectionReport> {
+        self.projections
+            .iter()
+            .map(|projection| match projection {
+                Projection::Bulk { bodies, grid } => ProjectionReport {
+                    kind: ProjectionKind::Bulk,
+                    origin: Origin::Inferred,
+                    samples: bodies.iter().map(|body| body.particles.len()).sum(),
+                    active_cells: grid.active_cells(),
+                    failed: bodies
+                        .iter()
+                        .flat_map(|body| body.particles.iter())
+                        .filter(|particle| particle.failed)
+                        .count(),
+                },
+                Projection::Shell(shell) => ProjectionReport {
+                    kind: ProjectionKind::Shell,
+                    origin: Origin::Inferred,
+                    samples: shell.positions.len(),
+                    active_cells: self.support.active_cells(),
+                    failed: shell.failed_links(),
+                },
+            })
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::material::{MaterialDamage, MaterialSection};
+
+    fn material() -> MaterialSection {
+        MaterialSection {
+            stiffness: 1.0e6,
+            density: 1000.0,
+            damage: MaterialDamage {
+                shear: 0.6e6,
+                yield_strain: 2.0e-3,
+                hardening: 0.0,
+                fracture_energy: 50.0,
+                ..Default::default()
+            },
+            ..MaterialSection::default()
+        }
+    }
+
+    fn support() -> FieldSupport {
+        FieldSupport::new([32, 32, 32], [0.0; 3], 0.02).unwrap()
+    }
+
+    #[test]
+    fn one_clock_steps_every_projection() {
+        let frame = FieldFrame::identity(3).unwrap();
+        let clock = SimClock::new(frame, 2.0e-5).unwrap();
+        let mut projections = FieldProjections::new(support(), clock, [0.0; 3]);
+        let mut body = BulkBody::new(material());
+        body.add_block([0.2, 0.2, 0.2], [0.4, 0.4, 0.4], 0.02, [0.0; 3]);
+        let shell = Shell::hanging(material(), 8, 0.2);
+        projections.add_bulk(vec![body]).add_shell(shell);
+        for _ in 0..4 {
+            projections.step().unwrap();
+        }
+        assert_eq!(projections.clock.step, 4);
+        let reports = projections.reports();
+        assert_eq!(reports.len(), 2);
+        assert!(reports.iter().all(|report| report.origin == Origin::Inferred));
+        assert!(reports.iter().all(|report| report.samples > 0));
+    }
+}

@@ -9,7 +9,8 @@
 
 use std::time::Instant;
 
-use rheo_dzog::bulk::{BulkBody, BulkGrid, BulkSupport, failed_clusters, step};
+use rheo_dzog::bulk::{BulkBody, BulkGrid, failed_clusters, step};
+use rheo_dzog::projection::FieldSupport;
 use rheo_dzog::material::{MaterialDamage, MaterialSection};
 
 const CELL: f32 = 0.02;
@@ -32,8 +33,8 @@ fn record(bulk: f32, shear: f32, yield_strain: f32, hardening: f32, energy: f32,
     }
 }
 
-fn support() -> BulkSupport {
-    let mut cells = vec![1u8; DIMS[0] * DIMS[1] * DIMS[2]];
+fn support() -> FieldSupport {
+    let mut support = FieldSupport::new(DIMS, [0.0; 3], CELL).unwrap();
     // A floor and the far/side walls are the one support, sampled here.
     for z in 0..DIMS[2] {
         for y in 0..DIMS[1] {
@@ -41,17 +42,12 @@ fn support() -> BulkSupport {
                 let floor = y < 2;
                 let wall = x == 0 || x + 1 == DIMS[0] || z == 0 || z + 1 == DIMS[2] || y + 1 == DIMS[1];
                 if floor || wall {
-                    cells[(z * DIMS[1] + y) * DIMS[0] + x] = 0;
+                    support.set_blocked([x, y, z], true);
                 }
             }
         }
     }
-    BulkSupport {
-        dims: DIMS,
-        origin: [0.0; 3],
-        cell: CELL,
-        cells,
-    }
+    support
 }
 
 struct BrickImpact {
