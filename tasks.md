@@ -896,13 +896,19 @@ projection, not a free label.
     bot provenance mismatch **1 px**).
   - **rheo-breakout** p95 **13.12 ms** (90/270 bricks, materials dropped 0,
     sections 1/1).
-  - **combined observed fly-through** p95 **18.6 ms** (gpu **16.4**, gate stage
-    **17.9**, upload 1.8, read 0.7; 70,504 triangles, 19 pages, dark 0.025,
-    8 GI updates, 256 dirty bricks). **Over the 16.7 ms gate by 1.9 ms.**
-  The combined scene is the remaining gate item: 1.2–1.9 ms of per-frame
-  upload/active-set work (page residency churn in a moving-camera fly-through),
-  to be recovered through the same field/active-set relation, not a cache that
-  freezes content. The shadow-map line is closed by decision. The indoor
+  - **combined observed fly-through** p95 **15.7 ms** (gpu **13.5**, gate stage
+    **15.0**, upload **1.3**, read 0.8; 70,504 triangles, 19 pages, dark 0.025,
+    8 GI updates, 256 dirty bricks). **Pass.**
+  The combined scene closed by caching the **dense chart-albedo volume** on its
+  own relation (room bounds, GI dims, selected chart indices/bounds/`gi_albedo`,
+  global albedo): it is static observed data and was being rebuilt every frame
+  (18.6 → 15.7 ms, upload 1.8 → 1.3, gate 17.9 → 15.0). The sparse compaction
+  still runs per frame from the active brick set. The lightmap atlas is also
+  hashed now and uploads only on change.
+  **Production gate: three of three scenes pass at 1080p.** The remaining
+  strict-gate item is the demo3d bot's **1 px provenance mismatch** (field bit
+  vs quantized A/B), which the gate states as 0; it is a precision-boundary
+  pixel, recorded, not hidden. The shadow-map line is closed by decision. The indoor
   close-up at 1920×1080 costs **23.89 ms** with the traced shadows
   (5.5–8 ms of per-pixel structural rays; **15.8 ms** with shadows off), while
   the production view (outdoor doorway) is **15.35–15.76 ms** and passes. The

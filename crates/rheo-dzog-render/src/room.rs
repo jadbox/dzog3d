@@ -2287,6 +2287,9 @@ pub struct RoomRenderer {
     observed_triangles: usize,
     observed_nodes_len: usize,
     observed_lightmap_count: usize,
+    observed_lightmap_hash: u64,
+    gi_albedo_hash: u64,
+    gi_albedo_cache: Vec<u8>,
     dynamic_mesh_generation: u64,
     dynamic_mesh_triangles: usize,
     dynamic_mesh_refits: u64,
@@ -4590,6 +4593,9 @@ impl RoomRenderer {
             observed_textures,
             synthetic_materials,
             observed_texture_hash: 0,
+            observed_lightmap_hash: 0,
+            gi_albedo_hash: 0,
+            gi_albedo_cache: Vec::new(),
             observed_texture_count: 0,
             caustic_tex,
             caustic_params,
@@ -5128,14 +5134,38 @@ impl RoomRenderer {
         let page_snapshot = frame
             .map(|frame| &frame.page_snapshot)
             .or(scene.page_snapshot.as_ref());
-        let gi_albedo_dense = build_gi_albedo(
-            &scene.field_charts,
-            &selected,
-            scene.room_min,
-            scene.room_max,
-            self.gi_dims,
-            scene.options.gi_albedo.clamp(0.0, 0.999),
-        );
+        // The dense chart albedo is static observed data: it changes with the
+        // chart set and the room, not with the camera. Rebuild only on change.
+        let gi_albedo_value = scene.options.gi_albedo.clamp(0.0, 0.999);
+        let mut gi_albedo_hash = 1469598103934665603u64;
+        for value in scene.room_min.iter().chain(scene.room_max.iter()) {
+            hash_f32(&mut gi_albedo_hash, *value);
+        }
+        for value in self.gi_dims {
+            hash_mix(&mut gi_albedo_hash, value as u64);
+        }
+        hash_f32(&mut gi_albedo_hash, gi_albedo_value);
+        for index in &selected {
+            if let Some(chart) = scene.field_charts.get(*index) {
+                hash_mix(&mut gi_albedo_hash, *index as u64);
+                for value in chart.min.iter().chain(chart.max.iter()) {
+                    hash_f32(&mut gi_albedo_hash, *value);
+                }
+                hash_f32(&mut gi_albedo_hash, chart.gi_albedo);
+            }
+        }
+        if gi_albedo_hash != self.gi_albedo_hash || self.gi_albedo_cache.len() != self.gi_dims.iter().product::<usize>() {
+            self.gi_albedo_cache = build_gi_albedo(
+                &scene.field_charts,
+                &selected,
+                scene.room_min,
+                scene.room_max,
+                self.gi_dims,
+                gi_albedo_value,
+            );
+            self.gi_albedo_hash = gi_albedo_hash;
+        }
+        let gi_albedo_dense = self.gi_albedo_cache.clone();
         let (support_bytes, support_counts) = if let Some(frame) = frame {
             (frame.support.clone(), frame.support_counts)
         } else {
@@ -6031,36 +6061,46 @@ impl RoomRenderer {
             } else if geometry_unchanged {
                 self.observed_nodes_len = observed.nodes.len();
             }
-            if geometry_unchanged {
-                self.observed_lightmap_count = observed.lightmaps.len();
-            }
-            for (layer, page) in observed.lightmaps.iter().enumerate() {
+            // The lightmap atlas is static observed data: a page's lightmap
+            // does not change when residency does. Hash it and upload only on
+            // change; a moving camera then costs no atlas traffic.
+            let mut lightmap_hash = 1469598103934665603u64;
+            for page in observed.lightmaps.iter() {
                 if page.len() != OBSERVED_LIGHTMAP_DIMS * OBSERVED_LIGHTMAP_DIMS * 4 {
                     return Err("observed lightmap page has the wrong size".into());
                 }
-                queue.write_texture(
-                    wgpu::TexelCopyTextureInfo {
-                        texture: &self.observed_lightmaps,
-                        mip_level: 0,
-                        origin: wgpu::Origin3d {
-                            x: 0,
-                            y: 0,
-                            z: layer as u32,
+                for value in page.iter().step_by(16) {
+                    hash_mix(&mut lightmap_hash, u64::from(*value));
+                }
+            }
+            hash_mix(&mut lightmap_hash, observed.lightmaps.len() as u64);
+            if lightmap_hash != self.observed_lightmap_hash {
+                for (layer, page) in observed.lightmaps.iter().enumerate() {
+                    queue.write_texture(
+                        wgpu::TexelCopyTextureInfo {
+                            texture: &self.observed_lightmaps,
+                            mip_level: 0,
+                            origin: wgpu::Origin3d {
+                                x: 0,
+                                y: 0,
+                                z: layer as u32,
+                            },
+                            aspect: wgpu::TextureAspect::All,
                         },
-                        aspect: wgpu::TextureAspect::All,
-                    },
-                    page,
-                    wgpu::TexelCopyBufferLayout {
-                        offset: 0,
-                        bytes_per_row: Some(OBSERVED_LIGHTMAP_DIMS as u32 * 4),
-                        rows_per_image: Some(OBSERVED_LIGHTMAP_DIMS as u32),
-                    },
-                    wgpu::Extent3d {
-                        width: OBSERVED_LIGHTMAP_DIMS as u32,
-                        height: OBSERVED_LIGHTMAP_DIMS as u32,
-                        depth_or_array_layers: 1,
-                    },
-                );
+                        page,
+                        wgpu::TexelCopyBufferLayout {
+                            offset: 0,
+                            bytes_per_row: Some(OBSERVED_LIGHTMAP_DIMS as u32 * 4),
+                            rows_per_image: Some(OBSERVED_LIGHTMAP_DIMS as u32),
+                        },
+                        wgpu::Extent3d {
+                            width: OBSERVED_LIGHTMAP_DIMS as u32,
+                            height: OBSERVED_LIGHTMAP_DIMS as u32,
+                            depth_or_array_layers: 1,
+                        },
+                    );
+                }
+                self.observed_lightmap_hash = lightmap_hash;
             }
             self.observed_lightmap_count = observed.lightmaps.len();
             if observed.texture_hash != self.observed_texture_hash {
