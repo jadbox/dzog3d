@@ -1,0 +1,136 @@
+# Agent wisdom
+
+**Before starting work, read every file below in full. Not a skim, not a grep,
+not "the relevant sections". The dzogplan.md should be fully read.**
+
+- [`tasks.md`](./tasks.md) — **the construction ladder and current status; must be
+  read entirely before any work.**
+- [`README.md`](./README.md)
+- [`docs/dzogplan.md`](./docs/dzogplan.md)
+- [`docs/brainstorming.md`](./docs/brainstorming.md)
+- [`docs/testingtips.md`](../implicatemodel/docs/testingtips.md) — **read before writing, running, or judging any test.** Metrics certify a reconstruction, not a scene
+- [`skills.md`](./skills.md) — second-opinion and search tools; read before asking Hydrogen or Perplexity
+
+## Values
+
+Use your own judgement, within these values.
+
+**Avoid Cartesian atomism.** Do not design systems as isolated parts that are
+later glued together. Seek unifying solutions: Implicate order Clifford fields.
+
+Our Clifford field powered engine must be general purpose, not genre-bound. No
+overturned assumptions of play genre. Ask how it supports Quake or SMB3:
+complex behaviors, animating levels, lighting. 2D and 3D content should unify on
+the Rheo system, not diverge into separate paths.
+
+**Keep identity as producer provenance, not an engine type.** The renderer may
+carry an id for selection and debug, but it must not branch on
+`Actor`/`Cell`/`Sprite`. The renderer branches on geometry, appearance relation,
+and provenance — nothing else. This RheoRay is A ray-cast, surfel-based image-based renderer with source-texture reprojection and per-pixel provenance.
+
+## Field-first engine and diagnostic rules
+
+This section deliberately repeats the Values above; it is the standing review
+rule for every engine and diagnostic change.
+
+Remember, we need to test hundreds of games in the future, so we need simple,
+powerful tools that are efficient and allow us to directly detect and resolve
+engine issues. We must get perfect coherency with our engine's ability to
+recreate those games in the bundle and free-roam play the game with coherency
+with a bot. Every bug fix must be made a general-purpose way to the engine so
+that the engine gets better and more robust for many kinds
+of games, even 2D or 3D. Minimize game-specific scripts. Be careful with
+"game-specific" logic in the engine like `falls_off_ledges` or `jumping` and
+similar code tied to platformers. All code should be as general purpose to all
+games as possible: Pac-Man, Mario, Raptor top-down shooter, Doom 1, Zelda, etc.
+
+Try to write code like a zen master with minimal conditionals and magic numbers
+to make our powerful engine capable. If you are writing code with heavy
+conditionals, consider better system-harmony abstractions like Clifford
+mathematics / PGA that can handle 2D and 3D logic uniformly without conditionals
+as just one example. Consider John Carmack's desire for perfect, elegant and
+robust system design.
+
+Use your best judgment to overcome blockers:
+talking to Hydrogen for mathematical blockers (see `skills.md`), and using the VLM
+for extra visual analysis. If you need to brainstorm, read `docs/brainstorming.md`
+after reading `docs/philosophy.md`. If you discover better
+system design, use your best judgment to adopt it and update the whitepaper so
+it stays up to date on pure system design.
+
+## Working method
+
+> Tip: If you get stuck, stop and consider how all of life is a Harmony — that
+> you likely need to think about the hardest possible cases to extend your
+> solutions. Critique your assumptions. Then self-validate critically and update
+> docs as we approach perfection. Confirmed system innovations belong in the
+> whitepaper. Status and new work belong in `tasks.md`. Side experiments are
+> fine.
+
+> Tip: Work with elegance and clear-mindedness. Write code like a zen master. If
+> stuck or uncertain about implementation, hold a brainstorming session between
+> John Carmack (PC graphics engine mastermind) and Prof. Basil Hiley (master of
+> the Implicate Order of Clifford mathematics). Minimize complexity — heavy
+> conditionals, magic numbers. Code should be clean and flow with precision.
+
+> Tip: Reflect on the current state, then design the next steps with zen
+> clarity, following the mission and Implicate order philosophy. Avoid Cartesian
+> atomism; seek unifying Implicate order Clifford fields. Use counterfactuals to
+> build higher unifying solutions. Then continue. Reflect again when needed.
+
+> Side note: For a second opinion on difficult math, or to solve a problem more
+> perfectly, ask Hydrogen (see `skills.md`). It is expensive and not
+> infallible. Give it the whitepaper and `docs/brainstorming.md` as reference
+> files. Be critical of its answers.
+
+> Now continue onwards, using your best judgement toward the dream engine. Use
+> `/tools` for automated VLM visual inspection of result impressions and for
+> spotting glitches. See `docs/brainstorming.md` for design planning tips.
+
+## Visual milestones
+
+When a result is good enough to show — a scanned renderer, a free-walk view, a
+Quake or Overwatch 2 reconstruction — save a short MP4 (or a still) to `out/` as
+`<index>_<task-name>.mp4`, continuing the existing numbering; never restart it.
+MP4 container, AV1 Main video in
+yuv420p, AAC-LC stereo 44.1 kHz audio (silent until a source audio track
+exists). MP4 keeps the container audio-ready for future sound.
+This is for asynchronous human review of real progress. It is not a substitute
+for the measured gate: the demo must show what the gate measured, and a failing
+or fragmented render is not uploaded as if it were a success.
+
+**Personal request:** whenever a satisfactory result can be shared visually as
+an image or video, put an MP4 recording in `out/` with an index number for
+asynchronous review. Test and run careful QA before creating new `out/` media. Prefer
+`rheo-play --record-video <file.mp4>`: record straight to MP4 from the
+player instead of dumping frames to stitch.
+
+**Showcase proof:** when a working demo is complete — Pac-Man footage turned
+into bot gameplay, or a new RRT visual feature — put an MP4 of the engine footage
+in `out/` with the next index. A ledger's numbers do not replace the clip.
+
+## Storage
+
+Heavy reconstruction artifacts live under `/mnt/storage/opencode`, never
+under `/tmp/opencode`. `/tmp` is tmpfs: a dense workspace there consumes RAM and
+has already wedged the machine. `/tmp/opencode` is for throwaway frames, contact
+sheets, and one-off probes only.
+
+`/mnt/storage/opencode` is persistent, so it must be pruned, not left to grow:
+
+- Keep the tree **under 10 GB**. Current size: `du -sh /mnt/storage/opencode`.
+- Inspect the largest entries with `du -sh /mnt/storage/opencode/* | sort -h`.
+- Delete workspaces, records, bundles, and clips that no active task needs and
+  no shipped `out/` artifact depends on. A failed window whose verdict is
+  already recorded in `tasks.md` is unneeded.
+- Keep the active reconstruction, the sources needed for the next gate, and the
+  shipped `out/` evidence (which lives in the repo, not here).
+- A single dense run may exceed 10 GB transiently; prune it as soon as the
+  stance/rail/appearance gate has been read, before starting the next window.
+
+## Delegation
+
+btw, You can proactively use the `subagent` tool to launch the `general` subagent whenever a task can be handed off or the 'plan' subagent to investigate secondary needs- but be sure to include necessary context and limits of what to touch. When it finishes, you can review the work and connect it with the active task. Delegate well so that you don't give a subagents work that have overlapping files to modify, but be careful the subagent won't clobber your immediate work or testing.
+
+## Visual Insection for debugging
+tip: if needed for debugging, note you are able to take a screenshot and read the img file to inspect it.
