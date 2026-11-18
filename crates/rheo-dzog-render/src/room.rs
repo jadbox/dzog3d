@@ -524,7 +524,6 @@ pub fn splat_gi_capsules(
         (room_max[1] - room_min[1]).max(1.0e-6) / dims[1] as f32,
         (room_max[2] - room_min[2]).max(1.0e-6) / dims[2] as f32,
     ];
-    let margin = 0.5 * (cell[0] * cell[0] + cell[1] * cell[1] + cell[2] * cell[2]).sqrt();
     for capsule in capsules {
         let radius = capsule.radius.max(cell[0] * 0.5);
         let lo = [

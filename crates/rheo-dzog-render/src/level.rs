@@ -830,7 +830,7 @@ impl FieldComplex {
                             + centroid[2] * centroid[2])
                             .sqrt()
                             .max(1.0e-6);
-                        let mut normal = [
+                        let normal = [
                             centroid[0] / length,
                             centroid[1] / length,
                             centroid[2] / length,

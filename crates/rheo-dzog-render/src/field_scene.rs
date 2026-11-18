@@ -1529,14 +1529,15 @@ mod tests {
             classify_section(low, thresholds, SectionStability::Dynamic),
             SectionStability::Stable
         );
-        // A slow asset is still an animating asset; it must not freeze.
+        // A slow asset is still an animating asset; it must not freeze. It
+        // samples at the rebake cadence (Stale), not every frame.
         assert_eq!(
             classify_section(slow, thresholds, SectionStability::Stable),
-            SectionStability::Dynamic
+            SectionStability::Stale
         );
         assert_eq!(
             classify_section(slow, thresholds, SectionStability::Dynamic),
-            SectionStability::Dynamic
+            SectionStability::Stale
         );
         assert_eq!(
             classify_section(high, thresholds, SectionStability::Stable),
