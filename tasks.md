@@ -630,28 +630,39 @@ U9. See the archive's §1.1 for the T3.8–T3.34 status.
   are no longer the production path.
 - Gate: a Doom3-like room with 30 moving lights and a WoW-like terrain view;
   demo3d and breakout no regression; p95 and memory recorded.
-- Status: **partial — the material relation is one storage pool; streaming and
-  eviction remain open.** Lights are a 256-entry streaming storage pool; the
-  frame selects by importance, drops are `Stale`, and a 40-light fixture keeps
-  all 40 active.
-  **Materials are now a storage relation, not a uniform slot.** The 16 KB
-  synthetic-material array moved from binding-45 `uniform` to
-  `storage, read_only`; the uniform slot is freed and the device now uses its
-  8 storage buffers. `FieldChart.gi_material` is a **`SyntheticMaterial`
-  record** (the same type the observed shader uses), and its `base` is the
-  chart's GI form in `build_gi_albedo`, the 80-byte chart record, the
-  bounce-count max, and validation — the loose RGB triple is gone. The chart
-  carries the record, not an index into the pool; a pointer is still open.
-  Sections remain a 64/128 storage pool; overflow is counted as `dropped`.
-  Probes are the 256-brick page-filtered atlas; evicted candidates are counted.
-  **Still open (the "sectioned and budgeted like pages" half):** the material
-  array is a fixed 256-entry pool with `materials_dropped`, not a paged,
-  evicted relation; the chart-to-pool pointer waits on that.
-  Fixtures after the move: `scale32` **32 lights, 16/32 charts, 3,873 lamp px,
-  5,499 stale, p95 6.05 / 6.63 ms**; `chart_overlap` **order 0 px, chart
-  12,478 px, seam 147/55, edge 0/interior 103**; `combined_gate` gi_chroma
-  0.0079; breakout **14.23 / 14.58 / 14.36 ms**; demo3d `--outdoor`
-  **15.53 ms** (an 18.98 reading at load 3.3); 137 renderer tests.
+- Status: **partial — the material pool is an LRU active set; the chart index
+  is still open.** Lights are a 256-entry streaming storage pool; the frame
+  selects by importance, drops are `Stale`, and a 40-light fixture keeps all 40
+  active. Sections are a 64/128 storage pool; overflow is counted as `dropped`.
+  **Materials are now a paged active set, not "the first 256 records":**
+  - `MaterialPool` (capacity 256) maps a **logical material index** to a slot,
+    keeps used materials, and evicts the least recently used slot that the
+    frame no longer names. When the active set is larger than the pool, the
+    remainder is a **labelled absence** (`materials_dropped`), not a wrong
+    record.
+  - The used set is scanned from the **active page triangle ranges**, so a
+    material that only appears in stale pages loses its slot to a live one.
+  - The records are uploaded by slot; the per-frame map is **one packed u32**:
+    slot in the high 16 bits, atlas tile in the low 16. That is the same
+    `material_tiles` binding, so the pool cost no new storage binding (the
+    device is at its 8-buffer limit). A non-resident material falls back to its
+    mean colour in the shader.
+  - `RenderReport` carries `materials_resident` and `materials_evicted`;
+    demo3d `--outdoor` reports **materials 75, dropped 0, resident 73,
+    evicted 0**; breakout reports **resident 56, evicted 0**.
+  - Test `material_pool_evicts_by_residency_and_labels_absence`: capacity 4,
+    a fifth live material is labelled absent, two new materials evict the two
+    unused slots (evicted 2) and no live material is displaced.
+  Fixtures: `scale32` 32 lights / 16-of-32 charts / 3,873 lamp px / 5,499
+  stale, p95 **6.08 / 8.16 ms**; `chart_overlap` order 0 px, seam 147/55, edge
+  0/interior 103; `combined_gate` gi_chroma 0.0079; breakout 1080p median
+  **14.29 ms** (14.12–14.53; an 18–20 sequence was a concurrent demo3d
+  window, recorded with the load); demo3d **15.11 ms**, materials 73/0.
+  **138** renderer tests (the pool test included).
+  **Remaining:** `FieldChart.gi_material` still carries a `SyntheticMaterial`
+  record rather than an index into this pool. A chart index needs the chart
+  materials to be registered in the scene's pool first; that registration is
+  the open half, together with eviction policy weights beyond LRU.
 
 #### U14.5 — Per-view residency and the demo pair
 

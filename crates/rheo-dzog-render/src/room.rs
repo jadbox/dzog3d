@@ -1922,6 +1922,113 @@ pub fn derived_emissive_lights(capsules: &[Capsule], existing: &[RoomLight]) -> 
     lights
 }
 
+/// One material's 64-byte slot record. The same packing feeds the storage
+/// pool for every resident slot.
+pub fn material_record_bytes(material: &crate::level::SyntheticMaterial) -> [u8; 64] {
+    let mut bytes = [0u8; 64];
+    for (axis, value) in material.base.iter().enumerate() {
+        bytes[axis * 4..axis * 4 + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    bytes[12..16].copy_from_slice(&(material.kind as f32).to_le_bytes());
+    for (axis, value) in material.accent.iter().enumerate() {
+        bytes[16 + axis * 4..16 + axis * 4 + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    bytes[28..32].copy_from_slice(&material.bullseye.to_le_bytes());
+    for (axis, value) in [
+        material.transmission,
+        material.ior,
+        material.density,
+        material.metallic,
+    ]
+    .iter()
+    .enumerate()
+    {
+        bytes[32 + axis * 4..32 + axis * 4 + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    for (axis, value) in material.absorption.iter().enumerate() {
+        bytes[48 + axis * 4..48 + axis * 4 + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    bytes[60..64].copy_from_slice(&material.roughness.to_le_bytes());
+    bytes
+}
+
+/// A bounded material pool with LRU residency. The pool is one active set over
+/// material records: geometry keeps a logical index, the frame maps it to a
+/// slot, and a record that does not fit is a labelled absence, not a silent
+/// wrong colour.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MaterialPool {
+    pub capacity: usize,
+    /// Slot -> logical material index, -1 free.
+    pub slots: Vec<i32>,
+    /// Logical material -> slot.
+    pub resident: std::collections::BTreeMap<u32, usize>,
+    pub stamp: Vec<u64>,
+    pub clock: u64,
+    pub evicted: u64,
+    pub absent: usize,
+}
+
+impl MaterialPool {
+    pub fn new(capacity: usize) -> Self {
+        Self {
+            capacity,
+            slots: vec![-1; capacity],
+            resident: std::collections::BTreeMap::new(),
+            stamp: vec![0; capacity],
+            clock: 0,
+            evicted: 0,
+            absent: 0,
+        }
+    }
+
+    /// Assign slots for the frame's used material set. Used materials keep
+    /// their slot; a material only loses it to a less recently used one.
+    pub fn assign(&mut self, used: &std::collections::BTreeSet<u32>) {
+        self.absent = 0;
+        for &logical in used {
+            if self.resident.contains_key(&logical) {
+                if let Some(slot) = self.resident.get(&logical).copied() {
+                    self.stamp[slot] = self.clock;
+                    self.clock = self.clock.wrapping_add(1);
+                }
+                continue;
+            }
+            let free = self.slots.iter().position(|slot| *slot < 0);
+            let victim = match free {
+                Some(slot) => Some(slot),
+                None => {
+                    let victim = (0..self.capacity)
+                        .filter(|slot| {
+                            let logical = self.slots[*slot];
+                            logical < 0 || !used.contains(&(logical as u32))
+                        })
+                        .min_by_key(|slot| self.stamp[*slot]);
+                    if victim.is_some() {
+                        self.evicted = self.evicted.wrapping_add(1);
+                    }
+                    victim
+                }
+            };
+            let Some(slot) = victim else {
+                self.absent += 1;
+                continue;
+            };
+            if self.slots[slot] >= 0 {
+                self.resident.remove(&(self.slots[slot] as u32));
+            }
+            self.slots[slot] = logical as i32;
+            self.resident.insert(logical, slot);
+            self.stamp[slot] = self.clock;
+            self.clock = self.clock.wrapping_add(1);
+        }
+    }
+
+    pub fn slot_of(&self, logical: u32) -> Option<usize> {
+        self.resident.get(&logical).copied()
+    }
+}
+
 /// One explicit record of what the renderer actually did. Counts are the
 /// projection used for this frame, not the scene's requested arrays.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -1940,6 +2047,9 @@ pub struct RenderReport {
     pub section_dropped: usize,
     pub gi_dropped_bricks: usize,
     pub materials_dropped: usize,
+    /// Resident material records in the pool, and cumulative LRU evictions.
+    pub materials_resident: usize,
+    pub materials_evicted: u64,
     /// Atlas tiles holding a texture this frame, and cumulative evictions.
     pub textures_active: usize,
     pub textures_evicted: usize,
@@ -2734,6 +2844,8 @@ pub struct RoomRenderer {
     tile_stamp: Vec<u64>,
     tile_clock: u64,
     material_tile_map: Vec<u32>,
+    /// Tile-only map, before the slot is packed into the high bits.
+    material_tile_base: Vec<u32>,
     textures_active: usize,
     textures_evicted: usize,
     textures_uploaded: usize,
@@ -2750,6 +2862,10 @@ pub struct RoomRenderer {
     section_instances: usize,
     section_dropped: usize,
     materials_dropped: usize,
+    material_pool: MaterialPool,
+    material_pool_len: usize,
+    materials_resident: usize,
+    materials_evicted: u64,
     dynamic_stability: SectionStability,
     support_mask_hash: u64,
     terrain_uploaded: bool,
@@ -5056,6 +5172,7 @@ impl RoomRenderer {
             tile_stamp: Vec::new(),
             tile_clock: 0,
             material_tile_map: Vec::new(),
+            material_tile_base: Vec::new(),
             textures_active: 0,
             textures_evicted: 0,
             textures_uploaded: 0,
@@ -5072,6 +5189,10 @@ impl RoomRenderer {
             section_instances: 0,
             section_dropped: 0,
             materials_dropped: 0,
+            material_pool: MaterialPool::new(256),
+            material_pool_len: 0,
+            materials_resident: 0,
+            materials_evicted: 0,
             dynamic_stability: SectionStability::Stable,
             support_mask_hash: 0,
             terrain_uploaded: false,
@@ -5263,6 +5384,16 @@ impl RoomRenderer {
         self.textures_uploaded
     }
 
+    /// Resident material records in the pool this frame.
+    pub fn materials_resident(&self) -> usize {
+        self.materials_resident
+    }
+
+    /// Cumulative material LRU evictions.
+    pub fn materials_evicted(&self) -> u64 {
+        self.materials_evicted
+    }
+
     pub fn materials_dropped(&self) -> usize {
         self.materials_dropped
     }
@@ -5450,12 +5581,13 @@ impl RoomRenderer {
             self.textures_evicted = 0;
             self.textures_uploaded = 0;
             self.material_tile_map.clear();
+            self.material_tile_base.clear();
             self.observed_material_textures.clear();
         }
         let materials = observed.material_textures.as_slice();
         if self.observed_material_textures.as_slice() != materials {
             self.observed_material_textures = materials.to_vec();
-            self.material_tile_map.clear();
+            self.material_tile_base.clear();
         }
         let texture_count = observed.textures.len();
         // Higher priority wins a tile: 2 = named by a resident page, 1 = only
@@ -5580,10 +5712,9 @@ impl RoomRenderer {
                 map[material] = tile;
             }
         }
-        if self.material_tile_map != map {
-            queue.write_buffer(&self.material_tiles, 0, bytemuck::cast_slice(&map));
-            self.material_tile_map = map;
-        }
+        // The packed map is written once after slots are assigned; this keeps
+        // the tile relation for the packer.
+        self.material_tile_base = map;
     }
 
     pub fn update_with_frame(
@@ -6793,43 +6924,71 @@ impl RoomRenderer {
                 .filter(|frame| frame.materials_active)
                 .map(|frame| frame.materials.as_slice())
                 .unwrap_or(observed.synthetic.as_slice());
+            if synthetic.len() != self.material_pool_len {
+                self.material_pool = MaterialPool::new(256);
+                self.material_pool_len = synthetic.len();
+            }
+            // Used synthetic indices from the active page ranges: the pool is
+            // an active set, not "the first 256 records".
+            let mut used = std::collections::BTreeSet::new();
+            let ranges: Vec<(usize, usize)> = if observed.page_tri_base.is_empty() {
+                vec![(0, observed.triangles.len())]
+            } else {
+                observed
+                    .page_tri_base
+                    .iter()
+                    .zip(observed.page_tri_count.iter())
+                    .map(|(base, count)| {
+                        let start = *base as usize;
+                        (start, (start + *count as usize).min(observed.triangles.len()))
+                    })
+                    .collect()
+            };
+            for (start, end) in ranges {
+                for triangle in &observed.triangles[start..end] {
+                    let encoded = triangle.normal[3];
+                    if encoded <= -2.0 {
+                        used.insert((-encoded - 2.0) as u32);
+                    }
+                }
+            }
+            self.material_pool.assign(&used);
             let mut material_bytes = [0u8; 16384];
-            let material_limit = 256usize;
-            self.materials_dropped = synthetic.len().saturating_sub(material_limit);
-            for (index, material) in synthetic.iter().take(material_limit).enumerate() {
-                let base = index * 64;
-                for (axis, value) in material.base.iter().enumerate() {
-                    material_bytes[base + axis * 4..base + axis * 4 + 4]
-                        .copy_from_slice(&value.to_le_bytes());
+            for (slot, logical) in self.material_pool.slots.iter().enumerate() {
+                if *logical < 0 {
+                    continue;
                 }
-                material_bytes[base + 12..base + 16]
-                    .copy_from_slice(&(material.kind as f32).to_le_bytes());
-                for (axis, value) in material.accent.iter().enumerate() {
-                    material_bytes[base + 16 + axis * 4..base + 16 + axis * 4 + 4]
-                        .copy_from_slice(&value.to_le_bytes());
+                if let Some(material) = synthetic.get(*logical as usize) {
+                    let record = material_record_bytes(material);
+                    let base = slot * 64;
+                    material_bytes[base..base + 64].copy_from_slice(&record);
                 }
-                material_bytes[base + 28..base + 32]
-                    .copy_from_slice(&material.bullseye.to_le_bytes());
-                for (axis, value) in [
-                    material.transmission,
-                    material.ior,
-                    material.density,
-                    material.metallic,
-                ]
-                .iter()
-                .enumerate()
-                {
-                    material_bytes[base + 32 + axis * 4..base + 32 + axis * 4 + 4]
-                        .copy_from_slice(&value.to_le_bytes());
-                }
-                for (axis, value) in material.absorption.iter().enumerate() {
-                    material_bytes[base + 48 + axis * 4..base + 48 + axis * 4 + 4]
-                        .copy_from_slice(&value.to_le_bytes());
-                }
-                material_bytes[base + 60..base + 64]
-                    .copy_from_slice(&material.roughness.to_le_bytes());
             }
             queue.write_buffer(&self.synthetic_materials, 0, &material_bytes);
+            self.materials_dropped = self.material_pool.absent;
+            self.materials_resident = self.material_pool.resident.len();
+            self.materials_evicted = self.material_pool.evicted;
+            // One material map carries residency and appearance: slot in the
+            // high 16 bits, atlas tile in the low 16.
+            let map_len = MAX_MATERIAL_INDICES;
+            let mut packed = vec![0xFFFF_FFFFu32; map_len];
+            for (logical, entry) in packed.iter_mut().enumerate() {
+                let tile = self
+                    .material_tile_base
+                    .get(logical)
+                    .copied()
+                    .unwrap_or(0xFFFF_FFFF);
+                let slot = self
+                    .material_pool
+                    .slot_of(logical as u32)
+                    .map(|slot| slot as u32)
+                    .unwrap_or(0xFFFF);
+                *entry = (slot << 16) | (tile & 0xFFFF);
+            }
+            if packed != self.material_tile_map {
+                queue.write_buffer(&self.material_tiles, 0, bytemuck::cast_slice(&packed));
+                self.material_tile_map = packed;
+            }
             // Storage layout: count/base (16 B), roots (256 B), tri_base (256 B).
             // The dynamic mesh is one more root over the fixed top range.
             let mut roots = observed.page_roots.clone();
@@ -7516,6 +7675,8 @@ impl RoomRenderer {
             section_dropped: self.section_dropped,
             gi_dropped_bricks: self.gi_brick_stats.dropped_bricks,
             materials_dropped: self.materials_dropped,
+            materials_resident: self.materials_resident,
+            materials_evicted: self.materials_evicted,
             textures_active: self.textures_active,
             textures_evicted: self.textures_evicted,
             capsule_uploads: self.capsule_uploads,
@@ -8998,5 +9159,24 @@ mod gi_readback_tests {
             derived_emissive_lights(&[ball], &[flash]).is_empty(),
             "a paired emitter must not double count"
         );
+    }
+
+    #[test]
+    fn material_pool_evicts_by_residency_and_labels_absence() {
+        let mut pool = MaterialPool::new(4);
+        let used = |values: &[u32]| values.iter().copied().collect();
+        pool.assign(&used(&[0, 1, 2, 3]));
+        assert_eq!(pool.resident.len(), 4);
+        assert_eq!(pool.absent, 0);
+        // A fifth live material has no slot while all four are used.
+        pool.assign(&used(&[0, 1, 2, 3, 4]));
+        assert_eq!(pool.absent, 1, "the over-budget material is labelled");
+        // Leave 0 and 1 behind; two new materials take their slots and no
+        // live material is evicted.
+        pool.assign(&used(&[2, 3, 4, 5]));
+        assert_eq!(pool.resident.len(), 4);
+        assert!(pool.slot_of(0).is_none() && pool.slot_of(1).is_none());
+        assert!(pool.slot_of(2).is_some() && pool.slot_of(5).is_some());
+        assert_eq!(pool.evicted, 2);
     }
 }

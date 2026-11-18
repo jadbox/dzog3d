@@ -234,6 +234,23 @@ struct SynthMaterial {
 };
 @group(0) @binding(45) var<storage, read> synth_materials: array<SynthMaterial, 256>;
 
+// One material map: slot in the high 16 bits (residency), atlas tile in the
+// low 16 (appearance). A material that is not resident falls back to its
+// mean colour.
+fn material_slot(index: u32) -> u32 {
+    if (index >= 4096u) {
+        return 0xFFFFu;
+    }
+    return material_tiles[index] >> 16u;
+}
+
+fn material_tile(index: u32) -> u32 {
+    if (index >= 4096u) {
+        return 0xFFFFu;
+    }
+    return material_tiles[index] & 0xFFFFu;
+}
+
 @group(0) @binding(30) var<uniform> page_table: PageTable;
 @group(0) @binding(32) var gi_coarse_tex: texture_3d<f32>;
 @group(0) @binding(33) var gi_coarse_storage: texture_storage_3d<rgba8unorm, write>;
@@ -1859,10 +1876,11 @@ struct GlassResult {
 /// material fields are the shared SyntheticMaterial/MaterialSection record.
 fn observed_glass(hit: Hit, dir: vec3<f32>) -> GlassResult {
     var result = GlassResult(false, vec3<f32>(0.0));
-    if (hit.synth >= SYNTH_MATERIALS) {
+    let slot = material_slot(hit.synth);
+    if (slot >= 256u) {
         return result;
     }
-    let material = synth_materials[hit.synth];
+    let material = synth_materials[slot];
     if (u32(material.base.w) != 5u || material.medium.x <= 0.0) {
         return result;
     }
@@ -1947,11 +1965,13 @@ fn surface_split(hit: Hit) -> Shade {
         albedo = hit.color;
     } else if (hit.kind == 9u) {
         let light = observed_lightmap(hit);
-        if (hit.synth < SYNTH_MATERIALS) {
+        let synth_slot = material_slot(hit.synth);
+        if (hit.synth < 4096u && synth_slot < 256u) {
             // Procedural synthetic materials carry their own albedo; no
-            // baked-lightmap fallback applies.
+            // baked-lightmap fallback applies. An evicted record uses the
+            // mean colour below.
             albedo = synth_material_color(
-                synth_materials[hit.synth],
+                synth_materials[synth_slot],
                 hit.tex_uv,
                 hit.p,
                 normal,
@@ -1959,8 +1979,8 @@ fn surface_split(hit: Hit) -> Shade {
         } else {
             // No resident tile (material has no texture, or its page left the
             // active texture budget) falls back to mean colour.
-            if (hit.tex < 4096u && material_tiles[hit.tex] < 256u) {
-                let atlas_tile = material_tiles[hit.tex];
+            if (material_tile(hit.tex) < 256u) {
+                let atlas_tile = material_tile(hit.tex);
                 let tile = vec2<f32>(
                     f32(atlas_tile % 16u),
                     f32(atlas_tile / 16u),
@@ -2353,8 +2373,10 @@ fn fs(@builtin(position) frag: vec4<f32>) -> FsOut {
                 base_color = split.base;
                 field_color = split.field;
             }
-        } else if (hit.kind == 9u && hit.synth < SYNTH_MATERIALS) {
-            let material = synth_materials[hit.synth];
+        } else if (hit.kind == 9u
+            && hit.synth < 4096u
+            && material_slot(hit.synth) < 256u) {
+            let material = synth_materials[material_slot(hit.synth)];
             let metallic = clamp(material.medium.w, 0.0, 1.0);
             if (metallic > 0.0 && camera.options.z > 0.5) {
                 base_color = split.base * (1.0 - metallic);

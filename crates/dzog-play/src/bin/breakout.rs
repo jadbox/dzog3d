@@ -767,7 +767,7 @@ fn update_breakout(
             .unwrap_or(0.0);
         if let Some(report) = &state.last_report {
             println!(
-                "breakout report: {}x{} field {} sparse {} bricks {}/{} probes_dropped {} bounces {} residual {:.5} lights {} sections {}/{} dropped {} materials_dropped {} capsule_uploads {} dynamic {:?} panels {} spheres {} charts {} bytes gi/coarse/terrain/page {}/{}/{}/{}",
+                "breakout report: {}x{} field {} sparse {} bricks {}/{} probes_dropped {} bounces {} residual {:.5} lights {} sections {}/{} dropped {} materials_dropped {} materials_resident {} materials_evicted {} capsule_uploads {} dynamic {:?} panels {} spheres {} charts {} bytes gi/coarse/terrain/page {}/{}/{}/{}",
                 report.width,
                 report.height,
                 report.field_on,
@@ -782,6 +782,8 @@ fn update_breakout(
                 report.section_instances,
                 report.section_dropped,
                 report.materials_dropped,
+                report.materials_resident,
+                report.materials_evicted,
                 report.capsule_uploads,
                 report.dynamic_stability,
                 report.panels,

@@ -1318,7 +1318,7 @@ fn run_outdoor() -> Result<(), String> {
     let p95 = samples[((samples.len() - 1) as f64 * 0.95).round() as usize];
     let door_page = scene.page_provenance(door_key);
     println!(
-        "demo3d outdoor: {} sky A/B {changed} px door A/B {door_changed} px support {}/{}/{} bricks {}/{} dropped {} pages {resident_before} resident {pending_pages} pending(Unknown) latency {} {} stale door {door_page:?} page px resident/stale/unknown/base/outside {}/{}/{}/{}/{} medium {} pages {} materials {} materials_dropped {} lights {} dynamic {} {:?} capsule_uploads {} sections {}/{} dropped {} frame_ab {medium_changed} px medium_effect {medium_effect} px closed {}/{}/{}/{}/{} 1080p p95 {p95:.2} ms png out/demo3d_outdoor.png",
+        "demo3d outdoor: {} sky A/B {changed} px door A/B {door_changed} px support {}/{}/{} bricks {}/{} dropped {} pages {resident_before} resident {pending_pages} pending(Unknown) latency {} {} stale door {door_page:?} page px resident/stale/unknown/base/outside {}/{}/{}/{}/{} medium {} pages {} materials {} materials_dropped {} materials_resident {} materials_evicted {} lights {} dynamic {} {:?} capsule_uploads {} sections {}/{} dropped {} frame_ab {medium_changed} px medium_effect {medium_effect} px closed {}/{}/{}/{}/{} 1080p p95 {p95:.2} ms png out/demo3d_outdoor.png",
         "streamed",
         renderer.gi_support_counts()[0],
         renderer.gi_support_counts()[1],
@@ -1337,6 +1337,8 @@ fn run_outdoor() -> Result<(), String> {
         frame.field.active.optics.len(),
         frame.field.materials.len(),
         renderer.materials_dropped(),
+        renderer.materials_resident(),
+        renderer.materials_evicted(),
         renderer.light_count(),
         frame
             .field
