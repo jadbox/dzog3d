@@ -449,13 +449,28 @@ U9. See the archive's §1.1 for the T3.8–T3.34 status.
   or black frame in the product loop.
 - Gate: forced missing-target, oversized scene, stale page, and coarse fallback
   fixtures; labelled frames; no panic; first broken relation reported.
-- Status: partial. `fallback_tiers` proves five tiers: four observed states on
-  the combined scene plus **device loss** (destroy the device, recreate the
-  renderer, render the retained frame: 32,104 tris, 0.0009 dark). States: observed (32,104 tris, 0.09% dark), missing target (stale,
-  retains 32,104 tris, 0.09%), oversized target (`observed_overflow` + stale,
-  0.09%), invalid BVH (`observed_bvh_invalid` + stale, 0.09%), and a cold base
-  (0 tris, 5.9% dark) instead of an error. Structural BVH/page-root checks
-  name the broken relation in `validate_observed`. Device-loss remains.
+- Status: **pass.** Fresh `fallback_tiers` run (2026-11-18):
+
+  ```
+  observed         stale false                  tris 32104  dark 0.0009
+  missing target   stale true                   tris 32104  dark 0.0009
+  oversized target stale true  overflow true     tris 32104  dark 0.0009
+  invalid bvh      stale true  invalid true      tris 32104  dark 0.0009
+  cold base        stale false                  tris 0      dark 0.0003
+  device recreated stale false                  tris 32104  dark 0.0009
+  ```
+
+  A missing observed target, an oversized table, and an invalid BVH all keep
+  the last upload, report the tier in `RenderReport` (`observed_stale`,
+  `observed_overflow`, `observed_bvh_invalid`), and stay under 0.1% dark. A
+  cold renderer falls back to the base with ambient (0.03% dark), not an
+  error. Device loss is proven by destroying the device and rendering the
+  retained frame on a fresh one (32,104 tris, 0.0009 dark). Structural
+  violations are named by `validate_observed` (cap, missing BVH, page root or
+  triangle base outside the buffer, non-finite triangle, invalid node) as the
+  first broken relation; no fixture panics. Product-loop device recreation is
+  the demonstrated recovery; Bevy/wgpu surface-loss handling is outside the
+  renderer.
 
 ### U14 — One true method: sections, activity, and the demo pair
 
