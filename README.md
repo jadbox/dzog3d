@@ -95,9 +95,10 @@ crates/dzog-play          Bevy player binaries, including rheo-breakout
 `rheo-algebra` remains in the `implicatemodel` workspace and is linked here by
 path. Both projects read the same algebra and the same material record.
 
-Design and evidence live with the main project; the execution ladder is local:
+Design, philosophy, and tasks are local; evidence stays with the main project:
 
-- `../implicatemodel/docs/dzogplan.md`
+- `docs/dzogplan.md`
+- `docs/philosophy.md`
 - `tasks.md`
 - `../implicatemodel/docs/ledgers/`
 

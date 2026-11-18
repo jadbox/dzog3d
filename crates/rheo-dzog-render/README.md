@@ -35,7 +35,7 @@ Rheo engine while the renderer is a plugin.
 ## Room renderer
 
 - `room::RoomRenderer` — synthetic base-appearance + field-shading harness for
-  `../../../implicatemodel/docs/dzogplan.md` §3.9: one or two box rooms, wood/cloth/brick panels, a GI probe volume,
+  `../../docs/dzogplan.md` §3.9: one or two box rooms, wood/cloth/brick panels, a GI probe volume,
   lamp posts, sphere primitives with `PhysicalMaterial`/`SurfaceDetail`, a
   dynamic sheet, and capsules. Direct light casts structural shadow rays
   through the same panels, capsules, spheres, and sheet holes; no shadow map.

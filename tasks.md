@@ -1,6 +1,6 @@
 # tasks — dzog3d engine ladder
 
-**Source of truth:** [`../implicatemodel/docs/dzogplan.md`](../implicatemodel/docs/dzogplan.md) §13. This file is
+**Source of truth:** [`docs/dzogplan.md`](docs/dzogplan.md) §13. This file is
 the execution ladder, not a second plan. The pre-prune ladder is archived at
 [`tasks_backup_2026-11-18.md`](./tasks_backup_2026-11-18.md); the previous
 ladder is at [`tasks_backup_2026-11-17.md`](./tasks_backup_2026-11-17.md).
@@ -19,7 +19,7 @@ open or partial only.
 ledger. A checkbox without evidence is not a pass.
 
 The design stays in
-[`../implicatemodel/docs/dzogplan.md`](../implicatemodel/docs/dzogplan.md).
+[`docs/dzogplan.md`](docs/dzogplan.md).
 
 ---
 
