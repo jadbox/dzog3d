@@ -51,9 +51,9 @@ fn main() -> Result<(), String> {
     };
     let coarse_triangle = |offset: f32| LevelTriangle {
         p: [
-            [-9.7 + offset, -9.7, 10.4],
-            [9.7 + offset, -9.7, 10.4],
-            [offset, 9.7, 10.4],
+            [-10.0 + offset, -10.0, 10.0],
+            [10.0 + offset, -10.0, 10.0],
+            [offset, 10.0, 10.0],
         ],
         uv: [[0.0; 2]; 3],
         normal: [0.0, 0.0, 1.0],
@@ -106,13 +106,19 @@ fn main() -> Result<(), String> {
     if near_pixel[1] < 30 || far_pixel[1] < 30 {
         return Err("GPU page render is black".into());
     }
-    // Identity is the selected geometry, not a color: the coarse page sits at
-    // z=10.4 and the fine page at z=10.0.
+    // The coarse page is a coincident decimation of the same surface, so the
+    // seam measures LOD tessellation, not an artificial offset. Root identity
+    // is covered by `page_lod_selects_fine_or_coarse_root_and_hits`.
     let (_, _, near_t) = near_hit.expect("near hit");
     let (_, _, far_t) = far_hit.expect("far hit");
-    if (near_t - 10.0).abs() > 1.0e-3 || (far_t - 10.4).abs() > 1.0e-2 {
+    if (near_t - 10.0).abs() > 1.0e-3 || (far_t - 10.0).abs() > 1.0e-3 {
         return Err(format!(
             "selected root geometry mismatch: near t {near_t}, far t {far_t}"
+        ));
+    }
+    if changed > 64 || dark > 1.0 {
+        return Err(format!(
+            "LOD seam pop too large: changed {changed}, dark {dark:.2}%"
         ));
     }
     Ok(())
