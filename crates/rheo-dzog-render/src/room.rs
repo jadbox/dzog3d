@@ -2164,7 +2164,13 @@ pub fn derived_observed_lights(
         emission: f32,
         color: [f32; 3],
     }
-    let mut groups: std::collections::BTreeMap<u32, Accum> = std::collections::BTreeMap::new();
+    struct Sample<'a> {
+        triangle: &'a ObservedTriangle,
+        area: f32,
+        emission: f32,
+        material: u32,
+    }
+    let mut samples = Vec::new();
     for triangle in observed.triangles.iter() {
         let emission = triangle.albedo[3];
         if emission <= 0.0 {
@@ -2174,7 +2180,6 @@ pub fn derived_observed_lights(
         if encoded > -2.0 {
             continue;
         }
-        let material = (-encoded - 2.0) as u32;
         let e1 = [
             triangle.p1[0] - triangle.p0[0],
             triangle.p1[1] - triangle.p0[1],
@@ -2195,9 +2200,63 @@ pub fn derived_observed_lights(
         if area <= 1.0e-9 {
             continue;
         }
-        let entry = groups.entry(material).or_default();
+        samples.push(Sample {
+            triangle,
+            area,
+            emission,
+            material: (-encoded - 2.0) as u32,
+        });
+    }
+    // Weld the samples' corners: a shared boundary vertex joins two samples,
+    // so one continuous emitter is one light while two disjoint props that
+    // share one material are two. The material alone is not a region.
+    fn root(parent: &mut [usize], mut index: usize) -> usize {
+        while parent[index] != index {
+            parent[index] = parent[parent[index]];
+            index = parent[index];
+        }
+        index
+    }
+    // 0.1 mm weld: the section table carries world-space triangle positions,
+    // and a shared edge is written with the same corners.
+    let key = |point: [f32; 4]| {
+        [
+            (point[0] * 1.0e4).round() as i64,
+            (point[1] * 1.0e4).round() as i64,
+            (point[2] * 1.0e4).round() as i64,
+        ]
+    };
+    let mut parent: Vec<usize> = (0..samples.len()).collect();
+    let mut first: std::collections::HashMap<[i64; 3], usize> =
+        std::collections::HashMap::with_capacity(samples.len() * 3);
+    for (index, sample) in samples.iter().enumerate() {
+        for point in [
+            sample.triangle.p0,
+            sample.triangle.p1,
+            sample.triangle.p2,
+        ] {
+            match first.get(&key(point)).copied() {
+                Some(other) => {
+                    let a = root(&mut parent, index);
+                    let b = root(&mut parent, other);
+                    if a != b {
+                        parent[a] = b;
+                    }
+                }
+                None => {
+                    first.insert(key(point), index);
+                }
+            }
+        }
+    }
+    let mut groups: std::collections::BTreeMap<(u32, usize), Accum> =
+        std::collections::BTreeMap::new();
+    for (index, sample) in samples.iter().enumerate() {
+        let region = root(&mut parent, index);
+        let entry = groups.entry((sample.material, region)).or_default();
+        let (triangle, area) = (sample.triangle, sample.area);
         entry.area += area;
-        entry.emission = entry.emission.max(emission);
+        entry.emission = entry.emission.max(sample.emission);
         entry.center[0] += (triangle.p0[0] + triangle.p1[0] + triangle.p2[0]) as f64 / 3.0
             * f64::from(area);
         entry.center[1] += (triangle.p0[1] + triangle.p1[1] + triangle.p2[1]) as f64 / 3.0
@@ -2211,7 +2270,7 @@ pub fn derived_observed_lights(
         ];
     }
     let mut lights = Vec::new();
-    for (material, entry) in groups {
+    for ((material, _region), entry) in groups {
         if entry.area <= 0.0 {
             continue;
         }
@@ -2234,7 +2293,7 @@ pub fn derived_observed_lights(
     lights
 }
 
-/// One explicit record of what the renderer actually did./// One explicit record of what the renderer actually did. Counts are the
+/// One explicit record of what the renderer actually did. Counts are the
 /// projection used for this frame, not the scene's requested arrays.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RenderReport {
@@ -9659,5 +9718,87 @@ mod gi_readback_tests {
             ..dim
         };
         assert!(derived_observed_lights(&dim, &[material], &[]).is_empty());
+    }
+
+    #[test]
+    fn emissive_mesh_splits_disjoint_regions_of_one_material() {
+        let material = SyntheticMaterial {
+            base: [0.9, 0.5, 0.2],
+            ..Default::default()
+        };
+        let emit = |points: [[f32; 4]; 3]| ObservedTriangle {
+            p0: points[0],
+            p1: points[1],
+            p2: points[2],
+            normal: [0.0, 0.0, 1.0, -2.0],
+            albedo: [material.base[0], material.base[1], material.base[2], 5.0],
+            uv0: [0.0; 4],
+            uv1: [0.0; 4],
+            uv2: [0.0; 4],
+            corner_normals: [[0.0; 4]; 3],
+        };
+        // Two 1 x 1 quads that share the material but no vertex.
+        let mut triangles = Vec::new();
+        for x in [-2.0f32, 2.0] {
+            triangles.push(emit([
+                [x - 0.5, 0.0, 0.0, 0.0],
+                [x + 0.5, 0.0, 0.0, 0.0],
+                [x + 0.5, 1.0, 0.0, 0.0],
+            ]));
+            triangles.push(emit([
+                [x - 0.5, 0.0, 0.0, 0.0],
+                [x + 0.5, 1.0, 0.0, 0.0],
+                [x - 0.5, 1.0, 0.0, 0.0],
+            ]));
+        }
+        let observed = ObservedGeometry {
+            triangles: std::sync::Arc::new(triangles),
+            nodes: std::sync::Arc::new(Vec::new()),
+            lightmaps: std::sync::Arc::new(Vec::new()),
+            caustic: std::sync::Arc::new(Vec::new()),
+            page_roots: Vec::new(),
+            page_tri_base: Vec::new(),
+            page_tri_count: Vec::new(),
+            page_resident: Vec::new(),
+            base_page: false,
+            generation: 0,
+            geometry_generation: 1,
+            textures: std::sync::Arc::new(Vec::new()),
+            texture_hash: 0,
+            material_textures: std::sync::Arc::new(Vec::new()),
+            synthetic: std::sync::Arc::new(vec![material]),
+        };
+        let lights = derived_observed_lights(&observed, &[material], &[]);
+        assert_eq!(
+            lights.len(),
+            2,
+            "one material, two disjoint props: {:?}",
+            lights.iter().map(|light| light.position).collect::<Vec<_>>()
+        );
+        let mut centers: Vec<f32> = lights.iter().map(|light| light.position[0]).collect();
+        centers.sort_by(f32::total_cmp);
+        assert!((centers[0] + 2.0).abs() < 1.0e-3, "{centers:?}");
+        assert!((centers[1] - 2.0).abs() < 1.0e-3, "{centers:?}");
+        // Each region carries one quad's power, not the pair's.
+        let radius = (1.0 / std::f32::consts::PI).sqrt();
+        let one = derived_emissive_lights(
+            &[Capsule {
+                a: [-2.0, 0.5, 0.0],
+                b: [-2.0, 0.5, 0.0],
+                radius,
+                color: material.base,
+                emission: 5.0,
+            }],
+            &[],
+        );
+        assert_eq!(one.len(), 1);
+        for light in &lights {
+            assert!(
+                (light.intensity - one[0].intensity).abs() < 1.0e-3,
+                "region {} vs one quad {}",
+                light.intensity,
+                one[0].intensity
+            );
+        }
     }
 }
