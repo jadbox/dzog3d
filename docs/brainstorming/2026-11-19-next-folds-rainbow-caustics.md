@@ -316,12 +316,14 @@ The first pass landed the cheap folds and measured the two risky ones.
   `--waterfall` A/B **2.79** (p95 **11.78 ms**), `--bot` unchanged. Reusing
   density as extinction remains the recorded loser: bot GI-bounce delta
   collapsed to **42 px**.
-- **Support** is a first cut: `FieldSupport::stamp_shell` projects the section
-  into the one support; wood and brick no longer author AABBs. Support counts
-  are unchanged (**4881/0/2319**). Stamping the ceiling moved the breach cell
-  **51 → 34**, so it stays on its tenure path until that is understood.
+- **Support** is landed: `FieldComplex` consumes the one `FieldSupport` via
+  `project_to`; the failed-link AABB is gone and `release_failed_cells` opens
+  the exact failed structural-link cells. The wall A/B closes those support
+  cells directly: **12.751 mean |d|**, 243,634 px. The old **0.072** was an
+  optics-only AABB control. The breach cell is now `(23, 1784, 4, 6)`; the
+  ceiling still **51**.
 
-Evidence: engine **224**, renderer **163**; `--bot` exit 0 with `prov mismatch
+Evidence: engine **225**, renderer **163**; `--bot` exit 0 with `prov mismatch
 0`; `--breach` **51**; `--wall` **0.072 / 4,729 px**; breakout bot **12.71 ms**
 (`out/breakout_bot.png`).
 

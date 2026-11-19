@@ -2144,8 +2144,17 @@ fn run_wall() -> Result<(), String> {
         image::ColorType::Rgba8,
     )
     .map_err(|error| format!("png: {error}"))?;
-    scene.set_aperture_gi(false);
-    let (room_off, frame_off) = scene.prepare_room()?;
+    // Close the one support's aperture cells for the control. This is the
+    // support-driven A/B; there is no authored aperture AABB.
+    let (room_off, mut frame_off) = scene.prepare_room()?;
+    for cell in &mut frame_off.field.support {
+        if *cell == 2 {
+            *cell = 0;
+        }
+    }
+    for fraction in &mut frame_off.field.aperture {
+        *fraction = 0.0;
+    }
     renderer.update_with_frame(&queue, &room_off, &frame_off.field)?;
     for _ in 0..8 {
         render_image(&device, &queue, &mut renderer, &room_off, width, height)?;

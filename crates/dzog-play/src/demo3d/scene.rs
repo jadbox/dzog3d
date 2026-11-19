@@ -215,7 +215,6 @@ pub struct Scene {
     pub stuck_arrows: u32,
     pub time: f32,
     performance: bool,
-    aperture_gi: bool,
 }
 
 /// One clamped membrane record. Bulk, shell, and contact read the same fields;
@@ -741,7 +740,6 @@ impl Scene {
             stuck_arrows: 0,
             time: 0.0,
             performance: false,
-            aperture_gi: true,
         })
     }
 
@@ -1377,12 +1375,7 @@ impl Scene {
                 let strain = (2.0 * energy / (youngs * volume)).sqrt().clamp(0.0, 1.0);
                 self.wood
                     .contact_capsule(previous, position, radius, [0.0; 3], strain, dt);
-                release_matter_support(
-                    &mut self.projections.support,
-                    &WOOD_FRAME,
-                    position,
-                    radius,
-                );
+                release_failed_cells(&mut self.projections.support, &self.wood);
                 if heavy {
                     self.cannon_hits += 1;
                 } else {
@@ -1412,12 +1405,7 @@ impl Scene {
                     .contact_capsule(previous, position, radius, [0.0; 3], strain, dt);
                 self.ceiling
                     .breach(previous, position, radius, [0.0, 0.6, 0.0]);
-                release_matter_support(
-                    &mut self.projections.support,
-                    &CEIL_FRAME,
-                    position,
-                    radius,
-                );
+                release_failed_cells(&mut self.projections.support, &self.ceiling);
                 self.ceiling_hits += 1;
             }
             // The back brick wall is the same framed slab. The breach clears
@@ -1447,12 +1435,7 @@ impl Scene {
                     .contact_capsule(previous, position, radius, [0.0; 3], strain, dt);
                 self.brick
                     .breach(previous, position, radius, BRICK_FRAME.push);
-                release_matter_support(
-                    &mut self.projections.support,
-                    &BRICK_FRAME,
-                    position,
-                    radius,
-                );
+                release_failed_cells(&mut self.projections.support, &self.brick);
                 // A cannonball through brick keeps its coherent mode: the
                 // breach opens the support before the stop, so the ball
                 // continues into the hole instead of plugging it.
@@ -1610,7 +1593,13 @@ impl Scene {
         let dynamic_capsules = self.dynamic_capsules();
         let freshly_built = self.complex.is_none();
         if freshly_built {
-            let mut complex = FieldComplex::from_scene_sections(&authored, 16.0, 12, GI_DIMS)?;
+            let mut complex = FieldComplex::from_scene_sections_with_support(
+                &authored,
+                16.0,
+                12,
+                GI_DIMS,
+                Some(&self.projections.support),
+            )?;
             complex.scene.set_stream_latency(3);
             // The cloth, wood, ceiling, brick, and water join the same
             // synthetic table. Each is one packed projection of its section's
@@ -1883,64 +1872,10 @@ impl Scene {
         self.flow.charts.push(chart);
     }
 
-    /// A local aperture at the breach: the failed structural links are the
-    /// hole, not the support release's coarse footprint. The one support's
-    /// aperture cells are the trigger; the hole's own bounds are the portal,
-    /// so the GI leak is the visible cut, not a 1 m room rectangle.
-    pub fn aperture_portals(&self) -> Vec<Portal> {
-        if self.projections.support.apertures() == 0 {
-            return Vec::new();
-        }
-        let mut min = [f32::INFINITY; 3];
-        let mut max = [f32::NEG_INFINITY; 3];
-        let mut count = 0usize;
-        for link in &self.brick.links {
-            if !link.failed || link.kind != rheo_dzog::shell::LinkKind::Structural {
-                continue;
-            }
-            for index in [link.a, link.b] {
-                let point = self.brick.positions[index];
-                for axis in 0..3 {
-                    min[axis] = min[axis].min(point[axis]);
-                    max[axis] = max[axis].max(point[axis]);
-                }
-                count += 1;
-            }
-        }
-        if count == 0 {
-            return Vec::new();
-        }
-        min[0] = min[0].max(BRICK_MIN[0]);
-        min[1] = min[1].max(BRICK_MIN[1]);
-        max[0] = max[0].min(BRICK_MAX[0]);
-        max[1] = max[1].min(BRICK_MAX[1]);
-        vec![Portal {
-            min: [min[0] - 0.02, min[1] - 0.02, BRICK_MIN[2] - 0.02],
-            max: [max[0] + 0.02, max[1] + 0.02, BRICK_MIN[2] + 0.02],
-            openness: 1.0,
-            axis: PortalAxis::Z,
-        }]
-    }
-
-    /// The local GI aperture boxes: the visible hole bounds, for the GI probe
-    /// support. Not a sector portal; the observed room and its portals are
-    /// untouched.
-    pub fn aperture_boxes(&self) -> Vec<([f32; 3], [f32; 3])> {
-        self.aperture_portals()
-            .into_iter()
-            .map(|portal| (portal.min, portal.max))
-            .collect()
-    }
-
     /// The demo's quality tier: fewer GI bounces, no chart GI refinement and
     /// no candle shadow strata. The direct field and lamp halos stay.
     pub fn set_performance(&mut self) {
         self.performance = true;
-    }
-
-    /// A/B the local GI aperture without changing the mesh or the room portals.
-    pub fn set_aperture_gi(&mut self, on: bool) {
-        self.aperture_gi = on;
     }
 
     /// A/B the chart medium without changing lights, geometry or materials.
@@ -2020,11 +1955,7 @@ impl Scene {
                     RoomOptions::default().gi_threshold
                 },
                 chart_gi: !self.performance,
-                apertures: if self.aperture_gi {
-                    self.aperture_boxes()
-                } else {
-                    Vec::new()
-                },
+                apertures: Vec::new(),
                 ..RoomOptions::default()
             },
             spheres: self.spheres.clone(),
@@ -2652,29 +2583,27 @@ impl Scene {
 /// The ceiling's support layer opens over the contact footprint, exactly like
 /// the wall's: the hole is the section's body, not a cell.
 
-/// Open the one support over a matter section's contact footprint. The layer
-/// and the footprint axes come from the frame; wall and ceiling share this.
-fn release_matter_support(
-    support: &mut FieldSupport,
-    frame: &MatterFrame,
-    point: [f32; 3],
-    radius: f32,
-) {
-    let cell = 0.2;
-    let layer = ((frame.plane - ROOM_MIN[frame.normal_axis]) / cell).floor() as isize;
-    let reach = radius + 0.1;
-    let axes: Vec<usize> = (0..3).filter(|axis| *axis != frame.normal_axis).collect();
-    let lo = |axis: usize| ((point[axis] - reach - ROOM_MIN[axis]) / cell).floor() as isize;
-    let hi = |axis: usize| ((point[axis] + reach - ROOM_MIN[axis]) / cell).ceil() as isize;
-    let (a, b) = (axes[0], axes[1]);
-    for layer_offset in [layer - 1, layer] {
-        for second in lo(b)..=hi(b) {
-            for first in lo(a)..=hi(a) {
-                let mut cell_index = [0usize; 3];
-                cell_index[frame.normal_axis] = layer_offset.max(0) as usize;
-                cell_index[a] = first.max(0) as usize;
-                cell_index[b] = second.max(0) as usize;
-                support.set_aperture(cell_index, true);
+/// Open the one support over the failed structural links themselves. The
+/// breach is the failed support cells, not a radius footprint or a second AABB.
+fn release_failed_cells(support: &mut FieldSupport, shell: &Shell) {
+    for link in &shell.links {
+        if !link.failed || link.kind != rheo_dzog::shell::LinkKind::Structural {
+            continue;
+        }
+        for index in [link.a, link.b] {
+            let point = shell.positions[index];
+            let mut cell = [0usize; 3];
+            let mut inside = true;
+            for axis in 0..3 {
+                let local = (point[axis] - support.origin[axis]) / support.cell;
+                if local < 0.0 || local >= support.dims[axis] as f32 {
+                    inside = false;
+                    break;
+                }
+                cell[axis] = local.floor() as usize;
+            }
+            if inside {
+                support.set_aperture(cell, true);
             }
         }
     }

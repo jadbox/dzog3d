@@ -51,9 +51,9 @@ Review: [`2026-11-19-next-folds-rainbow-caustics.md`](./docs/brainstorming/2026-
 Begin only after the six gates above are measured. Each fold is one relation,
 and every consumer projects it; the gate is in the review.
 
-**Implementation note (2026-11-19).** Engine 224 / renderer 163 tests green;
-`--bot` exit 0, `prov mismatch 0`; `--breach` ceiling **51**; `--wall` A/B
-**0.072**, **4,729 px > 3**; `--waterfall` p95 **11.78 ms**, A/B **2.79**;
+**Implementation note (2026-11-19).** Engine 225 / renderer 163 tests green;
+`--bot` exit 0, `prov mismatch 0`; `--breach` ceiling **51**; `--wall` support A/B
+**12.751**, **243,634 px > 3**; `--waterfall` p95 **11.90 ms**, A/B **5.08**;
 `--water-close` p95 **10.33 ms**, A/B **12.93**, caustic **3,958 px** (chroma
 **3,751**); `--mist` A/B **3.589**, p95 **19.23 ms**; breakout bot `score 3/50`,
 p95 **12.35 ms**, capture `out/breakout_bot.png`.
@@ -105,19 +105,21 @@ p95 **12.35 ms**, capture `out/breakout_bot.png`.
    The chart GPU layout is pinned by `field_chart_gpu_layout_matches_cpu`
    (offset 76, size 112). Evidence: `--mist` A/B **3.589**, p95 **19.23 ms**
    (above the 16.7 room target; the mist chart source is the cost, measured as
-   a follow-up); `--waterfall` A/B **2.79**, p95 **11.78 ms**; `--bot` exit 0,
+   a follow-up); `--waterfall` A/B **5.08**, p95 **11.90 ms**; `--bot` exit 0,
    `prov mismatch 0`, counts unchanged (lamp charts extinction 0). The old
    loser is recorded: reusing `medium_density` as extinction collapsed the bot
    GI delta to **42 px**.
-7. **One support authority; one boundary projection — first cut landed.**
-   `FieldSupport::stamp_shell` is the one section->support projection; the demo
-   stamps the wood and brick shells instead of hand-authored AABBs. Support
-   counts are unchanged (**4881/0/2319**); `--breach` ceiling stays **51**,
-   `--wall` **0.072 / 4,729 px**. Test: `a_section_stamps_its_own_support`.
-   Stamping the ceiling moved the breach cell **51 → 34**, so the ceiling keeps
-   its tenure path until that gate is understood. Remaining: `FieldComplex`
-   voxelizes triangles separately; the breach AABB is still authored from failed
-   links.
+7. **One support authority — landed.** `FieldComplex::from_scene_sections_with_support`
+   consumes the one `FieldSupport`; the coarse GI support is `project_to`
+   (`a_fine_support_projects_to_one_gi_support`), not a triangle voxelization.
+   `release_failed_cells` opens the exact failed structural-link cells; the
+   failed-link AABB and `RoomOptions.apertures` demo boxes are gone. The wall
+   A/B closes those frame support cells directly: **12.751 mean |d|**, 243,634
+   px > 3, with the hole still open. The old **0.072 / 4,729 px** was an
+   optics-only AABB control, not the support record. Breach first `(23, 1784,
+   4, 6)` (was `(12, 1788, 2, 4)`), second unchanged; ceiling **51**. Support
+   projection counts **6251/0/949**; `--bot` exit 0, `prov mismatch 0`;
+   `--waterfall` p95 **11.90 ms**, A/B **5.08**; breakout **11.94 ms**.
 8. **One active set — deferred.** `MaterialPool`, page table, chart order,
    texture atlas, and shadow slots are five budgets. Gate: one eviction order,
    no p95 growth.
@@ -130,7 +132,7 @@ RGB path; no new pass or object type.
 ## Current position (2026-11-19) — seams closed, budget controller landed
 
 Review: [`2026-11-19-tenure-aperture-review.md`](./docs/brainstorming/2026-11-19-tenure-aperture-review.md).
-Tests: **224 + 11 + 1 engine, 163 renderer, 6 dzog-play** green.
+Tests: **225 + 11 + 1 engine, 163 renderer, 6 dzog-play** green.
 
 - **Cloth tear: one cut policy.** A face touching a failed structural link is
   the hole; an unheld component is a fragment; shear/bending are solved only

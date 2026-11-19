@@ -154,6 +154,70 @@ impl FieldSupport {
         }
     }
 
+    /// Project the one fine support into a coarser GI support. A coarse cell
+    /// is blocked if any fine cell in its footprint is blocked, an aperture if
+    /// any fine cell is an aperture, and free otherwise. This is a sampling
+    /// resolution, not a second support authority.
+    pub fn project_to(
+        &self,
+        min: [f32; 3],
+        max: [f32; 3],
+        dims: [usize; 3],
+    ) -> (Vec<u8>, [usize; 3]) {
+        let mut bytes = vec![1u8; dims[0] * dims[1] * dims[2]];
+        let extent = [
+            (max[0] - min[0]).max(1.0e-6),
+            (max[1] - min[1]).max(1.0e-6),
+            (max[2] - min[2]).max(1.0e-6),
+        ];
+        for z in 0..self.dims[2] {
+            for y in 0..self.dims[1] {
+                for x in 0..self.dims[0] {
+                    let index = (z * self.dims[1] + y) * self.dims[0] + x;
+                    let occupancy = self.cells[index];
+                    let center = [
+                        self.origin[0] + (x as f32 + 0.5) * self.cell,
+                        self.origin[1] + (y as f32 + 0.5) * self.cell,
+                        self.origin[2] + (z as f32 + 0.5) * self.cell,
+                    ];
+                    let mut coarse = [0usize; 3];
+                    let mut inside = true;
+                    for axis in 0..3 {
+                        let t = (center[axis] - min[axis]) / extent[axis];
+                        if !(0.0..1.0).contains(&t) {
+                            inside = false;
+                            break;
+                        }
+                        coarse[axis] =
+                            (t * dims[axis] as f32).floor().min(dims[axis] as f32 - 1.0) as usize;
+                    }
+                    if !inside {
+                        continue;
+                    }
+                    let target = (coarse[2] * dims[1] + coarse[1]) * dims[0] + coarse[0];
+                    match occupancy {
+                        Occupancy::Blocked => bytes[target] = 0,
+                        Occupancy::Aperture(_) => {
+                            if bytes[target] != 0 {
+                                bytes[target] = 2;
+                            }
+                        }
+                        Occupancy::Free => {}
+                    }
+                }
+            }
+        }
+        let mut counts = [0usize; 3];
+        for &value in &bytes {
+            match value {
+                0 => counts[2] += 1,
+                2 => counts[1] += 1,
+                _ => counts[0] += 1,
+            }
+        }
+        (bytes, counts)
+    }
+
     pub fn is_aperture(&self, cell: [usize; 3]) -> bool {
         if cell[0] >= self.dims[0] || cell[1] >= self.dims[1] || cell[2] >= self.dims[2] {
             return false;
@@ -809,6 +873,17 @@ mod tests {
         sets[1].clear_flow();
         assert!(sets[1].flow.is_empty(), "clear_flow left charts behind");
     }
+    #[test]
+    fn a_fine_support_projects_to_one_gi_support() {
+        let mut support = FieldSupport::new([4, 1, 4], [0.0; 3], 1.0).expect("support");
+        support.set_blocked([1, 0, 1], true);
+        support.set_aperture([2, 0, 2], true);
+        let (bytes, counts) = support.project_to([0.0; 3], [4.0, 1.0, 4.0], [2, 1, 2]);
+        assert_eq!(bytes[0], 0, "a blocked fine cell blocks its coarse cell");
+        assert_eq!(bytes[3], 2, "an aperture fine cell marks the coarse aperture");
+        assert_eq!(counts, [2, 1, 1]);
+    }
+
     #[test]
     fn a_section_stamps_its_own_support() {
         let shell = Shell::slab(

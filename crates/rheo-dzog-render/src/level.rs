@@ -19,6 +19,7 @@ use crate::room::{
     build_gi_brick_table,
 };
 use crate::room::RoomScene;
+use rheo_dzog::projection::FieldSupport;
 
 pub const LIGHTMAP_PAGE: usize = 128;
 const LIGHTMAP_BYTES: usize = LIGHTMAP_PAGE * LIGHTMAP_PAGE * 3;
@@ -288,6 +289,26 @@ impl FieldComplex {
         window: Option<([f32; 3], [f32; 3])>,
         window_dims: Option<[usize; 3]>,
     ) -> Result<Self, String> {
+        Self::new_with_lod_window_and_support(
+            level,
+            coarse,
+            page_size,
+            page_budget,
+            window,
+            window_dims,
+            None,
+        )
+    }
+
+    pub fn new_with_lod_window_and_support(
+        level: Q2Level,
+        coarse: Option<Q2Level>,
+        page_size: f32,
+        page_budget: usize,
+        window: Option<([f32; 3], [f32; 3])>,
+        window_dims: Option<[usize; 3]>,
+        support: Option<&FieldSupport>,
+    ) -> Result<Self, String> {
         if level.triangles.is_empty() {
             return Err("level has no observed triangles".into());
         }
@@ -327,7 +348,11 @@ impl FieldComplex {
             ];
             (gi_min, gi_max, dims, default_cell)
         };
-        let (support, support_counts) = voxelize_support(&level, gi_min, gi_max, dims, cell_size);
+        let (support, support_counts) = if let Some(one) = support {
+            one.project_to(gi_min, gi_max, dims)
+        } else {
+            voxelize_support(&level, gi_min, gi_max, dims, cell_size)
+        };
         let bvh = Bvh::build(&level.triangles);
         let (brick_table, brick_stats) = build_gi_brick_table(&support, dims);
         let material_count = level.materials.len();
@@ -591,6 +616,19 @@ impl FieldComplex {
         page_size: f32,
         page_budget: usize,
         gi_dims: [usize; 3],
+    ) -> Result<Self, String> {
+        Self::from_scene_sections_with_support(scene, page_size, page_budget, gi_dims, None)
+    }
+
+    /// Project the scene into the one complex, optionally consuming the one
+    /// `FieldSupport`. The coarse GI support is a projection of that record,
+    /// not a second triangle voxelization.
+    pub fn from_scene_sections_with_support(
+        scene: &RoomScene,
+        page_size: f32,
+        page_budget: usize,
+        gi_dims: [usize; 3],
+        support: Option<&FieldSupport>,
     ) -> Result<Self, String> {
         let mut triangles = Vec::new();
         let mut materials = Vec::new();
@@ -976,13 +1014,14 @@ impl FieldComplex {
             leafs: Vec::new(),
             textures: std::collections::BTreeMap::new(),
         };
-        let mut complex = Self::new_with_lod_window(
+        let mut complex = Self::new_with_lod_window_and_support(
             level,
             None,
             page_size,
             page_budget,
             Some((scene.room_min, scene.room_max)),
             Some(gi_dims),
+            support,
         )?;
         complex.apply_synthetic(synthetic);
         complex.apply_emissions(emissions);
