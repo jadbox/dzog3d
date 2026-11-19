@@ -2815,8 +2815,25 @@ fn panels() -> Vec<Panel> {
         },
         // The side room's far wall is a different material: a hole or the
         // door shows a darker room, not the same brick at a smaller scale.
+        // The outdoor portal at x 5..7, y 0..2.6 is the terrace aperture.
         Panel {
             min: [-8.0, 0.0, 23.9],
+            max: [5.0, 5.0, 24.0],
+            kind: PanelKind::Plain,
+            base: [0.18, 0.16, 0.14],
+            accent: [0.18, 0.16, 0.14],
+            bullseye: 0.0,
+        },
+        Panel {
+            min: [5.0, 2.6, 23.9],
+            max: [7.0, 5.0, 24.0],
+            kind: PanelKind::Plain,
+            base: [0.18, 0.16, 0.14],
+            accent: [0.18, 0.16, 0.14],
+            bullseye: 0.0,
+        },
+        Panel {
+            min: [7.0, 0.0, 23.9],
             max: [8.0, 5.0, 24.0],
             kind: PanelKind::Plain,
             base: [0.18, 0.16, 0.14],
