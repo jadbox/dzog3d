@@ -111,7 +111,7 @@ of the stage, not a side note.
   residency 8/8, p95 38.10 ms for 2.07 Mpx; `--pyramid` four phases
   (`out/pyramid_0..3.png`).
 - breakout: capture 11.83 ms (`out/breakout_check.png`); record 32.35 ms with
-  encoding (`out/304_breakout.mp4`).
+  encoding (`out/304_breakout_clip.mp4`, encoded from the recorded frames).
 - Review: trail now tapers; the block band is the lowest row's undersides +
   wall (material fill reverted to protect the GI A/B); ceiling banding remains
   at mid-distance; pendant still small; cannon hole is a ragged 0.82 m tear.
