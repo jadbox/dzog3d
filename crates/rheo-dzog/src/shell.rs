@@ -9,6 +9,15 @@ use crate::damage::UniaxialState;
 use crate::flow::VelocityField;
 use crate::material::MaterialSection;
 
+/// How a section meets its boundary: a rigid slab is held at its frame; a
+/// membrane is held at its clamped samples. `connectivity.held` reads this,
+/// and every consumer reads that one record.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Boundary {
+    Rigid,
+    Membrane,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LinkKind {
     Structural,
@@ -48,6 +57,7 @@ pub struct Shell {
     pub previous: Vec<[f32; 3]>,
     pub rest: Vec<[f32; 3]>,
     pub clamped: Vec<bool>,
+    pub boundary: Boundary,
     pub links: Vec<ShellLink>,
     pub damping: f32,
     /// Solver sweep cap; the loop exits earlier when the membrane residual is
@@ -77,6 +87,7 @@ impl Shell {
     ) -> Self {
         let mut shell = Self::hanging_rect(material, grid, extent);
         shell.clamped.fill(false);
+        shell.boundary = Boundary::Rigid;
         shell.thickness = thickness;
         shell
     }
@@ -153,6 +164,7 @@ impl Shell {
             previous: rest.clone(),
             rest,
             clamped,
+            boundary: Boundary::Membrane,
             links,
             // The material's damping, not a solver constant.
             damping: material.damping,
@@ -165,6 +177,20 @@ impl Shell {
         for row in 0..self.rows {
             self.clamped[row * self.cols] = true;
             self.clamped[row * self.cols + self.cols - 1] = true;
+        }
+    }
+
+    /// Clamp the section's outer frame: the solver side of `Boundary::Rigid`.
+    /// The interior is held by connectivity; a detached interior component is
+    /// free by `held`, with no second release rule.
+    pub fn clamp_frame(&mut self) {
+        for row in 0..self.rows {
+            self.clamped[row * self.cols] = true;
+            self.clamped[row * self.cols + self.cols - 1] = true;
+        }
+        for column in 0..self.cols {
+            self.clamped[column] = true;
+            self.clamped[(self.rows - 1) * self.cols + column] = true;
         }
     }
 
@@ -473,18 +499,17 @@ impl Shell {
         cleared
     }
 
-    /// The components a tear has detached from the slab's frame: the pieces
-    /// the one clock now owns.
+    /// The components a tear has detached from the section's frame. Tenure is
+    /// the one connectivity record: a component without a clamped sample is
+    /// free.
     pub fn released_components(&self) -> Vec<Vec<usize>> {
-        self.components()
+        let connectivity = self.connectivity();
+        connectivity
+            .components
             .into_iter()
-            .filter(|component| {
-                !component.iter().any(|&index| {
-                    let row = index / self.cols;
-                    let column = index % self.cols;
-                    row == 0 || row + 1 == self.rows || column == 0 || column + 1 == self.cols
-                })
-            })
+            .zip(connectivity.held)
+            .filter(|(_, held)| !held)
+            .map(|(component, _)| component)
             .collect()
     }
 
@@ -492,17 +517,16 @@ impl Shell {
     /// frame. A wall is held at its boundary; once a tear detaches an interior
     /// component it is free, and the one clock moves it.
     pub fn release_detached_components(&mut self) -> usize {
+        // One tenure: a component `held` by the section's boundary stays
+        // clamped; a released component's clamp cache is cleared so the same
+        // record drives its motion.
+        let connectivity = self.connectivity();
         let mut released = 0usize;
-        for component in self.connectivity().components {
-            let held = component.iter().any(|&index| {
-                let row = index / self.cols;
-                let column = index % self.cols;
-                row == 0 || row + 1 == self.rows || column == 0 || column + 1 == self.cols
-            });
+        for (component, held) in connectivity.components.iter().zip(connectivity.held) {
             if held {
                 continue;
             }
-            for index in component {
+            for &index in component {
                 if self.clamped[index] {
                     self.clamped[index] = false;
                     released += 1;
@@ -717,6 +741,53 @@ impl Shell {
             .collect()
     }
 
+    /// The cut boundary closed into the section's thickness: one quad per
+    /// severed structural link, extruded along `normal` by `thickness`. The rim
+    /// is attached to the component that owns the edge, so a rigid shard carries
+    /// its own cut face. This is the one thickness method for every section.
+    pub fn rim_tris_keyed(
+        &self,
+        normal: [f32; 3],
+        thickness: f32,
+    ) -> Vec<(usize, Vec<[[f32; 3]; 3]>)> {
+        if thickness <= 1.0e-6 {
+            return Vec::new();
+        }
+        let connectivity = self.connectivity();
+        let mut rims: std::collections::BTreeMap<usize, Vec<[[f32; 3]; 3]>> =
+            std::collections::BTreeMap::new();
+        for link in &self.links {
+            if !link.failed || link.kind != LinkKind::Structural {
+                continue;
+            }
+            let label = connectivity.labels[link.a];
+            if label == usize::MAX {
+                continue;
+            }
+            let key = connectivity.components[label]
+                .iter()
+                .copied()
+                .min()
+                .unwrap_or(link.a);
+            let p0 = self.positions[link.a];
+            let p1 = self.positions[link.b];
+            let q0 = [
+                p0[0] + normal[0] * thickness,
+                p0[1] + normal[1] * thickness,
+                p0[2] + normal[2] * thickness,
+            ];
+            let q1 = [
+                p1[0] + normal[0] * thickness,
+                p1[1] + normal[1] * thickness,
+                p1[2] + normal[2] * thickness,
+            ];
+            let rim = rims.entry(key).or_default();
+            rim.push([p0, p1, q1]);
+            rim.push([p0, q1, q0]);
+        }
+        rims.into_iter().collect()
+    }
+
     /// `piece_tris` with each piece's component key (its lowest sample index),
     /// so a consumer can bind state to a piece without matching bounds.
     pub fn piece_tris_keyed(&self) -> Vec<(usize, Vec<[[f32; 3]; 3]>, ([f32; 3], [f32; 3]))> {
@@ -764,9 +835,17 @@ impl Shell {
         let mut labels = vec![usize::MAX; self.positions.len()];
         let mut held = vec![false; components.len()];
         for (index, component) in components.iter().enumerate() {
+            let touches_frame = component.iter().any(|&sample| {
+                let row = sample / self.cols;
+                let column = sample % self.cols;
+                row == 0 || row + 1 == self.rows || column == 0 || column + 1 == self.cols
+            });
+            held[index] = match self.boundary {
+                Boundary::Rigid => touches_frame,
+                Boundary::Membrane => component.iter().any(|&sample| self.clamped[sample]),
+            };
             for &sample in component {
                 labels[sample] = index;
-                held[index] |= self.clamped[sample];
             }
         }
         Connectivity {
@@ -1307,7 +1386,6 @@ mod tests {
     #[test]
     fn released_components_lists_the_detached_piece() {
         let mut shell = Shell::slab(cloth(), [12, 10], [2.0, 1.5], 0.15);
-        shell.clamped.fill(true);
         let cols = shell.cols;
         let centre = 5 * cols + 6;
         for link in &mut shell.links {

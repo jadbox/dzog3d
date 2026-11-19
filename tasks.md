@@ -5,12 +5,9 @@ Fresh list, 2026-11-19. The previous ladder and its evidence are archived in
 [`docs/accepted-limits.md`](./docs/accepted-limits.md). Future work:
 [`docs/future-work.md`](./docs/future-work.md).
 
-**Working tree (uncommitted step_in_field/projection/projectile/shell refactor):**
-`--breach` second cannonball hits `(2,(10,2),3)` instead of passing through; the
-gate is **red** until that refactor is fixed or reverted. The committed renderer
-state is not the cause.
-
-**State:** demo3d and breakout certified for the stage. 221 engine / 148
+**State:** demo3d and breakout certified for the stage. Tenure green:
+`Boundary::Rigid` + `clamp_frame`; the wood hole `(10,2,3)` persists, the second
+shot hits the back brick wall; `--breach`, `--wall`, `--bot` exit 0. 221 engine / 148
 renderer / 6 dzog-play tests; `--bot` and `--breach` (wall + ceiling) exit 0;
 capture matrix and p95 in the archive. One FieldFrame, one FieldSupport, one
 active set, one provenance.
@@ -41,21 +38,27 @@ Tests: **221 + 11 + 1 engine, 148 renderer, 6 dzog-play** green.
   1080p post-change heavy sequence is not yet re-measured.
 - **Visual gap.** A hole shows the far wall's smaller bricks and a dark patch,
   not a lit room. The open cell is not an aperture in the renderer's view/GI
-  residency, and the cut has no thickness. This is the next engine item.
+  residency. The cut now has a rim (`--wall`); the far side still needs a
+  distinct material/light.
 
 ## P0 — one relation, not a hack
 
-1. **Frame tenure.** Clamp only the section frame in `matter_shell`; retire
-   `release_detached_components` / `released_components`' outer-row scan;
-   `connectivity.held` is the one tenure for solver, mesh, shard and wood fall.
-   Gate: wood spall, cloth tear, brick hole, `--breach`, `--bot`.
-2. **Support aperture.** A released support cell is an aperture; the renderer's
-   view/GI residency reads the one support, not an authored portal rectangle.
-   Gate: through a hole the side room is resident, lit and in parallax; no
-   beige plane. `--wall` and a cloth-hole capture.
-3. **Section rim.** Emit the severed boundary as a rim of the section's
-   thickness (darker interior); one method for brick, wood, cloth, ceiling.
-   Gate: brick hole shows wall thickness; cap and p95 recorded.
+1. **Tenure — landed.** `Shell::Boundary` is the section's boundary relation:
+   `Rigid` holds the frame, `Membrane` holds the clamped samples.
+   `connectivity.held` is that one record; `release_detached_components` and
+   `released_components` read it, not the outer-row scan. Evidence: 221 engine,
+   6 play, `--bot`/`--breach` green. Falsified alternative: clamping only the
+   matter frame made the rigid wood release 156 spalls that overlapped and
+   tunneled (blocked cell `[27,0,106]`); the boundary relation is the fix.
+2. **Support aperture — open.** A released support cell is an aperture; the
+   renderer's view/GI residency reads the one support, not an authored portal
+   rectangle. Gate: through a hole the side room is resident, lit and in
+   parallax; no beige plane. `--wall` and a cloth-hole capture.
+3. **Section rim — landed.** `Shell::rim_tris_keyed` closes every severed
+   structural edge into the section's thickness; `matter_mesh` attaches each
+   rim to its component, so a rigid shard carries its cut face. `--wall` shows
+   the dark inner edge. One method for brick, wood, ceiling (cloth rim is the
+   same API, not yet published).
 4. **Backface shading.** Thin sections flip the normal and darken the back;
    cloth shards and hole edges read as fabric, not paper.
 5. **Static/dynamic split.** Per-piece validity + content-addressed generation

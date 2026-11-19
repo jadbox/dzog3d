@@ -168,9 +168,10 @@ change, and it must not break the wood's support contact.
   the sun bit. The global 13-bounce chart cascade is capped at 2 for the 16^3
   local chart; p95 **19.19 ms** (off 14.14) in the quietest run, 20.7-22.9
   under concurrent load — not certified. The page is a working first slice. The pool grazing LOD and a page-only
-chart-GI mask are in; the p95 reads 19.19-21.19 under load. The working tree's
-uncommitted step_in_field refactor fails `--breach` (second shot 2), which is
-the current stage blocker.
+chart-GI mask are in; the p95 reads 19.19-21.19 under load. The tenure is green (`Boundary::Rigid` + clamp frame): the wood hole persists
+and the second shot hits the back brick wall. The gust A/B is 1.89 m and the
+cloth settles (0.0005 step); its p95 is 21.48. The remaining p95 gates are the
+water 19.38 and gust 21.48 against 16.7.
 - **Gust** is in progress in the working tree (not committed here).
 - The water's remaining work is precise: an **outdoor field page** (index, GI
   boundary, scatter) for the fall/pool, then the chart and the scenic A/B. No

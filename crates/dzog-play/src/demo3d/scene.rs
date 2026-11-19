@@ -209,8 +209,8 @@ pub struct Scene {
     pub cannon_hits: u32,
     wood: Shell,
     ceiling: Shell,
-    brick: Shell,
     wood_falls: Vec<WoodFall>,
+    brick: Shell,
     ceiling_material: usize,
     ceiling_hits: u32,
     brick_material: usize,
@@ -833,8 +833,8 @@ impl Scene {
             cannon_hits: 0,
             wood: wood_shell(),
             ceiling: ceiling_shell(),
-            brick: brick_shell(),
             wood_falls: Vec::new(),
+            brick: brick_shell(),
             ceiling_material: usize::MAX,
             ceiling_hits: 0,
             brick_material: usize::MAX,
@@ -1031,11 +1031,15 @@ impl Scene {
             for axis in [0usize, 2] {
                 fall.offset[axis] += push[axis];
             }
-            // The floor is the room boundary. The demo's support does not
-            // block the floor cells (the probe records that), so the vertical
-            // stop is the room plane; the blocked-cell query above still
-            // handles the wall.
-            let low = fall.min[1] + fall.offset[1];
+            // The floor is the room boundary. The shell's free samples may
+            // run ahead of the rigid presentation; the current component's low
+            // point (plus the offset) is the bound that keeps the visible
+            // shard on the room plane.
+            let low = component
+                .iter()
+                .map(|&index| self.wood.positions[index][1])
+                .fold(f32::INFINITY, f32::min)
+                + fall.offset[1];
             let room_floor = ROOM_MIN[1] + 0.15;
             if low < room_floor {
                 fall.offset[1] += room_floor - low;
@@ -1307,13 +1311,12 @@ impl Scene {
             // together even with no arrow in flight.
             self.projections.step()?;
             self.wood.release_detached_components();
-            self.wood
-                .step_in_field(
-                    dt,
-                    self.projections.gravity,
-                    &self.flow,
-                    Some(&self.projections.support),
-                );
+            self.wood.step_in_field(
+                dt,
+                self.projections.gravity,
+                &self.flow,
+                Some(&self.projections.support),
+            );
             self.ceiling.step_in_field(
                 dt,
                 self.projections.gravity,
@@ -2071,6 +2074,11 @@ impl Scene {
                 // until the page owns a GI boundary. Turning it off would pass
                 // p95 by deleting the mist, which is not a pass.
                 outdoor_page: self.water_page,
+                chart_bounces: if self.water_page {
+                    rheo_dzog_render::room::FIELD_CHART_BOUNCES
+                } else {
+                    0
+                },
                 ..RoomOptions::default()
             },
             spheres: self.spheres.clone(),
@@ -2432,6 +2440,8 @@ fn matter_shell(
             };
         *point = world;
     }
+    // A matter slab is a rigid boundary: the frame holds it, and a detached
+    // interior component is released by `connectivity.held`.
     shell.clamped.fill(true);
     shell
 }
@@ -2480,10 +2490,28 @@ impl Scene {
             frame.uv_extent[0].max(1.0e-6),
             frame.uv_extent[1].max(1.0e-6),
         ];
+        let normal = {
+            let length = (frame.push[0] * frame.push[0]
+                + frame.push[1] * frame.push[1]
+                + frame.push[2] * frame.push[2])
+                .sqrt()
+                .max(1.0e-9);
+            [
+                frame.push[0] / length,
+                frame.push[1] / length,
+                frame.push[2] / length,
+            ]
+        };
+        let mut rims: std::collections::BTreeMap<usize, Vec<[[f32; 3]; 3]>> =
+            shell.rim_tris_keyed(normal, shell.thickness).into_iter().collect();
         shell
             .piece_tris_keyed()
             .into_iter()
-            .filter_map(|(key, triangles, (bounds_min, bounds_max))| {
+            .filter_map(|(key, triangles, (_bounds_min, _bounds_max))| {
+                let mut triangles = triangles;
+                if let Some(rim) = rims.remove(&key) {
+                    triangles.extend(rim);
+                }
                 if triangles.is_empty() {
                     return None;
                 }
@@ -2535,17 +2563,27 @@ impl Scene {
                         corner_normals: [[0.0; 4]; 3],
                     });
                 }
+                let mut min = [f32::INFINITY; 3];
+                let mut max = [f32::NEG_INFINITY; 3];
+                for triangle in &emitted {
+                    for point in [triangle.p0, triangle.p1, triangle.p2] {
+                        for axis in 0..3 {
+                            min[axis] = min[axis].min(point[axis]);
+                            max[axis] = max[axis].max(point[axis]);
+                        }
+                    }
+                }
                 Some(rheo_dzog_render::field_scene::DynamicPiece {
                     triangles: emitted,
                     bounds_min: [
-                        bounds_min[0] + offset[0],
-                        bounds_min[1] + offset[1],
-                        bounds_min[2] + offset[2],
+                        min[0] + offset[0],
+                        min[1] + offset[1],
+                        min[2] + offset[2],
                     ],
                     bounds_max: [
-                        bounds_max[0] + offset[0],
-                        bounds_max[1] + offset[1],
-                        bounds_max[2] + offset[2],
+                        max[0] + offset[0],
+                        max[1] + offset[1],
+                        max[2] + offset[2],
                     ],
                     generation: shell.failed_links() as u64,
                 })

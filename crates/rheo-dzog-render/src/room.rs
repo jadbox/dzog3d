@@ -1049,6 +1049,9 @@ pub struct RoomOptions {
     /// certified room scenes leave it off; the waterfall opts in. One page,
     /// not a second renderer.
     pub outdoor_page: bool,
+    /// Field-chart cascade depth. `0` uses the global cascade; the waterfall
+    /// caps it at 2 for the 16^3 page chart. A scene quality/perf choice.
+    pub chart_bounces: u32,
 }
 
 impl Default for RoomOptions {
@@ -1067,6 +1070,7 @@ impl Default for RoomOptions {
             gi_support: true,
             gi_aperture: true,
             outdoor_page: false,
+            chart_bounces: 0,
         }
     }
 }
@@ -8681,7 +8685,12 @@ impl RoomRenderer {
                     &self.field_gi_sample,
                     FIELD_ATLAS_DIMS,
                 );
-                for _ in 0..self.gi_bounces.min(FIELD_CHART_BOUNCES) {
+                let chart_bounces = if scene.options.chart_bounces == 0 {
+                    self.gi_bounces
+                } else {
+                    scene.options.chart_bounces.min(self.gi_bounces)
+                };
+                for _ in 0..chart_bounces {
                     let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                         label: Some("dzog room field gi cascade"),
                         timestamp_writes: None,
