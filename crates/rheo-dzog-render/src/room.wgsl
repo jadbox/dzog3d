@@ -42,6 +42,7 @@ struct Camera {
     gi_coarse: vec4<f32>,     // xyz coarse dims, w enabled
     coarse_params: vec4<f32>, // albedo, threshold, bounces, reserved
     level_params: vec4<f32>,  // enabled, triangle count, node count, lightmaps
+    field_page: vec4<f32>,    // z extension, w enabled
 };
 
 struct ObservedTri {
@@ -914,8 +915,12 @@ fn chart_edge(uv: vec3<f32>) -> f32 {
 // active set on the CPU, not the sample; overlapping charts therefore compose
 // associatively and without a hard seam. A coarse chart index accelerates the
 // common single-chart query; overlap cells fall back to the full loop.
+fn field_max() -> vec3<f32> {
+    return camera.room_max.xyz + vec3<f32>(0.0, 0.0, camera.field_page.x);
+}
+
 fn field_index_at(p: vec3<f32>) -> vec2<u32> {
-    let uv = (p - camera.room_min.xyz) / (camera.room_max.xyz - camera.room_min.xyz);
+    let uv = (p - camera.room_min.xyz) / (field_max() - camera.room_min.xyz);
     if (any(uv < vec3<f32>(0.0)) || any(uv > vec3<f32>(1.0))) {
         return vec2<u32>(0u, 0u);
     }

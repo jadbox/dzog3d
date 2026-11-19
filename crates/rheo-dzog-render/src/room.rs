@@ -35,6 +35,10 @@ pub const MAX_PANELS: usize = 64;
 pub const MAX_CAPSULES: usize = 256;
 pub const MAX_SPHERES: usize = 32;
 pub const MAX_FIELD_CHARTS: usize = 16;
+/// The outdoor page extends the room field in +z to the terrace. The waterfall
+/// is at z = 31; the room ends at 24. A named first-slice depth, not a second
+/// field type.
+pub const OUTDOOR_PAGE_DEPTH: f32 = 12.0;
 /// Upper bound for the static observed page buffers. One million triangles is
 /// 128 MB of triangle records; page residency, not this cap, is the budget.
 pub const MAX_OBSERVED_TEXTURES: usize = 256;
@@ -1037,6 +1041,10 @@ pub struct RoomOptions {
     /// Whether portal cells are active in the GI support. Disable to isolate
     /// diffuse aperture transport from the direct portal path.
     pub gi_aperture: bool,
+    /// Extend the one field beyond the room into the outdoor terrace. The
+    /// certified room scenes leave it off; the waterfall opts in. One page,
+    /// not a second renderer.
+    pub outdoor_page: bool,
 }
 
 impl Default for RoomOptions {
@@ -1054,6 +1062,7 @@ impl Default for RoomOptions {
             provenance_gi: false,
             gi_support: true,
             gi_aperture: true,
+            outdoor_page: false,
         }
     }
 }
@@ -4480,7 +4489,7 @@ impl RoomRenderer {
         });
         let camera = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("dzog room camera"),
-            size: 688,
+            size: 704,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -6984,12 +6993,30 @@ impl RoomRenderer {
         for index in &selected {
             hash_mix(&mut field_index_hash, *index as u64);
         }
+        hash_f32(
+            &mut field_index_hash,
+            if scene.options.outdoor_page {
+                OUTDOOR_PAGE_DEPTH
+            } else {
+                0.0
+            },
+        );
         if field_index_hash != self.field_index_hash {
+            let page_max = [
+                scene.room_max[0],
+                scene.room_max[1],
+                scene.room_max[2]
+                    + if scene.options.outdoor_page {
+                        OUTDOOR_PAGE_DEPTH
+                    } else {
+                        0.0
+                    },
+            ];
             let field_index_bytes = build_field_index(
                 &scene.field_charts,
                 &selected,
                 scene.room_min,
-                scene.room_max,
+                page_max,
             );
             let index_dims = FIELD_INDEX_DIMS;
             queue.write_texture(
@@ -7763,7 +7790,7 @@ impl RoomRenderer {
         let up = camera.up();
         let tan = (camera.fov_deg.to_radians() * 0.5).tan();
         let aspect = width as f32 / height as f32;
-        let mut bytes = [0u8; 688];
+        let mut bytes = [0u8; 704];
         write_vec4(
             &mut bytes[0..16],
             [
@@ -7861,10 +7888,20 @@ impl RoomRenderer {
                 if scene.options.volumetric { 1.0 } else { 0.0 },
             ],
         );
+        let page_depth = if scene.options.outdoor_page {
+            OUTDOOR_PAGE_DEPTH
+        } else {
+            0.0
+        };
+        let page_max = [
+            scene.room_max[0],
+            scene.room_max[1],
+            scene.room_max[2] + page_depth,
+        ];
         let (scatter_min, scatter_max, scatter_params, scatter_albedo) = match &scene.scatter {
             Some(scatter) => (
                 scene.room_min,
-                scene.room_max,
+                page_max,
                 [scatter.density, SCATTER_SCALE, 1.0, 0.0],
                 [scatter.albedo[0], scatter.albedo[1], scatter.albedo[2], 0.0],
             ),
@@ -8104,6 +8141,10 @@ impl RoomRenderer {
         } else {
             self.observed_nodes_len as f32
         };
+        write_vec4(
+            &mut bytes[688..704],
+            [page_depth, 0.0, 0.0, if scene.options.outdoor_page { 1.0 } else { 0.0 }],
+        );
         write_vec4(
             &mut bytes[672..688],
             [

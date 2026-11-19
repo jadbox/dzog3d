@@ -101,9 +101,13 @@ process channel, then prove it with the elements in demo3d, then content.
    outdoor chart has no global GI boundary or view medium. The chart was
    removed; the sun source bit (`0x8000_0000`, validated) is the page's first
    slice. Water p95 is now **16.74 ms** at 960x720 (off 12.96, marginal 3.78).
-   **Blocker:** the outdoor field page (item 7). Then caustics on the pool and a
-   lit cliff backdrop. No scrolling normal maps, no billboard spray, no
-   water-only shader.
+   **Page first slice:** `RoomOptions.outdoor_page` extends the field index and
+   scatter bounds 12 m into the terrace; the certified scenes leave it off. The
+   fall chart (sun bit, density 0.55) lifts water A/B from **0.50 to 1.01** but
+   the mist is faint; loaded-machine p95 **23.72 ms** (off 15.87). The GI
+   boundary is not yet in the page. Next: mist strength/GI boundary and a
+   quiet-window p95; then caustics on the pool and a lit cliff backdrop. No
+   scrolling normal maps, no billboard spray, no water-only shader.
 4. **One shell step / active set (P0) — landed.** `Shell::step_in_field(dt,
    gravity, flow, support)` is the one call for flow + solver + support; the
    wood, ceiling, water fall/pool and cloth all route through it. Evidence at
