@@ -3295,28 +3295,49 @@ pub fn cut_opening(mut level: Q2Level, min: [f32; 3], max: [f32; 3]) -> Q2Level 
         !(0..3).all(|axis| centroid[axis] >= min[axis] && centroid[axis] <= max[axis])
     });
     level
-
-
 }
 
-/// Build the page geometry's shared vertex table: one `[u32; 3]` per triangle,
-/// naming its corners in a canonical vertex set. Corners are joined by exact
-/// authored position; sections that publish their own indices will replace
-/// this table without changing any consumer.
-fn vertex_table(triangles: &[ObservedTriangle]) -> Vec<[u32; 3]> {
-    let mut ids: std::collections::HashMap<[u32; 3], u32> = std::collections::HashMap::new();
-    let mut table = Vec::with_capacity(triangles.len());
-    let key = |point: [f32; 4]| {
-        let bits = |value: f32| if value == 0.0 { 0 } else { value.to_bits() };
-        [bits(point[0]), bits(point[1]), bits(point[2])]
-    };
-    for triangle in triangles {
-        let mut corners = [0u32; 3];
-        for (slot, point) in [triangle.p0, triangle.p1, triangle.p2].iter().enumerate() {
-            let next = ids.len() as u32;
-            corners[slot] = *ids.entry(key(*point)).or_insert(next);
-        }
-        table.push(corners);
+
+#[cfg(test)]
+mod producer_id_tests {
+    use super::*;
+
+    #[test]
+    fn producer_vertex_ids_reach_the_observed_geometry() {
+        let level = Q2Level {
+            name: "ids".into(),
+            triangles: vec![LevelTriangle {
+                vertices: Some([5, 6, 7]),
+                p: [[0.0, 0.0, 0.0], [64.0, 0.0, 0.0], [0.0, 64.0, 0.0]],
+                uv: [[0.0; 2]; 3],
+                normal: [0.0, 0.0, 1.0],
+                material: 0,
+                face: 0,
+                lightmap: None,
+                page: 0,
+            }],
+            materials: vec![crate::q2::LevelMaterial {
+                texture: "fixture".into(),
+                flags: 0,
+                albedo: [0.5; 3],
+                watery: false,
+                sky: false,
+            }],
+            bounds_min: [0.0; 3],
+            bounds_max: [64.0; 3],
+            lighting: Vec::new(),
+            entities: String::new(),
+            leafs: Vec::new(),
+            textures: std::collections::BTreeMap::new(),
+        };
+        let mut complex = FieldComplex::new(level).expect("complex");
+        complex.update([32.0, 32.0, 32.0], [0.0, 0.0, -1.0], 64.0);
+        complex.flush();
+        let frame = complex.prepare([32.0, 32.0, 32.0]);
+        let observed = complex.observed_geometry_pages(&frame);
+        assert!(
+            observed.vertex_indices.iter().any(|ids| *ids == [5, 6, 7]),
+            "the producer's ids did not reach the observed geometry"
+        );
     }
-    table
 }
