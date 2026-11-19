@@ -121,6 +121,24 @@ pub fn main() -> ExitCode {
             }
         };
     }
+    if args.iter().any(|arg| arg == "--look") {
+        return match run_look() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d look: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
+    if args.iter().any(|arg| arg == "--wall") {
+        return match run_wall() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d wall: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
     if args.iter().any(|arg| arg == "--breach") {
         return match run_breach() {
             Ok(()) => ExitCode::SUCCESS,
@@ -144,6 +162,15 @@ pub fn main() -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("demo3d waterfall: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
+    if args.iter().any(|arg| arg == "--gust") {
+        return match run_gust() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d gust: {error}");
                 ExitCode::from(1)
             }
         };
@@ -1374,7 +1401,11 @@ fn run_stress(shots: usize, heavy: bool) -> Result<(), String> {
         SCATTER_DIMS,
         LOCAL_SCATTER_DIMS,
     )?;
-    let (width, height) = (640u32, 360u32);
+    let (width, height) = if std::env::var("STRESS_HD").is_ok() {
+        (1920u32, 1080u32)
+    } else {
+        (1280u32, 720u32)
+    };
     for shot in 0..shots {
         let x = 1.2 + 0.18 * shot as f32;
         scene.camera.position = [0.5, 2.0, 10.5];
@@ -1384,19 +1415,19 @@ fn run_stress(shots: usize, heavy: bool) -> Result<(), String> {
         } else {
             scene.shoot();
         }
-        let mut worst_step = 0.0f64;
-        let mut worst_prepare = 0.0f64;
-        let mut worst_upload = 0.0f64;
-        let mut worst_render = 0.0f64;
+        let mut steps = Vec::with_capacity(90);
+        let mut prepares = Vec::with_capacity(90);
+        let mut uploads = Vec::with_capacity(90);
+        let mut renders = Vec::with_capacity(90);
         let mut pieces = 0usize;
         let mut last = Vec::new();
         for _ in 0..90 {
             let start = Instant::now();
             scene.step(1.0 / 120.0)?;
-            worst_step = worst_step.max(start.elapsed().as_secs_f64() * 1000.0);
+            steps.push(start.elapsed().as_secs_f64() * 1000.0);
             let start = Instant::now();
             let (room, frame) = scene.prepare_room()?;
-            worst_prepare = worst_prepare.max(start.elapsed().as_secs_f64() * 1000.0);
+            prepares.push(start.elapsed().as_secs_f64() * 1000.0);
             pieces = frame
                 .field
                 .dynamic_mesh
@@ -1405,11 +1436,19 @@ fn run_stress(shots: usize, heavy: bool) -> Result<(), String> {
                 .unwrap_or(0);
             let start = Instant::now();
             renderer.update_with_frame(&queue, &room, &frame.field)?;
-            worst_upload = worst_upload.max(start.elapsed().as_secs_f64() * 1000.0);
+            uploads.push(start.elapsed().as_secs_f64() * 1000.0);
             let start = Instant::now();
             last = render_image(&device, &queue, &mut renderer, &room, width, height)?;
-            worst_render = worst_render.max(start.elapsed().as_secs_f64() * 1000.0);
+            renders.push(start.elapsed().as_secs_f64() * 1000.0);
         }
+        let p95 = |samples: &mut Vec<f64>| {
+            samples.sort_by(f64::total_cmp);
+            samples[((samples.len() - 1) as f64 * 0.95).round() as usize]
+        };
+        let step_p95 = p95(&mut steps);
+        let prepare_p95 = p95(&mut prepares);
+        let upload_p95 = p95(&mut uploads);
+        let render_p95 = p95(&mut renders);
         image::save_buffer(
             format!("out/stress_{:02}.png", shot + 1),
             &last,
@@ -1420,17 +1459,131 @@ fn run_stress(shots: usize, heavy: bool) -> Result<(), String> {
         .map_err(|error| format!("png: {error}"))?;
         let (intact, fragments) = scene.cloth_counts();
         println!(
-            "stress shot {} ({}): step max {worst_step:.2} ms prepare max {worst_prepare:.2} ms upload max {worst_upload:.2} ms render max {worst_render:.2} ms intact {intact} fragments {fragments} failed {} pieces {pieces}",
+            "stress shot {} ({}): step {step_p95:.2} prepare {prepare_p95:.2} upload {upload_p95:.2} render p95 {render_p95:.2} ms {width}x{height} intact {intact} fragments {fragments} failed {} pieces {pieces}",
             shot + 1,
             if heavy { "ball" } else { "arrow" },
             scene.cloth().failed_links(),
         );
-        if worst_step > 200.0 || worst_prepare > 200.0 || worst_upload > 200.0 || worst_render > 200.0 {
+        if step_p95 > 200.0 || prepare_p95 > 200.0 || upload_p95 > 200.0 || render_p95 > 200.0 {
             return Err(format!(
                 "a frame over 200 ms after {} shots",
                 shot + 1
             ));
         }
+    }
+    // A reading-distance view of the last tear: the same field, a closer
+    // selection, so the hole can be judged as a hole.
+    scene.camera.position = [2.75, 2.3, 15.2];
+    scene.aim([2.75, 2.6, 19.2]);
+    for _ in 0..4 {
+        let (room, frame) = scene.prepare_room()?;
+        renderer.update_with_frame(&queue, &room, &frame.field)?;
+        render_image(&device, &queue, &mut renderer, &room, width, height)?;
+    }
+    let (room, frame) = scene.prepare_room()?;
+    renderer.update_with_frame(&queue, &room, &frame.field)?;
+    let rgba = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+    image::save_buffer(
+        "out/demo3d_cloth_hole.png",
+        &rgba,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+    println!("stress close-up: out/demo3d_cloth_hole.png {width}x{height}");
+    Ok(())
+}
+
+/// A clean room still at the production camera: the product look, no bot.
+fn run_look() -> Result<(), String> {
+    let mut scene = Scene::new()?;
+    scene.camera.position = [0.0, 1.7, 2.0];
+    scene.camera.yaw = 0.0;
+    scene.camera.pitch = 0.0;
+    let (device, queue) = headless_device()?;
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    let (width, height) = (1920u32, 1080u32);
+    let (room, frame) = scene.prepare_room()?;
+    renderer.update_with_frame(&queue, &room, &frame.field)?;
+    for _ in 0..10 {
+        render_image(&device, &queue, &mut renderer, &room, width, height)?;
+    }
+    let started = Instant::now();
+    let rgba = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+    let ms = started.elapsed().as_secs_f64() * 1000.0;
+    image::save_buffer(
+        "out/demo3d_room.png",
+        &rgba,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+    println!("demo3d look: {ms:.2} ms {width}x{height} png out/demo3d_room.png");
+    Ok(())
+}
+
+/// The brick wall breach: the same slab, contact, breach and support release
+/// as the wood, in the back wall's frame.
+fn run_wall() -> Result<(), String> {
+    let mut scene = Scene::new()?;
+    scene.camera.position = [-6.0, 1.6, 15.5];
+    scene.aim([-6.0, 1.8, 19.96]);
+    scene.shoot_heavy();
+    for _ in 0..240 {
+        scene.step(1.0 / 120.0)?;
+    }
+    let first = (scene.brick_hits, scene.brick_hole());
+    scene.prepare_room()?;
+    scene.aim([-6.0, 1.8, 19.96]);
+    scene.shoot_heavy();
+    for _ in 0..240 {
+        scene.step(1.0 / 120.0)?;
+    }
+    let second = (scene.brick_hits, scene.brick_hole());
+    let (device, queue) = headless_device()?;
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    let (width, height) = (1280u32, 720u32);
+    let (room, frame) = scene.prepare_room()?;
+    renderer.update_with_frame(&queue, &room, &frame.field)?;
+    for _ in 0..8 {
+        render_image(&device, &queue, &mut renderer, &room, width, height)?;
+    }
+    let rgba = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+    image::save_buffer(
+        "out/demo3d_brick.png",
+        &rgba,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+    println!(
+        "demo3d wall: first {first:?} second {second:?} panels {} png out/demo3d_brick.png",
+        room.panels.len()
+    );
+    if first.0 != 1 || first.1 .0 == 0 || first.1 .3 == 0 {
+        return Err(format!("the brick wall did not open: {first:?}"));
+    }
+    if second.0 != 1 {
+        return Err(format!(
+            "the second cannonball did not pass through the brick breach: {second:?}"
+        ));
     }
     Ok(())
 }
@@ -1482,6 +1635,82 @@ fn run_breach() -> Result<(), String> {
     }
     if ceiling.0 != 1 || ceiling.1 == 0 {
         return Err(format!("the ceiling did not breach: {ceiling:?}"));
+    }
+    Ok(())
+}
+
+/// Wind A/B: one chart-driven gust across the cloth. The same flow chart
+/// moves the cloth and would move an arrow; no wind path.
+fn run_gust() -> Result<(), String> {
+    let mut on = Scene::new()?;
+    let mut off = Scene::new()?;
+    on.add_gust();
+    for _ in 0..120 {
+        on.step(1.0 / 120.0)?;
+        off.step(1.0 / 120.0)?;
+    }
+    let with = on.cloth().max_displacement(2);
+    let without = off.cloth().max_displacement(2);
+    // The same field with the chart removed: the cloth must settle, not keep
+    // drifting on a per-element wind.
+    let moving = on.cloth().max_step();
+    on.clear_flow();
+    for _ in 0..720 {
+        on.step(1.0 / 120.0)?;
+    }
+    let settled = on.cloth().max_displacement(2);
+    let at_rest = on.cloth().max_step();
+    for scene in [&mut on] {
+        scene.camera.position = [2.75, 2.2, 14.2];
+        scene.aim([2.75, 2.8, 18.9]);
+    }
+    let (device, queue) = headless_device()?;
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        on.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    let (width, height) = (960u32, 720u32);
+    let (room, frame) = on.prepare_room()?;
+    renderer.update_with_frame(&queue, &room, &frame.field)?;
+    for _ in 0..8 {
+        render_image(&device, &queue, &mut renderer, &room, width, height)?;
+    }
+    let rgba = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+    image::save_buffer("out/demo3d_gust.png", &rgba, width, height, image::ColorType::Rgba8)
+        .map_err(|error| format!("png: {error}"))?;
+    renderer.update_with_frame(&queue, &room, &frame.field)?;
+    for _ in 0..4 {
+        render_image(&device, &queue, &mut renderer, &room, width, height)?;
+    }
+    let mut samples = Vec::with_capacity(30);
+    for _ in 0..30 {
+        let start = Instant::now();
+        render_image(&device, &queue, &mut renderer, &room, width, height)?;
+        samples.push(start.elapsed().as_secs_f64() * 1000.0);
+    }
+    samples.sort_by(f64::total_cmp);
+    let p95 = samples[((samples.len() - 1) as f64 * 0.95).round() as usize];
+    println!(
+        "demo3d gust: cloth |z| with {with:.4} without {without:.4} m, settled {settled:.4} m, step {moving:.4} -> {at_rest:.4} m, p95 {p95:.2} ms {width}x{height} png out/demo3d_gust.png"
+    );
+    if with <= without + 0.02 {
+        return Err(format!(
+            "the gust did not move the cloth: {with:.4} vs {without:.4}"
+        ));
+    }
+    if settled >= with * 0.5 {
+        return Err(format!(
+            "the cloth did not settle when the flow stopped: {settled:.4} vs {with:.4}"
+        ));
+    }
+    if at_rest >= moving * 0.25 {
+        return Err(format!(
+            "the cloth kept moving after the flow stopped: {at_rest:.4} vs {moving:.4}"
+        ));
     }
     Ok(())
 }

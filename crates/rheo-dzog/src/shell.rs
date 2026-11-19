@@ -55,6 +55,15 @@ pub struct Shell {
     pub iterations: usize,
 }
 
+/// One read of a shell's structural connectivity. Labels are per sample;
+/// `held` is per component. The solver, the surface walk, the fragment set and
+/// the release path all read this record.
+pub struct Connectivity {
+    pub components: Vec<Vec<usize>>,
+    pub labels: Vec<usize>,
+    pub held: Vec<bool>,
+}
+
 impl Shell {
     /// A free slab: the same quadrature as a hanging sheet, no clamped row,
     /// and its own thickness. A wood panel is this section, not a second body
@@ -79,11 +88,7 @@ impl Shell {
 
     /// A hanging rectangular cloth, clamped along the top row. The grid and the
     /// extent are the section's quadratature, not a type.
-    pub fn hanging_rect(
-        material: MaterialSection,
-        grid: [usize; 2],
-        extent: [f32; 2],
-    ) -> Self {
+    pub fn hanging_rect(material: MaterialSection, grid: [usize; 2], extent: [f32; 2]) -> Self {
         let cols = grid[0].max(2);
         let rows = grid[1].max(2);
         let spacing_x = extent[0] / (cols - 1) as f32;
@@ -246,6 +251,9 @@ impl Shell {
         // Damage reads the predicted strain before the constraint projection:
         // a solved link is at rest length and would hide the impact's stretch.
         self.damage(dt);
+        // One connectivity read: structural failure defines the section's
+        // components, and every constraint kind below obeys them.
+        let connectivity = self.connectivity();
         // Solve until the membrane's own residual is below its elastic
         // resolution: a link stretch the material would read as damage is a
         // solver error, not a tear. The cap bounds the tear frame.
@@ -256,13 +264,13 @@ impl Shell {
         let mut shear_residual = 0.0f32;
         for _ in 0..self.iterations {
             sweeps += 1;
-            structural_residual = self.solve(LinkKind::Structural);
-            shear_residual = self.solve(LinkKind::Shear);
+            structural_residual = self.solve(LinkKind::Structural, &connectivity.labels);
+            shear_residual = self.solve(LinkKind::Shear, &connectivity.labels);
             residual = structural_residual.max(shear_residual);
             // Bending is cosmetic stiffness, not the membrane's residual; it
             // gets every other sweep and keeps the structural budget.
             if sweeps % 2 == 0 {
-                self.solve(LinkKind::Bending);
+                self.solve(LinkKind::Bending, &connectivity.labels);
             }
             if residual <= tolerance {
                 break;
@@ -277,8 +285,10 @@ impl Shell {
     }
 
     /// One constraint sweep; returns the largest relative error left among
-    /// the links of this kind.
-    fn solve(&mut self, kind: LinkKind) -> f32 {
+    /// the links of this kind. Structural links define the components; shear
+    /// and bending are relations only inside one component (a link across a
+    /// cut is not a weak spring, it is undefined).
+    fn solve(&mut self, kind: LinkKind, labels: &[usize]) -> f32 {
         let stiffness = match kind {
             LinkKind::Structural => 1.0,
             LinkKind::Shear => 0.7,
@@ -288,6 +298,9 @@ impl Shell {
         {
             for link in &mut self.links {
                 if link.failed || link.kind != kind {
+                    continue;
+                }
+                if kind != LinkKind::Structural && labels[link.a] != labels[link.b] {
                     continue;
                 }
                 let a = self.positions[link.a];
@@ -469,10 +482,7 @@ impl Shell {
                 !component.iter().any(|&index| {
                     let row = index / self.cols;
                     let column = index % self.cols;
-                    row == 0
-                        || row + 1 == self.rows
-                        || column == 0
-                        || column + 1 == self.cols
+                    row == 0 || row + 1 == self.rows || column == 0 || column + 1 == self.cols
                 })
             })
             .collect()
@@ -483,7 +493,7 @@ impl Shell {
     /// component it is free, and the one clock moves it.
     pub fn release_detached_components(&mut self) -> usize {
         let mut released = 0usize;
-        for component in self.components() {
+        for component in self.connectivity().components {
             let held = component.iter().any(|&index| {
                 let row = index / self.cols;
                 let column = index % self.cols;
@@ -519,10 +529,9 @@ impl Shell {
         // lives in the patch it meets. The patch is the sampling footprint or
         // one support cell, whichever is larger.
         let footprint = patch_radius.max(self.spacing);
-        let speed = (velocity[0] * velocity[0]
-            + velocity[1] * velocity[1]
-            + velocity[2] * velocity[2])
-            .sqrt();
+        let speed =
+            (velocity[0] * velocity[0] + velocity[1] * velocity[1] + velocity[2] * velocity[2])
+                .sqrt();
         // The drag is a CFL-bounded transport: one contact step moves a sample
         // at most half a link, so a fast projectile couples through the solver
         // instead of teleporting a sample out of its rest neighbourhood.
@@ -588,10 +597,9 @@ impl Shell {
         // velocity changes over one step, so the link strain is the reaction
         // travel over the link length. This is what opens a ball-sized hole
         // instead of an energy-threshold dent.
-        let reaction_speed = (velocity[0] * velocity[0]
-            + velocity[1] * velocity[1]
-            + velocity[2] * velocity[2])
-            .sqrt();
+        let reaction_speed =
+            (velocity[0] * velocity[0] + velocity[1] * velocity[1] + velocity[2] * velocity[2])
+                .sqrt();
         let strain = strain.max(reaction_speed * dt / self.spacing.max(1.0e-6));
         let mut failed = 0usize;
         if strain > 0.0 {
@@ -646,12 +654,10 @@ impl Shell {
         (intact, fragments)
     }
 
-    /// Visit every emitted face as `(fragment, anchor, triangle)`. A face whose
-    /// structural edges hold is one triangle pair. A face touching a severed
-    /// edge is split at its edge midpoints and only the sub-triangles away from
-    /// the cut are kept, so the hole is half a cell deep and follows the cut
-    /// line; the anchor is the corner the kept sub-triangle belongs to, so a
-    /// piece range can follow the same cut.
+    /// Visit every emitted face as `(fragment, anchor, triangle)`. The rule is
+    /// one cut policy: a face whose structural boundary is intact is surface;
+    /// a face touching a severed link is the hole; a face in an unheld
+    /// component is a fragment. No half-cell slivers, no per-material branch.
     fn for_each_face(&self, mut visit: impl FnMut(bool, usize, [[f32; 3]; 3])) {
         let mut severed = vec![false; self.cols * self.rows * 2];
         for link in &self.links {
@@ -665,25 +671,9 @@ impl Shell {
                 severed[a * 2 + 1] = true;
             }
         }
-        // A fragment is a face whose corners are mutually disconnected — a
-        // shard torn from every side. A face that straddles a cut still shares
-        // a component on one side, so it is split at the cut, not discarded.
-        let mut label = vec![usize::MAX; self.positions.len()];
-        for (index, component) in self.components().iter().enumerate() {
-            for &sample in component {
-                label[sample] = index;
-            }
-        }
-        let shard = |a: usize, b: usize, c: usize| {
-            label[a] != label[b] && label[b] != label[c] && label[a] != label[c]
-        };
-        let mid = |a: [f32; 3], b: [f32; 3]| {
-            [
-                (a[0] + b[0]) * 0.5,
-                (a[1] + b[1]) * 0.5,
-                (a[2] + b[2]) * 0.5,
-            ]
-        };
+        // The same record the solver reads: a component with a clamped
+        // sample is held by the scene, a component without one is torn free.
+        let connectivity = self.connectivity();
         for row in 0..self.rows - 1 {
             for column in 0..self.cols - 1 {
                 let a = row * self.cols + column;
@@ -691,70 +681,24 @@ impl Shell {
                 let c = a + self.cols;
                 let d = c + 1;
                 // Top face: structural edges a-b and a-c share a.
-                if !severed[a * 2] && !severed[a * 2 + 1] {
-                    visit(false, a, [self.positions[a], self.positions[c], self.positions[b]]);
-                } else if shard(a, b, c) {
-                    visit(true, a, [self.positions[a], self.positions[c], self.positions[b]]);
-                } else {
-                    let (p0, p1, p2) = (self.positions[a], self.positions[b], self.positions[c]);
-                    let m01 = mid(p0, p1);
-                    let m12 = mid(p1, p2);
-                    let m20 = mid(p2, p0);
-                    let f1 = severed[a * 2];
-                    let f2 = severed[a * 2 + 1];
-                    if !f1 && !f2 {
-                        visit(false, a, [p0, m01, m20]);
-                    }
-                    if !f1 {
-                        visit(false, b, [m01, p1, m12]);
-                    }
-                    if !f2 {
-                        visit(false, c, [m12, p2, m20]);
-                    }
-                    // The central sub-triangle borders the cut; it belongs to
-                    // the side the cut did not sever.
-                    let anchor = if f1 {
-                        if f2 {
-                            b
-                        } else {
-                            c
-                        }
-                    } else {
-                        b
-                    };
-                    visit(false, anchor, [m01, m12, m20]);
+                let free = connectivity.labels[a] != usize::MAX
+                    && !connectivity.held[connectivity.labels[a]];
+                if free || (!severed[a * 2] && !severed[a * 2 + 1]) {
+                    visit(
+                        free,
+                        a,
+                        [self.positions[a], self.positions[c], self.positions[b]],
+                    );
                 }
                 // Bottom face: structural edges b-d and c-d share d.
-                if !severed[b * 2 + 1] && !severed[c * 2] {
-                    visit(false, d, [self.positions[b], self.positions[c], self.positions[d]]);
-                } else if shard(b, c, d) {
-                    visit(true, d, [self.positions[b], self.positions[c], self.positions[d]]);
-                } else {
-                    let (p0, p1, p2) = (self.positions[d], self.positions[b], self.positions[c]);
-                    let m01 = mid(p0, p1);
-                    let m12 = mid(p1, p2);
-                    let m20 = mid(p2, p0);
-                    let f1 = severed[b * 2 + 1];
-                    let f2 = severed[c * 2];
-                    if !f1 && !f2 {
-                        visit(false, d, [p0, m01, m20]);
-                    }
-                    if !f1 {
-                        visit(false, b, [m01, p1, m12]);
-                    }
-                    if !f2 {
-                        visit(false, c, [m12, p2, m20]);
-                    }
-                    let anchor = if f1 {
-                        if f2 {
-                            b
-                        } else {
-                            c
-                        }
-                    } else {
-                        b
-                    };
-                    visit(false, anchor, [m01, m12, m20]);
+                let free = connectivity.labels[d] != usize::MAX
+                    && !connectivity.held[connectivity.labels[d]];
+                if free || (!severed[b * 2 + 1] && !severed[c * 2]) {
+                    visit(
+                        free,
+                        d,
+                        [self.positions[b], self.positions[c], self.positions[d]],
+                    );
                 }
             }
         }
@@ -776,26 +720,17 @@ impl Shell {
     /// `piece_tris` with each piece's component key (its lowest sample index),
     /// so a consumer can bind state to a piece without matching bounds.
     pub fn piece_tris_keyed(&self) -> Vec<(usize, Vec<[[f32; 3]; 3]>, ([f32; 3], [f32; 3]))> {
-        let components = self.components();
-        let mut label = vec![usize::MAX; self.positions.len()];
-        for (index, component) in components.iter().enumerate() {
-            for &sample in component {
-                label[sample] = index;
-            }
-        }
+        let connectivity = self.connectivity();
+        let components = &connectivity.components;
+        let label = &connectivity.labels;
         let mut pieces: Vec<(Vec<[[f32; 3]; 3]>, ([f32; 3], [f32; 3]))> = components
             .iter()
-            .map(|_| {
-                (
-                    Vec::new(),
-                    ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]),
-                )
-            })
+            .map(|_| (Vec::new(), ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3])))
             .collect();
-        self.for_each_face(|fragment, anchor, triangle| {
-            if fragment {
-                return;
-            }
+        // Every component is a piece: a held body and a free shard are both
+        // regions of the same section. Holes are already absent from the face
+        // walk, so no piece carries a face that the material lost.
+        self.for_each_face(|_fragment, anchor, triangle| {
             let piece = label[anchor];
             if piece == usize::MAX {
                 return;
@@ -818,6 +753,27 @@ impl Shell {
                 (key, triangles, bounds)
             })
             .collect()
+    }
+
+    /// The section's one connectivity record: the structural components, a
+    /// label per sample, and whether each component is held by a clamped
+    /// sample. Every consumer reads this, so the solver and the surface cannot
+    /// disagree about a cut.
+    pub fn connectivity(&self) -> Connectivity {
+        let components = self.components();
+        let mut labels = vec![usize::MAX; self.positions.len()];
+        let mut held = vec![false; components.len()];
+        for (index, component) in components.iter().enumerate() {
+            for &sample in component {
+                labels[sample] = index;
+                held[index] |= self.clamped[sample];
+            }
+        }
+        Connectivity {
+            components,
+            labels,
+            held,
+        }
     }
 
     /// Connected components of the intact grid. A failed structural link is a
@@ -882,6 +838,46 @@ impl Shell {
         self.surface_and_fragments().1
     }
 
+    /// Largest per-step motion of the held body; free shards are fragments,
+    /// not the section's rest state.
+    pub fn max_held_speed(&self, dt: f32) -> f32 {
+        let inverse = 1.0 / dt.max(1.0e-9);
+        let connectivity = self.connectivity();
+        self.positions
+            .iter()
+            .zip(&self.previous)
+            .enumerate()
+            .filter(|(index, _)| {
+                let label = connectivity.labels[*index];
+                label != usize::MAX && connectivity.held[label]
+            })
+            .map(|(_, (position, previous))| {
+                let d = [
+                    position[0] - previous[0],
+                    position[1] - previous[1],
+                    position[2] - previous[2],
+                ];
+                (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() * inverse
+            })
+            .fold(0.0f32, f32::max)
+    }
+
+    /// Largest per-step sample motion; the field's own rate, not a timer.
+    pub fn max_step(&self) -> f32 {
+        self.positions
+            .iter()
+            .zip(&self.previous)
+            .map(|(position, previous)| {
+                let d = [
+                    position[0] - previous[0],
+                    position[1] - previous[1],
+                    position[2] - previous[2],
+                ];
+                (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
+            })
+            .fold(0.0f32, f32::max)
+    }
+
     /// Largest absolute displacement from rest along `axis`.
     pub fn max_displacement(&self, axis: usize) -> f32 {
         self.positions
@@ -924,12 +920,7 @@ impl Shell {
     }
 
     /// Maximum displacement outside a band: the radial-wave control.
-    pub fn displacement_outside_band(
-        &self,
-        center: [f32; 3],
-        half: [f32; 3],
-        axis: usize,
-    ) -> f32 {
+    pub fn displacement_outside_band(&self, center: [f32; 3], half: [f32; 3], axis: usize) -> f32 {
         self.positions
             .iter()
             .enumerate()
@@ -976,7 +967,7 @@ mod tests {
     }
 
     #[test]
-    fn a_torn_cell_splits_its_boundary_faces_instead_of_dropping_them() {
+    fn a_torn_cell_opens_a_face_sized_hole_and_keeps_the_rest() {
         let mut shell = Shell::hanging(cloth(), 12, 0.4);
         shell.clamp_columns();
         for _ in 0..400 {
@@ -987,24 +978,30 @@ mod tests {
         }
         assert!(shell.failed_links() > 0);
         let intact = shell.surface_tris();
+        let fragments = shell.fragment_tris();
         assert!(!intact.is_empty());
-        // A face that still shares a component on one side is split, not
-        // discarded; only mutually disconnected shards become fragments.
+        // One policy: a face touching a severed structural edge is the hole; a
+        // face in an unheld component is a fragment. Pieces cover both.
         let pieces = shell.piece_tris();
         let published: usize = pieces.iter().map(|(triangles, _)| triangles.len()).sum();
         assert_eq!(
             published,
-            intact.len(),
-            "the piece range dropped the cut-consistent boundary sub-triangles"
+            intact.len() + fragments.len(),
+            "the piece range and the surface disagree about the emitted faces"
+        );
+        let full = (shell.cols - 1) * (shell.rows - 1) * 2;
+        assert!(
+            published < full,
+            "the tear removed no face: {published} of {full}"
         );
         assert!(
-            published + shell.fragment_tris().len() <= 8192,
+            published + fragments.len() <= 8192,
             "the section exceeds the triangle cap"
         );
     }
 
     #[test]
-    fn a_clean_cut_follows_the_cut_line_at_half_cell_depth() {
+    fn a_clean_cut_opens_a_hole_between_two_pieces() {
         let mut shell = Shell::hanging_rect(cloth(), [24, 20], [3.0, 2.5]);
         let cols = shell.cols;
         let cut_row = 12;
@@ -1016,36 +1013,38 @@ mod tests {
         }
         let intact = shell.surface_tris();
         let fragments = shell.fragment_tris();
-        assert!(fragments.is_empty(), "a clean cut leaves no shards");
         let pieces = shell.piece_tris();
         assert_eq!(pieces.len(), 2, "the cut splits the sheet into two pieces");
         let published: usize = pieces.iter().map(|(triangles, _)| triangles.len()).sum();
         assert_eq!(
             published,
-            intact.len(),
-            "the piece ranges must cover the intact tessellation"
+            intact.len() + fragments.len(),
+            "the piece ranges must cover the emitted tessellation"
         );
-        assert!(published <= 8192, "{published} triangles over the section cap");
-        // The boundary runs through the midpoint between the last intact row
-        // and the first released row: half a cell, not the cell centre.
-        let upper = cut_row - 1;
-        let lower = cut_row;
-        let column = 5usize;
-        let mid_y = (shell.rest[upper * cols + column][1] + shell.rest[lower * cols + column][1])
-            * 0.5;
-        let mut reaches = 0usize;
-        for (triangles, _) in &pieces {
-            for triangle in triangles {
-                for point in triangle {
-                    if (point[1] - mid_y).abs() < 1.0e-4 {
-                        reaches += 1;
-                    }
-                }
-            }
-        }
         assert!(
-            reaches > 0,
-            "no piece face reaches the cut midpoint at y {mid_y}"
+            !fragments.is_empty(),
+            "the lower half has no clamp and falls"
+        );
+        let full = (shell.cols - 1) * (shell.rows - 1) * 2;
+        assert!(published < full, "the cut removed no faces");
+        assert!(
+            published <= 8192,
+            "{published} triangles over the section cap"
+        );
+        // The control without the cut emits every face; the cut removes the
+        // faces along it. The exact number is the quadratura's, not a constant.
+        let mut control = Shell::hanging_rect(cloth(), [24, 20], [3.0, 2.5]);
+        control.positions = shell.positions.clone();
+        control.previous = shell.previous.clone();
+        control.rest = shell.rest.clone();
+        let control_faces: usize = control
+            .piece_tris()
+            .iter()
+            .map(|(triangles, _)| triangles.len())
+            .sum();
+        assert!(
+            published < control_faces,
+            "the cut emitted the full face set: {published} of {control_faces}"
         );
     }
 
@@ -1059,7 +1058,10 @@ mod tests {
             shell.step(1.0 / 120.0, [0.0, -9.81, 0.0]);
         }
         assert_eq!(shell.failed_links(), 0);
-        assert!(shell.positions.iter().all(|p| p.iter().all(|v| v.is_finite())));
+        assert!(shell
+            .positions
+            .iter()
+            .all(|p| p.iter().all(|v| v.is_finite())));
     }
 
     #[test]
@@ -1068,7 +1070,10 @@ mod tests {
         for _ in 0..400 {
             shell.step(1.0e-3, [0.0, -9.81, 0.0]);
         }
-        assert!(shell.positions.iter().all(|p| p.iter().all(|v| v.is_finite())));
+        assert!(shell
+            .positions
+            .iter()
+            .all(|p| p.iter().all(|v| v.is_finite())));
         let bottom = &shell.positions[0];
         assert!(bottom[1] < 0.0, "cloth did not sag: {bottom:?}");
         assert!(bottom[1] > -0.4, "cloth fell through its clamp: {bottom:?}");
@@ -1087,9 +1092,25 @@ mod tests {
             shell.step(1.0e-3, [0.0, -9.81, 0.0]);
             arrow_x += 2.0e-3;
         }
-        let band_center = [0.2, 0.18, 0.0];
-        let pull = shell.displacement_in_band(band_center, [0.14, 0.03, 0.2], 0);
-        let out_of_plane = shell.displacement_in_band(band_center, [0.14, 0.03, 0.2], 2);
+        // The band is material, not world height: gravity and the tear move
+        // the sheet, but these are the samples the arrow crossed.
+        let band: Vec<usize> = (0..shell.positions.len())
+            .filter(|&index| {
+                !shell.clamped[index]
+                    && (shell.rest[index][0] - 0.2).abs() <= 0.14
+                    && (shell.rest[index][1] - 0.18).abs() <= 0.03
+                    && shell.rest[index][2].abs() <= 0.2
+            })
+            .collect();
+        assert!(!band.is_empty(), "the arrow band contains no samples");
+        let pull = band
+            .iter()
+            .map(|&index| (shell.positions[index][0] - shell.rest[index][0]).abs())
+            .fold(0.0f32, f32::max);
+        let out_of_plane = band
+            .iter()
+            .map(|&index| (shell.positions[index][2] - shell.rest[index][2]).abs())
+            .fold(0.0f32, f32::max);
         assert!(pull > 0.02, "in-plane pull too small: {pull}");
         assert!(
             out_of_plane < pull * 0.4,
@@ -1101,8 +1122,10 @@ mod tests {
             .iter()
             .filter(|link| link.failed)
             .filter(|link| {
-                let a = shell.positions[link.a];
-                let b = shell.positions[link.b];
+                // Material coordinates: the tear sags, so the world height is
+                // not the arrow's cross-section.
+                let a = shell.rest[link.a];
+                let b = shell.rest[link.b];
                 ((a[1] + b[1]) * 0.5 - 0.18).abs() < 0.06
             })
             .count();
@@ -1136,7 +1159,10 @@ mod tests {
             .expect("released piece")
             .clone();
         let mean_y = |shell: &Shell, part: &[usize]| {
-            part.iter().map(|&i| shell.positions[i][1] as f64).sum::<f64>() / part.len() as f64
+            part.iter()
+                .map(|&i| shell.positions[i][1] as f64)
+                .sum::<f64>()
+                / part.len() as f64
         };
         let before = mean_y(&shell, &lower);
         // The one gravity, through the one clock.
@@ -1173,19 +1199,24 @@ mod tests {
         }
         assert_eq!(shell.components().len(), 2, "the slab cut splits it");
         let intact = shell.surface_tris().len();
+        let fragments = shell.fragment_tris().len();
         let published: usize = shell
             .piece_tris()
             .iter()
             .map(|(triangles, _)| triangles.len())
             .sum();
-        assert_eq!(published, intact, "the slab's ranges cover its tessellation");
+        assert_eq!(
+            published,
+            intact + fragments,
+            "the slab's ranges cover its emitted tessellation"
+        );
         assert!(published <= 8192);
     }
 
     #[test]
     fn a_free_shell_sample_stops_on_a_blocked_support_cell() {
-        let mut support = crate::projection::FieldSupport::new([8, 8, 8], [0.0; 3], 0.25)
-            .expect("support");
+        let mut support =
+            crate::projection::FieldSupport::new([8, 8, 8], [0.0; 3], 0.25).expect("support");
         support.set_blocked([3, 2, 3], true);
         let mut shell = Shell::slab(cloth(), [2, 2], [0.1, 0.1], 0.01);
         for point in &mut shell.positions {
@@ -1244,14 +1275,10 @@ mod tests {
         assert!(failed > 0, "the contact did not fail a link");
         assert_eq!(shell.failed_links(), before + failed);
         assert!(
-            shell
-                .links
-                .iter()
-                .filter(|link| link.failed)
-                .all(|link| {
-                    let point = shell.positions[link.a];
-                    (point[0] - 0.2).abs() < 0.5 && (point[1] - 0.2).abs() < 0.5
-                }),
+            shell.links.iter().filter(|link| link.failed).all(|link| {
+                let point = shell.positions[link.a];
+                (point[0] - 0.2).abs() < 0.5 && (point[1] - 0.2).abs() < 0.5
+            }),
             "links outside the patch failed"
         );
     }
@@ -1270,14 +1297,10 @@ mod tests {
         );
         assert!(failed > 0);
         assert_eq!(shell.failed_links(), before + failed);
-        let far = shell
-            .links
-            .iter()
-            .filter(|link| link.failed)
-            .all(|link| {
-                let p = shell.positions[link.a];
-                (p[0] - 0.2).abs() < 0.5 && (p[1] - 0.2).abs() < 0.5
-            });
+        let far = shell.links.iter().filter(|link| link.failed).all(|link| {
+            let p = shell.positions[link.a];
+            (p[0] - 0.2).abs() < 0.5 && (p[1] - 0.2).abs() < 0.5
+        });
         assert!(far, "links outside the patch failed");
     }
 
@@ -1340,7 +1363,8 @@ mod tests {
             "the uniform flow did not carry the shell: drift {drift}"
         );
         assert!(
-            drifter.positions
+            drifter
+                .positions
                 .iter()
                 .all(|point| point.iter().all(|value| value.is_finite())),
             "the advected shell left the reals"
@@ -1360,8 +1384,14 @@ mod tests {
             still_report = still.step(dt, gravity);
             flowed_report = flowed.step_with_flow(dt, gravity, &empty);
         }
-        assert_eq!(flowed.positions, still.positions, "empty field moved a sample");
-        assert_eq!(flowed.previous, still.previous, "empty field changed the clocks");
+        assert_eq!(
+            flowed.positions, still.positions,
+            "empty field moved a sample"
+        );
+        assert_eq!(
+            flowed.previous, still.previous,
+            "empty field changed the clocks"
+        );
         assert_eq!(flowed_report, still_report, "empty field changed the solve");
     }
 

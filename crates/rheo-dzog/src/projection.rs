@@ -8,10 +8,10 @@
 
 use rheo_algebra::FieldFrame;
 
-use crate::bulk::{BulkBody, BulkGrid, step as bulk_step};
+use crate::bulk::{step as bulk_step, BulkBody, BulkGrid};
 use crate::flow::VelocityField;
-use crate::provenance::Origin;
 use crate::projectile::ProjectileSection;
+use crate::provenance::Origin;
 use crate::shell::Shell;
 
 /// One support sampling: `0` is blocked (wall), non-zero is free. This is the
@@ -59,8 +59,8 @@ impl FieldSupport {
         {
             return true;
         }
-        let index = (cell[2] as usize * self.dims[1] + cell[1] as usize) * self.dims[0]
-            + cell[0] as usize;
+        let index =
+            (cell[2] as usize * self.dims[1] + cell[1] as usize) * self.dims[0] + cell[0] as usize;
         self.cells.get(index).is_none_or(|value| *value == 0)
     }
 
@@ -83,11 +83,7 @@ impl SimClock {
         if !dt.is_finite() || dt <= 0.0 {
             return Err("clock dt must be positive and finite".into());
         }
-        Ok(Self {
-            frame,
-            dt,
-            step: 0,
-        })
+        Ok(Self { frame, dt, step: 0 })
     }
 
     pub fn advance(&mut self) -> f32 {
@@ -239,15 +235,15 @@ impl FieldProjections {
                     bulk_step(grid, bodies.as_mut_slice(), support, gravity, dt);
                 }
                 Projection::Shell(shell) => {
-                    // One projection step: flow + solver; support is the
-                    // section's own boundary (the cloth is free).
-                    let report = shell.step_in_field(dt, gravity, flow, None);
+                    // One projection step: flow + solver + the one support.
+                    // A torn component lands on the same boundary as every
+                    // other projection; there is no debris-only floor.
+                    let report = shell.step_in_field(dt, gravity, flow, Some(support));
                     self.solver.steps += 1;
                     self.solver.sweeps += u64::from(report.sweeps);
                     self.solver.max_sweeps = self.solver.max_sweeps.max(report.sweeps);
                     self.solver.residual_sum += f64::from(report.residual);
-                    self.solver.structural_residual_sum +=
-                        f64::from(report.structural_residual);
+                    self.solver.structural_residual_sum += f64::from(report.structural_residual);
                     self.solver.shear_residual_sum += f64::from(report.shear_residual);
                     self.solver.max_residual = self.solver.max_residual.max(report.residual);
                     if report.sweeps >= shell.iterations as u32 {
@@ -350,7 +346,8 @@ impl FieldProjections {
             match projection {
                 Projection::Bulk { bodies, grid } => {
                     if grid.dims != support.dims
-                        || (0..3).any(|axis| (grid.origin[axis] - support.origin[axis]).abs() > 1.0e-6)
+                        || (0..3)
+                            .any(|axis| (grid.origin[axis] - support.origin[axis]).abs() > 1.0e-6)
                         || (grid.cell - support.cell).abs() > 1.0e-6
                     {
                         issues.push(format!(
@@ -520,7 +517,10 @@ mod tests {
         assert_eq!(audit.projections.len(), 3);
         assert_eq!(audit.clock_step, 4);
         assert!(audit.inferred > 0);
-        assert!(audit.projections.iter().all(|report| report.origin == Origin::Inferred));
+        assert!(audit
+            .projections
+            .iter()
+            .all(|report| report.origin == Origin::Inferred));
         assert_eq!(audit.support, [32, 32, 32]);
     }
 
@@ -531,7 +531,10 @@ mod tests {
             grid.cell *= 2.0;
         }
         let issues = projections.audit().expect_err("a private grid");
-        assert!(issues.iter().any(|issue| issue.contains("one support")), "{issues:?}");
+        assert!(
+            issues.iter().any(|issue| issue.contains("one support")),
+            "{issues:?}"
+        );
     }
 
     #[test]
@@ -541,7 +544,10 @@ mod tests {
             section.mode.accumulator = section.mode.config.dt;
         }
         let issues = projections.audit().expect_err("a step backlog");
-        assert!(issues.iter().any(|issue| issue.contains("backlog")), "{issues:?}");
+        assert!(
+            issues.iter().any(|issue| issue.contains("backlog")),
+            "{issues:?}"
+        );
     }
 
     #[test]
@@ -559,7 +565,9 @@ mod tests {
         assert_eq!(projections.clock.step, 4);
         let reports = projections.reports();
         assert_eq!(reports.len(), 2);
-        assert!(reports.iter().all(|report| report.origin == Origin::Inferred));
+        assert!(reports
+            .iter()
+            .all(|report| report.origin == Origin::Inferred));
         assert!(reports.iter().all(|report| report.samples > 0));
     }
 

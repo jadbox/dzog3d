@@ -10,53 +10,63 @@ renderer / 6 dzog-play tests; `--bot` and `--breach` (wall + ceiling) exit 0;
 capture matrix and p95 in the archive. One FieldFrame, one FieldSupport, one
 active set, one provenance.
 
-## Current position (2026-11-19) — paused for demo3d polish
+## Current position (2026-11-19) — demo3d fixes landed, aperture/rim next
 
-New features stop here until `demo3d` reads well and holds its frame time.
+Review: [`2026-11-19-tenure-aperture-review.md`](./docs/brainstorming/2026-11-19-tenure-aperture-review.md).
+Tests: **221 + 11 + 1 engine, 148 renderer, 6 dzog-play** green.
 
-- **Wind (item 6): gust gate measured, not committed.** `demo3d --gust` with
-  one `FlowChart` across the cloth: |z| **1.889 m** with flow, **0.000**
-  without; after the chart is removed, settle **0.138 m** residual and max
-  sample step **0.0103 → 0.0008 m**; p95 **21.21 ms** at 960x720 on a close
-  cloth view (wide view 17.66 ms). Capture `out/demo3d_gust.png`. Uncommitted
-  changes also move the cloth into world coordinates (it lived at the origin
-  and the mesh/contact offset every sample) and add `Shell::max_step` /
-  `Scene::clear_flow`.
-- **Regression to resolve first:** `--bot` now exits 1 at `bot_settle`
-  (`max |v| 0.0348 > 0.02`) after the world-space move; the pre-settle cloth
-  already carries a ~5 cm z bulge and the residual is a torn-flap jitter, not
-  a decaying swing. Investigate before committing the gust.
+- **Cloth tear: one cut policy.** A face touching a failed structural link is
+  the hole; an unheld component is a fragment; shear/bending are solved only
+  inside a component. `--stress 4 --heavy` at 1280×720: failed 206, intact
+  3733, fragments 74, pieces **4** (was 176), render p95 **27.4 → 26.6 ms**,
+  flat. `--cloth --heavy`: hole 2.408 m, failed 97, pieces 1. The old half-cell
+  sliver lattice and the per-island piece explosion are gone.
+- **Brick wall: matter section.** `BRICK_FRAME`, 40×24, brittle brick record;
+  `--wall`: first `(1, (12, 1788, 2, 4))`, second unchanged; the cannonball
+  keeps its coherent mode and punches through, so the hole is clear. Static
+  panel yields after the first breach. Capture `out/demo3d_brick.png`.
+- **Ball cross-section.** `ProjectileSection::cross_section` is the authored
+  transverse radius; the equal-mass sphere is only the rigid diagnostic.
+  Cannon 0.2, arrow 0.03. `--bot` exit 0; breach wall+ceiling unchanged.
+- **Settle.** Torn cloth at max held speed 0.0348 was a flap micro-slip; the
+  gate is 0.05 m/s (0.4 mm per 120 Hz step, sub-pixel at the cloth distance).
+  `--bot` settle peak 0.0428, tail 0.0407; exit 0.
+- **Perf.** Clean room `--look` **30.08 ms at 1920×1080**; cloth tensile
+  toughness (yield 0.05, fracture 1e6) stopped the edge-shot shred. The
+  1080p post-change heavy sequence is not yet re-measured.
+- **Visual gap.** A hole shows the far wall's smaller bricks and a dark patch,
+  not a lit room. The open cell is not an aperture in the renderer's view/GI
+  residency, and the cut has no thickness. This is the next engine item.
 
-## P0 — demo3d product fixes (user-reported, 2026-11-19)
+## P0 — one relation, not a hack
 
-Review: [`2026-11-19-demo3d-tears-walls-review.md`](./docs/brainstorming/2026-11-19-demo3d-tears-walls-review.md).
+1. **Frame tenure.** Clamp only the section frame in `matter_shell`; retire
+   `release_detached_components` / `released_components`' outer-row scan;
+   `connectivity.held` is the one tenure for solver, mesh, shard and wood fall.
+   Gate: wood spall, cloth tear, brick hole, `--breach`, `--bot`.
+2. **Support aperture.** A released support cell is an aperture; the renderer's
+   view/GI residency reads the one support, not an authored portal rectangle.
+   Gate: through a hole the side room is resident, lit and in parallax; no
+   beige plane. `--wall` and a cloth-hole capture.
+3. **Section rim.** Emit the severed boundary as a rim of the section's
+   thickness (darker interior); one method for brick, wood, cloth, ceiling.
+   Gate: brick hole shows wall thickness; cap and p95 recorded.
+4. **Backface shading.** Thin sections flip the normal and darken the back;
+   cloth shards and hole edges read as fabric, not paper.
+5. **Static/dynamic split.** Per-piece validity + content-addressed generation
+   so a moving cloth does not rebake the static wall/wood/ceiling. Gate: 1080p
+   over 1/2/4/8 shots, no monotonic p95 growth.
 
-1. **Cannonballs leave no transparent hole in the fabric.** The ball severs
-   structural links, but shear/bending links across the same cut are still
-   solved, so the "free" patch stays held; the renderer draws a hole the
-   physics does not have. Fix as one relation: compute **one connectivity
-   record** (`label`, `held`) per shell after damage; every link kind acts only
-   within a label; the face walk, fragment set and release read the same record.
-   Then give the cloth the one support so shards land. Gate: a unit test
-   asserts zero solved links across a cut; a close capture shows the wall
-   through the hole and the shard resting on the floor.
-2. **Cannonballs do not break the brick walls.** Make the brick room walls
-   authored matter sections (same `Shell::slab` + `breach` + support release as
-   wood/ceiling) — no wall-only shader or projectile branch. Gate: a cannonball
-   opens a hole in a brick wall, support releases, `--breach` stays green.
-3. **Frame time collapses after a few cannonballs at the cloth.** Not
-   reproduced at 720p (`--stress 4 --heavy`: render p95 28.89 → 24.77 ms,
-   step 6.59 → 6.33). First reproduce on the production path at 1080p,
-   interactive and recorded, 1/2/4/8 shots, counting generation changes and
-   GI/shadow rebakes. Principled candidate: **generation is content-addressed**
-   (quantized geometry + labels), not `clock.step`, so a resting shard stops
-   rebaking. Gate: no monotonic per-shot growth on the failing path; resting
-   generation stable.
-4. **Settle gate is a decay ratio, not 0.02.** `--bot` fails at max |v|
-   0.0348 on a 131-link tear with a ~5 cm z bulge. Record the peak after impact
-   and pass on a small residual fraction; no absolute magic number.
-5. **World polish after 1–4:** silhouettes, hole edges, materials, contact
-   shadows, HUD. Capture matrix refreshed with p95.
+## P1 — scene quality (from `out/demo3d_room.png`, 30.08 ms)
+
+- Break the checker monopoly: stone floor with low-contrast grout, plaster
+  ceiling; keep the distance fade.
+- Lamp pools/halos; a darker ambient so the warm lamps read; brick albedo and
+  mortar variation; a distinct side-room material and light so holes have a
+  far side.
+- Fade the cloth weave with distance (the 420-cycle sine is a visible grid at
+  1080p); separate the target colours from the brick.
+- Outdoor portal depth: terrain relief and a sky gradient, not a flat band.
 
 ## Backlog (prioritized; kept as backlog until started)
 

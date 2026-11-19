@@ -137,6 +137,10 @@ pub struct ProjectileSection {
     pub velocity: [f32; 3],
     /// Slab thickness of the 2D axial mode in world units.
     pub thickness: f32,
+    /// Transverse cross-section in world units: the contact and presentation
+    /// radius. The equal-mass sphere is the rigid limit's diagnostic, not the
+    /// section's shape.
+    pub cross_section: f32,
     /// World length per mode length unit and world time per mode time unit.
     pub length_scale: f32,
     pub time_scale: f32,
@@ -164,6 +168,7 @@ impl ProjectileSection {
             position,
             velocity: [velocity, 0.0, 0.0],
             thickness,
+            cross_section: 0.0,
             length_scale,
             time_scale,
             target: itarget,
@@ -172,7 +177,17 @@ impl ProjectileSection {
         };
         // Seed the mode with the section's physical velocity.
         section.mode.boost(velocity / (length_scale / time_scale));
+        // Default cross-section: the equal-mass sphere. An authored section
+        // may state its transverse shape independently of its mass.
+        section.cross_section = section.rigid_radius();
         section
+    }
+
+    /// State the section's transverse cross-section (contact and
+    /// presentation), independent of the coherent mass.
+    pub fn with_cross_section(mut self, radius: f32) -> Self {
+        self.cross_section = radius.max(1.0e-4);
+        self
     }
 
     /// Coherent mass from the field: density * norm * slab thickness.
@@ -190,8 +205,7 @@ impl ProjectileSection {
     /// Presentation radius of the equal-mass sphere (not the limit's premise).
     pub fn rigid_radius(&self) -> f32 {
         let mass = self.rigid_limit_mass().max(1.0e-9);
-        (mass / (self.material.density.max(1.0e-6) * (4.0 / 3.0) * std::f32::consts::PI))
-            .cbrt()
+        (mass / (self.material.density.max(1.0e-6) * (4.0 / 3.0) * std::f32::consts::PI)).cbrt()
     }
 
     pub fn momentum(&self) -> f32 {
@@ -211,7 +225,11 @@ impl ProjectileSection {
 
     /// Advance on the one clock. The projectile reads the same support as the
     /// bulk and shell: a blocked cell is a boundary, and the section embeds.
-    pub fn step(&mut self, clock_dt: f32, support: &crate::projection::FieldSupport) -> Result<(), String> {
+    pub fn step(
+        &mut self,
+        clock_dt: f32,
+        support: &crate::projection::FieldSupport,
+    ) -> Result<(), String> {
         self.mode.advance(clock_dt)?;
         if self.embedded {
             return Ok(());
@@ -250,9 +268,8 @@ impl ProjectileSection {
         let target_before = self.target.velocity[0];
         self.velocity[0] -= impulse / m1;
         self.target.velocity[0] += impulse / m2;
-        let energy_loss = 0.5 * (1.0 - restitution * restitution)
-            * (m1 * m2 / (m1 + m2))
-            * relative * relative;
+        let energy_loss =
+            0.5 * (1.0 - restitution * restitution) * (m1 * m2 / (m1 + m2)) * relative * relative;
         ContactOutcome {
             impulse,
             projectile_before,
@@ -366,7 +383,8 @@ mod tests {
                 ..MaterialSection::default()
             },
         };
-        let mut soft = ProjectileSection::new(material(), mode.clone(), [0.0; 3], 10.0, 0.01, target(0.1));
+        let mut soft =
+            ProjectileSection::new(material(), mode.clone(), [0.0; 3], 10.0, 0.01, target(0.1));
         let mut hard = ProjectileSection::new(material(), mode, [0.0; 3], 10.0, 0.01, target(1.0));
         let soft_impulse = soft.impulse().impulse;
         let hard_impulse = hard.impulse().impulse;
