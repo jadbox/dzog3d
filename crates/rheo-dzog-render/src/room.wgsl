@@ -282,6 +282,9 @@ const MIN_LIGHT_RADIUS: f32 = 0.05;
 const SHADOW_EPSILON: f32 = 0.05;
 const SURFACE_EPSILON: f32 = 0.02;
 const GLASS_EPSILON: f32 = 0.01;
+/// The smaller Fresnel lobe below this energy is a display-invisible trace.
+/// It is an energy threshold, not a material or object switch.
+const GLASS_LOBE_CUTOFF: f32 = 0.08;
 const MIN_MARCH_STEP: f32 = 0.01;
 const MAX_GLASS_BOUNCES: u32 = 3;
 const SPHERE_MARCH_STEPS: u32 = 24;
@@ -1997,6 +2000,27 @@ fn rough_normal(p: vec3<f32>, roughness: f32, n: vec3<f32>, salt: f32) -> vec3<f
 /// Observed dielectric propagation: entry refraction, thin-section exit,
 /// absorption along the path, and an environment trace. The material fields are
 /// the shared SyntheticMaterial/MaterialSection record.
+/// The transmitted radiance past a thin section's exit point.
+fn thin_transmitted(exit_p: vec3<f32>, exit_dir: vec3<f32>) -> vec3<f32> {
+    let out_hit = trace(exit_p + exit_dir * SURFACE_EPSILON, exit_dir);
+    var value = background_radiance(exit_dir);
+    if (out_hit.valid) {
+        value = surface_linear(out_hit);
+    }
+    return value;
+}
+
+/// The reflected radiance at a dielectric boundary.
+fn dielectric_reflected(origin: vec3<f32>, normal: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
+    let reflected_dir = reflect(dir, normal);
+    let reflected_hit = trace(origin + normal * SURFACE_EPSILON, reflected_dir);
+    var value = background_radiance(reflected_dir);
+    if (reflected_hit.valid) {
+        value = surface_linear(reflected_hit);
+    }
+    return value;
+}
+
 fn observed_glass(hit: Hit, dir: vec3<f32>) -> GlassResult {
     var result = GlassResult(false, vec3<f32>(0.0));
     let slot = material_slot(hit.synth);
@@ -2033,22 +2057,19 @@ fn observed_glass(hit: Hit, dir: vec3<f32>) -> GlassResult {
         let exit_dir = refract_dir(inside, exit_normal, ior);
         if (dot(exit_dir, exit_dir) > 0.5) {
             let absorb = exp(-absorption * density * path);
-            let out_hit = trace(exit_p + exit_dir * SURFACE_EPSILON, exit_dir);
-            var transmitted = background_radiance(exit_dir);
-            if (out_hit.valid) {
-                transmitted = surface_linear(out_hit);
-            }
-            let reflected_dir = reflect(dir, normal);
-            let reflected_hit = trace(hit.p + normal * SURFACE_EPSILON, reflected_dir);
-            var reflected = background_radiance(reflected_dir);
-            if (reflected_hit.valid) {
-                reflected = surface_linear(reflected_hit);
-            }
             let cosv = clamp(dot(-dir, normal), 0.0, 1.0);
             let fresnel = fresnel_dielectric(cosv, 1.0, ior);
+            let transmitted_lobe = 1.0 - fresnel;
+            if (transmitted_lobe <= GLASS_LOBE_CUTOFF) {
+                return GlassResult(true, dielectric_reflected(hit.p, normal, dir));
+            }
+            if (fresnel <= GLASS_LOBE_CUTOFF) {
+                return GlassResult(true, thin_transmitted(exit_p, exit_dir) * absorb);
+            }
             return GlassResult(
                 true,
-                transmitted * absorb * (1.0 - fresnel) + reflected * fresnel,
+                thin_transmitted(exit_p, exit_dir) * absorb * transmitted_lobe
+                    + dielectric_reflected(hit.p, normal, dir) * fresnel,
             );
         }
         return result;

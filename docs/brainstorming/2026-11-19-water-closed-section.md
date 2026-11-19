@@ -157,11 +157,14 @@ change, and it must not break the wood's support contact.
   field index and scatter bounds in +z by 12 m (`OUTDOOR_PAGE_DEPTH`); the
   waterfall opts in, the certified scenes leave it off. The fall chart is
   re-authored with the sun source bit, density 0.55 and a calibrated sun
-  in-scatter gain. A/B rose from **0.50 to **1.32** and the capture shows a
-  white veil at the fall. The GI boundary is not yet part of the page, and the
-  loaded-machine p95 is **21.96 ms** (off 14.36; the 1080p budget test also
-  flaked under concurrent load and passed alone). The page is a working first
-  slice, not certified.
+  in-scatter gain. The page on/off A/B is **1.32** and the capture shows a
+  white veil, but the like-for-like water A/B (page fixed) is **0.34**: most of
+  the 1.32 is the terrace haze, not the local fall. The lobe gate is landed
+  (the fall's 2% reflection trace is skipped). With the page fixed, p95 is
+  **21.77 ms** (off 18.09); the room chart-GI baseline alone is 18.09 at
+  960x720. Turning chart GI off passes p95 16.45 but removes the mist; that is
+  an empty metric, rejected. The GI boundary is not part of the page yet. The
+  page is a working first slice, not certified.
 - **Gust** is in progress in the working tree (not committed here).
 - The water's remaining work is precise: an **outdoor field page** (index, GI
   boundary, scatter) for the fall/pool, then the chart and the scenic A/B. No

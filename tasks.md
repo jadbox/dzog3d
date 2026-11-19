@@ -104,10 +104,14 @@ process channel, then prove it with the elements in demo3d, then content.
    **Page first slice:** `RoomOptions.outdoor_page` extends the field index and
    scatter bounds 12 m into the terrace; the certified scenes leave it off. The
    fall chart (sun bit, density 0.55) plus a calibrated sun in-scatter gain
-   lifts water A/B from **0.50 to 1.32**; the capture shows a white veil at the
-   fall. Loaded-machine p95 **21.96 ms** (off 14.36): still over. The GI
-   boundary is not yet in the page. Next: Fresnel lobe gating / page perf and a
-   quiet-window p95; then caustics on the pool and a lit cliff backdrop. No
+   shows a white veil. **Lobe gate landed:** the fall's 2% reflection trace is
+   skipped. The page on/off A/B is **1.32**, but that is mostly the terrace
+   haze; the **like-for-like water A/B is 0.34**. With the page fixed for both
+   sides: p95 **21.77 ms** (off **18.09**); the room chart-GI baseline alone is
+   18.09 at 960x720, above 16.7. Turning chart GI off passes p95 **16.45** but
+   removes the mist (A/B 0.46/page-off); rejected as an empty metric. The GI
+   boundary is not yet in the page. Next: the page's GI boundary and a room/chart
+   GI perf decision; then caustics on the pool and a lit cliff backdrop. No
    scrolling normal maps, no billboard spray, no water-only shader.
 4. **One shell step / active set (P0) — landed.** `Shell::step_in_field(dt,
    gravity, flow, support)` is the one call for flow + solver + support; the
