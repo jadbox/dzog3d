@@ -101,6 +101,21 @@ of the stage, not a side note.
   fixture proves three slots, so seeing multiple by eye needs a scene with
   three strong side lights.
 
+### QA capture matrix (2026-11-18, fresh)
+
+- demo3d: `--bot` exit 0 (cloth hit 1 / holes 131; wood 2, cannon 1, tear
+  10/2; prov 0); `--wood` 36.64 ms 1080p, pieces 3, y 0.187..0.287;
+  `--cloth` hole 0.671/140 (`out/297...`); `--cloth --heavy` hole 0.820/188
+  (`out/demo3d_cloth_heavy.png`, `out/303_demo3d_cloth_heavy.mp4`); `--banner`
+  hole 2.331/146 (`out/298...`); `--outdoor` 17.81 ms; `--split` 2 views,
+  residency 8/8, p95 38.10 ms for 2.07 Mpx; `--pyramid` four phases
+  (`out/pyramid_0..3.png`).
+- breakout: capture 11.83 ms (`out/breakout_check.png`); record 32.35 ms with
+  encoding (`out/304_breakout.mp4`).
+- Review: trail now tapers; the block band is the lowest row's undersides +
+  wall (material fill reverted to protect the GI A/B); ceiling banding remains
+  at mid-distance; pendant still small; cannon hole is a ragged 0.82 m tear.
+
 ### QA and fixes to schedule
 
 - **QA review: demo3d and breakout with new screenshots (final gate).** Capture

@@ -414,6 +414,8 @@ fn run_cloth(banner: bool, heavy: bool) -> Result<(), String> {
     std::fs::create_dir_all("out").map_err(|error| format!("out dir: {error}"))?;
     let png = if banner {
         "out/demo3d_banner.png"
+    } else if heavy {
+        "out/demo3d_cloth_heavy.png"
     } else {
         "out/demo3d_cloth.png"
     };
@@ -421,6 +423,8 @@ fn run_cloth(banner: bool, heavy: bool) -> Result<(), String> {
         .map_err(|error| format!("png: {error}"))?;
     let output = if banner {
         "out/298_demo3d_banner_tear.mp4"
+    } else if heavy {
+        "out/303_demo3d_cloth_heavy.mp4"
     } else {
         "out/297_demo3d_cloth_tear.mp4"
     };
