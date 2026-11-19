@@ -156,7 +156,19 @@ implementation stops for a redesign.
   88.35 ms), rigid fragments (falsifier in `accepted-limits`), terrain LOD,
   four shadow slots. The final QA verdict stands for those.
 
-### Final QA verdict (2026-11-18)### Final QA verdict (2026-11-18)
+### QA capture matrix (final, ceiling included, 2026-11-19)
+
+- `--breach`: wall second shot hits 1; **ceiling hit 1, 51 failed links**;
+  debris y 0.200..0.274; exit 0.
+- `--bot`: exit 0; wood 2, cannon 1, tear 10/2; **the ceiling's z-fighting
+  patch is gone** (slab lowered to 4.94 below the room ceiling).
+- `--wood`: pieces 3, p95 38.92 ms close-up. `--cloth`: 0.671/140.
+  `--cloth --heavy`: 0.820/188, p95 32.05 (section 7.91).
+  `--banner`: 2.331/146. `--outdoor`: 17.78 ms. `--split`: sections 9/9,
+  p95 38.13 for 2.07 Mpx. `--pyramid`: 4 phases.
+- Breakout: 16.87 ms capture, `out/breakout_check.png`.
+
+### Final QA verdict (2026-11-18)### Final QA verdict (2026-11-18)### Final QA verdict (2026-11-18)
 
 **Certified as tech demos at 720p/1080p, with the named limits.** The pair
 now has: a passing bot (exit 0), a passing breach (second shot through the

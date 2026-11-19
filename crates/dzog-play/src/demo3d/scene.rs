@@ -38,8 +38,8 @@ pub const WOOD_MAX: [f32; 3] = [-0.5, 3.8, 19.5];
 pub const WOOD_CENTER: [f32; 3] = [-2.5, 2.4, 19.5];
 
 /// A ceiling matter patch: the same slab as the wall, framed in XZ.
-pub const CEIL_MIN: [f32; 3] = [-4.0, 5.0, 14.0];
-pub const CEIL_MAX: [f32; 3] = [0.0, 5.0, 16.4];
+pub const CEIL_MIN: [f32; 3] = [-4.0, 4.94, 14.0];
+pub const CEIL_MAX: [f32; 3] = [0.0, 4.94, 16.4];
 pub const ARROW_SPEED: f32 = 26.0;
 /// The heavy alt-fire section: more coherent mass, lower speed.
 pub const CANNON_SPEED: f32 = 17.0;
@@ -933,6 +933,17 @@ impl Scene {
                     }
                 })
             })
+    }
+
+    /// Triangles the ceiling contributes to the one dynamic section.
+    pub fn ceiling_triangles(&self) -> usize {
+        if self.ceiling_material == usize::MAX {
+            return 0;
+        }
+        self.ceiling_mesh(self.ceiling_material)
+            .iter()
+            .map(|piece| piece.triangles.len())
+            .sum()
     }
 
     /// The ceiling's breach: heavy hits and failed links.
@@ -1923,7 +1934,7 @@ fn ceiling_shell() -> Shell {
         let (u, v) = (point[0], point[1]);
         point[0] = CEIL_MIN[0] + u;
         point[1] = CEIL_MIN[1];
-        point[2] = CEIL_MIN[2] + v;
+        point[2] = CEIL_MAX[2] - v;
     }
     ceiling.clamped.fill(true);
     ceiling

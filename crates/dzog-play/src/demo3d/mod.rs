@@ -526,7 +526,8 @@ fn run_cloth(banner: bool, heavy: bool) -> Result<(), String> {
         .as_ref()
         .map(|mesh| mesh.pieces.iter().map(|piece| piece.triangles.len()).sum::<usize>())
         .unwrap_or(0)
-        .saturating_sub(scene.wood_triangles());
+        .saturating_sub(scene.wood_triangles())
+        .saturating_sub(scene.ceiling_triangles());
     // The piece range follows the cut: every intact face (including the
     // boundary sub-triangles at half-cell depth) and every shard is published,
     // so the section and the surface tessellation agree exactly.
