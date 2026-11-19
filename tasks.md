@@ -97,15 +97,17 @@ Tests: **221 + 11 + 1 engine, 148 renderer, 6 dzog-play** green.
    `FieldSupport` is now `0` blocked / `1` free / `2` aperture;
    `set_aperture`/`aperture_cells`/`apertures`; `release_matter_support` marks
    the breach (25 cells in `--wall`), and the projectile sees them free. The
-   one-support unit test passes. **Falsified:** projecting the 1×1×0.2 m
-   cluster as a `RoomScene.portal` darkened the wall around the hole and
-   produced a lit 1 m rectangle — the GI support is too coarse for a 0.4 m
-   breach. Reverted; portals remain the 3 authored ones. Next: a local GI
-   aperture at support resolution, not a sector portal. The side room's far
-   wall is now a dark plain panel (`panels()`), so the hole reads as a dark
-   room with a rim; `--cloth --heavy` passes its coverage check after
-   subtracting the brick section (published 3831 = intact+fragments, hole
-   1.294 m). The beige patch is reduced, not eliminated.
+   one-support unit test passes. **Falsified twice:** (1) the 1×1×0.2 m
+   support-cluster portal darkened the wall and produced a lit 1 m rectangle;
+   (2) a 0.4 m portal from the brick's failed structural links still darkened
+   the wall around the hole and produced a bright local rectangle
+   (`out/demo3d_brick_aperture_falsified.png`). The GI support/probe grid is
+   not an aperture: a sector portal changes the wall's GI/visibility rather
+   than adding a hole. Reverted; `--wall` stays portals 3 / apertures 50, the
+   good capture `out/demo3d_brick.png`, and the cloth hole
+   `out/demo3d_cloth_heavy.png` (hole 1.294 m, published 3831). Next: a
+   GI-probe-level fractional aperture/visibility or a shadow-ray hole, not a
+   portal. The side room's far wall is a dark plain panel; the hole has a rim.
 3. **Section rim — landed.** `Shell::rim_tris_keyed` closes every severed
    structural edge into the section's thickness; `matter_mesh` attaches each
    rim to its component, so a rigid shard carries its cut face. `--wall` shows

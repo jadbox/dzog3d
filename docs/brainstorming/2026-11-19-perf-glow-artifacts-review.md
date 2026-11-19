@@ -122,8 +122,12 @@ honest path; the side-room panel already gives the hole a different far side.
    A/B and p95. The bulb is exposure; the halo is the medium. No bloom/sprite.
 4. **One shard material.** Free cloth shards use the cloth material (landed).
    Rim: two-sided or both windings; close-up capture.
-5. **Aperture next.** Local GI at support resolution, or the side-room light;
-   not a 1 m sector portal.
+5. **Aperture — two falsified portals.** The 1 m support-cluster portal and a
+   0.4 m failed-link portal both darken the wall around the hole and produce a
+   bright rectangle. The GI support/probe grid needs a local fractional
+   aperture/visibility or a shadow-ray hole, not a sector portal. The support
+   apertures remain; `out/demo3d_brick_aperture_falsified.png` is the
+   falsifier.
 
 ## The falsifier
 

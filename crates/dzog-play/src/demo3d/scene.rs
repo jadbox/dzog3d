@@ -2045,101 +2045,47 @@ impl Scene {
         self.flow.charts.push(chart);
     }
 
-    /// Project the one support's aperture cells into the renderer's portal
-    /// list. A hole is a relation, not a second portal authored by hand; the
-    /// support cells are the truth.
+    /// A local aperture at the breach: the failed structural links are the
+    /// hole, not the support release's coarse footprint. The one support's
+    /// aperture cells are the trigger; the hole's own bounds are the portal,
+    /// so the GI leak is the visible cut, not a 1 m room rectangle.
     pub fn aperture_portals(&self) -> Vec<Portal> {
-        let support = &self.projections.support;
-        let cells = support.aperture_cells();
-        if cells.is_empty() {
+        if self.projections.support.apertures() == 0 {
             return Vec::new();
         }
-        let mut seen = std::collections::HashSet::new();
-        let mut portals = Vec::new();
-        for cell in cells {
-            if !seen.insert(cell) {
+        let mut min = [f32::INFINITY; 3];
+        let mut max = [f32::NEG_INFINITY; 3];
+        let mut count = 0usize;
+        for link in &self.brick.links {
+            if !link.failed || link.kind != rheo_dzog::shell::LinkKind::Structural {
                 continue;
             }
-            let mut queue = std::collections::VecDeque::from([cell]);
-            let mut cluster = Vec::new();
-            while let Some(current) = queue.pop_front() {
-                cluster.push(current);
+            for index in [link.a, link.b] {
+                let point = self.brick.positions[index];
                 for axis in 0..3 {
-                    for delta in [-1i32, 1] {
-                        let mut neighbor = current;
-                        let value = neighbor[axis] as i32 + delta;
-                        if value < 0 {
-                            continue;
-                        }
-                        neighbor[axis] = value as usize;
-                        if support.is_aperture(neighbor) && seen.insert(neighbor) {
-                            queue.push_back(neighbor);
-                        }
-                    }
+                    min[axis] = min[axis].min(point[axis]);
+                    max[axis] = max[axis].max(point[axis]);
                 }
-            }
-            if cluster.is_empty() {
-                continue;
-            }
-            let mut min = cluster[0];
-            let mut max = cluster[0];
-            let mut blocked = [0usize; 3];
-            let mut extent = [0usize; 3];
-            for cell in &cluster {
-                for axis in 0..3 {
-                    min[axis] = min[axis].min(cell[axis]);
-                    max[axis] = max[axis].max(cell[axis]);
-                    for delta in [-1i32, 1] {
-                        let value = cell[axis] as i32 + delta;
-                        if value < 0 {
-                            continue;
-                        }
-                        let mut neighbor = *cell;
-                        neighbor[axis] = value as usize;
-                        if !support.is_aperture(neighbor) && support.blocked([
-                            neighbor[0] as i32,
-                            neighbor[1] as i32,
-                            neighbor[2] as i32,
-                        ]) {
-                            blocked[axis] += 1;
-                        }
-                    }
-                }
-            }
-            for axis in 0..3 {
-                extent[axis] = max[axis] - min[axis];
-            }
-            let normal = (0..3)
-                .min_by_key(|axis| (extent[*axis], blocked[*axis]))
-                .unwrap_or(2);
-            let mut portal_min = [0.0f32; 3];
-            let mut portal_max = [0.0f32; 3];
-            for axis in 0..3 {
-                portal_min[axis] = support.origin[axis] + min[axis] as f32 * support.cell;
-                portal_max[axis] =
-                    support.origin[axis] + (max[axis] + 1) as f32 * support.cell;
-            }
-            let _ = normal;
-            let axis = match normal {
-                0 => PortalAxis::X,
-                1 => PortalAxis::Y,
-                _ => PortalAxis::Z,
-            };
-            portals.push(Portal {
-                min: portal_min,
-                max: portal_max,
-                openness: 1.0,
-                axis,
-            });
-            if portals.len() >= 5 {
-                break;
+                count += 1;
             }
         }
-        portals
+        if count == 0 {
+            return Vec::new();
+        }
+        min[0] = min[0].max(BRICK_MIN[0]);
+        min[1] = min[1].max(BRICK_MIN[1]);
+        max[0] = max[0].min(BRICK_MAX[0]);
+        max[1] = max[1].min(BRICK_MAX[1]);
+        vec![Portal {
+            min: [min[0] - 0.02, min[1] - 0.02, BRICK_MIN[2] - 0.02],
+            max: [max[0] + 0.02, max[1] + 0.02, BRICK_MIN[2] + 0.02],
+            openness: 1.0,
+            axis: PortalAxis::Z,
+        }]
     }
 
     /// The demo's quality tier: fewer GI bounces, no chart GI refinement and
-    /// no candle shadow strata. The room's direct light and lamp halos stay.
+    /// no candle shadow strata. The direct field and lamp halos stay.
     pub fn set_performance(&mut self) {
         self.performance = true;
     }
