@@ -1454,9 +1454,17 @@ stalls (5).
   thickness)` landed with two gates: `a_slab_is_free_and_keeps_its_thickness`
   and `a_slab_tears_into_pieces_with_the_same_faces_as_the_cloth` (a clean cut
   gives 2 components and the piece ranges cover the intact tessellation).
-  **Unused by demo3d yet.** The substitution needs `Shell::step_on_support`
-  (released components fall and collide with the one `FieldSupport`), then
-  `matter` can be deleted. See *Next stage plan* above for the gates.
+  **Substituted.** demo3d's `matter` is now a clamped `Shell::slab`
+  (`wood_shell`, 24x20, thickness 0.15, translated to the panel); pieces come
+  from `piece_tris`, the projectile calls `contact_strain` with its patch
+  strain, and each step runs `release_detached_components` +
+  `step_on_support`. `MatterPanel`/`DebrisBody` are deleted.
+  Evidence: `--bot` wood hits 2, cannon 1, **pieces 3, debris 10**, prov
+  mismatch 0; `--audit` wood sections **10**, pieces **7**, p95 **19.53 ms**
+  at 720p; `--wood` p95 **35.89 ms** at 1080p. **Remaining:** the released
+  component is still pinned by the wall's blocked cells (reported y 2.4..2.6,
+  it does not visibly fall), `dent` is 0 by construction on a clamped wall,
+  and the 1080p wood gate is over its earlier 26-31 ms band.
 
 - **Cloth slowdown (a) measured.** `demo3d --stress 6`: step max 9.85/6.25/
   5.55/5.26/6.46/7.65 ms and prepare 12.88/1.11/1.14/1.34/1.22/1.31 ms as
