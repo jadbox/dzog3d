@@ -625,6 +625,23 @@ fn run_cloth(banner: bool) -> Result<(), String> {
         p95 - room_p95,
         label = if banner { "banner" } else { "cloth" }
     );
+    // Cloth-filling camera: the bench above frames the room, which understates
+    // the section's screen-space cost. Same frame, camera at the sheet.
+    scene.camera.position = [2.75, 2.7, 16.8];
+    scene.aim([2.75, 2.7, 19.2]);
+    let (cloth_room, cloth_frame) = scene.prepare_room()?;
+    let cloth_fill = measure(
+        &mut renderer,
+        &cloth_room,
+        &cloth_frame.field,
+        &device,
+        &queue,
+        &view,
+    )?;
+    println!(
+        "{label}-filling p95 {cloth_fill:.2} ms {bench_width}x{bench_height} (camera at the sheet)",
+        label = if banner { "banner" } else { "cloth" }
+    );
     Ok(())
 }
 

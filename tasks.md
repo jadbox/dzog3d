@@ -854,8 +854,11 @@ projection, not a free label.
   line (~3 extra triangles per boundary face, far under the 8,192 cap); not
   implemented or measured yet. Contact is CFL-bounded to half a
   link per step and its footprint is the support cell, so a projectile thinner
-  than the quadrature still couples. Open: product p95 for a cloth-filling
-  camera (the 1080p bench frames the room).
+  than the quadrature still couples. **Cloth-filling p95 measured:**
+  `demo3d --cloth` now ends with the same 1080p bench from a
+  camera 2.4 m off the sheet: **32.12 ms** (the room-framed bench is
+  26.19 ms, room only 25.74); the sheet's screen-space share is real,
+  and closing it is the same fog/shading headroom the U-item records.
 
 #### P4 — ProjectileSection: coherent mode, rigid limit, two-way contact
 
