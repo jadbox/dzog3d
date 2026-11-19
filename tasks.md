@@ -1221,6 +1221,42 @@ projection, not a free label.
 
 ## 2b. Backlog (user-requested, near term)
 
+### Next stage plan (2026-11-18)
+
+Order is deliberate: delete the second body model first, then unify the contact,
+then the support query, then shadows, then the frame path. Each stage ends with
+a gate; no feature is added to the wood model before stage 1.
+
+1. **Thick-shell wood (deletes `MatterPanel`/`DebrisBody`).** `matter` becomes
+   a `Shell::slab` with every sample clamped to the wall; `pieces` come from
+   `piece_tris` exactly like `cloth_mesh`; the wood report (`pieces`, `debris`,
+   `dent`) reads components and failed links. Enabling capability: a detached
+   component must stop being held by the wall and fall, and its samples must
+   collide with the one `FieldSupport` — `Shell::step_on_support` (not yet
+   written). Gate: cannon-vs-arrow fixture, `--wood`, `--bot`, `--audit`;
+   no wood-specific constant.
+2. **One contact relation.** `contact_section(section, patch, dt)` replaces
+   `shaft` + `patch_radius`: footprint = the section's area, transfer =
+   momentum, strain opens the hole over the contact's duration. Restore the
+   CFL bound on the transport. Gate: equal-momentum dart vs ball produce
+   different footprints; the hole area scales with section momentum.
+3. **Fragment contact through the support.** Fragments are components, not
+   bodies; floor/wall/neighbour contact uses `FieldSupport` +
+   `contact_capsule`. Delete the AABB pass. Gate: fragments settle without
+   overlap, nothing sinks, a wall-resting fragment reads a blocked cell.
+4. **Shadow strata.** Cost a light-indexed visibility channel first; if it
+   fits, two lights give the pyramid two shadows. Gate: two distinct shadows,
+   p95 recorded. If it does not fit, record the priced limit.
+5. **Interactive slowdown.** Instrument steps / upload / render per frame and
+   shoot the cloth 8 times. The solve is already known flat (`--stress 6`:
+   step 5–10 ms, prepare 1.3 ms as pieces 3→11). Gate: no frame over 33 ms
+   attributable to a growing term.
+
+Falsifiers: any wood-specific constant (stage 1); hole not scaling with section
+momentum (2); wall-resting fragment not reading support (3); second shadow over
+budget without a recorded price (4); all three frame terms flat while the game
+stalls (5).
+
 - **Cannonball alt-fire.** **Implemented through the one path:** a second
   `ProjectileSection` (`cannon_section`) with density 2400, a 0.02 m slab, a
   24×24 coherent mode, and speed 17 m/s; same `MaterialSection` contact pair,
@@ -1406,12 +1442,12 @@ projection, not a free label.
   (`out/demo3d_bot.png`).
 
 - **Thick-shell wood (in progress).** `Shell::slab(material, grid, extent,
-  thickness)` is the first step: the wood's quadrature is the cloth's, with no
-  clamped row and its own thickness. Test
-  `a_slab_is_free_and_keeps_its_thickness`. Next: drive the wood from this
-  section (delete `MatterPanel`/`DebrisBody`), route fragment/projectile
-  contact through `contact_capsule` with a restored CFL bound, and replace the
-  two radii with one contact relation.
+  thickness)` landed with two gates: `a_slab_is_free_and_keeps_its_thickness`
+  and `a_slab_tears_into_pieces_with_the_same_faces_as_the_cloth` (a clean cut
+  gives 2 components and the piece ranges cover the intact tessellation).
+  **Unused by demo3d yet.** The substitution needs `Shell::step_on_support`
+  (released components fall and collide with the one `FieldSupport`), then
+  `matter` can be deleted. See *Next stage plan* above for the gates.
 
 - **Cloth slowdown (a) measured.** `demo3d --stress 6`: step max 9.85/6.25/
   5.55/5.26/6.46/7.65 ms and prepare 12.88/1.11/1.14/1.34/1.22/1.31 ms as
@@ -1420,6 +1456,13 @@ projection, not a free label.
   per-frame GPU upload/render), not the cloth solve.
 
 ## 3. Recorded losers (standing)
+
+- **Unbounded cloth contact push.** Removing the half-spacing cap widened the
+  cannon's hole but made the arrow's hole the same size (the arrow's section
+  radius clamps to 0.16). Geometry without a CFL bound is not a contact law;
+  the fix is the one contact relation, not a bigger push.
+- **AABB fragment separation.** It stopped overlap but is a second collision
+  world; fragments are shell components and must contact the one support.
 
 Full log: archive `tasks_backup_2026-11-18.md`, U14.7. These are constraints,
 not open tasks.
