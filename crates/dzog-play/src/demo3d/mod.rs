@@ -1546,20 +1546,50 @@ fn run_waterfall() -> Result<(), String> {
         LOCAL_SCATTER_DIMS,
     )?;
     let (width, height) = (960u32, 720u32);
-    let mut last = Vec::new();
-    let mut frame_ms = Vec::new();
-    for index in 0..120 {
-        let start = Instant::now();
+    // The sheet's simulation is independent of the render cadence: settle it
+    // once, then measure the product render, like the audit.
+    let sim_start = Instant::now();
+    for _ in 0..120 {
         scene.step(1.0 / 120.0)?;
-        let (room, frame) = scene.prepare_room()?;
-        renderer.update_with_frame(&queue, &room, &frame.field)?;
-        last = render_image(&device, &queue, &mut renderer, &room, width, height)?;
-        if index >= 10 {
-            frame_ms.push(start.elapsed().as_secs_f64() * 1000.0);
-        }
+    }
+    let sim_ms = sim_start.elapsed().as_secs_f64() * 1000.0 / 120.0;
+    let (room, frame) = scene.prepare_room()?;
+    renderer.update_with_frame(&queue, &room, &frame.field)?;
+    let last = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+    // Render-only p95 on a persistent target: the same measurement the audit
+    // uses, without a per-frame readback.
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("demo3d waterfall timing"),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: renderer.format(),
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    for _ in 0..8 {
+        renderer.render(&device, &queue, &view, width, height, &room)?;
+    }
+    device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .map_err(|error| format!("GPU poll failed: {error}"))?;
+    let mut frame_ms = Vec::with_capacity(60);
+    for _ in 0..60 {
+        let start = Instant::now();
+        renderer.render(&device, &queue, &view, width, height, &room)?;
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|error| format!("GPU poll failed: {error}"))?;
+        frame_ms.push(start.elapsed().as_secs_f64() * 1000.0);
     }
     frame_ms.sort_by(f64::total_cmp);
-    let p95 = frame_ms[(frame_ms.len() * 95 / 100).min(frame_ms.len() - 1)];
+    let p95 = frame_ms[((frame_ms.len() - 1) as f64 * 0.95).round() as usize];
     let path = "out/demo3d_waterfall.png";
     image::save_buffer(path, &last, width, height, image::ColorType::Rgba8)
         .map_err(|error| format!("png: {error}"))?;
@@ -1570,6 +1600,25 @@ fn run_waterfall() -> Result<(), String> {
     let (room, frame) = scene.prepare_room()?;
     renderer.update_with_frame(&queue, &room, &frame.field)?;
     let without = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+    // The same render-only series without the water: the section's marginal
+    // cost, not the room's.
+    for _ in 0..8 {
+        renderer.render(&device, &queue, &view, width, height, &room)?;
+    }
+    device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .map_err(|error| format!("GPU poll failed: {error}"))?;
+    let mut off_ms = Vec::with_capacity(60);
+    for _ in 0..60 {
+        let start = Instant::now();
+        renderer.render(&device, &queue, &view, width, height, &room)?;
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|error| format!("GPU poll failed: {error}"))?;
+        off_ms.push(start.elapsed().as_secs_f64() * 1000.0);
+    }
+    off_ms.sort_by(f64::total_cmp);
+    let p95_off = off_ms[((off_ms.len() - 1) as f64 * 0.95).round() as usize];
     let pixels = (width * height) as f64;
     let mut delta = 0.0f64;
     for (left, right) in with_water.chunks_exact(4).zip(without.chunks_exact(4)) {
@@ -1586,9 +1635,11 @@ fn run_waterfall() -> Result<(), String> {
         image::ColorType::Rgba8,
     );
     println!(
-        "demo3d waterfall: {path} charts {} p95 {:.2} ms A/B mean |d| {:.2} over {} px",
+        "demo3d waterfall: {path} charts {} p95 {:.2} ms off {:.2} ms sim {:.3} ms/step A/B mean |d| {:.2} over {} px",
         scene.flow_charts(),
         p95,
+        p95_off,
+        sim_ms,
         mean,
         (width * height)
     );

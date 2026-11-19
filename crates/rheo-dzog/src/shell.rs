@@ -187,6 +187,23 @@ impl Shell {
         self.integrate(dt, gravity, flow)
     }
 
+    /// The one projection step: the medium flow, gravity, the solver, and the
+    /// one support in a single call. Free and clamped sections use it; the
+    /// caller only chooses the support, never a private integration path.
+    pub fn step_in_field(
+        &mut self,
+        dt: f32,
+        gravity: [f32; 3],
+        flow: &VelocityField,
+        support: Option<&crate::projection::FieldSupport>,
+    ) -> SolverReport {
+        let report = self.step_with_flow(dt, gravity, flow);
+        if let Some(support) = support {
+            self.resolve_support(support);
+        }
+        report
+    }
+
     fn integrate(&mut self, dt: f32, gravity: [f32; 3], flow: &VelocityField) -> SolverReport {
         if dt <= 0.0 {
             return SolverReport::default();

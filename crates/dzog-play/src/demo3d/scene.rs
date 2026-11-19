@@ -1215,7 +1215,12 @@ impl Scene {
             self.projections.step()?;
             self.wood.release_detached_components();
             self.wood
-                .step_on_support(dt, self.projections.gravity, &self.projections.support);
+                .step_in_field(
+                    dt,
+                    self.projections.gravity,
+                    &self.flow,
+                    Some(&self.projections.support),
+                );
             self.step_wood(dt);
             return Ok(());
         };

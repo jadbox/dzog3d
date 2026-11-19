@@ -45,7 +45,11 @@ process channel, then prove it with the elements in demo3d, then content.
    for aeration/mist and the fire volume. Then caustics on the pool and a lit
    cliff backdrop. No scrolling normal maps, no billboard spray, no water-only
    shader. Gate: mist A/B, door-view capture, p95 <= 16.7 ms at 720p.
-4. **One shell step / active set (P0, after the water gate).** `FieldProjections::step`
+4. **One shell step / active set (P0) — in progress.** `Shell::step_in_field(dt,
+   gravity, flow, support)` landed: one call for the medium flow + solver +
+   support. The wood now uses it (`--breach` wall+ceiling pass, `--bot` exit 0,
+   6 tests). **Remaining:** route the ceiling, water fall/pool and cloth
+   through it and into the projection set. Original task: `FieldProjections::step`
    calls `step_with_flow` but not `resolve_support`; the scene steps the wood
    (`step_on_support`) and the water fall by hand. Add
    `Shell::step_in_field(dt, gravity, flow, support)` and move wood, ceiling,
