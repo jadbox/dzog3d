@@ -888,4 +888,25 @@ mod tests {
         assert_eq!(shell.positions.len(), 120);
         assert!(shell.failed_links() == 0);
     }
+
+    #[test]
+    fn a_slab_tears_into_pieces_with_the_same_faces_as_the_cloth() {
+        let mut shell = Shell::slab(cloth(), [24, 20], [4.0, 2.8], 0.15);
+        let cols = shell.cols;
+        for link in &mut shell.links {
+            let (low, high) = (link.a.min(link.b), link.a.max(link.b));
+            if low / cols < 12 && high / cols >= 12 {
+                link.failed = true;
+            }
+        }
+        assert_eq!(shell.components().len(), 2, "the slab cut splits it");
+        let intact = shell.surface_tris().len();
+        let published: usize = shell
+            .piece_tris()
+            .iter()
+            .map(|(triangles, _)| triangles.len())
+            .sum();
+        assert_eq!(published, intact, "the slab's ranges cover its tessellation");
+        assert!(published <= 8192);
+    }
 }
