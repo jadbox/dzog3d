@@ -2507,115 +2507,14 @@ struct DynamicSlot {
     generation: u64,
 }
 
-#[allow(dead_code)]
-struct DynamicTopology {
-    counts: Vec<usize>,
-    keys: Vec<u64>,
-    order: Vec<usize>,
-    ranges: Vec<(usize, usize)>,
-    nodes: Vec<ObservedNode>,
-    roots: Vec<u32>,
-    /// Each piece's contiguous node range in `nodes`.
-    piece_nodes: Vec<(usize, usize)>,
-}
+/// The median-split leaf target and the exact node capacity derived from it.
+/// One kd-tree per piece; a stable slot reserves exactly its tree.
+const DYNAMIC_LEAF_TARGET: usize = 32;
 
-#[allow(dead_code)]
-fn dynamic_sections(
-    mesh: &crate::field_scene::DynamicMesh,
-    cache: &mut Option<DynamicTopology>,
-    changed: &[bool],
-) -> (
-    Vec<ObservedTriangle>,
-    Vec<ObservedNode>,
-    Vec<u32>,
-    Vec<(usize, usize)>,
-    bool,
-) {
-    let mut triangles = Vec::new();
-    let mut counts = Vec::with_capacity(mesh.pieces.len());
-    let mut keys = Vec::with_capacity(mesh.pieces.len());
-    for piece in &mesh.pieces {
-        counts.push(piece.triangles.len());
-        keys.push(piece.key);
-        triangles.extend_from_slice(&piece.triangles);
-    }
-    let reuse = cache
-        .as_ref()
-        .is_some_and(|topology| topology.counts == counts && topology.keys == keys);
-    if !reuse {
-        let mut order: Vec<usize> = (0..triangles.len()).collect();
-        let mut nodes = Vec::with_capacity(MAX_DYNAMIC_NODES);
-        let mut ranges = Vec::with_capacity(MAX_DYNAMIC_NODES);
-        let mut roots = Vec::with_capacity(counts.len());
-        let mut piece_nodes = Vec::with_capacity(counts.len());
-        let mut start = 0usize;
-        for (index, &count) in counts.iter().enumerate() {
-            let end = start + count;
-            // Every piece must get a root, or it disappears: reserve one slot
-            // for each piece that is still to come, and let this piece's tree
-            // grow only inside what is left.
-            let remaining = counts.len() - index - 1;
-            let budget = MAX_DYNAMIC_NODES
-                .saturating_sub(nodes.len())
-                .saturating_sub(remaining);
-            if budget == 0 {
-                break;
-            }
-            let leaf_max = count
-                .div_ceil((MAX_DYNAMIC_NODES / 2).max(1))
-                .max(1);
-            let node_start = nodes.len();
-            let root = build_dynamic_node(
-                &mut nodes,
-                &mut ranges,
-                &mut order,
-                &triangles,
-                start,
-                end,
-                leaf_max,
-                budget,
-                0,
-                0,
-            );
-            roots.push(root);
-            piece_nodes.push((node_start, nodes.len()));
-            start = end;
-        }
-        *cache = Some(DynamicTopology {
-            counts,
-            keys,
-            order,
-            ranges,
-            nodes,
-            roots,
-            piece_nodes,
-        });
-    }
-    let topology = cache.as_mut().expect("dynamic topology");
-    let ordered: Vec<ObservedTriangle> = topology
-        .order
-        .iter()
-        .map(|index| triangles[*index])
-        .collect();
-    let refit: Vec<bool> = if reuse {
-        changed.to_vec()
-    } else {
-        vec![true; topology.piece_nodes.len()]
-    };
-    refit_dynamic_nodes(
-        &mut topology.nodes,
-        &topology.ranges,
-        &ordered,
-        &topology.piece_nodes,
-        &refit,
-    );
-    (
-        ordered,
-        topology.nodes.clone(),
-        topology.roots.clone(),
-        topology.piece_nodes.clone(),
-        reuse,
-    )
+fn piece_node_capacity(count: usize) -> usize {
+    let leaf_max = count.div_ceil(DYNAMIC_LEAF_TARGET).max(1);
+    let leaves = count.div_ceil(leaf_max).max(1);
+    (2 * leaves - 1).max(1)
 }
 
 /// Build one piece's tree inside its stable slot. The leaf triangle indices are
@@ -2628,17 +2527,15 @@ fn build_piece_tree(
     let count = piece.triangles.len();
     let mut order: Vec<usize> = (0..count).collect();
     let mut nodes = Vec::new();
-    let mut ranges = Vec::new();
-    let leaf_max = count.div_ceil(32).max(1);
+    let leaf_max = count.div_ceil(DYNAMIC_LEAF_TARGET).max(1);
     let root = build_dynamic_node(
         &mut nodes,
-        &mut ranges,
         &mut order,
         &piece.triangles,
         0,
         count,
         leaf_max,
-        64,
+        piece_node_capacity(count),
         node_base,
         tri_base,
     );
@@ -2649,56 +2546,8 @@ fn build_piece_tree(
     (ordered, nodes, root)
 }
 
-/// Recompute every node's bounds from the current triangle positions. The
-/// children of a node follow it in the array, so a reverse pass has their
-/// bounds ready.
-fn refit_dynamic_nodes(
-    nodes: &mut [ObservedNode],
-    ranges: &[(usize, usize)],
-    triangles: &[ObservedTriangle],
-    piece_nodes: &[(usize, usize)],
-    changed: &[bool],
-) {
-    for (index, (start, end)) in piece_nodes.iter().enumerate() {
-        if !changed.get(index).copied().unwrap_or(true) {
-            continue;
-        }
-        for index in (*start..*end).rev() {
-        let (start, end) = ranges[index];
-        let (min, max) = if nodes[index].count > 0 {
-            let mut min = [f32::INFINITY; 3];
-            let mut max = [f32::NEG_INFINITY; 3];
-            for triangle in &triangles[start..end] {
-                for point in [triangle.p0, triangle.p1, triangle.p2] {
-                    for axis in 0..3 {
-                        min[axis] = min[axis].min(point[axis]);
-                        max[axis] = max[axis].max(point[axis]);
-                    }
-                }
-            }
-            (min, max)
-        } else {
-            let left = (nodes[index].first - DYNAMIC_NODE_BASE as u32) as usize;
-            let right = (nodes[index].right - DYNAMIC_NODE_BASE as u32) as usize;
-            let mut min = [f32::INFINITY; 3];
-            let mut max = [f32::NEG_INFINITY; 3];
-            for child in [left, right] {
-                for axis in 0..3 {
-                    min[axis] = min[axis].min(nodes[child].min[axis]);
-                    max[axis] = max[axis].max(nodes[child].max[axis]);
-                }
-            }
-            (min, max)
-        };
-        nodes[index].min = [min[0], min[1], min[2], 0.0];
-        nodes[index].max = [max[0], max[1], max[2], 0.0];
-        }
-    }
-}
-
 fn build_dynamic_node(
     nodes: &mut Vec<ObservedNode>,
-    ranges: &mut Vec<(usize, usize)>,
     order: &mut [usize],
     triangles: &[ObservedTriangle],
     start: usize,
@@ -2717,7 +2566,6 @@ fn build_dynamic_node(
         count: 0,
         pad: 0,
     });
-    ranges.push((start, end));
     let count = end - start;
     // The budget is the slots this subtree may use, including its own. A split
     // needs three; without one, the subtree is a leaf. Pass the budget down so
@@ -2771,7 +2619,6 @@ fn build_dynamic_node(
     let right_budget = budget - 1 - left_budget;
     let left = build_dynamic_node(
         nodes,
-        ranges,
         order,
         triangles,
         start,
@@ -2783,7 +2630,6 @@ fn build_dynamic_node(
     );
     let right = build_dynamic_node(
         nodes,
-        ranges,
         order,
         triangles,
         mid,
@@ -2851,35 +2697,36 @@ mod dynamic_cap_tests {
             vec![3866, 40, 20, 10, 5],
             vec![1; 400],
         ] {
-            let mut cache = None;
-            let changed = vec![true; sizes.len()];
-            let (_, nodes, roots, _, _) = dynamic_sections(&mesh(&sizes), &mut cache, &changed);
+            let mesh = mesh(&sizes);
+            let mut total = 0usize;
+            for piece in &mesh.pieces {
+                let (_, nodes, root) = build_piece_tree(piece, 0, 0);
+                assert!(
+                    nodes.len() <= piece_node_capacity(piece.triangles.len()),
+                    "{} nodes for {} triangles",
+                    nodes.len(),
+                    piece.triangles.len()
+                );
+                assert!(root >= DYNAMIC_NODE_BASE as u32);
+                total += nodes.len();
+            }
             assert!(
-                nodes.len() <= MAX_DYNAMIC_NODES,
-                "{} nodes for {} pieces {:?}",
-                nodes.len(),
+                total <= MAX_DYNAMIC_NODES,
+                "{total} nodes for {} pieces {:?}",
                 sizes.len(),
                 &sizes[..sizes.len().min(6)]
             );
-            assert!(roots.len() <= sizes.len());
-            if sizes.len() <= MAX_DYNAMIC_NODES {
-                assert_eq!(
-                    roots.len(),
-                    sizes.len(),
-                    "a piece lost its page root: {} pieces, {} roots",
-                    sizes.len(),
-                    roots.len()
-                );
-            }
         }
-        // Many small pieces: each keeps one node even when the big piece
-        // would otherwise consume the whole range.
-        let mut cache = None;
-        let sizes = vec![1usize; 200];
-        let changed = vec![true; sizes.len()];
-        let (_, nodes, roots, _, _) = dynamic_sections(&mesh(&sizes), &mut cache, &changed);
-        assert_eq!(roots.len(), 200, "{} roots for 200 pieces", roots.len());
-        assert!(nodes.len() <= MAX_DYNAMIC_NODES);
+        // Many small pieces: each keeps one node and its own root.
+        let sizes = vec![1usize; 400];
+        let mesh = mesh(&sizes);
+        let mut total = 0usize;
+        for piece in &mesh.pieces {
+            let (_, nodes, _root) = build_piece_tree(piece, 0, 0);
+            assert_eq!(nodes.len(), 1);
+            total += nodes.len();
+        }
+        assert!(total <= MAX_DYNAMIC_NODES);
     }
 }
 
@@ -6490,8 +6337,8 @@ impl RoomRenderer {
                         let mut slot = match existing {
                             Some(slot) if piece.triangles.len() <= slot.tri_capacity => slot,
                             _ => {
-                                let capacity = piece.triangles.len().max(512);
-                                let node_capacity = 64usize;
+                                let capacity = piece.triangles.len().max(1);
+                                let node_capacity = piece_node_capacity(capacity);
                                 if self.dynamic_next_tri + capacity > MAX_DYNAMIC_TRIS {
                                     return Err(format!(
                                         "dynamic slots exceed {MAX_DYNAMIC_TRIS} triangles"

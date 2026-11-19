@@ -1876,11 +1876,15 @@ fn shade(albedo: vec3<f32>, p: vec3<f32>, n: vec3<f32>) -> Shade {
         for (var slot = 0u; slot < section_table.shadow_light_count; slot = slot + 1u) {
             shadowed = shadowed || i == section_table.shadow_lights[slot];
         }
-        if (camera.options.y > 0.5
-            && light_i.spot_inner.y > 0.5
-            && shadowed
-        ) {
-            occlusion = opaque_occlusion(p, light_i.position.xyz, n, i, true);
+        if (camera.options.y > 0.5 && light_i.spot_inner.y > 0.5 && shadowed) {
+            // One structural ray, for the strongest light: that is where the
+            // sharper shadow changes the image. The other shadowed lights keep
+            // the field's coarse stratum and the capsule boundary.
+            if (i == shadow0) {
+                occlusion = opaque_occlusion(p, light_i.position.xyz, n, i, true);
+            } else {
+                occlusion = f32(field_visibility(p, i));
+            }
             occlusion = min(
                 occlusion,
                 capsule_shadow(p, n, light_i.position.xyz, i),
@@ -2391,6 +2395,41 @@ fn quantize_srgb(c: vec3<f32>) -> vec3<f32> {
 // the unorm packer is not a visible field contribution; one step of headroom
 // makes the bit and the CPU pixel comparison use the same relation. A
 // zero-contribution field sample must not taint an Observed pixel.
+fn srgb_decode(c: vec3<f32>) -> vec3<f32> {
+    let lo = c / 12.92;
+    let hi = pow((c + 0.055) / 1.055, vec3<f32>(2.4));
+    return select(hi, lo, c <= vec3<f32>(0.04045));
+}
+
+/// True when the field's contribution changes the 8-bit output. The quantizer
+/// and the GPU's sRGB pack can disagree by one code at a rounding boundary; a
+/// visible change is two codes, so the linear width of two codes on the base is
+/// the conservative join. The bit may be set below a visible change (honest
+/// provenance); it must never miss one.
+fn provenance_field(full: vec3<f32>, base: vec3<f32>) -> bool {
+    let full_t = full / (1.0 + full);
+    let base_t = base / (1.0 + base);
+    let full_q = quantize_srgb(full_t);
+    let base_q = quantize_srgb(base_t);
+    if (any(full_q != base_q)) {
+        return true;
+    }
+    // A four-code linear width covers the GPU/quantizer offset seen at very
+    // dark ceiling pixels; the bit may be set below a visible change.
+    const HEADROOM_CODES: f32 = 4.0;
+    for (var channel = 0u; channel < 3u; channel = channel + 1u) {
+        let up_code = min(base_q[channel] + HEADROOM_CODES, 255.0) / 255.0;
+        let down_code = max(base_q[channel] - HEADROOM_CODES, 0.0) / 255.0;
+        let up = srgb_decode(vec3<f32>(up_code))[channel] - base_t[channel];
+        let down = base_t[channel] - srgb_decode(vec3<f32>(down_code))[channel];
+        let delta = full_t[channel] - base_t[channel];
+        if (delta > up || -delta > down) {
+            return true;
+        }
+    }
+    return false;
+}
+
 fn provenance_bits(
     full: vec3<f32>,
     base: vec3<f32>,
@@ -2400,14 +2439,12 @@ fn provenance_bits(
     page_state: u32,
     lens: bool,
 ) -> vec4<u32> {
-    let full_q = quantize_srgb(full / (1.0 + full));
-    let base_q = quantize_srgb(base / (1.0 + base));
     // The diagnostic lens owns blue/alpha; the product channel carries the
     // page label there instead. One provenance target, no second channel.
     let page = select(page_state, coverage, lens);
     let correction_value = select(0u, correction, lens);
     return vec4<u32>(
-        select(0u, 1u, any(full_q != base_q)),
+        select(0u, 1u, provenance_field(full, base)),
         stale,
         page,
         correction_value,

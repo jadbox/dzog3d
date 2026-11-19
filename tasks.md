@@ -49,18 +49,23 @@ Tests: **221 + 11 + 1 engine, 148 renderer, 6 dzog-play** green.
 
 Review: [`2026-11-19-seams-aperture-backface-review.md`](./docs/brainstorming/2026-11-19-seams-aperture-backface-review.md).
 
-1. **Provenance back to 0.** `--bot` reads 31 px after the albedo/backface
-   changes. Re-derive the A/B quantizer/headroom; 31/900k is a failing gate.
-2. **One dynamic tree builder.** `dynamic_sections`/`DynamicTopology` survive
-   only as a test fixture; migrate its node-cap tests to `build_piece_tree` and
-   delete the global builder.
+1. **Provenance back to 0 — in progress.** The shader join now uses a linear
+   four-code sRGB headroom (`provenance_field`) instead of exact quantized
+   equality; the first run moved 31 → **29 px**. Still not zero; the misses are
+   dark ceiling pixels (full red 71 vs base 73). Re-run `--bot`; if any remain,
+   the next step is the temporal base-frame state, not more headroom.
+2. **One dynamic tree builder — landed.** Deleted `dynamic_sections`,
+   `DynamicTopology` and `refit_dynamic_nodes`; the node-cap test now builds
+   every piece with `build_piece_tree`. `piece_node_capacity` and
+   `DYNAMIC_LEAF_TARGET` replace the 64/512/32 magic; a slot reserves exactly
+   its tree. No second composition remains.
 3. **One support occupancy record.** Replace the `2+fraction` support byte and
    the 4-bit mask nibble with a named `Occupancy { Blocked, Free,
    Aperture(f32) }` (or a named fraction channel) that physics, GI, optics and
    scatter quantize. No stolen bits.
-4. **Material backface.** Replace `hit.kind == 9 && synth kind == 8` and the
-   **0.55** constant with `two_sided`/`back_albedo` on the material record,
-   packed with the rest and read by `surface_split`.
+4. **Material backface — placeholder active.** `surface_split` still uses
+   `hit.kind == 9 && synth kind == 8` and the **0.55** constant; the material
+   `two_sided`/`back_albedo` record is the replacement.
 5. **One rim for thin sections.** `rim_tris_keyed` on the cloth too, or record
    the cloth edge as an accepted limit; no second edge treatment.
 6. **Quality tier named.** 1440×900 / `gi_threshold 0.02` / chart GI off /
