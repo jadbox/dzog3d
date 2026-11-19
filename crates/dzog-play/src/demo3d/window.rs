@@ -70,6 +70,13 @@ struct WindowState {
     keys: Keys,
     last: Instant,
     accumulator: f64,
+    frames: u64,
+    steps_in_frame: u32,
+    dropped: u64,
+    step_ms: f64,
+    prepare_ms: f64,
+    upload_ms: f64,
+    render_ms: f64,
     window: Arc<Window>,
 }
 
@@ -149,6 +156,13 @@ impl WindowState {
             },
             last: Instant::now(),
             accumulator: 0.0,
+            frames: 0,
+            steps_in_frame: 0,
+            dropped: 0,
+            step_ms: 0.0,
+            prepare_ms: 0.0,
+            upload_ms: 0.0,
+            render_ms: 0.0,
             window,
         })
     }
@@ -167,7 +181,11 @@ impl WindowState {
         let elapsed = (now - self.last).as_secs_f64().min(0.1);
         self.last = now;
         self.accumulator += elapsed;
-        while self.accumulator >= DT {
+        // A slow frame must not spiral: cap the catch-up and drop the rest of
+        // the accumulated time. The field still advances on the one clock.
+        let mut steps = 0u32;
+        let step_start = Instant::now();
+        while self.accumulator >= DT && steps < 4 {
             let forward = f32::from(self.keys.forward) - f32::from(self.keys.back);
             let strafe = f32::from(self.keys.right) - f32::from(self.keys.left);
             super::scene::move_camera(&mut self.scene.camera, forward, strafe, 4.0, DT as f32);
@@ -175,14 +193,26 @@ impl WindowState {
                 eprintln!("demo3d step: {error}");
             }
             self.accumulator -= DT;
+            steps += 1;
         }
+        if self.accumulator >= DT {
+            self.dropped += 1;
+            self.accumulator = 0.0;
+        }
+        self.steps_in_frame = steps;
+        self.step_ms = step_start.elapsed().as_secs_f64() * 1000.0;
         self.scene.update_pages();
     }
 
     fn render(&mut self) -> Result<(), String> {
+        let prepare_start = Instant::now();
         let (scene, frame) = self.scene.prepare_room()?;
+        self.prepare_ms = prepare_start.elapsed().as_secs_f64() * 1000.0;
+        let upload_start = Instant::now();
         self.renderer
             .update_with_frame(&self.queue, &scene, &frame.field)?;
+        self.upload_ms = upload_start.elapsed().as_secs_f64() * 1000.0;
+        let render_start = Instant::now();
         let frame = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(frame) => frame,
             wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
@@ -216,6 +246,21 @@ impl WindowState {
             &scene,
         )?;
         self.queue.present(frame);
+        self.render_ms = render_start.elapsed().as_secs_f64() * 1000.0;
+        self.frames += 1;
+        if self.frames % 60 == 0 {
+            eprintln!(
+                "demo3d frame {}: steps/frame {} dropped {} | step {:.2} prepare {:.2} upload {:.2} render {:.2} ms | pieces {}",
+                self.frames,
+                self.steps_in_frame,
+                self.dropped,
+                self.step_ms,
+                self.prepare_ms,
+                self.upload_ms,
+                self.render_ms,
+                self.scene.wood_pieces(),
+            );
+        }
         Ok(())
     }
 }

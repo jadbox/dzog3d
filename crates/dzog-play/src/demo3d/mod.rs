@@ -1300,6 +1300,8 @@ fn run_stress(shots: usize) -> Result<(), String> {
         scene.shoot();
         let mut worst_step = 0.0f64;
         let mut worst_prepare = 0.0f64;
+        let mut worst_upload = 0.0f64;
+        let mut worst_render = 0.0f64;
         let mut pieces = 0usize;
         let mut last = Vec::new();
         for _ in 0..90 {
@@ -1315,8 +1317,12 @@ fn run_stress(shots: usize) -> Result<(), String> {
                 .as_ref()
                 .map(|mesh| mesh.pieces.len())
                 .unwrap_or(0);
+            let start = Instant::now();
             renderer.update_with_frame(&queue, &room, &frame.field)?;
+            worst_upload = worst_upload.max(start.elapsed().as_secs_f64() * 1000.0);
+            let start = Instant::now();
             last = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+            worst_render = worst_render.max(start.elapsed().as_secs_f64() * 1000.0);
         }
         image::save_buffer(
             format!("out/stress_{:02}.png", shot + 1),
@@ -1328,11 +1334,11 @@ fn run_stress(shots: usize) -> Result<(), String> {
         .map_err(|error| format!("png: {error}"))?;
         let (intact, fragments) = scene.cloth_counts();
         println!(
-            "stress shot {}: step max {worst_step:.2} ms prepare max {worst_prepare:.2} ms intact {intact} fragments {fragments} failed {} pieces {pieces}",
+            "stress shot {}: step max {worst_step:.2} ms prepare max {worst_prepare:.2} ms upload max {worst_upload:.2} ms render max {worst_render:.2} ms intact {intact} fragments {fragments} failed {} pieces {pieces}",
             shot + 1,
             scene.cloth().failed_links(),
         );
-        if worst_step > 200.0 || worst_prepare > 200.0 {
+        if worst_step > 200.0 || worst_prepare > 200.0 || worst_upload > 200.0 || worst_render > 200.0 {
             return Err(format!(
                 "a frame over 200 ms after {} shots",
                 shot + 1
