@@ -1122,10 +1122,15 @@ fn run_wood() -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|error| format!("frames dir: {error}"))?;
     let frames = 70u32;
     let mut last = Vec::new();
+    let mut step_max = 0.0f64;
+    let mut upload_max = 0.0f64;
+    let mut prepare_max = 0.0f64;
     for index in 0..frames {
+        let start = Instant::now();
         for _ in 0..2 {
             scene.step(1.0 / 120.0)?;
         }
+        step_max = step_max.max(start.elapsed().as_secs_f64() * 1000.0);
         // Once the shot has landed, drop the camera to frame the floor under
         // the panel: the released fragments have to be visible where they
         // tumble to rest, not only the hole they leave.
@@ -1133,8 +1138,12 @@ fn run_wood() -> Result<(), String> {
             scene.camera.position = [-1.5, 1.6, 16.2];
             scene.aim([-2.5, 0.7, 19.4]);
         }
+        let start = Instant::now();
         let (room, frame) = scene.prepare_room()?;
+        prepare_max = prepare_max.max(start.elapsed().as_secs_f64() * 1000.0);
+        let start = Instant::now();
         renderer.update_with_frame(&queue, &room, &frame.field)?;
+        upload_max = upload_max.max(start.elapsed().as_secs_f64() * 1000.0);
         let rgba = render_image(&device, &queue, &mut renderer, &room, width, height)?;
         image::save_buffer(
             format!("{dir}/frame_{index:04}.png"),
@@ -1227,12 +1236,31 @@ fn run_wood() -> Result<(), String> {
     }
     timings.sort_by(f64::total_cmp);
     let p95 = timings[((timings.len() - 1) as f64 * 0.95).round() as usize];
+    // The same camera without the wood section: the room's cost, so the
+    // section's share is measured rather than guessed.
+    let mut room_only = frame.field.clone();
+    room_only.dynamic_mesh = None;
+    renderer.update_with_frame(&queue, &room, &room_only)?;
+    for _ in 0..8 {
+        renderer.render(&device, &queue, &view, bench_width, bench_height, &room)?;
+    }
+    let mut room_timings = Vec::with_capacity(60);
+    for _ in 0..60 {
+        let start = Instant::now();
+        renderer.render(&device, &queue, &view, bench_width, bench_height, &room)?;
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|error| format!("GPU poll failed: {error}"))?;
+        room_timings.push(start.elapsed().as_secs_f64() * 1000.0);
+    }
+    room_timings.sort_by(f64::total_cmp);
+    let room_p95 = room_timings[((room_timings.len() - 1) as f64 * 0.95).round() as usize];
     let debris = scene
         .debris_bounds()
         .map(|(min, max)| format!("y {:.3}..{:.3}", min[1], max[1]))
         .unwrap_or_else(|| "none".into());
     println!(
-        "demo3d wood: clock {} cannon hits {} radius {:.3} tear {} links {} released, pieces {} debris {} ({debris}) p95 {p95:.2} ms {bench_width}x{bench_height} png {png} mp4 {output}",
+        "demo3d wood: clock {} cannon hits {} radius {:.3} tear {} links {} released, pieces {} debris {} ({debris}) p95 {p95:.2} ms {bench_width}x{bench_height} (room only {room_p95:.2} ms, section share {:.2} ms; step max {step_max:.2} ms, prepare max {prepare_max:.2} ms, upload max {upload_max:.2} ms) png {png} mp4 {output}",
         scene.projections.clock.step,
         scene.cannon_hits,
         scene.cannon_radius(),
@@ -1240,6 +1268,7 @@ fn run_wood() -> Result<(), String> {
         scene.wood_tear().1,
         scene.wood_pieces(),
         scene.wood_debris(),
+        p95 - room_p95,
     );
     if scene.cannon_hits == 0 || scene.wood_debris() == 0 {
         return Err("the cannon did not fracture the wood".into());
