@@ -760,6 +760,29 @@ impl Scene {
         self.matter.failed_anchors().len()
     }
 
+    /// Bounds of the released wood debris, if any.
+    pub fn debris_bounds(&self) -> Option<([f32; 3], [f32; 3])> {
+        if self.wood_material == usize::MAX {
+            return None;
+        }
+        self.matter
+            .pieces(self.wood_material)
+            .into_iter()
+            .filter(|piece| piece.bounds_min[2] < WOOD_MIN[2] - 0.1)
+            .fold(None, |acc, piece| {
+                Some(match acc {
+                    None => (piece.bounds_min, piece.bounds_max),
+                    Some((mut min, mut max)) => {
+                        for axis in 0..3 {
+                            min[axis] = min[axis].min(piece.bounds_min[axis]);
+                            max[axis] = max[axis].max(piece.bounds_max[axis]);
+                        }
+                        (min, max)
+                    }
+                })
+            })
+    }
+
     /// Triangles the wood contributes to the one dynamic section.
     pub fn wood_triangles(&self) -> usize {
         if self.wood_material == usize::MAX {
@@ -962,6 +985,7 @@ impl Scene {
             // One clock: the shell and the projectile's coherent mode advance
             // together even with no arrow in flight.
             self.projections.step()?;
+            self.matter.advance(dt, self.projections.gravity);
             return Ok(());
         };
         let previous = flying.position;
@@ -1221,8 +1245,10 @@ impl Scene {
                 base: albedo,
                 accent: [0.68, 0.08, 0.06],
                 kind: 8,
-                // The cloth reads as woven section, not a target motif.
-                bullseye: 0.0,
+                // The archery range's cloth target carries the same ring
+                // motif as the wood; the weave is the base, the rings the
+                // target.
+                bullseye: 3.0,
                 transmission: 0.0,
                 ior: 1.0,
                 density: 0.0,
@@ -1559,6 +1585,20 @@ fn wood_section() -> MaterialSection {
     }
 }
 
+/// One released piece of the wood. It is a body under the scene's clock and
+/// gravity; the section refits its range each step, so a fall is one refit,
+/// not a rebuild.
+struct DebrisBody {
+    /// The stable key: the lowest cell index of the released region.
+    key: usize,
+    offset: [f32; 3],
+    velocity: [f32; 3],
+    /// The offset at which this body's own lowest vertex meets the floor.
+    floor: f32,
+}
+
+const DEBRIS_FLOOR: f32 = 0.15;
+
 /// A static boundary with one `UniaxialState` per cell. An impact writes
 /// strain into the contacted cell and displaces its vertices; the geometry is
 /// a section range, so a dent is a refit, not a rebuild.
@@ -1571,6 +1611,7 @@ struct MatterPanel {
     rest: Vec<[f32; 3]>,
     positions: Vec<[f32; 3]>,
     states: Vec<UniaxialState>,
+    bodies: Vec<DebrisBody>,
     generation: u64,
     pub dent: f32,
 }
@@ -1598,6 +1639,7 @@ impl MatterPanel {
             positions: rest.clone(),
             rest,
             states: vec![UniaxialState::default(); cols * rows],
+            bodies: Vec::new(),
             generation: 0,
             dent: 0.0,
         }
@@ -1633,6 +1675,7 @@ impl MatterPanel {
             }
         }
         self.generation = self.generation.wrapping_add(1);
+        self.sync_bodies();
         strain
     }
 
@@ -1644,7 +1687,7 @@ impl MatterPanel {
 
     /// Cells partitioned by shared edges: intact regions, and the failed
     /// regions that became debris. A fracture is this partition, not a flag.
-    fn cell_regions(&self) -> Vec<(Vec<(usize, usize)>, bool)> {
+    fn cell_regions(&self) -> Vec<(Vec<(usize, usize)>, bool, usize)> {
         let rows = self.rows - 1;
         let columns = self.cols - 1;
         let mut visited = vec![false; rows * columns];
@@ -1672,7 +1715,12 @@ impl MatterPanel {
                         stack.push((nr as isize, nc as isize));
                     }
                 }
-                regions.push((cells, failed));
+                let key = cells
+                    .iter()
+                    .map(|(row, column)| row * (self.cols - 1) + column)
+                    .min()
+                    .unwrap_or(usize::MAX);
+                regions.push((cells, failed, key));
             }
         }
         regions
@@ -1685,6 +1733,7 @@ impl MatterPanel {
         &self,
         cells: &[(usize, usize)],
         failed: bool,
+        offset: [f32; 3],
         material_index: usize,
     ) -> (
         Vec<rheo_dzog_render::room::ObservedTriangle>,
@@ -1695,7 +1744,7 @@ impl MatterPanel {
         let mut min = [f32::INFINITY; 3];
         let mut max = [f32::NEG_INFINITY; 3];
         // Front-face spall: the failed cluster leaves the wall toward the room.
-        let offset = if failed { [0.0, -0.18, -0.30] } else { [0.0; 3] };
+        let offset = if failed { offset } else { [0.0; 3] };
         let uv = |index: usize| {
             [
                 (self.rest[index][0] - self.min[0]) / (self.max[0] - self.min[0]).max(1.0e-6),
@@ -1742,15 +1791,86 @@ impl MatterPanel {
         (triangles, min, max)
     }
 
+    /// One body per released region; a new fracture starts at its spall offset
+    /// with zero velocity.
+    fn sync_bodies(&mut self) {
+        let regions: Vec<(usize, f32)> = self
+            .cell_regions()
+            .into_iter()
+            .filter(|(_, failed, _)| *failed)
+            .map(|(cells, _, key)| {
+                let low = cells
+                    .iter()
+                    .flat_map(|(row, column)| {
+                        let a = row * self.cols + column;
+                        [a, a + 1, a + self.cols, a + self.cols + 1]
+                    })
+                    .map(|index| self.positions[index][1])
+                    .fold(f32::INFINITY, f32::min);
+                (key, DEBRIS_FLOOR - low)
+            })
+            .collect();
+        for (key, floor) in regions {
+            match self.bodies.iter_mut().find(|body| body.key == key) {
+                Some(body) => body.floor = floor,
+                None => self.bodies.push(DebrisBody {
+                    key,
+                    offset: [0.0, -0.18, -0.30],
+                    velocity: [0.0; 3],
+                    floor,
+                }),
+            }
+        }
+    }
+
+    fn body_offset(&self, key: usize) -> [f32; 3] {
+        self.bodies
+            .iter()
+            .find(|body| body.key == key)
+            .map(|body| body.offset)
+            .unwrap_or([0.0, 0.0, 0.0])
+    }
+
+    /// Advance every released piece under the one gravity. The floor stops it;
+    /// a moving body advances the section generation, so the renderer refits
+    /// the piece's range on the next frame.
+    fn advance(&mut self, dt: f32, gravity: [f32; 3]) {
+        self.sync_bodies();
+        let mut moved = false;
+        for body in &mut self.bodies {
+            if body.offset[1] <= body.floor && body.velocity[1] <= 0.0 {
+                body.offset[1] = body.floor;
+                body.velocity[1] = 0.0;
+                continue;
+            }
+            for axis in 0..3 {
+                body.velocity[axis] += gravity[axis] * dt;
+                body.offset[axis] += body.velocity[axis] * dt;
+            }
+            if body.offset[1] < body.floor {
+                body.offset[1] = body.floor;
+                body.velocity[1] = 0.0;
+            }
+            moved = true;
+        }
+        if moved {
+            self.generation = self.generation.wrapping_add(1);
+        }
+    }
+
     /// The wood's section pieces: one per intact component, one per detached
-    /// debris cluster. Each becomes a `DynamicPiece` and so a group-1
+    /// debris body. Each becomes a `DynamicPiece` and so a group-1
     /// `SectionInstance`.
     fn pieces(&self, material_index: usize) -> Vec<rheo_dzog_render::field_scene::DynamicPiece> {
         self.cell_regions()
             .into_iter()
-            .filter_map(|(cells, failed)| {
-                let (triangles, bounds_min, bounds_max) =
-                    self.region_mesh(&cells, failed, material_index);
+            .filter_map(|(cells, failed, key)| {
+                let (triangles, bounds_min, bounds_max) = self.region_mesh(
+                    &cells,
+                    failed,
+                    self.body_offset(key),
+                    material_index,
+                );
                 if triangles.is_empty() {
                     return None;
                 }
@@ -1974,7 +2094,6 @@ mod matter_tests {
         );
         assert!(first_strain > 0.0 && second_strain > 0.0);
     }
-}
 
     #[test]
     fn cannon_fracture_releases_a_piece_and_opens_the_hole() {
@@ -1990,8 +2109,8 @@ mod matter_tests {
         );
         assert!(panel.failed_anchors().len() >= 1);
         let regions = panel.cell_regions();
-        let debris: Vec<_> = regions.iter().filter(|(_, failed)| *failed).collect();
-        let intact: Vec<_> = regions.iter().filter(|(_, failed)| !*failed).collect();
+        let debris: Vec<_> = regions.iter().filter(|(_, failed, _)| *failed).collect();
+        let intact: Vec<_> = regions.iter().filter(|(_, failed, _)| !*failed).collect();
         assert_eq!(debris.len(), 1, "one debris cluster expected");
         assert_eq!(intact.len(), 1, "the intact ring is one piece");
         // The debris leaves the intact bounds: it is detached, not a hole flag.
@@ -2016,3 +2135,43 @@ mod matter_tests {
             }
         }
     }
+
+    #[test]
+    fn released_debris_falls_under_the_one_gravity_while_the_ring_stays() {
+        let mut panel = MatterPanel::new(wood_section(), WOOD_MIN, WOOD_MAX, [12, 10]);
+        panel.impact(WOOD_CENTER, 2.0e5);
+        assert!(!panel.bodies.is_empty(), "the fracture released no body");
+        let bounds = |panel: &MatterPanel| {
+            let mut ring = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
+            let mut chip = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
+            for (cells, failed, key) in panel.cell_regions() {
+                let (_, min, max) =
+                    panel.region_mesh(&cells, failed, panel.body_offset(key), 7);
+                let target = if failed { &mut chip } else { &mut ring };
+                for axis in 0..3 {
+                    target.0[axis] = target.0[axis].min(min[axis]);
+                    target.1[axis] = target.1[axis].max(max[axis]);
+                }
+            }
+            (ring, chip)
+        };
+        let (ring_before, chip_before) = bounds(&panel);
+        let generation = panel.generation;
+        for _ in 0..30 {
+            panel.advance(1.0 / 120.0, [0.0, -9.81, 0.0]);
+        }
+        let (ring_after, chip_after) = bounds(&panel);
+        assert!(
+            chip_after.0[1] < chip_before.0[1] - 0.05,
+            "the chip did not fall: {:.4} -> {:.4}",
+            chip_before.0[1],
+            chip_after.0[1]
+        );
+        assert_eq!(ring_after, ring_before, "the intact ring moved");
+        assert!(
+            panel.generation > generation,
+            "the falling body did not advance the section generation"
+        );
+        assert!(panel.bodies.iter().all(|body| body.velocity[1] <= 0.0));
+    }
+}

@@ -106,6 +106,19 @@ pub fn main() -> ExitCode {
             }
         };
     }
+    if let Some(index) = args.iter().position(|arg| arg == "--stress") {
+        let shots = args
+            .get(index + 1)
+            .and_then(|value| value.parse::<usize>().ok())
+            .unwrap_or(9);
+        return match run_stress(shots) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d stress: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
     if args.iter().any(|arg| arg == "--split") {
         return match run_split() {
             Ok(()) => ExitCode::SUCCESS,
@@ -1088,8 +1101,10 @@ fn run_horizon() -> Result<(), String> {
 /// the hole and the piece it releases, and measure the product p95.
 fn run_wood() -> Result<(), String> {
     let mut scene = Scene::new()?;
-    scene.camera.position = [-1.0, 2.4, 16.2];
-    scene.aim(scene::WOOD_CENTER);
+    // Frame the panel and the floor under it: the released chip has to be
+    // visible when it lands, not only the hole it leaves.
+    scene.camera.position = [-0.6, 2.6, 16.4];
+    scene.aim([-2.5, 1.4, 19.5]);
     scene.shoot_heavy();
     let (device, queue) = headless_device()?;
     let mut renderer = new_renderer(
@@ -1205,8 +1220,13 @@ fn run_wood() -> Result<(), String> {
     }
     timings.sort_by(f64::total_cmp);
     let p95 = timings[((timings.len() - 1) as f64 * 0.95).round() as usize];
+    let debris = scene
+        .debris_bounds()
+        .map(|(min, max)| format!("y {:.3}..{:.3}", min[1], max[1]))
+        .unwrap_or_else(|| "none".into());
     println!(
-        "demo3d wood: cannon hits {} dent {:.4} pieces {} debris {} p95 {p95:.2} ms {bench_width}x{bench_height} png {png} mp4 {output}",
+        "demo3d wood: clock {} cannon hits {} dent {:.4} pieces {} debris {} ({debris}) p95 {p95:.2} ms {bench_width}x{bench_height} png {png} mp4 {output}",
+        scene.projections.clock.step,
         scene.cannon_hits,
         scene.dent(),
         scene.wood_pieces(),
@@ -1214,6 +1234,60 @@ fn run_wood() -> Result<(), String> {
     );
     if scene.cannon_hits == 0 || scene.wood_debris() == 0 {
         return Err("the cannon did not fracture the wood".into());
+    }
+    Ok(())
+}
+
+/// A load probe for the interactive path: fire arrows at the cloth and time
+/// each step and frame, so a freeze becomes a number.
+fn run_stress(shots: usize) -> Result<(), String> {
+    let mut scene = Scene::new()?;
+    let (device, queue) = headless_device()?;
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    let (width, height) = (640u32, 360u32);
+    for shot in 0..shots {
+        let x = 2.2 + 0.12 * shot as f32;
+        scene.camera.position = [0.5, 2.0, 10.5];
+        scene.aim([x, 2.6, 19.2]);
+        scene.shoot();
+        let mut worst_step = 0.0f64;
+        let mut worst_prepare = 0.0f64;
+        let mut pieces = 0usize;
+        for _ in 0..90 {
+            let start = Instant::now();
+            scene.step(1.0 / 120.0)?;
+            worst_step = worst_step.max(start.elapsed().as_secs_f64() * 1000.0);
+            let start = Instant::now();
+            let (room, frame) = scene.prepare_room()?;
+            worst_prepare = worst_prepare.max(start.elapsed().as_secs_f64() * 1000.0);
+            pieces = frame
+                .field
+                .dynamic_mesh
+                .as_ref()
+                .map(|mesh| mesh.pieces.len())
+                .unwrap_or(0);
+            renderer.update_with_frame(&queue, &room, &frame.field)?;
+            render_image(&device, &queue, &mut renderer, &room, width, height)?;
+        }
+        let (intact, fragments) = scene.cloth_counts();
+        println!(
+            "stress shot {}: step max {worst_step:.2} ms prepare max {worst_prepare:.2} ms intact {intact} fragments {fragments} failed {} pieces {pieces}",
+            shot + 1,
+            scene.cloth().failed_links(),
+        );
+        if worst_step > 200.0 || worst_prepare > 200.0 {
+            return Err(format!(
+                "a frame over 200 ms after {} shots",
+                shot + 1
+            ));
+        }
     }
     Ok(())
 }
