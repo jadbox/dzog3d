@@ -7,7 +7,7 @@ Fresh list, 2026-11-19. The previous ladder and its evidence are archived in
 
 **State:** demo3d and breakout certified for the stage. Tenure green:
 `Boundary::Rigid` + `clamp_frame`; the wood hole `(10,2,3)` persists, the second
-shot hits the back brick wall; `--breach`, `--wall`, `--bot` exit 0. 229 engine /
+shot hits the back brick wall; `--breach`, `--wall`, `--bot` exit 0. 230 engine /
 166 renderer / 6 dzog-play tests; seven-fold ladder landed; one FieldFrame, one
 FieldSupport, one active set, one provenance.
 
@@ -50,7 +50,7 @@ Review: [`2026-11-19-next-folds-rainbow-caustics.md`](./docs/brainstorming/2026-
 Begin only after the six gates above are measured. Each fold is one relation,
 and every consumer projects it; the gate is in the review.
 
-**Implementation note (2026-11-19).** Engine 229 / renderer 166 tests green;
+**Implementation note (2026-11-19).** Engine 230 / renderer 166 tests green;
 `--bot` exit 0, `prov mismatch 0`; `--breach` ceiling **51**; `--wall` support A/B
 **12.738**, **243,700 px > 3**; `--waterfall` p95 **10.63 ms**, A/B **5.08**;
 `--water-close` p95 **9.28 ms**, A/B **21.31**, caustic **106,763 px**,
@@ -151,7 +151,7 @@ runtime. The one sentence is **form, not magnitude**.
    order/priority independent and weights sum to one; `project_to` twice at the
    same resolution is unchanged. Gate: synthetic three-section overlap; a
    priority permutation cannot move the composed field.
-2. **One form operator — core landed; projections open.** `rheo_dzog::form`
+2. **One form operator — core + caustic/water/cloth landed; smoke, cracks, dust open.** `rheo_dzog::form`
    is the one normalized `FormSample` (`value`, `gradient`, `laplacian`,
    `curvature`, `direction`, `focus`). `form_probe`/`guidance` now project it
    onto the GPE pressure envelope; `RefractiveChart::boundary_form` projects it
@@ -166,7 +166,14 @@ runtime. The one sentence is **form, not magnitude**.
    normalized form weights the water normal (`water_form_normal`), isolated by
    a `normal_form=false` A/B: **3,737 px** / chroma **3,132** at unchanged
    amplitude. `--water-close` p95 **9.28 ms**, A/B **21.31**, caustic
-   **106,763 px**, form **108,283 px**. Still open: cloth strain, smoke
+   **106,763 px**, form **108,283 px**. **Cloth strain — landed:**
+   `Shell::strain_form` measures the link strain with the same `form::sample`
+   on the sheet's parametric axes and returns `direction * (|curvature| /
+   (1 + |curvature|))`; the dynamic triangle's first uv pair carries it and the
+   shader tilts the normal by one presentation gain. The test is
+   `strain_form_is_the_one_operator_and_scale_invariant` (strain x2 unchanged,
+   flat strain zero). A/B at the peak fold: `--cloth` **8,047 px**, `--bot`
+   cloth-only **1,914 px**, both at unchanged amplitude. Still open: smoke
    vorticity, crack path, dust/wetness. No new pass or Fire/Water/Cloth type. Gate for each projection:
    amplitude x2 leaves the normalized form and `form_gain` unchanged; null
    controls lose the gain; p95 inside the active-set budget; capture.
@@ -203,7 +210,7 @@ needs a display gain, a per-object clock, a new type, or a new pass.
 ## Current position (2026-11-19) — seams closed, budget controller landed
 
 Review: [`2026-11-19-tenure-aperture-review.md`](./docs/brainstorming/2026-11-19-tenure-aperture-review.md).
-Tests: **229 + 11 + 1 engine, 166 renderer, 6 dzog-play** green.
+Tests: **230 + 11 + 1 engine, 166 renderer, 6 dzog-play** green.
 
 - **Cloth tear: one cut policy.** A face touching a failed structural link is
   the hole; an unheld component is a fragment; shear/bending are solved only

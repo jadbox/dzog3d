@@ -168,6 +168,9 @@ struct Hit {
     page: u32,
     lm_uv: vec2<f32>,
     water: f32,
+    /// Bounded, dimensionless tilt of the normalized strain form's gradient.
+    /// Zero when the surface carries no form.
+    crease: vec3<f32>,
     tex: u32,
     tex_uv: vec2<f32>,
     synth: u32,
@@ -298,6 +301,9 @@ fn material_tile(index: u32) -> u32 {
 // This is the display mapping from probe irradiance to ambient radiance, not a
 // bounce count. The cascade's termination is energy-derived.
 const GI_DISPLAY_GAIN: f32 = 0.16;
+/// Presentation gain on the normalized crease: the fold's form is the
+/// measurement, the tilt is how strongly the image shows it.
+const CREASE_GAIN: f32 = 0.5;
 const DIRECT_GAIN: f32 = 1.0;
 const DIELECTRIC_F0: f32 = 0.04;
 // Near the focal plane the ideal ball-lens gain diverges; the finite light
@@ -460,6 +466,15 @@ fn observed_intersect(hit_in: Hit, tri: ObservedTri, ro: vec3<f32>, rd: vec3<f32
         w * tri.uv0.z + u * tri.uv1.z + v * tri.uv2.z,
         w * tri.uv0.w + u * tri.uv1.w + v * tri.uv2.w,
     );
+    // The dynamic section carries the one form's crease direction in its
+    // first uv pair. Static geometry keeps that pair as its lightmap uv.
+    if (tri.p2.w < 0.0) {
+        hit.crease = vec3<f32>(
+            w * tri.uv0.x + u * tri.uv1.x + v * tri.uv2.x,
+            w * tri.uv0.y + u * tri.uv1.y + v * tri.uv2.y,
+            0.0,
+        );
+    }
     return hit;
 }
 
@@ -477,6 +492,7 @@ fn empty_hit(tmax: f32) -> Hit {
     hit.page = 0xFFFFFFFFu;
     hit.lm_uv = vec2<f32>(0.0);
     hit.water = 0.0;
+    hit.crease = vec3<f32>(0.0);
     hit.thin = 0.0;
     hit.tex = 0xFFFFFFFFu;
     hit.tex_uv = vec2<f32>(0.0);
@@ -2280,6 +2296,8 @@ fn surface_split(hit: Hit, rd: vec3<f32>) -> Shade {
     var normal = hit.n;
     if (hit.water > 0.5) {
         normal = water_form_normal(hit.p, normal);
+    } else if (dot(hit.crease, hit.crease) > 1.0e-12) {
+        normal = normalize(normal - hit.crease * CREASE_GAIN);
     }
     if (hit.kind == 0u) {
         if (abs(normal.y) > 0.5) {

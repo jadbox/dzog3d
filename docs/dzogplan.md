@@ -2232,6 +2232,12 @@ FieldProcess
 | F4 | Transition ledger | `EventGroupoid` wired into demo/diagnostic/renderer provenance | associative composition; no cross-source transition; shoot -> impact -> light -> fracture reported |
 | F5 | Space-time harmony audit | one frame/clock/support/active set; views as projections; page/chart/portal overlaps | camera fly-through and transitions with no second frame/clock; `Stale`/`Unknown` honest |
 
+**F1 status (2026-11-19).** `rheo_dzog::form` is the one operator. Landed
+projections: GPE probe/guidance, caustic focus (`RefractiveChart::form_focus`),
+water normal (`normal_form`), and cloth strain (`Shell::strain_form`, the same
+`form::sample` on the shell's parametric axes). Smoke vorticity, crack path,
+and dust/wetness remain open; each is a consumer, not a new pass.
+
 Order: F0 and F1 first. They are cheap and measurable. F2 is the larger
 lifelike step; F3 and F4 follow once a measured consumer exists. F5 is the
 standing audit, not a new subsystem.

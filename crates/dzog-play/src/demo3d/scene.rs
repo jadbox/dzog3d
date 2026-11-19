@@ -1093,6 +1093,21 @@ impl Scene {
         let cloth = self.cloth();
         let fragments = cloth.surface_and_fragments().1.len();
         let generation = cloth.content_generation();
+        let strain_form = cloth.strain_form();
+        let mut form_at: std::collections::HashMap<[u32; 3], [f32; 3]> =
+            std::collections::HashMap::with_capacity(strain_form.len());
+        for (point, value) in cloth.positions.iter().zip(&strain_form) {
+            let bits = |value: f32| if value == 0.0 { 0 } else { value.to_bits() };
+            form_at
+                .entry([bits(point[0]), bits(point[1]), bits(point[2])])
+                .or_insert(*value);
+        }
+        let form_for = |point: [f32; 3]| -> [f32; 3] {
+            let bits = |value: f32| if value == 0.0 { 0 } else { value.to_bits() };
+            *form_at
+                .get(&[bits(point[0]), bits(point[1]), bits(point[2])])
+                .unwrap_or(&[0.0; 3])
+        };
         // The material coordinate is read from the rest corner, not the
         // deformed world position: a torn flap keeps its ring pattern instead
         // of sliding the world-projected bullseye into flat colour blocks.
@@ -1122,6 +1137,7 @@ impl Scene {
                         (point[1] - CLOTH_MIN[1]) / (CLOTH_MAX[1] - CLOTH_MIN[1]).max(1.0e-6),
                     ]
                 });
+                let corner_form = p.map(form_for);
                 triangles.push(rheo_dzog_render::room::ObservedTriangle {
                     p0: [p[0][0], p[0][1], p[0][2], 0.0],
                     p1: [p[1][0], p[1][1], p[1][2], 0.0],
@@ -1138,9 +1154,11 @@ impl Scene {
                         cloth.material.albedo[2],
                         0.0,
                     ],
-                    uv0: [0.0, 0.0, uv[0][0], uv[0][1]],
-                    uv1: [0.0, 0.0, uv[1][0], uv[1][1]],
-                    uv2: [0.0, 0.0, uv[2][0], uv[2][1]],
+                    // The first uv pair carries the one form's crease
+                    // direction; the second pair is the material uv.
+                    uv0: [corner_form[0][0], corner_form[0][1], uv[0][0], uv[0][1]],
+                    uv1: [corner_form[1][0], corner_form[1][1], uv[1][0], uv[1][1]],
+                    uv2: [corner_form[2][0], corner_form[2][1], uv[2][0], uv[2][1]],
                     corner_normals: [[0.0; 4]; 3],
                 });
             }
@@ -2466,6 +2484,21 @@ impl Scene {
                 frame.push[2] / length,
             ]
         };
+        let strain_form = shell.strain_form();
+        let mut form_at: std::collections::HashMap<[u32; 3], [f32; 3]> =
+            std::collections::HashMap::with_capacity(strain_form.len());
+        for (point, value) in shell.positions.iter().zip(&strain_form) {
+            let bits = |value: f32| if value == 0.0 { 0 } else { value.to_bits() };
+            form_at
+                .entry([bits(point[0]), bits(point[1]), bits(point[2])])
+                .or_insert(*value);
+        }
+        let form_for = |point: [f32; 3]| -> [f32; 3] {
+            let bits = |value: f32| if value == 0.0 { 0 } else { value.to_bits() };
+            *form_at
+                .get(&[bits(point[0]), bits(point[1]), bits(point[2])])
+                .unwrap_or(&[0.0; 3])
+        };
         let mut rims: std::collections::BTreeMap<usize, Vec<[[f32; 3]; 3]>> = shell
             .rim_tris_keyed(normal, shell.thickness)
             .into_iter()
@@ -2487,22 +2520,23 @@ impl Scene {
                     .map(|fall| fall.offset)
                     .unwrap_or([0.0; 3]);
                 let mut emitted = Vec::with_capacity(triangles.len());
-                for p in triangles {
+                for raw in triangles {
+                    let corner_form = raw.map(form_for);
                     let p = [
                         [
-                            p[0][0] + offset[0],
-                            p[0][1] + offset[1],
-                            p[0][2] + offset[2],
+                            raw[0][0] + offset[0],
+                            raw[0][1] + offset[1],
+                            raw[0][2] + offset[2],
                         ],
                         [
-                            p[1][0] + offset[0],
-                            p[1][1] + offset[1],
-                            p[1][2] + offset[2],
+                            raw[1][0] + offset[0],
+                            raw[1][1] + offset[1],
+                            raw[1][2] + offset[2],
                         ],
                         [
-                            p[2][0] + offset[0],
-                            p[2][1] + offset[1],
-                            p[2][2] + offset[2],
+                            raw[2][0] + offset[0],
+                            raw[2][1] + offset[1],
+                            raw[2][2] + offset[2],
                         ],
                     ];
                     let e1 = [p[1][0] - p[0][0], p[1][1] - p[0][1], p[1][2] - p[0][2]];
@@ -2551,9 +2585,11 @@ impl Scene {
                             shell.material.albedo[2],
                             0.0,
                         ],
-                        uv0: [0.0, 0.0, uv[0][0], uv[0][1]],
-                        uv1: [0.0, 0.0, uv[1][0], uv[1][1]],
-                        uv2: [0.0, 0.0, uv[2][0], uv[2][1]],
+                        // The first uv pair carries the one form's crease
+                        // direction; the second pair is the material uv.
+                        uv0: [corner_form[0][0], corner_form[0][1], uv[0][0], uv[0][1]],
+                        uv1: [corner_form[1][0], corner_form[1][1], uv[1][0], uv[1][1]],
+                        uv2: [corner_form[2][0], corner_form[2][1], uv[2][0], uv[2][1]],
                         corner_normals: [[0.0; 4]; 3],
                     });
                 }

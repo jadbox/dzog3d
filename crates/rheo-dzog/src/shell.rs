@@ -7,6 +7,7 @@
 
 use crate::damage::UniaxialState;
 use crate::flow::VelocityField;
+use crate::form::{self, FormAxis};
 use crate::material::MaterialSection;
 
 /// How a section meets its boundary: a rigid slab is held at its frame; a
@@ -773,6 +774,77 @@ impl Shell {
         [n[0] / length, n[1] / length, n[2] / length]
     }
 
+    /// The one operator's strain form at each sample: the world-space gradient
+    /// of the link strain, measured by `form::sample` on the sheet's own
+    /// parametric axes. Uniform strain scaling leaves it unchanged; a flat
+    /// sheet is zero. The returned vector is `direction * (|curvature| / (1 +
+    /// |curvature|))`, so its magnitude is bounded by one. The renderer
+    /// projects it as the crease direction.
+    pub fn strain_form(&self) -> Vec<[f32; 3]> {
+        let count = self.positions.len();
+        if count == 0 {
+            return Vec::new();
+        }
+        let mut local = vec![0.0f32; count];
+        let mut samples = vec![0usize; count];
+        for link in &self.links {
+            for index in [link.a, link.b] {
+                if index < count {
+                    local[index] += link.state.strain;
+                    samples[index] += 1;
+                }
+            }
+        }
+        for (value, samples) in local.iter_mut().zip(&samples) {
+            if *samples > 0 {
+                *value /= *samples as f32;
+            }
+        }
+        let cols = self.cols.max(2);
+        let rows = self.rows.max(2);
+        let axis = |left: usize, right: usize, spacing: f32| -> Option<FormAxis> {
+            let (left, right) = (local.get(left).copied(), local.get(right).copied());
+            match (left, right) {
+                (Some(left), Some(right)) => Some(FormAxis::new(left, right, spacing)),
+                _ => None,
+            }
+        };
+        (0..count)
+            .map(|index| {
+                let row = index / cols;
+                let column = index % cols;
+                let left = if column > 0 { index - 1 } else { index };
+                let right = if column + 1 < cols { index + 1 } else { index };
+                let down = if row > 0 { index - cols } else { index };
+                let up = if row + 1 < rows { index + cols } else { index };
+                let spacing_x = (self.rest[index][0] - self.rest[right][0])
+                    .abs()
+                    .max((self.rest[index][0] - self.rest[left][0]).abs())
+                    .max(1.0e-6);
+                let spacing_y = (self.rest[index][1] - self.rest[up][1])
+                    .abs()
+                    .max((self.rest[index][1] - self.rest[down][1]).abs())
+                    .max(1.0e-6);
+                let form = form::sample(
+                    local[index],
+                    [
+                        axis(left, right, spacing_x),
+                        axis(down, up, spacing_y),
+                        None,
+                    ],
+                    1.0e-6,
+                );
+                let direction = form.direction();
+                let weight = form.curvature.abs() / (1.0 + form.curvature.abs());
+                [
+                    direction[0] * weight,
+                    direction[1] * weight,
+                    direction[2] * weight,
+                ]
+            })
+            .collect()
+    }
+
     pub fn rim_tris_keyed(
         &self,
         normal: [f32; 3],
@@ -1235,6 +1307,40 @@ mod tests {
             .positions
             .iter()
             .all(|p| p.iter().all(|v| v.is_finite())));
+    }
+
+    #[test]
+    fn strain_form_is_the_one_operator_and_scale_invariant() {
+        let mut shell = Shell::hanging_rect(MaterialSection::default(), [5, 5], [2.0, 2.0]);
+        // A quadratic strain bump is a real crease relation.
+        for link in &mut shell.links {
+            let column = (link.a % 5) as f32 - 2.0;
+            link.state.strain = 0.01 * column * column;
+        }
+        let a = shell.strain_form();
+        assert!(a
+            .iter()
+            .any(|value| value[0].abs() + value[1].abs() > 1.0e-4));
+        for link in &mut shell.links {
+            link.state.strain *= 2.0;
+        }
+        let b = shell.strain_form();
+        assert_eq!(a.len(), b.len());
+        for (left, right) in a.iter().zip(&b) {
+            for axis in 0..3 {
+                assert!(
+                    (left[axis] - right[axis]).abs() < 1.0e-5,
+                    "{left:?} vs {right:?}"
+                );
+            }
+        }
+        for link in &mut shell.links {
+            link.state.strain = 0.01;
+        }
+        assert!(shell
+            .strain_form()
+            .iter()
+            .all(|value| value.iter().all(|axis| axis.abs() < 1.0e-5)));
     }
 
     #[test]

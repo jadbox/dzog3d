@@ -495,6 +495,29 @@ fn run_audit() -> Result<(), String> {
 
 /// The shell section in the product path: aim at the cloth, shoot, and render
 /// the same frame the interactive player would show, plus a short clip.
+fn mesh_form_peak(mesh: &Option<rheo_dzog_render::field_scene::DynamicMesh>) -> f32 {
+    mesh.as_ref()
+        .map(|mesh| {
+            mesh.pieces
+                .iter()
+                .filter(|piece| {
+                    piece.key & 0xF000_0000_0000_0000 == 0x1000_0000_0000_0000
+                })
+                .flat_map(|piece| piece.triangles.iter())
+                .map(|triangle| {
+                    triangle.uv0[0]
+                        .abs()
+                        .max(triangle.uv0[1].abs())
+                        .max(triangle.uv1[0].abs())
+                        .max(triangle.uv1[1].abs())
+                        .max(triangle.uv2[0].abs())
+                        .max(triangle.uv2[1].abs())
+                })
+                .fold(0.0f32, f32::max)
+        })
+        .unwrap_or(0.0)
+}
+
 fn run_cloth(banner: bool, heavy: bool) -> Result<(), String> {
     let mut scene = if banner {
         Scene::new_banner()?
@@ -526,9 +549,14 @@ fn run_cloth(banner: bool, heavy: bool) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|error| format!("frames dir: {error}"))?;
     let frames = 80u32;
     let mut last = Vec::new();
+    let mut peak: Option<(rheo_dzog_render::room::RoomScene, rheo_dzog_render::field_scene::PreparedFrame, f32)> = None;
     for index in 0..frames {
         scene.step(1.0 / 120.0)?;
         let (room, frame) = scene.prepare_room()?;
+        let strain_form = mesh_form_peak(&frame.field.dynamic_mesh);
+        if strain_form > peak.as_ref().map(|peak| peak.2).unwrap_or(0.0) {
+            peak = Some((room.clone(), frame.field.clone(), strain_form));
+        }
         renderer.update_with_frame(&queue, &room, &frame.field)?;
         let rgba = render_image(&device, &queue, &mut renderer, &room, width, height)?;
         image::save_buffer(
@@ -540,6 +568,73 @@ fn run_cloth(banner: bool, heavy: bool) -> Result<(), String> {
         )
         .map_err(|error| format!("png: {error}"))?;
         last = rgba;
+    }
+    // The strain-form A/B at the cloth camera, on the frame where the fold is
+    // strongest: one simulated section, one normalized crease. Clearing the
+    // form channel leaves the pose, amplitude, and lights untouched.
+    let peak_form = peak.as_ref().map(|peak| peak.2).unwrap_or(0.0);
+    println!("demo3d cloth form peak: {peak_form:.5}");
+    let (room, mut frame) = match peak {
+        Some((room, field, _)) => (room, field),
+        None => {
+            let (room, frame) = scene.prepare_room()?;
+            (room, frame.field)
+        }
+    };
+    renderer.update_with_frame(&queue, &room, &frame)?;
+    for _ in 0..12 {
+        render_image(&device, &queue, &mut renderer, &room, width, height)?;
+    }
+    let form_on = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+    if let Some(original) = frame.dynamic_mesh.clone() {
+        if let Some(mesh) = &mut frame.dynamic_mesh {
+            mesh.generation = mesh.generation.wrapping_add(1);
+            for piece in &mut mesh.pieces {
+                if piece.key & 0xF000_0000_0000_0000 != 0x1000_0000_0000_0000 {
+                    continue;
+                }
+                piece.generation = piece.generation.wrapping_add(1);
+                for triangle in &mut piece.triangles {
+                    triangle.uv0[0] = 0.0;
+                    triangle.uv0[1] = 0.0;
+                    triangle.uv1[0] = 0.0;
+                    triangle.uv1[1] = 0.0;
+                    triangle.uv2[0] = 0.0;
+                    triangle.uv2[1] = 0.0;
+                }
+            }
+        }
+        renderer.update_with_frame(&queue, &room, &frame)?;
+        for _ in 0..12 {
+            render_image(&device, &queue, &mut renderer, &room, width, height)?;
+        }
+        println!(
+            "demo3d cloth form channel on {:.4} off {:.4}",
+            mesh_form_peak(&Some(original.clone())),
+            mesh_form_peak(&frame.dynamic_mesh)
+        );
+        let form_off = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+        std::fs::create_dir_all("out").map_err(|error| format!("out dir: {error}"))?;
+        image::save_buffer(
+            "out/demo3d_cloth_form.png",
+            &form_on,
+            width,
+            height,
+            image::ColorType::Rgba8,
+        )
+        .map_err(|error| format!("png: {error}"))?;
+        image::save_buffer(
+            "out/demo3d_cloth_noform.png",
+            &form_off,
+            width,
+            height,
+            image::ColorType::Rgba8,
+        )
+        .map_err(|error| format!("png: {error}"))?;
+        let (form_px, form_chroma) = optical_difference(&form_on, &form_off);
+        println!("demo3d cloth form: {form_px} px chroma {form_chroma} (same amplitude)");
+        frame.dynamic_mesh = Some(original);
+        last = form_on;
     }
     std::fs::create_dir_all("out").map_err(|error| format!("out dir: {error}"))?;
     let png = if banner {
@@ -3243,7 +3338,7 @@ fn run_bot() -> Result<(), String> {
     )?;
     let width = 1280u32;
     let height = 720u32;
-    let (room, frame) = scene.prepare_room()?;
+    let (room, mut frame) = scene.prepare_room()?;
     renderer.update_with_frame(&queue, &room, &frame.field)?;
     let support_counts = renderer.gi_support_counts();
     // The reference is a converged field: temporal GI and the chart strata
@@ -3257,6 +3352,51 @@ fn run_bot() -> Result<(), String> {
     let path = "out/demo3d_bot.png";
     image::save_buffer(path, &rgba, width, height, image::ColorType::Rgba8)
         .map_err(|error| format!("png: {error}"))?;
+
+    // The strain-form A/B: the same simulated cloth with the form channel
+    // cleared. Geometry, amplitude, and lights are unchanged; only the
+    // normalized crease survives the comparison.
+    if let Some(original) = frame.field.dynamic_mesh.clone() {
+        if let Some(mesh) = &mut frame.field.dynamic_mesh {
+            mesh.generation = mesh.generation.wrapping_add(1);
+            for piece in &mut mesh.pieces {
+                if piece.key & 0xF000_0000_0000_0000 != 0x1000_0000_0000_0000 {
+                    continue;
+                }
+                piece.generation = piece.generation.wrapping_add(1);
+                for triangle in &mut piece.triangles {
+                    triangle.uv0[0] = 0.0;
+                    triangle.uv0[1] = 0.0;
+                    triangle.uv1[0] = 0.0;
+                    triangle.uv1[1] = 0.0;
+                    triangle.uv2[0] = 0.0;
+                    triangle.uv2[1] = 0.0;
+                }
+            }
+        }
+        renderer.update_with_frame(&queue, &room, &frame.field)?;
+        for _ in 0..8 {
+            render_image(&device, &queue, &mut renderer, &room, width, height)?;
+        }
+        let no_form = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+        image::save_buffer(
+            "out/demo3d_bot_noform.png",
+            &no_form,
+            width,
+            height,
+            image::ColorType::Rgba8,
+        )
+        .map_err(|error| format!("png: {error}"))?;
+        let (form_px, form_chroma) = optical_difference(&rgba, &no_form);
+        println!(
+            "demo3d bot form: {form_px} px chroma {form_chroma} (cloth strain, same amplitude)"
+        );
+        frame.field.dynamic_mesh = Some(original);
+        renderer.update_with_frame(&queue, &room, &frame.field)?;
+        for _ in 0..8 {
+            render_image(&device, &queue, &mut renderer, &room, width, height)?;
+        }
+    }
 
     // Provenance join: compare the full field frame with the base-only frame
     // (field_gain 0, FXAA off). The shader bit must match the quantized A/B
