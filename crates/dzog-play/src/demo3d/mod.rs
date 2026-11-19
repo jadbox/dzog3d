@@ -2442,12 +2442,18 @@ fn run_mist() -> Result<(), String> {
         min: [3.5, 0.0, 11.0],
         max: [8.0, 4.8, 22.0],
         sources: 0xFFFF,
-        priority: 0.6,
+        priority: 2.0,
         medium_density: 0.12,
         medium_radius: 2.0,
         medium_albedo: [0.78, 0.84, 0.95],
+        medium_extinction: 0.002,
         gi_albedo: [0.78, 0.84, 0.95],
     };
+    // A controlled medium probe: the same room and lights, one local chart on
+    // the on side. The lamp-halo charts are a different question and would
+    // otherwise compete for the bounded atlas.
+    on.field_charts.clear();
+    off.field_charts.clear();
     on.field_charts.push(mist);
     for scene in [&mut on, &mut off] {
         scene.camera.position = [0.0, 1.7, 2.0];

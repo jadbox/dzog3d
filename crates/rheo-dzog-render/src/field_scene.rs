@@ -1396,6 +1396,7 @@ mod tests {
                 medium_density: 0.01,
                 medium_radius: 1.0,
                 medium_albedo: [1.0; 3],
+                medium_extinction: 0.0,
                 gi_albedo: [0.6; 3],
             }],
             options: RoomOptions::default(),
@@ -1614,6 +1615,7 @@ mod tests {
             medium_density: 0.0,
             medium_radius: 1.0,
             medium_albedo: [1.0; 3],
+            medium_extinction: 0.0,
             gi_albedo: [0.5; 3],
         };
         frame.remap_chart_sources(&mut chart);

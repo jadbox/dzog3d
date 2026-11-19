@@ -125,6 +125,7 @@ fn scene() -> RoomScene {
             medium_density: 0.08,
             medium_radius: 0.7,
             medium_albedo: [1.0; 3],
+            medium_extinction: 0.0,
             gi_albedo: [0.6; 3],
         });
     }
@@ -139,6 +140,7 @@ fn scene() -> RoomScene {
             medium_density: 0.0,
             medium_radius: 0.7,
             medium_albedo: [1.0; 3],
+            medium_extinction: 0.0,
             gi_albedo: [0.7; 3],
         });
     }

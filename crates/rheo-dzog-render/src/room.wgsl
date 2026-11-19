@@ -5,7 +5,7 @@ struct Camera {
     up_pad: vec4<f32>,
     room_min: vec4<f32>,      // xyz, panel count
     room_max: vec4<f32>,      // xyz, capsule count
-    resolution: vec4<f32>,    // width, height, light count, unused
+    resolution: vec4<f32>,    // width, height, light count, max chart extinction
     misc: vec4<f32>,          // gi scale, optical scale, has optics, sphere count
     optics_min: vec4<f32>,    // xyz
     optics_max: vec4<f32>,    // xyz
@@ -129,6 +129,7 @@ struct FieldChart {
     priority: f32,
     gi_r: f32,
     gi_g: f32,
+    medium_extinction: f32, // view-path extinction (1/m), separate from source density
     medium: vec4<f32>,   // density, radius, albedo r, albedo g
     medium2: vec4<f32>,  // albedo b, gi albedo b, encoding scale, unused
 };
@@ -2353,6 +2354,33 @@ fn scatter_at(p: vec3<f32>) -> vec3<f32> {
     return field;
 }
 
+/// View-path extinction from the one medium section: the global base plus the
+/// local chart's extinction channel. Source density and extinction are
+/// separate fields on the same chart.
+fn medium_extinction_at(p: vec3<f32>) -> f32 {
+    var extinction = camera.scatter_params.x;
+    if (camera.resolution.w <= 0.0 || camera.gi_dims.w < 0.5) {
+        return extinction;
+    }
+    // A single active chart is the whole local section: no lookup needed.
+    if (camera.gi_dims.w == 1.0) {
+        return extinction + field_charts[0].medium_extinction;
+    }
+    let index = field_index_at(p).x;
+    if (index == 0u) {
+        return extinction;
+    }
+    let count = u32(camera.gi_dims.w);
+    if (index <= 16u) {
+        return extinction + field_charts[index - 1u].medium_extinction;
+    }
+    var local = 0.0;
+    for (var i = 0u; i < count; i = i + 1u) {
+        local = max(local, field_charts[i].medium_extinction);
+    }
+    return extinction + local;
+}
+
 fn atmosphere(ro: vec3<f32>, rd: vec3<f32>, tmax: f32, steps: u32) -> Atmosphere {
     if (camera.options.w < 0.5 || camera.scatter_params.w < 0.5 || tmax <= 0.0 || steps == 0u) {
         return Atmosphere(vec3<f32>(0.0), 1.0);
@@ -2373,14 +2401,17 @@ fn atmosphere(ro: vec3<f32>, rd: vec3<f32>, tmax: f32, steps: u32) -> Atmosphere
     let cell = max(camera.medium_min.w, 1.0e-3);
     let count = clamp(u32(ceil(distance / cell)), 1u, steps);
     let ds = distance / f32(count);
-    let density = camera.scatter_params.x;
+    // One extinction section per ray: the medium varies slowly compared with
+    // the march step; the source still samples every step. This keeps the
+    // separate extinction channel off the per-step chart lookup.
+    let extinction = medium_extinction_at(ro + rd * ((near + far) * 0.5));
     var color = vec3<f32>(0.0);
     for (var i = 0u; i < count; i = i + 1u) {
         let t = (f32(i) + 0.5) * ds;
         let p = ro + rd * (near + t);
-        color += scatter_at(p) * exp(-density * t) * ds;
+        color += scatter_at(p) * exp(-extinction * t) * ds;
     }
-    return Atmosphere(color, exp(-density * distance));
+    return Atmosphere(color, exp(-extinction * distance));
 }
 
 /// One metal boundary law for every representation: a sphere section and an

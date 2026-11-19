@@ -86,6 +86,7 @@ fn scene() -> RoomScene {
             medium_density: 0.04,
             medium_radius: 1.0,
             medium_albedo: [1.0; 3],
+            medium_extinction: 0.0,
             gi_albedo: [0.6; 3],
         }],
         options: RoomOptions {

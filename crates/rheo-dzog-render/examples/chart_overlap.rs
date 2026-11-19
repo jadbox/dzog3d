@@ -57,6 +57,7 @@ fn chart(
         medium_density,
         medium_radius: 0.7,
         medium_albedo: [1.0; 3],
+        medium_extinction: 0.0,
         gi_albedo: [gi_albedo; 3],
     }
 }

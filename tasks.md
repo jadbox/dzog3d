@@ -51,12 +51,12 @@ Review: [`2026-11-19-next-folds-rainbow-caustics.md`](./docs/brainstorming/2026-
 Begin only after the six gates above are measured. Each fold is one relation,
 and every consumer projects it; the gate is in the review.
 
-**Implementation note (2026-11-19).** Engine 224 / renderer 162 tests green;
+**Implementation note (2026-11-19).** Engine 224 / renderer 163 tests green;
 `--bot` exit 0, `prov mismatch 0`; `--breach` ceiling **51**; `--wall` A/B
-**0.072**, **4,729 px > 3**; `--waterfall` p95 **11.51 ms**, A/B **1.36**;
-`--water-close` p95 **8.02 ms**, A/B **12.87**, caustic **3,958 px** (chroma
-**3,751**); breakout bot `score 3/50`, p95 **12.40 ms**, capture
-`out/breakout_bot.png`.
+**0.072**, **4,729 px > 3**; `--waterfall` p95 **11.78 ms**, A/B **2.79**;
+`--water-close` p95 **10.33 ms**, A/B **12.93**, caustic **3,958 px** (chroma
+**3,751**); `--mist` A/B **3.589**, p95 **19.23 ms**; breakout bot `score 3/50`,
+p95 **12.35 ms**, capture `out/breakout_bot.png`.
 
 1. **One frame — landed.** `rheo-algebra::FieldFrame` is the one frame;
    `rheo-dzog-render::pages` re-exports it, and page rebase is a frame
@@ -83,26 +83,32 @@ and every consumer projects it; the gate is in the review.
    authoring helpers). `FieldChart.gi_material` is replaced by `gi_albedo`;
    `set_field_charts` no longer registers a second material namespace.
    `MatterFrame.transmission` and the `kind == 5` dielectric guard are gone.
-   Evidence: engine **224** / renderer **161**; `--bot` exit 0 `prov mismatch 0`;
+   Evidence: engine **224** / renderer **163**; `--bot` exit 0 `prov mismatch 0`;
    `--wall` **0.072 / 4,729 px**; `--breach` ceiling **51**; `--waterfall` p95
-   **11.51 ms** A/B **1.36**; `--water-close` p95 **8.02 ms** A/B **12.87**
-   caustic **3,958 px**; breakout bot **12.40 ms**, score 3/50.
+   **11.78 ms** A/B **2.79**; `--water-close` p95 **10.33 ms** A/B **12.93**
+   caustic **3,958 px**; breakout bot **12.35 ms**, score 3/50.
 5. **One dielectric path + receiver caustic — landed.** `hit.water`'s shader
    path is deleted; water goes through `observed_glass`'s entry/exit/Fresnel/
    absorption law. `RefractiveChart` carries `receiver_y`; the demo builds a
    pool chart from the pool shell bounds, its `MaterialSection`, the same
    `Sky`, and the same `RoomLight` caustic set. The terrace flattens into a
    basin under the pool so the receiver is visible. `--water-close` (new mode):
-   p95 **10.27 ms**, A/B **12.87**, caustic **3,958 px** / chroma **3,751**;
-   `--waterfall` p95 **11.69 ms**, A/B **1.36**. Test:
+   p95 **10.33 ms**, A/B **12.93**, caustic **3,958 px** / chroma **3,751**;
+   `--waterfall` p95 **11.78 ms**, A/B **2.79**. Test:
    `receiver_depth_is_a_section_relation`. The first receiver chart reads as a
    small blue focus patch, not a polished caustic; that is art, not the
    relation.
-6. **One medium section — open; recorded loser.** Using chart density as view
-   extinction (`medium_density_at`) failed the bot gate: `higher GI bounces
-   changed only 42 pixels`; the chart density is a source scale, not extinction.
-   Reverted. The fold needs a separate extinction channel, not a reuse of
-   `medium_density`.
+6. **One medium section — landed with a separate extinction channel.**
+   `FieldChart.medium_extinction` is the view-path extinction; `medium_density`
+   remains the source density. `medium_extinction_at` uses the global base plus
+   the active chart section (one chart is a constant; overlaps compose by max).
+   The chart GPU layout is pinned by `field_chart_gpu_layout_matches_cpu`
+   (offset 76, size 112). Evidence: `--mist` A/B **3.589**, p95 **19.23 ms**
+   (above the 16.7 room target; the mist chart source is the cost, measured as
+   a follow-up); `--waterfall` A/B **2.79**, p95 **11.78 ms**; `--bot` exit 0,
+   `prov mismatch 0`, counts unchanged (lamp charts extinction 0). The old
+   loser is recorded: reusing `medium_density` as extinction collapsed the bot
+   GI delta to **42 px**.
 7. **One support authority; one boundary projection — first cut landed.**
    `FieldSupport::stamp_shell` is the one section->support projection; the demo
    stamps the wood and brick shells instead of hand-authored AABBs. Support
@@ -124,7 +130,7 @@ RGB path; no new pass or object type.
 ## Current position (2026-11-19) — seams closed, budget controller landed
 
 Review: [`2026-11-19-tenure-aperture-review.md`](./docs/brainstorming/2026-11-19-tenure-aperture-review.md).
-Tests: **224 + 11 + 1 engine, 162 renderer, 6 dzog-play** green.
+Tests: **224 + 11 + 1 engine, 163 renderer, 6 dzog-play** green.
 
 - **Cloth tear: one cut policy.** A face touching a failed structural link is
   the hole; an unheld component is a fragment; shear/bending are solved only

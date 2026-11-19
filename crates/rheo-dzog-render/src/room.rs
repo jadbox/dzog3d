@@ -1196,6 +1196,10 @@ pub struct FieldChart {
     pub medium_radius: f32,
     /// Local scattering albedo.
     pub medium_albedo: [f32; 3],
+    /// Local extinction per metre for the view path. It is a separate channel
+    /// from the source density: scattering and absorption are not the same
+    /// quantity.
+    pub medium_extinction: f32,
     /// The chart's diffuse reflectance. It is one color relation, not a
     /// second material record; the material in the chart's support supplies it
     /// when the chart is authored.
@@ -7414,6 +7418,8 @@ impl RoomRenderer {
             let chart_base = chart.gi_albedo;
             field_bytes[offset + 68..offset + 72].copy_from_slice(&chart_base[0].to_le_bytes());
             field_bytes[offset + 72..offset + 76].copy_from_slice(&chart_base[1].to_le_bytes());
+            field_bytes[offset + 76..offset + 80]
+                .copy_from_slice(&chart.medium_extinction.to_le_bytes());
             write_vec4(
                 &mut field_bytes[offset + 80..offset + 96],
                 [
@@ -8276,9 +8282,19 @@ impl RoomRenderer {
                 self.active_capsule_count as f32,
             ],
         );
+        let max_chart_extinction = scene
+            .field_charts
+            .iter()
+            .map(|chart| chart.medium_extinction)
+            .fold(0.0f32, f32::max);
         write_vec4(
             &mut bytes[96..112],
-            [width as f32, height as f32, active_lights.len() as f32, 0.0],
+            [
+                width as f32,
+                height as f32,
+                active_lights.len() as f32,
+                max_chart_extinction,
+            ],
         );
         write_vec4(
             &mut bytes[112..128],
@@ -9403,6 +9419,7 @@ mod tests {
             medium_density: 0.0,
             medium_radius: 1.0,
             medium_albedo: [1.0; 3],
+            medium_extinction: 0.0,
             gi_albedo: [0.5; 3],
         }
     }
@@ -9463,6 +9480,42 @@ mod tests {
         );
         let sun = page_chart([0.0; 3], [1.0; 3], 0x8000_0000);
         assert_eq!(chart_source_words(&sun, &[]), [0; 8]);
+    }
+
+    #[test]
+    fn field_chart_gpu_layout_matches_cpu() {
+        let module = naga::front::wgsl::parse_str(include_str!("room.wgsl")).expect("wgsl");
+        let mut found = false;
+        for (_, ty) in module.types.iter() {
+            let naga::TypeInner::Struct { members, span } = &ty.inner else {
+                continue;
+            };
+            if members.first().and_then(|m| m.name.as_deref()) != Some("min")
+                || members.len() != 10
+            {
+                continue;
+            }
+            found = true;
+            let offset = |name: &str| {
+                members
+                    .iter()
+                    .find(|m| m.name.as_deref() == Some(name))
+                    .map(|m| m.offset)
+                    .unwrap_or_else(|| panic!("missing {name}"))
+            };
+            assert_eq!(offset("min"), 0);
+            assert_eq!(offset("max"), 16);
+            assert_eq!(offset("sources"), 32);
+            assert_eq!(offset("sources_hi"), 48);
+            assert_eq!(offset("priority"), 64);
+            assert_eq!(offset("gi_r"), 68);
+            assert_eq!(offset("gi_g"), 72);
+            assert_eq!(offset("medium_extinction"), 76);
+            assert_eq!(offset("medium"), 80);
+            assert_eq!(offset("medium2"), 96);
+            assert_eq!(*span, 112);
+        }
+        assert!(found, "FieldChart struct not found");
     }
 
     #[test]
@@ -10116,6 +10169,7 @@ mod gi_tests {
             medium_density: 0.0,
             medium_radius: 1.0,
             medium_albedo: [1.0; 3],
+            medium_extinction: 0.0,
             gi_albedo: [0.6; 3],
         };
         let charts = vec![
@@ -10155,6 +10209,7 @@ mod gi_tests {
             medium_density: 0.0,
             medium_radius: 1.0,
             medium_albedo: [1.0; 3],
+            medium_extinction: 0.0,
             gi_albedo: [albedo; 3],
         };
         let charts = vec![chart([0.0, 0.0, 0.0], [2.0, 2.0, 2.0], 0.9)];
@@ -10183,6 +10238,7 @@ mod gi_tests {
             medium_density: 0.0,
             medium_radius: 1.0,
             medium_albedo: [1.0; 3],
+            medium_extinction: 0.0,
             gi_albedo: [0.9; 3],
         };
         assert_eq!(chart_uv(&chart, [0.0, 1.0, 0.0]), [0.5, 0.5, 0.5]);
@@ -10215,6 +10271,7 @@ mod gi_tests {
                 medium_density: 0.0,
                 medium_radius: 1.0,
                 medium_albedo: [1.0; 3],
+                medium_extinction: 0.0,
                 gi_albedo: [0.6; 3],
             })
             .collect();

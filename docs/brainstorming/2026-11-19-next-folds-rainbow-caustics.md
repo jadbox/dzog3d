@@ -309,15 +309,19 @@ The first pass landed the cheap folds and measured the two risky ones.
   **12.87**, caustic **3,958 px**; `--waterfall` p95 **11.69 ms**. The first
   receiver chart is a small blue focus patch; the relation is live, the art is
   not final.
-- **Medium** was the useful loser. Reusing chart density as view extinction
-  dropped the bot's GI-bounce delta to **42 px** and failed the gate. The chart
-  density is a source scale; the fold needs a separate extinction channel.
+- **Medium** landed with a separate extinction channel. `FieldChart` carries
+  `medium_extinction` beside `medium_density`; the view path composes the
+  global base with the active chart section, while the source bake still reads
+  density. `--mist` A/B **3.589** (p95 **19.23 ms**, above the room target),
+  `--waterfall` A/B **2.79** (p95 **11.78 ms**), `--bot` unchanged. Reusing
+  density as extinction remains the recorded loser: bot GI-bounce delta
+  collapsed to **42 px**.
 - **Support** is a first cut: `FieldSupport::stamp_shell` projects the section
   into the one support; wood and brick no longer author AABBs. Support counts
   are unchanged (**4881/0/2319**). Stamping the ceiling moved the breach cell
   **51 → 34**, so it stays on its tenure path until that is understood.
 
-Evidence: engine **224**, renderer **162**; `--bot` exit 0 with `prov mismatch
+Evidence: engine **224**, renderer **163**; `--bot` exit 0 with `prov mismatch
 0`; `--breach` **51**; `--wall` **0.072 / 4,729 px**; breakout bot **12.71 ms**
 (`out/breakout_bot.png`).
 
