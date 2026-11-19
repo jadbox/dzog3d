@@ -120,7 +120,31 @@ of the stage, not a side note.
   without flattening the GI bounce A/B: `--bot` exits 0, breakout p95 13.36 ms.
   The band is now tinted material, still visible but no longer a black strip.
 
-### Final QA verdict (2026-11-18)
+### Ceiling decision (Carmack/Hiley, 2026-11-19)
+
+**Decision: implement the ceiling now as a *framed matter section*, not as a
+"ceiling" type; the wall breach is the first frame, the ceiling the second.**
+The wall and ceiling are the same `Shell::slab` + `Shell::breach` +
+`contact_capsule` relation with a different frame (origin + orientation). If
+the ceiling needs a new branch beyond that frame, the design has failed and the
+implementation stops for a redesign.
+
+- **Carmack:** the ceiling is the cheapest falsifier of the "all meshes one
+  policy" claim; one frame transform, one contact segment, one test. Leaving it
+  as asset work avoids the exact case that would catch a hidden special case.
+- **Hiley:** a ceiling is not an object; it is the same boundary relation with
+  its normal unfolded. Accepting "asset work" before testing the frame would
+  hide whether the engine's section policy is frame-general.
+- **Cost:** one orientation mapping for the slab, one ceiling-crossing contact
+  in the projectile step, one published piece set, `--breach` fires a ceiling
+  shot. No renderer branch, no new material law.
+- **Falsifier:** any `ceiling` flag in the renderer/contact, or a second
+  damage/contact path, is a failure; the only allowed difference is the frame.
+- **Accepted limits remain:** ragged 0.82 m tear (sub-cell failure priced at
+  88.35 ms), rigid fragments (falsifier in `accepted-limits`), terrain LOD,
+  four shadow slots. The final QA verdict stands for those.
+
+### Final QA verdict (2026-11-18)### Final QA verdict (2026-11-18)
 
 **Certified as tech demos at 720p/1080p, with the named limits.** The pair
 now has: a passing bot (exit 0), a passing breach (second shot through the
