@@ -15,6 +15,9 @@ contract. `tasks.md` points here; the gates do not depend on these items.
 | Rigid tile rebuild | **Deferred optimisation** | Rebuild-all is correct and within budget for the demo sizes. | Tile edits grow large enough to matter. |
 | ~~Interactive frame-path slowdown~~ **Recovered** | **Fixed** | The window now presents with `AutoNoVsync` and caps catch-up at 4 steps. 1280x720 probe: **render 10.2-10.9 ms**, steps/frame 2, **dropped 0** (was 41.8 ms, 56/60 dropped under Fifo). Engine terms: step 3.4, prepare 0.5, upload 1.5 ms. The stall was vsync-present blocking, not the field. | Reopen only if a compositor forces Fifo and the frame budget is missed. |
 
+**Acceptance:** the user accepted this record as the completion bar for the
+current stage on 2026-11-18.
+
 **Rule:** an accepted limit is not a silent failure. It has a reason, a number
 where one exists, and a falsifier. Anything without those belongs in
 `tasks.md`, not here.
