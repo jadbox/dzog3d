@@ -375,6 +375,7 @@ impl FieldComplex {
         let mut page_roots = Vec::with_capacity(grouped.len());
         let mut page_tri_base = Vec::with_capacity(grouped.len());
         let mut page_obs = Vec::new();
+        let mut page_vertex_indices = Vec::new();
         let mut page_obs_material = Vec::new();
         let mut page_obs_lightmap = Vec::new();
         let mut page_nodes = Vec::new();
@@ -388,6 +389,7 @@ impl FieldComplex {
                     .map(|index| level.triangles[*index])
                     .collect(),
                 &mut page_obs,
+                &mut page_vertex_indices,
                 &mut page_obs_material,
                 &mut page_obs_lightmap,
                 &mut page_nodes,
@@ -412,6 +414,7 @@ impl FieldComplex {
                 &level,
                 base_triangles,
                 &mut page_obs,
+                &mut page_vertex_indices,
                 &mut page_obs_material,
                 &mut page_obs_lightmap,
                 &mut page_nodes,
@@ -450,6 +453,7 @@ impl FieldComplex {
                         .map(|index| coarse_level.triangles[*index])
                         .collect(),
                     &mut page_obs,
+                    &mut page_vertex_indices,
                     &mut page_obs_material,
                     &mut page_obs_lightmap,
                     &mut page_nodes,
@@ -504,7 +508,16 @@ impl FieldComplex {
             page_keys,
             page_roots,
             page_tri_base,
-            page_vertex_indices: std::sync::Arc::new(vertex_table(&page_obs)),
+            page_vertex_indices: std::sync::Arc::new(if page_vertex_indices
+                .iter()
+                .any(|ids| ids.contains(&u32::MAX))
+            {
+                // A producer that did not publish ids leaves the table empty:
+                // consumers fall back to exact corner identity, loudly.
+                Vec::new()
+            } else {
+                page_vertex_indices
+            }),
             page_obs: std::sync::Arc::new(page_obs),
             page_obs_material: std::sync::Arc::new(page_obs_material),
             emission_slots: vec![0.0; material_count],
@@ -580,9 +593,33 @@ impl FieldComplex {
                 });
                 index
             };
+        // The section publishes its own corner ids: a primitive's tessellation
+        // shares an id per generated vertex, and the primitive counter keeps
+        // two coincident props from ever sharing one.
+        let primitive = std::cell::Cell::new(0u32);
+        let mut next_vertex = 0u32;
+        let mut vertex_ids: std::collections::HashMap<([u32; 3], u32), u32> =
+            std::collections::HashMap::new();
         let mut push_triangle =
             |p: [[f32; 3]; 3], uv: [[f32; 2]; 3], normal: [f32; 3], material: u32| {
+                let mut ids = [0u32; 3];
+                for (slot, point) in p.iter().enumerate() {
+                    let bits = |value: f32| {
+                        if value == 0.0 { 0 } else { value.to_bits() }
+                    };
+                    let key = (
+                        [bits(point[0]), bits(point[1]), bits(point[2])],
+                        primitive.get(),
+                    );
+                    let id = *vertex_ids.entry(key).or_insert_with(|| {
+                        let id = next_vertex;
+                        next_vertex += 1;
+                        id
+                    });
+                    ids[slot] = id;
+                }
                 triangles.push(LevelTriangle {
+                    vertices: Some(ids),
                     p,
                     uv,
                     normal,
@@ -657,6 +694,7 @@ impl FieldComplex {
                     }
                     let mut next = Vec::new();
                     for (u0, u1, v0, v1) in rects {
+                    primitive.set(primitive.get() + 1);
                         if hu1 <= u0 || hu0 >= u1 || hv1 <= v0 || hv0 >= v1 {
                             next.push((u0, u1, v0, v1));
                             continue;
@@ -697,6 +735,7 @@ impl FieldComplex {
             }
         }
 
+        primitive.set(primitive.get() + 1);
         for panel in &scene.panels {
             let kind = match panel.kind {
                 PanelKind::Wood => 0,
@@ -747,6 +786,7 @@ impl FieldComplex {
         }
 
         for sphere in &scene.spheres {
+            primitive.set(primitive.get() + 1);
             let transmissive = sphere.material.transmission > 0.0;
             if sphere.radius <= 0.0 {
                 return Err("sphere radius must be positive".into());
@@ -847,6 +887,7 @@ impl FieldComplex {
         }
 
         for capsule in &scene.capsules {
+            primitive.set(primitive.get() + 1);
             if capsule.radius <= 0.0 {
                 return Err("capsule radius must be positive".into());
             }
@@ -1934,6 +1975,7 @@ mod tests {
         let level = Q2Level {
             name: "fixture".into(),
             triangles: vec![LevelTriangle {
+                vertices: None,
                 p: [[0.0, 0.0, 0.0], [64.0, 0.0, 0.0], [0.0, 64.0, 0.0]],
                 uv: [[0.0; 2]; 3],
                 normal: [0.0, 0.0, 1.0],
@@ -1975,6 +2017,7 @@ mod tests {
             sky: false,
         };
         let triangle = LevelTriangle {
+            vertices: None,
             p: [[-10.0, -10.0, 10.0], [10.0, -10.0, 10.0], [0.0, 10.0, 10.0]],
             uv: [[0.0; 2]; 3],
             normal: [0.0, 0.0, 1.0],
@@ -2047,6 +2090,7 @@ mod tests {
         // A wall wider than a page: its centroid is one page, but it must not
         // be evicted with that page.
         let wide = LevelTriangle {
+            vertices: None,
             p: [[-3000.0, 0.0, 0.0], [3000.0, 0.0, 0.0], [0.0, 2000.0, 0.0]],
             uv: [[0.0; 2]; 3],
             normal: [0.0, 0.0, 1.0],
@@ -2056,6 +2100,7 @@ mod tests {
             page: 0,
         };
         let small = LevelTriangle {
+            vertices: None,
             p: [[0.0, 0.0, 0.0], [8.0, 0.0, 0.0], [0.0, 8.0, 0.0]],
             uv: [[0.0; 2]; 3],
             normal: [0.0, 0.0, 1.0],
@@ -2099,6 +2144,7 @@ mod tests {
             sky: false,
         };
         let triangle = |p: [[f32; 3]; 3]| LevelTriangle {
+            vertices: None,
             p,
             uv: [[0.0; 2]; 3],
             normal: [0.0, 0.0, 1.0],
@@ -2286,6 +2332,7 @@ mod tests {
         let level = Q2Level {
             name: "tex".into(),
             triangles: vec![LevelTriangle {
+                vertices: None,
                 p: [[0.0, 0.0, 0.0], [8.0, 0.0, 0.0], [0.0, 8.0, 0.0]],
                 uv: [[0.0, 0.0], [4.0, 0.0], [0.0, 2.0]],
                 normal: [0.0, 0.0, 1.0],
@@ -2510,6 +2557,7 @@ mod tests {
             sky: false,
         };
         let triangle = |z: f32| LevelTriangle {
+            vertices: None,
             p: [[0.0, 0.0, z], [64.0, 0.0, z], [0.0, 64.0, z]],
             uv: [[0.0; 2]; 3],
             normal: [0.0, 0.0, 1.0],
@@ -2555,6 +2603,7 @@ mod tests {
         let level = Q2Level {
             name: "rebase".into(),
             triangles: vec![LevelTriangle {
+                vertices: None,
                 p: [[10.0, 10.0, 10.0], [14.0, 10.0, 10.0], [10.0, 14.0, 10.0]],
                 uv: [[0.0; 2]; 3],
                 normal: [0.0, 0.0, 1.0],
@@ -2756,6 +2805,7 @@ fn append_page_mesh(
     level: &Q2Level,
     local: Vec<LevelTriangle>,
     page_obs: &mut Vec<ObservedTriangle>,
+    page_vertex_indices: &mut Vec<[u32; 3]>,
     page_obs_material: &mut Vec<u32>,
     page_obs_lightmap: &mut Vec<u32>,
     page_nodes: &mut Vec<ObservedNode>,
@@ -2773,6 +2823,7 @@ fn append_page_mesh(
             .unwrap_or(u32::MAX);
         page_obs_material.push(triangle.material);
         page_obs_lightmap.push(lightmap);
+        page_vertex_indices.push(triangle.vertices.unwrap_or([u32::MAX; 3]));
         page_obs.push(observed_triangle_from_level(
             level,
             &triangle,

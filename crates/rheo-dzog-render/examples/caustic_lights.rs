@@ -37,6 +37,7 @@ fn quad(points: [[f32; 3]; 4], material: u32) -> [LevelTriangle; 2] {
     let normal = [0.0, 1.0, 0.0];
     [
         LevelTriangle {
+            vertices: None,
             p: [points[0], points[1], points[2]],
             uv: [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]],
             normal,
@@ -46,6 +47,7 @@ fn quad(points: [[f32; 3]; 4], material: u32) -> [LevelTriangle; 2] {
             page: 0,
         },
         LevelTriangle {
+            vertices: None,
             p: [points[0], points[2], points[3]],
             uv: [[0.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
             normal,

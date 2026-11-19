@@ -137,6 +137,7 @@ impl TerrainLevel {
                             let material =
                                 terrain_material((p[0][1] + p[1][1] + p[2][1]) / 3.0, normal[1]);
                             triangles.push(LevelTriangle {
+                                vertices: None,
                                 p,
                                 uv,
                                 normal,
@@ -235,6 +236,7 @@ impl TerrainLevel {
                             let material =
                                 terrain_material((p[0][1] + p[1][1] + p[2][1]) / 3.0, normal[1]);
                             triangles.push(LevelTriangle {
+                                vertices: None,
                                 p,
                                 uv,
                                 normal,

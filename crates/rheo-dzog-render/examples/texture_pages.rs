@@ -62,6 +62,7 @@ fn quad(
         ]
     };
     let corners = |indices: [([f32; 3], [f32; 2]); 3]| LevelTriangle {
+        vertices: None,
         p: [indices[0].0, indices[1].0, indices[2].0],
         uv: [indices[0].1, indices[1].1, indices[2].1],
         normal: [0.0, 0.0, 0.0],

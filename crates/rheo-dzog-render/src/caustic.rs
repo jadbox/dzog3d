@@ -502,6 +502,7 @@ mod tests {
         let mut triangles = Vec::new();
         for (min, max) in pools {
             triangles.push(crate::q2::LevelTriangle {
+                vertices: None,
                 p: [
                     [min[0], min[1], min[2]],
                     [max[0], min[1], min[2]],
@@ -515,6 +516,7 @@ mod tests {
                 page: 0,
             });
             triangles.push(crate::q2::LevelTriangle {
+                vertices: None,
                 p: [
                     [min[0], min[1], min[2]],
                     [max[0], min[1], max[2]],

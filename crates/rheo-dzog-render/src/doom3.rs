@@ -137,6 +137,7 @@ fn parse_surface(
             continue;
         }
         triangles.push(LevelTriangle {
+            vertices: None,
             p,
             uv,
             normal,

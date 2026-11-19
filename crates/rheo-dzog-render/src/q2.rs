@@ -126,6 +126,8 @@ impl LevelMaterial {
 /// One observed triangle. `uv` is in texture units, not normalized.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LevelTriangle {
+    /// The producer's own corner ids, when the section publishes them.
+    pub vertices: Option<[u32; 3]>,
     pub p: [[f32; 3]; 3],
     pub uv: [[f32; 2]; 3],
     pub normal: [f32; 3],
@@ -395,6 +397,7 @@ impl Q2Level {
                     }
                 }
                 triangles.push(LevelTriangle {
+                    vertices: None,
                     p,
                     uv,
                     normal,

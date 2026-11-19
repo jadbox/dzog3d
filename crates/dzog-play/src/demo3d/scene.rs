@@ -1019,11 +1019,16 @@ impl Scene {
                 CLOTH_MIN[2],
             ];
             if in_rect(hit, CLOTH_MIN, CLOTH_MAX) {
-                // Two scales: the shaft's cross-section displaces fibers by
-                // its own radius; the momentum lives in the fiber patch it
-                // meets.
-                let shaft = 0.02;
-                let patch_radius = 0.12;
+                // Two scales, both the section's own: the shaft's
+                // cross-section displaces fibers by its presentation radius,
+                // and the momentum lives in the fiber patch it meets. A
+                // cannonball is wide on both, so it tears a ball-sized hole.
+                let section_radius = self
+                    .projectile_at(flying.heavy)
+                    .rigid_radius()
+                    .clamp(0.02, 0.2);
+                let shaft = section_radius;
+                let patch_radius = section_radius.max(0.12);
                 let patch = self.cloth_patch_mass(patch_radius);
                 let section = self.projectile_at_mut(flying.heavy);
                 section.set_speed(speed);
@@ -1056,7 +1061,18 @@ impl Scene {
                     self.cloth_hits += 1;
                 }
                 if flying.speed < 2.0 {
-                    self.push_arrow_at(position, flying.direction);
+                    if flying.heavy {
+                        let radius = self.projectile_at(true).rigid_radius().clamp(0.05, 0.16);
+                        self.arrows.push(Capsule {
+                            a: position,
+                            b: position,
+                            radius,
+                            color: [0.12, 0.11, 0.10],
+                            emission: 0.0,
+                        });
+                    } else {
+                        self.push_arrow_at(position, flying.direction);
+                    }
                     stopped = true;
                 }
             }
@@ -2574,6 +2590,53 @@ mod matter_tests {
                 .iter()
                 .any(|piece| (piece.bounds_min[1] - floor).abs() < 2.0e-2),
             "no fragment came to rest on the floor"
+        );
+    }
+
+    fn tear_width(scene: &Scene) -> f32 {
+        let mut min = f32::INFINITY;
+        let mut max = f32::NEG_INFINITY;
+        for link in &scene.cloth().links {
+            if !link.failed {
+                continue;
+            }
+            let a = scene.cloth().positions[link.a];
+            let b = scene.cloth().positions[link.b];
+            // The flight is along +z, so the hole's width across the shot is y.
+            let y = (a[1] + b[1]) * 0.5;
+            min = min.min(y);
+            max = max.max(y);
+        }
+        max - min
+    }
+
+    #[test]
+    fn a_cannonball_tears_a_wider_cloth_hole_than_an_arrow() {
+        let shoot = |heavy: bool| {
+            let mut scene = Scene::new().expect("scene");
+            scene.camera.position = [1.4, 2.1, 10.5];
+            scene.aim([3.4, 2.2, 19.2]);
+            if heavy {
+                scene.shoot_heavy();
+            } else {
+                scene.shoot();
+            }
+            for _ in 0..160 {
+                scene.step(1.0 / 120.0).expect("step");
+            }
+            (tear_width(&scene), scene.cloth().failed_links())
+        };
+        let (arrow_width, arrow_failed) = shoot(false);
+        let (ball_width, ball_failed) = shoot(true);
+        assert!(arrow_failed > 0, "the arrow did not mark the cloth");
+        assert!(ball_failed > 0, "the cannonball did not mark the cloth");
+        assert!(
+            ball_width > arrow_width * 1.3,
+            "ball tear {ball_width:.3} is not wider than arrow {arrow_width:.3}"
+        );
+        assert!(
+            ball_failed > arrow_failed * 3 / 2,
+            "ball failed {ball_failed} links, arrow {arrow_failed}"
         );
     }
 }

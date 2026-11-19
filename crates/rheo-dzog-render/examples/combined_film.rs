@@ -681,6 +681,7 @@ fn synthetic_grid(
             ];
             for p in [[p00, p10, p01], [p10, p11, p01]] {
                 triangles.push(rheo_dzog_render::q2::LevelTriangle {
+                    vertices: None,
                     p,
                     uv: [[0.0; 2]; 3],
                     normal: [0.0, 1.0, 0.0],

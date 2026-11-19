@@ -142,6 +142,7 @@ fn fixture_level() -> Q2Level {
                 triangles: &mut Vec<LevelTriangle>| {
         for p in [[a, b, c], [a, c, d]] {
             triangles.push(LevelTriangle {
+                vertices: None,
                 p,
                 uv: [[0.0; 2]; 3],
                 normal,

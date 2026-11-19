@@ -292,6 +292,7 @@ mod tests {
 
     fn triangle(p: [[f32; 3]; 3]) -> LevelTriangle {
         LevelTriangle {
+            vertices: None,
             p,
             uv: [[0.0; 2]; 3],
             normal: [0.0, 0.0, 1.0],

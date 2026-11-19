@@ -23,6 +23,7 @@ fn main() -> Result<(), String> {
         sky: false,
     };
     let triangle = |offset: f32| LevelTriangle {
+        vertices: None,
         p: [
             [-10.0 + offset, -10.0, 10.0],
             [10.0 + offset, -10.0, 10.0],
@@ -50,6 +51,7 @@ fn main() -> Result<(), String> {
         textures: std::collections::BTreeMap::new(),
     };
     let coarse_triangle = |offset: f32| LevelTriangle {
+        vertices: None,
         p: [
             [-10.0 + offset, -10.0, 10.0],
             [10.0 + offset, -10.0, 10.0],

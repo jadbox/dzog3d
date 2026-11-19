@@ -326,8 +326,8 @@ impl Shell {
         // A rigid shaft displaces the fibers it passes through by its own
         // radius. That separation is a real stretch of the links around it;
         // the next step's damage read decides whether the material tears. No
-        // link is failed here.
-        let separation = 0.5 * self.spacing;
+        // link is failed here, and the displacement is the section's geometry
+        // (not a CFL transport), so a wide ball opens a wide hole.
         for index in 0..self.positions.len() {
             if self.clamped[index] {
                 continue;
@@ -344,7 +344,7 @@ impl Shell {
             if distance >= shaft_radius || distance <= 1.0e-6 {
                 continue;
             }
-            let push = (shaft_radius - distance).min(separation);
+            let push = shaft_radius - distance;
             for axis in 0..3 {
                 self.positions[index][axis] += offset[axis] / distance * push;
             }

@@ -48,6 +48,7 @@ fn main() -> Result<(), String> {
             let q = [[x0, 0.0, z0], [x0 + 1.0, 0.0, z0 + 1.0], [x0, 0.0, z0 + 1.0]];
             for points in [p, q] {
                 triangles.push(LevelTriangle {
+                    vertices: None,
                     p: points,
                     uv: [[0.0; 2]; 3],
                     normal: [0.0, 1.0, 0.0],
