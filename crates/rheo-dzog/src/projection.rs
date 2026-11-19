@@ -14,9 +14,9 @@ use crate::projectile::ProjectileSection;
 use crate::provenance::Origin;
 use crate::shell::Shell;
 
-/// One support sampling: `0` is blocked (wall), non-zero is free. This is the
-/// same relation the renderer's GI support projects; the physics reads it, it
-/// does not build a second one.
+/// One support sampling: `0` blocked, `1` free, `2` aperture. An aperture is a
+/// cell the material opened (a breach); it is free to the projectile and a
+/// view/GI relation to the renderer. One occupancy record, two consumers.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FieldSupport {
     pub dims: [usize; 3],
@@ -45,8 +45,50 @@ impl FieldSupport {
     pub fn set_blocked(&mut self, cell: [usize; 3], blocked: bool) {
         if cell[0] < self.dims[0] && cell[1] < self.dims[1] && cell[2] < self.dims[2] {
             let index = (cell[2] * self.dims[1] + cell[1]) * self.dims[0] + cell[0];
-            self.cells[index] = u8::from(!blocked);
+            if blocked {
+                self.cells[index] = 0;
+            } else if self.cells[index] == 0 {
+                self.cells[index] = 1;
+            }
         }
+    }
+
+    /// Open a cell as a breach aperture. The projectile sees it as free; the
+    /// renderer projects it as a portal. An already-aperture cell stays so.
+    pub fn set_aperture(&mut self, cell: [usize; 3], open: bool) {
+        if cell[0] < self.dims[0] && cell[1] < self.dims[1] && cell[2] < self.dims[2] {
+            let index = (cell[2] * self.dims[1] + cell[1]) * self.dims[0] + cell[0];
+            if open {
+                if self.cells[index] != 0 {
+                    self.cells[index] = 2;
+                }
+            } else if self.cells[index] == 2 {
+                self.cells[index] = 1;
+            }
+        }
+    }
+
+    pub fn is_aperture(&self, cell: [usize; 3]) -> bool {
+        if cell[0] >= self.dims[0] || cell[1] >= self.dims[1] || cell[2] >= self.dims[2] {
+            return false;
+        }
+        let index = (cell[2] * self.dims[1] + cell[1]) * self.dims[0] + cell[0];
+        self.cells.get(index).copied() == Some(2)
+    }
+
+    pub fn aperture_cells(&self) -> Vec<[usize; 3]> {
+        let mut cells = Vec::new();
+        for z in 0..self.dims[2] {
+            for y in 0..self.dims[1] {
+                for x in 0..self.dims[0] {
+                    let index = (z * self.dims[1] + y) * self.dims[0] + x;
+                    if self.cells[index] == 2 {
+                        cells.push([x, y, z]);
+                    }
+                }
+            }
+        }
+        cells
     }
 
     pub fn blocked(&self, cell: [i32; 3]) -> bool {
@@ -66,6 +108,10 @@ impl FieldSupport {
 
     pub fn active_cells(&self) -> usize {
         self.cells.iter().filter(|value| **value != 0).count()
+    }
+
+    pub fn apertures(&self) -> usize {
+        self.cells.iter().filter(|value| **value == 2).count()
     }
 }
 
@@ -611,5 +657,23 @@ mod tests {
         );
         sets[1].clear_flow();
         assert!(sets[1].flow.is_empty(), "clear_flow left charts behind");
+    }
+    #[test]
+    fn an_aperture_is_free_counted_and_not_downgraded() {
+        let mut support = FieldSupport::new([4, 4, 4], [0.0; 3], 1.0).expect("support");
+        support.set_blocked([1, 1, 1], true);
+        assert!(support.blocked([1, 1, 1]));
+        support.set_aperture([1, 1, 1], true);
+        assert!(!support.blocked([1, 1, 1]));
+        assert!(support.is_aperture([1, 1, 1]));
+        assert_eq!(support.apertures(), 1);
+        support.set_blocked([1, 1, 1], false);
+        assert!(
+            support.is_aperture([1, 1, 1]),
+            "a free write downgraded the aperture"
+        );
+        support.set_aperture([1, 1, 1], false);
+        assert!(!support.is_aperture([1, 1, 1]));
+        assert_eq!(support.apertures(), 0);
     }
 }

@@ -3404,6 +3404,10 @@ pub struct RoomRenderer {
     /// only its sun/page charts; the room's local chart GI is a refinement the
     /// water view does not need. The scatter source stays on for every chart.
     chart_gi_mask: u32,
+    /// Per-chart field-source hash; an unchanged chart skips the scatter-source
+    /// pass. The source includes the chart medium and the lights it uses.
+    field_source_hashes: Vec<u64>,
+    field_source_mask: u32,
     fxaa_pipeline: wgpu::RenderPipeline,
     fxaa_layout: wgpu::BindGroupLayout,
     fxaa_sampler: wgpu::Sampler,
@@ -5710,6 +5714,8 @@ impl RoomRenderer {
             gi_last_bricks: 0,
             field_chart_count: 0,
             chart_gi_mask: 0,
+            field_source_hashes: vec![0u64; MAX_FIELD_CHARTS],
+            field_source_mask: 0,
             optics,
             optics_support,
             optics_dims,
@@ -6489,6 +6495,73 @@ impl RoomRenderer {
             }
         }
         self.chart_gi_mask = chart_gi_mask;
+        let mut field_source_mask = 0u32;
+        for (slot, &index) in selected.iter().enumerate() {
+            if slot >= MAX_FIELD_CHARTS {
+                break;
+            }
+            let chart = &scene.field_charts[index];
+            let mut h = 1469598103934665603u64;
+            for value in chart.min.iter().chain(chart.max.iter()) {
+                hash_f32(&mut h, *value);
+            }
+            hash_mix(&mut h, chart.sources as u64);
+            hash_f32(&mut h, chart.medium_density);
+            hash_f32(&mut h, chart.medium_radius);
+            for value in chart.medium_albedo {
+                hash_f32(&mut h, value);
+            }
+            for (light_index, light) in active_lights.iter().enumerate() {
+                if chart.sources & (1u32 << light_index) == 0 {
+                    continue;
+                }
+                for value in light.position.iter().chain(light.color.iter()) {
+                    hash_f32(&mut h, *value);
+                }
+                hash_f32(&mut h, light.intensity);
+                hash_f32(&mut h, light.radius);
+                for value in light.direction.iter() {
+                    hash_f32(&mut h, *value);
+                }
+                hash_f32(&mut h, light.outer_cos);
+                hash_f32(&mut h, light.inner_cos);
+            }
+            if chart.sources & 0x8000_0000 != 0 {
+                if let Some(sky) = scene.sky {
+                    for value in sky.sun_direction.iter().chain(sky.sun_color.iter()) {
+                        hash_f32(&mut h, *value);
+                    }
+                    hash_f32(&mut h, sky.sun_intensity);
+                    for value in sky
+                        .horizon_color
+                        .iter()
+                        .chain(sky.zenith_color.iter())
+                        .chain(sky.ground_color.iter())
+                    {
+                        hash_f32(&mut h, *value);
+                    }
+                    hash_f32(&mut h, sky.haze);
+                }
+            }
+            if let Some(scatter) = scene.scatter {
+                hash_f32(&mut h, scatter.density);
+                for value in scatter.albedo {
+                    hash_f32(&mut h, value);
+                }
+            }
+            if h != self.field_source_hashes[slot] {
+                field_source_mask |= 1u32 << slot;
+                self.field_source_hashes[slot] = h;
+            }
+        }
+        // The source also depends on the camera/portal/optics context, which the
+        // page charts do not cross (static camera). Outside the page scenes the
+        // expensive context hash is avoided by refreshing every chart.
+        self.field_source_mask = if scene.options.chart_gi_page_only {
+            field_source_mask
+        } else {
+            u32::MAX
+        };
         let material_table: &[SyntheticMaterial] = frame
             .filter(|frame| frame.materials_active)
             .map(|frame| frame.materials.as_slice())
@@ -8039,7 +8112,7 @@ impl RoomRenderer {
                 if self.gi_sparse { 1.0 } else { 0.0 },
                 self.gi_active_count as f32,
                 self.chart_gi_mask as f32,
-                0.0,
+                self.field_source_mask as f32,
             ],
         );
         let sky = scene.sky.unwrap_or(Sky {

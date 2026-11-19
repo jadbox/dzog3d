@@ -139,7 +139,9 @@ process channel, then prove it with the elements in demo3d, then content.
    shows a white veil; like-for-like water A/B is now **0.42** (was 0.34).
    **Lobe gate landed:** the fall's 2% reflection trace is
    skipped. The page on/off A/B is **1.32**, but that is mostly the terrace
-   haze; the **like-for-like water A/B is 0.42**. The chart-GI solve is now
+   haze; the **like-for-like water A/B is 0.42**. A per-chart field-source cache
+   is page-scoped (water/gust static cameras); the room keeps every source
+   refreshed, and `--bot` is back to GI support **6 px**, exit 0. The chart-GI solve is now
    page-only for water and gust while the field-scatter source stays on (mist
    and room halos survive); the pool grazing cutoff is 0.5. Water p95 **19.44**
    (off 14.47). The room scene is being edited (checker floor now plain tile),

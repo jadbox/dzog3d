@@ -1580,8 +1580,9 @@ fn run_wall() -> Result<(), String> {
     )
     .map_err(|error| format!("png: {error}"))?;
     println!(
-        "demo3d wall: first {first:?} second {second:?} panels {} png out/demo3d_brick.png",
-        room.panels.len()
+        "demo3d wall: first {first:?} second {second:?} apertures {} portals {} png out/demo3d_brick.png",
+        scene.apertures(),
+        room.portals.len()
     );
     if first.0 != 1 || first.1 .0 == 0 || first.1 .3 == 0 {
         return Err(format!("the brick wall did not open: {first:?}"));

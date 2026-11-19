@@ -12,7 +12,7 @@ use rheo_dzog_render::field_scene::{FieldView, ViewSet};
 use rheo_dzog_render::level::{FieldComplex, SyntheticMaterial};
 use rheo_dzog_render::room::{
     Capsule, FieldChart, LocalScatter, MAX_CAPSULES, Panel, PanelKind,
-    PhysicalMaterial, Portal, RoomCamera, RoomLight, RoomOptions, RoomScene,
+    PhysicalMaterial, Portal, PortalAxis, RoomCamera, RoomLight, RoomOptions, RoomScene,
     Sky, Sphere, SurfaceDetail, Terrain, TerrainLayer,
 };
 
@@ -901,6 +901,10 @@ impl Scene {
 
     /// The brick wall's emitted surface and its lost faces. The loss is the
     /// hole, measured on the section, not on the static panel.
+    pub fn apertures(&self) -> usize {
+        self.projections.support.apertures()
+    }
+
     pub fn brick_hole(&self) -> (usize, usize, usize, usize) {
         let (intact, fragments) = self.brick.surface_and_fragments();
         let full = (self.brick.cols - 1) * (self.brick.rows - 1) * 2;
@@ -1959,7 +1963,7 @@ impl Scene {
         self.field_charts.push(FieldChart {
             min: [WATER_MIN[0] - 0.6, 0.0, WATER_MIN[2] - 2.0],
             max: [WATER_MAX[0] + 0.6, 4.8, WATER_MIN[2] + 1.0],
-            sources: 0xFFFF | 0x8000_0000,
+            sources: 0x8000_0000,
             priority: WATER_CHART_PRIORITY,
             medium_density: 0.9,
             medium_radius: 2.2,
@@ -2042,6 +2046,99 @@ impl Scene {
         self.flow.charts.push(chart);
     }
 
+    /// Project the one support's aperture cells into the renderer's portal
+    /// list. A hole is a relation, not a second portal authored by hand; the
+    /// support cells are the truth.
+    pub fn aperture_portals(&self) -> Vec<Portal> {
+        let support = &self.projections.support;
+        let cells = support.aperture_cells();
+        if cells.is_empty() {
+            return Vec::new();
+        }
+        let mut seen = std::collections::HashSet::new();
+        let mut portals = Vec::new();
+        for cell in cells {
+            if !seen.insert(cell) {
+                continue;
+            }
+            let mut queue = std::collections::VecDeque::from([cell]);
+            let mut cluster = Vec::new();
+            while let Some(current) = queue.pop_front() {
+                cluster.push(current);
+                for axis in 0..3 {
+                    for delta in [-1i32, 1] {
+                        let mut neighbor = current;
+                        let value = neighbor[axis] as i32 + delta;
+                        if value < 0 {
+                            continue;
+                        }
+                        neighbor[axis] = value as usize;
+                        if support.is_aperture(neighbor) && seen.insert(neighbor) {
+                            queue.push_back(neighbor);
+                        }
+                    }
+                }
+            }
+            if cluster.is_empty() {
+                continue;
+            }
+            let mut min = cluster[0];
+            let mut max = cluster[0];
+            let mut blocked = [0usize; 3];
+            let mut extent = [0usize; 3];
+            for cell in &cluster {
+                for axis in 0..3 {
+                    min[axis] = min[axis].min(cell[axis]);
+                    max[axis] = max[axis].max(cell[axis]);
+                    for delta in [-1i32, 1] {
+                        let value = cell[axis] as i32 + delta;
+                        if value < 0 {
+                            continue;
+                        }
+                        let mut neighbor = *cell;
+                        neighbor[axis] = value as usize;
+                        if !support.is_aperture(neighbor) && support.blocked([
+                            neighbor[0] as i32,
+                            neighbor[1] as i32,
+                            neighbor[2] as i32,
+                        ]) {
+                            blocked[axis] += 1;
+                        }
+                    }
+                }
+            }
+            for axis in 0..3 {
+                extent[axis] = max[axis] - min[axis];
+            }
+            let normal = (0..3)
+                .min_by_key(|axis| (extent[*axis], blocked[*axis]))
+                .unwrap_or(2);
+            let mut portal_min = [0.0f32; 3];
+            let mut portal_max = [0.0f32; 3];
+            for axis in 0..3 {
+                portal_min[axis] = support.origin[axis] + min[axis] as f32 * support.cell;
+                portal_max[axis] =
+                    support.origin[axis] + (max[axis] + 1) as f32 * support.cell;
+            }
+            let _ = normal;
+            let axis = match normal {
+                0 => PortalAxis::X,
+                1 => PortalAxis::Y,
+                _ => PortalAxis::Z,
+            };
+            portals.push(Portal {
+                min: portal_min,
+                max: portal_max,
+                openness: 1.0,
+                axis,
+            });
+            if portals.len() >= 5 {
+                break;
+            }
+        }
+        portals
+    }
+
     pub fn room_scene(&self) -> RoomScene {
         let mut capsules = self.posts.clone();
         // The pendant bulb hangs from the ceiling on its cord, not in mid-air.
@@ -2106,19 +2203,19 @@ impl Scene {
                     min: PORTAL_MIN,
                     max: PORTAL_MAX,
                     openness: 1.0,
-                    axis: rheo_dzog_render::room::PortalAxis::Z,
+                    axis: PortalAxis::Z,
                 },
                 Portal {
                     min: OUTDOOR_PORTAL_MIN,
                     max: OUTDOOR_PORTAL_MAX,
                     openness: if self.outdoor_open { 1.0 } else { 0.0 },
-                    axis: rheo_dzog_render::room::PortalAxis::Z,
+                    axis: PortalAxis::Z,
                 },
                 Portal {
                     min: SIDE_DOOR_MIN,
                     max: SIDE_DOOR_MAX,
                     openness: 1.0,
-                    axis: rheo_dzog_render::room::PortalAxis::X,
+                    axis: PortalAxis::X,
                 },
             ],
             sky: Some(self.sky),
@@ -2630,7 +2727,7 @@ fn release_matter_support(
                 cell_index[frame.normal_axis] = layer_offset.max(0) as usize;
                 cell_index[a] = first.max(0) as usize;
                 cell_index[b] = second.max(0) as usize;
-                support.set_blocked(cell_index, false);
+                support.set_aperture(cell_index, true);
             }
         }
     }

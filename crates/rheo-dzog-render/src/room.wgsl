@@ -2734,6 +2734,10 @@ fn field_update(@builtin(global_invocation_id) id: vec3<u32>) {
     if (slot >= u32(camera.gi_dims.w) || id.z >= FIELD_CHART) {
         return;
     }
+    // An unchanged chart medium/lights keeps its source atlas entry.
+    if ((u32(camera.gi_flags.w) & (1u << slot)) == 0u) {
+        return;
+    }
     let chart = field_charts[slot];
     let local = vec3<f32>(
         f32(id.x % FIELD_CHART),
