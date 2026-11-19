@@ -2088,6 +2088,23 @@ fn shade(
             }
         }
     }
+    // The two strongest caustic lights are evaluated independently of the
+    // shadow-importance slot. A glass lens can be lit by a lamp that is not
+    // the surface's shadow0.
+    var caustic_first = 0.0;
+    var caustic_second = 0.0;
+    for (var i = 0u; i < count; i = i + 1u) {
+        if (lights[i].spot_inner.z <= 0.5) {
+            continue;
+        }
+        let weight = lights[i].color.w;
+        if (weight > caustic_first) {
+            caustic_second = caustic_first;
+            caustic_first = weight;
+        } else if (weight > caustic_second) {
+            caustic_second = weight;
+        }
+    }
     for (var i = 0u; i < count; i = i + 1u) {
         let light_i = lights[i];
         if (portal_visible(p, light_i.position.xyz) <= 0.5) {
@@ -2133,15 +2150,17 @@ fn shade(
         var caustic = vec3<f32>(0.0);
         if (i == shadow0) {
             transport = optical_transmittance(p, light_i.position.xyz, n) * occlusion;
-            if (camera.options.x > 0.5 && light_i.spot_inner.z > 0.5) {
-                caustic = caustic_transport(
-                    p,
-                    light_i.position.xyz,
-                    n,
-                    max(light_i.position.w, MIN_LIGHT_RADIUS),
-                    i,
-                );
-            }
+        }
+        if (camera.options.x > 0.5
+            && light_i.spot_inner.z > 0.5
+            && light_i.color.w >= caustic_second) {
+            caustic = caustic_transport(
+                p,
+                light_i.position.xyz,
+                n,
+                max(light_i.position.w, MIN_LIGHT_RADIUS),
+                i,
+            );
         }
         base += light_color * (direct * occlusion + fill * occlusion);
         if (specular_weight > 0.0) {

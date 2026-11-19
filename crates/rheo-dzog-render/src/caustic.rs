@@ -48,6 +48,17 @@ pub struct RefractiveChart {
     pub wave_amplitude: f32,
     pub wave_frequency: f32,
     pub phase: f32,
+    /// A glass lens section: when `lens_radius > 0`, the chart is the sphere
+    /// lens caustic on the receiver plane and the water wave is unused.
+    pub lens_center: [f32; 3],
+    pub lens_radius: f32,
+    pub lens_ior: f32,
+    pub lens_absorption: [f32; 3],
+    pub lens_density: f32,
+    pub lens_light: [f32; 3],
+    pub lens_light_radius: f32,
+    pub lens_light_color: [f32; 3],
+    pub lens_light_intensity: f32,
     /// Dynamic lights above the boundary, rebuilt when the light section moves.
     pub lights: Vec<crate::room::RoomLight>,
     /// Focused radiance per texel, RGB, already scaled by each source.
@@ -189,11 +200,191 @@ impl RefractiveChart {
             wave_amplitude: 1.6,
             wave_frequency: 0.035,
             phase: 0.0,
+            lens_center: [0.0; 3],
+            lens_radius: 0.0,
+            lens_ior: 1.0,
+            lens_absorption: [0.0; 3],
+            lens_density: 0.0,
+            lens_light: [0.0; 3],
+            lens_light_radius: 0.0,
+            lens_light_color: [0.0; 3],
+            lens_light_intensity: 0.0,
             lights: Vec::new(),
             caustic: vec![[1.0; 3]; CAUSTIC_DIMS[0] * CAUSTIC_DIMS[1]],
         };
         chart.build();
         chart
+    }
+
+    /// The lens boundary form: the sphere's mean curvature, normalized by the
+    /// same form operator the water chart uses for its height.
+    pub fn lens_form(&self) -> FormSample {
+        let curvature = 1.0 / self.lens_radius.max(1.0e-3);
+        FormSample {
+            value: self.lens_radius,
+            gradient: [0.0; 3],
+            laplacian: -2.0 / self.lens_radius.max(1.0e-3),
+            curvature,
+        }
+    }
+
+    /// A glass sphere as one local caustic chart. The receiver plane, lens,
+    /// source and absorption are the same relation the water chart carries.
+    pub fn from_lens(
+        min: [f32; 3],
+        max: [f32; 3],
+        receiver_y: f32,
+        lens_center: [f32; 3],
+        lens_radius: f32,
+        lens_ior: f32,
+        lens_absorption: [f32; 3],
+        lens_density: f32,
+        lens_light: [f32; 3],
+        lens_light_radius: f32,
+        lens_light_color: [f32; 3],
+        lens_light_intensity: f32,
+    ) -> Self {
+        let mut material = water_section();
+        material.absorption = lens_absorption;
+        let mut chart = Self {
+            min,
+            max,
+            plane_y: lens_center[1] + lens_radius,
+            receiver_y,
+            form_focus: true,
+            normal_form: false,
+            normal: [0.0, 1.0, 0.0],
+            material,
+            emitter_radius: lens_light_radius,
+            sun_direction: [0.0, 1.0, 0.0],
+            sun_color: [0.0; 3],
+            source_mask: 0,
+            wave_amplitude: 0.0,
+            wave_frequency: 0.0,
+            phase: 0.0,
+            lens_center,
+            lens_radius,
+            lens_ior,
+            lens_absorption,
+            lens_density,
+            lens_light,
+            lens_light_radius,
+            lens_light_color,
+            lens_light_intensity,
+            lights: Vec::new(),
+            caustic: vec![[0.0; 3]; CAUSTIC_DIMS[0] * CAUSTIC_DIMS[1]],
+        };
+        chart.build();
+        chart
+    }
+
+    fn build_lens(&mut self) {
+        let sx = (self.max[0] - self.min[0]).max(1.0);
+        let sz = (self.max[2] - self.min[2]).max(1.0);
+        let center = self.lens_center;
+        let radius = self.lens_radius.max(1.0e-4);
+        let ior = self.lens_ior.max(1.0);
+        let light = self.lens_light;
+        let light_radius = self.lens_light_radius.max(1.0e-4);
+        let form = if self.form_focus {
+            self.lens_form().focus()
+        } else {
+            1.0
+        };
+        let focal = ior * radius / (2.0 * (ior - 1.0));
+        let object = length([light[0] - center[0], light[1] - center[1], light[2] - center[2]]);
+        for z in 0..CAUSTIC_DIMS[1] {
+            for x in 0..CAUSTIC_DIMS[0] {
+                let px = self.min[0] + (x as f32 + 0.5) / CAUSTIC_DIMS[0] as f32 * sx;
+                let pz = self.min[2] + (z as f32 + 0.5) / CAUSTIC_DIMS[1] as f32 * sz;
+                let p = [px, self.receiver_y, pz];
+                let offset = [light[0] - p[0], light[1] - p[1], light[2] - p[2]];
+                let distance = length(offset);
+                if distance <= 1.0e-5 {
+                    continue;
+                }
+                let dir = normalize(offset);
+                let oc = [p[0] - center[0], p[1] - center[1], p[2] - center[2]];
+                let b = dot(oc, dir);
+                let c = dot(oc, oc) - radius * radius;
+                let disc = b * b - c;
+                if disc < 0.0 {
+                    continue;
+                }
+                let entry = -b - disc.sqrt();
+                if entry <= 0.0 || entry >= distance {
+                    continue;
+                }
+                let p_entry = [p[0] + dir[0] * entry, p[1] + dir[1] * entry, p[2] + dir[2] * entry];
+                let n_entry = normalize([
+                    p_entry[0] - center[0],
+                    p_entry[1] - center[1],
+                    p_entry[2] - center[2],
+                ]);
+                let inside = refract(dir, n_entry, 1.0 / ior);
+                if dot(inside, inside) < 0.5 {
+                    continue;
+                }
+                let oc2 = [p_entry[0] - center[0], p_entry[1] - center[1], p_entry[2] - center[2]];
+                let b2 = dot(oc2, inside);
+                let c2 = dot(oc2, oc2) - radius * radius;
+                let disc2 = b2 * b2 - c2;
+                if disc2 < 0.0 {
+                    continue;
+                }
+                let exit = -b2 + disc2.sqrt();
+                if exit <= 0.0 {
+                    continue;
+                }
+                let p_exit = [
+                    p_entry[0] + inside[0] * exit,
+                    p_entry[1] + inside[1] * exit,
+                    p_entry[2] + inside[2] * exit,
+                ];
+                let n_exit = normalize([
+                    p_exit[0] - center[0],
+                    p_exit[1] - center[1],
+                    p_exit[2] - center[2],
+                ]);
+                let outside = refract(inside, n_exit, ior);
+                if dot(outside, outside) < 0.5 {
+                    continue;
+                }
+                let to_light = [light[0] - p_exit[0], light[1] - p_exit[1], light[2] - p_exit[2]];
+                let t_light = dot(to_light, outside);
+                if t_light <= 0.0 {
+                    continue;
+                }
+                let miss = length([
+                    p_exit[0] + outside[0] * t_light - light[0],
+                    p_exit[1] + outside[1] * t_light - light[1],
+                    p_exit[2] + outside[2] * t_light - light[2],
+                ]);
+                if miss > light_radius {
+                    continue;
+                }
+                let absorb = [
+                    (-self.lens_absorption[0] * self.lens_density * exit).exp(),
+                    (-self.lens_absorption[1] * self.lens_density * exit).exp(),
+                    (-self.lens_absorption[2] * self.lens_density * exit).exp(),
+                ];
+                let t = ((miss / light_radius - 0.35) / 0.65).clamp(0.0, 1.0);
+                let focus = 1.0 - t * t * (3.0 - 2.0 * t);
+                let image = length([p[0] - center[0], p[1] - center[1], p[2] - center[2]]);
+                let mut gain = 1.0;
+                if object > focal && image > focal {
+                    let at = 1.0 / (1.0 / focal - 1.0 / object);
+                    let magnification = at / object;
+                    gain = (1.0 / (magnification * magnification)).clamp(1.0, 32.0);
+                }
+                let falloff = self.lens_light_intensity / (0.6 + distance * distance);
+                let scale = falloff * focus * gain * form;
+                for axis in 0..3 {
+                    self.caustic[z * CAUSTIC_DIMS[0] + x][axis] =
+                        self.lens_light_color[axis] * absorb[axis] * scale;
+                }
+            }
+        }
     }
 
     /// Attach the frame's caustic-light section. Rebuilding bakes the source
@@ -207,6 +398,10 @@ impl RefractiveChart {
     }
 
     pub fn build(&mut self) {
+        if self.lens_radius > 0.0 {
+            self.build_lens();
+            return;
+        }
         let sx = (self.max[0] - self.min[0]).max(1.0);
         let sz = (self.max[2] - self.min[2]).max(1.0);
         let receiver_y = self.receiver_y;
@@ -481,6 +676,10 @@ fn refract(incident: [f32; 3], normal: [f32; 3], eta: f32) -> [f32; 3] {
 fn normalize(v: [f32; 3]) -> [f32; 3] {
     let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1.0e-9);
     [v[0] / len, v[1] / len, v[2] / len]
+}
+
+fn length(v: [f32; 3]) -> f32 {
+    dot(v, v).sqrt()
 }
 
 fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {

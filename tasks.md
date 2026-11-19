@@ -39,6 +39,14 @@ normal and cavity. The next slice is a displaced hit along the ray (true depth),
 then the observed section's boundary prism or a tessellated section for the
 silhouette. The relief A/B is the gate; the silhouette is not landed yet.
 
+**Glass caustic chart (2026-11-19).** The glass sphere is now a local
+`RefractiveChart` lens section (`from_lens`/`build_lens`), the same one
+caustic consumer the water pool uses. The chart lives on the floor receiver
+and carries the green absorption; `--look` close p95 **40.01 ms**. The
+per-pixel `caustic_transport` still reads 0 px under the bot control, so the
+chart is the visible path; the focused per-pixel path is not the authority.
+The true displacement is the next open slice.
+
 **Shadow/fog/glass (2026-11-19).** The filled pyramid shadow was the coarse
 `shadow_field`: capsules thinner than 1.5 cells are now left to the analytic
 `capsule_shadow`, so the wireframe pyramid casts a wireframe shadow

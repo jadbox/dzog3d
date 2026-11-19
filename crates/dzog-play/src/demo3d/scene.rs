@@ -521,12 +521,9 @@ impl Scene {
                     density: 1.0,
                     ..Default::default()
                 },
-                surface: Some(SurfaceDetail {
-                    axis: WAVE_AXIS,
-                    amplitude: 0.015,
-                    frequency: 2.0,
-                    phase: 0.0,
-                }),
+                // The optics/caustic lens is the clean sphere; the observed
+                // glass mesh is the visible body.
+                surface: None,
             },
             Sphere {
                 center: [-2.6, 1.85, 14.0],
@@ -1734,11 +1731,12 @@ impl Scene {
             level_frame.field.set_dynamic_pieces(pieces)?;
         }
         let mut observed = complex.observed_geometry_pages(&level_frame);
+        let mut charts = (*observed.caustic).clone();
         if let Some(water) = &self.water {
-            let mut charts = (*observed.caustic).clone();
             charts.push(water_caustic_chart(water, self.sky, &authored.lights));
-            observed.caustic = Arc::new(charts);
         }
+        charts.push(glass_caustic_chart());
+        observed.caustic = Arc::new(charts);
         let glass = complex.transmissive_spheres().to_vec();
         let mut room = authored;
         room.observed = Some(observed);
@@ -2374,6 +2372,15 @@ fn water_caustic_chart(water: &WaterSection, sky: Sky, lights: &[RoomLight]) -> 
         wave_amplitude: 0.02,
         wave_frequency: 2.0,
         phase: 0.0,
+        lens_center: [0.0; 3],
+        lens_radius: 0.0,
+        lens_ior: 1.0,
+        lens_absorption: [0.0; 3],
+        lens_density: 0.0,
+        lens_light: [0.0; 3],
+        lens_light_radius: 0.0,
+        lens_light_color: [0.0; 3],
+        lens_light_intensity: 0.0,
         lights: Vec::new(),
         caustic: vec![[1.0; 3]; CAUSTIC_DIMS[0] * CAUSTIC_DIMS[1]],
     };
@@ -2731,6 +2738,25 @@ fn terrain_layer(min: [f32; 3], max: [f32; 3]) -> TerrainLayer {
         albedo: [0.22, 0.30, 0.16],
         roughness: 0.8,
     }
+}
+
+/// The glass sphere as one local caustic chart. The green floor patch is the
+/// same RefractiveChart receiver the water pool uses.
+fn glass_caustic_chart() -> RefractiveChart {
+    RefractiveChart::from_lens(
+        [SPHERE_CENTER[0] - 2.0, 0.0, SPHERE_CENTER[2] - 3.0],
+        [SPHERE_CENTER[0] + 3.0, 0.0, SPHERE_CENTER[2] + 3.0],
+        0.0,
+        SPHERE_CENTER,
+        SPHERE_RADIUS,
+        1.42,
+        [2.2, 0.02, 0.80],
+        1.0,
+        [5.6, 2.88, 14.0],
+        0.40,
+        [1.0, 0.72, 0.38],
+        24.0,
+    )
 }
 
 fn outdoor_terrain() -> Terrain {
