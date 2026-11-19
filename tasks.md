@@ -53,8 +53,8 @@ and every consumer projects it; the gate is in the review.
 **Implementation note (2026-11-19).** Engine 230 / renderer 166 tests green;
 `--bot` exit 0, `prov mismatch 0`; `--breach` ceiling **51**; `--wall` support A/B
 **12.738**, **243,700 px > 3**; `--waterfall` p95 **10.63 ms**, A/B **5.08**;
-`--water-close` p95 **9.28 ms**, A/B **21.31**, caustic **106,763 px**,
-form **108,283 px**, normal **3,737 px**; `--mist` A/B **4.200**, p95 on **15.26** / off **15.61 ms** at full
+`--water-close` p95 **8.89 ms**, A/B **21.39**, caustic **106,769 px**,
+form **108,289 px**, normal **3,737 px**; `--mist` A/B **4.337**, p95 on **15.31** / off **15.39 ms** at full
 quality with chart GI on; breakout bot `score 3/50`, p95 **13.13 ms**, capture
 `out/breakout_bot.png`.
 
