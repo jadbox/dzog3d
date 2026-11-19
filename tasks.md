@@ -1236,7 +1236,12 @@ a gate; no feature is added to the wood model before stage 1.
    written: a free sample that enters a blocked cell leaves through the face
    it entered (motion axis, no nearest-face tunnelling) and loses its
    velocity. Test `a_free_shell_sample_stops_on_a_blocked_support_cell` (the
-   sample rests on the cell's top face, y = 0.75, not inside it). Gate:
+   sample rests on the cell's top face, y = 0.75, not inside it).
+   `Shell::contact_strain` opens a clamped wall's hole through the link
+   relation (test `a_wall_contact_opens_only_the_links_under_its_patch`), and
+   `Shell::release_detached_components` frees an interior component once it
+   cannot reach the slab's frame (test
+   `a_clamped_wall_releases_an_interior_component_and_not_the_frame`). Gate:
    cannon-vs-arrow fixture, `--wood`, `--bot`, `--audit`; no wood-specific
    constant.
 2. **One contact relation.** `contact_section(section, patch, dt)` replaces

@@ -375,6 +375,71 @@ impl Shell {
         }
     }
 
+    /// Strain the links a contact patch crosses. A clamped wall cannot move,
+    /// so its damage is the link relation itself: the same `UniaxialState` the
+    /// free membrane reads, stepped by the patch strain, opens the hole.
+    /// Returns the number of links that failed on this call.
+    pub fn contact_strain(
+        &mut self,
+        a: [f32; 3],
+        b: [f32; 3],
+        radius: f32,
+        strain: f32,
+    ) -> usize {
+        let mut failed = 0usize;
+        for link in &mut self.links {
+            if link.kind != LinkKind::Structural || link.failed {
+                continue;
+            }
+            let midpoint = [
+                (self.positions[link.a][0] + self.positions[link.b][0]) * 0.5,
+                (self.positions[link.a][1] + self.positions[link.b][1]) * 0.5,
+                (self.positions[link.a][2] + self.positions[link.b][2]) * 0.5,
+            ];
+            let (closest, _) = closest_on_segment(midpoint, a, b);
+            let offset = [
+                midpoint[0] - closest[0],
+                midpoint[1] - closest[1],
+                midpoint[2] - closest[2],
+            ];
+            if offset[0] * offset[0] + offset[1] * offset[1] + offset[2] * offset[2]
+                > radius * radius
+            {
+                continue;
+            }
+            link.state.step(&self.material, strain);
+            if link.state.failed {
+                link.failed = true;
+                failed += 1;
+            }
+        }
+        failed
+    }
+
+    /// Release the clamps of components that no longer reach the slab's outer
+    /// frame. A wall is held at its boundary; once a tear detaches an interior
+    /// component it is free, and the one clock moves it.
+    pub fn release_detached_components(&mut self) -> usize {
+        let mut released = 0usize;
+        for component in self.components() {
+            let held = component.iter().any(|&index| {
+                let row = index / self.cols;
+                let column = index % self.cols;
+                row == 0 || row + 1 == self.rows || column == 0 || column + 1 == self.cols
+            });
+            if held {
+                continue;
+            }
+            for index in component {
+                if self.clamped[index] {
+                    self.clamped[index] = false;
+                    released += 1;
+                }
+            }
+        }
+        released
+    }
+
     pub fn contact_capsule(
         &mut self,
         a: [f32; 3],
@@ -1018,5 +1083,65 @@ mod tests {
         // The blocked cell's top face is y = 0.75; the sample rests on it.
         assert!(low >= 0.75 - 1.0e-2, "sample entered the support: {low}");
         assert!(low < 0.95, "the sample fell through: {low}");
+    }
+
+    #[test]
+    fn a_clamped_wall_releases_an_interior_component_and_not_the_frame() {
+        let mut shell = Shell::slab(cloth(), [12, 10], [2.0, 1.5], 0.15);
+        shell.clamped.fill(true);
+        let cols = shell.cols;
+        let centre = 5 * cols + 6;
+        // Sever every structural link incident to one interior sample: it is
+        // its own component and cannot reach the slab's frame.
+        for link in &mut shell.links {
+            if link.kind == LinkKind::Structural && (link.a == centre || link.b == centre) {
+                link.failed = true;
+            }
+        }
+        assert_eq!(shell.components().len(), 2, "a sample and the rest");
+        let released = shell.release_detached_components();
+        assert_eq!(released, 1, "only the interior sample is released");
+        assert!(!shell.clamped[centre], "the interior sample is still held");
+        assert!(shell.clamped[0], "the frame lost its clamp");
+        assert!(shell.clamped[cols - 1], "the frame lost its clamp");
+    }
+
+    #[test]
+    fn a_wall_contact_opens_only_the_links_under_its_patch() {
+        let mut shell = Shell::slab(cloth(), [12, 10], [2.0, 1.5], 0.15);
+        shell.clamped.fill(true);
+        let before = shell.failed_links();
+        let failed = shell.contact_strain([0.2, 0.2, 0.0], [0.2, 0.2, 0.0], 0.15, 0.2);
+        assert!(failed > 0, "the contact did not fail a link");
+        assert_eq!(shell.failed_links(), before + failed);
+        assert!(
+            shell
+                .links
+                .iter()
+                .filter(|link| link.failed)
+                .all(|link| {
+                    let point = shell.positions[link.a];
+                    (point[0] - 0.2).abs() < 0.5 && (point[1] - 0.2).abs() < 0.5
+                }),
+            "links outside the patch failed"
+        );
+    }
+    #[test]
+    fn a_wall_contact_fails_only_the_links_under_its_patch() {
+        let mut shell = Shell::slab(cloth(), [12, 10], [2.0, 1.5], 0.15);
+        shell.clamped.fill(true);
+        let before = shell.failed_links();
+        let failed = shell.contact_strain([0.2, 0.2, 0.0], [0.2, 0.2, 0.0], 0.15, 0.2);
+        assert!(failed > 0);
+        assert_eq!(shell.failed_links(), before + failed);
+        let far = shell
+            .links
+            .iter()
+            .filter(|link| link.failed)
+            .all(|link| {
+                let p = shell.positions[link.a];
+                (p[0] - 0.2).abs() < 0.5 && (p[1] - 0.2).abs() < 0.5
+            });
+        assert!(far, "links outside the patch failed");
     }
 }
