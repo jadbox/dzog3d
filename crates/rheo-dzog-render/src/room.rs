@@ -2422,6 +2422,9 @@ pub struct RenderReport {
     /// Dynamic mesh section triangles and refits on the fixed page root.
     pub dynamic_mesh_triangles: usize,
     pub dynamic_mesh_refits: u64,
+    /// Per-piece validity: rebuilt vs reused pieces on this frame's refit.
+    pub dynamic_piece_refits: u64,
+    pub dynamic_piece_reused: u64,
     pub dynamic_mesh_generation: u64,
     /// The section's provenance: `Inferred`, never `Observed`.
     pub dynamic_mesh_provenance: SectionProvenance,
@@ -2435,30 +2438,37 @@ pub struct RenderReport {
 /// while every piece's triangle count holds, only bounds are refit.
 struct DynamicTopology {
     counts: Vec<usize>,
+    keys: Vec<u64>,
     order: Vec<usize>,
     ranges: Vec<(usize, usize)>,
     nodes: Vec<ObservedNode>,
     roots: Vec<u32>,
+    /// Each piece's contiguous node range in `nodes`.
+    piece_nodes: Vec<(usize, usize)>,
 }
 
 fn dynamic_sections(
     mesh: &crate::field_scene::DynamicMesh,
     cache: &mut Option<DynamicTopology>,
-) -> (Vec<ObservedTriangle>, Vec<ObservedNode>, Vec<u32>) {
+    changed: &[bool],
+) -> (Vec<ObservedTriangle>, Vec<ObservedNode>, Vec<u32>, bool) {
     let mut triangles = Vec::new();
     let mut counts = Vec::with_capacity(mesh.pieces.len());
+    let mut keys = Vec::with_capacity(mesh.pieces.len());
     for piece in &mesh.pieces {
         counts.push(piece.triangles.len());
+        keys.push(piece.key);
         triangles.extend_from_slice(&piece.triangles);
     }
     let reuse = cache
         .as_ref()
-        .is_some_and(|topology| topology.counts == counts);
+        .is_some_and(|topology| topology.counts == counts && topology.keys == keys);
     if !reuse {
         let mut order: Vec<usize> = (0..triangles.len()).collect();
         let mut nodes = Vec::with_capacity(MAX_DYNAMIC_NODES);
         let mut ranges = Vec::with_capacity(MAX_DYNAMIC_NODES);
         let mut roots = Vec::with_capacity(counts.len());
+        let mut piece_nodes = Vec::with_capacity(counts.len());
         let mut start = 0usize;
         for (index, &count) in counts.iter().enumerate() {
             let end = start + count;
@@ -2475,6 +2485,7 @@ fn dynamic_sections(
             let leaf_max = count
                 .div_ceil((MAX_DYNAMIC_NODES / 2).max(1))
                 .max(1);
+            let node_start = nodes.len();
             let root = build_dynamic_node(
                 &mut nodes,
                 &mut ranges,
@@ -2486,14 +2497,17 @@ fn dynamic_sections(
                 budget,
             );
             roots.push(root);
+            piece_nodes.push((node_start, nodes.len()));
             start = end;
         }
         *cache = Some(DynamicTopology {
             counts,
+            keys,
             order,
             ranges,
             nodes,
             roots,
+            piece_nodes,
         });
     }
     let topology = cache.as_mut().expect("dynamic topology");
@@ -2502,11 +2516,23 @@ fn dynamic_sections(
         .iter()
         .map(|index| triangles[*index])
         .collect();
-    refit_dynamic_nodes(&mut topology.nodes, &topology.ranges, &ordered);
+    let refit: Vec<bool> = if reuse {
+        changed.to_vec()
+    } else {
+        vec![true; topology.piece_nodes.len()]
+    };
+    refit_dynamic_nodes(
+        &mut topology.nodes,
+        &topology.ranges,
+        &ordered,
+        &topology.piece_nodes,
+        &refit,
+    );
     (
         ordered,
         topology.nodes.clone(),
         topology.roots.clone(),
+        reuse,
     )
 }
 
@@ -2517,8 +2543,14 @@ fn refit_dynamic_nodes(
     nodes: &mut [ObservedNode],
     ranges: &[(usize, usize)],
     triangles: &[ObservedTriangle],
+    piece_nodes: &[(usize, usize)],
+    changed: &[bool],
 ) {
-    for index in (0..nodes.len()).rev() {
+    for (index, (start, end)) in piece_nodes.iter().enumerate() {
+        if !changed.get(index).copied().unwrap_or(true) {
+            continue;
+        }
+        for index in (*start..*end).rev() {
         let (start, end) = ranges[index];
         let (min, max) = if nodes[index].count > 0 {
             let mut min = [f32::INFINITY; 3];
@@ -2644,6 +2676,7 @@ mod dynamic_cap_tests {
             .iter()
             .enumerate()
             .map(|(index, &count)| DynamicPiece {
+                key: index as u64,
                 triangles: (0..count)
                     .map(|triangle| {
                         let x = (index * 4096 + triangle) as f32 * 0.001;
@@ -3108,9 +3141,11 @@ impl RoomScene {
             if !finite(&sector.0)
                 || !finite(&sector.1)
                 || (0..3).any(|axis| sector.0[axis] >= sector.1[axis])
-                || (0..3).any(|axis| {
-                    sector.0[axis] < self.room_min[axis] || sector.1[axis] > self.room_max[axis]
-                })
+                || (!self.options.outdoor_page
+                    && (0..3).any(|axis| {
+                        sector.0[axis] < self.room_min[axis]
+                            || sector.1[axis] > self.room_max[axis]
+                    }))
             {
                 return Err(format!("sector {index} is invalid or outside the room"));
             }
@@ -3304,6 +3339,9 @@ pub struct RoomRenderer {
     observed_emitters: Vec<RoomLight>,
     observed_emitters_generation: u64,
     dynamic_mesh_refits: u64,
+    dynamic_piece_generations: std::collections::HashMap<u64, u64>,
+    dynamic_piece_refits: u64,
+    dynamic_piece_reused: u64,
     dynamic_mesh_provenance: SectionProvenance,
     observed_generation: u64,
     observed_geometry_generation: u64,
@@ -5646,6 +5684,9 @@ impl RoomRenderer {
             observed_emitters: Vec::new(),
             observed_emitters_generation: 0,
             dynamic_mesh_refits: 0,
+            dynamic_piece_generations: std::collections::HashMap::new(),
+            dynamic_piece_refits: 0,
+            dynamic_piece_reused: 0,
             dynamic_mesh_provenance: SectionProvenance::Stale,
             observed_generation: 0,
             observed_geometry_generation: 0,
@@ -8457,6 +8498,8 @@ impl RoomRenderer {
             gi_dirty_bricks: self.gi_dirty_bricks,
             dynamic_mesh_triangles: self.dynamic_mesh_triangles,
             dynamic_mesh_refits: self.dynamic_mesh_refits,
+            dynamic_piece_refits: self.dynamic_piece_refits,
+            dynamic_piece_reused: self.dynamic_piece_reused,
             dynamic_mesh_generation: self.dynamic_mesh_generation,
             dynamic_mesh_provenance: self.dynamic_mesh_provenance,
         };

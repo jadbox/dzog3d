@@ -576,6 +576,9 @@ pub struct DynamicMesh {
 /// One connected component of a dynamic mesh section.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DynamicPiece {
+    /// Stable piece identity across frames: the renderer's per-piece validity
+    /// cache keys on this, not on the piece's array index.
+    pub key: u64,
     pub triangles: Vec<crate::room::ObservedTriangle>,
     pub bounds_min: [f32; 3],
     pub bounds_max: [f32; 3],
@@ -1198,6 +1201,7 @@ impl PreparedFrame {
             return Ok(());
         }
         self.set_dynamic_pieces(vec![DynamicPiece {
+            key: 0,
             triangles,
             bounds_min,
             bounds_max,

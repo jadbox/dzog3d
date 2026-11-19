@@ -172,8 +172,9 @@ chart-GI mask are in; the p95 reads 19.19-21.19 under load. The tenure is green 
 and the second shot hits the back brick wall. The gust A/B is 1.89 m and the
 cloth settles (0.0005 step); its p95 is 21.48. The aeration density 0.9 lifts the like-for-like water A/B to **0.42**. The
 chart GI is page-only for water and gust; the field scatter (mist/halos) stays.
-Water p95 19.44, gust 20.45; the pool grazing cutoff is now 1.0 (reflection-only,
-A/B 0.42). A per-chart source cache
+The terrace admission (room_max.z=36 + terrace sector, water-page only) gives
+water A/B **0.24**; p95 19.83/17.80 under load. The capture still presents the
+default room; the camera/room presentation is the next scene fix. A per-chart source cache
 is page-scoped; the room keeps all sources (bot GI support 6 px, exit 0). The quiet window is
 blocked by CPU load 3.4+, and the room scene's floor changed under the active
 edit, so the room-refinement A/B is not certifiable yet.

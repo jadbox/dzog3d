@@ -1273,9 +1273,9 @@ impl Scene {
         let intact_faces = held_faces.len();
         let fragments = free_faces.len();
         let mut pieces = Vec::new();
-        for (faces, material_index) in [
-            (held_faces, material),
-            (free_faces, material),
+        for (faces, material_index, key) in [
+            (held_faces, material, 0x1000_0000_0000_0000u64),
+            (free_faces, material, 0x1000_0000_0000_0001u64),
         ] {
             if faces.is_empty() || material_index == usize::MAX {
                 continue;
@@ -1285,6 +1285,7 @@ impl Scene {
                 continue;
             }
             pieces.push(rheo_dzog_render::field_scene::DynamicPiece {
+                key,
                 triangles: emitted,
                 bounds_min: min,
                 bounds_max: max,
@@ -2220,15 +2221,20 @@ impl Scene {
             capsules,
             side_room: Some((SIDE_MIN, SIDE_MAX)),
             portal: Some((PORTAL_MIN, PORTAL_MAX)),
-            sectors: vec![
-                (ROOM_MIN, [ROOM_MAX[0], ROOM_MAX[1], SIDE_MIN[2]]),
-                (SIDE_MIN, SIDE_MAX),
+            sectors: {
+                let mut sectors = vec![
+                    (ROOM_MIN, [ROOM_MAX[0], ROOM_MAX[1], SIDE_MIN[2]]),
+                    (SIDE_MIN, SIDE_MAX),
+                ];
                 // The water page's terrace: the fall is at z=31.
-                (
-                    [ROOM_MIN[0], ROOM_MIN[1], SIDE_MAX[2]],
-                    [ROOM_MAX[0], ROOM_MAX[1], 36.0],
-                ),
-            ],
+                if self.water_page {
+                    sectors.push((
+                        [ROOM_MIN[0], ROOM_MIN[1], SIDE_MAX[2]],
+                        [ROOM_MAX[0], ROOM_MAX[1], 36.0],
+                    ));
+                }
+                sectors
+            },
             portals: vec![
                 Portal {
                     min: PORTAL_MIN,
@@ -2704,6 +2710,9 @@ impl Scene {
                     });
                 }
                 Some(rheo_dzog_render::field_scene::DynamicPiece {
+                    key: 0x2000_0000_0000_0000
+                        | ((material_index as u64) << 32)
+                        | key as u64,
                     triangles: emitted,
                     bounds_min: [
                         bounds_min[0] + offset[0],
