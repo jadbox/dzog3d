@@ -1224,10 +1224,10 @@ projection, not a free label.
   hits 1**, all A/B checks pass (`albedo px 405`, `chart gi px 675`, `prov
   mismatch 0`); `--audit` pass at 1280×720 p95 **14.86 ms**; `--outdoor`
   1080p 16.68–18.49 ms (load 1.1–3.7; U14.5's quiet protocol still owed).
-  **Remaining:** demo3d has **no `UniaxialState` wall deformation**; the
-  impact is classified by the blocked support cell and the section embeds,
-  but the wood does not dent or release debris. That destruction path is not
-  implemented and is not claimed here.
+  **Destruction path landed:** the wood is a `MatterPanel` with one
+  `UniaxialState` per cell, so the same cannon impact dents it and, once the
+  damage relation is met, fractures it into a released section and opens the
+  support cell (see *Static matter sections with damage*).
 
 - **Cloth splits into pieces.** **Component split landed in the shell:**
   `Shell::components()` is a union-find over non-failed **structural** links
@@ -1241,13 +1241,10 @@ projection, not a free label.
   21 fragment faces**; the remaining 5 are torn-edge islands (debris), not
   separate sheets. Provenance is `Inferred` (the dynamic mesh section); the
   banner p95 is **26.97 ms** at 1920×1080 (section share 2.09).
-  **Not claimed:** the renderer still publishes **one dynamic mesh section**
-  whose triangles are the disjoint components. Each piece has its own bounds
-  and simulates independently, but a separate renderer page-root section per
-  piece is not implemented; that is the remaining half of "each piece is its
-  own dynamic section." The demo's arrow tear does not cross the full width,
-  so it produces one large piece plus islands; the two-piece release is the
-  synthetic cut.
+  **Closed:** each component is now its own dynamic section (page root +
+  group-1 `SectionInstance`; see *Per-piece dynamic section instances*). The
+  demo's arrow tear still does not cross the full width, so it produces one
+  large piece plus islands; the two-piece release is the synthetic cut.
 
 - **Per-piece dynamic section instances.** **Pieces are separate sections
   now.** `DynamicMesh.pieces` carries one `DynamicPiece` per connected

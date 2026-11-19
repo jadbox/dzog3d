@@ -327,7 +327,7 @@ fn run_audit() -> Result<(), String> {
     // The released wood piece carries its own bounds, displaced off the wall.
     let detached: Vec<_> = piece_bounds
         .iter()
-        .filter(|(min, _)| min[2] < scene::WOOD_MIN[2] - 0.1)
+        .filter(|(min, _)| min[0] < 0.0 && min[2] < scene::WOOD_MIN[2] - 0.1)
         .collect();
     println!("audit detached pieces: {}", detached.len());
     for (min, max) in detached {
