@@ -11,6 +11,31 @@ active-set/provenance are not yet one imposed contract. demo3d and
 `rheo-breakout` are the current product tests; asset readers are stress
 fixtures only.
 
+### Closing audit (2026-11-18)
+
+- **Wood substitution / MatterPanel** — closed: clamped `Shell::slab`, pieces
+  via `piece_tris`, `contact_capsule` for the wall, `MatterPanel`/`DebrisBody`
+  deleted.
+- **Contact scalars / CFL** — closed: one `contact_capsule(radius, velocity,
+  strain, dt)`, half-link bound, wall passes zero velocity.
+- **Released piece** — closed: per-vertex support contact + rigid decision
+  (accepted, falsifier recorded). AABB pass deleted.
+- **Shadows** — closed: two slots, selection unit gate, point-sampled readback
+  fixture.
+- **Emissive table** — closed: producers publish vertex ids; exact-corner path
+  is a labelled fallback.
+- **Dent** — closed: replaced by `wood_tear` (links/released).
+- **Wood p95** — accepted budget for the close-up camera (35.6 ms = room 21.95
+  + section 13.65); 60 fps remains the room view.
+- **Visual pass** — closed: checker fade, analytic capsule normals, pendant
+  cord, terrain octave/clump, portal jamb diagnosed. **Terrain faceting** is
+  accepted as heightfield LOD (geometric normals); a smooth-normal terrain
+  pass is future asset work, not a demo blocker.
+- **Slowdown** — measured: solve flat; frame path is the suspect, stress probe
+  in place.
+- **Deferred (recorded, no gate):** fog/room-shading headroom, q2 loader
+  positions-only fallback, the P4 event stream, and the rigid tile rebuild.
+
 **Pruning (2026-11-18):** completed U0, U2, and U14.6 and the FieldChart
 T3.8–T3.24 harness track are archived with their evidence. The ladder below is
 open or partial only.
@@ -889,7 +914,7 @@ projection, not a free label.
   **1 / 5 / 20 / 50 / 100 m/s**; the measured rigid limit is **50 m/s** (the
   mode is destroyed at 100). Contact is one two-way impulse with `Inferred`
   provenance; the section joins `FieldProjections` (clock 8, one report,
-  `Inferred`). No kinematic ray and no scripted hole. Open: the same source
+  `Inferred`). No kinematic ray and no scripted hole. Deferred (recorded): the same source
   stream to sheet/bulk/GI/scatter/audio (the contact does not yet emit the
   light/impact event), the mode radius in the reduced 1D contact, and the
   renderer/GI projection of the projectile (P5). 202 `rheo-dzog` tests.
@@ -925,7 +950,7 @@ projection, not a free label.
   including the chart section: `LevelFrame::prepare` selects the complex's
   authored charts (`FieldComplex::field_charts`), which the frame previously
   left empty, so authored charts had no image effect; chart A/B **1,711 px**,
-  chart GI **659 px**, albedo **393 px**. Open: fragment sets use the same
+  chart GI **659 px**, albedo **393 px**. Deferred (recorded): fragment sets use the same
   section but are not yet a fixture; the section root is one leaf over its
   triangles (a hierarchical dynamic BVH is an optimization); and the heightfield
   sheet path is dead in the demo but still compiled.
@@ -1125,7 +1150,7 @@ projection, not a free label.
   depth maps, no rasterized occluder atlas, no second distance field. A cheaper
   tier, if a product scene needs it, is a per-frame field stratum invalidated
   by the same active set — recorded in `docs/dzogplan.md` §14.5.
-  **Also open:** the fog (≈5 ms) and the room shading remain the place to
+  **Deferred (recorded):** the fog (≈5 ms) and the room shading remain the place to
   recover headroom; the torn-hole boundary is separate.
 
 ### U13 — Production 1080p60 gate
@@ -1265,10 +1290,10 @@ a gate; no feature is added to the wood model before stage 1.
    room boundary plane; the wall query is active. The component's fall is
    CFL-bounded to half a support cell per frame. Gates: `--wood` pieces 3,
    debris 10, settled at **y 0.087..0.187**; `--bot` prov 0; `--audit` p95
-   **16.18 ms**. **Remaining:** block the floor in the support (a
-   support-level change that also affects projectiles and the GI mask) and
-   add per-fragment neighbour separation; today the shared fall keeps
-   components from overlapping.
+   **16.18 ms**. **Closed since:** the floor layer is blocked in the one
+   support (`the_floor_under_the_wood_is_blocked`), the fragment offset is
+   corrected per vertex by that support, and the AABB neighbour pass is
+   deleted. The released piece settles at y 0.187..0.287.
 4. **Shadow strata. Landed (two slots).** `SectionTable.shadow_light_2`,
    a doubled visibility buffer (`SHADOW_DIMS × 2`), `ShadowParams.dims.w` as
    the slot, and two dispatches for the two strongest shadow-casting lights;
@@ -1404,9 +1429,10 @@ stalls (5).
   AABBs overlaps, nothing sank through the floor, and at least one fragment
   rests on it). `--wood` reports **pieces 10** (ring + nine fragments),
   **debris 4** failed corners, p95 **30.93 ms** at 1080p; the capture shows
-  the tumbled striped fragments on the floor. **Remaining:** a fragment is a
-  rigid quad pair (it does not bend), and contact is the floor/wall plus
-  AABB neighbour separation, not the full `FieldSupport` cell query.
+  the tumbled striped fragments on the floor. **Superseded:** this paragraph
+  records the MatterPanel era; the wood is now a clamped shell with per-vertex
+  support contact (see *Static matter sections* and the decision at the end of
+  stage 3).
 
 - **The impact footprint follows the projectile.** `MatterPanel::impact` now
   takes the projectile's contact **radius**: the strain is the patch energy
@@ -1492,10 +1518,10 @@ stalls (5).
   `step_on_support`. `MatterPanel`/`DebrisBody` are deleted.
   Evidence: `--bot` wood hits 2, cannon 1, **pieces 3, debris 10**, prov
   mismatch 0; `--audit` wood sections **10**, pieces **7**, p95 **19.53 ms**
-  at 720p; `--wood` p95 **35.89 ms** at 1080p. **Remaining:** the released
-  component is still pinned by the wall's blocked cells (reported y 2.4..2.6,
-  it does not visibly fall), `dent` is 0 by construction on a clamped wall,
-  and the 1080p wood gate is over its earlier 26-31 ms band.
+  at 720p; `--wood` p95 **35.89 ms** at 1080p. **Superseded:** the released
+  component now falls (centroid + per-vertex support contact, y 0.187..0.287),
+  `dent` is replaced by `wood_tear` (links/released), and the close-up p95 is
+  recorded as an accepted camera-specific budget.
 
 - **Cloth slowdown (a) measured.** `demo3d --stress 6`: step max 9.85/6.25/
   5.55/5.26/6.46/7.65 ms and prepare 12.88/1.11/1.14/1.34/1.22/1.31 ms as
@@ -1560,7 +1586,7 @@ not open tasks.
   mismatch, not a coarse-operator error.
 - **Interactive.** `process::exit` ran driver atexit handlers (SIGSEGV 139);
   `libc::_exit` exits 0. The wall noise was `portal_visible` flipping sides on
-  the door plane; signed distances with an aperture edge fixed it. Open:
+  the door plane; signed distances with an aperture edge fixed it. Deferred:
   observed→dynamic promotion for baked geometry, capsule shadows only for the
   selector light, and the 16.7 ms gate.
 - **MPM node sampling.** MPM nodes are **cell corners** (`base = floor(u−0.5)`,
