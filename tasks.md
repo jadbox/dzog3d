@@ -1321,24 +1321,28 @@ projection, not a free label.
   per-fragment simulation, and it lands upright rather than tumbling.
 
 - **Emissive mesh derivation.** **Landed:** `derived_observed_lights` scans
-  observed synthetic-material triangles with `albedo.w > 0`, **welds their
-  corners** (0.1 mm grid) into connected regions, and derives one light per
-  **(material, region)** at the region's **area centroid** with
-  `radius = sqrt(area/π)`, power `emission × area`, and the same floor, gain,
-  and single-owner proximity rule as a capsule. The material alone is not a
-  region, so two disjoint props sharing one emissive material yield two
-  lights. The result is cached on `observed.geometry_generation`, not per
-  frame. Tests:
+  observed synthetic-material triangles with `albedo.w > 0`, joins them by
+  **shared published corners** (bit-identical positions: the triangle set has
+  no index buffer, so a shared corner *is* the section's vertex relation),
+  and derives one light per **(material, region)** at the region's **area
+  centroid** with `radius = sqrt(area/π)`, power `emission × area`, and the
+  same floor, gain, and single-owner proximity rule as a capsule. There is no
+  distance tolerance: a seam of any size stays two props, a shared edge always
+  joins, and the material alone is not a region. The result is cached on
+  `observed.geometry_generation`, not per frame. Tests:
   `emissive_mesh_derives_the_same_light_as_an_equivalent_capsule` (a 1×1
   emissive quad and a capsule of equal area produce the same intensity and
-  colour; a below-floor emitter produces none) and
+  colour; a below-floor emitter produces none),
   `emissive_mesh_splits_disjoint_regions_of_one_material` (two 1×1 quads two
-  metres apart, one material, **two lights** at x = −2/+2, each carrying one
-  quad's power). Demo lights stay 16 (the observed lamp spheres are paired
-  with authored lights); `scale32` stays 32 lights with p95 7.79 ms at 1080p;
-  142 renderer / 208 engine tests. **Remaining:** the weld is a 0.1 mm grid,
-  so a seam authored with a gap below that merges; and regions are joined by
-  position only, not by the section's own topology.
+  metres apart, one material, **two lights** at x = −2/+2, each one quad's
+  power), and `emissive_mesh_joins_shared_edges_not_nearby_props` (a quad pair
+  sharing an edge at x = 0.5 gives **one** light; the same pair with a
+  **4×10⁻⁵ m** seam gives **two**). Demo lights stay 16 (the observed lamp
+  spheres are paired with authored lights); `scale32` stays 32 lights;
+  144 renderer / 209 engine tests; `--audit` p95 **16.24 ms** at 720p, `--bot`
+  prov mismatch 0. **Remaining:** the join is exact-corner identity, so a
+  shared edge authored with even a 1-ULP difference is two regions; a true
+  index/topology table would remove that last authoring sensitivity.
 
 - **Breakout trail and ball shadow.** The ball's trail was a row of
   sub-pixel emissive spheres, which rendered as blocky white squares, and the

@@ -2217,17 +2217,18 @@ pub fn derived_observed_lights(
         }
         index
     }
-    // 0.1 mm weld: the section table carries world-space triangle positions,
-    // and a shared edge is written with the same corners.
+    // Join on the section's own vertex identity: a corner is the same vertex
+    // only when the published position is bit-identical (the triangle set has
+    // no index buffer, so the shared corner *is* the topology the section
+    // published). There is no distance tolerance: an authored seam gap of any
+    // size stays two props, and a shared edge written with the same corners
+    // always joins.
     let key = |point: [f32; 4]| {
-        [
-            (point[0] * 1.0e4).round() as i64,
-            (point[1] * 1.0e4).round() as i64,
-            (point[2] * 1.0e4).round() as i64,
-        ]
+        let bits = |value: f32| if value == 0.0 { 0 } else { value.to_bits() };
+        [bits(point[0]), bits(point[1]), bits(point[2])]
     };
     let mut parent: Vec<usize> = (0..samples.len()).collect();
-    let mut first: std::collections::HashMap<[i64; 3], usize> =
+    let mut first: std::collections::HashMap<[u32; 3], usize> =
         std::collections::HashMap::with_capacity(samples.len() * 3);
     for (index, sample) in samples.iter().enumerate() {
         for point in [
@@ -9888,5 +9889,74 @@ mod gi_readback_tests {
                 one[0].intensity
             );
         }
+    }
+
+    #[test]
+    fn emissive_mesh_joins_shared_edges_not_nearby_props() {
+        let material = SyntheticMaterial {
+            base: [0.9, 0.5, 0.2],
+            ..Default::default()
+        };
+        let emit = |points: [[f32; 4]; 3]| ObservedTriangle {
+            p0: points[0],
+            p1: points[1],
+            p2: points[2],
+            normal: [0.0, 0.0, 1.0, -2.0],
+            albedo: [material.base[0], material.base[1], material.base[2], 5.0],
+            uv0: [0.0; 4],
+            uv1: [0.0; 4],
+            uv2: [0.0; 4],
+            corner_normals: [[0.0; 4]; 3],
+        };
+        let quad = |x0: f32, x1: f32| {
+            [
+                emit([
+                    [x0, 0.0, 0.0, 0.0],
+                    [x1, 0.0, 0.0, 0.0],
+                    [x1, 1.0, 0.0, 0.0],
+                ]),
+                emit([
+                    [x0, 0.0, 0.0, 0.0],
+                    [x1, 1.0, 0.0, 0.0],
+                    [x0, 1.0, 0.0, 0.0],
+                ]),
+            ]
+        };
+        let observed = |triangles: Vec<ObservedTriangle>| ObservedGeometry {
+            triangles: std::sync::Arc::new(triangles),
+            nodes: std::sync::Arc::new(Vec::new()),
+            lightmaps: std::sync::Arc::new(Vec::new()),
+            caustic: std::sync::Arc::new(Vec::new()),
+            page_roots: Vec::new(),
+            page_tri_base: Vec::new(),
+            page_tri_count: Vec::new(),
+            page_resident: Vec::new(),
+            base_page: false,
+            generation: 0,
+            geometry_generation: 1,
+            textures: std::sync::Arc::new(Vec::new()),
+            texture_hash: 0,
+            material_textures: std::sync::Arc::new(Vec::new()),
+            synthetic: std::sync::Arc::new(vec![material]),
+        };
+        // A shared edge is the same published corners: one emitter.
+        let mut shared = quad(-0.5, 0.5).to_vec();
+        shared.extend(quad(0.5, 1.5));
+        let joined = derived_observed_lights(&observed(shared), &[material], &[]);
+        assert_eq!(joined.len(), 1, "a shared edge must join: {joined:?}");
+        // A 4e-5 seam (below the old 0.1 mm grid) is a gap: two emitters.
+        let gap = 4.0e-5f32;
+        let mut apart = quad(-0.5, 0.5).to_vec();
+        apart.extend(quad(0.5 + gap, 1.5 + gap));
+        let split = derived_observed_lights(&observed(apart), &[material], &[]);
+        assert_eq!(
+            split.len(),
+            2,
+            "a sub-0.1 mm seam must stay two props: {:?}",
+            split.iter().map(|light| light.position).collect::<Vec<_>>()
+        );
+        let mut centers: Vec<f32> = split.iter().map(|light| light.position[0]).collect();
+        centers.sort_by(f32::total_cmp);
+        assert!(centers[0] < 0.1 && centers[1] > 0.9, "{centers:?}");
     }
 }
