@@ -230,7 +230,7 @@ fn main() -> Result<(), String> {
     let direct_scene = RoomScene {
         options: RoomOptions {
             gi_threshold: 1.0,
-            ..scene.options
+            ..scene.options.clone()
         },
         ..scene.clone()
     };
@@ -355,7 +355,7 @@ fn main() -> Result<(), String> {
                 .and_then(|v| v.parse().ok())
                 .map(|v: f32| v)
                 .unwrap_or(scene.options.gi_albedo.clamp(0.0, 0.999)),
-            ..scene.options
+            ..scene.options.clone()
         },
         ..scene.clone()
     };

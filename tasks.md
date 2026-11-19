@@ -93,21 +93,31 @@ Tests: **221 + 11 + 1 engine, 148 renderer, 6 dzog-play** green.
    spalls that overlapped and tunneled (blocked cell `[27,0,106]`); the
    boundary relation is the fix. Evidence: 221 engine / 6 play; `--breach`,
    `--wall`, `--bot` green; `--wood` debris y **0.200..0.821**.
-2. **Support aperture — state landed; renderer projection falsified.**
-   `FieldSupport` is now `0` blocked / `1` free / `2` aperture;
-   `set_aperture`/`aperture_cells`/`apertures`; `release_matter_support` marks
-   the breach (25 cells in `--wall`), and the projectile sees them free. The
-   one-support unit test passes. **Falsified twice:** (1) the 1×1×0.2 m
-   support-cluster portal darkened the wall and produced a lit 1 m rectangle;
-   (2) a 0.4 m portal from the brick's failed structural links still darkened
-   the wall around the hole and produced a bright local rectangle
-   (`out/demo3d_brick_aperture_falsified.png`). The GI support/probe grid is
-   not an aperture: a sector portal changes the wall's GI/visibility rather
-   than adding a hole. Reverted; `--wall` stays portals 3 / apertures 50, the
-   good capture `out/demo3d_brick.png`, and the cloth hole
-   `out/demo3d_cloth_heavy.png` (hole 1.294 m, published 3831). Next: a
-   GI-probe-level fractional aperture/visibility or a shadow-ray hole, not a
-   portal. The side room's far wall is a dark plain panel; the hole has a rim.
+2. **Support aperture — fractional GI channel landed.**
+   `FieldSupport` is `0` blocked / `1` free / `2` aperture; `release_matter_support`
+   marks 50 cells in `--wall` and the projectile sees them free. The two portal
+   attempts are the recorded falsifier: a 1 m support cluster and a 0.4 m
+   failed-hole portal both darkened the wall and produced a bright rectangle
+   (`out/demo3d_brick_aperture_falsified.png`).
+   The landed consumer is a **fractional GI transmission**: `RoomOptions.apertures`
+   carries the failed-hole world box; `build_gi_support` measures its area
+   overlap per GI cell and stores `2 + fraction`; `build_gi_support_mask` puts
+   the 4-bit fraction in bits 28–31; `gi_cascade` (dense and sparse) scales each
+   neighbour's radiance by that transmission. Sector portals stay the 3
+   authored ones.
+   Evidence: `--wall` A/B **mean |d| 0.073 over 921,600 px, 4,745 px > 3**;
+   the wall stays lit and the bright rectangle is gone. The leak is a subtle
+   GI column at the hole rim (cell-scale spread), not a crisp hole glow; the
+   direct hole is the mesh. Captures `out/demo3d_brick.png` +
+   `out/demo3d_brick_no_aperture.png`; cloth `out/demo3d_cloth_heavy.png`
+   (hole 1.294 m, published 3831).
+   Sequence at 1440×900 performance: idle render **43.26 ms**, ripple 30.91,
+   shot 35.11, settle 37.51, idle after 37.14; update 1.4–4.6 ms; the per-piece
+   counters unchanged. `--bot` exit 0, provenance **31 px**; 148 renderer
+   (a deferred-budget test is flaky under load and passes alone), 222 engine,
+   6 play. Residual: a direct/shadow-ray sub-cell aperture would sharpen the
+   leak; the side room still needs its own light/material.
+
 3. **Section rim — landed.** `Shell::rim_tris_keyed` closes every severed
    structural edge into the section's thickness; `matter_mesh` attaches each
    rim to its component, so a rigid shard carries its cut face. `--wall` shows

@@ -24,6 +24,16 @@ struct GiParams {
 @group(0) @binding(4) var albedo_tex: texture_3d<f32>;
 @group(0) @binding(5) var support_tex: texture_3d<u32>;
 
+/// The top nibble is the cell's aperture fraction (0 = ordinary free/wall);
+/// a breach transmits that fraction of the neighbour's radiance.
+fn aperture_transmission(mask: u32) -> f32 {
+    let fraction = (mask >> 28u) & 0xFu;
+    if (fraction == 0u) {
+        return 1.0;
+    }
+    return f32(fraction) / 15.0;
+}
+
 @compute @workgroup_size(4, 4, 4)
 fn gi_cascade(@builtin(global_invocation_id) id: vec3<u32>) {
     let dims = vec3<u32>(params.dims.xyz);
@@ -55,7 +65,9 @@ fn gi_cascade(@builtin(global_invocation_id) id: vec3<u32>) {
                 if ((support & (1u << bit)) == 0u) {
                     continue;
                 }
-                sum += textureLoad(previous, neighbor, 0).rgb * scale;
+                let neighbor_support = textureLoad(support_tex, neighbor, 0).r;
+                let transmission = aperture_transmission(neighbor_support);
+                sum += textureLoad(previous, neighbor, 0).rgb * scale * transmission;
                 weight += 1.0;
             }
         }
@@ -114,16 +126,20 @@ fn gi_cascade_sparse(
                     continue;
                 }
                 let nc = vec3<u32>(n);
-                if (textureLoad(support_tex, nc, 0).r == 0u) {
+                let neighbor_support = textureLoad(support_tex, nc, 0).r;
+                if (neighbor_support == 0u) {
                     continue;
                 }
+                let transmission = aperture_transmission(neighbor_support);
                 let nb = nc / vec3<u32>(4u);
                 let nslot = textureLoad(sparse_index, nb, 0).r;
                 if (nslot == 0u) {
                     continue;
                 }
                 let nlocal = nc % vec3<u32>(4u);
-                sum += textureLoad(previous, sparse_atlas_coord(nslot, nlocal), 0).rgb * scale;
+                sum += textureLoad(previous, sparse_atlas_coord(nslot, nlocal), 0).rgb
+                    * scale
+                    * transmission;
                 weight += 1.0;
             }
         }

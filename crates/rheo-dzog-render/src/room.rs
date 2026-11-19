@@ -826,6 +826,7 @@ pub struct SupportSpec<'a> {
     pub dims: [usize; 3],
     pub enabled: bool,
     pub aperture: bool,
+    pub apertures: &'a [([f32; 3], [f32; 3])],
 }
 
 pub fn build_gi_support(spec: SupportSpec<'_>) -> (Vec<u8>, [usize; 3]) {
@@ -839,6 +840,7 @@ pub fn build_gi_support(spec: SupportSpec<'_>) -> (Vec<u8>, [usize; 3]) {
         dims,
         enabled,
         aperture,
+        apertures,
     } = spec;
 
     let legacy_sectors;
@@ -946,11 +948,54 @@ pub fn build_gi_support(spec: SupportSpec<'_>) -> (Vec<u8>, [usize; 3]) {
             }
         }
     }
+    if !apertures.is_empty() {
+        for z in 0..dims[2] {
+            for y in 0..dims[1] {
+                for x in 0..dims[0] {
+                    let p = [
+                        room_min[0]
+                            + (x as f32 + 0.5) / dims[0] as f32 * (room_max[0] - room_min[0]),
+                        room_min[1]
+                            + (y as f32 + 0.5) / dims[1] as f32 * (room_max[1] - room_min[1]),
+                        room_min[2]
+                            + (z as f32 + 0.5) / dims[2] as f32 * (room_max[2] - room_min[2]),
+                    ];
+                    let mut fraction = 0.0f32;
+                    for (min, max) in apertures {
+                        if !(0..3).all(|axis| p[axis] >= min[axis] && p[axis] <= max[axis]) {
+                            continue;
+                        }
+                        let extent = [max[0] - min[0], max[1] - min[1], max[2] - min[2]];
+                        let normal = (0..3)
+                            .min_by(|a, b| extent[*a].total_cmp(&extent[*b]))
+                            .unwrap_or(2);
+                        let mut area = 1.0f32;
+                        for axis in 0..3 {
+                            if axis == normal {
+                                continue;
+                            }
+                            let cell_size =
+                                (room_max[axis] - room_min[axis]) / dims[axis] as f32;
+                            let low = (p[axis] - cell_size * 0.5).max(min[axis]);
+                            let high = (p[axis] + cell_size * 0.5).min(max[axis]);
+                            area *= (high - low).max(0.0) / cell_size.max(1.0e-6);
+                        }
+                        fraction = fraction.max(area.clamp(0.0, 1.0));
+                    }
+                    if fraction > 0.0 {
+                        let index = (z * dims[1] + y) * dims[0] + x;
+                        bytes[index] =
+                            2 + (fraction * 253.0).round().clamp(1.0, 253.0) as u8;
+                    }
+                }
+            }
+        }
+    }
     let mut counts = [0usize; 3];
     for &value in &bytes {
         match value {
             0 => counts[2] += 1,
-            2 => counts[1] += 1,
+            2..=u8::MAX => counts[1] += 1,
             _ => counts[0] += 1,
         }
     }
@@ -978,7 +1023,15 @@ pub fn build_gi_support_mask(support: &[u8], dims: [usize; 3]) -> Vec<u32> {
                 if support[index] == 0 {
                     continue;
                 }
-                let mut bits = 1u32 << 27;
+                let value = support[index];
+                let fraction = if value > 2 {
+                    ((u32::from(value - 2) * 15 + 126) / 253).min(15)
+                } else if value == 2 {
+                    15
+                } else {
+                    0
+                };
+                let mut bits = (fraction << 28) | (1u32 << 27);
                 for dz in -1i32..=1 {
                     for dy in -1i32..=1 {
                         for dx in -1i32..=1 {
@@ -1020,7 +1073,7 @@ pub fn field_chart_order(charts: &[FieldChart]) -> Vec<usize> {
 
 /// Per-frame render quality settings. Kept separate from scene geometry so a
 /// diagnostic control can disable one transport path without rebuilding it.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct RoomOptions {
     pub caustics: bool,
     pub structural_shadows: bool,
@@ -1056,6 +1109,10 @@ pub struct RoomOptions {
     /// gust views cut the room chart-GI solve; the scatter source (mist, halos)
     /// stays on for every chart. Default: solve every chart.
     pub chart_gi_page_only: bool,
+    /// Local GI apertures in world space. A breach is a relation in the one
+    /// support; this is its cell-resolution projection for the GI probes. It
+    /// is not a sector portal and does not change the observed room.
+    pub apertures: Vec<([f32; 3], [f32; 3])>,
 }
 
 impl Default for RoomOptions {
@@ -1076,6 +1133,7 @@ impl Default for RoomOptions {
             outdoor_page: false,
             chart_bounces: 0,
             chart_gi_page_only: false,
+            apertures: Vec::new(),
         }
     }
 }
@@ -3421,7 +3479,7 @@ pub struct RoomRenderer {
     observed_emitters: Vec<RoomLight>,
     observed_emitters_generation: u64,
     dynamic_mesh_refits: u64,
-    dynamic_slots: std::collections::HashMap<u64, DynamicSlot>,
+    dynamic_slots: std::collections::HashMap<(u64, u32), DynamicSlot>,
     dynamic_next_tri: usize,
     dynamic_next_node: usize,
     dynamic_piece_refits: u64,
@@ -6402,13 +6460,22 @@ impl RoomRenderer {
                 let total: usize = mesh.pieces.iter().map(|piece| piece.triangles.len()).sum();
                 if total > 0 {
                     let mut roots = Vec::with_capacity(mesh.pieces.len());
+                    // A piece key is stable provenance, not a unique index: two
+                    // bodies of one material (the fall and the pool) can share
+                    // their component keys. The occurrence keeps one slot per
+                    // body, so neither can overwrite the other's root.
+                    let mut occurrences: std::collections::HashMap<u64, u32> =
+                        std::collections::HashMap::new();
                     let mut piece_refits = 0u64;
                     let mut piece_reused = 0u64;
                     for piece in &mesh.pieces {
                         if piece.triangles.is_empty() {
                             continue;
                         }
-                        let existing = self.dynamic_slots.get(&piece.key).cloned();
+                        let ordinal = occurrences.entry(piece.key).or_insert(0);
+                        let identity = (piece.key, *ordinal);
+                        *ordinal += 1;
+                        let existing = self.dynamic_slots.get(&identity).cloned();
                         if let Some(slot) = &existing {
                             if slot.generation == piece.generation
                                 && piece.triangles.len() <= slot.tri_capacity
@@ -6501,7 +6568,7 @@ impl RoomRenderer {
                         }
                         slot.generation = piece.generation;
                         slot.root = root;
-                        self.dynamic_slots.insert(piece.key, slot);
+                        self.dynamic_slots.insert(identity, slot);
                         roots.push(root);
                         piece_refits += 1;
                     }
@@ -6848,6 +6915,7 @@ impl RoomRenderer {
                 dims: self.gi_dims,
                 enabled: scene.options.gi_support,
                 aperture: scene.options.gi_aperture,
+                apertures: &scene.options.apertures,
             })
         };
         self.gi_support_counts = support_counts;
@@ -7020,6 +7088,7 @@ impl RoomRenderer {
                 dims: self.scatter_dims,
                 enabled: scene.options.gi_support,
                 aperture: scene.options.gi_aperture,
+                apertures: &scene.options.apertures,
             });
             let (optics_support_bytes, _) = build_gi_support(SupportSpec {
                 room_min: scene.room_min,
@@ -7031,6 +7100,7 @@ impl RoomRenderer {
                 dims: self.optics_dims,
                 enabled: scene.options.gi_support,
                 aperture: scene.options.gi_aperture,
+                apertures: &scene.options.apertures,
             });
             queue.write_texture(
                 wgpu::TexelCopyTextureInfo {
@@ -9575,6 +9645,7 @@ mod gi_tests {
             dims,
             enabled: true,
             aperture: true,
+            apertures: &[],
         });
         let (table, stats) = build_gi_brick_table(&support, dims);
         assert_eq!(counts.iter().sum::<usize>(), dims.iter().product::<usize>());
@@ -9602,6 +9673,7 @@ mod gi_tests {
             dims,
             enabled: true,
             aperture: true,
+            apertures: &[],
         });
         let (table, _) = build_gi_brick_table(&support, dims);
         let (bricks, index) = build_gi_brick_index(&table, dims);
@@ -9626,6 +9698,7 @@ mod gi_tests {
             dims,
             enabled: true,
             aperture: true,
+            apertures: &[],
         });
         let (table, _) = build_gi_brick_table(&support, dims);
         let dense: Vec<u8> = (0..dims.iter().product::<usize>() * 4)
@@ -9727,6 +9800,7 @@ mod gi_tests {
                 dims,
                 enabled: true,
                 aperture: true,
+                apertures: &[],
             });
             assert!(counts[1] > 0, "axis {axis:?} has no aperture cells");
             assert!(support.contains(&2));
@@ -9746,6 +9820,7 @@ mod gi_tests {
             dims,
             enabled: true,
             aperture: true,
+            apertures: &[],
         });
         assert_eq!(counts.iter().sum::<usize>(), dims.iter().product::<usize>());
         assert!(counts[0] > 0, "no free cells");
@@ -9764,6 +9839,7 @@ mod gi_tests {
             dims,
             enabled: false,
             aperture: true,
+            apertures: &[],
         });
         assert!(free.iter().all(|&value| value == 1));
         assert_eq!(all_free[0], dims.iter().product::<usize>());

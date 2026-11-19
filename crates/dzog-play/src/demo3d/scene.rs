@@ -228,6 +228,7 @@ pub struct Scene {
     pub stuck_arrows: u32,
     pub time: f32,
     performance: bool,
+    aperture_gi: bool,
 }
 
 /// One clamped membrane record. Bulk, shell, and contact read the same fields;
@@ -739,6 +740,7 @@ impl Scene {
                 dims: physics_dims,
                 enabled: true,
                 aperture: true,
+                apertures: &[],
             },
         );
         let mut support = FieldSupport::new(physics_dims, ROOM_MIN, 0.2)?;
@@ -851,6 +853,7 @@ impl Scene {
             stuck_arrows: 0,
             time: 0.0,
             performance: false,
+            aperture_gi: true,
         })
     }
 
@@ -2084,10 +2087,25 @@ impl Scene {
         }]
     }
 
+    /// The local GI aperture boxes: the visible hole bounds, for the GI probe
+    /// support. Not a sector portal; the observed room and its portals are
+    /// untouched.
+    pub fn aperture_boxes(&self) -> Vec<([f32; 3], [f32; 3])> {
+        self.aperture_portals()
+            .into_iter()
+            .map(|portal| (portal.min, portal.max))
+            .collect()
+    }
+
     /// The demo's quality tier: fewer GI bounces, no chart GI refinement and
     /// no candle shadow strata. The direct field and lamp halos stay.
     pub fn set_performance(&mut self) {
         self.performance = true;
+    }
+
+    /// A/B the local GI aperture without changing the mesh or the room portals.
+    pub fn set_aperture_gi(&mut self, on: bool) {
+        self.aperture_gi = on;
     }
 
     pub fn room_scene(&self) -> RoomScene {
@@ -2165,6 +2183,11 @@ impl Scene {
                     RoomOptions::default().gi_threshold
                 },
                 chart_gi: !self.performance,
+                apertures: if self.aperture_gi {
+                    self.aperture_boxes()
+                } else {
+                    Vec::new()
+                },
                 ..RoomOptions::default()
             },
             spheres: self.spheres.clone(),

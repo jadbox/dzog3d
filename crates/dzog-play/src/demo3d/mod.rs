@@ -1768,10 +1768,37 @@ fn run_wall() -> Result<(), String> {
         image::ColorType::Rgba8,
     )
     .map_err(|error| format!("png: {error}"))?;
+    scene.set_aperture_gi(false);
+    let (room_off, frame_off) = scene.prepare_room()?;
+    renderer.update_with_frame(&queue, &room_off, &frame_off.field)?;
+    for _ in 0..8 {
+        render_image(&device, &queue, &mut renderer, &room_off, width, height)?;
+    }
+    let off = render_image(&device, &queue, &mut renderer, &room_off, width, height)?;
+    image::save_buffer(
+        "out/demo3d_brick_no_aperture.png",
+        &off,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+    let mut delta = 0.0f64;
+    let mut strong = 0usize;
+    let mut count = 0usize;
+    for (on_px, off_px) in rgba.chunks_exact(4).zip(off.chunks_exact(4)) {
+        let d = (0..3)
+            .map(|channel| (on_px[channel] as f64 - off_px[channel] as f64).abs())
+            .sum::<f64>();
+        delta += d;
+        strong += usize::from(d > 3.0);
+        count += 1;
+    }
     println!(
-        "demo3d wall: first {first:?} second {second:?} apertures {} portals {} png out/demo3d_brick.png",
+        "demo3d wall: first {first:?} second {second:?} apertures {} portals {} A/B mean |d| {:.3} over {count} px, {strong} > 3 png out/demo3d_brick.png + out/demo3d_brick_no_aperture.png",
         scene.apertures(),
-        room.portals.len()
+        room.portals.len(),
+        delta / count.max(1) as f64
     );
     if first.0 != 1 || first.1 .0 == 0 || first.1 .3 == 0 {
         return Err(format!("the brick wall did not open: {first:?}"));

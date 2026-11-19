@@ -122,12 +122,13 @@ honest path; the side-room panel already gives the hole a different far side.
    A/B and p95. The bulb is exposure; the halo is the medium. No bloom/sprite.
 4. **One shard material.** Free cloth shards use the cloth material (landed).
    Rim: two-sided or both windings; close-up capture.
-5. **Aperture — two falsified portals.** The 1 m support-cluster portal and a
-   0.4 m failed-link portal both darken the wall around the hole and produce a
-   bright rectangle. The GI support/probe grid needs a local fractional
-   aperture/visibility or a shadow-ray hole, not a sector portal. The support
-   apertures remain; `out/demo3d_brick_aperture_falsified.png` is the
-   falsifier.
+5. **Aperture — fractional GI transmission landed.** The 1 m and 0.4 m
+   portals are the falsifiers. The landed channel is a per-GI-cell fraction
+   from the failed-hole box: `RoomOptions.apertures` → `build_gi_support`
+   `2 + area` → mask bits 28–31 → `gi_cascade` neighbour transmission (dense
+   and sparse). `--wall` A/B mean 0.073 / 4,745 px > 3; the wall stays lit and
+   the bright rectangle is gone. The leak is a cell-scale subtle GI column;
+   a direct/shadow-ray sub-cell aperture is the sharper next step.
 
 ## The falsifier
 

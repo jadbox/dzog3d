@@ -921,6 +921,7 @@ impl FieldScene {
             dims: gi_dims,
             enabled: room.options.gi_support,
             aperture: room.options.gi_aperture,
+            apertures: &room.options.apertures,
         });
         let charts = field_chart_order(&room.field_charts);
         let mut frame = self.frame_from_support(
