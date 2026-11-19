@@ -866,7 +866,12 @@ fn terrain_color(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     let grain = 0.5
         + 0.25 * sin(p.x * 0.8 + sin(p.z * 0.6))
         + 0.25 * sin(p.z * 1.2 + p.x * 0.3);
-    let grass = tint * (0.72 + 0.22 * grain);
+    // Two finer octaves and a hash break the field into grass patches instead
+    // of a flat tint at distance.
+    let fine = 0.5
+        + 0.5 * sin(p.x * 4.7 + p.z * 3.9) * sin(p.x * 2.3 - p.z * 5.1);
+    let clump = 0.88 + 0.12 * sin(p.x * 0.37 + p.z * 0.21);
+    let grass = tint * (0.55 + 0.30 * grain + 0.20 * fine) * clump;
     let rock = mix(tint, vec3<f32>(0.32, 0.30, 0.27), 0.7);
     let slope = 1.0 - clamp(n.y, 0.0, 1.0);
     let high = clamp(
