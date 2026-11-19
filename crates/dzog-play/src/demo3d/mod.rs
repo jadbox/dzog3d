@@ -142,6 +142,15 @@ pub fn main() -> ExitCode {
             }
         };
     }
+    if args.iter().any(|arg| arg == "--cannon") {
+        return match run_cannon() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d cannon: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
     if args.iter().any(|arg| arg == "--wall") {
         return match run_wall() {
             Ok(()) => ExitCode::SUCCESS,
@@ -1616,6 +1625,58 @@ fn run_stress(shots: usize, heavy: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// A reading-distance cannonball close-up: the cloth hole, its shards and the
+/// wall rim, at the camera's resolution. This is the artifact inspection view.
+fn run_cannon() -> Result<(), String> {
+    let mut scene = Scene::new()?;
+    scene.camera.position = [2.75, 2.2, 15.2];
+    scene.aim([2.75, 2.6, 19.2]);
+    scene.shoot_heavy();
+    for _ in 0..90 {
+        scene.step(1.0 / 120.0)?;
+    }
+    let (device, queue) = headless_device()?;
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    let (width, height) = (1280u32, 720u32);
+    let (room, frame) = scene.prepare_room()?;
+    renderer.update_with_frame(&queue, &room, &frame.field)?;
+    for _ in 0..8 {
+        render_image(&device, &queue, &mut renderer, &room, width, height)?;
+    }
+    let mut samples = Vec::with_capacity(20);
+    let mut rgba = Vec::new();
+    for _ in 0..20 {
+        let started = Instant::now();
+        rgba = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+        samples.push(started.elapsed().as_secs_f64() * 1000.0);
+    }
+    samples.sort_by(f64::total_cmp);
+    let p95 = samples[((samples.len() - 1) as f64 * 0.95).round() as usize];
+    image::save_buffer(
+        "out/demo3d_cannon_close.png",
+        &rgba,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+    let brick = scene.brick_hole();
+    println!(
+        "demo3d cannon: cloth failed {} brick failed {} hole faces {} p95 {p95:.2} ms {width}x{height} png out/demo3d_cannon_close.png",
+        scene.cloth().failed_links(),
+        brick.0,
+        brick.3
+    );
+    Ok(())
+}
+
 /// A clean room still at the production camera: the product look, no bot.
 fn run_look(performance: bool, native: bool) -> Result<(), String> {
     let mut scene = Scene::new()?;
@@ -1936,9 +1997,30 @@ fn run_gust() -> Result<(), String> {
         render_image(&device, &queue, &mut renderer, &room, width, height)?;
     }
     let mut samples = Vec::with_capacity(30);
+    // The gate is the frame render, as in --waterfall: the PNG readback is a
+    // capture cost, not a player cost.
+    let view = device
+        .create_texture(&wgpu::TextureDescriptor {
+            label: Some("demo3d gust timing"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: renderer.format(),
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        })
+        .create_view(&wgpu::TextureViewDescriptor::default());
     for _ in 0..30 {
         let start = Instant::now();
-        render_image(&device, &queue, &mut renderer, &room, width, height)?;
+        renderer.render(&device, &queue, &view, width, height, &room)?;
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|error| format!("GPU poll failed: {error}"))?;
         samples.push(start.elapsed().as_secs_f64() * 1000.0);
     }
     samples.sort_by(f64::total_cmp);

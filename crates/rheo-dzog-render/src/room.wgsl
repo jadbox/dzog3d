@@ -2064,7 +2064,7 @@ fn thin_transmitted(exit_p: vec3<f32>, exit_dir: vec3<f32>) -> vec3<f32> {
     let out_hit = trace(exit_p + exit_dir * SURFACE_EPSILON, exit_dir);
     var value = background_radiance(exit_dir);
     if (out_hit.valid) {
-        value = surface_linear(out_hit);
+        value = surface_linear(out_hit, exit_dir);
     }
     return value;
 }
@@ -2075,7 +2075,7 @@ fn dielectric_reflected(origin: vec3<f32>, normal: vec3<f32>, dir: vec3<f32>) ->
     let reflected_hit = trace(origin + normal * SURFACE_EPSILON, reflected_dir);
     var value = background_radiance(reflected_dir);
     if (reflected_hit.valid) {
-        value = surface_linear(reflected_hit);
+        value = surface_linear(reflected_hit, reflected_dir);
     }
     return value;
 }
@@ -2101,7 +2101,7 @@ fn observed_glass(hit: Hit, dir: vec3<f32>) -> GlassResult {
         let reflected_hit = trace(hit.p + normal * SURFACE_EPSILON, reflected_dir);
         var reflected = vec3<f32>(0.03, 0.04, 0.05);
         if (reflected_hit.valid) {
-            reflected = surface_linear(reflected_hit);
+            reflected = surface_linear(reflected_hit, reflected_dir);
         }
         return GlassResult(true, reflected);
     }
@@ -2164,13 +2164,13 @@ fn observed_glass(hit: Hit, dir: vec3<f32>) -> GlassResult {
     let out_hit = trace(out_origin, exit_dir);
     var transmitted = background_radiance(exit_dir);
     if (out_hit.valid) {
-        transmitted = surface_linear(out_hit);
+        transmitted = surface_linear(out_hit, exit_dir);
     }
     let reflected_dir = reflect(dir, normal);
     let reflected_hit = trace(hit.p + normal * SURFACE_EPSILON, reflected_dir);
     var reflected = background_radiance(reflected_dir);
     if (reflected_hit.valid) {
-        reflected = surface_linear(reflected_hit);
+        reflected = surface_linear(reflected_hit, reflected_dir);
     }
     let cosv = clamp(dot(-dir, normal), 0.0, 1.0);
     let fresnel = fresnel_dielectric(cosv, 1.0, ior);
@@ -2180,7 +2180,7 @@ fn observed_glass(hit: Hit, dir: vec3<f32>) -> GlassResult {
     );
 }
 
-fn surface_split(hit: Hit) -> Shade {
+fn surface_split(hit: Hit, rd: vec3<f32>) -> Shade {
     var albedo = vec3<f32>(0.2);
     var normal = hit.n;
     if (hit.kind == 0u) {
@@ -2234,6 +2234,21 @@ fn surface_split(hit: Hit) -> Shade {
         albedo = vec3<f32>(0.08, 0.07, 0.06);
     }
 
+    // Thin sections (the cloth/wood targets, synthetic kind 8) are the only
+    // surfaces whose back face is seen in the room. Flip the lighting normal
+    // and darken the back so a tumbling shard reads as fabric, not the same
+    // front colour and not a black hole.
+    var thin = false;
+    if (hit.kind == 9u) {
+        let slot = material_slot(hit.synth);
+        if (slot < 256u) {
+            thin = u32(synth_materials[slot].base.w) == 8u;
+        }
+    }
+    if (thin && dot(normal, rd) > 0.0) {
+        normal = -normal;
+        albedo *= 0.55;
+    }
     var split = shade(albedo, hit.p, normal);
     // Emission is a property of the boundary record, not of one shading kind:
     // an observed triangle and an implicit sphere section both carry it.
@@ -2243,8 +2258,8 @@ fn surface_split(hit: Hit) -> Shade {
     return split;
 }
 
-fn surface_linear(hit: Hit) -> vec3<f32> {
-    let split = surface_split(hit);
+fn surface_linear(hit: Hit, rd: vec3<f32>) -> vec3<f32> {
+    let split = surface_split(hit, rd);
     return split.base + split.field;
 }
 
@@ -2320,7 +2335,7 @@ fn metal_response(
             reflected_hit.t,
             SCATTER_SECONDARY_STEPS,
         );
-        reflection = surface_linear(reflected_hit) * fog.transmittance + fog.color;
+        reflection = surface_linear(reflected_hit, reflected_dir) * fog.transmittance + fog.color;
     }
     let cosv = clamp(dot(-rd, normal), 0.0, 1.0);
     let f0 = mix(vec3<f32>(DIELECTRIC_F0), f0_rgb, metallic);
@@ -2435,7 +2450,7 @@ fn fs(@builtin(position) frag: vec4<f32>) -> FsOut {
             var transmitted_base = vec3<f32>(0.02, 0.04, 0.05);
             var transmitted_field = vec3<f32>(0.0);
             if (under.valid) {
-                let split = surface_split(under);
+                let split = surface_split(under, inside);
                 transmitted_base = split.base;
                 transmitted_field = split.field;
             }
@@ -2447,7 +2462,7 @@ fn fs(@builtin(position) frag: vec4<f32>) -> FsOut {
             var reflected_base = vec3<f32>(0.03, 0.04, 0.05);
             var reflected_field = vec3<f32>(0.0);
             if (reflected_hit.valid) {
-                let split = surface_split(reflected_hit);
+                let split = surface_split(reflected_hit, reflected_dir);
                 reflected_base = split.base;
                 reflected_field = split.field;
             }
@@ -2508,7 +2523,7 @@ fn fs(@builtin(position) frag: vec4<f32>) -> FsOut {
                     var transmitted = background_radiance(exit_dir);
                     if (out_hit.valid) {
                         let fog = atmosphere(out_origin, exit_dir, out_hit.t, SCATTER_SECONDARY_STEPS);
-                        transmitted = surface_linear(out_hit) * fog.transmittance + fog.color;
+                        transmitted = surface_linear(out_hit, exit_dir) * fog.transmittance + fog.color;
                     }
                     let reflected_dir = reflect(dir, normal);
                     let reflect_origin = p_entry + normal * SURFACE_EPSILON;
@@ -2516,7 +2531,7 @@ fn fs(@builtin(position) frag: vec4<f32>) -> FsOut {
                     var reflected = background_radiance(reflected_dir);
                     if (reflected_hit.valid) {
                         let fog = atmosphere(reflect_origin, reflected_dir, reflected_hit.t, SCATTER_SECONDARY_STEPS);
-                        reflected = surface_linear(reflected_hit) * fog.transmittance + fog.color;
+                        reflected = surface_linear(reflected_hit, reflected_dir) * fog.transmittance + fog.color;
                     }
                     let cosv = clamp(dot(-dir, normal), 0.0, 1.0);
                     let fresnel = fresnel_dielectric(cosv, 1.0, ior);
@@ -2570,12 +2585,12 @@ fn fs(@builtin(position) frag: vec4<f32>) -> FsOut {
         base_color = observed_glass_color;
     } else if (glass_valid) {
         let sphere = spheres[hit.sphere];
-        let split = surface_split(hit);
+        let split = surface_split(hit, dir);
         let surface = split.base + split.field;
         base_color = split.base;
         field_color = split.field + (glass_color - surface) * sphere.medium.x;
     } else if (hit.valid) {
-        let split = surface_split(hit);
+        let split = surface_split(hit, dir);
         if (hit.kind == 7u) {
             let sphere = spheres[hit.sphere];
             let metallic = clamp(sphere.medium.w, 0.0, 1.0);

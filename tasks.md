@@ -45,6 +45,28 @@ Tests: **221 + 11 + 1 engine, 148 renderer, 6 dzog-play** green.
   residency. The cut now has a rim (`--wall`); the far side still needs a
   distinct material/light.
 
+## P0 — seams the review found (close before new features)
+
+Review: [`2026-11-19-seams-aperture-backface-review.md`](./docs/brainstorming/2026-11-19-seams-aperture-backface-review.md).
+
+1. **Provenance back to 0.** `--bot` reads 31 px after the albedo/backface
+   changes. Re-derive the A/B quantizer/headroom; 31/900k is a failing gate.
+2. **One dynamic tree builder.** `dynamic_sections`/`DynamicTopology` survive
+   only as a test fixture; migrate its node-cap tests to `build_piece_tree` and
+   delete the global builder.
+3. **One support occupancy record.** Replace the `2+fraction` support byte and
+   the 4-bit mask nibble with a named `Occupancy { Blocked, Free,
+   Aperture(f32) }` (or a named fraction channel) that physics, GI, optics and
+   scatter quantize. No stolen bits.
+4. **Material backface.** Replace `hit.kind == 9 && synth kind == 8` and the
+   **0.55** constant with `two_sided`/`back_albedo` on the material record,
+   packed with the rest and read by `surface_split`.
+5. **One rim for thin sections.** `rim_tris_keyed` on the cloth too, or record
+   the cloth edge as an accepted limit; no second edge treatment.
+6. **Quality tier named.** 1440×900 / `gi_threshold 0.02` / chart GI off /
+   candle shadows off is an authored display tier; a budget controller is the
+   next perf change, not a fixed constant.
+
 ## P0 — performance, then the one relation
 
 0. **Demo3d frame budget — preset landed.** Native 2560×1600:
@@ -123,8 +145,13 @@ Tests: **221 + 11 + 1 engine, 148 renderer, 6 dzog-play** green.
    rim to its component, so a rigid shard carries its cut face. `--wall` shows
    the dark inner edge. One method for brick, wood, ceiling (cloth rim is the
    same API, not yet published).
-4. **Backface shading.** Thin sections flip the normal and darken the back;
-   cloth shards and hole edges read as fabric, not paper.
+4. **Backface shading — landed as a placeholder.** Thin sections
+   (`hit.kind == 9`, synthetic kind 8) flip the lighting normal and darken the
+   back by 0.55; the cannon close-up is `out/demo3d_cannon_close.png`
+   (`--cannon`: cloth failed 103, brick failed 23, hole faces 6, p95 36.71 ms
+   at 1280x720). The review's material record (`two_sided`/`back_albedo`) is
+   the replacement for the kind/constant; the close-up still shows the torn
+   edge/shard material ambiguity.
 5. **Static/dynamic split.** Per-piece validity + content-addressed generation
    so a moving cloth does not rebake the static wall/wood/ceiling. Gate: 1080p
    over 1/2/4/8 shots, no monotonic p95 growth.
@@ -148,9 +175,10 @@ Tests: **221 + 11 + 1 engine, 148 renderer, 6 dzog-play** green.
 - **Side room — partially landed.** Far wall is a dark plain panel, so a hole
   shows a different material; a light near the far wall is still open (the
   candles are on the floor). `--bot` provenance 31 px mismatch unchanged.
-- **Cannonball artifacts — one material landed.** Free cloth shards now use the
-  cloth material (not the dark debris palette); the rim is the remaining
-  suspect. A two-sided rim and a close-up capture are open.
+- **Cannonball artifacts — close-up landed.** `out/demo3d_cannon_close.png`
+  shows the hole, the ball and the shards; the free shards use the cloth
+  material. The edge/shard material still needs the material `two_sided`/
+  `back_albedo` record and the cloth rim. Captured p95 36.71 ms.
 - Review: [`2026-11-19-perf-glow-artifacts-review.md`](./docs/brainstorming/2026-11-19-perf-glow-artifacts-review.md).
 - **Outdoor portal — open.** Terrain relief and a sky gradient, not a flat
   green band.
