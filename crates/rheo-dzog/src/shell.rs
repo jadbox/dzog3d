@@ -375,6 +375,35 @@ impl Shell {
         }
     }
 
+    /// Clear the samples a projectile crosses at a breach. The hole is the
+    /// projectile's body, not only the failed-link disc: the crossed samples
+    /// are pushed behind the boundary and every incident link fails, so a
+    /// second projectile sees an open path.
+    pub fn breach(&mut self, a: [f32; 3], b: [f32; 3], radius: f32) -> usize {
+        let mut crossed = vec![false; self.positions.len()];
+        let mut cleared = 0usize;
+        for index in 0..self.positions.len() {
+            let point = self.positions[index];
+            let (closest, _) = closest_on_segment(point, a, b);
+            let dx = point[0] - closest[0];
+            let dy = point[1] - closest[1];
+            let dz = point[2] - closest[2];
+            if dx * dx + dy * dy + dz * dz <= radius * radius {
+                crossed[index] = true;
+                cleared += 1;
+                self.clamped[index] = false;
+                self.positions[index][2] += 0.6;
+                self.previous[index][2] += 0.6;
+            }
+        }
+        for link in &mut self.links {
+            if crossed[link.a] || crossed[link.b] {
+                link.failed = true;
+            }
+        }
+        cleared
+    }
+
     /// The components a tear has detached from the slab's frame: the pieces
     /// the one clock now owns.
     pub fn released_components(&self) -> Vec<Vec<usize>> {

@@ -1249,7 +1249,9 @@ impl Scene {
             // The support is the one boundary method: the wood is a blocked
             // region of it, so the counter is a classification, not a plane
             // test.
-            if in_rect([position[0], position[1], WOOD_MIN[2]], WOOD_MIN, WOOD_MAX) {
+            if in_rect([position[0], position[1], WOOD_MIN[2]], WOOD_MIN, WOOD_MAX)
+                && (position[2] - WOOD_MIN[2]).abs() <= 0.35
+            {
                 // The same UniaxialState the cloth reads: the impact energy
                 // density is the strain, the dent is the plastic response.
                 let (energy, radius) = {
@@ -1689,7 +1691,9 @@ impl Scene {
         if self.cannon_hits == 0 {
             return Err("cannon missed the wood target".into());
         }
-        for target in [WOOD_CENTER, [-2.0, 2.8, 19.5]] {
+        // The cannon has opened the centre; the arrows take the intact
+        // left part of the same wall section.
+        for target in [[-3.9, 1.7, 19.5], [-3.9, 3.1, 19.5]] {
             look_at(&mut self.camera, target);
             self.shoot();
             for _ in 0..100 {
