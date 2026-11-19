@@ -4576,7 +4576,7 @@ impl RoomRenderer {
         });
         let camera = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("dzog room camera"),
-            size: 704,
+            size: 736,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -8125,7 +8125,7 @@ impl RoomRenderer {
         let up = camera.up();
         let tan = (camera.fov_deg.to_radians() * 0.5).tan();
         let aspect = width as f32 / height as f32;
-        let mut bytes = [0u8; 704];
+        let mut bytes = [0u8; 736];
         write_vec4(
             &mut bytes[0..16],
             [
@@ -8233,15 +8233,59 @@ impl RoomRenderer {
             scene.room_max[1],
             scene.room_max[2] + page_depth,
         ];
-        let (scatter_min, scatter_max, scatter_params, scatter_albedo) = match &scene.scatter {
+        // One medium: the base section is the global scatter; without a base,
+        // the chart media are the medium's support. Presence, bounds and the
+        // march step are read from those sections, never from a scene flag.
+        let has_global = scene.scatter.is_some();
+        let (scatter_min, scatter_max, scatter_density, scatter_albedo) = match &scene.scatter {
             Some(scatter) => (
                 scene.room_min,
                 page_max,
-                [scatter.density, SCATTER_SCALE, 1.0, 0.0],
+                scatter.density,
                 [scatter.albedo[0], scatter.albedo[1], scatter.albedo[2], 0.0],
             ),
-            None => ([0.0; 3], [0.0; 3], [0.0, 1.0, 0.0, 0.0], [0.0; 4]),
+            None => ([0.0; 3], [0.0; 3], 0.0, [0.0; 4]),
         };
+        let mut medium_min = scatter_min;
+        let mut medium_max = scatter_max;
+        let mut medium_cell = 0.0f32;
+        let mut has_medium = has_global;
+        if has_global {
+            for axis in 0..3 {
+                let cell = (scatter_max[axis] - scatter_min[axis])
+                    / self.scatter_dims[axis].max(1) as f32;
+                medium_cell = medium_cell.max(cell);
+            }
+        } else {
+            let mut lo = [f32::INFINITY; 3];
+            let mut hi = [f32::NEG_INFINITY; 3];
+            let mut cell = 0.0f32;
+            for chart in &scene.field_charts {
+                if chart.medium_density <= 0.0 {
+                    continue;
+                }
+                for axis in 0..3 {
+                    lo[axis] = lo[axis].min(chart.min[axis]);
+                    hi[axis] = hi[axis].max(chart.max[axis]);
+                    cell = cell.max(
+                        (chart.max[axis] - chart.min[axis]).abs()
+                            / FIELD_CHART_DIMS[axis] as f32,
+                    );
+                }
+            }
+            if lo[0].is_finite() {
+                medium_min = lo;
+                medium_max = hi;
+                medium_cell = cell.max(1.0e-3);
+                has_medium = true;
+            }
+        }
+        let scatter_params = [
+            scatter_density,
+            SCATTER_SCALE,
+            if has_global { 1.0 } else { 0.0 },
+            if has_medium { 1.0 } else { 0.0 },
+        ];
         write_vec4(
             &mut bytes[192..208],
             [scatter_min[0], scatter_min[1], scatter_min[2], 0.0],
@@ -8261,6 +8305,19 @@ impl RoomRenderer {
             ],
         );
         write_vec4(&mut bytes[256..272], scatter_albedo);
+        write_vec4(
+            &mut bytes[704..720],
+            [medium_min[0], medium_min[1], medium_min[2], medium_cell],
+        );
+        write_vec4(
+            &mut bytes[720..736],
+            [
+                medium_max[0],
+                medium_max[1],
+                medium_max[2],
+                if has_medium { 1.0 } else { 0.0 },
+            ],
+        );
         let (local_min, local_max, local_dims) = match &scene.local_scatter {
             Some(local) => (
                 local.min,

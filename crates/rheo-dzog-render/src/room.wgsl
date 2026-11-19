@@ -43,6 +43,8 @@ struct Camera {
     coarse_params: vec4<f32>, // albedo, threshold, bounces, reserved
     level_params: vec4<f32>,  // enabled, triangle count, node count, lightmaps
     field_page: vec4<f32>,    // z extension, w enabled
+    medium_min: vec4<f32>,    // xyz, step cell
+    medium_max: vec4<f32>,    // xyz, present
 };
 
 struct ObservedTri {
@@ -2271,19 +2273,25 @@ struct Atmosphere {
 };
 
 fn scatter_at(p: vec3<f32>) -> vec3<f32> {
-    if (camera.scatter_params.z < 0.5) {
+    // One medium field: a chart or the local section is a medium on its own.
+    // The global scatter texture is the base section, used when it exists.
+    if (camera.scatter_params.w < 0.5) {
         return vec3<f32>(0.0);
     }
-    let global_uv = (p - camera.scatter_min.xyz)
-        / (camera.scatter_max.xyz - camera.scatter_min.xyz);
-    let inside_global = all(global_uv >= vec3<f32>(0.0))
-        && all(global_uv <= vec3<f32>(1.0));
-    var field = select(
-        vec3<f32>(0.0),
-        textureSampleLevel(scatter_tex, samp, global_uv, 0.0).rgb * camera.scatter_params.y,
-        inside_global,
-    );
-    if (camera.local_dims.w > 0.5) {
+    var field = vec3<f32>(0.0);
+    if (camera.scatter_params.z > 0.5) {
+        let global_uv = (p - camera.scatter_min.xyz)
+            / (camera.scatter_max.xyz - camera.scatter_min.xyz);
+        let inside_global = all(global_uv >= vec3<f32>(0.0))
+            && all(global_uv <= vec3<f32>(1.0));
+        field = select(
+            vec3<f32>(0.0),
+            textureSampleLevel(scatter_tex, samp, global_uv, 0.0).rgb
+                * camera.scatter_params.y,
+            inside_global,
+        );
+    }
+    if (camera.scatter_params.z > 0.5 && camera.local_dims.w > 0.5) {
         let local_uv = (p - camera.local_min.xyz) / (camera.local_max.xyz - camera.local_min.xyz);
         if (all(local_uv >= vec3<f32>(0.0)) && all(local_uv <= vec3<f32>(1.0))) {
             let local = textureSampleLevel(local_scatter_tex, samp, local_uv, 0.0).rgb
@@ -2301,18 +2309,33 @@ fn scatter_at(p: vec3<f32>) -> vec3<f32> {
 }
 
 fn atmosphere(ro: vec3<f32>, rd: vec3<f32>, tmax: f32, steps: u32) -> Atmosphere {
-    if (camera.options.w < 0.5 || camera.scatter_params.z < 0.5 || tmax <= 0.0 || steps == 0u) {
+    if (camera.options.w < 0.5 || camera.scatter_params.w < 0.5 || tmax <= 0.0 || steps == 0u) {
         return Atmosphere(vec3<f32>(0.0), 1.0);
     }
+    // The march is the medium's support, not the whole ray. A chart-only page
+    // pays for its chart volume; the room pays for the base section.
+    let inv = 1.0 / (rd + vec3<f32>(1.0e-9));
+    let a = (camera.medium_min.xyz - ro) * inv;
+    let b = (camera.medium_max.xyz - ro) * inv;
+    let lo = min(a, b);
+    let hi = max(a, b);
+    let near = max(max(lo.x, max(lo.y, lo.z)), 0.0);
+    let far = min(min(hi.x, min(hi.y, hi.z)), tmax);
+    if (far <= near) {
+        return Atmosphere(vec3<f32>(0.0), 1.0);
+    }
+    let distance = far - near;
+    let cell = max(camera.medium_min.w, 1.0e-3);
+    let count = clamp(u32(ceil(distance / cell)), 1u, steps);
+    let ds = distance / f32(count);
     let density = camera.scatter_params.x;
-    let ds = tmax / f32(steps);
     var color = vec3<f32>(0.0);
-    for (var i = 0u; i < steps; i = i + 1u) {
+    for (var i = 0u; i < count; i = i + 1u) {
         let t = (f32(i) + 0.5) * ds;
-        let p = ro + rd * t;
+        let p = ro + rd * (near + t);
         color += scatter_at(p) * exp(-density * t) * ds;
     }
-    return Atmosphere(color, exp(-density * tmax));
+    return Atmosphere(color, exp(-density * distance));
 }
 
 /// One metal boundary law for every representation: a sphere section and an
