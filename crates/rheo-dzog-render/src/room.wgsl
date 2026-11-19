@@ -216,7 +216,7 @@ struct SectionTable {
     count: u32,          // instance count
     template_count: u32,
     shadow_light: u32,
-    pad0: u32,
+    shadow_light_2: u32,
     dims: vec3<u32>,
     pad1: u32,
     templates: array<SectionTemplate, 64>,
@@ -224,7 +224,7 @@ struct SectionTable {
 };
 
 @group(1) @binding(0) var<storage, read> section_table: SectionTable;
-@group(1) @binding(1) var<uniform> shadow_visibility: array<vec4<u32>, 1024>;
+@group(1) @binding(1) var<uniform> shadow_visibility: array<vec4<u32>, 2048>;
 
 struct SynthMaterial {
     base: vec4<f32>,      // rgb, kind
@@ -1410,9 +1410,13 @@ fn opaque_occlusion(
 // answers for the one light the active set selected; every other light keeps
 // the observed ray. 1 = visible.
 fn field_visibility(p: vec3<f32>, light_index: u32) -> u32 {
-    if (section_table.count == 0u
-        || section_table.shadow_light != light_index
-        || light_index == 0xFFFFFFFFu) {
+    var slot = 0xFFFFFFFFu;
+    if (light_index == section_table.shadow_light) {
+        slot = 0u;
+    } else if (light_index == section_table.shadow_light_2) {
+        slot = 1u;
+    }
+    if (section_table.count == 0u || slot == 0xFFFFFFFFu) {
         return 1u;
     }
     let dims = section_table.dims;
@@ -1423,7 +1427,8 @@ fn field_visibility(p: vec3<f32>, light_index: u32) -> u32 {
         vec3<f32>(0.0),
         vec3<f32>(dims) - vec3<f32>(1.0),
     );
-    let index = u32(cell.x) + dims.x * (u32(cell.y) + dims.y * u32(cell.z));
+    let index = slot * dims.x * dims.y * dims.z
+        + u32(cell.x) + dims.x * (u32(cell.y) + dims.y * u32(cell.z));
     return shadow_visibility[index / 4u][index % 4u];
 }
 
@@ -1466,9 +1471,9 @@ fn capsule_shadow(
     light: vec3<f32>,
     light_index: u32,
 ) -> f32 {
-    if (section_table.count == 0u
-        || section_table.shadow_light != light_index
-        || light_index == 0xFFFFFFFFu) {
+    let is_shadow_light = section_table.shadow_light == light_index
+        || section_table.shadow_light_2 == light_index;
+    if (section_table.count == 0u || !is_shadow_light || light_index == 0xFFFFFFFFu) {
         return 1.0;
     }
     let origin = p + n * SHADOW_EPSILON;

@@ -10,7 +10,7 @@ struct ShadowParams {
     grid_max: vec4<f32>,
     light: vec4<f32>,
     counts: vec4<u32>,
-    dims: vec4<u32>,
+    dims: vec4<u32>, // xyz cells, w slot
 };
 
 @group(0) @binding(0) var<uniform> params: ShadowParams;
@@ -106,6 +106,7 @@ fn shadow_field(@builtin(global_invocation_id) id: vec3<u32>) {
             }
         }
     }
-    let index = id.x + dims.x * (id.y + dims.y * id.z);
+    let index = params.dims.w * dims.x * dims.y * dims.z
+        + id.x + dims.x * (id.y + dims.y * id.z);
     visibility[index] = visible;
 }

@@ -2338,6 +2338,8 @@ pub struct RenderReport {
     pub section_templates: usize,
     pub section_instances: usize,
     pub section_dropped: usize,
+    /// Number of shadow strata dispatched this frame (0-2).
+    pub shadow_lights: usize,
     pub gi_dropped_bricks: usize,
     pub materials_dropped: usize,
     /// Dynamic mesh pieces (one per connected component).
@@ -3198,6 +3200,11 @@ pub struct RoomRenderer {
     shadow_pipeline: wgpu::ComputePipeline,
     shadow_bind: wgpu::BindGroup,
     shadow_field_enabled: bool,
+    /// The two selected shadow lights and their positions; the render pass
+    /// dispatches one field per slot when the relation changes.
+    shadow_lights: [u32; 2],
+    shadow_positions: [[f32; 3]; 2],
+    shadow_params_base: [u8; 80],
     /// Key of the last dispatched shadow visibility relation.
     shadow_hash: u64,
     shadow_dispatched: u64,
@@ -3743,7 +3750,7 @@ impl RoomRenderer {
         });
         let shadow_visibility = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("dzog room shadow visibility"),
-            size: (SHADOW_DIMS[0] * SHADOW_DIMS[1] * SHADOW_DIMS[2] * 4) as u64,
+            size: (SHADOW_DIMS[0] * SHADOW_DIMS[1] * SHADOW_DIMS[2] * 8) as u64,
             usage: wgpu::BufferUsages::STORAGE
                 | wgpu::BufferUsages::UNIFORM
                 | wgpu::BufferUsages::COPY_SRC,
@@ -5536,6 +5543,9 @@ impl RoomRenderer {
             shadow_pipeline,
             shadow_bind,
             shadow_field_enabled: true,
+            shadow_lights: [0xFFFF_FFFF; 2],
+            shadow_positions: [[0.0; 3]; 2],
+            shadow_params_base: [0u8; 80],
             shadow_hash: 0,
             shadow_dispatched: 0,
             capsules_uploaded_count: 0,
@@ -7140,16 +7150,25 @@ impl RoomRenderer {
                 page_bytes[offset + 16..offset + 20].copy_from_slice(&state.code().to_le_bytes());
             }
         }
-        let shadow_light = if self.shadow_field_enabled {
+        // Two shadow strata: the two strongest shadow-casting lights. Every
+        // other light keeps the observed ray.
+        let mut shadow_order: Vec<u32> = if self.shadow_field_enabled {
             active_lights
                 .iter()
                 .enumerate()
                 .filter(|(_, light)| light.shadows)
-                .max_by(|(_, left), (_, right)| left.intensity.total_cmp(&right.intensity))
                 .map(|(index, _)| index as u32)
+                .collect()
         } else {
-            None
+            Vec::new()
         };
+        shadow_order.sort_by(|left, right| {
+            active_lights[*right as usize]
+                .intensity
+                .total_cmp(&active_lights[*left as usize].intensity)
+        });
+        let shadow_light = shadow_order.first().copied();
+        let shadow_light_2 = shadow_order.get(1).copied();
         let frame_key = frame
             .map(|frame| frame.active.frame_epoch.min(u64::from(u32::MAX)) as u32)
             .unwrap_or(0);
@@ -7298,7 +7317,11 @@ impl RoomRenderer {
         self.section_templates = sections.templates.len();
         self.section_instances = sections.instances.len();
         self.section_dropped = sections.dropped;
-        let section_bytes = sections.encode(shadow_light.unwrap_or(0xFFFFFFFFu32), SHADOW_DIMS);
+        let section_bytes = sections.encode(
+            shadow_light.unwrap_or(0xFFFFFFFFu32),
+            shadow_light_2.unwrap_or(0xFFFFFFFFu32),
+            SHADOW_DIMS,
+        );
         queue.write_buffer(&self.extra_buffer, 0, &section_bytes);
         let mut shadow_bytes = [0u8; 80];
         write_vec4(
@@ -7309,6 +7332,18 @@ impl RoomRenderer {
             &mut shadow_bytes[16..32],
             [scene.room_max[0], scene.room_max[1], scene.room_max[2], 0.0],
         );
+        self.shadow_lights = [
+            shadow_light.unwrap_or(0xFFFF_FFFF),
+            shadow_light_2.unwrap_or(0xFFFF_FFFF),
+        ];
+        self.shadow_positions = [
+            shadow_light
+                .map(|index| active_lights[index as usize].position)
+                .unwrap_or([0.0; 3]),
+            shadow_light_2
+                .map(|index| active_lights[index as usize].position)
+                .unwrap_or([0.0; 3]),
+        ];
         let light = shadow_light
             .map(|index| active_lights[index as usize].position)
             .unwrap_or([0.0; 3]);
@@ -7325,6 +7360,7 @@ impl RoomRenderer {
         for (axis, value) in SHADOW_DIMS.iter().enumerate() {
             shadow_bytes[64 + axis * 4..64 + axis * 4 + 4].copy_from_slice(&value.to_le_bytes());
         }
+        self.shadow_params_base = shadow_bytes;
         queue.write_buffer(&self.shadow_params, 0, &shadow_bytes);
         // The visibility field depends on the section table, the active
         // capsules, and the shadow light's geometry (not its intensity). Key
@@ -8225,6 +8261,11 @@ impl RoomRenderer {
             section_templates: self.section_templates,
             section_instances: self.section_instances,
             section_dropped: self.section_dropped,
+            shadow_lights: self
+                .shadow_lights
+                .iter()
+                .filter(|light| **light != 0xFFFF_FFFF)
+                .count(),
             gi_dropped_bricks: self.gi_brick_stats.dropped_bricks,
             materials_dropped: self.materials_dropped,
             dynamic_mesh_pieces: self.dynamic_mesh_pieces,
@@ -8257,24 +8298,38 @@ impl RoomRenderer {
         };
         if self.shadow_field_enabled && self.shadow_hash != self.shadow_dispatched {
             self.shadow_dispatched = self.shadow_hash;
-            let mut shadow_encoder =
-                device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                    label: Some("dzog room shadow field encode"),
-                });
-            {
-                let mut pass = shadow_encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                    label: Some("dzog room shadow field"),
-                    timestamp_writes: None,
-                });
-                pass.set_pipeline(&self.shadow_pipeline);
-                pass.set_bind_group(0, &self.shadow_bind, &[]);
-                pass.dispatch_workgroups(
-                    SHADOW_DIMS[0].div_ceil(4),
-                    SHADOW_DIMS[1].div_ceil(4),
-                    SHADOW_DIMS[2].div_ceil(4),
+            for slot in 0u32..2 {
+                if self.shadow_lights[slot as usize] == 0xFFFF_FFFF {
+                    continue;
+                }
+                let light = self.shadow_positions[slot as usize];
+                let mut bytes = self.shadow_params_base;
+                write_vec4(
+                    &mut bytes[32..48],
+                    [light[0], light[1], light[2], 1.0],
                 );
+                bytes[76..80].copy_from_slice(&slot.to_le_bytes());
+                queue.write_buffer(&self.shadow_params, 0, &bytes);
+                let mut shadow_encoder =
+                    device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                        label: Some("dzog room shadow field encode"),
+                    });
+                {
+                    let mut pass =
+                        shadow_encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                            label: Some("dzog room shadow field"),
+                            timestamp_writes: None,
+                        });
+                    pass.set_pipeline(&self.shadow_pipeline);
+                    pass.set_bind_group(0, &self.shadow_bind, &[]);
+                    pass.dispatch_workgroups(
+                        SHADOW_DIMS[0].div_ceil(4),
+                        SHADOW_DIMS[1].div_ceil(4),
+                        SHADOW_DIMS[2].div_ceil(4),
+                    );
+                }
+                queue.submit(Some(shadow_encoder.finish()));
             }
-            queue.submit(Some(shadow_encoder.finish()));
         }
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("dzog room render"),

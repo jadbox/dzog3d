@@ -234,6 +234,7 @@ fn run_audit() -> Result<(), String> {
     let mut samples = Vec::with_capacity(60);
     let mut dynamic = 0usize;
     let mut piece_bounds = Vec::new();
+    let mut shadow_strata = 0usize;
     for (index, pattern) in patterns.iter().enumerate() {
         if index == 1 {
             scene.cloth_shot();
@@ -265,6 +266,7 @@ fn run_audit() -> Result<(), String> {
         })?;
         dynamic = dynamic.max(frame_audit.dynamic_mesh);
         piece_bounds = frame_audit.dynamic_piece_bounds.clone();
+        shadow_strata = report.shadow_lights;
         println!(
             "audit {pattern}: support {:?} cell {:.4} active {} clock {} dt {:.5} samples {} failed {} | pages {} resident {} stale {} bricks {} charts {} lights {} sections {} materials {} dynamic {} pieces {} strata {} | provenance {:?}",
             projection.support,
@@ -332,10 +334,11 @@ fn run_audit() -> Result<(), String> {
     timings.sort_by(f64::total_cmp);
     let p95 = timings[((timings.len() - 1) as f64 * 0.95).round() as usize];
     println!(
-        "audit pass: patterns {patterns:?} dynamic mesh {dynamic} wood pieces {} tear {} links {} released, frame p95 {p95:.2} ms {width}x{height}",
+        "audit pass: patterns {patterns:?} dynamic mesh {dynamic} wood pieces {} tear {} links {} released, shadow strata {}, frame p95 {p95:.2} ms {width}x{height}",
         scene.wood_pieces(),
         scene.wood_debris(),
         scene.wood_tear().1,
+        shadow_strata,
     );
     // The released wood piece carries its own bounds, displaced off the wall.
     let detached: Vec<_> = piece_bounds

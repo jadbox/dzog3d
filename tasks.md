@@ -1269,9 +1269,16 @@ a gate; no feature is added to the wood model before stage 1.
    support-level change that also affects projectiles and the GI mask) and
    add per-fragment neighbour separation; today the shared fall keeps
    components from overlapping.
-4. **Shadow strata.** Cost a light-indexed visibility channel first; if it
-   fits, two lights give the pyramid two shadows. Gate: two distinct shadows,
-   p95 recorded. If it does not fit, record the priced limit.
+4. **Shadow strata. Landed (two slots).** `SectionTable.shadow_light_2`,
+   a doubled visibility buffer (`SHADOW_DIMS × 2`), `ShadowParams.dims.w` as
+   the slot, and two dispatches for the two strongest shadow-casting lights;
+   `field_visibility` and `capsule_shadow` select slot 0/1 by light index.
+   `RenderReport.shadow_lights` reports the count. Evidence: `--audit` reports
+   **shadow strata 2**, p95 **16.00 ms** at 720p; `--bot` prov mismatch 0; the
+   bot capture shows the pyramid lit by the two selected sources. The field is
+   **32 KB** and the extra dispatch is inside the recorded p95.
+   **Remaining:** a point-sampled two-shadow fixture (two wall samples each
+   shadowed by a different source) rather than only the dispatch count.
 5. **Interactive slowdown.** Instrument steps / upload / render per frame and
    shoot the cloth 8 times. The solve is already known flat (`--stress 6`:
    step 5–10 ms, prepare 1.3 ms as pieces 3→11). Gate: no frame over 33 ms

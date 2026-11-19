@@ -321,11 +321,12 @@ impl SectionTable {
     }
 
     /// Encode the group-1 uniform: header, templates, instances.
-    pub fn encode(&self, shadow_light: u32, dims: [u32; 3]) -> [u8; SECTION_TABLE_BYTES] {
+    pub fn encode(&self, shadow_light: u32, shadow_light_2: u32, dims: [u32; 3]) -> [u8; SECTION_TABLE_BYTES] {
         let mut bytes = [0u8; SECTION_TABLE_BYTES];
         put_u32(&mut bytes, 0, self.instances.len() as u32);
         put_u32(&mut bytes, 4, self.templates.len() as u32);
         put_u32(&mut bytes, 8, shadow_light);
+        put_u32(&mut bytes, 12, shadow_light_2);
         put_u32(&mut bytes, 16, dims[0]);
         put_u32(&mut bytes, 20, dims[1]);
         put_u32(&mut bytes, 24, dims[2]);
@@ -2012,7 +2013,7 @@ mod tests {
         assert!(table.push(terrain, 3, 1, 7, SectionActivity::default()));
         assert_eq!(table.templates.len(), 3);
         assert_eq!(table.instances.len(), 3);
-        let bytes = table.encode(2, [16, 16, 16]);
+        let bytes = table.encode(2, 0xFFFF_FFFF, [16, 16, 16]);
         assert_eq!(read_u32(&bytes, 0), 3);
         assert_eq!(read_u32(&bytes, 4), 3);
         assert_eq!(read_u32(&bytes, 8), 2);
