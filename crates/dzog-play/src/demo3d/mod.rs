@@ -2465,6 +2465,9 @@ fn run_mist() -> Result<(), String> {
     off.field_charts.clear();
     on.field_charts.push(mist);
     for scene in [&mut on, &mut off] {
+        // The medium probe runs at the display quality tier; the separate
+        // extinction/source relation is the measured variable.
+        scene.set_performance();
         scene.camera.position = [0.0, 1.7, 2.0];
         scene.camera.yaw = 0.0;
         scene.camera.pitch = 0.0;

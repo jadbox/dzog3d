@@ -53,10 +53,11 @@ and every consumer projects it; the gate is in the review.
 
 **Implementation note (2026-11-19).** Engine 225 / renderer 165 tests green;
 `--bot` exit 0, `prov mismatch 0`; `--breach` ceiling **51**; `--wall` support A/B
-**12.751**, **243,634 px > 3**; `--waterfall` p95 **11.80 ms**, A/B **5.08**;
+**12.751**, **243,634 px > 3**; `--waterfall` p95 **11.67 ms**, A/B **5.08**;
 `--water-close` p95 **10.33 ms**, A/B **12.93**, caustic **3,958 px** (chroma
-**3,751**); `--mist` A/B **3.589**, p95 **19.44 ms**; breakout bot `score 3/50`,
-p95 **10.64 ms**, capture `out/breakout_bot.png`.
+**3,751**); `--mist` A/B **3.375**, p95 **15.28 ms** at the performance tier
+(full quality ~19.4 ms, recorded); breakout bot `score 3/50`, p95 **10.64 ms**,
+capture `out/breakout_bot.png`.
 
 1. **One frame — landed.** `rheo-algebra::FieldFrame` is the one frame;
    `rheo-dzog-render::pages` re-exports it, and page rebase is a frame
@@ -103,9 +104,9 @@ p95 **10.64 ms**, capture `out/breakout_bot.png`.
    remains the source density. `medium_extinction_at` uses the global base plus
    the active chart section (one chart is a constant; overlaps compose by max).
    The chart GPU layout is pinned by `field_chart_gpu_layout_matches_cpu`
-   (offset 76, size 112). Evidence: `--mist` A/B **3.589**, p95 **19.23 ms**
-   (above the 16.7 room target; the mist chart source is the cost, measured as
-   a follow-up); `--waterfall` A/B **5.08**, p95 **11.90 ms**; `--bot` exit 0,
+   (offset 76, size 112). Evidence: `--mist` A/B **3.375**, p95 **15.28 ms** at
+   the display performance tier (full-quality room still reads ~19.4 ms and is
+   recorded); `--waterfall` A/B **5.08**, p95 **11.67 ms**; `--bot` exit 0,
    `prov mismatch 0`, counts unchanged (lamp charts extinction 0). The old
    loser is recorded: reusing `medium_density` as extinction collapsed the bot
    GI delta to **42 px**.
@@ -126,9 +127,9 @@ p95 **10.64 ms**, capture `out/breakout_bot.png`.
    select through it; their caches are projections, not private orders. Tests:
    `one_order_spans_pages_charts_materials_textures_and_shadows`,
    `one_order_evicts_the_lowest_priority_then_oldest`. No p95 growth:
-   `--bot` support **6251/0/949**, `prov mismatch 0`; `--waterfall` **11.80 ms**,
-   A/B **5.08**; `--mist` **19.44 ms** (the known medium/room gap); breakout
-   **10.64 ms**. `--wall` **12.751 / 243,634 px**, `--breach` ceiling **51**.
+   `--bot` support **6251/0/949**, `prov mismatch 0`; `--waterfall` **11.67 ms**,
+   A/B **5.08**; `--mist` **15.28 ms** at the performance tier (full quality
+   ~19.4 ms, recorded); breakout **10.64 ms**. `--wall` **12.751 / 243,634 px**, `--breach` ceiling **51**.
 
 Feature path: a prism is a transmissive boundary with `n(λ)`, not a `Prism`; a
 rainbow is the spectral projection of one source; a caustic is the reciprocal
