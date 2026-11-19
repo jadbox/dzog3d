@@ -507,13 +507,17 @@ impl Scene {
                 center: SPHERE_CENTER,
                 radius: SPHERE_RADIUS,
                 material: PhysicalMaterial {
-                    albedo: [0.35, 0.55, 0.45],
+                    // Green glass: the filter is the absorption, not a surface
+                    // paint. Red and blue are absorbed; green passes, so both
+                    // the refracted image and the light patch on the wall read
+                    // as green.
+                    albedo: [0.03, 0.55, 0.10],
                     emission: 0.0,
                     transmission: 1.0,
-                    ior: 1.42,
+                    ior: 1.08,
                     metallic: 0.0,
                     roughness: 0.0,
-                    absorption: [1.6, 0.28, 0.50],
+                    absorption: [2.2, 0.02, 0.80],
                     density: 1.0,
                     ..Default::default()
                 },

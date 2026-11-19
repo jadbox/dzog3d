@@ -99,7 +99,7 @@ fn shadow_field(@builtin(global_invocation_id) id: vec3<u32>) {
                     // single voxel would print a square. Their analytic
                     // capsule shadow is the correct representation.
                     let cell = (params.grid_max.x - params.grid_min.x) / f32(dims.x);
-                    if (capsule.a.w < cell) {
+                    if (capsule.a.w < cell * 1.5) {
                         continue;
                     }
                     let hit = ray_segment(p, dir, capsule.a.xyz, capsule.b.xyz);

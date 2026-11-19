@@ -939,6 +939,17 @@ fn run_bench() -> Result<(), String> {
     if std::env::var("CLOTH_PROBE").is_ok() {
         scene.cloth_probe()?;
     }
+    if let Ok(value) = std::env::var("DEMO3D_CAM") {
+        let values: Vec<f32> = value
+            .split(',')
+            .filter_map(|part| part.trim().parse().ok())
+            .collect();
+        if values.len() == 5 {
+            scene.camera.position = [values[0], values[1], values[2]];
+            scene.camera.yaw = values[3];
+            scene.camera.pitch = values[4];
+        }
+    }
     let (device, queue) = headless_device()?;
     let mut renderer = new_renderer(
         &device,
@@ -962,6 +973,9 @@ fn run_bench() -> Result<(), String> {
     }
     if std::env::var("NO_GI").is_ok() {
         room.options.chart_gi = false;
+    }
+    if std::env::var("NO_CAUSTIC").is_ok() {
+        room.options.caustics = false;
     }
     renderer.update_with_frame(&queue, &room, &frame.field)?;
     let texture = device.create_texture(&wgpu::TextureDescriptor {
@@ -1818,6 +1832,17 @@ fn run_look(performance: bool, native: bool) -> Result<(), String> {
     scene.camera.position = [0.0, 1.7, 2.0];
     scene.camera.yaw = 0.0;
     scene.camera.pitch = 0.0;
+    if let Ok(value) = std::env::var("DEMO3D_CAM") {
+        let values: Vec<f32> = value
+            .split(',')
+            .filter_map(|part| part.trim().parse().ok())
+            .collect();
+        if values.len() == 5 {
+            scene.camera.position = [values[0], values[1], values[2]];
+            scene.camera.yaw = values[3];
+            scene.camera.pitch = values[4];
+        }
+    }
     if performance {
         scene.set_performance();
     }

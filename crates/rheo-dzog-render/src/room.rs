@@ -77,6 +77,10 @@ pub const GI_ATLAS_DIMS: [usize; 3] = [
     GI_ATLAS_SLOTS[2] * GI_BRICK_DIMS[2],
 ];
 pub const MAX_GI_BRICKS: usize = 256;
+/// View-priority cap on active GI bricks. The support may reveal more bricks
+/// as the camera moves; the frame budget bounds the solve, and the dropped set
+/// is reported rather than hidden.
+const GI_BRICK_BUDGET: usize = 96;
 /// Fixed heightfield texture size. The terrain is a boundary section, not a
 /// room; its bounds and samples are data.
 pub const TERRAIN_DIMS: [usize; 2] = [256, 256];
@@ -7055,6 +7059,28 @@ impl RoomRenderer {
         // addressed. A level that overflows the page budget is reported by
         // `gi_brick_stats`; its nonresident bricks read as zero until T3.22
         // residency selects and streams pages.
+        let (mut brick_table, mut brick_stats) = (brick_table, brick_stats);
+        if brick_table.len() > GI_BRICK_BUDGET {
+            let camera = scene.camera.position;
+            brick_table.sort_by(|a, b| {
+                let ca = gi_brick_center(*a, self.gi_dims, scene.room_min, scene.room_max);
+                let cb = gi_brick_center(*b, self.gi_dims, scene.room_min, scene.room_max);
+                let da = (ca[0] - camera[0]).powi(2)
+                    + (ca[1] - camera[1]).powi(2)
+                    + (ca[2] - camera[2]).powi(2);
+                let db = (cb[0] - camera[0]).powi(2)
+                    + (cb[1] - camera[1]).powi(2)
+                    + (cb[2] - camera[2]).powi(2);
+                da.total_cmp(&db)
+            });
+            brick_stats.dropped_bricks += brick_table.len() - GI_BRICK_BUDGET;
+            brick_table.truncate(GI_BRICK_BUDGET);
+            brick_stats.active_bricks = brick_table.len();
+            brick_stats.active_probes = brick_table.len() * GI_BRICK_DIMS.iter().product::<usize>();
+            brick_stats.sparse_bytes = brick_stats.active_probes * 4 * 4
+                + brick_stats.total_bricks * 4
+                + brick_stats.active_bricks * 12;
+        }
         let resident = brick_table.len().min(MAX_GI_BRICKS);
         self.gi_brick_table = brick_table[..resident].to_vec();
         self.gi_brick_stats = brick_stats;

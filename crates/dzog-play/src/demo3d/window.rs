@@ -179,6 +179,10 @@ impl WindowState {
     }
 
     fn update_scene(&mut self) {
+        if std::env::var("DEMO3D_AUTOWALK").is_ok() {
+            self.keys.forward = true;
+            self.scene.camera.yaw += 0.0015;
+        }
         let now = Instant::now();
         let elapsed = (now - self.last).as_secs_f64().min(0.1);
         self.last = now;
@@ -252,7 +256,7 @@ impl WindowState {
         self.frames += 1;
         if self.frames % 60 == 0 {
             eprintln!(
-                "demo3d frame {}: steps/frame {} dropped {} | step {:.2} prepare {:.2} upload {:.2} render {:.2} ms | pieces {}",
+                "demo3d frame {}: steps/frame {} dropped {} | step {:.2} prepare {:.2} upload {:.2} render {:.2} ms | pieces {} pages {}/{}/{} bricks {}/{} gi {} lights {}",
                 self.frames,
                 self.steps_in_frame,
                 self.dropped,
@@ -261,6 +265,13 @@ impl WindowState {
                 self.upload_ms,
                 self.render_ms,
                 self.scene.wood_pieces(),
+                self.scene.resident_count(),
+                self.scene.pending_count(),
+                self.scene.stale_count(),
+                self.renderer.gi_brick_stats().active_bricks,
+                self.renderer.gi_brick_stats().total_bricks,
+                self.renderer.gi_support_counts()[0],
+                self.renderer.light_count(),
             );
         }
         Ok(())

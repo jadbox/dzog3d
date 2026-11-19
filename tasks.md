@@ -8,7 +8,7 @@ Fresh list, 2026-11-19. The previous ladder and its evidence are archived in
 **State:** demo3d and breakout certified for the stage. Tenure green:
 `Boundary::Rigid` + `clamp_frame`; the wood hole `(10,2,3)` persists, the second
 shot hits the back brick wall; `--breach`, `--wall`, `--bot` exit 0. 231 engine /
-166 renderer / 7 dzog-play tests; seven-fold ladder landed; one FieldFrame, one
+169 renderer / 7 dzog-play tests; seven-fold ladder landed; one FieldFrame, one
 FieldSupport, one active set, one provenance.
 
 **Look (2026-11-19).** One filmic display curve (ACES fit) replaces
@@ -16,17 +16,32 @@ FieldSupport, one active set, one provenance.
 waterfall). Every non-metal boundary gets one GGX specular lobe: roughness is
 the material record, or the tile/brick normal relation (floor 0.6 satin, brick
 0.8); the lobe is added after albedo, not tinted by it. The floor is not a
-mirror. **Surface relief:** the brick/tile/ceiling height relation is evaluated
+mirror. **Green glass:** the ball is a green absorption filter (albedo
+`[0.03, 0.55, 0.10]`, absorption `[2.2, 0.02, 0.80]`, IOR `1.08`); the body
+tint normalizes the albedo and the broad chord tints the wall. Capture
+`out/demo3d_glass.png`. **Surface relief:** the brick/tile/ceiling height relation is evaluated
 at the hit; its normalized gradient tilts the normal and its low cells darken
 the crevice. There is no tessellation pass; the observed section resolves the
 relief at pixel resolution. `RoomOptions.surface_relief` is the A/B.
-Evidence: `--look` 1920x1080 p95 **32.01 ms**, relief A/B **332,490 px**;
-`--look --performance` 1440x810 p95 **19.97 ms**; `--bot` prov mismatch 0;
-`--mist` form A/B **135,360 px** p95 **15.93 ms**; `--outdoor` dust A/B
-**121,458 px** p95 **18.87 ms**; `--water-close` p95 **9.51 ms**; `--wall`
-**19.990**; `--breach` ceiling **51**; breakout p95 **13.23 ms**. Captures
-`out/demo3d_room.png`, `out/demo3d_room_norelief.png`,
-`out/demo3d_room_performance.png`.
+Evidence: `--look` 1920x1080 p95 **33.77 ms**, relief A/B **332,457 px**;
+`--look --performance` 1440x810 p95 **20.09 ms**; `--bot` prov mismatch 0;
+`--mist` form A/B **135,360 px** p95 **16.10 ms**; `--outdoor` dust A/B
+**121,458 px** p95 **19.09 ms**; `--water-close` p95 **8.47 ms**, A/B **10.35**;
+`--wall` **7.986**; `--breach` ceiling **51**; breakout p95 **13.15 ms**.
+Captures `out/demo3d_room.png`, `out/demo3d_glass.png`,
+`out/demo3d_room_norelief.png`, `out/demo3d_room_performance.png`.
+
+**Shadow/fog/glass (2026-11-19).** The filled pyramid shadow was the coarse
+`shadow_field`: capsules thinner than 1.5 cells are now left to the analytic
+`capsule_shadow`, so the wireframe pyramid casts a wireframe shadow
+(`NO_FIELD_SHADOW` is the A/B). The glass ball is a real green filter; the
+broad `glass_transmission` chord tints the wall green, while the focused
+caustic stays with the key light. The GI brick set is capped at 96 by camera
+distance (`GI_BRICK_BUDGET`); the window autowalk measured 75→108 active bricks
+before, 75→96 after, with `dropped_bricks` reported. The render submission
+still grows 4→9 ms in the fog/chart-heavy view; that is view cost, not a leak.
+The fog source no longer bakes capsule shadows; the per-step version cost
+16.2→17.5 p95 and was reverted.
 
 ## Immediate (2026-11-19): fold the five double representations
 

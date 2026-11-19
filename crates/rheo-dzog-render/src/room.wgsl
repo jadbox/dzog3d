@@ -1712,6 +1712,46 @@ fn capsule_shadow(
     return 1.0;
 }
 
+/// Broad colour bleeding through a transmissive sphere: the chord the light
+/// takes through the glass, tinted by the sphere's own absorption. The focused
+/// caustic is the other projection of the same boundary.
+fn glass_transmission(p: vec3<f32>, light: vec3<f32>) -> vec3<f32> {
+    let delta = light - p;
+    let distance = length(delta);
+    if (distance <= 1.0e-5) {
+        return vec3<f32>(1.0);
+    }
+    let dir = delta / distance;
+    var tint = vec3<f32>(1.0);
+    let count = u32(camera.misc.w);
+    for (var i = 0u; i < count; i = i + 1u) {
+        let sphere = spheres[i];
+        if (sphere.medium.x <= 0.0) {
+            continue;
+        }
+        // The absorption chord uses the bounding sphere: the wave amplitude is
+        // a fraction of the radius, and the broad transmission is not a
+        // per-texel caustic. The focused path keeps the exact surface.
+        let bound = sphere.center_radius.w;
+        let oc = p - sphere.center_radius.xyz;
+        let b = dot(oc, dir);
+        let c = dot(oc, oc) - bound * bound;
+        let disc = b * b - c;
+        if (disc <= 0.0) {
+            continue;
+        }
+        let root = sqrt(disc);
+        let t0 = -b - root;
+        let t1 = -b + root;
+        if (t1 <= 0.0 || t0 >= distance) {
+            continue;
+        }
+        let path = max(min(t1, distance) - max(t0, 0.0), 0.0);
+        tint *= exp(-sphere.absorption.rgb * sphere.medium.z * path);
+    }
+    return tint;
+}
+
 fn caustic_transport(
     p: vec3<f32>,
     light: vec3<f32>,
@@ -2011,6 +2051,10 @@ fn shade(
         let l = offset * inverseSqrt(d2);
         let ndotl = max(dot(n, l), 0.0);
         let spot = spot_factor(light_i, p);
+        var light_color = light_i.color.rgb;
+        if (i != shadow0) {
+            light_color *= glass_transmission(p, light_i.position.xyz);
+        }
         let direct = light_i.color.w * ndotl / (0.6 + d2) * DIRECT_GAIN * spot;
         let fill = light_i.color.w * 0.01 / (0.2 + d2) * spot;
         var occlusion = 1.0;
@@ -2052,16 +2096,16 @@ fn shade(
                 );
             }
         }
-        base += light_i.color.rgb * (direct * occlusion + fill * occlusion);
+        base += light_color * (direct * occlusion + fill * occlusion);
         if (specular_weight > 0.0) {
             let radiance = light_i.color.w / (0.6 + d2) * DIRECT_GAIN * spot;
             let spec = specular_ggx(n, v, l, roughness, 0.04) * specular_weight;
             specular += light_i.color.rgb * spec * radiance * occlusion;
             specular_field += light_i.color.rgb * spec * radiance * (transport - occlusion);
         }
-        field += light_i.color.rgb * (
-            direct * (transport - occlusion) + fill * (transport - occlusion) + caustic
-        );
+        field += light_color * (
+            direct * (transport - occlusion) + fill * (transport - occlusion)
+        ) + light_i.color.rgb * caustic;
     }
     if (camera.sky_sun.w > 0.5) {
         let sun_dir = normalize(camera.sky_sun.xyz);
@@ -2829,6 +2873,14 @@ fn fs(@builtin(position) frag: vec4<f32>) -> FsOut {
                     let cosv = clamp(dot(-dir, normal), 0.0, 1.0);
                     let fresnel = fresnel_dielectric(cosv, 1.0, ior);
                     glass_color = transmitted * absorb * (1.0 - fresnel) + reflected * fresnel;
+                    // The glass body colour: a neutral glass has a white
+                    // albedo; green glass normalizes its albedo as the tint.
+                    let tint = sphere.albedo_emission.rgb
+                        / max(
+                            max(sphere.albedo_emission.r, sphere.albedo_emission.g),
+                            max(sphere.albedo_emission.b, 1.0e-3),
+                        );
+                    glass_color *= tint;
                     glass_valid = true;
                 }
             }
