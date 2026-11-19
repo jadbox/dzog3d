@@ -77,12 +77,14 @@ of the stage, not a side note.
   no visible artifacts in the capture matrix; all named gates green; final
   screenshots and clips in `out/`.
 
-- **Breakout: ball GI colour bleed — verify A/B.** The ball/trail is emissive
-  (blue-white), but the brick bleed is not visibly tinted. Task: render the same
-  breakout frame with the ball/trail emission on and off and compare brick
-  pixels (chroma, not luma); if the delta is ~0, the coarse GI probe does not
-  seed the small emitter — seed the ball's cell or raise its emissive
-  contribution, then record the delta.
+- **Breakout: ball GI colour bleed — A/B proves it is absent.** The new
+  `BREAKOUT_AB=1` path renders the same frame with the ball/trail emission on
+  and off and compares the left wall: **mean |B| delta 0.0000 over 153,360
+  px**, even with the ball emission raised to 25. Derived emissive capsule
+  lights shade the surface but do **not** enter the GI probe set, so the ball
+  cannot bleed colour onto bricks. Fix: the derived lights must join the one
+  light section **before** the GI pass (one light set), not only the renderer's
+  active list; gate on a non-zero wall chroma delta in the A/B.
 - **Pyramid multi-shadow QA.** With four shadow strata, capture the pyramid at
   several rotations and zoom the floor; check that each visible shadow matches a
   selected light position, and for acne/duplicate edges. If a stratum is

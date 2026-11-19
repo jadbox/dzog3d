@@ -328,7 +328,7 @@ fn room_scene(game: &Breakout, flash: f32, flash_pos: [f32; 2], trail: &[[f32; 2
             b: [pair[1][0], world_y(pair[1][1]), 19.45],
             radius: 0.02 + 0.045 * fade,
             color: [0.3, 0.75, 1.0],
-            emission: 1.5 + 2.5 * fade,
+            emission: if EMIT.load(std::sync::atomic::Ordering::Relaxed) { 1.5 + 2.5 * fade } else { 0.0 },
         });
     }
     let mut spheres = Vec::with_capacity(2);
@@ -337,7 +337,7 @@ fn room_scene(game: &Breakout, flash: f32, flash_pos: [f32; 2], trail: &[[f32; 2
         radius: 0.16,
         material: PhysicalMaterial {
             albedo: [0.75, 0.92, 1.0],
-            emission: 4.0,
+            emission: if EMIT.load(std::sync::atomic::Ordering::Relaxed) { 4.0 } else { 0.0 },
             transmission: 0.0,
             ior: 1.0,
             metallic: 0.0,
@@ -710,18 +710,46 @@ fn update_breakout(
                     eprintln!("breakout record: {error}");
                 }
             }
-            if let Some(path) = state.capture.as_ref()
+            if let Some(path) = state.capture.clone()
                 && state.frames + 1 >= state.capture_frames
             {
                 let _ = std::fs::create_dir_all(
-                    std::path::Path::new(path)
+                    std::path::Path::new(&path)
                         .parent()
                         .unwrap_or(std::path::Path::new(".")),
                 );
                 if let Err(error) =
-                    ::image::save_buffer(path, &rgba, state.width, state.height, ::image::ColorType::Rgba8)
+                    ::image::save_buffer(&path, &rgba, state.width, state.height, ::image::ColorType::Rgba8)
                 {
                     eprintln!("breakout capture: {error}");
+                }
+                if std::env::var("BREAKOUT_AB").is_ok() {
+                    EMIT.store(false, std::sync::atomic::Ordering::Relaxed);
+                    if let Ok((no_emit, _)) = render_frame(&mut *state) {
+                        let alt = path.replace(".png", "_noemit.png");
+                        let _ = ::image::save_buffer(
+                            &alt,
+                            &no_emit,
+                            state.width,
+                            state.height,
+                            ::image::ColorType::Rgba8,
+                        );
+                        let strip = (state.width as usize / 6).max(1);
+                        let mut delta = 0.0f64;
+                        let mut count = 0usize;
+                        for y in 0..state.height as usize {
+                            for x in 0..strip {
+                                let i = (y * state.width as usize + x) * 4;
+                                delta += (rgba[i + 2] as f64 - no_emit[i + 2] as f64).abs();
+                                count += 1;
+                            }
+                        }
+                        println!(
+                            "breakout ab: left-wall mean |B| delta {:.4} over {count} px",
+                            delta / count.max(1) as f64
+                        );
+                    }
+                    EMIT.store(true, std::sync::atomic::Ordering::Relaxed);
                 }
             }
         }
@@ -1003,6 +1031,8 @@ fn run_split() -> Result<(), String> {
     );
     Ok(())
 }
+
+static EMIT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
