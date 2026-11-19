@@ -1516,9 +1516,15 @@ fn run_look() -> Result<(), String> {
     for _ in 0..10 {
         render_image(&device, &queue, &mut renderer, &room, width, height)?;
     }
-    let started = Instant::now();
-    let rgba = render_image(&device, &queue, &mut renderer, &room, width, height)?;
-    let ms = started.elapsed().as_secs_f64() * 1000.0;
+    let mut samples = Vec::with_capacity(30);
+    let mut rgba = Vec::new();
+    for _ in 0..30 {
+        let started = Instant::now();
+        rgba = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+        samples.push(started.elapsed().as_secs_f64() * 1000.0);
+    }
+    samples.sort_by(f64::total_cmp);
+    let ms = samples[((samples.len() - 1) as f64 * 0.95).round() as usize];
     image::save_buffer(
         "out/demo3d_room.png",
         &rgba,
@@ -1527,7 +1533,7 @@ fn run_look() -> Result<(), String> {
         image::ColorType::Rgba8,
     )
     .map_err(|error| format!("png: {error}"))?;
-    println!("demo3d look: {ms:.2} ms {width}x{height} png out/demo3d_room.png");
+    println!("demo3d look: p95 {ms:.2} ms {width}x{height} png out/demo3d_room.png");
     Ok(())
 }
 

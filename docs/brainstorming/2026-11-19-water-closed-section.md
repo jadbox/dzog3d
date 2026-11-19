@@ -170,9 +170,11 @@ change, and it must not break the wood's support contact.
   under concurrent load — not certified. The page is a working first slice. The pool grazing LOD and a page-only
 chart-GI mask are in; the p95 reads 19.19-21.19 under load. The tenure is green (`Boundary::Rigid` + clamp frame): the wood hole persists
 and the second shot hits the back brick wall. The gust A/B is 1.89 m and the
-cloth settles (0.0005 step); its p95 is 21.48. The aeration density 0.9 lifts the like-for-like water A/B to **0.42**; the
-remaining p95 gates are water **19.47** and gust **21.10** against 16.7, with
-the quiet window blocked by CPU load 3.4.
+cloth settles (0.0005 step); its p95 is 21.48. The aeration density 0.9 lifts the like-for-like water A/B to **0.42**. The
+chart GI is page-only for water and gust; the field scatter (mist/halos) stays.
+Water p95 19.44, gust 20.45; the pool grazing cutoff is 0.5. The quiet window is
+blocked by CPU load 3.4+, and the room scene's floor changed under the active
+edit, so the room-refinement A/B is not certifiable yet.
 - **Gust** is in progress in the working tree (not committed here).
 - The water's remaining work is precise: an **outdoor field page** (index, GI
   boundary, scatter) for the fall/pool, then the chart and the scenic A/B. No

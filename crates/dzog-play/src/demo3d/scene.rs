@@ -234,7 +234,7 @@ pub struct Scene {
 /// the numbers below are the section's material, not a cloth type.
 fn cloth_material() -> MaterialSection {
     MaterialSection {
-        albedo: [0.78, 0.80, 0.72],
+        albedo: [0.60, 0.66, 0.70],
         // Areal density ~0.55 kg/m²: a light fabric that answers an arrow
         // instead of behaving like a plate. Damping is the material's, read by
         // the shell; it is air/fiber loss, not a solver constant.
@@ -1722,7 +1722,7 @@ impl Scene {
             let albedo = self.cloth().material.albedo;
             self.cloth_material = complex.push_synthetic_material(SyntheticMaterial {
                 base: albedo,
-                accent: [0.68, 0.08, 0.06],
+                accent: [0.10, 0.30, 0.36],
                 kind: 8,
                 // The archery range's cloth target carries the same ring
                 // motif as the wood; the weave is the base, the rings the
@@ -1737,8 +1737,8 @@ impl Scene {
             });
             // The torn faces are the same section's debris: a darker weave.
             self.wood_material = complex.push_synthetic_material(SyntheticMaterial {
-                base: [0.52, 0.34, 0.19],
-                accent: [0.68, 0.08, 0.06],
+                base: [0.40, 0.25, 0.12],
+                accent: [0.58, 0.10, 0.05],
                 kind: 8,
                 bullseye: 3.0,
                 transmission: 0.0,
@@ -2090,6 +2090,7 @@ impl Scene {
                 } else {
                     0
                 },
+                chart_gi_page_only: self.water_page || self.gust_page,
                 ..RoomOptions::default()
             },
             spheres: self.spheres.clone(),

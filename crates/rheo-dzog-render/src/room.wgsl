@@ -288,7 +288,7 @@ const GLASS_LOBE_CUTOFF: f32 = 0.08;
 /// At grazing incidence the transmitted terrain is a tint under a dominant
 /// reflection; below this lobe it is skipped. A named LOD, falsified by the
 /// pool's A/B and capture.
-const GLASS_GRAZING_CUTOFF: f32 = 0.32;
+const GLASS_GRAZING_CUTOFF: f32 = 0.5;
 const MIN_MARCH_STEP: f32 = 0.01;
 const MAX_GLASS_BOUNCES: u32 = 3;
 const SPHERE_MARCH_STEPS: u32 = 24;
@@ -856,27 +856,32 @@ fn brick_color(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
 }
 
 fn checker_color(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
-    let cell = (floor(p.x) + floor(p.z)) * 0.5;
-    let odd = fract(cell) > 0.25;
-    var color = select(
-        vec3<f32>(0.06, 0.06, 0.075),
-        vec3<f32>(0.26, 0.26, 0.25),
-        odd,
-    );
-    var mean = vec3<f32>(0.16, 0.16, 0.1625);
-    if (n.y > 0.5) {
-        color = select(
-            vec3<f32>(0.055, 0.05, 0.045),
-            vec3<f32>(0.34, 0.28, 0.20),
-            odd,
-        );
-        mean = vec3<f32>(0.1975, 0.165, 0.1225);
-    }
-    // Same rule as the brick: a checker cell approaching a pixel fades to its
-    // mean. The threshold starts at a third of a pixel, where the 1 m cells
-    // begin to beat.
     let footprint = max(fwidth(p.x), fwidth(p.z));
-    return mix(color, mean, smoothstep(0.15, 0.45, footprint));
+    // The ceiling is dark plaster with a 2 m beam grid: a different material
+    // from the floor, not the floor's checker flipped.
+    if (n.y < -0.5) {
+        let beam_x = min(fract(p.x / 2.0), 1.0 - fract(p.x / 2.0));
+        let beam_z = min(fract(p.z / 2.0), 1.0 - fract(p.z / 2.0));
+        let beam = smoothstep(0.0, 0.025, min(beam_x, beam_z));
+        let plaster = vec3<f32>(0.115, 0.105, 0.095);
+        let color = mix(plaster * 1.35, plaster, beam);
+        return mix(color, plaster, smoothstep(0.6, 1.4, footprint));
+    }
+    // The floor is stone tile: low-contrast per-tile variation and grout.
+    if (n.y > 0.5) {
+        let cell = floor(p.xz);
+        let local = fract(p.xz);
+        let tint = 0.9 + 0.18 * hash21(cell);
+        let stone = vec3<f32>(0.22, 0.20, 0.175) * tint;
+        let grout = min(min(local.x, 1.0 - local.x), min(local.y, 1.0 - local.y));
+        let color = stone * mix(0.55, 1.0, smoothstep(0.012, 0.032, grout));
+        return mix(
+            color,
+            vec3<f32>(0.205, 0.188, 0.165),
+            smoothstep(0.5, 1.2, footprint),
+        );
+    }
+    return vec3<f32>(0.2);
 }
 
 fn terrain_color(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
@@ -1937,7 +1942,9 @@ fn synth_material_color(
     if (kind == 2u) {
         return pattern(base, uv, scale, accent, 0.82);
     }
-    let weave = 0.035 * sin(uv.x * 420.0) * sin(uv.y * 420.0);
+    let weave_footprint = max(fwidth(uv.x), fwidth(uv.y)) * 420.0;
+    let weave_gain = 1.0 - smoothstep(0.35, 0.9, weave_footprint);
+    let weave = 0.035 * weave_gain * sin(uv.x * 420.0) * sin(uv.y * 420.0);
     var color = base + weave;
     color *= 1.0 + 0.05 * sin(uv.x * 38.0);
     return pattern(color, uv, scale, accent, 0.68);

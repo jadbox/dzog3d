@@ -71,16 +71,21 @@ Tests: **221 + 11 + 1 engine, 148 renderer, 6 dzog-play** green.
    so a moving cloth does not rebake the static wall/wood/ceiling. Gate: 1080p
    over 1/2/4/8 shots, no monotonic p95 growth.
 
-## P1 — scene quality (from `out/demo3d_room.png`, 30.08 ms)
+## P1 — scene quality (from `out/demo3d_room.png`)
 
-- Break the checker monopoly: stone floor with low-contrast grout, plaster
-  ceiling; keep the distance fade.
-- Lamp pools/halos; a darker ambient so the warm lamps read; brick albedo and
-  mortar variation; a distinct side-room material and light so holes have a
-  far side.
-- Fade the cloth weave with distance (the 420-cycle sine is a visible grid at
-  1080p); separate the target colours from the brick.
-- Outdoor portal depth: terrain relief and a sky gradient, not a flat band.
+- **Checker monopoly — landed.** `checker_color` is now a stone tile floor
+  (low-contrast per-tile hash + grout) and a dark plaster ceiling with a 2 m
+  beam grid. No shared checker. Capture `out/demo3d_room.png`; p95 **47.30 ms**
+  at 1920×1080 (the room baseline, not a gate).
+- **Targets — landed.** Cloth palette is cool linen with teal rings; wood is
+  darker/richer. The 420-cycle weave fades by UV footprint, removing the grid
+  at 1080p. A/B not needed; capture.
+- **Lighting — open.** Lamp pools/halos and a darker ambient; the wall wash is
+  present but the globes have no halo.
+- **Side room — open.** A distinct material and a light so a hole shows a far
+  room, not the same brick at a smaller scale. This is the aperture item.
+- **Outdoor portal — open.** Terrain relief and a sky gradient, not a flat
+  green band.
 
 ## Backlog (prioritized; kept as backlog until started)
 
@@ -131,8 +136,11 @@ process channel, then prove it with the elements in demo3d, then content.
    shows a white veil; like-for-like water A/B is now **0.42** (was 0.34).
    **Lobe gate landed:** the fall's 2% reflection trace is
    skipped. The page on/off A/B is **1.32**, but that is mostly the terrace
-   haze; the **like-for-like water A/B is 0.42**. With the page fixed for both
-   sides: p95 **19.47 ms** (off **14.54**); the room chart-GI baseline alone is
+   haze; the **like-for-like water A/B is 0.42**. The chart-GI solve is now
+   page-only for water and gust while the field-scatter source stays on (mist
+   and room halos survive); the pool grazing cutoff is 0.5. Water p95 **19.44**
+   (off 14.47). The room scene is being edited (checker floor now plain tile),
+   so the room-refinement A/B is not certifiable yet. The room chart-GI baseline is
    18.09 at 960x720, above 16.7. Turning chart GI off passes p95 **16.45** but
    removes the mist (A/B 0.46/page-off); rejected as an empty metric. The GI
    boundary is not yet in the page. Next: the page's GI boundary and a room/chart

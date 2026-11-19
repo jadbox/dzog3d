@@ -1052,6 +1052,10 @@ pub struct RoomOptions {
     /// Field-chart cascade depth. `0` uses the global cascade; the waterfall
     /// caps it at 2 for the 16^3 page chart. A scene quality/perf choice.
     pub chart_bounces: u32,
+    /// Solve chart GI only for charts with the sun/page source. The water and
+    /// gust views cut the room chart-GI solve; the scatter source (mist, halos)
+    /// stays on for every chart. Default: solve every chart.
+    pub chart_gi_page_only: bool,
 }
 
 impl Default for RoomOptions {
@@ -1071,6 +1075,7 @@ impl Default for RoomOptions {
             gi_aperture: true,
             outdoor_page: false,
             chart_bounces: 0,
+            chart_gi_page_only: false,
         }
     }
 }
@@ -6479,7 +6484,7 @@ impl RoomRenderer {
                 break;
             }
             let chart = &scene.field_charts[index];
-            if !scene.options.outdoor_page || chart.sources & 0x8000_0000 != 0 {
+            if !scene.options.chart_gi_page_only || chart.sources & 0x8000_0000 != 0 {
                 chart_gi_mask |= 1u32 << slot;
             }
         }
