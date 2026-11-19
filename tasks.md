@@ -10,31 +10,47 @@ renderer / 6 dzog-play tests; `--bot` and `--breach` (wall + ceiling) exit 0;
 capture matrix and p95 in the archive. One FieldFrame, one FieldSupport, one
 active set, one provenance.
 
-## Backlog (kept for now; not started)
+## Backlog (prioritized; kept as backlog until started)
 
-Review: [`docs/brainstorming/2026-11-19-engine-review-elements.md`](./docs/brainstorming/2026-11-19-engine-review-elements.md).
+Order is dependency-first: remove the frame duplication, add the missing
+process channel, then prove it with the elements in demo3d, then content.
 
-- **q2 BSP demo (scanned-level coherency).** Load a real BSP, render through
-  the one field, bot a short walk. Gate: producer vertex ids non-empty, no
-  provenance mismatch, chart/GI A/Bs, 1080p p95.
-- **Second game family (Doom or Pac-Man slice).** Same sections/support/GI, no
-  per-game branch. Gate: a bot plays a full loop with the named A/Bs.
-- **Contact-local tear refinement.** Sub-cell failure samples only at the
-  contact, so the cannon hole is ball-round without the rejected 48x40 global
-  grid (88.35 ms).
-- **Terrain LOD / material bands.** Smooth normals landed; the residual is the
-  256x256 heightfield and material bands.
-- **MatterSection record.** Frame + layer + extent + material, one
-  `matter_mesh` and one `release_support`; delete the wood/ceiling copies
-  (mesh mapper, support release, material registration).
-- **Flow channel for fire/water/wind.** One vector channel in the chart/medium
-  (velocity + buoyancy + drag) read by shells, fragments and projectiles; fire
-  = emissive medium + buoyancy + fuel, water = medium + surface shell, wind =
-  flow chart. No element types, no new pass. See
-  `docs/brainstorming/2026-11-19-engine-review-elements.md`.
-- **Conditional (copied):** rigid released fragments (reopen on a bending or
-  stacking falsifier); shadow slots beyond four (only with a fifth source and
-  measured p95); GI probe seeding for sub-probe emitters.
+1. **MatterSection record (P0, enables the rest).** Frame + layer + extent +
+   material in one record; one `matter_mesh` and one `release_support` derive
+   the layer from the frame. Delete the wood/ceiling mesh, support-release and
+   material-registration copies. Gate: tests and matrix unchanged; a third
+   frame (waterfall sheet) adds no new mapper.
+2. **Field flow channel (P0).** A per-chart velocity `vec3` + buoyancy + drag,
+   sampled by shells, fragments and projectiles through the one active set. No
+   new pass. Gate: a wind chart visibly drags the cloth; p95 stays in band.
+3. **Scenic waterfall outside the room (P1).** A water sheet at the outdoor
+   terrace, visible through the door, that tests the same materials/physics:
+   - surface: a `Shell` sheet with the flow channel as its boundary condition,
+     falling under the one gravity, tearing at the lip and meeting a pool;
+   - volume: the existing `ParticipatingMedium` (density/albedo/absorption),
+     lit and advected by the same flow;
+   - caustics: the existing chart path, not a new one;
+   - pool: a resting surface shell with the same contact.
+   No scrolling normal maps, no billboard spray, no shader-only water: the
+   sheet is geometry, the fall is the field's flow, the mist is the medium.
+   Gate: waterfall A/B, door-view capture, p95; the water reads as falling,
+   refracting, and making caustics on the pool.
+4. **Fire: a burning volume (P1).** Emissive medium + upward buoyancy from the
+   flow channel + a fuel scalar; a wall torch in demo3d. No `Flame` type or
+   pass. Gate: A/B (emission/fuel), p95.
+5. **Wind demo (P1).** A chart-driven gust across the cloth; the cloth ripple
+   and the trail respond through the one flow. Gate: A/B, p95.
+6. **q2 BSP demo (P2).** Scanned-level coherency: ids, charts, GI, provenance,
+   p95.
+7. **Second game family (P2).** Doom corridor or Pac-Man slice, no per-game
+   branch.
+8. **Contact-local tear (P2).** Sub-cell failure samples at the contact; the
+   round hole without the 48x40 cost.
+9. **Terrain LOD (P2).** Heightfield/material bands.
+10. **Conditional:** rigid fragments (reopen on bending/stacking), shadow slots
+    beyond four, GI seeding for sub-probe emitters.
+
+Review: `docs/brainstorming/2026-11-19-engine-review-elements.md`.
 
 ## Rules
 
