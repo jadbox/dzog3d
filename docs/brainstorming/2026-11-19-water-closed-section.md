@@ -150,13 +150,19 @@ change, and it must not break the wood's support contact.
 - **Fire landed as the same relations.** An emissive brazier section, a warm
   medium chart and an upward flow chart; no `Flame` type. A/B mean |d| **56.66**,
   670,192 px >3, p95 **14.35 ms**; `out/demo3d_fire.png`.
-- **Water thin-section path landed.** p95 **18.60 ms** at 960×720, off
-  **13.21 ms**, marginal **5.39 ms**, A/B **0.50**. Still over the 16.7 ms target
-  and still not scenic: the mist chart is authored in the room, not at the fall.
+- **Water thin-section path landed.** p95 **16.74 ms** at 960×720, off
+  **12.96 ms**, marginal **3.78 ms**, A/B **0.50**. At the 16.7 ms target, still
+  not scenic.
+- **The chart at the fall was tried and is page-bounded.** A `FieldChart` at
+  the fall (selected at priority 2.0) left the A/B at **0.50** and raised p95 to
+  **23.65 ms**; the field index, GI and scatter page are the room, so an
+  outdoor chart has no global GI boundary and no view medium. The sun source
+  bit (`0x8000_0000`, validated) landed as the page's first slice; the chart is
+  removed until the page exists. This is a **page** gap, not a chart parameter.
 - **Gust** is in progress in the working tree (not committed here).
-- The water's remaining work is precise: author the same `FieldChart` medium at
-  the fall/pool, verify the door-view A/B, and bring the p95 into band. No new
-  section type, no billboard spray.
+- The water's remaining work is precise: an **outdoor field page** (index, GI
+  boundary, scatter) for the fall/pool, then the chart and the scenic A/B. No
+  new section type, no billboard spray, no water-only shader.
 
 ## Falsifier
 
@@ -180,7 +186,9 @@ volume, opaque sections stay one boundary, and the sphere and the sheet share on
 entry/exit/absorption law. Two general laws followed: a dielectric miss sees the
 sky, and roughness comes from the material record. The capture now shows a
 transmissive rippled sheet, but it is not scenic: a clear sheet has no body. The
-thin-section exit cut the marginal cost from 12.56 to 5.39 ms; p95 18.60 ms is
-still above the 16.7 ms target at 960×720. The next feature is the local medium
-section (mist/aeration), which is also the fire volume's carrier. The one-active-set leak — three manual shell step paths — is
+thin-section exit cut the marginal cost from 12.56 to 5.39 ms and the latest
+refactors put p95 at 16.74 ms (960×720), at the target. The local medium landed
+for the room mist and fire, but a chart at the fall is page-bounded: the field
+index, GI and scatter cover the room, not the outdoor terrace. The next engine
+feature is an outdoor field page; the sun source bit is its first slice. The one-active-set leak — three manual shell step paths — is
 named and queued after that gate.

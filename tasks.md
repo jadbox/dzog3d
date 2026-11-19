@@ -10,6 +10,43 @@ renderer / 6 dzog-play tests; `--bot` and `--breach` (wall + ceiling) exit 0;
 capture matrix and p95 in the archive. One FieldFrame, one FieldSupport, one
 active set, one provenance.
 
+## Current position (2026-11-19) — paused for demo3d polish
+
+New features stop here until `demo3d` reads well and holds its frame time.
+
+- **Wind (item 6): gust gate measured, not committed.** `demo3d --gust` with
+  one `FlowChart` across the cloth: |z| **1.889 m** with flow, **0.000**
+  without; after the chart is removed, settle **0.138 m** residual and max
+  sample step **0.0103 → 0.0008 m**; p95 **21.21 ms** at 960x720 on a close
+  cloth view (wide view 17.66 ms). Capture `out/demo3d_gust.png`. Uncommitted
+  changes also move the cloth into world coordinates (it lived at the origin
+  and the mesh/contact offset every sample) and add `Shell::max_step` /
+  `Scene::clear_flow`.
+- **Regression to resolve first:** `--bot` now exits 1 at `bot_settle`
+  (`max |v| 0.0348 > 0.02`) after the world-space move; the pre-settle cloth
+  already carries a ~5 cm z bulge and the residual is a torn-flap jitter, not
+  a decaying swing. Investigate before committing the gust.
+
+## P0 — demo3d product fixes (user-reported, 2026-11-19)
+
+1. **Cannonballs leave no transparent hole in the fabric.** They tear links,
+   but the sheet still covers the tear. Find whether `surface_and_fragments`
+   keeps the face, whether the fragment mesh is drawn over the hole, or whether
+   the heavy contact never fails the structural ring. Gate: a cannonball hole
+   is see-through at reading distance (`--cloth --heavy` capture), counts
+   recorded.
+2. **Cannonballs do not break the brick walls.** Make the brick room walls
+   authored matter sections (same `Shell::slab` + `breach` + support release as
+   wood/ceiling) — no wall-only shader or projectile branch. Gate: a cannonball
+   opens a hole in a brick wall, support releases, `--breach` stays green.
+3. **Frame time collapses after a few cannonballs at the cloth.** Profile
+   after 1/2/4/8 heavy shots: section uploads, GI/shadow rebakes, fragment
+   pieces and active-set size. Fix the general cause (likely per-fragment
+   section churn or unbounded piece generation), not the demo. Gate: p95 over
+   the shot sequence within the scene's current band, no per-shot growth.
+4. **World polish after 1–3:** silhouettes, hole edges, materials, contact
+   shadows, HUD. Capture matrix refreshed with p95.
+
 ## Backlog (prioritized; kept as backlog until started)
 
 Order is dependency-first: remove the frame duplication, add the missing
@@ -48,19 +85,19 @@ process channel, then prove it with the elements in demo3d, then content.
    remaining cost is the transmission + reflection traces per glass pixel.
    **Gap 2 (look):** the `FieldChart` medium landed for mist (`--mist` A/B
    1.771, p95 16.53) and fire (`--fire` A/B 56.66, p95 14.35), no new section
-   type. The waterfall still needs one authored at the fall/pool; the current
-   chart is in the room. Then caustics on the pool and a lit cliff backdrop. No
-   scrolling normal maps, no billboard spray, no water-only shader.
+   type. A chart **at the fall** was tried: selected at priority 2.0, A/B stayed
+   **0.50**, p95 **23.65**; the field index/GI/scatter page is the room, so an
+   outdoor chart has no global GI boundary or view medium. The chart was
+   removed; the sun source bit (`0x8000_0000`, validated) is the page's first
+   slice. Water p95 is now **16.74 ms** at 960x720 (off 12.96, marginal 3.78).
+   **Blocker:** the outdoor field page (item 7). Then caustics on the pool and a
+   lit cliff backdrop. No scrolling normal maps, no billboard spray, no
+   water-only shader.
 4. **One shell step / active set (P0) — landed.** `Shell::step_in_field(dt,
-   gravity, flow, support)` landed: one call for the medium flow + solver +
-   support. The wood now uses it (`--breach` wall+ceiling pass, `--bot` exit 0,
-   6 tests). **Remaining:** route the ceiling, water fall/pool and cloth
-   through it and into the projection set. Original task: `FieldProjections::step`
-   calls `step_with_flow` but not `resolve_support`; the scene steps the wood
-   (`step_on_support`) and the water fall by hand. Add
-   `Shell::step_in_field(dt, gravity, flow, support)` and move wood, ceiling,
-   water and cloth into the projection set. Gate: breach, bot, cloth counts,
-   p95.
+   gravity, flow, support)` is the one call for flow + solver + support; the
+   wood, ceiling, water fall/pool and cloth all route through it. Evidence at
+   landing: `--breach` wall+ceiling, `--bot` exit 0, `--cloth` 0.671/140,
+   6 tests.
 5. **Fire: a burning volume (P1) — landed.** `demo3d --fire` composes the
    relations (no Flame type): an emissive brazier section, a warm medium chart
    (density/albedo = fuel), and an upward flow chart. A/B with the same camera
@@ -68,16 +105,17 @@ process channel, then prove it with the elements in demo3d, then content.
    960x720; capture `out/demo3d_fire.png`. Original task: Remaining art: the brazier is a
    bare emissive sphere (no bowl/flame shape); the relations are gated, the
    prop is not polished.
-6. **Wind demo (P1).** A chart-driven gust across the cloth; the cloth ripple
-   and the trail respond through the one flow. Gate: A/B, p95.
+6. **Wind demo (P1) — gust gate measured, paused for P0 polish.** One
+   `FlowChart` moves the cloth 1.889 m and it settles when removed; full numbers
+   in *Current position* above. Pending the bot-settle regression and commit.
 7. **q2 BSP demo (P2).** Scanned-level coherency: ids, charts, GI, provenance,
    p95.
-8. **Second game family (P2).** Doom corridor or Pac-Man slice, no per-game
+9. **Second game family (P2).** Doom corridor or Pac-Man slice, no per-game
    branch.
-9. **Contact-local tear (P2).** Sub-cell failure samples at the contact; the
+10. **Contact-local tear (P2).** Sub-cell failure samples at the contact; the
    round hole without the 48x40 cost.
-10. **Terrain LOD (P2).** Heightfield/material bands.
-11. **Conditional:** rigid fragments (reopen on bending/stacking), shadow slots
+11. **Terrain LOD (P2).** Heightfield/material bands.
+12. **Conditional:** rigid fragments (reopen on bending/stacking), shadow slots
     beyond four, GI seeding for sub-probe emitters.
 
 Review: [`2026-11-19-engine-review-elements.md`](./docs/brainstorming/2026-11-19-engine-review-elements.md),

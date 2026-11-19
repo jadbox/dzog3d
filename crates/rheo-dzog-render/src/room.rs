@@ -1065,7 +1065,9 @@ impl Default for RoomOptions {
 pub struct FieldChart {
     pub min: [f32; 3],
     pub max: [f32; 3],
-    /// Bitmask of source lights; bit `i` enables `lights[i]`.
+    /// Bitmask of source lights; bit `i` enables `lights[i]`. Bit 31 is the
+    /// sky/sun source: it lights media outside the room's light set, with the
+    /// same one source relation.
     pub sources: u32,
     /// Overlap order. The highest-priority chart containing a sample wins.
     pub priority: f32,
@@ -6411,11 +6413,12 @@ impl RoomRenderer {
         {
             return Err("local scatter bounds are invalid".into());
         }
-        let source_limit = if scene.lights.len() >= 32 {
+        // Bit 31 is the sky/sun source, valid for outdoor media.
+        let source_limit = (if scene.lights.len() >= 32 {
             u32::MAX
         } else {
             (1u32 << scene.lights.len()) - 1
-        };
+        }) | 0x8000_0000;
         for chart in &scene.field_charts {
             if !chart
                 .min

@@ -2704,6 +2704,12 @@ fn field_update(@builtin(global_invocation_id) id: vec3<u32>) {
         }
         source += scatter_source_one(p, lights[i], density, albedo);
     }
+    // The sky/sun is a source relation for media outside the room's light set.
+    // One bit, one term; the chart's edge taper keeps it local.
+    if ((chart.sources & 0x80000000u) != 0u && camera.sky_sun.w > 0.5) {
+        source += camera.sky_sun_color.rgb * camera.sky_sun_color.w
+            * albedo * density * SCATTER_PHASE;
+    }
     textureStore(field_storage, id, encode_scatter(source, chart.medium2.z));
 }
 
