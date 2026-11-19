@@ -2850,6 +2850,42 @@ mod matter_tests {
     }
 
     #[test]
+    fn the_damage_form_steers_the_cloth_crack_path() {
+        let run = |crack_form: bool| {
+            let mut scene = Scene::new().expect("scene");
+            scene.cloth_mut().crack_form = crack_form;
+            scene.cloth_shot();
+            for _ in 0..80 {
+                scene.step(1.0 / 120.0).expect("step");
+            }
+            let cloth = scene.cloth();
+            let failed: Vec<usize> = cloth
+                .links
+                .iter()
+                .enumerate()
+                .filter(|(_, link)| link.failed)
+                .map(|(index, _)| index)
+                .collect();
+            let form = cloth.damage_form();
+            let peak = form
+                .iter()
+                .map(|value| {
+                    (value[0] * value[0] + value[1] * value[1] + value[2] * value[2]).sqrt()
+                })
+                .fold(0.0f32, f32::max);
+            (failed, peak)
+        };
+        let (on, on_peak) = run(true);
+        let (off, off_peak) = run(false);
+        assert!(!on.is_empty(), "the shot did not fail a link");
+        assert!(on_peak > 0.0 && off_peak > 0.0, "the damage form vanished");
+        assert_ne!(
+            on, off,
+            "the damage form did not steer the crack: on {on:?} off {off:?}"
+        );
+    }
+
+    #[test]
     fn a_cannonball_opens_the_wood_shell() {
         let mut scene = Scene::new().expect("scene");
         scene.bot_shoot().expect("bot");

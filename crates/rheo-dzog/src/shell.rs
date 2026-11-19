@@ -10,6 +10,10 @@ use crate::flow::VelocityField;
 use crate::form::{self, FormAxis};
 use crate::material::MaterialSection;
 
+/// The crack path's projection of the damage form: a link inside the form's
+/// process zone loses up to this fraction of its fracture energy.
+const CRACK_FORM_COUPLING: f32 = 0.5;
+
 /// How a section meets its boundary: a rigid slab is held at its frame; a
 /// membrane is held at its clamped samples. `connectivity.held` reads this,
 /// and every consumer reads that one record.
@@ -61,6 +65,9 @@ pub struct Shell {
     pub boundary: Boundary,
     pub links: Vec<ShellLink>,
     pub damping: f32,
+    /// Project the damage form onto the crack path. The control turns it off
+    /// without changing the material or the loading.
+    pub crack_form: bool,
     /// Solver sweep cap; the loop exits earlier when the membrane residual is
     /// below its elastic resolution.
     pub iterations: usize,
@@ -169,6 +176,7 @@ impl Shell {
             links,
             // The material's damping, not a solver constant.
             damping: material.damping,
+            crack_form: true,
             iterations: 16,
         }
     }
@@ -363,6 +371,16 @@ impl Shell {
     /// scripted hole.
     fn damage(&mut self, _dt: f32) {
         let material = self.material;
+        // The crack follows the damage form once a crack exists: nucleation
+        // is the material's own law, and propagation weakens the high-form
+        // links so the tear follows the ridge. The form is amplitude-
+        // invariant; the coupling is the projection.
+        let propagating = self.crack_form && self.links.iter().any(|link| link.failed);
+        let forms = if propagating {
+            self.damage_form()
+        } else {
+            Vec::new()
+        };
         for link in &mut self.links {
             if link.failed || link.kind == LinkKind::Bending {
                 continue;
@@ -372,7 +390,22 @@ impl Shell {
             let delta = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
             let length = (delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2]).sqrt();
             let strain = (length - link.rest) / link.rest.max(1.0e-9);
-            link.state.step(&material, strain);
+            let bias = |index: usize| -> f32 {
+                forms.get(index).map_or(0.0, |form| {
+                    (form[0] * form[0] + form[1] * form[1] + form[2] * form[2]).sqrt()
+                })
+            };
+            // Propagation reads the form: a high-form link loses up to
+            // `CRACK_FORM_COUPLING` of its fracture energy, so the tear runs
+            // along the ridge once nucleation has happened.
+            let form = bias(link.a).max(bias(link.b)).clamp(0.0, 1.0);
+            if form > 0.0 {
+                let mut local = material;
+                local.damage.fracture_energy *= 1.0 - CRACK_FORM_COUPLING * form;
+                link.state.step(&local, strain);
+            } else {
+                link.state.step(&material, strain);
+            }
             if link.state.failed {
                 link.failed = true;
             }
@@ -781,16 +814,26 @@ impl Shell {
     /// |curvature|))`, so its magnitude is bounded by one. The renderer
     /// projects it as the crease direction.
     pub fn strain_form(&self) -> Vec<[f32; 3]> {
+        self.section_form(&self.section_scalar(|link| link.state.strain))
+    }
+
+    /// The damage form: the same one operator over the accumulated link
+    /// damage. The crack path reads it; a flat damage field has no form.
+    pub fn damage_form(&self) -> Vec<[f32; 3]> {
+        self.section_form(&self.section_scalar(|link| link.state.damage))
+    }
+
+    /// Average one link scalar onto its two samples. The section operator
+    /// reads this vertex field, not a second per-link history.
+    fn section_scalar(&self, read: impl Fn(&ShellLink) -> f32) -> Vec<f32> {
         let count = self.positions.len();
-        if count == 0 {
-            return Vec::new();
-        }
         let mut local = vec![0.0f32; count];
         let mut samples = vec![0usize; count];
         for link in &self.links {
+            let value = read(link);
             for index in [link.a, link.b] {
                 if index < count {
-                    local[index] += link.state.strain;
+                    local[index] += value;
                     samples[index] += 1;
                 }
             }
@@ -799,6 +842,16 @@ impl Shell {
             if *samples > 0 {
                 *value /= *samples as f32;
             }
+        }
+        local
+    }
+
+    /// The one form measurement over a vertex field. Amplitude scaling leaves
+    /// it unchanged; a flat field is zero.
+    fn section_form(&self, local: &[f32]) -> Vec<[f32; 3]> {
+        let count = self.positions.len();
+        if count == 0 || local.len() != count {
+            return Vec::new();
         }
         let cols = self.cols.max(2);
         let rows = self.rows.max(2);
@@ -1339,6 +1392,38 @@ mod tests {
         }
         assert!(shell
             .strain_form()
+            .iter()
+            .all(|value| value.iter().all(|axis| axis.abs() < 1.0e-5)));
+    }
+
+    #[test]
+    fn damage_form_is_the_one_operator_and_scale_invariant() {
+        let mut shell = Shell::hanging_rect(MaterialSection::default(), [5, 5], [2.0, 2.0]);
+        for link in &mut shell.links {
+            let column = (link.a % 5) as f32 - 2.0;
+            link.state.damage = 0.1 + 0.05 * column * column;
+        }
+        let a = shell.damage_form();
+        assert!(a
+            .iter()
+            .any(|value| value[0].abs() + value[1].abs() > 1.0e-4));
+        for link in &mut shell.links {
+            link.state.damage *= 2.0;
+        }
+        let b = shell.damage_form();
+        for (left, right) in a.iter().zip(&b) {
+            for axis in 0..3 {
+                assert!(
+                    (left[axis] - right[axis]).abs() < 1.0e-5,
+                    "{left:?} vs {right:?}"
+                );
+            }
+        }
+        for link in &mut shell.links {
+            link.state.damage = 0.4;
+        }
+        assert!(shell
+            .damage_form()
             .iter()
             .all(|value| value.iter().all(|axis| axis.abs() < 1.0e-5)));
     }

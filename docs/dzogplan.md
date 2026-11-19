@@ -2234,9 +2234,9 @@ FieldProcess
 
 **F1 status (2026-11-19).** `rheo_dzog::form` is the one operator. Landed
 projections: GPE probe/guidance, caustic focus (`RefractiveChart::form_focus`),
-water normal (`normal_form`), and cloth strain (`Shell::strain_form`, the same
-`form::sample` on the shell's parametric axes). Smoke vorticity, crack path,
-and dust/wetness remain open; each is a consumer, not a new pass.
+water normal (`normal_form`), cloth strain (`Shell::strain_form`), and crack
+path (`Shell::damage_form` biases link fracture energy during propagation). Smoke vorticity and
+dust/wetness remain open; each is a consumer, not a new pass.
 
 Order: F0 and F1 first. They are cheap and measurable. F2 is the larger
 lifelike step; F3 and F4 follow once a measured consumer exists. F5 is the

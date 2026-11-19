@@ -7,8 +7,8 @@ Fresh list, 2026-11-19. The previous ladder and its evidence are archived in
 
 **State:** demo3d and breakout certified for the stage. Tenure green:
 `Boundary::Rigid` + `clamp_frame`; the wood hole `(10,2,3)` persists, the second
-shot hits the back brick wall; `--breach`, `--wall`, `--bot` exit 0. 230 engine /
-166 renderer / 6 dzog-play tests; seven-fold ladder landed; one FieldFrame, one
+shot hits the back brick wall; `--breach`, `--wall`, `--bot` exit 0. 231 engine /
+166 renderer / 7 dzog-play tests; seven-fold ladder landed; one FieldFrame, one
 FieldSupport, one active set, one provenance.
 
 ## Immediate (2026-11-19): fold the five double representations
@@ -50,11 +50,11 @@ Review: [`2026-11-19-next-folds-rainbow-caustics.md`](./docs/brainstorming/2026-
 Begin only after the six gates above are measured. Each fold is one relation,
 and every consumer projects it; the gate is in the review.
 
-**Implementation note (2026-11-19).** Engine 230 / renderer 166 tests green;
+**Implementation note (2026-11-19).** Engine 231 / renderer 166 / 7 dzog-play tests green;
 `--bot` exit 0, `prov mismatch 0`; `--breach` ceiling **51**; `--wall` support A/B
-**12.738**, **243,700 px > 3**; `--waterfall` p95 **10.63 ms**, A/B **5.08**;
-`--water-close` p95 **8.89 ms**, A/B **21.39**, caustic **106,769 px**,
-form **108,289 px**, normal **3,737 px**; `--mist` A/B **4.337**, p95 on **15.31** / off **15.39 ms** at full
+**14.196**, **245,384 px > 3**; `--waterfall` p95 **10.37 ms**, A/B **4.83**;
+`--water-close` p95 **9.49 ms**, A/B **21.39**, caustic **106,769 px**,
+form **108,289 px**, normal **3,737 px**; `--mist` A/B **4.337**, p95 on **15.58** / off **15.17 ms** at full
 quality with chart GI on; breakout bot `score 3/50`, p95 **13.13 ms**, capture
 `out/breakout_bot.png`.
 
@@ -151,7 +151,7 @@ runtime. The one sentence is **form, not magnitude**.
    order/priority independent and weights sum to one; `project_to` twice at the
    same resolution is unchanged. Gate: synthetic three-section overlap; a
    priority permutation cannot move the composed field.
-2. **One form operator — core + caustic/water/cloth landed; smoke, cracks, dust open.** `rheo_dzog::form`
+2. **One form operator — core + caustic/water/cloth/crack landed; smoke, dust open.** `rheo_dzog::form`
    is the one normalized `FormSample` (`value`, `gradient`, `laplacian`,
    `curvature`, `direction`, `focus`). `form_probe`/`guidance` now project it
    onto the GPE pressure envelope; `RefractiveChart::boundary_form` projects it
@@ -173,8 +173,16 @@ runtime. The one sentence is **form, not magnitude**.
    shader tilts the normal by one presentation gain. The test is
    `strain_form_is_the_one_operator_and_scale_invariant` (strain x2 unchanged,
    flat strain zero). A/B at the peak fold: `--cloth` **8,047 px**, `--bot`
-   cloth-only **1,914 px**, both at unchanged amplitude. Still open: smoke
-   vorticity, crack path, dust/wetness. No new pass or Fire/Water/Cloth type. Gate for each projection:
+   cloth-only **1,914 px**, both at unchanged amplitude. **Crack path —
+   landed:** `Shell::damage_form` measures the accumulated link damage with the
+   same `form::sample`; `Shell::damage` weakens high-form links by up to
+   `CRACK_FORM_COUPLING` (0.5) only after the first link has failed, so
+   nucleation stays the material's own law and the crack path follows the
+   damage ridge. Tests: `damage_form_is_the_one_operator_and_scale_invariant`
+   and the dzog-play `the_damage_form_steers_the_cloth_crack_path` (same shot,
+   failure set changes: **9 vs 8** links, hole **0.151 vs 0.074 m**). `--cloth`
+   reports failed 9 / hole 0.151 m; `--bot` is unchanged (holes 8, tear 10).
+   Still open: smoke vorticity, dust/wetness. No new pass or Fire/Water/Cloth type. Gate for each projection:
    amplitude x2 leaves the normalized form and `form_gain` unchanged; null
    controls lose the gain; p95 inside the active-set budget; capture.
    The current `--water-close` capture still shows the receiver caustic as a
@@ -210,7 +218,7 @@ needs a display gain, a per-object clock, a new type, or a new pass.
 ## Current position (2026-11-19) — seams closed, budget controller landed
 
 Review: [`2026-11-19-tenure-aperture-review.md`](./docs/brainstorming/2026-11-19-tenure-aperture-review.md).
-Tests: **230 + 11 + 1 engine, 166 renderer, 6 dzog-play** green.
+Tests: **231 + 11 + 1 engine, 166 renderer, 7 dzog-play** green.
 
 - **Cloth tear: one cut policy.** A face touching a failed structural link is
   the hole; an unheld component is a fragment; shear/bending are solved only
