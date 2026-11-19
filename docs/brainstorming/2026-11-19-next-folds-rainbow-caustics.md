@@ -284,6 +284,37 @@ The motto survives because the folds remove containers, not capabilities: one
 `FieldFrame`, one `FieldSupport`, one active set, one provenance, and one
 source/material/boundary relation that every stratum projects.
 
+## Implementation note (2026-11-19)
+
+The first pass landed the cheap folds and measured the two risky ones.
+
+- **One frame** is the algebra frame; `pages` re-exports it. Page rebase is a
+  frame projection. Three frame tests pass.
+- **One order** is `SectionProvenance`; its discriminant is its rank, and the
+  local labels convert into it. The old discriminant order was wrong.
+- **One source** is stable when the set fits; a truncated set records
+  `source_order` and remaps chart bits. The caustic chart now reads the one
+  `RoomLight` record. The 32-bit/sun cap remains.
+- **One material** is a first cut: `optical_density` separates mass from
+  extinction, `SyntheticMaterial::from_section` is the packed projection,
+  `MatterFrame.transmission` is gone, and the dielectric path no longer tests
+  `kind == 5`.
+- **Water** is re-baselined: `ecc9525` reads **1.39** on `--waterfall`, the
+  current tree **1.34**; the old **0.42** was a stale scene. Deleting
+  `hit.water` measured the same in this view and is not yet certified on a
+  close-up.
+- **Medium** was the useful loser. Reusing chart density as view extinction
+  dropped the bot's GI-bounce delta to **42 px** and failed the gate. The chart
+  density is a source scale; the fold needs a separate extinction channel.
+- **Support** is a first cut: `FieldSupport::stamp_shell` projects the section
+  into the one support; wood and brick no longer author AABBs. Support counts
+  are unchanged (**4881/0/2319**). Stamping the ceiling moved the breach cell
+  **51 → 34**, so it stays on its tenure path until that is understood.
+
+Evidence: engine **224**, renderer **157**; `--bot` exit 0 with `prov mismatch
+0`; `--breach` **51**; `--wall` **0.072 / 4,729 px**; breakout bot **12.71 ms**
+(`out/breakout_bot.png`).
+
 ## Falsifier
 
 The folds are decorative if any of these remain after the work:

@@ -77,9 +77,11 @@ renderer 157 tests green; `--bot` exit 0, `prov mismatch 0`; `--breach` and
    `transmission > 0`. Still open: `Panel`/`Capsule` inline colour/emission and
    `FieldChart.gi_material`.
 5. **One dielectric path + caustic relation — partial.** The caustic source list
-   is one `RoomLight` record. Deleting `hit.water` changed the waterfall A/B
-   **0.42 → 1.34** (p95 **11.43 ms**), so it was reverted; the water branch
-   remains until a chart normal/receiver relation reproduces the measured band.
+   is one `RoomLight` record. The old **0.42** water A/B is a stale scene: the
+   baseline at `ecc9525` reads **1.39**, the current tree **1.34** (p95
+   **11.43 ms**). Deleting `hit.water` measured the same **1.34** in this view,
+   so the branch is neutral here; it is kept until a close-up water view is
+   certified through the one dielectric path. The receiver chart is still open.
 6. **One medium section — open; recorded loser.** Using chart density as view
    extinction (`medium_density_at`) failed the bot gate: `higher GI bounces
    changed only 42 pixels`; the chart density is a source scale, not extinction.
