@@ -77,7 +77,19 @@ of the stage, not a side note.
   no visible artifacts in the capture matrix; all named gates green; final
   screenshots and clips in `out/`.
 
-### Backlog (new, not started)
+- **Breakout: ball GI colour bleed — verify A/B.** The ball/trail is emissive
+  (blue-white), but the brick bleed is not visibly tinted. Task: render the same
+  breakout frame with the ball/trail emission on and off and compare brick
+  pixels (chroma, not luma); if the delta is ~0, the coarse GI probe does not
+  seed the small emitter — seed the ball's cell or raise its emissive
+  contribution, then record the delta.
+- **Pyramid multi-shadow QA.** With four shadow strata, capture the pyramid at
+  several rotations and zoom the floor; check that each visible shadow matches a
+  selected light position, and for acne/duplicate edges. If a stratum is
+  missing, the capsule-shadow light binding is the suspect; if doubled, the
+  per-slot field is.
+
+### Backlog (new, not started)### Backlog (new, not started)
 
 - **q2 BSP demo.** A standalone demo that loads a real BSP, renders through the
   one field, and bots a short walk. Needs the scanned-level coherency pass;
