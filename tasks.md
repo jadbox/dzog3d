@@ -1508,9 +1508,12 @@ stalls (5).
   grey `[0.32, 0.30, 0.27]` instead of near-black, and the red pinpoint on the
   left wall is **diagnosed as a stuck arrow's fletching** (`[0.85, 0.12,
   0.08]` in `push_arrow_at`), not a field artifact. `--bot` prov 0; `--wood`
-  close-up p95 34.6. Remaining visual items: floating pendant bulb (needs a
-  cord/fixture), the hole's black tear shards, outdoor terrain detail, and the
-  portal edge seam.
+  close-up p95 34.6. **Capsule normals + cord landed:** implicit capsule hits
+  now use the analytic segment normal (the ball shades as a sphere with a
+  highlight; the paddle and arrows too), and the pendant bulb hangs from a
+  cord capsule instead of floating. Remaining visual items: the hole's dark
+  tear shards, outdoor terrain detail, and the portal edge seam. The red
+  points in the bot capture are stuck arrows' fletchings.
 
 ## 3. Recorded losers (standing)
 

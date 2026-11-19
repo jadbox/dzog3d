@@ -464,7 +464,8 @@ fn trace_implicit(
                     hit.valid = true;
                     hit.t = tca;
                     hit.p = ro + rd * tca;
-                    hit.n = -rd;
+                    let radial = hit.p - center;
+                    hit.n = select(-rd, normalize(radial), length(radial) > 1.0e-6);
                     hit.kind = 6u;
                     hit.color = capsule.color.rgb;
                     hit.emission = capsule.color.w;
@@ -476,7 +477,17 @@ fn trace_implicit(
             hit.valid = true;
             hit.t = result.y;
             hit.p = ro + rd * result.y;
-            hit.n = -rd;
+            // The analytic capsule normal: from the closest point on the
+            // segment to the hit, not the view ray. A ball then shades as a
+            // sphere and the paddle as a lit capsule.
+            let ba = capsule.b.xyz - capsule.a.xyz;
+            let s = clamp(
+                dot(hit.p - capsule.a.xyz, ba) / max(dot(ba, ba), 1.0e-9),
+                0.0,
+                1.0,
+            );
+            let radial = hit.p - (capsule.a.xyz + ba * s);
+            hit.n = select(-rd, normalize(radial), length(radial) > 1.0e-6);
             hit.kind = 6u;
             hit.color = capsule.color.rgb;
             hit.emission = capsule.color.w;

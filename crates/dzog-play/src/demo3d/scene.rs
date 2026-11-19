@@ -1574,7 +1574,15 @@ impl Scene {
     }
 
     pub fn room_scene(&self) -> RoomScene {
-        let capsules = self.posts.clone();
+        let mut capsules = self.posts.clone();
+        // The pendant bulb hangs from the ceiling on its cord, not in mid-air.
+        capsules.push(Capsule {
+            a: [0.0, 5.0, 11.5],
+            b: [0.0, 4.77, 11.5],
+            radius: 0.012,
+            color: [0.05, 0.05, 0.05],
+            emission: 0.0,
+        });
         RoomScene {
             observed: None,
             camera: self.camera,
