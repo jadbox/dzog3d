@@ -174,9 +174,12 @@ Review: [`2026-11-19-seams-aperture-backface-review.md`](./docs/brainstorming/20
   material and the material `two_sided`/`back_albedo` record. `--cannon`:
   cloth failed 103, brick failed 23, hole faces 6, p95 38.00 ms at 1280x720.
 - Review: [`2026-11-19-perf-glow-artifacts-review.md`](./docs/brainstorming/2026-11-19-perf-glow-artifacts-review.md).
-- **Outdoor portal — open.** `--outdoor` shows a sky gradient over a flat
-  green band (p95 19.63 ms at 1080p). The heightfield sections exist; the view
-  does not yet show relief.
+- **Outdoor portal — relief landed.** The height function now lifts the terrace
+  into rolling near hills and one far ridge (two spatial octaves, one function
+  shared by the support, optics and renderer). `--outdoor` shows relief against
+  the sky gradient; capture `out/demo3d_outdoor.png`. Cost: p95 **38.66 ms** at
+  1080p (was 19.63 when most terrain rays escaped to sky), so the terrain march
+  is now on the frame-budget path.
 
 ## Backlog (prioritized; kept as backlog until started)
 

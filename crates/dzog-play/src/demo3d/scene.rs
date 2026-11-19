@@ -2856,12 +2856,18 @@ fn terrain_height_at(x: f32, z: f32) -> f32 {
     if z < 24.0 {
         return -0.2;
     }
-    let t = ((z - 24.0) / 1200.0).clamp(0.0, 1.0);
-    let ridge = 20.0 * t * t
-        + 3.5 * (x * 0.045).sin() * (z * 0.035).cos() * t
-        + 1.6 * (x * 0.11 + z * 0.07).sin() * t;
-    let terrace = 0.02 * (x * 0.8).sin() * (z * 0.8).cos();
-    ridge + terrace
+    let d = z - 24.0;
+    // The terrace lifts into rolling hills that read through the door, then
+    // into one far ridge. Two spatial octaves, not a texture: the same height
+    // function the support, the optics and the renderer sample.
+    let near = (d / 90.0).min(1.0);
+    let rise = 0.045 * d;
+    let hills = near
+        * (6.5 * (x * 0.013 + 0.4).sin() * (z * 0.010 + 0.7).cos()
+            + 3.0 * (x * 0.034 - 0.8).sin() * (z * 0.025).sin());
+    let far = 34.0 * (d / 1200.0).powi(2);
+    let terrace = 0.015 * (x * 0.8).sin() * (z * 0.8).cos();
+    rise + hills + far + terrace
 }
 
 fn terrain_layer(min: [f32; 3], max: [f32; 3]) -> TerrainLayer {
