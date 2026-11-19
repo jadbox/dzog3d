@@ -574,8 +574,8 @@ impl Scene {
             });
         }
         spheres.push(Sphere {
-            center: [0.0, 4.65, 11.5],
-            radius: 0.12,
+            center: [0.0, 4.55, 11.5],
+            radius: 0.16,
             material: PhysicalMaterial {
                 albedo: spot.color,
                 emission: 1.0,
@@ -1586,7 +1586,7 @@ impl Scene {
         // The pendant bulb hangs from the ceiling on its cord, not in mid-air.
         capsules.push(Capsule {
             a: [0.0, 5.0, 11.5],
-            b: [0.0, 4.77, 11.5],
+            b: [0.0, 4.71, 11.5],
             radius: 0.012,
             color: [0.05, 0.05, 0.05],
             emission: 0.0,

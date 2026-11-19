@@ -101,7 +101,16 @@ of the stage, not a side note.
   fixture proves three slots, so seeing multiple by eye needs a scene with
   three strong side lights.
 
-- **Round cannon hole — finer grid rejected with numbers.** 48×40 wood cells
+- **Round cannon hole — decided: it is a tear.** A stamped circle needs
+  **sub-cell failure samples**; the 48×40 grid prices that at 88.35 ms. At the
+  demo's 24×20 section the 0.82 m ragged tear is the correct surface for a
+  woven/wood target. Accepted as a design limit; the contact-local refinement
+  is the reopen path if a game needs a stamped hole.
+- **Ceiling banding + pendant — fixed.** Checker fade now starts at 0.15 and
+  reaches the mean by 0.45 (a smooth far ceiling, no mid-distance beat); the
+  pendant bulb is 0.16 radius at y=4.55 with its cord, and `--bot` exits 0
+  (`--audit` p95 17.51 ms). Capture `out/demo3d_bot.png`.
+- **Finer wood grid — rejected.** 48×40 wood cells
   (2× finer than 24×20) render the hole rounder but the clamped shell step
   costs **p95 88.35 ms** at 1080p (44 ms step share): rejected. The ragged
   0.82 m tear remains; the open route is a **contact-local surface refinement**
