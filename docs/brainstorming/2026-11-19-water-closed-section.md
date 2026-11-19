@@ -34,6 +34,17 @@ the water representation and the next two moves; it does not re-plan the roadmap
   pool. It is not scenic yet: a clear 3.5 cm sheet at normal incidence has almost
   no body. The missing capability is a **local medium section** for aeration
   and mist; the global `ParticipatingMedium` is uniform room haze.
+- Measured gate, closed section: `--waterfall` render-only p95 **25.16 ms** at
+  960×720; the same camera without the water is **12.60 ms**. The section's
+  marginal cost is **12.56 ms** for an on/off mean |d| of **0.55** over 691,200
+  pixels. The exact exit trace was not viable at this coverage.
+- The thin-section analytic exit replaced it: the section's thickness (from the
+  shell) rides in the triangle's glass field, the exit is
+  `hit + inside * (thickness / cos)`, and the back faces are gone. Measured:
+  p95 **18.60 ms**, off **13.21 ms**, marginal **5.39 ms**, A/B **0.50**. Still
+  over 16.7 ms at 960×720, but the water law is 2.3x cheaper and one trace per
+  glass pixel. The closed volume remains the law for thick media (spheres, a
+  water block); a thin section uses the parallel-face limit.
 - A second leak: `FieldProjections::step` calls `Shell::step_with_flow` but not
   `resolve_support`; the scene compensates by stepping the wood by hand
   (`step_on_support`) and the water fall by hand (`step_with_flow`). One clock,
@@ -74,7 +85,9 @@ sides because the shader faces the normal to the ray; a second face would only
 cost triangles. The condition is `transmission > 0`, the optical phase, not a
 `Water` tag. Two general fixes fell out: the glass path now samples the sky on a
 miss, and roughness perturbs the boundary normal from the material record. Both
-serve glass and water alike.
+serve glass and water alike. Then the gate rejected the volume for a thin sheet:
+12.56 ms marginal for 0.55 mean difference. The parallel-face exit is the same
+dielectric law at 5.39 ms marginal; the volume stays for thick media.
 
 **Hiley.** Then a clear sheet is still a clear sheet. The current capture is
 honest: ripples, refraction, no body. The waterfall's visible identity is
@@ -102,12 +115,21 @@ change, and it must not break the wood's support contact.
   The waterfall should not use it for its body.
 - A 3.5 cm clear sheet is physically faint. Asking roughness alone to make it
   scenic would be dishonest; the medium is the missing relation.
+- The measured 12.56 ms marginal cost changes the priority: the exact exit trace
+  and the closed back face are over-modeled for a thin sheet. A thin section has
+  parallel faces; the exit is analytic (thickness / cos), and the transmitted
+  ray keeps its refracted direction. That removes one full trace per glass pixel
+  and the back-face triangles. Keep the closed volume path for thick sections
+  (spheres, a water block); the section's thickness decides, not its name.
 
 ## What changes (order)
 
 1. **Transmissive sections close** in the one mesh policy, gated by
    `MaterialSection.transmission > 0`; opaque sections stay one boundary.
-   Landed; tests pass.
+   Landed, then revised by the gate: the exact exit trace costs 12.56 ms
+   marginal for 0.55 mean difference. The thin-section analytic exit landed
+   instead (p95 18.60, marginal 5.39, A/B 0.50); the closed volume remains for
+   thick media. The falsifier is the p95 and the A/B, not the look.
 2. **Dielectric polish**: sky on a miss, roughness from the material record.
    Landed; the sheet is now a rippled transmissive boundary.
 3. **Local medium section (next feature).** A box of density/albedo composed
@@ -118,6 +140,23 @@ change, and it must not break the wood's support contact.
    ceiling, water and cloth in `FieldProjections`. Gate: breach, bot, cloth
    counts, p95.
 5. Then the wind cloth and the fire volume.
+
+## Same-day follow-up (measured)
+
+- **Local medium landed without a new type.** The mist is a `FieldChart` medium
+  (density/albedo), the same chart record the GI and emitters use. Door-view A/B:
+  mean |d| **1.771**, 21,811 px >3, p95 **16.53 ms** at 960×720;
+  `out/demo3d_mist.png`.
+- **Fire landed as the same relations.** An emissive brazier section, a warm
+  medium chart and an upward flow chart; no `Flame` type. A/B mean |d| **56.66**,
+  670,192 px >3, p95 **14.35 ms**; `out/demo3d_fire.png`.
+- **Water thin-section path landed.** p95 **18.60 ms** at 960×720, off
+  **13.21 ms**, marginal **5.39 ms**, A/B **0.50**. Still over the 16.7 ms target
+  and still not scenic: the mist chart is authored in the room, not at the fall.
+- **Gust** is in progress in the working tree (not committed here).
+- The water's remaining work is precise: author the same `FieldChart` medium at
+  the fall/pool, verify the door-view A/B, and bring the p95 into band. No new
+  section type, no billboard spray.
 
 ## Falsifier
 
@@ -141,6 +180,7 @@ volume, opaque sections stay one boundary, and the sphere and the sheet share on
 entry/exit/absorption law. Two general laws followed: a dielectric miss sees the
 sky, and roughness comes from the material record. The capture now shows a
 transmissive rippled sheet, but it is not scenic: a clear sheet has no body. The
-next feature is the local medium section (mist/aeration), which is also the fire
-volume's carrier. The one-active-set leak — three manual shell step paths — is
+thin-section exit cut the marginal cost from 12.56 to 5.39 ms; p95 18.60 ms is
+still above the 16.7 ms target at 960×720. The next feature is the local medium
+section (mist/aeration), which is also the fire volume's carrier. The one-active-set leak — three manual shell step paths — is
 named and queued after that gate.

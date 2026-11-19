@@ -46,11 +46,11 @@ process channel, then prove it with the elements in demo3d, then content.
    exit trace. p95 **18.60 ms** at 960x720 (off **13.21 ms**, marginal
    **5.39 ms**, down from 12.56), A/B **0.50**. Still above 16.7 at 960x720; the
    remaining cost is the transmission + reflection traces per glass pixel.
-   **Gap 2 (look):** a **local medium section** (density/albedo box,
-   priority-composed with the global medium, sampled by the scatter source and
-   view transmittance) for aeration/mist and the fire volume. Then caustics on
-   the pool and a lit cliff backdrop. No scrolling normal maps, no billboard
-   spray, no water-only shader.
+   **Gap 2 (look):** the `FieldChart` medium landed for mist (`--mist` A/B
+   1.771, p95 16.53) and fire (`--fire` A/B 56.66, p95 14.35), no new section
+   type. The waterfall still needs one authored at the fall/pool; the current
+   chart is in the room. Then caustics on the pool and a lit cliff backdrop. No
+   scrolling normal maps, no billboard spray, no water-only shader.
 4. **One shell step / active set (P0) — landed.** `Shell::step_in_field(dt,
    gravity, flow, support)` landed: one call for the medium flow + solver +
    support. The wood now uses it (`--breach` wall+ceiling pass, `--bot` exit 0,
