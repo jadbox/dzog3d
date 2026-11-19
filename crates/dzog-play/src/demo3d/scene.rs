@@ -706,7 +706,7 @@ impl Scene {
             flying: None,
             wood_hits: 0,
             cannon_hits: 0,
-            matter: MatterPanel::new(wood_section(), WOOD_MIN, WOOD_MAX, [12, 10]),
+            matter: MatterPanel::new(wood_section(), WOOD_MIN, WOOD_MAX, [24, 20]),
             wood_material: usize::MAX,
             cloth_hits: 0,
             stuck_arrows: 0,
@@ -1074,7 +1074,8 @@ impl Scene {
                 // density is the strain, the dent is the plastic response.
                 let section = self.projectile_at(heavy);
                 let energy = 0.5 * section.coherent_mass() * flying.speed * flying.speed;
-                self.matter.impact(position, energy);
+                let radius = section.rigid_radius().clamp(0.02, 0.2);
+                self.matter.impact(position, energy, radius);
                 release_failed_support(&self.matter, &mut self.projections.support);
                 if heavy {
                     self.cannon_hits += 1;
@@ -1617,14 +1618,33 @@ fn wood_section() -> MaterialSection {
 struct DebrisBody {
     /// The stable key: the released cell's index.
     key: usize,
-    /// Rest centroid of the cell, the pivot its orientation acts about.
-    pivot: [f32; 3],
-    /// The cell's four corners at release.
-    corners: [[f32; 3]; 4],
-    offset: [f32; 3],
+    /// The fragment's own four world vertices. They are integrated as a rigid
+    /// set, so the piece's shape and pose are the vertex state, not an offset.
+    verts: [[f32; 3]; 4],
     velocity: [f32; 3],
-    angle: [f32; 3],
     spin: [f32; 3],
+}
+
+fn body_bounds(verts: &[[f32; 3]; 4]) -> ([f32; 3], [f32; 3]) {
+    let mut min = [f32::INFINITY; 3];
+    let mut max = [f32::NEG_INFINITY; 3];
+    for point in verts {
+        for axis in 0..3 {
+            min[axis] = min[axis].min(point[axis]);
+            max[axis] = max[axis].max(point[axis]);
+        }
+    }
+    (min, max)
+}
+
+fn body_center(verts: &[[f32; 3]; 4]) -> [f32; 3] {
+    let mut center = [0.0f32; 3];
+    for point in verts {
+        for axis in 0..3 {
+            center[axis] += point[axis] * 0.25;
+        }
+    }
+    center
 }
 
 /// Rotate `point` about `pivot` by the body's three Euler angles.
@@ -1702,33 +1722,53 @@ impl MatterPanel {
         }
     }
 
-    /// One impact at `point` with the projectile's kinetic energy. The strain
-    /// is the energy density in the contacted cell; the same `UniaxialState`
-    /// the cloth reads accumulates plastic strain and damage. Returns the
-    /// strain actually stepped.
-    fn impact(&mut self, point: [f32; 3], energy: f32) -> f32 {
-        let cell = [
-            (self.max[0] - self.min[0]).max(1.0e-6) / (self.cols - 1) as f32,
-            (self.max[1] - self.min[1]).max(1.0e-6) / (self.rows - 1) as f32,
-        ];
-        let column = (((point[0] - self.min[0]) / cell[0]).round() as isize)
-            .clamp(0, self.cols as isize - 1) as usize;
-        let row = (((point[1] - self.min[1]) / cell[1]).round() as isize)
-            .clamp(0, self.rows as isize - 1) as usize;
-        let index = row * self.cols + column;
-        let volume = (cell[0] * cell[1] * 0.15).max(1.0e-6);
+    /// One impact at `point` with the projectile's kinetic energy and contact
+    /// radius. The strain is the patch's energy density (`2E / Y * patch
+    /// volume`), stepped into every corner the patch covers, so a bigger
+    /// projectile fails a wider region; it is the same `UniaxialState` the
+    /// cloth reads. Returns the strain actually stepped.
+    fn impact(&mut self, point: [f32; 3], energy: f32, radius: f32) -> f32 {
+        let radius = radius.max(0.01);
+        let patch = std::f32::consts::PI * radius * radius;
+        let volume = (patch * 0.15).max(1.0e-6);
         let youngs = self.material.youngs_modulus().max(1.0);
         let strain = (2.0 * energy.max(0.0) / (youngs * volume))
             .sqrt()
             .clamp(0.0, 1.0);
-        self.states[index].step(&self.material, strain);
-        let dent = (self.states[index].plastic_strain * cell[1] * 2.0).clamp(0.0, 0.35);
-        self.dent = self.dent.max(dent);
-        for dr in 0..=1 {
-            let r = (row + dr).min(self.rows - 1);
-            for dc in 0..=1 {
-                let c = (column + dc).min(self.cols - 1);
-                self.positions[r * self.cols + c][2] = self.rest[r * self.cols + c][2] + dent;
+        // Every corner inside the contact patch takes the patch strain. An
+        // arrow's small radius covers one corner; a cannonball covers more.
+        let mut covered: Vec<usize> = (0..self.states.len())
+            .filter(|&index| {
+                let corner = self.rest[index];
+                (corner[0] - point[0]).powi(2) + (corner[1] - point[1]).powi(2)
+                    <= radius * radius
+            })
+            .collect();
+        if covered.is_empty() {
+            let mut nearest = 0usize;
+            let mut best = f32::INFINITY;
+            for (index, corner) in self.rest.iter().enumerate() {
+                let d = (corner[0] - point[0]).powi(2) + (corner[1] - point[1]).powi(2);
+                if d < best {
+                    best = d;
+                    nearest = index;
+                }
+            }
+            covered.push(nearest);
+        }
+        let cell_y = (self.max[1] - self.min[1]).max(1.0e-6) / (self.rows - 1) as f32;
+        for &index in &covered {
+            self.states[index].step(&self.material, strain);
+            let dent = (self.states[index].plastic_strain * cell_y * 2.0).clamp(0.0, 0.35);
+            self.dent = self.dent.max(dent);
+            let row = index / self.cols;
+            let column = index % self.cols;
+            for dr in 0..=1 {
+                let r = (row + dr).min(self.rows - 1);
+                for dc in 0..=1 {
+                    let c = (column + dc).min(self.cols - 1);
+                    self.positions[r * self.cols + c][2] = self.rest[r * self.cols + c][2] + dent;
+                }
             }
         }
         self.last_impact = point;
@@ -1853,12 +1893,12 @@ impl MatterPanel {
         (triangles, min, max)
     }
 
-    /// One released cell's triangles under its body's orientation and offset.
+    /// One released cell's triangles from its body's own world vertices.
     fn fragment_mesh(
         &self,
         key: usize,
-        row: usize,
-        column: usize,
+        _row: usize,
+        _column: usize,
         material_index: usize,
     ) -> (
         Vec<rheo_dzog_render::room::ObservedTriangle>,
@@ -1868,23 +1908,48 @@ impl MatterPanel {
         let Some(body) = self.bodies.iter().find(|body| body.key == key) else {
             return (Vec::new(), [f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
         };
-        let a = row * self.cols + column;
-        let b = a + 1;
-        let c = a + self.cols;
-        let d = c + 1;
+        let verts = body.verts;
         let mut triangles = Vec::with_capacity(2);
         let mut min = [f32::INFINITY; 3];
         let mut max = [f32::NEG_INFINITY; 3];
-        let place = |p: [f32; 3]| {
-            let r = rotated(p, body.pivot, body.angle);
-            [
-                r[0] + body.offset[0],
-                r[1] + body.offset[1],
-                r[2] + body.offset[2],
-            ]
-        };
-        for corners in [[a, c, b], [b, c, d]] {
-            self.push_cell_triangle(&mut triangles, &mut min, &mut max, corners, place, material_index);
+        // The cell's corners are [a, b, c, d]; the two faces keep their
+        // winding: [a, c, b] and [b, c, d].
+        for corners in [[0usize, 2, 1], [1, 2, 3]] {
+            let p = corners.map(|index| {
+                let world = verts[index];
+                for axis in 0..3 {
+                    min[axis] = min[axis].min(world[axis]);
+                    max[axis] = max[axis].max(world[axis]);
+                }
+                world
+            });
+            let a = corners[0] * 0; // no-op: keeps corner indexing explicit
+            let _ = a;
+            let uv = |slot: usize| {
+                let index = match corners[slot] {
+                    0 => _row * self.cols + _column,
+                    1 => _row * self.cols + _column + 1,
+                    2 => (_row + 1) * self.cols + _column,
+                    _ => (_row + 1) * self.cols + _column + 1,
+                };
+                self.cell_uv(index)
+            };
+            triangles.push(rheo_dzog_render::room::ObservedTriangle {
+                p0: [p[0][0], p[0][1], p[0][2], 0.0],
+                p1: [p[1][0], p[1][1], p[1][2], 0.0],
+                p2: [p[2][0], p[2][1], p[2][2], -1.0],
+                normal: [0.0, 0.0, -1.0, -2.0 - material_index as f32],
+                albedo: [
+                    self.material.albedo[0],
+                    self.material.albedo[1],
+                    self.material.albedo[2],
+                    0.0,
+                ],
+                uv0: [0.0, 0.0, uv(0)[0], uv(0)[1]],
+                uv1: [0.0, 0.0, uv(1)[0], uv(1)[1]],
+                uv2: [0.0, 0.0, uv(2)[0], uv(2)[1]],
+                corner_normals: [[0.0; 4]; 3],
+            });
         }
         (triangles, min, max)
     }
@@ -1904,77 +1969,160 @@ impl MatterPanel {
                 continue;
             }
             let a = row * self.cols + column;
-            let corners = [
+            let mut verts = [
                 self.positions[a],
                 self.positions[a + 1],
                 self.positions[a + self.cols],
                 self.positions[a + self.cols + 1],
             ];
-            let mut pivot = [0.0f32; 3];
-            for corner in corners {
-                for axis in 0..3 {
-                    pivot[axis] += corner[axis] * 0.25;
-                }
+            // The spall: the fragment leaves the wall toward the room.
+            for point in &mut verts {
+                point[1] -= 0.18;
+                point[2] -= 0.30;
             }
+            let center = body_center(&verts);
             // The impact's in-plane lever gives the fragment its tumble: the
             // section's angular response, not a random spin.
             let lever = [
-                pivot[0] - self.last_impact[0],
-                pivot[1] - self.last_impact[1],
+                center[0] - self.last_impact[0],
+                center[1] - self.last_impact[1],
             ];
             let sign = if lever[0] + lever[1] >= 0.0 { 1.0 } else { -1.0 };
             self.bodies.push(DebrisBody {
                 key,
-                pivot,
-                corners,
-                offset: [0.0, -0.18, -0.30],
+                verts,
                 velocity: [0.0; 3],
-                angle: [0.0; 3],
                 spin: [lever[1] * 4.0, -lever[0] * 4.0, sign * 5.0],
             });
         }
     }
 
     /// Advance every released fragment under the one gravity and its own
-    /// angular state. The floor stops it; a moving body advances the section
+    /// angular state, as a rigid set of its own vertices. The floor and the
+    /// wall clamp the vertices, and neighbour fragments separate before they
+    /// can occupy the same volume. A moving body advances the section
     /// generation, so the renderer refits its range on the next frame.
     fn advance(&mut self, dt: f32, gravity: [f32; 3]) {
         self.sync_bodies();
         let mut moved = false;
         for body in &mut self.bodies {
-            let low = body
-                .corners
-                .iter()
-                .map(|point| rotated(*point, body.pivot, body.angle)[1])
-                .fold(f32::INFINITY, f32::min);
-            let floor = DEBRIS_FLOOR - low;
-            let resting = body.offset[1] <= floor + 1.0e-5
-                && body.velocity[1] <= 0.0
-                && body.spin.iter().all(|spin| spin.abs() < 0.05);
-            if resting {
-                body.offset[1] = floor;
-                body.velocity[1] = 0.0;
-                body.spin = [0.0; 3];
-                continue;
+            let center = body_center(&body.verts);
+            body.velocity[0] += gravity[0] * dt;
+            body.velocity[1] += gravity[1] * dt;
+            body.velocity[2] += gravity[2] * dt;
+            let step = [
+                body.velocity[0] * dt,
+                body.velocity[1] * dt,
+                body.velocity[2] * dt,
+            ];
+            let dangle = [
+                body.spin[0] * dt,
+                body.spin[1] * dt,
+                body.spin[2] * dt,
+            ];
+            for point in &mut body.verts {
+                let rel = [
+                    point[0] - center[0],
+                    point[1] - center[1],
+                    point[2] - center[2],
+                ];
+                let rotated = rotated(rel, [0.0; 3], dangle);
+                point[0] = center[0] + step[0] + rotated[0];
+                point[1] = center[1] + step[1] + rotated[1];
+                point[2] = center[2] + step[2] + rotated[2];
             }
-            for axis in 0..3 {
-                body.velocity[axis] += gravity[axis] * dt;
-                body.offset[axis] += body.velocity[axis] * dt;
-            }
-            for axis in 0..3 {
-                body.angle[axis] += body.spin[axis] * dt;
-            }
-            if body.offset[1] < floor {
-                body.offset[1] = floor;
-                body.velocity[1] = 0.0;
-                // Ground friction: the tumble dies where it lands.
+            // The floor is one boundary: lift the whole rigid set by its
+            // deepest vertex, and let the impact die there.
+            let (_, max) = body_bounds(&body.verts);
+            let _ = max;
+            let low = body_bounds(&body.verts).0[1];
+            if low < DEBRIS_FLOOR {
+                let lift = DEBRIS_FLOOR - low;
+                for point in &mut body.verts {
+                    point[1] += lift;
+                }
+                if body.velocity[1] < 0.0 {
+                    body.velocity[1] = 0.0;
+                }
                 for spin in &mut body.spin {
-                    *spin *= 0.85;
+                    *spin *= 0.82;
+                }
+            }
+            // The wall the fragment came from is the other boundary; it may
+            // not pass back through it.
+            let high = body_bounds(&body.verts).1[2];
+            if high > WOOD_MIN[2] - 0.02 {
+                let push = high - (WOOD_MIN[2] - 0.02);
+                for point in &mut body.verts {
+                    point[2] -= push;
+                }
+                if body.velocity[2] > 0.0 {
+                    body.velocity[2] = 0.0;
                 }
             }
             moved = true;
         }
-        if moved {
+        // Fragment-fragment separation: AABB overlap along its shallowest
+        // axis pushes the pair apart. Adjacent cells touch at a shared edge
+        // (zero overlap) and do not interact.
+        let count = self.bodies.len();
+        let mut shifts = vec![[0.0f32; 3]; count];
+        for left in 0..count {
+            let (min_a, max_a) = body_bounds(&self.bodies[left].verts);
+            for right in left + 1..count {
+                let (min_b, max_b) = body_bounds(&self.bodies[right].verts);
+                let mut overlap = [0.0f32; 3];
+                let mut axis = 0usize;
+                let mut shallow = f32::INFINITY;
+                let mut separated = false;
+                for a in 0..3 {
+                    overlap[a] =
+                        (max_a[a] - min_b[a]).min(max_b[a] - min_a[a]).min(f32::MAX);
+                    if overlap[a] <= 1.0e-5 {
+                        separated = true;
+                        break;
+                    }
+                    if overlap[a] < shallow {
+                        shallow = overlap[a];
+                        axis = a;
+                    }
+                }
+                if separated {
+                    continue;
+                }
+                let push = shallow * 0.5 + 1.0e-4;
+                let center_a = body_center(&self.bodies[left].verts);
+                let center_b = body_center(&self.bodies[right].verts);
+                if center_a[axis] <= center_b[axis] {
+                    shifts[left][axis] -= push;
+                    shifts[right][axis] += push;
+                } else {
+                    shifts[left][axis] += push;
+                    shifts[right][axis] -= push;
+                }
+            }
+        }
+        let mut settled = true;
+        for (body, shift) in self.bodies.iter_mut().zip(shifts) {
+            for point in &mut body.verts {
+                for axis in 0..3 {
+                    point[axis] += shift[axis];
+                }
+            }
+            let low = body_bounds(&body.verts).0[1];
+            if low < DEBRIS_FLOOR {
+                for point in &mut body.verts {
+                    point[1] += DEBRIS_FLOOR - low;
+                }
+                body.velocity[1] = 0.0;
+            }
+            if body.spin.iter().any(|spin| spin.abs() > 0.05)
+                || body.velocity[1] < -0.02
+            {
+                settled = false;
+            }
+        }
+        if !settled && moved {
             self.generation = self.generation.wrapping_add(1);
         }
     }
@@ -2207,20 +2355,26 @@ mod matter_tests {
     fn wall_dent_accumulates_like_a_cloth_link() {
         let material = wood_section();
         let mut panel = MatterPanel::new(material, WOOD_MIN, WOOD_MAX, [12, 10]);
-        let energy = 1.0e5;
-        let first_strain = panel.impact(WOOD_CENTER, energy);
+        // Increasing loads: the same plastic law accumulates only when the
+        // next strain exceeds the strain already carried.
+        let first_strain = panel.impact(WOOD_CENTER, 1.0e4, 0.02);
         let first = panel.dent;
-        let second_strain = panel.impact(WOOD_CENTER, energy);
+        let second_strain = panel.impact(WOOD_CENTER, 2.0e5, 0.02);
         let second = panel.dent;
         assert!(
             second > first,
             "the dent did not accumulate: {first:.5} -> {second:.5}"
         );
         let mut state = UniaxialState::default();
+        state.step(&material, first_strain);
         state.step(&material, second_strain);
-        let column = 6usize;
-        let row = 5usize;
-        let index = row * 12 + column;
+        let index = panel
+            .states
+            .iter()
+            .enumerate()
+            .max_by(|left, right| left.1.plastic_strain.total_cmp(&right.1.plastic_strain))
+            .map(|(index, _)| index)
+            .expect("a stepped corner");
         assert!(
             (panel.states[index].plastic_strain - state.plastic_strain).abs() < 1.0e-6,
             "the wall state differs from the cloth law"
@@ -2233,7 +2387,7 @@ mod matter_tests {
         let mut panel = MatterPanel::new(wood_section(), WOOD_MIN, WOOD_MAX, [12, 10]);
         // Cannon-scale energy at the centre: the same strain path as the bot.
         let energy = 2.0e5;
-        let strain = panel.impact(WOOD_CENTER, energy);
+        let strain = panel.impact(WOOD_CENTER, energy, 0.16);
         let state = panel.states.iter().find(|state| state.failed);
         assert!(
             state.is_some(),
@@ -2297,7 +2451,7 @@ mod matter_tests {
     #[test]
     fn released_debris_falls_under_the_one_gravity_while_the_ring_stays() {
         let mut panel = MatterPanel::new(wood_section(), WOOD_MIN, WOOD_MAX, [12, 10]);
-        panel.impact(WOOD_CENTER, 2.0e5);
+        panel.impact(WOOD_CENTER, 2.0e5, 0.16);
         assert!(!panel.bodies.is_empty(), "the fracture released no body");
         let (ring_before, chip_before) = debris_bounds(&panel);
         let generation = panel.generation;
@@ -2322,7 +2476,7 @@ mod matter_tests {
     #[test]
     fn released_debris_tumbles_while_the_ring_stays() {
         let mut panel = MatterPanel::new(wood_section(), WOOD_MIN, WOOD_MAX, [12, 10]);
-        panel.impact(WOOD_CENTER, 2.0e5);
+        panel.impact(WOOD_CENTER, 2.0e5, 0.16);
         assert!(panel.bodies.len() >= 1, "no fragment was released");
         // One fragment's own bounds before and after the tumble.
         let first = panel.bodies[0].key;
@@ -2349,9 +2503,77 @@ mod matter_tests {
             panel
                 .bodies
                 .iter()
-                .any(|body| body.angle.iter().any(|angle| angle.abs() > 0.05)),
+                .any(|body| body.spin.iter().any(|spin| spin.abs() > 0.05)),
             "no angular state was integrated"
         );
         assert_eq!(ring_after, ring_before, "the intact ring moved");
+    }
+
+    #[test]
+    fn the_hole_follows_the_projectile_footprint() {
+        let mut arrow = MatterPanel::new(wood_section(), WOOD_MIN, WOOD_MAX, [24, 20]);
+        arrow.impact(WOOD_CENTER, 1.0e5, 0.02);
+        let mut ball = MatterPanel::new(wood_section(), WOOD_MIN, WOOD_MAX, [24, 20]);
+        ball.impact(WOOD_CENTER, 1.0e5, 0.16);
+        assert!(
+            ball.failed_anchors().len() > arrow.failed_anchors().len(),
+            "the ball failed {} corners, the arrow {}",
+            ball.failed_anchors().len(),
+            arrow.failed_anchors().len()
+        );
+        assert!(
+            ball.pieces(7).len() > arrow.pieces(7).len(),
+            "the ball released {} pieces, the arrow {}",
+            ball.pieces(7).len(),
+            arrow.pieces(7).len()
+        );
+    }
+
+    #[test]
+    fn fragments_settle_without_overlapping() {
+        let mut panel = MatterPanel::new(wood_section(), WOOD_MIN, WOOD_MAX, [24, 20]);
+        panel.impact(WOOD_CENTER, 2.0e5, 0.16);
+        assert!(panel.bodies.len() > 1, "the ball released no fragments");
+        for _ in 0..480 {
+            panel.advance(1.0 / 120.0, [0.0, -9.81, 0.0]);
+        }
+        let pieces: Vec<_> = panel
+            .pieces(7)
+            .into_iter()
+            .filter(|piece| piece.bounds_min[2] < WOOD_MIN[2] - 0.1)
+            .collect();
+        assert!(pieces.len() > 1, "no fragments to separate");
+        for left in 0..pieces.len() {
+            for right in left + 1..pieces.len() {
+                let a = &pieces[left];
+                let b = &pieces[right];
+                let mut separated = false;
+                for axis in 0..3 {
+                    if a.bounds_max[axis] <= b.bounds_min[axis] + 1.0e-3
+                        || b.bounds_max[axis] <= a.bounds_min[axis] + 1.0e-3
+                    {
+                        separated = true;
+                    }
+                }
+                assert!(
+                    separated,
+                    "fragments {left}/{right} still overlap: {:?}..{:?} vs {:?}..{:?}",
+                    a.bounds_min, a.bounds_max, b.bounds_min, b.bounds_max
+                );
+            }
+        }
+        let floor = DEBRIS_FLOOR;
+        assert!(
+            pieces
+                .iter()
+                .all(|piece| piece.bounds_max[1] >= floor - 1.0e-2),
+            "a fragment sank through the floor"
+        );
+        assert!(
+            pieces
+                .iter()
+                .any(|piece| (piece.bounds_min[1] - floor).abs() < 2.0e-2),
+            "no fragment came to rest on the floor"
+        );
     }
 }

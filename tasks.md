@@ -1317,17 +1317,33 @@ projection, not a free label.
   falls >=0.05 m in 30 steps while the intact ring's bounds are unchanged and
   the generation advances. `--wood` reports the chip on the floor at
   **y 0.150..0.772** (z 19.2), and `out/302_demo3d_wood_fracture.mp4` records
-  the fall. **Fragments tumble:** each released **cell** is its own
-  `DebrisBody` with a pivot, orientation, spin, velocity, and floor; released
-  cells are separate `DynamicPiece`s, so a cannon opens the wood into four
-  rotating fragments. Test `released_debris_tumbles_while_the_ring_stays`
-  (a fragment's bounds rotate while the intact ring is fixed) and
-  `released_debris_falls_under_the_one_gravity_while_the_ring_stays` (the fall
-  and generation). `--wood` reports **pieces 5** (ring + four fragments) and
-  the capture shows the four striped fragments resting at different angles on
-  the floor, with the embedded ball visible in the hole.
-  **Remaining:** fragments are cell quads with a single spin per body, not a
-  per-vertex rigid solve; a fragment does not collide with its neighbours.
+  the fall. **Fragments are per-vertex rigid bodies:** each released **cell**
+  is its own `DebrisBody` holding **its four world vertices**, integrated as a
+  rigid set under the body's velocity and spin. The floor lifts a fragment by
+  its deepest vertex, the wall keeps it in front of the panel, and a
+  shallow-axis AABB push separates overlapping neighbours. Released cells are
+  separate `DynamicPiece`s, so a cannon opens the wood into a pile of tumbling
+  fragments. Tests:
+  `released_debris_tumbles_while_the_ring_stays` (a fragment's bounds rotate,
+  the ring is fixed), `released_debris_falls...` (the fall and generation),
+  and `fragments_settle_without_overlapping` (after 4 s no pair of fragment
+  AABBs overlaps, nothing sank through the floor, and at least one fragment
+  rests on it). `--wood` reports **pieces 10** (ring + nine fragments),
+  **debris 4** failed corners, p95 **30.93 ms** at 1080p; the capture shows
+  the tumbled striped fragments on the floor. **Remaining:** a fragment is a
+  rigid quad pair (it does not bend), and contact is the floor/wall plus
+  AABB neighbour separation, not the full `FieldSupport` cell query.
+
+- **The impact footprint follows the projectile.** `MatterPanel::impact` now
+  takes the projectile's contact **radius**: the strain is the patch energy
+  density (`2E / (Y · πr² · thickness)`) and every corner inside the patch is
+  stepped, so the hole is the projectile's footprint, not one fixed cell. The
+  wood grid is **24×20** so the footprint resolves. Test
+  `the_hole_follows_the_projectile_footprint`: the same energy with r=0.16
+  fails more corners and releases more pieces than r=0.02. `--bot` now shows
+  the cannon making **debris 4 / pieces 10** while the arrows only dent; the
+  heavy shot's own radius (0.160) is what the scene passes. The cannonball is
+  the equal-mass sphere and stays embedded in the hole.
 
 - **Emissive mesh derivation.** **Landed with an explicit vertex table:**
   `ObservedGeometry.vertex_indices` carries one `[u32; 3]` per triangle naming
