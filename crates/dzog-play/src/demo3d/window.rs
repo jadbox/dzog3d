@@ -128,7 +128,9 @@ impl WindowState {
             .get_default_config(&adapter, 1280, 720)
             .ok_or_else(|| "surface has no default config".to_string())?;
         config.format = format;
-        config.present_mode = wgpu::PresentMode::Fifo;
+        // No vsync: the demo's frame time is the GPU's, not two compositor
+        // periods. The surface falls back to a supported mode if needed.
+        config.present_mode = wgpu::PresentMode::AutoNoVsync;
         surface.configure(&device, &config);
         let scene = Scene::new()?;
         let renderer = RoomRenderer::new(
