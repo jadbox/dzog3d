@@ -917,6 +917,26 @@ impl Shell {
         self.surface_and_fragments().1
     }
 
+    /// A content-addressed generation for the renderer: positions quantized to
+    /// a tenth of the section's own quadrature, plus the severed topology. A
+    /// resting section keeps its generation; a moving one changes it. The
+    /// clock is not a content hash.
+    pub fn content_generation(&self) -> u64 {
+        let quantum = (self.spacing * 0.1).max(1.0e-6);
+        let mut hash = 1469598103934665603u64;
+        for point in &self.positions {
+            for axis in 0..3 {
+                let quantized = (point[axis] / quantum).round() as i64;
+                hash ^= quantized as u64;
+                hash = hash.wrapping_mul(1099511628211);
+            }
+        }
+        hash ^= self.failed_links() as u64;
+        hash = hash.wrapping_mul(1099511628211);
+        hash ^= self.positions.len() as u64;
+        hash.wrapping_mul(1099511628211)
+    }
+
     /// Largest per-step motion of the held body; free shards are fragments,
     /// not the section's rest state.
     pub fn max_held_speed(&self, dt: f32) -> f32 {

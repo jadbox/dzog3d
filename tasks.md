@@ -45,7 +45,16 @@ Tests: **221 + 11 + 1 engine, 148 renderer, 6 dzog-play** green.
   residency. The cut now has a rim (`--wall`); the far side still needs a
   distinct material/light.
 
-## P0 — one relation, not a hack
+## P0 — performance, then the one relation
+
+0. **Demo3d frame budget.** 1920×1080 `--look` p95 **48.25 ms**; 1280×720
+   `--audit` 27.59 ms; `--wood` room only **25.02 ms**, section 13.96. The
+   content-addressed generation landed but did **not** move the fixed p95; it
+   only helps a truly resting section. Next: a display/quality preset (fixed
+   internal scale + filtered present, reduced chart bounces/strata) measured
+   at the player's native resolution; then a per-piece dynamic range if the
+   idle/ripple/shot sequence proves it. Do not claim the hash as a perf win.
+
 
 1. **Tenure — landed.** `Shell::Boundary` is the section's boundary relation:
    `Rigid` holds the frame, `Membrane` holds the clamped samples.
@@ -64,8 +73,11 @@ Tests: **221 + 11 + 1 engine, 148 renderer, 6 dzog-play** green.
    cluster as a `RoomScene.portal` darkened the wall around the hole and
    produced a lit 1 m rectangle — the GI support is too coarse for a 0.4 m
    breach. Reverted; portals remain the 3 authored ones. Next: a local GI
-   aperture at support resolution (or a side-room material/light), not a
-   sector portal. The beige far wall remains.
+   aperture at support resolution, not a sector portal. The side room's far
+   wall is now a dark plain panel (`panels()`), so the hole reads as a dark
+   room with a rim; `--cloth --heavy` passes its coverage check after
+   subtracting the brick section (published 3831 = intact+fragments, hole
+   1.294 m). The beige patch is reduced, not eliminated.
 3. **Section rim — landed.** `Shell::rim_tris_keyed` closes every severed
    structural edge into the section's thickness; `matter_mesh` attaches each
    rim to its component, so a rigid shard carries its cut face. `--wall` shows
@@ -89,10 +101,17 @@ Tests: **221 + 11 + 1 engine, 148 renderer, 6 dzog-play** green.
 - **Targets — landed.** Cloth palette is cool linen with teal rings; wood is
   darker/richer. The 420-cycle weave fades by UV footprint, removing the grid
   at 1080p. A/B not needed; capture.
-- **Lighting — open.** Lamp pools/halos and a darker ambient; the wall wash is
-  present but the globes have no halo.
-- **Side room — open.** A distinct material and a light so a hole shows a far
-  room, not the same brick at a smaller scale. This is the aperture item.
+- **Lighting — partially landed.** Lamp charts now carry the lamp's warm colour
+  at density 4.0 / extent 1.5; the in-scattered halo is visible (p95 48.25 ms).
+  The bulb is still a white tone-mapped sphere; the halo is the physical part,
+  no bloom/sprite. A torch A/B (medium on/off) is still needed.
+- **Side room — partially landed.** Far wall is a dark plain panel, so a hole
+  shows a different material; a light near the far wall is still open (the
+  candles are on the floor). `--bot` provenance 31 px mismatch unchanged.
+- **Cannonball artifacts — one material landed.** Free cloth shards now use the
+  cloth material (not the dark debris palette); the rim is the remaining
+  suspect. A two-sided rim and a close-up capture are open.
+- Review: [`2026-11-19-perf-glow-artifacts-review.md`](./docs/brainstorming/2026-11-19-perf-glow-artifacts-review.md).
 - **Outdoor portal — open.** Terrain relief and a sky gradient, not a flat
   green band.
 

@@ -590,7 +590,8 @@ fn run_cloth(banner: bool, heavy: bool) -> Result<(), String> {
         .map(|mesh| mesh.pieces.iter().map(|piece| piece.triangles.len()).sum::<usize>())
         .unwrap_or(0)
         .saturating_sub(scene.wood_triangles())
-        .saturating_sub(scene.ceiling_triangles());
+        .saturating_sub(scene.ceiling_triangles())
+        .saturating_sub(scene.brick_triangles());
     // The piece range follows the cut: every intact face (including the
     // boundary sub-triangles at half-cell depth) and every shard is published,
     // so the section and the surface tessellation agree exactly.
@@ -1969,8 +1970,6 @@ fn run_wind() -> Result<(), String> {
 fn run_waterfall() -> Result<(), String> {
     let mut scene = Scene::new()?;
     scene.add_waterfall();
-    scene.camera.position = [6.0, 1.8, 19.5];
-    scene.aim([6.0, 2.8, 31.0]);
     let (device, queue) = headless_device()?;
     let mut renderer = new_renderer(
         &device,
@@ -1988,7 +1987,26 @@ fn run_waterfall() -> Result<(), String> {
         scene.step(1.0 / 120.0)?;
     }
     let sim_ms = sim_start.elapsed().as_secs_f64() * 1000.0 / 120.0;
+    // The scene step may own the camera while settling; set the water view last.
+    scene.camera.position = [6.0, 1.8, 19.5];
+    scene.aim([6.0, 2.8, 31.0]);
     let (room, frame) = scene.prepare_room()?;
+    if std::env::var("WF_DEBUG").is_ok() {
+        let dyn_count = frame
+            .field.dynamic_mesh
+            .as_ref()
+            .map(|mesh| {
+                (
+                    mesh.generation,
+                    mesh.pieces.len(),
+                    mesh.pieces.iter().map(|p| p.triangles.len()).sum::<usize>(),
+                )
+            });
+        println!(
+            "waterfall debug camera {:?} yaw {:.3} dyn {:?}",
+            room.camera.position, room.camera.yaw, dyn_count
+        );
+    }
     renderer.update_with_frame(&queue, &room, &frame.field)?;
     let last = render_image(&device, &queue, &mut renderer, &room, width, height)?;
     // Render-only p95 on a persistent target: the same measurement the audit

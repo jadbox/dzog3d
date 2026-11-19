@@ -190,7 +190,6 @@ pub struct Scene {
     /// The observed BVH slots this section's intact and debris materials
     /// occupy.
     cloth_material: usize,
-    debris_material: usize,
     pub optics: OpticalField,
     pub scatter: ParticipatingMedium,
     pub local_scatter: LocalScatter,
@@ -559,14 +558,14 @@ impl Scene {
         };
         let spot_base_intensity = spot.intensity;
         let mut field_charts = Vec::with_capacity(lamps.len() + candles.len() + 2);
-        for (index, bulb) in lamps
+        let bulbs: Vec<([f32; 3], [f32; 3])> = lamps
             .iter()
             .chain(&candles)
-            .map(|lamp| lamp.light.position)
-            .chain(std::iter::once(spot.position))
-            .enumerate()
-        {
-            let extent = 0.65;
+            .map(|lamp| (lamp.light.position, lamp.light.color))
+            .chain(std::iter::once((spot.position, spot.color)))
+            .collect();
+        for (index, (bulb, color)) in bulbs.into_iter().enumerate() {
+            let extent = 1.5;
             let mut min = [0.0; 3];
             let mut max = [0.0; 3];
             for axis in 0..3 {
@@ -579,12 +578,12 @@ impl Scene {
                 sources: 1u32 << index,
                 priority: 1.0,
                 medium_density: if index < lamps.len() + candles.len() {
-                    0.18
+                    4.00
                 } else {
                     0.0
                 },
                 medium_radius: extent,
-                medium_albedo: [1.0; 3],
+                medium_albedo: color,
                 gi_material: rheo_dzog_render::room::ChartMaterial::Record(rheo_dzog_render::level::SyntheticMaterial { base: [0.6; 3], ..Default::default() }),
             });
         }
@@ -817,7 +816,6 @@ impl Scene {
             stale_door: false,
             projections,
             cloth_material: usize::MAX,
-            debris_material: usize::MAX,
             optics,
             scatter,
             local_scatter,
@@ -1082,6 +1080,17 @@ impl Scene {
             })
     }
 
+    /// Triangles the brick wall contributes after its first breach.
+    pub fn brick_triangles(&self) -> usize {
+        if self.brick_material == usize::MAX || self.brick_hits == 0 {
+            return 0;
+        }
+        self.matter_mesh(&self.brick, self.brick_material, &BRICK_FRAME, &[])
+            .iter()
+            .map(|piece| piece.triangles.len())
+            .sum()
+    }
+
     /// Triangles the ceiling contributes to the one dynamic section.
     pub fn ceiling_triangles(&self) -> usize {
         if self.ceiling_material == usize::MAX {
@@ -1194,7 +1203,7 @@ impl Scene {
         }
         let cloth = self.cloth();
         let fragments = cloth.surface_and_fragments().1.len();
-        let generation = self.projections.clock.step;
+        let generation = cloth.content_generation();
         let build = |corners: &[[[f32; 3]; 3]], material_index: usize| {
             let mut triangles = Vec::with_capacity(corners.len());
             let mut min = [f32::INFINITY; 3];
@@ -1264,7 +1273,7 @@ impl Scene {
         let mut pieces = Vec::new();
         for (faces, material_index) in [
             (held_faces, material),
-            (free_faces, self.debris_material),
+            (free_faces, material),
         ] {
             if faces.is_empty() || material_index == usize::MAX {
                 continue;
@@ -1739,7 +1748,6 @@ impl Scene {
                 metallic: 0.0,
                 roughness: 0.0,
             });
-            // The torn faces are the same section's debris: a darker weave.
             self.wood_material = complex.push_synthetic_material(SyntheticMaterial {
                 base: [0.40, 0.25, 0.12],
                 accent: [0.58, 0.10, 0.05],
@@ -1790,18 +1798,6 @@ impl Scene {
                     roughness: 0.18,
                 });
             }
-            self.debris_material = complex.push_synthetic_material(SyntheticMaterial {
-                base: [albedo[0] * 0.55, albedo[1] * 0.55, albedo[2] * 0.55],
-                accent: [0.4, 0.05, 0.04],
-                kind: 8,
-                bullseye: 0.0,
-                transmission: 0.0,
-                ior: 1.0,
-                density: 0.0,
-                absorption: [0.0; 3],
-                metallic: 0.0,
-                roughness: 0.0,
-            });
             self.complex = Some(complex);
         }
         // The cloth's intact surface is the frame's dynamic mesh: one page of
@@ -2684,7 +2680,7 @@ impl Scene {
                         bounds_max[1] + offset[1],
                         bounds_max[2] + offset[2],
                     ],
-                    generation: shell.failed_links() as u64,
+                    generation: shell.content_generation(),
                 })
             })
             .collect()
