@@ -120,6 +120,17 @@ of the stage, not a side note.
   without flattening the GI bounce A/B: `--bot` exits 0, breakout p95 13.36 ms.
   The band is now tinted material, still visible but no longer a black strip.
 
+### QA capture matrix (final pass, 2026-11-18)
+
+- demo3d: `--bot` exit 0 (wood 2, cannon 1, tear 10/2, prov 0); `--wood`
+  pieces 3, y 0.200..0.274; `--cloth` 0.671/140; `--cloth --heavy` p95
+  34.02 ms, section share 8.94; `--banner` 2.331/146; `--outdoor` 17.94 ms;
+  `--split` 2 views, residency 8/8, p95 38.63 for 2.07 Mpx; `--pyramid` four
+  phases. `--breach` **exit 0**: second shot passes, debris falls.
+- breakout: capture 20.28 ms (one spike; prior 11.83), `out/breakout_check.png`.
+- Visuals this pass: checker fade 0.15-0.45, pendant 0.16, material
+  self-ambient 0.02, tapered trail, pyramid sub-cell shadow skip.
+
 ### QA capture matrix (2026-11-18, fresh)### QA capture matrix (2026-11-18, fresh)
 
 - demo3d: `--bot` exit 0 (cloth hit 1 / holes 131; wood 2, cannon 1, tear
