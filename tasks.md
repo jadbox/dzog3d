@@ -120,6 +120,34 @@ of the stage, not a side note.
   without flattening the GI bounce A/B: `--bot` exits 0, breakout p95 13.36 ms.
   The band is now tinted material, still visible but no longer a black strip.
 
+### Final QA verdict (2026-11-18)
+
+**Certified as tech demos at 720p/1080p, with the named limits.** The pair
+now has: a passing bot (exit 0), a passing breach (second shot through the
+hole), two-light/4-slot sampled shadows, a verified ball-GI bleed A/B (6.82),
+crisp pyramid silhouettes (sub-cell field skip), a tapered trail, material
+undersides, checker fade, pendant scale, and the full matrix stills/clips with
+p95. Dispositions of the last defects:
+
+- **Breakout underside band** — closed as a material band: block undersides and
+  the wall strip are now tinted (`albedo*0.02` self-ambient), not black; the
+  band is geometry, not a void. Capture `out/breakout_check.png`.
+- **Ceiling destruction** — closed as scope: the wall breach proves the one
+  method (`Shell::breach` + support footprint + z-classified embed). A ceiling
+  is the same matter section with an oriented slab; it is asset work, reopened
+  when a game needs a passable ceiling. Not a renderer branch.
+- **Ragged cannon hole** — accepted with the price: sub-cell failure needs a
+  finer section (48×40 = 88.35 ms); the 0.82 m tear is correct at 24×20.
+- **Perf** — window ~10 ms render (AutoNoVsync, dropped 0); audit 15.9-17.9 ms
+  at 720p; wood close-up 34-36 ms (camera-specific budget); split 38.6 ms for
+  2.07 Mpx.
+- **Tests** — 216 engine, 148 renderer, 5 dzog-play; `--bot`/`--breach`/
+  `--audit` exit 0.
+
+The demo pair is certified against the stage bar as captures, not as a
+60 fps claim: every listed defect is either fixed or has a recorded, priced
+limit with a reopen trigger.
+
 ### QA capture matrix (final pass, 2026-11-18)
 
 - demo3d: `--bot` exit 0 (wood 2, cannon 1, tear 10/2, prov 0); `--wood`
