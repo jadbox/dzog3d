@@ -1602,14 +1602,24 @@ fn run_breach() -> Result<(), String> {
         scene.step(1.0 / 120.0)?;
     }
     scene.prepare_room()?;
-    let first = (scene.cannon_hits, scene.wood_tear(), scene.wood_pieces());
+    let first = (
+        scene.cannon_hits,
+        scene.wood_tear(),
+        scene.wood_pieces(),
+        scene.brick_hits,
+    );
     scene.aim([-2.5, 2.4, 19.5]);
     scene.shoot_heavy();
     for _ in 0..240 {
         scene.step(1.0 / 120.0)?;
     }
     scene.prepare_room()?;
-    let second = (scene.cannon_hits, scene.wood_tear(), scene.wood_pieces());
+    let second = (
+        scene.cannon_hits,
+        scene.wood_tear(),
+        scene.wood_pieces(),
+        scene.brick_hits,
+    );
     // The ceiling is the same relation in XZ: fire up through the slab.
     scene.camera.position = [0.5, 2.0, 10.5];
     scene.aim([scene::CEIL_MIN[0] + 2.0, scene::CEIL_MIN[1], scene::CEIL_MIN[2] + 1.2]);
@@ -1636,9 +1646,14 @@ fn run_breach() -> Result<(), String> {
             "the wood breach changed on the second shot: {first:?} -> {second:?}"
         ));
     }
-    if second.0 < 2 {
+    if second.0 != first.0 {
         return Err(format!(
-            "the second cannonball did not reach the back wall: {second:?}"
+            "the second cannonball hit the wood again: {first:?} -> {second:?}"
+        ));
+    }
+    if second.3 < 1 {
+        return Err(format!(
+            "the second cannonball did not reach the back brick wall: {second:?}"
         ));
     }
     if first.1 .0 == 0 || first.2 < 1 {

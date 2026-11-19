@@ -121,11 +121,12 @@ process channel, then prove it with the elements in demo3d, then content.
    slice. Water p95 is now **16.74 ms** at 960x720 (off 12.96, marginal 3.78).
    **Page first slice:** `RoomOptions.outdoor_page` extends the field index and
    scatter bounds 12 m into the terrace; the certified scenes leave it off. The
-   fall chart (sun bit, density 0.55) plus a calibrated sun in-scatter gain
-   shows a white veil. **Lobe gate landed:** the fall's 2% reflection trace is
+   fall chart (sun bit, density **0.9**) plus a calibrated sun in-scatter gain
+   shows a white veil; like-for-like water A/B is now **0.42** (was 0.34).
+   **Lobe gate landed:** the fall's 2% reflection trace is
    skipped. The page on/off A/B is **1.32**, but that is mostly the terrace
-   haze; the **like-for-like water A/B is 0.34**. With the page fixed for both
-   sides: p95 **21.77 ms** (off **18.09**); the room chart-GI baseline alone is
+   haze; the **like-for-like water A/B is 0.42**. With the page fixed for both
+   sides: p95 **19.47 ms** (off **14.54**); the room chart-GI baseline alone is
    18.09 at 960x720, above 16.7. Turning chart GI off passes p95 **16.45** but
    removes the mist (A/B 0.46/page-off); rejected as an empty metric. The GI
    boundary is not yet in the page. Next: the page's GI boundary and a room/chart

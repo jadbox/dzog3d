@@ -220,6 +220,9 @@ pub struct Scene {
     /// The outdoor page is a property of the scene, not of the section: the
     /// A/B removes the water but keeps the same page and chart-GI policy.
     water_page: bool,
+    /// The gust view uses the same cheap local chart cascade as the water
+    /// page; the room scenes keep the full cascade.
+    gust_page: bool,
     shot_x: f32,
     pub wood_material: usize,
     pub cloth_hits: u32,
@@ -842,6 +845,7 @@ impl Scene {
             flow: rheo_dzog::flow::VelocityField::default(),
             water: None,
             water_page: false,
+            gust_page: false,
             shot_x: 0.0,
             wood_material: usize::MAX,
             cloth_hits: 0,
@@ -1446,8 +1450,12 @@ impl Scene {
             // The support is the one boundary method: the wood is a blocked
             // region of it, so the counter is a classification, not a plane
             // test.
+            let layer = self
+                .projectile_at(heavy)
+                .cross_section
+                .max(self.projections.support.cell);
             if in_rect([position[0], position[1], WOOD_MIN[2]], WOOD_MIN, WOOD_MAX)
-                && (position[2] - WOOD_MIN[2]).abs() <= 0.35
+                && (position[2] - WOOD_MIN[2]).abs() <= layer
             {
                 // The same UniaxialState the cloth reads: the impact energy
                 // density is the strain, the dent is the plastic response.
@@ -1473,7 +1481,7 @@ impl Scene {
             }
             // The ceiling is the same matter section in its XZ frame.
             if heavy
-                && (position[1] - CEIL_MIN[1]).abs() <= 0.35
+                && (position[1] - CEIL_MIN[1]).abs() <= layer
                 && position[0] >= CEIL_MIN[0]
                 && position[0] <= CEIL_MAX[0]
                 && position[2] >= CEIL_MIN[2]
@@ -1502,7 +1510,7 @@ impl Scene {
             // is removed on first contact so the section is the boundary.
             if heavy
                 && in_rect([position[0], position[1], BRICK_MIN[2]], BRICK_MIN, BRICK_MAX)
-                && (position[2] - BRICK_MIN[2]).abs() <= 0.35
+                && (position[2] - BRICK_MIN[2]).abs() <= layer
             {
                 let (energy, radius) = {
                     let section = self.projectile_at(true);
@@ -1953,7 +1961,7 @@ impl Scene {
             max: [WATER_MAX[0] + 0.6, 4.8, WATER_MIN[2] + 1.0],
             sources: 0xFFFF | 0x8000_0000,
             priority: WATER_CHART_PRIORITY,
-            medium_density: 0.55,
+            medium_density: 0.9,
             medium_radius: 2.2,
             medium_albedo: [0.94, 0.97, 1.0],
             gi_material: rheo_dzog_render::room::ChartMaterial::Record(SyntheticMaterial {
@@ -2014,6 +2022,7 @@ impl Scene {
     /// A gust across the cloth: one flow chart, no wind type. The cloth and
     /// the arrows sample the same field.
     pub fn add_gust(&mut self) {
+        self.gust_page = true;
         self.add_flow_chart(rheo_dzog::flow::FlowChart {
             min: [0.5, 1.0, 18.3],
             max: [5.0, 4.5, 20.1],
@@ -2074,7 +2083,9 @@ impl Scene {
                 // until the page owns a GI boundary. Turning it off would pass
                 // p95 by deleting the mist, which is not a pass.
                 outdoor_page: self.water_page,
-                chart_bounces: if self.water_page {
+                // The gust uses the cheap chart cascade; its chart-GI refinement
+                // is not the measured relation, but disabling it measured no win.
+                chart_bounces: if self.water_page || self.gust_page {
                     rheo_dzog_render::room::FIELD_CHART_BOUNCES
                 } else {
                     0
@@ -2507,7 +2518,7 @@ impl Scene {
         shell
             .piece_tris_keyed()
             .into_iter()
-            .filter_map(|(key, triangles, (_bounds_min, _bounds_max))| {
+            .filter_map(|(key, triangles, (bounds_min, bounds_max))| {
                 let mut triangles = triangles;
                 if let Some(rim) = rims.remove(&key) {
                     triangles.extend(rim);
@@ -2563,27 +2574,17 @@ impl Scene {
                         corner_normals: [[0.0; 4]; 3],
                     });
                 }
-                let mut min = [f32::INFINITY; 3];
-                let mut max = [f32::NEG_INFINITY; 3];
-                for triangle in &emitted {
-                    for point in [triangle.p0, triangle.p1, triangle.p2] {
-                        for axis in 0..3 {
-                            min[axis] = min[axis].min(point[axis]);
-                            max[axis] = max[axis].max(point[axis]);
-                        }
-                    }
-                }
                 Some(rheo_dzog_render::field_scene::DynamicPiece {
                     triangles: emitted,
                     bounds_min: [
-                        min[0] + offset[0],
-                        min[1] + offset[1],
-                        min[2] + offset[2],
+                        bounds_min[0] + offset[0],
+                        bounds_min[1] + offset[1],
+                        bounds_min[2] + offset[2],
                     ],
                     bounds_max: [
-                        max[0] + offset[0],
-                        max[1] + offset[1],
-                        max[2] + offset[2],
+                        bounds_max[0] + offset[0],
+                        bounds_max[1] + offset[1],
+                        bounds_max[2] + offset[2],
                     ],
                     generation: shell.failed_links() as u64,
                 })
