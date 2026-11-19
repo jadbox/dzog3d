@@ -130,6 +130,15 @@ pub fn main() -> ExitCode {
             }
         };
     }
+    if args.iter().any(|arg| arg == "--wind") {
+        return match run_wind() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d wind: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
     if args.iter().any(|arg| arg == "--pyramid") {
         return match run_pyramid() {
             Ok(()) => ExitCode::SUCCESS,
@@ -1475,6 +1484,38 @@ fn run_pyramid() -> Result<(), String> {
         image::save_buffer(&path, &rgba, width, height, image::ColorType::Rgba8)
             .map_err(|error| format!("png: {error}"))?;
         println!("pyramid phase {phase}: {path}");
+    }
+    Ok(())
+}
+
+/// Wind is a chart, not a particle effect: fire the same arrow with and
+/// without the field and compare its lateral position at a plane.
+fn run_wind() -> Result<(), String> {
+    let fly = |wind: bool| -> Result<f32, String> {
+        let mut scene = Scene::new()?;
+        if wind {
+            scene.add_flow_chart(rheo_dzog::flow::FlowChart {
+                min: [-3.0, 1.0, 9.0],
+                max: [1.0, 3.5, 18.0],
+                velocity: [2.5, 0.0, 0.0],
+                buoyancy: 0.0,
+                drag: 1.0,
+                priority: 1.0,
+            });
+        }
+        scene.camera.position = [0.5, 2.0, 8.0];
+        scene.aim([-2.5, 2.4, 19.5]);
+        scene.shoot();
+        for _ in 0..240 {
+            scene.step(1.0 / 120.0)?;
+        }
+        Ok(scene.last_shot_x())
+    };
+    let still = fly(false)?;
+    let windy = fly(true)?;
+    println!("demo3d wind: still x {still:.3}, wind x {windy:.3}, drift {:.3}", windy - still);
+    if (windy - still).abs() < 0.02 {
+        return Err("the flow chart did not move the arrow".into());
     }
     Ok(())
 }

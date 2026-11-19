@@ -187,6 +187,8 @@ pub struct Scene {
     wood_falls: Vec<WoodFall>,
     ceiling_material: usize,
     ceiling_hits: u32,
+    flow: rheo_dzog::flow::VelocityField,
+    shot_x: f32,
     pub wood_material: usize,
     pub cloth_hits: u32,
     pub stuck_arrows: u32,
@@ -756,6 +758,8 @@ impl Scene {
             wood_falls: Vec::new(),
             ceiling_material: usize::MAX,
             ceiling_hits: 0,
+            flow: rheo_dzog::flow::VelocityField::default(),
+            shot_x: 0.0,
             wood_material: usize::MAX,
             cloth_hits: 0,
             stuck_arrows: 0,
@@ -1194,11 +1198,20 @@ impl Scene {
         };
         let previous = flying.position;
         let speed = flying.speed;
-        let position = [
+        let mut position = [
             previous[0] + flying.direction[0] * speed * dt,
             previous[1] + flying.direction[1] * speed * dt,
             previous[2] + flying.direction[2] * speed * dt,
         ];
+        if !self.flow.is_empty() {
+            let flow = self.flow.flow_at(position);
+            for axis in 0..3 {
+                position[axis] += flow[axis] * dt;
+            }
+        }
+        if previous[2] < 18.0 && position[2] >= 18.0 {
+            self.shot_x = position[0];
+        }
         flying.previous = previous;
         flying.position = position;
         let mut stopped = false;
@@ -1680,6 +1693,15 @@ impl Scene {
         }
         capsules.extend_from_slice(&self.pyramid_edges);
         capsules
+    }
+
+    pub fn last_shot_x(&self) -> f32 {
+        self.shot_x
+    }
+
+    /// Author one flow chart: wind, water or fire as a state of the field.
+    pub fn add_flow_chart(&mut self, chart: rheo_dzog::flow::FlowChart) {
+        self.flow.charts.push(chart);
     }
 
     pub fn room_scene(&self) -> RoomScene {

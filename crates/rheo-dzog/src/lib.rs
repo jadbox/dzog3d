@@ -5,6 +5,7 @@
 //! reference kernel is a fixture, not a runtime pipeline.
 
 pub mod audio;
+pub mod flow;
 pub mod breadth;
 pub mod breakout;
 pub mod brick;

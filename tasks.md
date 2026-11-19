@@ -22,9 +22,13 @@ process channel, then prove it with the elements in demo3d, then content.
    are deleted; tests, `--breach` (wall + ceiling) and `--bot` pass unchanged.
    A third frame (the waterfall sheet) adds no mapper. Remaining: fold the
    per-section material registration into the same record.
-2. **Field flow channel (P0).** A per-chart velocity `vec3` + buoyancy + drag,
-   sampled by shells, fragments and projectiles through the one active set. No
-   new pass. Gate: a wind chart visibly drags the cloth; p95 stays in band.
+2. **Field flow channel (P0) — first slice landed.** `rheo_dzog::flow`
+   (`FlowChart` + `VelocityField`) with priority selection and
+   `advect` (drag toward the medium + buoyancy). Demo `--wind`: a chart at
+   x -3..1 drags the same arrow from x -2.141 to -1.245 (**drift 0.896 m**),
+   exit 0; unit test for the active chart. **Remaining:** apply the flow to the
+   cloth shells and released fragments, and use it as the waterfall's boundary
+   condition.
 3. **Scenic waterfall outside the room (P1).** A water sheet at the outdoor
    terrace, visible through the door, that tests the same materials/physics:
    - surface: a `Shell` sheet with the flow channel as its boundary condition,
