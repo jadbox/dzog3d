@@ -1295,9 +1295,9 @@ projection, not a free label.
   0.0172**, detached bounds `[-2.68, 1.88, 19.20] .. [-1.95, 2.51, 19.22]`
   (0.73 × 0.62 m chip off the 19.5 wall), p95 17.46 ms at 720p; `demo3d
   --wood` records `out/302_demo3d_wood_fracture.mp4` + `out/demo3d_wood.png`,
-  **cannon hits 1, dent 0.0172, pieces 2, debris 1, p95 24.71 ms** at
-  1920×1080, median of 2 runs 24.71/24.78 (wall-filling camera, load ~1.05,
-  SM 2355 MHz). **Remaining:** the debris is a
+  **cannon hits 1, dent 0.0172, pieces 2, debris 1, provenance Inferred,
+  p95 23.61 ms** at 1920×1080 (three runs 23.61/24.71/24.78, median 24.71;
+  wall-filling camera, load ~1.1, SM 2355 MHz). **Remaining:** the debris is a
   released static section at its spall offset, not a falling rigid body; the
   chip is one `UniaxialState` cluster, not a per-fragment simulation.
 

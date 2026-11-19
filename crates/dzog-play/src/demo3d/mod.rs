@@ -1162,15 +1162,13 @@ fn run_wood() -> Result<(), String> {
     });
     let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
     let (room, frame) = scene.prepare_room()?;
-    println!(
-        "demo3d wood sections: {} dynamic pieces",
-        frame
-            .field
-            .dynamic_mesh
-            .as_ref()
-            .map(|mesh| mesh.pieces.len())
-            .unwrap_or(0)
-    );
+    let (pieces, provenance) = frame
+        .field
+        .dynamic_mesh
+        .as_ref()
+        .map(|mesh| (mesh.pieces.len(), mesh.provenance))
+        .unwrap_or((0, rheo_dzog_render::field_scene::SectionProvenance::Inferred));
+    println!("demo3d wood sections: {pieces} dynamic pieces, provenance {provenance:?}");
     renderer.update_with_frame(&queue, &room, &frame.field)?;
     for _ in 0..8 {
         renderer.render(&device, &queue, &view, bench_width, bench_height, &room)?;
