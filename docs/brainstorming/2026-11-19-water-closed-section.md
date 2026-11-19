@@ -174,9 +174,10 @@ cloth settles (0.0005 step); its p95 is 21.48. The aeration density 0.9 lifts th
 chart GI is page-only for water and gust; the field scatter (mist/halos) stays.
 The terrace admission (room_max.z=36 + terrace sector, water-page only) gives
 water A/B **0.24**; p95 19.83/17.84 under load. A ray-aperture guard was
-reverted because the observed hit is the water itself. The side-room far wall was a solid plane; opening the z=24 portal (left/top/
-right panels) admits the terrace and fall. Water A/B **0.54**; the capture shows
-the doorway/pool/mist. p95 24.43/19.85 under load; no idle certification. A per-chart source cache
+reverted because the observed hit is the water itself. The side-room far wall was a solid plane; opening the z=24 portal admits the
+terrace and fall. Disabling the global medium on the page scenes cuts ~5.3 ms:
+water p95 **18.67** (off 15.02), A/B **0.45**; gust **26.38**; load 1.73. No idle
+certification. A per-chart source cache
 is page-scoped; the room keeps all sources (bot GI support 6 px, exit 0). The quiet window is
 blocked by CPU load 3.4+, and the room scene's floor changed under the active
 edit, so the room-refinement A/B is not certifiable yet.

@@ -2193,7 +2193,11 @@ impl Scene {
                 panels
             },
             optics: Some(self.optics.clone()),
-            scatter: Some(self.scatter),
+            scatter: if self.water_page || self.gust_page {
+                None
+            } else {
+                Some(self.scatter)
+            },
             local_scatter: Some(self.local_scatter),
             field_charts: self.field_charts.clone(),
             options: RoomOptions {
