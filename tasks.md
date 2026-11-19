@@ -45,8 +45,15 @@ caustic consumer the water pool uses. The chart lives on the floor receiver
 and carries the green absorption. `--look` close caustic A/B **5,658 px** /
 chroma **2,802**, p95 **41.17 ms**; the bot camera still reads **0 px**
 because that view does not frame the floor receiver. The per-pixel
-`caustic_transport` is no longer the authority. The true displacement is the
-next open slice.
+`caustic_transport` is no longer the authority. The default/bot camera does
+not frame the floor receiver; the close view does.
+
+**True displacement status (2026-11-19).** A per-ray displaced hit was tried
+and produced edge artifacts at the wall/floor joins; it was reverted. The
+next route is a tessellated displaced observed section: subdivide the
+synthetic brick/tile triangles, displace by `room_relief`, rebuild normals and
+the BVH, and keep the lightmap/provenance. That is real geometry, not a normal
+tilt.
 
 **Shadow/fog/glass (2026-11-19).** The filled pyramid shadow was the coarse
 `shadow_field`: capsules thinner than 1.5 cells are now left to the analytic
