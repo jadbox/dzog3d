@@ -233,5 +233,6 @@ per pixel cost **12.5 ms** of the room frame (`--gust` 24.35 → 12.28 with
 `structural_shadows` off) while the field-only image is nearly identical. The
 strongest shadowed light now takes the one ray; the rest keep the field
 stratum and the capsule boundary. The second light's contact shadow moves
-**1.6/255 mean**; water moves **0.11/255**. p95 under load ~3: water **10.70**
-(off 9.08), gust **15.66**. No idle window yet; these are not certified.
+**1.6/255 mean**; water moves **0.11/255**. p95 at load 1.2-3.7: water
+**10.7-11.2** (off 9.0-9.2), gust **15.7-16.4**. No idle window (<0.5) in 10
+minutes of waiting; these are not certified.
