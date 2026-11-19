@@ -15,11 +15,13 @@ active set, one provenance.
 Order is dependency-first: remove the frame duplication, add the missing
 process channel, then prove it with the elements in demo3d, then content.
 
-1. **MatterSection record (P0, enables the rest).** Frame + layer + extent +
-   material in one record; one `matter_mesh` and one `release_support` derive
-   the layer from the frame. Delete the wood/ceiling mesh, support-release and
-   material-registration copies. Gate: tests and matrix unchanged; a third
-   frame (waterfall sheet) adds no new mapper.
+1. **MatterSection frame (P0) — landed.** `MatterFrame` (UV axes/origin/extent,
+   normal axis, plane, push) with `WOOD_FRAME`/`CEIL_FRAME`; one
+   `matter_mesh(shell, material, frame)` and one `release_matter_support`
+   derive the layer from the frame. The wood and ceiling mesh/support copies
+   are deleted; tests, `--breach` (wall + ceiling) and `--bot` pass unchanged.
+   A third frame (the waterfall sheet) adds no mapper. Remaining: fold the
+   per-section material registration into the same record.
 2. **Field flow channel (P0).** A per-chart velocity `vec3` + buoyancy + drag,
    sampled by shells, fragments and projectiles through the one active set. No
    new pass. Gate: a wind chart visibly drags the cloth; p95 stays in band.

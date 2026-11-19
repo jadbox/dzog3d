@@ -40,6 +40,35 @@ pub const WOOD_CENTER: [f32; 3] = [-2.5, 2.4, 19.5];
 /// A ceiling matter patch: the same slab as the wall, framed in XZ.
 pub const CEIL_MIN: [f32; 3] = [-4.0, 4.94, 14.0];
 pub const CEIL_MAX: [f32; 3] = [0.0, 4.94, 16.4];
+
+/// One matter frame: which axes carry the target UV, the support plane and its
+/// normal, and the push a breach uses. The wall and the ceiling are two frames.
+struct MatterFrame {
+    uv_axes: [usize; 2],
+    uv_origin: [f32; 3],
+    uv_extent: [f32; 2],
+    normal_axis: usize,
+    plane: f32,
+    push: [f32; 3],
+}
+
+const WOOD_FRAME: MatterFrame = MatterFrame {
+    uv_axes: [0, 1],
+    uv_origin: WOOD_MIN,
+    uv_extent: [4.0, 2.8],
+    normal_axis: 2,
+    plane: WOOD_MIN[2],
+    push: [0.0, 0.0, 0.6],
+};
+
+const CEIL_FRAME: MatterFrame = MatterFrame {
+    uv_axes: [0, 2],
+    uv_origin: CEIL_MIN,
+    uv_extent: [4.0, 2.4],
+    normal_axis: 1,
+    plane: CEIL_MIN[1],
+    push: [0.0, 0.6, 0.0],
+};
 pub const ARROW_SPEED: f32 = 26.0;
 /// The heavy alt-fire section: more coherent mass, lower speed.
 pub const CANNON_SPEED: f32 = 17.0;
@@ -1293,7 +1322,7 @@ impl Scene {
                 let strain = (2.0 * energy / (youngs * volume)).sqrt().clamp(0.0, 1.0);
                 self.wood
                     .contact_capsule(previous, position, radius, [0.0; 3], strain, dt);
-                release_failed_support(&self.wood, &mut self.projections.support, position, radius);
+                release_matter_support(&mut self.projections.support, &WOOD_FRAME, position, radius);
                 if heavy {
                     self.cannon_hits += 1;
                 } else {
@@ -1323,7 +1352,7 @@ impl Scene {
                     .contact_capsule(previous, position, radius, [0.0; 3], strain, dt);
                 self.ceiling
                     .breach(previous, position, radius, [0.0, 0.6, 0.0]);
-                release_ceiling_support(&mut self.projections.support, position, radius);
+                release_matter_support(&mut self.projections.support, &CEIL_FRAME, position, radius);
                 self.ceiling_hits += 1;
             }
             if heavy {
@@ -1943,23 +1972,29 @@ fn ceiling_shell() -> Shell {
 impl Scene {
     /// The wood's section pieces: one `DynamicPiece` per intact component,
     /// with the target's UV frame and the one synthetic material.
-    fn wood_mesh(
+    fn matter_mesh(
         &self,
+        shell: &Shell,
         material_index: usize,
+        frame: &MatterFrame,
+        falls: &[WoodFall],
     ) -> Vec<rheo_dzog_render::field_scene::DynamicPiece> {
         let extent = [
-            (WOOD_MAX[0] - WOOD_MIN[0]).max(1.0e-6),
-            (WOOD_MAX[1] - WOOD_MIN[1]).max(1.0e-6),
+            (frame.uv_origin[0] - frame.uv_origin[0]).max(1.0e-6),
+            frame.uv_extent[1].max(1.0e-6),
         ];
-        self.wood
+        shell
             .piece_tris_keyed()
             .into_iter()
             .filter_map(|(key, triangles, (bounds_min, bounds_max))| {
                 if triangles.is_empty() {
                     return None;
                 }
-                let fall = self.wood_falls.iter().find(|fall| fall.key == key);
-                let offset = fall.map(|fall| fall.offset).unwrap_or([0.0; 3]);
+                let offset = falls
+                    .iter()
+                    .find(|fall| fall.key == key)
+                    .map(|fall| fall.offset)
+                    .unwrap_or([0.0; 3]);
                 let mut emitted = Vec::with_capacity(triangles.len());
                 for p in triangles {
                     let p = [
@@ -1977,8 +2012,8 @@ impl Scene {
                     let length = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1.0e-9);
                     let uv = p.map(|point| {
                         [
-                            (point[0] - WOOD_MIN[0]) / extent[0],
-                            (point[1] - WOOD_MIN[1]) / extent[1],
+                            (point[frame.uv_axes[0]] - frame.uv_origin[frame.uv_axes[0]]) / extent[0],
+                            (point[frame.uv_axes[1]] - frame.uv_origin[frame.uv_axes[1]]) / extent[1],
                         ]
                     });
                     emitted.push(rheo_dzog_render::room::ObservedTriangle {
@@ -1992,9 +2027,9 @@ impl Scene {
                             -2.0 - material_index as f32,
                         ],
                         albedo: [
-                            self.wood.material.albedo[0],
-                            self.wood.material.albedo[1],
-                            self.wood.material.albedo[2],
+                            shell.material.albedo[0],
+                            shell.material.albedo[1],
+                            shell.material.albedo[2],
                             0.0,
                         ],
                         uv0: [0.0, 0.0, uv[0][0], uv[0][1]],
@@ -2015,152 +2050,56 @@ impl Scene {
                         bounds_max[1] + offset[1],
                         bounds_max[2] + offset[2],
                     ],
-                    generation: self.wood.failed_links() as u64,
+                    generation: shell.failed_links() as u64,
                 })
             })
             .collect()
+    }
+    fn wood_mesh(&self, material_index: usize) -> Vec<rheo_dzog_render::field_scene::DynamicPiece> {
+        self.matter_mesh(&self.wood, material_index, &WOOD_FRAME, &self.wood_falls)
     }
 
-    fn ceiling_mesh(
-        &self,
-        material_index: usize,
-    ) -> Vec<rheo_dzog_render::field_scene::DynamicPiece> {
-        let extent = [
-            (CEIL_MAX[0] - CEIL_MIN[0]).max(1.0e-6),
-            (CEIL_MAX[2] - CEIL_MIN[2]).max(1.0e-6),
-        ];
-        self.ceiling
-            .piece_tris_keyed()
-            .into_iter()
-            .filter_map(|(key, triangles, (bounds_min, bounds_max))| {
-                if triangles.is_empty() {
-                    return None;
-                }
-                let fall: Option<&WoodFall> = None;
-                let offset = fall.map(|fall| fall.offset).unwrap_or([0.0; 3]);
-                let mut emitted = Vec::with_capacity(triangles.len());
-                for p in triangles {
-                    let p = [
-                        [p[0][0] + offset[0], p[0][1] + offset[1], p[0][2] + offset[2]],
-                        [p[1][0] + offset[0], p[1][1] + offset[1], p[1][2] + offset[2]],
-                        [p[2][0] + offset[0], p[2][1] + offset[1], p[2][2] + offset[2]],
-                    ];
-                    let e1 = [p[1][0] - p[0][0], p[1][1] - p[0][1], p[1][2] - p[0][2]];
-                    let e2 = [p[2][0] - p[0][0], p[2][1] - p[0][1], p[2][2] - p[0][2]];
-                    let n = [
-                        e1[1] * e2[2] - e1[2] * e2[1],
-                        e1[2] * e2[0] - e1[0] * e2[2],
-                        e1[0] * e2[1] - e1[1] * e2[0],
-                    ];
-                    let length = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1.0e-9);
-                    let uv = p.map(|point| {
-                        [
-                            (point[0] - CEIL_MIN[0]) / extent[0],
-                            (point[2] - CEIL_MIN[2]) / extent[1],
-                        ]
-                    });
-                    emitted.push(rheo_dzog_render::room::ObservedTriangle {
-                        p0: [p[0][0], p[0][1], p[0][2], 0.0],
-                        p1: [p[1][0], p[1][1], p[1][2], 0.0],
-                        p2: [p[2][0], p[2][1], p[2][2], -1.0],
-                        normal: [
-                            n[0] / length,
-                            n[1] / length,
-                            n[2] / length,
-                            -2.0 - material_index as f32,
-                        ],
-                        albedo: [
-                            self.ceiling.material.albedo[0],
-                            self.ceiling.material.albedo[1],
-                            self.ceiling.material.albedo[2],
-                            0.0,
-                        ],
-                        uv0: [0.0, 0.0, uv[0][0], uv[0][1]],
-                        uv1: [0.0, 0.0, uv[1][0], uv[1][1]],
-                        uv2: [0.0, 0.0, uv[2][0], uv[2][1]],
-                        corner_normals: [[0.0; 4]; 3],
-                    });
-                }
-                Some(rheo_dzog_render::field_scene::DynamicPiece {
-                    triangles: emitted,
-                    bounds_min: [
-                        bounds_min[0] + offset[0],
-                        bounds_min[1] + offset[1],
-                        bounds_min[2] + offset[2],
-                    ],
-                    bounds_max: [
-                        bounds_max[0] + offset[0],
-                        bounds_max[1] + offset[1],
-                        bounds_max[2] + offset[2],
-                    ],
-                    generation: self.ceiling.failed_links() as u64,
-                })
-            })
-            .collect()
+    fn ceiling_mesh(&self, material_index: usize) -> Vec<rheo_dzog_render::field_scene::DynamicPiece> {
+        self.matter_mesh(&self.ceiling, material_index, &CEIL_FRAME, &[])
     }
+
+
+
 }
 
 /// The ceiling's support layer opens over the contact footprint, exactly like
 /// the wall's: the hole is the section's body, not a cell.
-fn release_ceiling_support(support: &mut FieldSupport, point: [f32; 3], radius: f32) {
+
+
+/// Open the one support over a matter section's contact footprint. The layer
+/// and the footprint axes come from the frame; wall and ceiling share this.
+fn release_matter_support(
+    support: &mut FieldSupport,
+    frame: &MatterFrame,
+    point: [f32; 3],
+    radius: f32,
+) {
     let cell = 0.2;
-    let layer = ((CEIL_MIN[1] - ROOM_MIN[1]) / cell).floor() as isize;
+    let layer = ((frame.plane - ROOM_MIN[frame.normal_axis]) / cell).floor() as isize;
     let reach = radius + 0.1;
-    let x0 = ((point[0] - reach - ROOM_MIN[0]) / cell).floor() as isize;
-    let x1 = ((point[0] + reach - ROOM_MIN[0]) / cell).ceil() as isize;
-    let z0 = ((point[2] - reach - ROOM_MIN[2]) / cell).floor() as isize;
-    let z1 = ((point[2] + reach - ROOM_MIN[2]) / cell).ceil() as isize;
-    for y in [layer - 1, layer] {
-        for z in z0..=z1 {
-            for x in x0..=x1 {
-                support.set_blocked(
-                    [x.max(0) as usize, y.max(0) as usize, z.max(0) as usize],
-                    false,
-                );
+    let axes: Vec<usize> = (0..3).filter(|axis| *axis != frame.normal_axis).collect();
+    let lo = |axis: usize| ((point[axis] - reach - ROOM_MIN[axis]) / cell).floor() as isize;
+    let hi = |axis: usize| ((point[axis] + reach - ROOM_MIN[axis]) / cell).ceil() as isize;
+    let (a, b) = (axes[0], axes[1]);
+    for layer_offset in [layer - 1, layer] {
+        for second in lo(b)..=hi(b) {
+            for first in lo(a)..=hi(a) {
+                let mut cell_index = [0usize; 3];
+                cell_index[frame.normal_axis] = layer_offset.max(0) as usize;
+                cell_index[a] = first.max(0) as usize;
+                cell_index[b] = second.max(0) as usize;
+                support.set_blocked(cell_index, false);
             }
         }
     }
 }
 
-fn release_failed_support(shell: &Shell, support: &mut FieldSupport, point: [f32; 3], radius: f32) {
-    let cell = 0.2;
-    let layer = ((WOOD_MIN[2] - ROOM_MIN[2]) / cell).floor() as isize;
-    // The breach is the section's footprint: every support cell within the
-    // contact radius opens, so the projectile passes the hole it made.
-    let reach = radius + 0.1;
-    let x0 = ((point[0] - reach - ROOM_MIN[0]) / cell).floor() as isize;
-    let x1 = ((point[0] + reach - ROOM_MIN[0]) / cell).ceil() as isize;
-    let y0 = ((point[1] - reach - ROOM_MIN[1]) / cell).floor() as isize;
-    let y1 = ((point[1] + reach - ROOM_MIN[1]) / cell).ceil() as isize;
-    for y in y0..=y1 {
-        for x in x0..=x1 {
-            for dz in 0..=1 {
-                support.set_blocked(
-                    [x.max(0) as usize, y.max(0) as usize, (layer + dz).max(0) as usize],
-                    false,
-                );
-            }
-        }
-    }
-    for link in &shell.links {
-        if !link.failed || link.kind != rheo_dzog::shell::LinkKind::Structural {
-            continue;
-        }
-        let a = shell.positions[link.a];
-        let b = shell.positions[link.b];
-        let anchor = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5, WOOD_MIN[2]];
-        let x = ((anchor[0] - ROOM_MIN[0]) / cell).floor() as isize;
-        let y = ((anchor[1] - ROOM_MIN[1]) / cell).floor() as isize;
-        for dx in 0..2 {
-            for dy in 0..2 {
-                support.set_blocked(
-                    [(x + dx).max(0) as usize, (y + dy).max(0) as usize, layer.max(0) as usize],
-                    false,
-                );
-            }
-        }
-    }
-}
+
 
 fn panels() -> [Panel; 4] {
     let brick = [0.42, 0.24, 0.16];
