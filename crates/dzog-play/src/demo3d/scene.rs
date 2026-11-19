@@ -792,11 +792,19 @@ impl Scene {
                 continue;
             }
             let (min, max) = self.wood.piece_bounds(component);
+            let mut center = [0.0f32; 3];
+            for &index in component {
+                for axis in 0..3 {
+                    center[axis] += self.wood.positions[index][axis]
+                        / component.len().max(1) as f32;
+                }
+            }
             // The spall leaves the wall toward the room.
             self.wood_falls.push(WoodFall {
                 key,
                 min,
                 max,
+                center,
                 offset: [0.0, -0.05, -0.25],
                 velocity: [0.0; 3],
             });
@@ -815,47 +823,30 @@ impl Scene {
             for axis in 0..3 {
                 fall.offset[axis] += fall.velocity[axis] * dt;
             }
-            let Some(component) = released
-                .iter()
-                .find(|component| component.iter().copied().min() == Some(fall.key))
-            else {
-                continue;
-            };
-            // Contact is the one support, not a private floor constant: the
-            // lowest sample inside a blocked cell is lifted to that cell's top
-            // face and the velocity dies there.
-            let mut lowest = f32::INFINITY;
-            let mut lowest_cell = None;
-            for &index in component {
-                let point = self.wood.positions[index];
-                let world = [
-                    point[0] + fall.offset[0],
-                    point[1] + fall.offset[1],
-                    point[2] + fall.offset[2],
-                ];
-                let cell_index = [
-                    ((world[0] - support.origin[0]) / cell).floor() as i32,
-                    ((world[1] - support.origin[1]) / cell).floor() as i32,
-                    ((world[2] - support.origin[2]) / cell).floor() as i32,
-                ];
-                if cell_index.iter().any(|value| *value < 0)
-                    || cell_index[0] as usize >= support.dims[0]
-                    || cell_index[1] as usize >= support.dims[1]
-                    || cell_index[2] as usize >= support.dims[2]
-                {
-                    continue;
-                }
-                if support.blocked(cell_index) && world[1] < lowest {
-                    lowest = world[1];
-                    lowest_cell = Some(cell_index);
-                }
-            }
-            if let Some(cell_index) = lowest_cell {
+            // The component is a projection of its centroid: the one support
+            // answers whether the center is inside a blocked cell, and the
+            // offset is lifted to that cell's free face.
+            let center = [
+                fall.center[0] + fall.offset[0],
+                fall.center[1] + fall.offset[1],
+                fall.center[2] + fall.offset[2],
+            ];
+            let cell_index = [
+                ((center[0] - support.origin[0]) / cell).floor() as i32,
+                ((center[1] - support.origin[1]) / cell).floor() as i32,
+                ((center[2] - support.origin[2]) / cell).floor() as i32,
+            ];
+            if !cell_index.iter().any(|value| *value < 0)
+                && (cell_index[0] as usize) < support.dims[0]
+                && (cell_index[1] as usize) < support.dims[1]
+                && (cell_index[2] as usize) < support.dims[2]
+                && support.blocked(cell_index)
+            {
                 let top = support.origin[1]
                     + (cell_index[1] as f32 + 1.0) * cell
                     + cell * 1.0e-3;
-                if lowest < top {
-                    fall.offset[1] += top - lowest;
+                if center[1] < top {
+                    fall.offset[1] += top - center[1];
                     fall.velocity[1] = 0.0;
                 }
             }
@@ -863,10 +854,7 @@ impl Scene {
             // block the floor cells (the probe records that), so the vertical
             // stop is the room plane; the blocked-cell query above still
             // handles the wall.
-            let mut low = f32::INFINITY;
-            for &index in component {
-                low = low.min(self.wood.positions[index][1] + fall.offset[1]);
-            }
+            let low = fall.min[1] + fall.offset[1];
             let room_floor = ROOM_MIN[1] + 0.15;
             if low < room_floor {
                 fall.offset[1] += room_floor - low;
@@ -1782,6 +1770,8 @@ struct WoodFall {
     key: usize,
     min: [f32; 3],
     max: [f32; 3],
+    /// The component's centroid at release: the projection point.
+    center: [f32; 3],
     offset: [f32; 3],
     velocity: [f32; 3],
 }
