@@ -1435,10 +1435,12 @@ stalls (5).
   `emissive_mesh_splits_disjoint_regions_of_one_material`, and the capsule
   equivalence / below-floor cases. Demo lights stay 16; `scale32` 32;
   145 renderer / 209 engine tests; `--audit` p95 **17.89 ms** at 720p, `--bot`
-  prov mismatch 0. **Remaining:** the current table is welded from published
-  corners by exact position, so a producer that itself emits a 1-ULP seam
-  still splits at the table; sections that publish their own indices will
-  remove that last producer-side step.
+  prov mismatch 0. **Closed (producer-published):** the scene producer emits
+  `LevelTriangle.vertices` per primitive and `FieldComplex` carries those ids
+  through page assembly into `ObservedGeometry.vertex_indices`; the emissive
+  join no longer welds inside the complex. The exact-corner path remains only
+  as a labelled fallback for producers that publish positions alone (the q2
+  loader). 147 renderer tests.
 - **Breakout trail and ball shadow.** The ball's trail was a row of
   sub-pixel emissive spheres, which rendered as blocky white squares, and the
   emissive trail/ball cast opaque capsule shadows. The trail is now **one
