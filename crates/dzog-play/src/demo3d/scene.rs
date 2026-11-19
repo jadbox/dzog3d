@@ -154,7 +154,10 @@ pub struct Scene {
     pub wood_hits: u32,
     pub cannon_hits: u32,
     wood: Shell,
+    ceiling: Shell,
     wood_falls: Vec<WoodFall>,
+    ceiling_material: usize,
+    ceiling_hits: u32,
     pub wood_material: usize,
     pub cloth_hits: u32,
     pub stuck_arrows: u32,
@@ -720,7 +723,10 @@ impl Scene {
             wood_hits: 0,
             cannon_hits: 0,
             wood: wood_shell(),
+            ceiling: ceiling_shell(),
             wood_falls: Vec::new(),
+            ceiling_material: usize::MAX,
+            ceiling_hits: 0,
             wood_material: usize::MAX,
             cloth_hits: 0,
             stuck_arrows: 0,
@@ -1480,6 +1486,18 @@ impl Scene {
                 metallic: 0.0,
                 roughness: 0.0,
             });
+            self.ceiling_material = complex.push_synthetic_material(SyntheticMaterial {
+                base: [0.62, 0.60, 0.56],
+                accent: [0.5, 0.5, 0.5],
+                kind: 2,
+                bullseye: 0.0,
+                transmission: 0.0,
+                ior: 1.0,
+                density: 0.0,
+                absorption: [0.0; 3],
+                metallic: 0.0,
+                roughness: 0.0,
+            });
             self.debris_material = complex.push_synthetic_material(SyntheticMaterial {
                 base: [albedo[0] * 0.55, albedo[1] * 0.55, albedo[2] * 0.55],
                 accent: [0.4, 0.05, 0.04],
@@ -1502,6 +1520,11 @@ impl Scene {
             Vec::new()
         } else {
             self.wood_mesh(self.wood_material)
+        };
+        let ceiling_mesh = if self.ceiling_material == usize::MAX {
+            Vec::new()
+        } else {
+            self.ceiling_mesh(self.ceiling_material)
         };
         let complex = self.complex.as_mut().expect("complex");
         if let Some(views) = &self.views {
@@ -1542,6 +1565,7 @@ impl Scene {
         let mut pieces = cloth_mesh.map(|(pieces, ..)| pieces).unwrap_or_default();
         if self.wood_material != usize::MAX {
             pieces.extend(wood_mesh);
+            pieces.extend(ceiling_mesh);
         }
         if !pieces.is_empty() {
             level_frame.field.set_dynamic_pieces(pieces)?;
@@ -1950,6 +1974,84 @@ impl Scene {
                         bounds_max[2] + offset[2],
                     ],
                     generation: self.wood.failed_links() as u64,
+                })
+            })
+            .collect()
+    }
+
+    fn ceiling_mesh(
+        &self,
+        material_index: usize,
+    ) -> Vec<rheo_dzog_render::field_scene::DynamicPiece> {
+        let extent = [
+            (CEIL_MAX[0] - CEIL_MIN[0]).max(1.0e-6),
+            (CEIL_MAX[2] - CEIL_MIN[2]).max(1.0e-6),
+        ];
+        self.ceiling
+            .piece_tris_keyed()
+            .into_iter()
+            .filter_map(|(key, triangles, (bounds_min, bounds_max))| {
+                if triangles.is_empty() {
+                    return None;
+                }
+                let fall: Option<&WoodFall> = None;
+                let offset = fall.map(|fall| fall.offset).unwrap_or([0.0; 3]);
+                let mut emitted = Vec::with_capacity(triangles.len());
+                for p in triangles {
+                    let p = [
+                        [p[0][0] + offset[0], p[0][1] + offset[1], p[0][2] + offset[2]],
+                        [p[1][0] + offset[0], p[1][1] + offset[1], p[1][2] + offset[2]],
+                        [p[2][0] + offset[0], p[2][1] + offset[1], p[2][2] + offset[2]],
+                    ];
+                    let e1 = [p[1][0] - p[0][0], p[1][1] - p[0][1], p[1][2] - p[0][2]];
+                    let e2 = [p[2][0] - p[0][0], p[2][1] - p[0][1], p[2][2] - p[0][2]];
+                    let n = [
+                        e1[1] * e2[2] - e1[2] * e2[1],
+                        e1[2] * e2[0] - e1[0] * e2[2],
+                        e1[0] * e2[1] - e1[1] * e2[0],
+                    ];
+                    let length = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1.0e-9);
+                    let uv = p.map(|point| {
+                        [
+                            (point[0] - CEIL_MIN[0]) / extent[0],
+                            (point[2] - CEIL_MIN[2]) / extent[1],
+                        ]
+                    });
+                    emitted.push(rheo_dzog_render::room::ObservedTriangle {
+                        p0: [p[0][0], p[0][1], p[0][2], 0.0],
+                        p1: [p[1][0], p[1][1], p[1][2], 0.0],
+                        p2: [p[2][0], p[2][1], p[2][2], -1.0],
+                        normal: [
+                            n[0] / length,
+                            n[1] / length,
+                            n[2] / length,
+                            -2.0 - material_index as f32,
+                        ],
+                        albedo: [
+                            self.ceiling.material.albedo[0],
+                            self.ceiling.material.albedo[1],
+                            self.ceiling.material.albedo[2],
+                            0.0,
+                        ],
+                        uv0: [0.0, 0.0, uv[0][0], uv[0][1]],
+                        uv1: [0.0, 0.0, uv[1][0], uv[1][1]],
+                        uv2: [0.0, 0.0, uv[2][0], uv[2][1]],
+                        corner_normals: [[0.0; 4]; 3],
+                    });
+                }
+                Some(rheo_dzog_render::field_scene::DynamicPiece {
+                    triangles: emitted,
+                    bounds_min: [
+                        bounds_min[0] + offset[0],
+                        bounds_min[1] + offset[1],
+                        bounds_min[2] + offset[2],
+                    ],
+                    bounds_max: [
+                        bounds_max[0] + offset[0],
+                        bounds_max[1] + offset[1],
+                        bounds_max[2] + offset[2],
+                    ],
+                    generation: self.ceiling.failed_links() as u64,
                 })
             })
             .collect()
