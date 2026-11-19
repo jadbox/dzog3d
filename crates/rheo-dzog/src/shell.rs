@@ -677,6 +677,15 @@ impl Shell {
     /// cell rather than stopping at the last intact cell. Fully detached faces
     /// remain the fragment set and are published separately.
     pub fn piece_tris(&self) -> Vec<(Vec<[[f32; 3]; 3]>, ([f32; 3], [f32; 3]))> {
+        self.piece_tris_keyed()
+            .into_iter()
+            .map(|(_, triangles, bounds)| (triangles, bounds))
+            .collect()
+    }
+
+    /// `piece_tris` with each piece's component key (its lowest sample index),
+    /// so a consumer can bind state to a piece without matching bounds.
+    pub fn piece_tris_keyed(&self) -> Vec<(usize, Vec<[[f32; 3]; 3]>, ([f32; 3], [f32; 3]))> {
         let components = self.components();
         let mut label = vec![usize::MAX; self.positions.len()];
         for (index, component) in components.iter().enumerate() {
@@ -712,7 +721,12 @@ impl Shell {
         });
         pieces
             .into_iter()
-            .filter(|(triangles, _)| !triangles.is_empty())
+            .enumerate()
+            .filter(|(_, (triangles, _))| !triangles.is_empty())
+            .map(|(index, (triangles, bounds))| {
+                let key = components[index].iter().copied().min().unwrap_or(index);
+                (key, triangles, bounds)
+            })
             .collect()
     }
 

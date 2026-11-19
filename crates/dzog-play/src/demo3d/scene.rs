@@ -150,6 +150,7 @@ pub struct Scene {
     pub wood_hits: u32,
     pub cannon_hits: u32,
     wood: Shell,
+    wood_falls: Vec<WoodFall>,
     pub wood_material: usize,
     pub cloth_hits: u32,
     pub stuck_arrows: u32,
@@ -707,6 +708,7 @@ impl Scene {
             wood_hits: 0,
             cannon_hits: 0,
             wood: wood_shell(),
+            wood_falls: Vec::new(),
             wood_material: usize::MAX,
             cloth_hits: 0,
             stuck_arrows: 0,
@@ -772,34 +774,60 @@ impl Scene {
             .count()
     }
 
-    /// Bounds of the components that no longer reach the slab's frame.
-    pub fn debris_bounds(&self) -> Option<([f32; 3], [f32; 3])> {
-        let mut bounds: Option<([f32; 3], [f32; 3])> = None;
-        for component in self.wood.components() {
-            let held = component.iter().any(|&index| {
-                let row = index / self.wood.cols;
-                let column = index % self.wood.cols;
-                row == 0
-                    || row + 1 == self.wood.rows
-                    || column == 0
-                    || column + 1 == self.wood.cols
-            });
-            if held {
+    /// Step each released component as one rigid translation. The shell is
+    /// still clamped (the wall is the boundary); the piece's motion is its
+    /// component offset, not free-vertex integration, which diverged.
+    fn step_wood(&mut self, dt: f32) {
+        if dt <= 0.0 {
+            return;
+        }
+        for component in self.wood.released_components() {
+            let key = component.iter().copied().min().unwrap_or(usize::MAX);
+            if self.wood_falls.iter().any(|fall| fall.key == key) {
                 continue;
             }
-            let (min, max) = self.wood.piece_bounds(&component);
-            bounds = Some(match bounds {
-                None => (min, max),
-                Some((mut lo, mut hi)) => {
-                    for axis in 0..3 {
-                        lo[axis] = lo[axis].min(min[axis]);
-                        hi[axis] = hi[axis].max(max[axis]);
-                    }
-                    (lo, hi)
-                }
+            let (min, _) = self.wood.piece_bounds(&component);
+            // The spall leaves the wall toward the room.
+            self.wood_falls.push(WoodFall {
+                key,
+                min,
+                offset: [0.0, -0.05, -0.25],
+                velocity: [0.0; 3],
             });
         }
-        bounds
+        for fall in &mut self.wood_falls {
+            fall.velocity[1] += self.projections.gravity[1] * dt;
+            for axis in 0..3 {
+                fall.offset[axis] += fall.velocity[axis] * dt;
+            }
+            let floor = DEBRIS_FLOOR - fall.min[1];
+            if fall.offset[1] < floor {
+                fall.offset[1] = floor;
+                fall.velocity[1] = 0.0;
+            }
+        }
+    }
+
+    /// Bounds of the released pieces, in their current translation.
+    pub fn debris_bounds(&self) -> Option<([f32; 3], [f32; 3])> {
+        if self.wood_material == usize::MAX {
+            return None;
+        }
+        self.wood_mesh(self.wood_material)
+            .into_iter()
+            .filter(|piece| piece.bounds_min[2] < WOOD_MIN[2] - 0.1)
+            .fold(None, |acc, piece| {
+                Some(match acc {
+                    None => (piece.bounds_min, piece.bounds_max),
+                    Some((mut min, mut max)) => {
+                        for axis in 0..3 {
+                            min[axis] = min[axis].min(piece.bounds_min[axis]);
+                            max[axis] = max[axis].max(piece.bounds_max[axis]);
+                        }
+                        (min, max)
+                    }
+                })
+            })
     }
 
     /// The heavy section's presentation radius, for the report.
@@ -1011,6 +1039,7 @@ impl Scene {
             self.wood.release_detached_components();
             self.wood
                 .step_on_support(dt, self.projections.gravity, &self.projections.support);
+            self.step_wood(dt);
             return Ok(());
         };
         let previous = flying.position;
@@ -1148,6 +1177,7 @@ impl Scene {
             stopped = true;
         }
         self.flying = if stopped { None } else { Some(flying) };
+        self.step_wood(dt);
         Ok(())
     }
 
@@ -1667,6 +1697,18 @@ fn wood_section() -> MaterialSection {
     }
 }
 
+/// A released wood component's rigid translation: one offset and velocity for
+/// the whole component, stepped by the one clock. The shell keeps the samples
+/// at rest (clamped), and the offset is applied when the piece is published.
+const DEBRIS_FLOOR: f32 = 0.15;
+
+struct WoodFall {
+    key: usize,
+    min: [f32; 3],
+    offset: [f32; 3],
+    velocity: [f32; 3],
+}
+
 /// The wood is a clamped thick shell: the same quadrature, links, damage and
 /// cut-consistent faces as the cloth, held at its frame by the wall boundary.
 fn wood_shell() -> Shell {
@@ -1697,14 +1739,21 @@ impl Scene {
             (WOOD_MAX[1] - WOOD_MIN[1]).max(1.0e-6),
         ];
         self.wood
-            .piece_tris()
+            .piece_tris_keyed()
             .into_iter()
-            .filter_map(|(triangles, (bounds_min, bounds_max))| {
+            .filter_map(|(key, triangles, (bounds_min, bounds_max))| {
                 if triangles.is_empty() {
                     return None;
                 }
+                let fall = self.wood_falls.iter().find(|fall| fall.key == key);
+                let offset = fall.map(|fall| fall.offset).unwrap_or([0.0; 3]);
                 let mut emitted = Vec::with_capacity(triangles.len());
                 for p in triangles {
+                    let p = [
+                        [p[0][0] + offset[0], p[0][1] + offset[1], p[0][2] + offset[2]],
+                        [p[1][0] + offset[0], p[1][1] + offset[1], p[1][2] + offset[2]],
+                        [p[2][0] + offset[0], p[2][1] + offset[1], p[2][2] + offset[2]],
+                    ];
                     let e1 = [p[1][0] - p[0][0], p[1][1] - p[0][1], p[1][2] - p[0][2]];
                     let e2 = [p[2][0] - p[0][0], p[2][1] - p[0][1], p[2][2] - p[0][2]];
                     let n = [
@@ -1743,8 +1792,16 @@ impl Scene {
                 }
                 Some(rheo_dzog_render::field_scene::DynamicPiece {
                     triangles: emitted,
-                    bounds_min,
-                    bounds_max,
+                    bounds_min: [
+                        bounds_min[0] + offset[0],
+                        bounds_min[1] + offset[1],
+                        bounds_min[2] + offset[2],
+                    ],
+                    bounds_max: [
+                        bounds_max[0] + offset[0],
+                        bounds_max[1] + offset[1],
+                        bounds_max[2] + offset[2],
+                    ],
                     generation: self.wood.failed_links() as u64,
                 })
             })
@@ -1985,5 +2042,10 @@ mod matter_tests {
         assert!(scene.wood_debris() > 0, "the wood did not tear");
         scene.prepare_room().expect("frame");
         assert!(scene.wood_pieces() >= 1, "the wood published no piece");
+        let (min, _) = scene.debris_bounds().expect("a released piece");
+        assert!(
+            min[1] < 2.0,
+            "the released piece stayed in the wall: {min:?}"
+        );
     }
 }
