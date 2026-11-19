@@ -2451,7 +2451,13 @@ fn dynamic_sections(
     mesh: &crate::field_scene::DynamicMesh,
     cache: &mut Option<DynamicTopology>,
     changed: &[bool],
-) -> (Vec<ObservedTriangle>, Vec<ObservedNode>, Vec<u32>, bool) {
+) -> (
+    Vec<ObservedTriangle>,
+    Vec<ObservedNode>,
+    Vec<u32>,
+    Vec<(usize, usize)>,
+    bool,
+) {
     let mut triangles = Vec::new();
     let mut counts = Vec::with_capacity(mesh.pieces.len());
     let mut keys = Vec::with_capacity(mesh.pieces.len());
@@ -2532,6 +2538,7 @@ fn dynamic_sections(
         ordered,
         topology.nodes.clone(),
         topology.roots.clone(),
+        topology.piece_nodes.clone(),
         reuse,
     )
 }
@@ -2716,7 +2723,7 @@ mod dynamic_cap_tests {
         ] {
             let mut cache = None;
             let changed = vec![true; sizes.len()];
-            let (_, nodes, roots, _) = dynamic_sections(&mesh(&sizes), &mut cache, &changed);
+            let (_, nodes, roots, _, _) = dynamic_sections(&mesh(&sizes), &mut cache, &changed);
             assert!(
                 nodes.len() <= MAX_DYNAMIC_NODES,
                 "{} nodes for {} pieces {:?}",
@@ -2740,7 +2747,7 @@ mod dynamic_cap_tests {
         let mut cache = None;
         let sizes = vec![1usize; 200];
         let changed = vec![true; sizes.len()];
-        let (_, nodes, roots, _) = dynamic_sections(&mesh(&sizes), &mut cache, &changed);
+        let (_, nodes, roots, _, _) = dynamic_sections(&mesh(&sizes), &mut cache, &changed);
         assert_eq!(roots.len(), 200, "{} roots for 200 pieces", roots.len());
         assert!(nodes.len() <= MAX_DYNAMIC_NODES);
     }
@@ -6337,7 +6344,7 @@ impl RoomRenderer {
                             piece_reused += 1;
                         }
                     }
-                    let (ordered, nodes, roots, topology_reused) =
+                    let (ordered, nodes, roots, piece_nodes, topology_reused) =
                         dynamic_sections(mesh, &mut self.dynamic_topology, &changed);
                     if topology_reused {
                         self.dynamic_piece_refits += piece_refits;
@@ -6365,16 +6372,47 @@ impl RoomRenderer {
                             mesh.pieces.len()
                         ));
                     }
-                    queue.write_buffer(
-                        &self.observed_tris,
-                        (DYNAMIC_TRI_BASE * std::mem::size_of::<ObservedTriangle>()) as u64,
-                        bytemuck::cast_slice(ordered.as_slice()),
-                    );
-                    queue.write_buffer(
-                        &self.observed_nodes,
-                        (DYNAMIC_NODE_BASE * std::mem::size_of::<ObservedNode>()) as u64,
-                        bytemuck::cast_slice(nodes.as_slice()),
-                    );
+                    if topology_reused {
+                        // Only the changed pieces' ranges upload. The static
+                        // wall is neither refit nor rewritten while the cloth
+                        // ripples; its triangle and node ranges are stable.
+                        let mut start = 0usize;
+                        for (index, piece) in mesh.pieces.iter().enumerate() {
+                            let end = start + piece.triangles.len();
+                            if changed.get(index).copied().unwrap_or(true) {
+                                queue.write_buffer(
+                                    &self.observed_tris,
+                                    ((DYNAMIC_TRI_BASE + start)
+                                        * std::mem::size_of::<ObservedTriangle>())
+                                        as u64,
+                                    bytemuck::cast_slice(&ordered[start..end]),
+                                );
+                                if let Some((node_start, node_end)) = piece_nodes.get(index) {
+                                    queue.write_buffer(
+                                        &self.observed_nodes,
+                                        ((DYNAMIC_NODE_BASE + *node_start)
+                                            * std::mem::size_of::<ObservedNode>())
+                                            as u64,
+                                        bytemuck::cast_slice(
+                                            &nodes[*node_start..*node_end],
+                                        ),
+                                    );
+                                }
+                            }
+                            start = end;
+                        }
+                    } else {
+                        queue.write_buffer(
+                            &self.observed_tris,
+                            (DYNAMIC_TRI_BASE * std::mem::size_of::<ObservedTriangle>()) as u64,
+                            bytemuck::cast_slice(ordered.as_slice()),
+                        );
+                        queue.write_buffer(
+                            &self.observed_nodes,
+                            (DYNAMIC_NODE_BASE * std::mem::size_of::<ObservedNode>()) as u64,
+                            bytemuck::cast_slice(nodes.as_slice()),
+                        );
+                    }
                     self.dynamic_mesh_triangles = triangles;
                     self.dynamic_mesh_roots = roots;
                     self.dynamic_mesh_pieces = mesh.pieces.len();
@@ -6572,6 +6610,11 @@ impl RoomRenderer {
                 break;
             }
             let chart = &scene.field_charts[index];
+            // The page scenes cost-cut the room chart sources; the page chart
+            // (sun bit) carries the terrace mist. The room keeps every source.
+            if scene.options.chart_gi_page_only && chart.sources & 0x8000_0000 == 0 {
+                continue;
+            }
             let mut h = 1469598103934665603u64;
             for value in chart.min.iter().chain(chart.max.iter()) {
                 hash_f32(&mut h, *value);

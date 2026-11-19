@@ -68,10 +68,12 @@ Tests: **221 + 11 + 1 engine, 148 renderer, 6 dzog-play** green.
    - settle: update 3.83 ms, render 67.61 ms, pieces +350/364 (tears rebuild
      the topology; every node refits);
    - idle after: update 3.68 ms, render 59.85 ms, mesh refits +0, pieces +0/0.
-   The static wall's piece is reused while the cloth moves; the **whole dynamic
-   buffer still uploads**, and a topology change refits all nodes. The update
-   is 2–4 ms; the render is the cost. `--bot` full quality exit 0, provenance
-   31 px.
+   The static wall's piece is reused while the cloth moves; **per-piece upload
+   is now split** for a reused topology: only the changed piece's triangle and
+   node ranges are written (idle 0; ripple 30 mesh refits, 30/60 pieces, wall
+   skipped). A topology change (a tear) still rebuilds and rewrites all pieces.
+   The update is 2–4 ms; the render remains 36.9–65.7 ms. `--bot` full quality
+   exit 0, provenance 31 px.
 
 
 1. **Tenure — landed.** `Shell::Boundary` is the section's boundary relation:
