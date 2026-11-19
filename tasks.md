@@ -150,7 +150,8 @@ process channel, then prove it with the elements in demo3d, then content.
    refreshed, and `--bot` is back to GI support **6 px**, exit 0. The chart-GI solve is now
    page-only for water and gust while the field-scatter source stays on (mist
    and room halos survive); the pool grazing cutoff is 0.5. Water p95 **19.44**
-   (off 14.47). The room scene is being edited (checker floor now plain tile),
+   (off 14.47). The pool is now reflection-only (grazing cutoff 1.0); water A/B
+   stays 0.42. The room scene is being edited (checker floor now plain tile),
    so the room-refinement A/B is not certifiable yet. The room chart-GI baseline is
    18.09 at 960x720, above 16.7. Turning chart GI off passes p95 **16.45** but
    removes the mist (A/B 0.46/page-off); rejected as an empty metric. The GI

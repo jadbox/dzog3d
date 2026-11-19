@@ -288,7 +288,7 @@ const GLASS_LOBE_CUTOFF: f32 = 0.08;
 /// At grazing incidence the transmitted terrain is a tint under a dominant
 /// reflection; below this lobe it is skipped. A named LOD, falsified by the
 /// pool's A/B and capture.
-const GLASS_GRAZING_CUTOFF: f32 = 0.5;
+const GLASS_GRAZING_CUTOFF: f32 = 1.0;
 const MIN_MARCH_STEP: f32 = 0.01;
 const MAX_GLASS_BOUNCES: u32 = 3;
 const SPHERE_MARCH_STEPS: u32 = 24;

@@ -2162,7 +2162,7 @@ impl Scene {
                 .chain(std::iter::once(self.spot))
                 .collect(),
             panels: {
-                let mut panels = panels().to_vec();
+                let mut panels = panels();
                 // The wood is the dynamic section; the back brick wall becomes
                 // the dynamic section only after its first breach.
                 panels.remove(0);
@@ -2735,9 +2735,9 @@ fn release_matter_support(
 
 
 
-fn panels() -> [Panel; 4] {
+fn panels() -> Vec<Panel> {
     let brick = [0.42, 0.24, 0.16];
-    [
+    vec![
         // The cloth target is the SheetField section, not a flat panel: a
         // panel at the same plane would hide the deforming fabric and its
         // holes.
@@ -2771,6 +2771,16 @@ fn panels() -> [Panel; 4] {
             kind: PanelKind::Brick,
             base: brick,
             accent: brick,
+            bullseye: 0.0,
+        },
+        // The side room's far wall is a different material: a hole or the
+        // door shows a darker room, not the same brick at a smaller scale.
+        Panel {
+            min: [-8.0, 0.0, 23.9],
+            max: [8.0, 5.0, 24.0],
+            kind: PanelKind::Plain,
+            base: [0.18, 0.16, 0.14],
+            accent: [0.18, 0.16, 0.14],
             bullseye: 0.0,
         },
     ]
