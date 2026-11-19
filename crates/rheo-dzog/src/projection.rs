@@ -109,6 +109,51 @@ impl FieldSupport {
         }
     }
 
+    /// Stamp a shell section's rest boundary into the one support. The section
+    /// owns its geometry; a caller must not repeat its AABB. Cells within the
+    /// section thickness (or one support cell) of a triangle are blocked.
+    pub fn stamp_shell(&mut self, shell: &Shell) {
+        let radius = (shell.thickness * 0.5).max(self.cell * 0.55);
+        for (_, triangles, _) in shell.piece_tris_keyed() {
+            for triangle in triangles {
+                let mut lo = [usize::MAX; 3];
+                let mut hi = [0usize; 3];
+                for axis in 0..3 {
+                    let min = triangle
+                        .iter()
+                        .map(|point| point[axis])
+                        .fold(f32::INFINITY, f32::min);
+                    let max = triangle
+                        .iter()
+                        .map(|point| point[axis])
+                        .fold(f32::NEG_INFINITY, f32::max);
+                    let first = ((min - radius - self.origin[axis]) / self.cell)
+                        .floor()
+                        .max(0.0) as usize;
+                    let last = ((max + radius - self.origin[axis]) / self.cell)
+                        .ceil()
+                        .min(self.dims[axis] as f32 - 1.0) as usize;
+                    lo[axis] = first;
+                    hi[axis] = last;
+                }
+                for z in lo[2]..=hi[2] {
+                    for y in lo[1]..=hi[1] {
+                        for x in lo[0]..=hi[0] {
+                            let center = [
+                                self.origin[0] + (x as f32 + 0.5) * self.cell,
+                                self.origin[1] + (y as f32 + 0.5) * self.cell,
+                                self.origin[2] + (z as f32 + 0.5) * self.cell,
+                            ];
+                            if point_triangle_distance(center, triangle) <= radius {
+                                self.set_blocked([x, y, z], true);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     pub fn is_aperture(&self, cell: [usize; 3]) -> bool {
         if cell[0] >= self.dims[0] || cell[1] >= self.dims[1] || cell[2] >= self.dims[2] {
             return false;
@@ -527,6 +572,71 @@ impl FieldProjections {
     }
 }
 
+fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn add(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+}
+
+fn mul(a: [f32; 3], s: f32) -> [f32; 3] {
+    [a[0] * s, a[1] * s, a[2] * s]
+}
+
+fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn length_squared(a: [f32; 3]) -> f32 {
+    dot(a, a)
+}
+
+/// Closest distance from a point to a triangle (Ericson, Real-Time
+/// Collision Detection). Used by the section's support stamp, not per frame.
+fn point_triangle_distance(p: [f32; 3], triangle: [[f32; 3]; 3]) -> f32 {
+    let [a, b, c] = triangle;
+    let ab = sub(b, a);
+    let ac = sub(c, a);
+    let ap = sub(p, a);
+    let d1 = dot(ab, ap);
+    let d2 = dot(ac, ap);
+    if d1 <= 0.0 && d2 <= 0.0 {
+        return length_squared(ap).sqrt();
+    }
+    let bp = sub(p, b);
+    let d3 = dot(ab, bp);
+    let d4 = dot(ac, bp);
+    if d3 >= 0.0 && d4 <= d3 {
+        return length_squared(bp).sqrt();
+    }
+    let vc = d1 * d4 - d3 * d2;
+    if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 {
+        let v = d1 / (d1 - d3);
+        return length_squared(sub(p, add(a, mul(ab, v)))).sqrt();
+    }
+    let cp = sub(p, c);
+    let d5 = dot(ab, cp);
+    let d6 = dot(ac, cp);
+    if d6 >= 0.0 && d5 <= d6 {
+        return length_squared(cp).sqrt();
+    }
+    let vb = d5 * d2 - d1 * d6;
+    if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 {
+        let w = d2 / (d2 - d6);
+        return length_squared(sub(p, add(a, mul(ac, w)))).sqrt();
+    }
+    let va = d3 * d6 - d5 * d4;
+    if va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0 {
+        let w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
+        return length_squared(sub(p, add(b, mul(sub(c, b), w)))).sqrt();
+    }
+    let denom = 1.0 / (va + vb + vc);
+    let v = vb * denom;
+    let w = vc * denom;
+    length_squared(sub(p, add(a, add(mul(ab, v), mul(ac, w))))).sqrt()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -699,6 +809,20 @@ mod tests {
         sets[1].clear_flow();
         assert!(sets[1].flow.is_empty(), "clear_flow left charts behind");
     }
+    #[test]
+    fn a_section_stamps_its_own_support() {
+        let shell = Shell::slab(
+            crate::material::MaterialSection::default(),
+            [4, 4],
+            [4.0, 4.0],
+            0.2,
+        );
+        let mut support = FieldSupport::new([8, 8, 8], [0.0; 3], 1.0).expect("support");
+        support.stamp_shell(&shell);
+        assert!(support.blocked([2, 2, 0]), "the shell plane is support");
+        assert!(!support.blocked([2, 2, 4]), "free air stays free");
+    }
+
     #[test]
     fn an_aperture_is_free_counted_and_not_downgraded() {
         let mut support = FieldSupport::new([4, 4, 4], [0.0; 3], 1.0).expect("support");

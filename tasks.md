@@ -51,7 +51,7 @@ Review: [`2026-11-19-next-folds-rainbow-caustics.md`](./docs/brainstorming/2026-
 Begin only after the six gates above are measured. Each fold is one relation,
 and every consumer projects it; the gate is in the review.
 
-**Implementation note (2026-11-19).** The first pass is in. Engine 223 /
+**Implementation note (2026-11-19).** The first pass is in. Engine 224 /
 renderer 157 tests green; `--bot` exit 0, `prov mismatch 0`; `--breach` and
 `--wall` exit 0 (A/B **0.072**, 4,729 px > 3); breakout bot `score 3/50`, p95
 **12.71 ms**, capture `out/breakout_bot.png`.
@@ -85,9 +85,15 @@ renderer 157 tests green; `--bot` exit 0, `prov mismatch 0`; `--breach` and
    changed only 42 pixels`; the chart density is a source scale, not extinction.
    Reverted. The fold needs a separate extinction channel, not a reuse of
    `medium_density`.
-7. **One support authority; one boundary projection — open.** Physics cells
-   are still hand-authored; `FieldComplex` voxelizes triangles; a breach is an
-   AABB. No first cut yet.
+7. **One support authority; one boundary projection — first cut landed.**
+   `FieldSupport::stamp_shell` is the one section->support projection; the demo
+   stamps the wood and brick shells instead of hand-authored AABBs. Support
+   counts are unchanged (**4881/0/2319**); `--breach` ceiling stays **51**,
+   `--wall` **0.072 / 4,729 px**. Test: `a_section_stamps_its_own_support`.
+   Stamping the ceiling moved the breach cell **51 → 34**, so the ceiling keeps
+   its tenure path until that gate is understood. Remaining: `FieldComplex`
+   voxelizes triangles separately; the breach AABB is still authored from failed
+   links.
 8. **One active set — deferred.** `MaterialPool`, page table, chart order,
    texture atlas, and shadow slots are five budgets. Gate: one eviction order,
    no p95 growth.

@@ -731,6 +731,9 @@ impl Scene {
                 aperture: true,
                 apertures: &[],
             });
+        let wood = wood_shell();
+        let ceiling = ceiling_shell();
+        let brick = brick_shell();
         let mut support = FieldSupport::new(physics_dims, ROOM_MIN, 0.2)?;
         support.cells = cells
             .iter()
@@ -745,36 +748,11 @@ impl Scene {
                 support.set_blocked([x, 0, z], true);
             }
         }
-        // The wood target is a solid section of the one support.
-        for z in 0..physics_dims[2] {
-            for y in 0..physics_dims[1] {
-                for x in 0..physics_dims[0] {
-                    let center = [
-                        ROOM_MIN[0] + (x as f32 + 0.5) * 0.2,
-                        ROOM_MIN[1] + (y as f32 + 0.5) * 0.2,
-                        ROOM_MIN[2] + (z as f32 + 0.5) * 0.2,
-                    ];
-                    if center[0] >= WOOD_MIN[0]
-                        && center[0] <= WOOD_MAX[0]
-                        && center[1] >= WOOD_MIN[1]
-                        && center[1] <= WOOD_MAX[1]
-                        && (center[2] - WOOD_MIN[2]).abs() <= 0.1
-                    {
-                        support.set_blocked([x, y, z], true);
-                    }
-                    // The back wall is the same support boundary the wood is;
-                    // a breach opens its cells, no wall-only plane test.
-                    if center[0] >= BRICK_MIN[0]
-                        && center[0] <= BRICK_MAX[0]
-                        && center[1] >= BRICK_MIN[1]
-                        && center[1] <= BRICK_MAX[1]
-                        && (center[2] - BRICK_MIN[2]).abs() <= 0.12
-                    {
-                        support.set_blocked([x, y, z], true);
-                    }
-                }
-            }
-        }
+        // The section stamps its own rest boundary into the one support. The
+        // wood, ceiling and brick are not hand-authored AABBs; the same shell
+        // that renders is the one that blocks.
+        support.stamp_shell(&wood);
+        support.stamp_shell(&brick);
         let clock = SimClock::new(FieldFrame::identity(3)?, 1.0 / 120.0)?;
         let mut projections = FieldProjections::new(support, clock, [0.0, -9.81, 0.0]);
         projections.add_shell(cloth);
@@ -827,10 +805,10 @@ impl Scene {
             flying: None,
             wood_hits: 0,
             cannon_hits: 0,
-            wood: wood_shell(),
-            ceiling: ceiling_shell(),
+            wood,
+            ceiling,
             wood_falls: Vec::new(),
-            brick: brick_shell(),
+            brick,
             ceiling_material: usize::MAX,
             ceiling_hits: 0,
             brick_material: usize::MAX,
