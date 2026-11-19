@@ -45,6 +45,49 @@ these are folded; each has a measured gate. Review:
    medium fold is not on its path. The lever is the one structural ray or the
    room base, not the cloth (3.5 ms, the measured relation).
 
+## Next folds (2026-11-19 review) — one source, one material, one boundary
+
+Review: [`2026-11-19-next-folds-rainbow-caustics.md`](./docs/brainstorming/2026-11-19-next-folds-rainbow-caustics.md).
+Begin only after the six gates above are measured. Each fold is one relation,
+and every consumer projects it; the gate is in the review.
+
+1. **One frame — open.** `rheo-algebra::FieldFrame` and
+   `rheo-dzog-render::pages::FieldFrame` are two types. Gate: same page key
+   under rotation/translation; no duplicate type.
+2. **One provenance order — open.** Nine labels; `SectionProvenance` rank
+   disagrees with its discriminants. Gate: every label maps to one order; join
+   test green.
+3. **One source stream — open, live bug.** `FieldChart.sources` is an ordinal
+   bitmask; `PreparedFrame::set_lights` sorts by importance, so the chart reads
+   the wrong light after the sort. Bit 31 is the sun and the room allows 256
+   lights. Gate: reorder lights → 0 changed px; move one source → only its
+   support changes; 40+ sources with source residency.
+4. **One material record — open.** `MaterialSection`, `SyntheticMaterial`, and
+   `MatterFrame.transmission` duplicate optics/glass; `FieldChart.gi_material` is
+   a whole record for one scalar; water density is 1000 in one and 1.0 in the
+   other; `kind == 5` gates the dielectric path. Gate: one authored record,
+   packed projection; `transmission > 0` alone is glass.
+5. **One dielectric path + one caustic relation — open.** Delete `hit.water`;
+   the caustic chart is a receiver section of the same source/boundary, not its
+   own sun/lights/gain. Gate: water A/B 0.42–0.50; sphere and water caustics
+   move together; p95.
+6. **One medium section — open.** Scatter density/albedo, optical extinction,
+   chart medium, and haze are separate; view extinction ignores chart density.
+   Gate: chart-only mist with global density 0; colored fog A/B; source scaling
+   linear.
+7. **One support authority; one boundary projection — open.** Physics cells,
+   GI voxelization, and `build_gi_support` are independent; the brick panel is
+   swapped by `brick_hits`; a breach is an AABB. Gate: section emits its static
+   projection; failed cell is the aperture; `--wall`, `--bot`.
+8. **One active set — deferred.** `MaterialPool`, page table, chart order,
+   texture atlas, and shadow slots are five budgets. Gate: one eviction order,
+   no p95 growth.
+
+Feature path: a prism is a transmissive boundary with `n(λ)`, not a `Prism`; a
+rainbow is the spectral projection of one source; a caustic is the reciprocal
+projection onto a receiver section. Zero dispersion must be within 1 LSB of the
+RGB path; no new pass or object type.
+
 ## Current position (2026-11-19) — seams closed, budget controller landed
 
 Review: [`2026-11-19-tenure-aperture-review.md`](./docs/brainstorming/2026-11-19-tenure-aperture-review.md).
