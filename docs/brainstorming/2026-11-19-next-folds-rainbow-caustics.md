@@ -297,10 +297,11 @@ The first pass landed the cheap folds and measured the two risky ones.
   mask. The shader tests that mask; the authored low mask is only the fallback.
   The sun moved to `medium2.w`, freeing bit 31. The caustic chart reads the one
   `RoomLight` record. Three overlap tests and the stable-order/remap tests pass.
-- **One material** is a first cut: `optical_density` separates mass from
-  extinction, `SyntheticMaterial::from_section` is the packed projection,
-  `MatterFrame.transmission` is gone, and the dielectric path no longer tests
-  `kind == 5`.
+- **One material** is landed: `MaterialSection` carries appearance and optics;
+  `SyntheticMaterial::from_section` is the only packed projection; `Panel` and
+  `Capsule` store the material record, not inline colour/emission; `FieldChart`
+  carries `gi_albedo`, not a chart material. `MatterFrame.transmission` and the
+  `kind == 5` dielectric guard are gone.
 - **Water** now has one dielectric path: `hit.water` is gone, water uses
   `observed_glass`. `RefractiveChart.receiver_y` is the receiver section; the
   demo builds the pool chart from the pool shell, its material, the same sky,
@@ -316,7 +317,7 @@ The first pass landed the cheap folds and measured the two risky ones.
   are unchanged (**4881/0/2319**). Stamping the ceiling moved the breach cell
   **51 → 34**, so it stays on its tenure path until that is understood.
 
-Evidence: engine **224**, renderer **161**; `--bot` exit 0 with `prov mismatch
+Evidence: engine **224**, renderer **162**; `--bot` exit 0 with `prov mismatch
 0`; `--breach` **51**; `--wall` **0.072 / 4,729 px**; breakout bot **12.71 ms**
 (`out/breakout_bot.png`).
 

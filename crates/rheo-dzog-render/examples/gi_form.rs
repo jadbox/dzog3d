@@ -36,47 +36,12 @@ fn headless_device() -> Result<(wgpu::Device, wgpu::Queue), String> {
 fn scene(mesh: bool) -> RoomScene {
     let panels = vec![
         // White receiver wall at z = 0.
-        Panel {
-            min: [-4.0, 0.0, -0.05],
-            max: [4.0, 4.0, 0.05],
-            kind: PanelKind::Plain,
-            base: [0.8, 0.8, 0.8],
-            accent: [0.8, 0.8, 0.8],
-            bullseye: 0.0,
-        },
+        Panel::new([-4.0, 0.0, -0.05], [4.0, 4.0, 0.05], PanelKind::Plain, [0.8, 0.8, 0.8], [0.8, 0.8, 0.8], 0.0),
         // Grey floor and side walls keep the field enclosed.
-        Panel {
-            min: [-4.0, 0.0, -3.0],
-            max: [4.0, 0.05, 4.0],
-            kind: PanelKind::Plain,
-            base: [0.55, 0.55, 0.55],
-            accent: [0.55, 0.55, 0.55],
-            bullseye: 0.0,
-        },
-        Panel {
-            min: [-4.05, 0.0, -3.0],
-            max: [-4.0, 4.0, 4.0],
-            kind: PanelKind::Plain,
-            base: [0.6, 0.6, 0.6],
-            accent: [0.6, 0.6, 0.6],
-            bullseye: 0.0,
-        },
-        Panel {
-            min: [4.0, 0.0, -3.0],
-            max: [4.05, 4.0, 4.0],
-            kind: PanelKind::Plain,
-            base: [0.6, 0.6, 0.6],
-            accent: [0.6, 0.6, 0.6],
-            bullseye: 0.0,
-        },
-        Panel {
-            min: [-4.0, 0.0, 4.0],
-            max: [4.0, 4.0, 4.05],
-            kind: PanelKind::Plain,
-            base: [0.6, 0.6, 0.6],
-            accent: [0.6, 0.6, 0.6],
-            bullseye: 0.0,
-        },
+        Panel::new([-4.0, 0.0, -3.0], [4.0, 0.05, 4.0], PanelKind::Plain, [0.55, 0.55, 0.55], [0.55, 0.55, 0.55], 0.0),
+        Panel::new([-4.05, 0.0, -3.0], [-4.0, 4.0, 4.0], PanelKind::Plain, [0.6, 0.6, 0.6], [0.6, 0.6, 0.6], 0.0),
+        Panel::new([4.0, 0.0, -3.0], [4.05, 4.0, 4.0], PanelKind::Plain, [0.6, 0.6, 0.6], [0.6, 0.6, 0.6], 0.0),
+        Panel::new([-4.0, 0.0, 4.0], [4.0, 4.0, 4.05], PanelKind::Plain, [0.6, 0.6, 0.6], [0.6, 0.6, 0.6], 0.0),
     ];
     let spheres = if mesh {
         // One red boundary only: the sphere. A red backing panel would be a
@@ -152,13 +117,7 @@ fn measure(
     let authored = scene(mesh);
     let (scene, mut frame) = observe_scene(&authored, 16.0, 8, GI_DIMS)?;
     if !mesh {
-        frame.field.set_dynamic_capsules(&[Capsule {
-            a: [0.0, 2.0, 1.2],
-            b: [0.0, 2.0, 1.2],
-            radius: 1.0,
-            color: RED,
-            emission: 0.0,
-        }]);
+        frame.field.set_dynamic_capsules(&[Capsule::new([0.0, 2.0, 1.2], [0.0, 2.0, 1.2], 1.0, RED, 0.0)]);
     }
     let mut renderer = RoomRenderer::new(
         device,

@@ -346,7 +346,6 @@ fn cell_size_sq(room_min: [f32; 3], room_max: [f32; 3], dims: [usize; 3]) -> f32
 fn build_gi_albedo(
     charts: &[FieldChart],
     selected: &[usize],
-    materials: &[SyntheticMaterial],
     observed: Option<&ObservedGeometry>,
     support: Option<&[u8]>,
     room_min: [f32; 3],
@@ -514,7 +513,7 @@ fn build_gi_albedo(
                     let uv = chart_uv(chart, p);
                     let weight = chart_edge_weight(uv);
                     if weight > 0.0 {
-                        let base = chart.gi_material.base(materials);
+                        let base = chart.gi_albedo;
                         for axis in 0..3 {
                             sum[axis] += weight * base[axis];
                         }
@@ -628,7 +627,7 @@ pub fn splat_gi_capsules(
                     let index = ((z * dims[1] + y) * dims[0] + x) * 4;
                     for axis_index in 0..3 {
                         bytes[index + axis_index] =
-                            (capsule.color[axis_index].clamp(0.0, 1.0) * 255.0).round() as u8;
+                            (capsule.material.albedo[axis_index].clamp(0.0, 1.0) * 255.0).round() as u8;
                     }
                     bytes[index + 3] = 255;
                 }
@@ -1197,39 +1196,10 @@ pub struct FieldChart {
     pub medium_radius: f32,
     /// Local scattering albedo.
     pub medium_albedo: [f32; 3],
-    /// The chart's material: an authored record before projection, a logical
-    /// index into the complex's one material table after. The runtime resolves
-    /// the index through `MaterialPool`.
-    pub gi_material: ChartMaterial,
-}
-
-/// A chart's material reference. Authoring supplies one record; the projection
-/// registers it and replaces it with the pool's logical index. There is no
-/// second material namespace at runtime.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum ChartMaterial {
-    Record(SyntheticMaterial),
-    Index(u32),
-}
-
-impl ChartMaterial {
-    pub fn base(self, materials: &[SyntheticMaterial]) -> [f32; 3] {
-        match self {
-            ChartMaterial::Record(material) => material.base,
-            ChartMaterial::Index(index) => materials
-                .get(index as usize)
-                .map(|material| material.base)
-                .unwrap_or([0.5; 3]),
-        }
-    }
-
-    /// The authored record, when the chart has not been projected yet.
-    pub fn record_mut(&mut self) -> Option<&mut SyntheticMaterial> {
-        match self {
-            ChartMaterial::Record(material) => Some(material),
-            ChartMaterial::Index(_) => None,
-        }
-    }
+    /// The chart's diffuse reflectance. It is one color relation, not a
+    /// second material record; the material in the chart's support supplies it
+    /// when the chart is authored.
+    pub gi_albedo: [f32; 3],
 }
 
 /// Local high-resolution scatter chart. The medium is the scene's global
@@ -1289,15 +1259,49 @@ pub enum PanelKind {
     Brick,
 }
 
+impl PanelKind {
+    fn pattern(self) -> u32 {
+        match self {
+            Self::Wood => 0,
+            Self::Cloth => 1,
+            Self::Plain => 2,
+            Self::Brick => 3,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Panel {
     pub min: [f32; 3],
     pub max: [f32; 3],
-    pub kind: PanelKind,
-    pub base: [f32; 3],
-    pub accent: [f32; 3],
-    /// 0 disables the bullseye; larger values scale the rings.
-    pub bullseye: f32,
+    /// The one material record; appearance pattern, optics, and emission are
+    /// its projections.
+    pub material: MaterialSection,
+}
+
+impl Panel {
+    /// Authoring helper: the one material record is built here; the panel
+    /// stores no second colour or pattern.
+    pub fn new(
+        min: [f32; 3],
+        max: [f32; 3],
+        kind: PanelKind,
+        base: [f32; 3],
+        accent: [f32; 3],
+        bullseye: f32,
+    ) -> Self {
+        Self {
+            min,
+            max,
+            material: MaterialSection {
+                albedo: base,
+                accent,
+                pattern: kind.pattern(),
+                pattern_scale: bullseye,
+                ..Default::default()
+            },
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1305,10 +1309,25 @@ pub struct Capsule {
     pub a: [f32; 3],
     pub b: [f32; 3],
     pub radius: f32,
-    pub color: [f32; 3],
-    /// Emissive radiance of the boundary; a trail or ball is a section, not a
-    /// separate object kind.
-    pub emission: f32,
+    /// The one material record; colour and emission are its projections.
+    pub material: MaterialSection,
+}
+
+impl Capsule {
+    /// Authoring helper: colour and emission live on the one material record.
+    pub fn new(a: [f32; 3], b: [f32; 3], radius: f32, color: [f32; 3], emission: f32) -> Self {
+        Self {
+            a,
+            b,
+            radius,
+            material: MaterialSection {
+                albedo: color,
+                pattern: 2,
+                emission,
+                ..Default::default()
+            },
+        }
+    }
 }
 
 /// Structural shadow query: the same panels, capsules, spheres, and optical
@@ -2226,8 +2245,8 @@ pub fn derived_emissive_lights(capsules: &[Capsule], existing: &[RoomLight]) -> 
         if let Some(light) = emitter_light(
             position,
             capsule.radius,
-            capsule.color,
-            capsule.emission,
+            capsule.material.albedo,
+            capsule.material.emission,
             length,
             existing,
         ) {
@@ -2272,8 +2291,8 @@ pub fn derived_scene_lights(
         if let Some(light) = emitter_light(
             position,
             capsule.radius,
-            capsule.color,
-            capsule.emission,
+            capsule.material.albedo,
+            capsule.material.emission,
             length,
             existing,
         ) {
@@ -3069,9 +3088,7 @@ impl RoomScene {
         for (index, panel) in self.panels.iter().enumerate() {
             if !finite(&panel.min)
                 || !finite(&panel.max)
-                || !finite(&panel.base)
-                || !finite(&panel.accent)
-                || !panel.bullseye.is_finite()
+                || panel.material.validate().is_err()
                 || panel.min[0] > panel.max[0]
                 || panel.min[1] > panel.max[1]
                 || panel.min[2] > panel.max[2]
@@ -3092,7 +3109,7 @@ impl RoomScene {
         for (index, capsule) in self.capsules.iter().enumerate() {
             if !finite(&capsule.a)
                 || !finite(&capsule.b)
-                || !finite(&capsule.color)
+                || capsule.material.validate().is_err()
                 || !capsule.radius.is_finite()
                 || capsule.radius <= 0.0
             {
@@ -3130,16 +3147,11 @@ impl RoomScene {
                 || !chart.medium_density.is_finite()
                 || !chart.medium_radius.is_finite()
                 || !finite(&chart.medium_albedo)
-                || match chart.gi_material {
-                    ChartMaterial::Record(material) => {
-                        !material.base.iter().all(|value| value.is_finite())
-                            || material
-                                .base
-                                .iter()
-                                .any(|value| !(0.0..=1.0).contains(value))
-                    }
-                    ChartMaterial::Index(_) => false,
-                }
+                || !chart.gi_albedo.iter().all(|value| value.is_finite())
+                || chart
+                    .gi_albedo
+                    .iter()
+                    .any(|value| !(0.0..=1.0).contains(value))
                 || chart.min[0] > chart.max[0]
                 || chart.min[1] > chart.max[1]
                 || chart.min[2] > chart.max[2]
@@ -6747,16 +6759,11 @@ impl RoomRenderer {
                 || !chart.medium_radius.is_finite()
                 || chart.medium_radius <= 0.0
                 || !chart.medium_albedo.iter().all(|value| value.is_finite())
-                || match chart.gi_material {
-                    ChartMaterial::Record(material) => {
-                        !material.base.iter().all(|value| value.is_finite())
-                            || material
-                                .base
-                                .iter()
-                                .any(|value| !(0.0..=1.0).contains(value))
-                    }
-                    ChartMaterial::Index(_) => false,
-                }
+                || !chart.gi_albedo.iter().all(|value| value.is_finite())
+                || chart
+                    .gi_albedo
+                    .iter()
+                    .any(|value| !(0.0..=1.0).contains(value))
             {
                 return Err("field chart is invalid".into());
             }
@@ -6853,16 +6860,6 @@ impl RoomRenderer {
         } else {
             u32::MAX
         };
-        let material_table: &[SyntheticMaterial] = frame
-            .filter(|frame| frame.materials_active)
-            .map(|frame| frame.materials.as_slice())
-            .unwrap_or_else(|| {
-                scene
-                    .observed
-                    .as_ref()
-                    .map(|observed| observed.synthetic.as_slice())
-                    .unwrap_or(&[])
-            });
         let page_snapshot = frame
             .map(|frame| &frame.page_snapshot)
             .or(scene.page_snapshot.as_ref());
@@ -6887,7 +6884,7 @@ impl RoomRenderer {
                 for value in chart.min.iter().chain(chart.max.iter()) {
                     hash_f32(&mut gi_albedo_hash, *value);
                 }
-                for value in chart.gi_material.base(material_table) {
+                for value in chart.gi_albedo {
                     hash_f32(&mut gi_albedo_hash, value);
                 }
             }
@@ -6898,7 +6895,6 @@ impl RoomRenderer {
             self.gi_albedo_cache = build_gi_albedo(
                 &scene.field_charts,
                 &selected,
-                material_table,
                 scene.observed.as_ref(),
                 frame.map(|frame| frame.support.as_slice()),
                 scene.room_min,
@@ -7267,27 +7263,41 @@ impl RoomRenderer {
         let mut panel_bytes = vec![0u8; MAX_PANELS * 64];
         for (index, panel) in scene.panels.iter().enumerate() {
             let offset = index * 64;
-            let kind = match panel.kind {
-                PanelKind::Wood => 0.0,
-                PanelKind::Cloth => 1.0,
-                PanelKind::Plain => 2.0,
-                PanelKind::Brick => 3.0,
-            };
             write_vec4(
                 &mut panel_bytes[offset..offset + 16],
-                [panel.min[0], panel.min[1], panel.min[2], kind],
+                [
+                    panel.min[0],
+                    panel.min[1],
+                    panel.min[2],
+                    panel.material.pattern as f32,
+                ],
             );
             write_vec4(
                 &mut panel_bytes[offset + 16..offset + 32],
-                [panel.max[0], panel.max[1], panel.max[2], panel.bullseye],
+                [
+                    panel.max[0],
+                    panel.max[1],
+                    panel.max[2],
+                    panel.material.pattern_scale,
+                ],
             );
             write_vec4(
                 &mut panel_bytes[offset + 32..offset + 48],
-                [panel.base[0], panel.base[1], panel.base[2], 0.0],
+                [
+                    panel.material.albedo[0],
+                    panel.material.albedo[1],
+                    panel.material.albedo[2],
+                    0.0,
+                ],
             );
             write_vec4(
                 &mut panel_bytes[offset + 48..offset + 64],
-                [panel.accent[0], panel.accent[1], panel.accent[2], 0.0],
+                [
+                    panel.material.accent[0],
+                    panel.material.accent[1],
+                    panel.material.accent[2],
+                    0.0,
+                ],
             );
         }
         queue.write_buffer(&self.panels, 0, &panel_bytes);
@@ -7313,10 +7323,10 @@ impl RoomRenderer {
                 write_vec4(
                     &mut capsule_bytes[offset + 32..offset + 48],
                     [
-                        capsule.color[0],
-                        capsule.color[1],
-                        capsule.color[2],
-                        capsule.emission,
+                        capsule.material.albedo[0],
+                        capsule.material.albedo[1],
+                        capsule.material.albedo[2],
+                        capsule.material.emission,
                     ],
                 );
             }
@@ -7401,7 +7411,7 @@ impl RoomRenderer {
                     .copy_from_slice(&sources[word].to_le_bytes());
             }
             field_bytes[offset + 64..offset + 68].copy_from_slice(&chart.priority.to_le_bytes());
-            let chart_base = chart.gi_material.base(material_table);
+            let chart_base = chart.gi_albedo;
             field_bytes[offset + 68..offset + 72].copy_from_slice(&chart_base[0].to_le_bytes());
             field_bytes[offset + 72..offset + 76].copy_from_slice(&chart_base[1].to_le_bytes());
             write_vec4(
@@ -7422,7 +7432,7 @@ impl RoomRenderer {
                 &mut field_bytes[offset + 96..offset + 112],
                 [
                     chart.medium_albedo[2],
-                    chart.gi_material.base(material_table)[2],
+                    chart_base[2],
                     FIELD_SCATTER_SCALE,
                     sun,
                 ],
@@ -8000,13 +8010,6 @@ impl RoomRenderer {
                     if encoded <= -2.0 {
                         used.insert((-encoded - 2.0) as u32);
                     }
-                }
-            }
-            // Chart sections name their material by logical index; they are
-            // part of the same active set.
-            for chart in &scene.field_charts {
-                if let ChartMaterial::Index(index) = chart.gi_material {
-                    used.insert(index);
                 }
             }
             // Dynamic section materials are part of the same active set: the
@@ -8689,14 +8692,9 @@ impl RoomRenderer {
         queue.write_buffer(&self.portals, 0, &portal_bytes);
         let albedo = scene.options.gi_albedo.clamp(0.0, 0.999);
         let threshold = scene.options.gi_threshold.clamp(0.0, 1.0);
-        let render_materials: &[SyntheticMaterial] = scene
-            .observed
-            .as_ref()
-            .map(|observed| observed.synthetic.as_slice())
-            .unwrap_or(&[]);
         let max_chart_albedo = field_chart_order(&scene.field_charts)
             .iter()
-            .flat_map(|&index| scene.field_charts[index].gi_material.base(render_materials))
+            .flat_map(|&index| scene.field_charts[index].gi_albedo)
             .fold(albedo, f32::max);
         self.gi_bounces = gi_bounce_count(max_chart_albedo, threshold);
         let mut gi_bytes = [0u8; 64];
@@ -8802,14 +8800,9 @@ impl RoomRenderer {
             Some(view) => view,
             None => return Err("provenance target not initialized".into()),
         };
-        let report_materials: &[SyntheticMaterial] = scene
-            .observed
-            .as_ref()
-            .map(|observed| observed.synthetic.as_slice())
-            .unwrap_or(&[]);
         let max_chart_albedo = field_chart_order(&scene.field_charts)
             .iter()
-            .flat_map(|&index| scene.field_charts[index].gi_material.base(report_materials))
+            .flat_map(|&index| scene.field_charts[index].gi_albedo)
             .fold(scene.options.gi_albedo.clamp(0.0, 0.999), f32::max);
         let mut report = RenderReport {
             width,
@@ -9410,7 +9403,7 @@ mod tests {
             medium_density: 0.0,
             medium_radius: 1.0,
             medium_albedo: [1.0; 3],
-            gi_material: ChartMaterial::Record(SyntheticMaterial::default()),
+            gi_albedo: [0.5; 3],
         }
     }
 
@@ -9470,6 +9463,25 @@ mod tests {
         );
         let sun = page_chart([0.0; 3], [1.0; 3], 0x8000_0000);
         assert_eq!(chart_source_words(&sun, &[]), [0; 8]);
+    }
+
+    #[test]
+    fn panel_and_capsule_appearance_is_the_material_record() {
+        let panel = Panel::new(
+            [0.0; 3],
+            [1.0; 3],
+            PanelKind::Brick,
+            [0.4, 0.2, 0.1],
+            [0.6, 0.1, 0.05],
+            3.0,
+        );
+        assert_eq!(panel.material.pattern, 3);
+        assert_eq!(panel.material.albedo, [0.4, 0.2, 0.1]);
+        assert_eq!(panel.material.accent, [0.6, 0.1, 0.05]);
+        let capsule = Capsule::new([0.0; 3], [1.0; 3], 0.1, [0.2, 0.3, 0.4], 2.0);
+        assert_eq!(capsule.material.albedo, [0.2, 0.3, 0.4]);
+        assert_eq!(capsule.material.emission, 2.0);
+        assert_eq!(capsule.material.pattern, 2);
     }
 
     #[test]
@@ -9581,25 +9593,11 @@ mod tests {
         assert!(scene.validate().unwrap_err().contains("light 0"));
         scene.lights.clear();
         scene.panels = vec![
-            Panel {
-                min: [0.0, 0.0, 19.9],
-                max: [1.0, 1.0, 20.1],
-                kind: PanelKind::Plain,
-                base: [0.2; 3],
-                accent: [0.2; 3],
-                bullseye: 0.0,
-            };
+            Panel::new([0.0, 0.0, 19.9], [1.0, 1.0, 20.1], PanelKind::Plain, [0.2; 3], [0.2; 3], 0.0);
             MAX_PANELS + 1
         ];
         assert!(scene.validate().unwrap_err().contains("panels"));
-        scene.panels = vec![Panel {
-            min: [-1.0, 0.0, 19.9],
-            max: [1.0, 1.0, 20.1],
-            kind: PanelKind::Plain,
-            base: [0.2; 3],
-            accent: [0.2; 3],
-            bullseye: 0.0,
-        }];
+        scene.panels = vec![Panel::new([-1.0, 0.0, 19.9], [1.0, 1.0, 20.1], PanelKind::Plain, [0.2; 3], [0.2; 3], 0.0)];
         assert!(scene.validate().unwrap_err().contains("outside the room"));
     }
 
@@ -9748,13 +9746,7 @@ mod occluder_tests {
 
     #[test]
     fn capsule_blocks_the_shadow_segment() {
-        let capsule = Capsule {
-            a: [-1.0, 1.0, 0.0],
-            b: [1.0, 1.0, 0.0],
-            radius: 0.1,
-            color: [0.0; 3],
-            emission: 0.0,
-        };
+        let capsule = Capsule::new([-1.0, 1.0, 0.0], [1.0, 1.0, 0.0], 0.1, [0.0; 3], 0.0);
         let occluders = RoomOccluders {
             panels: &[],
             capsules: &[capsule],
@@ -9813,13 +9805,7 @@ mod occluder_tests {
 
     #[test]
     fn optical_transport_multiplies_with_structural_occlusion() {
-        let capsule = Capsule {
-            a: [-1.0, 0.5, 0.0],
-            b: [1.0, 0.5, 0.0],
-            radius: 0.1,
-            color: [0.0; 3],
-            emission: 0.0,
-        };
+        let capsule = Capsule::new([-1.0, 0.5, 0.0], [1.0, 0.5, 0.0], 0.1, [0.0; 3], 0.0);
         let mut field = OpticalField::new([-1.0, -1.0, -1.0], [1.0, 1.0, 1.0], [8, 8, 8]).unwrap();
         field
             .stamp_sphere([0.0, -0.5, 0.0], 0.4, [1.0, 0.2, 0.2], 1.0, None)
@@ -10130,10 +10116,7 @@ mod gi_tests {
             medium_density: 0.0,
             medium_radius: 1.0,
             medium_albedo: [1.0; 3],
-            gi_material: crate::room::ChartMaterial::Record(crate::level::SyntheticMaterial {
-                base: [0.6; 3],
-                ..Default::default()
-            }),
+            gi_albedo: [0.6; 3],
         };
         let charts = vec![
             chart([0.0, 0.0, 0.0], [2.0, 2.0, 2.0]),
@@ -10172,16 +10155,12 @@ mod gi_tests {
             medium_density: 0.0,
             medium_radius: 1.0,
             medium_albedo: [1.0; 3],
-            gi_material: crate::room::ChartMaterial::Record(crate::level::SyntheticMaterial {
-                base: [albedo; 3],
-                ..Default::default()
-            }),
+            gi_albedo: [albedo; 3],
         };
         let charts = vec![chart([0.0, 0.0, 0.0], [2.0, 2.0, 2.0], 0.9)];
         let bytes = build_gi_albedo(
             &charts,
             &[0],
-            &[],
             None,
             None,
             [-2.0, 0.0, -2.0],
@@ -10204,10 +10183,7 @@ mod gi_tests {
             medium_density: 0.0,
             medium_radius: 1.0,
             medium_albedo: [1.0; 3],
-            gi_material: crate::room::ChartMaterial::Record(crate::level::SyntheticMaterial {
-                base: [0.9; 3],
-                ..Default::default()
-            }),
+            gi_albedo: [0.9; 3],
         };
         assert_eq!(chart_uv(&chart, [0.0, 1.0, 0.0]), [0.5, 0.5, 0.5]);
         assert!(chart_contains(&chart, [0.0, 1.0, 0.0], [0.0; 3]));
@@ -10215,7 +10191,6 @@ mod gi_tests {
         let bytes = build_gi_albedo(
             &[chart],
             &[0],
-            &[],
             None,
             None,
             [-2.0, 0.0, -2.0],
@@ -10240,10 +10215,7 @@ mod gi_tests {
                 medium_density: 0.0,
                 medium_radius: 1.0,
                 medium_albedo: [1.0; 3],
-                gi_material: crate::room::ChartMaterial::Record(crate::level::SyntheticMaterial {
-                    base: [0.6; 3],
-                    ..Default::default()
-                }),
+                gi_albedo: [0.6; 3],
             })
             .collect();
         let order = field_chart_order(&charts);
@@ -10397,7 +10369,6 @@ mod gi_readback_tests {
         let volume = build_gi_albedo(
             &[],
             &[],
-            &[],
             Some(&observed),
             None,
             [-2.0, -1.0, -2.0],
@@ -10431,21 +10402,18 @@ mod gi_readback_tests {
 
     #[test]
     fn emissive_boundaries_become_lights_once() {
-        let ball = Capsule {
-            a: [0.0, 2.0, 1.5],
-            b: [0.0, 2.0, 1.5],
-            radius: 0.16,
-            color: [0.75, 0.92, 1.0],
-            emission: 4.0,
-        };
+        let ball = Capsule::new([0.0, 2.0, 1.5], [0.0, 2.0, 1.5], 0.16, [0.75, 0.92, 1.0], 4.0);
         let derived = derived_emissive_lights(&[ball], &[]);
         assert_eq!(derived.len(), 1, "the ball is a source");
         assert!(derived[0].intensity > 0.0);
-        assert_eq!(derived[0].color, ball.color);
+        assert_eq!(derived[0].color, ball.material.albedo);
 
         let bead = Capsule {
             radius: 0.03,
-            emission: 1.5,
+            material: MaterialSection {
+                emission: 1.5,
+                ..ball.material
+            },
             ..ball
         };
         assert!(
@@ -10585,13 +10553,7 @@ mod gi_readback_tests {
         assert_eq!(lights.len(), 1);
         let radius = (1.0 / std::f32::consts::PI).sqrt();
         let capsule = derived_emissive_lights(
-            &[Capsule {
-                a: [0.0, 0.5, 0.0],
-                b: [0.0, 0.5, 0.0],
-                radius,
-                color: material.base,
-                emission: 5.0,
-            }],
+            &[Capsule::new([0.0, 0.5, 0.0], [0.0, 0.5, 0.0], radius, material.base, 5.0)],
             &[],
         );
         assert_eq!(capsule.len(), 1);
@@ -10687,13 +10649,7 @@ mod gi_readback_tests {
         // Each region carries one quad's power, not the pair's.
         let radius = (1.0 / std::f32::consts::PI).sqrt();
         let one = derived_emissive_lights(
-            &[Capsule {
-                a: [-2.0, 0.5, 0.0],
-                b: [-2.0, 0.5, 0.0],
-                radius,
-                color: material.base,
-                emission: 5.0,
-            }],
+            &[Capsule::new([-2.0, 0.5, 0.0], [-2.0, 0.5, 0.0], radius, material.base, 5.0)],
             &[],
         );
         assert_eq!(one.len(), 1);
@@ -10947,13 +10903,7 @@ mod shadow_slot_tests {
         scene.lights.push(light(2.0, 6.0, 6.0));
         scene.lights.push(light(14.0, 6.0, 5.0));
         scene.lights.push(light(8.0, 10.0, 4.0));
-        scene.capsules.push(Capsule {
-            a: [8.0, 6.0, 12.0],
-            b: [8.0, 6.0, 12.0],
-            radius: 1.5,
-            color: [0.5; 3],
-            emission: 0.0,
-        });
+        scene.capsules.push(Capsule::new([8.0, 6.0, 12.0], [8.0, 6.0, 12.0], 1.5, [0.5; 3], 0.0));
         let room = scene.clone();
         let frame = crate::field_scene::FieldScene::new(16.0, 12)
             .expect("field")

@@ -2446,12 +2446,7 @@ fn run_mist() -> Result<(), String> {
         medium_density: 0.12,
         medium_radius: 2.0,
         medium_albedo: [0.78, 0.84, 0.95],
-        gi_material: rheo_dzog_render::room::ChartMaterial::Record(
-            rheo_dzog_render::level::SyntheticMaterial {
-                base: [0.78, 0.84, 0.95],
-                ..Default::default()
-            },
-        ),
+        gi_albedo: [0.78, 0.84, 0.95],
     };
     on.field_charts.push(mist);
     for scene in [&mut on, &mut off] {
@@ -3437,29 +3432,12 @@ fn run_bot() -> Result<(), String> {
     }
 
     let mut chart_albedo = room.clone();
-    // The projected chart carries a logical index, so the control changes the
-    // material record the index resolves to, not a second copy on the chart.
-    // The frame carries the active material section; mutate that too.
-    let mut chart_albedo_frame = frame.field.clone();
+    // The chart's GI albedo is a color relation on the chart, not a material
+    // slot. The control edits that one relation.
     for chart in &mut chart_albedo.field_charts {
-        match chart.gi_material {
-            rheo_dzog_render::room::ChartMaterial::Index(index) => {
-                if let Some(observed) = &mut chart_albedo.observed
-                    && let Some(material) = std::sync::Arc::make_mut(&mut observed.synthetic)
-                        .get_mut(index as usize)
-                {
-                    material.base = [0.0; 3];
-                }
-                if let Some(material) = chart_albedo_frame.materials.get_mut(index as usize) {
-                    material.base = [0.0; 3];
-                }
-            }
-            rheo_dzog_render::room::ChartMaterial::Record(ref mut record) => {
-                record.base = [0.0; 3];
-            }
-        }
+        chart.gi_albedo = [0.0; 3];
     }
-    renderer.update_with_frame(&queue, &chart_albedo, &chart_albedo_frame)?;
+    renderer.update_with_frame(&queue, &chart_albedo, &frame.field)?;
     let albedo_control =
         render_image(&device, &queue, &mut renderer, &chart_albedo, width, height)?;
     let (albedo_pixels, albedo_chroma) = optical_difference(&rgba, &albedo_control);

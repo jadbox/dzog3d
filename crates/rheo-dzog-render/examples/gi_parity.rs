@@ -69,22 +69,8 @@ fn scene() -> RoomScene {
             room: 0,
         }],
         panels: vec![
-            Panel {
-                min: [0.0, 0.0, 11.9],
-                max: [8.0, 6.0, 12.0],
-                kind: PanelKind::Plain,
-                base: [0.10, 0.16, 0.30],
-                accent: [0.10, 0.16, 0.30],
-                bullseye: 0.0,
-            },
-            Panel {
-                min: [0.0, 0.0, 4.0],
-                max: [2.2, 3.0, 4.1],
-                kind: PanelKind::Plain,
-                base: [0.5, 0.2, 0.1],
-                accent: [0.5, 0.2, 0.1],
-                bullseye: 0.0,
-            },
+            Panel::new([0.0, 0.0, 11.9], [8.0, 6.0, 12.0], PanelKind::Plain, [0.10, 0.16, 0.30], [0.10, 0.16, 0.30], 0.0),
+            Panel::new([0.0, 0.0, 4.0], [2.2, 3.0, 4.1], PanelKind::Plain, [0.5, 0.2, 0.1], [0.5, 0.2, 0.1], 0.0),
         ],
         optics: None,
         scatter: Some(ParticipatingMedium {
@@ -100,7 +86,7 @@ fn scene() -> RoomScene {
             medium_density: 0.04,
             medium_radius: 1.0,
             medium_albedo: [1.0; 3],
-            gi_material: rheo_dzog_render::room::ChartMaterial::Record(rheo_dzog_render::level::SyntheticMaterial { base: [0.6; 3], ..Default::default() }),
+            gi_albedo: [0.6; 3],
         }],
         options: RoomOptions {
             fxaa: false,

@@ -50,14 +50,7 @@ fn panels() -> Vec<Panel> {
             ([1.2, 0.0, z - 0.05], [4.0, 5.0, z + 0.05]),
             ([-1.2, 3.0, z - 0.05], [1.2, 5.0, z + 0.05]),
         ] {
-            panels.push(Panel {
-                min,
-                max,
-                kind: PanelKind::Brick,
-                base: [0.42, 0.22, 0.14],
-                accent: [0.58, 0.32, 0.20],
-                bullseye: 0.0,
-            });
+            panels.push(Panel::new(min, max, PanelKind::Brick, [0.42, 0.22, 0.14], [0.58, 0.32, 0.20], 0.0));
         }
     }
     panels
@@ -132,7 +125,7 @@ fn scene() -> RoomScene {
             medium_density: 0.08,
             medium_radius: 0.7,
             medium_albedo: [1.0; 3],
-            gi_material: rheo_dzog_render::room::ChartMaterial::Record(rheo_dzog_render::level::SyntheticMaterial { base: [0.6; 3], ..Default::default() }),
+            gi_albedo: [0.6; 3],
         });
     }
     // Local sections around the apertures: no source, no plume; the local GI
@@ -146,7 +139,7 @@ fn scene() -> RoomScene {
             medium_density: 0.0,
             medium_radius: 0.7,
             medium_albedo: [1.0; 3],
-            gi_material: rheo_dzog_render::room::ChartMaterial::Record(rheo_dzog_render::level::SyntheticMaterial { base: [0.7; 3], ..Default::default() }),
+            gi_albedo: [0.7; 3],
         });
     }
     RoomScene {

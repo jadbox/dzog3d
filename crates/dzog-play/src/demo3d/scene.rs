@@ -152,20 +152,8 @@ impl Pyramid {
         let color = [0.20, 0.21, 0.23];
         let mut edges = Vec::with_capacity(8);
         for index in 0..4 {
-            edges.push(Capsule {
-                a: base[index],
-                b: base[(index + 1) % 4],
-                radius: 0.03,
-                color,
-                emission: 0.0,
-            });
-            edges.push(Capsule {
-                a: base[index],
-                b: apex,
-                radius: 0.03,
-                color,
-                emission: 0.0,
-            });
+            edges.push(Capsule::new(base[index], base[(index + 1) % 4], 0.03, color, 0.0));
+            edges.push(Capsule::new(base[index], apex, 0.03, color, 0.0));
         }
         edges
     }
@@ -235,6 +223,11 @@ pub struct Scene {
 fn cloth_material() -> MaterialSection {
     MaterialSection {
         albedo: [0.60, 0.66, 0.70],
+        pattern: 8,
+        accent: [0.10, 0.30, 0.36],
+        pattern_scale: 3.0,
+        two_sided: true,
+        back_albedo: [0.33, 0.36, 0.39],
         // Areal density ~0.55 kg/m²: a light fabric that answers an arrow
         // instead of behaving like a plate. Damping is the material's, read by
         // the shell; it is air/fiber loss, not a solver constant.
@@ -259,6 +252,8 @@ fn cloth_material() -> MaterialSection {
 fn brick_section() -> MaterialSection {
     MaterialSection {
         albedo: [0.42, 0.24, 0.16],
+        pattern: 3,
+        accent: [0.42, 0.24, 0.16],
         density: 1800.0,
         stiffness: 20.0e9,
         damping: 0.3,
@@ -419,80 +414,20 @@ impl Scene {
         let mut posts: Vec<Capsule> = Vec::with_capacity(lamps.len() * 3 + candles.len() * 2 + 4);
         for lamp in &lamps {
             let [x, z] = lamp.post;
-            posts.push(Capsule {
-                a: [x, 0.0, z],
-                b: [x, 0.12, z],
-                radius: 0.24,
-                color: [0.08, 0.075, 0.07],
-                emission: 0.0,
-            });
-            posts.push(Capsule {
-                a: [x, 0.12, z],
-                b: [x, 2.58, z],
-                radius: 0.055,
-                color: [0.10, 0.095, 0.09],
-                emission: 0.0,
-            });
-            posts.push(Capsule {
-                a: [x, 2.58, z],
-                b: [x, 2.72, z],
-                radius: 0.10,
-                color: [0.22, 0.18, 0.12],
-                emission: 0.0,
-            });
+            posts.push(Capsule::new([x, 0.0, z], [x, 0.12, z], 0.24, [0.08, 0.075, 0.07], 0.0));
+            posts.push(Capsule::new([x, 0.12, z], [x, 2.58, z], 0.055, [0.10, 0.095, 0.09], 0.0));
+            posts.push(Capsule::new([x, 2.58, z], [x, 2.72, z], 0.10, [0.22, 0.18, 0.12], 0.0));
         }
         for candle in &candles {
             let [x, z] = candle.post;
-            posts.push(Capsule {
-                a: [x, 0.0, z],
-                b: [x, 0.10, z],
-                radius: 0.12,
-                color: [0.12, 0.10, 0.08],
-                emission: 0.0,
-            });
-            posts.push(Capsule {
-                a: [x, 0.10, z],
-                b: [x, 0.34, z],
-                radius: 0.035,
-                color: [0.22, 0.18, 0.12],
-                emission: 0.0,
-            });
+            posts.push(Capsule::new([x, 0.0, z], [x, 0.10, z], 0.12, [0.12, 0.10, 0.08], 0.0));
+            posts.push(Capsule::new([x, 0.10, z], [x, 0.34, z], 0.035, [0.22, 0.18, 0.12], 0.0));
         }
-        posts.push(Capsule {
-            a: [SPHERE_CENTER[0], 0.0, SPHERE_CENTER[2]],
-            b: [SPHERE_CENTER[0], 1.6, SPHERE_CENTER[2]],
-            radius: 0.09,
-            color: [0.16, 0.14, 0.12],
-            emission: 0.0,
-        });
-        posts.push(Capsule {
-            a: [-2.6, 0.0, 14.0],
-            b: [-2.6, 0.12, 14.0],
-            radius: 0.24,
-            color: [0.10, 0.10, 0.11],
-            emission: 0.0,
-        });
-        posts.push(Capsule {
-            a: [-2.6, 0.12, 14.0],
-            b: [-2.6, 1.30, 14.0],
-            radius: 0.06,
-            color: [0.18, 0.19, 0.21],
-            emission: 0.0,
-        });
-        posts.push(Capsule {
-            a: [0.0, 0.0, 12.8],
-            b: [0.0, 0.12, 12.8],
-            radius: 0.20,
-            color: [0.10, 0.10, 0.11],
-            emission: 0.0,
-        });
-        posts.push(Capsule {
-            a: [0.0, 0.12, 12.8],
-            b: [0.0, 1.50, 12.8],
-            radius: 0.055,
-            color: [0.18, 0.19, 0.21],
-            emission: 0.0,
-        });
+        posts.push(Capsule::new([SPHERE_CENTER[0], 0.0, SPHERE_CENTER[2]], [SPHERE_CENTER[0], 1.6, SPHERE_CENTER[2]], 0.09, [0.16, 0.14, 0.12], 0.0));
+        posts.push(Capsule::new([-2.6, 0.0, 14.0], [-2.6, 0.12, 14.0], 0.24, [0.10, 0.10, 0.11], 0.0));
+        posts.push(Capsule::new([-2.6, 0.12, 14.0], [-2.6, 1.30, 14.0], 0.06, [0.18, 0.19, 0.21], 0.0));
+        posts.push(Capsule::new([0.0, 0.0, 12.8], [0.0, 0.12, 12.8], 0.20, [0.10, 0.10, 0.11], 0.0));
+        posts.push(Capsule::new([0.0, 0.12, 12.8], [0.0, 1.50, 12.8], 0.055, [0.18, 0.19, 0.21], 0.0));
         let pyramid = Pyramid {
             center: [2.2, 1.25, 15.8],
             base_radius: 0.36,
@@ -500,27 +435,9 @@ impl Scene {
             phase: 0.0,
         };
         let pyramid_edges = pyramid.edges();
-        posts.push(Capsule {
-            a: [2.2, 0.0, 15.8],
-            b: [2.2, 0.12, 15.8],
-            radius: 0.16,
-            color: [0.10, 0.10, 0.11],
-            emission: 0.0,
-        });
-        posts.push(Capsule {
-            a: [2.2, 0.12, 15.8],
-            b: [2.2, 1.25, 15.8],
-            radius: 0.045,
-            color: [0.18, 0.19, 0.21],
-            emission: 0.0,
-        });
-        posts.push(Capsule {
-            a: [0.0, 4.77, 11.5],
-            b: [0.0, 4.97, 11.5],
-            radius: 0.12,
-            color: [0.08, 0.08, 0.09],
-            emission: 0.0,
-        });
+        posts.push(Capsule::new([2.2, 0.0, 15.8], [2.2, 0.12, 15.8], 0.16, [0.10, 0.10, 0.11], 0.0));
+        posts.push(Capsule::new([2.2, 0.12, 15.8], [2.2, 1.25, 15.8], 0.045, [0.18, 0.19, 0.21], 0.0));
+        posts.push(Capsule::new([0.0, 4.77, 11.5], [0.0, 4.97, 11.5], 0.12, [0.08, 0.08, 0.09], 0.0));
         let spot_target = [2.2, 1.5, 15.8];
         let spot_offset: [f32; 3] = [
             spot_target[0] - 0.0,
@@ -575,12 +492,7 @@ impl Scene {
                 },
                 medium_radius: extent,
                 medium_albedo: color,
-                gi_material: rheo_dzog_render::room::ChartMaterial::Record(
-                    rheo_dzog_render::level::SyntheticMaterial {
-                        base: [0.6; 3],
-                        ..Default::default()
-                    },
-                ),
+                gi_albedo: [0.6; 3],
             });
         }
         // A low-priority duplicate exercises the bounded atlas: the active set
@@ -1425,13 +1337,7 @@ impl Scene {
                 if flying.speed < 2.0 {
                     if flying.heavy {
                         let radius = self.projectile_at(true).cross_section;
-                        self.arrows.push(Capsule {
-                            a: position,
-                            b: position,
-                            radius,
-                            color: [0.32, 0.30, 0.27],
-                            emission: 0.0,
-                        });
+                        self.arrows.push(Capsule::new(position, position, radius, [0.32, 0.30, 0.27], 0.0));
                     } else {
                         self.push_arrow_at(position, flying.direction);
                     }
@@ -1559,13 +1465,7 @@ impl Scene {
             } else {
                 if heavy {
                     let radius = self.projectile_at(true).cross_section;
-                    self.arrows.push(Capsule {
-                        a: position,
-                        b: position,
-                        radius,
-                        color: [0.32, 0.30, 0.27],
-                        emission: 0.0,
-                    });
+                    self.arrows.push(Capsule::new(position, position, radius, [0.32, 0.30, 0.27], 0.0));
                 } else {
                     self.push_arrow_at(position, flying.direction);
                 }
@@ -1637,27 +1537,9 @@ impl Scene {
             back[1] + unit[1] * 0.16,
             back[2] + unit[2] * 0.16,
         ];
-        self.arrows.push(Capsule {
-            a: back,
-            b: tip,
-            radius: 0.035,
-            color: [0.82, 0.68, 0.42],
-            emission: 0.0,
-        });
-        self.arrows.push(Capsule {
-            a: head_start,
-            b: tip,
-            radius: 0.09,
-            color: [0.03, 0.03, 0.03],
-            emission: 0.0,
-        });
-        self.arrows.push(Capsule {
-            a: fletch_back,
-            b: fletch_tip,
-            radius: 0.08,
-            color: [0.85, 0.12, 0.08],
-            emission: 0.0,
-        });
+        self.arrows.push(Capsule::new(back, tip, 0.035, [0.82, 0.68, 0.42], 0.0));
+        self.arrows.push(Capsule::new(head_start, tip, 0.09, [0.03, 0.03, 0.03], 0.0));
+        self.arrows.push(Capsule::new(fletch_back, fletch_tip, 0.08, [0.85, 0.12, 0.08], 0.0));
         self.stuck_arrows += 1;
     }
 
@@ -1729,53 +1611,25 @@ impl Scene {
         if freshly_built {
             let mut complex = FieldComplex::from_scene_sections(&authored, 16.0, 12, GI_DIMS)?;
             complex.scene.set_stream_latency(3);
-            // The cloth's material joins the same synthetic table as the
-            // observed rooms; its index is the dynamic section's material.
-            let albedo = self.cloth().material.albedo;
-            let mut cloth_render = SyntheticMaterial::from_section(
-                &self.cloth().material,
-                albedo,
-                [0.10, 0.30, 0.36],
-                8,
-                3.0,
+            // The cloth, wood, ceiling, brick, and water join the same
+            // synthetic table. Each is one packed projection of its section's
+            // material, not a separately authored record.
+            self.cloth_material = complex.push_synthetic_material(
+                SyntheticMaterial::from_section(&self.cloth().material),
             );
-            // A tumbling shard shows the cloth's reverse side.
-            cloth_render.two_sided = true;
-            cloth_render.back_albedo = [0.33, 0.36, 0.39];
-            self.cloth_material = complex.push_synthetic_material(cloth_render);
-            let mut wood_render = SyntheticMaterial::from_section(
-                &self.wood.material,
-                [0.40, 0.25, 0.12],
-                [0.58, 0.10, 0.05],
-                8,
-                3.0,
+            self.wood_material = complex.push_synthetic_material(
+                SyntheticMaterial::from_section(&self.wood.material),
             );
-            wood_render.two_sided = true;
-            wood_render.back_albedo = [0.23, 0.14, 0.07];
-            self.wood_material = complex.push_synthetic_material(wood_render);
-            self.ceiling_material =
-                complex.push_synthetic_material(SyntheticMaterial::from_section(
-                    &self.ceiling.material,
-                    [0.62, 0.60, 0.56],
-                    [0.5, 0.5, 0.5],
-                    2,
-                    0.0,
-                ));
-            self.brick_material = complex.push_synthetic_material(SyntheticMaterial::from_section(
-                &self.brick.material,
-                [0.42, 0.24, 0.16],
-                [0.42, 0.24, 0.16],
-                3,
-                0.0,
-            ));
+            self.ceiling_material = complex.push_synthetic_material(
+                SyntheticMaterial::from_section(&self.ceiling.material),
+            );
+            self.brick_material = complex.push_synthetic_material(
+                SyntheticMaterial::from_section(&self.brick.material),
+            );
             if let Some(water) = &mut self.water {
-                water.material = complex.push_synthetic_material(SyntheticMaterial::from_section(
-                    &water.fall.material,
-                    [0.10, 0.32, 0.38],
-                    [0.55, 0.78, 0.88],
-                    5,
-                    0.0,
-                ));
+                water.material = complex.push_synthetic_material(
+                    SyntheticMaterial::from_section(&water.fall.material),
+                );
             }
             self.complex = Some(complex);
         }
@@ -1956,10 +1810,7 @@ impl Scene {
             medium_density: 0.1,
             medium_radius: 2.2,
             medium_albedo: [0.94, 0.97, 1.0],
-            gi_material: rheo_dzog_render::room::ChartMaterial::Record(SyntheticMaterial {
-                base: [0.94, 0.97, 1.0],
-                ..Default::default()
-            }),
+            gi_albedo: [0.94, 0.97, 1.0],
         });
     }
 
@@ -1994,10 +1845,7 @@ impl Scene {
             medium_density: 0.22,
             medium_radius: 1.2,
             medium_albedo: [1.0, 0.65, 0.35],
-            gi_material: rheo_dzog_render::room::ChartMaterial::Record(SyntheticMaterial {
-                base: [1.0, 0.65, 0.35],
-                ..Default::default()
-            }),
+            gi_albedo: [1.0, 0.65, 0.35],
         });
         self.add_flow_chart(rheo_dzog::flow::FlowChart {
             min: [5.3, 0.6, 13.3],
@@ -2103,13 +1951,7 @@ impl Scene {
     pub fn room_scene(&self) -> RoomScene {
         let mut capsules = self.posts.clone();
         // The pendant bulb hangs from the ceiling on its cord, not in mid-air.
-        capsules.push(Capsule {
-            a: [0.0, 5.0, 11.5],
-            b: [0.0, 4.71, 11.5],
-            radius: 0.012,
-            color: [0.05, 0.05, 0.05],
-            emission: 0.0,
-        });
+        capsules.push(Capsule::new([0.0, 5.0, 11.5], [0.0, 4.71, 11.5], 0.012, [0.05, 0.05, 0.05], 0.0));
         RoomScene {
             observed: None,
             camera: self.camera,
@@ -2398,26 +2240,14 @@ impl Scene {
                 // The heavy section is a ball, not a shaft: its presentation
                 // radius is the section's own equal-mass sphere.
                 let radius = self.projectile_at(true).cross_section;
-                return Capsule {
-                    a: flying.position,
-                    b: flying.position,
-                    radius,
-                    color: [0.32, 0.30, 0.27],
-                    emission: 0.0,
-                };
+                return Capsule::new(flying.position, flying.position, radius, [0.32, 0.30, 0.27], 0.0);
             }
             let back = [
                 flying.position[0] - flying.direction[0] * 0.45,
                 flying.position[1] - flying.direction[1] * 0.45,
                 flying.position[2] - flying.direction[2] * 0.45,
             ];
-            Capsule {
-                a: back,
-                b: flying.position,
-                radius: 0.02,
-                color: [0.16, 0.1, 0.06],
-                emission: 0.0,
-            }
+            Capsule::new(back, flying.position, 0.02, [0.16, 0.1, 0.06], 0.0)
         })
     }
 }
@@ -2427,7 +2257,12 @@ impl Scene {
 /// decorative panel.
 fn wood_section() -> MaterialSection {
     MaterialSection {
-        albedo: [0.52, 0.34, 0.19],
+        albedo: [0.40, 0.25, 0.12],
+        pattern: 8,
+        accent: [0.58, 0.10, 0.05],
+        pattern_scale: 3.0,
+        two_sided: true,
+        back_albedo: [0.23, 0.14, 0.07],
         density: 700.0,
         stiffness: 1.0e10,
         damping: 0.2,
@@ -2530,6 +2365,8 @@ impl WaterSection {
 fn water_material() -> MaterialSection {
     MaterialSection {
         albedo: [0.10, 0.32, 0.38],
+        pattern: 5,
+        accent: [0.55, 0.78, 0.88],
         transmission: 0.85,
         ior: 1.33,
         absorption: [0.22, 0.07, 0.05],
@@ -2636,6 +2473,17 @@ fn wood_shell() -> Shell {
     )
 }
 
+fn ceiling_section() -> MaterialSection {
+    let mut section = wood_section();
+    section.albedo = [0.62, 0.60, 0.56];
+    section.pattern = 2;
+    section.accent = [0.5; 3];
+    section.pattern_scale = 0.0;
+    section.two_sided = false;
+    section.back_albedo = [0.0; 3];
+    section
+}
+
 fn brick_shell() -> Shell {
     matter_shell(
         brick_section(),
@@ -2648,7 +2496,7 @@ fn brick_shell() -> Shell {
 
 fn ceiling_shell() -> Shell {
     matter_shell(
-        wood_section(),
+        ceiling_section(),
         &CEIL_FRAME,
         [24, 16],
         CEIL_FRAME.uv_extent,
@@ -2835,65 +2683,16 @@ fn panels() -> Vec<Panel> {
         // The cloth target is the SheetField section, not a flat panel: a
         // panel at the same plane would hide the deforming fabric and its
         // holes.
-        Panel {
-            min: WOOD_MIN,
-            max: WOOD_MAX,
-            kind: PanelKind::Wood,
-            base: [0.36, 0.21, 0.10],
-            accent: [0.68, 0.08, 0.06],
-            bullseye: 3.0,
-        },
-        Panel {
-            min: [-8.0, 0.0, 19.96],
-            max: [4.8, 5.0, 20.04],
-            kind: PanelKind::Brick,
-            base: brick,
-            accent: brick,
-            bullseye: 0.0,
-        },
-        Panel {
-            min: [4.8, 2.8, 19.96],
-            max: [7.2, 5.0, 20.04],
-            kind: PanelKind::Brick,
-            base: brick,
-            accent: brick,
-            bullseye: 0.0,
-        },
-        Panel {
-            min: [7.2, 0.0, 19.96],
-            max: [8.0, 5.0, 20.04],
-            kind: PanelKind::Brick,
-            base: brick,
-            accent: brick,
-            bullseye: 0.0,
-        },
+        Panel::new(WOOD_MIN, WOOD_MAX, PanelKind::Wood, [0.36, 0.21, 0.10], [0.68, 0.08, 0.06], 3.0),
+        Panel::new([-8.0, 0.0, 19.96], [4.8, 5.0, 20.04], PanelKind::Brick, brick, brick, 0.0),
+        Panel::new([4.8, 2.8, 19.96], [7.2, 5.0, 20.04], PanelKind::Brick, brick, brick, 0.0),
+        Panel::new([7.2, 0.0, 19.96], [8.0, 5.0, 20.04], PanelKind::Brick, brick, brick, 0.0),
         // The side room's far wall is a different material: a hole or the
         // door shows a darker room, not the same brick at a smaller scale.
         // The outdoor portal at x 5..7, y 0..2.6 is the terrace aperture.
-        Panel {
-            min: [-8.0, 0.0, 23.9],
-            max: [5.0, 5.0, 24.0],
-            kind: PanelKind::Plain,
-            base: [0.18, 0.16, 0.14],
-            accent: [0.18, 0.16, 0.14],
-            bullseye: 0.0,
-        },
-        Panel {
-            min: [5.0, 2.6, 23.9],
-            max: [7.0, 5.0, 24.0],
-            kind: PanelKind::Plain,
-            base: [0.18, 0.16, 0.14],
-            accent: [0.18, 0.16, 0.14],
-            bullseye: 0.0,
-        },
-        Panel {
-            min: [7.0, 0.0, 23.9],
-            max: [8.0, 5.0, 24.0],
-            kind: PanelKind::Plain,
-            base: [0.18, 0.16, 0.14],
-            accent: [0.18, 0.16, 0.14],
-            bullseye: 0.0,
-        },
+        Panel::new([-8.0, 0.0, 23.9], [5.0, 5.0, 24.0], PanelKind::Plain, [0.18, 0.16, 0.14], [0.18, 0.16, 0.14], 0.0),
+        Panel::new([5.0, 2.6, 23.9], [7.0, 5.0, 24.0], PanelKind::Plain, [0.18, 0.16, 0.14], [0.18, 0.16, 0.14], 0.0),
+        Panel::new([7.0, 0.0, 23.9], [8.0, 5.0, 24.0], PanelKind::Plain, [0.18, 0.16, 0.14], [0.18, 0.16, 0.14], 0.0),
     ]
 }
 

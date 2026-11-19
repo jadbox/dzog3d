@@ -207,24 +207,10 @@ fn room_scene(game: &Breakout, flash: f32, flash_pos: [f32; 2], trail: &[[f32; 2
             continue;
         }
         let color = ROW_COLORS[(index / BRICK_COLS).min(ROW_COLORS.len() - 1)];
-        panels.push(Panel {
-            min: [brick.min[0], world_y(brick.max[1]), 19.97],
-            max: [brick.max[0], world_y(brick.min[1]), 20.03],
-            kind: PanelKind::Plain,
-            base: color,
-            accent: color,
-            bullseye: 0.0,
-        });
+        panels.push(Panel::new([brick.min[0], world_y(brick.max[1]), 19.97], [brick.max[0], world_y(brick.min[1]), 20.03], PanelKind::Plain, color, color, 0.0));
     }
     // Dark board behind the bricks so the field lighting reads.
-    panels.push(Panel {
-        min: [0.0, 0.0, 23.9],
-        max: [WORLD_W, WORLD_H, 24.0],
-        kind: PanelKind::Plain,
-        base: [0.04, 0.06, 0.14],
-        accent: [0.04, 0.06, 0.14],
-        bullseye: 0.0,
-    });
+    panels.push(Panel::new([0.0, 0.0, 23.9], [WORLD_W, WORLD_H, 24.0], PanelKind::Plain, [0.04, 0.06, 0.14], [0.04, 0.06, 0.14], 0.0));
 
     let ball = [game.ball[0], world_y(game.ball[1])];
     let paddle_center = game.paddle_x + PADDLE_W / 2.0;
@@ -288,7 +274,7 @@ fn room_scene(game: &Breakout, flash: f32, flash_pos: [f32; 2], trail: &[[f32; 2
             medium_density: 0.10,
             medium_radius: 0.8,
             medium_albedo: [0.9, 0.95, 1.0],
-            gi_material: rheo_dzog_render::room::ChartMaterial::Record(rheo_dzog_render::level::SyntheticMaterial { base: [0.75; 3], ..Default::default() }),
+            gi_albedo: [0.75; 3],
         },
         FieldChart {
             min: [game.paddle_x - 2.0, paddle_y - 1.2, 18.4],
@@ -298,7 +284,7 @@ fn room_scene(game: &Breakout, flash: f32, flash_pos: [f32; 2], trail: &[[f32; 2
             medium_density: 0.04,
             medium_radius: 0.8,
             medium_albedo: [1.0, 0.8, 0.6],
-            gi_material: rheo_dzog_render::room::ChartMaterial::Record(rheo_dzog_render::level::SyntheticMaterial { base: [0.6; 3], ..Default::default() }),
+            gi_albedo: [0.6; 3],
         },
         FieldChart {
             min: [2.0, 2.0, 18.4],
@@ -308,28 +294,16 @@ fn room_scene(game: &Breakout, flash: f32, flash_pos: [f32; 2], trail: &[[f32; 2
             medium_density: 0.01,
             medium_radius: 1.0,
             medium_albedo: [0.8, 0.9, 1.0],
-            gi_material: rheo_dzog_render::room::ChartMaterial::Record(rheo_dzog_render::level::SyntheticMaterial { base: [0.6; 3], ..Default::default() }),
+            gi_albedo: [0.6; 3],
         },
     ];
     // The trail is one tapering capsule chain, not a row of sub-pixel
     // spheres: consecutive positions are joined, so the streak stays smooth at
     // any resolution instead of breaking into blocky dots.
-    let mut capsules = vec![Capsule {
-        a: [game.paddle_x, paddle_y, 19.7],
-        b: [game.paddle_x + PADDLE_W, paddle_y, 19.7],
-        radius: 0.18,
-        color: [0.2, 0.65, 1.0],
-        emission: 0.0,
-    }];
+    let mut capsules = vec![Capsule::new([game.paddle_x, paddle_y, 19.7], [game.paddle_x + PADDLE_W, paddle_y, 19.7], 0.18, [0.2, 0.65, 1.0], 0.0)];
     for (index, pair) in trail.windows(2).enumerate() {
         let fade = (index + 1) as f32 / trail.len().max(2) as f32;
-        capsules.push(Capsule {
-            a: [pair[0][0], world_y(pair[0][1]), 19.45],
-            b: [pair[1][0], world_y(pair[1][1]), 19.45],
-            radius: 0.012 + 0.05 * fade,
-            color: [0.3, 0.75, 1.0],
-            emission: if EMIT.load(std::sync::atomic::Ordering::Relaxed) { 4.0 * fade * fade } else { 0.0 },
-        });
+        capsules.push(Capsule::new([pair[0][0], world_y(pair[0][1]), 19.45], [pair[1][0], world_y(pair[1][1]), 19.45], 0.012 + 0.05 * fade, [0.3, 0.75, 1.0], if EMIT.load(std::sync::atomic::Ordering::Relaxed) { 4.0 * fade * fade } else { 0.0 }));
     }
     let mut spheres = Vec::with_capacity(2);
     spheres.push(Sphere {
@@ -371,7 +345,7 @@ fn room_scene(game: &Breakout, flash: f32, flash_pos: [f32; 2], trail: &[[f32; 2
             medium_density: 0.12,
             medium_radius: 1.0,
             medium_albedo: [1.0, 0.8, 0.4],
-            gi_material: rheo_dzog_render::room::ChartMaterial::Record(rheo_dzog_render::level::SyntheticMaterial { base: [0.85; 3], ..Default::default() }),
+            gi_albedo: [0.6; 3],
         });
         spheres.push(Sphere {
             center: [fx, fy, 19.4],
@@ -454,13 +428,7 @@ fn static_geometry_hash(scene: &RoomScene) -> u64 {
 fn dynamic_capsules(scene: &RoomScene) -> Vec<Capsule> {
     let mut capsules = scene.capsules.clone();
     for sphere in &scene.spheres {
-        capsules.push(Capsule {
-            a: sphere.center,
-            b: sphere.center,
-            radius: sphere.radius,
-            color: sphere.material.albedo,
-            emission: sphere.material.emission,
-        });
+        capsules.push(Capsule::new(sphere.center, sphere.center, sphere.radius, sphere.material.albedo, sphere.material.emission));
     }
     capsules
 }

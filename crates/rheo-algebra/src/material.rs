@@ -68,6 +68,16 @@ impl MaterialDamage {
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct MaterialSection {
     pub albedo: [f32; 3],
+    /// Appearance pattern relation: 0 wood, 1 cloth/weave, 2 plain, 3 brick,
+    /// 4 checker/tile, 5 water. It is a pattern, never a transport law.
+    pub pattern: u32,
+    /// Secondary pattern colour (rings, mortar, weave).
+    pub accent: [f32; 3],
+    /// Pattern scale (bullseye/ring size); 0 disables the pattern.
+    pub pattern_scale: f32,
+    /// Reverse-side appearance of the same boundary.
+    pub back_albedo: [f32; 3],
+    pub two_sided: bool,
     pub emission: f32,
     /// 0 = opaque, 1 = dielectric.
     pub transmission: f32,
@@ -112,6 +122,11 @@ impl Default for MaterialSection {
     fn default() -> Self {
         Self {
             albedo: [0.5; 3],
+            pattern: 0,
+            accent: [0.5; 3],
+            pattern_scale: 0.0,
+            back_albedo: [0.0; 3],
+            two_sided: false,
             emission: 0.0,
             transmission: 0.0,
             ior: 1.5,
@@ -138,6 +153,10 @@ impl MaterialSection {
         let finite = |values: &[f32]| values.iter().all(|value| value.is_finite());
         if !finite(&self.albedo)
             || self.albedo.iter().any(|value| *value < 0.0)
+            || !finite(&self.accent)
+            || !finite(&self.back_albedo)
+            || !self.pattern_scale.is_finite()
+            || self.pattern_scale < 0.0
             || !self.emission.is_finite()
             || self.emission < 0.0
             || !self.transmission.is_finite()

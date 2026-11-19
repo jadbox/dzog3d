@@ -18,7 +18,7 @@ use crate::room::{
     OBSERVED_TEXTURE_SIZE, ObservedGeometry, ObservedNode, ObservedTexture, ObservedTriangle,
     build_gi_brick_table,
 };
-use crate::room::{PanelKind, RoomScene};
+use crate::room::RoomScene;
 
 pub const LIGHTMAP_PAGE: usize = 128;
 const LIGHTMAP_BYTES: usize = LIGHTMAP_PAGE * LIGHTMAP_PAGE * 3;
@@ -132,30 +132,23 @@ pub struct SyntheticMaterial {
 }
 
 impl SyntheticMaterial {
-    /// Pack the one material record into the renderer's slot. `base`/`accent`/
-    /// `kind`/`bullseye` are the appearance pattern; every optical field comes
-    /// from `MaterialSection`, so a material edit cannot diverge between the
-    /// solver and the shader.
-    pub fn from_section(
-        section: &super::material::MaterialSection,
-        base: [f32; 3],
-        accent: [f32; 3],
-        kind: u32,
-        bullseye: f32,
-    ) -> Self {
+    /// Pack the one material record into the renderer's slot. Every optical
+    /// and appearance field comes from `MaterialSection`; the slot is a
+    /// projection, not a second material.
+    pub fn from_section(section: &super::material::MaterialSection) -> Self {
         Self {
-            base,
-            accent,
-            kind,
-            bullseye,
+            base: section.albedo,
+            accent: section.accent,
+            kind: section.pattern,
+            bullseye: section.pattern_scale,
             transmission: section.transmission,
             ior: section.ior,
             density: section.optical_density,
             absorption: section.absorption,
             metallic: section.metallic,
             roughness: section.roughness,
-            two_sided: false,
-            back_albedo: [0.0; 3],
+            two_sided: section.two_sided,
+            back_albedo: section.back_albedo,
         }
     }
 }
@@ -228,7 +221,6 @@ pub struct FieldComplex {
     /// The material slot each authored chart position registered. The authored
     /// table stays the source; this record makes registration idempotent so a
     /// sync never duplicates a chart material.
-    chart_slots: Vec<Option<usize>>,
     /// Procedural materials and their per-material slots; -1 means textured
     /// or mean-colour observed geometry.
     pub synthetic_materials: Vec<SyntheticMaterial>,
@@ -561,7 +553,6 @@ impl FieldComplex {
             page_obs_material: std::sync::Arc::new(page_obs_material),
             emission_slots: vec![0.0; material_count],
             field_charts: Vec::new(),
-            chart_slots: Vec::new(),
             synthetic_materials: Vec::new(),
             synthetic_slots: vec![-1; material_count],
             transmissive_spheres: Vec::new(),
@@ -605,36 +596,20 @@ impl FieldComplex {
         let mut materials = Vec::new();
         let mut emissions = Vec::new();
         let mut synthetic = Vec::new();
-        let mut metal_sections: Vec<(u32, f32, f32)> = Vec::new();
         let glass = Vec::new();
-        let mut glass_media = Vec::new();
-        let mut add_material =
-            |albedo: [f32; 3], accent: [f32; 3], kind: u32, bullseye: f32, emission: f32| {
-                let index = materials.len() as u32;
-                materials.push(LevelMaterial {
-                    texture: "synthetic".into(),
-                    flags: 0,
-                    albedo,
-                    watery: false,
-                    sky: false,
-                });
-                emissions.push(emission);
-                synthetic.push(SyntheticMaterial {
-                    base: albedo,
-                    accent,
-                    kind,
-                    bullseye,
-                    transmission: 0.0,
-                    ior: 1.5,
-                    density: 0.0,
-                    absorption: [0.0; 3],
-                    metallic: 0.0,
-                    roughness: 0.0,
-                    two_sided: false,
-                    back_albedo: [0.0; 3],
-                });
-                index
-            };
+        let mut add_material = |section: &crate::material::MaterialSection| {
+            let index = materials.len() as u32;
+            materials.push(LevelMaterial {
+                texture: "synthetic".into(),
+                flags: 0,
+                albedo: section.albedo,
+                watery: false,
+                sky: false,
+            });
+            emissions.push(section.emission);
+            synthetic.push(SyntheticMaterial::from_section(section));
+            index
+        };
         // The section publishes its own corner ids: a primitive's tessellation
         // shares an id per generated vertex, and the primitive counter keeps
         // two coincident props from ever sharing one.
@@ -713,7 +688,12 @@ impl FieldComplex {
                 // shader's kind 3/4 evaluate from world position.
                 let kind = if axis == 1 { 4 } else { 3 };
                 let base = [0.30, 0.30, 0.30];
-                let material = add_material(base, base, kind, 0.0, 0.0);
+                let material = add_material(&crate::material::MaterialSection {
+                    albedo: base,
+                    accent: base,
+                    pattern: kind,
+                    ..Default::default()
+                });
                 // Cut open apertures out of the shell face. A portal is a
                 // rectangle on this plane; openness 0 keeps the wall solid.
                 let tolerance = 1.0e-3;
@@ -779,13 +759,7 @@ impl FieldComplex {
 
         primitive.set(primitive.get() + 1);
         for panel in &scene.panels {
-            let kind = match panel.kind {
-                PanelKind::Wood => 0,
-                PanelKind::Cloth => 1,
-                PanelKind::Plain => 2,
-                PanelKind::Brick => 3,
-            };
-            let material = add_material(panel.base, panel.accent, kind, panel.bullseye, 0.0);
+            let material = add_material(&panel.material);
             let min = panel.min;
             let max = panel.max;
             let size = [max[0] - min[0], max[1] - min[1], max[2] - min[2]];
@@ -833,29 +807,9 @@ impl FieldComplex {
             if sphere.radius <= 0.0 {
                 return Err("sphere radius must be positive".into());
             }
-            let material = add_material(
-                sphere.material.albedo,
-                sphere.material.albedo,
-                if transmissive { 5 } else { 2 },
-                0.0,
-                sphere.material.emission,
-            );
-            // The metal response is part of the same material record, not a
-            // separate object type. It survives the observed tessellation.
-            metal_sections.push((
-                material,
-                sphere.material.metallic,
-                sphere.material.roughness,
-            ));
-            if transmissive {
-                glass_media.push((
-                    material,
-                    sphere.material.transmission,
-                    sphere.material.ior.max(1.0),
-                    sphere.material.density,
-                    sphere.material.absorption,
-                ));
-            }
+            let mut section = sphere.material;
+            section.pattern = if transmissive { 5 } else { 2 };
+            let material = add_material(&section);
             // Small lamps and candles do not need the large-prop tessellation.
             let (stacks, slices) = if transmissive {
                 // Refraction reads this surface, not only its shading. A
@@ -933,7 +887,7 @@ impl FieldComplex {
             if capsule.radius <= 0.0 {
                 return Err("capsule radius must be positive".into());
             }
-            let material = add_material(capsule.color, capsule.color, 2, 0.0, 0.0);
+            let material = add_material(&capsule.material);
             let axis = [
                 capsule.b[0] - capsule.a[0],
                 capsule.b[1] - capsule.a[1],
@@ -1008,17 +962,6 @@ impl FieldComplex {
             }
         }
 
-        for (material, metallic, roughness) in metal_sections {
-            synthetic[material as usize].metallic = metallic;
-            synthetic[material as usize].roughness = roughness;
-        }
-        for (index, transmission, ior, density, absorption) in glass_media {
-            let section = &mut synthetic[index as usize];
-            section.transmission = transmission;
-            section.ior = ior;
-            section.density = density;
-            section.absorption = absorption;
-        }
         if triangles.is_empty() {
             return Err("scene has no synthetic sections".into());
         }
@@ -1068,36 +1011,10 @@ impl FieldComplex {
         index
     }
 
-    /// Resolve the authored chart table into the one material namespace.
-    ///
-    /// The authored table stays the source of truth. Each `Record` is
-    /// registered once; if the chart order and record are unchanged the same
-    /// slot is reused, so calling this every frame is idempotent. A changed
-    /// record or a new chart registers a new slot. `Index` charts already
-    /// point into the namespace and are left alone.
+    /// The authored chart table is the one source. A chart's GI albedo is a
+    /// color relation on the chart, not a second material record to register.
     pub fn set_field_charts(&mut self, charts: Vec<crate::room::FieldChart>) {
-        let mut resolved = charts;
-        self.chart_slots.truncate(resolved.len());
-        self.chart_slots.resize(resolved.len(), None);
-        for (position, chart) in resolved.iter_mut().enumerate() {
-            match chart.gi_material {
-                crate::room::ChartMaterial::Record(record) => {
-                    let slot = match self.chart_slots[position] {
-                        Some(slot) if self.synthetic_materials.get(slot) == Some(&record) => slot,
-                        _ => {
-                            let slot = self.push_synthetic_material(record);
-                            self.chart_slots[position] = Some(slot);
-                            slot
-                        }
-                    };
-                    chart.gi_material = crate::room::ChartMaterial::Index(slot as u32);
-                }
-                crate::room::ChartMaterial::Index(_) => {
-                    self.chart_slots[position] = None;
-                }
-            }
-        }
-        self.field_charts = resolved;
+        self.field_charts = charts;
     }
 
     /// Attach the procedural material table and the per-material slots. The
@@ -2039,6 +1956,9 @@ mod tests {
     #[test]
     fn synthetic_material_is_a_projection_of_the_one_record() {
         let section = crate::material::MaterialSection {
+            albedo: [0.10, 0.32, 0.38],
+            accent: [0.55, 0.78, 0.88],
+            pattern: 5,
             transmission: 0.85,
             ior: 1.33,
             optical_density: 1.0,
@@ -2047,13 +1967,7 @@ mod tests {
             density: 1000.0,
             ..Default::default()
         };
-        let packed = SyntheticMaterial::from_section(
-            &section,
-            [0.10, 0.32, 0.38],
-            [0.55, 0.78, 0.88],
-            5,
-            0.0,
-        );
+        let packed = SyntheticMaterial::from_section(&section);
         assert_eq!(packed.transmission, section.transmission);
         assert_eq!(packed.ior, section.ior);
         assert_eq!(packed.density, section.optical_density);
@@ -2314,14 +2228,7 @@ mod tests {
     fn validation_names_the_first_broken_relation() {
         // A panel outside the room is named before upload.
         let mut scene = gi_scene([0.0; 3]);
-        scene.panels.push(crate::room::Panel {
-            min: [-200.0, 0.0, -1.0],
-            max: [-190.0, 4.0, 1.0],
-            kind: crate::room::PanelKind::Plain,
-            base: [0.5; 3],
-            accent: [0.5; 3],
-            bullseye: 0.0,
-        });
+        scene.panels.push(crate::room::Panel::new([-200.0, 0.0, -1.0], [-190.0, 4.0, 1.0], crate::room::PanelKind::Plain, [0.5; 3], [0.5; 3], 0.0));
         let error = scene.validate().expect_err("outside panel");
         assert!(error.contains("outside the room"), "{error}");
 
@@ -2338,14 +2245,7 @@ mod tests {
 
         // An observed triangle with no support relation is named.
         let mut scene = gi_scene([0.0; 3]);
-        scene.panels.push(crate::room::Panel {
-            min: [-2.0, 1.0, 0.0],
-            max: [2.0, 3.0, 0.0],
-            kind: crate::room::PanelKind::Plain,
-            base: [0.5; 3],
-            accent: [0.5; 3],
-            bullseye: 0.0,
-        });
+        scene.panels.push(crate::room::Panel::new([-2.0, 1.0, 0.0], [2.0, 3.0, 0.0], crate::room::PanelKind::Plain, [0.5; 3], [0.5; 3], 0.0));
         let mut complex =
             FieldComplex::from_scene_sections(&scene, 8.0, 8, [16, 16, 16]).expect("projection");
         complex.support.fill(0);
@@ -2464,14 +2364,7 @@ mod tests {
     #[test]
     fn patterned_panels_and_glass_project_as_sections() {
         let panel = |min: [f32; 3], max: [f32; 3], kind: crate::room::PanelKind, bullseye: f32| {
-            crate::room::Panel {
-                min,
-                max,
-                kind,
-                base: [0.4, 0.3, 0.2],
-                accent: [0.7, 0.1, 0.1],
-                bullseye,
-            }
+            crate::room::Panel::new(min, max, kind, [0.4, 0.3, 0.2], [0.7, 0.1, 0.1], bullseye)
         };
         let scene = crate::room::RoomScene {
             observed: None,
@@ -2580,14 +2473,7 @@ mod tests {
             room_min: [0.0, 0.0, 0.0],
             room_max: [8.0, 6.0, 12.0],
             lights: Vec::new(),
-            panels: vec![crate::room::Panel {
-                min: [1.0, 1.0, 3.0],
-                max: [3.0, 3.0, 3.05],
-                kind: crate::room::PanelKind::Plain,
-                base: [0.4, 0.6, 0.8],
-                accent: [0.4, 0.6, 0.8],
-                bullseye: 0.0,
-            }],
+            panels: vec![crate::room::Panel::new([1.0, 1.0, 3.0], [3.0, 3.0, 3.05], crate::room::PanelKind::Plain, [0.4, 0.6, 0.8], [0.4, 0.6, 0.8], 0.0)],
             optics: None,
             scatter: None,
             local_scatter: None,
@@ -2603,13 +2489,7 @@ mod tests {
                 },
                 surface: None,
             }],
-            capsules: vec![crate::room::Capsule {
-                a: [2.0, 1.0, 8.0],
-                b: [6.0, 1.0, 8.0],
-                radius: 0.2,
-                color: [0.2, 0.7, 1.0],
-                emission: 0.0,
-            }],
+            capsules: vec![crate::room::Capsule::new([2.0, 1.0, 8.0], [6.0, 1.0, 8.0], 0.2, [0.2, 0.7, 1.0], 0.0)],
             side_room: None,
             portal: None,
             sectors: Vec::new(),
@@ -2746,11 +2626,7 @@ mod tests {
     }
 
     #[test]
-    fn chart_materials_register_and_become_logical_indices() {
-        let material = crate::level::SyntheticMaterial {
-            base: [0.2, 0.4, 0.6],
-            ..Default::default()
-        };
+    fn chart_gi_albedo_is_one_color_relation() {
         let scene = crate::room::RoomScene {
             observed: None,
             camera: crate::room::RoomCamera {
@@ -2762,14 +2638,7 @@ mod tests {
             room_min: [-2.0, 0.0, -2.0],
             room_max: [2.0, 3.0, 2.0],
             lights: Vec::new(),
-            panels: vec![crate::room::Panel {
-                min: [-2.0, 0.0, -2.0],
-                max: [2.0, 3.0, -1.9],
-                kind: crate::room::PanelKind::Plain,
-                base: [0.6; 3],
-                accent: [0.6; 3],
-                bullseye: 0.0,
-            }],
+            panels: Vec::new(),
             optics: None,
             scatter: None,
             local_scatter: None,
@@ -2781,7 +2650,7 @@ mod tests {
                 medium_density: 0.0,
                 medium_radius: 1.0,
                 medium_albedo: [1.0; 3],
-                gi_material: crate::room::ChartMaterial::Record(material),
+                gi_albedo: [0.2, 0.4, 0.6],
             }],
             options: crate::room::RoomOptions::default(),
             spheres: Vec::new(),
@@ -2796,37 +2665,19 @@ mod tests {
         };
         let mut complex =
             FieldComplex::from_scene_sections(&scene, 4.0, 8, [16, 8, 16]).expect("projection");
-        let crate::room::ChartMaterial::Index(index) = complex.field_charts[0].gi_material else {
-            panic!("the chart still carries an authored record");
-        };
-        assert_eq!(
-            complex.synthetic_materials[index as usize].base,
-            [0.2, 0.4, 0.6]
-        );
-
-        // The authored table is the source: syncing it again reuses the slot.
+        assert_eq!(complex.field_charts[0].gi_albedo, [0.2, 0.4, 0.6]);
         let materials = complex.synthetic_materials.len();
-        complex.set_field_charts(scene.field_charts.clone());
-        assert_eq!(
-            complex.field_charts[0].gi_material,
-            crate::room::ChartMaterial::Index(index)
-        );
-        assert_eq!(complex.synthetic_materials.len(), materials);
-
-        // A runtime edit to the authored chart reaches the resolved table.
         let mut edited = scene.field_charts.clone();
+        edited[0].gi_albedo = [0.9, 0.1, 0.1];
         edited[0].medium_density = 0.5;
         complex.set_field_charts(edited);
+        assert_eq!(complex.field_charts[0].gi_albedo, [0.9, 0.1, 0.1]);
         assert_eq!(complex.field_charts[0].medium_density, 0.5);
-        assert_eq!(complex.synthetic_materials.len(), materials);
-
-        // A changed record is a new material, not a silent reuse.
-        let mut changed = scene.field_charts.clone();
-        if let crate::room::ChartMaterial::Record(material) = &mut changed[0].gi_material {
-            material.base = [0.9, 0.1, 0.1];
-        }
-        complex.set_field_charts(changed);
-        assert_eq!(complex.synthetic_materials.len(), materials + 1);
+        assert_eq!(
+            complex.synthetic_materials.len(),
+            materials,
+            "a chart colour must not register a second material"
+        );
     }
 }
 

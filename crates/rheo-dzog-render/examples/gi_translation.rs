@@ -41,25 +41,11 @@ fn panels() -> Vec<Panel> {
         ([-8.0, 0.0, 24.0], [8.0, 6.0, 24.05]),
         ([-8.0, 6.0, -24.0], [8.0, 6.05, 24.0]),
     ] {
-        panels.push(Panel {
-            min,
-            max,
-            kind: PanelKind::Brick,
-            base: [0.42, 0.22, 0.14],
-            accent: [0.58, 0.32, 0.20],
-            bullseye: 0.0,
-        });
+        panels.push(Panel::new(min, max, PanelKind::Brick, [0.42, 0.22, 0.14], [0.58, 0.32, 0.20], 0.0));
     }
     for z in [-12.0f32, 0.0, 12.0] {
         for x in [-4.0f32, 4.0] {
-            panels.push(Panel {
-                min: [x - 0.2, 0.0, z - 0.2],
-                max: [x + 0.2, 6.0, z + 0.2],
-                kind: PanelKind::Brick,
-                base: [0.30, 0.28, 0.26],
-                accent: [0.44, 0.40, 0.36],
-                bullseye: 0.0,
-            });
+            panels.push(Panel::new([x - 0.2, 0.0, z - 0.2], [x + 0.2, 6.0, z + 0.2], PanelKind::Brick, [0.30, 0.28, 0.26], [0.44, 0.40, 0.36], 0.0));
         }
     }
     panels
@@ -111,7 +97,7 @@ fn scene() -> RoomScene {
             medium_density: 0.08,
             medium_radius: 0.7,
             medium_albedo: [1.0; 3],
-            gi_material: rheo_dzog_render::room::ChartMaterial::Record(rheo_dzog_render::level::SyntheticMaterial { base: [0.6; 3], ..Default::default() }),
+            gi_albedo: [0.6; 3],
         })
         .collect();
     RoomScene {

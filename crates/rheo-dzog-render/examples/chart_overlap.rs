@@ -57,10 +57,7 @@ fn chart(
         medium_density,
         medium_radius: 0.7,
         medium_albedo: [1.0; 3],
-        gi_material: rheo_dzog_render::room::ChartMaterial::Record(rheo_dzog_render::level::SyntheticMaterial {
-            base: [gi_albedo; 3],
-            ..Default::default()
-        }),
+        gi_albedo: [gi_albedo; 3],
     }
 }
 
@@ -123,27 +120,9 @@ fn scene(charts: Vec<FieldChart>) -> RoomScene {
         })
         .collect();
     let capsules = vec![
-        rheo_dzog_render::room::Capsule {
-            a: [0.4, 0.8, 1.4],
-            b: [0.4, 2.2, 1.4],
-            radius: 0.03,
-            color: [0.18, 0.19, 0.21],
-            emission: 0.0,
-        },
-        rheo_dzog_render::room::Capsule {
-            a: [0.8, 0.8, 1.4],
-            b: [0.8, 2.2, 1.4],
-            radius: 0.03,
-            color: [0.18, 0.19, 0.21],
-            emission: 0.0,
-        },
-        rheo_dzog_render::room::Capsule {
-            a: [1.2, 0.8, 1.4],
-            b: [1.2, 2.2, 1.4],
-            radius: 0.03,
-            color: [0.18, 0.19, 0.21],
-            emission: 0.0,
-        },
+        rheo_dzog_render::room::Capsule::new([0.4, 0.8, 1.4], [0.4, 2.2, 1.4], 0.03, [0.18, 0.19, 0.21], 0.0),
+        rheo_dzog_render::room::Capsule::new([0.8, 0.8, 1.4], [0.8, 2.2, 1.4], 0.03, [0.18, 0.19, 0.21], 0.0),
+        rheo_dzog_render::room::Capsule::new([1.2, 0.8, 1.4], [1.2, 2.2, 1.4], 0.03, [0.18, 0.19, 0.21], 0.0),
     ];
     RoomScene {
         observed: None,
@@ -367,9 +346,7 @@ fn main() -> Result<(), String> {
 
     let mut seam = forward.clone();
     let seam_chart = seam.field_charts.len() - 1;
-    if let Some(record) = seam.field_charts[seam_chart].gi_material.record_mut() {
-        record.base = [0.0; 3];
-    }
+    seam.field_charts[seam_chart].gi_albedo = [0.0; 3];
     seam.options.provenance_gi = true;
     let (seam_scene, _) = observe_scene(&seam, 16.0, 8, GI_DIMS)?;
     renderer.update(&queue, &seam_scene)?;
@@ -460,9 +437,7 @@ fn main() -> Result<(), String> {
 
     let mut role_albedo = forward.clone();
     for chart in &mut role_albedo.field_charts {
-        if let Some(record) = chart.gi_material.record_mut() {
-            record.base = [0.6; 3];
-        }
+        chart.gi_albedo = [0.6; 3];
     }
     let (albedo_scene, _) = observe_scene(&role_albedo, 16.0, 8, GI_DIMS)?;
     renderer.update(&queue, &albedo_scene)?;

@@ -101,13 +101,7 @@ fn main() -> Result<(), String> {
     // occlusion on top of the structural relation, not replace it.
     let (scene, level_frame) = observe_scene(&scene, 4.0, 16, [16, 16, 16])?;
     let mut frame = level_frame.field;
-    frame.set_dynamic_capsules(&[rheo_dzog_render::room::Capsule {
-        a: CAPSULE_A,
-        b: CAPSULE_B,
-        radius: CAPSULE_RADIUS,
-        color: [1.0, 0.5, 0.2],
-        emission: 0.0,
-    }]);
+    frame.set_dynamic_capsules(&[rheo_dzog_render::room::Capsule::new(CAPSULE_A, CAPSULE_B, CAPSULE_RADIUS, [1.0, 0.5, 0.2], 0.0)]);
     let (device, queue) = headless_device()?;
     let mut renderer = RoomRenderer::new_sparse(
         &device,

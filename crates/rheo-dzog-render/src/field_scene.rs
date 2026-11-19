@@ -515,9 +515,9 @@ fn capsule_activity(
         // A changed emitter is a section change: the light it derives must be
         // rebaked even when the body is at rest.
         for axis in 0..3 {
-            moved = moved.max((old.color[axis] - new.color[axis]).abs());
+            moved = moved.max((old.material.albedo[axis] - new.material.albedo[axis]).abs());
         }
-        moved = moved.max((old.emission - new.emission).abs() * 0.25);
+        moved = moved.max((old.material.emission - new.material.emission).abs() * 0.25);
     }
     let activity = (moved / scale).clamp(0.0, 1.0);
     SectionActivity {
@@ -1396,10 +1396,7 @@ mod tests {
                 medium_density: 0.01,
                 medium_radius: 1.0,
                 medium_albedo: [1.0; 3],
-                gi_material: crate::room::ChartMaterial::Record(crate::level::SyntheticMaterial {
-                    base: [0.6; 3],
-                    ..Default::default()
-                }),
+                gi_albedo: [0.6; 3],
             }],
             options: RoomOptions::default(),
             spheres: Vec::new(),
@@ -1617,7 +1614,7 @@ mod tests {
             medium_density: 0.0,
             medium_radius: 1.0,
             medium_albedo: [1.0; 3],
-            gi_material: crate::room::ChartMaterial::Record(Default::default()),
+            gi_albedo: [0.5; 3],
         };
         frame.remap_chart_sources(&mut chart);
         assert_eq!(chart.sources, 0b10, "authored bit 0 -> active slot 1");
@@ -1683,13 +1680,7 @@ mod tests {
     #[test]
     fn dynamic_section_wakes_when_its_pose_changes() {
         let mut field = FieldScene::new(8.0, 8).unwrap();
-        let still = vec![crate::room::Capsule {
-            a: [0.0, 0.0, 0.0],
-            b: [0.0, 1.0, 0.0],
-            radius: 0.1,
-            color: [0.5; 3],
-            emission: 0.0,
-        }];
+        let still = vec![crate::room::Capsule::new([0.0, 0.0, 0.0], [0.0, 1.0, 0.0], 0.1, [0.5; 3], 0.0)];
         // First projection establishes the section; the second is stillness.
         let _ = field.update_dynamic(&still);
         let frozen = field.update_dynamic(&still);
@@ -1785,13 +1776,7 @@ mod tests {
 
     #[test]
     fn dynamic_section_freezes_and_wakes() {
-        let capsule = crate::room::Capsule {
-            a: [0.0, 0.0, 0.0],
-            b: [0.0, 1.0, 0.0],
-            radius: 0.2,
-            color: [1.0, 0.5, 0.2],
-            emission: 0.0,
-        };
+        let capsule = crate::room::Capsule::new([0.0, 0.0, 0.0], [0.0, 1.0, 0.0], 0.2, [1.0, 0.5, 0.2], 0.0);
         let mut field = FieldScene::new(4.0, 8).unwrap();
         let first = field.update_dynamic(&[capsule]);
         assert_eq!(first.stability, SectionStability::Dynamic);
@@ -1819,13 +1804,7 @@ mod tests {
         let room = scene();
         let field = FieldScene::new(4.0, 8).unwrap();
         let mut frame = field.prepare(&room, [16, 10, 20]);
-        let capsules = [crate::room::Capsule {
-            a: [2.0, 1.0, 3.0],
-            b: [2.0, 3.0, 3.0],
-            radius: 0.2,
-            color: [1.0, 0.8, 0.4],
-            emission: 0.0,
-        }];
+        let capsules = [crate::room::Capsule::new([2.0, 1.0, 3.0], [2.0, 3.0, 3.0], 0.2, [1.0, 0.8, 0.4], 0.0)];
         frame.set_dynamic_capsules(&capsules);
         let section = frame.dynamic.as_ref().expect("dynamic section");
         assert_eq!(section.provenance, DynamicProvenance::Dynamic);
@@ -2272,13 +2251,7 @@ mod tests {
     #[test]
     fn intermediate_activity_rebakes_at_the_cadence() {
         let capsule = |x: f32| {
-            vec![crate::room::Capsule {
-                a: [x, 1.0, 0.0],
-                b: [x, 1.0, 0.0],
-                radius: 0.1,
-                color: [0.8, 0.2, 0.2],
-                emission: 0.0,
-            }]
+            vec![crate::room::Capsule::new([x, 1.0, 0.0], [x, 1.0, 0.0], 0.1, [0.8, 0.2, 0.2], 0.0)]
         };
         // Slow: below the rebake band but above the freeze tolerance.
         let mut field = FieldScene::new(4.0, 8).unwrap();

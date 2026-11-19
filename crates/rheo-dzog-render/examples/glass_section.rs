@@ -98,13 +98,7 @@ fn main() -> Result<(), String> {
     }
     level_frame
         .field
-        .set_dynamic_capsules(&[Capsule {
-            a: [1.2, -0.2, -2.0],
-            b: [1.2, 0.6, -2.0],
-            radius: 0.14,
-            color: [1.0, 0.35, 0.2],
-            emission: 0.0,
-        }]);
+        .set_dynamic_capsules(&[Capsule::new([1.2, -0.2, -2.0], [1.2, 0.6, -2.0], 0.14, [1.0, 0.35, 0.2], 0.0)]);
     let total = observed_geometry.triangles.len();
     let smoothed = observed_geometry
         .triangles

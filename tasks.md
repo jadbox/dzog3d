@@ -51,11 +51,11 @@ Review: [`2026-11-19-next-folds-rainbow-caustics.md`](./docs/brainstorming/2026-
 Begin only after the six gates above are measured. Each fold is one relation,
 and every consumer projects it; the gate is in the review.
 
-**Implementation note (2026-11-19).** Engine 224 / renderer 161 tests green;
+**Implementation note (2026-11-19).** Engine 224 / renderer 162 tests green;
 `--bot` exit 0, `prov mismatch 0`; `--breach` ceiling **51**; `--wall` A/B
-**0.072**, **4,729 px > 3**; `--waterfall` p95 **11.69 ms**, A/B **1.36**;
-`--water-close` p95 **10.27 ms**, A/B **12.87**, caustic **3,958 px** (chroma
-**3,751**); breakout bot `score 3/50`, p95 **11.75 ms**, capture
+**0.072**, **4,729 px > 3**; `--waterfall` p95 **11.51 ms**, A/B **1.36**;
+`--water-close` p95 **8.02 ms**, A/B **12.87**, caustic **3,958 px** (chroma
+**3,751**); breakout bot `score 3/50`, p95 **12.40 ms**, capture
 `out/breakout_bot.png`.
 
 1. **One frame — landed.** `rheo-algebra::FieldFrame` is the one frame;
@@ -74,12 +74,19 @@ and every consumer projects it; the gate is in the review.
    `chart_source_words_fall_back_to_the_authored_mask_without_overlap`;
    stable order/remap tests stay green. The authored low mask remains a
    fallback; `CausticLight` is deleted and the caustic chart reads `RoomLight`.
-4. **One material record — first cut landed.** `MaterialSection` gains
-   `optical_density` (water 1.0, not mass 1000); `SyntheticMaterial::from_section`
-   derives the packed optics; `MatterFrame.transmission` is deleted; the
-   dielectric path no longer tests `kind == 5`, and the thin marker follows
-   `transmission > 0`. Still open: `Panel`/`Capsule` inline colour/emission and
-   `FieldChart.gi_material`.
+4. **One material record — landed.** `MaterialSection` carries appearance
+   (`pattern`, `accent`, `pattern_scale`, `two_sided`, `back_albedo`) and optics
+   (`optical_density`, transmission, IOR, absorption, roughness, metallic) as
+   one record. `SyntheticMaterial::from_section` is the single packed
+   projection. `Panel` and `Capsule` store `material: MaterialSection`; their
+   inline colour/emission fields are gone (`Panel::new`/`Capsule::new` are
+   authoring helpers). `FieldChart.gi_material` is replaced by `gi_albedo`;
+   `set_field_charts` no longer registers a second material namespace.
+   `MatterFrame.transmission` and the `kind == 5` dielectric guard are gone.
+   Evidence: engine **224** / renderer **161**; `--bot` exit 0 `prov mismatch 0`;
+   `--wall` **0.072 / 4,729 px**; `--breach` ceiling **51**; `--waterfall` p95
+   **11.51 ms** A/B **1.36**; `--water-close` p95 **8.02 ms** A/B **12.87**
+   caustic **3,958 px**; breakout bot **12.40 ms**, score 3/50.
 5. **One dielectric path + receiver caustic — landed.** `hit.water`'s shader
    path is deleted; water goes through `observed_glass`'s entry/exit/Fresnel/
    absorption law. `RefractiveChart` carries `receiver_y`; the demo builds a
@@ -117,7 +124,7 @@ RGB path; no new pass or object type.
 ## Current position (2026-11-19) — seams closed, budget controller landed
 
 Review: [`2026-11-19-tenure-aperture-review.md`](./docs/brainstorming/2026-11-19-tenure-aperture-review.md).
-Tests: **224 + 11 + 1 engine, 161 renderer, 6 dzog-play** green.
+Tests: **224 + 11 + 1 engine, 162 renderer, 6 dzog-play** green.
 
 - **Cloth tear: one cut policy.** A face touching a failed structural link is
   the hole; an unheld component is a fragment; shear/bending are solved only
