@@ -290,6 +290,91 @@ impl Shell {
     /// plane (a graze), so the response is an in-plane pull and fold, not a
     /// radial out-of-plane bulge. The pull is bounded per step; the solver and
     /// the clamped edges supply the reaction that tears the sheet.
+    /// A step whose free samples meet the one field support: a sample that
+    /// enters a blocked cell is projected out through its nearest free face
+    /// and loses its velocity. Clamped samples are the wall and are untouched.
+    /// This is the same support the projectiles and the GI mask read.
+    pub fn step_on_support(
+        &mut self,
+        dt: f32,
+        gravity: [f32; 3],
+        support: &crate::projection::FieldSupport,
+    ) -> SolverReport {
+        let report = self.step(dt, gravity);
+        self.resolve_support(support);
+        report
+    }
+
+    fn resolve_support(&mut self, support: &crate::projection::FieldSupport) {
+        for index in 0..self.positions.len() {
+            if self.clamped[index] {
+                continue;
+            }
+            let point = self.positions[index];
+            let cell = [
+                ((point[0] - support.origin[0]) / support.cell).floor() as i32,
+                ((point[1] - support.origin[1]) / support.cell).floor() as i32,
+                ((point[2] - support.origin[2]) / support.cell).floor() as i32,
+            ];
+            if cell.iter().any(|value| *value < 0)
+                || cell[0] as usize >= support.dims[0]
+                || cell[1] as usize >= support.dims[1]
+                || cell[2] as usize >= support.dims[2]
+            {
+                continue;
+            }
+            if !support.blocked(cell) {
+                continue;
+            }
+            let min = [
+                support.origin[0] + cell[0] as f32 * support.cell,
+                support.origin[1] + cell[1] as f32 * support.cell,
+                support.origin[2] + cell[2] as f32 * support.cell,
+            ];
+            let t = [
+                (point[0] - min[0]) / support.cell,
+                (point[1] - min[1]) / support.cell,
+                (point[2] - min[2]) / support.cell,
+            ];
+            // Leave through the face the sample entered: the motion's own
+            // axis. Nearest-face projection lets a fast sample tunnel past the
+            // entry face and exit the far side.
+            let previous = self.previous[index];
+            let velocity = [
+                point[0] - previous[0],
+                point[1] - previous[1],
+                point[2] - previous[2],
+            ];
+            let axis = (0..3)
+                .max_by(|left, right| velocity[*left].abs().total_cmp(&velocity[*right].abs()))
+                .unwrap_or(1);
+            let skin = support.cell * 1.0e-3;
+            let mut pushed = point;
+            if velocity[axis].abs() > 1.0e-9 {
+                pushed[axis] = if velocity[axis] < 0.0 {
+                    min[axis] + support.cell + skin
+                } else {
+                    min[axis] - skin
+                };
+            } else {
+                let faces = [t[0], 1.0 - t[0], t[1], 1.0 - t[1], t[2], 1.0 - t[2]];
+                let (face, _) = faces
+                    .iter()
+                    .enumerate()
+                    .min_by(|left, right| left.1.total_cmp(right.1))
+                    .expect("six faces");
+                let fallback = face / 2;
+                pushed[fallback] = if face % 2 == 0 {
+                    min[fallback] - skin
+                } else {
+                    min[fallback] + support.cell + skin
+                };
+            }
+            self.positions[index] = pushed;
+            self.previous[index] = pushed;
+        }
+    }
+
     pub fn contact_capsule(
         &mut self,
         a: [f32; 3],
@@ -908,5 +993,30 @@ mod tests {
             .sum();
         assert_eq!(published, intact, "the slab's ranges cover its tessellation");
         assert!(published <= 8192);
+    }
+
+    #[test]
+    fn a_free_shell_sample_stops_on_a_blocked_support_cell() {
+        let mut support = crate::projection::FieldSupport::new([8, 8, 8], [0.0; 3], 0.25)
+            .expect("support");
+        support.set_blocked([3, 2, 3], true);
+        let mut shell = Shell::slab(cloth(), [2, 2], [0.1, 0.1], 0.01);
+        for point in &mut shell.positions {
+            point[0] += 0.875;
+            point[1] += 1.2;
+            point[2] += 0.875;
+        }
+        shell.previous = shell.positions.clone();
+        for _ in 0..240 {
+            shell.step_on_support(1.0 / 120.0, [0.0, -9.81, 0.0], &support);
+        }
+        let low = shell
+            .positions
+            .iter()
+            .map(|point| point[1])
+            .fold(f32::INFINITY, f32::min);
+        // The blocked cell's top face is y = 0.75; the sample rests on it.
+        assert!(low >= 0.75 - 1.0e-2, "sample entered the support: {low}");
+        assert!(low < 0.95, "the sample fell through: {low}");
     }
 }
