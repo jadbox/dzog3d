@@ -1493,6 +1493,11 @@ fn capsule_shadow(
         let end = min(instance.base + instance.count, instance.base + 64u);
         for (var c = instance.base; c < end; c = c + 1u) {
             let capsule = capsules[c];
+            // An emissive boundary is a source, not an occluder: the same rule
+            // the observed path applies to a glowing surface.
+            if (capsule.color.w > 0.0) {
+                continue;
+            }
             let hit = segment_distance(start, dir, capsule.a.xyz, capsule.b.xyz);
             if (hit.x < capsule.a.w && hit.y < distance) {
                 return 0.0;

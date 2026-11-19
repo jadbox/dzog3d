@@ -2392,6 +2392,7 @@ fn dynamic_sections(
             let leaf_max = count
                 .div_ceil((MAX_DYNAMIC_NODES / 2).max(1))
                 .max(1);
+            let budget = MAX_DYNAMIC_NODES.saturating_sub(nodes.len());
             let root = build_dynamic_node(
                 &mut nodes,
                 &mut ranges,
@@ -2400,6 +2401,7 @@ fn dynamic_sections(
                 start,
                 end,
                 leaf_max,
+                budget,
             );
             roots.push(root);
             start = end;
@@ -2474,6 +2476,7 @@ fn build_dynamic_node(
     start: usize,
     end: usize,
     leaf_max: usize,
+    budget: usize,
 ) -> u32 {
     let slot = nodes.len();
     nodes.push(ObservedNode {
@@ -2486,7 +2489,10 @@ fn build_dynamic_node(
     });
     ranges.push((start, end));
     let count = end - start;
-    let can_split = count > leaf_max && nodes.len() + 2 <= MAX_DYNAMIC_NODES;
+    // The budget is the slots this subtree may use, including its own. A split
+    // needs three; without one, the subtree is a leaf. Pass the budget down so
+    // a left subtree can never consume the right subtree's slot.
+    let can_split = count > leaf_max && budget >= 3;
     if !can_split {
         let mut min = [f32::INFINITY; 3];
         let mut max = [f32::NEG_INFINITY; 3];
@@ -2531,8 +2537,10 @@ fn build_dynamic_node(
         };
         centroid(*left).total_cmp(&centroid(*right))
     });
-    let left = build_dynamic_node(nodes, ranges, order, triangles, start, mid, leaf_max);
-    let right = build_dynamic_node(nodes, ranges, order, triangles, mid, end, leaf_max);
+    let left_budget = (budget - 1) / 2;
+    let right_budget = budget - 1 - left_budget;
+    let left = build_dynamic_node(nodes, ranges, order, triangles, start, mid, leaf_max, left_budget);
+    let right = build_dynamic_node(nodes, ranges, order, triangles, mid, end, leaf_max, right_budget);
     nodes[slot] = ObservedNode {
         min: [min[0], min[1], min[2], 0.0],
         max: [max[0], max[1], max[2], 0.0],
@@ -2542,6 +2550,66 @@ fn build_dynamic_node(
         pad: 0,
     };
     (DYNAMIC_NODE_BASE + slot) as u32
+}
+
+#[cfg(test)]
+mod dynamic_cap_tests {
+    use super::*;
+    use crate::field_scene::{DynamicMesh, DynamicPiece, SectionProvenance};
+
+    fn mesh(sizes: &[usize]) -> DynamicMesh {
+        let pieces = sizes
+            .iter()
+            .enumerate()
+            .map(|(index, &count)| DynamicPiece {
+                triangles: (0..count)
+                    .map(|triangle| {
+                        let x = (index * 4096 + triangle) as f32 * 0.001;
+                        ObservedTriangle {
+                            p0: [x, 0.0, 0.0, 0.0],
+                            p1: [x + 0.001, 0.0, 0.0, 0.0],
+                            p2: [x, 0.001, 0.0, 0.0],
+                            ..ObservedTriangle::default()
+                        }
+                    })
+                    .collect(),
+                bounds_min: [x_margin(index), 0.0, 0.0],
+                bounds_max: [x_margin(index) + 1.0, 1.0, 1.0],
+                generation: 1,
+            })
+            .collect();
+        DynamicMesh {
+            pieces,
+            generation: 1,
+            provenance: SectionProvenance::Inferred,
+        }
+    }
+
+    fn x_margin(index: usize) -> f32 {
+        (index * 4096) as f32 * 0.001
+    }
+
+    #[test]
+    fn dynamic_piece_trees_stay_inside_the_fixed_node_range() {
+        for sizes in [
+            vec![3900usize],
+            vec![3900, 50, 20],
+            vec![4000, 500, 500, 500, 500],
+            vec![3866, 40, 20, 10, 5],
+            vec![1; 400],
+        ] {
+            let mut cache = None;
+            let (_, nodes, roots) = dynamic_sections(&mesh(&sizes), &mut cache);
+            assert!(
+                nodes.len() <= MAX_DYNAMIC_NODES,
+                "{} nodes for {} pieces {:?}",
+                nodes.len(),
+                sizes.len(),
+                &sizes[..sizes.len().min(6)]
+            );
+            assert!(roots.len() <= sizes.len());
+        }
+    }
 }
 
 /// One audit of the frame's active set and the renderer's report: every
@@ -6095,6 +6163,13 @@ impl RoomRenderer {
                     // the fixed dynamic node range; each piece gets a root.
                     let (ordered, nodes, roots) =
                         dynamic_sections(mesh, &mut self.dynamic_topology);
+                    if nodes.len() > MAX_DYNAMIC_NODES {
+                        return Err(format!(
+                            "dynamic section nodes {} exceed {MAX_DYNAMIC_NODES} for {} pieces",
+                            nodes.len(),
+                            mesh.pieces.len()
+                        ));
+                    }
                     queue.write_buffer(
                         &self.observed_tris,
                         (DYNAMIC_TRI_BASE * std::mem::size_of::<ObservedTriangle>()) as u64,
@@ -7339,6 +7414,19 @@ impl RoomRenderer {
             for chart in &scene.field_charts {
                 if let ChartMaterial::Index(index) = chart.gi_material {
                     used.insert(index);
+                }
+            }
+            // Dynamic section materials are part of the same active set: the
+            // cloth, its debris, and the wood are dynamic-range pages, not
+            // static page ranges, so the page scan above does not see them.
+            if let Some(mesh) = frame.and_then(|frame| frame.dynamic_mesh.as_ref()) {
+                for piece in &mesh.pieces {
+                    for triangle in &piece.triangles {
+                        let encoded = triangle.normal[3];
+                        if encoded <= -2.0 {
+                            used.insert((-encoded - 2.0) as u32);
+                        }
+                    }
                 }
             }
             self.material_pool.assign(&used);
