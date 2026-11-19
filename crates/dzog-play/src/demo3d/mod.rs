@@ -12,6 +12,7 @@ mod window;
 use std::process::{Command, ExitCode};
 use std::time::Instant;
 
+use rheo_dzog_render::budget::FrameBudget;
 use rheo_dzog_render::field_scene::{FieldView, ViewSet};
 use rheo_dzog_render::room::{
     GI_MAX_BOUNCES, RoomCamera, RoomRenderer, RoomScene, audit_frame,
@@ -117,6 +118,15 @@ pub fn main() -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("demo3d stress: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
+    if args.iter().any(|arg| arg == "--budget") {
+        return match run_budget() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d budget: {error}");
                 ExitCode::from(1)
             }
         };
@@ -1754,6 +1764,86 @@ fn run_look(performance: bool, native: bool) -> Result<(), String> {
         "demo3d look: render p95 {render_ms:.2} ms, capture present {present_ms:.2} ms, internal {width}x{height} output {out_w}x{out_h}, preset {} png {png}",
         if performance { "performance" } else { "quality" }
     );
+    Ok(())
+}
+
+/// The frame-budget gate: hold the performance preset at 16.7 ms by choosing
+/// the largest internal scale the measured frame allows. The scene does not
+/// branch; only the number of field samples changes, and the chosen scale is
+/// reported rather than hidden behind a fixed tier.
+fn run_budget() -> Result<(), String> {
+    // The display deadline. The controller aims a little under it so frame
+    // jitter does not push the measured p95 over the line.
+    const DEADLINE_MS: f64 = 16.7;
+    const JITTER_MARGIN: f64 = 0.92;
+    let mut scene = Scene::new()?;
+    scene.set_performance();
+    scene.camera.position = [0.0, 1.7, 2.0];
+    scene.camera.yaw = 0.0;
+    scene.camera.pitch = 0.0;
+    let (device, queue) = headless_device()?;
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    let (out_w, out_h) = (2560u32, 1600u32);
+    let (base_w, base_h) = (1440u32, 900u32);
+    let (room, frame) = scene.prepare_room()?;
+    renderer.update_with_frame(&queue, &room, &frame.field)?;
+    let mut budget = FrameBudget::new(DEADLINE_MS * JITTER_MARGIN);
+    let mut rgba = Vec::new();
+    // Warm the pipelines at full internal scale.
+    for _ in 0..8 {
+        rgba = render_image(&device, &queue, &mut renderer, &room, base_w, base_h)?;
+    }
+    // Pick the largest internal scale whose smoothed frame fits the control
+    // target. This loop only selects the scale; the gate below measures it.
+    for _ in 0..240 {
+        let scale = budget.scale();
+        let width = ((base_w as f32 * scale).round() as u32).max(1);
+        let height = ((base_h as f32 * scale).round() as u32).max(1);
+        let started = Instant::now();
+        rgba = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+        budget.observe(started.elapsed().as_secs_f64() * 1000.0);
+        if budget.converged() && budget.changes() > 0 {
+            break;
+        }
+    }
+    let scale = budget.scale();
+    let width = ((base_w as f32 * scale).round() as u32).max(1);
+    let height = ((base_h as f32 * scale).round() as u32).max(1);
+    for _ in 0..10 {
+        rgba = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+    }
+    let mut samples = Vec::with_capacity(30);
+    for _ in 0..30 {
+        let started = Instant::now();
+        rgba = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+        samples.push(started.elapsed().as_secs_f64() * 1000.0);
+    }
+    samples.sort_by(f64::total_cmp);
+    let p95 = samples[((samples.len() - 1) as f64 * 0.95).round() as usize];
+    let presented = if width == out_w && height == out_h {
+        rgba
+    } else {
+        present_bilinear(&rgba, width, height, out_w, out_h)
+    };
+    let png = "out/demo3d_budget.png";
+    image::save_buffer(png, &presented, out_w, out_h, image::ColorType::Rgba8)
+        .map_err(|error| format!("png: {error}"))?;
+    println!(
+        "demo3d budget: deadline {DEADLINE_MS:.2} ms, scale {scale:.3}, internal {width}x{height} output {out_w}x{out_h}, p95 {p95:.2} ms, changes {}, png {png}",
+        budget.changes()
+    );
+    if p95 > DEADLINE_MS {
+        return Err(format!(
+            "budget floor: p95 {p95:.2} ms > {DEADLINE_MS:.2} ms at scale {scale:.3}"
+        ));
+    }
     Ok(())
 }
 

@@ -60,18 +60,16 @@ Review: [`2026-11-19-seams-aperture-backface-review.md`](./docs/brainstorming/20
    every piece with `build_piece_tree`. `piece_node_capacity` and
    `DYNAMIC_LEAF_TARGET` replace the 64/512/32 magic; a slot reserves exactly
    its tree. No second composition remains.
-3. **One support occupancy record.** Replace the `2+fraction` support byte and
-   the 4-bit mask nibble with a named `Occupancy { Blocked, Free,
-   Aperture(f32) }` (or a named fraction channel) that physics, GI, optics and
-   scatter quantize. No stolen bits.
-4. **Material backface — placeholder active.** `surface_split` still uses
-   `hit.kind == 9 && synth kind == 8` and the **0.55** constant; the material
-   `two_sided`/`back_albedo` record is the replacement.
-5. **One rim for thin sections.** `rim_tris_keyed` on the cloth too, or record
-   the cloth edge as an accepted limit; no second edge treatment.
-6. **Quality tier named.** 1440×900 / `gi_threshold 0.02` / chart GI off /
-   candle shadows off is an authored display tier; a budget controller is the
-   next perf change, not a fixed constant.
+3. **One support occupancy record — landed.** `Occupancy` in `rheo-dzog`; the
+   GI fraction is a dedicated `R32Float` texture at binding 8. No stolen bits.
+4. **Material backface — landed.** `two_sided`/`back_albedo` on the 80-byte
+   material record; the kind/constant placeholder is deleted.
+5. **One rim for thin sections — landed.** Cloth uses `rim_tris_keyed` with
+   `Shell::rest_normal`; one edge treatment for brick, wood, ceiling, cloth.
+6. **Quality tier — budget controller landed.** `FrameBudget` chooses the
+   largest internal scale that fits the deadline; it does not branch the scene.
+   `--budget`: deadline **16.70 ms**, scale **0.781**, internal **1125×703**
+   presented to 2560×1600, p95 **15.98 ms**, gate passes.
 
 ## P0 — performance, then the one relation
 
@@ -106,10 +104,19 @@ Review: [`2026-11-19-seams-aperture-backface-review.md`](./docs/brainstorming/20
    - settle: 36.48 ms, +120 refits, pieces +348/366 (the wall is reused; the
      cloth's held/free pieces do the refits);
    - idle after: 35.84 ms, +0, +0/0.
-   Update p95 1.8–4.3 ms. The render is still above 16.7; a `--look`
-   performance run after sustained load read 76.62 ms (thermal), while the
-   sequence is 31–36 ms. `--bot` full quality exit 0, provenance 31 px; 222
-   engine / 148 renderer / 6 play tests; `--breach` unchanged.
+   Update p95 1.8–4.3 ms.
+   **Budget controller — landed.** `FrameBudget` (`rheo-dzog-render::budget`)
+   picks the largest internal scale whose smoothed frame fits the deadline
+   (8% jitter margin), then the gate measures 30 frames at that scale.
+   `--budget` at the performance preset: deadline **16.70 ms**, scale **0.781**,
+   internal **1125×703** presented to 2560×1600, p95 **15.98 ms** (3 changes),
+   capture `out/demo3d_budget.png`. The fixed 1440×900 tier remains above the
+   deadline: `--sequence` idle p95 **26.49 ms** (ripple 16.89, shot 20.94,
+   settle 27.19, idle after 26.77); `--look --performance` 1440×900 reads
+   **27.38 ms**, 1440×810 **23.72 ms**. The controller is the display answer;
+   the shader's per-pixel field cost is unchanged.
+   `--bot` full quality exit 0, provenance **0 px**; 222 engine / 148 renderer
+   / 6 play tests; `--breach` unchanged.
 
 
 1. **Tenure — landed.** `Shell::Boundary` is the section's boundary relation:
