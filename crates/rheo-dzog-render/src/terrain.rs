@@ -129,11 +129,13 @@ impl TerrainLevel {
                                 chunk_max[axis] = chunk_max[axis].max(p[axis]);
                             }
                         }
+                        // One smooth normal per cell from the heightfield gradient:
+                        // the two triangles shade with the surface, not the facet.
+                        let normal = smooth_normal(&sampler, x, z);
                         for (p, uv) in [
                             ([p00, p10, p01], [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]),
                             ([p10, p11, p01], [[1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]),
                         ] {
-                            let normal = face_normal(p);
                             let material =
                                 terrain_material((p[0][1] + p[1][1] + p[2][1]) / 3.0, normal[1]);
                             triangles.push(LevelTriangle {
@@ -292,6 +294,25 @@ fn hgt_value(bytes: &[u8], samples: usize, x: usize, z: usize) -> f32 {
     let offset = (z * samples + x) * 2;
     let value = i16::from_be_bytes([bytes[offset], bytes[offset + 1]]);
     if value == -32768 { 0.0 } else { value as f32 }
+}
+
+/// Central-difference normal of the heightfield at a cell: smooth shading
+/// without a per-vertex normal channel.
+fn smooth_normal(sampler: &TerrainSampler, x: usize, z: usize) -> [f32; 3] {
+    let (nx, nz) = (sampler.dims, sampler.dims);
+    let xi = x.min(nx - 1);
+    let zi = z.min(nz - 1);
+    let left = terrain_point(sampler, xi.saturating_sub(1), zi);
+    let right = terrain_point(sampler, (xi + 1).min(nx - 1), zi);
+    let back = terrain_point(sampler, xi, zi.saturating_sub(1));
+    let front = terrain_point(sampler, xi, (zi + 1).min(nz - 1));
+    let dx = [right[0] - left[0], right[1] - left[1], right[2] - left[2]];
+    let dz = [front[0] - back[0], front[1] - back[1], front[2] - back[2]];
+    let n = [dx[1] * dz[2] - dx[2] * dz[1], dx[2] * dz[0] - dx[0] * dz[2], dx[0] * dz[1] - dx[1] * dz[0]];
+    let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1.0e-9);
+    let mut normal = [-n[0] / l, -n[1] / l, -n[2] / l];
+    if normal[1] < 0.0 { normal = normal.map(|v| -v); }
+    normal
 }
 
 fn terrain_point(sampler: &TerrainSampler, x: usize, z: usize) -> [f32; 3] {

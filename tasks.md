@@ -265,12 +265,11 @@ limit with a reopen trigger.
   branch. Gate: a bot that fires through a breached wall and a ceiling section;
   `--audit` reports the new sections; the camera shows the hole and the debris.
 
-### Backlog (new, not started)### Backlog (new, not started)
+### Backlog (new, not started)### Backlog (moved to `docs/future-work.md`)
 
-- **q2 BSP demo.** A standalone demo that loads a real BSP, renders through the
-  one field, and bots a short walk. Needs the scanned-level coherency pass;
-  deferred while the authored demos are polished.
-- **Terrain normals / LOD.** Smooth heightfield normals; deferred.
+- **q2 BSP demo** and **terrain LOD** now live in
+  [`docs/future-work.md`](./docs/future-work.md); the loader's vertex-id
+  contract landed and the terrain gained smooth central-difference normals.
 
 ### Post-stage review bends (2026-11-18, in review order)
 
