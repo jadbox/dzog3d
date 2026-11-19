@@ -511,22 +511,41 @@ impl Scene {
                     // paint. Red and blue are absorbed; green passes, so both
                     // the refracted image and the light patch on the wall read
                     // as green.
-                    albedo: [0.03, 0.55, 0.10],
+                    albedo: [0.12, 0.55, 0.20],
                     emission: 0.0,
-                    transmission: 1.0,
+                    transmission: 0.001,
                     ior: 1.08,
                     metallic: 0.0,
-                    roughness: 0.0,
-                    absorption: [2.2, 0.02, 0.80],
+                    roughness: 0.03,
+                    absorption: [2.8, 0.01, 1.00],
                     density: 1.0,
                     ..Default::default()
                 },
                 surface: Some(SurfaceDetail {
                     axis: WAVE_AXIS,
-                    amplitude: 0.03,
-                    frequency: 6.0,
+                    amplitude: 0.055,
+                    frequency: 3.6,
                     phase: 0.0,
                 }),
+            },
+            // The visible green marble: a solid, glossy body with the
+            // reference's deep green and bright bands. The transmissive sphere
+            // above remains the optics/caustic relation.
+            Sphere {
+                center: SPHERE_CENTER,
+                radius: SPHERE_RADIUS * 1.012,
+                material: PhysicalMaterial {
+                    albedo: [0.03, 0.30, 0.08],
+                    emission: 0.0,
+                    transmission: 0.0,
+                    ior: 1.5,
+                    metallic: 0.0,
+                    roughness: 0.03,
+                    absorption: [0.0; 3],
+                    density: 0.0,
+                    ..Default::default()
+                },
+                surface: None,
             },
             Sphere {
                 center: [-2.6, 1.85, 14.0],

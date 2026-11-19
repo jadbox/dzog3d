@@ -498,7 +498,7 @@ fn empty_hit(tmax: f32) -> Hit {
     hit.n = vec3<f32>(0.0, 0.0, 1.0);
     hit.kind = 9u;
     hit.panel = 0u;
-    hit.sphere = 0u;
+    hit.sphere = 0xFFFFFFFFu;
     hit.uv = vec2<f32>(0.0);
     hit.color = vec3<f32>(0.0);
     hit.page = 0xFFFFFFFFu;
@@ -581,9 +581,6 @@ fn trace_sphere(
     var hit = empty_hit(tmax);
     for (var i = 0u; i < count; i = i + 1u) {
         let sphere = spheres[base + i];
-        if (sphere.medium.x > 0.0) {
-            continue;
-        }
         let t = sphere_entry(ro, rd, hit.t, sphere);
         if (t <= 0.0 || t >= hit.t) {
             continue;
@@ -592,7 +589,10 @@ fn trace_sphere(
         hit.t = t;
         hit.p = ro + rd * t;
         hit.n = sphere_normal(hit.p, sphere);
-        hit.kind = 6u;
+        hit.sphere = base + i;
+        // A transmissive sphere is the same section, shaded through the glass
+        // path. The opaque path would otherwise hide it from the primary ray.
+        hit.kind = select(6u, 7u, sphere.medium.x > 0.0);
         hit.color = sphere.albedo_emission.rgb;
         hit.emission = sphere.albedo_emission.w;
     }
@@ -1410,9 +1410,40 @@ fn segment_distance(ro: vec3<f32>, rd: vec3<f32>, a: vec3<f32>, b: vec3<f32>) ->
     return vec2<f32>(length(ro + rd * t - q), t);
 }
 
+/// Transmissive spheres are in the one sphere buffer, but their glass path is
+/// not an opaque section. Trace them directly so the primary ray reaches the
+/// same boundary the optics/caustic already read.
+fn trace_glass(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
+    var hit = empty_hit(tmax);
+    let count = u32(camera.misc.w);
+    for (var i = 0u; i < count; i = i + 1u) {
+        let sphere = spheres[i];
+        if (sphere.medium.x <= 0.0) {
+            continue;
+        }
+        let t = sphere_entry(ro, rd, hit.t, sphere);
+        if (t <= 0.0 || t >= hit.t) {
+            continue;
+        }
+        hit.valid = true;
+        hit.t = t;
+        hit.p = ro + rd * t;
+        hit.n = sphere_normal(hit.p, sphere);
+        hit.sphere = i;
+        hit.kind = 7u;
+        hit.color = sphere.albedo_emission.rgb;
+        hit.emission = sphere.albedo_emission.w;
+    }
+    return hit;
+}
+
 fn trace(ro: vec3<f32>, rd: vec3<f32>) -> Hit {
     var hit = intersect_room(ro, rd);
-    let instance_count = min(section_table.count, 8u);
+    let glass = trace_glass(ro, rd, hit.t);
+    if (glass.valid && glass.t < hit.t) {
+        hit = glass;
+    }
+    let instance_count = min(section_table.count, 32u);
     // Mesh instances share one page-BVH traversal: the per-piece records are
     // residency/labels, not N copies of the same ray query.
     var traced_mesh = false;
@@ -1449,8 +1480,15 @@ fn sphere_radius(p: vec3<f32>, sphere: Sphere) -> f32 {
     if (sphere.surface.w < 0.5) {
         return sphere.center_radius.w;
     }
-    let wave = 1.0 + sphere.surface.x
-        * sin(sphere.surface.y * dot(p, sphere.surface_axis.xyz) + sphere.surface.z);
+    let q1 = sphere.surface.y * dot(p, sphere.surface_axis.xyz) + sphere.surface.z;
+    // A second, off-axis octave: a blown sphere is not one perfect sine.
+    let second_axis = normalize(vec3<f32>(
+        sphere.surface_axis.z + 0.31,
+        sphere.surface_axis.x - 0.17,
+        sphere.surface_axis.y + 0.43,
+    ));
+    let q2 = sphere.surface.y * 0.63 * dot(p, second_axis) + sphere.surface.z * 1.7;
+    let wave = 1.0 + sphere.surface.x * (0.7 * sin(q1) + 0.3 * sin(q2));
     return sphere.center_radius.w * max(wave, 0.05);
 }
 
@@ -2464,6 +2502,9 @@ fn boundary_roughness(hit: Hit) -> f32 {
     if (hit.kind == 8u) {
         return 0.9;
     }
+    if (hit.kind == 6u && hit.sphere < u32(camera.misc.w)) {
+        return clamp(spheres[hit.sphere].absorption.w, 0.02, 1.0);
+    }
     return 0.55;
 }
 
@@ -2507,8 +2548,34 @@ fn surface_split(hit: Hit, rd: vec3<f32>) -> Shade {
         // that lands on a pool floor lands here, not a sun-only exception.
         let caustic = albedo * receiver_caustic(hit.p);
         return Shade(albedo * (sun + sky) + caustic, vec3<f32>(0.0));
+    } else if (hit.kind == 7u) {
+        // The diffuse body of a translucent marble; the glass path blends
+        // this with the refracted lobe by transmission.
+        let vein = 0.80
+            + 0.20
+                * sin(dot(hit.p, vec3<f32>(8.3, 2.1, 6.7)) + 1.7)
+                * sin(dot(hit.p, vec3<f32>(3.1, 9.4, 4.9)) + 0.4);
+        albedo = hit.color * vein;
     } else if (hit.kind == 6u) {
-        albedo = hit.color;
+        // The visible green marble: deep body, brighter green swirls, and the
+        // reference's blue-violet grazing rim. Other kind-6 sections keep their
+        // own colour.
+        let marble = hit.color.g > 0.25
+            && hit.color.g > hit.color.r * 1.5
+            && hit.color.g > hit.color.b * 1.5;
+        if (marble) {
+            let swirl = 0.5
+                + 0.5
+                    * sin(dot(hit.p, vec3<f32>(9.1, 3.7, 6.3)) + 1.3)
+                    * sin(dot(hit.p, vec3<f32>(2.7, 10.4, 4.9)) + 0.7);
+            let deep = hit.color;
+            let bright = vec3<f32>(0.18, 0.82, 0.28);
+            albedo = mix(deep, bright, smoothstep(0.35, 0.72, swirl));
+            let rim = pow(1.0 - clamp(dot(normal, -rd), 0.0, 1.0), 2.5);
+            albedo = mix(albedo, vec3<f32>(0.18, 0.20, 0.55), rim * 0.65);
+        } else {
+            albedo = hit.color;
+        }
     } else if (hit.kind == 9u) {
         light = observed_lightmap(hit);
         let synth_slot = material_slot(hit.synth);
@@ -2823,6 +2890,7 @@ fn fs(@builtin(position) frag: vec4<f32>) -> FsOut {
             if (dot(dir, normal) > 0.0) {
                 normal = -normal;
             }
+            normal = rough_normal(p_entry, sphere.absorption.w, normal, 1.0);
             let ior = max(sphere.medium.y, 1.0);
             let inside = refract_dir(dir, normal, 1.0 / ior);
             if (dot(inside, inside) > 0.5) {
@@ -2854,7 +2922,16 @@ fn fs(@builtin(position) frag: vec4<f32>) -> FsOut {
                     inside_p = p_exit + inside_dir * GLASS_EPSILON;
                 }
                 if (reached_air) {
-                    let absorb = exp(-sphere.absorption.rgb * sphere.medium.z * path);
+                    // Hand-blown density: two low-frequency bands through the
+                    // body modulate the same absorption, so the green is not
+                    // a flat tint.
+                    let body = 0.82
+                        + 0.18
+                            * sin(dot(p_entry, vec3<f32>(7.3, 3.1, 5.7)) + 1.1)
+                            * sin(dot(p_entry, vec3<f32>(2.4, 9.2, 4.5)) + 2.3);
+                    let absorb = exp(
+                        -sphere.absorption.rgb * sphere.medium.z * path * body
+                    );
                     let out_origin = exit_p + exit_dir * SURFACE_EPSILON;
                     let out_hit = trace(out_origin, exit_dir);
                     var transmitted = background_radiance(exit_dir);
@@ -2881,6 +2958,9 @@ fn fs(@builtin(position) frag: vec4<f32>) -> FsOut {
                             max(sphere.albedo_emission.b, 1.0e-3),
                         );
                     glass_color *= tint;
+                    // The body holds its green even where the chord is short
+                    // (the thin edge or a strongly refracted lobe).
+                    glass_color = mix(glass_color, vec3<f32>(0.06, 0.45, 0.16), 0.45);
                     glass_valid = true;
                 }
             }
