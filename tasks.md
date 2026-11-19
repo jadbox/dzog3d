@@ -1244,8 +1244,11 @@ a gate; no feature is added to the wood model before stage 1.
    `a_clamped_wall_releases_an_interior_component_and_not_the_frame`). Gate:
    cannon-vs-arrow fixture, `--wood`, `--bot`, `--audit`; no wood-specific
    constant.
-2. **One contact relation.** **Landed.** `contact_capsule(a, b, radius,
-   velocity, strain, dt)` takes **one** radius and one patch strain; the
+2. **One contact relation.** **Landed and unified.** `contact_capsule(a, b,
+   radius, velocity, strain, dt)` is the one entry point: `contact_strain` is
+   deleted, the wall calls it with zero velocity (the clamped samples skip the
+   displacement loops and the link-strain pass opens the hole), and it returns
+   the failed-link count. It takes **one** radius and one patch strain; the
    separation is CFL-bounded (half a link per step) and the same call steps the
    links' `UniaxialState` under the patch, so the hole is damage, not a
    teleport. demo3d passes the section's `rigid_radius()` and the strain from

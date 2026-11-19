@@ -375,47 +375,6 @@ impl Shell {
         }
     }
 
-    /// Strain the links a contact patch crosses. A clamped wall cannot move,
-    /// so its damage is the link relation itself: the same `UniaxialState` the
-    /// free membrane reads, stepped by the patch strain, opens the hole.
-    /// Returns the number of links that failed on this call.
-    pub fn contact_strain(
-        &mut self,
-        a: [f32; 3],
-        b: [f32; 3],
-        radius: f32,
-        strain: f32,
-    ) -> usize {
-        let mut failed = 0usize;
-        for link in &mut self.links {
-            if link.kind != LinkKind::Structural || link.failed {
-                continue;
-            }
-            let midpoint = [
-                (self.positions[link.a][0] + self.positions[link.b][0]) * 0.5,
-                (self.positions[link.a][1] + self.positions[link.b][1]) * 0.5,
-                (self.positions[link.a][2] + self.positions[link.b][2]) * 0.5,
-            ];
-            let (closest, _) = closest_on_segment(midpoint, a, b);
-            let offset = [
-                midpoint[0] - closest[0],
-                midpoint[1] - closest[1],
-                midpoint[2] - closest[2],
-            ];
-            if offset[0] * offset[0] + offset[1] * offset[1] + offset[2] * offset[2]
-                > radius * radius
-            {
-                continue;
-            }
-            link.state.step(&self.material, strain);
-            if link.state.failed {
-                link.failed = true;
-                failed += 1;
-            }
-        }
-        failed
-    }
-
     /// The components a tear has detached from the slab's frame: the pieces
     /// the one clock now owns.
     pub fn released_components(&self) -> Vec<Vec<usize>> {
@@ -466,7 +425,7 @@ impl Shell {
         velocity: [f32; 3],
         strain: f32,
         dt: f32,
-    ) {
+    ) -> usize {
         let shaft_radius = radius;
         let patch_radius = radius;
         // The coupling is the cloth record's field, not a solver argument.
@@ -540,6 +499,7 @@ impl Shell {
         // The same contact strains the links it crosses: the patch's energy is
         // the `UniaxialState` step, so a wide, heavy section fails more links
         // than a thin one even when the bounded displacement is one cell.
+        let mut failed = 0usize;
         if strain > 0.0 {
             for link in &mut self.links {
                 if link.kind != LinkKind::Structural || link.failed {
@@ -562,11 +522,13 @@ impl Shell {
                     continue;
                 }
                 link.state.step(&self.material, strain);
-                if link.state.failed {
+                if link.state.failed && !link.failed {
                     link.failed = true;
+                    failed += 1;
                 }
             }
         }
+        failed
     }
 
     pub fn failed_links(&self) -> usize {
@@ -1177,7 +1139,14 @@ mod tests {
         let mut shell = Shell::slab(cloth(), [12, 10], [2.0, 1.5], 0.15);
         shell.clamped.fill(true);
         let before = shell.failed_links();
-        let failed = shell.contact_strain([0.2, 0.2, 0.0], [0.2, 0.2, 0.0], 0.15, 0.2);
+        let failed = shell.contact_capsule(
+            [0.2, 0.2, 0.0],
+            [0.2, 0.2, 0.0],
+            0.15,
+            [0.0; 3],
+            0.2,
+            1.0 / 120.0,
+        );
         assert!(failed > 0, "the contact did not fail a link");
         assert_eq!(shell.failed_links(), before + failed);
         assert!(
@@ -1197,7 +1166,14 @@ mod tests {
         let mut shell = Shell::slab(cloth(), [12, 10], [2.0, 1.5], 0.15);
         shell.clamped.fill(true);
         let before = shell.failed_links();
-        let failed = shell.contact_strain([0.2, 0.2, 0.0], [0.2, 0.2, 0.0], 0.15, 0.2);
+        let failed = shell.contact_capsule(
+            [0.2, 0.2, 0.0],
+            [0.2, 0.2, 0.0],
+            0.15,
+            [0.0; 3],
+            0.2,
+            1.0 / 120.0,
+        );
         assert!(failed > 0);
         assert_eq!(shell.failed_links(), before + failed);
         let far = shell

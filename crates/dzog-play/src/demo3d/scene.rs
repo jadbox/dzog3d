@@ -1285,7 +1285,8 @@ impl Scene {
                 let volume = (std::f32::consts::PI * radius * radius * self.wood.thickness)
                     .max(1.0e-6);
                 let strain = (2.0 * energy / (youngs * volume)).sqrt().clamp(0.0, 1.0);
-                self.wood.contact_strain(previous, position, radius, strain);
+                self.wood
+                    .contact_capsule(previous, position, radius, [0.0; 3], strain, dt);
                 release_failed_support(&self.wood, &mut self.projections.support);
                 if heavy {
                     self.cannon_hits += 1;
