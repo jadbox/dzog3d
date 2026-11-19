@@ -67,7 +67,14 @@ Review: [`2026-11-19-seams-aperture-backface-review.md`](./docs/brainstorming/20
    material record; the kind/constant placeholder is deleted.
 5. **One rim for thin sections — landed.** Cloth uses `rim_tris_keyed` with
    `Shell::rest_normal`; one edge treatment for brick, wood, ceiling, cloth.
-6. **Quality tier — budget controller landed.** `FrameBudget` chooses the
+6. **One chart table — open seam found by the torch A/B.** `Scene.field_charts`
+   is the authored table, but `prepare_room` replaces `room.field_charts` with
+   `complex.field_charts`, which carries the registered material indices. A
+   runtime change to the authored table is ignored by the renderer unless the
+   complex copy is also changed (the `--charts` A/B updates both). Next
+   subtraction: make the complex register chart materials without owning a
+   second table.
+7. **Quality tier — budget controller landed.** `FrameBudget` chooses the
    largest internal scale that fits the deadline; it does not branch the scene.
    `--budget`: deadline **16.70 ms**, scale **0.781**, internal **1125×703**
    presented to 2560×1600, p95 **15.98 ms**, gate passes.
