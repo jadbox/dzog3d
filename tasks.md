@@ -1405,6 +1405,14 @@ projection, not a free label.
   triangles too; both targets show their bullseye rings
   (`out/demo3d_bot.png`).
 
+- **Thick-shell wood (in progress).** `Shell::slab(material, grid, extent,
+  thickness)` is the first step: the wood's quadrature is the cloth's, with no
+  clamped row and its own thickness. Test
+  `a_slab_is_free_and_keeps_its_thickness`. Next: drive the wood from this
+  section (delete `MatterPanel`/`DebrisBody`), route fragment/projectile
+  contact through `contact_capsule` with a restored CFL bound, and replace the
+  two radii with one contact relation.
+
 ## 3. Recorded losers (standing)
 
 Full log: archive `tasks_backup_2026-11-18.md`, U14.7. These are constraints,

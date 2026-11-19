@@ -55,6 +55,22 @@ pub struct Shell {
 }
 
 impl Shell {
+    /// A free slab: the same quadrature as a hanging sheet, no clamped row,
+    /// and its own thickness. A wood panel is this section, not a second body
+    /// model; its components, cut-consistent faces, and `UniaxialState` are
+    /// the shell's.
+    pub fn slab(
+        material: MaterialSection,
+        grid: [usize; 2],
+        extent: [f32; 2],
+        thickness: f32,
+    ) -> Self {
+        let mut shell = Self::hanging_rect(material, grid, extent);
+        shell.clamped.fill(false);
+        shell.thickness = thickness;
+        shell
+    }
+
     /// A hanging cloth in the XY plane, clamped along the top row.
     pub fn hanging(material: MaterialSection, grid: usize, size: f32) -> Self {
         Self::hanging_rect(material, [grid, grid], [size, size])
@@ -862,5 +878,14 @@ mod tests {
         );
         let (min, max) = shell.piece_bounds(&lower);
         assert!(max[1] - min[1] > 0.0, "the piece has its own bounds");
+    }
+
+    #[test]
+    fn a_slab_is_free_and_keeps_its_thickness() {
+        let shell = Shell::slab(cloth(), [12, 10], [4.0, 2.8], 0.15);
+        assert!(shell.clamped.iter().all(|clamped| !clamped));
+        assert!((shell.thickness - 0.15).abs() < 1.0e-6);
+        assert_eq!(shell.positions.len(), 120);
+        assert!(shell.failed_links() == 0);
     }
 }
