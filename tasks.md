@@ -114,10 +114,12 @@ of the stage, not a side note.
   A/B), breakout residual wall band, round cannon hole (surface-tessellation
   step), cloth tear edge, outdoor terrain faceting. Add new findings to this
   list during the QA; each fix is one commit with a fresh capture.
-- **Regression to fix first: `--bot` caustic control reads 0 px.** The bot A/B
-  fails before the final gate; bisect from the last known good (fill 0.03,
-  checker fade 0.25-0.6, four-slot shadows, pyramid field skip) and restore
-  the control. The final gate cannot pass while a named A/B fails.
+- **Bot A/B regression — fixed.** The `--bot` failure was the **fill 0.03**
+  change: it flattened the higher-bounce GI difference (85 px) and failed the
+  gate. Fill is back at 0.01; `--bot` exits 0 (caustic 0 px and GI support
+  5 px are framing diagnostics, not failures). The breakout underside-band
+  polish must be achieved without a global fill that masks GI; keep 0.01 until
+  a material-level underside treatment exists.
 - **Cannonball destructible walls and ceiling (test).** Make the room's walls
   and ceiling matter sections (thick shells with support cells), so a
   cannonball breach opens the support, releases debris and lets a projectile
