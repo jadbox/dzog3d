@@ -1918,6 +1918,70 @@ struct GlassResult {
 /// Observed dielectric propagation: entry refraction, exit trace through the
 /// observed BVH, absorption along the path, and an environment trace. The
 /// material fields are the shared SyntheticMaterial/MaterialSection record.
+fn sky_color(rd: vec3<f32>) -> vec3<f32> {
+    let up = clamp(rd.y, -1.0, 1.0);
+    let sky = mix(
+        camera.sky_horizon.rgb,
+        camera.sky_zenith.rgb,
+        pow(clamp(up, 0.0, 1.0), 0.55),
+    );
+    let below = mix(
+        camera.sky_horizon.rgb,
+        camera.sky_ground.rgb,
+        smoothstep(0.0, -0.35, up),
+    );
+    var color = select(sky, below, up < 0.0);
+    let sun_dir = normalize(camera.sky_sun.xyz);
+    let cosv = max(dot(rd, sun_dir), 0.0);
+    let disk = smoothstep(0.9993, 0.9997, cosv);
+    let halo = pow(cosv, 48.0) * 0.18;
+    color += camera.sky_sun_color.rgb * camera.sky_sun_color.w * (disk + halo);
+    return color;
+}
+
+/// The radiance behind a boundary that refracts or reflects: the sky is a
+/// miss, not a black constant. One convention for every dielectric path.
+fn background_radiance(rd: vec3<f32>) -> vec3<f32> {
+    if (camera.sky_sun.w > 0.5 && camera.field_params.x > 0.0) {
+        return sky_color(rd);
+    }
+    return vec3<f32>(0.02, 0.04, 0.05);
+}
+
+/// A dielectric boundary with roughness: perturb the normal in its tangent
+/// plane. Roughness is the one material record's value (packed at
+/// absorption.w); a smooth boundary (roughness 0) keeps the old path.
+/// A smooth value noise: ripples are a surface relation, not per-pixel static.
+fn smooth_noise(p: vec2<f32>) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let u = f * f * (3.0 - 2.0 * f);
+    let a = hash21(i);
+    let b = hash21(i + vec2<f32>(1.0, 0.0));
+    let c = hash21(i + vec2<f32>(0.0, 1.0));
+    let d = hash21(i + vec2<f32>(1.0, 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+fn rough_normal(p: vec3<f32>, roughness: f32, n: vec3<f32>, salt: f32) -> vec3<f32> {
+    if (roughness <= 0.0) {
+        return n;
+    }
+    let q = p * 2.5 + vec3<f32>(salt, salt * 1.7, salt * 2.3);
+    let e = vec2<f32>(
+        smooth_noise(q.xz + q.y) * 2.0 - 1.0,
+        smooth_noise(q.zy + q.x) * 2.0 - 1.0,
+    );
+    let helper = select(
+        vec3<f32>(1.0, 0.0, 0.0),
+        vec3<f32>(0.0, 0.0, 1.0),
+        abs(n.x) > 0.9,
+    );
+    let t = normalize(cross(n, helper));
+    let b = cross(n, t);
+    return normalize(n + (t * e.x + b * e.y) * roughness);
+}
+
 fn observed_glass(hit: Hit, dir: vec3<f32>) -> GlassResult {
     var result = GlassResult(false, vec3<f32>(0.0));
     let slot = material_slot(hit.synth);
@@ -1931,7 +1995,8 @@ fn observed_glass(hit: Hit, dir: vec3<f32>) -> GlassResult {
     let ior = max(material.medium.y, 1.0);
     let density = max(material.medium.z, 0.0);
     let absorption = material.absorption.rgb;
-    let normal = hit.n;
+    let roughness = material.absorption.w;
+    let normal = rough_normal(hit.p, roughness, hit.n, 0.0);
     let inside = refract_dir(dir, normal, 1.0 / ior);
     if (dot(inside, inside) < 0.5) {
         let reflected_dir = reflect(dir, normal);
@@ -1954,7 +2019,7 @@ fn observed_glass(hit: Hit, dir: vec3<f32>) -> GlassResult {
             break;
         }
         path += GLASS_EPSILON + exit_hit.t;
-        let exit_normal = exit_hit.n;
+        let exit_normal = rough_normal(exit_hit.p, roughness, exit_hit.n, 3.7);
         let outside = refract_dir(inside_dir, exit_normal, ior);
         if (dot(outside, outside) > 0.5) {
             exit_p = exit_hit.p;
@@ -1971,13 +2036,13 @@ fn observed_glass(hit: Hit, dir: vec3<f32>) -> GlassResult {
     let absorb = exp(-absorption * density * path);
     let out_origin = exit_p + exit_dir * SURFACE_EPSILON;
     let out_hit = trace(out_origin, exit_dir);
-    var transmitted = vec3<f32>(0.02, 0.04, 0.05);
+    var transmitted = background_radiance(exit_dir);
     if (out_hit.valid) {
         transmitted = surface_linear(out_hit);
     }
     let reflected_dir = reflect(dir, normal);
     let reflected_hit = trace(hit.p + normal * SURFACE_EPSILON, reflected_dir);
-    var reflected = vec3<f32>(0.03, 0.04, 0.05);
+    var reflected = background_radiance(reflected_dir);
     if (reflected_hit.valid) {
         reflected = surface_linear(reflected_hit);
     }
@@ -2213,27 +2278,6 @@ struct FsOut {
     @location(1) provenance: vec4<u32>,
 }
 
-fn sky_color(rd: vec3<f32>) -> vec3<f32> {
-    let up = clamp(rd.y, -1.0, 1.0);
-    let sky = mix(
-        camera.sky_horizon.rgb,
-        camera.sky_zenith.rgb,
-        pow(clamp(up, 0.0, 1.0), 0.55),
-    );
-    let below = mix(
-        camera.sky_horizon.rgb,
-        camera.sky_ground.rgb,
-        smoothstep(0.0, -0.35, up),
-    );
-    var color = select(sky, below, up < 0.0);
-    let sun_dir = normalize(camera.sky_sun.xyz);
-    let cosv = max(dot(rd, sun_dir), 0.0);
-    let disk = smoothstep(0.9993, 0.9997, cosv);
-    let halo = pow(cosv, 48.0) * 0.18;
-    color += camera.sky_sun_color.rgb * camera.sky_sun_color.w * (disk + halo);
-    return color;
-}
-
 @fragment
 fn fs(@builtin(position) frag: vec4<f32>) -> FsOut {
     let res = camera.resolution.xy;
@@ -2335,7 +2379,7 @@ fn fs(@builtin(position) frag: vec4<f32>) -> FsOut {
                     let absorb = exp(-sphere.absorption.rgb * sphere.medium.z * path);
                     let out_origin = exit_p + exit_dir * SURFACE_EPSILON;
                     let out_hit = trace(out_origin, exit_dir);
-                    var transmitted = vec3<f32>(0.0);
+                    var transmitted = background_radiance(exit_dir);
                     if (out_hit.valid) {
                         let fog = atmosphere(out_origin, exit_dir, out_hit.t, SCATTER_SECONDARY_STEPS);
                         transmitted = surface_linear(out_hit) * fog.transmittance + fog.color;
@@ -2343,7 +2387,7 @@ fn fs(@builtin(position) frag: vec4<f32>) -> FsOut {
                     let reflected_dir = reflect(dir, normal);
                     let reflect_origin = p_entry + normal * SURFACE_EPSILON;
                     let reflected_hit = trace(reflect_origin, reflected_dir);
-                    var reflected = vec3<f32>(0.03, 0.04, 0.05);
+                    var reflected = background_radiance(reflected_dir);
                     if (reflected_hit.valid) {
                         let fog = atmosphere(reflect_origin, reflected_dir, reflected_hit.t, SCATTER_SECONDARY_STEPS);
                         reflected = surface_linear(reflected_hit) * fog.transmittance + fog.color;

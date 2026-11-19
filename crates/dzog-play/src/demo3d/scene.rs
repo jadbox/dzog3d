@@ -50,6 +50,9 @@ struct MatterFrame {
     normal_axis: usize,
     plane: f32,
     push: [f32; 3],
+    /// Boundary transmission: the glass flag is a property of the material
+    /// relation, not a caller choice.
+    transmission: f32,
 }
 
 const WOOD_FRAME: MatterFrame = MatterFrame {
@@ -59,6 +62,7 @@ const WOOD_FRAME: MatterFrame = MatterFrame {
     normal_axis: 2,
     plane: WOOD_MIN[2],
     push: [0.0, 0.0, 0.6],
+    transmission: 0.0,
 };
 
 const CEIL_FRAME: MatterFrame = MatterFrame {
@@ -68,6 +72,7 @@ const CEIL_FRAME: MatterFrame = MatterFrame {
     normal_axis: 1,
     plane: CEIL_MIN[1],
     push: [0.0, 0.6, 0.0],
+    transmission: 0.0,
 };
 pub const ARROW_SPEED: f32 = 26.0;
 /// The heavy alt-fire section: more coherent mass, lower speed.
@@ -1604,10 +1609,10 @@ impl Scene {
                     bullseye: 0.0,
                     transmission: 0.85,
                     ior: 1.33,
-                    density: 1000.0,
-                    absorption: [0.4, 0.15, 0.10],
+                    density: 1.0,
+                    absorption: [0.22, 0.07, 0.05],
                     metallic: 0.0,
-                    roughness: 0.0,
+                    roughness: 0.35,
                 });
             }
             self.debris_material = complex.push_synthetic_material(SyntheticMaterial {
@@ -1646,14 +1651,12 @@ impl Scene {
                     water.material,
                     &water.fall_frame,
                     &[],
-                    true,
                 ));
                 water_pieces.extend(self.matter_mesh(
                     &water.pool,
                     water.material,
                     &water.pool_frame,
                     &[],
-                    true,
                 ));
             }
         }
@@ -1755,12 +1758,22 @@ impl Scene {
     /// the downward flow chart that carries the fall.
     pub fn add_waterfall(&mut self) {
         self.water = Some(WaterSection::new());
+        // The lip throws the sheet toward the room; the fall carries it down.
+        // Two charts, one field: the same priority rule the renderer uses.
         self.add_flow_chart(rheo_dzog::flow::FlowChart {
-            min: [WATER_MIN[0], 0.0, WATER_MIN[2] - 0.5],
-            max: [WATER_MAX[0], WATER_MAX[1], WATER_MIN[2] + 0.5],
-            velocity: [0.0, -2.5, 0.0],
+            min: [WATER_MIN[0], 3.4, WATER_MIN[2] - 0.4],
+            max: [WATER_MAX[0], WATER_MAX[1], WATER_MIN[2] + 0.2],
+            velocity: [0.0, 0.3, -1.0],
             buoyancy: 0.0,
-            drag: 0.8,
+            drag: 1.0,
+            priority: 3.0,
+        });
+        self.add_flow_chart(rheo_dzog::flow::FlowChart {
+            min: [WATER_MIN[0] - 0.5, 0.0, WATER_MIN[2] - 1.5],
+            max: [WATER_MAX[0] + 0.5, 3.6, WATER_MIN[2] + 0.3],
+            velocity: [0.0, -3.0, 0.0],
+            buoyancy: 0.0,
+            drag: 0.6,
             priority: 2.0,
         });
     }
@@ -2019,8 +2032,8 @@ struct WoodFall {
     velocity: [f32; 3],
 }
 
-pub const WATER_MIN: [f32; 3] = [5.6, 1.5, 40.0];
-pub const WATER_MAX: [f32; 3] = [6.8, 5.5, 40.0];
+pub const WATER_MIN: [f32; 3] = [4.2, 0.15, 31.0];
+pub const WATER_MAX: [f32; 3] = [7.2, 4.65, 31.0];
 
 /// The scenic water: a hanging sheet and a pool, both matter sections in their
 /// own frames, plus the flow chart that will carry the fall.
@@ -2034,7 +2047,7 @@ struct WaterSection {
 
 impl WaterSection {
     fn new() -> Self {
-        let mut fall = Shell::hanging_rect(water_material(), [16, 24], [1.2, 4.0]);
+        let mut fall = Shell::hanging_rect(water_material(), [20, 24], [3.0, 4.5]);
         for point in fall
             .positions
             .iter_mut()
@@ -2045,16 +2058,18 @@ impl WaterSection {
             point[1] += WATER_MIN[1];
             point[2] += WATER_MIN[2];
         }
-        let mut pool = Shell::slab(water_material(), [24, 16], [5.0, 7.0], 0.05);
+        let mut pool = Shell::slab(water_material(), [24, 16], [4.5, 5.0], 0.12);
+        // The pool is the same section in the horizontal frame: its grid was
+        // built in XY, so the plane is rotated (a rotation, not a new type).
         for point in pool
             .positions
             .iter_mut()
             .chain(pool.previous.iter_mut())
             .chain(pool.rest.iter_mut())
         {
-            point[0] += 3.8;
-            point[1] += 0.06;
-            point[2] += 37.0;
+            point[0] += 3.4;
+            point[1] = 0.12;
+            point[2] += 28.5;
         }
         pool.clamped.fill(true);
         Self {
@@ -2064,18 +2079,20 @@ impl WaterSection {
             fall_frame: MatterFrame {
                 uv_axes: [0, 1],
                 uv_origin: WATER_MIN,
-                uv_extent: [1.2, 4.0],
+                uv_extent: [3.0, 4.5],
                 normal_axis: 2,
                 plane: WATER_MIN[2],
                 push: [0.0, 0.0, 0.2],
+                transmission: 0.85,
             },
             pool_frame: MatterFrame {
                 uv_axes: [0, 2],
-                uv_origin: [3.8, 0.06, 37.0],
-                uv_extent: [5.0, 7.0],
+                uv_origin: [3.4, 0.12, 28.5],
+                uv_extent: [4.5, 5.0],
                 normal_axis: 1,
-                plane: 0.06,
+                plane: 0.12,
                 push: [0.0, 0.2, 0.0],
+                transmission: 0.85,
             },
         }
     }
@@ -2084,12 +2101,15 @@ impl WaterSection {
 fn water_material() -> MaterialSection {
     MaterialSection {
         albedo: [0.10, 0.32, 0.38],
+        transmission: 0.85,
+        ior: 1.33,
+        absorption: [0.22, 0.07, 0.05],
         density: 1000.0,
-        stiffness: 2.2e9,
+        stiffness: 2.0e5,
         damping: 0.9,
         damage: MaterialDamage {
             shear: 8.0e8,
-            yield_strain: 0.5,
+            yield_strain: 4.0,
             hardening: 1.0e6,
             fracture_energy: 1.0e9,
             ..Default::default()
@@ -2145,10 +2165,9 @@ impl Scene {
         material_index: usize,
         frame: &MatterFrame,
         falls: &[WoodFall],
-        glass: bool,
     ) -> Vec<rheo_dzog_render::field_scene::DynamicPiece> {
         let extent = [
-            (frame.uv_origin[0] - frame.uv_origin[0]).max(1.0e-6),
+            frame.uv_extent[0].max(1.0e-6),
             frame.uv_extent[1].max(1.0e-6),
         ];
         shell
@@ -2187,7 +2206,7 @@ impl Scene {
                     emitted.push(rheo_dzog_render::room::ObservedTriangle {
                         p0: [p[0][0], p[0][1], p[0][2], 0.0],
                         p1: [p[1][0], p[1][1], p[1][2], 0.0],
-                        p2: [p[2][0], p[2][1], p[2][2], if glass { -2.0 } else { -1.0 }],
+                        p2: [p[2][0], p[2][1], p[2][2], if frame.transmission > 0.0 { -2.0 } else { -1.0 }],
                         normal: [
                             n[0] / length,
                             n[1] / length,
@@ -2224,11 +2243,11 @@ impl Scene {
             .collect()
     }
     fn wood_mesh(&self, material_index: usize) -> Vec<rheo_dzog_render::field_scene::DynamicPiece> {
-        self.matter_mesh(&self.wood, material_index, &WOOD_FRAME, &self.wood_falls, false)
+        self.matter_mesh(&self.wood, material_index, &WOOD_FRAME, &self.wood_falls)
     }
 
     fn ceiling_mesh(&self, material_index: usize) -> Vec<rheo_dzog_render::field_scene::DynamicPiece> {
-        self.matter_mesh(&self.ceiling, material_index, &CEIL_FRAME, &[], false)
+        self.matter_mesh(&self.ceiling, material_index, &CEIL_FRAME, &[])
     }
 
 
@@ -2269,7 +2288,7 @@ fn release_matter_support(
 
 
 
-fn panels() -> [Panel; 4] {
+fn panels() -> [Panel; 5] {
     let brick = [0.42, 0.24, 0.16];
     [
         // The cloth target is the SheetField section, not a flat panel: a
@@ -2305,6 +2324,16 @@ fn panels() -> [Panel; 4] {
             kind: PanelKind::Brick,
             base: brick,
             accent: brick,
+            bullseye: 0.0,
+        },
+        // The cliff face behind the fall: a dark boundary gives the sheet's
+        // refraction something to read against. Scene geometry, not water.
+        Panel {
+            min: [3.0, 0.0, 31.6],
+            max: [8.4, 4.65, 31.9],
+            kind: PanelKind::Plain,
+            base: [0.17, 0.16, 0.15],
+            accent: [0.17, 0.16, 0.15],
             bullseye: 0.0,
         },
     ]

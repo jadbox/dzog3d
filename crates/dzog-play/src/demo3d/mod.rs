@@ -1534,8 +1534,8 @@ fn run_wind() -> Result<(), String> {
 fn run_waterfall() -> Result<(), String> {
     let mut scene = Scene::new()?;
     scene.add_waterfall();
-    scene.camera.position = [6.0, 1.6, 19.5];
-    scene.aim([6.0, 2.8, 33.0]);
+    scene.camera.position = [6.0, 1.8, 19.5];
+    scene.aim([6.0, 2.8, 31.0]);
     let (device, queue) = headless_device()?;
     let mut renderer = new_renderer(
         &device,

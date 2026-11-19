@@ -6293,10 +6293,29 @@ impl RoomRenderer {
             _ => scene.lights[..scene.lights.len().min(MAX_LIGHTS)].to_vec(),
         };
         if let Some(dynamic) = frame.and_then(|frame| frame.dynamic.as_ref()) {
-            let derived = derived_emissive_lights(&dynamic.capsules, &active_lights);
-            // The emitters join the one light section; the frame's importance
-            // selection already truncated the authored set.
-            active_lights.extend(derived);
+            // Derived emitters pair against the authored set only; two derived
+            // lights on the same body (ball + newest trail segment) must not
+            // suppress the stronger one. Nearest derived pairs keep the
+            // strongest.
+            let authored = active_lights.clone();
+            let mut derived = derived_emissive_lights(&dynamic.capsules, &authored);
+            derived.sort_by(|left, right| right.intensity.total_cmp(&left.intensity));
+            let mut kept: Vec<RoomLight> = Vec::new();
+            for light in derived {
+                let paired = kept.iter().any(|other| {
+                    let d = [
+                        other.position[0] - light.position[0],
+                        other.position[1] - light.position[1],
+                        other.position[2] - light.position[2],
+                    ];
+                    (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
+                        <= light.radius + other.radius + 0.25
+                });
+                if !paired {
+                    kept.push(light);
+                }
+            }
+            active_lights.extend(kept);
             active_lights.truncate(MAX_LIGHTS);
         }
         if let Some(observed) = &scene.observed {

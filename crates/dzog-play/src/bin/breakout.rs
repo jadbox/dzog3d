@@ -734,19 +734,29 @@ fn update_breakout(
                             state.height,
                             ::image::ColorType::Rgba8,
                         );
-                        let strip = (state.width as usize / 6).max(1);
-                        let mut delta = 0.0f64;
-                        let mut count = 0usize;
-                        for y in 0..state.height as usize {
-                            for x in 0..strip {
-                                let i = (y * state.width as usize + x) * 4;
-                                delta += (rgba[i + 2] as f64 - no_emit[i + 2] as f64).abs();
-                                count += 1;
+                        let w = state.width as usize;
+                        let h = state.height as usize;
+                        let mut stats = |x0: usize, x1: usize, y0: usize, y1: usize| {
+                            let mut sum = 0.0f64;
+                            let mut strong = 0usize;
+                            let mut count = 0usize;
+                            for y in y0..y1 {
+                                for x in x0..x1 {
+                                    let i = (y * w + x) * 4;
+                                    let d = (rgba[i + 2] as f64 - no_emit[i + 2] as f64).abs();
+                                    sum += d;
+                                    strong += usize::from(d > 2.0);
+                                    count += 1;
+                                }
                             }
-                        }
+                            (sum / count.max(1) as f64, strong, count)
+                        };
+                        let left = stats(0, w / 6, 0, h);
+                        let right = stats(w * 5 / 6, w, 0, h);
+                        let top = stats(0, w, 0, h / 4);
                         println!(
-                            "breakout ab: left-wall mean |B| delta {:.4} over {count} px",
-                            delta / count.max(1) as f64
+                            "breakout ab: left {:.3}/{} px, right {:.3}/{} px, top bricks {:.3}/{} px (mean |dB| / >2 counts)",
+                            left.0, left.1, right.0, right.1, top.0, top.1
                         );
                     }
                     EMIT.store(true, std::sync::atomic::Ordering::Relaxed);
