@@ -1844,7 +1844,9 @@ fn shade(albedo: vec3<f32>, p: vec3<f32>, n: vec3<f32>) -> Shade {
             }
         }
     }
-    return Shade(albedo * base, albedo * field);
+    // A material-level self-ambient: undersides keep their colour without a
+    // light-dependent fill that would flatten the GI bounce A/B.
+    return Shade(albedo * base, albedo * field + albedo * 0.02);
 }
 
 fn observed_lightmap(hit: Hit) -> vec3<f32> {

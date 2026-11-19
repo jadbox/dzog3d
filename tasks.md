@@ -101,7 +101,17 @@ of the stage, not a side note.
   fixture proves three slots, so seeing multiple by eye needs a scene with
   three strong side lights.
 
-### QA capture matrix (2026-11-18, fresh)
+- **Round cannon hole — finer grid rejected with numbers.** 48×40 wood cells
+  (2× finer than 24×20) render the hole rounder but the clamped shell step
+  costs **p95 88.35 ms** at 1080p (44 ms step share): rejected. The ragged
+  0.82 m tear remains; the open route is a **contact-local surface refinement**
+  at the tear faces, not a global finer grid.
+- **Breakout underside band — material-level ambient.** A self-ambient
+  `albedo * 0.02` on observed shading (not a light fill) brightens undersides
+  without flattening the GI bounce A/B: `--bot` exits 0, breakout p95 13.36 ms.
+  The band is now tinted material, still visible but no longer a black strip.
+
+### QA capture matrix (2026-11-18, fresh)### QA capture matrix (2026-11-18, fresh)
 
 - demo3d: `--bot` exit 0 (cloth hit 1 / holes 131; wood 2, cannon 1, tear
   10/2; prov 0); `--wood` 36.64 ms 1080p, pieces 3, y 0.187..0.287;
