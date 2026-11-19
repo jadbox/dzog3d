@@ -10181,3 +10181,145 @@ mod shadow_selection_tests {
     }
 }
 }
+
+#[cfg(test)]
+mod shadow_slot_tests {
+    use super::*;
+
+    #[test]
+    fn two_shadow_lights_write_distinct_visibility_slots() {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+            apply_limit_buckets: false,
+        }))
+        .expect("adapter");
+        let limits = adapter.limits();
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("dzog shadow slot test"),
+            required_features: wgpu::Features::empty(),
+            required_limits: limits,
+            experimental_features: wgpu::ExperimentalFeatures::disabled(),
+            memory_hints: wgpu::MemoryHints::Performance,
+            trace: wgpu::Trace::Off,
+        }))
+        .expect("device");
+        let mut scene = RoomScene {
+            observed: None,
+            camera: RoomCamera {
+                position: [8.0, 6.0, 7.0],
+                yaw: 0.0,
+                pitch: 0.0,
+                fov_deg: 50.0,
+            },
+            room_min: [0.0, 0.0, 0.0],
+            room_max: [16.0, 12.0, 24.0],
+            lights: Vec::new(),
+            panels: Vec::new(),
+            optics: None,
+            scatter: None,
+            local_scatter: None,
+            field_charts: Vec::new(),
+            options: RoomOptions::default(),
+            spheres: Vec::new(),
+            capsules: Vec::new(),
+            side_room: None,
+            portal: None,
+            sectors: vec![([0.0, 0.0, 0.0], [16.0, 12.0, 24.0])],
+            portals: Vec::new(),
+            sky: None,
+            terrain: None,
+            page_snapshot: None,
+        };
+        let light = |x: f32, intensity: f32| RoomLight {
+            position: [x, 6.0, 12.0],
+            color: [1.0; 3],
+            intensity,
+            radius: 0.2,
+            direction: [0.0; 3],
+            outer_cos: -1.0,
+            inner_cos: -1.0,
+            shadows: true,
+            caustics: false,
+            room: 0,
+        };
+        scene.lights.push(light(2.0, 6.0));
+        scene.lights.push(light(14.0, 5.0));
+        scene.capsules.push(Capsule {
+            a: [8.0, 6.0, 12.0],
+            b: [8.0, 6.0, 12.0],
+            radius: 1.5,
+            color: [0.5; 3],
+            emission: 0.0,
+        });
+        let room = scene.clone();
+        let frame = crate::field_scene::FieldScene::new(16.0, 12)
+            .expect("field")
+            .prepare(&room, [8, 4, 8]);
+        let mut renderer = RoomRenderer::new(
+            &device,
+            &queue,
+            wgpu::TextureFormat::Rgba8Unorm,
+            [8, 4, 8],
+            [8, 8, 8],
+            [8, 4, 8],
+            [8, 4, 8],
+        )
+        .expect("renderer");
+        renderer
+            .update_with_frame(&queue, &room, &frame)
+            .expect("update");
+        device.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
+        assert_eq!(
+            renderer.shadow_lights,
+            [0, 1],
+            "the two shadow lights were not selected"
+        );
+        let cells = SHADOW_DIMS[0] as usize * SHADOW_DIMS[1] as usize * SHADOW_DIMS[2] as usize;
+        let size = (cells * 2 * 4) as u64;
+        let staging = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("shadow readback"),
+            size,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        encoder.copy_buffer_to_buffer(&renderer.shadow_visibility, 0, &staging, 0, size);
+        queue.submit(Some(encoder.finish()));
+        let slice = staging.slice(..);
+        slice.map_async(wgpu::MapMode::Read, |_| {});
+        device.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
+        let data = slice.get_mapped_range().expect("mapped");
+        let words: Vec<u32> = data
+            .chunks_exact(4)
+            .map(|word| u32::from_le_bytes([word[0], word[1], word[2], word[3]]))
+            .collect();
+        let cell = |p: [f32; 3]| {
+            let uv = [
+                p[0] / 16.0,
+                p[1] / 12.0,
+                p[2] / 24.0,
+            ];
+            let mut c = [0usize; 3];
+            for axis in 0..3 {
+                c[axis] = ((uv[axis] * SHADOW_DIMS[axis] as f32) as usize)
+                    .min(SHADOW_DIMS[axis] as usize - 1);
+            }
+            c[0] + SHADOW_DIMS[0] as usize * (c[1] + SHADOW_DIMS[1] as usize * c[2])
+        };
+        let hidden_from_a = cell([10.0, 6.0, 12.0]);
+        let hidden_from_b = cell([6.0, 6.0, 12.0]);
+        let zeros0 = words[..cells].iter().filter(|word| **word == 0).count();
+        let zeros1 = words[cells..].iter().filter(|word| **word == 0).count();
+        assert_eq!(words[hidden_from_a], 0, "slot 0 misses the capsule shadow");
+        assert_eq!(
+            words[cells + hidden_from_b],
+            0,
+            "slot 1 misses the capsule shadow (zeros slot0 {zeros0}, slot1 {zeros1})"
+        );
+        drop(data);
+        staging.unmap();
+    }
+}

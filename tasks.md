@@ -1280,8 +1280,11 @@ a gate; no feature is added to the wood model before stage 1.
    **Selection gated:** `select_shadow_lights` is a pure function
    (`shadow_selection_tests`: the two strongest shadow-casting lights take the
    slots; a non-shadow light never does; the disable switch empties both).
-   **Remaining:** a point-sampled two-shadow fixture (two wall samples each
-   shadowed by a different source) rather than selection plus dispatch count.
+   **Point-sampled fixture landed:**
+   `two_shadow_lights_write_distinct_visibility_slots` builds a headless scene
+   with two shadow lights on opposite sides of a capsule, dispatches both
+   strata, reads the buffer back, and asserts the cell behind light A is
+   occluded in slot 0 and the cell behind light B is occluded in slot 1.
 5. **Interactive slowdown.** Instrument steps / upload / render per frame and
    shoot the cloth 8 times. The solve is already known flat (`--stress 6`:
    step 5–10 ms, prepare 1.3 ms as pieces 3→11). Gate: no frame over 33 ms
