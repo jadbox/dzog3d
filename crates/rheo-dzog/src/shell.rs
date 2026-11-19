@@ -416,6 +416,24 @@ impl Shell {
         failed
     }
 
+    /// The components a tear has detached from the slab's frame: the pieces
+    /// the one clock now owns.
+    pub fn released_components(&self) -> Vec<Vec<usize>> {
+        self.components()
+            .into_iter()
+            .filter(|component| {
+                !component.iter().any(|&index| {
+                    let row = index / self.cols;
+                    let column = index % self.cols;
+                    row == 0
+                        || row + 1 == self.rows
+                        || column == 0
+                        || column + 1 == self.cols
+                })
+            })
+            .collect()
+    }
+
     /// Release the clamps of components that no longer reach the slab's outer
     /// frame. A wall is held at its boundary; once a tear detaches an interior
     /// component it is free, and the one clock moves it.
@@ -1143,5 +1161,21 @@ mod tests {
                 (p[0] - 0.2).abs() < 0.5 && (p[1] - 0.2).abs() < 0.5
             });
         assert!(far, "links outside the patch failed");
+    }
+
+    #[test]
+    fn released_components_lists_the_detached_piece() {
+        let mut shell = Shell::slab(cloth(), [12, 10], [2.0, 1.5], 0.15);
+        shell.clamped.fill(true);
+        let cols = shell.cols;
+        let centre = 5 * cols + 6;
+        for link in &mut shell.links {
+            if link.kind == LinkKind::Structural && (link.a == centre || link.b == centre) {
+                link.failed = true;
+            }
+        }
+        let released = shell.released_components();
+        assert_eq!(released.len(), 1);
+        assert_eq!(released[0], vec![centre]);
     }
 }

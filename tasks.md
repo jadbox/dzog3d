@@ -1474,6 +1474,16 @@ stalls (5).
 
 ## 3. Recorded losers (standing)
 
+- **Free-shell fall for a released wall piece.** Releasing the component's
+  clamps, unblocking its support cells and spalling it clear made it fall, but
+  the free-vertex shell integration diverged: the piece reached y = -8.06
+  (through the floor), `dent` read 29.5, and the 1080p gate went to 108 ms.
+  Reverted. A released wall component needs a **rigid translation** per
+  component stepped by the one clock (the old DebrisBody motion, now over shell
+  samples), or a shell floor/contact model that can hold it; free-vertex
+  integration is not that model. `Shell::released_components()` is kept as the
+  general query for whichever path is chosen.
+
 - **Unbounded cloth contact push.** Removing the half-spacing cap widened the
   cannon's hole but made the arrow's hole the same size (the arrow's section
   radius clamps to 0.16). Geometry without a CFL bound is not a contact law;
