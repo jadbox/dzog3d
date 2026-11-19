@@ -47,13 +47,16 @@ Tests: **221 + 11 + 1 engine, 148 renderer, 6 dzog-play** green.
 
 ## P0 — performance, then the one relation
 
-0. **Demo3d frame budget.** 1920×1080 `--look` p95 **48.25 ms**; 1280×720
-   `--audit` 27.59 ms; `--wood` room only **25.02 ms**, section 13.96. The
-   content-addressed generation landed but did **not** move the fixed p95; it
-   only helps a truly resting section. Next: a display/quality preset (fixed
-   internal scale + filtered present, reduced chart bounces/strata) measured
-   at the player's native resolution; then a per-piece dynamic range if the
-   idle/ripple/shot sequence proves it. Do not claim the hash as a perf win.
+0. **Demo3d frame budget — preset landed.** Native 2560×1600:
+   quality **80.92 ms**, performance **37.43 ms** (fixed internal 1440×900,
+   filtered present); 1920×1080: **47.21 → 34.40 ms**. The performance tier
+   uses `gi_threshold 0.02`, `chart_gi off`, and no candle shadow strata; the
+   direct light, lamp halos and the one field stay. The capture present is
+   CPU-only (≈104 ms) for the PNG; a player's GPU blit is the display path, not
+   this measurement. `--bot` stays full quality: exit 0, provenance **31 px**
+   unchanged. Still above 16.7; the room baseline is 25 ms and the next levers
+   are per-piece dynamic validity and the GI/shadow budget. The content hash
+   did **not** move the fixed p95; it only helps a truly resting section.
 
 
 1. **Tenure — landed.** `Shell::Boundary` is the section's boundary relation:

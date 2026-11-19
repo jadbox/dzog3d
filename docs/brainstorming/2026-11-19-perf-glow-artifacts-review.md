@@ -104,10 +104,12 @@ honest path; the side-room panel already gives the hole a different far side.
 
 ## What changes
 
-1. **Performance preset.** Render the demo at a fixed internal scale (1080p or
-   a budget-driven scale) and present with a filtered upscale; add a quality
-   tier that reduces chart bounces/strata. Gate: p95 at the player's native
-   resolution, not just 1080p.
+1. **Performance preset — landed for `--look`.** Quality vs performance:
+   1920×1080 **47.21 → 34.40 ms**, native 2560×1600 **80.92 → 37.43 ms**;
+   internal 1440×900, filtered present, `gi_threshold 0.02`, `chart_gi off`,
+   no candle shadow strata. The capture present is CPU-only; a player GPU
+   blit is the display path. Gate still open for 16.7 ms; the room baseline
+   is 25 ms.
 2. **Per-piece validity, measured.** Keep `content_generation`; add a
    per-piece dynamic range and measure the idle/ripple/shot sequence. Do not
    claim a win until the sequence shows one. If the page cannot be split,

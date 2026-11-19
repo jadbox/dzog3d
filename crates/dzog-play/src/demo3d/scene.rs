@@ -227,6 +227,7 @@ pub struct Scene {
     pub cloth_hits: u32,
     pub stuck_arrows: u32,
     pub time: f32,
+    performance: bool,
 }
 
 /// One clamped membrane record. Bulk, shell, and contact read the same fields;
@@ -849,6 +850,7 @@ impl Scene {
             cloth_hits: 0,
             stuck_arrows: 0,
             time: 0.0,
+            performance: false,
         })
     }
 
@@ -2135,6 +2137,12 @@ impl Scene {
         portals
     }
 
+    /// The demo's quality tier: fewer GI bounces, no chart GI refinement and
+    /// no candle shadow strata. The room's direct light and lamp halos stay.
+    pub fn set_performance(&mut self) {
+        self.performance = true;
+    }
+
     pub fn room_scene(&self) -> RoomScene {
         let mut capsules = self.posts.clone();
         // The pendant bulb hangs from the ceiling on its cord, not in mid-air.
@@ -2149,14 +2157,30 @@ impl Scene {
             observed: None,
             camera: self.camera,
             room_min: ROOM_MIN,
-            room_max: ROOM_MAX,
-            lights: self
-                .lamps
-                .iter()
-                .chain(&self.candles)
-                .map(|lamp| lamp.light)
-                .chain(std::iter::once(self.spot))
-                .collect(),
+            // The water page admits the terrace to the fall; the certified room
+            // scenes keep the room shell at ROOM_MAX.
+            room_max: if self.water_page {
+                [ROOM_MAX[0], ROOM_MAX[1], 36.0]
+            } else {
+                ROOM_MAX
+            },
+            lights: {
+                let mut lights: Vec<RoomLight> = self
+                    .lamps
+                    .iter()
+                    .chain(&self.candles)
+                    .map(|lamp| lamp.light)
+                    .chain(std::iter::once(self.spot))
+                    .collect();
+                if self.performance {
+                    for light in &mut lights {
+                        if light.room == 1 {
+                            light.shadows = false;
+                        }
+                    }
+                }
+                lights
+            },
             panels: {
                 let mut panels = panels();
                 // The wood is the dynamic section; the back brick wall becomes
@@ -2184,6 +2208,12 @@ impl Scene {
                     0
                 },
                 chart_gi_page_only: self.water_page || self.gust_page,
+                gi_threshold: if self.performance {
+                    0.02
+                } else {
+                    RoomOptions::default().gi_threshold
+                },
+                chart_gi: !self.performance,
                 ..RoomOptions::default()
             },
             spheres: self.spheres.clone(),
@@ -2193,6 +2223,11 @@ impl Scene {
             sectors: vec![
                 (ROOM_MIN, [ROOM_MAX[0], ROOM_MAX[1], SIDE_MIN[2]]),
                 (SIDE_MIN, SIDE_MAX),
+                // The water page's terrace: the fall is at z=31.
+                (
+                    [ROOM_MIN[0], ROOM_MIN[1], SIDE_MAX[2]],
+                    [ROOM_MAX[0], ROOM_MAX[1], 36.0],
+                ),
             ],
             portals: vec![
                 Portal {

@@ -122,7 +122,10 @@ pub fn main() -> ExitCode {
         };
     }
     if args.iter().any(|arg| arg == "--look") {
-        return match run_look() {
+        return match run_look(
+            args.iter().any(|arg| arg == "--performance"),
+            args.iter().any(|arg| arg == "--native"),
+        ) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("demo3d look: {error}");
@@ -1497,11 +1500,14 @@ fn run_stress(shots: usize, heavy: bool) -> Result<(), String> {
 }
 
 /// A clean room still at the production camera: the product look, no bot.
-fn run_look() -> Result<(), String> {
+fn run_look(performance: bool, native: bool) -> Result<(), String> {
     let mut scene = Scene::new()?;
     scene.camera.position = [0.0, 1.7, 2.0];
     scene.camera.yaw = 0.0;
     scene.camera.pitch = 0.0;
+    if performance {
+        scene.set_performance();
+    }
     let (device, queue) = headless_device()?;
     let mut renderer = new_renderer(
         &device,
@@ -1511,7 +1517,27 @@ fn run_look() -> Result<(), String> {
         SCATTER_DIMS,
         LOCAL_SCATTER_DIMS,
     )?;
-    let (width, height) = (1920u32, 1080u32);
+    // The player's native panel is 2560x1600; the demo renders a fixed
+    // internal scale and presents it with a filtered blit.
+    let (out_w, out_h) = if native {
+        (2560u32, 1600u32)
+    } else {
+        (1920u32, 1080u32)
+    };
+    // The performance tier is a fixed internal budget, not a fraction of the
+    // panel: 1440x900 max, presented to the native surface. The quality tier
+    // renders at the output size.
+    let (width, height) = if performance {
+        let scale = (1440.0 / out_w as f32)
+            .min(900.0 / out_h as f32)
+            .min(1.0);
+        (
+            ((out_w as f32 * scale) as u32).max(1),
+            ((out_h as f32 * scale) as u32).max(1),
+        )
+    } else {
+        (out_w, out_h)
+    };
     let (room, frame) = scene.prepare_room()?;
     renderer.update_with_frame(&queue, &room, &frame.field)?;
     for _ in 0..10 {
@@ -1525,17 +1551,62 @@ fn run_look() -> Result<(), String> {
         samples.push(started.elapsed().as_secs_f64() * 1000.0);
     }
     samples.sort_by(f64::total_cmp);
-    let ms = samples[((samples.len() - 1) as f64 * 0.95).round() as usize];
+    let render_ms = samples[((samples.len() - 1) as f64 * 0.95).round() as usize];
+    let present_started = Instant::now();
+    let presented = if width == out_w && height == out_h {
+        rgba
+    } else {
+        present_bilinear(&rgba, width, height, out_w, out_h)
+    };
+    let present_ms = present_started.elapsed().as_secs_f64() * 1000.0;
+    let png = if performance {
+        "out/demo3d_room_performance.png"
+    } else {
+        "out/demo3d_room.png"
+    };
     image::save_buffer(
-        "out/demo3d_room.png",
-        &rgba,
-        width,
-        height,
+        png,
+        &presented,
+        out_w,
+        out_h,
         image::ColorType::Rgba8,
     )
     .map_err(|error| format!("png: {error}"))?;
-    println!("demo3d look: p95 {ms:.2} ms {width}x{height} png out/demo3d_room.png");
+    println!(
+        "demo3d look: render p95 {render_ms:.2} ms, capture present {present_ms:.2} ms, internal {width}x{height} output {out_w}x{out_h}, preset {} png {png}",
+        if performance { "performance" } else { "quality" }
+    );
     Ok(())
+}
+
+/// A filtered present from the internal field frame to the native panel. A
+/// bilinear tap is the display reconstruction, not a second render.
+fn present_bilinear(src: &[u8], sw: u32, sh: u32, dw: u32, dh: u32) -> Vec<u8> {
+    let mut out = vec![0u8; (dw * dh * 4) as usize];
+    let x_ratio = sw as f32 / dw as f32;
+    let y_ratio = sh as f32 / dh as f32;
+    for y in 0..dh {
+        let sy = ((y as f32 + 0.5) * y_ratio - 0.5).clamp(0.0, (sh - 1) as f32);
+        let y0 = sy.floor() as u32;
+        let y1 = (y0 + 1).min(sh - 1);
+        let fy = sy - y0 as f32;
+        for x in 0..dw {
+            let sx = ((x as f32 + 0.5) * x_ratio - 0.5).clamp(0.0, (sw - 1) as f32);
+            let x0 = sx.floor() as u32;
+            let x1 = (x0 + 1).min(sw - 1);
+            let fx = sx - x0 as f32;
+            for channel in 0..4 {
+                let tap = |px: u32, py: u32| -> f32 {
+                    src[((py * sw + px) * 4 + channel as u32) as usize] as f32
+                };
+                let top = tap(x0, y0) * (1.0 - fx) + tap(x1, y0) * fx;
+                let bottom = tap(x0, y1) * (1.0 - fx) + tap(x1, y1) * fx;
+                out[((y * dw + x) * 4 + channel) as usize] =
+                    (top * (1.0 - fy) + bottom * fy).round().clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+    out
 }
 
 /// The brick wall breach: the same slab, contact, breach and support release
@@ -2003,8 +2074,12 @@ fn run_waterfall() -> Result<(), String> {
                 )
             });
         println!(
-            "waterfall debug camera {:?} yaw {:.3} dyn {:?}",
-            room.camera.position, room.camera.yaw, dyn_count
+            "waterfall debug camera {:?} yaw {:.3} dyn {:?} wood_pieces {} wood_tris {}",
+            room.camera.position,
+            room.camera.yaw,
+            dyn_count,
+            scene.wood_pieces(),
+            scene.wood_triangles()
         );
     }
     renderer.update_with_frame(&queue, &room, &frame.field)?;
