@@ -1308,9 +1308,16 @@ projection, not a free label.
   --wood` records `out/302_demo3d_wood_fracture.mp4` + `out/demo3d_wood.png`,
   **cannon hits 1, dent 0.0172, pieces 2, debris 1, provenance Inferred,
   p95 23.61 ms** at 1920×1080 (three runs 23.61/24.71/24.78, median 24.71;
-  wall-filling camera, load ~1.1, SM 2355 MHz). **Remaining:** the debris is a
-  released static section at its spall offset, not a falling rigid body; the
-  chip is one `UniaxialState` cluster, not a per-fragment simulation.
+  wall-filling camera, load ~1.1, SM 2355 MHz). **Debris falls:** each
+  released region is a `DebrisBody` with its own offset, velocity, and floor,
+  stepped by the one clock and gravity in `Scene::step`; a moving body advances
+  the section generation, so the piece is a refit. Test
+  `released_debris_falls_under_the_one_gravity_while_the_ring_stays`: the chip
+  falls >=0.05 m in 30 steps while the intact ring's bounds are unchanged and
+  the generation advances. `--wood` reports the chip on the floor at
+  **y 0.150..0.772** (z 19.2), and `out/302_demo3d_wood_fracture.mp4` records
+  the fall. **Remaining:** the chip is one `UniaxialState` cluster, not a
+  per-fragment simulation, and it lands upright rather than tumbling.
 
 - **Emissive mesh derivation.** **Landed:** `derived_observed_lights` scans
   observed synthetic-material triangles with `albedo.w > 0`, **welds their
@@ -1331,6 +1338,33 @@ projection, not a free label.
   142 renderer / 208 engine tests. **Remaining:** the weld is a 0.1 mm grid,
   so a seam authored with a gap below that merges; and regions are joined by
   position only, not by the section's own topology.
+
+- **Breakout trail and ball shadow.** The ball's trail was a row of
+  sub-pixel emissive spheres, which rendered as blocky white squares, and the
+  emissive trail/ball cast opaque capsule shadows. The trail is now **one
+  tapering capsule chain** between consecutive positions (smooth at any
+  resolution), and `capsule_shadow` skips emissive capsules under the same
+  "a source is not an occluder" rule the observed path already uses.
+  Evidence: `rheo-breakout --bot --frames 500` p95 **17.05 ms** at 1280x720,
+  `out/breakout_check.png` shows the smooth streak and no ball shadow; lights
+  9 (one per trail segment), 52 materials resident.
+
+- **Dynamic node budget.** `MAX_DYNAMIC_NODES` is a fixed 256-slot range, but
+  the median-split recursion could allocate a left subtree that consumed the
+  right subtree's slot, writing 257 nodes and tripping a wgpu buffer overrun
+  (the interactive freeze after several cloth arrows). `build_dynamic_node`
+  now takes a **node budget** and splits only when it holds three slots.
+  `--stress 12` fires twelve arrows at the cloth: no overrun, pieces grow to
+  21, step max 10.1 ms, prepare max 12.4 ms. Test
+  `dynamic_piece_trees_stay_inside_the_fixed_node_range` covers the size mixes
+  that produced 257.
+
+- **Dynamic materials join the active set.** The material pool was built from
+  static page ranges plus chart indices, so the cloth/wood/debris synthetic
+  materials were never resident and fell back to mean colour: the archery
+  targets rendered flat. `update_with_frame` now scans the dynamic section's
+  triangles too; both targets show their bullseye rings
+  (`out/demo3d_bot.png`).
 
 ## 3. Recorded losers (standing)
 
