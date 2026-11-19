@@ -1927,8 +1927,23 @@ fn run_look(performance: bool, native: bool) -> Result<(), String> {
     .map_err(|error| format!("png: {error}"))?;
     let (relief_px, relief_chroma) = optical_difference(&relief_reference, &no_relief_rgba);
     renderer.update_with_frame(&queue, &room, &frame.field)?;
+    // The caustic A/B: the one chart receiver off.
+    let mut no_caustic = room.clone();
+    no_caustic.options.caustics = false;
+    renderer.update_with_frame(&queue, &no_caustic, &frame.field)?;
+    let no_caustic_rgba = render_image(&device, &queue, &mut renderer, &no_caustic, width, height)?;
+    image::save_buffer(
+        "out/demo3d_room_nocaustic.png",
+        &no_caustic_rgba,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+    let (caustic_px, caustic_chroma) = optical_difference(&relief_reference, &no_caustic_rgba);
+    renderer.update_with_frame(&queue, &room, &frame.field)?;
     println!(
-        "demo3d look: render p95 {render_ms:.2} ms, capture present {present_ms:.2} ms, internal {width}x{height} output {out_w}x{out_h}, relief {relief_px} px chroma {relief_chroma}, preset {} png {png}",
+        "demo3d look: render p95 {render_ms:.2} ms, capture present {present_ms:.2} ms, internal {width}x{height} output {out_w}x{out_h}, relief {relief_px} px chroma {relief_chroma}, caustic {caustic_px} px chroma {caustic_chroma}, preset {} png {png}",
         if performance { "performance" } else { "quality" }
     );
     Ok(())

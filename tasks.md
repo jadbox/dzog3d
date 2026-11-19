@@ -42,10 +42,11 @@ silhouette. The relief A/B is the gate; the silhouette is not landed yet.
 **Glass caustic chart (2026-11-19).** The glass sphere is now a local
 `RefractiveChart` lens section (`from_lens`/`build_lens`), the same one
 caustic consumer the water pool uses. The chart lives on the floor receiver
-and carries the green absorption; `--look` close p95 **40.01 ms**. The
-per-pixel `caustic_transport` still reads 0 px under the bot control, so the
-chart is the visible path; the focused per-pixel path is not the authority.
-The true displacement is the next open slice.
+and carries the green absorption. `--look` close caustic A/B **5,658 px** /
+chroma **2,802**, p95 **41.17 ms**; the bot camera still reads **0 px**
+because that view does not frame the floor receiver. The per-pixel
+`caustic_transport` is no longer the authority. The true displacement is the
+next open slice.
 
 **Shadow/fog/glass (2026-11-19).** The filled pyramid shadow was the coarse
 `shadow_field`: capsules thinner than 1.5 cells are now left to the analytic
