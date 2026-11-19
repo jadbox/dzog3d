@@ -5,7 +5,7 @@ use rheo_dzog::gi::flicker;
 use rheo_dzog::material::{MaterialDamage, MaterialSection};
 use rheo_dzog::optics::{OpticalField, WAVE_AXIS};
 use rheo_dzog::projectile::{CoherentMode, ContactTarget, ProjectileSection};
-use rheo_dzog::projection::{FieldProjections, FieldSupport, Projection, SimClock};
+use rheo_dzog::projection::{FieldProjections, FieldSupport, Occupancy, Projection, SimClock};
 use rheo_dzog::shell::Shell;
 use rheo_dzog::volumetric::ParticipatingMedium;
 use rheo_dzog_render::field_scene::{FieldView, ViewSet};
@@ -729,7 +729,7 @@ impl Scene {
             (ROOM_MIN, [ROOM_MAX[0], ROOM_MAX[1], SIDE_MIN[2]]),
             (SIDE_MIN, SIDE_MAX),
         ];
-        let (cells, _) = rheo_dzog_render::room::build_gi_support(
+        let (cells, _, aperture) = rheo_dzog_render::room::build_gi_support(
             rheo_dzog_render::room::SupportSpec {
                 room_min: ROOM_MIN,
                 room_max: ROOM_MAX,
@@ -744,7 +744,11 @@ impl Scene {
             },
         );
         let mut support = FieldSupport::new(physics_dims, ROOM_MIN, 0.2)?;
-        support.cells = cells;
+        support.cells = cells
+            .iter()
+            .zip(&aperture)
+            .map(|(open, fraction)| Occupancy::from_projection(*open, *fraction))
+            .collect();
         // The room floor is a boundary of the one support, not a private
         // fragment rule: every floor cell blocks, and the same cells answer
         // the projectile and the GI mask.
@@ -1263,9 +1267,20 @@ impl Scene {
         // count is the section's tenure, not the number of islands a tear
         // happens to cut.
         let connectivity = cloth.connectivity();
+        // The same rim policy as every thin section: a severed structural link
+        // closes its cut with a thickness band, on the piece that owns it.
+        let mut rims: std::collections::BTreeMap<usize, Vec<[[f32; 3]; 3]>> =
+            cloth
+                .rim_tris_keyed(cloth.rest_normal(), cloth.thickness)
+                .into_iter()
+                .collect();
         let mut held_faces = Vec::new();
         let mut free_faces = Vec::new();
         for (key, triangles, _bounds) in cloth.piece_tris_keyed() {
+            let mut triangles = triangles;
+            if let Some(rim) = rims.remove(&key) {
+                triangles.extend(rim);
+            }
             let label = connectivity.labels[key];
             if label != usize::MAX && connectivity.held[label] {
                 held_faces.extend(triangles);
@@ -1753,6 +1768,9 @@ impl Scene {
                 absorption: [0.0; 3],
                 metallic: 0.0,
                 roughness: 0.0,
+                // A tumbling shard shows the cloth's reverse side.
+                two_sided: true,
+                back_albedo: [0.33, 0.36, 0.39],
             });
             self.wood_material = complex.push_synthetic_material(SyntheticMaterial {
                 base: [0.40, 0.25, 0.12],
@@ -1765,6 +1783,8 @@ impl Scene {
                 absorption: [0.0; 3],
                 metallic: 0.0,
                 roughness: 0.0,
+                two_sided: true,
+                back_albedo: [0.23, 0.14, 0.07],
             });
             self.ceiling_material = complex.push_synthetic_material(SyntheticMaterial {
                 base: [0.62, 0.60, 0.56],
@@ -1777,6 +1797,8 @@ impl Scene {
                 absorption: [0.0; 3],
                 metallic: 0.0,
                 roughness: 0.0,
+                two_sided: false,
+                back_albedo: [0.0; 3],
             });
             self.brick_material = complex.push_synthetic_material(SyntheticMaterial {
                 base: [0.42, 0.24, 0.16],
@@ -1789,6 +1811,8 @@ impl Scene {
                 absorption: [0.0; 3],
                 metallic: 0.0,
                 roughness: 0.0,
+                two_sided: false,
+                back_albedo: [0.0; 3],
             });
             if let Some(water) = &mut self.water {
                 water.material = complex.push_synthetic_material(SyntheticMaterial {
@@ -1802,6 +1826,8 @@ impl Scene {
                     absorption: [0.22, 0.07, 0.05],
                     metallic: 0.0,
                     roughness: 0.18,
+                    two_sided: false,
+                    back_albedo: [0.0; 3],
                 });
             }
             self.complex = Some(complex);

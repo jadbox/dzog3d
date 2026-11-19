@@ -745,6 +745,29 @@ impl Shell {
     /// severed structural link, extruded along `normal` by `thickness`. The rim
     /// is attached to the component that owns the edge, so a rigid shard carries
     /// its own cut face. This is the one thickness method for every section.
+    /// The sheet's rest normal: the plane its quadrature spans. Thickness and
+    /// rim closure are published along this one normal, not a per-call vector.
+    pub fn rest_normal(&self) -> [f32; 3] {
+        if self.cols < 2 || self.rows < 2 {
+            return [0.0, 0.0, 1.0];
+        }
+        let a = self.rest[0];
+        let b = self.rest[1];
+        let c = self.rest[self.cols];
+        let e1 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+        let e2 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+        let n = [
+            e1[1] * e2[2] - e1[2] * e2[1],
+            e1[2] * e2[0] - e1[0] * e2[2],
+            e1[0] * e2[1] - e1[1] * e2[0],
+        ];
+        let length = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+        if length <= 1.0e-12 {
+            return [0.0, 0.0, 1.0];
+        }
+        [n[0] / length, n[1] / length, n[2] / length]
+    }
+
     pub fn rim_tris_keyed(
         &self,
         normal: [f32; 3],

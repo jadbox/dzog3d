@@ -829,7 +829,7 @@ pub struct SupportSpec<'a> {
     pub apertures: &'a [([f32; 3], [f32; 3])],
 }
 
-pub fn build_gi_support(spec: SupportSpec<'_>) -> (Vec<u8>, [usize; 3]) {
+pub fn build_gi_support(spec: SupportSpec<'_>) -> (Vec<u8>, [usize; 3], Vec<f32>) {
     let SupportSpec {
         room_min,
         room_max,
@@ -839,7 +839,7 @@ pub fn build_gi_support(spec: SupportSpec<'_>) -> (Vec<u8>, [usize; 3]) {
         legacy_portal,
         dims,
         enabled,
-        aperture,
+        aperture: portal_aperture,
         apertures,
     } = spec;
 
@@ -873,7 +873,11 @@ pub fn build_gi_support(spec: SupportSpec<'_>) -> (Vec<u8>, [usize; 3]) {
     } else {
         portals
     };
-    let mut bytes = vec![if sectors.is_empty() { 1u8 } else { 0u8 }; dims[0] * dims[1] * dims[2]];
+    let mut cells = vec![if sectors.is_empty() { 1u8 } else { 0u8 }; dims[0] * dims[1] * dims[2]];
+    let mut aperture = vec![
+        if sectors.is_empty() { 1.0f32 } else { 0.0f32 };
+        dims[0] * dims[1] * dims[2]
+    ];
     let cell = [
         (room_max[0] - room_min[0]) / dims[0] as f32,
         (room_max[1] - room_min[1]) / dims[1] as f32,
@@ -894,10 +898,12 @@ pub fn build_gi_support(spec: SupportSpec<'_>) -> (Vec<u8>, [usize; 3]) {
                         (0..3).all(|axis| p[axis] >= min[axis] && p[axis] <= max[axis])
                     })
                 {
-                    bytes[index] = 0;
+                    cells[index] = 0;
+                    aperture[index] = 0.0;
                     continue;
                 }
-                bytes[index] = 1;
+                cells[index] = 1;
+                aperture[index] = 1.0;
             }
         }
     }
@@ -929,7 +935,7 @@ pub fn build_gi_support(spec: SupportSpec<'_>) -> (Vec<u8>, [usize; 3]) {
                         let open_min = portal.min[tangent_a]
                             + (1.0 - portal.openness.clamp(0.0, 1.0))
                                 * (portal.max[tangent_a] - portal.min[tangent_a]);
-                        if aperture
+                        if portal_aperture
                             && portal.openness > 0.0
                             && p[tangent_a] >= open_min
                             && p[tangent_a] <= portal.max[tangent_a]
@@ -942,7 +948,8 @@ pub fn build_gi_support(spec: SupportSpec<'_>) -> (Vec<u8>, [usize; 3]) {
                     }
                     if on_plane {
                         let index = (z * dims[1] + y) * dims[0] + x;
-                        bytes[index] = if open { 2 } else { 0 };
+                        cells[index] = if open { 2 } else { 0 };
+                        aperture[index] = if open { 1.0 } else { 0.0 };
                     }
                 }
             }
@@ -984,22 +991,22 @@ pub fn build_gi_support(spec: SupportSpec<'_>) -> (Vec<u8>, [usize; 3]) {
                     }
                     if fraction > 0.0 {
                         let index = (z * dims[1] + y) * dims[0] + x;
-                        bytes[index] =
-                            2 + (fraction * 253.0).round().clamp(1.0, 253.0) as u8;
+                        cells[index] = 2;
+                        aperture[index] = fraction.clamp(0.0, 1.0);
                     }
                 }
             }
         }
     }
     let mut counts = [0usize; 3];
-    for &value in &bytes {
+    for &value in &cells {
         match value {
             0 => counts[2] += 1,
-            2..=u8::MAX => counts[1] += 1,
+            2 => counts[1] += 1,
             _ => counts[0] += 1,
         }
     }
-    (bytes, counts)
+    (cells, counts, aperture)
 }
 
 /// Pack the 3³ support relation into one `u32` per cell: bits 0..26 are the
@@ -1023,15 +1030,7 @@ pub fn build_gi_support_mask(support: &[u8], dims: [usize; 3]) -> Vec<u32> {
                 if support[index] == 0 {
                     continue;
                 }
-                let value = support[index];
-                let fraction = if value > 2 {
-                    ((u32::from(value - 2) * 15 + 126) / 253).min(15)
-                } else if value == 2 {
-                    15
-                } else {
-                    0
-                };
-                let mut bits = (fraction << 28) | (1u32 << 27);
+                let mut bits = 1u32 << 27;
                 for dz in -1i32..=1 {
                     for dy in -1i32..=1 {
                         for dx in -1i32..=1 {
@@ -2008,10 +2007,16 @@ pub const EMISSIVE_LIGHT_FLOOR: f32 = 0.10;
 /// at unit falloff. Derived once, from the same record.
 pub const EMISSIVE_LIGHT_GAIN: f32 = 12.0;
 
-/// One material's 64-byte slot record. The same packing feeds the storage
-/// pool for every resident slot.
-pub fn material_record_bytes(material: &crate::level::SyntheticMaterial) -> [u8; 64] {
-    let mut bytes = [0u8; 64];
+/// One material record and the resident pool that shares its packing.
+pub const MATERIAL_SLOT_BYTES: usize = 80;
+pub const MATERIAL_SLOTS: usize = 256;
+
+/// One material's slot record. The same packing feeds the storage pool for
+/// every resident slot.
+pub fn material_record_bytes(
+    material: &crate::level::SyntheticMaterial,
+) -> [u8; MATERIAL_SLOT_BYTES] {
+    let mut bytes = [0u8; MATERIAL_SLOT_BYTES];
     for (axis, value) in material.base.iter().enumerate() {
         bytes[axis * 4..axis * 4 + 4].copy_from_slice(&value.to_le_bytes());
     }
@@ -2035,6 +2040,10 @@ pub fn material_record_bytes(material: &crate::level::SyntheticMaterial) -> [u8;
         bytes[48 + axis * 4..48 + axis * 4 + 4].copy_from_slice(&value.to_le_bytes());
     }
     bytes[60..64].copy_from_slice(&material.roughness.to_le_bytes());
+    for (axis, value) in material.back_albedo.iter().enumerate() {
+        bytes[64 + axis * 4..64 + axis * 4 + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    bytes[76..80].copy_from_slice(&f32::from(material.two_sided).to_le_bytes());
     bytes
 }
 
@@ -3365,6 +3374,7 @@ pub struct RoomRenderer {
     caustic_charts: Vec<crate::caustic::RefractiveChart>,
     caustic_hash: u64,
     gi_support_mask: wgpu::Texture,
+    gi_aperture: wgpu::Texture,
     gi_support_counts: [usize; 3],
     active_light_count: usize,
     active_lights: Vec<RoomLight>,
@@ -4324,6 +4334,16 @@ impl RoomRenderer {
                     },
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 8,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D3,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
             ],
         });
         let gi_cascade_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -4426,6 +4446,16 @@ impl RoomRenderer {
                             ty: wgpu::BufferBindingType::Uniform,
                             has_dynamic_offset: false,
                             min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 8,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                            view_dimension: wgpu::TextureViewDimension::D3,
+                            multisampled: false,
                         },
                         count: None,
                     },
@@ -4709,7 +4739,7 @@ impl RoomRenderer {
         });
         let synthetic_materials = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("dzog room synthetic materials"),
-            size: 16384,
+            size: (MATERIAL_SLOTS * MATERIAL_SLOT_BYTES) as u64,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -4801,6 +4831,22 @@ impl RoomRenderer {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D3,
             format: wgpu::TextureFormat::R32Uint,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        // The aperture fraction is its own channel: 0 wall, 1 free, (0,1) a
+        // partial breach. Physics and every renderer stratum read this record.
+        let gi_aperture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("dzog room gi aperture"),
+            size: wgpu::Extent3d {
+                width: gi_dims[0] as u32,
+                height: gi_dims[1] as u32,
+                depth_or_array_layers: gi_dims[2] as u32,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D3,
+            format: wgpu::TextureFormat::R32Float,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
@@ -5031,6 +5077,7 @@ impl RoomRenderer {
         let gi_direct_view = gi_direct_sample.create_view(&wgpu::TextureViewDescriptor::default());
         let gi_albedo_view = gi_albedo_tex.create_view(&wgpu::TextureViewDescriptor::default());
         let gi_support_view = gi_support_mask.create_view(&wgpu::TextureViewDescriptor::default());
+        let gi_aperture_view = gi_aperture.create_view(&wgpu::TextureViewDescriptor::default());
         let gi_brick_index_view =
             gi_brick_index.create_view(&wgpu::TextureViewDescriptor::default());
         let optics_view = optics.create_view(&wgpu::TextureViewDescriptor::default());
@@ -5550,6 +5597,10 @@ impl RoomRenderer {
                     binding: 5,
                     resource: wgpu::BindingResource::TextureView(&gi_support_view),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 8,
+                    resource: wgpu::BindingResource::TextureView(&gi_aperture_view),
+                },
             ],
         });
         let gi_sparse_cascade_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -5579,6 +5630,10 @@ impl RoomRenderer {
                 wgpu::BindGroupEntry {
                     binding: 5,
                     resource: wgpu::BindingResource::TextureView(&gi_support_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 8,
+                    resource: wgpu::BindingResource::TextureView(&gi_aperture_view),
                 },
                 wgpu::BindGroupEntry {
                     binding: 6,
@@ -5711,6 +5766,7 @@ impl RoomRenderer {
             caustic_charts: Vec::new(),
             caustic_hash: 0,
             gi_support_mask,
+            gi_aperture,
             gi_support_counts: [0; 3],
             active_light_count: 0,
             active_lights: Vec::new(),
@@ -6749,10 +6805,14 @@ impl RoomRenderer {
                 self.gi_dims,
             );
         }
-        let (support_bytes, support_counts) = if let Some(frame) = frame {
-            (frame.support.clone(), frame.support_counts)
+        let (support_bytes, support_counts, support_aperture) = if let Some(frame) = frame {
+            (
+                frame.support.clone(),
+                frame.support_counts,
+                frame.aperture.clone(),
+            )
         } else {
-            build_gi_support(SupportSpec {
+            let (cells, counts, aperture) = build_gi_support(SupportSpec {
                 room_min: scene.room_min,
                 room_max: scene.room_max,
                 sectors: &scene.sectors,
@@ -6763,8 +6823,10 @@ impl RoomRenderer {
                 enabled: scene.options.gi_support,
                 aperture: scene.options.gi_aperture,
                 apertures: &scene.options.apertures,
-            })
+            });
+            (cells, counts, aperture)
         };
+        self.gi_support_counts = support_counts;
         self.gi_support_counts = support_counts;
         let (brick_table, brick_stats) = if let Some(frame) = frame {
             (frame.active.bricks.clone(), frame.brick_stats)
@@ -6865,6 +6927,19 @@ impl RoomRenderer {
             support_hash ^= u64::from(*value);
             support_hash = support_hash.wrapping_mul(1099511628211);
         }
+        let aperture: Vec<f32> = if support_aperture.len() == support_bytes.len() {
+            support_aperture.clone()
+        } else {
+            // An observed frame carries no aperture plane; its binary support
+            // is still the whole record.
+            support_bytes
+                .iter()
+                .map(|value| if *value == 0 { 0.0 } else { 1.0 })
+                .collect()
+        };
+        for value in &aperture {
+            hash_f32(&mut support_hash, *value);
+        }
         for value in self.gi_dims {
             support_hash ^= value as u64;
             support_hash = support_hash.wrapping_mul(1099511628211);
@@ -6883,6 +6958,25 @@ impl RoomRenderer {
                     aspect: wgpu::TextureAspect::All,
                 },
                 &mask_bytes,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(self.gi_dims[0] as u32 * 4),
+                    rows_per_image: Some(self.gi_dims[1] as u32),
+                },
+                wgpu::Extent3d {
+                    width: self.gi_dims[0] as u32,
+                    height: self.gi_dims[1] as u32,
+                    depth_or_array_layers: self.gi_dims[2] as u32,
+                },
+            );
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &self.gi_aperture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                bytemuck::cast_slice(&aperture),
                 wgpu::TexelCopyBufferLayout {
                     offset: 0,
                     bytes_per_row: Some(self.gi_dims[0] as u32 * 4),
@@ -6925,7 +7019,7 @@ impl RoomRenderer {
         hash_mix(&mut support_upload_hash, u64::from(scene.options.gi_support));
         hash_mix(&mut support_upload_hash, u64::from(scene.options.gi_aperture));
         if support_upload_hash != self.support_upload_hash {
-            let (scatter_support_bytes, _) = build_gi_support(SupportSpec {
+            let (scatter_support_bytes, _, _) = build_gi_support(SupportSpec {
                 room_min: scene.room_min,
                 room_max: scene.room_max,
                 sectors: &scene.sectors,
@@ -6937,7 +7031,7 @@ impl RoomRenderer {
                 aperture: scene.options.gi_aperture,
                 apertures: &scene.options.apertures,
             });
-            let (optics_support_bytes, _) = build_gi_support(SupportSpec {
+            let (optics_support_bytes, _, _) = build_gi_support(SupportSpec {
                 room_min: scene.room_min,
                 room_max: scene.room_max,
                 sectors: &scene.sectors,
@@ -7799,15 +7893,15 @@ impl RoomRenderer {
                 }
             }
             self.material_pool.assign(&used);
-            let mut material_bytes = [0u8; 16384];
+            let mut material_bytes = [0u8; MATERIAL_SLOTS * MATERIAL_SLOT_BYTES];
             for (slot, logical) in self.material_pool.slots.iter().enumerate() {
                 if *logical < 0 {
                     continue;
                 }
                 if let Some(material) = synthetic.get(*logical as usize) {
                     let record = material_record_bytes(material);
-                    let base = slot * 64;
-                    material_bytes[base..base + 64].copy_from_slice(&record);
+                    let base = slot * MATERIAL_SLOT_BYTES;
+                    material_bytes[base..base + MATERIAL_SLOT_BYTES].copy_from_slice(&record);
                 }
             }
             queue.write_buffer(&self.synthetic_materials, 0, &material_bytes);
@@ -9482,7 +9576,7 @@ mod gi_tests {
     #[test]
     fn gi_brick_table_compacts_the_support() {
         let dims = [16, 8, 16];
-        let (support, counts) = build_gi_support(SupportSpec {
+        let (support, counts, _) = build_gi_support(SupportSpec {
             room_min: [-8.0, 0.0, -2.0],
             room_max: [8.0, 5.0, 24.0],
             sectors: &[],
@@ -9510,7 +9604,7 @@ mod gi_tests {
     #[test]
     fn gi_brick_index_maps_active_slots() {
         let dims = [16, 8, 16];
-        let (support, _) = build_gi_support(SupportSpec {
+        let (support, _, _) = build_gi_support(SupportSpec {
             room_min: [-8.0, 0.0, -2.0],
             room_max: [8.0, 5.0, 24.0],
             sectors: &[],
@@ -9535,7 +9629,7 @@ mod gi_tests {
     #[test]
     fn gi_atlas_compaction_preserves_active_bricks() {
         let dims = [16, 8, 16];
-        let (support, _) = build_gi_support(SupportSpec {
+        let (support, _, _) = build_gi_support(SupportSpec {
             room_min: [-8.0, 0.0, -2.0],
             room_max: [8.0, 5.0, 24.0],
             sectors: &[],
@@ -9637,7 +9731,7 @@ mod gi_tests {
                 openness: 1.0,
                 axis,
             };
-            let (support, counts) = build_gi_support(SupportSpec {
+            let (support, counts, _) = build_gi_support(SupportSpec {
                 room_min: [0.0, 0.0, 0.0],
                 room_max: [4.0, 4.0, 4.0],
                 sectors: &[([0.0, 0.0, 0.0], [4.0, 4.0, 4.0])],
@@ -9657,7 +9751,7 @@ mod gi_tests {
     #[test]
     fn gi_support_separates_walls_and_portal() {
         let dims = [16, 8, 16];
-        let (bytes, counts) = build_gi_support(SupportSpec {
+        let (bytes, counts, _) = build_gi_support(SupportSpec {
             room_min: [-8.0, 0.0, -2.0],
             room_max: [8.0, 5.0, 24.0],
             sectors: &[],
@@ -9676,7 +9770,7 @@ mod gi_tests {
         assert!(bytes.contains(&0));
         assert!(bytes.contains(&2));
         assert!(bytes.contains(&1));
-        let (free, all_free) = build_gi_support(SupportSpec {
+        let (free, all_free, _) = build_gi_support(SupportSpec {
             room_min: [-8.0, 0.0, -2.0],
             room_max: [8.0, 5.0, 24.0],
             sectors: &[],

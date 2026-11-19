@@ -14,15 +14,58 @@ use crate::projectile::ProjectileSection;
 use crate::provenance::Origin;
 use crate::shell::Shell;
 
-/// One support sampling: `0` blocked, `1` free, `2` aperture. An aperture is a
-/// cell the material opened (a breach); it is free to the projectile and a
-/// view/GI relation to the renderer. One occupancy record, two consumers.
+/// The one support occupancy. A cell is a wall, free space, or an aperture
+/// with the fraction of its boundary that is open. Physics reads the record;
+/// the renderer projects it per stratum (GI fraction, optics/scatter mask).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Occupancy {
+    Blocked,
+    Free,
+    Aperture(f32),
+}
+
+impl Occupancy {
+    pub fn from_projection(open: u8, fraction: f32) -> Self {
+        if open == 0 {
+            Self::Blocked
+        } else if fraction >= 1.0 {
+            Self::Free
+        } else {
+            Self::Aperture(fraction.clamp(0.0, 1.0))
+        }
+    }
+
+    pub fn byte(self) -> u8 {
+        match self {
+            Self::Blocked => 0,
+            Self::Free => 1,
+            Self::Aperture(_) => 2,
+        }
+    }
+
+    pub fn transmission(self) -> f32 {
+        match self {
+            Self::Blocked => 0.0,
+            Self::Free => 1.0,
+            Self::Aperture(fraction) => fraction.clamp(0.0, 1.0),
+        }
+    }
+
+    pub fn is_open(self) -> bool {
+        !matches!(self, Self::Blocked)
+    }
+
+    pub fn is_aperture(self) -> bool {
+        matches!(self, Self::Aperture(_))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct FieldSupport {
     pub dims: [usize; 3],
     pub origin: [f32; 3],
     pub cell: f32,
-    pub cells: Vec<u8>,
+    pub cells: Vec<Occupancy>,
 }
 
 impl FieldSupport {
@@ -38,7 +81,7 @@ impl FieldSupport {
             dims,
             origin,
             cell,
-            cells: vec![1u8; dims[0] * dims[1] * dims[2]],
+            cells: vec![Occupancy::Free; dims[0] * dims[1] * dims[2]],
         })
     }
 
@@ -46,9 +89,9 @@ impl FieldSupport {
         if cell[0] < self.dims[0] && cell[1] < self.dims[1] && cell[2] < self.dims[2] {
             let index = (cell[2] * self.dims[1] + cell[1]) * self.dims[0] + cell[0];
             if blocked {
-                self.cells[index] = 0;
-            } else if self.cells[index] == 0 {
-                self.cells[index] = 1;
+                self.cells[index] = Occupancy::Blocked;
+            } else if !self.cells[index].is_open() {
+                self.cells[index] = Occupancy::Free;
             }
         }
     }
@@ -59,9 +102,9 @@ impl FieldSupport {
         if cell[0] < self.dims[0] && cell[1] < self.dims[1] && cell[2] < self.dims[2] {
             let index = (cell[2] * self.dims[1] + cell[1]) * self.dims[0] + cell[0];
             if open {
-                self.cells[index] = 2;
-            } else if self.cells[index] == 2 {
-                self.cells[index] = 1;
+                self.cells[index] = Occupancy::Aperture(1.0);
+            } else if self.cells[index].is_aperture() {
+                self.cells[index] = Occupancy::Free;
             }
         }
     }
@@ -71,7 +114,7 @@ impl FieldSupport {
             return false;
         }
         let index = (cell[2] * self.dims[1] + cell[1]) * self.dims[0] + cell[0];
-        self.cells.get(index).copied() == Some(2)
+        self.cells.get(index).is_some_and(|cell| cell.is_aperture())
     }
 
     pub fn aperture_cells(&self) -> Vec<[usize; 3]> {
@@ -80,7 +123,7 @@ impl FieldSupport {
             for y in 0..self.dims[1] {
                 for x in 0..self.dims[0] {
                     let index = (z * self.dims[1] + y) * self.dims[0] + x;
-                    if self.cells[index] == 2 {
+                    if self.cells[index].is_aperture() {
                         cells.push([x, y, z]);
                     }
                 }
@@ -101,15 +144,15 @@ impl FieldSupport {
         }
         let index =
             (cell[2] as usize * self.dims[1] + cell[1] as usize) * self.dims[0] + cell[0] as usize;
-        self.cells.get(index).is_none_or(|value| *value == 0)
+        self.cells.get(index).is_none_or(|value| !value.is_open())
     }
 
     pub fn active_cells(&self) -> usize {
-        self.cells.iter().filter(|value| **value != 0).count()
+        self.cells.iter().filter(|value| value.is_open()).count()
     }
 
     pub fn apertures(&self) -> usize {
-        self.cells.iter().filter(|value| **value == 2).count()
+        self.cells.iter().filter(|value| value.is_aperture()).count()
     }
 }
 

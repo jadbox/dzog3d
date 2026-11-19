@@ -121,43 +121,32 @@ Review: [`2026-11-19-seams-aperture-backface-review.md`](./docs/brainstorming/20
    spalls that overlapped and tunneled (blocked cell `[27,0,106]`); the
    boundary relation is the fix. Evidence: 221 engine / 6 play; `--breach`,
    `--wall`, `--bot` green; `--wood` debris y **0.200..0.821**.
-2. **Support aperture — fractional GI channel landed.**
-   `FieldSupport` is `0` blocked / `1` free / `2` aperture; `release_matter_support`
-   marks 50 cells in `--wall` and the projectile sees them free. The two portal
-   attempts are the recorded falsifier: a 1 m support cluster and a 0.4 m
-   failed-hole portal both darkened the wall and produced a bright rectangle
-   (`out/demo3d_brick_aperture_falsified.png`).
-   The landed consumer is a **fractional GI transmission**: `RoomOptions.apertures`
-   carries the failed-hole world box; `build_gi_support` measures its area
-   overlap per GI cell and stores `2 + fraction`; `build_gi_support_mask` puts
-   the 4-bit fraction in bits 28–31; `gi_cascade` (dense and sparse) scales each
-   neighbour's radiance by that transmission. Sector portals stay the 3
-   authored ones.
-   Evidence: `--wall` A/B **mean |d| 0.073 over 921,600 px, 4,745 px > 3**;
-   the wall stays lit and the bright rectangle is gone. The leak is a subtle
-   GI column at the hole rim (cell-scale spread), not a crisp hole glow; the
-   direct hole is the mesh. Captures `out/demo3d_brick.png` +
-   `out/demo3d_brick_no_aperture.png`; cloth `out/demo3d_cloth_heavy.png`
-   (hole 1.294 m, published 3831).
-   Sequence at 1440×900 performance: idle render **43.26 ms**, ripple 30.91,
-   shot 35.11, settle 37.51, idle after 37.14; update 1.4–4.6 ms; the per-piece
-   counters unchanged. `--bot` exit 0, provenance **31 px**; 148 renderer
-   (a deferred-budget test is flaky under load and passes alone), 222 engine,
-   6 play. Residual: a direct/shadow-ray sub-cell aperture would sharpen the
-   leak; the side room still needs its own light/material.
+2. **Support occupancy — one record, landed.** `Occupancy { Blocked, Free,
+   Aperture(f32) }` lives in `rheo-dzog`; `FieldSupport.cells` is the one
+   physics record. `build_gi_support` returns `(binary cells, counts, aperture)`
+   and the renderer uploads the fraction as a dedicated `R32Float` 3D texture
+   (binding 8, dense and sparse cascades). The `2 + fraction` byte and the
+   mask bits 28–31 are deleted, so no consumer steals support bits. The two
+   portal attempts remain the recorded falsifier: a 1 m support cluster and a
+   0.4 m failed-hole portal both darkened the wall and produced a bright
+   rectangle (`out/demo3d_brick_aperture_falsified.png`).
+   Evidence: `--wall` A/B **mean |d| 0.072 over 921,600 px, 4,707 px > 3**;
+   the wall stays lit, the bright rectangle is gone, and 50 support apertures
+   remain. `--bot` exit 0, **prov mismatch 0**, `prov px 921600`. Tests: 222
+   engine, 148 renderer, 6 play. Residual: the leak is still cell-scale; a
+   direct/shadow-ray sub-cell aperture is the sharper next step.
 
-3. **Section rim — landed.** `Shell::rim_tris_keyed` closes every severed
-   structural edge into the section's thickness; `matter_mesh` attaches each
-   rim to its component, so a rigid shard carries its cut face. `--wall` shows
-   the dark inner edge. One method for brick, wood, ceiling (cloth rim is the
-   same API, not yet published).
-4. **Backface shading — landed as a placeholder.** Thin sections
-   (`hit.kind == 9`, synthetic kind 8) flip the lighting normal and darken the
-   back by 0.55; the cannon close-up is `out/demo3d_cannon_close.png`
-   (`--cannon`: cloth failed 103, brick failed 23, hole faces 6, p95 36.71 ms
-   at 1280x720). The review's material record (`two_sided`/`back_albedo`) is
-   the replacement for the kind/constant; the close-up still shows the torn
-   edge/shard material ambiguity.
+3. **Section rim — one policy, landed.** `Shell::rim_tris_keyed` closes every
+   severed structural edge into the section's thickness, using the section's
+   own `rest_normal()`. `matter_mesh` attaches each rim to its component and
+   `cloth_mesh` now does the same, so brick, wood, ceiling and cloth share one
+   method; a rigid or fabric shard carries its cut face.
+4. **Backface — material record, landed.** `SyntheticMaterial` carries
+   `two_sided` + `back_albedo` in an 80-byte record (`MATERIAL_SLOT_BYTES`);
+   `surface_split` uses the authored reverse albedo lit by the same lightmap.
+   The `kind == 8` / **0.55** placeholder is deleted. Cloth/wood publish backs;
+   `--cannon` exit 0: cloth failed 103, brick failed 23, hole faces 6, p95
+   38.00 ms at 1280x720; close-up `out/demo3d_cannon_close.png`.
 5. **Static/dynamic split.** Per-piece validity + content-addressed generation
    so a moving cloth does not rebake the static wall/wood/ceiling. Gate: 1080p
    over 1/2/4/8 shots, no monotonic p95 growth.
@@ -178,16 +167,16 @@ Review: [`2026-11-19-seams-aperture-backface-review.md`](./docs/brainstorming/20
   at density 4.0 / extent 1.5; the in-scattered halo is visible (p95 48.25 ms).
   The bulb is still a white tone-mapped sphere; the halo is the physical part,
   no bloom/sprite. A torch A/B (medium on/off) is still needed.
-- **Side room — partially landed.** Far wall is a dark plain panel, so a hole
-  shows a different material; a light near the far wall is still open (the
-  candles are on the floor). `--bot` provenance 31 px mismatch unchanged.
+- **Side room — landed.** Dark plain far-wall panel plus eight `room: 1`
+  candles on the floor; the room reads with its own light and material.
 - **Cannonball artifacts — close-up landed.** `out/demo3d_cannon_close.png`
   shows the hole, the ball and the shards; the free shards use the cloth
-  material. The edge/shard material still needs the material `two_sided`/
-  `back_albedo` record and the cloth rim. Captured p95 36.71 ms.
+  material and the material `two_sided`/`back_albedo` record. `--cannon`:
+  cloth failed 103, brick failed 23, hole faces 6, p95 38.00 ms at 1280x720.
 - Review: [`2026-11-19-perf-glow-artifacts-review.md`](./docs/brainstorming/2026-11-19-perf-glow-artifacts-review.md).
-- **Outdoor portal — open.** Terrain relief and a sky gradient, not a flat
-  green band.
+- **Outdoor portal — open.** `--outdoor` shows a sky gradient over a flat
+  green band (p95 19.63 ms at 1080p). The heightfield sections exist; the view
+  does not yet show relief.
 
 ## Backlog (prioritized; kept as backlog until started)
 

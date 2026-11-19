@@ -233,8 +233,9 @@ struct SectionTable {
 struct SynthMaterial {
     base: vec4<f32>,      // rgb, kind
     accent: vec4<f32>,    // rgb, bullseye scale
-    medium: vec4<f32>,    // transmission, ior, density, unused
-    absorption: vec4<f32>,// rgb extinction, unused
+    medium: vec4<f32>,    // transmission, ior, density, metallic
+    absorption: vec4<f32>,// rgb extinction, roughness
+    back: vec4<f32>,      // rgb reverse albedo, two_sided
 };
 @group(0) @binding(45) var<storage, read> synth_materials: array<SynthMaterial, 256>;
 
@@ -2186,6 +2187,7 @@ fn observed_glass(hit: Hit, dir: vec3<f32>) -> GlassResult {
 
 fn surface_split(hit: Hit, rd: vec3<f32>) -> Shade {
     var albedo = vec3<f32>(0.2);
+    var light = vec3<f32>(1.0);
     var normal = hit.n;
     if (hit.kind == 0u) {
         if (abs(normal.y) > 0.5) {
@@ -2203,7 +2205,7 @@ fn surface_split(hit: Hit, rd: vec3<f32>) -> Shade {
     } else if (hit.kind == 6u) {
         albedo = hit.color;
     } else if (hit.kind == 9u) {
-        let light = observed_lightmap(hit);
+        light = observed_lightmap(hit);
         let synth_slot = material_slot(hit.synth);
         if (hit.synth < 4096u && synth_slot < 256u) {
             // Procedural synthetic materials carry their own albedo; no
@@ -2238,20 +2240,15 @@ fn surface_split(hit: Hit, rd: vec3<f32>) -> Shade {
         albedo = vec3<f32>(0.08, 0.07, 0.06);
     }
 
-    // Thin sections (the cloth/wood targets, synthetic kind 8) are the only
-    // surfaces whose back face is seen in the room. Flip the lighting normal
-    // and darken the back so a tumbling shard reads as fabric, not the same
-    // front colour and not a black hole.
-    var thin = false;
-    if (hit.kind == 9u) {
+    // A material may publish its reverse side. The back albedo is the same
+    // record seen from behind, so a tumbling shard reads as itself and the
+    // renderer never infers a back face from a shading kind.
+    if (hit.kind == 9u && dot(normal, rd) > 0.0) {
         let slot = material_slot(hit.synth);
-        if (slot < 256u) {
-            thin = u32(synth_materials[slot].base.w) == 8u;
+        if (slot < 256u && synth_materials[slot].back.w > 0.5) {
+            normal = -normal;
+            albedo = synth_materials[slot].back.rgb * light;
         }
-    }
-    if (thin && dot(normal, rd) > 0.0) {
-        normal = -normal;
-        albedo *= 0.55;
     }
     var split = shade(albedo, hit.p, normal);
     // Emission is a property of the boundary record, not of one shading kind:

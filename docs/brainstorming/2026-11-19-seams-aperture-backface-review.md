@@ -6,14 +6,13 @@
 - Dynamic sections: stable per-piece slots (`DynamicSlot`), per-piece triangle/node
   ranges; idle 0 refits; ripple 30 refits / 30 built / 60 reused; settle
   36–38 ms after the slots (was 65).
-- GI aperture: a fractional transmission per GI cell. `RoomOptions.apertures`
-  → `build_gi_support` area overlap → support byte `2+fraction` → mask bits
-  28–31 → `gi_cascade` neighbour transmission. `--wall` A/B mean **0.073**
-  over 921,600 px, **4,745 px > 3**; the wall stays lit and the bright 1 m
-  rectangle is gone. The leak is a cell-scale vertical strip.
-- Backface shading is implemented in `surface_split`: thin sections are
-  `hit.kind == 9 && synthetic kind == 8`, and a back face flips the normal and
-  multiplies albedo by **0.55**. Not yet verified by a close-up.
+- Support occupancy: one `Occupancy { Blocked, Free, Aperture(f32) }` record;
+  the GI fraction is a dedicated `R32Float` texture, not mask bits. `--wall`
+  A/B mean **0.072** over 921,600 px, **4,707 px > 3**; the wall stays lit and
+  the bright 1 m rectangle is gone. The leak is a cell-scale vertical strip.
+- Backface is a material record: `two_sided` + `back_albedo` in the 80-byte
+  synthetic slot; the `kind == 8` / **0.55** placeholder is gone. Cloth and
+  wood publish their reverse side; `--cannon` close-up captured.
 - Quality preset: 1440×900 internal, `gi_threshold 0.02`, `chart_gi off`, no
   candle shadow strata. Native 2560×1600 quality **80.92 ms** vs performance
   **37.43 ms**; the later sequence is 31–43 ms.

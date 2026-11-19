@@ -548,6 +548,9 @@ pub struct PreparedFrame {
     /// One dynamic mesh section (deforming shell/fragments), refit through a
     /// fixed page root in the same observed BVH.
     pub dynamic_mesh: Option<DynamicMesh>,
+    /// The support's aperture transmission per GI cell: 0 wall, 1 free,
+    /// (0,1) a partial breach. A dedicated channel, not mask bits.
+    pub aperture: Vec<f32>,
 }
 
 /// The light-probe section: the active brick cluster of the one field with the
@@ -911,7 +914,7 @@ impl FieldScene {
 
     /// Build the one support, active brick set, and chart set for this frame.
     pub fn prepare(&self, room: &RoomScene, gi_dims: [usize; 3]) -> PreparedFrame {
-        let (support, support_counts) = build_gi_support(SupportSpec {
+        let (support, support_counts, support_aperture) = build_gi_support(SupportSpec {
             room_min: room.room_min,
             room_max: room.room_max,
             sectors: &room.sectors,
@@ -927,6 +930,7 @@ impl FieldScene {
         let mut frame = self.frame_from_support(
             support,
             support_counts,
+            support_aperture,
             gi_dims,
             room.room_min,
             room.room_max,
@@ -959,6 +963,7 @@ impl FieldScene {
         self.frame_from_support(
             support,
             support_counts,
+            Vec::new(),
             gi_dims,
             room_min,
             room_max,
@@ -984,6 +989,7 @@ impl FieldScene {
         self.frame_from_table(
             support,
             support_counts,
+            Vec::new(),
             gi_dims,
             room_min,
             room_max,
@@ -998,6 +1004,7 @@ impl FieldScene {
         &self,
         support: Vec<u8>,
         support_counts: [usize; 3],
+        aperture: Vec<f32>,
         gi_dims: [usize; 3],
         room_min: [f32; 3],
         room_max: [f32; 3],
@@ -1008,6 +1015,7 @@ impl FieldScene {
         self.frame_from_table(
             support,
             support_counts,
+            aperture,
             gi_dims,
             room_min,
             room_max,
@@ -1022,6 +1030,7 @@ impl FieldScene {
         &self,
         support: Vec<u8>,
         support_counts: [usize; 3],
+        aperture: Vec<f32>,
         gi_dims: [usize; 3],
         room_min: [f32; 3],
         room_max: [f32; 3],
@@ -1107,6 +1116,7 @@ impl FieldScene {
             dynamic: None,
             shadow: None,
             dynamic_mesh: None,
+            aperture,
         }
     }
 }
@@ -1398,6 +1408,8 @@ mod tests {
             absorption: [0.0; 3],
             metallic: 0.0,
             roughness: 0.0,
+            two_sided: true,
+            back_albedo: [0.5; 3],
         };
         // One table: the cloth's two materials (intact + debris).
         frame.materials.push(debris_material);
@@ -1791,6 +1803,8 @@ mod tests {
                 absorption: [0.0; 3],
                 metallic: 0.0,
                 roughness: 0.0,
+                two_sided: false,
+                back_albedo: [0.0; 3],
             })
             .collect();
         frame.set_materials(materials);

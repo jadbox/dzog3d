@@ -125,6 +125,10 @@ pub struct SyntheticMaterial {
     /// Metal response of the same boundary. Zero keeps the diffuse section.
     pub metallic: f32,
     pub roughness: f32,
+    /// The reverse side of the same boundary. `two_sided` publishes it; the
+    /// back albedo is the appearance seen from behind, not a shaded guess.
+    pub two_sided: bool,
+    pub back_albedo: [f32; 3],
 }
 
 /// Page key reserved for geometry that spans more than one page.
@@ -590,6 +594,8 @@ impl FieldComplex {
                     absorption: [0.0; 3],
                     metallic: 0.0,
                     roughness: 0.0,
+                    two_sided: false,
+                    back_albedo: [0.0; 3],
                 });
                 index
             };

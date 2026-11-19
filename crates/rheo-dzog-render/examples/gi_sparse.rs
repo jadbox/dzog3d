@@ -716,7 +716,7 @@ fn scene(
     sectors: &[([f32; 3], [f32; 3])],
     portals: &[Portal],
 ) {
-    let (support, _) = build_gi_support(SupportSpec {
+    let (support, _, _) = build_gi_support(SupportSpec {
         room_min,
         room_max,
         sectors,
