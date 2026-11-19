@@ -56,6 +56,25 @@ fixtures only.
   scope (wood target only vs. every wall a matter section) and record it; do not
   special-case.
 
+### Final task: demo polish (after the active items)
+
+**Carefully review `demo3d` and `rheo-breakout` as products, then fix and
+polish until they are genuinely impressive tech demos.** This is the last task
+of the stage, not a side note.
+
+- **Capture matrix:** demo3d `--bot`, `--wood`, `--cloth`, `--banner`,
+  `--outdoor`, `--split`; breakout bot capture and a short `--record` clip.
+  New stills and one MP4 per demo in `out/` with the next index.
+- **Review checklist:** silhouettes and materials (targets, ball, pyramid,
+  cloth, wood), the hole/tear shapes at reading distance, two-light shadows and
+  contact grounding, checker/texture aliasing, fog and sky bands, the door
+  frame, UI/HUD readability, and motion (trail, tumbling chips, cloth ripple).
+- **Fix loop:** one defect at a time, general engine-level where possible; no
+  per-game branches; re-run `--bot`/`--audit`/breakout report and record p95.
+- **Gate:** both demos read as intentional, polished scenes at 720p and 1080p;
+  no visible artifacts in the capture matrix; all named gates green; final
+  screenshots and clips in `out/`.
+
 ### Backlog (new, not started)
 
 - **q2 BSP demo.** A standalone demo that loads a real BSP, renders through the
