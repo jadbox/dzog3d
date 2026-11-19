@@ -499,6 +499,15 @@ impl Shell {
         // The same contact strains the links it crosses: the patch's energy is
         // the `UniaxialState` step, so a wide, heavy section fails more links
         // than a thin one even when the bounded displacement is one cell.
+        // The contact is an impulse, not only an energy density: the fiber
+        // velocity changes over one step, so the link strain is the reaction
+        // travel over the link length. This is what opens a ball-sized hole
+        // instead of an energy-threshold dent.
+        let reaction_speed = (velocity[0] * velocity[0]
+            + velocity[1] * velocity[1]
+            + velocity[2] * velocity[2])
+            .sqrt();
+        let strain = strain.max(reaction_speed * dt / self.spacing.max(1.0e-6));
         let mut failed = 0usize;
         if strain > 0.0 {
             for link in &mut self.links {

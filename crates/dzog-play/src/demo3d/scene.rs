@@ -1193,10 +1193,14 @@ impl Scene {
                 section.set_speed(speed);
                 let contact = section.contact_with(patch, 0.0);
                 flying.speed = contact.projectile_after.max(0.0);
+                // The impulse is the section's own momentum change; the target
+                // reaction alone is small when the cloth patch is light.
+                let delta = (speed - contact.projectile_after).max(0.0);
+                let impulse = contact.target_after + delta;
                 let reaction = [
-                    flying.direction[0] * contact.target_after,
-                    flying.direction[1] * contact.target_after,
-                    flying.direction[2] * contact.target_after,
+                    flying.direction[0] * impulse,
+                    flying.direction[1] * impulse,
+                    flying.direction[2] * impulse,
                 ];
                 // The shell's samples are the section's local quadrature; the
                 // contact segment is the same segment in that frame.
@@ -1207,7 +1211,7 @@ impl Scene {
                         world[2] - CLOTH_MIN[2],
                     ]
                 };
-                self.cloth_mut().contact_capsule(
+                let failed = self.cloth_mut().contact_capsule(
                     local(previous),
                     local(position),
                     radius,
@@ -1215,6 +1219,7 @@ impl Scene {
                     cloth_strain,
                     dt,
                 );
+                let _ = failed;
                 if !flying.contacted {
                     flying.contacted = true;
                     self.cloth_hits += 1;
