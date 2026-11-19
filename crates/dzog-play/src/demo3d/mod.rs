@@ -332,10 +332,10 @@ fn run_audit() -> Result<(), String> {
     timings.sort_by(f64::total_cmp);
     let p95 = timings[((timings.len() - 1) as f64 * 0.95).round() as usize];
     println!(
-        "audit pass: patterns {patterns:?} dynamic mesh {dynamic} wood pieces {} debris {} dent {:.4} frame p95 {p95:.2} ms {width}x{height}",
+        "audit pass: patterns {patterns:?} dynamic mesh {dynamic} wood pieces {} tear {} links {} released, frame p95 {p95:.2} ms {width}x{height}",
         scene.wood_pieces(),
         scene.wood_debris(),
-        scene.dent(),
+        scene.wood_tear().1,
     );
     // The released wood piece carries its own bounds, displaced off the wall.
     let detached: Vec<_> = piece_bounds
@@ -1232,11 +1232,12 @@ fn run_wood() -> Result<(), String> {
         .map(|(min, max)| format!("y {:.3}..{:.3}", min[1], max[1]))
         .unwrap_or_else(|| "none".into());
     println!(
-        "demo3d wood: clock {} cannon hits {} radius {:.3} dent {:.4} pieces {} debris {} ({debris}) p95 {p95:.2} ms {bench_width}x{bench_height} png {png} mp4 {output}",
+        "demo3d wood: clock {} cannon hits {} radius {:.3} tear {} links {} released, pieces {} debris {} ({debris}) p95 {p95:.2} ms {bench_width}x{bench_height} png {png} mp4 {output}",
         scene.projections.clock.step,
         scene.cannon_hits,
         scene.cannon_radius(),
-        scene.dent(),
+        scene.wood_tear().0,
+        scene.wood_tear().1,
         scene.wood_pieces(),
         scene.wood_debris(),
     );
@@ -2068,13 +2069,14 @@ fn run_bot() -> Result<(), String> {
         return Err(format!("lamps did not flicker: {flicker:.3}"));
     }
     println!(
-        "demo3d bot: cloth hits {} holes {} settle {:.4} wood hits {} cannon hits {} dent {:.4} wood pieces {} debris {} arrows {} lights {} spheres {} charts {}/{} pyramid {} flicker {:.1} gi {} bounces {} residual {:.4} optics cells {} scatter cells {} local cells {} shadow px {} chroma {} caustic px {} chroma {} metal px {} chroma {} fog px {} chroma {} chart px {} chroma {} chart gi px {} chroma {} albedo px {} chroma {} support {}/{}/{} px {} chroma {} aperture px {} chroma {} gi px {} chroma {} bounce px {} chroma {} conv px {} chroma {} prov px {} stale px {} prov mismatch {} medium t {:.2}/{:.2}/{:.2} png {}",
+        "demo3d bot: cloth hits {} holes {} settle {:.4} wood hits {} cannon hits {} tear {} links {} released, wood pieces {} debris {} arrows {} lights {} spheres {} charts {}/{} pyramid {} flicker {:.1} gi {} bounces {} residual {:.4} optics cells {} scatter cells {} local cells {} shadow px {} chroma {} caustic px {} chroma {} metal px {} chroma {} fog px {} chroma {} chart px {} chroma {} chart gi px {} chroma {} albedo px {} chroma {} support {}/{}/{} px {} chroma {} aperture px {} chroma {} gi px {} chroma {} bounce px {} chroma {} conv px {} chroma {} prov px {} stale px {} prov mismatch {} medium t {:.2}/{:.2}/{:.2} png {}",
         scene.cloth_hits,
         scene.cloth().failed_links(),
         scene.cloth().max_displacement(2),
         scene.wood_hits,
         scene.cannon_hits,
-        scene.dent(),
+        scene.wood_tear().0,
+        scene.wood_tear().1,
         scene.wood_pieces(),
         scene.wood_debris(),
         scene.stuck_arrows,

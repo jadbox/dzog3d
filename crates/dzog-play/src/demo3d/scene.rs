@@ -755,14 +755,10 @@ impl Scene {
         });
     }
 
-    /// The wood's accumulated dent depth, in world units.
-    pub fn dent(&self) -> f32 {
-        self.wood
-            .positions
-            .iter()
-            .zip(&self.wood.rest)
-            .map(|(position, rest)| (position[2] - rest[2]).abs())
-            .fold(0.0f32, f32::max)
+    /// The wood's tear: failed structural links and released components. A
+    /// clamped wall has no displacement, so the hole is the tear, not a dent.
+    pub fn wood_tear(&self) -> (usize, usize) {
+        (self.wood_debris(), self.wood.released_components().len())
     }
 
     /// The wood's published pieces: its intact components.
