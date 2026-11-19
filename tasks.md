@@ -111,7 +111,7 @@ RGB path; no new pass or object type.
 ## Current position (2026-11-19) — seams closed, budget controller landed
 
 Review: [`2026-11-19-tenure-aperture-review.md`](./docs/brainstorming/2026-11-19-tenure-aperture-review.md).
-Tests: **221 + 11 + 1 engine, 148 renderer, 6 dzog-play** green.
+Tests: **224 + 11 + 1 engine, 160 renderer, 6 dzog-play** green.
 
 - **Cloth tear: one cut policy.** A face touching a failed structural link is
   the hole; an unheld component is a fragment; shear/bending are solved only
