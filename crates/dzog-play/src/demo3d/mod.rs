@@ -112,7 +112,8 @@ pub fn main() -> ExitCode {
             .get(index + 1)
             .and_then(|value| value.parse::<usize>().ok())
             .unwrap_or(9);
-        return match run_stress(shots) {
+        let heavy = args.iter().any(|arg| arg == "--heavy");
+        return match run_stress(shots, heavy) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("demo3d stress: {error}");
@@ -1303,7 +1304,7 @@ fn run_wood() -> Result<(), String> {
 
 /// A load probe for the interactive path: fire arrows at the cloth and time
 /// each step and frame, so a freeze becomes a number.
-fn run_stress(shots: usize) -> Result<(), String> {
+fn run_stress(shots: usize, heavy: bool) -> Result<(), String> {
     let mut scene = Scene::new()?;
     let (device, queue) = headless_device()?;
     let mut renderer = new_renderer(
@@ -1319,7 +1320,11 @@ fn run_stress(shots: usize) -> Result<(), String> {
         let x = 1.2 + 0.18 * shot as f32;
         scene.camera.position = [0.5, 2.0, 10.5];
         scene.aim([x, 2.6, 19.2]);
-        scene.shoot();
+        if heavy {
+            scene.shoot_heavy();
+        } else {
+            scene.shoot();
+        }
         let mut worst_step = 0.0f64;
         let mut worst_prepare = 0.0f64;
         let mut worst_upload = 0.0f64;
@@ -1356,8 +1361,9 @@ fn run_stress(shots: usize) -> Result<(), String> {
         .map_err(|error| format!("png: {error}"))?;
         let (intact, fragments) = scene.cloth_counts();
         println!(
-            "stress shot {}: step max {worst_step:.2} ms prepare max {worst_prepare:.2} ms upload max {worst_upload:.2} ms render max {worst_render:.2} ms intact {intact} fragments {fragments} failed {} pieces {pieces}",
+            "stress shot {} ({}): step max {worst_step:.2} ms prepare max {worst_prepare:.2} ms upload max {worst_upload:.2} ms render max {worst_render:.2} ms intact {intact} fragments {fragments} failed {} pieces {pieces}",
             shot + 1,
+            if heavy { "ball" } else { "arrow" },
             scene.cloth().failed_links(),
         );
         if worst_step > 200.0 || worst_prepare > 200.0 || worst_upload > 200.0 || worst_render > 200.0 {

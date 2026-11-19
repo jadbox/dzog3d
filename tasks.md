@@ -48,10 +48,11 @@ fixtures only.
   strain is per-step and the ball crosses in ~2 steps; hold the contact for the
   section's crossing time and fail the disc if a round hole is required. This is
   cloth-contact tuning, not a second method.
-- **4–5 cannonball slowdown.** The stress probe fires arrows only. Task: extend
-  `--stress` with `--heavy` and time step/prepare/upload/render for 6 cannon
-  shots at the cloth; if render grows with dynamic pieces, fix the per-piece
-  path (root/BVH/refit), not the solver.
+- **4–5 cannonball slowdown — measured, not reproduced.** `--stress 6 --heavy`
+  (ball): step 4-13 ms, prepare 1-13, upload 2-6, render 12-27 (one spike),
+  pieces 6→15, failed links 168→484. No engine term grows with the shot count;
+  the interactive stall was vsync (AutoNoVsync recovered it). If it returns, the
+  window's per-60-frame log will show the term.
 - **Wall breaking.** Only the wood target tears; the brick room walls are
   static panels and the support opens only at failed wood links. Task: decide
   scope (wood target only vs. every wall a matter section) and record it; do not
