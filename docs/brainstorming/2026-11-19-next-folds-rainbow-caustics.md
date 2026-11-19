@@ -312,10 +312,10 @@ The first pass landed the cheap folds and measured the two risky ones.
 - **Medium** landed with a separate extinction channel. `FieldChart` carries
   `medium_extinction` beside `medium_density`; the view path composes the
   global base with the active chart section, while the source bake still reads
-  density. `--mist` A/B **3.589** (p95 **19.23 ms**, above the room target),
-  `--waterfall` A/B **5.08** (p95 **11.67 ms**), `--mist` A/B **3.375** at the
-  performance tier (p95 **15.28 ms**; full-quality room ~19.4 ms recorded),
-  `--bot` unchanged. Reusing density as extinction remains the recorded loser:
+  density. `--waterfall` A/B **5.08** (p95 **11.68 ms**), `--mist` A/B **3.866** with
+  the performance preset off and chart GI held off for the probe (p95 on
+  **15.26** / off **15.61 ms**; chart GI on is ~19.3 ms, recorded), `--bot`
+  unchanged. Reusing density as extinction remains the recorded loser:
   bot GI-bounce delta collapsed to **42 px**.
 - **Support** is landed: `FieldComplex` consumes the one `FieldSupport` via
   `project_to`; the failed-link AABB is gone and `release_failed_cells` opens
@@ -327,6 +327,8 @@ The first pass landed the cheap folds and measured the two risky ones.
   materials, atlas tiles, and shadow slots by one `(priority, stamp, kind, key)`
   law. The caches are projections; the per-kind capacities are sampling
   budgets. No p95 growth in `--bot`, `--waterfall`, or breakout.
+- **Optics/scatter support** now projects the frame's one `support_section`;
+  `build_gi_support` remains only the no-frame compatibility path.
 
 Evidence: engine **225**, renderer **165**; `--bot` exit 0 with `prov mismatch
 0`; `--breach` **51**; `--wall` **0.072 / 4,729 px**; breakout bot **12.71 ms**

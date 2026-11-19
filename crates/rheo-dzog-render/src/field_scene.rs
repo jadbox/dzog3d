@@ -9,6 +9,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use rheo_dzog::optics::OpticalField;
+use rheo_dzog::projection::FieldSupport;
 
 use crate::pages::{FieldPageTable, PageLod, PageProvenance};
 use crate::room::{
@@ -546,6 +547,9 @@ pub struct PreparedFrame {
     pub frame: crate::pages::FieldFrame,
     pub support: Vec<u8>,
     pub support_counts: [usize; 3],
+    /// The one fine support section, when the caller published it. Optics and
+    /// scatter project this record instead of rebuilding a second support.
+    pub support_section: Option<Arc<FieldSupport>>,
     pub active: ActiveSet,
     pub brick_stats: GiBrickStats,
     pub page_snapshot: PageSnapshot,
@@ -1126,6 +1130,7 @@ impl FieldScene {
             frame: self.pages.field_frame(),
             support,
             support_counts,
+            support_section: None,
             active,
             brick_stats,
             page_snapshot: snapshot,

@@ -7172,31 +7172,46 @@ impl RoomRenderer {
             &mut support_upload_hash,
             u64::from(scene.options.gi_aperture),
         );
+        hash_mix(
+            &mut support_upload_hash,
+            u64::from(frame.and_then(|frame| frame.support_section.as_ref()).is_some()),
+        );
         if support_upload_hash != self.support_upload_hash {
-            let (scatter_support_bytes, _, _) = build_gi_support(SupportSpec {
-                room_min: scene.room_min,
-                room_max: scene.room_max,
-                sectors: &scene.sectors,
-                portals: &scene.portals,
-                side_room: scene.side_room,
-                legacy_portal: scene.portal,
-                dims: self.scatter_dims,
-                enabled: scene.options.gi_support,
-                aperture: scene.options.gi_aperture,
-                apertures: &scene.options.apertures,
-            });
-            let (optics_support_bytes, _, _) = build_gi_support(SupportSpec {
-                room_min: scene.room_min,
-                room_max: scene.room_max,
-                sectors: &scene.sectors,
-                portals: &scene.portals,
-                side_room: scene.side_room,
-                legacy_portal: scene.portal,
-                dims: self.optics_dims,
-                enabled: scene.options.gi_support,
-                aperture: scene.options.gi_aperture,
-                apertures: &scene.options.apertures,
-            });
+            let one_support = frame.and_then(|frame| frame.support_section.as_deref());
+            let (scatter_support_bytes, _, _) = if let Some(one) = one_support {
+                let (cells, counts) = one.project_to(scene.room_min, scene.room_max, self.scatter_dims);
+                (cells, counts, Vec::new())
+            } else {
+                build_gi_support(SupportSpec {
+                    room_min: scene.room_min,
+                    room_max: scene.room_max,
+                    sectors: &scene.sectors,
+                    portals: &scene.portals,
+                    side_room: scene.side_room,
+                    legacy_portal: scene.portal,
+                    dims: self.scatter_dims,
+                    enabled: scene.options.gi_support,
+                    aperture: scene.options.gi_aperture,
+                    apertures: &scene.options.apertures,
+                })
+            };
+            let (optics_support_bytes, _, _) = if let Some(one) = one_support {
+                let (cells, counts) = one.project_to(scene.room_min, scene.room_max, self.optics_dims);
+                (cells, counts, Vec::new())
+            } else {
+                build_gi_support(SupportSpec {
+                    room_min: scene.room_min,
+                    room_max: scene.room_max,
+                    sectors: &scene.sectors,
+                    portals: &scene.portals,
+                    side_room: scene.side_room,
+                    legacy_portal: scene.portal,
+                    dims: self.optics_dims,
+                    enabled: scene.options.gi_support,
+                    aperture: scene.options.gi_aperture,
+                    apertures: &scene.options.apertures,
+                })
+            };
             queue.write_texture(
                 wgpu::TexelCopyTextureInfo {
                     texture: &self.optics_support,
@@ -9231,7 +9246,8 @@ impl RoomRenderer {
                         FIELD_ATLAS_DIMS,
                     );
                 }
-                {
+                let refresh_field = self.field_source_mask != 0;
+                if refresh_field {
                     let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                         label: Some("dzog room field scatter"),
                         timestamp_writes: None,
@@ -9241,6 +9257,7 @@ impl RoomRenderer {
                     pass.set_bind_group(1, &self.extra_bind, &[]);
                     pass.dispatch_workgroups(field_groups[0], field_groups[1], field_groups[2]);
                 }
+                if refresh_field {
                 encoder.copy_texture_to_texture(
                     wgpu::TexelCopyTextureInfo {
                         texture: &self.field_storage,
@@ -9260,6 +9277,8 @@ impl RoomRenderer {
                         depth_or_array_layers: FIELD_ATLAS_DIMS[2] as u32,
                     },
                 );
+                self.field_source_mask = 0;
+                }
             }
         }
         if scene.scatter.is_some() && scene.options.volumetric {

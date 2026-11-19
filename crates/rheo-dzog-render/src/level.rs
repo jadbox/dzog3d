@@ -196,6 +196,8 @@ pub struct FieldComplex {
     pub gi_dims: [usize; 3],
     pub support: Vec<u8>,
     pub support_counts: [usize; 3],
+    /// The one fine support record when the scene publishes it.
+    pub one_support: Option<std::sync::Arc<FieldSupport>>,
     pub surfels: Vec<Surfel>,
     pub lightmap_pages: Vec<LightmapPage>,
     pub caustics: Vec<RefractiveChart>,
@@ -307,7 +309,7 @@ impl FieldComplex {
         page_budget: usize,
         window: Option<([f32; 3], [f32; 3])>,
         window_dims: Option<[usize; 3]>,
-        support: Option<&FieldSupport>,
+        one_support: Option<&FieldSupport>,
     ) -> Result<Self, String> {
         if level.triangles.is_empty() {
             return Err("level has no observed triangles".into());
@@ -348,7 +350,8 @@ impl FieldComplex {
             ];
             (gi_min, gi_max, dims, default_cell)
         };
-        let (support, support_counts) = if let Some(one) = support {
+        let one_support = one_support.map(|section| std::sync::Arc::new(section.clone()));
+        let (support, support_counts) = if let Some(one) = &one_support {
             one.project_to(gi_min, gi_max, dims)
         } else {
             voxelize_support(&level, gi_min, gi_max, dims, cell_size)
@@ -553,6 +556,7 @@ impl FieldComplex {
             gi_dims: dims,
             support,
             support_counts,
+            one_support,
             surfels,
             lightmap_pages,
             caustics,
@@ -1142,6 +1146,7 @@ impl FieldComplex {
             self.brick_stats,
             camera,
         );
+        field.support_section = self.one_support.clone();
         field.set_materials(self.synthetic_materials.clone());
         field.active.shadow = true;
         field.shadow = Some(crate::field_scene::ShadowField {

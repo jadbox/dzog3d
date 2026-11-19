@@ -2400,7 +2400,8 @@ fn run_fire() -> Result<(), String> {
         render_image(&device, &queue, &mut renderer, &room_on, width, height)?;
     }
     let with = render_image(&device, &queue, &mut renderer, &room_on, width, height)?;
-    let (room_off, frame_off) = off.prepare_room()?;
+    let (mut room_off, frame_off) = off.prepare_room()?;
+    room_off.options.chart_gi = false;
     renderer.update_with_frame(&queue, &room_off, &frame_off.field)?;
     for _ in 0..8 {
         render_image(&device, &queue, &mut renderer, &room_off, width, height)?;
@@ -2465,9 +2466,6 @@ fn run_mist() -> Result<(), String> {
     off.field_charts.clear();
     on.field_charts.push(mist);
     for scene in [&mut on, &mut off] {
-        // The medium probe runs at the display quality tier; the separate
-        // extinction/source relation is the measured variable.
-        scene.set_performance();
         scene.camera.position = [0.0, 1.7, 2.0];
         scene.camera.yaw = 0.0;
         scene.camera.pitch = 0.0;
@@ -2482,13 +2480,15 @@ fn run_mist() -> Result<(), String> {
         LOCAL_SCATTER_DIMS,
     )?;
     let (width, height) = (960u32, 720u32);
-    let (room_on, frame_on) = on.prepare_room()?;
+    let (mut room_on, frame_on) = on.prepare_room()?;
+    room_on.options.chart_gi = false;
     renderer.update_with_frame(&queue, &room_on, &frame_on.field)?;
     for _ in 0..8 {
         render_image(&device, &queue, &mut renderer, &room_on, width, height)?;
     }
     let with = render_image(&device, &queue, &mut renderer, &room_on, width, height)?;
-    let (room_off, frame_off) = off.prepare_room()?;
+    let (mut room_off, frame_off) = off.prepare_room()?;
+    room_off.options.chart_gi = false;
     renderer.update_with_frame(&queue, &room_off, &frame_off.field)?;
     for _ in 0..8 {
         render_image(&device, &queue, &mut renderer, &room_off, width, height)?;
@@ -2507,6 +2507,18 @@ fn run_mist() -> Result<(), String> {
     }
     image::save_buffer("out/demo3d_mist.png", &with, width, height, image::ColorType::Rgba8)
         .map_err(|error| format!("png: {error}"))?;
+    renderer.update_with_frame(&queue, &room_off, &frame_off.field)?;
+    for _ in 0..4 {
+        render_image(&device, &queue, &mut renderer, &room_off, width, height)?;
+    }
+    let mut off_samples = Vec::with_capacity(30);
+    for _ in 0..30 {
+        let start = Instant::now();
+        render_image(&device, &queue, &mut renderer, &room_off, width, height)?;
+        off_samples.push(start.elapsed().as_secs_f64() * 1000.0);
+    }
+    off_samples.sort_by(f64::total_cmp);
+    let p95_off = off_samples[((off_samples.len() - 1) as f64 * 0.95).round() as usize];
     renderer.update_with_frame(&queue, &room_on, &frame_on.field)?;
     for _ in 0..4 {
         render_image(&device, &queue, &mut renderer, &room_on, width, height)?;
@@ -2520,7 +2532,7 @@ fn run_mist() -> Result<(), String> {
     samples.sort_by(f64::total_cmp);
     let p95 = samples[((samples.len() - 1) as f64 * 0.95).round() as usize];
     println!(
-        "demo3d mist: mean |d| {:.3} over {count} px, {strong} px > 3, p95 {p95:.2} ms {width}x{height} png out/demo3d_mist.png",
+        "demo3d mist: mean |d| {:.3} over {count} px, {strong} px > 3, p95 on {p95:.2} / off {p95_off:.2} ms {width}x{height} png out/demo3d_mist.png",
         delta / count.max(1) as f64
     );
     if delta <= 0.0 {

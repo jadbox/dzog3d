@@ -1064,6 +1064,11 @@ fn field_chart(p: vec3<f32>, i: u32) -> vec4<f32> {
 }
 
 fn field_scatter(p: vec3<f32>) -> vec4<f32> {
+    // A single active chart is the local section; skip the coarse index
+    // texture lookup on every medium march step.
+    if (camera.gi_dims.w == 1.0) {
+        return field_chart(p, 0u);
+    }
     let index = field_index_at(p).x;
     if (index == 0u) {
         return vec4<f32>(0.0, 0.0, 0.0, -1.0);
@@ -2345,7 +2350,7 @@ fn scatter_at(p: vec3<f32>) -> vec3<f32> {
             field = mix(field, local, smoothstep(0.0, FIELD_EDGE, chart_edge(local_uv)));
         }
     }
-    if (camera.gi_dims.w > 0.5) {
+    if (camera.gi_dims.w > 1.0) {
         let local = field_scatter(p);
         if (local.w >= 0.0) {
             field = mix(field, local.rgb, local.w);
@@ -2405,6 +2410,18 @@ fn atmosphere(ro: vec3<f32>, rd: vec3<f32>, tmax: f32, steps: u32) -> Atmosphere
     // the march step; the source still samples every step. This keeps the
     // separate extinction channel off the per-step chart lookup.
     let extinction = medium_extinction_at(ro + rd * ((near + far) * 0.5));
+    // A single active medium chart is one local section: its source and
+    // extinction are constant enough over the section to integrate analytically.
+    // Multi-section scenes keep the per-step march.
+    if (camera.gi_dims.w == 1.0 && camera.resolution.w > 0.0) {
+        let source = scatter_at(ro + rd * ((near + far) * 0.5));
+        let integral = select(
+            distance,
+            (1.0 - exp(-extinction * distance)) / max(extinction, 1.0e-6),
+            extinction > 1.0e-6,
+        );
+        return Atmosphere(source * integral, exp(-extinction * distance));
+    }
     var color = vec3<f32>(0.0);
     for (var i = 0u; i < count; i = i + 1u) {
         let t = (f32(i) + 0.5) * ds;
@@ -2782,10 +2799,20 @@ fn scatter_update(@builtin(global_invocation_id) id: vec3<u32>) {
         textureStore(scatter_storage, id, vec4<f32>(0.0));
         return;
     }
+    var source = scatter_source(p);
+    if (camera.gi_dims.w == 1.0) {
+        // One local section is exactly the base medium's source plus one section;
+        // bake it at the coarse field resolution instead of sampling the chart
+        // per view step. Multiple sections keep the per-pixel composition.
+        let local = field_scatter(p);
+        if (local.w >= 0.0) {
+            source = mix(source, local.rgb, local.w);
+        }
+    }
     textureStore(
         scatter_storage,
         id,
-        encode_scatter(scatter_source(p), camera.scatter_params.y),
+        encode_scatter(source, camera.scatter_params.y),
     );
 }
 

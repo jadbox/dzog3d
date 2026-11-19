@@ -53,11 +53,11 @@ and every consumer projects it; the gate is in the review.
 
 **Implementation note (2026-11-19).** Engine 225 / renderer 165 tests green;
 `--bot` exit 0, `prov mismatch 0`; `--breach` ceiling **51**; `--wall` support A/B
-**12.751**, **243,634 px > 3**; `--waterfall` p95 **11.67 ms**, A/B **5.08**;
+**12.751**, **243,634 px > 3**; `--waterfall` p95 **11.68 ms**, A/B **5.08**;
 `--water-close` p95 **10.33 ms**, A/B **12.93**, caustic **3,958 px** (chroma
-**3,751**); `--mist` A/B **3.375**, p95 **15.28 ms** at the performance tier
-(full quality ~19.4 ms, recorded); breakout bot `score 3/50`, p95 **10.64 ms**,
-capture `out/breakout_bot.png`.
+**3,751**); `--mist` A/B **3.866**, p95 on **15.26** / off **15.61 ms** with
+chart GI held off for the probe (~19.3 ms with it on, recorded); breakout bot
+`score 3/50`, p95 **11.25 ms**, capture `out/breakout_bot.png`.
 
 1. **One frame — landed.** `rheo-algebra::FieldFrame` is the one frame;
    `rheo-dzog-render::pages` re-exports it, and page rebase is a frame
@@ -104,9 +104,10 @@ capture `out/breakout_bot.png`.
    remains the source density. `medium_extinction_at` uses the global base plus
    the active chart section (one chart is a constant; overlaps compose by max).
    The chart GPU layout is pinned by `field_chart_gpu_layout_matches_cpu`
-   (offset 76, size 112). Evidence: `--mist` A/B **3.375**, p95 **15.28 ms** at
-   the display performance tier (full-quality room still reads ~19.4 ms and is
-   recorded); `--waterfall` A/B **5.08**, p95 **11.67 ms**; `--bot` exit 0,
+   (offset 76, size 112). Evidence: `--mist` A/B **3.866**, p95 on **15.26 ms**
+   / off **15.61 ms** with the performance preset off and only chart GI held
+   off for the probe (with chart GI on the room is ~19.3 ms, recorded);
+   `--waterfall` A/B **5.08**, p95 **11.68 ms**; `--bot` exit 0,
    `prov mismatch 0`, counts unchanged (lamp charts extinction 0). The old
    loser is recorded: reusing `medium_density` as extinction collapsed the bot
    GI delta to **42 px**.
@@ -114,9 +115,10 @@ capture `out/breakout_bot.png`.
    consumes the one `FieldSupport`; the coarse GI support is `project_to`
    (`a_fine_support_projects_to_one_gi_support`), not a triangle voxelization.
    `release_failed_cells` opens the exact failed structural-link cells; the
-   failed-link AABB and `RoomOptions.apertures` demo boxes are gone. The wall
-   A/B closes those frame support cells directly: **12.751 mean |d|**, 243,634
-   px > 3, with the hole still open. The old **0.072 / 4,729 px** was an
+   failed-link AABB and `RoomOptions.apertures` demo boxes are gone. GI, optics,
+   and scatter now project the same `frame.support_section`; the wall A/B
+   closes those frame support cells directly: **12.751 mean |d|**, 243,633 px
+   > 3, with the hole still open. The old **0.072 / 4,729 px** was an
    optics-only AABB control, not the support record. Breach first `(23, 1784,
    4, 6)` (was `(12, 1788, 2, 4)`), second unchanged; ceiling **51**. Support
    projection counts **6251/0/949**; `--bot` exit 0, `prov mismatch 0`;
@@ -127,9 +129,9 @@ capture `out/breakout_bot.png`.
    select through it; their caches are projections, not private orders. Tests:
    `one_order_spans_pages_charts_materials_textures_and_shadows`,
    `one_order_evicts_the_lowest_priority_then_oldest`. No p95 growth:
-   `--bot` support **6251/0/949**, `prov mismatch 0`; `--waterfall` **11.67 ms**,
-   A/B **5.08**; `--mist` **15.28 ms** at the performance tier (full quality
-   ~19.4 ms, recorded); breakout **10.64 ms**. `--wall` **12.751 / 243,634 px**, `--breach` ceiling **51**.
+   `--bot` support **6251/0/949**, `prov mismatch 0`; `--waterfall` **11.68 ms**,
+   A/B **5.08**; `--mist` **15.26 ms** with chart GI held off for the probe
+   (~19.3 ms with it on, recorded); breakout **11.25 ms**. `--wall` **12.751 / 243,634 px**, `--breach` ceiling **51**.
 
 Feature path: a prism is a transmissive boundary with `n(λ)`, not a `Prism`; a
 rainbow is the spectral projection of one source; a caustic is the reciprocal
