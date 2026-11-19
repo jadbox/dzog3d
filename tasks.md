@@ -5,6 +5,11 @@ Fresh list, 2026-11-19. The previous ladder and its evidence are archived in
 [`docs/accepted-limits.md`](./docs/accepted-limits.md). Future work:
 [`docs/future-work.md`](./docs/future-work.md).
 
+**Working tree (uncommitted step_in_field/projection/projectile/shell refactor):**
+`--breach` second cannonball hits `(2,(10,2),3)` instead of passing through; the
+gate is **red** until that refactor is fixed or reverted. The committed renderer
+state is not the cause.
+
 **State:** demo3d and breakout certified for the stage. 221 engine / 148
 renderer / 6 dzog-play tests; `--bot` and `--breach` (wall + ceiling) exit 0;
 capture matrix and p95 in the archive. One FieldFrame, one FieldSupport, one

@@ -285,6 +285,10 @@ const GLASS_EPSILON: f32 = 0.01;
 /// The smaller Fresnel lobe below this energy is a display-invisible trace.
 /// It is an energy threshold, not a material or object switch.
 const GLASS_LOBE_CUTOFF: f32 = 0.08;
+/// At grazing incidence the transmitted terrain is a tint under a dominant
+/// reflection; below this lobe it is skipped. A named LOD, falsified by the
+/// pool's A/B and capture.
+const GLASS_GRAZING_CUTOFF: f32 = 0.32;
 const MIN_MARCH_STEP: f32 = 0.01;
 const MAX_GLASS_BOUNCES: u32 = 3;
 const SPHERE_MARCH_STEPS: u32 = 24;
@@ -2071,11 +2075,11 @@ fn observed_glass(hit: Hit, dir: vec3<f32>) -> GlassResult {
             let cosv = clamp(dot(-dir, normal), 0.0, 1.0);
             let fresnel = fresnel_dielectric(cosv, 1.0, ior);
             let transmitted_lobe = 1.0 - fresnel;
-            if (transmitted_lobe <= GLASS_LOBE_CUTOFF) {
-                return GlassResult(true, dielectric_reflected(hit.p, normal, dir));
-            }
             if (fresnel <= GLASS_LOBE_CUTOFF) {
                 return GlassResult(true, thin_transmitted(exit_p, exit_dir) * absorb);
+            }
+            if (transmitted_lobe <= GLASS_GRAZING_CUTOFF) {
+                return GlassResult(true, dielectric_reflected(hit.p, normal, dir));
             }
             return GlassResult(
                 true,
@@ -2861,6 +2865,9 @@ fn field_gi_direct(@builtin(global_invocation_id) id: vec3<u32>) {
     if (slot >= u32(camera.gi_dims.w) || id.z >= FIELD_CHART) {
         return;
     }
+    if ((u32(camera.gi_flags.z) & (1u << slot)) == 0u) {
+        return;
+    }
     let chart = field_charts[slot];
     let local = field_gi_cell(id);
     let p = chart_point(
@@ -2880,6 +2887,9 @@ fn field_gi_direct(@builtin(global_invocation_id) id: vec3<u32>) {
 fn field_gi_cascade(@builtin(global_invocation_id) id: vec3<u32>) {
     let slot = field_gi_slot(id);
     if (slot >= u32(camera.gi_dims.w) || id.z >= FIELD_CHART) {
+        return;
+    }
+    if ((u32(camera.gi_flags.z) & (1u << slot)) == 0u) {
         return;
     }
     let chart = field_charts[slot];

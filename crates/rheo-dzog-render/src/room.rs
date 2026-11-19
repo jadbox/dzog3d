@@ -3391,6 +3391,10 @@ pub struct RoomRenderer {
     gi_last_lights: Vec<([f32; 3], f32)>,
     gi_last_bricks: usize,
     field_chart_count: usize,
+    /// Chart-GI solve mask for the selected chart slots. The page scene solves
+    /// only its sun/page charts; the room's local chart GI is a refinement the
+    /// water view does not need. The scatter source stays on for every chart.
+    chart_gi_mask: u32,
     fxaa_pipeline: wgpu::RenderPipeline,
     fxaa_layout: wgpu::BindGroupLayout,
     fxaa_sampler: wgpu::Sampler,
@@ -5696,6 +5700,7 @@ impl RoomRenderer {
             gi_last_lights: Vec::new(),
             gi_last_bricks: 0,
             field_chart_count: 0,
+            chart_gi_mask: 0,
             optics,
             optics_support,
             optics_dims,
@@ -6464,6 +6469,17 @@ impl RoomRenderer {
             .map(|frame| frame.active.charts.clone())
             .unwrap_or_else(|| field_chart_order(&scene.field_charts));
         self.field_chart_count = selected.len();
+        let mut chart_gi_mask = 0u32;
+        for (slot, &index) in selected.iter().enumerate() {
+            if slot >= 32 {
+                break;
+            }
+            let chart = &scene.field_charts[index];
+            if !scene.options.outdoor_page || chart.sources & 0x8000_0000 != 0 {
+                chart_gi_mask |= 1u32 << slot;
+            }
+        }
+        self.chart_gi_mask = chart_gi_mask;
         let material_table: &[SyntheticMaterial] = frame
             .filter(|frame| frame.materials_active)
             .map(|frame| frame.materials.as_slice())
@@ -8013,7 +8029,7 @@ impl RoomRenderer {
             [
                 if self.gi_sparse { 1.0 } else { 0.0 },
                 self.gi_active_count as f32,
-                0.0,
+                self.chart_gi_mask as f32,
                 0.0,
             ],
         );

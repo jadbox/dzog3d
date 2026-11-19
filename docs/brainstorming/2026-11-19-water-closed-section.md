@@ -167,7 +167,10 @@ change, and it must not break the wood's support contact.
   chart cascade's edge is the sky irradiance and the chart direct pass honors
   the sun bit. The global 13-bounce chart cascade is capped at 2 for the 16^3
   local chart; p95 **19.19 ms** (off 14.14) in the quietest run, 20.7-22.9
-  under concurrent load — not certified. The page is a working first slice.
+  under concurrent load — not certified. The page is a working first slice. The pool grazing LOD and a page-only
+chart-GI mask are in; the p95 reads 19.19-21.19 under load. The working tree's
+uncommitted step_in_field refactor fails `--breach` (second shot 2), which is
+the current stage blocker.
 - **Gust** is in progress in the working tree (not committed here).
 - The water's remaining work is precise: an **outdoor field page** (index, GI
   boundary, scatter) for the fall/pool, then the chart and the scenic A/B. No
