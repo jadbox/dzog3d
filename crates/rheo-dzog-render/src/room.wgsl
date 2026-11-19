@@ -300,6 +300,9 @@ const FIELD_EDGE: f32 = 0.12;
 const SCATTER_STEPS: u32 = 24;
 const SCATTER_SECONDARY_STEPS: u32 = 10;
 const SCATTER_PHASE: f32 = 1.0 / (4.0 * 3.14159265);
+/// The sun is a distant disc; a local medium sees the sky's in-scattered
+/// radiance, not the direct beam. One calibration for every outdoor page.
+const SUN_SCATTER_GAIN: f32 = 6.0;
 // Mirrors field_scene::SECTION_PRIMITIVE_*; the primitive is the local field
 // law an implicit section samples, not an object type.
 const SECTION_PRIMITIVE_MASK: u32 = 0xF00u;
@@ -2713,7 +2716,7 @@ fn field_update(@builtin(global_invocation_id) id: vec3<u32>) {
     // One bit, one term; the chart's edge taper keeps it local.
     if ((chart.sources & 0x80000000u) != 0u && camera.sky_sun.w > 0.5) {
         source += camera.sky_sun_color.rgb * camera.sky_sun_color.w
-            * albedo * density * SCATTER_PHASE;
+            * SUN_SCATTER_GAIN * albedo * density * SCATTER_PHASE;
     }
     textureStore(field_storage, id, encode_scatter(source, chart.medium2.z));
 }

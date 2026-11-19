@@ -156,11 +156,12 @@ change, and it must not break the wood's support contact.
 - **Outdoor page first slice landed.** `RoomOptions.outdoor_page` extends the
   field index and scatter bounds in +z by 12 m (`OUTDOOR_PAGE_DEPTH`); the
   waterfall opts in, the certified scenes leave it off. The fall chart is
-  re-authored with the sun source bit and density 0.55. A/B rose from **0.50 to
-  **1.01**: the chart is now sampled. The mist is still faint, the GI boundary
-  is not yet part of the page, and the loaded-machine p95 is **23.72 ms** (off
-  15.87; the 1080p budget test also flaked under concurrent load and passed
-  alone). The page is a working first slice, not certified.
+  re-authored with the sun source bit, density 0.55 and a calibrated sun
+  in-scatter gain. A/B rose from **0.50 to **1.32** and the capture shows a
+  white veil at the fall. The GI boundary is not yet part of the page, and the
+  loaded-machine p95 is **21.96 ms** (off 14.36; the 1080p budget test also
+  flaked under concurrent load and passed alone). The page is a working first
+  slice, not certified.
 - **Gust** is in progress in the working tree (not committed here).
 - The water's remaining work is precise: an **outdoor field page** (index, GI
   boundary, scatter) for the fall/pool, then the chart and the scenic A/B. No

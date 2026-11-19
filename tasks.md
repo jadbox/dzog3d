@@ -103,9 +103,10 @@ process channel, then prove it with the elements in demo3d, then content.
    slice. Water p95 is now **16.74 ms** at 960x720 (off 12.96, marginal 3.78).
    **Page first slice:** `RoomOptions.outdoor_page` extends the field index and
    scatter bounds 12 m into the terrace; the certified scenes leave it off. The
-   fall chart (sun bit, density 0.55) lifts water A/B from **0.50 to 1.01** but
-   the mist is faint; loaded-machine p95 **23.72 ms** (off 15.87). The GI
-   boundary is not yet in the page. Next: mist strength/GI boundary and a
+   fall chart (sun bit, density 0.55) plus a calibrated sun in-scatter gain
+   lifts water A/B from **0.50 to 1.32**; the capture shows a white veil at the
+   fall. Loaded-machine p95 **21.96 ms** (off 14.36): still over. The GI
+   boundary is not yet in the page. Next: Fresnel lobe gating / page perf and a
    quiet-window p95; then caustics on the pool and a lit cliff backdrop. No
    scrolling normal maps, no billboard spray, no water-only shader.
 4. **One shell step / active set (P0) — landed.** `Shell::step_in_field(dt,
