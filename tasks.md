@@ -788,8 +788,9 @@ projection, not a free label.
   49k, **2.3 MB**, **2.2–2.3 ms/step** for ~6k particles on CPU (declared soft
   scale for tractability; the law is scale-free). A regression test pins the
   B-spline reproduction: rigid translation has C = 0, F = I (sampling cell
-  centres instead of corners had exploded the fixture). Open: the GPU active
-  set, product p95, and the dynamic-BVH refit (P5).
+  centres instead of corners had exploded the fixture). **Closed later:**
+  the GPU active set and product p95 are evidenced under U1/U11–U14, and the
+  dynamic-BVH refit under P5 below.
   **One field (2026-11-18 correction).** The first bulk pass owned a private
   `BulkSupport` and a free `dt` — a second support and clock. `rheo-dzog` now
   has one `FieldSupport` (the mask the GI support also projects), one
