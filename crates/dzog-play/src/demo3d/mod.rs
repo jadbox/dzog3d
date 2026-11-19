@@ -2551,6 +2551,7 @@ fn run_mist() -> Result<(), String> {
         medium_radius: 2.0,
         medium_albedo: [0.78, 0.84, 0.95],
         medium_extinction: 0.002,
+        medium_form: true,
         gi_albedo: [0.78, 0.84, 0.95],
     };
     // A controlled medium probe: the same room and lights, one local chart on
@@ -2580,6 +2581,26 @@ fn run_mist() -> Result<(), String> {
         render_image(&device, &queue, &mut renderer, &room_on, width, height)?;
     }
     let with = render_image(&device, &queue, &mut renderer, &room_on, width, height)?;
+    // The medium-form A/B: the same chart density and lights, the normalized
+    // form weight off. Only the source shape changes.
+    let mut room_no_form = room_on.clone();
+    for chart in &mut room_no_form.field_charts {
+        chart.medium_form = false;
+    }
+    renderer.update_with_frame(&queue, &room_no_form, &frame_on.field)?;
+    for _ in 0..8 {
+        render_image(&device, &queue, &mut renderer, &room_no_form, width, height)?;
+    }
+    let no_form = render_image(&device, &queue, &mut renderer, &room_no_form, width, height)?;
+    image::save_buffer(
+        "out/demo3d_mist_noform.png",
+        &no_form,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+    let (form_px, form_chroma) = optical_difference(&with, &no_form);
     let (mut room_off, frame_off) = off.prepare_room()?;
     room_off.options.chart_gi = false;
     renderer.update_with_frame(&queue, &room_off, &frame_off.field)?;
@@ -2625,7 +2646,7 @@ fn run_mist() -> Result<(), String> {
     samples.sort_by(f64::total_cmp);
     let p95 = samples[((samples.len() - 1) as f64 * 0.95).round() as usize];
     println!(
-        "demo3d mist: mean |d| {:.3} over {count} px, {strong} px > 3, p95 on {p95:.2} / off {p95_off:.2} ms {width}x{height} png out/demo3d_mist.png",
+        "demo3d mist: mean |d| {:.3} over {count} px, {strong} px > 3, form {form_px} px chroma {form_chroma}, p95 on {p95:.2} / off {p95_off:.2} ms {width}x{height} png out/demo3d_mist.png",
         delta / count.max(1) as f64
     );
     if delta <= 0.0 {

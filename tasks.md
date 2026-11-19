@@ -50,12 +50,13 @@ Review: [`2026-11-19-next-folds-rainbow-caustics.md`](./docs/brainstorming/2026-
 Begin only after the six gates above are measured. Each fold is one relation,
 and every consumer projects it; the gate is in the review.
 
-**Implementation note (2026-11-19).** Engine 231 / renderer 166 / 7 dzog-play tests green;
+**Implementation note (2026-11-19).** Engine 231 / renderer 168 / 7 dzog-play tests green;
 `--bot` exit 0, `prov mismatch 0`; `--breach` ceiling **51**; `--wall` support A/B
-**14.196**, **245,384 px > 3**; `--waterfall` p95 **10.80 ms**, A/B **4.83**;
-`--water-close` p95 **9.49 ms**, A/B **21.39**, caustic **106,769 px**,
-form **108,289 px**, normal **3,737 px**; `--mist` A/B **4.337**, p95 on **15.58** / off **15.17 ms** at full
-quality with chart GI on; breakout bot `score 3/50`, p95 **13.13 ms**, capture
+**14.196**, **245,384 px > 3**; `--waterfall` p95 **10.99 ms**, A/B **4.57**;
+`--water-close` p95 **8.81 ms**, A/B **16.92**, caustic **106,908 px**,
+form **108,405 px**, normal **3,748 px**; `--mist` A/B **8.694**, form **71,022 px**,
+p95 on **15.68** / off **15.38 ms** at full
+quality with chart GI on; breakout bot `score 3/50`, p95 **12.95 ms**, capture
 `out/breakout_bot.png`.
 
 1. **One frame — landed.** `rheo-algebra::FieldFrame` is the one frame;
@@ -151,7 +152,7 @@ runtime. The one sentence is **form, not magnitude**.
    order/priority independent and weights sum to one; `project_to` twice at the
    same resolution is unchanged. Gate: synthetic three-section overlap; a
    priority permutation cannot move the composed field.
-2. **One form operator — core + caustic/water/cloth/crack landed; smoke, dust open.** `rheo_dzog::form`
+2. **One form operator — core + caustic/water/cloth/crack/medium landed; dust open.** `rheo_dzog::form`
    is the one normalized `FormSample` (`value`, `gradient`, `laplacian`,
    `curvature`, `direction`, `focus`). `form_probe`/`guidance` now project it
    onto the GPE pressure envelope; `RefractiveChart::boundary_form` projects it
@@ -182,7 +183,15 @@ runtime. The one sentence is **form, not magnitude**.
    and the dzog-play `the_damage_form_steers_the_cloth_crack_path` (same shot,
    failure set changes: **9 vs 8** links, hole **0.151 vs 0.074 m**). `--cloth`
    reports failed 9 / hole 0.151 m; `--bot` is unchanged (holes 8, tear 10).
-   Still open: smoke vorticity, dust/wetness. No new pass or Fire/Water/Cloth type. Gate for each projection:
+   **Medium / plume — landed:** `FieldChart.medium_form` projects the form of
+   the mixed scatter source (`source_form_focus`) in the single-chart march
+   and the density form (`medium_form_focus`) in the multi-chart bake. Both
+   use one WGSL `form_focus` mirroring `form::sample` + `focus()`. Test:
+   `medium_form_is_scale_invariant` (density x2 unchanged, flat zero) and
+   `scatter_source_form_is_scale_invariant` (source x2 unchanged). `--mist`
+   form A/B **71,022 px** / chroma **3,849** at unchanged density; p95
+   **15.68** / **15.38 ms**. Still open: dust/wetness (the F2 memory relation).
+   No new pass or Fire/Water/Cloth type. Gate for each projection:
    amplitude x2 leaves the normalized form and `form_gain` unchanged; null
    controls lose the gain; p95 inside the active-set budget; capture.
    The current `--water-close` capture still shows the receiver caustic as a
@@ -218,7 +227,7 @@ needs a display gain, a per-object clock, a new type, or a new pass.
 ## Current position (2026-11-19) — seams closed, budget controller landed
 
 Review: [`2026-11-19-tenure-aperture-review.md`](./docs/brainstorming/2026-11-19-tenure-aperture-review.md).
-Tests: **231 + 11 + 1 engine, 166 renderer, 7 dzog-play** green.
+Tests: **231 + 11 + 1 engine, 168 renderer, 7 dzog-play** green.
 
 - **Cloth tear: one cut policy.** A face touching a failed structural link is
   the hole; an unheld component is a fragment; shear/bending are solved only

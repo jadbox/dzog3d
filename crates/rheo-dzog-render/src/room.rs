@@ -1211,6 +1211,9 @@ pub struct FieldChart {
     /// from the source density: scattering and absorption are not the same
     /// quantity.
     pub medium_extinction: f32,
+    /// Project the medium density form onto the local scatter source. Off for
+    /// the A/B; the form is not a pass.
+    pub medium_form: bool,
     /// The chart's diffuse reflectance. It is one color relation, not a
     /// second material record; the material in the chart's support supplies it
     /// when the chart is authored.
@@ -5164,7 +5167,7 @@ impl RoomRenderer {
         });
         let field_charts = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("dzog room field charts"),
-            size: (MAX_FIELD_CHARTS * 112) as u64,
+            size: (MAX_FIELD_CHARTS * 128) as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -6850,6 +6853,7 @@ impl RoomRenderer {
             for value in chart.medium_albedo {
                 hash_f32(&mut h, value);
             }
+            hash_mix(&mut h, u64::from(chart.medium_form));
             for (light_index, light) in active_lights.iter().enumerate() {
                 if light_index >= 256
                     || sources[light_index / 32] & (1u32 << (light_index % 32)) == 0
@@ -7477,10 +7481,10 @@ impl RoomRenderer {
         }
         queue.write_buffer(&self.spheres, 0, &sphere_bytes);
 
-        let mut field_bytes = vec![0u8; MAX_FIELD_CHARTS * 112];
+        let mut field_bytes = vec![0u8; MAX_FIELD_CHARTS * 128];
         for (index, &chart_index) in selected.iter().enumerate() {
             let chart = &scene.field_charts[chart_index];
-            let offset = index * 112;
+            let offset = index * 128;
             write_vec4(
                 &mut field_bytes[offset..offset + 16],
                 [chart.min[0], chart.min[1], chart.min[2], 0.0],
@@ -7521,6 +7525,15 @@ impl RoomRenderer {
                     chart_base[2],
                     FIELD_SCATTER_SCALE,
                     sun,
+                ],
+            );
+            write_vec4(
+                &mut field_bytes[offset + 112..offset + 128],
+                [
+                    if chart.medium_form { 1.0 } else { 0.0 },
+                    0.0,
+                    0.0,
+                    0.0,
                 ],
             );
         }
@@ -9516,8 +9529,52 @@ mod tests {
             medium_radius: 1.0,
             medium_albedo: [1.0; 3],
             medium_extinction: 0.0,
+            medium_form: true,
             gi_albedo: [0.5; 3],
         }
+    }
+
+    #[test]
+    fn scatter_source_form_is_scale_invariant() {
+        let at = [0.5, 0.5, 0.5];
+        let cell = 0.05;
+        let source = |scale: f32| {
+            move |p: [f32; 3]| {
+                let dx = p[0] - 0.5;
+                let dy = p[1] - 0.5;
+                let dz = p[2] - 0.5;
+                scale * (-(dx * dx + dy * dy + dz * dz) * 8.0).exp()
+            }
+        };
+        let a = rheo_dzog::form::sample_at(at, [cell; 3], 1.0e-6, source(1.0));
+        let b = rheo_dzog::form::sample_at(at, [cell; 3], 1.0e-6, source(2.0));
+        assert!((a.curvature - b.curvature).abs() < 1.0e-4);
+        assert!((a.focus() - b.focus()).abs() < 1.0e-5);
+        assert!(a.curvature.abs() > 1.0e-3, "the probe is flat");
+    }
+
+    #[test]
+    fn medium_form_is_scale_invariant() {
+        let center = [0.0, 1.0, 0.0];
+        let radius = 2.0f32;
+        let cell = radius / 32.0;
+        let at = [1.0, 1.0, 0.0];
+        let field = |density: f32| {
+            move |p: [f32; 3]| {
+                let dx = p[0] - center[0];
+                let dy = p[1] - center[1];
+                let dz = p[2] - center[2];
+                let r = (dx * dx + dy * dy + dz * dz).sqrt();
+                density * (1.0 - r / radius).max(0.0)
+            }
+        };
+        let a = rheo_dzog::form::sample_at(at, [cell; 3], 1.0e-6, field(0.12));
+        let b = rheo_dzog::form::sample_at(at, [cell; 3], 1.0e-6, field(0.24));
+        assert!((a.curvature - b.curvature).abs() < 1.0e-4);
+        assert!((a.focus() - b.focus()).abs() < 1.0e-5);
+        let flat = rheo_dzog::form::sample_at(at, [cell; 3], 1.0e-6, |_| 0.12);
+        assert!(flat.curvature.abs() < 1.0e-4);
+        assert_eq!(flat.focus(), 1.0);
     }
 
     #[test]
@@ -9587,7 +9644,7 @@ mod tests {
                 continue;
             };
             if members.first().and_then(|m| m.name.as_deref()) != Some("min")
-                || members.len() != 10
+                || members.len() != 11
             {
                 continue;
             }
@@ -9609,7 +9666,8 @@ mod tests {
             assert_eq!(offset("medium_extinction"), 76);
             assert_eq!(offset("medium"), 80);
             assert_eq!(offset("medium2"), 96);
-            assert_eq!(*span, 112);
+            assert_eq!(offset("form"), 112);
+            assert_eq!(*span, 128);
         }
         assert!(found, "FieldChart struct not found");
     }
@@ -10266,6 +10324,7 @@ mod gi_tests {
             medium_radius: 1.0,
             medium_albedo: [1.0; 3],
             medium_extinction: 0.0,
+            medium_form: true,
             gi_albedo: [0.6; 3],
         };
         let charts = vec![
@@ -10306,6 +10365,7 @@ mod gi_tests {
             medium_radius: 1.0,
             medium_albedo: [1.0; 3],
             medium_extinction: 0.0,
+            medium_form: true,
             gi_albedo: [albedo; 3],
         };
         let charts = vec![chart([0.0, 0.0, 0.0], [2.0, 2.0, 2.0], 0.9)];
@@ -10335,6 +10395,7 @@ mod gi_tests {
             medium_radius: 1.0,
             medium_albedo: [1.0; 3],
             medium_extinction: 0.0,
+            medium_form: true,
             gi_albedo: [0.9; 3],
         };
         assert_eq!(chart_uv(&chart, [0.0, 1.0, 0.0]), [0.5, 0.5, 0.5]);
@@ -10368,6 +10429,7 @@ mod gi_tests {
                 medium_radius: 1.0,
                 medium_albedo: [1.0; 3],
                 medium_extinction: 0.0,
+                medium_form: true,
                 gi_albedo: [0.6; 3],
             })
             .collect();

@@ -492,6 +492,7 @@ impl Scene {
                 medium_radius: extent,
                 medium_albedo: color,
                 medium_extinction: 0.0,
+                medium_form: true,
                 gi_albedo: [0.6; 3],
             });
         }
@@ -1819,6 +1820,7 @@ impl Scene {
             medium_radius: 2.2,
             medium_albedo: [0.94, 0.97, 1.0],
             medium_extinction: 0.04,
+            medium_form: true,
             gi_albedo: [0.94, 0.97, 1.0],
         });
     }
@@ -1855,6 +1857,7 @@ impl Scene {
             medium_radius: 1.2,
             medium_albedo: [1.0, 0.65, 0.35],
             medium_extinction: 0.03,
+            medium_form: true,
             gi_albedo: [1.0, 0.65, 0.35],
         });
         self.add_flow_chart(rheo_dzog::flow::FlowChart {

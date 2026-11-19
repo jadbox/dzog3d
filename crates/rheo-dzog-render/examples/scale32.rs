@@ -53,6 +53,7 @@ fn chart(min: [f32; 3], max: [f32; 3], index: usize, priority: f32) -> FieldChar
         medium_radius: 0.55,
         medium_albedo: [1.0; 3],
         medium_extinction: 0.0,
+        medium_form: true,
         gi_albedo: [0.6; 3],
     }
 }

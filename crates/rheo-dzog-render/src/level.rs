@@ -2695,6 +2695,7 @@ mod tests {
                 medium_radius: 1.0,
                 medium_albedo: [1.0; 3],
                 medium_extinction: 0.0,
+                medium_form: true,
                 gi_albedo: [0.2, 0.4, 0.6],
             }],
             options: crate::room::RoomOptions::default(),

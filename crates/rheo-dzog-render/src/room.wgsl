@@ -132,7 +132,8 @@ struct FieldChart {
     gi_g: f32,
     medium_extinction: f32, // view-path extinction (1/m), separate from source density
     medium: vec4<f32>,   // density, radius, albedo r, albedo g
-    medium2: vec4<f32>,  // albedo b, gi albedo b, encoding scale, unused
+    medium2: vec4<f32>,  // albedo b, gi albedo b, encoding scale, sun
+    form: vec4<f32>,     // medium_form, reserved
 };
 
 fn chart_has_source(chart: FieldChart, i: u32) -> bool {
@@ -2473,7 +2474,14 @@ fn atmosphere(ro: vec3<f32>, rd: vec3<f32>, tmax: f32, steps: u32) -> Atmosphere
     // extinction are constant enough over the section to integrate analytically.
     // Multi-section scenes keep the per-step march.
     if (camera.gi_dims.w == 1.0 && camera.resolution.w > 0.0) {
-        let source = scatter_at(ro + rd * ((near + far) * 0.5));
+        let mid = ro + rd * ((near + far) * 0.5);
+        var source = scatter_at(mid);
+        let chart = field_charts[0];
+        if (chart.form.x > 0.5) {
+            let center = (chart.min.xyz + chart.max.xyz) * 0.5;
+            let cell = (chart.max.xyz - chart.min.xyz) / f32(FIELD_CHART);
+            source = source * source_form_focus(mid, cell);
+        }
         let integral = select(
             distance,
             (1.0 - exp(-extinction * distance)) / max(extinction, 1.0e-6),
@@ -2827,6 +2835,64 @@ fn medium_density(p: vec3<f32>, center: vec3<f32>, medium: vec4<f32>) -> f32 {
     return medium.x * saturate(1.0 - r / max(medium.y, 1.0e-4));
 }
 
+/// One form focus for a scalar relation sampled on three axes. It mirrors
+/// `rheo_dzog::form::sample` + `focus()`: the curvature is normalized and the
+/// weight is bounded, so scaling the relation leaves it unchanged.
+fn form_focus(center: f32, left: vec3<f32>, right: vec3<f32>, spacing: vec3<f32>) -> f32 {
+    var laplacian = 0.0;
+    var axes = 0.0;
+    for (var axis = 0u; axis < 3u; axis = axis + 1u) {
+        let d = spacing[axis];
+        if (d <= 1.0e-6) {
+            continue;
+        }
+        laplacian = laplacian + (left[axis] + right[axis] - 2.0 * center) / (d * d);
+        axes = axes + 1.0;
+    }
+    if (axes == 0.0) {
+        return 1.0;
+    }
+    let curvature = -laplacian / max(abs(center), 1.0e-6);
+    return 1.0 / clamp(1.0 + abs(curvature), 0.25, 2.0);
+}
+
+/// The medium density form on the chart's own cell. It is a shape weight, not a
+/// gain: scaling the density leaves it unchanged.
+fn medium_form_focus(p: vec3<f32>, center: vec3<f32>, medium: vec4<f32>, cell: vec3<f32>) -> f32 {
+    var lo = vec3<f32>(0.0);
+    var hi = vec3<f32>(0.0);
+    for (var axis = 0u; axis < 3u; axis = axis + 1u) {
+        var l = p;
+        var h = p;
+        l[axis] = l[axis] - cell[axis];
+        h[axis] = h[axis] + cell[axis];
+        lo[axis] = medium_density(l, center, medium);
+        hi[axis] = medium_density(h, center, medium);
+    }
+    return form_focus(medium_density(p, center, medium), lo, hi, cell);
+}
+
+fn scatter_luminance(source: vec3<f32>) -> f32 {
+    return dot(source, vec3<f32>(0.2126, 0.7152, 0.0722));
+}
+
+/// The form of the mixed scatter source, sampled on the chart's cell. This is
+/// the plume's own shape; the density cone only supplies the source.
+fn source_form_focus(p: vec3<f32>, cell: vec3<f32>) -> f32 {
+    var lo = vec3<f32>(0.0);
+    var hi = vec3<f32>(0.0);
+    for (var axis = 0u; axis < 3u; axis = axis + 1u) {
+        var l = p;
+        var h = p;
+        l[axis] = l[axis] - cell[axis];
+        h[axis] = h[axis] + cell[axis];
+        lo[axis] = scatter_luminance(scatter_at(l));
+        hi[axis] = scatter_luminance(scatter_at(h));
+    }
+    let value = scatter_luminance(scatter_at(p));
+    return form_focus(value, lo, hi, cell);
+}
+
 fn scatter_source(p: vec3<f32>) -> vec3<f32> {
     let density = camera.scatter_params.x;
     var source = vec3<f32>(0.0);
@@ -2929,6 +2995,14 @@ fn field_update(@builtin(global_invocation_id) id: vec3<u32>) {
     if (chart.medium2.w > 0.5 && camera.sky_sun.w > 0.5) {
         source += camera.sky_sun_color.rgb * camera.sky_sun_color.w
             * SUN_SCATTER_GAIN * albedo * density * SCATTER_PHASE;
+    }
+    // The mist/plume source is the medium's form projection. The bake runs
+    // only when the chart changes; the march reads the same field.
+    // Multi-section scenes bake the form into the source; the single-chart
+    // view path applies it at the march sample (below), so it is not doubled.
+    if (camera.gi_dims.w > 1.0 && chart.form.x > 0.5) {
+        let cell = (chart.max.xyz - chart.min.xyz) / f32(FIELD_CHART);
+        source = source * medium_form_focus(p, center, chart.medium, cell);
     }
     textureStore(field_storage, id, encode_scatter(source, chart.medium2.z));
 }
