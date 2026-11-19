@@ -1169,6 +1169,9 @@ pub struct RoomOptions {
     /// Camera exposure before the one filmic display curve. A presentation
     /// parameter, like fov; the field remains linear.
     pub exposure: f32,
+    /// Project the surface's own relief relation into the normal and crevice
+    /// weight. Off for the A/B; no tessellation pass.
+    pub surface_relief: bool,
 }
 
 impl Default for RoomOptions {
@@ -1192,6 +1195,7 @@ impl Default for RoomOptions {
             apertures: Vec::new(),
             terrain_dust: true,
             exposure: 0.75,
+            surface_relief: true,
         }
     }
 }
@@ -8739,13 +8743,26 @@ impl RoomRenderer {
                 );
                 write_vec4(
                     &mut bytes[624..640],
-                    [near.albedo[0], near.albedo[1], near.albedo[2], 0.0],
+                    [
+                        near.albedo[0],
+                        near.albedo[1],
+                        near.albedo[2],
+                        if scene.options.surface_relief { 1.0 } else { 0.0 },
+                    ],
                 );
             } else {
                 write_vec4(&mut bytes[576..592], [0.0; 4]);
                 write_vec4(&mut bytes[592..608], [0.0; 4]);
                 write_vec4(&mut bytes[608..624], [0.0; 4]);
-                write_vec4(&mut bytes[624..640], [0.0; 4]);
+                write_vec4(
+                    &mut bytes[624..640],
+                    [
+                        0.0,
+                        0.0,
+                        0.0,
+                        if scene.options.surface_relief { 1.0 } else { 0.0 },
+                    ],
+                );
             }
         } else {
             for offset in (512..640).step_by(16) {

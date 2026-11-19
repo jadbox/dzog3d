@@ -307,6 +307,10 @@ const GI_DISPLAY_GAIN: f32 = 0.16;
 const CREASE_GAIN: f32 = 0.5;
 /// Presentation gain and tint for the terrain's dust form.
 const DUST_GAIN: f32 = 0.35;
+/// The surface-relief projection: the height relation's gradient tilts the
+/// normal; its low cells darken the crevice.
+const RELIEF_GAIN: f32 = 0.5;
+const CAVITY_GAIN: f32 = 0.22;
 const DUST_TINT: vec3<f32> = vec3<f32>(0.62, 0.56, 0.44);
 /// Display exposure before the filmic curve. The field values are linear; the
 /// curve is presentation, not transport. The camera uniform carries the
@@ -2369,6 +2373,36 @@ fn observed_glass(hit: Hit, dir: vec3<f32>) -> GlassResult {
     );
 }
 
+/// The room surface's own relief relation: stone grout, brick mortar, ceiling
+/// beam. It is a height in [0, 1] derived from the same coordinates as the
+/// albedo pattern, so there is no second texture and no tessellation pass.
+fn room_relief(p: vec3<f32>, n: vec3<f32>) -> f32 {
+    if (n.y > 0.5) {
+        let local = fract(p.xz);
+        let grout = min(min(local.x, 1.0 - local.x), min(local.y, 1.0 - local.y));
+        return smoothstep(0.012, 0.032, grout);
+    }
+    if (n.y < -0.5) {
+        let bx = min(fract(p.x / 2.0), 1.0 - fract(p.x / 2.0));
+        let bz = min(fract(p.z / 2.0), 1.0 - fract(p.z / 2.0));
+        return smoothstep(0.0, 0.025, min(bx, bz));
+    }
+    var uv = vec2<f32>(p.x, p.y);
+    if (abs(n.x) > 0.5) {
+        uv = vec2<f32>(p.z, p.y);
+    }
+    let row = floor(uv.y / 0.22);
+    let offset = fract(row * 0.5);
+    let bu = uv.x / 0.44 + offset;
+    let bv = uv.y / 0.22;
+    let mortar = clamp(
+        smoothstep(0.90, 0.96, fract(bu)) + smoothstep(0.84, 0.90, fract(bv)),
+        0.0,
+        1.0,
+    );
+    return 1.0 - mortar;
+}
+
 fn boundary_roughness(hit: Hit) -> f32 {
     if (hit.kind == 7u) {
         return clamp(spheres[hit.sphere].absorption.w, 0.02, 1.0);
@@ -2476,6 +2510,31 @@ fn surface_split(hit: Hit, rd: vec3<f32>) -> Shade {
             normal = -normal;
             albedo = synth_materials[slot].back.rgb * light;
         }
+    }
+    var relief_surface = hit.kind == 0u;
+    if (hit.kind == 9u) {
+        let relief_slot = material_slot(hit.synth);
+        if (hit.synth < 4096u && relief_slot < 256u) {
+            let relief_kind = u32(synth_materials[relief_slot].base.w);
+            relief_surface = relief_kind == 3u || relief_kind == 4u;
+        }
+    }
+    if (camera.terrain_near_albedo.w > 0.5 && relief_surface) {
+        let e = 0.01;
+        let base_n = normal;
+        let h0 = room_relief(hit.p, base_n);
+        let hx = room_relief(hit.p + vec3<f32>(e, 0.0, 0.0), base_n)
+            - room_relief(hit.p - vec3<f32>(e, 0.0, 0.0), base_n);
+        let hy = room_relief(hit.p + vec3<f32>(0.0, e, 0.0), base_n)
+            - room_relief(hit.p - vec3<f32>(0.0, e, 0.0), base_n);
+        let hz = room_relief(hit.p + vec3<f32>(0.0, 0.0, e), base_n)
+            - room_relief(hit.p - vec3<f32>(0.0, 0.0, e), base_n);
+        var gradient = vec3<f32>(hx, hy, hz) / (2.0 * e);
+        gradient = gradient - base_n * dot(gradient, base_n);
+        let tilt = gradient * inverseSqrt(dot(gradient, gradient) + 1.0);
+        normal = normalize(base_n - tilt * RELIEF_GAIN);
+        let cavity = 1.0 - smoothstep(0.0, 0.55, h0);
+        albedo = albedo * (1.0 - CAVITY_GAIN * cavity);
     }
     var split = shade(
         albedo,

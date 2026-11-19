@@ -16,12 +16,17 @@ FieldSupport, one active set, one provenance.
 waterfall). Every non-metal boundary gets one GGX specular lobe: roughness is
 the material record, or the tile/brick normal relation (floor 0.6 satin, brick
 0.8); the lobe is added after albedo, not tinted by it. The floor is not a
-mirror. Evidence: `--look` 1920x1080 p95 **30.69 ms**, `--look --performance`
-1440x810 p95 **21.56 ms**; `--bot` prov mismatch 0;
-`--mist` form A/B **132,818 px** p95 **15.68 ms**; `--outdoor` dust A/B
-**118,918 px** p95 **19.54 ms**; `--water-close` p95 **9.23 ms**; `--wall`
-**20.202**; `--breach` ceiling **51**; breakout p95 **11.61 ms**. Captures
-`out/demo3d_room.png`, `out/demo3d_room_performance.png`.
+mirror. **Surface relief:** the brick/tile/ceiling height relation is evaluated
+at the hit; its normalized gradient tilts the normal and its low cells darken
+the crevice. There is no tessellation pass; the observed section resolves the
+relief at pixel resolution. `RoomOptions.surface_relief` is the A/B.
+Evidence: `--look` 1920x1080 p95 **32.01 ms**, relief A/B **332,490 px**;
+`--look --performance` 1440x810 p95 **19.97 ms**; `--bot` prov mismatch 0;
+`--mist` form A/B **135,360 px** p95 **15.93 ms**; `--outdoor` dust A/B
+**121,458 px** p95 **18.87 ms**; `--water-close` p95 **9.51 ms**; `--wall`
+**19.990**; `--breach` ceiling **51**; breakout p95 **13.23 ms**. Captures
+`out/demo3d_room.png`, `out/demo3d_room_norelief.png`,
+`out/demo3d_room_performance.png`.
 
 ## Immediate (2026-11-19): fold the five double representations
 

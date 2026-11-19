@@ -1865,6 +1865,7 @@ fn run_look(performance: bool, native: bool) -> Result<(), String> {
     }
     samples.sort_by(f64::total_cmp);
     let render_ms = samples[((samples.len() - 1) as f64 * 0.95).round() as usize];
+    let relief_reference = rgba.clone();
     let present_started = Instant::now();
     let presented = if width == out_w && height == out_h {
         rgba
@@ -1885,8 +1886,24 @@ fn run_look(performance: bool, native: bool) -> Result<(), String> {
         image::ColorType::Rgba8,
     )
     .map_err(|error| format!("png: {error}"))?;
+    // The relief A/B: the same room and lighting, the pattern's height
+    // projection off. One frame; the relief is a per-hit relation.
+    let mut no_relief = room.clone();
+    no_relief.options.surface_relief = false;
+    renderer.update_with_frame(&queue, &no_relief, &frame.field)?;
+    let no_relief_rgba = render_image(&device, &queue, &mut renderer, &no_relief, width, height)?;
+    image::save_buffer(
+        "out/demo3d_room_norelief.png",
+        &no_relief_rgba,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+    let (relief_px, relief_chroma) = optical_difference(&relief_reference, &no_relief_rgba);
+    renderer.update_with_frame(&queue, &room, &frame.field)?;
     println!(
-        "demo3d look: render p95 {render_ms:.2} ms, capture present {present_ms:.2} ms, internal {width}x{height} output {out_w}x{out_h}, preset {} png {png}",
+        "demo3d look: render p95 {render_ms:.2} ms, capture present {present_ms:.2} ms, internal {width}x{height} output {out_w}x{out_h}, relief {relief_px} px chroma {relief_chroma}, preset {} png {png}",
         if performance { "performance" } else { "quality" }
     );
     Ok(())
