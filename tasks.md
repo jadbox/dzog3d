@@ -49,11 +49,12 @@ Tests: **221 + 11 + 1 engine, 148 renderer, 6 dzog-play** green.
 
 Review: [`2026-11-19-seams-aperture-backface-review.md`](./docs/brainstorming/2026-11-19-seams-aperture-backface-review.md).
 
-1. **Provenance back to 0 — in progress.** The shader join now uses a linear
-   four-code sRGB headroom (`provenance_field`) instead of exact quantized
-   equality; the first run moved 31 → **29 px**. Still not zero; the misses are
-   dark ceiling pixels (full red 71 vs base 73). Re-run `--bot`; if any remain,
-   the next step is the temporal base-frame state, not more headroom.
+1. **Provenance back to 0 — linear join landed.** The shader no longer guesses
+   the 8-bit output: the field bit is `any(full != base)` in linear light. The
+   CPU visible-change check (more than one 8-bit step) is a subset; a zero
+   field leaves the bit clear. The four-code headroom experiment moved 31 → 29
+   and is removed. `--bot` is running for the final count; the zero-contribution
+   frame gate remains the hard check.
 2. **One dynamic tree builder — landed.** Deleted `dynamic_sections`,
    `DynamicTopology` and `refit_dynamic_nodes`; the node-cap test now builds
    every piece with `build_piece_tree`. `piece_node_capacity` and

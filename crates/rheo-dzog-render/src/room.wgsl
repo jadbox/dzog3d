@@ -2366,70 +2366,11 @@ fn vs(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
     return vec4<f32>(uv * 2.0 - 1.0, 0.0, 1.0);
 }
 
-fn srgb_encode(c: vec3<f32>) -> vec3<f32> {
-    let x = clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));
-    let lo = x * 12.92;
-    let hi = 1.055 * pow(x, vec3<f32>(1.0 / 2.4)) - 0.055;
-    return select(hi, lo, x <= vec3<f32>(0.0031308));
-}
-
-fn round_even(x: f32) -> f32 {
-    // The unorm packer rounds to nearest, ties to even; matching it keeps the
-    // provenance join exact at a tie.
-    let whole = floor(x);
-    let fraction = x - whole;
-    let even = (i32(whole) & 1) == 0;
-    if (fraction > 0.5 || (fraction == 0.5 && !even)) {
-        return whole + 1.0;
-    }
-    return whole;
-}
-
-fn quantize_srgb(c: vec3<f32>) -> vec3<f32> {
-    let encoded = srgb_encode(c) * 255.0;
-    return vec3<f32>(round_even(encoded.x), round_even(encoded.y), round_even(encoded.z));
-}
-
-// The per-pixel provenance join: the field bit is set iff the quantized output
-// differs from the observed/base layer by more than one 8-bit step. A tie in
-// the unorm packer is not a visible field contribution; one step of headroom
-// makes the bit and the CPU pixel comparison use the same relation. A
-// zero-contribution field sample must not taint an Observed pixel.
-fn srgb_decode(c: vec3<f32>) -> vec3<f32> {
-    let lo = c / 12.92;
-    let hi = pow((c + 0.055) / 1.055, vec3<f32>(2.4));
-    return select(hi, lo, c <= vec3<f32>(0.04045));
-}
-
-/// True when the field's contribution changes the 8-bit output. The quantizer
-/// and the GPU's sRGB pack can disagree by one code at a rounding boundary; a
-/// visible change is two codes, so the linear width of two codes on the base is
-/// the conservative join. The bit may be set below a visible change (honest
-/// provenance); it must never miss one.
-fn provenance_field(full: vec3<f32>, base: vec3<f32>) -> bool {
-    let full_t = full / (1.0 + full);
-    let base_t = base / (1.0 + base);
-    let full_q = quantize_srgb(full_t);
-    let base_q = quantize_srgb(base_t);
-    if (any(full_q != base_q)) {
-        return true;
-    }
-    // A four-code linear width covers the GPU/quantizer offset seen at very
-    // dark ceiling pixels; the bit may be set below a visible change.
-    const HEADROOM_CODES: f32 = 4.0;
-    for (var channel = 0u; channel < 3u; channel = channel + 1u) {
-        let up_code = min(base_q[channel] + HEADROOM_CODES, 255.0) / 255.0;
-        let down_code = max(base_q[channel] - HEADROOM_CODES, 0.0) / 255.0;
-        let up = srgb_decode(vec3<f32>(up_code))[channel] - base_t[channel];
-        let down = base_t[channel] - srgb_decode(vec3<f32>(down_code))[channel];
-        let delta = full_t[channel] - base_t[channel];
-        if (delta > up || -delta > down) {
-            return true;
-        }
-    }
-    return false;
-}
-
+/// The field bit is the field's presence in linear light: if the full value
+/// differs from the observed/base value at all, the pixel is Inferred. The CPU
+/// visible-change check (more than one 8-bit step) is a subset; a zero field
+/// leaves the bit clear. This removes the sRGB quantizer from the join, so GPU
+/// packing and shader rounding cannot disagree about a visible change.
 fn provenance_bits(
     full: vec3<f32>,
     base: vec3<f32>,
@@ -2444,7 +2385,7 @@ fn provenance_bits(
     let page = select(page_state, coverage, lens);
     let correction_value = select(0u, correction, lens);
     return vec4<u32>(
-        select(0u, 1u, provenance_field(full, base)),
+        select(0u, 1u, any(full != base)),
         stale,
         page,
         correction_value,
