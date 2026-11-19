@@ -188,6 +188,7 @@ pub struct Scene {
     ceiling_material: usize,
     ceiling_hits: u32,
     flow: rheo_dzog::flow::VelocityField,
+    water: Option<WaterSection>,
     shot_x: f32,
     pub wood_material: usize,
     pub cloth_hits: u32,
@@ -759,6 +760,7 @@ impl Scene {
             ceiling_material: usize::MAX,
             ceiling_hits: 0,
             flow: rheo_dzog::flow::VelocityField::default(),
+            water: None,
             shot_x: 0.0,
             wood_material: usize::MAX,
             cloth_hits: 0,
@@ -856,6 +858,12 @@ impl Scene {
         let cell = support.cell;
         for fall in &mut self.wood_falls {
             fall.velocity[1] += self.projections.gravity[1] * dt;
+            let center = [
+                fall.center[0] + fall.offset[0],
+                fall.center[1] + fall.offset[1],
+                fall.center[2] + fall.offset[2],
+            ];
+            fall.velocity = self.flow.advect(center, fall.velocity, dt);
             // The component's fall is CFL-bounded to half a support cell per
             // frame, so a fast piece cannot tunnel through the floor cell the
             // support query would catch.
@@ -1182,6 +1190,12 @@ impl Scene {
             return Err("the scene advances on one fixed clock".into());
         }
         self.time += dt;
+        self.projections.flow = self.flow.clone();
+        if let Some(water) = &mut self.water {
+            water
+                .fall
+                .step_with_flow(dt, self.projections.gravity, &self.flow);
+        }
         self.update_lamps();
         self.update_optics()?;
         self.pyramid.phase += 0.9 * dt;
@@ -1582,6 +1596,20 @@ impl Scene {
                 metallic: 0.0,
                 roughness: 0.0,
             });
+            if let Some(water) = &mut self.water {
+                water.material = complex.push_synthetic_material(SyntheticMaterial {
+                    base: [0.10, 0.32, 0.38],
+                    accent: [0.55, 0.78, 0.88],
+                    kind: 2,
+                    bullseye: 0.0,
+                    transmission: 0.85,
+                    ior: 1.33,
+                    density: 1000.0,
+                    absorption: [0.4, 0.15, 0.10],
+                    metallic: 0.0,
+                    roughness: 0.0,
+                });
+            }
             self.debris_material = complex.push_synthetic_material(SyntheticMaterial {
                 base: [albedo[0] * 0.55, albedo[1] * 0.55, albedo[2] * 0.55],
                 accent: [0.4, 0.05, 0.04],
@@ -1610,6 +1638,23 @@ impl Scene {
         } else {
             self.ceiling_mesh(self.ceiling_material)
         };
+        let mut water_pieces = Vec::new();
+        if let Some(water) = &self.water {
+            if water.material != usize::MAX {
+                water_pieces.extend(self.matter_mesh(
+                    &water.fall,
+                    water.material,
+                    &water.fall_frame,
+                    &[],
+                ));
+                water_pieces.extend(self.matter_mesh(
+                    &water.pool,
+                    water.material,
+                    &water.pool_frame,
+                    &[],
+                ));
+            }
+        }
         let complex = self.complex.as_mut().expect("complex");
         if let Some(views) = &self.views {
             // One simulation active set for every view; the views only add
@@ -1650,6 +1695,7 @@ impl Scene {
         if self.wood_material != usize::MAX {
             pieces.extend(wood_mesh);
             pieces.extend(ceiling_mesh);
+            pieces.extend(water_pieces);
         }
         if !pieces.is_empty() {
             level_frame.field.set_dynamic_pieces(pieces)?;
@@ -1695,8 +1741,26 @@ impl Scene {
         capsules
     }
 
+    pub fn flow_charts(&self) -> usize {
+        self.flow.charts.len()
+    }
+
     pub fn last_shot_x(&self) -> f32 {
         self.shot_x
+    }
+
+    /// Add the scenic waterfall outside the door: a hanging sheet, a pool, and
+    /// the downward flow chart that carries the fall.
+    pub fn add_waterfall(&mut self) {
+        self.water = Some(WaterSection::new());
+        self.add_flow_chart(rheo_dzog::flow::FlowChart {
+            min: [WATER_MIN[0], 0.0, WATER_MIN[2] - 0.5],
+            max: [WATER_MAX[0], WATER_MAX[1], WATER_MIN[2] + 0.5],
+            velocity: [0.0, -2.5, 0.0],
+            buoyancy: 0.0,
+            drag: 0.8,
+            priority: 2.0,
+        });
     }
 
     /// Author one flow chart: wind, water or fire as a state of the field.
@@ -1951,6 +2015,85 @@ struct WoodFall {
     center: [f32; 3],
     offset: [f32; 3],
     velocity: [f32; 3],
+}
+
+pub const WATER_MIN: [f32; 3] = [4.5, 1.0, 33.0];
+pub const WATER_MAX: [f32; 3] = [7.5, 6.0, 33.0];
+
+/// The scenic water: a hanging sheet and a pool, both matter sections in their
+/// own frames, plus the flow chart that will carry the fall.
+struct WaterSection {
+    fall: Shell,
+    pool: Shell,
+    material: usize,
+    fall_frame: MatterFrame,
+    pool_frame: MatterFrame,
+}
+
+impl WaterSection {
+    fn new() -> Self {
+        let mut fall = Shell::hanging_rect(water_material(), [24, 24], [3.0, 5.0]);
+        for point in fall
+            .positions
+            .iter_mut()
+            .chain(fall.previous.iter_mut())
+            .chain(fall.rest.iter_mut())
+        {
+            point[0] += WATER_MIN[0];
+            point[1] += WATER_MIN[1];
+            point[2] += WATER_MIN[2];
+        }
+        let mut pool = Shell::slab(water_material(), [24, 16], [6.0, 5.0], 0.05);
+        for point in pool
+            .positions
+            .iter_mut()
+            .chain(pool.previous.iter_mut())
+            .chain(pool.rest.iter_mut())
+        {
+            point[0] += 3.0;
+            point[1] += 0.06;
+            point[2] += 30.0;
+        }
+        pool.clamped.fill(true);
+        Self {
+            fall,
+            pool,
+            material: usize::MAX,
+            fall_frame: MatterFrame {
+                uv_axes: [0, 1],
+                uv_origin: WATER_MIN,
+                uv_extent: [3.0, 5.0],
+                normal_axis: 2,
+                plane: WATER_MIN[2],
+                push: [0.0, 0.0, 0.2],
+            },
+            pool_frame: MatterFrame {
+                uv_axes: [0, 2],
+                uv_origin: [3.0, 0.06, 30.0],
+                uv_extent: [6.0, 5.0],
+                normal_axis: 1,
+                plane: 0.06,
+                push: [0.0, 0.2, 0.0],
+            },
+        }
+    }
+}
+
+fn water_material() -> MaterialSection {
+    MaterialSection {
+        albedo: [0.10, 0.32, 0.38],
+        density: 1000.0,
+        stiffness: 2.2e9,
+        damping: 0.9,
+        damage: MaterialDamage {
+            shear: 8.0e8,
+            yield_strain: 0.5,
+            hardening: 1.0e6,
+            fracture_energy: 1.0e9,
+            ..Default::default()
+        },
+        ..Default::default()
+    }
 }
 
 /// The wood is a clamped thick shell: the same quadrature, links, damage and

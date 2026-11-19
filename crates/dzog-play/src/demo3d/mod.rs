@@ -139,6 +139,15 @@ pub fn main() -> ExitCode {
             }
         };
     }
+    if args.iter().any(|arg| arg == "--waterfall") {
+        return match run_waterfall() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d waterfall: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
     if args.iter().any(|arg| arg == "--pyramid") {
         return match run_pyramid() {
             Ok(()) => ExitCode::SUCCESS,
@@ -1517,6 +1526,37 @@ fn run_wind() -> Result<(), String> {
     if (windy - still).abs() < 0.02 {
         return Err("the flow chart did not move the arrow".into());
     }
+    Ok(())
+}
+
+/// The scenic water test: a hanging sheet and a pool outside the door, carried
+/// by the one flow chart. A still from just outside the portal.
+fn run_waterfall() -> Result<(), String> {
+    let mut scene = Scene::new()?;
+    scene.add_waterfall();
+    scene.camera.position = [6.0, 1.6, 19.5];
+    scene.aim([6.0, 2.8, 33.0]);
+    let (device, queue) = headless_device()?;
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    let (width, height) = (960u32, 720u32);
+    let mut last = Vec::new();
+    for _ in 0..120 {
+        scene.step(1.0 / 120.0)?;
+        let (room, frame) = scene.prepare_room()?;
+        renderer.update_with_frame(&queue, &room, &frame.field)?;
+        last = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+    }
+    let path = "out/demo3d_waterfall.png";
+    image::save_buffer(path, &last, width, height, image::ColorType::Rgba8)
+        .map_err(|error| format!("png: {error}"))?;
+    println!("demo3d waterfall: {path} charts {}", scene.flow_charts());
     Ok(())
 }
 

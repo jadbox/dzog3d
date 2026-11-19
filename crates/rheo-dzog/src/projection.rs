@@ -9,6 +9,7 @@
 use rheo_algebra::FieldFrame;
 
 use crate::bulk::{BulkBody, BulkGrid, step as bulk_step};
+use crate::flow::VelocityField;
 use crate::provenance::Origin;
 use crate::projectile::ProjectileSection;
 use crate::shell::Shell;
@@ -130,6 +131,9 @@ pub struct FieldProjections {
     pub support: FieldSupport,
     pub clock: SimClock,
     pub gravity: [f32; 3],
+    /// The one velocity field. Empty is still air; every shell projection
+    /// samples it through `Shell::step_with_flow`.
+    pub flow: VelocityField,
     pub projections: Vec<Projection>,
     /// Solver cost history for the shell projections: sweeps per step and the
     /// residual left. Diagnostics are not state; they never feed the solve.
@@ -186,9 +190,22 @@ impl FieldProjections {
             support,
             clock,
             gravity,
+            flow: VelocityField::default(),
             projections: Vec::new(),
             solver: SolverStats::default(),
         }
+    }
+
+    /// Install the one velocity field every shell samples. Empty clears it.
+    pub fn set_flow(&mut self, flow: VelocityField) -> &mut Self {
+        self.flow = flow;
+        self
+    }
+
+    /// Still air: every shell steps exactly as `Shell::step`.
+    pub fn clear_flow(&mut self) -> &mut Self {
+        self.flow = VelocityField::default();
+        self
     }
 
     /// Attach a bulk body, sampling the one support with a grid of the same
@@ -215,13 +232,14 @@ impl FieldProjections {
         let dt = self.clock.advance();
         let support = &self.support;
         let gravity = self.gravity;
+        let flow = &self.flow;
         for projection in &mut self.projections {
             match projection {
                 Projection::Bulk { bodies, grid } => {
                     bulk_step(grid, bodies.as_mut_slice(), support, gravity, dt);
                 }
                 Projection::Shell(shell) => {
-                    let report = shell.step(dt, gravity);
+                    let report = shell.step_with_flow(dt, gravity, flow);
                     self.solver.steps += 1;
                     self.solver.sweeps += u64::from(report.sweeps);
                     self.solver.max_sweeps = self.solver.max_sweeps.max(report.sweeps);
@@ -541,5 +559,47 @@ mod tests {
         assert_eq!(reports.len(), 2);
         assert!(reports.iter().all(|report| report.origin == Origin::Inferred));
         assert!(reports.iter().all(|report| report.samples > 0));
+    }
+
+    #[test]
+    fn the_one_field_carries_the_shells_of_a_projection_set() {
+        let frame = FieldFrame::identity(3).unwrap();
+        let mut sets: Vec<FieldProjections> = (0..2)
+            .map(|_| {
+                let clock = SimClock::new(frame, 1.0 / 120.0).unwrap();
+                let mut set = FieldProjections::new(support(), clock, [0.0; 3]);
+                set.add_shell(Shell::slab(material(), [6, 6], [0.5, 0.5], 0.05));
+                set
+            })
+            .collect();
+        sets[1].set_flow(crate::flow::VelocityField {
+            charts: vec![crate::flow::FlowChart {
+                min: [-100.0; 3],
+                max: [100.0; 3],
+                velocity: [2.0, 0.0, 0.0],
+                drag: 1.0,
+                priority: 1.0,
+                ..crate::flow::FlowChart::default()
+            }],
+        });
+        for _ in 0..120 {
+            for set in &mut sets {
+                set.step().unwrap();
+            }
+        }
+        let mean_x = |set: &FieldProjections| match &set.projections[0] {
+            Projection::Shell(shell) => {
+                shell.positions.iter().map(|point| point[0]).sum::<f32>()
+                    / shell.positions.len() as f32
+            }
+            _ => unreachable!("the set holds one shell"),
+        };
+        let drift = mean_x(&sets[1]) - mean_x(&sets[0]);
+        assert!(
+            drift > 0.2,
+            "the projection clock did not carry the one flow: drift {drift}"
+        );
+        sets[1].clear_flow();
+        assert!(sets[1].flow.is_empty(), "clear_flow left charts behind");
     }
 }

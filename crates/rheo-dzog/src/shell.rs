@@ -6,6 +6,7 @@
 //! tear is damage crossing the fracture energy, never a scripted hole.
 
 use crate::damage::UniaxialState;
+use crate::flow::VelocityField;
 use crate::material::MaterialSection;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -165,10 +166,34 @@ impl Shell {
     /// One clock tick. Gravity is the field's one gravity, supplied by the
     /// projection set; the shell owns no private constant. The returned report
     /// is the step's solver cost, aggregated by the projection set.
+    ///
+    /// Still air: the one field with no charts.
     pub fn step(&mut self, dt: f32, gravity: [f32; 3]) -> SolverReport {
+        self.integrate(dt, gravity, &VelocityField::default())
+    }
+
+    /// One clock tick in the one velocity field. A sample a chart contains is
+    /// carried by that medium: `advect` supplies the next velocity (drag toward
+    /// the chart's motion, buoyancy along +y), which replaces the inertial
+    /// velocity; the medium's drag is the loss there. A sample outside every
+    /// chart — and every sample of an empty field — integrates exactly as
+    /// `step`, with the material's own damping.
+    pub fn step_with_flow(
+        &mut self,
+        dt: f32,
+        gravity: [f32; 3],
+        flow: &VelocityField,
+    ) -> SolverReport {
+        self.integrate(dt, gravity, flow)
+    }
+
+    fn integrate(&mut self, dt: f32, gravity: [f32; 3], flow: &VelocityField) -> SolverReport {
         if dt <= 0.0 {
             return SolverReport::default();
         }
+        // The material's damping is the fiber's own loss; `damping` is
+        // evaluated once, as before.
+        let damping = 1.0 - self.damping * dt;
         for index in 0..self.positions.len() {
             if self.clamped[index] {
                 self.positions[index] = self.rest[index];
@@ -178,11 +203,23 @@ impl Shell {
             let position = self.positions[index];
             let previous = self.previous[index];
             let mut next = [
-                position[0] + (position[0] - previous[0]) * (1.0 - self.damping * dt),
-                position[1] + (position[1] - previous[1]) * (1.0 - self.damping * dt)
-                    + gravity[1] * dt * dt,
-                position[2] + (position[2] - previous[2]) * (1.0 - self.damping * dt),
+                position[0] + (position[0] - previous[0]) * damping,
+                position[1] + (position[1] - previous[1]) * damping + gravity[1] * dt * dt,
+                position[2] + (position[2] - previous[2]) * damping,
             ];
+            if flow.chart_at(position).is_some() {
+                let velocity = [
+                    (position[0] - previous[0]) / dt,
+                    (position[1] - previous[1]) / dt,
+                    (position[2] - previous[2]) / dt,
+                ];
+                let advected = flow.advect(position, velocity, dt);
+                next = [
+                    position[0] + advected[0] * dt,
+                    position[1] + advected[1] * dt + gravity[1] * dt * dt,
+                    position[2] + advected[2] * dt,
+                ];
+            }
             if !next.iter().all(|value| value.is_finite()) {
                 next = position;
             }
@@ -1241,5 +1278,99 @@ mod tests {
         let released = shell.released_components();
         assert_eq!(released.len(), 1);
         assert_eq!(released[0], vec![centre]);
+    }
+
+    fn field(velocity: [f32; 3], drag: f32) -> crate::flow::VelocityField {
+        crate::flow::VelocityField {
+            charts: vec![crate::flow::FlowChart {
+                min: [-100.0; 3],
+                max: [100.0; 3],
+                velocity,
+                drag,
+                priority: 1.0,
+                ..crate::flow::FlowChart::default()
+            }],
+        }
+    }
+
+    fn mean(positions: &[[f32; 3]], axis: usize) -> f32 {
+        positions.iter().map(|point| point[axis]).sum::<f32>() / positions.len() as f32
+    }
+
+    #[test]
+    fn a_shell_in_a_uniform_flow_drifts_with_the_medium() {
+        let dt = 1.0 / 120.0;
+        let steps = 120;
+        let gravity = [0.0; 3];
+        let wind = field([2.0, 0.0, 0.0], 1.0);
+        let still = Shell::slab(cloth(), [6, 6], [0.5, 0.5], 0.05);
+        let mut drifter = still.clone();
+        let mut control = still.clone();
+        for _ in 0..steps {
+            control.step(dt, gravity);
+            drifter.step_with_flow(dt, gravity, &wind);
+        }
+        // The same clock: the control keeps its samples, the chart's drag
+        // carries the sheet along +x at the medium's own velocity.
+        let drift = mean(&drifter.positions, 0) - mean(&still.positions, 0);
+        let control_drift = mean(&control.positions, 0) - mean(&still.positions, 0);
+        assert!(
+            control_drift.abs() < 1.0e-6,
+            "still air moved the control: {control_drift}"
+        );
+        assert!(
+            drift > 0.2,
+            "the uniform flow did not carry the shell: drift {drift}"
+        );
+        assert!(
+            drifter.positions
+                .iter()
+                .all(|point| point.iter().all(|value| value.is_finite())),
+            "the advected shell left the reals"
+        );
+    }
+
+    #[test]
+    fn an_empty_field_steps_exactly_as_still_air() {
+        let dt = 1.0 / 120.0;
+        let gravity = [0.0, -9.81, 0.0];
+        let mut still = Shell::hanging_rect(cloth(), [8, 6], [0.3, 0.2]);
+        let mut flowed = still.clone();
+        let empty = crate::flow::VelocityField::default();
+        let mut still_report = SolverReport::default();
+        let mut flowed_report = SolverReport::default();
+        for _ in 0..24 {
+            still_report = still.step(dt, gravity);
+            flowed_report = flowed.step_with_flow(dt, gravity, &empty);
+        }
+        assert_eq!(flowed.positions, still.positions, "empty field moved a sample");
+        assert_eq!(flowed.previous, still.previous, "empty field changed the clocks");
+        assert_eq!(flowed_report, still_report, "empty field changed the solve");
+    }
+
+    #[test]
+    fn a_chart_outside_the_sheet_leaves_it_in_still_air() {
+        let dt = 1.0 / 120.0;
+        let gravity = [0.0, -9.81, 0.0];
+        let mut still = Shell::hanging_rect(cloth(), [8, 6], [0.3, 0.2]);
+        let mut elsewhere = still.clone();
+        let far = crate::flow::VelocityField {
+            charts: vec![crate::flow::FlowChart {
+                min: [50.0; 3],
+                max: [60.0; 3],
+                velocity: [2.0, 0.0, 0.0],
+                drag: 1.0,
+                priority: 1.0,
+                ..crate::flow::FlowChart::default()
+            }],
+        };
+        for _ in 0..24 {
+            still.step(dt, gravity);
+            elsewhere.step_with_flow(dt, gravity, &far);
+        }
+        assert_eq!(
+            elsewhere.positions, still.positions,
+            "a chart away from the sheet changed it"
+        );
     }
 }
