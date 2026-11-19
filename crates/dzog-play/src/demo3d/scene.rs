@@ -1778,6 +1778,12 @@ impl Scene {
         });
     }
 
+    /// Drop the water section for an A/B capture; the rest of the field is
+    /// untouched.
+    pub fn clear_water(&mut self) {
+        self.water = None;
+    }
+
     /// Author one flow chart: wind, water or fire as a state of the field.
     pub fn add_flow_chart(&mut self, chart: rheo_dzog::flow::FlowChart) {
         self.flow.charts.push(chart);
@@ -2118,42 +2124,81 @@ fn water_material() -> MaterialSection {
     }
 }
 
+/// A section frame: origin and the two in-plane axes. Wall and ceiling are the
+/// same slab under different frames, not different objects.
+#[derive(Clone, Copy)]
+struct SectionFrame {
+    origin: [f32; 3],
+    u: [f32; 3],
+    v: [f32; 3],
+}
+
+impl SectionFrame {
+    fn place(&self, local: [f32; 3]) -> [f32; 3] {
+        [
+            self.origin[0] + self.u[0] * local[0] + self.v[0] * local[1],
+            self.origin[1] + self.u[1] * local[0] + self.v[1] * local[1],
+            self.origin[2] + self.u[2] * local[0] + self.v[2] * local[1],
+        ]
+    }
+}
+
+fn wood_frame() -> SectionFrame {
+    SectionFrame {
+        origin: WOOD_MIN,
+        u: [1.0, 0.0, 0.0],
+        v: [0.0, 1.0, 0.0],
+    }
+}
+
+fn ceiling_frame() -> SectionFrame {
+    SectionFrame {
+        origin: [CEIL_MIN[0], CEIL_MIN[1], CEIL_MAX[2]],
+        u: [1.0, 0.0, 0.0],
+        v: [0.0, 0.0, -1.0],
+    }
+}
+
+fn matter_shell(
+    material: MaterialSection,
+    frame: SectionFrame,
+    grid: [usize; 2],
+    extent: [f32; 2],
+    thickness: f32,
+) -> Shell {
+    let mut shell = Shell::slab(material, grid, extent, thickness);
+    for point in shell
+        .positions
+        .iter_mut()
+        .chain(shell.previous.iter_mut())
+        .chain(shell.rest.iter_mut())
+    {
+        *point = frame.place(*point);
+    }
+    shell.clamped.fill(true);
+    shell
+}
+
 /// The wood is a clamped thick shell: the same quadrature, links, damage and
 /// cut-consistent faces as the cloth, held at its frame by the wall boundary.
 fn wood_shell() -> Shell {
-    let mut wood = Shell::slab(wood_section(), [24, 20], [4.0, 2.8], 0.15);
-    for point in wood
-        .positions
-        .iter_mut()
-        .chain(wood.previous.iter_mut())
-        .chain(wood.rest.iter_mut())
-    {
-        point[0] += WOOD_MIN[0];
-        point[1] += WOOD_MIN[1];
-        point[2] += WOOD_MIN[2];
-    }
-    wood.clamped.fill(true);
-    wood
+    matter_shell(
+        wood_section(),
+        wood_frame(),
+        [24, 20],
+        [WOOD_MAX[0] - WOOD_MIN[0], WOOD_MAX[1] - WOOD_MIN[1]],
+        0.15,
+    )
 }
 
-/// The ceiling is the wood's slab in a rotated frame: positions are mapped
-/// from the slab's local XY into world XZ, and the same `breach`/contact
-/// relation reads them. No ceiling type.
 fn ceiling_shell() -> Shell {
-    let mut ceiling = Shell::slab(wood_section(), [24, 16], [4.0, 2.4], 0.12);
-    for point in ceiling
-        .positions
-        .iter_mut()
-        .chain(ceiling.previous.iter_mut())
-        .chain(ceiling.rest.iter_mut())
-    {
-        let (u, v) = (point[0], point[1]);
-        point[0] = CEIL_MIN[0] + u;
-        point[1] = CEIL_MIN[1];
-        point[2] = CEIL_MAX[2] - v;
-    }
-    ceiling.clamped.fill(true);
-    ceiling
+    matter_shell(
+        wood_section(),
+        ceiling_frame(),
+        [24, 16],
+        [CEIL_MAX[0] - CEIL_MIN[0], CEIL_MAX[2] - CEIL_MIN[2]],
+        0.12,
+    )
 }
 
 impl Scene {

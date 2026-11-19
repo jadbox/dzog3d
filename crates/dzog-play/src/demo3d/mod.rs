@@ -200,9 +200,6 @@ fn run_profile() -> Result<(), String> {
     for _ in 0..8 {
         scene.step(1.0 / 120.0)?;
         let (room, frame) = scene.prepare_room()?;
-        if std::env::var("WF_DEBUG").is_ok() {
-            println!("room camera {:?} fov {}", room.camera.position, room.camera.fov_deg);
-        }
         renderer.update_with_frame(&queue, &room, &frame.field)?;
     }
     scene.cloth_shot();
@@ -1392,10 +1389,7 @@ fn run_stress(shots: usize, heavy: bool) -> Result<(), String> {
             renderer.update_with_frame(&queue, &room, &frame.field)?;
             worst_upload = worst_upload.max(start.elapsed().as_secs_f64() * 1000.0);
             let start = Instant::now();
-            if std::env::var("WF_DEBUG").is_ok() {
-            println!("loop camera {:?} fov {}", room.camera.position, room.camera.fov_deg);
-        }
-        last = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+            last = render_image(&device, &queue, &mut renderer, &room, width, height)?;
             worst_render = worst_render.max(start.elapsed().as_secs_f64() * 1000.0);
         }
         image::save_buffer(
@@ -1542,7 +1536,6 @@ fn run_waterfall() -> Result<(), String> {
     scene.add_waterfall();
     scene.camera.position = [6.0, 1.8, 19.5];
     scene.aim([6.0, 2.8, 31.0]);
-    println!("waterfall camera {:?} yaw {:.3} pitch {:.3}", scene.camera.position, scene.camera.yaw, scene.camera.pitch);
     let (device, queue) = headless_device()?;
     let mut renderer = new_renderer(
         &device,
@@ -1554,16 +1547,51 @@ fn run_waterfall() -> Result<(), String> {
     )?;
     let (width, height) = (960u32, 720u32);
     let mut last = Vec::new();
-    for _ in 0..120 {
+    let mut frame_ms = Vec::new();
+    for index in 0..120 {
+        let start = Instant::now();
         scene.step(1.0 / 120.0)?;
         let (room, frame) = scene.prepare_room()?;
         renderer.update_with_frame(&queue, &room, &frame.field)?;
         last = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+        if index >= 10 {
+            frame_ms.push(start.elapsed().as_secs_f64() * 1000.0);
+        }
     }
+    frame_ms.sort_by(f64::total_cmp);
+    let p95 = frame_ms[(frame_ms.len() * 95 / 100).min(frame_ms.len() - 1)];
     let path = "out/demo3d_waterfall.png";
     image::save_buffer(path, &last, width, height, image::ColorType::Rgba8)
         .map_err(|error| format!("png: {error}"))?;
-    println!("demo3d waterfall: {path} charts {}", scene.flow_charts());
+    // A/B: remove the water section and render the same camera. The mean
+    // absolute difference is the water's contribution, not a claim of beauty.
+    let with_water = last.clone();
+    scene.clear_water();
+    let (room, frame) = scene.prepare_room()?;
+    renderer.update_with_frame(&queue, &room, &frame.field)?;
+    let without = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+    let pixels = (width * height) as f64;
+    let mut delta = 0.0f64;
+    for (left, right) in with_water.chunks_exact(4).zip(without.chunks_exact(4)) {
+        for channel in 0..3 {
+            delta += (left[channel] as f64 - right[channel] as f64).abs();
+        }
+    }
+    let mean = delta / (pixels * 3.0);
+    let _ = image::save_buffer(
+        "out/demo3d_waterfall_off.png",
+        &without,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    );
+    println!(
+        "demo3d waterfall: {path} charts {} p95 {:.2} ms A/B mean |d| {:.2} over {} px",
+        scene.flow_charts(),
+        p95,
+        mean,
+        (width * height)
+    );
     Ok(())
 }
 
