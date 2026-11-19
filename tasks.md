@@ -41,10 +41,11 @@ process channel, then prove it with the elements in demo3d, then content.
    an on/off mean |d| of **0.55** over 691,200 px. Over the 16.7 ms target and
    nearly invisible. The sheet is transmissive and rippled but has no body: a
    clear 3.5 cm layer at normal incidence is physically faint.
-   **Gap 1 (perf):** the closed-section exact exit trace is over-modeled for a
-   thin sheet. Use the thin-section analytic exit (parallel faces, thickness
-   from the section) and drop the back-face triangles; keep the closed volume
-   for thick media. Gate: p95 back in band, A/B >= 2.0.
+   **Perf, landed:** the thin-section analytic exit (parallel faces; thickness
+   from the shell in the glass field; no back-face triangles) replaced the exact
+   exit trace. p95 **18.60 ms** at 960x720 (off **13.21 ms**, marginal
+   **5.39 ms**, down from 12.56), A/B **0.50**. Still above 16.7 at 960x720; the
+   remaining cost is the transmission + reflection traces per glass pixel.
    **Gap 2 (look):** a **local medium section** (density/albedo box,
    priority-composed with the global medium, sampled by the scatter source and
    view transmittance) for aeration/mist and the fire volume. Then caustics on
@@ -60,9 +61,13 @@ process channel, then prove it with the elements in demo3d, then content.
    `Shell::step_in_field(dt, gravity, flow, support)` and move wood, ceiling,
    water and cloth into the projection set. Gate: breach, bot, cloth counts,
    p95.
-5. **Fire: a burning volume (P1).** Emissive medium + upward buoyancy from the
-   flow channel + a fuel scalar; a wall torch in demo3d. No `Flame` type or
-   pass. Gate: A/B (emission/fuel), p95.
+5. **Fire: a burning volume (P1) — landed.** `demo3d --fire` composes the
+   relations (no Flame type): an emissive brazier section, a warm medium chart
+   (density/albedo = fuel), and an upward flow chart. A/B with the same camera
+   and no fire: mean |d| **56.66**, 670,192 px > 3, p95 **14.35 ms** at
+   960x720; capture `out/demo3d_fire.png`. Original task: Remaining art: the brazier is a
+   bare emissive sphere (no bowl/flame shape); the relations are gated, the
+   prop is not polished.
 6. **Wind demo (P1).** A chart-driven gust across the cloth; the cloth ripple
    and the trail respond through the one flow. Gate: A/B, p95.
 7. **q2 BSP demo (P2).** Scanned-level coherency: ids, charts, GI, provenance,

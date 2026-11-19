@@ -148,6 +148,15 @@ pub fn main() -> ExitCode {
             }
         };
     }
+    if args.iter().any(|arg| arg == "--fire") {
+        return match run_fire() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d fire: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
     if args.iter().any(|arg| arg == "--mist") {
         return match run_mist() {
             Ok(()) => ExitCode::SUCCESS,
@@ -1473,6 +1482,75 @@ fn run_breach() -> Result<(), String> {
     }
     if ceiling.0 != 1 || ceiling.1 == 0 {
         return Err(format!("the ceiling did not breach: {ceiling:?}"));
+    }
+    Ok(())
+}
+
+/// Fire A/B: an emissive brazier, its warm medium (fuel/density) and an
+/// upward flow. Off is the same camera without the fire relations.
+fn run_fire() -> Result<(), String> {
+    let mut on = Scene::new()?;
+    let mut off = Scene::new()?;
+    on.add_fire();
+    for scene in [&mut on, &mut off] {
+        scene.camera.position = [4.0, 1.7, 11.0];
+        scene.camera.yaw = 0.0;
+        scene.camera.pitch = 0.0;
+        scene.aim([6.0, 1.4, 14.0]);
+    }
+    let (device, queue) = headless_device()?;
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        on.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    let (width, height) = (960u32, 720u32);
+    let (room_on, frame_on) = on.prepare_room()?;
+    renderer.update_with_frame(&queue, &room_on, &frame_on.field)?;
+    for _ in 0..8 {
+        render_image(&device, &queue, &mut renderer, &room_on, width, height)?;
+    }
+    let with = render_image(&device, &queue, &mut renderer, &room_on, width, height)?;
+    let (room_off, frame_off) = off.prepare_room()?;
+    renderer.update_with_frame(&queue, &room_off, &frame_off.field)?;
+    for _ in 0..8 {
+        render_image(&device, &queue, &mut renderer, &room_off, width, height)?;
+    }
+    let without = render_image(&device, &queue, &mut renderer, &room_off, width, height)?;
+    let mut delta = 0.0f64;
+    let mut strong = 0usize;
+    let mut count = 0usize;
+    for (left, right) in with.chunks_exact(4).zip(without.chunks_exact(4)) {
+        let d = (0..3)
+            .map(|c| (left[c] as f64 - right[c] as f64).abs())
+            .sum::<f64>();
+        delta += d;
+        strong += usize::from(d > 3.0);
+        count += 1;
+    }
+    image::save_buffer("out/demo3d_fire.png", &with, width, height, image::ColorType::Rgba8)
+        .map_err(|error| format!("png: {error}"))?;
+    renderer.update_with_frame(&queue, &room_on, &frame_on.field)?;
+    for _ in 0..4 {
+        render_image(&device, &queue, &mut renderer, &room_on, width, height)?;
+    }
+    let mut samples = Vec::with_capacity(30);
+    for _ in 0..30 {
+        let start = Instant::now();
+        render_image(&device, &queue, &mut renderer, &room_on, width, height)?;
+        samples.push(start.elapsed().as_secs_f64() * 1000.0);
+    }
+    samples.sort_by(f64::total_cmp);
+    let p95 = samples[((samples.len() - 1) as f64 * 0.95).round() as usize];
+    println!(
+        "demo3d fire: mean |d| {:.3} over {count} px, {strong} px > 3, p95 {p95:.2} ms {width}x{height} png out/demo3d_fire.png",
+        delta / count.max(1) as f64
+    );
+    if delta <= 0.0 {
+        return Err("the fire relations changed nothing".into());
     }
     Ok(())
 }

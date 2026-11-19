@@ -1805,6 +1805,45 @@ impl Scene {
     }
 
     /// Author one flow chart: wind, water or fire as a state of the field.
+    /// A brazier is not a Flame type: an emissive boundary, a warm medium
+    /// chart (fuel/density) and an upward flow chart. The same relations as
+    /// mist and wind.
+    pub fn add_fire(&mut self) {
+        self.spheres.push(Sphere {
+            center: [6.0, 1.1, 14.0],
+            radius: 0.18,
+            material: PhysicalMaterial {
+                albedo: [1.0, 0.55, 0.20],
+                emission: 6.0,
+                ..Default::default()
+            },
+            surface: None,
+        });
+        self.field_charts.push(FieldChart {
+            min: [5.3, 0.6, 13.3],
+            max: [6.7, 3.6, 14.7],
+            sources: 0xFFFF,
+            priority: 0.8,
+            medium_density: 0.22,
+            medium_radius: 1.2,
+            medium_albedo: [1.0, 0.65, 0.35],
+            gi_material: rheo_dzog_render::room::ChartMaterial::Record(
+                SyntheticMaterial {
+                    base: [1.0, 0.65, 0.35],
+                    ..Default::default()
+                },
+            ),
+        });
+        self.add_flow_chart(rheo_dzog::flow::FlowChart {
+            min: [5.3, 0.6, 13.3],
+            max: [6.7, 3.6, 14.7],
+            velocity: [0.0, 1.6, 0.0],
+            buoyancy: 0.8,
+            drag: 1.0,
+            priority: 0.9,
+        });
+    }
+
     pub fn add_flow_chart(&mut self, chart: rheo_dzog::flow::FlowChart) {
         self.flow.charts.push(chart);
     }

@@ -655,6 +655,7 @@ fn intersected_room(ro: vec3<f32>, rd: vec3<f32>) -> Hit {
     hit.page = 0xFFFFFFFFu;
     hit.lm_uv = vec2<f32>(0.0);
     hit.water = 0.0;
+    hit.thin = 0.0;
     if (hit.valid && room_aperture(hit.p)) {
         hit.valid = false;
     }
@@ -762,6 +763,7 @@ fn trace_terrain(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
     hit.page = 0xFFFFFFFFu;
     hit.lm_uv = vec2<f32>(0.0);
     hit.water = 0.0;
+    hit.thin = 0.0;
     if (camera.terrain_params.z < 0.5) {
         return hit;
     }
