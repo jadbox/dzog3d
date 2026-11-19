@@ -2134,6 +2134,21 @@ impl Scene {
         self.aperture_gi = on;
     }
 
+    /// A/B the chart medium without changing lights, geometry or materials.
+    /// Zero density is "no participating medium", not a second light model.
+    pub fn disable_chart_medium(&mut self) {
+        for chart in &mut self.field_charts {
+            chart.medium_density = 0.0;
+        }
+        // The built complex's chart table is the authority after the first
+        // build; both copies must carry the A/B state.
+        if let Some(complex) = &mut self.complex {
+            for chart in &mut complex.field_charts {
+                chart.medium_density = 0.0;
+            }
+        }
+    }
+
     pub fn room_scene(&self) -> RoomScene {
         let mut capsules = self.posts.clone();
         // The pendant bulb hangs from the ceiling on its cord, not in mid-air.

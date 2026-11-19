@@ -122,6 +122,15 @@ pub fn main() -> ExitCode {
             }
         };
     }
+    if args.iter().any(|arg| arg == "--charts") {
+        return match run_charts() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d charts: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
     if args.iter().any(|arg| arg == "--budget") {
         return match run_budget() {
             Ok(()) => ExitCode::SUCCESS,
@@ -1763,6 +1772,82 @@ fn run_look(performance: bool, native: bool) -> Result<(), String> {
     println!(
         "demo3d look: render p95 {render_ms:.2} ms, capture present {present_ms:.2} ms, internal {width}x{height} output {out_w}x{out_h}, preset {} png {png}",
         if performance { "performance" } else { "quality" }
+    );
+    Ok(())
+}
+
+/// The chart-medium falsifier: the same room, lights and materials with the
+/// participating medium on and off. The halo must move the image; turning it
+/// off must not change geometry.
+fn run_charts() -> Result<(), String> {
+    let mut scene = Scene::new()?;
+    scene.camera.position = [0.0, 1.7, 2.0];
+    scene.camera.yaw = 0.0;
+    scene.camera.pitch = 0.0;
+    let (device, queue) = headless_device()?;
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    let (width, height) = (1280u32, 720u32);
+    let measure = |scene: &mut Scene,
+                   renderer: &mut RoomRenderer|
+     -> Result<(Vec<u8>, f64), String> {
+        let (room, frame) = scene.prepare_room()?;
+        renderer.update_with_frame(&queue, &room, &frame.field)?;
+        for _ in 0..8 {
+            render_image(&device, &queue, renderer, &room, width, height)?;
+        }
+        let mut samples = Vec::with_capacity(20);
+        let mut rgba = Vec::new();
+        for _ in 0..20 {
+            let started = Instant::now();
+            rgba = render_image(&device, &queue, renderer, &room, width, height)?;
+            samples.push(started.elapsed().as_secs_f64() * 1000.0);
+        }
+        samples.sort_by(f64::total_cmp);
+        Ok((
+            rgba,
+            samples[((samples.len() - 1) as f64 * 0.95).round() as usize],
+        ))
+    };
+    let (on, on_ms) = measure(&mut scene, &mut renderer)?;
+    image::save_buffer(
+        "out/demo3d_charts.png",
+        &on,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+    scene.disable_chart_medium();
+    let (off, off_ms) = measure(&mut scene, &mut renderer)?;
+    image::save_buffer(
+        "out/demo3d_charts_no_medium.png",
+        &off,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+    let mut delta = 0.0f64;
+    let mut strong = 0usize;
+    let mut count = 0usize;
+    for (on_px, off_px) in on.chunks_exact(4).zip(off.chunks_exact(4)) {
+        let d = (0..3)
+            .map(|channel| (on_px[channel] as f64 - off_px[channel] as f64).abs())
+            .sum::<f64>();
+        delta += d;
+        strong += usize::from(d > 3.0);
+        count += 1;
+    }
+    println!(
+        "demo3d charts: medium on/off mean |d| {:.3} over {count} px, {strong} > 3; p95 {on_ms:.2} / {off_ms:.2} ms at {width}x{height} png out/demo3d_charts.png + out/demo3d_charts_no_medium.png",
+        delta / count.max(1) as f64
     );
     Ok(())
 }

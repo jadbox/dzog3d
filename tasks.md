@@ -176,10 +176,13 @@ Review: [`2026-11-19-seams-aperture-backface-review.md`](./docs/brainstorming/20
 - **Targets — landed.** Cloth palette is cool linen with teal rings; wood is
   darker/richer. The 420-cycle weave fades by UV footprint, removing the grid
   at 1080p. A/B not needed; capture.
-- **Lighting — partially landed.** Lamp charts now carry the lamp's warm colour
-  at density 4.0 / extent 1.5; the in-scattered halo is visible (p95 48.25 ms).
-  The bulb is still a white tone-mapped sphere; the halo is the physical part,
-  no bloom/sprite. A torch A/B (medium on/off) is still needed.
+- **Lighting — landed.** Lamp charts carry the lamp's warm colour at density
+  4.0 / extent 1.5. `--charts` (medium on/off, same lights/geometry): mean
+  **|d| 0.006**, **556 px > 3**, max 13/765, localized to the lamp band
+  (x 556–954, y 202–404); p95 **24.28 / 20.25 ms** at 1280×720, so the halo
+  costs **4.03 ms**. The bulb is a tone-mapped sphere; the halo is physical,
+  no bloom/sprite. Captures `out/demo3d_charts.png` +
+  `out/demo3d_charts_no_medium.png`.
 - **Side room — landed.** Dark plain far-wall panel plus eight `room: 1`
   candles on the floor; the room reads with its own light and material.
 - **Cannonball artifacts — close-up landed.** `out/demo3d_cannon_close.png`
