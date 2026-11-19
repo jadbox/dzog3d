@@ -634,6 +634,14 @@ impl Scene {
         );
         let mut support = FieldSupport::new(physics_dims, ROOM_MIN, 0.2)?;
         support.cells = cells;
+        // The room floor is a boundary of the one support, not a private
+        // fragment rule: every floor cell blocks, and the same cells answer
+        // the projectile and the GI mask.
+        for z in 0..physics_dims[2] {
+            for x in 0..physics_dims[0] {
+                support.set_blocked([x, 0, z], true);
+            }
+        }
         // The wood target is a solid section of the one support.
         for z in 0..physics_dims[2] {
             for y in 0..physics_dims[1] {
@@ -2112,6 +2120,38 @@ mod matter_tests {
         assert!(
             min[1] < 2.0,
             "the released piece stayed in the wall: {min:?}"
+        );
+    }
+
+    #[test]
+    fn the_floor_under_the_wood_is_blocked() {
+        let scene = Scene::new().expect("scene");
+        let support = &scene.projections.support;
+        let cell = [
+            ((-2.3 - ROOM_MIN[0]) / 0.2) as i32,
+            0,
+            ((19.2 - ROOM_MIN[2]) / 0.2) as i32,
+        ];
+        assert!(support.blocked(cell), "floor cell {cell:?} is free");
+        assert!(support.blocked([40, 0, 70]), "the room floor is not a boundary");
+    }
+
+    #[test]
+    fn a_released_fragment_lands_on_the_blocked_floor() {
+        let mut scene = Scene::new().expect("scene");
+        scene.bot_shoot().expect("bot");
+        scene.prepare_room().expect("frame");
+        let (min, max) = scene.debris_bounds().expect("a released piece");
+        let support = &scene.projections.support;
+        let cell = [
+            (((min[0] + max[0]) * 0.5 - support.origin[0]) / support.cell).floor() as i32,
+            0,
+            (((max[2] + min[2]) * 0.5 - support.origin[2]) / support.cell).floor() as i32,
+        ];
+        assert!(support.blocked(cell), "the floor cell is free");
+        assert!(
+            min[1] < 0.4,
+            "the fragment did not reach the floor: {min:?}"
         );
     }
 }
