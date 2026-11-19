@@ -723,6 +723,11 @@ fn update_breakout(
                 {
                     eprintln!("breakout capture: {error}");
                 }
+                if std::env::var("BREAKOUT_AB_NEAR").is_ok() {
+                    // Park the ball beside a brick row so the same-frame A/B
+                    // measures a close emitter, not a distant one.
+                    state.game.ball = [4.0, 19.0];
+                }
                 if std::env::var("BREAKOUT_AB").is_ok() {
                     EMIT.store(false, std::sync::atomic::Ordering::Relaxed);
                     if let Ok((no_emit, _)) = render_frame(&mut *state) {

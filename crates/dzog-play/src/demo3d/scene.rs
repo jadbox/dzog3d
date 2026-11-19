@@ -1612,7 +1612,7 @@ impl Scene {
                     density: 1.0,
                     absorption: [0.22, 0.07, 0.05],
                     metallic: 0.0,
-                    roughness: 0.35,
+                    roughness: 0.18,
                 });
             }
             self.debris_material = complex.push_synthetic_material(SyntheticMaterial {
@@ -2288,7 +2288,7 @@ fn release_matter_support(
 
 
 
-fn panels() -> [Panel; 5] {
+fn panels() -> [Panel; 4] {
     let brick = [0.42, 0.24, 0.16];
     [
         // The cloth target is the SheetField section, not a flat panel: a
@@ -2324,16 +2324,6 @@ fn panels() -> [Panel; 5] {
             kind: PanelKind::Brick,
             base: brick,
             accent: brick,
-            bullseye: 0.0,
-        },
-        // The cliff face behind the fall: a dark boundary gives the sheet's
-        // refraction something to read against. Scene geometry, not water.
-        Panel {
-            min: [3.0, 0.0, 31.6],
-            max: [8.4, 4.65, 31.9],
-            kind: PanelKind::Plain,
-            base: [0.17, 0.16, 0.15],
-            accent: [0.17, 0.16, 0.15],
             bullseye: 0.0,
         },
     ]

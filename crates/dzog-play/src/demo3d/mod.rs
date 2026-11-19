@@ -200,6 +200,9 @@ fn run_profile() -> Result<(), String> {
     for _ in 0..8 {
         scene.step(1.0 / 120.0)?;
         let (room, frame) = scene.prepare_room()?;
+        if std::env::var("WF_DEBUG").is_ok() {
+            println!("room camera {:?} fov {}", room.camera.position, room.camera.fov_deg);
+        }
         renderer.update_with_frame(&queue, &room, &frame.field)?;
     }
     scene.cloth_shot();
@@ -1389,7 +1392,10 @@ fn run_stress(shots: usize, heavy: bool) -> Result<(), String> {
             renderer.update_with_frame(&queue, &room, &frame.field)?;
             worst_upload = worst_upload.max(start.elapsed().as_secs_f64() * 1000.0);
             let start = Instant::now();
-            last = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+            if std::env::var("WF_DEBUG").is_ok() {
+            println!("loop camera {:?} fov {}", room.camera.position, room.camera.fov_deg);
+        }
+        last = render_image(&device, &queue, &mut renderer, &room, width, height)?;
             worst_render = worst_render.max(start.elapsed().as_secs_f64() * 1000.0);
         }
         image::save_buffer(
@@ -1536,6 +1542,7 @@ fn run_waterfall() -> Result<(), String> {
     scene.add_waterfall();
     scene.camera.position = [6.0, 1.8, 19.5];
     scene.aim([6.0, 2.8, 31.0]);
+    println!("waterfall camera {:?} yaw {:.3} pitch {:.3}", scene.camera.position, scene.camera.yaw, scene.camera.pitch);
     let (device, queue) = headless_device()?;
     let mut renderer = new_renderer(
         &device,
