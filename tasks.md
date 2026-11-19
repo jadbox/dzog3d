@@ -68,12 +68,20 @@ Tests: **221 + 11 + 1 engine, 148 renderer, 6 dzog-play** green.
    - settle: update 3.83 ms, render 67.61 ms, pieces +350/364 (tears rebuild
      the topology; every node refits);
    - idle after: update 3.68 ms, render 59.85 ms, mesh refits +0, pieces +0/0.
-   The static wall's piece is reused while the cloth moves; **per-piece upload
-   is now split** for a reused topology: only the changed piece's triangle and
-   node ranges are written (idle 0; ripple 30 mesh refits, 30/60 pieces, wall
-   skipped). A topology change (a tear) still rebuilds and rewrites all pieces.
-   The update is 2–4 ms; the render remains 36.9–65.7 ms. `--bot` full quality
-   exit 0, provenance 31 px.
+   **Stable piece slots — landed.** Every piece key owns a persistent triangle
+   and node range (`DynamicSlot`, caps 12,288 triangles / 512 nodes). A tear
+   allocates a slot only for the new/changed piece; the static wall's range is
+   unchanged and it is not rewritten. The last sequence at 1440×900:
+   - idle: render p95 35.43 ms, mesh refits +0, pieces +0/0;
+   - ripple: 31.75 ms, +30 refits, pieces +30/60;
+   - shot: 33.12 ms, +60 refits, pieces +65/120;
+   - settle: 36.48 ms, +120 refits, pieces +348/366 (the wall is reused; the
+     cloth's held/free pieces do the refits);
+   - idle after: 35.84 ms, +0, +0/0.
+   Update p95 1.8–4.3 ms. The render is still above 16.7; a `--look`
+   performance run after sustained load read 76.62 ms (thermal), while the
+   sequence is 31–36 ms. `--bot` full quality exit 0, provenance 31 px; 222
+   engine / 148 renderer / 6 play tests; `--breach` unchanged.
 
 
 1. **Tenure — landed.** `Shell::Boundary` is the section's boundary relation:

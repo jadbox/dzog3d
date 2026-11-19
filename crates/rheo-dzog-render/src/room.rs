@@ -59,8 +59,8 @@ pub const MAX_OBSERVED_NODES: usize = 2_097_152;
 /// A dynamic section refits a fixed range at the top of the observed buffers.
 /// The section's page root is a shallow median-split tree over that range; the
 /// range never moves and the static generation is untouched.
-pub const MAX_DYNAMIC_TRIS: usize = 8192;
-pub const MAX_DYNAMIC_NODES: usize = 256;
+pub const MAX_DYNAMIC_TRIS: usize = 12288;
+pub const MAX_DYNAMIC_NODES: usize = 512;
 pub const DYNAMIC_TRI_BASE: usize = MAX_OBSERVED_TRIS - MAX_DYNAMIC_TRIS;
 pub const DYNAMIC_NODE_BASE: usize = MAX_OBSERVED_NODES - MAX_DYNAMIC_NODES;
 pub const MAX_OBSERVED_LIGHTMAPS: usize = 32;
@@ -2436,6 +2436,20 @@ pub struct RenderReport {
 /// The dynamic section's page trees: one median split per connected piece.
 /// Each piece gets its own root and triangle range; the topology is reused
 /// while every piece's triangle count holds, only bounds are refit.
+/// A stable slot for one dynamic piece. The slot's triangle and node ranges do
+/// not move when other pieces are added or removed, so a tear in the cloth does
+/// not rewrite the static wall.
+#[derive(Clone, Debug)]
+struct DynamicSlot {
+    tri_base: usize,
+    tri_capacity: usize,
+    node_base: usize,
+    node_capacity: usize,
+    root: u32,
+    generation: u64,
+}
+
+#[allow(dead_code)]
 struct DynamicTopology {
     counts: Vec<usize>,
     keys: Vec<u64>,
@@ -2447,6 +2461,7 @@ struct DynamicTopology {
     piece_nodes: Vec<(usize, usize)>,
 }
 
+#[allow(dead_code)]
 fn dynamic_sections(
     mesh: &crate::field_scene::DynamicMesh,
     cache: &mut Option<DynamicTopology>,
@@ -2501,6 +2516,8 @@ fn dynamic_sections(
                 end,
                 leaf_max,
                 budget,
+                0,
+                0,
             );
             roots.push(root);
             piece_nodes.push((node_start, nodes.len()));
@@ -2541,6 +2558,37 @@ fn dynamic_sections(
         topology.piece_nodes.clone(),
         reuse,
     )
+}
+
+/// Build one piece's tree inside its stable slot. The leaf triangle indices are
+/// relative to the dynamic page; the node roots are absolute.
+fn build_piece_tree(
+    piece: &crate::field_scene::DynamicPiece,
+    tri_base: u32,
+    node_base: u32,
+) -> (Vec<ObservedTriangle>, Vec<ObservedNode>, u32) {
+    let count = piece.triangles.len();
+    let mut order: Vec<usize> = (0..count).collect();
+    let mut nodes = Vec::new();
+    let mut ranges = Vec::new();
+    let leaf_max = count.div_ceil(32).max(1);
+    let root = build_dynamic_node(
+        &mut nodes,
+        &mut ranges,
+        &mut order,
+        &piece.triangles,
+        0,
+        count,
+        leaf_max,
+        64,
+        node_base,
+        tri_base,
+    );
+    let ordered = order
+        .iter()
+        .map(|index| piece.triangles[*index])
+        .collect();
+    (ordered, nodes, root)
 }
 
 /// Recompute every node's bounds from the current triangle positions. The
@@ -2599,6 +2647,8 @@ fn build_dynamic_node(
     end: usize,
     leaf_max: usize,
     budget: usize,
+    node_offset: u32,
+    tri_offset: u32,
 ) -> u32 {
     let slot = nodes.len();
     nodes.push(ObservedNode {
@@ -2629,12 +2679,12 @@ fn build_dynamic_node(
         nodes[slot] = ObservedNode {
             min: [min[0], min[1], min[2], 0.0],
             max: [max[0], max[1], max[2], 0.0],
-            first: start as u32,
+            first: tri_offset + start as u32,
             right: 0,
             count: count as u32,
             pad: 0,
         };
-        return (DYNAMIC_NODE_BASE + slot) as u32;
+        return DYNAMIC_NODE_BASE as u32 + node_offset + slot as u32;
     }
     let mut min = [f32::INFINITY; 3];
     let mut max = [f32::NEG_INFINITY; 3];
@@ -2661,8 +2711,30 @@ fn build_dynamic_node(
     });
     let left_budget = (budget - 1) / 2;
     let right_budget = budget - 1 - left_budget;
-    let left = build_dynamic_node(nodes, ranges, order, triangles, start, mid, leaf_max, left_budget);
-    let right = build_dynamic_node(nodes, ranges, order, triangles, mid, end, leaf_max, right_budget);
+    let left = build_dynamic_node(
+        nodes,
+        ranges,
+        order,
+        triangles,
+        start,
+        mid,
+        leaf_max,
+        left_budget,
+        node_offset,
+        tri_offset,
+    );
+    let right = build_dynamic_node(
+        nodes,
+        ranges,
+        order,
+        triangles,
+        mid,
+        end,
+        leaf_max,
+        right_budget,
+        node_offset,
+        tri_offset,
+    );
     nodes[slot] = ObservedNode {
         min: [min[0], min[1], min[2], 0.0],
         max: [max[0], max[1], max[2], 0.0],
@@ -2671,7 +2743,7 @@ fn build_dynamic_node(
         count: 0,
         pad: 0,
     };
-    (DYNAMIC_NODE_BASE + slot) as u32
+    DYNAMIC_NODE_BASE as u32 + node_offset + slot as u32
 }
 
 #[cfg(test)]
@@ -3349,7 +3421,9 @@ pub struct RoomRenderer {
     observed_emitters: Vec<RoomLight>,
     observed_emitters_generation: u64,
     dynamic_mesh_refits: u64,
-    dynamic_piece_generations: std::collections::HashMap<u64, u64>,
+    dynamic_slots: std::collections::HashMap<u64, DynamicSlot>,
+    dynamic_next_tri: usize,
+    dynamic_next_node: usize,
     dynamic_piece_refits: u64,
     dynamic_piece_reused: u64,
     dynamic_mesh_provenance: SectionProvenance,
@@ -3467,7 +3541,6 @@ pub struct RoomRenderer {
     fxaa_bind: Option<wgpu::BindGroup>,
     scene_size: [u32; 2],
     /// Dynamic page tree reused while the triangle count holds.
-    dynamic_topology: Option<DynamicTopology>,
     /// Hash of the static optics/scatter support relation.
     support_upload_hash: u64,
     /// Hash of the chart-index relation.
@@ -5694,7 +5767,9 @@ impl RoomRenderer {
             observed_emitters: Vec::new(),
             observed_emitters_generation: 0,
             dynamic_mesh_refits: 0,
-            dynamic_piece_generations: std::collections::HashMap::new(),
+            dynamic_slots: std::collections::HashMap::new(),
+            dynamic_next_tri: 0,
+            dynamic_next_node: 0,
             dynamic_piece_refits: 0,
             dynamic_piece_reused: 0,
             dynamic_mesh_provenance: SectionProvenance::Stale,
@@ -5806,7 +5881,6 @@ impl RoomRenderer {
             fxaa_uniform,
             fxaa_bind: None,
             scene_size: [0, 0],
-            dynamic_topology: None,
             support_upload_hash: 0,
             field_index_hash: 0,
             format,
@@ -6325,95 +6399,115 @@ impl RoomRenderer {
                 }
             }
             if mesh.generation != self.dynamic_mesh_generation {
-                let triangles: usize = mesh.pieces.iter().map(|piece| piece.triangles.len()).sum();
-                if triangles > 0 {
-                    // Per-piece validity: a piece whose stable key and content
-                    // generation are unchanged is not rebuilt. The topology is
-                    // reused only when the piece order and counts match, so a
-                    // node refit can skip static pieces.
-                    let mut changed = Vec::with_capacity(mesh.pieces.len());
+                let total: usize = mesh.pieces.iter().map(|piece| piece.triangles.len()).sum();
+                if total > 0 {
+                    let mut roots = Vec::with_capacity(mesh.pieces.len());
                     let mut piece_refits = 0u64;
                     let mut piece_reused = 0u64;
                     for piece in &mesh.pieces {
-                        let previous = self.dynamic_piece_generations.get(&piece.key).copied();
-                        let dirty = previous != Some(piece.generation);
-                        changed.push(dirty);
-                        if dirty {
-                            piece_refits += 1;
-                        } else {
-                            piece_reused += 1;
+                        if piece.triangles.is_empty() {
+                            continue;
                         }
-                    }
-                    let (ordered, nodes, roots, piece_nodes, topology_reused) =
-                        dynamic_sections(mesh, &mut self.dynamic_topology, &changed);
-                    if topology_reused {
-                        self.dynamic_piece_refits += piece_refits;
-                        self.dynamic_piece_reused += piece_reused;
-                    } else {
-                        // A topology rebuild refits every piece's nodes.
-                        self.dynamic_piece_refits += mesh.pieces.len() as u64;
-                    }
-                    self.dynamic_piece_generations = mesh
-                        .pieces
-                        .iter()
-                        .map(|piece| (piece.key, piece.generation))
-                        .collect();
-                    if nodes.len() > MAX_DYNAMIC_NODES {
-                        return Err(format!(
-                            "dynamic section nodes {} exceed {MAX_DYNAMIC_NODES} for {} pieces",
-                            nodes.len(),
-                            mesh.pieces.len()
-                        ));
-                    }
-                    if roots.len() != mesh.pieces.len() {
-                        return Err(format!(
-                            "{} of {} dynamic pieces have no page root",
-                            mesh.pieces.len() - roots.len(),
-                            mesh.pieces.len()
-                        ));
-                    }
-                    if topology_reused {
-                        // Only the changed pieces' ranges upload. The static
-                        // wall is neither refit nor rewritten while the cloth
-                        // ripples; its triangle and node ranges are stable.
-                        let mut start = 0usize;
-                        for (index, piece) in mesh.pieces.iter().enumerate() {
-                            let end = start + piece.triangles.len();
-                            if changed.get(index).copied().unwrap_or(true) {
-                                queue.write_buffer(
-                                    &self.observed_tris,
-                                    ((DYNAMIC_TRI_BASE + start)
-                                        * std::mem::size_of::<ObservedTriangle>())
-                                        as u64,
-                                    bytemuck::cast_slice(&ordered[start..end]),
-                                );
-                                if let Some((node_start, node_end)) = piece_nodes.get(index) {
-                                    queue.write_buffer(
-                                        &self.observed_nodes,
-                                        ((DYNAMIC_NODE_BASE + *node_start)
-                                            * std::mem::size_of::<ObservedNode>())
-                                            as u64,
-                                        bytemuck::cast_slice(
-                                            &nodes[*node_start..*node_end],
-                                        ),
-                                    );
-                                }
+                        let existing = self.dynamic_slots.get(&piece.key).cloned();
+                        if let Some(slot) = &existing {
+                            if slot.generation == piece.generation
+                                && piece.triangles.len() <= slot.tri_capacity
+                            {
+                                roots.push(slot.root);
+                                piece_reused += 1;
+                                continue;
                             }
-                            start = end;
                         }
-                    } else {
-                        queue.write_buffer(
-                            &self.observed_tris,
-                            (DYNAMIC_TRI_BASE * std::mem::size_of::<ObservedTriangle>()) as u64,
-                            bytemuck::cast_slice(ordered.as_slice()),
-                        );
-                        queue.write_buffer(
-                            &self.observed_nodes,
-                            (DYNAMIC_NODE_BASE * std::mem::size_of::<ObservedNode>()) as u64,
-                            bytemuck::cast_slice(nodes.as_slice()),
-                        );
+                        // A stable slot keeps its triangle range across other
+                        // pieces' tears; only the piece is rebuilt and written.
+                        let mut slot = match existing {
+                            Some(slot) if piece.triangles.len() <= slot.tri_capacity => slot,
+                            _ => {
+                                let capacity = piece.triangles.len().max(512);
+                                let node_capacity = 64usize;
+                                if self.dynamic_next_tri + capacity > MAX_DYNAMIC_TRIS {
+                                    return Err(format!(
+                                        "dynamic slots exceed {MAX_DYNAMIC_TRIS} triangles"
+                                    ));
+                                }
+                                if self.dynamic_next_node + node_capacity > MAX_DYNAMIC_NODES {
+                                    return Err(format!(
+                                        "dynamic slots exceed {MAX_DYNAMIC_NODES} nodes"
+                                    ));
+                                }
+                                let slot = DynamicSlot {
+                                    tri_base: self.dynamic_next_tri,
+                                    tri_capacity: capacity,
+                                    node_base: self.dynamic_next_node,
+                                    node_capacity,
+                                    root: 0,
+                                    generation: u64::MAX,
+                                };
+                                self.dynamic_next_tri += capacity;
+                                self.dynamic_next_node += node_capacity;
+                                slot
+                            }
+                        };
+                        let (ordered, nodes, mut root) =
+                            build_piece_tree(piece, slot.tri_base as u32, slot.node_base as u32);
+                        if nodes.len() > slot.node_capacity {
+                            let node_capacity = nodes.len().div_ceil(64) * 64;
+                            if self.dynamic_next_node + node_capacity > MAX_DYNAMIC_NODES {
+                                return Err(format!(
+                                    "dynamic slots exceed {MAX_DYNAMIC_NODES} nodes"
+                                ));
+                            }
+                            slot.node_base = self.dynamic_next_node;
+                            slot.node_capacity = node_capacity;
+                            self.dynamic_next_node += node_capacity;
+                            let rebuilt = build_piece_tree(
+                                piece,
+                                slot.tri_base as u32,
+                                slot.node_base as u32,
+                            );
+                            if rebuilt.1.len() > slot.node_capacity {
+                                return Err("a dynamic piece exceeded its node slot".into());
+                            }
+                            root = rebuilt.2;
+                            queue.write_buffer(
+                                &self.observed_tris,
+                                ((DYNAMIC_TRI_BASE + slot.tri_base)
+                                    * std::mem::size_of::<ObservedTriangle>())
+                                    as u64,
+                                bytemuck::cast_slice(&rebuilt.0),
+                            );
+                            queue.write_buffer(
+                                &self.observed_nodes,
+                                ((DYNAMIC_NODE_BASE + slot.node_base)
+                                    * std::mem::size_of::<ObservedNode>())
+                                    as u64,
+                                bytemuck::cast_slice(&rebuilt.1),
+                            );
+                        } else {
+                            queue.write_buffer(
+                                &self.observed_tris,
+                                ((DYNAMIC_TRI_BASE + slot.tri_base)
+                                    * std::mem::size_of::<ObservedTriangle>())
+                                    as u64,
+                                bytemuck::cast_slice(&ordered),
+                            );
+                            queue.write_buffer(
+                                &self.observed_nodes,
+                                ((DYNAMIC_NODE_BASE + slot.node_base)
+                                    * std::mem::size_of::<ObservedNode>())
+                                    as u64,
+                                bytemuck::cast_slice(&nodes),
+                            );
+                        }
+                        slot.generation = piece.generation;
+                        slot.root = root;
+                        self.dynamic_slots.insert(piece.key, slot);
+                        roots.push(root);
+                        piece_refits += 1;
                     }
-                    self.dynamic_mesh_triangles = triangles;
+                    self.dynamic_piece_refits += piece_refits;
+                    self.dynamic_piece_reused += piece_reused;
+                    self.dynamic_mesh_triangles = total;
                     self.dynamic_mesh_roots = roots;
                     self.dynamic_mesh_pieces = mesh.pieces.len();
                 } else {

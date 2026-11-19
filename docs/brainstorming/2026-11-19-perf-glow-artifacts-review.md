@@ -110,16 +110,14 @@ honest path; the side-room panel already gives the hole a different far side.
    no candle shadow strata. The capture present is CPU-only; a player GPU
    blit is the display path. Gate still open for 16.7 ms; the room baseline
    is 25 ms.
-2. **Per-piece validity — landed.** `DynamicPiece.key` plus a per-piece
-   generation cache and changed-piece node refit. Sequence at 1440×900:
-   idle **0** refits; ripple **30** mesh refits with **30/60** pieces
-   rebuilt/reused; shot **60** refits, **71/114**; settle **350/364** (the
-   tear rebuilds topology, so every node refits and the buffer rewrites);
-   idle after **0/0**. Per-piece upload now writes only the changed piece's
-   triangle/node ranges when the topology is reused; the static wall is not
-   rewritten while the cloth ripples. A topology change still rewrites all.
-   Update p95 is 2–4 ms; the render is 37–66 ms. Do not claim this as the
-   frame-time win.
+2. **Per-piece validity and stable slots — landed.** `DynamicPiece.key` plus
+   persistent `DynamicSlot` triangle/node ranges. A tear allocates a slot for
+   the new piece; the static wall keeps its range and is not rewritten.
+   Sequence at 1440×900: idle **0** refits; ripple **30** with **30/60**
+   pieces; shot **33.12 ms**, **65/120**; settle **36.48 ms**, **348/366**
+   (the wall reused; the cloth pieces refit); idle after **0/0**. Update p95
+   1.8–4.3 ms. The render is 31–36 ms, not 16.7; a `--look` after sustained
+   load read 76.62 ms (thermal). Do not claim it as the final win.
 3. **Torch medium.** Keep the warm chart; tune density/radius with a visual
    A/B and p95. The bulb is exposure; the halo is the medium. No bloom/sprite.
 4. **One shard material.** Free cloth shards use the cloth material (landed).
