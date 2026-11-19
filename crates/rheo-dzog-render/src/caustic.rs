@@ -29,6 +29,9 @@ pub struct RefractiveChart {
     pub min: [f32; 3],
     pub max: [f32; 3],
     pub plane_y: f32,
+    /// Receiver plane where the focused light lands. It is a section relation,
+    /// not a hidden 64 m offset.
+    pub receiver_y: f32,
     pub normal: [f32; 3],
     pub material: MaterialSection,
     pub emitter_radius: f32,
@@ -167,6 +170,7 @@ impl RefractiveChart {
             min,
             max,
             plane_y,
+            receiver_y: plane_y - 64.0,
             normal: [0.0, 1.0, 0.0],
             material: water_section(),
             emitter_radius: 4.0,
@@ -196,7 +200,7 @@ impl RefractiveChart {
     pub fn build(&mut self) {
         let sx = (self.max[0] - self.min[0]).max(1.0);
         let sz = (self.max[2] - self.min[2]).max(1.0);
-        let receiver_y = self.min[1] - 64.0;
+        let receiver_y = self.receiver_y;
         let center = [
             0.5 * (self.min[0] + self.max[0]),
             self.plane_y,
@@ -453,6 +457,7 @@ mod tests {
             min: [-8.0, -2.0, -8.0],
             max: [8.0, 2.0, 8.0],
             plane_y: 0.0,
+            receiver_y: -64.0,
             normal: [0.0, 1.0, 0.0],
             material: MaterialSection {
                 absorption: [0.0; 3],
@@ -617,6 +622,24 @@ mod tests {
         assert_eq!(chart.material.impedance, section.impedance);
         assert_eq!(chart.material.extinction(), section.extinction());
         assert!(chart.material.fresnel_reflectance(0.5, 1.0) > 0.0);
+    }
+
+    #[test]
+    fn receiver_depth_is_a_section_relation() {
+        let mut chart = flat_chart();
+        chart.sun_color = [1.0; 3];
+        chart.wave_amplitude = 0.2;
+        chart.wave_frequency = 0.7;
+        chart.receiver_y = -2.0;
+        chart.build();
+        let near = chart.transport([0.0, -2.0, 0.0]);
+        chart.receiver_y = -64.0;
+        chart.build();
+        let far = chart.transport([0.0, -2.0, 0.0]);
+        assert!(
+            near.iter().zip(far).any(|(a, b)| (a - b).abs() > 1.0e-4),
+            "receiver depth did not move the focus: {near:?} vs {far:?}"
+        );
     }
 
     #[test]

@@ -1,5 +1,7 @@
 //! Archery-range scene built from engine primitives.
 
+use std::sync::Arc;
+
 use rheo_dzog::FieldFrame;
 use rheo_dzog::gi::flicker;
 use rheo_dzog::material::{MaterialDamage, MaterialSection};
@@ -8,6 +10,9 @@ use rheo_dzog::projectile::{CoherentMode, ContactTarget, ProjectileSection};
 use rheo_dzog::projection::{FieldProjections, FieldSupport, Occupancy, Projection, SimClock};
 use rheo_dzog::shell::Shell;
 use rheo_dzog::volumetric::ParticipatingMedium;
+use rheo_dzog_render::caustic::{
+    CAUSTIC_DIMS, CAUSTIC_SOURCE_SUN, RefractiveChart,
+};
 use rheo_dzog_render::field_scene::{FieldView, ViewSet};
 use rheo_dzog_render::level::{FieldComplex, SyntheticMaterial};
 use rheo_dzog_render::room::{
@@ -1861,7 +1866,12 @@ impl Scene {
         if !pieces.is_empty() {
             level_frame.field.set_dynamic_pieces(pieces)?;
         }
-        let observed = complex.observed_geometry_pages(&level_frame);
+        let mut observed = complex.observed_geometry_pages(&level_frame);
+        if let Some(water) = &self.water {
+            let mut charts = (*observed.caustic).clone();
+            charts.push(water_caustic_chart(water, self.sky, &authored.lights));
+            observed.caustic = Arc::new(charts);
+        }
         let glass = complex.transmissive_spheres().to_vec();
         let mut room = authored;
         room.observed = Some(observed);
@@ -2483,9 +2493,12 @@ impl WaterSection {
             .chain(pool.previous.iter_mut())
             .chain(pool.rest.iter_mut())
         {
+            // The grid's second axis becomes world z; the slab is horizontal
+            // in the frame's y plane.
+            let depth = point[1];
             point[0] += 3.4;
             point[1] = 0.12;
-            point[2] += 28.5;
+            point[2] = depth + 28.5;
         }
         pool.clamped.fill(true);
         Self {
@@ -2534,6 +2547,46 @@ fn water_material() -> MaterialSection {
         },
         ..Default::default()
     }
+}
+
+/// The pool's receiver caustic section. The boundary is the water material and
+/// the source is the same sky/lights the renderer uses; the receiver is the
+/// pool floor, not a hidden 64 m plane.
+fn water_caustic_chart(water: &WaterSection, sky: Sky, lights: &[RoomLight]) -> RefractiveChart {
+    let mut min = [f32::INFINITY; 3];
+    let mut max = [f32::NEG_INFINITY; 3];
+    for point in &water.pool.rest {
+        for axis in 0..3 {
+            min[axis] = min[axis].min(point[axis]);
+            max[axis] = max[axis].max(point[axis]);
+        }
+    }
+    let plane_y = max[1];
+    let mut chart = RefractiveChart {
+        min: [min[0], plane_y, min[2]],
+        max: [max[0], plane_y, max[2]],
+        plane_y,
+        receiver_y: plane_y - water.pool.thickness.max(1.0e-4),
+        normal: [0.0, 1.0, 0.0],
+        material: water.pool.material,
+        emitter_radius: 4.0,
+        sun_direction: sky.sun_direction,
+        sun_color: sky.sun_color,
+        source_mask: CAUSTIC_SOURCE_SUN,
+        wave_amplitude: 0.02,
+        wave_frequency: 2.0,
+        phase: 0.0,
+        lights: Vec::new(),
+        caustic: vec![[1.0; 3]; CAUSTIC_DIMS[0] * CAUSTIC_DIMS[1]],
+    };
+    chart.set_lights(
+        lights
+            .iter()
+            .filter(|light| light.caustics)
+            .copied()
+            .collect(),
+    );
+    chart
 }
 
 /// One matter slab: `Shell::slab` in its `MatterFrame`. The wall and ceiling
@@ -2869,7 +2922,14 @@ fn terrain_height_at(x: f32, z: f32) -> f32 {
             + 3.0 * (x * 0.034 - 0.8).sin() * (z * 0.025).sin());
     let far = 34.0 * (d / 1200.0).powi(2);
     let terrace = 0.015 * (x * 0.8).sin() * (z * 0.8).cos();
-    rise + hills + far + terrace
+    let height = rise + hills + far + terrace;
+    // The pool is a basin, not a plane floating over the heightfield. Flatten
+    // the terrace under the water section so the receiver is the one ground.
+    let dx = ((x - 5.65) / 2.6).abs();
+    let dz = ((z - 31.0) / 3.0).abs();
+    let basin = (1.0 - dx.max(dz)).clamp(0.0, 1.0);
+    let basin = basin * basin * (3.0 - 2.0 * basin);
+    height * (1.0 - basin)
 }
 
 fn terrain_layer(min: [f32; 3], max: [f32; 3]) -> TerrainLayer {

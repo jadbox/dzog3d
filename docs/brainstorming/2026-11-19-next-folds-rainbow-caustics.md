@@ -301,10 +301,13 @@ The first pass landed the cheap folds and measured the two risky ones.
   extinction, `SyntheticMaterial::from_section` is the packed projection,
   `MatterFrame.transmission` is gone, and the dielectric path no longer tests
   `kind == 5`.
-- **Water** is re-baselined: `ecc9525` reads **1.39** on `--waterfall`, the
-  current tree **1.34**; the old **0.42** was a stale scene. Deleting
-  `hit.water` measured the same in this view and is not yet certified on a
-  close-up.
+- **Water** now has one dielectric path: `hit.water` is gone, water uses
+  `observed_glass`. `RefractiveChart.receiver_y` is the receiver section; the
+  demo builds the pool chart from the pool shell, its material, the same sky,
+  and the same `RoomLight` caustic set. `--water-close` p95 **10.27 ms**, A/B
+  **12.87**, caustic **3,958 px**; `--waterfall` p95 **11.69 ms**. The first
+  receiver chart is a small blue focus patch; the relation is live, the art is
+  not final.
 - **Medium** was the useful loser. Reusing chart density as view extinction
   dropped the bot's GI-bounce delta to **42 px** and failed the gate. The chart
   density is a source scale; the fold needs a separate extinction channel.
@@ -313,7 +316,7 @@ The first pass landed the cheap folds and measured the two risky ones.
   are unchanged (**4881/0/2319**). Stamping the ceiling moved the breach cell
   **51 → 34**, so it stays on its tenure path until that is understood.
 
-Evidence: engine **224**, renderer **160**; `--bot` exit 0 with `prov mismatch
+Evidence: engine **224**, renderer **161**; `--bot` exit 0 with `prov mismatch
 0`; `--breach` **51**; `--wall` **0.072 / 4,729 px**; breakout bot **12.71 ms**
 (`out/breakout_bot.png`).
 

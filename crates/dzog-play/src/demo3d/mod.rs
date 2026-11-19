@@ -206,6 +206,15 @@ pub fn main() -> ExitCode {
             }
         };
     }
+    if args.iter().any(|arg| arg == "--water-close") {
+        return match run_water_close() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d water close: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
     if args.iter().any(|arg| arg == "--waterfall") {
         return match run_waterfall() {
             Ok(()) => ExitCode::SUCCESS,
@@ -2570,6 +2579,113 @@ fn run_wind() -> Result<(), String> {
 
 /// The scenic water test: a hanging sheet and a pool outside the door, carried
 /// by the one flow chart. A still from just outside the portal.
+/// Close-up water A/B: the same camera with the water section present and
+/// removed. The gate is the section's visible contribution, not the room's.
+fn run_water_close() -> Result<(), String> {
+    let mut scene = Scene::new()?;
+    scene.add_waterfall();
+    let (device, queue) = headless_device()?;
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    let (width, height) = (960u32, 720u32);
+    for _ in 0..120 {
+        scene.step(1.0 / 120.0)?;
+    }
+    scene.camera.position = [6.0, 1.6, 26.6];
+    scene.aim([6.0, 2.2, 30.5]);
+    let (room, frame) = scene.prepare_room()?;
+    renderer.update_with_frame(&queue, &room, &frame.field)?;
+    let with_water = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+    image::save_buffer(
+        "out/demo3d_water_close.png",
+        &with_water,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("demo3d water close timing"),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: renderer.format(),
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    for _ in 0..8 {
+        renderer.render(&device, &queue, &view, width, height, &room)?;
+    }
+    device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .map_err(|error| format!("GPU poll failed: {error}"))?;
+    let mut frame_ms = Vec::with_capacity(30);
+    for _ in 0..30 {
+        let start = Instant::now();
+        renderer.render(&device, &queue, &view, width, height, &room)?;
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|error| format!("GPU poll failed: {error}"))?;
+        frame_ms.push(start.elapsed().as_secs_f64() * 1000.0);
+    }
+    frame_ms.sort_by(f64::total_cmp);
+    let p95 = frame_ms[((frame_ms.len() - 1) as f64 * 0.95).round() as usize];
+
+    scene.clear_water();
+    let (room_off, frame_off) = scene.prepare_room()?;
+    renderer.update_with_frame(&queue, &room_off, &frame_off.field)?;
+    let without = render_image(&device, &queue, &mut renderer, &room_off, width, height)?;
+    image::save_buffer(
+        "out/demo3d_water_close_off.png",
+        &without,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+    let pixels = (width * height) as f64;
+    let mut delta = 0.0f64;
+    for (left, right) in with_water.chunks_exact(4).zip(without.chunks_exact(4)) {
+        for channel in 0..3 {
+            delta += (left[channel] as f64 - right[channel] as f64).abs();
+        }
+    }
+    let mean = delta / (pixels * 3.0);
+    // The receiver chart is a section relation: its contribution is the
+    // difference between the same water frame with caustics on and off.
+    let mut no_caustics = room.clone();
+    no_caustics.options.caustics = false;
+    renderer.update_with_frame(&queue, &no_caustics, &frame.field)?;
+    let caustic_off = render_image(&device, &queue, &mut renderer, &no_caustics, width, height)?;
+    image::save_buffer(
+        "out/demo3d_water_close_caustic_off.png",
+        &caustic_off,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+    let (caustic_px, caustic_chroma) = optical_difference(&with_water, &caustic_off);
+    println!(
+        "demo3d water close: p95 {p95:.2} ms A/B mean |d| {mean:.2} over {} px caustic {caustic_px} px chroma {caustic_chroma} png out/demo3d_water_close.png",
+        width * height
+    );
+    Ok(())
+}
+
 fn run_waterfall() -> Result<(), String> {
     let mut scene = Scene::new()?;
     scene.add_waterfall();

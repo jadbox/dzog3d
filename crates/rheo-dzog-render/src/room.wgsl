@@ -1839,10 +1839,13 @@ struct Shade {
     field: vec3<f32>,
 };
 
-fn water_caustic(p: vec3<f32>) -> vec3<f32> {
-    // One chart per connected water section. Disjoint charts sum; the bounds
-    // test is the same relation the chart was built from.
+fn receiver_caustic(p: vec3<f32>) -> vec3<f32> {
+    // One chart per refractive receiver section. Disjoint charts sum; the
+    // bounds test is the same relation the chart was built from.
     var value = vec3<f32>(0.0);
+    if (camera.options.x < 0.5) {
+        return value;
+    }
     // Layer 0's `sun.w` is the section count; no water is one branch, not
     // eight disabled-chart tests on every shaded pixel.
     let count = min(u32(caustics[0].sun.w), 8u);
@@ -1869,7 +1872,7 @@ fn water_caustic(p: vec3<f32>) -> vec3<f32> {
 fn shade(albedo: vec3<f32>, p: vec3<f32>, n: vec3<f32>) -> Shade {
     var base = vec3<f32>(0.025, 0.025, 0.03);
     var field = gi_at(p) * GI_DISPLAY_GAIN;
-    field += albedo * water_caustic(p);
+    field += albedo * receiver_caustic(p);
     let count = u32(camera.resolution.z);
     // Two shadow rays per pixel, chosen by attenuated ndotl. Remaining
     // lights are unshadowed and rely on the field; this is a light-importance
@@ -2243,7 +2246,10 @@ fn surface_split(hit: Hit, rd: vec3<f32>) -> Shade {
         let ndotl = max(dot(normal, sun_dir), 0.0);
         let sun = camera.sky_sun_color.rgb * camera.sky_sun_color.w * ndotl;
         let sky = camera.sky_horizon.rgb * 0.35 + camera.sky_zenith.rgb * 0.20;
-        return Shade(vec3<f32>(0.0), albedo * (sun + sky));
+        // The terrain is the outdoor receiver section: the same caustic chart
+        // that lands on a pool floor lands here, not a sun-only exception.
+        let caustic = albedo * receiver_caustic(hit.p);
+        return Shade(albedo * (sun + sky) + caustic, vec3<f32>(0.0));
     } else if (hit.kind == 6u) {
         albedo = hit.color;
     } else if (hit.kind == 9u) {
@@ -2471,51 +2477,6 @@ fn fs(@builtin(position) frag: vec4<f32>) -> FsOut {
 
     var glass_valid = false;
     var glass_color = vec3<f32>(0.0);
-    var water_valid = false;
-    var water_base = vec3<f32>(0.0);
-    var water_field = vec3<f32>(0.0);
-    if (hit.valid && hit.kind == 9u && hit.water > 0.5) {
-        let wave = vec3<f32>(
-            0.12 * sin(hit.p.x * 0.055 + hit.p.z * 0.031),
-            1.0,
-            0.12 * cos(hit.p.x * 0.031 - hit.p.z * 0.047),
-        );
-        let normal = normalize(normalize(hit.n) + wave * 0.9);
-        let water_ior = max(caustics[0].plane.y, 1.0);
-        let inside = refract_dir(dir, normal, 1.0 / water_ior);
-        if (dot(inside, inside) > 0.5) {
-            let under = trace(hit.p + inside * SHADOW_EPSILON, inside);
-            var transmitted_base = vec3<f32>(0.02, 0.04, 0.05);
-            var transmitted_field = vec3<f32>(0.0);
-            if (under.valid) {
-                let split = surface_split(under, inside);
-                transmitted_base = split.base;
-                transmitted_field = split.field;
-            }
-            let reflected_dir = reflect(dir, normal);
-            let reflected_hit = trace(
-                hit.p + reflected_dir * SHADOW_EPSILON,
-                reflected_dir,
-            );
-            var reflected_base = vec3<f32>(0.03, 0.04, 0.05);
-            var reflected_field = vec3<f32>(0.0);
-            if (reflected_hit.valid) {
-                let split = surface_split(reflected_hit, reflected_dir);
-                reflected_base = split.base;
-                reflected_field = split.field;
-            }
-            let cosv = clamp(dot(-dir, normal), 0.0, 1.0);
-            let fresnel = fresnel_dielectric(cosv, 1.0, water_ior);
-            let tint = vec3<f32>(0.62, 0.80, 0.86);
-            // The under-surface's field (GI, caustic) stays a field
-            // contribution through the water; only its observed base is base.
-            water_base = transmitted_base * (1.0 - fresnel) * tint
-                + reflected_base * fresnel;
-            water_field = transmitted_field * (1.0 - fresnel) * tint
-                + reflected_field * fresnel;
-            water_valid = true;
-        }
-    }
     if (hit.valid && hit.kind == 7u) {
         let sphere = spheres[hit.sphere];
         if (sphere.medium.x > 0.0) {
@@ -2616,10 +2577,7 @@ fn fs(@builtin(position) frag: vec4<f32>) -> FsOut {
 
     var base_color = vec3<f32>(0.0);
     var field_color = vec3<f32>(0.0);
-    if (water_valid) {
-        base_color = water_base;
-        field_color = water_field;
-    } else if (observed_glass_valid) {
+    if (observed_glass_valid) {
         base_color = observed_glass_color;
     } else if (glass_valid) {
         let sphere = spheres[hit.sphere];

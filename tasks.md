@@ -51,10 +51,11 @@ Review: [`2026-11-19-next-folds-rainbow-caustics.md`](./docs/brainstorming/2026-
 Begin only after the six gates above are measured. Each fold is one relation,
 and every consumer projects it; the gate is in the review.
 
-**Implementation note (2026-11-19).** The first pass is in. Engine 224 /
-renderer 160 tests green; `--bot` exit 0, `prov mismatch 0`; `--breach` ceiling
-**51**; `--wall` A/B **0.072**, **4,729 px > 3**; `--waterfall` p95 **10.99 ms**,
-A/B **1.33**; breakout bot `score 3/50`, p95 **13.21 ms**, capture
+**Implementation note (2026-11-19).** Engine 224 / renderer 161 tests green;
+`--bot` exit 0, `prov mismatch 0`; `--breach` ceiling **51**; `--wall` A/B
+**0.072**, **4,729 px > 3**; `--waterfall` p95 **11.69 ms**, A/B **1.36**;
+`--water-close` p95 **10.27 ms**, A/B **12.87**, caustic **3,958 px** (chroma
+**3,751**); breakout bot `score 3/50`, p95 **11.75 ms**, capture
 `out/breakout_bot.png`.
 
 1. **One frame — landed.** `rheo-algebra::FieldFrame` is the one frame;
@@ -79,12 +80,17 @@ A/B **1.33**; breakout bot `score 3/50`, p95 **13.21 ms**, capture
    dielectric path no longer tests `kind == 5`, and the thin marker follows
    `transmission > 0`. Still open: `Panel`/`Capsule` inline colour/emission and
    `FieldChart.gi_material`.
-5. **One dielectric path + caustic relation — partial.** The caustic source list
-   is one `RoomLight` record. The old **0.42** water A/B is a stale scene: the
-   baseline at `ecc9525` reads **1.39**, the current tree **1.34** (p95
-   **11.43 ms**). Deleting `hit.water` measured the same **1.34** in this view,
-   so the branch is neutral here; it is kept until a close-up water view is
-   certified through the one dielectric path. The receiver chart is still open.
+5. **One dielectric path + receiver caustic — landed.** `hit.water`'s shader
+   path is deleted; water goes through `observed_glass`'s entry/exit/Fresnel/
+   absorption law. `RefractiveChart` carries `receiver_y`; the demo builds a
+   pool chart from the pool shell bounds, its `MaterialSection`, the same
+   `Sky`, and the same `RoomLight` caustic set. The terrace flattens into a
+   basin under the pool so the receiver is visible. `--water-close` (new mode):
+   p95 **10.27 ms**, A/B **12.87**, caustic **3,958 px** / chroma **3,751**;
+   `--waterfall` p95 **11.69 ms**, A/B **1.36**. Test:
+   `receiver_depth_is_a_section_relation`. The first receiver chart reads as a
+   small blue focus patch, not a polished caustic; that is art, not the
+   relation.
 6. **One medium section — open; recorded loser.** Using chart density as view
    extinction (`medium_density_at`) failed the bot gate: `higher GI bounces
    changed only 42 pixels`; the chart density is a source scale, not extinction.
@@ -111,7 +117,7 @@ RGB path; no new pass or object type.
 ## Current position (2026-11-19) — seams closed, budget controller landed
 
 Review: [`2026-11-19-tenure-aperture-review.md`](./docs/brainstorming/2026-11-19-tenure-aperture-review.md).
-Tests: **224 + 11 + 1 engine, 160 renderer, 6 dzog-play** green.
+Tests: **224 + 11 + 1 engine, 161 renderer, 6 dzog-play** green.
 
 - **Cloth tear: one cut policy.** A face touching a failed structural link is
   the hole; an unheld component is a fragment; shear/bending are solved only
