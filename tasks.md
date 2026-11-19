@@ -14,9 +14,10 @@ FieldSupport, one active set, one provenance.
 **Look (2026-11-19).** One filmic display curve (ACES fit) replaces
 `x / (1 + x)`; exposure is a camera parameter (0.75 room, 0.4 exterior, 0.65
 waterfall). Every non-metal boundary gets one GGX specular lobe: roughness is
-the material record, or the tile/brick normal relation; the lobe is added
-after albedo, not tinted by it. Evidence: `--look` 1920x1080 p95 **32.40 ms**,
-`--look --performance` 1440x810 p95 **23.03 ms**; `--bot` prov mismatch 0;
+the material record, or the tile/brick normal relation (floor 0.6 satin, brick
+0.8); the lobe is added after albedo, not tinted by it. The floor is not a
+mirror. Evidence: `--look` 1920x1080 p95 **30.69 ms**, `--look --performance`
+1440x810 p95 **21.56 ms**; `--bot` prov mismatch 0;
 `--mist` form A/B **132,818 px** p95 **15.68 ms**; `--outdoor` dust A/B
 **118,918 px** p95 **19.54 ms**; `--water-close` p95 **9.23 ms**; `--wall`
 **20.202**; `--breach` ceiling **51**; breakout p95 **11.61 ms**. Captures

@@ -2378,10 +2378,10 @@ fn boundary_roughness(hit: Hit) -> f32 {
         return clamp(synth_materials[slot].absorption.w, 0.02, 1.0);
     }
     if (hit.kind == 0u) {
-        // The room's horizontal checker section is the polished tile floor;
-        // the vertical brick is the rough wall. The boundary normal is the
-        // relation, not a second material record.
-        return select(0.8, 0.22, abs(hit.n.y) > 0.5);
+        // The room's horizontal checker section is a satin tile floor; the
+        // vertical brick is a rough wall. The boundary normal is the relation,
+        // not a second material record. A floor is not a mirror.
+        return select(0.8, 0.6, abs(hit.n.y) > 0.5);
     }
     if (hit.kind == 8u) {
         return 0.9;
