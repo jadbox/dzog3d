@@ -110,10 +110,14 @@ honest path; the side-room panel already gives the hole a different far side.
    no candle shadow strata. The capture present is CPU-only; a player GPU
    blit is the display path. Gate still open for 16.7 ms; the room baseline
    is 25 ms.
-2. **Per-piece validity, measured.** Keep `content_generation`; add a
-   per-piece dynamic range and measure the idle/ripple/shot sequence. Do not
-   claim a win until the sequence shows one. If the page cannot be split,
-   record the falsifier and rely on the preset.
+2. **Per-piece validity — landed.** `DynamicPiece.key` plus a per-piece
+   generation cache and changed-piece node refit. Sequence at 1440×900:
+   idle **0** refits; ripple **30** mesh refits with **30/60** pieces
+   rebuilt/reused; shot **60** refits, **71/114**; settle **350/364** (the
+   tear rebuilds topology, so every node refits); idle after **0/0**. The
+   static wall is reused while the cloth moves; the whole dynamic buffer still
+   uploads. Update p95 is 2–4 ms; the render is 44–68 ms. Do not claim this as
+   the frame-time win.
 3. **Torch medium.** Keep the warm chart; tune density/radius with a visual
    A/B and p95. The bulb is exposure; the halo is the medium. No bloom/sprite.
 4. **One shard material.** Free cloth shards use the cloth material (landed).

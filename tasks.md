@@ -57,6 +57,21 @@ Tests: **221 + 11 + 1 engine, 148 renderer, 6 dzog-play** green.
    unchanged. Still above 16.7; the room baseline is 25 ms and the next levers
    are per-piece dynamic validity and the GI/shadow budget. The content hash
    did **not** move the fixed p95; it only helps a truly resting section.
+   **Per-piece validity — landed.** `DynamicPiece.key` (stable across index
+   shifts), per-piece generation cache in `RoomRenderer`, changed-piece node
+   refit in `dynamic_sections`; `RenderReport` exposes `dynamic_piece_refits` /
+   `dynamic_piece_reused`. Sequence at 1440×900 (2560×1600 performance):
+   - idle: update p95 3.59 ms, render 56.25 ms, mesh refits +0, pieces +0/0;
+   - ripple: update 3.66 ms, render 44.68 ms, mesh refits +30, pieces +30/60
+     (one changed cloth piece, two reused);
+   - shot: update 2.09 ms, render 48.02 ms, mesh refits +60, pieces +71/114;
+   - settle: update 3.83 ms, render 67.61 ms, pieces +350/364 (tears rebuild
+     the topology; every node refits);
+   - idle after: update 3.68 ms, render 59.85 ms, mesh refits +0, pieces +0/0.
+   The static wall's piece is reused while the cloth moves; the **whole dynamic
+   buffer still uploads**, and a topology change refits all nodes. The update
+   is 2–4 ms; the render is the cost. `--bot` full quality exit 0, provenance
+   31 px.
 
 
 1. **Tenure — landed.** `Shell::Boundary` is the section's boundary relation:
