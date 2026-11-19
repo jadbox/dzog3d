@@ -215,10 +215,11 @@ struct SectionInstance {
 struct SectionTable {
     count: u32,          // instance count
     template_count: u32,
-    shadow_light: u32,
-    shadow_light_2: u32,
+    shadow_light_count: u32,
+    pad0: u32,
     dims: vec3<u32>,
     pad1: u32,
+    shadow_lights: vec4<u32>,
     templates: array<SectionTemplate, 64>,
     instances: array<SectionInstance, 128>,
 };
@@ -1429,10 +1430,10 @@ fn opaque_occlusion(
 // the observed ray. 1 = visible.
 fn field_visibility(p: vec3<f32>, light_index: u32) -> u32 {
     var slot = 0xFFFFFFFFu;
-    if (light_index == section_table.shadow_light) {
-        slot = 0u;
-    } else if (light_index == section_table.shadow_light_2) {
-        slot = 1u;
+    for (var i = 0u; i < section_table.shadow_light_count; i = i + 1u) {
+        if (section_table.shadow_lights[i] == light_index) {
+            slot = i;
+        }
     }
     if (section_table.count == 0u || slot == 0xFFFFFFFFu) {
         return 1u;
@@ -1489,8 +1490,10 @@ fn capsule_shadow(
     light: vec3<f32>,
     light_index: u32,
 ) -> f32 {
-    let is_shadow_light = section_table.shadow_light == light_index
-        || section_table.shadow_light_2 == light_index;
+    var is_shadow_light = false;
+    for (var i = 0u; i < section_table.shadow_light_count; i = i + 1u) {
+        is_shadow_light = is_shadow_light || section_table.shadow_lights[i] == light_index;
+    }
     if (section_table.count == 0u || !is_shadow_light || light_index == 0xFFFFFFFFu) {
         return 1.0;
     }
@@ -1794,9 +1797,13 @@ fn shade(albedo: vec3<f32>, p: vec3<f32>, n: vec3<f32>) -> Shade {
         // The field is computed for one section-table light, while shadow0 is
         // the strongest light at this surface. Apply the field to both so the
         // two choices cannot silently miss each other.
+        var shadowed = i == shadow0 || i == shadow1;
+        for (var slot = 0u; slot < section_table.shadow_light_count; slot = slot + 1u) {
+            shadowed = shadowed || i == section_table.shadow_lights[slot];
+        }
         if (camera.options.y > 0.5
             && light_i.spot_inner.y > 0.5
-            && (i == shadow0 || i == shadow1 || i == section_table.shadow_light)
+            && shadowed
         ) {
             occlusion = opaque_occlusion(p, light_i.position.xyz, n, i, true);
             occlusion = min(

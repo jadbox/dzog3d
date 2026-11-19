@@ -266,7 +266,7 @@ pub const SECTION_PRIMITIVE_SPHERE: u32 = 0x100;
 // per-scene cap. 64*64 + 128*48 + 32 = 10,272 B, inside the 16 KiB limit.
 pub const MAX_SECTION_TEMPLATES: usize = 64;
 pub const MAX_SECTION_INSTANCES: usize = 128;
-pub const SECTION_TABLE_HEADER_BYTES: usize = 32;
+pub const SECTION_TABLE_HEADER_BYTES: usize = 48;
 pub const SECTION_TEMPLATE_BYTES: usize = 64;
 pub const SECTION_INSTANCE_BYTES: usize = 48;
 pub const SECTION_TABLE_BYTES: usize = SECTION_TABLE_HEADER_BYTES
@@ -321,15 +321,25 @@ impl SectionTable {
     }
 
     /// Encode the group-1 uniform: header, templates, instances.
-    pub fn encode(&self, shadow_light: u32, shadow_light_2: u32, dims: [u32; 3]) -> [u8; SECTION_TABLE_BYTES] {
+    pub fn encode(
+        &self,
+        shadow_lights: &[u32; 4],
+        dims: [u32; 3],
+    ) -> [u8; SECTION_TABLE_BYTES] {
         let mut bytes = [0u8; SECTION_TABLE_BYTES];
         put_u32(&mut bytes, 0, self.instances.len() as u32);
         put_u32(&mut bytes, 4, self.templates.len() as u32);
-        put_u32(&mut bytes, 8, shadow_light);
-        put_u32(&mut bytes, 12, shadow_light_2);
+        let count = shadow_lights
+            .iter()
+            .filter(|light| **light != 0xFFFF_FFFF)
+            .count() as u32;
+        put_u32(&mut bytes, 8, count);
         put_u32(&mut bytes, 16, dims[0]);
         put_u32(&mut bytes, 20, dims[1]);
         put_u32(&mut bytes, 24, dims[2]);
+        for (slot, light) in shadow_lights.iter().enumerate() {
+            put_u32(&mut bytes, 32 + slot * 4, *light);
+        }
         for (index, template) in self.templates.iter().enumerate() {
             let offset = SECTION_TABLE_HEADER_BYTES + index * SECTION_TEMPLATE_BYTES;
             put_u32(&mut bytes, offset, template.kind as u32);
@@ -2013,10 +2023,11 @@ mod tests {
         assert!(table.push(terrain, 3, 1, 7, SectionActivity::default()));
         assert_eq!(table.templates.len(), 3);
         assert_eq!(table.instances.len(), 3);
-        let bytes = table.encode(2, 0xFFFF_FFFF, [16, 16, 16]);
+        let bytes = table.encode(&[2, 0xFFFF_FFFF, 0xFFFF_FFFF, 0xFFFF_FFFF], [16, 16, 16]);
         assert_eq!(read_u32(&bytes, 0), 3);
         assert_eq!(read_u32(&bytes, 4), 3);
-        assert_eq!(read_u32(&bytes, 8), 2);
+        assert_eq!(read_u32(&bytes, 8), 1, "one shadow light");
+        assert_eq!(read_u32(&bytes, 32), 2, "slot 0 names the light");
         assert_eq!(read_u32(&bytes, 20), 16);
         let templates = SECTION_TABLE_HEADER_BYTES;
         assert_eq!(read_u32(&bytes, templates), SectionKind::Mesh as u32);

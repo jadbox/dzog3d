@@ -36,10 +36,11 @@ struct SectionInstance {
 struct SectionTable {
     count: u32,
     template_count: u32,
-    shadow_light: u32,
+    shadow_light_count: u32,
     pad0: u32,
     dims: vec3<u32>,
     pad1: u32,
+    shadow_lights: vec4<u32>,
     templates: array<SectionTemplate, 64>,
     instances: array<SectionInstance, 128>,
 };

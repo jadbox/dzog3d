@@ -91,10 +91,12 @@ of the stage, not a side note.
    the same index table as the scene producer; adjacent fan triangles share ids
    and separate faces stay separate props. The exact-corner path remains only
    for producers that publish none. Renderer suite green (147).
-2. **Shadow strata generality — next.** Two slots are the priced stratum. Widen
-   the slot array to N when a scene needs a third shadow source, with the
-   point-sampled readback fixture extended and p95 measured. Do not widen
-   speculatively.
+2. **Shadow strata generality — landed (four slots).** `SectionTable` carries
+   `shadow_light_count` and a four-slot `shadow_lights` vector; the visibility
+   buffer is 4×, one dispatch per selected light (up to four). The fixture now
+   has **three** shadow sources around a capsule and reads back three distinct
+   slots by light position. `--audit` reports **shadow strata 4**, p95
+   **17.60 ms**; `--bot` prov 0.
 3. **Fragment field projection — conditional.** Only if a scene falsifies the
    rigid chip (see `docs/accepted-limits.md`); the free-vertex solve remains the
    recorded loser.

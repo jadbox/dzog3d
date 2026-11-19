@@ -2325,9 +2325,9 @@ pub fn derived_observed_lights(
 /// The two strongest shadow-casting lights, in slot order. A source that does
 /// not cast shadows never takes a stratum; the caller's enable flag is the
 /// section-table switch, not a second selection.
-pub fn select_shadow_lights(lights: &[RoomLight], enabled: bool) -> [Option<u32>; 2] {
+pub fn select_shadow_lights(lights: &[RoomLight], enabled: bool) -> [Option<u32>; 4] {
     if !enabled {
-        return [None, None];
+        return [None; 4];
     }
     let mut order: Vec<u32> = lights
         .iter()
@@ -2340,7 +2340,7 @@ pub fn select_shadow_lights(lights: &[RoomLight], enabled: bool) -> [Option<u32>
             .intensity
             .total_cmp(&lights[*left as usize].intensity)
     });
-    [order.first().copied(), order.get(1).copied()]
+    [0, 1, 2, 3].map(|slot| order.get(slot).copied())
 }
 
 /// One explicit record of what the renderer actually did. Counts are the
@@ -3223,8 +3223,8 @@ pub struct RoomRenderer {
     shadow_field_enabled: bool,
     /// The two selected shadow lights and their positions; the render pass
     /// dispatches one field per slot when the relation changes.
-    shadow_lights: [u32; 2],
-    shadow_positions: [[f32; 3]; 2],
+    shadow_lights: [u32; 4],
+    shadow_positions: [[f32; 3]; 4],
     shadow_params_base: [u8; 80],
     /// Key of the last dispatched shadow visibility relation.
     shadow_hash: u64,
@@ -3771,7 +3771,7 @@ impl RoomRenderer {
         });
         let shadow_visibility = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("dzog room shadow visibility"),
-            size: (SHADOW_DIMS[0] * SHADOW_DIMS[1] * SHADOW_DIMS[2] * 8) as u64,
+            size: (SHADOW_DIMS[0] * SHADOW_DIMS[1] * SHADOW_DIMS[2] * 16) as u64,
             usage: wgpu::BufferUsages::STORAGE
                 | wgpu::BufferUsages::UNIFORM
                 | wgpu::BufferUsages::COPY_SRC,
@@ -5564,8 +5564,8 @@ impl RoomRenderer {
             shadow_pipeline,
             shadow_bind,
             shadow_field_enabled: true,
-            shadow_lights: [0xFFFF_FFFF; 2],
-            shadow_positions: [[0.0; 3]; 2],
+            shadow_lights: [0xFFFF_FFFF; 4],
+            shadow_positions: [[0.0; 3]; 4],
             shadow_params_base: [0u8; 80],
             shadow_hash: 0,
             shadow_dispatched: 0,
@@ -7173,8 +7173,7 @@ impl RoomRenderer {
         }
         // Two shadow strata: the two strongest shadow-casting lights. Every
         // other light keeps the observed ray.
-        let [shadow_light, shadow_light_2] =
-            select_shadow_lights(&active_lights, self.shadow_field_enabled);
+        let shadow_selection = select_shadow_lights(&active_lights, self.shadow_field_enabled);
         let frame_key = frame
             .map(|frame| frame.active.frame_epoch.min(u64::from(u32::MAX)) as u32)
             .unwrap_or(0);
@@ -7323,11 +7322,11 @@ impl RoomRenderer {
         self.section_templates = sections.templates.len();
         self.section_instances = sections.instances.len();
         self.section_dropped = sections.dropped;
-        let section_bytes = sections.encode(
-            shadow_light.unwrap_or(0xFFFFFFFFu32),
-            shadow_light_2.unwrap_or(0xFFFFFFFFu32),
-            SHADOW_DIMS,
-        );
+        let mut shadow_ids = [0xFFFF_FFFFu32; 4];
+        for (slot, light) in shadow_selection.iter().enumerate() {
+            shadow_ids[slot] = light.unwrap_or(0xFFFF_FFFF);
+        }
+        let section_bytes = sections.encode(&shadow_ids, SHADOW_DIMS);
         queue.write_buffer(&self.extra_buffer, 0, &section_bytes);
         let mut shadow_bytes = [0u8; 80];
         write_vec4(
@@ -7338,19 +7337,13 @@ impl RoomRenderer {
             &mut shadow_bytes[16..32],
             [scene.room_max[0], scene.room_max[1], scene.room_max[2], 0.0],
         );
-        self.shadow_lights = [
-            shadow_light.unwrap_or(0xFFFF_FFFF),
-            shadow_light_2.unwrap_or(0xFFFF_FFFF),
-        ];
-        self.shadow_positions = [
-            shadow_light
+        self.shadow_lights = shadow_ids;
+        for (slot, light) in shadow_selection.iter().enumerate() {
+            self.shadow_positions[slot] = light
                 .map(|index| active_lights[index as usize].position)
-                .unwrap_or([0.0; 3]),
-            shadow_light_2
-                .map(|index| active_lights[index as usize].position)
-                .unwrap_or([0.0; 3]),
-        ];
-        let light = shadow_light
+                .unwrap_or([0.0; 3]);
+        }
+        let light = shadow_selection[0]
             .map(|index| active_lights[index as usize].position)
             .unwrap_or([0.0; 3]);
         write_vec4(
@@ -7359,7 +7352,7 @@ impl RoomRenderer {
                 light[0],
                 light[1],
                 light[2],
-                f32::from(shadow_light.is_some()),
+                f32::from(shadow_selection[0].is_some()),
             ],
         );
         write_vec4(&mut shadow_bytes[48..64], [0.0; 4]);
@@ -8304,7 +8297,7 @@ impl RoomRenderer {
         };
         if self.shadow_field_enabled && self.shadow_hash != self.shadow_dispatched {
             self.shadow_dispatched = self.shadow_hash;
-            for slot in 0u32..2 {
+            for slot in 0u32..4 {
                 if self.shadow_lights[slot as usize] == 0xFFFF_FFFF {
                     continue;
                 }
@@ -10174,10 +10167,13 @@ mod shadow_selection_tests {
             room: 0,
         };
         let lights = [light(10.0, false), light(5.0, true), light(7.0, true)];
-        assert_eq!(select_shadow_lights(&lights, true), [Some(2), Some(1)]);
-        assert_eq!(select_shadow_lights(&lights, false), [None, None]);
+        assert_eq!(
+            select_shadow_lights(&lights, true),
+            [Some(2), Some(1), None, None]
+        );
+        assert_eq!(select_shadow_lights(&lights, false), [None; 4]);
         let one = [light(3.0, true), light(1.0, false)];
-        assert_eq!(select_shadow_lights(&one, true), [Some(0), None]);
+        assert_eq!(select_shadow_lights(&one, true), [Some(0), None, None, None]);
     }
 }
 }
@@ -10233,8 +10229,8 @@ mod shadow_slot_tests {
             terrain: None,
             page_snapshot: None,
         };
-        let light = |x: f32, intensity: f32| RoomLight {
-            position: [x, 6.0, 12.0],
+        let light = |x: f32, y: f32, intensity: f32| RoomLight {
+            position: [x, y, 12.0],
             color: [1.0; 3],
             intensity,
             radius: 0.2,
@@ -10245,8 +10241,9 @@ mod shadow_slot_tests {
             caustics: false,
             room: 0,
         };
-        scene.lights.push(light(2.0, 6.0));
-        scene.lights.push(light(14.0, 5.0));
+        scene.lights.push(light(2.0, 6.0, 6.0));
+        scene.lights.push(light(14.0, 6.0, 5.0));
+        scene.lights.push(light(8.0, 10.0, 4.0));
         scene.capsules.push(Capsule {
             a: [8.0, 6.0, 12.0],
             b: [8.0, 6.0, 12.0],
@@ -10272,13 +10269,19 @@ mod shadow_slot_tests {
             .update_with_frame(&queue, &room, &frame)
             .expect("update");
         device.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
-        assert_eq!(
-            renderer.shadow_lights,
-            [0, 1],
-            "the two shadow lights were not selected"
-        );
+        let mut selected: Vec<u32> = renderer.shadow_lights[..3].to_vec();
+        selected.sort_unstable();
+        assert_eq!(selected, vec![0, 1, 2], "the three shadow lights were not selected");
+        let slot_of = |x: f32| {
+            renderer
+                .shadow_positions
+                .iter()
+                .position(|p| (p[0] - x).abs() < 0.01)
+                .expect("light slot")
+        };
+        let (slot_a, slot_b, slot_c) = (slot_of(2.0), slot_of(14.0), slot_of(8.0));
         let cells = SHADOW_DIMS[0] as usize * SHADOW_DIMS[1] as usize * SHADOW_DIMS[2] as usize;
-        let size = (cells * 2 * 4) as u64;
+        let size = (cells * 4 * 4) as u64;
         let staging = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("shadow readback"),
             size,
@@ -10311,14 +10314,16 @@ mod shadow_slot_tests {
         };
         let hidden_from_a = cell([10.0, 6.0, 12.0]);
         let hidden_from_b = cell([6.0, 6.0, 12.0]);
+        let hidden_from_c = cell([8.0, 4.0, 12.0]);
         let zeros0 = words[..cells].iter().filter(|word| **word == 0).count();
         let zeros1 = words[cells..].iter().filter(|word| **word == 0).count();
-        assert_eq!(words[hidden_from_a], 0, "slot 0 misses the capsule shadow");
+        assert_eq!(words[slot_a * cells + hidden_from_a], 0, "light A misses the shadow");
         assert_eq!(
-            words[cells + hidden_from_b],
+            words[slot_b * cells + hidden_from_b],
             0,
-            "slot 1 misses the capsule shadow (zeros slot0 {zeros0}, slot1 {zeros1})"
+            "light B misses the shadow (zeros slot0 {zeros0}, slot1 {zeros1})"
         );
+        assert_eq!(words[slot_c * cells + hidden_from_c], 0, "light C misses the shadow");
         drop(data);
         staging.unmap();
     }
