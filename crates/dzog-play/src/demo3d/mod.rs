@@ -80,7 +80,8 @@ pub fn main() -> ExitCode {
         };
     }
     if args.iter().any(|arg| arg == "--cloth") {
-        return match run_cloth(false) {
+        let heavy = args.iter().any(|arg| arg == "--heavy");
+        return match run_cloth(false, heavy) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("demo3d cloth: {error}");
@@ -89,7 +90,7 @@ pub fn main() -> ExitCode {
         };
     }
     if args.iter().any(|arg| arg == "--banner") {
-        return match run_cloth(true) {
+        return match run_cloth(true, false) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("demo3d banner: {error}");
@@ -354,13 +355,21 @@ fn run_audit() -> Result<(), String> {
 
 /// The shell section in the product path: aim at the cloth, shoot, and render
 /// the same frame the interactive player would show, plus a short clip.
-fn run_cloth(banner: bool) -> Result<(), String> {
+fn run_cloth(banner: bool, heavy: bool) -> Result<(), String> {
     let mut scene = if banner {
         Scene::new_banner()?
     } else {
         Scene::new()?
     };
-    scene.cloth_shot();
+    if heavy && !banner {
+        // The heavy section at the same camera: the ball's footprint, not the
+        // arrow's, must open the cloth.
+        scene.camera.position = [1.4, 2.1, 10.5];
+        scene.aim([3.4, 2.2, 19.2]);
+        scene.shoot_heavy();
+    } else {
+        scene.cloth_shot();
+    }
     let (device, queue) = headless_device()?;
     let mut renderer = new_renderer(
         &device,
@@ -439,11 +448,24 @@ fn run_cloth(banner: bool) -> Result<(), String> {
         return Err(format!("ffmpeg exited with {status}"));
     }
     let cloth = scene.cloth();
+    // The hole's cross-shot width: failed links' y span at the cloth.
+    let mut low = f32::INFINITY;
+    let mut high = f32::NEG_INFINITY;
+    for link in &cloth.links {
+        if !link.failed {
+            continue;
+        }
+        let y = (cloth.positions[link.a][1] + cloth.positions[link.b][1]) * 0.5;
+        low = low.min(y);
+        high = high.max(y);
+    }
+    let hole = if low.is_finite() { high - low } else { 0.0 };
     let (intact, fragments) = scene.cloth_counts();
     let published = intact + fragments;
     println!(
-        "demo3d cloth: hits {} failed {} intact {} fragments {} published {} pieces {} |z| {:.4} |v| {:.4} gen {} png {png} mp4 {output}",
+        "demo3d cloth: hits {} hole {:.3} m failed {} intact {} fragments {} published {} pieces {} |z| {:.4} |v| {:.4} gen {} png {png} mp4 {output}",
         scene.cloth_hits,
+        hole,
         cloth.failed_links(),
         intact,
         fragments,

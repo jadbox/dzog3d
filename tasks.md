@@ -41,12 +41,13 @@ fixtures only.
 
 ### Product questions (2026-11-18)
 
-- **Cannonball vs cloth.** The fixture shows the ball tears a wider hole and
-  fails more links than the arrow (0.82 vs 0.67 width, 186 vs 140), but the
-  interactive ball's hole is not ball-sized and was reported as "no hole". Task:
-  add a `--cloth --heavy` capture, measure the hole, and if the drag/tear is
-  the cause, make the cloth contact use the section's foot directly (not a
-  capped displacement). Gate: ball hole ≫ arrow hole at the same camera.
+- **Cannonball vs cloth.** `--cloth --heavy` now exists and measures the hole:
+  ball **0.823 m** tall, 186 failed links; arrow **0.671 m**, 140. The ball
+  tears a taller, wider ragged hole (capture `out/demo3d_cloth.png`), not a
+  clean ball stamp. **Remaining:** the visual is a ragged slit because the
+  strain is per-step and the ball crosses in ~2 steps; hold the contact for the
+  section's crossing time and fail the disc if a round hole is required. This is
+  cloth-contact tuning, not a second method.
 - **4–5 cannonball slowdown.** The stress probe fires arrows only. Task: extend
   `--stress` with `--heavy` and time step/prepare/upload/render for 6 cannon
   shots at the cloth; if render grows with dynamic pieces, fix the per-piece
