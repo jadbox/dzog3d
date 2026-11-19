@@ -179,6 +179,7 @@ pub struct FieldComplex {
     page_roots: Vec<u32>,
     page_tri_base: Vec<u32>,
     page_obs: std::sync::Arc<Vec<ObservedTriangle>>,
+    page_vertex_indices: std::sync::Arc<Vec<[u32; 3]>>,
     page_obs_material: std::sync::Arc<Vec<u32>>,
     page_nodes: std::sync::Arc<Vec<ObservedNode>>,
     pub page_geometry: Vec<PageGeometry>,
@@ -503,6 +504,7 @@ impl FieldComplex {
             page_keys,
             page_roots,
             page_tri_base,
+            page_vertex_indices: std::sync::Arc::new(vertex_table(&page_obs)),
             page_obs: std::sync::Arc::new(page_obs),
             page_obs_material: std::sync::Arc::new(page_obs_material),
             emission_slots: vec![0.0; material_count],
@@ -1275,6 +1277,7 @@ impl FieldComplex {
         );
         ObservedGeometry {
             triangles: self.page_obs.clone(),
+            vertex_indices: self.page_vertex_indices.clone(),
             nodes: self.page_nodes.clone(),
             lightmaps,
             caustic: std::sync::Arc::new(self.caustics.clone()),
@@ -1454,6 +1457,7 @@ impl FieldComplex {
             .collect();
         ObservedGeometry {
             triangles: std::sync::Arc::new(triangles),
+            vertex_indices: std::sync::Arc::new(Vec::new()),
             nodes: std::sync::Arc::new(nodes),
             lightmaps: std::sync::Arc::new(lightmaps),
             caustic: std::sync::Arc::new(self.caustics.clone()),
@@ -3242,4 +3246,26 @@ pub fn cut_opening(mut level: Q2Level, min: [f32; 3], max: [f32; 3]) -> Q2Level 
     level
 
 
+}
+
+/// Build the page geometry's shared vertex table: one `[u32; 3]` per triangle,
+/// naming its corners in a canonical vertex set. Corners are joined by exact
+/// authored position; sections that publish their own indices will replace
+/// this table without changing any consumer.
+fn vertex_table(triangles: &[ObservedTriangle]) -> Vec<[u32; 3]> {
+    let mut ids: std::collections::HashMap<[u32; 3], u32> = std::collections::HashMap::new();
+    let mut table = Vec::with_capacity(triangles.len());
+    let key = |point: [f32; 4]| {
+        let bits = |value: f32| if value == 0.0 { 0 } else { value.to_bits() };
+        [bits(point[0]), bits(point[1]), bits(point[2])]
+    };
+    for triangle in triangles {
+        let mut corners = [0u32; 3];
+        for (slot, point) in [triangle.p0, triangle.p1, triangle.p2].iter().enumerate() {
+            let next = ids.len() as u32;
+            corners[slot] = *ids.entry(key(*point)).or_insert(next);
+        }
+        table.push(corners);
+    }
+    table
 }

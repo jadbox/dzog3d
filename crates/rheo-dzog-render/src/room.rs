@@ -1750,6 +1750,11 @@ pub struct ObservedNode {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ObservedGeometry {
     pub triangles: std::sync::Arc<Vec<ObservedTriangle>>,
+    /// The section's vertex table: one `[u32; 3]` per triangle, naming the
+    /// triangle's three corners in the geometry's shared vertex set. Empty
+    /// means the producer published positions only (the older contract);
+    /// consumers then fall back to exact corner identity.
+    pub vertex_indices: std::sync::Arc<Vec<[u32; 3]>>,
     pub nodes: std::sync::Arc<Vec<ObservedNode>>,
     pub lightmaps: std::sync::Arc<Vec<Vec<u8>>>,
     pub caustic: std::sync::Arc<Vec<crate::caustic::RefractiveChart>>,
@@ -2166,12 +2171,15 @@ pub fn derived_observed_lights(
     }
     struct Sample<'a> {
         triangle: &'a ObservedTriangle,
+        /// The section's own vertex ids when the producer published them.
+        corners: Option<[u32; 3]>,
         area: f32,
         emission: f32,
         material: u32,
     }
+    let indexed = observed.vertex_indices.len() == observed.triangles.len();
     let mut samples = Vec::new();
-    for triangle in observed.triangles.iter() {
+    for (triangle_index, triangle) in observed.triangles.iter().enumerate() {
         let emission = triangle.albedo[3];
         if emission <= 0.0 {
             continue;
@@ -2202,6 +2210,7 @@ pub fn derived_observed_lights(
         }
         samples.push(Sample {
             triangle,
+            corners: indexed.then(|| observed.vertex_indices[triangle_index]),
             area,
             emission,
             material: (-encoded - 2.0) as u32,
@@ -2228,24 +2237,43 @@ pub fn derived_observed_lights(
         [bits(point[0]), bits(point[1]), bits(point[2])]
     };
     let mut parent: Vec<usize> = (0..samples.len()).collect();
-    let mut first: std::collections::HashMap<[u32; 3], usize> =
+    let mut first_index: std::collections::HashMap<u32, usize> =
+        std::collections::HashMap::with_capacity(samples.len() * 3);
+    let mut first_corner: std::collections::HashMap<[u32; 3], usize> =
         std::collections::HashMap::with_capacity(samples.len() * 3);
     for (index, sample) in samples.iter().enumerate() {
-        for point in [
-            sample.triangle.p0,
-            sample.triangle.p1,
-            sample.triangle.p2,
-        ] {
-            match first.get(&key(point)).copied() {
-                Some(other) => {
-                    let a = root(&mut parent, index);
-                    let b = root(&mut parent, other);
-                    if a != b {
-                        parent[a] = b;
+        if let Some(corners) = sample.corners {
+            for corner in corners {
+                match first_index.get(&corner).copied() {
+                    Some(other) => {
+                        let a = root(&mut parent, index);
+                        let b = root(&mut parent, other);
+                        if a != b {
+                            parent[a] = b;
+                        }
+                    }
+                    None => {
+                        first_index.insert(corner, index);
                     }
                 }
-                None => {
-                    first.insert(key(point), index);
+            }
+        } else {
+            for point in [
+                sample.triangle.p0,
+                sample.triangle.p1,
+                sample.triangle.p2,
+            ] {
+                match first_corner.get(&key(point)).copied() {
+                    Some(other) => {
+                        let a = root(&mut parent, index);
+                        let b = root(&mut parent, other);
+                        if a != b {
+                            parent[a] = b;
+                        }
+                    }
+                    None => {
+                        first_corner.insert(key(point), index);
+                    }
                 }
             }
         }
@@ -9597,6 +9625,7 @@ mod gi_readback_tests {
         };
         let observed = ObservedGeometry {
             triangles: std::sync::Arc::new(vec![triangle]),
+            vertex_indices: std::sync::Arc::new(Vec::new()),
             nodes: std::sync::Arc::new(Vec::new()),
             lightmaps: std::sync::Arc::new(Vec::new()),
             caustic: std::sync::Arc::new(Vec::new()),
@@ -9784,6 +9813,7 @@ mod gi_readback_tests {
         ];
         let observed = ObservedGeometry {
             triangles: std::sync::Arc::new(triangles),
+            vertex_indices: std::sync::Arc::new(Vec::new()),
             nodes: std::sync::Arc::new(Vec::new()),
             lightmaps: std::sync::Arc::new(Vec::new()),
             caustic: std::sync::Arc::new(Vec::new()),
@@ -9827,6 +9857,7 @@ mod gi_readback_tests {
                 [0.5, 0.0, 0.0, 0.0],
                 [0.0, 1.0, 0.0, 0.0],
             ])]),
+            vertex_indices: std::sync::Arc::new(Vec::new()),
             ..observed.clone()
         };
         let mut dim_triangles = (*dim.triangles).clone();
@@ -9871,6 +9902,7 @@ mod gi_readback_tests {
         }
         let observed = ObservedGeometry {
             triangles: std::sync::Arc::new(triangles),
+            vertex_indices: std::sync::Arc::new(Vec::new()),
             nodes: std::sync::Arc::new(Vec::new()),
             lightmaps: std::sync::Arc::new(Vec::new()),
             caustic: std::sync::Arc::new(Vec::new()),
@@ -9953,6 +9985,7 @@ mod gi_readback_tests {
         };
         let observed = |triangles: Vec<ObservedTriangle>| ObservedGeometry {
             triangles: std::sync::Arc::new(triangles),
+            vertex_indices: std::sync::Arc::new(Vec::new()),
             nodes: std::sync::Arc::new(Vec::new()),
             lightmaps: std::sync::Arc::new(Vec::new()),
             caustic: std::sync::Arc::new(Vec::new()),
@@ -9987,5 +10020,77 @@ mod gi_readback_tests {
         let mut centers: Vec<f32> = split.iter().map(|light| light.position[0]).collect();
         centers.sort_by(f32::total_cmp);
         assert!(centers[0] < 0.1 && centers[1] > 0.9, "{centers:?}");
+    }
+
+    #[test]
+    fn emissive_mesh_joins_by_published_vertex_indices() {
+        let material = SyntheticMaterial {
+            base: [0.9, 0.5, 0.2],
+            ..Default::default()
+        };
+        let emit = |points: [[f32; 4]; 3]| ObservedTriangle {
+            p0: points[0],
+            p1: points[1],
+            p2: points[2],
+            normal: [0.0, 0.0, 1.0, -2.0],
+            albedo: [material.base[0], material.base[1], material.base[2], 5.0],
+            uv0: [0.0; 4],
+            uv1: [0.0; 4],
+            uv2: [0.0; 4],
+            corner_normals: [[0.0; 4]; 3],
+        };
+        let observed = |triangles: Vec<ObservedTriangle>, indices: Vec<[u32; 3]>| {
+            ObservedGeometry {
+                triangles: std::sync::Arc::new(triangles),
+                vertex_indices: std::sync::Arc::new(indices),
+                nodes: std::sync::Arc::new(Vec::new()),
+                lightmaps: std::sync::Arc::new(Vec::new()),
+                caustic: std::sync::Arc::new(Vec::new()),
+                page_roots: Vec::new(),
+                page_tri_base: Vec::new(),
+                page_tri_count: Vec::new(),
+                page_resident: Vec::new(),
+                base_page: false,
+                generation: 0,
+                geometry_generation: 1,
+                textures: std::sync::Arc::new(Vec::new()),
+                texture_hash: 0,
+                material_textures: std::sync::Arc::new(Vec::new()),
+                synthetic: std::sync::Arc::new(vec![material]),
+            }
+        };
+        let one_ulp = f32::from_bits(0.5f32.to_bits() + 1);
+        let quad = |x0: f32, x1: f32| {
+            [
+                emit([
+                    [x0, 0.0, 0.0, 0.0],
+                    [x1, 0.0, 0.0, 0.0],
+                    [x1, 1.0, 0.0, 0.0],
+                ]),
+                emit([
+                    [x0, 0.0, 0.0, 0.0],
+                    [x1, 1.0, 0.0, 0.0],
+                    [x0, 1.0, 0.0, 0.0],
+                ]),
+            ]
+        };
+        // Shared ids, 1-ULP-different positions: the table is authoritative.
+        let mut near = quad(0.0, 0.5).to_vec();
+        near.extend(quad(one_ulp, 1.5));
+        let ids = vec![[0, 1, 2], [0, 2, 3], [1, 4, 5], [1, 5, 2]];
+        assert_eq!(
+            derived_observed_lights(&observed(near, ids), &[material], &[]).len(),
+            1,
+            "a shared vertex id must join even when the published corner differs by 1 ULP"
+        );
+        // Identical positions, distinct ids: the table says two props.
+        let mut apart = quad(0.0, 0.5).to_vec();
+        apart.extend(quad(0.5, 1.5));
+        let ids = vec![[0, 1, 2], [0, 2, 3], [6, 4, 5], [6, 5, 7]];
+        assert_eq!(
+            derived_observed_lights(&observed(apart, ids), &[material], &[]).len(),
+            2,
+            "distinct vertex ids must stay two props even at identical positions"
+        );
     }
 }

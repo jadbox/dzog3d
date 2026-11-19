@@ -1329,30 +1329,26 @@ projection, not a free label.
   **Remaining:** fragments are cell quads with a single spin per body, not a
   per-vertex rigid solve; a fragment does not collide with its neighbours.
 
-- **Emissive mesh derivation.** **Landed:** `derived_observed_lights` scans
-  observed synthetic-material triangles with `albedo.w > 0`, joins them by
-  **shared published corners** (bit-identical positions: the triangle set has
-  no index buffer, so a shared corner *is* the section's vertex relation),
-  and derives one light per **(material, region)** at the region's **area
-  centroid** with `radius = sqrt(area/π)`, power `emission × area`, and the
-  same floor, gain, and single-owner proximity rule as a capsule. There is no
-  distance tolerance: a seam of any size stays two props, a shared edge always
-  joins, and the material alone is not a region. The result is cached on
-  `observed.geometry_generation`, not per frame. Tests:
-  `emissive_mesh_derives_the_same_light_as_an_equivalent_capsule` (a 1×1
-  emissive quad and a capsule of equal area produce the same intensity and
-  colour; a below-floor emitter produces none),
-  `emissive_mesh_splits_disjoint_regions_of_one_material` (two 1×1 quads two
-  metres apart, one material, **two lights** at x = −2/+2, each one quad's
-  power), and `emissive_mesh_joins_shared_edges_not_nearby_props` (a quad pair
-  sharing an edge at x = 0.5 gives **one** light; the same pair with a
-  **4×10⁻⁵ m** seam gives **two**). Demo lights stay 16 (the observed lamp
-  spheres are paired with authored lights); `scale32` stays 32 lights;
-  144 renderer / 209 engine tests; `--audit` p95 **16.24 ms** at 720p, `--bot`
-  prov mismatch 0. **Remaining:** the join is exact-corner identity, so a
-  shared edge authored with even a 1-ULP difference is two regions; a true
-  index/topology table would remove that last authoring sensitivity.
-
+- **Emissive mesh derivation.** **Landed with an explicit vertex table:**
+  `ObservedGeometry.vertex_indices` carries one `[u32; 3]` per triangle naming
+  the section's shared corners; `FieldComplex` builds it once from the page
+  geometry, and `derived_observed_lights` joins samples by **those ids**,
+  falling back to exact corners only when a producer publishes positions alone.
+  The material alone is not a region; a light per **(material, region)** sits at
+  the region's area centroid with `radius = sqrt(area/π)`, power
+  `emission × area`, and the capsule floor/gain/owner rule; cached on
+  `geometry_generation`. Tests:
+  `emissive_mesh_joins_by_published_vertex_indices` (shared ids with a **1-ULP**
+  position difference join to one light; identical positions with distinct ids
+  stay two), `emissive_mesh_joins_shared_edges_not_nearby_props` (exact shared
+  edge one light, 4×10⁻⁵ m seam two),
+  `emissive_mesh_splits_disjoint_regions_of_one_material`, and the capsule
+  equivalence / below-floor cases. Demo lights stay 16; `scale32` 32;
+  145 renderer / 209 engine tests; `--audit` p95 **17.89 ms** at 720p, `--bot`
+  prov mismatch 0. **Remaining:** the current table is welded from published
+  corners by exact position, so a producer that itself emits a 1-ULP seam
+  still splits at the table; sections that publish their own indices will
+  remove that last producer-side step.
 - **Breakout trail and ball shadow.** The ball's trail was a row of
   sub-pixel emissive spheres, which rendered as blocky white squares, and the
   emissive trail/ball cast opaque capsule shadows. The trail is now **one
