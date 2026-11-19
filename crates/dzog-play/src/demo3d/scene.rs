@@ -750,6 +750,16 @@ impl Scene {
         self.matter.dent
     }
 
+    /// The wood's section pieces: intact components plus detached debris.
+    pub fn wood_pieces(&self) -> usize {
+        self.matter.pieces(self.wood_material).len()
+    }
+
+    /// The failed wood cells: the fracture's debris area.
+    pub fn wood_debris(&self) -> usize {
+        self.matter.failed_anchors().len()
+    }
+
     /// The one shell projection.
     pub fn cloth(&self) -> &Shell {
         self.projections
@@ -1024,6 +1034,7 @@ impl Scene {
                 let section = self.projectile_at(heavy);
                 let energy = 0.5 * section.coherent_mass() * flying.speed * flying.speed;
                 self.matter.impact(position, energy);
+                release_failed_support(&self.matter, &mut self.projections.support);
                 if heavy {
                     self.cannon_hits += 1;
                 } else {
@@ -1276,15 +1287,7 @@ impl Scene {
         // its dent is a refit of this dynamic range, not a rebuild.
         let mut pieces = cloth_mesh.map(|(pieces, ..)| pieces).unwrap_or_default();
         if self.wood_material != usize::MAX {
-            let triangles = self.matter.mesh(self.wood_material);
-            if !triangles.is_empty() {
-                pieces.push(rheo_dzog_render::field_scene::DynamicPiece {
-                    triangles,
-                    bounds_min: WOOD_MIN,
-                    bounds_max: WOOD_MAX,
-                    generation: self.matter.generation,
-                });
-            }
+            pieces.extend(self.matter.pieces(self.wood_material));
         }
         if !pieces.is_empty() {
             level_frame.field.set_dynamic_pieces(pieces)?;
@@ -1621,43 +1624,160 @@ impl MatterPanel {
         strain
     }
 
-    fn mesh(&self, material_index: usize) -> Vec<rheo_dzog_render::room::ObservedTriangle> {
-        let mut triangles = Vec::with_capacity((self.cols - 1) * (self.rows - 1) * 2);
-        let normal = [0.0, 0.0, -1.0];
+    fn cell_failed(&self, row: usize, column: usize) -> bool {
+        (0..2).any(|dr| {
+            (0..2).any(|dc| self.states[(row + dr) * self.cols + column + dc].failed)
+        })
+    }
+
+    /// Cells partitioned by shared edges: intact regions, and the failed
+    /// regions that became debris. A fracture is this partition, not a flag.
+    fn cell_regions(&self) -> Vec<(Vec<(usize, usize)>, bool)> {
+        let rows = self.rows - 1;
+        let columns = self.cols - 1;
+        let mut visited = vec![false; rows * columns];
+        let mut regions = Vec::new();
+        for row in 0..rows {
+            for column in 0..columns {
+                if visited[row * columns + column] {
+                    continue;
+                }
+                let failed = self.cell_failed(row, column);
+                visited[row * columns + column] = true;
+                let mut cells = Vec::new();
+                let mut stack = vec![(row as isize, column as isize)];
+                while let Some((r, c)) = stack.pop() {
+                    cells.push((r as usize, c as usize));
+                    for (nr, nc) in [(r - 1, c), (r + 1, c), (r, c - 1), (r, c + 1)] {
+                        if nr < 0 || nc < 0 || nr >= rows as isize || nc >= columns as isize {
+                            continue;
+                        }
+                        let (nr, nc) = (nr as usize, nc as usize);
+                        if visited[nr * columns + nc] || self.cell_failed(nr, nc) != failed {
+                            continue;
+                        }
+                        visited[nr * columns + nc] = true;
+                        stack.push((nr as isize, nc as isize));
+                    }
+                }
+                regions.push((cells, failed));
+            }
+        }
+        regions
+    }
+
+    /// One region's triangles, bounds, and UVs. A failed region is released:
+    /// it carries the impact's ejection offset instead of staying in the
+    /// intact surface.
+    fn region_mesh(
+        &self,
+        cells: &[(usize, usize)],
+        failed: bool,
+        material_index: usize,
+    ) -> (
+        Vec<rheo_dzog_render::room::ObservedTriangle>,
+        [f32; 3],
+        [f32; 3],
+    ) {
+        let mut triangles = Vec::with_capacity(cells.len() * 2);
+        let mut min = [f32::INFINITY; 3];
+        let mut max = [f32::NEG_INFINITY; 3];
+        // Front-face spall: the failed cluster leaves the wall toward the room.
+        let offset = if failed { [0.0, -0.18, -0.30] } else { [0.0; 3] };
         let uv = |index: usize| {
             [
                 (self.rest[index][0] - self.min[0]) / (self.max[0] - self.min[0]).max(1.0e-6),
                 (self.rest[index][1] - self.min[1]) / (self.max[1] - self.min[1]).max(1.0e-6),
             ]
         };
-        for row in 0..self.rows - 1 {
-            for column in 0..self.cols - 1 {
-                let a = row * self.cols + column;
-                let b = a + 1;
-                let c = a + self.cols;
-                let d = c + 1;
-                for corners in [[a, c, b], [b, c, d]] {
-                    let p = corners.map(|index| self.positions[index]);
-                    triangles.push(rheo_dzog_render::room::ObservedTriangle {
-                        p0: [p[0][0], p[0][1], p[0][2], 0.0],
-                        p1: [p[1][0], p[1][1], p[1][2], 0.0],
-                        p2: [p[2][0], p[2][1], p[2][2], -1.0],
-                        normal: [normal[0], normal[1], normal[2], -2.0 - material_index as f32],
-                        albedo: [
-                            self.material.albedo[0],
-                            self.material.albedo[1],
-                            self.material.albedo[2],
-                            0.0,
-                        ],
-                        uv0: [0.0, 0.0, uv(corners[0])[0], uv(corners[0])[1]],
-                        uv1: [0.0, 0.0, uv(corners[1])[0], uv(corners[1])[1]],
-                        uv2: [0.0, 0.0, uv(corners[2])[0], uv(corners[2])[1]],
-                        corner_normals: [[0.0; 4]; 3],
-                    });
-                }
+        for &(row, column) in cells {
+            let a = row * self.cols + column;
+            let b = a + 1;
+            let c = a + self.cols;
+            let d = c + 1;
+            for corners in [[a, c, b], [b, c, d]] {
+                let p = corners.map(|index| {
+                    let local = self.positions[index];
+                    let world = [
+                        local[0] + offset[0],
+                        local[1] + offset[1],
+                        local[2] + offset[2],
+                    ];
+                    for axis in 0..3 {
+                        min[axis] = min[axis].min(world[axis]);
+                        max[axis] = max[axis].max(world[axis]);
+                    }
+                    world
+                });
+                triangles.push(rheo_dzog_render::room::ObservedTriangle {
+                    p0: [p[0][0], p[0][1], p[0][2], 0.0],
+                    p1: [p[1][0], p[1][1], p[1][2], 0.0],
+                    p2: [p[2][0], p[2][1], p[2][2], -1.0],
+                    normal: [0.0, 0.0, -1.0, -2.0 - material_index as f32],
+                    albedo: [
+                        self.material.albedo[0],
+                        self.material.albedo[1],
+                        self.material.albedo[2],
+                        0.0,
+                    ],
+                    uv0: [0.0, 0.0, uv(corners[0])[0], uv(corners[0])[1]],
+                    uv1: [0.0, 0.0, uv(corners[1])[0], uv(corners[1])[1]],
+                    uv2: [0.0, 0.0, uv(corners[2])[0], uv(corners[2])[1]],
+                    corner_normals: [[0.0; 4]; 3],
+                });
             }
         }
-        triangles
+        (triangles, min, max)
+    }
+
+    /// The wood's section pieces: one per intact component, one per detached
+    /// debris cluster. Each becomes a `DynamicPiece` and so a group-1
+    /// `SectionInstance`.
+    fn pieces(&self, material_index: usize) -> Vec<rheo_dzog_render::field_scene::DynamicPiece> {
+        self.cell_regions()
+            .into_iter()
+            .filter_map(|(cells, failed)| {
+                let (triangles, bounds_min, bounds_max) =
+                    self.region_mesh(&cells, failed, material_index);
+                if triangles.is_empty() {
+                    return None;
+                }
+                Some(rheo_dzog_render::field_scene::DynamicPiece {
+                    triangles,
+                    bounds_min,
+                    bounds_max,
+                    generation: self.generation,
+                })
+            })
+            .collect()
+    }
+
+    /// The world anchors of failed corners, for releasing the one support.
+    fn failed_anchors(&self) -> Vec<[f32; 3]> {
+        self.states
+            .iter()
+            .zip(&self.rest)
+            .filter_map(|(state, point)| state.failed.then_some(*point))
+            .collect()
+    }
+}
+
+/// The failed wood corners stop being support: the same fracture that releases
+/// the debris opens the hole the next projectile passes through.
+fn release_failed_support(matter: &MatterPanel, support: &mut FieldSupport) {
+    let cell = 0.2;
+    let layer = ((WOOD_MIN[2] - ROOM_MIN[2]) / cell).round() as isize;
+    for anchor in matter.failed_anchors() {
+        let x = ((anchor[0] - ROOM_MIN[0]) / cell).floor() as isize;
+        let y = ((anchor[1] - ROOM_MIN[1]) / cell).floor() as isize;
+        for dx in 0..2 {
+            for dy in 0..2 {
+                support.set_blocked(
+                    [(x + dx).max(0) as usize, (y + dy).max(0) as usize, layer.max(0) as usize],
+                    false,
+                );
+            }
+        }
     }
 }
 
@@ -1843,3 +1963,44 @@ mod matter_tests {
         assert!(first_strain > 0.0 && second_strain > 0.0);
     }
 }
+
+    #[test]
+    fn cannon_fracture_releases_a_piece_and_opens_the_hole() {
+        let mut panel = MatterPanel::new(wood_section(), WOOD_MIN, WOOD_MAX, [12, 10]);
+        // Cannon-scale energy at the centre: the same strain path as the bot.
+        let energy = 2.0e5;
+        let strain = panel.impact(WOOD_CENTER, energy);
+        let state = panel.states.iter().find(|state| state.failed);
+        assert!(
+            state.is_some(),
+            "no wood cell failed at strain {strain} (dent {:.4})",
+            panel.dent
+        );
+        assert!(panel.failed_anchors().len() >= 1);
+        let regions = panel.cell_regions();
+        let debris: Vec<_> = regions.iter().filter(|(_, failed)| *failed).collect();
+        let intact: Vec<_> = regions.iter().filter(|(_, failed)| !*failed).collect();
+        assert_eq!(debris.len(), 1, "one debris cluster expected");
+        assert_eq!(intact.len(), 1, "the intact ring is one piece");
+        // The debris leaves the intact bounds: it is detached, not a hole flag.
+        let pieces = panel.pieces(7);
+        assert_eq!(pieces.len(), 2);
+        assert!(pieces.iter().any(|piece| piece.bounds_min[2] < WOOD_MIN[2] - 0.1));
+        // The hole is real: the support cell under the failed corner is free.
+        let mut support = FieldSupport::new([80, 25, 130], ROOM_MIN, 0.2).unwrap();
+        let layer = ((WOOD_MIN[2] - ROOM_MIN[2]) / 0.2).round() as usize;
+        let anchor = panel.failed_anchors()[0];
+        let x = ((anchor[0] - ROOM_MIN[0]) / 0.2).floor() as usize;
+        let y = ((anchor[1] - ROOM_MIN[1]) / 0.2).floor() as usize;
+        for dx in 0..2 {
+            for dy in 0..2 {
+                support.set_blocked([x + dx, y + dy, layer], true);
+            }
+        }
+        release_failed_support(&panel, &mut support);
+        for dx in 0..2 {
+            for dy in 0..2 {
+                assert!(!support.blocked([(x + dx) as i32, (y + dy) as i32, layer as i32]));
+            }
+        }
+    }

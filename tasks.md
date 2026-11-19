@@ -1269,25 +1269,34 @@ projection, not a free label.
   material-driven tear yields one large piece plus debris, not two large
   falling sheets (the synthetic cut is that fixture).
 
-- **Static matter sections with damage.** **Dent landed:** the wood is no
-  longer a decorative panel; `MatterPanel` (12×10 grid) carries the wood
-  `MaterialSection` and one **`UniaxialState` per cell**. The panel is
-  published as a dynamic piece (same section path as the cloth) and removed
-  from the static panels; the support still blocks the wood cells. A
-  projectile impact computes the energy density in the contacted cell
-  (`sqrt(2E/(Youngs·volume))`), steps the **same `UniaxialState`** the cloth
-  reads, and displaces the cell vertices by `plastic_strain × cell` — a refit
-  of the dynamic range, not a rebuild. Test
-  `wall_dent_accumulates_like_a_cloth_link`: two impact energies accumulate a
-  larger dent, and the cell's plastic strain equals a standalone
-  `UniaxialState` stepped with the same strain. `demo3d --bot` reports
-  **wood hits 2, cannon hits 1, dent 0.0172**, prov mismatch 0; `--audit`
-  reports **sections 6** (the wood + cloth pieces are instances) and
-  p95 16.98 at 720p; `--outdoor` 15.47 ms at 1080p (load 6.4 — not a quiet
-  certification). **Remaining:** the dent is a local 2×2-vertex displacement;
-  there is **no wall fracture or debris** (the support still blocks the cell),
-  so "support cells become debris" is not implemented. The wall does not open
-  a hole.
+- **Static matter sections with damage.** **Dent + fracture landed.** The
+  wood is no longer a decorative panel; `MatterPanel` (12×10 grid) carries the
+  wood `MaterialSection` and one **`UniaxialState` per cell**. The panel is
+  published through the same section path as the cloth and removed from the
+  static panels. A projectile impact computes the energy density in the
+  contacted cell (`sqrt(2E/(Youngs·volume))`), steps the **same
+  `UniaxialState`** the cloth reads, and displaces the cell vertices by
+  `plastic_strain × cell` — a refit of the dynamic range, not a rebuild.
+  **Fracture is the same partition the cloth uses:** cells are grouped by
+  shared edges into intact and failed regions; each region is its own
+  `DynamicPiece` → its own group-1 `SectionInstance` with its own bounds. The
+  failed cluster leaves the wall as a front-face spall, and the support cells
+  under the failed corners are released (`release_failed_support`), so the
+  hole the next projectile sees is the one the fracture opened. Tests
+  `wall_dent_accumulates_like_a_cloth_link` (two impacts accumulate; the cell's
+  plastic strain equals a standalone `UniaxialState`) and
+  `cannon_fracture_releases_a_piece_and_opens_the_hole` (cannon energy fails a
+  cell; regions are one intact ring + one debris cluster → 2 pieces; the
+  support cell under the failed corner is free). Evidence: `demo3d --bot`
+  **wood hits 2, cannon hits 1, dent 0.0172, wood pieces 2, debris 1**, prov
+  mismatch 0; `demo3d --audit` wood pattern **sections 7, pieces 4, dent
+  0.0172**, detached bounds `[-2.68, 1.88, 19.20] .. [-1.95, 2.51, 19.22]`
+  (0.73 × 0.62 m chip off the 19.5 wall), p95 17.46 ms at 720p; `demo3d
+  --wood` records `out/302_demo3d_wood_fracture.mp4` + `out/demo3d_wood.png`,
+  **cannon hits 1, dent 0.0172, pieces 2, debris 1, p95 24.67 ms** at
+  1920×1080 (wall-filling camera, load ~0.9). **Remaining:** the debris is a
+  released static section at its spall offset, not a falling rigid body; the
+  chip is one `UniaxialState` cluster, not a per-fragment simulation.
 
 - **Emissive mesh derivation.** **Landed:** `derived_observed_lights` scans
   observed synthetic-material triangles with `albedo.w > 0`, groups by logical

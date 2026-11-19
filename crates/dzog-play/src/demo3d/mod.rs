@@ -97,6 +97,15 @@ pub fn main() -> ExitCode {
             }
         };
     }
+    if args.iter().any(|arg| arg == "--wood") {
+        return match run_wood() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d wood: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
     if args.iter().any(|arg| arg == "--split") {
         return match run_split() {
             Ok(()) => ExitCode::SUCCESS,
@@ -211,16 +220,22 @@ fn run_audit() -> Result<(), String> {
     let patterns = ["intact", "cloth", "wood"];
     let mut samples = Vec::with_capacity(60);
     let mut dynamic = 0usize;
+    let mut piece_bounds = Vec::new();
     for (index, pattern) in patterns.iter().enumerate() {
         if index == 1 {
             scene.cloth_shot();
-            for _ in 0..44 {
+            // Long enough for the arrow to embed, so the next pattern can
+            // fire (one projectile at a time).
+            for _ in 0..120 {
                 scene.step(1.0 / 120.0)?;
             }
         } else if index == 2 {
+            // The cannon is the wood's fracture probe: the same UniaxialState
+            // as the cloth, stepped by the heavy section's energy.
+            scene.camera.position = [0.0, 1.7, 2.0];
             scene.aim(scene::WOOD_CENTER);
-            scene.shoot();
-            for _ in 0..44 {
+            scene.shoot_heavy();
+            for _ in 0..160 {
                 scene.step(1.0 / 120.0)?;
             }
         }
@@ -236,8 +251,9 @@ fn run_audit() -> Result<(), String> {
             format!("frame audit failed: {}", issues.join("; "))
         })?;
         dynamic = dynamic.max(frame_audit.dynamic_mesh);
+        piece_bounds = frame_audit.dynamic_piece_bounds.clone();
         println!(
-            "audit {pattern}: support {:?} cell {:.4} active {} clock {} dt {:.5} samples {} failed {} | pages {} resident {} stale {} bricks {} charts {} lights {} sections {} materials {} dynamic {} strata {} | provenance {:?}",
+            "audit {pattern}: support {:?} cell {:.4} active {} clock {} dt {:.5} samples {} failed {} | pages {} resident {} stale {} bricks {} charts {} lights {} sections {} materials {} dynamic {} pieces {} strata {} | provenance {:?}",
             projection.support,
             projection.cell,
             projection.active_cells,
@@ -254,6 +270,7 @@ fn run_audit() -> Result<(), String> {
             frame_audit.sections,
             frame_audit.materials,
             frame_audit.dynamic_mesh,
+            frame_audit.dynamic_pieces,
             frame_audit.strata,
             projection
                 .projections
@@ -302,8 +319,20 @@ fn run_audit() -> Result<(), String> {
     timings.sort_by(f64::total_cmp);
     let p95 = timings[((timings.len() - 1) as f64 * 0.95).round() as usize];
     println!(
-        "audit pass: patterns {patterns:?} dynamic mesh {dynamic} frame p95 {p95:.2} ms {width}x{height}"
+        "audit pass: patterns {patterns:?} dynamic mesh {dynamic} wood pieces {} debris {} dent {:.4} frame p95 {p95:.2} ms {width}x{height}",
+        scene.wood_pieces(),
+        scene.wood_debris(),
+        scene.dent(),
     );
+    // The released wood piece carries its own bounds, displaced off the wall.
+    let detached: Vec<_> = piece_bounds
+        .iter()
+        .filter(|(min, _)| min[2] < scene::WOOD_MIN[2] - 0.1)
+        .collect();
+    println!("audit detached pieces: {}", detached.len());
+    for (min, max) in detached {
+        println!("audit detached bounds: {min:?} .. {max:?}");
+    }
     Ok(())
 }
 
@@ -1037,6 +1066,142 @@ fn run_horizon() -> Result<(), String> {
 /// Split-screen synthetic fixture: two views share one simulation active set
 /// and one prepared frame. The two cameras each render a half; no per-view GI,
 /// light, shadow, or transit pass is created.
+/// The cannon's fracture probe: fire the heavy section at the wood, record
+/// the hole and the piece it releases, and measure the product p95.
+fn run_wood() -> Result<(), String> {
+    let mut scene = Scene::new()?;
+    scene.camera.position = [-1.0, 2.4, 16.2];
+    scene.aim(scene::WOOD_CENTER);
+    scene.shoot_heavy();
+    let (device, queue) = headless_device()?;
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    let width = 1280u32;
+    let height = 720u32;
+    let dir = "/tmp/opencode/wood_fracture";
+    let _ = std::fs::remove_dir_all(dir);
+    std::fs::create_dir_all(dir).map_err(|error| format!("frames dir: {error}"))?;
+    let frames = 70u32;
+    let mut last = Vec::new();
+    for index in 0..frames {
+        for _ in 0..2 {
+            scene.step(1.0 / 120.0)?;
+        }
+        let (room, frame) = scene.prepare_room()?;
+        renderer.update_with_frame(&queue, &room, &frame.field)?;
+        let rgba = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+        image::save_buffer(
+            format!("{dir}/frame_{index:04}.png"),
+            &rgba,
+            width,
+            height,
+            image::ColorType::Rgba8,
+        )
+        .map_err(|error| format!("png: {error}"))?;
+        last = rgba;
+    }
+    std::fs::create_dir_all("out").map_err(|error| format!("out dir: {error}"))?;
+    let png = "out/demo3d_wood.png";
+    image::save_buffer(png, &last, width, height, image::ColorType::Rgba8)
+        .map_err(|error| format!("png: {error}"))?;
+    let output = "out/302_demo3d_wood_fracture.mp4";
+    let status = Command::new("ffmpeg")
+        .args([
+            "-y",
+            "-framerate",
+            "24",
+            "-i",
+            &format!("{dir}/frame_%04d.png"),
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=channel_layout=stereo:sample_rate=44100",
+            "-c:v",
+            "libsvtav1",
+            "-preset",
+            "6",
+            "-crf",
+            "28",
+            "-profile:v",
+            "main",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "128k",
+            "-shortest",
+            output,
+        ])
+        .status()
+        .map_err(|error| format!("ffmpeg: {error}"))?;
+    if !status.success() {
+        return Err(format!("ffmpeg exited with {status}"));
+    }
+    // Product p95 at the same 1080p as the cloth gate.
+    let (bench_width, bench_height) = (1920u32, 1080u32);
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("demo3d wood bench"),
+        size: wgpu::Extent3d {
+            width: bench_width,
+            height: bench_height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: renderer.format(),
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    let (room, frame) = scene.prepare_room()?;
+    println!(
+        "demo3d wood sections: {} dynamic pieces",
+        frame
+            .field
+            .dynamic_mesh
+            .as_ref()
+            .map(|mesh| mesh.pieces.len())
+            .unwrap_or(0)
+    );
+    renderer.update_with_frame(&queue, &room, &frame.field)?;
+    for _ in 0..8 {
+        renderer.render(&device, &queue, &view, bench_width, bench_height, &room)?;
+    }
+    device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .map_err(|error| format!("GPU poll failed: {error}"))?;
+    let mut timings = Vec::with_capacity(60);
+    for _ in 0..60 {
+        let start = Instant::now();
+        renderer.render(&device, &queue, &view, bench_width, bench_height, &room)?;
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|error| format!("GPU poll failed: {error}"))?;
+        timings.push(start.elapsed().as_secs_f64() * 1000.0);
+    }
+    timings.sort_by(f64::total_cmp);
+    let p95 = timings[((timings.len() - 1) as f64 * 0.95).round() as usize];
+    println!(
+        "demo3d wood: cannon hits {} dent {:.4} pieces {} debris {} p95 {p95:.2} ms {bench_width}x{bench_height} png {png} mp4 {output}",
+        scene.cannon_hits,
+        scene.dent(),
+        scene.wood_pieces(),
+        scene.wood_debris(),
+    );
+    if scene.cannon_hits == 0 || scene.wood_debris() == 0 {
+        return Err("the cannon did not fracture the wood".into());
+    }
+    Ok(())
+}
+
 fn run_split() -> Result<(), String> {
     let mut scene = Scene::new()?;
     scene.bot_shoot()?;
@@ -1796,13 +1961,15 @@ fn run_bot() -> Result<(), String> {
         return Err(format!("lamps did not flicker: {flicker:.3}"));
     }
     println!(
-        "demo3d bot: cloth hits {} holes {} settle {:.4} wood hits {} cannon hits {} dent {:.4} arrows {} lights {} spheres {} charts {}/{} pyramid {} flicker {:.1} gi {} bounces {} residual {:.4} optics cells {} scatter cells {} local cells {} shadow px {} chroma {} caustic px {} chroma {} metal px {} chroma {} fog px {} chroma {} chart px {} chroma {} chart gi px {} chroma {} albedo px {} chroma {} support {}/{}/{} px {} chroma {} aperture px {} chroma {} gi px {} chroma {} bounce px {} chroma {} conv px {} chroma {} prov px {} stale px {} prov mismatch {} medium t {:.2}/{:.2}/{:.2} png {}",
+        "demo3d bot: cloth hits {} holes {} settle {:.4} wood hits {} cannon hits {} dent {:.4} wood pieces {} debris {} arrows {} lights {} spheres {} charts {}/{} pyramid {} flicker {:.1} gi {} bounces {} residual {:.4} optics cells {} scatter cells {} local cells {} shadow px {} chroma {} caustic px {} chroma {} metal px {} chroma {} fog px {} chroma {} chart px {} chroma {} chart gi px {} chroma {} albedo px {} chroma {} support {}/{}/{} px {} chroma {} aperture px {} chroma {} gi px {} chroma {} bounce px {} chroma {} conv px {} chroma {} prov px {} stale px {} prov mismatch {} medium t {:.2}/{:.2}/{:.2} png {}",
         scene.cloth_hits,
         scene.cloth().failed_links(),
         scene.cloth().max_displacement(2),
         scene.wood_hits,
         scene.cannon_hits,
         scene.dent(),
+        scene.wood_pieces(),
+        scene.wood_debris(),
         scene.stuck_arrows,
         scene.lamps.len() + scene.candles.len() + 1,
         scene.spheres.len(),
