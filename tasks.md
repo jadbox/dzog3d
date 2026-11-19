@@ -168,7 +168,13 @@ implementation stops for a redesign.
   p95 38.13 for 2.07 Mpx. `--pyramid`: 4 phases.
 - Breakout: 16.87 ms capture, `out/breakout_check.png`.
 
-### Final QA verdict (2026-11-18)### Final QA verdict (2026-11-18)### Final QA verdict (2026-11-18)
+### Final QA verdict (accepted 2026-11-19)
+
+**User accepted the remaining named limits and closed the stage on
+2026-11-19.** The ceiling is no longer a limit: it is a passing framed matter
+section. The accepted limits are the ragged 0.82 m tear, rigid fragments,
+terrain LOD, and four shadow slots, each with its price/falsifier in
+`docs/accepted-limits.md`.### Final QA verdict (2026-11-18)### Final QA verdict (2026-11-18)
 
 **Certified as tech demos at 720p/1080p, with the named limits.** The pair
 now has: a passing bot (exit 0), a passing breach (second shot through the
