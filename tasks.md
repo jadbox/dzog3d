@@ -23,11 +23,12 @@ these are folded; each has a measured gate. Review:
    page renders its chart mist with the global haze off: A/B **0.48**, p95
    **11.22** (was 15.4-17.8 on the full-ray march). The gust path is unchanged;
    its margin is item 6.
-2. **Page scope — open.** `chart_gi_page_only` selects charts by the sun bit
-   (`sources & 0x8000_0000`), so source and page membership are one field.
-   Select by the chart's bounds/provenance overlap with the page; the sun bit
-   stays a source. Gate: a sun chart outside the page is excluded, a non-sun
-   chart inside is included; water A/B and p95 hold.
+2. **Page scope — landed.** `chart_in_page` is a support overlap with the page
+   sectors (the room is the first sector); the sun bit is only a source. Unit
+   test `page_scope_is_support_overlap_not_the_sun_bit` covers the pair: a sun
+   chart in the room is excluded, a non-sun chart in the terrace is included.
+   Water A/B **0.50**, p95 **11.38**; renderer 152 tests; `--bot` exit 0,
+   `prov mismatch 0`.
 3. **Aperture — open.** `Occupancy::Aperture(f32)` is consumed by the GI probes
    only; the direct shadow ray still reads binary support. Consume the same
    fraction along the ray. Gate: `--wall` A/B; a 50% cell delivers 0.5; no 1 m

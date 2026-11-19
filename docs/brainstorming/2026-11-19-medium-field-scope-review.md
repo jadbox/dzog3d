@@ -128,7 +128,7 @@ A/B measures.
 | Change | Where | Gate |
 |---|---|---|
 | Medium present if any global/chart/local section has density; march the medium's support bounds, not the full ray; delete the page `scatter` switch | `room.wgsl` `scatter_at`/`atmosphere`, `scene.rs` | **Landed `bf71e57`:** water A/B **0.48**, p95 **11.22** with the haze off; gust path unchanged |
-| Chart page scope by bounds/provenance; the sun bit is only a source | `room.rs` `chart_gi_mask`/`field_source_mask` | Synthetic sun-outside/non-sun-inside pair; water A/B and p95 hold |
+| Chart page scope by bounds/provenance; the sun bit is only a source | `room.rs` `chart_gi_mask`/`field_source_mask` | **Landed:** `chart_in_page` support overlap; synthetic pair test passes; water A/B **0.50**, p95 **11.38** |
 | Direct shadow ray consumes `Aperture(f32)` along the crossed support cells | `room.wgsl` shadow path | `--wall` A/B; no 1 m rectangle; 50% cell gives 0.5 ± tolerance |
 | Body key minted by the section; occurrence stays a fallback | `scene.rs` `matter_mesh`, `room.rs` slot map | Duplicate-key uniqueness test; tear does not move the other body |
 | Terrace is a flattening patch of the heightfield; pool is a section above it | `scene.rs` terrain, `room.rs` support | `--outdoor` relief reads; pool not lifted; water A/B holds |

@@ -1061,6 +1061,19 @@ pub fn build_gi_support_mask(support: &[u8], dims: [usize; 3]) -> Vec<u32> {
     mask
 }
 
+/// A chart belongs to the page when its support overlaps a page sector. The
+/// room is the first sector; the page is the rest (the terrace, the side room).
+/// The sun bit is a source relation, not a membership token. A scene with no
+/// page sector has no page restriction.
+fn chart_in_page(sectors: &[([f32; 3], [f32; 3])], chart: &FieldChart) -> bool {
+    if sectors.len() <= 1 {
+        return true;
+    }
+    sectors.iter().skip(1).any(|(min, max)| {
+        (0..3).all(|axis| chart.min[axis] <= max[axis] && chart.max[axis] >= min[axis])
+    })
+}
+
 /// Select the active chart set by priority. The atlas is a bounded cache; the
 /// evicted charts fall back to the global field.
 pub fn field_chart_order(charts: &[FieldChart]) -> Vec<usize> {
@@ -1104,9 +1117,9 @@ pub struct RoomOptions {
     /// Field-chart cascade depth. `0` uses the global cascade; the waterfall
     /// caps it at 2 for the 16^3 page chart. A scene quality/perf choice.
     pub chart_bounces: u32,
-    /// Solve chart GI only for charts with the sun/page source. The water and
-    /// gust views cut the room chart-GI solve; the scatter source (mist, halos)
-    /// stays on for every chart. Default: solve every chart.
+    /// Solve chart GI only for charts whose support is in the page (the
+    /// sectors beyond the room). The water and gust views cut the room chart
+    /// solve; page charts keep it. The sun bit is only a source.
     pub chart_gi_page_only: bool,
     /// Local GI apertures in world space. A breach is a relation in the one
     /// support; this is its cell-resolution projection for the GI probes. It
@@ -6677,7 +6690,7 @@ impl RoomRenderer {
                 break;
             }
             let chart = &scene.field_charts[index];
-            if !scene.options.chart_gi_page_only || chart.sources & 0x8000_0000 != 0 {
+            if !scene.options.chart_gi_page_only || chart_in_page(&scene.sectors, chart) {
                 chart_gi_mask |= 1u32 << slot;
             }
         }
@@ -6688,9 +6701,9 @@ impl RoomRenderer {
                 break;
             }
             let chart = &scene.field_charts[index];
-            // The page scenes cost-cut the room chart sources; the page chart
-            // (sun bit) carries the terrace mist. The room keeps every source.
-            if scene.options.chart_gi_page_only && chart.sources & 0x8000_0000 == 0 {
+            // The page scenes solve the charts whose support is in the page;
+            // the room keeps every source. The sun bit stays a source.
+            if scene.options.chart_gi_page_only && !chart_in_page(&scene.sectors, chart) {
                 continue;
             }
             let mut h = 1469598103934665603u64;
@@ -9291,6 +9304,36 @@ fn write_vec4(target: &mut [u8], values: [f32; 4]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn page_chart(min: [f32; 3], max: [f32; 3], sources: u32) -> FieldChart {
+        FieldChart {
+            min,
+            max,
+            sources,
+            priority: 1.0,
+            medium_density: 0.0,
+            medium_radius: 1.0,
+            medium_albedo: [1.0; 3],
+            gi_material: ChartMaterial::Record(SyntheticMaterial::default()),
+        }
+    }
+
+    #[test]
+    fn page_scope_is_support_overlap_not_the_sun_bit() {
+        let sectors = vec![
+            ([0.0, 0.0, 0.0], [8.0, 5.0, 24.0]),
+            ([0.0, 0.0, 24.0], [8.0, 5.0, 36.0]),
+        ];
+        let room = page_chart([2.0, 1.0, 10.0], [3.0, 2.0, 11.0], 0);
+        let room_sun = page_chart([2.0, 1.0, 10.0], [3.0, 2.0, 11.0], 0x8000_0000);
+        let terrace = page_chart([4.0, 0.0, 29.0], [7.0, 5.0, 32.0], 0);
+        let terrace_sun = page_chart([4.0, 0.0, 29.0], [7.0, 5.0, 32.0], 0x8000_0000);
+        assert!(!chart_in_page(&sectors, &room));
+        assert!(!chart_in_page(&sectors, &room_sun));
+        assert!(chart_in_page(&sectors, &terrace));
+        assert!(chart_in_page(&sectors, &terrace_sun));
+        assert!(chart_in_page(&sectors[..1], &room));
+    }
 
     #[test]
     fn page_filter_drops_unknown_bricks_only() {
