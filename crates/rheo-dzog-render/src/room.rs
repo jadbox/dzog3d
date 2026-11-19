@@ -2579,6 +2579,7 @@ fn refit_dynamic_nodes(
         };
         nodes[index].min = [min[0], min[1], min[2], 0.0];
         nodes[index].max = [max[0], max[1], max[2], 0.0];
+        }
     }
 }
 
@@ -2714,7 +2715,8 @@ mod dynamic_cap_tests {
             vec![1; 400],
         ] {
             let mut cache = None;
-            let (_, nodes, roots) = dynamic_sections(&mesh(&sizes), &mut cache);
+            let changed = vec![true; sizes.len()];
+            let (_, nodes, roots, _) = dynamic_sections(&mesh(&sizes), &mut cache, &changed);
             assert!(
                 nodes.len() <= MAX_DYNAMIC_NODES,
                 "{} nodes for {} pieces {:?}",
@@ -2737,7 +2739,8 @@ mod dynamic_cap_tests {
         // would otherwise consume the whole range.
         let mut cache = None;
         let sizes = vec![1usize; 200];
-        let (_, nodes, roots) = dynamic_sections(&mesh(&sizes), &mut cache);
+        let changed = vec![true; sizes.len()];
+        let (_, nodes, roots, _) = dynamic_sections(&mesh(&sizes), &mut cache, &changed);
         assert_eq!(roots.len(), 200, "{} roots for 200 pieces", roots.len());
         assert!(nodes.len() <= MAX_DYNAMIC_NODES);
     }
@@ -6317,10 +6320,37 @@ impl RoomRenderer {
             if mesh.generation != self.dynamic_mesh_generation {
                 let triangles: usize = mesh.pieces.iter().map(|piece| piece.triangles.len()).sum();
                 if triangles > 0 {
-                    // One shallow median-split tree per connected piece over
-                    // the fixed dynamic node range; each piece gets a root.
-                    let (ordered, nodes, roots) =
-                        dynamic_sections(mesh, &mut self.dynamic_topology);
+                    // Per-piece validity: a piece whose stable key and content
+                    // generation are unchanged is not rebuilt. The topology is
+                    // reused only when the piece order and counts match, so a
+                    // node refit can skip static pieces.
+                    let mut changed = Vec::with_capacity(mesh.pieces.len());
+                    let mut piece_refits = 0u64;
+                    let mut piece_reused = 0u64;
+                    for piece in &mesh.pieces {
+                        let previous = self.dynamic_piece_generations.get(&piece.key).copied();
+                        let dirty = previous != Some(piece.generation);
+                        changed.push(dirty);
+                        if dirty {
+                            piece_refits += 1;
+                        } else {
+                            piece_reused += 1;
+                        }
+                    }
+                    let (ordered, nodes, roots, topology_reused) =
+                        dynamic_sections(mesh, &mut self.dynamic_topology, &changed);
+                    if topology_reused {
+                        self.dynamic_piece_refits += piece_refits;
+                        self.dynamic_piece_reused += piece_reused;
+                    } else {
+                        // A topology rebuild refits every piece's nodes.
+                        self.dynamic_piece_refits += mesh.pieces.len() as u64;
+                    }
+                    self.dynamic_piece_generations = mesh
+                        .pieces
+                        .iter()
+                        .map(|piece| (piece.key, piece.generation))
+                        .collect();
                     if nodes.len() > MAX_DYNAMIC_NODES {
                         return Err(format!(
                             "dynamic section nodes {} exceed {MAX_DYNAMIC_NODES} for {} pieces",

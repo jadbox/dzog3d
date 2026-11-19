@@ -133,6 +133,15 @@ pub fn main() -> ExitCode {
             }
         };
     }
+    if args.iter().any(|arg| arg == "--sequence") {
+        return match run_sequence() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d sequence: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
     if args.iter().any(|arg| arg == "--wall") {
         return match run_wall() {
             Ok(()) => ExitCode::SUCCESS,
@@ -1388,6 +1397,114 @@ fn run_wood() -> Result<(), String> {
     );
     if scene.cannon_hits == 0 || scene.wood_debris() == 0 {
         return Err("the cannon did not fracture the wood".into());
+    }
+    Ok(())
+}
+
+/// One measured phase: update (refit/upload) and render p95, plus the
+/// cumulative dynamic-refit deltas. The internal frame is the performance
+/// preset for a 2560x1600 panel.
+fn sequence_phase(
+    scene: &mut Scene,
+    renderer: &mut RoomRenderer,
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    width: u32,
+    height: u32,
+    steps: usize,
+    step_scene: bool,
+) -> Result<(f64, f64, u64, u64, u64), String> {
+    let (room, prepared) = scene.prepare_room()?;
+    renderer.update_with_frame(queue, &room, &prepared.field)?;
+    let (_, base) = render_frame(device, queue, renderer, &room, width, height)?;
+    let base_mesh_refits = base.dynamic_mesh_refits;
+    let base_piece_refits = base.dynamic_piece_refits;
+    let base_piece_reused = base.dynamic_piece_reused;
+    let mut updates = Vec::with_capacity(steps);
+    let mut renders = Vec::with_capacity(steps);
+    let mut report = base;
+    for _ in 0..steps {
+        if step_scene {
+            scene.step(1.0 / 120.0)?;
+        }
+        let (room, prepared) = scene.prepare_room()?;
+        let started = Instant::now();
+        renderer.update_with_frame(queue, &room, &prepared.field)?;
+        updates.push(started.elapsed().as_secs_f64() * 1000.0);
+        let started = Instant::now();
+        let (_, current) = render_frame(device, queue, renderer, &room, width, height)?;
+        renders.push(started.elapsed().as_secs_f64() * 1000.0);
+        report = current;
+    }
+    let p95 = |samples: &mut Vec<f64>| {
+        samples.sort_by(f64::total_cmp);
+        samples[((samples.len() - 1) as f64 * 0.95).round() as usize]
+    };
+    Ok((
+        p95(&mut updates),
+        p95(&mut renders),
+        report.dynamic_mesh_refits.wrapping_sub(base_mesh_refits),
+        report
+            .dynamic_piece_refits
+            .wrapping_sub(base_piece_refits),
+        report
+            .dynamic_piece_reused
+            .wrapping_sub(base_piece_reused),
+    ))
+}
+
+/// Idle / ripple / after-shot / settle sequence at the performance preset's
+/// internal frame. The per-piece counters show whether the static wall is
+/// rebuilt while the cloth moves.
+fn run_sequence() -> Result<(), String> {
+    let mut scene = Scene::new()?;
+    scene.set_performance();
+    scene.camera.position = [0.0, 1.7, 2.0];
+    scene.camera.yaw = 0.0;
+    scene.camera.pitch = 0.0;
+    let (device, queue) = headless_device()?;
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    let (width, height) = (1440u32, 900u32);
+    println!("demo3d sequence: internal {width}x{height} for 2560x1600 performance");
+    let idle = sequence_phase(&mut scene, &mut renderer, &device, &queue, width, height, 30, false)?;
+    println!(
+        "  idle: update p95 {:.2} ms render p95 {:.2} ms, mesh refits +{}, pieces +{}/{}",
+        idle.0, idle.1, idle.2, idle.3, idle.4
+    );
+    scene.add_gust();
+    let ripple = sequence_phase(&mut scene, &mut renderer, &device, &queue, width, height, 30, true)?;
+    println!(
+        "  ripple: update p95 {:.2} ms render p95 {:.2} ms, mesh refits +{}, pieces +{}/{}",
+        ripple.0, ripple.1, ripple.2, ripple.3, ripple.4
+    );
+    scene.clear_flow();
+    scene.camera.position = [1.4, 2.1, 10.5];
+    scene.aim([3.4, 2.2, 19.2]);
+    scene.shoot_heavy();
+    let shot = sequence_phase(&mut scene, &mut renderer, &device, &queue, width, height, 60, true)?;
+    println!(
+        "  shot: update p95 {:.2} ms render p95 {:.2} ms, mesh refits +{}, pieces +{}/{}",
+        shot.0, shot.1, shot.2, shot.3, shot.4
+    );
+    let settle = sequence_phase(&mut scene, &mut renderer, &device, &queue, width, height, 120, true)?;
+    let after = sequence_phase(&mut scene, &mut renderer, &device, &queue, width, height, 30, false)?;
+    println!(
+        "  settle: update p95 {:.2} ms render p95 {:.2} ms, mesh refits +{}, pieces +{}/{}",
+        settle.0, settle.1, settle.2, settle.3, settle.4
+    );
+    println!(
+        "  idle after: update p95 {:.2} ms render p95 {:.2} ms, mesh refits +{}, pieces +{}/{}",
+        after.0, after.1, after.2, after.3, after.4
+    );
+    if idle.2 != 0 || after.2 != 0 {
+        return Err("an idle phase refit the dynamic mesh".into());
     }
     Ok(())
 }

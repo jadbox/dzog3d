@@ -638,6 +638,43 @@ fn trace_observed(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
     return hit;
 }
 
+/// A ray that crosses an open portal reaches the page beyond the room shell.
+/// The hit-point aperture test cannot see this when the shell is the terrace
+/// wall; this is the ray relation the same portal record already carries.
+fn ray_aperture(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> bool {
+    let count = u32(camera.field_params.w);
+    if (count <= 1u) {
+        return false;
+    }
+    let n = min(count - 1u, 8u);
+    for (var i = 0u; i < n; i = i + 1u) {
+        let portal = portals[i];
+        let axis = u32(portal.max.w);
+        if (portal.min.w <= 0.0) {
+            continue;
+        }
+        let denom = rd[axis];
+        if (abs(denom) < 1.0e-6) {
+            continue;
+        }
+        let t = (portal.min[axis] - ro[axis]) / denom;
+        if (t <= 1.0e-4 || t >= tmax) {
+            continue;
+        }
+        let p = ro + rd * t;
+        let ta = select(0u, 2u, axis == 0u);
+        let tb = select(1u, 2u, axis == 1u);
+        let open_min = portal.min[ta]
+            + (1.0 - clamp(portal.min.w, 0.0, 1.0))
+                * (portal.max[ta] - portal.min[ta]);
+        if (p[ta] >= open_min && p[ta] <= portal.max[ta]
+            && p[tb] >= portal.min[tb] && p[tb] <= portal.max[tb]) {
+            return true;
+        }
+    }
+    return false;
+}
+
 fn intersected_room(ro: vec3<f32>, rd: vec3<f32>) -> Hit {
     let inv = 1.0 / rd;
     let t0 = (camera.room_min.xyz - ro) * inv;
