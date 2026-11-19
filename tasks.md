@@ -12,6 +12,38 @@ renderer / 6 dzog-play tests; `--bot` and `--breach` (wall + ceiling) exit 0;
 capture matrix and p95 in the archive. One FieldFrame, one FieldSupport, one
 active set, one provenance.
 
+## Immediate (2026-11-19): fold the five double representations
+
+One relation, one record, every consumer projects it. No new features until
+these are folded; each has a measured gate. Review:
+[`2026-11-19-medium-field-scope-review.md`](./docs/brainstorming/2026-11-19-medium-field-scope-review.md).
+
+1. **Medium — landed (`bf71e57`).** Presence, bounds and march step come from
+   the sections: the base scatter when present, else the chart union. The water
+   page renders its chart mist with the global haze off: A/B **0.48**, p95
+   **11.22** (was 15.4-17.8 on the full-ray march). The gust path is unchanged;
+   its margin is item 6.
+2. **Page scope — open.** `chart_gi_page_only` selects charts by the sun bit
+   (`sources & 0x8000_0000`), so source and page membership are one field.
+   Select by the chart's bounds/provenance overlap with the page; the sun bit
+   stays a source. Gate: a sun chart outside the page is excluded, a non-sun
+   chart inside is included; water A/B and p95 hold.
+3. **Aperture — open.** `Occupancy::Aperture(f32)` is consumed by the GI probes
+   only; the direct shadow ray still reads binary support. Consume the same
+   fraction along the ray. Gate: `--wall` A/B; a 50% cell delivers 0.5; no 1 m
+   rectangle.
+4. **Body identity — open.** Slots key on `(key, occurrence)`; the occurrence is
+   an array ordinal. The section should mint the body key (fall vs pool); the
+   occurrence stays a safety net. Gate: duplicate-key uniqueness test; a tear
+   does not move the other body.
+5. **Ground — open.** The terrace floor is a plane and the terrain is a
+   heightfield; the relief starts at z=24 and rises under the pool. Make the
+   terrace a flattening patch of the one heightfield. Gate: `--outdoor` relief;
+   the pool is not lifted; water A/B holds.
+6. **Gust margin — open.** Idle p95 spans **16.24-16.79** (target 16.7). The
+   medium fold is not on its path. The lever is the one structural ray or the
+   room base, not the cloth (3.5 ms, the measured relation).
+
 ## Current position (2026-11-19) — seams closed, budget controller landed
 
 Review: [`2026-11-19-tenure-aperture-review.md`](./docs/brainstorming/2026-11-19-tenure-aperture-review.md).
