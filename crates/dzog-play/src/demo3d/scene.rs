@@ -1600,7 +1600,7 @@ impl Scene {
                 water.material = complex.push_synthetic_material(SyntheticMaterial {
                     base: [0.10, 0.32, 0.38],
                     accent: [0.55, 0.78, 0.88],
-                    kind: 2,
+                    kind: 5,
                     bullseye: 0.0,
                     transmission: 0.85,
                     ior: 1.33,
@@ -1646,12 +1646,14 @@ impl Scene {
                     water.material,
                     &water.fall_frame,
                     &[],
+                    true,
                 ));
                 water_pieces.extend(self.matter_mesh(
                     &water.pool,
                     water.material,
                     &water.pool_frame,
                     &[],
+                    true,
                 ));
             }
         }
@@ -2017,8 +2019,8 @@ struct WoodFall {
     velocity: [f32; 3],
 }
 
-pub const WATER_MIN: [f32; 3] = [4.5, 1.0, 33.0];
-pub const WATER_MAX: [f32; 3] = [7.5, 6.0, 33.0];
+pub const WATER_MIN: [f32; 3] = [5.6, 1.5, 40.0];
+pub const WATER_MAX: [f32; 3] = [6.8, 5.5, 40.0];
 
 /// The scenic water: a hanging sheet and a pool, both matter sections in their
 /// own frames, plus the flow chart that will carry the fall.
@@ -2032,7 +2034,7 @@ struct WaterSection {
 
 impl WaterSection {
     fn new() -> Self {
-        let mut fall = Shell::hanging_rect(water_material(), [24, 24], [3.0, 5.0]);
+        let mut fall = Shell::hanging_rect(water_material(), [16, 24], [1.2, 4.0]);
         for point in fall
             .positions
             .iter_mut()
@@ -2043,16 +2045,16 @@ impl WaterSection {
             point[1] += WATER_MIN[1];
             point[2] += WATER_MIN[2];
         }
-        let mut pool = Shell::slab(water_material(), [24, 16], [6.0, 5.0], 0.05);
+        let mut pool = Shell::slab(water_material(), [24, 16], [5.0, 7.0], 0.05);
         for point in pool
             .positions
             .iter_mut()
             .chain(pool.previous.iter_mut())
             .chain(pool.rest.iter_mut())
         {
-            point[0] += 3.0;
+            point[0] += 3.8;
             point[1] += 0.06;
-            point[2] += 30.0;
+            point[2] += 37.0;
         }
         pool.clamped.fill(true);
         Self {
@@ -2062,15 +2064,15 @@ impl WaterSection {
             fall_frame: MatterFrame {
                 uv_axes: [0, 1],
                 uv_origin: WATER_MIN,
-                uv_extent: [3.0, 5.0],
+                uv_extent: [1.2, 4.0],
                 normal_axis: 2,
                 plane: WATER_MIN[2],
                 push: [0.0, 0.0, 0.2],
             },
             pool_frame: MatterFrame {
                 uv_axes: [0, 2],
-                uv_origin: [3.0, 0.06, 30.0],
-                uv_extent: [6.0, 5.0],
+                uv_origin: [3.8, 0.06, 37.0],
+                uv_extent: [5.0, 7.0],
                 normal_axis: 1,
                 plane: 0.06,
                 push: [0.0, 0.2, 0.0],
@@ -2143,6 +2145,7 @@ impl Scene {
         material_index: usize,
         frame: &MatterFrame,
         falls: &[WoodFall],
+        glass: bool,
     ) -> Vec<rheo_dzog_render::field_scene::DynamicPiece> {
         let extent = [
             (frame.uv_origin[0] - frame.uv_origin[0]).max(1.0e-6),
@@ -2184,7 +2187,7 @@ impl Scene {
                     emitted.push(rheo_dzog_render::room::ObservedTriangle {
                         p0: [p[0][0], p[0][1], p[0][2], 0.0],
                         p1: [p[1][0], p[1][1], p[1][2], 0.0],
-                        p2: [p[2][0], p[2][1], p[2][2], -1.0],
+                        p2: [p[2][0], p[2][1], p[2][2], if glass { -2.0 } else { -1.0 }],
                         normal: [
                             n[0] / length,
                             n[1] / length,
@@ -2221,11 +2224,11 @@ impl Scene {
             .collect()
     }
     fn wood_mesh(&self, material_index: usize) -> Vec<rheo_dzog_render::field_scene::DynamicPiece> {
-        self.matter_mesh(&self.wood, material_index, &WOOD_FRAME, &self.wood_falls)
+        self.matter_mesh(&self.wood, material_index, &WOOD_FRAME, &self.wood_falls, false)
     }
 
     fn ceiling_mesh(&self, material_index: usize) -> Vec<rheo_dzog_render::field_scene::DynamicPiece> {
-        self.matter_mesh(&self.ceiling, material_index, &CEIL_FRAME, &[])
+        self.matter_mesh(&self.ceiling, material_index, &CEIL_FRAME, &[], false)
     }
 
 
