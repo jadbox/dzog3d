@@ -292,9 +292,11 @@ The first pass landed the cheap folds and measured the two risky ones.
   frame projection. Three frame tests pass.
 - **One order** is `SectionProvenance`; its discriminant is its rank, and the
   local labels convert into it. The old discriminant order was wrong.
-- **One source** is stable when the set fits; a truncated set records
-  `source_order` and remaps chart bits. The caustic chart now reads the one
-  `RoomLight` record. The 32-bit/sun cap remains.
+- **One source** is support-overlap membership: a chart's active set is the
+  lights whose support meets its bounds, uploaded as an 8-word (256-light)
+  mask. The shader tests that mask; the authored low mask is only the fallback.
+  The sun moved to `medium2.w`, freeing bit 31. The caustic chart reads the one
+  `RoomLight` record. Three overlap tests and the stable-order/remap tests pass.
 - **One material** is a first cut: `optical_density` separates mass from
   extinction, `SyntheticMaterial::from_section` is the packed projection,
   `MatterFrame.transmission` is gone, and the dielectric path no longer tests
@@ -311,7 +313,7 @@ The first pass landed the cheap folds and measured the two risky ones.
   are unchanged (**4881/0/2319**). Stamping the ceiling moved the breach cell
   **51 → 34**, so it stays on its tenure path until that is understood.
 
-Evidence: engine **224**, renderer **157**; `--bot` exit 0 with `prov mismatch
+Evidence: engine **224**, renderer **160**; `--bot` exit 0 with `prov mismatch
 0`; `--breach` **51**; `--wall` **0.072 / 4,729 px**; breakout bot **12.71 ms**
 (`out/breakout_bot.png`).
 

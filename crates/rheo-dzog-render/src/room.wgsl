@@ -124,13 +124,34 @@ struct Sphere {
 struct FieldChart {
     min: vec4<f32>,      // xyz local min
     max: vec4<f32>,      // xyz local max
-    sources: u32,        // source light bitmask
+    sources: vec4<u32>,  // active light mask bits 0..127
+    sources_hi: vec4<u32>, // active light mask bits 128..255
     priority: f32,
     gi_r: f32,
     gi_g: f32,
     medium: vec4<f32>,   // density, radius, albedo r, albedo g
     medium2: vec4<f32>,  // albedo b, gi albedo b, encoding scale, unused
 };
+
+fn chart_has_source(chart: FieldChart, i: u32) -> bool {
+    let word = i / 32u;
+    let bit = 1u << (i % 32u);
+    if (word < 4u) {
+        let value = select(
+            select(chart.sources.x, chart.sources.y, word == 1u),
+            select(chart.sources.z, chart.sources.w, word == 3u),
+            word >= 2u,
+        );
+        return (value & bit) != 0u;
+    }
+    let high = word - 4u;
+    let value = select(
+        select(chart.sources_hi.x, chart.sources_hi.y, high == 1u),
+        select(chart.sources_hi.z, chart.sources_hi.w, high == 3u),
+        high >= 2u,
+    );
+    return (value & bit) != 0u;
+}
 
 struct Hit {
     valid: bool,
@@ -2820,7 +2841,7 @@ fn field_update(@builtin(global_invocation_id) id: vec3<u32>) {
     var source = vec3<f32>(0.0);
     let light_count = u32(camera.resolution.z);
     for (var i = 0u; i < light_count; i = i + 1u) {
-        if ((chart.sources & (1u << i)) == 0u) {
+        if (!chart_has_source(chart, i)) {
             continue;
         }
         if (portal_visible(p, lights[i].position.xyz) <= 0.5) {
@@ -2830,7 +2851,7 @@ fn field_update(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     // The sky/sun is a source relation for media outside the room's light set.
     // One bit, one term; the chart's edge taper keeps it local.
-    if ((chart.sources & 0x80000000u) != 0u && camera.sky_sun.w > 0.5) {
+    if (chart.medium2.w > 0.5 && camera.sky_sun.w > 0.5) {
         source += camera.sky_sun_color.rgb * camera.sky_sun_color.w
             * SUN_SCATTER_GAIN * albedo * density * SCATTER_PHASE;
     }
@@ -2840,11 +2861,11 @@ fn field_update(@builtin(global_invocation_id) id: vec3<u32>) {
 // Direct GI from a source mask. The global pass uses every light; a local
 // chart uses only its source relation. This is the same transport law, not a
 // second light model.
-fn gi_direct_at(p: vec3<f32>, sources: u32, sky: bool) -> vec3<f32> {
+fn gi_direct_at(p: vec3<f32>, chart_index: i32, sky: bool) -> vec3<f32> {
     var value = vec3<f32>(0.0);
     let light_count = u32(camera.resolution.z);
     for (var i = 0u; i < light_count; i = i + 1u) {
-        if ((sources & (1u << i)) == 0u) {
+        if (chart_index >= 0 && !chart_has_source(field_charts[u32(chart_index)], i)) {
             continue;
         }
         let light = lights[i];
@@ -2864,7 +2885,9 @@ fn gi_direct_at(p: vec3<f32>, sources: u32, sky: bool) -> vec3<f32> {
         let spot = spot_factor(light, p);
         value += light.color.rgb * light.color.w * attenuation * transport * occlusion * spot;
     }
-    if (((sources & 0x80000000u) != 0u || sky) && camera.sky_sun.w > 0.5) {
+    let chart_sun = chart_index >= 0
+        && field_charts[u32(chart_index)].medium2.w > 0.5;
+    if ((chart_sun || sky) && camera.sky_sun.w > 0.5) {
         let sun_dir = normalize(camera.sky_sun.xyz);
         let shadow = trace(p + sun_dir * SURFACE_EPSILON, sun_dir);
         if (!shadow.valid) {
@@ -2883,7 +2906,7 @@ fn gi_update(@builtin(global_invocation_id) id: vec3<u32>) {
     let dims_f = camera.gi_dims.xyz;
     let p = camera.room_min.xyz
         + (vec3<f32>(id) + 0.5) / dims_f * (camera.room_max.xyz - camera.room_min.xyz);
-    let value = gi_direct_at(p, 0xFFFFFFFFu, true);
+    let value = gi_direct_at(p, -1, true);
     textureStore(
         gi_storage,
         id,
@@ -2915,7 +2938,7 @@ fn gi_update_sparse(
     let p = camera.room_min.xyz
         + (vec3<f32>(cell) + 0.5) / camera.gi_dims.xyz
             * (camera.room_max.xyz - camera.room_min.xyz);
-    let value = gi_direct_at(p, 0xFFFFFFFFu, true);
+    let value = gi_direct_at(p, -1, true);
     let atlas = atlas_coord(entry.w, local);
     let encoded = vec4<f32>(
         clamp(value / max(camera.misc.x, 1.0e-6), vec3<f32>(0.0), vec3<f32>(1.0)),
@@ -2954,7 +2977,7 @@ fn field_gi_direct(@builtin(global_invocation_id) id: vec3<u32>) {
         chart,
         vec3<f32>(local) + vec3<f32>(0.5),
     );
-    let value = gi_direct_at(p, chart.sources, false);
+    let value = gi_direct_at(p, i32(slot), false);
     let encoded = vec4<f32>(
         clamp(value / max(camera.misc.x, 1.0e-6), vec3<f32>(0.0), vec3<f32>(1.0)),
         1.0,

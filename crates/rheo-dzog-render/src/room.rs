@@ -1089,6 +1089,28 @@ pub fn field_chart_order(charts: &[FieldChart]) -> Vec<usize> {
     order
 }
 
+/// A chart's active source set by support overlap, not by an authored array
+/// index. The light's support overlaps the chart when its centre, expanded by
+/// its emitting radius, meets the chart bounds. The authored low mask is the
+/// fallback for a chart whose support is a point outside every light radius.
+pub fn chart_source_words(chart: &FieldChart, lights: &[RoomLight]) -> [u32; 8] {
+    let mut words = [0u32; 8];
+    for (index, light) in lights.iter().take(256).enumerate() {
+        let overlaps = (0..3).all(|axis| {
+            light.position[axis] + light.radius >= chart.min[axis]
+                && light.position[axis] - light.radius <= chart.max[axis]
+        });
+        if overlaps {
+            words[index / 32] |= 1u32 << (index % 32);
+        }
+    }
+    if words.iter().all(|word| *word == 0) {
+        // Bit 31 is the authoring sun sentinel, not a light slot.
+        words[0] = chart.sources & 0x7FFF_FFFF;
+    }
+    words
+}
+
 /// Per-frame render quality settings. Kept separate from scene geometry so a
 /// diagnostic control can disable one transport path without rebuilding it.
 #[derive(Clone, Debug, PartialEq)]
@@ -5103,7 +5125,7 @@ impl RoomRenderer {
         });
         let field_charts = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("dzog room field charts"),
-            size: (MAX_FIELD_CHARTS * 80) as u64,
+            size: (MAX_FIELD_CHARTS * 112) as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -6769,14 +6791,19 @@ impl RoomRenderer {
             for value in chart.min.iter().chain(chart.max.iter()) {
                 hash_f32(&mut h, *value);
             }
-            hash_mix(&mut h, chart.sources as u64);
+            let sources = chart_source_words(chart, &active_lights);
+            for word in sources {
+                hash_mix(&mut h, u64::from(word));
+            }
             hash_f32(&mut h, chart.medium_density);
             hash_f32(&mut h, chart.medium_radius);
             for value in chart.medium_albedo {
                 hash_f32(&mut h, value);
             }
             for (light_index, light) in active_lights.iter().enumerate() {
-                if chart.sources & (1u32 << light_index) == 0 {
+                if light_index >= 256
+                    || sources[light_index / 32] & (1u32 << (light_index % 32)) == 0
+                {
                     continue;
                 }
                 for value in light.position.iter().chain(light.color.iter()) {
@@ -7356,10 +7383,10 @@ impl RoomRenderer {
         }
         queue.write_buffer(&self.spheres, 0, &sphere_bytes);
 
-        let mut field_bytes = vec![0u8; MAX_FIELD_CHARTS * 80];
+        let mut field_bytes = vec![0u8; MAX_FIELD_CHARTS * 112];
         for (index, &chart_index) in selected.iter().enumerate() {
             let chart = &scene.field_charts[chart_index];
-            let offset = index * 80;
+            let offset = index * 112;
             write_vec4(
                 &mut field_bytes[offset..offset + 16],
                 [chart.min[0], chart.min[1], chart.min[2], 0.0],
@@ -7368,13 +7395,17 @@ impl RoomRenderer {
                 &mut field_bytes[offset + 16..offset + 32],
                 [chart.max[0], chart.max[1], chart.max[2], 0.0],
             );
-            field_bytes[offset + 32..offset + 36].copy_from_slice(&chart.sources.to_le_bytes());
-            field_bytes[offset + 36..offset + 40].copy_from_slice(&chart.priority.to_le_bytes());
+            let sources = chart_source_words(chart, &active_lights);
+            for word in 0..8 {
+                field_bytes[offset + 32 + word * 4..offset + 36 + word * 4]
+                    .copy_from_slice(&sources[word].to_le_bytes());
+            }
+            field_bytes[offset + 64..offset + 68].copy_from_slice(&chart.priority.to_le_bytes());
             let chart_base = chart.gi_material.base(material_table);
-            field_bytes[offset + 40..offset + 44].copy_from_slice(&chart_base[0].to_le_bytes());
-            field_bytes[offset + 44..offset + 48].copy_from_slice(&chart_base[1].to_le_bytes());
+            field_bytes[offset + 68..offset + 72].copy_from_slice(&chart_base[0].to_le_bytes());
+            field_bytes[offset + 72..offset + 76].copy_from_slice(&chart_base[1].to_le_bytes());
             write_vec4(
-                &mut field_bytes[offset + 48..offset + 64],
+                &mut field_bytes[offset + 80..offset + 96],
                 [
                     chart.medium_density,
                     chart.medium_radius,
@@ -7382,13 +7413,18 @@ impl RoomRenderer {
                     chart.medium_albedo[1],
                 ],
             );
+            let sun = if chart.sources & 0x8000_0000 != 0 {
+                1.0
+            } else {
+                0.0
+            };
             write_vec4(
-                &mut field_bytes[offset + 64..offset + 80],
+                &mut field_bytes[offset + 96..offset + 112],
                 [
                     chart.medium_albedo[2],
                     chart.gi_material.base(material_table)[2],
                     FIELD_SCATTER_SCALE,
-                    0.0,
+                    sun,
                 ],
             );
         }
@@ -9376,6 +9412,64 @@ mod tests {
             medium_albedo: [1.0; 3],
             gi_material: ChartMaterial::Record(SyntheticMaterial::default()),
         }
+    }
+
+    #[test]
+    fn chart_source_words_support_more_than_32_lights() {
+        let chart = page_chart([0.0; 3], [10.0; 3], 0);
+        let lights: Vec<RoomLight> = (0..40)
+            .map(|index| RoomLight {
+                position: [0.5 + index as f32 * 0.1, 0.5, 0.5],
+                radius: 0.05,
+                intensity: 1.0,
+                ..Default::default()
+            })
+            .collect();
+        let words = chart_source_words(&chart, &lights);
+        assert_eq!(words[0], u32::MAX, "lights 0..31 are in word 0");
+        assert_eq!(words[1], 0xFF, "lights 32..39 are in word 1");
+    }
+
+    #[test]
+    fn chart_source_words_follow_support_not_the_array_index() {
+        let chart = page_chart([0.0; 3], [1.0; 3], 0);
+        let inside = RoomLight {
+            position: [0.5, 0.5, 0.5],
+            radius: 0.05,
+            intensity: 1.0,
+            ..Default::default()
+        };
+        let outside = RoomLight {
+            position: [5.0, 5.0, 5.0],
+            radius: 0.05,
+            intensity: 1.0,
+            ..Default::default()
+        };
+        assert_eq!(
+            chart_source_words(&chart, &[inside, outside]),
+            [1, 0, 0, 0, 0, 0, 0, 0]
+        );
+        assert_eq!(
+            chart_source_words(&chart, &[outside, inside]),
+            [2, 0, 0, 0, 0, 0, 0, 0]
+        );
+    }
+
+    #[test]
+    fn chart_source_words_fall_back_to_the_authored_mask_without_overlap() {
+        let chart = page_chart([0.0; 3], [1.0; 3], 0b101);
+        let far = RoomLight {
+            position: [50.0; 3],
+            radius: 0.1,
+            intensity: 1.0,
+            ..Default::default()
+        };
+        assert_eq!(
+            chart_source_words(&chart, &[far]),
+            [0b101, 0, 0, 0, 0, 0, 0, 0]
+        );
+        let sun = page_chart([0.0; 3], [1.0; 3], 0x8000_0000);
+        assert_eq!(chart_source_words(&sun, &[]), [0; 8]);
     }
 
     #[test]

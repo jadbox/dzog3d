@@ -52,9 +52,10 @@ Begin only after the six gates above are measured. Each fold is one relation,
 and every consumer projects it; the gate is in the review.
 
 **Implementation note (2026-11-19).** The first pass is in. Engine 224 /
-renderer 157 tests green; `--bot` exit 0, `prov mismatch 0`; `--breach` and
-`--wall` exit 0 (A/B **0.072**, 4,729 px > 3); breakout bot `score 3/50`, p95
-**12.71 ms**, capture `out/breakout_bot.png`.
+renderer 160 tests green; `--bot` exit 0, `prov mismatch 0`; `--breach` ceiling
+**51**; `--wall` A/B **0.072**, **4,729 px > 3**; `--waterfall` p95 **10.99 ms**,
+A/B **1.33**; breakout bot `score 3/50`, p95 **13.21 ms**, capture
+`out/breakout_bot.png`.
 
 1. **One frame — landed.** `rheo-algebra::FieldFrame` is the one frame;
    `rheo-dzog-render::pages` re-exports it, and page rebase is a frame
@@ -63,13 +64,15 @@ renderer 157 tests green; `--bot` exit 0, `prov mismatch 0`; `--breach` and
 2. **One provenance order — landed (critical fix).** `SectionProvenance`
    discriminants now equal `rank`; `Light`/`Medium`/`Dynamic`/`Shadow` labels
    convert into it. Test: `provenance_discriminant_is_evidence_rank`.
-3. **One source stream — partial.** No reorder when the set fits
-   (`light_order_is_stable_when_the_set_fits`); a truncated set records
-   `source_order` and `remap_chart_sources` projects the authored bits
-   (`chart_sources_remap_through_the_active_order`); `CausticLight` is deleted
-   and the caustic chart reads `RoomLight`. Still open: bit 31 is the sun, the
-   chart mask is 32 bits, and the authored source is still an index. Gate
-   40+ sources remains.
+3. **One source stream — support-overlap landed.** A chart's source set is
+   computed from support overlap (`chart_source_words`), uploaded as an 8-word
+   (256-light) mask; the shader tests that mask, not an authored index. The
+   sun moved to `medium2.w`; bit 31 is free for a light. Tests:
+   `chart_source_words_support_more_than_32_lights`,
+   `chart_source_words_follow_support_not_the_array_index`,
+   `chart_source_words_fall_back_to_the_authored_mask_without_overlap`;
+   stable order/remap tests stay green. The authored low mask remains a
+   fallback; `CausticLight` is deleted and the caustic chart reads `RoomLight`.
 4. **One material record — first cut landed.** `MaterialSection` gains
    `optical_density` (water 1.0, not mass 1000); `SyntheticMaterial::from_section`
    derives the packed optics; `MatterFrame.transmission` is deleted; the
