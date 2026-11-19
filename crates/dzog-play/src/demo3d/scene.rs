@@ -36,6 +36,10 @@ pub const CLOTH_GRID: [usize; 2] = [48, 42];
 pub const WOOD_MIN: [f32; 3] = [-4.5, 1.0, 19.5];
 pub const WOOD_MAX: [f32; 3] = [-0.5, 3.8, 19.5];
 pub const WOOD_CENTER: [f32; 3] = [-2.5, 2.4, 19.5];
+
+/// A ceiling matter patch: the same slab as the wall, framed in XZ.
+pub const CEIL_MIN: [f32; 3] = [-4.0, 5.0, 14.0];
+pub const CEIL_MAX: [f32; 3] = [0.0, 5.0, 16.4];
 pub const ARROW_SPEED: f32 = 26.0;
 /// The heavy alt-fire section: more coherent mass, lower speed.
 pub const CANNON_SPEED: f32 = 17.0;
@@ -1850,6 +1854,26 @@ fn wood_shell() -> Shell {
     wood
 }
 
+/// The ceiling is the wood's slab in a rotated frame: positions are mapped
+/// from the slab's local XY into world XZ, and the same `breach`/contact
+/// relation reads them. No ceiling type.
+fn ceiling_shell() -> Shell {
+    let mut ceiling = Shell::slab(wood_section(), [24, 16], [4.0, 2.4], 0.12);
+    for point in ceiling
+        .positions
+        .iter_mut()
+        .chain(ceiling.previous.iter_mut())
+        .chain(ceiling.rest.iter_mut())
+    {
+        let (u, v) = (point[0], point[1]);
+        point[0] = CEIL_MIN[0] + u;
+        point[1] = CEIL_MIN[1];
+        point[2] = CEIL_MIN[2] + v;
+    }
+    ceiling.clamped.fill(true);
+    ceiling
+}
+
 impl Scene {
     /// The wood's section pieces: one `DynamicPiece` per intact component,
     /// with the target's UV frame and the one synthetic material.
@@ -2270,5 +2294,33 @@ mod matter_tests {
                 assert!(separated, "pieces {left}/{right} overlap");
             }
         }
+    }
+
+    #[test]
+    fn the_ceiling_is_the_same_slab_in_a_rotated_frame() {
+        let mut ceiling = ceiling_shell();
+        assert!(
+            ceiling
+                .positions
+                .iter()
+                .all(|point| (point[1] - CEIL_MIN[1]).abs() < 1.0e-6
+                    && point[0] >= CEIL_MIN[0] - 1.0e-5
+                    && point[0] <= CEIL_MAX[0] + 1.0e-5
+                    && point[2] >= CEIL_MIN[2] - 1.0e-5
+                    && point[2] <= CEIL_MAX[2] + 1.0e-5),
+            "the ceiling is not framed in XZ"
+        );
+        let failed = ceiling.breach(
+            [CEIL_MIN[0] + 2.0, 4.8, CEIL_MIN[2] + 1.2],
+            [CEIL_MIN[0] + 2.0, 5.2, CEIL_MIN[2] + 1.2],
+            0.3,
+            [0.0, 0.6, 0.0],
+        );
+        assert!(failed > 0, "the ceiling breach cleared no sample");
+        assert!(
+            ceiling.positions.iter().any(|point| point[1] > CEIL_MAX[1] + 0.5),
+            "no breached sample left the ceiling plane"
+        );
+        assert!(!ceiling.piece_tris().is_empty(), "the ceiling published no face");
     }
 }

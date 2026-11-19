@@ -124,6 +124,14 @@ of the stage, not a side note.
 
 **Decision: implement the ceiling now as a *framed matter section*, not as a
 "ceiling" type; the wall breach is the first frame, the ceiling the second.**
+**Progress:** `ceiling_shell()` is the same slab rotated into XZ
+(`CEIL_MIN/MAX`), and `Shell::breach` now takes a **push direction** in the
+frame (the old hardcoded +z was the first falsifier; the ceiling caught it).
+Test `the_ceiling_is_the_same_slab_in_a_rotated_frame` passes: framed bounds,
+breach clears samples and moves them along +y, and the ceiling publishes a
+face. Still to wire: scene field/material publication, the projectile's
+ceiling-crossing contact, and the `--breach` ceiling shot. 6 dzog-play tests,
+`--breach` and `--bot` exit 0.
 The wall and ceiling are the same `Shell::slab` + `Shell::breach` +
 `contact_capsule` relation with a different frame (origin + orientation). If
 the ceiling needs a new branch beyond that frame, the design has failed and the

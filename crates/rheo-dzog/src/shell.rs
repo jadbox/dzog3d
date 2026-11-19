@@ -379,7 +379,7 @@ impl Shell {
     /// projectile's body, not only the failed-link disc: the crossed samples
     /// are pushed behind the boundary and every incident link fails, so a
     /// second projectile sees an open path.
-    pub fn breach(&mut self, a: [f32; 3], b: [f32; 3], radius: f32) -> usize {
+    pub fn breach(&mut self, a: [f32; 3], b: [f32; 3], radius: f32, push: [f32; 3]) -> usize {
         let mut crossed = vec![false; self.positions.len()];
         let mut cleared = 0usize;
         for index in 0..self.positions.len() {
@@ -392,8 +392,10 @@ impl Shell {
                 crossed[index] = true;
                 cleared += 1;
                 self.clamped[index] = false;
-                self.positions[index][2] += 0.6;
-                self.previous[index][2] += 0.6;
+                for axis in 0..3 {
+                    self.positions[index][axis] += push[axis];
+                    self.previous[index][axis] += push[axis];
+                }
             }
         }
         for link in &mut self.links {
