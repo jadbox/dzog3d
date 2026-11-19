@@ -52,7 +52,7 @@ and every consumer projects it; the gate is in the review.
 
 **Implementation note (2026-11-19).** Engine 231 / renderer 166 / 7 dzog-play tests green;
 `--bot` exit 0, `prov mismatch 0`; `--breach` ceiling **51**; `--wall` support A/B
-**14.196**, **245,384 px > 3**; `--waterfall` p95 **10.37 ms**, A/B **4.83**;
+**14.196**, **245,384 px > 3**; `--waterfall` p95 **10.80 ms**, A/B **4.83**;
 `--water-close` p95 **9.49 ms**, A/B **21.39**, caustic **106,769 px**,
 form **108,289 px**, normal **3,737 px**; `--mist` A/B **4.337**, p95 on **15.58** / off **15.17 ms** at full
 quality with chart GI on; breakout bot `score 3/50`, p95 **13.13 ms**, capture
