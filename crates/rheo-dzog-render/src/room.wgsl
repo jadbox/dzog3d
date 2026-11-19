@@ -305,6 +305,9 @@ const GI_DISPLAY_GAIN: f32 = 0.16;
 /// Presentation gain on the normalized crease: the fold's form is the
 /// measurement, the tilt is how strongly the image shows it.
 const CREASE_GAIN: f32 = 0.5;
+/// Presentation gain and tint for the terrain's dust form.
+const DUST_GAIN: f32 = 0.35;
+const DUST_TINT: vec3<f32> = vec3<f32>(0.62, 0.56, 0.44);
 const DIRECT_GAIN: f32 = 1.0;
 const DIELECTRIC_F0: f32 = 0.04;
 // Near the focal plane the ideal ball-lens gain diverges; the finite light
@@ -841,6 +844,29 @@ fn terrain_normal(p: vec3<f32>) -> vec3<f32> {
     let hx = terrain_height(p.xz + vec2<f32>(e, 0.0));
     let hz = terrain_height(p.xz + vec2<f32>(0.0, e));
     return normalize(vec3<f32>(-(hx - h0) / e, 1.0, -(hz - h0) / e));
+}
+
+/// The support/terrain height form, projected as dust in the concave cells.
+/// The relation is height above the terrain datum, so scaling the relief leaves
+/// the curvature unchanged; a flat support has no dust.
+fn terrain_concavity(p: vec2<f32>) -> f32 {
+    if (camera.terrain_params.z < 0.5) {
+        return 0.0;
+    }
+    let extent = camera.terrain_max.xz - camera.terrain_min.xz;
+    let dims = max(camera.terrain_params.xy, vec2<f32>(2.0));
+    let e = max(max(extent.x / dims.x, extent.y / dims.y), 0.25);
+    let h = terrain_height(p);
+    let value = h - camera.terrain_min.y;
+    let lap = (terrain_height(p + vec2<f32>(e, 0.0))
+            + terrain_height(p - vec2<f32>(e, 0.0))
+            - 2.0 * h) / (e * e)
+        + (terrain_height(p + vec2<f32>(0.0, e))
+            + terrain_height(p - vec2<f32>(0.0, e))
+            - 2.0 * h) / (e * e);
+    let curvature = -lap / max(abs(value), 1.0e-4);
+    let concavity = max(-curvature, 0.0);
+    return concavity / (1.0 + concavity);
 }
 
 fn trace_terrain(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
@@ -2307,7 +2333,11 @@ fn surface_split(hit: Hit, rd: vec3<f32>) -> Shade {
             albedo = brick_color(hit.p, normal);
         }
     } else if (hit.kind == 8u) {
-        let albedo = terrain_color(hit.p, normal);
+        var albedo = terrain_color(hit.p, normal);
+        if (camera.terrain_albedo.w > 0.5) {
+            let dust = terrain_concavity(hit.p.xz);
+            albedo = mix(albedo, DUST_TINT, DUST_GAIN * dust);
+        }
         let sun_dir = normalize(camera.sky_sun.xyz);
         let ndotl = max(dot(normal, sun_dir), 0.0);
         let sun = camera.sky_sun_color.rgb * camera.sky_sun_color.w * ndotl;

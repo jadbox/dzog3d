@@ -1163,6 +1163,9 @@ pub struct RoomOptions {
     /// support; this is its cell-resolution projection for the GI probes. It
     /// is not a sector portal and does not change the observed room.
     pub apertures: Vec<([f32; 3], [f32; 3])>,
+    /// Project the terrain height form onto the terrain albedo: dust settles
+    /// in the concave cells. Off for the A/B; the form is not a pass.
+    pub terrain_dust: bool,
 }
 
 impl Default for RoomOptions {
@@ -1184,6 +1187,7 @@ impl Default for RoomOptions {
             chart_bounces: 0,
             chart_gi_page_only: false,
             apertures: Vec::new(),
+            terrain_dust: true,
         }
     }
 }
@@ -8706,7 +8710,12 @@ impl RoomRenderer {
             );
             write_vec4(
                 &mut bytes[560..576],
-                [far.albedo[0], far.albedo[1], far.albedo[2], 0.0],
+                [
+                    far.albedo[0],
+                    far.albedo[1],
+                    far.albedo[2],
+                    if scene.options.terrain_dust { 1.0 } else { 0.0 },
+                ],
             );
             if let Some(near) = &terrain.near {
                 write_vec4(
@@ -9532,6 +9541,27 @@ mod tests {
             medium_form: true,
             gi_albedo: [0.5; 3],
         }
+    }
+
+    #[test]
+    fn terrain_height_form_is_scale_invariant() {
+        let at = [0.3, 0.0, 0.4];
+        let cell = 0.25;
+        // Height above the datum: the relation the dust projection measures.
+        let relief = |scale: f32| {
+            move |p: [f32; 3]| {
+                let dx = p[0] - 0.3;
+                let dz = p[2] - 0.4;
+                scale * (-(dx * dx + dz * dz) * 2.0).exp()
+            }
+        };
+        let a = rheo_dzog::form::sample_at(at, [cell, 0.0, cell], 1.0e-6, relief(0.5));
+        let b = rheo_dzog::form::sample_at(at, [cell, 0.0, cell], 1.0e-6, relief(1.0));
+        assert!((a.curvature - b.curvature).abs() < 1.0e-4);
+        assert!((a.focus() - b.focus()).abs() < 1.0e-5);
+        assert!(a.curvature.abs() > 1.0e-3, "the support is flat");
+        let flat = rheo_dzog::form::sample_at(at, [cell, 0.0, cell], 1.0e-6, |_| 0.0);
+        assert!(flat.curvature.abs() < 1.0e-6);
     }
 
     #[test]

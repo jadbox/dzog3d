@@ -3176,6 +3176,21 @@ fn run_outdoor() -> Result<(), String> {
     let rgba = render_image(&device, &queue, &mut renderer, &room, width, height)?;
     let page_bits = read_provenance(&device, &queue, &renderer, width, height)?;
     let page_counts = page_pixel_counts(&page_bits);
+    // The terrain form A/B: the same heightfield, the dust projection off.
+    let mut no_dust = room.clone();
+    no_dust.options.terrain_dust = false;
+    renderer.update_with_frame(&queue, &no_dust, &frame.field)?;
+    let no_dust_rgba = render_image(&device, &queue, &mut renderer, &no_dust, width, height)?;
+    image::save_buffer(
+        "out/demo3d_outdoor_nodust.png",
+        &no_dust_rgba,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+    let (dust_px, dust_chroma) = optical_difference(&rgba, &no_dust_rgba);
+    renderer.update_with_frame(&queue, &room, &frame.field)?;
     // The frame's medium section must be the authority: removing the scene's
     // optics copy must not change the image.
     let mut frame_only = room.clone();
@@ -3290,7 +3305,7 @@ fn run_outdoor() -> Result<(), String> {
     let p95 = samples[((samples.len() - 1) as f64 * 0.95).round() as usize];
     let door_page = scene.page_provenance(door_key);
     println!(
-        "demo3d outdoor: {} sky A/B {changed} px door A/B {door_changed} px support {}/{}/{} bricks {}/{} dropped {} pages {resident_before} resident {pending_pages} pending(Unknown) latency {} {} stale door {door_page:?} page px resident/stale/unknown/base/outside {}/{}/{}/{}/{} medium {} pages {} materials {} materials_dropped {} materials_resident {} materials_evicted {} lights {} dynamic {} {:?} capsule_uploads {} sections {}/{} dropped {} frame_ab {medium_changed} px medium_effect {medium_effect} px closed {}/{}/{}/{}/{} 1080p p95 {p95:.2} ms png out/demo3d_outdoor.png",
+        "demo3d outdoor: {} sky A/B {changed} px door A/B {door_changed} px support {}/{}/{} bricks {}/{} dropped {} pages {resident_before} resident {pending_pages} pending(Unknown) latency {} {} stale door {door_page:?} page px resident/stale/unknown/base/outside {}/{}/{}/{}/{} medium {} pages {} materials {} materials_dropped {} materials_resident {} materials_evicted {} lights {} dynamic {} {:?} capsule_uploads {} sections {}/{} dropped {} frame_ab {medium_changed} px medium_effect {medium_effect} px closed {}/{}/{}/{}/{} dust {dust_px} px chroma {dust_chroma} 1080p p95 {p95:.2} ms png out/demo3d_outdoor.png",
         "streamed",
         renderer.gi_support_counts()[0],
         renderer.gi_support_counts()[1],

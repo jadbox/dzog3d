@@ -2236,8 +2236,10 @@ FieldProcess
 projections: GPE probe/guidance, caustic focus (`RefractiveChart::form_focus`),
 water normal (`normal_form`), cloth strain (`Shell::strain_form`), and crack
 path (`Shell::damage_form` biases link fracture energy during propagation),
-and medium/plume (`FieldChart.medium_form` shapes the scatter source).
-Dust/wetness remains open; it needs the F2 memory relation, not a new pass.
+medium/plume (`FieldChart.medium_form` shapes the scatter source), and dust
+(`terrain_dust` settles the height form in concave cells). F1 is closed for
+the memory-free relations; wetness darkening is the F2 memory projection, not
+a new pass.
 
 Order: F0 and F1 first. They are cheap and measurable. F2 is the larger
 lifelike step; F3 and F4 follow once a measured consumer exists. F5 is the
