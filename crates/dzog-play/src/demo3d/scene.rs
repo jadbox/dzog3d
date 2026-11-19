@@ -795,11 +795,12 @@ impl Scene {
             if self.wood_falls.iter().any(|fall| fall.key == key) {
                 continue;
             }
-            let (min, _) = self.wood.piece_bounds(component);
+            let (min, max) = self.wood.piece_bounds(component);
             // The spall leaves the wall toward the room.
             self.wood_falls.push(WoodFall {
                 key,
                 min,
+                max,
                 offset: [0.0, -0.05, -0.25],
                 velocity: [0.0; 3],
             });
@@ -874,6 +875,64 @@ impl Scene {
             if low < room_floor {
                 fall.offset[1] += room_floor - low;
                 fall.velocity[1] = 0.0;
+            }
+        }
+        // Two released components may not occupy the same volume: the same
+        // rigid-offset relation separates them along the shallowest axis.
+        let mut shifts = vec![[0.0f32; 3]; self.wood_falls.len()];
+        for left in 0..self.wood_falls.len() {
+            let a_min = [
+                self.wood_falls[left].min[0] + self.wood_falls[left].offset[0],
+                self.wood_falls[left].min[1] + self.wood_falls[left].offset[1],
+                self.wood_falls[left].min[2] + self.wood_falls[left].offset[2],
+            ];
+            let a_max = [
+                self.wood_falls[left].max[0] + self.wood_falls[left].offset[0],
+                self.wood_falls[left].max[1] + self.wood_falls[left].offset[1],
+                self.wood_falls[left].max[2] + self.wood_falls[left].offset[2],
+            ];
+            for right in left + 1..self.wood_falls.len() {
+                let b_min = [
+                    self.wood_falls[right].min[0] + self.wood_falls[right].offset[0],
+                    self.wood_falls[right].min[1] + self.wood_falls[right].offset[1],
+                    self.wood_falls[right].min[2] + self.wood_falls[right].offset[2],
+                ];
+                let b_max = [
+                    self.wood_falls[right].max[0] + self.wood_falls[right].offset[0],
+                    self.wood_falls[right].max[1] + self.wood_falls[right].offset[1],
+                    self.wood_falls[right].max[2] + self.wood_falls[right].offset[2],
+                ];
+                let mut axis = 0usize;
+                let mut shallow = f32::INFINITY;
+                let mut separated = false;
+                for a in 0..3 {
+                    let overlap =
+                        (a_max[a] - b_min[a]).min(b_max[a] - a_min[a]);
+                    if overlap <= 1.0e-4 {
+                        separated = true;
+                        break;
+                    }
+                    if overlap < shallow {
+                        shallow = overlap;
+                        axis = a;
+                    }
+                }
+                if separated {
+                    continue;
+                }
+                let push = shallow * 0.5 + 1.0e-4;
+                if a_min[axis] + a_max[axis] <= b_min[axis] + b_max[axis] {
+                    shifts[left][axis] -= push;
+                    shifts[right][axis] += push;
+                } else {
+                    shifts[left][axis] += push;
+                    shifts[right][axis] -= push;
+                }
+            }
+        }
+        for (fall, shift) in self.wood_falls.iter_mut().zip(shifts) {
+            for axis in 0..3 {
+                fall.offset[axis] += shift[axis];
             }
         }
     }
@@ -1779,6 +1838,7 @@ fn wood_section() -> MaterialSection {
 struct WoodFall {
     key: usize,
     min: [f32; 3],
+    max: [f32; 3],
     offset: [f32; 3],
     velocity: [f32; 3],
 }
@@ -2153,5 +2213,29 @@ mod matter_tests {
             min[1] < 0.4,
             "the fragment did not reach the floor: {min:?}"
         );
+    }
+
+    #[test]
+    fn released_fragments_do_not_overlap() {
+        let mut scene = Scene::new().expect("scene");
+        scene.bot_shoot().expect("bot");
+        scene.prepare_room().expect("frame");
+        let pieces: Vec<_> = scene
+            .wood_mesh(scene.wood_material)
+            .into_iter()
+            .filter(|piece| piece.bounds_min[2] < WOOD_MIN[2] - 0.1)
+            .collect();
+        assert!(pieces.len() > 1, "fewer than two released pieces");
+        for left in 0..pieces.len() {
+            for right in left + 1..pieces.len() {
+                let a = &pieces[left];
+                let b = &pieces[right];
+                let separated = (0..3).any(|axis| {
+                    a.bounds_max[axis] <= b.bounds_min[axis] + 1.0e-3
+                        || b.bounds_max[axis] <= a.bounds_min[axis] + 1.0e-3
+                });
+                assert!(separated, "pieces {left}/{right} overlap");
+            }
+        }
     }
 }
