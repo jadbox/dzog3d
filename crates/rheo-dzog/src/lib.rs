@@ -24,6 +24,7 @@ pub mod corpus;
 pub mod coupling;
 pub mod destruction;
 pub mod equations;
+pub mod form;
 pub mod event;
 pub mod field;
 pub mod fit;

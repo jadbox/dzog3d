@@ -2180,3 +2180,100 @@ and is recorded as a projection with its own gate.
 - No per-cell Clifford/quantum runtime; the groupoid is composition, the
   soliton is a named pattern.
 - No status without a ledger and a measured gate.
+
+---
+
+## 15. Next major milestone: form, memory, and harmony (2026-11-19)
+
+**Status:** design milestone. It does not add a new runtime ontology. The
+review is
+[`2026-11-19-hiley-presearch-harmony.md`](./brainstorming/2026-11-19-hiley-presearch-harmony.md);
+the task ladder is in [`tasks.md`](../tasks.md).
+
+Hiley's pre-space is a discipline, not a rendering feature: relations before
+geometry, idempotents before objects, form before magnitude, and one process
+before many clocks. The engine already has one frame, one support, one active
+set, one provenance, and one clock. The next milestone makes those commitments
+produce a lifelike image.
+
+### 15.1 The milestone contract
+
+```text
+FieldProcess
+  frame/support/material/source/transport/active/views/provenance/clock  (existing)
+  form        one normalized projection of the relation a consumer already has
+  memory      sparse residuals on the one support; material relaxation spectra
+  transitions EventGroupoid: partial, associative, provenance-labelled
+```
+
+- **Form is not a pass.** The form operator reads the relation the consumer
+  already holds: support concavity, boundary curvature, strain, vorticity,
+  damage gradient, or medium density. It is normalized; display gain is
+  presentation.
+- **Memory is not a second world.** A section stores only residuals in the
+  active set. The material record supplies the relaxation spectrum; the one
+  clock advances them; quiet cells decay analytically. Wake starts from the
+  decayed state.
+- **Transitions are not scripts.** Contact, impulse, dent, tear, fracture,
+  light, portal, spawn, and phase compose by the existing event groupoid. The
+  renderer reads the current explicate slice; the diagnostic reads the ledger.
+- **Space and time are one.** Pages, charts, and portals are sections and
+  overlaps; a view is a projection. No second frame, clock, support, or active
+  set.
+
+### 15.2 The five workstreams
+
+| # | Workstream | Relation | Gate |
+|---|---|---|---|
+| F0 | Idempotent projection audit | active set, residency, chart weights, support projection, provenance join | `select(select(S)) = select(S)`; overlap order/priority independent; weights sum to one |
+| F1 | One form operator | normalized curvature/gradient of support, boundary, strain, vorticity, damage, medium | amplitude x2 leaves form and `form_gain` unchanged; null controls lose the gain; no new pass |
+| F2 | Enfolded relaxation memory | sparse damage/heat/wetness/fuel/stress residuals + material relaxation spectra | rest decays to tolerance; wake from the decayed state; wet/heat/fuel A/B; p95 inside active budget |
+| F3 | Coherence regimes | one `kappa` blends wave/rigid/shell/plume for the same pattern | three impacts from one material record; no new type or per-game branch |
+| F4 | Transition ledger | `EventGroupoid` wired into demo/diagnostic/renderer provenance | associative composition; no cross-source transition; shoot -> impact -> light -> fracture reported |
+| F5 | Space-time harmony audit | one frame/clock/support/active set; views as projections; page/chart/portal overlaps | camera fly-through and transitions with no second frame/clock; `Stale`/`Unknown` honest |
+
+Order: F0 and F1 first. They are cheap and measurable. F2 is the larger
+lifelike step; F3 and F4 follow once a measured consumer exists. F5 is the
+standing audit, not a new subsystem.
+
+### 15.3 What this buys visually
+
+- A caustic is the form of a boundary and source, not a gain or a LUT.
+- A cloth crease follows strain and catches light; a tear follows failed
+  support and frays by material coherence.
+- Fire and smoke follow vorticity and density form; no billboard flame.
+- Water normals follow height/flow curvature; a prism adds dispersion to the
+  same boundary relation.
+- Cracks follow stress form and stop at material boundaries; debris carries
+  provenance.
+- Wet stone stays dark, a crease remembers, heat shimmers, fuel feeds the
+  flame: history is enfolded in sparse residuals, not an object timer.
+- A room answers a door or a breach through one transition ledger; GI, optics,
+  and acoustics see the same boundary change.
+
+### 15.4 Falsifiers
+
+- A selector is not idempotent, or a chart overlap depends on order/priority.
+- A "magical" effect disappears at display gain 1.0; the form was never in the
+  field.
+- A memory channel needs a per-object clock or grows without bound.
+- A coherence transition needs a new object type or a per-game branch.
+- The transition ledger cannot compose shoot -> impact -> light -> fracture
+  without a script.
+- A camera fly-through needs a second frame, support, or active set.
+- A form or memory feature requires a new pass without a measured consumer.
+
+### 15.5 Honesty boundary
+
+Hiley's groupoid/Clifford structure is "purely classical" until more structure
+is added (`1211.2107`). The engine does not add that structure. "Quantum
+potential" names a **form measurement**, not a steering force; a guidance
+consumer needs its own measured gate. The Clifford density element and per-cell
+spinors remain a v2 research track, never a per-cell runtime.
+
+### 15.6 The milestone sentence
+
+The field is one process: its sections compose by relation, its materials
+remember by relaxation, its light and matter follow normalized form, its
+transitions are a groupoid, and its renderer unfolds one explicate slice. That
+is the harmony of space and time the next milestone is for.

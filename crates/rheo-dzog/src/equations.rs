@@ -5,6 +5,7 @@
 //! stepping arrive in P1.
 
 use crate::field::Field;
+use crate::form::{self, FormAxis};
 
 /// The one material record, shared with the renderer and optics.
 pub use crate::material::MaterialSection as Material;
@@ -64,7 +65,8 @@ pub fn envelope(p: f32, eps: f32) -> f32 {
     (p * p + eps * eps).sqrt()
 }
 
-/// Regularized Bohm-Hiley form probe `-∇²R/R` at one cell.
+/// Regularized Bohm-Hiley form probe `-∇²R/R` at one cell. It is the one
+/// `form::sample` operator projected onto the pressure envelope.
 pub fn form_probe(field: &Field, x: usize, y: usize, z: usize, eps: f32) -> f32 {
     let center = envelope(field.p(field.index(x, y, z)), eps);
     if center <= 1.0e-9 {
@@ -72,27 +74,29 @@ pub fn form_probe(field: &Field, x: usize, y: usize, z: usize, eps: f32) -> f32 
     }
     let dims = field.config.dims;
     let dx = field.config.dx;
-    let mut laplacian = 0.0;
-    let mut axes = 0;
+    let mut axes = [None; 3];
     if dims[0] > 1 {
-        let left = envelope(field.p(field.index(x.saturating_sub(1), y, z)), eps);
-        let right = envelope(field.p(field.index((x + 1).min(dims[0] - 1), y, z)), eps);
-        laplacian += (left + right - 2.0 * center) / (dx[0] * dx[0]);
-        axes += 1;
+        axes[0] = Some(FormAxis::new(
+            envelope(field.p(field.index(x.saturating_sub(1), y, z)), eps),
+            envelope(field.p(field.index((x + 1).min(dims[0] - 1), y, z)), eps),
+            dx[0],
+        ));
     }
     if dims[1] > 1 {
-        let down = envelope(field.p(field.index(x, y.saturating_sub(1), z)), eps);
-        let up = envelope(field.p(field.index(x, (y + 1).min(dims[1] - 1), z)), eps);
-        laplacian += (down + up - 2.0 * center) / (dx[1] * dx[1]);
-        axes += 1;
+        axes[1] = Some(FormAxis::new(
+            envelope(field.p(field.index(x, y.saturating_sub(1), z)), eps),
+            envelope(field.p(field.index(x, (y + 1).min(dims[1] - 1), z)), eps),
+            dx[1],
+        ));
     }
     if dims[2] > 1 {
-        let back = envelope(field.p(field.index(x, y, z.saturating_sub(1))), eps);
-        let front = envelope(field.p(field.index(x, y, (z + 1).min(dims[2] - 1))), eps);
-        laplacian += (back + front - 2.0 * center) / (dx[2] * dx[2]);
-        axes += 1;
+        axes[2] = Some(FormAxis::new(
+            envelope(field.p(field.index(x, y, z.saturating_sub(1))), eps),
+            envelope(field.p(field.index(x, y, (z + 1).min(dims[2] - 1))), eps),
+            dx[2],
+        ));
     }
-    if axes == 0 { 0.0 } else { -laplacian / center }
+    form::sample(center, axes, eps).curvature
 }
 
 /// Normalized guidance direction `-∇Q` at one cell, zero at a flat field.

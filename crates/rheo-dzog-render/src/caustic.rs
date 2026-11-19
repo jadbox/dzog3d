@@ -9,6 +9,8 @@
 //! any dynamic light above the water are summed into one chart. Charts are
 //! disjoint water sections, composed by the renderer as an array.
 
+use rheo_dzog::form::{self, FormSample};
+
 use crate::material::{MaterialSection, water_section};
 use crate::q2::Q2Level;
 
@@ -236,6 +238,19 @@ impl RefractiveChart {
                 self.caustic[z * CAUSTIC_DIMS[0] + x] = rgb;
             }
         }
+    }
+
+    /// The normalized form of the refractive boundary at a surface point:
+    /// the same form operator the GPE probe uses, projected onto the chart
+    /// height. It is a measurement; the caustic focus is its physical
+    /// projection when a consumer needs it.
+    pub fn boundary_form(&self, x: f32, z: f32) -> FormSample {
+        form::sample_at(
+            [x, self.plane_y, z],
+            [0.5, 0.0, 0.5],
+            1.0e-4,
+            |p| self.height(p[0], p[2]),
+        )
     }
 
     /// Bilinear caustic radiance at a world XZ position. Depth absorption is
@@ -640,6 +655,21 @@ mod tests {
             near.iter().zip(far).any(|(a, b)| (a - b).abs() > 1.0e-4),
             "receiver depth did not move the focus: {near:?} vs {far:?}"
         );
+    }
+
+    #[test]
+    fn caustic_boundary_form_is_scale_invariant() {
+        let mut chart = flat_chart();
+        chart.wave_amplitude = 0.2;
+        chart.wave_frequency = 0.7;
+        chart.plane_y = 0.0;
+        let a = chart.boundary_form(1.0, 2.0);
+        chart.wave_amplitude *= 2.0;
+        let b = chart.boundary_form(1.0, 2.0);
+        assert!((a.curvature - b.curvature).abs() < 1.0e-4);
+        assert!((a.direction()[0] - b.direction()[0]).abs() < 1.0e-5);
+        chart.wave_amplitude = 0.0;
+        assert_eq!(chart.boundary_form(1.0, 2.0).curvature, 0.0);
     }
 
     #[test]

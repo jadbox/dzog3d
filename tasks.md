@@ -7,10 +7,9 @@ Fresh list, 2026-11-19. The previous ladder and its evidence are archived in
 
 **State:** demo3d and breakout certified for the stage. Tenure green:
 `Boundary::Rigid` + `clamp_frame`; the wood hole `(10,2,3)` persists, the second
-shot hits the back brick wall; `--breach`, `--wall`, `--bot` exit 0. 222 engine / 148
-renderer / 6 dzog-play tests; `--bot` and `--breach` (wall + ceiling) exit 0;
-capture matrix and p95 in the archive. One FieldFrame, one FieldSupport, one
-active set, one provenance.
+shot hits the back brick wall; `--breach`, `--wall`, `--bot` exit 0. 229 engine /
+166 renderer / 6 dzog-play tests; seven-fold ladder landed; one FieldFrame, one
+FieldSupport, one active set, one provenance.
 
 ## Immediate (2026-11-19): fold the five double representations
 
@@ -51,7 +50,7 @@ Review: [`2026-11-19-next-folds-rainbow-caustics.md`](./docs/brainstorming/2026-
 Begin only after the six gates above are measured. Each fold is one relation,
 and every consumer projects it; the gate is in the review.
 
-**Implementation note (2026-11-19).** Engine 225 / renderer 165 tests green;
+**Implementation note (2026-11-19).** Engine 229 / renderer 166 tests green;
 `--bot` exit 0, `prov mismatch 0`; `--breach` ceiling **51**; `--wall` support A/B
 **12.738**, **243,700 px > 3**; `--waterfall` p95 **10.63 ms**, A/B **5.08**;
 `--water-close` p95 **10.33 ms**, A/B **12.93**, caustic **3,958 px** (chroma
@@ -139,10 +138,65 @@ rainbow is the spectral projection of one source; a caustic is the reciprocal
 projection onto a receiver section. Zero dispersion must be within 1 LSB of the
 RGB path; no new pass or object type.
 
+## Next major milestone (2026-11-19 Hiley review) — form, memory, harmony
+
+Review: [`2026-11-19-hiley-presearch-harmony.md`](./docs/brainstorming/2026-11-19-hiley-presearch-harmony.md).
+This is a design milestone, not a new object vocabulary. The engine stays
+classical; Hiley's groupoid/Clifford structure is composition, not a quantum
+runtime. The one sentence is **form, not magnitude**.
+
+1. **Idempotent projection audit — open.** Make every selector explicitly a
+   projection: active set, residency, chart weights, support projection,
+   provenance join. Tests: `select(select(S)) = select(S)`; chart overlap is
+   order/priority independent and weights sum to one; `project_to` twice at the
+   same resolution is unchanged. Gate: synthetic three-section overlap; a
+   priority permutation cannot move the composed field.
+2. **One form operator — core landed; projections open.** `rheo_dzog::form`
+   is the one normalized `FormSample` (`value`, `gradient`, `laplacian`,
+   `curvature`, `direction`, `focus`). `form_probe`/`guidance` now project it
+   onto the GPE pressure envelope; `RefractiveChart::boundary_form` projects it
+   onto the refractive height. Tests: `uniform_amplitude_scaling_leaves_form_invariant`,
+   `a_flat_relation_has_no_form`, `a_quadratic_relation_has_constant_curvature`,
+   `a_section_axis_is_ignored`, `form_probe_is_scale_invariant`,
+   `caustic_boundary_form_is_scale_invariant`. Still open: use the form in the
+   caustic radiance, cloth strain, smoke vorticity, water normal, crack path,
+   dust/wetness. No new pass or Fire/Water/Cloth type. Gate for each projection:
+   amplitude x2 leaves the normalized form and `form_gain` unchanged; null
+   controls lose the gain; p95 inside the active-set budget; capture.
+   The current `--water-close` capture shows the receiver caustic as a large
+   blue focus patch (A/B **21.15**, caustic **108,503 px**); that is the open
+   visual-projection gap, not the operator.
+3. **Enfolded relaxation memory — open.** Sparse `SectionMemory` on the one
+   support: damage, heat, wetness, fuel, stress; relaxation spectra come from
+   the material record; one clock; quiet cells decay analytically. The renderer
+   unfolds the residual (wet stone, heat shimmer, remembered crease, fuel).
+   Gate: rest decays to tolerance; wake starts from the decayed state; a
+   wet/heat/fuel A/B moves the image; p95 inside the active-set budget.
+4. **Coherence regimes — open.** One measured `kappa` blends the
+   representations of the same pattern: projectile wave to rigid; cloth held to
+   shard; burning volume to smoke; water sheet to spray. A low kappa is a
+   labelled transition, not a new entity. Gate: the three impacts stay on one
+   material record; a new `ProjectileBecameDebris` type or per-game branch
+   fails.
+5. **Transition ledger — open.** Wire `rheo_dzog::event::EventGroupoid` into
+   the demo/diagnostic and renderer provenance. Contact, impulse, dent, tear,
+   fracture, light, portal, spawn, phase are partial relations; the sequence
+   shoot -> impact -> light -> fracture is composed, not scripted. Gate:
+   associative composition, no cross-source transition, provenance never
+   upgraded, one reported sequence.
+6. **Space-time harmony audit — open.** One frame, one clock, one support, one
+   active set; views are projections; pages/charts/portals are sections and
+   overlaps. Gate: camera fly-through and page/chart/portal transitions with no
+   second frame/clock; labels stay `Stale`/`Unknown` honestly.
+
+Order: 1 and 2 first (cheap, measurable); 3 is the larger lifelike step; 4 and
+5 follow once their consumers exist. Record the loser if a form/memory feature
+needs a display gain, a per-object clock, a new type, or a new pass.
+
 ## Current position (2026-11-19) — seams closed, budget controller landed
 
 Review: [`2026-11-19-tenure-aperture-review.md`](./docs/brainstorming/2026-11-19-tenure-aperture-review.md).
-Tests: **225 + 11 + 1 engine, 165 renderer, 6 dzog-play** green.
+Tests: **229 + 11 + 1 engine, 166 renderer, 6 dzog-play** green.
 
 - **Cloth tear: one cut policy.** A face touching a failed structural link is
   the hole; an unheld component is a fragment; shear/bending are solved only
