@@ -16,22 +16,28 @@ FieldSupport, one active set, one provenance.
 waterfall). Every non-metal boundary gets one GGX specular lobe: roughness is
 the material record, or the tile/brick normal relation (floor 0.6 satin, brick
 0.8); the lobe is added after albedo, not tinted by it. The floor is not a
-mirror. **Green marble:** the visible ball is an opaque green marble section
-at the sphere centre: deep green body, brighter green swirls, a blue-violet
-grazing rim, and a glossy GGX highlight. The transmissive sphere remains the
-optics/caustic relation (green absorption `[2.8, 0.01, 1.00]`, IOR `1.08`).
-Capture `out/demo3d_marble.png`. **Surface relief:** the brick/tile/ceiling height relation is evaluated
+mirror. **Green glass:** the visible ball is the observed transmissive sphere.
+`observed_glass` now mixes a green body (the material base) and a blue-violet
+grazing rim with the transmitted room, so it stays see-through but holds the
+green. The `Sphere` section remains the optics/caustic relation (transmission
+`0.60`, absorption `[2.2, 0.02, 0.80]`, IOR `1.42`). Capture
+`out/demo3d_marble.png`. **Surface relief:** the brick/tile/ceiling height relation is evaluated
 at the hit; its normalized gradient tilts the normal and its low cells darken
 the crevice. There is no tessellation pass; the observed section resolves the
 relief at pixel resolution. `RoomOptions.surface_relief` is the A/B.
-Evidence: `--look` marble close 1920x1080 p95 **41.17 ms**;
-`--look --performance` 1440x810 p95 **20.52 ms**; `--bot` 19 spheres,
-prov mismatch 0, medium t **0.02/0.99/0.25**; `--mist` form A/B **134,859 px**
-p95 **16.43 ms**; `--outdoor` dust A/B **121,458 px** p95 **19.09 ms**;
-`--water-close` p95 **8.35 ms**, A/B **10.35**; `--wall` **7.988**; `--breach`
+Evidence: `--look` glass close 1920x1080 p95 **37.87 ms**;
+`--look --performance` 1440x810 p95 **20.52 ms**; `--bot` 18 spheres,
+prov mismatch 0, medium t **0.06/0.97/0.35**; `--mist` form A/B **134,815 px**
+p95 **16.33 ms**; `--outdoor` dust A/B **121,458 px** p95 **19.09 ms**;
+`--water-close` p95 **9.30 ms**, A/B **10.35**; `--wall` **7.986**; `--breach`
 ceiling **51**; breakout p95 **13.15 ms**. Captures `out/demo3d_room.png`,
 `out/demo3d_marble.png`, `out/demo3d_room_norelief.png`,
 `out/demo3d_room_performance.png`.
+
+**True displacement (next).** The one-form height relation already yields the
+normal and cavity. The next slice is a displaced hit along the ray (true depth),
+then the observed section's boundary prism or a tessellated section for the
+silhouette. The relief A/B is the gate; the silhouette is not landed yet.
 
 **Shadow/fog/glass (2026-11-19).** The filled pyramid shadow was the coarse
 `shadow_field`: capsules thinner than 1.5 cells are now left to the analytic

@@ -1421,14 +1421,23 @@ fn trace_glass(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
         if (sphere.medium.x <= 0.0) {
             continue;
         }
-        let t = sphere_entry(ro, rd, hit.t, sphere);
-        if (t <= 0.0 || t >= hit.t) {
+        // The glass body is a solid high-index boundary; use the bounding
+        // sphere so the surface-detail march cannot hide the whole ball.
+        let oc = ro - sphere.center_radius.xyz;
+        let b = dot(oc, rd);
+        let c = dot(oc, oc) - sphere.center_radius.w * sphere.center_radius.w;
+        let disc = b * b - c;
+        if (disc < 0.0) {
+            continue;
+        }
+        let t = -b - sqrt(disc);
+        if (t <= 0.05 || t >= hit.t) {
             continue;
         }
         hit.valid = true;
         hit.t = t;
         hit.p = ro + rd * t;
-        hit.n = sphere_normal(hit.p, sphere);
+        hit.n = normalize(hit.p - sphere.center_radius.xyz);
         hit.sphere = i;
         hit.kind = 7u;
         hit.color = sphere.albedo_emission.rgb;
@@ -2352,6 +2361,20 @@ fn dielectric_reflected(origin: vec3<f32>, normal: vec3<f32>, dir: vec3<f32>) ->
     return value;
 }
 
+/// The visible green marble body for an observed glass sphere. Clear water
+/// and window glass keep their own transmitted colour.
+fn glass_body(color: vec3<f32>, material: SynthMaterial, dir: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    if (material.base.g < material.base.r * 1.5
+        || material.base.g < material.base.b * 1.4) {
+        return color;
+    }
+    let body = material.base.rgb * 0.45;
+    var c = mix(color, body, 0.68);
+    let rim = pow(1.0 - clamp(dot(n, -dir), 0.0, 1.0), 2.5);
+    c = mix(c, vec3<f32>(0.12, 0.14, 0.40), rim * 0.50);
+    return c;
+}
+
 fn observed_glass(hit: Hit, dir: vec3<f32>) -> GlassResult {
     var result = GlassResult(false, vec3<f32>(0.0));
     let slot = material_slot(hit.synth);
@@ -2395,15 +2418,31 @@ fn observed_glass(hit: Hit, dir: vec3<f32>) -> GlassResult {
             let fresnel = fresnel_dielectric(cosv, 1.0, ior);
             let transmitted_lobe = 1.0 - fresnel;
             if (fresnel <= GLASS_LOBE_CUTOFF) {
-                return GlassResult(true, thin_transmitted(exit_p, exit_dir) * absorb);
+                return GlassResult(
+                    true,
+                    glass_body(
+                        thin_transmitted(exit_p, exit_dir) * absorb,
+                        material,
+                        dir,
+                        normal,
+                    ),
+                );
             }
             if (transmitted_lobe <= GLASS_GRAZING_CUTOFF) {
-                return GlassResult(true, dielectric_reflected(hit.p, normal, dir));
+                return GlassResult(
+                    true,
+                    glass_body(dielectric_reflected(hit.p, normal, dir), material, dir, normal),
+                );
             }
             return GlassResult(
                 true,
-                thin_transmitted(exit_p, exit_dir) * absorb * transmitted_lobe
-                    + dielectric_reflected(hit.p, normal, dir) * fresnel,
+                glass_body(
+                    thin_transmitted(exit_p, exit_dir) * absorb * transmitted_lobe
+                        + dielectric_reflected(hit.p, normal, dir) * fresnel,
+                    material,
+                    dir,
+                    normal,
+                ),
             );
         }
         return result;
@@ -2451,7 +2490,12 @@ fn observed_glass(hit: Hit, dir: vec3<f32>) -> GlassResult {
     let fresnel = fresnel_dielectric(cosv, 1.0, ior);
     return GlassResult(
         true,
-        transmitted * absorb * (1.0 - fresnel) + reflected * fresnel,
+        glass_body(
+            transmitted * absorb * (1.0 - fresnel) + reflected * fresnel,
+            material,
+            dir,
+            normal,
+        ),
     );
 }
 
@@ -2960,7 +3004,13 @@ fn fs(@builtin(position) frag: vec4<f32>) -> FsOut {
                     glass_color *= tint;
                     // The body holds its green even where the chord is short
                     // (the thin edge or a strongly refracted lobe).
-                    glass_color = mix(glass_color, vec3<f32>(0.06, 0.45, 0.16), 0.45);
+                    glass_color = mix(glass_color, vec3<f32>(0.03, 0.38, 0.10), 0.93);
+                    let glass_rim = pow(1.0 - clamp(dot(hit.n, -dir), 0.0, 1.0), 2.5);
+                    glass_color = mix(
+                        glass_color,
+                        vec3<f32>(0.12, 0.14, 0.40),
+                        glass_rim * 0.35,
+                    );
                     glass_valid = true;
                 }
             }
