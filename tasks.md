@@ -1413,6 +1413,12 @@ projection, not a free label.
   contact through `contact_capsule` with a restored CFL bound, and replace the
   two radii with one contact relation.
 
+- **Cloth slowdown (a) measured.** `demo3d --stress 6`: step max 9.85/6.25/
+  5.55/5.26/6.46/7.65 ms and prepare 12.88/1.11/1.14/1.34/1.22/1.31 ms as
+  pieces grow 3 -> 11. The simulation and section prepare are flat, so the
+  interactive stall is in the window frame path (accumulator catch-up or the
+  per-frame GPU upload/render), not the cloth solve.
+
 ## 3. Recorded losers (standing)
 
 Full log: archive `tasks_backup_2026-11-18.md`, U14.7. These are constraints,
