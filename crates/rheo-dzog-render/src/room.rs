@@ -3795,6 +3795,16 @@ impl RoomRenderer {
                     },
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 46,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D3,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
             ],
         });
         let extra_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -5254,6 +5264,10 @@ impl RoomRenderer {
                 wgpu::BindGroupEntry {
                     binding: 45,
                     resource: synthetic_materials.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 46,
+                    resource: wgpu::BindingResource::TextureView(&gi_aperture_view),
                 },
             ],
         });

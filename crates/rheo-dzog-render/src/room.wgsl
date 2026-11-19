@@ -238,6 +238,7 @@ struct SynthMaterial {
     back: vec4<f32>,      // rgb reverse albedo, two_sided
 };
 @group(0) @binding(45) var<storage, read> synth_materials: array<SynthMaterial, 256>;
+@group(0) @binding(46) var gi_aperture_tex: texture_3d<f32>;
 
 // One material map: slot in the high 16 bits (residency), atlas tile in the
 // low 16 (appearance). A material that is not resident falls back to its
@@ -2841,7 +2842,9 @@ fn gi_update(@builtin(global_invocation_id) id: vec3<u32>) {
     let dims_f = camera.gi_dims.xyz;
     let p = camera.room_min.xyz
         + (vec3<f32>(id) + 0.5) / dims_f * (camera.room_max.xyz - camera.room_min.xyz);
-    let value = gi_direct_at(p, 0xFFFFFFFFu, true);
+    // A partial aperture admits only its open fraction of direct light: the
+    // cell's direct term is a boundary transmission, not a free cell.
+    let value = gi_direct_at(p, 0xFFFFFFFFu, true) * textureLoad(gi_aperture_tex, id, 0).r;
     textureStore(
         gi_storage,
         id,
@@ -2873,7 +2876,8 @@ fn gi_update_sparse(
     let p = camera.room_min.xyz
         + (vec3<f32>(cell) + 0.5) / camera.gi_dims.xyz
             * (camera.room_max.xyz - camera.room_min.xyz);
-    let value = gi_direct_at(p, 0xFFFFFFFFu, true);
+    let value = gi_direct_at(p, 0xFFFFFFFFu, true)
+        * textureLoad(gi_aperture_tex, cell, 0).r;
     let atlas = atlas_coord(entry.w, local);
     let encoded = vec4<f32>(
         clamp(value / max(camera.misc.x, 1.0e-6), vec3<f32>(0.0), vec3<f32>(1.0)),

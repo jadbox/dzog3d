@@ -138,3 +138,19 @@ one dynamic tree builder, one support occupancy record, material backface, and
 one rim policy. Then the aperture's direct/shadow-ray refinement and the
 side-room/outdoor polish. The one-field contract is best served now by
 subtraction, not by another feature.
+
+## Resolution (same day)
+
+| Seam | Landed as | Evidence |
+| --- | --- | --- |
+| Provenance | field bit is `any(full != base)` in linear light | `--bot` exit 0, **0 px**, prov px 921,600 |
+| One tree builder | `build_piece_tree` + `DynamicSlot`; old builder deleted | grep none; 148 renderer tests |
+| One occupancy | `Occupancy { Blocked, Free, Aperture(f32) }`; GI reads an `R32Float` aperture texture at binding 8 | `--wall` A/B **0.072 / 4,707 px > 3** |
+| Material backface | `two_sided`/`back_albedo` in the 80-byte material record | `--cannon` exit 0, cloth 103 / brick 23 / hole 6 |
+| One rim | cloth uses `rim_tris_keyed` with `Shell::rest_normal` | `--cannon` close-up; one API |
+| Direct aperture | GI direct term scaled by the cell fraction (binding 46) | `--wall` A/B unchanged; residual recorded as cell-scale |
+| Frame budget | `FrameBudget` picks the internal scale to the deadline | `--budget`: 0.781, 1125×703, p95 **15.98 ms** vs 16.70 ms |
+| Side room / outdoor | dark far panel + candles; terrain relief | `out/demo3d_brick.png`, `out/demo3d_outdoor.png` |
+
+The fixed 1440×900 tier is recorded as an accepted display floor, not the
+engine's performance; the controller is the display answer.

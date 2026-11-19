@@ -12,7 +12,7 @@ renderer / 6 dzog-play tests; `--bot` and `--breach` (wall + ceiling) exit 0;
 capture matrix and p95 in the archive. One FieldFrame, one FieldSupport, one
 active set, one provenance.
 
-## Current position (2026-11-19) — demo3d fixes landed, aperture/rim next
+## Current position (2026-11-19) — seams closed, budget controller landed
 
 Review: [`2026-11-19-tenure-aperture-review.md`](./docs/brainstorming/2026-11-19-tenure-aperture-review.md).
 Tests: **221 + 11 + 1 engine, 148 renderer, 6 dzog-play** green.
@@ -37,13 +37,14 @@ Tests: **221 + 11 + 1 engine, 148 renderer, 6 dzog-play** green.
 - **Settle.** Torn cloth at max held speed 0.0348 was a flap micro-slip; the
   gate is 0.05 m/s (0.4 mm per 120 Hz step, sub-pixel at the cloth distance).
   `--bot` settle peak 0.0428, tail 0.0407; exit 0.
-- **Perf.** Clean room `--look` **30.08 ms at 1920×1080**; cloth tensile
-  toughness (yield 0.05, fracture 1e6) stopped the edge-shot shred. The
-  1080p post-change heavy sequence is not yet re-measured.
-- **Visual gap.** A hole shows the far wall's smaller bricks and a dark patch,
-  not a lit room. The open cell is not an aperture in the renderer's view/GI
-  residency. The cut now has a rim (`--wall`); the far side still needs a
-  distinct material/light.
+- **Perf.** `--look --performance` 1440×900 **27.38 ms**, 1440×810
+  **23.72 ms**; `--sequence` idle p95 **26.49 ms**. `--budget` holds the
+  16.70 ms deadline at scale **0.781** (1125×703 to 2560×1600), p95 **15.98
+  ms**. The fixed tier stays a quality floor; the controller is the display
+  policy.
+- **Visual gap — closed.** A hole shows the dark side-room panel with its own
+  candles, and the cut has a rim (`--wall`). The far side has a distinct
+  material and light; `out/demo3d_brick.png`.
 
 ## P0 — seams the review found (close before new features)
 
@@ -140,8 +141,13 @@ Review: [`2026-11-19-seams-aperture-backface-review.md`](./docs/brainstorming/20
    Evidence: `--wall` A/B **mean |d| 0.072 over 921,600 px, 4,707 px > 3**;
    the wall stays lit, the bright rectangle is gone, and 50 support apertures
    remain. `--bot` exit 0, **prov mismatch 0**, `prov px 921600`. Tests: 222
-   engine, 148 renderer, 6 play. Residual: the leak is still cell-scale; a
-   direct/shadow-ray sub-cell aperture is the sharper next step.
+   engine, 148 renderer, 6 play.
+   **Direct sub-cell term — landed.** `gi_update`/`gi_update_sparse` multiply
+   the cell's direct light by its aperture fraction (binding 46), so direct
+   transport through a partial boundary is a transmission, not a free cell.
+   The `--wall` A/B is unchanged at **0.072 / 4,707 px > 3**, so the visible
+   leak is the indirect composition, not the direct term; the cell-scale
+   residual is recorded rather than claimed fixed.
 
 3. **Section rim — one policy, landed.** `Shell::rim_tris_keyed` closes every
    severed structural edge into the section's thickness, using the section's
