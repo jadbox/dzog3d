@@ -843,22 +843,24 @@ projection, not a free label.
   surfaces are the scene's one `FieldSupport`: walls/floor are boundary cells
   and the wood panel is a blocked region at physics resolution (**80×25×130**,
   cell 0.2); the projectile reads the same support as bulk/shell. The special
-  wood plane and far-wall checks are deleted. **Open (P3 residual): the cloth
-  hole's shape is still a ragged cell-scale slit.** Measured this session: a
-  finer section (**64×56**) needs the sweep cap at **26** to settle and costs
-  **4.03 ms/step** against **1.43 ms** for 48×42 at cap 16 — a 2.8× physics
-  cost that does not fit the 1/120 clock, so the finer-section route is
-  **rejected with numbers**. The remaining route is a **cut-consistent surface
-  rule** without new simulation samples: split only the faces bordering a
-  severed edge into four at the edge midpoints and keep the sub-triangles away
-  from the severed edge, so the hole is half a cell deep and follows the cut
-  line (~3 extra triangles per boundary face, far under the 8,192 cap); not
-  implemented or measured yet. Contact is CFL-bounded to half a
+  wood plane and far-wall checks are deleted. **Cut-consistent surface rule
+  landed (P3 residual closed):** a face touching a severed structural edge is
+  split at its edge midpoints, the sub-triangle on the cut side is dropped, and
+  the kept sub-triangles are anchored to the corner they belong to, so the hole
+  follows the cut line at **half a cell**, not the last intact cell. Faces whose
+  corners are mutually disconnected stay shards; a face that still shares a
+  component on one side is split, never discarded. Test
+  `a_clean_cut_follows_the_cut_line_at_half_cell_depth`: a clean cut across a
+  24×20 sheet yields **2 pieces**, the piece ranges cover the intact
+  tessellation exactly, a face vertex sits on the cut midpoint
+  (`rest`-derived, 1e−4), and the total stays under the 8,192 cap. The finer
+  section (**64×56**) remains **rejected with numbers**: 4.03 ms/step against
+  1.43 ms for 48×42, a 2.8× physics cost. Contact is CFL-bounded to half a
   link per step and its footprint is the support cell, so a projectile thinner
   than the quadrature still couples. **Cloth-filling p95 measured:**
   `demo3d --cloth` now ends with the same 1080p bench from a
-  camera 2.4 m off the sheet: **32.12 ms** (the room-framed bench is
-  26.19 ms, room only 25.74); the sheet's screen-space share is real,
+  camera 2.4 m off the sheet: **30.51 ms** (the room-framed bench is
+  25.64 ms, room only 24.41); the sheet's screen-space share is real,
   and closing it is the same fog/shading headroom the U-item records.
 
 #### P4 — ProjectileSection: coherent mode, rigid limit, two-way contact
@@ -1246,9 +1248,10 @@ projection, not a free label.
   separate sheets. Provenance is `Inferred` (the dynamic mesh section); the
   banner p95 is **26.97 ms** at 1920×1080 (section share 2.09).
   **Closed:** each component is now its own dynamic section (page root +
-  group-1 `SectionInstance`; see *Per-piece dynamic section instances*). The
-  demo's arrow tear still does not cross the full width, so it produces one
-  large piece plus islands; the two-piece release is the synthetic cut.
+  group-1 `SectionInstance`; see *Per-piece dynamic section instances*), and
+  each piece carries the cut-consistent boundary sub-triangles, so its range
+  follows the cut at half-cell depth. The demo's arrow tear yields one large
+  piece plus islands; the two-piece release is the synthetic cut.
 
 - **Per-piece dynamic section instances.** **Pieces are separate sections
   now.** `DynamicMesh.pieces` carries one `DynamicPiece` per connected
@@ -1259,21 +1262,25 @@ projection, not a free label.
   `dynamic_mesh_pieces`; `FrameAudit` carries `dynamic_pieces` and each piece's
   bounds, and rejects a report/frame piece-count mismatch. Test
   `frame_audit_checks_the_one_active_set` covers the single-piece audit.
-  **Cloth:** `Shell::piece_tris()` groups interior cells by component;
-  `demo3d --banner` publishes **2 dynamic sections** (the intact piece + the
-  debris faces); the synthetic cut fixture yields **2 components** and the
-  freed rows fall under the one gravity. p95: cloth **26.46 ms**, banner
-  **27.17 ms** at 1920x1080. **Group-1 records:** every piece also gets a Mesh
+  **Cloth:** `Shell::piece_tris()` traverses the same cut-consistent faces as
+  the surface and groups them by component; `demo3d --banner` publishes
+  **5 dynamic sections** (4 cloth components + the wood), `--cloth` likewise
+  (intact 3865, shards 8, published 3873 = the full tessellation). The
+  synthetic cut fixture yields **2 components** and the freed rows fall under
+  the one gravity. p95: cloth **25.64 ms**, banner **25.43 ms** at 1920x1080
+  (section share 1.24/1.00). **Group-1 records:** every piece also gets a Mesh
   `SectionTemplate` (its bounds, `Inferred`) and a `SectionInstance`
   (`base = DYNAMIC_TRI_BASE + offset`, `count`, `frame = generation`,
   activity), so the section table carries the piece record, not only a page
   root; the shader still traverses the page BVH **once** for all Mesh
-  instances. `--audit` reports sections 5/6/7 as pieces are added, and the
-  wood's detached piece has its own bounds. **Remaining:** the piece
-  tessellation covers interior cells, so severed sub-triangles remain only in
-  the full intact/fragment count; and the demo's material-driven tear yields
-  one large piece plus debris, not two large falling sheets (the synthetic cut
-  is that fixture).
+  instances. `--audit` reports sections **8** (cloth pattern) and **9** (wood
+  pattern) with `pieces 5/6`, p95 **14.76 ms** at 720p, and the wood's
+  detached piece has its own bounds. **Closed:** the piece range now
+  carries the cut-consistent boundary sub-triangles (anchored to the piece's
+  side of the severed link); `demo3d --cloth/--banner` asserts
+  `published == intact + fragments`. The demo's material-driven tear yields
+  one large piece plus islands, not two large falling sheets (the synthetic
+  cut is that fixture).
 
 - **Static matter sections with damage.** **Dent + fracture landed.** The
   wood is no longer a decorative panel; `MatterPanel` (12×10 grid) carries the

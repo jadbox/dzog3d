@@ -760,6 +760,18 @@ impl Scene {
         self.matter.failed_anchors().len()
     }
 
+    /// Triangles the wood contributes to the one dynamic section.
+    pub fn wood_triangles(&self) -> usize {
+        if self.wood_material == usize::MAX {
+            return 0;
+        }
+        self.matter
+            .pieces(self.wood_material)
+            .iter()
+            .map(|piece| piece.triangles.len())
+            .sum()
+    }
+
     /// The one shell projection.
     pub fn cloth(&self) -> &Shell {
         self.projections

@@ -360,14 +360,30 @@ impl Shell {
     /// cover every cell face, so publishing both keeps the tear a transition of
     /// the same quadrature rather than a vanishing hole.
     pub fn surface_and_fragments(&self) -> (Vec<[[f32; 3]; 3]>, Vec<[[f32; 3]; 3]>) {
+        let mut intact = Vec::with_capacity((self.cols - 1) * (self.rows - 1) * 2);
+        let mut fragments = Vec::with_capacity(intact.capacity() / 8);
+        self.for_each_face(|fragment, _anchor, triangle| {
+            if fragment {
+                fragments.push(triangle);
+            } else {
+                intact.push(triangle);
+            }
+        });
+        (intact, fragments)
+    }
+
+    /// Visit every emitted face as `(fragment, anchor, triangle)`. A face whose
+    /// structural edges hold is one triangle pair. A face touching a severed
+    /// edge is split at its edge midpoints and only the sub-triangles away from
+    /// the cut are kept, so the hole is half a cell deep and follows the cut
+    /// line; the anchor is the corner the kept sub-triangle belongs to, so a
+    /// piece range can follow the same cut.
+    fn for_each_face(&self, mut visit: impl FnMut(bool, usize, [[f32; 3]; 3])) {
         let mut severed = vec![false; self.cols * self.rows * 2];
-        let mut detached = vec![false; self.cols * self.rows];
         for link in &self.links {
             if !link.failed || link.kind != LinkKind::Structural {
                 continue;
             }
-            detached[link.a] = true;
-            detached[link.b] = true;
             let (a, b) = (link.a.min(link.b), link.a.max(link.b));
             if b == a + 1 {
                 severed[a * 2] = true;
@@ -375,15 +391,17 @@ impl Shell {
                 severed[a * 2 + 1] = true;
             }
         }
-        let cells = (self.cols - 1) * (self.rows - 1) * 2;
-        let mut intact = Vec::with_capacity(cells);
-        let mut fragments = Vec::with_capacity(cells / 8);
-        // A face whose structural edges hold is surface. A face touching a
-        // severed edge is split at its edge midpoints and only the
-        // sub-triangles away from the cut are kept, so the hole is half a cell
-        // deep and follows the cut line. A fully detached face is a free shard.
-        let push = |target: &mut Vec<[[f32; 3]; 3]>, p0, p1, p2| {
-            target.push([p0, p1, p2]);
+        // A fragment is a face whose corners are mutually disconnected — a
+        // shard torn from every side. A face that straddles a cut still shares
+        // a component on one side, so it is split at the cut, not discarded.
+        let mut label = vec![usize::MAX; self.positions.len()];
+        for (index, component) in self.components().iter().enumerate() {
+            for &sample in component {
+                label[sample] = index;
+            }
+        }
+        let shard = |a: usize, b: usize, c: usize| {
+            label[a] != label[b] && label[b] != label[c] && label[a] != label[c]
         };
         let mid = |a: [f32; 3], b: [f32; 3]| {
             [
@@ -400,9 +418,9 @@ impl Shell {
                 let d = c + 1;
                 // Top face: structural edges a-b and a-c share a.
                 if !severed[a * 2] && !severed[a * 2 + 1] {
-                    push(&mut intact, self.positions[a], self.positions[c], self.positions[b]);
-                } else if detached[a] && detached[b] && detached[c] {
-                    push(&mut fragments, self.positions[a], self.positions[c], self.positions[b]);
+                    visit(false, a, [self.positions[a], self.positions[c], self.positions[b]]);
+                } else if shard(a, b, c) {
+                    visit(true, a, [self.positions[a], self.positions[c], self.positions[b]]);
                 } else {
                     let (p0, p1, p2) = (self.positions[a], self.positions[b], self.positions[c]);
                     let m01 = mid(p0, p1);
@@ -411,21 +429,32 @@ impl Shell {
                     let f1 = severed[a * 2];
                     let f2 = severed[a * 2 + 1];
                     if !f1 && !f2 {
-                        push(&mut intact, p0, m01, m20);
+                        visit(false, a, [p0, m01, m20]);
                     }
                     if !f1 {
-                        push(&mut intact, m01, p1, m12);
+                        visit(false, b, [m01, p1, m12]);
                     }
                     if !f2 {
-                        push(&mut intact, m12, p2, m20);
+                        visit(false, c, [m12, p2, m20]);
                     }
-                    push(&mut intact, m01, m12, m20);
+                    // The central sub-triangle borders the cut; it belongs to
+                    // the side the cut did not sever.
+                    let anchor = if f1 {
+                        if f2 {
+                            b
+                        } else {
+                            c
+                        }
+                    } else {
+                        b
+                    };
+                    visit(false, anchor, [m01, m12, m20]);
                 }
                 // Bottom face: structural edges b-d and c-d share d.
                 if !severed[b * 2 + 1] && !severed[c * 2] {
-                    push(&mut intact, self.positions[b], self.positions[c], self.positions[d]);
-                } else if detached[b] && detached[c] && detached[d] {
-                    push(&mut fragments, self.positions[b], self.positions[c], self.positions[d]);
+                    visit(false, d, [self.positions[b], self.positions[c], self.positions[d]]);
+                } else if shard(b, c, d) {
+                    visit(true, d, [self.positions[b], self.positions[c], self.positions[d]]);
                 } else {
                     let (p0, p1, p2) = (self.positions[d], self.positions[b], self.positions[c]);
                     let m01 = mid(p0, p1);
@@ -434,24 +463,35 @@ impl Shell {
                     let f1 = severed[b * 2 + 1];
                     let f2 = severed[c * 2];
                     if !f1 && !f2 {
-                        push(&mut intact, p0, m01, m20);
+                        visit(false, d, [p0, m01, m20]);
                     }
                     if !f1 {
-                        push(&mut intact, m01, p1, m12);
+                        visit(false, b, [m01, p1, m12]);
                     }
                     if !f2 {
-                        push(&mut intact, m12, p2, m20);
+                        visit(false, c, [m12, p2, m20]);
                     }
-                    push(&mut intact, m01, m12, m20);
+                    let anchor = if f1 {
+                        if f2 {
+                            b
+                        } else {
+                            c
+                        }
+                    } else {
+                        b
+                    };
+                    visit(false, anchor, [m01, m12, m20]);
                 }
             }
         }
-        (intact, fragments)
     }
 
     /// Triangles and bounds of each connected piece, in section coordinates.
-    /// A cell belongs to a piece only when all four corners do; the tear's
-    /// severed boundary faces remain the fragment set.
+    /// The traversal is the same one `surface_and_fragments` uses: a piece
+    /// carries its **cut-consistent boundary sub-triangles**, anchored on its
+    /// side of the severed link, so the piece range follows the cut at half a
+    /// cell rather than stopping at the last intact cell. Fully detached faces
+    /// remain the fragment set and are published separately.
     pub fn piece_tris(&self) -> Vec<(Vec<[[f32; 3]; 3]>, ([f32; 3], [f32; 3]))> {
         let components = self.components();
         let mut label = vec![usize::MAX; self.positions.len()];
@@ -469,28 +509,23 @@ impl Shell {
                 )
             })
             .collect();
-        for row in 0..self.rows.saturating_sub(1) {
-            for column in 0..self.cols.saturating_sub(1) {
-                let a = row * self.cols + column;
-                let b = a + 1;
-                let c = a + self.cols;
-                let d = c + 1;
-                let piece = label[a];
-                if piece == usize::MAX || label[b] != piece || label[c] != piece || label[d] != piece
-                {
-                    continue;
-                }
-                let (triangles, (min, max)) = &mut pieces[piece];
-                triangles.push([self.positions[a], self.positions[c], self.positions[b]]);
-                triangles.push([self.positions[b], self.positions[c], self.positions[d]]);
-                for index in [a, b, c, d] {
-                    for axis in 0..3 {
-                        min[axis] = min[axis].min(self.positions[index][axis]);
-                        max[axis] = max[axis].max(self.positions[index][axis]);
-                    }
+        self.for_each_face(|fragment, anchor, triangle| {
+            if fragment {
+                return;
+            }
+            let piece = label[anchor];
+            if piece == usize::MAX {
+                return;
+            }
+            let (triangles, (min, max)) = &mut pieces[piece];
+            triangles.push(triangle);
+            for point in triangle {
+                for axis in 0..3 {
+                    min[axis] = min[axis].min(point[axis]);
+                    max[axis] = max[axis].max(point[axis]);
                 }
             }
-        }
+        });
         pieces
             .into_iter()
             .filter(|(triangles, _)| !triangles.is_empty())
@@ -653,7 +688,7 @@ mod tests {
     }
 
     #[test]
-    fn a_torn_cell_publishes_its_detached_faces_as_fragments() {
+    fn a_torn_cell_splits_its_boundary_faces_instead_of_dropping_them() {
         let mut shell = Shell::hanging(cloth(), 12, 0.4);
         shell.clamp_columns();
         for _ in 0..400 {
@@ -664,9 +699,66 @@ mod tests {
         }
         assert!(shell.failed_links() > 0);
         let intact = shell.surface_tris();
-        let fragments = shell.fragment_tris();
         assert!(!intact.is_empty());
-        assert!(!fragments.is_empty());
+        // A face that still shares a component on one side is split, not
+        // discarded; only mutually disconnected shards become fragments.
+        let pieces = shell.piece_tris();
+        let published: usize = pieces.iter().map(|(triangles, _)| triangles.len()).sum();
+        assert_eq!(
+            published,
+            intact.len(),
+            "the piece range dropped the cut-consistent boundary sub-triangles"
+        );
+        assert!(
+            published + shell.fragment_tris().len() <= 8192,
+            "the section exceeds the triangle cap"
+        );
+    }
+
+    #[test]
+    fn a_clean_cut_follows_the_cut_line_at_half_cell_depth() {
+        let mut shell = Shell::hanging_rect(cloth(), [24, 20], [3.0, 2.5]);
+        let cols = shell.cols;
+        let cut_row = 12;
+        for link in &mut shell.links {
+            let (low, high) = (link.a.min(link.b), link.a.max(link.b));
+            if low / cols < cut_row && high / cols >= cut_row {
+                link.failed = true;
+            }
+        }
+        let intact = shell.surface_tris();
+        let fragments = shell.fragment_tris();
+        assert!(fragments.is_empty(), "a clean cut leaves no shards");
+        let pieces = shell.piece_tris();
+        assert_eq!(pieces.len(), 2, "the cut splits the sheet into two pieces");
+        let published: usize = pieces.iter().map(|(triangles, _)| triangles.len()).sum();
+        assert_eq!(
+            published,
+            intact.len(),
+            "the piece ranges must cover the intact tessellation"
+        );
+        assert!(published <= 8192, "{published} triangles over the section cap");
+        // The boundary runs through the midpoint between the last intact row
+        // and the first released row: half a cell, not the cell centre.
+        let upper = cut_row - 1;
+        let lower = cut_row;
+        let column = 5usize;
+        let mid_y = (shell.rest[upper * cols + column][1] + shell.rest[lower * cols + column][1])
+            * 0.5;
+        let mut reaches = 0usize;
+        for (triangles, _) in &pieces {
+            for triangle in triangles {
+                for point in triangle {
+                    if (point[1] - mid_y).abs() < 1.0e-4 {
+                        reaches += 1;
+                    }
+                }
+            }
+        }
+        assert!(
+            reaches > 0,
+            "no piece face reaches the cut midpoint at y {mid_y}"
+        );
     }
 
     #[test]

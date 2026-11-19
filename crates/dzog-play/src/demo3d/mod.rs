@@ -464,13 +464,14 @@ fn run_cloth(banner: bool) -> Result<(), String> {
         .dynamic_mesh
         .as_ref()
         .map(|mesh| mesh.pieces.iter().map(|piece| piece.triangles.len()).sum::<usize>())
-        .unwrap_or(0);
-    // The pieces tessellate interior cells; the full intact/fragment tessellation
-    // includes the severed sub-triangles. The section must be present and carry
-    // at least the piece it came from.
-    if fragments == 0 || section == 0 {
+        .unwrap_or(0)
+        .saturating_sub(scene.wood_triangles());
+    // The piece range follows the cut: every intact face (including the
+    // boundary sub-triangles at half-cell depth) and every shard is published,
+    // so the section and the surface tessellation agree exactly.
+    if section != intact + fragments {
         return Err(format!(
-            "the tear did not publish a dynamic section: intact {intact}, fragments {fragments}"
+            "the section does not cover the tessellation: intact {intact}, fragments {fragments}, published {section}"
         ));
     }
     let published_pieces = frame
@@ -479,7 +480,7 @@ fn run_cloth(banner: bool) -> Result<(), String> {
         .as_ref()
         .map(|mesh| mesh.pieces.len())
         .unwrap_or(0);
-    println!("demo3d cloth pieces: {published_pieces} dynamic sections");
+    println!("demo3d dynamic pieces: {published_pieces} sections");
     renderer.update_with_frame(&queue, &room, &frame.field)?;
     for _ in 0..8 {
         renderer.render(&device, &queue, &view, bench_width, bench_height, &room)?;
