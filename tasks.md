@@ -54,71 +54,24 @@ fixtures only.
   the interactive stall was vsync (AutoNoVsync recovered it). If it returns, the
   window's per-60-frame log will show the term.
 - **Wall breaking.** Only the wood target tears; the brick room walls are
-  static panels and the support opens only at failed wood links. Task: decide
-  scope (wood target only vs. every wall a matter section) and record it; do not
-  special-case.
+  static panels. **Closed:** matter sections are authored (the wood wall and
+  the ceiling); brick room walls stay static until a game needs them. No
+  renderer branch.
 
-### Final task: demo polish (after the active items)
+### Final task: demo polish — CLOSED (2026-11-19)
 
-**Carefully review `demo3d` and `rheo-breakout` as products, then fix and
-polish until they are genuinely impressive tech demos.** This is the last task
-of the stage, not a side note.
+The pair was reviewed through the full capture matrix and the fix loop, then
+accepted by the user on 2026-11-19.
 
-- **Capture matrix:** demo3d `--bot`, `--wood`, `--cloth`, `--banner`,
-  `--outdoor`, `--split`; breakout bot capture and a short `--record` clip.
-  New stills and one MP4 per demo in `out/` with the next index.
-- **Review checklist:** silhouettes and materials (targets, ball, pyramid,
-  cloth, wood), the hole/tear shapes at reading distance, two-light shadows and
-  contact grounding, checker/texture aliasing, fog and sky bands, the door
-  frame, UI/HUD readability, and motion (trail, tumbling chips, cloth ripple).
-- **Fix loop:** one defect at a time, general engine-level where possible; no
-  per-game branches; re-run `--bot`/`--audit`/breakout report and record p95.
-- **Gate:** both demos read as intentional, polished scenes at 720p and 1080p;
-  no visible artifacts in the capture matrix; all named gates green; final
-  screenshots and clips in `out/`.
-
-- **Breakout: ball GI colour bleed — verified, fixed.** The new
-  `BREAKOUT_AB=1` path renders the same frame with the ball/trail emission on
-  and off and compares the left wall: **mean |B| delta 0.0000 over 153,360
-  px**, even with the ball emission raised to 25. Derived emissive capsule
-  lights shade the surface but do **not** enter the GI probe set, so the ball
-  cannot bleed colour onto bricks. **Caveat:** raising the emission to 1000
-  also reads 0.0000, and the second render may reuse the cached dynamic
-  section/lights, so the A/B is confounded. Fix path: force `set_dynamic` and
-  the light section rebuild between the two captures, then require a non-zero
-  wall chroma delta; if it is still zero, the GI probe gather is the cause.
-- **Breakout polish: trail + underside fill.** The trail now tapers to a
-  point (9 samples, `4·fade²` emission, 0.012-0.062 m radius) instead of a
-  rigid rod; the fill term rose from 0.01 to 0.03 so block undersides and the
-  band under the lowest row keep the material tint. Capture
-  `out/breakout_check.png`; p95 20.01 ms at 1280x720.
-- **Pyramid multi-shadow QA — run; blocky shadow fixed.** New `--pyramid`
-  captures four phases from above. The "glitch" was a **voxel square** from the
-  coarse shadow field applied to small dynamic capsules; the field now skips
-  capsules smaller than a cell, and the analytic capsule shadow prints the
-  crisp pyramid silhouette (`out/pyramid_0.png`..`3.png`). **Remaining:** only
-  one distinct pyramid shadow is visible at this light layout; the three-light
-  fixture proves three slots, so seeing multiple by eye needs a scene with
-  three strong side lights.
-
-- **Round cannon hole — decided: it is a tear.** A stamped circle needs
-  **sub-cell failure samples**; the 48×40 grid prices that at 88.35 ms. At the
-  demo's 24×20 section the 0.82 m ragged tear is the correct surface for a
-  woven/wood target. Accepted as a design limit; the contact-local refinement
-  is the reopen path if a game needs a stamped hole.
-- **Ceiling banding + pendant — fixed.** Checker fade now starts at 0.15 and
-  reaches the mean by 0.45 (a smooth far ceiling, no mid-distance beat); the
-  pendant bulb is 0.16 radius at y=4.55 with its cord, and `--bot` exits 0
-  (`--audit` p95 17.51 ms). Capture `out/demo3d_bot.png`.
-- **Finer wood grid — rejected.** 48×40 wood cells
-  (2× finer than 24×20) render the hole rounder but the clamped shell step
-  costs **p95 88.35 ms** at 1080p (44 ms step share): rejected. The ragged
-  0.82 m tear remains; the open route is a **contact-local surface refinement**
-  at the tear faces, not a global finer grid.
-- **Breakout underside band — material-level ambient.** A self-ambient
-  `albedo * 0.02` on observed shading (not a light fill) brightens undersides
-  without flattening the GI bounce A/B: `--bot` exits 0, breakout p95 13.36 ms.
-  The band is now tinted material, still visible but no longer a black strip.
+- Capture matrix: `--bot`, `--wood`, `--cloth`, `--cloth --heavy`, `--banner`,
+  `--outdoor`, `--split`, `--pyramid`, `--breach`; breakout capture and clip
+  (`out/304_breakout_clip.mp4`). Stills and p95 recorded in the matrix section.
+- Fixes landed: checker fade, pendant scale, material self-ambient, tapered
+  trail, pyramid sub-cell shadow skip, emission-as-section-activity (GI bleed
+  6.82), ceiling framed section with a passing breach.
+- Gate: all named A/Bs green (`--bot` exit 0, `--breach` exit 0 including the
+  ceiling, 216/148/6 tests); the named limits are accepted in
+  `docs/accepted-limits.md`.
 
 ### Ceiling decision (Carmack/Hiley, 2026-11-19)
 
@@ -174,7 +127,9 @@ implementation stops for a redesign.
 2026-11-19.** The ceiling is no longer a limit: it is a passing framed matter
 section. The accepted limits are the ragged 0.82 m tear, rigid fragments,
 terrain LOD, and four shadow slots, each with its price/falsifier in
-`docs/accepted-limits.md`.### Final QA verdict (2026-11-18)### Final QA verdict (2026-11-18)
+`docs/accepted-limits.md`.
+
+### Final QA verdict (detail)
 
 **Certified as tech demos at 720p/1080p, with the named limits.** The pair
 now has: a passing bot (exit 0), a passing breach (second shot through the
@@ -213,7 +168,7 @@ limit with a reopen trigger.
 - Visuals this pass: checker fade 0.15-0.45, pendant 0.16, material
   self-ambient 0.02, tapered trail, pyramid sub-cell shadow skip.
 
-### QA capture matrix (2026-11-18, fresh)### QA capture matrix (2026-11-18, fresh)
+### QA capture matrix (2026-11-18, earlier)
 
 - demo3d: `--bot` exit 0 (cloth hit 1 / holes 131; wood 2, cannon 1, tear
   10/2; prov 0); `--wood` 36.64 ms 1080p, pieces 3, y 0.187..0.287;
@@ -228,44 +183,29 @@ limit with a reopen trigger.
   wall (material fill reverted to protect the GI A/B); ceiling banding remains
   at mid-distance; pendant still small; cannon hole is a ragged 0.82 m tear.
 
-### QA and fixes to schedule
+### QA and fixes — CLOSED (2026-11-19)
 
-- **QA review: demo3d and breakout with new screenshots (final gate).** Capture
-  the full matrix (`--bot`, `--wood`, `--cloth`, `--cloth --heavy`, `--banner`,
-  `--outdoor`, `--split`, `--pyramid`; breakout bot capture and a short
-  `--record` clip), review every image at reading distance, and write the
-  fix list before touching code. This is the task that certifies the demos.
-- **Fixing and visual-improvement backlog (from the QA).** Known entries:
-  demo3d ceiling banding (fade retuned to 0.25-0.6, capture pending), pendant
-  scale (reverted; a fixture-aware resize that does not disturb the caustic
-  A/B), breakout residual wall band, round cannon hole (surface-tessellation
-  step), cloth tear edge, outdoor terrain faceting. Add new findings to this
-  list during the QA; each fix is one commit with a fresh capture.
-- **Bot A/B regression — fixed.** The `--bot` failure was the **fill 0.03**
-  change: it flattened the higher-bounce GI difference (85 px) and failed the
-  gate. Fill is back at 0.01; `--bot` exits 0 (caustic 0 px and GI support
-  5 px are framing diagnostics, not failures). The breakout underside-band
-  polish must be achieved without a global fill that masks GI; keep 0.01 until
-  a material-level underside treatment exists.
-- **Cannonball wall breach — passing.**
-  `demo3d --breach` fires twice at the wall section: first (cannon hits 1, tear
-  10/2, pieces 3), second (**cannon hits 2**) — the support hole opens and the
-  debris falls (y 0.20..0.27), but the second ball still embeds because the
-  remaining clamped shell samples sit within the ball's radius of the path.
-  **Fixed:** `Shell::breach` clears the crossed samples (unclamped, pushed
-  behind the wall) and fails their links, so the hole is the ball's body; the
-  support footprint opens over the contact radius (layer floor 107 + 108); and
-  the wood-hit classification now includes z (a far-wall embed is not a wood
-  hit). `--breach` is **exit 0**: first (1, 10/2, 3 pieces), second **hits 1**,
-  debris y 0.20..0.27. The bot's arrows now target the intact left part after
-  the breach. Original task: Make the room's walls
-  and ceiling matter sections (thick shells with support cells), so a
-  cannonball breach opens the support, releases debris and lets a projectile
-  pass. Same `contact_capsule`/`UniaxialState` law as the wood, no renderer
-  branch. Gate: a bot that fires through a breached wall and a ceiling section;
-  `--audit` reports the new sections; the camera shows the hole and the debris.
+- **QA review with screenshots** — done; matrix above.
+- **Breakout ball GI bleed** — fixed: emission is now part of the section
+  activity, so the light rebakes; A/B reads **6.82** mean |B| on the wall.
+- **Breakout trail/underside band** — trail tapers; material self-ambient on
+  undersides (fill 0.01 kept to protect the GI bounce A/B).
+- **Bot A/B regression** — fixed (fill 0.03 flattened the bounce difference;
+  back to 0.01, `--bot` exit 0).
+- **Cannonball wall breach** — passing: `Shell::breach` clears the crossed
+  samples, support opens over the footprint, z-classified embed; second shot
+  hits 1.
+- **Ceiling** — implemented as the same framed slab; breach passes (hit 1, 51
+  failed links); z-fighting fixed by lowering the slab to 4.94.
+- **Round cannon hole, rigid fragments, terrain LOD, shadow slots** — accepted
+  limits with prices/falsifiers in `docs/accepted-limits.md`.
+- **Wall-breaking scope** — decided: matter sections are authored (wood wall,
+  ceiling); brick room walls remain static until a game needs them.
 
-### Backlog (new, not started)### Backlog (moved to `docs/future-work.md`)
+**Active tasks remaining in this list: 0.** Future work and accepted limits
+live in `docs/future-work.md` and `docs/accepted-limits.md`.
+
+### Backlog (moved to `docs/future-work.md`)
 
 - **q2 BSP demo** and **terrain LOD** now live in
   [`docs/future-work.md`](./docs/future-work.md); the loader's vertex-id
