@@ -101,6 +101,30 @@ of the stage, not a side note.
   fixture proves three slots, so seeing multiple by eye needs a scene with
   three strong side lights.
 
+### QA and fixes to schedule
+
+- **QA review: demo3d and breakout with new screenshots (final gate).** Capture
+  the full matrix (`--bot`, `--wood`, `--cloth`, `--cloth --heavy`, `--banner`,
+  `--outdoor`, `--split`, `--pyramid`; breakout bot capture and a short
+  `--record` clip), review every image at reading distance, and write the
+  fix list before touching code. This is the task that certifies the demos.
+- **Fixing and visual-improvement backlog (from the QA).** Known entries:
+  demo3d ceiling banding (fade retuned to 0.25-0.6, capture pending), pendant
+  scale (reverted; a fixture-aware resize that does not disturb the caustic
+  A/B), breakout residual wall band, round cannon hole (surface-tessellation
+  step), cloth tear edge, outdoor terrain faceting. Add new findings to this
+  list during the QA; each fix is one commit with a fresh capture.
+- **Regression to fix first: `--bot` caustic control reads 0 px.** The bot A/B
+  fails before the final gate; bisect from the last known good (fill 0.03,
+  checker fade 0.25-0.6, four-slot shadows, pyramid field skip) and restore
+  the control. The final gate cannot pass while a named A/B fails.
+- **Cannonball destructible walls and ceiling (test).** Make the room's walls
+  and ceiling matter sections (thick shells with support cells), so a
+  cannonball breach opens the support, releases debris and lets a projectile
+  pass. Same `contact_capsule`/`UniaxialState` law as the wood, no renderer
+  branch. Gate: a bot that fires through a breached wall and a ceiling section;
+  `--audit` reports the new sections; the camera shows the hole and the debris.
+
 ### Backlog (new, not started)### Backlog (new, not started)
 
 - **q2 BSP demo.** A standalone demo that loads a real BSP, renders through the
@@ -1634,6 +1658,13 @@ stalls (5).
   lifted to `[0.52, 0.34, 0.19]` while diagnosing. Remaining visual items:
   outdoor terrain detail and the portal edge seam. The red
   points in the bot capture are stuck arrows' fletchings.
+
+- **Wall-breaking scope (decided, 2026-11-18).** Only sections authored as
+  matter (the wood target) tear and open their support cells. The room's brick
+  walls are static panels; making every wall a matter section would add a
+  cloth-like shell per wall with no game need in the current demos. Accepted
+  limit: a game that requires destructible walls adds them as matter sections,
+  not as a renderer branch.
 
 ## 3. Recorded losers (standing)
 

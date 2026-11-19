@@ -858,7 +858,7 @@ fn checker_color(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     // mean. The threshold starts at a third of a pixel, where the 1 m cells
     // begin to beat.
     let footprint = max(fwidth(p.x), fwidth(p.z));
-    return mix(color, mean, smoothstep(0.35, 0.9, footprint));
+    return mix(color, mean, smoothstep(0.25, 0.6, footprint));
 }
 
 fn terrain_color(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
