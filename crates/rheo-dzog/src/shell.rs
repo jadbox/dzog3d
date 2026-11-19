@@ -462,11 +462,13 @@ impl Shell {
         &mut self,
         a: [f32; 3],
         b: [f32; 3],
-        shaft_radius: f32,
-        patch_radius: f32,
+        radius: f32,
         velocity: [f32; 3],
+        strain: f32,
         dt: f32,
     ) {
+        let shaft_radius = radius;
+        let patch_radius = radius;
         // The coupling is the cloth record's field, not a solver argument.
         let friction = self.material.friction;
         // Two scales: the shaft's cross-section separates fibers; the momentum
@@ -528,9 +530,41 @@ impl Shell {
             if distance >= shaft_radius || distance <= 1.0e-6 {
                 continue;
             }
-            let push = shaft_radius - distance;
+            // The geometric separation is CFL-bounded: one contact step may not
+            // move a sample more than half a link.
+            let push = (shaft_radius - distance).min(0.5 * self.spacing);
             for axis in 0..3 {
                 self.positions[index][axis] += offset[axis] / distance * push;
+            }
+        }
+        // The same contact strains the links it crosses: the patch's energy is
+        // the `UniaxialState` step, so a wide, heavy section fails more links
+        // than a thin one even when the bounded displacement is one cell.
+        if strain > 0.0 {
+            for link in &mut self.links {
+                if link.kind != LinkKind::Structural || link.failed {
+                    continue;
+                }
+                let midpoint = [
+                    (self.positions[link.a][0] + self.positions[link.b][0]) * 0.5,
+                    (self.positions[link.a][1] + self.positions[link.b][1]) * 0.5,
+                    (self.positions[link.a][2] + self.positions[link.b][2]) * 0.5,
+                ];
+                let (closest, _) = closest_on_segment(midpoint, a, b);
+                let offset = [
+                    midpoint[0] - closest[0],
+                    midpoint[1] - closest[1],
+                    midpoint[2] - closest[2],
+                ];
+                if offset[0] * offset[0] + offset[1] * offset[1] + offset[2] * offset[2]
+                    > patch_radius * patch_radius
+                {
+                    continue;
+                }
+                link.state.step(&self.material, strain);
+                if link.state.failed {
+                    link.failed = true;
+                }
             }
         }
     }
@@ -892,7 +926,7 @@ mod tests {
         for _ in 0..400 {
             let a = [0.1, 0.1, 0.0];
             let b = [0.12, 0.1, 0.0];
-            shell.contact_capsule(a, b, 0.02, 0.06, [2.0, 0.0, 0.0], 1.0e-3);
+            shell.contact_capsule(a, b, 0.06, [2.0, 0.0, 0.0], 0.0, 1.0e-3);
             shell.step(1.0e-3, [0.0, -9.81, 0.0]);
         }
         assert!(shell.failed_links() > 0);
@@ -993,7 +1027,7 @@ mod tests {
         for _ in 0..800 {
             let a = [arrow_x, 0.18, 0.0];
             let b = [arrow_x + 0.08, 0.18, 0.0];
-            shell.contact_capsule(a, b, 0.02, 0.06, [2.0, 0.0, 0.0], 1.0e-3);
+            shell.contact_capsule(a, b, 0.06, [2.0, 0.0, 0.0], 0.0, 1.0e-3);
             shell.step(1.0e-3, [0.0, -9.81, 0.0]);
             arrow_x += 2.0e-3;
         }

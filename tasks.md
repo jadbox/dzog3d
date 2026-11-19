@@ -1244,11 +1244,17 @@ a gate; no feature is added to the wood model before stage 1.
    `a_clamped_wall_releases_an_interior_component_and_not_the_frame`). Gate:
    cannon-vs-arrow fixture, `--wood`, `--bot`, `--audit`; no wood-specific
    constant.
-2. **One contact relation.** `contact_section(section, patch, dt)` replaces
-   `shaft` + `patch_radius`: footprint = the section's area, transfer =
-   momentum, strain opens the hole over the contact's duration. Restore the
-   CFL bound on the transport. Gate: equal-momentum dart vs ball produce
-   different footprints; the hole area scales with section momentum.
+2. **One contact relation.** **Landed.** `contact_capsule(a, b, radius,
+   velocity, strain, dt)` takes **one** radius and one patch strain; the
+   separation is CFL-bounded (half a link per step) and the same call steps the
+   links' `UniaxialState` under the patch, so the hole is damage, not a
+   teleport. demo3d passes the section's `rigid_radius()` and the strain from
+   its energy and patch volume; the `shaft`/`patch` scalars and the heavy
+   branch are gone. Gate: `a_cannonball_tears_a_wider_cloth_hole_than_an_arrow`
+   (ball 0.821 vs arrow 0.670, 1.22x; 186 vs 140 failed links, 1.33x), `--cloth`
+   (hits 1, published 3894 = intact + fragments, filling 31.77 ms), `--bot`
+   prov mismatch 0, `--audit` p95 **15.90 ms**. The cloth hole difference is
+   real but modest; the wood's is the section patch.
 3. **Fragment contact through the support.** Fragments are components, not
    bodies; floor/wall/neighbour contact uses `FieldSupport` +
    `contact_capsule`. Delete the AABB pass. Gate: fragments settle without

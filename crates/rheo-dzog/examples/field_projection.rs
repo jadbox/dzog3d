@@ -68,9 +68,9 @@ fn main() -> Result<(), String> {
                 shell.contact_capsule(
                     [arrow_x, 0.14, 0.0],
                     [arrow_x + 0.06, 0.14, 0.0],
-                    0.02,
                     0.06,
                     [2.0, 0.0, 0.0],
+                    0.0,
                     projections.clock.dt,
                 );
             }

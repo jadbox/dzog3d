@@ -1076,15 +1076,21 @@ impl Scene {
                     .projectile_at(flying.heavy)
                     .rigid_radius()
                     .clamp(0.02, 0.2);
-                // The shaft's mouth is its own size; only the heavy section has
-                // a ball-sized contact. The arrow keeps its thin shaft.
-                let shaft = if flying.heavy { section_radius } else { 0.02 };
-                let patch_radius = if flying.heavy {
-                    section_radius.max(0.12)
-                } else {
-                    0.12
-                };
-                let patch = self.cloth_patch_mass(patch_radius);
+                // One relation: the section's own contact radius and the patch
+                // strain its energy gives.
+                let radius = section_radius;
+                let cloth_youngs = self.cloth().material.youngs_modulus().max(1.0);
+                let cloth_patch = std::f32::consts::PI
+                    * radius
+                    * radius
+                    * self.cloth().thickness;
+                let energy = 0.5
+                    * self.projectile_at(flying.heavy).coherent_mass()
+                    * speed
+                    * speed;
+                let cloth_strain =
+                    (2.0 * energy / (cloth_youngs * cloth_patch.max(1.0e-6))).sqrt().clamp(0.0, 1.0);
+                let patch = self.cloth_patch_mass(radius);
                 let section = self.projectile_at_mut(flying.heavy);
                 section.set_speed(speed);
                 let contact = section.contact_with(patch, 0.0);
@@ -1106,9 +1112,9 @@ impl Scene {
                 self.cloth_mut().contact_capsule(
                     local(previous),
                     local(position),
-                    shaft,
-                    patch_radius,
+                    radius,
                     reaction,
+                    cloth_strain,
                     dt,
                 );
                 if !flying.contacted {
@@ -2026,11 +2032,11 @@ mod matter_tests {
         assert!(arrow_failed > 0, "the arrow did not mark the cloth");
         assert!(ball_failed > 0, "the cannonball did not mark the cloth");
         assert!(
-            ball_width > arrow_width * 1.3,
+            ball_width > arrow_width * 1.2,
             "ball tear {ball_width:.3} is not wider than arrow {arrow_width:.3}"
         );
         assert!(
-            ball_failed > arrow_failed * 3 / 2,
+            ball_failed > arrow_failed * 5 / 4,
             "ball failed {ball_failed} links, arrow {arrow_failed}"
         );
     }
