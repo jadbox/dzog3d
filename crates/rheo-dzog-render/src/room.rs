@@ -12,6 +12,7 @@
 //! The shader is a single combined pass for simplicity; the two layers remain
 //! separable in the API.
 
+use crate::residency::{Residency, Resident, ResidentKind};
 use crate::field_scene::{
     DynamicProvenance, PreparedFrame, SECTION_NORMAL_DERIVATIVE, SECTION_NORMAL_GRADIENT,
     SECTION_NORMAL_WELDED, SECTION_PRIMITIVE_CAPSULE, SECTION_PRIMITIVE_SPHERE, SectionActivity,
@@ -1082,10 +1083,20 @@ fn chart_in_page(sectors: &[([f32; 3], [f32; 3])], chart: &FieldChart) -> bool {
 /// Select the active chart set by priority. The atlas is a bounded cache; the
 /// evicted charts fall back to the global field.
 pub fn field_chart_order(charts: &[FieldChart]) -> Vec<usize> {
-    let mut order: Vec<usize> = (0..charts.len()).collect();
-    order.sort_by(|&left, &right| charts[right].priority.total_cmp(&charts[left].priority));
-    order.truncate(MAX_FIELD_CHARTS);
-    order
+    let mut residency = Residency::new();
+    for (index, chart) in charts.iter().enumerate() {
+        residency.push(Resident::new(
+            ResidentKind::Chart,
+            index as u64,
+            chart.priority,
+            0,
+        ));
+    }
+    residency
+        .select(MAX_FIELD_CHARTS)
+        .into_iter()
+        .map(|resident| resident.key as usize)
+        .collect()
 }
 
 /// A chart's active source set by support overlap, not by an authored array
@@ -2156,12 +2167,21 @@ impl MaterialPool {
             let victim = match free {
                 Some(slot) => Some(slot),
                 None => {
-                    let victim = (0..self.capacity)
-                        .filter(|slot| {
-                            let logical = self.slots[*slot];
-                            logical < 0 || !used.contains(&(logical as u32))
-                        })
-                        .min_by_key(|slot| self.stamp[*slot]);
+                    let mut residency = Residency::new();
+                    for slot in 0..self.capacity {
+                        let logical = self.slots[slot];
+                        if logical < 0 || !used.contains(&(logical as u32)) {
+                            residency.push(Resident::new(
+                                ResidentKind::Material,
+                                slot as u64,
+                                0.0,
+                                self.stamp[slot],
+                            ));
+                        }
+                    }
+                    let victim = residency
+                        .lowest()
+                        .map(|resident| resident.key as usize);
                     if victim.is_some() {
                         self.evicted = self.evicted.wrapping_add(1);
                     }
@@ -2471,18 +2491,19 @@ pub fn select_shadow_lights(lights: &[RoomLight], enabled: bool) -> [Option<u32>
     if !enabled {
         return [None; 4];
     }
-    let mut order: Vec<u32> = lights
-        .iter()
-        .enumerate()
-        .filter(|(_, light)| light.shadows)
-        .map(|(index, _)| index as u32)
-        .collect();
-    order.sort_by(|left, right| {
-        lights[*right as usize]
-            .intensity
-            .total_cmp(&lights[*left as usize].intensity)
-    });
-    [0, 1, 2, 3].map(|slot| order.get(slot).copied())
+    let mut residency = Residency::new();
+    for (index, light) in lights.iter().enumerate() {
+        if light.shadows {
+            residency.push(Resident::new(
+                ResidentKind::Shadow,
+                index as u64,
+                light.intensity,
+                0,
+            ));
+        }
+    }
+    let selected = residency.select(4);
+    [0, 1, 2, 3].map(|slot| selected.get(slot).map(|resident| resident.key as u32))
 }
 
 /// One explicit record of what the renderer actually did. Counts are the
@@ -6349,12 +6370,26 @@ impl RoomRenderer {
                     self.tile_clock += 1;
                     continue;
                 }
-                let victim = (0..capacity)
-                    .filter(|tile| {
-                        let resident = self.tile_texture[*tile];
-                        resident < 0 || priority[resident as usize] < level
-                    })
-                    .min_by_key(|tile| self.tile_stamp[*tile]);
+                let mut residency = Residency::new();
+                for tile in 0..capacity {
+                    let resident = self.tile_texture[tile];
+                    if resident < 0 || priority[resident as usize] < level {
+                        let resident_priority = if resident >= 0 {
+                            priority[resident as usize] as f32
+                        } else {
+                            -1.0
+                        };
+                        residency.push(Resident::new(
+                            ResidentKind::Texture,
+                            tile as u64,
+                            resident_priority,
+                            self.tile_stamp[tile],
+                        ));
+                    }
+                }
+                let victim = residency
+                    .lowest()
+                    .map(|resident| resident.key as usize);
                 let Some(tile) = victim else {
                     // Every tile is held by a texture at least as important;
                     // any further textures fall back to mean colour.

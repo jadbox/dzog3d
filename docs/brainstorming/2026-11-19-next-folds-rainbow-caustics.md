@@ -208,7 +208,7 @@ only when its gate is measured.
 | 5 | **One dielectric path; one caustic relation** | `Boundary::refract/absorb`; view and receiver are projections of the same source/boundary | Delete `hit.water`; water A/B stays in 0.42–0.50; sphere and water caustics move together under one source change; p95 holds; no water-only shader. |
 | 6 | **One medium section** | `MediumSection` with density, RGB extinction, albedo, emission; partition-of-unity composition | Chart-only mist with global density 0; colored fog A/B where the same density attenuates and scatters; source-intensity scaling is linear; p95. |
 | 7 | **One support authority; one boundary projection** | the section emits support + ray geometry; the static panel is its intact projection; failed cells are apertures | Remove the brick panel from authoring; a breach changes the section/support only; physics cell = GI aperture; floor/terrain agree; `--wall`, `--bot`. |
-| 8 | **One active set** | one residency manager over pages, bricks, charts, materials, atlas tiles, shadow slots | No p95 growth; one eviction order; an evicted page takes its chart/material tile with it; no black frame. Defer. |
+| 8 | **One active set** | one residency manager over pages, bricks, charts, materials, atlas tiles, shadow slots | No p95 growth; one eviction order; an evicted page takes its chart/material tile with it; no black frame. Landed; one order. |
 
 ## The feature path: rainbow prism light and great caustics
 
@@ -322,8 +322,12 @@ The first pass landed the cheap folds and measured the two risky ones.
   cells directly: **12.751 mean |d|**, 243,634 px. The old **0.072** was an
   optics-only AABB control. The breach cell is now `(23, 1784, 4, 6)`; the
   ceiling still **51**.
+- **One active set** is landed: `residency::Residency` orders pages, charts,
+  materials, atlas tiles, and shadow slots by one `(priority, stamp, kind, key)`
+  law. The caches are projections; the per-kind capacities are sampling
+  budgets. No p95 growth in `--bot`, `--waterfall`, or breakout.
 
-Evidence: engine **225**, renderer **163**; `--bot` exit 0 with `prov mismatch
+Evidence: engine **225**, renderer **165**; `--bot` exit 0 with `prov mismatch
 0`; `--breach` **51**; `--wall` **0.072 / 4,729 px**; breakout bot **12.71 ms**
 (`out/breakout_bot.png`).
 

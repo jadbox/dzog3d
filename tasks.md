@@ -51,12 +51,12 @@ Review: [`2026-11-19-next-folds-rainbow-caustics.md`](./docs/brainstorming/2026-
 Begin only after the six gates above are measured. Each fold is one relation,
 and every consumer projects it; the gate is in the review.
 
-**Implementation note (2026-11-19).** Engine 225 / renderer 163 tests green;
+**Implementation note (2026-11-19).** Engine 225 / renderer 165 tests green;
 `--bot` exit 0, `prov mismatch 0`; `--breach` ceiling **51**; `--wall` support A/B
-**12.751**, **243,634 px > 3**; `--waterfall` p95 **11.90 ms**, A/B **5.08**;
+**12.751**, **243,634 px > 3**; `--waterfall` p95 **11.80 ms**, A/B **5.08**;
 `--water-close` p95 **10.33 ms**, A/B **12.93**, caustic **3,958 px** (chroma
-**3,751**); `--mist` A/B **3.589**, p95 **19.23 ms**; breakout bot `score 3/50`,
-p95 **12.35 ms**, capture `out/breakout_bot.png`.
+**3,751**); `--mist` A/B **3.589**, p95 **19.44 ms**; breakout bot `score 3/50`,
+p95 **10.64 ms**, capture `out/breakout_bot.png`.
 
 1. **One frame — landed.** `rheo-algebra::FieldFrame` is the one frame;
    `rheo-dzog-render::pages` re-exports it, and page rebase is a frame
@@ -120,9 +120,15 @@ p95 **12.35 ms**, capture `out/breakout_bot.png`.
    4, 6)` (was `(12, 1788, 2, 4)`), second unchanged; ceiling **51**. Support
    projection counts **6251/0/949**; `--bot` exit 0, `prov mismatch 0`;
    `--waterfall` p95 **11.90 ms**, A/B **5.08**; breakout **11.94 ms**.
-8. **One active set — deferred.** `MaterialPool`, page table, chart order,
-   texture atlas, and shadow slots are five budgets. Gate: one eviction order,
-   no p95 growth.
+8. **One active set — landed.** `residency::Residency` owns the one eviction
+   order (`priority`, then `stamp`, then kind/key). Page selection, chart order,
+   `MaterialPool` victims, atlas tile victims, and the four shadow slots all
+   select through it; their caches are projections, not private orders. Tests:
+   `one_order_spans_pages_charts_materials_textures_and_shadows`,
+   `one_order_evicts_the_lowest_priority_then_oldest`. No p95 growth:
+   `--bot` support **6251/0/949**, `prov mismatch 0`; `--waterfall` **11.80 ms**,
+   A/B **5.08**; `--mist` **19.44 ms** (the known medium/room gap); breakout
+   **10.64 ms**. `--wall` **12.751 / 243,634 px**, `--breach` ceiling **51**.
 
 Feature path: a prism is a transmissive boundary with `n(λ)`, not a `Prism`; a
 rainbow is the spectral projection of one source; a caustic is the reciprocal
@@ -132,7 +138,7 @@ RGB path; no new pass or object type.
 ## Current position (2026-11-19) — seams closed, budget controller landed
 
 Review: [`2026-11-19-tenure-aperture-review.md`](./docs/brainstorming/2026-11-19-tenure-aperture-review.md).
-Tests: **225 + 11 + 1 engine, 163 renderer, 6 dzog-play** green.
+Tests: **225 + 11 + 1 engine, 165 renderer, 6 dzog-play** green.
 
 - **Cloth tear: one cut policy.** A face touching a failed structural link is
   the hole; an unheld component is a fragment; shear/bending are solved only

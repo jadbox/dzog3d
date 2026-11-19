@@ -7,6 +7,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::residency::{Residency, Resident, ResidentKind};
+
 /// One world frame. Pages, bricks, charts, probes, and the camera share the
 /// algebra frame; this module no longer owns a second origin/scale/motor.
 pub use rheo_dzog::FieldFrame;
@@ -320,15 +322,27 @@ impl FieldPageTable {
     fn select(&mut self, camera: [f32; 3], forward: [f32; 3], radius: f32) -> Vec<FieldPage> {
         self.generation = self.generation.wrapping_add(1);
         let generation = self.generation;
-        let mut candidates = self.view_candidates(camera, forward, radius, generation);
-        candidates.sort_by(|a, b| {
-            b.priority
-                .partial_cmp(&a.priority)
-                .unwrap_or(std::cmp::Ordering::Equal)
-                .then(a.key.cmp(&b.key))
-        });
-        candidates.truncate(self.budget);
+        let candidates = self.view_candidates(camera, forward, radius, generation);
+        let mut residency = Residency::new();
+        for (index, page) in candidates.iter().enumerate() {
+            residency.push(Resident::new(
+                ResidentKind::Page,
+                index as u64,
+                page.priority,
+                0,
+            ));
+        }
+        let keep: BTreeSet<usize> = residency
+            .select(self.budget)
+            .into_iter()
+            .map(|resident| resident.key as usize)
+            .collect();
         candidates
+            .into_iter()
+            .enumerate()
+            .filter(|(index, _)| keep.contains(index))
+            .map(|(_, page)| page)
+            .collect()
     }
 
     fn view_candidates(
