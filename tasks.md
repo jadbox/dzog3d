@@ -53,8 +53,8 @@ and every consumer projects it; the gate is in the review.
 **Implementation note (2026-11-19).** Engine 229 / renderer 166 tests green;
 `--bot` exit 0, `prov mismatch 0`; `--breach` ceiling **51**; `--wall` support A/B
 **12.738**, **243,700 px > 3**; `--waterfall` p95 **10.63 ms**, A/B **5.08**;
-`--water-close` p95 **9.78 ms**, A/B **21.16**, caustic **108,441 px**,
-form A/B **107,479 px**; `--mist` A/B **4.200**, p95 on **15.26** / off **15.61 ms** at full
+`--water-close` p95 **9.28 ms**, A/B **21.31**, caustic **106,763 px**,
+form **108,283 px**, normal **3,737 px**; `--mist` A/B **4.200**, p95 on **15.26** / off **15.61 ms** at full
 quality with chart GI on; breakout bot `score 3/50`, p95 **13.13 ms**, capture
 `out/breakout_bot.png`.
 
@@ -162,9 +162,12 @@ runtime. The one sentence is **form, not magnitude**.
    `RefractiveChart.form_focus` weights the baked focus by `FormSample::focus`
    (a normalized curvature damp, not a gain); the A/B rebuilds the chart with
    `form_focus=false` and changes **107,479 px** (chroma **106,243**) at the
-   same source/boundary amplitude. `--water-close` p95 **9.78 ms**, A/B **21.16**,
-   caustic **108,441 px**. Still open: cloth strain, smoke vorticity, water
-   normal, crack path, dust/wetness. No new pass or Fire/Water/Cloth type. Gate for each projection:
+   same source/boundary amplitude. **Water normal — landed:** the chart's
+   normalized form weights the water normal (`water_form_normal`), isolated by
+   a `normal_form=false` A/B: **3,737 px** / chroma **3,132** at unchanged
+   amplitude. `--water-close` p95 **9.28 ms**, A/B **21.31**, caustic
+   **106,763 px**, form **108,283 px**. Still open: cloth strain, smoke
+   vorticity, crack path, dust/wetness. No new pass or Fire/Water/Cloth type. Gate for each projection:
    amplitude x2 leaves the normalized form and `form_gain` unchanged; null
    controls lose the gain; p95 inside the active-set budget; capture.
    The current `--water-close` capture still shows the receiver caustic as a

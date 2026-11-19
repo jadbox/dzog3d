@@ -85,6 +85,7 @@ struct Caustic {
     plane: vec4<f32>,       // plane y, ior, emitter radius, wave amplitude
     sun: vec4<f32>,         // rgb, intensity
     absorption: vec4<f32>,  // rgb
+    form: vec4<f32>,        // form_focus, wave frequency, phase, reserved
 };
 
 struct Portal {
@@ -2115,6 +2116,37 @@ fn rough_normal(p: vec3<f32>, roughness: f32, n: vec3<f32>, salt: f32) -> vec3<f
     return normalize(n + (t * e.x + b * e.y) * roughness);
 }
 
+/// Normalized boundary form of the water chart, projected onto the water
+/// normal. The weight is a curvature damp, not a gain; with form focus off the
+/// mesh normal is returned unchanged.
+fn water_form_normal(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    let count = min(u32(caustics[0].sun.w), 8u);
+    for (var layer = 0u; layer < count; layer = layer + 1u) {
+        let chart = caustics[layer];
+        if (chart.form.x < 0.5 || chart.form.w < 0.5 || p.y > chart.plane.x + 0.05) {
+            continue;
+        }
+        if (any(p.xz < chart.min.xz) || any(p.xz > chart.max.xz)) {
+            continue;
+        }
+        let lx = p.x - chart.min.x;
+        let lz = p.z - chart.min.z;
+        let freq = chart.form.y;
+        let phase = chart.form.z;
+        let amplitude = chart.plane.w;
+        let arg = freq * (lx + 0.7 * lz) + phase;
+        let wave = sin(arg);
+        let slope = amplitude * freq * cos(arg);
+        let laplacian = -1.49 * amplitude * freq * freq * wave;
+        let height = chart.plane.x + amplitude * wave;
+        let curvature = -laplacian / max(abs(height), 1.0e-4);
+        let form = 1.0 / (1.0 + abs(curvature));
+        let form_normal = normalize(vec3<f32>(-slope, 1.0, -0.7 * slope));
+        return normalize(mix(n, form_normal, form));
+    }
+    return n;
+}
+
 /// Observed dielectric propagation: entry refraction, thin-section exit,
 /// absorption along the path, and an environment trace. The material fields are
 /// the shared SyntheticMaterial/MaterialSection record.
@@ -2153,7 +2185,10 @@ fn observed_glass(hit: Hit, dir: vec3<f32>) -> GlassResult {
     let density = max(material.medium.z, 0.0);
     let absorption = material.absorption.rgb;
     let roughness = material.absorption.w;
-    let normal = rough_normal(hit.p, roughness, hit.n, 0.0);
+    var normal = rough_normal(hit.p, roughness, hit.n, 0.0);
+    if (hit.water > 0.5) {
+        normal = water_form_normal(hit.p, normal);
+    }
     let inside = refract_dir(dir, normal, 1.0 / ior);
     if (dot(inside, inside) < 0.5) {
         let reflected_dir = reflect(dir, normal);
@@ -2243,6 +2278,9 @@ fn surface_split(hit: Hit, rd: vec3<f32>) -> Shade {
     var albedo = vec3<f32>(0.2);
     var light = vec3<f32>(1.0);
     var normal = hit.n;
+    if (hit.water > 0.5) {
+        normal = water_form_normal(hit.p, normal);
+    }
     if (hit.kind == 0u) {
         if (abs(normal.y) > 0.5) {
             albedo = checker_color(hit.p, normal);

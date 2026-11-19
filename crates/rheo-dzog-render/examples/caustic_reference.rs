@@ -13,6 +13,7 @@ fn main() -> Result<(), String> {
         plane_y: 0.0,
         receiver_y: -64.0,
         form_focus: true,
+        normal_form: true,
         normal: [0.0, 1.0, 0.0],
         material: rheo_dzog_render::material::MaterialSection {
             ior: 1.333,

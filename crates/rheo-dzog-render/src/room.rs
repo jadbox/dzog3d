@@ -4861,7 +4861,7 @@ impl RoomRenderer {
         });
         let caustic_params = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("dzog room caustic params"),
-            size: (80 * crate::caustic::MAX_CAUSTIC_CHARTS) as u64,
+            size: (96 * crate::caustic::MAX_CAUSTIC_CHARTS) as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -8216,6 +8216,7 @@ impl RoomRenderer {
             caustic_hash ^= chart.sun_color[0].to_bits() as u64;
             caustic_hash = caustic_hash.wrapping_mul(1099511628211);
             caustic_hash ^= u64::from(chart.form_focus);
+            caustic_hash ^= u64::from(chart.normal_form);
         }
         for light in &caustic_lights {
             for value in light
@@ -8239,7 +8240,7 @@ impl RoomRenderer {
             let dims = crate::caustic::CAUSTIC_DIMS;
             let layers = crate::caustic::MAX_CAUSTIC_CHARTS;
             let mut radiance = vec![half::f16::ZERO; dims[0] * dims[1] * 4 * layers];
-            let mut caustic_bytes = [0u8; 80 * crate::caustic::MAX_CAUSTIC_CHARTS];
+            let mut caustic_bytes = [0u8; 96 * crate::caustic::MAX_CAUSTIC_CHARTS];
             for (layer, chart) in self.caustic_charts.iter().take(layers).enumerate() {
                 let base_layer = layer * dims[0] * dims[1] * 4;
                 for (index, value) in chart.caustic.iter().enumerate() {
@@ -8249,7 +8250,7 @@ impl RoomRenderer {
                     radiance[base + 2] = half::f16::from_f32(value[2]);
                     radiance[base + 3] = half::f16::from_f32(1.0);
                 }
-                let base = layer * 80;
+                let base = layer * 96;
                 write_vec4(
                     &mut caustic_bytes[base..base + 16],
                     [chart.min[0], chart.min[1], chart.min[2], 1.0],
@@ -8286,6 +8287,15 @@ impl RoomRenderer {
                         chart.material.absorption[1],
                         chart.material.absorption[2],
                         0.0,
+                    ],
+                );
+                write_vec4(
+                    &mut caustic_bytes[base + 80..base + 96],
+                    [
+                        if chart.form_focus { 1.0 } else { 0.0 },
+                        chart.wave_frequency,
+                        chart.phase,
+                        if chart.normal_form { 1.0 } else { 0.0 },
                     ],
                 );
             }

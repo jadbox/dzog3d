@@ -2721,8 +2721,26 @@ fn run_water_close() -> Result<(), String> {
     )
     .map_err(|error| format!("png: {error}"))?;
     let (form_px, form_chroma) = optical_difference(&with_water, &no_form_image);
+    // Isolate the water-normal form projection from the caustic form.
+    let mut no_normal = room.clone();
+    if let Some(observed) = &mut no_normal.observed {
+        for chart in std::sync::Arc::make_mut(&mut observed.caustic) {
+            chart.normal_form = false;
+        }
+    }
+    renderer.update_with_frame(&queue, &no_normal, &frame.field)?;
+    let no_normal_image = render_image(&device, &queue, &mut renderer, &no_normal, width, height)?;
+    image::save_buffer(
+        "out/demo3d_water_close_nonormal.png",
+        &no_normal_image,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+    let (normal_px, normal_chroma) = optical_difference(&with_water, &no_normal_image);
     println!(
-        "demo3d water close: p95 {p95:.2} ms A/B mean |d| {mean:.2} over {} px caustic {caustic_px} px chroma {caustic_chroma} form {form_px} px chroma {form_chroma} png out/demo3d_water_close.png",
+        "demo3d water close: p95 {p95:.2} ms A/B mean |d| {mean:.2} over {} px caustic {caustic_px} px chroma {caustic_chroma} form {form_px} px chroma {form_chroma} normal {normal_px} px chroma {normal_chroma} png out/demo3d_water_close.png",
         width * height
     );
     Ok(())

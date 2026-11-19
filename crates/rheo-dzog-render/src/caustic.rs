@@ -37,6 +37,8 @@ pub struct RefractiveChart {
     /// Use the normalized boundary form as the focus weight. The A/B can turn
     /// it off without changing the source amplitude.
     pub form_focus: bool,
+    /// Use the normalized boundary form for the water normal projection.
+    pub normal_form: bool,
     pub normal: [f32; 3],
     pub material: MaterialSection,
     pub emitter_radius: f32,
@@ -177,6 +179,7 @@ impl RefractiveChart {
             plane_y,
             receiver_y: plane_y - 64.0,
             form_focus: true,
+            normal_form: true,
             normal: [0.0, 1.0, 0.0],
             material: water_section(),
             emitter_radius: 4.0,
@@ -265,6 +268,13 @@ impl RefractiveChart {
             1.0e-4,
             |p| self.height(p[0], p[2]),
         )
+    }
+
+    /// The normalized water-normal weight at a surface point. It is the same
+    /// form focus the shader uses; the shader duplicates the analytic wave to
+    /// avoid a texture fetch, so this is the CPU reference.
+    pub fn normal_form_weight(&self, x: f32, z: f32) -> f32 {
+        self.boundary_form(x, z).focus()
     }
 
     /// Bilinear caustic radiance at a world XZ position. Depth absorption is
@@ -488,6 +498,7 @@ mod tests {
             plane_y: 0.0,
             receiver_y: -64.0,
             form_focus: true,
+            normal_form: true,
             normal: [0.0, 1.0, 0.0],
             material: MaterialSection {
                 absorption: [0.0; 3],
@@ -679,10 +690,13 @@ mod tests {
         chart.wave_frequency = 0.7;
         chart.plane_y = 0.0;
         let a = chart.boundary_form(1.0, 2.0);
+        let weight_a = chart.normal_form_weight(1.0, 2.0);
         chart.wave_amplitude *= 2.0;
         let b = chart.boundary_form(1.0, 2.0);
+        let weight_b = chart.normal_form_weight(1.0, 2.0);
         assert!((a.curvature - b.curvature).abs() < 1.0e-4);
         assert!((a.direction()[0] - b.direction()[0]).abs() < 1.0e-5);
+        assert!((weight_a - weight_b).abs() < 1.0e-5);
         chart.wave_amplitude = 0.0;
         assert_eq!(chart.boundary_form(1.0, 2.0).curvature, 0.0);
     }

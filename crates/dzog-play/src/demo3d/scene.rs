@@ -2339,6 +2339,7 @@ fn water_caustic_chart(water: &WaterSection, sky: Sky, lights: &[RoomLight]) -> 
         plane_y,
         receiver_y: plane_y - water.pool.thickness.max(1.0e-4),
         form_focus: true,
+        normal_form: true,
         normal: [0.0, 1.0, 0.0],
         material: water.pool.material,
         emitter_radius: 4.0,
@@ -2521,7 +2522,12 @@ impl Scene {
                         ]
                     });
                     emitted.push(rheo_dzog_render::room::ObservedTriangle {
-                        p0: [p[0][0], p[0][1], p[0][2], 0.0],
+                        p0: [
+                            p[0][0],
+                            p[0][1],
+                            p[0][2],
+                            if shell.material.transmission > 0.0 { 1.0 } else { 0.0 },
+                        ],
                         p1: [p[1][0], p[1][1], p[1][2], 0.0],
                         p2: [
                             p[2][0],
