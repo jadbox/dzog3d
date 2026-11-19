@@ -873,64 +873,10 @@ impl Scene {
                 fall.velocity[1] = 0.0;
             }
         }
-        // Two released components may not occupy the same volume: the same
-        // rigid-offset relation separates them along the shallowest axis.
-        let mut shifts = vec![[0.0f32; 3]; self.wood_falls.len()];
-        for left in 0..self.wood_falls.len() {
-            let a_min = [
-                self.wood_falls[left].min[0] + self.wood_falls[left].offset[0],
-                self.wood_falls[left].min[1] + self.wood_falls[left].offset[1],
-                self.wood_falls[left].min[2] + self.wood_falls[left].offset[2],
-            ];
-            let a_max = [
-                self.wood_falls[left].max[0] + self.wood_falls[left].offset[0],
-                self.wood_falls[left].max[1] + self.wood_falls[left].offset[1],
-                self.wood_falls[left].max[2] + self.wood_falls[left].offset[2],
-            ];
-            for right in left + 1..self.wood_falls.len() {
-                let b_min = [
-                    self.wood_falls[right].min[0] + self.wood_falls[right].offset[0],
-                    self.wood_falls[right].min[1] + self.wood_falls[right].offset[1],
-                    self.wood_falls[right].min[2] + self.wood_falls[right].offset[2],
-                ];
-                let b_max = [
-                    self.wood_falls[right].max[0] + self.wood_falls[right].offset[0],
-                    self.wood_falls[right].max[1] + self.wood_falls[right].offset[1],
-                    self.wood_falls[right].max[2] + self.wood_falls[right].offset[2],
-                ];
-                let mut axis = 0usize;
-                let mut shallow = f32::INFINITY;
-                let mut separated = false;
-                for a in 0..3 {
-                    let overlap =
-                        (a_max[a] - b_min[a]).min(b_max[a] - a_min[a]);
-                    if overlap <= 1.0e-4 {
-                        separated = true;
-                        break;
-                    }
-                    if overlap < shallow {
-                        shallow = overlap;
-                        axis = a;
-                    }
-                }
-                if separated {
-                    continue;
-                }
-                let push = shallow * 0.5 + 1.0e-4;
-                if a_min[axis] + a_max[axis] <= b_min[axis] + b_max[axis] {
-                    shifts[left][axis] -= push;
-                    shifts[right][axis] += push;
-                } else {
-                    shifts[left][axis] += push;
-                    shifts[right][axis] -= push;
-                }
-            }
-        }
-        for (fall, shift) in self.wood_falls.iter_mut().zip(shifts) {
-            for axis in 0..3 {
-                fall.offset[axis] += shift[axis];
-            }
-        }
+        // Contact is only the one support: a released piece's offset resolves
+        // against blocked cells and the room floor. There is no second
+        // collision world; components are disjoint cell sets at release and
+        // the shared clock keeps them so.
     }
 
     /// Bounds of the released pieces, in their current translation.
