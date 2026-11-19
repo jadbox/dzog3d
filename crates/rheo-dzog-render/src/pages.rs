@@ -7,93 +7,23 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-/// One world frame. Pages, bricks, charts, probes, and the camera share it.
-/// `motor` is a unit quaternion `[w, x, y, z]` plus reserved components; the
-/// frame applies rotation, scale, and translation. A rebase is one event.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct FieldFrame {
-    pub origin: [f32; 3],
-    pub scale: f32,
-    pub motor: [f32; 8],
-    pub epoch: u64,
-}
+/// One world frame. Pages, bricks, charts, probes, and the camera share the
+/// algebra frame; this module no longer owns a second origin/scale/motor.
+pub use rheo_dzog::FieldFrame;
 
-impl Default for FieldFrame {
-    fn default() -> Self {
-        Self {
-            origin: [0.0; 3],
-            scale: 1.0,
-            motor: [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-            epoch: 0,
-        }
+/// Rebase the one frame by an integer page shift. Keys shift by `-delta_pages`;
+/// world geometry is unchanged, so a parity test compares bounds not keys.
+fn rebase_frame_pages(frame: &mut FieldFrame, page_size: f32, delta_pages: [i32; 3]) {
+    let shift = [
+        delta_pages[0] as f32 * page_size * frame.scale,
+        delta_pages[1] as f32 * page_size * frame.scale,
+        delta_pages[2] as f32 * page_size * frame.scale,
+    ];
+    let rotated = frame.rotate(shift);
+    for axis in 0..3 {
+        frame.origin[axis] += rotated[axis];
     }
-}
-
-impl FieldFrame {
-    pub fn world_to_frame(&self, p: [f32; 3]) -> [f32; 3] {
-        let q = [self.motor[0], self.motor[1], self.motor[2], self.motor[3]];
-        let v = [
-            p[0] - self.origin[0],
-            p[1] - self.origin[1],
-            p[2] - self.origin[2],
-        ];
-        let rotated = rotate_inverse(q, v);
-        let scale = self.scale.max(1.0e-6);
-        [rotated[0] / scale, rotated[1] / scale, rotated[2] / scale]
-    }
-
-    pub fn frame_to_world(&self, p: [f32; 3]) -> [f32; 3] {
-        let q = [self.motor[0], self.motor[1], self.motor[2], self.motor[3]];
-        let scaled = [p[0] * self.scale, p[1] * self.scale, p[2] * self.scale];
-        let rotated = rotate_forward(q, scaled);
-        [
-            rotated[0] + self.origin[0],
-            rotated[1] + self.origin[1],
-            rotated[2] + self.origin[2],
-        ]
-    }
-
-    /// Rebase by an integer page shift. Keys shift by `-delta_pages`; world
-    /// geometry is unchanged, so a parity test compares bounds not keys.
-    pub fn rebase_pages(&mut self, page_size: f32, delta_pages: [i32; 3]) {
-        let shift = [
-            delta_pages[0] as f32 * page_size * self.scale,
-            delta_pages[1] as f32 * page_size * self.scale,
-            delta_pages[2] as f32 * page_size * self.scale,
-        ];
-        let rotated = rotate_forward(
-            [self.motor[0], self.motor[1], self.motor[2], self.motor[3]],
-            shift,
-        );
-        for axis in 0..3 {
-            self.origin[axis] += rotated[axis];
-        }
-        self.epoch = self.epoch.wrapping_add(1);
-    }
-}
-
-fn rotate_forward(q: [f32; 4], v: [f32; 3]) -> [f32; 3] {
-    let u = [q[1], q[2], q[3]];
-    let s = q[0];
-    let uv = cross(u, v);
-    let uuv = cross(u, uv);
-    [
-        v[0] + 2.0 * (s * uv[0] + uuv[0]),
-        v[1] + 2.0 * (s * uv[1] + uuv[1]),
-        v[2] + 2.0 * (s * uv[2] + uuv[2]),
-    ]
-}
-
-fn rotate_inverse(q: [f32; 4], v: [f32; 3]) -> [f32; 3] {
-    rotate_forward([q[0], -q[1], -q[2], -q[3]], v)
-}
-
-fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
+    frame.epoch = frame.epoch.wrapping_add(1);
 }
 
 /// Sampling level of a page. LOD is a resolution, not an ontology.
@@ -243,7 +173,7 @@ impl FieldPageTable {
     /// One rebase event for every page/brick/chart key. World content is
     /// unchanged; keys shift by the integer page delta.
     pub fn rebase_pages(&mut self, delta_pages: [i32; 3]) {
-        self.transform.rebase_pages(self.page_size, delta_pages);
+        rebase_frame_pages(&mut self.transform, self.page_size, delta_pages);
         let shift = [
             -delta_pages[0] as f32,
             -delta_pages[1] as f32,
@@ -705,12 +635,9 @@ mod frame_tests {
 
     #[test]
     fn scale_and_motor_roundtrip() {
-        let frame = FieldFrame {
-            origin: [100.0, -20.0, 5.0],
-            scale: 0.5,
-            motor: [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-            epoch: 0,
-        };
+        let mut frame = FieldFrame::identity(3).unwrap();
+        frame.origin = [100.0, -20.0, 5.0];
+        frame.scale = 0.5;
         let p = [103.0, 7.0, -4.0];
         let local = frame.world_to_frame(p);
         let back = frame.frame_to_world(local);
@@ -732,5 +659,4 @@ mod frame_tests {
             assert!(table.occupied_contains(shifted), "missing {shifted:?}");
         }
     }
-
 }

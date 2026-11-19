@@ -14,9 +14,8 @@
 
 use crate::field_scene::{
     DynamicProvenance, PreparedFrame, SECTION_NORMAL_DERIVATIVE, SECTION_NORMAL_GRADIENT,
-    SECTION_NORMAL_WELDED, SECTION_PRIMITIVE_CAPSULE, SECTION_PRIMITIVE_SPHERE,
-    SectionActivity, SectionKind, SectionProvenance, SectionStability, SectionTable,
-    SectionTemplate,
+    SECTION_NORMAL_WELDED, SECTION_PRIMITIVE_CAPSULE, SECTION_PRIMITIVE_SPHERE, SectionActivity,
+    SectionKind, SectionProvenance, SectionStability, SectionTable, SectionTemplate,
 };
 use crate::pages::PageLod;
 use rheo_dzog::optics::OpticalField;
@@ -117,6 +116,23 @@ pub struct RoomLight {
     /// Sector provenance label. Light transport uses portal geometry, not this
     /// id; the renderer never branches on it.
     pub room: u32,
+}
+
+impl Default for RoomLight {
+    fn default() -> Self {
+        Self {
+            position: [0.0; 3],
+            color: [1.0; 3],
+            intensity: 0.0,
+            radius: 0.0,
+            direction: [0.0; 3],
+            outer_cos: -1.0,
+            inner_cos: -1.0,
+            shadows: false,
+            caustics: false,
+            room: 0,
+        }
+    }
 }
 
 /// Physical appearance of a surface. The renderer branches on these
@@ -308,11 +324,8 @@ fn free_gi_cell(
                 normal[1] * sign * step as f32 / scale[1],
                 normal[2] * sign * step as f32 / scale[2],
             ];
-            if let Some(cell) = cell_of([
-                p[0] + offset[0],
-                p[1] + offset[1],
-                p[2] + offset[2],
-            ]) && free(cell)
+            if let Some(cell) = cell_of([p[0] + offset[0], p[1] + offset[1], p[2] + offset[2]])
+                && free(cell)
             {
                 return Some(index(cell));
             }
@@ -435,10 +448,8 @@ fn build_gi_albedo(
                         if u < -0.02 || v < -0.02 || u + v > 1.02 {
                             continue;
                         }
-                        let plane_distance = (v2[0] * normal[0]
-                            + v2[1] * normal[1]
-                            + v2[2] * normal[2])
-                            .abs();
+                        let plane_distance =
+                            (v2[0] * normal[0] + v2[1] * normal[1] + v2[2] * normal[2]).abs();
                         if plane_distance > 0.75 * cell_diag {
                             continue;
                         }
@@ -591,9 +602,7 @@ pub fn splat_gi_capsules(
                     }
                     let to_point = [px - capsule.a[0], py - capsule.a[1], pz - capsule.a[2]];
                     let t = if length2 > 1.0e-12 {
-                        ((to_point[0] * axis[0]
-                            + to_point[1] * axis[1]
-                            + to_point[2] * axis[2])
+                        ((to_point[0] * axis[0] + to_point[1] * axis[1] + to_point[2] * axis[2])
                             / length2)
                             .clamp(0.0, 1.0)
                     } else {
@@ -874,10 +883,8 @@ pub fn build_gi_support(spec: SupportSpec<'_>) -> (Vec<u8>, [usize; 3], Vec<f32>
         portals
     };
     let mut cells = vec![if sectors.is_empty() { 1u8 } else { 0u8 }; dims[0] * dims[1] * dims[2]];
-    let mut aperture = vec![
-        if sectors.is_empty() { 1.0f32 } else { 0.0f32 };
-        dims[0] * dims[1] * dims[2]
-    ];
+    let mut aperture =
+        vec![if sectors.is_empty() { 1.0f32 } else { 0.0f32 }; dims[0] * dims[1] * dims[2]];
     let cell = [
         (room_max[0] - room_min[0]) / dims[0] as f32,
         (room_max[1] - room_min[1]) / dims[1] as f32,
@@ -981,8 +988,7 @@ pub fn build_gi_support(spec: SupportSpec<'_>) -> (Vec<u8>, [usize; 3], Vec<f32>
                             if axis == normal {
                                 continue;
                             }
-                            let cell_size =
-                                (room_max[axis] - room_min[axis]) / dims[axis] as f32;
+                            let cell_size = (room_max[axis] - room_min[axis]) / dims[axis] as f32;
                             let low = (p[axis] - cell_size * 0.5).max(min[axis]);
                             let high = (p[axis] + cell_size * 0.5).min(max[axis]);
                             area *= (high - low).max(0.0) / cell_size.max(1.0e-6);
@@ -1925,9 +1931,8 @@ impl GiReadback {
         let scale = if self.scale > 0.0 { self.scale } else { 1.0 };
         if !self.sparse {
             // Dense readback: the copy is the whole cell grid, not an atlas.
-            let index = c[2] * self.atlas_stride * self.atlas_dims[1]
-                + c[1] * self.atlas_stride
-                + c[0] * 4;
+            let index =
+                c[2] * self.atlas_stride * self.atlas_dims[1] + c[1] * self.atlas_stride + c[0] * 4;
             if index + 2 >= self.atlas.len() {
                 return None;
             }
@@ -2150,8 +2155,7 @@ fn emitter_light(
     if emission <= 0.0 {
         return None;
     }
-    let area = std::f32::consts::PI * radius * radius
-        + std::f32::consts::TAU * radius * length;
+    let area = std::f32::consts::PI * radius * radius + std::f32::consts::TAU * radius * length;
     let power = emission * area;
     if power < EMISSIVE_LIGHT_FLOOR {
         return None;
@@ -2307,8 +2311,7 @@ pub fn derived_observed_lights(
             e1[2] * e2[0] - e1[0] * e2[2],
             e1[0] * e2[1] - e1[1] * e2[0],
         ];
-        let area =
-            0.5 * (cross[0] * cross[0] + cross[1] * cross[1] + cross[2] * cross[2]).sqrt();
+        let area = 0.5 * (cross[0] * cross[0] + cross[1] * cross[1] + cross[2] * cross[2]).sqrt();
         if area <= 1.0e-9 {
             continue;
         }
@@ -2362,11 +2365,7 @@ pub fn derived_observed_lights(
                 }
             }
         } else {
-            for point in [
-                sample.triangle.p0,
-                sample.triangle.p1,
-                sample.triangle.p2,
-            ] {
+            for point in [sample.triangle.p0, sample.triangle.p1, sample.triangle.p2] {
                 match first_corner.get(&key(point)).copied() {
                     Some(other) => {
                         let a = root(&mut parent, index);
@@ -2390,17 +2389,13 @@ pub fn derived_observed_lights(
         let (triangle, area) = (sample.triangle, sample.area);
         entry.area += area;
         entry.emission = entry.emission.max(sample.emission);
-        entry.center[0] += (triangle.p0[0] + triangle.p1[0] + triangle.p2[0]) as f64 / 3.0
-            * f64::from(area);
-        entry.center[1] += (triangle.p0[1] + triangle.p1[1] + triangle.p2[1]) as f64 / 3.0
-            * f64::from(area);
-        entry.center[2] += (triangle.p0[2] + triangle.p1[2] + triangle.p2[2]) as f64 / 3.0
-            * f64::from(area);
-        entry.color = [
-            triangle.albedo[0],
-            triangle.albedo[1],
-            triangle.albedo[2],
-        ];
+        entry.center[0] +=
+            (triangle.p0[0] + triangle.p1[0] + triangle.p2[0]) as f64 / 3.0 * f64::from(area);
+        entry.center[1] +=
+            (triangle.p0[1] + triangle.p1[1] + triangle.p2[1]) as f64 / 3.0 * f64::from(area);
+        entry.center[2] +=
+            (triangle.p0[2] + triangle.p1[2] + triangle.p2[2]) as f64 / 3.0 * f64::from(area);
+        entry.color = [triangle.albedo[0], triangle.albedo[1], triangle.albedo[2]];
     }
     let mut lights = Vec::new();
     for ((material, _region), entry) in groups {
@@ -2417,9 +2412,7 @@ pub fn derived_observed_lights(
             .get(material as usize)
             .map(|material| material.base)
             .unwrap_or(entry.color);
-        if let Some(light) =
-            emitter_light(position, radius, color, entry.emission, 0.0, existing)
-        {
+        if let Some(light) = emitter_light(position, radius, color, entry.emission, 0.0, existing) {
             lights.push(light);
         }
     }
@@ -2561,10 +2554,7 @@ fn build_piece_tree(
         node_base,
         tri_base,
     );
-    let ordered = order
-        .iter()
-        .map(|index| piece.triangles[*index])
-        .collect();
+    let ordered = order.iter().map(|index| piece.triangles[*index]).collect();
     (ordered, nodes, root)
 }
 
@@ -2597,7 +2587,11 @@ fn build_dynamic_node(
         let mut min = [f32::INFINITY; 3];
         let mut max = [f32::NEG_INFINITY; 3];
         for index in &order[start..end] {
-            for point in [triangles[*index].p0, triangles[*index].p1, triangles[*index].p2] {
+            for point in [
+                triangles[*index].p0,
+                triangles[*index].p1,
+                triangles[*index].p2,
+            ] {
                 for axis in 0..3 {
                     min[axis] = min[axis].min(point[axis]);
                     max[axis] = max[axis].max(point[axis]);
@@ -2617,7 +2611,11 @@ fn build_dynamic_node(
     let mut min = [f32::INFINITY; 3];
     let mut max = [f32::NEG_INFINITY; 3];
     for index in &order[start..end] {
-        for point in [triangles[*index].p0, triangles[*index].p1, triangles[*index].p2] {
+        for point in [
+            triangles[*index].p0,
+            triangles[*index].p1,
+            triangles[*index].p2,
+        ] {
             for axis in 0..3 {
                 min[axis] = min[axis].min(point[axis]);
                 max[axis] = max[axis].max(point[axis]);
@@ -2625,9 +2623,7 @@ fn build_dynamic_node(
         }
     }
     let axis = (0..3)
-        .max_by(|left, right| {
-            (max[*left] - min[*left]).total_cmp(&(max[*right] - min[*right]))
-        })
+        .max_by(|left, right| (max[*left] - min[*left]).total_cmp(&(max[*right] - min[*right])))
         .unwrap_or(0);
     let mid = start + count / 2;
     order[start..end].select_nth_unstable_by(mid - start, |left, right| {
@@ -2794,7 +2790,12 @@ pub fn audit_frame(
         seen_pages.push(*key);
     }
     for key in &frame.active.pages {
-        if !frame.page_snapshot.pages.iter().any(|(page, _, _)| page == key) {
+        if !frame
+            .page_snapshot
+            .pages
+            .iter()
+            .any(|(page, _, _)| page == key)
+        {
             issues.push(format!("active page {key:?} is not in the snapshot"));
         }
     }
@@ -3152,8 +3153,7 @@ impl RoomScene {
                 || (0..3).any(|axis| sector.0[axis] >= sector.1[axis])
                 || (!self.options.outdoor_page
                     && (0..3).any(|axis| {
-                        sector.0[axis] < self.room_min[axis]
-                            || sector.1[axis] > self.room_max[axis]
+                        sector.0[axis] < self.room_min[axis] || sector.1[axis] > self.room_max[axis]
                     }))
             {
                 return Err(format!("sector {index} is invalid or outside the room"));
@@ -5267,12 +5267,12 @@ impl RoomRenderer {
                 },
                 wgpu::BindGroupEntry {
                     binding: 39,
-                    resource: wgpu::BindingResource::TextureView(
-                        &caustic_tex.create_view(&wgpu::TextureViewDescriptor {
+                    resource: wgpu::BindingResource::TextureView(&caustic_tex.create_view(
+                        &wgpu::TextureViewDescriptor {
                             dimension: Some(wgpu::TextureViewDimension::D2Array),
                             ..wgpu::TextureViewDescriptor::default()
-                        }),
-                    ),
+                        },
+                    )),
                 },
                 wgpu::BindGroupEntry {
                     binding: 40,
@@ -6270,11 +6270,7 @@ impl RoomRenderer {
                     .map(|(index, (base, count))| {
                         let start = *base as usize;
                         let end = (start + *count as usize).min(observed.triangles.len());
-                        let priority = if observed
-                            .page_resident
-                            .get(index)
-                            .copied()
-                            .unwrap_or(true)
+                        let priority = if observed.page_resident.get(index).copied().unwrap_or(true)
                         {
                             2
                         } else {
@@ -6395,6 +6391,21 @@ impl RoomRenderer {
         scene: &RoomScene,
         frame: Option<&PreparedFrame>,
     ) -> Result<(), String> {
+        // A chart is authored against the scene's light order. Project its
+        // source bits through the frame's active source order once, so the
+        // rest of the frame reads one chart table.
+        let remapped_scene;
+        let scene = match frame {
+            Some(frame) if !frame.source_order.is_empty() => {
+                let mut cloned = scene.clone();
+                for chart in &mut cloned.field_charts {
+                    frame.remap_chart_sources(chart);
+                }
+                remapped_scene = cloned;
+                &remapped_scene
+            }
+            _ => scene,
+        };
         let overflow = scene.observed.as_ref().is_some_and(|observed| {
             observed.triangles.len() > self.observed_tri_cap
                 || observed.nodes.len() > self.observed_node_cap
@@ -7091,8 +7102,14 @@ impl RoomRenderer {
         for value in self.optics_dims.iter().chain(self.scatter_dims.iter()) {
             hash_mix(&mut support_upload_hash, *value as u64);
         }
-        hash_mix(&mut support_upload_hash, u64::from(scene.options.gi_support));
-        hash_mix(&mut support_upload_hash, u64::from(scene.options.gi_aperture));
+        hash_mix(
+            &mut support_upload_hash,
+            u64::from(scene.options.gi_support),
+        );
+        hash_mix(
+            &mut support_upload_hash,
+            u64::from(scene.options.gi_aperture),
+        );
         if support_upload_hash != self.support_upload_hash {
             let (scatter_support_bytes, _, _) = build_gi_support(SupportSpec {
                 room_min: scene.room_min,
@@ -7268,7 +7285,12 @@ impl RoomRenderer {
                 );
                 write_vec4(
                     &mut capsule_bytes[offset + 32..offset + 48],
-                    [capsule.color[0], capsule.color[1], capsule.color[2], capsule.emission],
+                    [
+                        capsule.color[0],
+                        capsule.color[1],
+                        capsule.color[2],
+                        capsule.emission,
+                    ],
                 );
             }
             queue.write_buffer(&self.capsules, 0, &capsule_bytes);
@@ -7349,10 +7371,8 @@ impl RoomRenderer {
             field_bytes[offset + 32..offset + 36].copy_from_slice(&chart.sources.to_le_bytes());
             field_bytes[offset + 36..offset + 40].copy_from_slice(&chart.priority.to_le_bytes());
             let chart_base = chart.gi_material.base(material_table);
-            field_bytes[offset + 40..offset + 44]
-                .copy_from_slice(&chart_base[0].to_le_bytes());
-            field_bytes[offset + 44..offset + 48]
-                .copy_from_slice(&chart_base[1].to_le_bytes());
+            field_bytes[offset + 40..offset + 44].copy_from_slice(&chart_base[0].to_le_bytes());
+            field_bytes[offset + 44..offset + 48].copy_from_slice(&chart_base[1].to_le_bytes());
             write_vec4(
                 &mut field_bytes[offset + 48..offset + 64],
                 [
@@ -7408,12 +7428,8 @@ impl RoomRenderer {
                         0.0
                     },
             ];
-            let field_index_bytes = build_field_index(
-                &scene.field_charts,
-                &selected,
-                scene.room_min,
-                page_max,
-            );
+            let field_index_bytes =
+                build_field_index(&scene.field_charts, &selected, scene.room_min, page_max);
             let index_dims = FIELD_INDEX_DIMS;
             queue.write_texture(
                 wgpu::TexelCopyTextureInfo {
@@ -7935,7 +7951,10 @@ impl RoomRenderer {
                     .zip(observed.page_tri_count.iter())
                     .map(|(base, count)| {
                         let start = *base as usize;
-                        (start, (start + *count as usize).min(observed.triangles.len()))
+                        (
+                            start,
+                            (start + *count as usize).min(observed.triangles.len()),
+                        )
                     })
                     .collect()
             };
@@ -8054,16 +8073,11 @@ impl RoomRenderer {
             .map(|observed| observed.caustic.as_ref())
             .cloned()
             .unwrap_or_default();
-        let caustic_lights: Vec<crate::caustic::CausticLight> = scene
+        let caustic_lights: Vec<RoomLight> = scene
             .lights
             .iter()
             .filter(|light| light.caustics)
-            .map(|light| crate::caustic::CausticLight {
-                position: light.position,
-                color: light.color,
-                intensity: light.intensity,
-                emitter_radius: light.radius,
-            })
+            .copied()
             .collect();
         let mut caustic_hash = 1469598103934665603u64;
         caustic_hash ^= observed_charts.len() as u64;
@@ -8082,7 +8096,7 @@ impl RoomRenderer {
                 .position
                 .iter()
                 .chain(light.color.iter())
-                .chain([light.intensity, light.emitter_radius].iter())
+                .chain([light.intensity, light.radius].iter())
             {
                 caustic_hash ^= value.to_bits() as u64;
                 caustic_hash = caustic_hash.wrapping_mul(1099511628211);
@@ -8094,78 +8108,81 @@ impl RoomRenderer {
             for chart in &mut self.caustic_charts {
                 chart.set_lights(caustic_lights.clone());
             }
-        // The chart texture and params change only with the chart section;
-        // a static frame uploads neither.
-        let dims = crate::caustic::CAUSTIC_DIMS;
-        let layers = crate::caustic::MAX_CAUSTIC_CHARTS;
-        let mut radiance = vec![half::f16::ZERO; dims[0] * dims[1] * 4 * layers];
-        let mut caustic_bytes = [0u8; 80 * crate::caustic::MAX_CAUSTIC_CHARTS];
-        for (layer, chart) in self.caustic_charts.iter().take(layers).enumerate() {
-            let base_layer = layer * dims[0] * dims[1] * 4;
-            for (index, value) in chart.caustic.iter().enumerate() {
-                let base = base_layer + index * 4;
-                radiance[base] = half::f16::from_f32(value[0]);
-                radiance[base + 1] = half::f16::from_f32(value[1]);
-                radiance[base + 2] = half::f16::from_f32(value[2]);
-                radiance[base + 3] = half::f16::from_f32(1.0);
+            // The chart texture and params change only with the chart section;
+            // a static frame uploads neither.
+            let dims = crate::caustic::CAUSTIC_DIMS;
+            let layers = crate::caustic::MAX_CAUSTIC_CHARTS;
+            let mut radiance = vec![half::f16::ZERO; dims[0] * dims[1] * 4 * layers];
+            let mut caustic_bytes = [0u8; 80 * crate::caustic::MAX_CAUSTIC_CHARTS];
+            for (layer, chart) in self.caustic_charts.iter().take(layers).enumerate() {
+                let base_layer = layer * dims[0] * dims[1] * 4;
+                for (index, value) in chart.caustic.iter().enumerate() {
+                    let base = base_layer + index * 4;
+                    radiance[base] = half::f16::from_f32(value[0]);
+                    radiance[base + 1] = half::f16::from_f32(value[1]);
+                    radiance[base + 2] = half::f16::from_f32(value[2]);
+                    radiance[base + 3] = half::f16::from_f32(1.0);
+                }
+                let base = layer * 80;
+                write_vec4(
+                    &mut caustic_bytes[base..base + 16],
+                    [chart.min[0], chart.min[1], chart.min[2], 1.0],
+                );
+                write_vec4(
+                    &mut caustic_bytes[base + 16..base + 32],
+                    [chart.max[0], chart.max[1], chart.max[2], 0.0],
+                );
+                write_vec4(
+                    &mut caustic_bytes[base + 32..base + 48],
+                    [
+                        chart.plane_y,
+                        chart.material.ior,
+                        chart.emitter_radius,
+                        chart.wave_amplitude,
+                    ],
+                );
+                // Radiance is baked. Layer 0's `sun.w` carries the chart count so
+                // a frame with no water skips the loop instead of testing eight
+                // disabled charts per shaded pixel.
+                let count = if layer == 0 {
+                    self.caustic_charts.len().min(layers) as f32
+                } else {
+                    0.0
+                };
+                write_vec4(
+                    &mut caustic_bytes[base + 48..base + 64],
+                    [0.0, 0.0, 0.0, count],
+                );
+                write_vec4(
+                    &mut caustic_bytes[base + 64..base + 80],
+                    [
+                        chart.material.absorption[0],
+                        chart.material.absorption[1],
+                        chart.material.absorption[2],
+                        0.0,
+                    ],
+                );
             }
-            let base = layer * 80;
-            write_vec4(
-                &mut caustic_bytes[base..base + 16],
-                [chart.min[0], chart.min[1], chart.min[2], 1.0],
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &self.caustic_tex,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                bytemuck::cast_slice(&radiance.iter().map(|v| v.to_bits()).collect::<Vec<u16>>()),
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(dims[0] as u32 * 8),
+                    rows_per_image: Some(dims[1] as u32),
+                },
+                wgpu::Extent3d {
+                    width: dims[0] as u32,
+                    height: dims[1] as u32,
+                    depth_or_array_layers: layers as u32,
+                },
             );
-            write_vec4(
-                &mut caustic_bytes[base + 16..base + 32],
-                [chart.max[0], chart.max[1], chart.max[2], 0.0],
-            );
-            write_vec4(
-                &mut caustic_bytes[base + 32..base + 48],
-                [
-                    chart.plane_y,
-                    chart.material.ior,
-                    chart.emitter_radius,
-                    chart.wave_amplitude,
-                ],
-            );
-            // Radiance is baked. Layer 0's `sun.w` carries the chart count so
-            // a frame with no water skips the loop instead of testing eight
-            // disabled charts per shaded pixel.
-            let count = if layer == 0 {
-                self.caustic_charts.len().min(layers) as f32
-            } else {
-                0.0
-            };
-            write_vec4(&mut caustic_bytes[base + 48..base + 64], [0.0, 0.0, 0.0, count]);
-            write_vec4(
-                &mut caustic_bytes[base + 64..base + 80],
-                [
-                    chart.material.absorption[0],
-                    chart.material.absorption[1],
-                    chart.material.absorption[2],
-                    0.0,
-                ],
-            );
-        }
-        queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: &self.caustic_tex,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            bytemuck::cast_slice(&radiance.iter().map(|v| v.to_bits()).collect::<Vec<u16>>()),
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(dims[0] as u32 * 8),
-                rows_per_image: Some(dims[1] as u32),
-            },
-            wgpu::Extent3d {
-                width: dims[0] as u32,
-                height: dims[1] as u32,
-                depth_or_array_layers: layers as u32,
-            },
-        );
-        queue.write_buffer(&self.caustic_params, 0, &caustic_bytes);
+            queue.write_buffer(&self.caustic_params, 0, &caustic_bytes);
         }
         Ok(())
     }
@@ -8222,12 +8239,7 @@ impl RoomRenderer {
         );
         write_vec4(
             &mut bytes[96..112],
-            [
-                width as f32,
-                height as f32,
-                active_lights.len() as f32,
-                0.0,
-            ],
+            [width as f32, height as f32, active_lights.len() as f32, 0.0],
         );
         write_vec4(
             &mut bytes[112..128],
@@ -8313,8 +8325,8 @@ impl RoomRenderer {
         let mut has_medium = has_global;
         if has_global {
             for axis in 0..3 {
-                let cell = (scatter_max[axis] - scatter_min[axis])
-                    / self.scatter_dims[axis].max(1) as f32;
+                let cell =
+                    (scatter_max[axis] - scatter_min[axis]) / self.scatter_dims[axis].max(1) as f32;
                 medium_cell = medium_cell.max(cell);
             }
         } else {
@@ -8329,8 +8341,7 @@ impl RoomRenderer {
                     lo[axis] = lo[axis].min(chart.min[axis]);
                     hi[axis] = hi[axis].max(chart.max[axis]);
                     cell = cell.max(
-                        (chart.max[axis] - chart.min[axis]).abs()
-                            / FIELD_CHART_DIMS[axis] as f32,
+                        (chart.max[axis] - chart.min[axis]).abs() / FIELD_CHART_DIMS[axis] as f32,
                     );
                 }
             }
@@ -8596,7 +8607,12 @@ impl RoomRenderer {
         };
         write_vec4(
             &mut bytes[688..704],
-            [page_depth, 0.0, 0.0, if scene.options.outdoor_page { 1.0 } else { 0.0 }],
+            [
+                page_depth,
+                0.0,
+                0.0,
+                if scene.options.outdoor_page { 1.0 } else { 0.0 },
+            ],
         );
         write_vec4(
             &mut bytes[672..688],
@@ -8821,10 +8837,7 @@ impl RoomRenderer {
                 }
                 let light = self.shadow_positions[slot as usize];
                 let mut bytes = self.shadow_params_base;
-                write_vec4(
-                    &mut bytes[32..48],
-                    [light[0], light[1], light[2], 1.0],
-                );
+                write_vec4(&mut bytes[32..48], [light[0], light[1], light[2], 1.0]);
                 bytes[76..80].copy_from_slice(&slot.to_le_bytes());
                 queue.write_buffer(&self.shadow_params, 0, &bytes);
                 let mut shadow_encoder =
@@ -9314,7 +9327,6 @@ impl RoomRenderer {
         Ok(report)
     }
 }
-
 
 fn copy_texture_3d(
     encoder: &mut wgpu::CommandEncoder,
@@ -9852,8 +9864,7 @@ mod gi_tests {
                         let ax = sx * GI_BRICK_DIMS[0] + x;
                         let ay = sy * GI_BRICK_DIMS[1] + y;
                         let az = sz * GI_BRICK_DIMS[2] + z;
-                        let target =
-                            ((az * GI_ATLAS_DIMS[1] + ay) * GI_ATLAS_DIMS[0] + ax) * 4;
+                        let target = ((az * GI_ATLAS_DIMS[1] + ay) * GI_ATLAS_DIMS[0] + ax) * 4;
                         for axis in 0..4 {
                             assert_eq!(
                                 atlas[target + axis],
@@ -10025,7 +10036,10 @@ mod gi_tests {
             medium_density: 0.0,
             medium_radius: 1.0,
             medium_albedo: [1.0; 3],
-            gi_material: crate::room::ChartMaterial::Record(crate::level::SyntheticMaterial { base: [0.6; 3], ..Default::default() }),
+            gi_material: crate::room::ChartMaterial::Record(crate::level::SyntheticMaterial {
+                base: [0.6; 3],
+                ..Default::default()
+            }),
         };
         let charts = vec![
             chart([0.0, 0.0, 0.0], [2.0, 2.0, 2.0]),
@@ -10096,7 +10110,10 @@ mod gi_tests {
             medium_density: 0.0,
             medium_radius: 1.0,
             medium_albedo: [1.0; 3],
-            gi_material: crate::room::ChartMaterial::Record(crate::level::SyntheticMaterial { base: [0.9; 3], ..Default::default() }),
+            gi_material: crate::room::ChartMaterial::Record(crate::level::SyntheticMaterial {
+                base: [0.9; 3],
+                ..Default::default()
+            }),
         };
         assert_eq!(chart_uv(&chart, [0.0, 1.0, 0.0]), [0.5, 0.5, 0.5]);
         assert!(chart_contains(&chart, [0.0, 1.0, 0.0], [0.0; 3]));
@@ -10129,7 +10146,10 @@ mod gi_tests {
                 medium_density: 0.0,
                 medium_radius: 1.0,
                 medium_albedo: [1.0; 3],
-                gi_material: crate::room::ChartMaterial::Record(crate::level::SyntheticMaterial { base: [0.6; 3], ..Default::default() }),
+                gi_material: crate::room::ChartMaterial::Record(crate::level::SyntheticMaterial {
+                    base: [0.6; 3],
+                    ..Default::default()
+                }),
             })
             .collect();
         let order = field_chart_order(&charts);
@@ -10561,7 +10581,10 @@ mod gi_readback_tests {
             lights.len(),
             2,
             "one material, two disjoint props: {:?}",
-            lights.iter().map(|light| light.position).collect::<Vec<_>>()
+            lights
+                .iter()
+                .map(|light| light.position)
+                .collect::<Vec<_>>()
         );
         let mut centers: Vec<f32> = lights.iter().map(|light| light.position[0]).collect();
         centers.sort_by(f32::total_cmp);
@@ -10677,8 +10700,8 @@ mod gi_readback_tests {
             uv2: [0.0; 4],
             corner_normals: [[0.0; 4]; 3],
         };
-        let observed = |triangles: Vec<ObservedTriangle>, indices: Vec<[u32; 3]>| {
-            ObservedGeometry {
+        let observed =
+            |triangles: Vec<ObservedTriangle>, indices: Vec<[u32; 3]>| ObservedGeometry {
                 triangles: std::sync::Arc::new(triangles),
                 vertex_indices: std::sync::Arc::new(indices),
                 nodes: std::sync::Arc::new(Vec::new()),
@@ -10695,8 +10718,7 @@ mod gi_readback_tests {
                 texture_hash: 0,
                 material_textures: std::sync::Arc::new(Vec::new()),
                 synthetic: std::sync::Arc::new(vec![material]),
-            }
-        };
+            };
         let one_ulp = f32::from_bits(0.5f32.to_bits() + 1);
         let quad = |x0: f32, x1: f32| {
             [
@@ -10732,34 +10754,37 @@ mod gi_readback_tests {
         );
     }
 
-#[cfg(test)]
-mod shadow_selection_tests {
-    use super::*;
+    #[cfg(test)]
+    mod shadow_selection_tests {
+        use super::*;
 
-    #[test]
-    fn two_strongest_shadow_lights_take_the_slots() {
-        let light = |intensity: f32, shadows: bool| RoomLight {
-            position: [0.0; 3],
-            color: [1.0; 3],
-            intensity,
-            radius: 0.1,
-            direction: [0.0; 3],
-            outer_cos: -1.0,
-            inner_cos: -1.0,
-            shadows,
-            caustics: false,
-            room: 0,
-        };
-        let lights = [light(10.0, false), light(5.0, true), light(7.0, true)];
-        assert_eq!(
-            select_shadow_lights(&lights, true),
-            [Some(2), Some(1), None, None]
-        );
-        assert_eq!(select_shadow_lights(&lights, false), [None; 4]);
-        let one = [light(3.0, true), light(1.0, false)];
-        assert_eq!(select_shadow_lights(&one, true), [Some(0), None, None, None]);
+        #[test]
+        fn two_strongest_shadow_lights_take_the_slots() {
+            let light = |intensity: f32, shadows: bool| RoomLight {
+                position: [0.0; 3],
+                color: [1.0; 3],
+                intensity,
+                radius: 0.1,
+                direction: [0.0; 3],
+                outer_cos: -1.0,
+                inner_cos: -1.0,
+                shadows,
+                caustics: false,
+                room: 0,
+            };
+            let lights = [light(10.0, false), light(5.0, true), light(7.0, true)];
+            assert_eq!(
+                select_shadow_lights(&lights, true),
+                [Some(2), Some(1), None, None]
+            );
+            assert_eq!(select_shadow_lights(&lights, false), [None; 4]);
+            let one = [light(3.0, true), light(1.0, false)];
+            assert_eq!(
+                select_shadow_lights(&one, true),
+                [Some(0), None, None, None]
+            );
+        }
     }
-}
 }
 
 #[cfg(test)]
@@ -10852,10 +10877,16 @@ mod shadow_slot_tests {
         renderer
             .update_with_frame(&queue, &room, &frame)
             .expect("update");
-        device.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("poll");
         let mut selected: Vec<u32> = renderer.shadow_lights[..3].to_vec();
         selected.sort_unstable();
-        assert_eq!(selected, vec![0, 1, 2], "the three shadow lights were not selected");
+        assert_eq!(
+            selected,
+            vec![0, 1, 2],
+            "the three shadow lights were not selected"
+        );
         let slot_of = |x: f32| {
             renderer
                 .shadow_positions
@@ -10877,18 +10908,16 @@ mod shadow_slot_tests {
         queue.submit(Some(encoder.finish()));
         let slice = staging.slice(..);
         slice.map_async(wgpu::MapMode::Read, |_| {});
-        device.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("poll");
         let data = slice.get_mapped_range().expect("mapped");
         let words: Vec<u32> = data
             .chunks_exact(4)
             .map(|word| u32::from_le_bytes([word[0], word[1], word[2], word[3]]))
             .collect();
         let cell = |p: [f32; 3]| {
-            let uv = [
-                p[0] / 16.0,
-                p[1] / 12.0,
-                p[2] / 24.0,
-            ];
+            let uv = [p[0] / 16.0, p[1] / 12.0, p[2] / 24.0];
             let mut c = [0usize; 3];
             for axis in 0..3 {
                 c[axis] = ((uv[axis] * SHADOW_DIMS[axis] as f32) as usize)
@@ -10901,13 +10930,21 @@ mod shadow_slot_tests {
         let hidden_from_c = cell([8.0, 4.0, 12.0]);
         let zeros0 = words[..cells].iter().filter(|word| **word == 0).count();
         let zeros1 = words[cells..].iter().filter(|word| **word == 0).count();
-        assert_eq!(words[slot_a * cells + hidden_from_a], 0, "light A misses the shadow");
+        assert_eq!(
+            words[slot_a * cells + hidden_from_a],
+            0,
+            "light A misses the shadow"
+        );
         assert_eq!(
             words[slot_b * cells + hidden_from_b],
             0,
             "light B misses the shadow (zeros slot0 {zeros0}, slot1 {zeros1})"
         );
-        assert_eq!(words[slot_c * cells + hidden_from_c], 0, "light C misses the shadow");
+        assert_eq!(
+            words[slot_c * cells + hidden_from_c],
+            0,
+            "light C misses the shadow"
+        );
         drop(data);
         staging.unmap();
     }

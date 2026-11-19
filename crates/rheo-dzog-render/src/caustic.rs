@@ -22,16 +22,6 @@ pub const MAX_CAUSTIC_CHARTS: usize = 8;
 /// Presentation gain of the sun's caustic (the previous shader constant).
 pub const SUN_CAUSTIC_GAIN: f32 = 2.2;
 
-/// One dynamic source above the boundary. The light's color and irradiance are
-/// baked into the chart, so the chart itself is chromatic.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct CausticLight {
-    pub position: [f32; 3],
-    pub color: [f32; 3],
-    pub intensity: f32,
-    pub emitter_radius: f32,
-}
-
 /// One refractive boundary chart. The plane is Y-up; `normal` is the mean
 /// boundary normal, and the wave is a deterministic height perturbation.
 #[derive(Clone, Debug, PartialEq)]
@@ -49,7 +39,7 @@ pub struct RefractiveChart {
     pub wave_frequency: f32,
     pub phase: f32,
     /// Dynamic lights above the boundary, rebuilt when the light section moves.
-    pub lights: Vec<CausticLight>,
+    pub lights: Vec<crate::room::RoomLight>,
     /// Focused radiance per texel, RGB, already scaled by each source.
     pub caustic: Vec<[f32; 3]>,
 }
@@ -195,7 +185,7 @@ impl RefractiveChart {
 
     /// Attach the frame's caustic-light section. Rebuilding bakes the source
     /// spectrum into every texel, so the shader samples radiance directly.
-    pub fn set_lights(&mut self, lights: Vec<CausticLight>) {
+    pub fn set_lights(&mut self, lights: Vec<crate::room::RoomLight>) {
         self.lights = lights;
         if !self.lights.is_empty() {
             self.source_mask |= CAUSTIC_SOURCE_LIGHT;
@@ -231,12 +221,10 @@ impl RefractiveChart {
                     let d2 = offset[0] * offset[0] + offset[1] * offset[1] + offset[2] * offset[2];
                     let gain = light.intensity / (0.6 + d2);
                     let position = light.position;
-                    let radius = light.emitter_radius;
-                    let focus = self.analytic_from(p, radius, |q| normalize([
-                        position[0] - q[0],
-                        position[1] - q[1],
-                        position[2] - q[2],
-                    ]));
+                    let radius = light.radius;
+                    let focus = self.analytic_from(p, radius, |q| {
+                        normalize([position[0] - q[0], position[1] - q[1], position[2] - q[2]])
+                    });
                     for axis in 0..3 {
                         rgb[axis] += light.color[axis] * gain * focus;
                     }
@@ -365,10 +353,7 @@ impl RefractiveChart {
         ];
         let mut sum = 0.0;
         for offset in offsets {
-            sum += self.analytic_point_with(
-                [p[0] + offset[0], p[1], p[2] + offset[1]],
-                &incident,
-            );
+            sum += self.analytic_point_with([p[0] + offset[0], p[1], p[2] + offset[1]], &incident);
         }
         sum / offsets.len() as f32
     }
@@ -379,11 +364,7 @@ impl RefractiveChart {
         self.analytic_from(p, emitter_radius, move |_| direction)
     }
 
-    fn analytic_point_with(
-        &self,
-        p: [f32; 3],
-        incident: &impl Fn([f32; 3]) -> [f32; 3],
-    ) -> f32 {
+    fn analytic_point_with(&self, p: [f32; 3], incident: &impl Fn([f32; 3]) -> [f32; 3]) -> f32 {
         let e = 1.0;
         let Some(r0) = self.receiver(p[0], p[2], p[1], incident) else {
             return 0.0;
@@ -564,18 +545,25 @@ mod tests {
         cold.sun_color = [0.0; 3];
         cold.build();
         let mut warm = cold.clone();
-        warm.set_lights(vec![CausticLight {
+        warm.set_lights(vec![crate::room::RoomLight {
             position: [0.0, 6.0, 0.0],
             color: [1.0, 0.2, 0.05],
             intensity: 20.0,
-            emitter_radius: 0.5,
+            radius: 0.5,
+            ..Default::default()
         }]);
         let p = [1.0, -3.0, 2.0];
         let before = cold.transport(p);
         let after = warm.transport(p);
         assert!(after[0] > before[0] + 1.0e-3, "{before:?} vs {after:?}");
-        assert!(after[0] > after[1] * 4.0, "the focus is not warm: {after:?}");
-        assert_eq!(warm.source_mask & CAUSTIC_SOURCE_LIGHT, CAUSTIC_SOURCE_LIGHT);
+        assert!(
+            after[0] > after[1] * 4.0,
+            "the focus is not warm: {after:?}"
+        );
+        assert_eq!(
+            warm.source_mask & CAUSTIC_SOURCE_LIGHT,
+            CAUSTIC_SOURCE_LIGHT
+        );
     }
 
     #[test]

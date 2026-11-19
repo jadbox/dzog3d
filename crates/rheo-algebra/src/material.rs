@@ -81,6 +81,9 @@ pub struct MaterialSection {
     pub absorption: [f32; 3],
     /// Mass density (kg/m³).
     pub density: f32,
+    /// Optical concentration: the multiplier on `absorption` for a dielectric
+    /// path. Zero means the boundary is opaque; mass density is not reused.
+    pub optical_density: f32,
     /// Acoustic impedance (Pa·s/m).
     pub impedance: f32,
     /// Cohesive strength (Pa); 0 means no tensile support.
@@ -116,6 +119,7 @@ impl Default for MaterialSection {
             roughness: 0.5,
             absorption: [0.0; 3],
             density: 1.0,
+            optical_density: 0.0,
             impedance: 0.0,
             cohesion: 1.0,
             stiffness: 100.0,
@@ -149,6 +153,8 @@ impl MaterialSection {
             || self.absorption.iter().any(|value| *value < 0.0)
             || !self.density.is_finite()
             || self.density < 0.0
+            || !self.optical_density.is_finite()
+            || self.optical_density < 0.0
             || !self.impedance.is_finite()
             || self.impedance < 0.0
             || !self.cohesion.is_finite()
@@ -354,6 +360,7 @@ pub fn water_section() -> MaterialSection {
         roughness: 0.05,
         absorption: [0.0007, 0.0018, 0.0024],
         density: 1000.0,
+        optical_density: 1.0,
         impedance: 1.48e6,
         cohesion: 0.0728,
         ..MaterialSection::default()

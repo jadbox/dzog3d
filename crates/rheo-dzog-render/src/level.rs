@@ -14,9 +14,9 @@ use crate::field_scene::{FieldScene, PreparedFrame};
 use crate::pages::PageLod;
 use crate::q2::{LevelMaterial, LevelTriangle, Q2Level};
 use crate::room::{
-    GiBrickStats, MAX_OBSERVED_LIGHTMAPS, MAX_OBSERVED_NODES,
-    MAX_OBSERVED_TRIS, OBSERVED_TEXTURE_SIZE, ObservedGeometry, ObservedNode, ObservedTexture,
-    ObservedTriangle, build_gi_brick_table,
+    GiBrickStats, MAX_OBSERVED_LIGHTMAPS, MAX_OBSERVED_NODES, MAX_OBSERVED_TRIS,
+    OBSERVED_TEXTURE_SIZE, ObservedGeometry, ObservedNode, ObservedTexture, ObservedTriangle,
+    build_gi_brick_table,
 };
 use crate::room::{PanelKind, RoomScene};
 
@@ -129,6 +129,35 @@ pub struct SyntheticMaterial {
     /// back albedo is the appearance seen from behind, not a shaded guess.
     pub two_sided: bool,
     pub back_albedo: [f32; 3],
+}
+
+impl SyntheticMaterial {
+    /// Pack the one material record into the renderer's slot. `base`/`accent`/
+    /// `kind`/`bullseye` are the appearance pattern; every optical field comes
+    /// from `MaterialSection`, so a material edit cannot diverge between the
+    /// solver and the shader.
+    pub fn from_section(
+        section: &super::material::MaterialSection,
+        base: [f32; 3],
+        accent: [f32; 3],
+        kind: u32,
+        bullseye: f32,
+    ) -> Self {
+        Self {
+            base,
+            accent,
+            kind,
+            bullseye,
+            transmission: section.transmission,
+            ior: section.ior,
+            density: section.optical_density,
+            absorption: section.absorption,
+            metallic: section.metallic,
+            roughness: section.roughness,
+            two_sided: false,
+            back_albedo: [0.0; 3],
+        }
+    }
 }
 
 /// Page key reserved for geometry that spans more than one page.
@@ -516,16 +545,18 @@ impl FieldComplex {
             page_keys,
             page_roots,
             page_tri_base,
-            page_vertex_indices: std::sync::Arc::new(if page_vertex_indices
-                .iter()
-                .any(|ids| ids.contains(&u32::MAX))
-            {
-                // A producer that did not publish ids leaves the table empty:
-                // consumers fall back to exact corner identity, loudly.
-                Vec::new()
-            } else {
-                page_vertex_indices
-            }),
+            page_vertex_indices: std::sync::Arc::new(
+                if page_vertex_indices
+                    .iter()
+                    .any(|ids| ids.contains(&u32::MAX))
+                {
+                    // A producer that did not publish ids leaves the table empty:
+                    // consumers fall back to exact corner identity, loudly.
+                    Vec::new()
+                } else {
+                    page_vertex_indices
+                },
+            ),
             page_obs: std::sync::Arc::new(page_obs),
             page_obs_material: std::sync::Arc::new(page_obs_material),
             emission_slots: vec![0.0; material_count],
@@ -705,7 +736,7 @@ impl FieldComplex {
                     }
                     let mut next = Vec::new();
                     for (u0, u1, v0, v1) in rects {
-                    primitive.set(primitive.get() + 1);
+                        primitive.set(primitive.get() + 1);
                         if hu1 <= u0 || hu0 >= u1 || hv1 <= v0 || hv0 >= v1 {
                             next.push((u0, u1, v0, v1));
                             continue;
@@ -1083,7 +1114,7 @@ impl FieldComplex {
             if let Some(slot) = self.synthetic_slots.get(material) {
                 if *slot >= 0 {
                     triangle.normal[3] = -(*slot as f32 + 2.0);
-                    if self.synthetic_materials[*slot as usize].kind == 5 {
+                    if self.synthetic_materials[*slot as usize].transmission > 0.0 {
                         triangle.p2[3] = -2.0;
                     }
                 }
@@ -2006,6 +2037,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn synthetic_material_is_a_projection_of_the_one_record() {
+        let section = crate::material::MaterialSection {
+            transmission: 0.85,
+            ior: 1.33,
+            optical_density: 1.0,
+            absorption: [0.22, 0.07, 0.05],
+            roughness: 0.18,
+            density: 1000.0,
+            ..Default::default()
+        };
+        let packed = SyntheticMaterial::from_section(
+            &section,
+            [0.10, 0.32, 0.38],
+            [0.55, 0.78, 0.88],
+            5,
+            0.0,
+        );
+        assert_eq!(packed.transmission, section.transmission);
+        assert_eq!(packed.ior, section.ior);
+        assert_eq!(packed.density, section.optical_density);
+        assert_eq!(packed.absorption, section.absorption);
+        assert_eq!(packed.roughness, section.roughness);
+        assert_ne!(packed.density, section.density, "mass is not optical density");
+    }
+
+    #[test]
     fn bsp_voxel_support_and_bvh_agree() {
         let level = Q2Level {
             name: "fixture".into(),
@@ -2737,17 +2794,23 @@ mod tests {
             terrain: None,
             page_snapshot: None,
         };
-        let mut complex = FieldComplex::from_scene_sections(&scene, 4.0, 8, [16, 8, 16])
-            .expect("projection");
+        let mut complex =
+            FieldComplex::from_scene_sections(&scene, 4.0, 8, [16, 8, 16]).expect("projection");
         let crate::room::ChartMaterial::Index(index) = complex.field_charts[0].gi_material else {
             panic!("the chart still carries an authored record");
         };
-        assert_eq!(complex.synthetic_materials[index as usize].base, [0.2, 0.4, 0.6]);
+        assert_eq!(
+            complex.synthetic_materials[index as usize].base,
+            [0.2, 0.4, 0.6]
+        );
 
         // The authored table is the source: syncing it again reuses the slot.
         let materials = complex.synthetic_materials.len();
         complex.set_field_charts(scene.field_charts.clone());
-        assert_eq!(complex.field_charts[0].gi_material, crate::room::ChartMaterial::Index(index));
+        assert_eq!(
+            complex.field_charts[0].gi_material,
+            crate::room::ChartMaterial::Index(index)
+        );
         assert_eq!(complex.synthetic_materials.len(), materials);
 
         // A runtime edit to the authored chart reaches the resolved table.
@@ -3208,11 +3271,7 @@ pub fn observe_scene(
     scene.field_charts = complex.field_charts.clone();
     // Static emissive sections are light sources too, derived once before
     // their geometry is projected away.
-    let derived = crate::room::derived_scene_lights(
-        &scene.spheres,
-        &scene.capsules,
-        &scene.lights,
-    );
+    let derived = crate::room::derived_scene_lights(&scene.spheres, &scene.capsules, &scene.lights);
     if !derived.is_empty() {
         scene.lights.extend(derived);
         frame
@@ -3255,11 +3314,7 @@ pub fn observe_scene_lod(
     let mut scene = authored.clone();
     scene.observed = Some(observed);
     scene.field_charts = complex.field_charts.clone();
-    let derived = crate::room::derived_scene_lights(
-        &scene.spheres,
-        &scene.capsules,
-        &scene.lights,
-    );
+    let derived = crate::room::derived_scene_lights(&scene.spheres, &scene.capsules, &scene.lights);
     if !derived.is_empty() {
         scene.lights.extend(derived);
         frame
@@ -3352,7 +3407,6 @@ pub fn cut_opening(mut level: Q2Level, min: [f32; 3], max: [f32; 3]) -> Q2Level 
     });
     level
 }
-
 
 #[cfg(test)]
 mod producer_id_tests {

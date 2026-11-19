@@ -11,9 +11,9 @@ use rheo_dzog::volumetric::ParticipatingMedium;
 use rheo_dzog_render::field_scene::{FieldView, ViewSet};
 use rheo_dzog_render::level::{FieldComplex, SyntheticMaterial};
 use rheo_dzog_render::room::{
-    Capsule, FieldChart, LocalScatter, MAX_CAPSULES, Panel, PanelKind,
-    PhysicalMaterial, Portal, PortalAxis, RoomCamera, RoomLight, RoomOptions, RoomScene,
-    Sky, Sphere, SurfaceDetail, Terrain, TerrainLayer,
+    Capsule, FieldChart, LocalScatter, MAX_CAPSULES, Panel, PanelKind, PhysicalMaterial, Portal,
+    PortalAxis, RoomCamera, RoomLight, RoomOptions, RoomScene, Sky, Sphere, SurfaceDetail, Terrain,
+    TerrainLayer,
 };
 
 pub const ROOM_MIN: [f32; 3] = [-8.0, 0.0, -2.0];
@@ -51,9 +51,6 @@ struct MatterFrame {
     push: [f32; 3],
     /// Handedness of the second UV axis (ceiling maps local +y to world -z).
     v_sign: f32,
-    /// Boundary transmission: the glass flag is a property of the material
-    /// relation, not a caller choice.
-    transmission: f32,
 }
 
 const WOOD_FRAME: MatterFrame = MatterFrame {
@@ -64,7 +61,6 @@ const WOOD_FRAME: MatterFrame = MatterFrame {
     plane: WOOD_MIN[2],
     push: [0.0, 0.0, 0.6],
     v_sign: 1.0,
-    transmission: 0.0,
 };
 
 /// The back brick wall, the same slab policy as the wood and ceiling. The
@@ -81,7 +77,6 @@ const CEIL_FRAME: MatterFrame = MatterFrame {
     plane: CEIL_MIN[1],
     push: [0.0, 0.6, 0.0],
     v_sign: -1.0,
-    transmission: 0.0,
 };
 
 const BRICK_FRAME: MatterFrame = MatterFrame {
@@ -92,7 +87,6 @@ const BRICK_FRAME: MatterFrame = MatterFrame {
     plane: BRICK_MIN[2],
     push: [0.0, 0.0, 0.6],
     v_sign: 1.0,
-    transmission: 0.0,
 };
 pub const ARROW_SPEED: f32 = 26.0;
 /// The heavy alt-fire section: more coherent mass, lower speed.
@@ -305,15 +299,10 @@ fn arrow_section() -> Result<ProjectileSection, String> {
         velocity: [0.0; 3],
         material: MaterialSection::default(),
     };
-    Ok(ProjectileSection::new(
-        material,
-        mode,
-        [0.0; 3],
-        ARROW_SPEED,
-        0.004,
-        target,
+    Ok(
+        ProjectileSection::new(material, mode, [0.0; 3], ARROW_SPEED, 0.004, target)
+            .with_cross_section(0.03),
     )
-    .with_cross_section(0.03))
 }
 
 /// The alt-fire section. Same `ProjectileSection`, contact, material, and
@@ -343,15 +332,10 @@ fn cannon_section() -> Result<ProjectileSection, String> {
         velocity: [0.0; 3],
         material: MaterialSection::default(),
     };
-    Ok(ProjectileSection::new(
-        material,
-        mode,
-        [0.0; 3],
-        CANNON_SPEED,
-        0.02,
-        target,
+    Ok(
+        ProjectileSection::new(material, mode, [0.0; 3], CANNON_SPEED, 0.02, target)
+            .with_cross_section(0.2),
     )
-    .with_cross_section(0.2))
 }
 
 impl Scene {
@@ -586,7 +570,12 @@ impl Scene {
                 },
                 medium_radius: extent,
                 medium_albedo: color,
-                gi_material: rheo_dzog_render::room::ChartMaterial::Record(rheo_dzog_render::level::SyntheticMaterial { base: [0.6; 3], ..Default::default() }),
+                gi_material: rheo_dzog_render::room::ChartMaterial::Record(
+                    rheo_dzog_render::level::SyntheticMaterial {
+                        base: [0.6; 3],
+                        ..Default::default()
+                    },
+                ),
             });
         }
         // A low-priority duplicate exercises the bounded atlas: the active set
@@ -729,8 +718,8 @@ impl Scene {
             (ROOM_MIN, [ROOM_MAX[0], ROOM_MAX[1], SIDE_MIN[2]]),
             (SIDE_MIN, SIDE_MAX),
         ];
-        let (cells, _, aperture) = rheo_dzog_render::room::build_gi_support(
-            rheo_dzog_render::room::SupportSpec {
+        let (cells, _, aperture) =
+            rheo_dzog_render::room::build_gi_support(rheo_dzog_render::room::SupportSpec {
                 room_min: ROOM_MIN,
                 room_max: ROOM_MAX,
                 sectors: &sectors,
@@ -741,8 +730,7 @@ impl Scene {
                 enabled: true,
                 aperture: true,
                 apertures: &[],
-            },
-        );
+            });
         let mut support = FieldSupport::new(physics_dims, ROOM_MIN, 0.2)?;
         support.cells = cells
             .iter()
@@ -949,8 +937,8 @@ impl Scene {
             let mut center = [0.0f32; 3];
             for &index in component {
                 for axis in 0..3 {
-                    center[axis] += self.wood.positions[index][axis]
-                        / component.len().max(1) as f32;
+                    center[axis] +=
+                        self.wood.positions[index][axis] / component.len().max(1) as f32;
                 }
             }
             // The spall leaves the wall toward the room.
@@ -1018,9 +1006,7 @@ impl Scene {
                 if !support.blocked(cell_index) {
                     continue;
                 }
-                let top = support.origin[1]
-                    + (cell_index[1] as f32 + 1.0) * cell
-                    + cell * 1.0e-3;
+                let top = support.origin[1] + (cell_index[1] as f32 + 1.0) * cell + cell * 1.0e-3;
                 lift = lift.max(top - world[1]);
                 // Horizontal escape along the shallowest x/z face, so a wall
                 // hit pushes the sample out instead of lifting it.
@@ -1272,11 +1258,10 @@ impl Scene {
         let connectivity = cloth.connectivity();
         // The same rim policy as every thin section: a severed structural link
         // closes its cut with a thickness band, on the piece that owns it.
-        let mut rims: std::collections::BTreeMap<usize, Vec<[[f32; 3]; 3]>> =
-            cloth
-                .rim_tris_keyed(cloth.rest_normal(), cloth.thickness)
-                .into_iter()
-                .collect();
+        let mut rims: std::collections::BTreeMap<usize, Vec<[[f32; 3]; 3]>> = cloth
+            .rim_tris_keyed(cloth.rest_normal(), cloth.thickness)
+            .into_iter()
+            .collect();
         let mut held_faces = Vec::new();
         let mut free_faces = Vec::new();
         for (key, faces, _bounds) in cloth.piece_rest_tris_keyed() {
@@ -1336,14 +1321,12 @@ impl Scene {
         self.time += dt;
         self.projections.flow = self.flow.clone();
         if let Some(water) = &mut self.water {
-            water
-                .fall
-                .step_in_field(
-                    dt,
-                    self.projections.gravity,
-                    &self.flow,
-                    Some(&self.projections.support),
-                );
+            water.fall.step_in_field(
+                dt,
+                self.projections.gravity,
+                &self.flow,
+                Some(&self.projections.support),
+            );
         }
         self.update_lamps();
         self.update_optics()?;
@@ -1417,23 +1400,16 @@ impl Scene {
                 // cross-section displaces fibers by its presentation radius,
                 // and the momentum lives in the fiber patch it meets. A
                 // cannonball is wide on both, so it tears a ball-sized hole.
-                let section_radius = self
-                    .projectile_at(flying.heavy)
-                    .cross_section;
+                let section_radius = self.projectile_at(flying.heavy).cross_section;
                 // One relation: the section's own contact radius and the patch
                 // strain its energy gives.
                 let radius = section_radius;
                 let cloth_youngs = self.cloth().material.youngs_modulus().max(1.0);
-                let cloth_patch = std::f32::consts::PI
-                    * radius
-                    * radius
-                    * self.cloth().thickness;
-                let energy = 0.5
-                    * self.projectile_at(flying.heavy).coherent_mass()
-                    * speed
-                    * speed;
-                let cloth_strain =
-                    (2.0 * energy / (cloth_youngs * cloth_patch.max(1.0e-6))).sqrt().clamp(0.0, 1.0);
+                let cloth_patch = std::f32::consts::PI * radius * radius * self.cloth().thickness;
+                let energy = 0.5 * self.projectile_at(flying.heavy).coherent_mass() * speed * speed;
+                let cloth_strain = (2.0 * energy / (cloth_youngs * cloth_patch.max(1.0e-6)))
+                    .sqrt()
+                    .clamp(0.0, 1.0);
                 let patch = self.cloth_patch_mass(radius);
                 let section = self.projectile_at_mut(flying.heavy);
                 section.set_speed(speed);
@@ -1506,12 +1482,17 @@ impl Scene {
                     )
                 };
                 let youngs = self.wood.material.youngs_modulus().max(1.0);
-                let volume = (std::f32::consts::PI * radius * radius * self.wood.thickness)
-                    .max(1.0e-6);
+                let volume =
+                    (std::f32::consts::PI * radius * radius * self.wood.thickness).max(1.0e-6);
                 let strain = (2.0 * energy / (youngs * volume)).sqrt().clamp(0.0, 1.0);
                 self.wood
                     .contact_capsule(previous, position, radius, [0.0; 3], strain, dt);
-                release_matter_support(&mut self.projections.support, &WOOD_FRAME, position, radius);
+                release_matter_support(
+                    &mut self.projections.support,
+                    &WOOD_FRAME,
+                    position,
+                    radius,
+                );
                 if heavy {
                     self.cannon_hits += 1;
                 } else {
@@ -1534,21 +1515,30 @@ impl Scene {
                     )
                 };
                 let youngs = self.ceiling.material.youngs_modulus().max(1.0);
-                let volume = (std::f32::consts::PI * radius * radius * self.ceiling.thickness)
-                    .max(1.0e-6);
+                let volume =
+                    (std::f32::consts::PI * radius * radius * self.ceiling.thickness).max(1.0e-6);
                 let strain = (2.0 * energy / (youngs * volume)).sqrt().clamp(0.0, 1.0);
                 self.ceiling
                     .contact_capsule(previous, position, radius, [0.0; 3], strain, dt);
                 self.ceiling
                     .breach(previous, position, radius, [0.0, 0.6, 0.0]);
-                release_matter_support(&mut self.projections.support, &CEIL_FRAME, position, radius);
+                release_matter_support(
+                    &mut self.projections.support,
+                    &CEIL_FRAME,
+                    position,
+                    radius,
+                );
                 self.ceiling_hits += 1;
             }
             // The back brick wall is the same framed slab. The breach clears
             // the crossed samples and opens the one support; the static panel
             // is removed on first contact so the section is the boundary.
             if heavy
-                && in_rect([position[0], position[1], BRICK_MIN[2]], BRICK_MIN, BRICK_MAX)
+                && in_rect(
+                    [position[0], position[1], BRICK_MIN[2]],
+                    BRICK_MIN,
+                    BRICK_MAX,
+                )
                 && (position[2] - BRICK_MIN[2]).abs() <= layer
             {
                 let (energy, radius) = {
@@ -1559,8 +1549,8 @@ impl Scene {
                     )
                 };
                 let youngs = self.brick.material.youngs_modulus().max(1.0);
-                let volume = (std::f32::consts::PI * radius * radius * self.brick.thickness)
-                    .max(1.0e-6);
+                let volume =
+                    (std::f32::consts::PI * radius * radius * self.brick.thickness).max(1.0e-6);
                 let strain = (2.0 * energy / (youngs * volume)).sqrt().clamp(0.0, 1.0);
                 let first_breach = self.brick.failed_links() == 0;
                 self.brick
@@ -1759,81 +1749,50 @@ impl Scene {
             // The cloth's material joins the same synthetic table as the
             // observed rooms; its index is the dynamic section's material.
             let albedo = self.cloth().material.albedo;
-            self.cloth_material = complex.push_synthetic_material(SyntheticMaterial {
-                base: albedo,
-                accent: [0.10, 0.30, 0.36],
-                kind: 8,
-                // The archery range's cloth target carries the same ring
-                // motif as the wood; the weave is the base, the rings the
-                // target.
-                bullseye: 3.0,
-                transmission: 0.0,
-                ior: 1.0,
-                density: 0.0,
-                absorption: [0.0; 3],
-                metallic: 0.0,
-                roughness: 0.0,
-                // A tumbling shard shows the cloth's reverse side.
-                two_sided: true,
-                back_albedo: [0.33, 0.36, 0.39],
-            });
-            self.wood_material = complex.push_synthetic_material(SyntheticMaterial {
-                base: [0.40, 0.25, 0.12],
-                accent: [0.58, 0.10, 0.05],
-                kind: 8,
-                bullseye: 3.0,
-                transmission: 0.0,
-                ior: 1.0,
-                density: 0.0,
-                absorption: [0.0; 3],
-                metallic: 0.0,
-                roughness: 0.0,
-                two_sided: true,
-                back_albedo: [0.23, 0.14, 0.07],
-            });
-            self.ceiling_material = complex.push_synthetic_material(SyntheticMaterial {
-                base: [0.62, 0.60, 0.56],
-                accent: [0.5, 0.5, 0.5],
-                kind: 2,
-                bullseye: 0.0,
-                transmission: 0.0,
-                ior: 1.0,
-                density: 0.0,
-                absorption: [0.0; 3],
-                metallic: 0.0,
-                roughness: 0.0,
-                two_sided: false,
-                back_albedo: [0.0; 3],
-            });
-            self.brick_material = complex.push_synthetic_material(SyntheticMaterial {
-                base: [0.42, 0.24, 0.16],
-                accent: [0.42, 0.24, 0.16],
-                kind: 3,
-                bullseye: 0.0,
-                transmission: 0.0,
-                ior: 1.0,
-                density: 0.0,
-                absorption: [0.0; 3],
-                metallic: 0.0,
-                roughness: 0.0,
-                two_sided: false,
-                back_albedo: [0.0; 3],
-            });
+            let mut cloth_render = SyntheticMaterial::from_section(
+                &self.cloth().material,
+                albedo,
+                [0.10, 0.30, 0.36],
+                8,
+                3.0,
+            );
+            // A tumbling shard shows the cloth's reverse side.
+            cloth_render.two_sided = true;
+            cloth_render.back_albedo = [0.33, 0.36, 0.39];
+            self.cloth_material = complex.push_synthetic_material(cloth_render);
+            let mut wood_render = SyntheticMaterial::from_section(
+                &self.wood.material,
+                [0.40, 0.25, 0.12],
+                [0.58, 0.10, 0.05],
+                8,
+                3.0,
+            );
+            wood_render.two_sided = true;
+            wood_render.back_albedo = [0.23, 0.14, 0.07];
+            self.wood_material = complex.push_synthetic_material(wood_render);
+            self.ceiling_material =
+                complex.push_synthetic_material(SyntheticMaterial::from_section(
+                    &self.ceiling.material,
+                    [0.62, 0.60, 0.56],
+                    [0.5, 0.5, 0.5],
+                    2,
+                    0.0,
+                ));
+            self.brick_material = complex.push_synthetic_material(SyntheticMaterial::from_section(
+                &self.brick.material,
+                [0.42, 0.24, 0.16],
+                [0.42, 0.24, 0.16],
+                3,
+                0.0,
+            ));
             if let Some(water) = &mut self.water {
-                water.material = complex.push_synthetic_material(SyntheticMaterial {
-                    base: [0.10, 0.32, 0.38],
-                    accent: [0.55, 0.78, 0.88],
-                    kind: 5,
-                    bullseye: 0.0,
-                    transmission: 0.85,
-                    ior: 1.33,
-                    density: 1.0,
-                    absorption: [0.22, 0.07, 0.05],
-                    metallic: 0.0,
-                    roughness: 0.18,
-                    two_sided: false,
-                    back_albedo: [0.0; 3],
-                });
+                water.material = complex.push_synthetic_material(SyntheticMaterial::from_section(
+                    &water.fall.material,
+                    [0.10, 0.32, 0.38],
+                    [0.55, 0.78, 0.88],
+                    5,
+                    0.0,
+                ));
             }
             self.complex = Some(complex);
         }
@@ -2047,12 +2006,10 @@ impl Scene {
             medium_density: 0.22,
             medium_radius: 1.2,
             medium_albedo: [1.0, 0.65, 0.35],
-            gi_material: rheo_dzog_render::room::ChartMaterial::Record(
-                SyntheticMaterial {
-                    base: [1.0, 0.65, 0.35],
-                    ..Default::default()
-                },
-            ),
+            gi_material: rheo_dzog_render::room::ChartMaterial::Record(SyntheticMaterial {
+                base: [1.0, 0.65, 0.35],
+                ..Default::default()
+            }),
         });
         self.add_flow_chart(rheo_dzog::flow::FlowChart {
             min: [5.3, 0.6, 13.3],
@@ -2565,7 +2522,6 @@ impl WaterSection {
                 plane: WATER_MIN[2],
                 push: [0.0, 0.0, 0.2],
                 v_sign: 1.0,
-                transmission: 0.85,
             },
             pool_frame: MatterFrame {
                 uv_axes: [0, 2],
@@ -2575,7 +2531,6 @@ impl WaterSection {
                 plane: 0.12,
                 push: [0.0, 0.2, 0.0],
                 v_sign: 1.0,
-                transmission: 0.85,
             },
         }
     }
@@ -2588,6 +2543,8 @@ fn water_material() -> MaterialSection {
         ior: 1.33,
         absorption: [0.22, 0.07, 0.05],
         density: 1000.0,
+        optical_density: 1.0,
+        roughness: 0.18,
         stiffness: 2.0e5,
         damping: 0.9,
         damage: MaterialDamage {
@@ -2694,8 +2651,10 @@ impl Scene {
                 frame.push[2] / length,
             ]
         };
-        let mut rims: std::collections::BTreeMap<usize, Vec<[[f32; 3]; 3]>> =
-            shell.rim_tris_keyed(normal, shell.thickness).into_iter().collect();
+        let mut rims: std::collections::BTreeMap<usize, Vec<[[f32; 3]; 3]>> = shell
+            .rim_tris_keyed(normal, shell.thickness)
+            .into_iter()
+            .collect();
         shell
             .piece_tris_keyed()
             .into_iter()
@@ -2715,9 +2674,21 @@ impl Scene {
                 let mut emitted = Vec::with_capacity(triangles.len());
                 for p in triangles {
                     let p = [
-                        [p[0][0] + offset[0], p[0][1] + offset[1], p[0][2] + offset[2]],
-                        [p[1][0] + offset[0], p[1][1] + offset[1], p[1][2] + offset[2]],
-                        [p[2][0] + offset[0], p[2][1] + offset[1], p[2][2] + offset[2]],
+                        [
+                            p[0][0] + offset[0],
+                            p[0][1] + offset[1],
+                            p[0][2] + offset[2],
+                        ],
+                        [
+                            p[1][0] + offset[0],
+                            p[1][1] + offset[1],
+                            p[1][2] + offset[2],
+                        ],
+                        [
+                            p[2][0] + offset[0],
+                            p[2][1] + offset[1],
+                            p[2][2] + offset[2],
+                        ],
                     ];
                     let e1 = [p[1][0] - p[0][0], p[1][1] - p[0][1], p[1][2] - p[0][2]];
                     let e2 = [p[2][0] - p[0][0], p[2][1] - p[0][1], p[2][2] - p[0][2]];
@@ -2729,14 +2700,25 @@ impl Scene {
                     let length = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1.0e-9);
                     let uv = p.map(|point| {
                         [
-                            (point[frame.uv_axes[0]] - frame.uv_origin[frame.uv_axes[0]]) / extent[0],
-                            (point[frame.uv_axes[1]] - frame.uv_origin[frame.uv_axes[1]]) / extent[1],
+                            (point[frame.uv_axes[0]] - frame.uv_origin[frame.uv_axes[0]])
+                                / extent[0],
+                            (point[frame.uv_axes[1]] - frame.uv_origin[frame.uv_axes[1]])
+                                / extent[1],
                         ]
                     });
                     emitted.push(rheo_dzog_render::room::ObservedTriangle {
                         p0: [p[0][0], p[0][1], p[0][2], 0.0],
                         p1: [p[1][0], p[1][1], p[1][2], 0.0],
-                        p2: [p[2][0], p[2][1], p[2][2], if frame.transmission > 0.0 { -2.0 - shell.thickness.max(1.0e-4) } else { -1.0 }],
+                        p2: [
+                            p[2][0],
+                            p[2][1],
+                            p[2][2],
+                            if shell.material.transmission > 0.0 {
+                                -2.0 - shell.thickness.max(1.0e-4)
+                            } else {
+                                -1.0
+                            },
+                        ],
                         normal: [
                             n[0] / length,
                             n[1] / length,
@@ -2756,9 +2738,7 @@ impl Scene {
                     });
                 }
                 Some(rheo_dzog_render::field_scene::DynamicPiece {
-                    key: 0x2000_0000_0000_0000
-                        | ((material_index as u64) << 32)
-                        | key as u64,
+                    key: 0x2000_0000_0000_0000 | ((material_index as u64) << 32) | key as u64,
                     triangles: emitted,
                     bounds_min: [
                         bounds_min[0] + offset[0],
@@ -2779,17 +2759,16 @@ impl Scene {
         self.matter_mesh(&self.wood, material_index, &WOOD_FRAME, &self.wood_falls)
     }
 
-    fn ceiling_mesh(&self, material_index: usize) -> Vec<rheo_dzog_render::field_scene::DynamicPiece> {
+    fn ceiling_mesh(
+        &self,
+        material_index: usize,
+    ) -> Vec<rheo_dzog_render::field_scene::DynamicPiece> {
         self.matter_mesh(&self.ceiling, material_index, &CEIL_FRAME, &[])
     }
-
-
-
 }
 
 /// The ceiling's support layer opens over the contact footprint, exactly like
 /// the wall's: the hole is the section's body, not a cell.
-
 
 /// Open the one support over a matter section's contact footprint. The layer
 /// and the footprint axes come from the frame; wall and ceiling share this.
@@ -2818,8 +2797,6 @@ fn release_matter_support(
         }
     }
 }
-
-
 
 fn panels() -> Vec<Panel> {
     let brick = [0.42, 0.24, 0.16];
@@ -3004,7 +2981,6 @@ fn plane_t(a: [f32; 3], b: [f32; 3], plane: f32) -> Option<f32> {
 
 fn in_rect(point: [f32; 3], min: [f32; 3], max: [f32; 3]) -> bool {
     point[0] >= min[0] && point[0] <= max[0] && point[1] >= min[1] && point[1] <= max[1]
-
 }
 
 #[cfg(test)]
@@ -3085,7 +3061,10 @@ mod matter_tests {
             ((19.2 - ROOM_MIN[2]) / 0.2) as i32,
         ];
         assert!(support.blocked(cell), "floor cell {cell:?} is free");
-        assert!(support.blocked([40, 0, 70]), "the room floor is not a boundary");
+        assert!(
+            support.blocked([40, 0, 70]),
+            "the room floor is not a boundary"
+        );
     }
 
     #[test]
@@ -3180,9 +3159,15 @@ mod matter_tests {
         );
         assert!(failed > 0, "the ceiling breach cleared no sample");
         assert!(
-            ceiling.positions.iter().any(|point| point[1] > CEIL_MAX[1] + 0.5),
+            ceiling
+                .positions
+                .iter()
+                .any(|point| point[1] > CEIL_MAX[1] + 0.5),
             "no breached sample left the ceiling plane"
         );
-        assert!(!ceiling.piece_tris().is_empty(), "the ceiling published no face");
+        assert!(
+            !ceiling.piece_tris().is_empty(),
+            "the ceiling published no face"
+        );
     }
 }

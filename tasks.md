@@ -51,34 +51,43 @@ Review: [`2026-11-19-next-folds-rainbow-caustics.md`](./docs/brainstorming/2026-
 Begin only after the six gates above are measured. Each fold is one relation,
 and every consumer projects it; the gate is in the review.
 
-1. **One frame — open.** `rheo-algebra::FieldFrame` and
-   `rheo-dzog-render::pages::FieldFrame` are two types. Gate: same page key
-   under rotation/translation; no duplicate type.
-2. **One provenance order — open.** Nine labels; `SectionProvenance` rank
-   disagrees with its discriminants. Gate: every label maps to one order; join
-   test green.
-3. **One source stream — open, live bug.** `FieldChart.sources` is an ordinal
-   bitmask; `PreparedFrame::set_lights` sorts by importance, so the chart reads
-   the wrong light after the sort. Bit 31 is the sun and the room allows 256
-   lights. Gate: reorder lights → 0 changed px; move one source → only its
-   support changes; 40+ sources with source residency.
-4. **One material record — open.** `MaterialSection`, `SyntheticMaterial`, and
-   `MatterFrame.transmission` duplicate optics/glass; `FieldChart.gi_material` is
-   a whole record for one scalar; water density is 1000 in one and 1.0 in the
-   other; `kind == 5` gates the dielectric path. Gate: one authored record,
-   packed projection; `transmission > 0` alone is glass.
-5. **One dielectric path + one caustic relation — open.** Delete `hit.water`;
-   the caustic chart is a receiver section of the same source/boundary, not its
-   own sun/lights/gain. Gate: water A/B 0.42–0.50; sphere and water caustics
-   move together; p95.
-6. **One medium section — open.** Scatter density/albedo, optical extinction,
-   chart medium, and haze are separate; view extinction ignores chart density.
-   Gate: chart-only mist with global density 0; colored fog A/B; source scaling
-   linear.
-7. **One support authority; one boundary projection — open.** Physics cells,
-   GI voxelization, and `build_gi_support` are independent; the brick panel is
-   swapped by `brick_hits`; a breach is an AABB. Gate: section emits its static
-   projection; failed cell is the aperture; `--wall`, `--bot`.
+**Implementation note (2026-11-19).** The first pass is in. Engine 223 /
+renderer 157 tests green; `--bot` exit 0, `prov mismatch 0`; `--breach` and
+`--wall` exit 0 (A/B **0.072**, 4,729 px > 3); breakout bot `score 3/50`, p95
+**12.71 ms**, capture `out/breakout_bot.png`.
+
+1. **One frame — landed.** `rheo-algebra::FieldFrame` is the one frame;
+   `rheo-dzog-render::pages` re-exports it, and page rebase is a frame
+   projection. Tests: `frame_roundtrip_and_rebase_preserve_world_bounds`,
+   `scale_and_motor_roundtrip`, `rebase_moves_the_occupied_set_with_the_keys`.
+2. **One provenance order — landed (critical fix).** `SectionProvenance`
+   discriminants now equal `rank`; `Light`/`Medium`/`Dynamic`/`Shadow` labels
+   convert into it. Test: `provenance_discriminant_is_evidence_rank`.
+3. **One source stream — partial.** No reorder when the set fits
+   (`light_order_is_stable_when_the_set_fits`); a truncated set records
+   `source_order` and `remap_chart_sources` projects the authored bits
+   (`chart_sources_remap_through_the_active_order`); `CausticLight` is deleted
+   and the caustic chart reads `RoomLight`. Still open: bit 31 is the sun, the
+   chart mask is 32 bits, and the authored source is still an index. Gate
+   40+ sources remains.
+4. **One material record — first cut landed.** `MaterialSection` gains
+   `optical_density` (water 1.0, not mass 1000); `SyntheticMaterial::from_section`
+   derives the packed optics; `MatterFrame.transmission` is deleted; the
+   dielectric path no longer tests `kind == 5`, and the thin marker follows
+   `transmission > 0`. Still open: `Panel`/`Capsule` inline colour/emission and
+   `FieldChart.gi_material`.
+5. **One dielectric path + caustic relation — partial.** The caustic source list
+   is one `RoomLight` record. Deleting `hit.water` changed the waterfall A/B
+   **0.42 → 1.34** (p95 **11.43 ms**), so it was reverted; the water branch
+   remains until a chart normal/receiver relation reproduces the measured band.
+6. **One medium section — open; recorded loser.** Using chart density as view
+   extinction (`medium_density_at`) failed the bot gate: `higher GI bounces
+   changed only 42 pixels`; the chart density is a source scale, not extinction.
+   Reverted. The fold needs a separate extinction channel, not a reuse of
+   `medium_density`.
+7. **One support authority; one boundary projection — open.** Physics cells
+   are still hand-authored; `FieldComplex` voxelizes triangles; a breach is an
+   AABB. No first cut yet.
 8. **One active set — deferred.** `MaterialPool`, page table, chart order,
    texture atlas, and shadow slots are five budgets. Gate: one eviction order,
    no p95 growth.

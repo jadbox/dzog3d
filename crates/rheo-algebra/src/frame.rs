@@ -21,6 +21,18 @@ pub struct FieldFrame {
     pub epoch: u64,
 }
 
+impl Default for FieldFrame {
+    fn default() -> Self {
+        Self {
+            rank: 3,
+            origin: [0.0; 3],
+            scale: 1.0,
+            motor: Pga3::identity(),
+            epoch: 0,
+        }
+    }
+}
+
 impl FieldFrame {
     pub fn new(rank: u8, origin: [f32; 3], scale: f32, motor: Pga3) -> Result<Self, String> {
         if !matches!(rank, 2 | 3) {
@@ -94,6 +106,19 @@ impl FieldFrame {
             out[2] = 0.0;
         }
         out
+    }
+
+    /// World point -> frame-local point. The renderer/pages name is kept here
+    /// so every page key is a projection of the one frame.
+    #[inline]
+    pub fn world_to_frame(&self, world: [f32; 3]) -> [f32; 3] {
+        self.to_local(world)
+    }
+
+    /// Frame-local point -> world. The symmetric projection of `to_local`.
+    #[inline]
+    pub fn frame_to_world(&self, local: [f32; 3]) -> [f32; 3] {
+        self.to_world(local)
     }
 
     /// Fixed-layout copy for a uniform/storage buffer.

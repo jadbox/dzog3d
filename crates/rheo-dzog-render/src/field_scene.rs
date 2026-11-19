@@ -184,24 +184,17 @@ pub enum SectionKind {
 pub enum SectionProvenance {
     Observed = 0,
     Dynamic = 1,
-    Predicted = 2,
-    Inferred = 3,
+    Inferred = 2,
+    Predicted = 3,
     #[default]
     Stale = 4,
 }
 
 impl SectionProvenance {
-    /// Evidence rank: 0 is the strongest. The join takes the weaker label, so
-    /// a predicted sample can never be upgraded to `Observed`, and a stale
-    /// source taints the result.
-    const fn rank(self) -> u8 {
-        match self {
-            SectionProvenance::Observed => 0,
-            SectionProvenance::Dynamic => 1,
-            SectionProvenance::Inferred => 2,
-            SectionProvenance::Predicted => 3,
-            SectionProvenance::Stale => 4,
-        }
+    /// Evidence rank: 0 is the strongest. The discriminant is the rank, so the
+    /// GPU label and the join order are one truth, not two.
+    pub const fn rank(self) -> u8 {
+        self as u8
     }
 
     /// The provenance join used when sections with different evidence meet.
@@ -212,6 +205,44 @@ impl SectionProvenance {
             self
         } else {
             other
+        }
+    }
+}
+
+/// Local labels are projections of the one evidence order. A consumer that
+/// only needs the section order converts instead of inventing a second rank.
+impl From<LightProvenance> for SectionProvenance {
+    fn from(value: LightProvenance) -> Self {
+        match value {
+            LightProvenance::Observed => Self::Observed,
+            LightProvenance::Dynamic => Self::Dynamic,
+            LightProvenance::Stale => Self::Stale,
+        }
+    }
+}
+
+impl From<MediumProvenance> for SectionProvenance {
+    fn from(value: MediumProvenance) -> Self {
+        match value {
+            MediumProvenance::Observed => Self::Observed,
+            MediumProvenance::Inferred => Self::Inferred,
+        }
+    }
+}
+
+impl From<DynamicProvenance> for SectionProvenance {
+    fn from(value: DynamicProvenance) -> Self {
+        match value {
+            DynamicProvenance::Dynamic => Self::Dynamic,
+            DynamicProvenance::Predicted => Self::Predicted,
+        }
+    }
+}
+
+impl From<ShadowProvenance> for SectionProvenance {
+    fn from(value: ShadowProvenance) -> Self {
+        match value {
+            ShadowProvenance::Inferred => Self::Inferred,
         }
     }
 }
@@ -321,11 +352,7 @@ impl SectionTable {
     }
 
     /// Encode the group-1 uniform: header, templates, instances.
-    pub fn encode(
-        &self,
-        shadow_lights: &[u32; 4],
-        dims: [u32; 3],
-    ) -> [u8; SECTION_TABLE_BYTES] {
+    pub fn encode(&self, shadow_lights: &[u32; 4], dims: [u32; 3]) -> [u8; SECTION_TABLE_BYTES] {
         let mut bytes = [0u8; SECTION_TABLE_BYTES];
         put_u32(&mut bytes, 0, self.instances.len() as u32);
         put_u32(&mut bytes, 4, self.templates.len() as u32);
@@ -529,6 +556,9 @@ pub struct PreparedFrame {
     /// means the caller did not provide a light section (compatibility).
     pub lights: Vec<crate::room::RoomLight>,
     pub light_provenance: Vec<LightProvenance>,
+    /// Active source slot -> authored light index. A chart's authored bits are
+    /// remapped through this order before the GPU sees them.
+    pub source_order: Vec<usize>,
     pub stale_lights: usize,
     pub lights_active: bool,
     /// One medium section for the frame: the per-cell RGB extinction field and
@@ -649,11 +679,8 @@ impl FieldScene {
     /// A stable section keeps its last active pose; the new pose only wakes it
     /// when the normalized change exceeds the hysteresis band.
     pub fn update_dynamic(&mut self, capsules: &[crate::room::Capsule]) -> DynamicSection {
-        let activity = capsule_activity(
-            &self.dynamic_input,
-            capsules,
-            self.pages.page_size() / 32.0,
-        );
+        let activity =
+            capsule_activity(&self.dynamic_input, capsules, self.pages.page_size() / 32.0);
         self.dynamic_input = capsules.to_vec();
         let previous_stability = self.dynamic_stability;
         let stability = classify_section(activity, self.dynamic_thresholds, self.dynamic_stability);
@@ -1108,6 +1135,7 @@ impl FieldScene {
             probes: Some(probes),
             lights: Vec::new(),
             light_provenance: Vec::new(),
+            source_order: Vec::new(),
             stale_lights: 0,
             lights_active: false,
             medium: None,
@@ -1132,14 +1160,42 @@ impl PreparedFrame {
                 + (light.position[2] - view[2]).powi(2);
             light.intensity / (1.0 + distance2)
         };
-        let mut order: Vec<usize> = (0..lights.len()).collect();
-        order.sort_by(|a, b| importance(&lights[*b]).total_cmp(&importance(&lights[*a])));
-        let take = order.len().min(crate::room::MAX_LIGHTS);
-        self.lights = order[..take].iter().map(|&index| lights[index]).collect();
+        // A chart names sources by authored order. Do not reorder a set that
+        // fits: importance is a residency relation, not a new identity. Only a
+        // truncated set needs the ordering, and it is labelled stale.
+        if lights.len() <= crate::room::MAX_LIGHTS {
+            self.lights = lights.to_vec();
+            self.source_order = (0..lights.len()).collect();
+        } else {
+            let mut order: Vec<usize> = (0..lights.len()).collect();
+            order.sort_by(|a, b| importance(&lights[*b]).total_cmp(&importance(&lights[*a])));
+            order.truncate(crate::room::MAX_LIGHTS);
+            self.lights = order.iter().map(|&index| lights[index]).collect();
+            self.source_order = order;
+        }
+        let take = self.lights.len();
         self.light_provenance = vec![LightProvenance::Observed; take];
         self.stale_lights = lights.len().saturating_sub(take);
         self.lights_active = true;
         self.active.lights = (0..take as u32).collect();
+    }
+
+    /// Project a chart authored against the scene's light order into the
+    /// active source slots. Bit 31 is the sky source and is preserved.
+    pub fn remap_chart_sources(&self, chart: &mut crate::room::FieldChart) {
+        if self.source_order.is_empty() {
+            return;
+        }
+        let mut remapped = chart.sources & 0x8000_0000;
+        for (slot, &authored) in self.source_order.iter().enumerate() {
+            if authored >= 31 || slot >= 31 {
+                continue;
+            }
+            if chart.sources & (1u32 << authored) != 0 {
+                remapped |= 1u32 << slot;
+            }
+        }
+        chart.sources = remapped;
     }
 
     /// Attach the frame's medium section. Pages are derived from the cells
@@ -1206,7 +1262,13 @@ impl PreparedFrame {
 
     /// Attach the frame's dynamic mesh section. The triangles refit the fixed
     /// dynamic page of the observed BVH; the static generation is untouched.
-    pub fn set_dynamic_mesh(&mut self, triangles: Vec<crate::room::ObservedTriangle>, bounds_min: [f32; 3], bounds_max: [f32; 3], generation: u64) -> Result<(), String> {
+    pub fn set_dynamic_mesh(
+        &mut self,
+        triangles: Vec<crate::room::ObservedTriangle>,
+        bounds_min: [f32; 3],
+        bounds_max: [f32; 3],
+        generation: u64,
+    ) -> Result<(), String> {
         if triangles.is_empty() {
             self.dynamic_mesh = None;
             return Ok(());
@@ -1334,7 +1396,10 @@ mod tests {
                 medium_density: 0.01,
                 medium_radius: 1.0,
                 medium_albedo: [1.0; 3],
-                gi_material: crate::room::ChartMaterial::Record(crate::level::SyntheticMaterial { base: [0.6; 3], ..Default::default() }),
+                gi_material: crate::room::ChartMaterial::Record(crate::level::SyntheticMaterial {
+                    base: [0.6; 3],
+                    ..Default::default()
+                }),
             }],
             options: RoomOptions::default(),
             spheres: Vec::new(),
@@ -1431,7 +1496,9 @@ mod tests {
         frame.dynamic_mesh.as_mut().unwrap().pieces[0].triangles[1].normal[3] = -2.0 - 99.0;
         let issues = audit_frame(&room, &frame, &report).expect_err("out-of-range material");
         assert!(
-            issues.iter().any(|issue| issue.contains("outside the table")),
+            issues
+                .iter()
+                .any(|issue| issue.contains("outside the table")),
             "{issues:?}"
         );
         frame.dynamic_mesh = None;
@@ -1512,6 +1579,48 @@ mod tests {
         assert!(frame.active.strata.contains(&FieldStratum::Light));
         assert_eq!(frame.lights[0].intensity, 1000.0);
         assert!(frame.lights[0].intensity >= frame.lights[1].intensity);
+    }
+
+    #[test]
+    fn light_order_is_stable_when_the_set_fits() {
+        let room = scene();
+        let field = FieldScene::new(4.0, 8).unwrap();
+        let mut frame = field.prepare(&room, [16, 10, 20]);
+        let base = room.lights[0].clone();
+        let near_dim = crate::room::RoomLight {
+            position: [0.0, 1.0, 0.0],
+            intensity: 1.0,
+            ..base.clone()
+        };
+        let far_bright = crate::room::RoomLight {
+            position: [100.0, 1.0, 0.0],
+            intensity: 100.0,
+            ..base
+        };
+        frame.set_lights(&[near_dim, far_bright], [0.0, 0.0, 0.0]);
+        assert_eq!(frame.lights[0].intensity, 1.0);
+        assert_eq!(frame.lights[1].intensity, 100.0);
+        assert_eq!(frame.stale_lights, 0);
+    }
+
+    #[test]
+    fn chart_sources_remap_through_the_active_order() {
+        let room = scene();
+        let field = FieldScene::new(4.0, 8).unwrap();
+        let mut frame = field.prepare(&room, [16, 10, 20]);
+        frame.source_order = vec![1, 0];
+        let mut chart = crate::room::FieldChart {
+            min: [0.0; 3],
+            max: [1.0; 3],
+            sources: 0b101,
+            priority: 1.0,
+            medium_density: 0.0,
+            medium_radius: 1.0,
+            medium_albedo: [1.0; 3],
+            gi_material: crate::room::ChartMaterial::Record(Default::default()),
+        };
+        frame.remap_chart_sources(&mut chart);
+        assert_eq!(chart.sources, 0b10, "authored bit 0 -> active slot 1");
     }
 
     #[test]
@@ -1763,7 +1872,12 @@ mod tests {
         assert_eq!(probes.bricks, frame.active.bricks);
         assert_eq!(probes.provenance, SectionProvenance::Inferred);
         assert!(!probes.pages.is_empty());
-        assert!(probes.pages.iter().all(|key| frame.active.pages.contains(key)));
+        assert!(
+            probes
+                .pages
+                .iter()
+                .all(|key| frame.active.pages.contains(key))
+        );
     }
 
     #[test]
@@ -1812,6 +1926,36 @@ mod tests {
         assert_eq!(frame.materials.len(), 200);
         assert_eq!(frame.active.materials.len(), 200);
         assert!(frame.materials.len() <= 256, "material table budget");
+    }
+
+    #[test]
+    fn provenance_discriminant_is_evidence_rank() {
+        for (label, rank) in [
+            (SectionProvenance::Observed, 0u8),
+            (SectionProvenance::Dynamic, 1),
+            (SectionProvenance::Inferred, 2),
+            (SectionProvenance::Predicted, 3),
+            (SectionProvenance::Stale, 4),
+        ] {
+            assert_eq!(label as u32, u32::from(rank), "{label:?}");
+            assert_eq!(label.rank(), rank);
+        }
+        assert_eq!(
+            SectionProvenance::from(LightProvenance::Stale),
+            SectionProvenance::Stale
+        );
+        assert_eq!(
+            SectionProvenance::from(MediumProvenance::Inferred),
+            SectionProvenance::Inferred
+        );
+        assert_eq!(
+            SectionProvenance::from(DynamicProvenance::Predicted),
+            SectionProvenance::Predicted
+        );
+        assert_eq!(
+            SectionProvenance::from(ShadowProvenance::Inferred),
+            SectionProvenance::Inferred
+        );
     }
 
     #[test]
@@ -1886,8 +2030,7 @@ mod tests {
         let residency = views.residency(&field);
         assert_eq!(residency.len(), 2);
         for view in &residency {
-            let set: std::collections::BTreeSet<[i32; 3]> =
-                view.pages.iter().copied().collect();
+            let set: std::collections::BTreeSet<[i32; 3]> = view.pages.iter().copied().collect();
             assert!(!set.is_empty());
             assert!(
                 set.is_subset(&active),
@@ -1928,16 +2071,35 @@ mod tests {
         field.flush_pending();
         let frame = field.prepare(&room, [16, 10, 20]);
         // One frame, one set: every selection is inside its resident cap.
-        assert!(frame.active.pages.len() <= 8, "pages {}", frame.active.pages.len());
+        assert!(
+            frame.active.pages.len() <= 8,
+            "pages {}",
+            frame.active.pages.len()
+        );
         assert!(
             frame.active.bricks.len() <= crate::room::MAX_GI_BRICKS,
             "bricks {}",
             frame.active.bricks.len()
         );
-        assert!(frame.active.charts.len() <= 16, "charts {}", frame.active.charts.len());
-        assert!(frame.active.lights.len() <= 32, "lights {}", frame.active.lights.len());
-        assert!(frame.resident_pages <= 8, "resident {}", frame.resident_pages);
-        assert_eq!(frame.active.pages.len(), frame.resident_pages + frame.pending_pages + frame.stale_pages);
+        assert!(
+            frame.active.charts.len() <= 16,
+            "charts {}",
+            frame.active.charts.len()
+        );
+        assert!(
+            frame.active.lights.len() <= 32,
+            "lights {}",
+            frame.active.lights.len()
+        );
+        assert!(
+            frame.resident_pages <= 8,
+            "resident {}",
+            frame.resident_pages
+        );
+        assert_eq!(
+            frame.active.pages.len(),
+            frame.resident_pages + frame.pending_pages + frame.stale_pages
+        );
     }
 
     #[test]
@@ -2142,7 +2304,11 @@ mod tests {
                 );
             }
         }
-        assert!(field.rebake_events() >= 5, "events {}", field.rebake_events());
+        assert!(
+            field.rebake_events() >= 5,
+            "events {}",
+            field.rebake_events()
+        );
         assert!(
             field.rebake_skips() > field.rebake_events(),
             "cadence 4 should skip more than it rebakes: {} vs {}",
@@ -2150,7 +2316,10 @@ mod tests {
             field.rebake_events()
         );
         assert!(max_step <= 0.004 * 4.0 + 1.0e-4, "step {max_step}");
-        assert!(max_step < 0.05, "temporal pop {max_step} at the section scale");
+        assert!(
+            max_step < 0.05,
+            "temporal pop {max_step} at the section scale"
+        );
 
         // Moving: every frame is dynamic, no skips.
         let mut fast = FieldScene::new(4.0, 8).unwrap();

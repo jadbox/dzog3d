@@ -81,11 +81,12 @@ fn main() -> Result<(), String> {
     // A dynamic light above the boundary bakes its spectrum into the same
     // chart; the focus must stay warm, not grey.
     let sun_luma = chart.transport([1.0, -3.0, 2.0]);
-    chart.set_lights(vec![rheo_dzog_render::caustic::CausticLight {
+    chart.set_lights(vec![rheo_dzog_render::room::RoomLight {
         position: [0.0, 8.0, 0.0],
         color: [1.0, 0.35, 0.1],
         intensity: 2000.0,
-        emitter_radius: 0.4,
+        radius: 0.4,
+        ..Default::default()
     }]);
     let lit = chart.transport([1.0, -3.0, 2.0]);
     let warm_ratio = lit[0] / lit[2].max(1.0e-6);

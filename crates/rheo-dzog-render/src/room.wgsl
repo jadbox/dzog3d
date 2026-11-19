@@ -2113,7 +2113,7 @@ fn observed_glass(hit: Hit, dir: vec3<f32>) -> GlassResult {
         return result;
     }
     let material = synth_materials[slot];
-    if (u32(material.base.w) != 5u || material.medium.x <= 0.0) {
+    if (material.medium.x <= 0.0) {
         return result;
     }
     let ior = max(material.medium.y, 1.0);
