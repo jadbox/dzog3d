@@ -1317,8 +1317,17 @@ projection, not a free label.
   falls >=0.05 m in 30 steps while the intact ring's bounds are unchanged and
   the generation advances. `--wood` reports the chip on the floor at
   **y 0.150..0.772** (z 19.2), and `out/302_demo3d_wood_fracture.mp4` records
-  the fall. **Remaining:** the chip is one `UniaxialState` cluster, not a
-  per-fragment simulation, and it lands upright rather than tumbling.
+  the fall. **Fragments tumble:** each released **cell** is its own
+  `DebrisBody` with a pivot, orientation, spin, velocity, and floor; released
+  cells are separate `DynamicPiece`s, so a cannon opens the wood into four
+  rotating fragments. Test `released_debris_tumbles_while_the_ring_stays`
+  (a fragment's bounds rotate while the intact ring is fixed) and
+  `released_debris_falls_under_the_one_gravity_while_the_ring_stays` (the fall
+  and generation). `--wood` reports **pieces 5** (ring + four fragments) and
+  the capture shows the four striped fragments resting at different angles on
+  the floor, with the embedded ball visible in the hole.
+  **Remaining:** fragments are cell quads with a single spin per body, not a
+  per-vertex rigid solve; a fragment does not collide with its neighbours.
 
 - **Emissive mesh derivation.** **Landed:** `derived_observed_lights` scans
   observed synthetic-material triangles with `albedo.w > 0`, joins them by
@@ -1365,7 +1374,17 @@ projection, not a free label.
   `--stress 12` fires twelve arrows at the cloth: no overrun, pieces grow to
   21, step max 10.1 ms, prepare max 12.4 ms. Test
   `dynamic_piece_trees_stay_inside_the_fixed_node_range` covers the size mixes
-  that produced 257.
+  that produced 257. **Piece roots:** the per-piece loop could exhaust the
+  node range on the first (largest) piece and leave later pieces without a
+  root, so the cloth's top half vanished after a full-width tear. The builder
+  now **reserves one slot per remaining piece**, and `update_with_frame`
+  rejects a frame where any piece lacks a root; the 200-piece test asserts
+  every root exists.
+
+- **Cannonball presentation.** The heavy section rendered as the arrow's thin
+  shaft. `flying_arrow` now returns the section's **equal-mass sphere**
+  (radius 0.160 m here) with a dark iron colour, and an embedded heavy shot
+  stays in the wood as a ball, so right-click fire is visible.
 
 - **Dynamic materials join the active set.** The material pool was built from
   static page ranges plus chart indices, so the cloth/wood/debris synthetic

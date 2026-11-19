@@ -1104,7 +1104,7 @@ fn run_wood() -> Result<(), String> {
     // Frame the panel and the floor under it: the released chip has to be
     // visible when it lands, not only the hole it leaves.
     scene.camera.position = [-0.6, 2.6, 16.4];
-    scene.aim([-2.5, 1.4, 19.5]);
+    scene.aim(scene::WOOD_CENTER);
     scene.shoot_heavy();
     let (device, queue) = headless_device()?;
     let mut renderer = new_renderer(
@@ -1125,6 +1125,13 @@ fn run_wood() -> Result<(), String> {
     for index in 0..frames {
         for _ in 0..2 {
             scene.step(1.0 / 120.0)?;
+        }
+        // Once the shot has landed, drop the camera to frame the floor under
+        // the panel: the released fragments have to be visible where they
+        // tumble to rest, not only the hole they leave.
+        if index == 24 {
+            scene.camera.position = [-1.5, 1.6, 16.2];
+            scene.aim([-2.5, 0.7, 19.4]);
         }
         let (room, frame) = scene.prepare_room()?;
         renderer.update_with_frame(&queue, &room, &frame.field)?;
@@ -1225,9 +1232,10 @@ fn run_wood() -> Result<(), String> {
         .map(|(min, max)| format!("y {:.3}..{:.3}", min[1], max[1]))
         .unwrap_or_else(|| "none".into());
     println!(
-        "demo3d wood: clock {} cannon hits {} dent {:.4} pieces {} debris {} ({debris}) p95 {p95:.2} ms {bench_width}x{bench_height} png {png} mp4 {output}",
+        "demo3d wood: clock {} cannon hits {} radius {:.3} dent {:.4} pieces {} debris {} ({debris}) p95 {p95:.2} ms {bench_width}x{bench_height} png {png} mp4 {output}",
         scene.projections.clock.step,
         scene.cannon_hits,
+        scene.cannon_radius(),
         scene.dent(),
         scene.wood_pieces(),
         scene.wood_debris(),
@@ -1253,13 +1261,14 @@ fn run_stress(shots: usize) -> Result<(), String> {
     )?;
     let (width, height) = (640u32, 360u32);
     for shot in 0..shots {
-        let x = 2.2 + 0.12 * shot as f32;
+        let x = 1.2 + 0.18 * shot as f32;
         scene.camera.position = [0.5, 2.0, 10.5];
         scene.aim([x, 2.6, 19.2]);
         scene.shoot();
         let mut worst_step = 0.0f64;
         let mut worst_prepare = 0.0f64;
         let mut pieces = 0usize;
+        let mut last = Vec::new();
         for _ in 0..90 {
             let start = Instant::now();
             scene.step(1.0 / 120.0)?;
@@ -1274,8 +1283,16 @@ fn run_stress(shots: usize) -> Result<(), String> {
                 .map(|mesh| mesh.pieces.len())
                 .unwrap_or(0);
             renderer.update_with_frame(&queue, &room, &frame.field)?;
-            render_image(&device, &queue, &mut renderer, &room, width, height)?;
+            last = render_image(&device, &queue, &mut renderer, &room, width, height)?;
         }
+        image::save_buffer(
+            format!("out/stress_{:02}.png", shot + 1),
+            &last,
+            width,
+            height,
+            image::ColorType::Rgba8,
+        )
+        .map_err(|error| format!("png: {error}"))?;
         let (intact, fragments) = scene.cloth_counts();
         println!(
             "stress shot {}: step max {worst_step:.2} ms prepare max {worst_prepare:.2} ms intact {intact} fragments {fragments} failed {} pieces {pieces}",

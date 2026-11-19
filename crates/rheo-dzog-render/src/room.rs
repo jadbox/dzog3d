@@ -2385,15 +2385,21 @@ fn dynamic_sections(
         let mut ranges = Vec::with_capacity(MAX_DYNAMIC_NODES);
         let mut roots = Vec::with_capacity(counts.len());
         let mut start = 0usize;
-        for &count in &counts {
-            if nodes.len() + 1 > MAX_DYNAMIC_NODES {
+        for (index, &count) in counts.iter().enumerate() {
+            let end = start + count;
+            // Every piece must get a root, or it disappears: reserve one slot
+            // for each piece that is still to come, and let this piece's tree
+            // grow only inside what is left.
+            let remaining = counts.len() - index - 1;
+            let budget = MAX_DYNAMIC_NODES
+                .saturating_sub(nodes.len())
+                .saturating_sub(remaining);
+            if budget == 0 {
                 break;
             }
-            let end = start + count;
             let leaf_max = count
                 .div_ceil((MAX_DYNAMIC_NODES / 2).max(1))
                 .max(1);
-            let budget = MAX_DYNAMIC_NODES.saturating_sub(nodes.len());
             let root = build_dynamic_node(
                 &mut nodes,
                 &mut ranges,
@@ -2609,7 +2615,23 @@ mod dynamic_cap_tests {
                 &sizes[..sizes.len().min(6)]
             );
             assert!(roots.len() <= sizes.len());
+            if sizes.len() <= MAX_DYNAMIC_NODES {
+                assert_eq!(
+                    roots.len(),
+                    sizes.len(),
+                    "a piece lost its page root: {} pieces, {} roots",
+                    sizes.len(),
+                    roots.len()
+                );
+            }
         }
+        // Many small pieces: each keeps one node even when the big piece
+        // would otherwise consume the whole range.
+        let mut cache = None;
+        let sizes = vec![1usize; 200];
+        let (_, nodes, roots) = dynamic_sections(&mesh(&sizes), &mut cache);
+        assert_eq!(roots.len(), 200, "{} roots for 200 pieces", roots.len());
+        assert!(nodes.len() <= MAX_DYNAMIC_NODES);
     }
 }
 
@@ -6168,6 +6190,13 @@ impl RoomRenderer {
                         return Err(format!(
                             "dynamic section nodes {} exceed {MAX_DYNAMIC_NODES} for {} pieces",
                             nodes.len(),
+                            mesh.pieces.len()
+                        ));
+                    }
+                    if roots.len() != mesh.pieces.len() {
+                        return Err(format!(
+                            "{} of {} dynamic pieces have no page root",
+                            mesh.pieces.len() - roots.len(),
                             mesh.pieces.len()
                         ));
                     }
