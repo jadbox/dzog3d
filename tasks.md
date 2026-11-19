@@ -87,6 +87,11 @@ of the stage, not a side note.
   section/lights, so the A/B is confounded. Fix path: force `set_dynamic` and
   the light section rebuild between the two captures, then require a non-zero
   wall chroma delta; if it is still zero, the GI probe gather is the cause.
+- **Breakout polish: trail + underside fill.** The trail now tapers to a
+  point (9 samples, `4·fade²` emission, 0.012-0.062 m radius) instead of a
+  rigid rod; the fill term rose from 0.01 to 0.03 so block undersides and the
+  band under the lowest row keep the material tint. Capture
+  `out/breakout_check.png`; p95 20.01 ms at 1280x720.
 - **Pyramid multi-shadow QA — run; blocky shadow fixed.** New `--pyramid`
   captures four phases from above. The "glitch" was a **voxel square** from the
   coarse shadow field applied to small dynamic capsules; the field now skips

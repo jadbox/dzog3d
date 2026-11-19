@@ -326,9 +326,9 @@ fn room_scene(game: &Breakout, flash: f32, flash_pos: [f32; 2], trail: &[[f32; 2
         capsules.push(Capsule {
             a: [pair[0][0], world_y(pair[0][1]), 19.45],
             b: [pair[1][0], world_y(pair[1][1]), 19.45],
-            radius: 0.02 + 0.045 * fade,
+            radius: 0.012 + 0.05 * fade,
             color: [0.3, 0.75, 1.0],
-            emission: if EMIT.load(std::sync::atomic::Ordering::Relaxed) { 1.5 + 2.5 * fade } else { 0.0 },
+            emission: if EMIT.load(std::sync::atomic::Ordering::Relaxed) { 4.0 * fade * fade } else { 0.0 },
         });
     }
     let mut spheres = Vec::with_capacity(2);
@@ -683,7 +683,7 @@ fn update_breakout(
     if state.game.phase == Phase::Playing {
         let ball = state.game.ball;
         state.trail.push(ball);
-        if state.trail.len() > 12 {
+        if state.trail.len() > 9 {
             state.trail.remove(0);
         }
     } else {

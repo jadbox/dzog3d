@@ -1792,7 +1792,9 @@ fn shade(albedo: vec3<f32>, p: vec3<f32>, n: vec3<f32>) -> Shade {
         let ndotl = max(dot(n, l), 0.0);
         let spot = spot_factor(light_i, p);
         let direct = light_i.color.w * ndotl / (0.6 + d2) * DIRECT_GAIN * spot;
-        let fill = light_i.color.w * 0.01 / (0.2 + d2) * spot;
+        // A small ambient-scale fill: undersides and the shadow band keep
+        // their material colour instead of reading as black.
+        let fill = light_i.color.w * 0.03 / (0.2 + d2) * spot;
         var occlusion = 1.0;
         // The field is computed for one section-table light, while shadow0 is
         // the strongest light at this surface. Apply the field to both so the
