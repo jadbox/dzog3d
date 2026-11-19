@@ -1112,7 +1112,18 @@ fn gi_probe(cell: vec3<i32>) -> vec3<f32> {
     return textureLoad(gi_tex, atlas_coord(slot, local), 0).rgb * camera.misc.x;
 }
 
+/// The outdoor page's diffuse GI boundary: the sky irradiance, not the room's
+/// clamped edge. The constants are the sky average, not a per-object gain.
+fn page_sky_irradiance() -> vec3<f32> {
+    let sky = 0.6 * camera.sky_zenith.rgb + 0.4 * camera.sky_horizon.rgb;
+    let sun = camera.sky_sun_color.rgb * camera.sky_sun_color.w * 0.25;
+    return sky + sun;
+}
+
 fn gi_global_at(p: vec3<f32>) -> vec3<f32> {
+    if (camera.field_page.w > 0.5 && p.z > camera.room_max.z) {
+        return page_sky_irradiance() * camera.misc.x;
+    }
     if (camera.gi_flags.x < 0.5) {
         let uv = (p - camera.room_min.xyz) / (camera.room_max.xyz - camera.room_min.xyz);
         return textureSampleLevel(gi_tex, samp, uv, 0.0).rgb * camera.misc.x;
@@ -2769,7 +2780,7 @@ fn gi_direct_at(p: vec3<f32>, sources: u32, sky: bool) -> vec3<f32> {
         let spot = spot_factor(light, p);
         value += light.color.rgb * light.color.w * attenuation * transport * occlusion * spot;
     }
-    if (sky && camera.sky_sun.w > 0.5) {
+    if (((sources & 0x80000000u) != 0u || sky) && camera.sky_sun.w > 0.5) {
         let sun_dir = normalize(camera.sky_sun.xyz);
         let shadow = trace(p + sun_dir * SURFACE_EPSILON, sun_dir);
         if (!shadow.valid) {

@@ -39,6 +39,10 @@ pub const MAX_FIELD_CHARTS: usize = 16;
 /// is at z = 31; the room ends at 24. A named first-slice depth, not a second
 /// field type.
 pub const OUTDOOR_PAGE_DEPTH: f32 = 12.0;
+/// The local chart is small and bounded by the global field. The global
+/// cascade depth (13 in the room scene) is wasted on a 16^3 chart; two passes
+/// keep the local GI and cut the per-frame cost.
+pub const FIELD_CHART_BOUNCES: u32 = 2;
 /// Upper bound for the static observed page buffers. One million triangles is
 /// 128 MB of triangle records; page residency, not this cap, is the budget.
 pub const MAX_OBSERVED_TEXTURES: usize = 256;
@@ -8661,7 +8665,7 @@ impl RoomRenderer {
                     &self.field_gi_sample,
                     FIELD_ATLAS_DIMS,
                 );
-                for _ in 0..self.gi_bounces {
+                for _ in 0..self.gi_bounces.min(FIELD_CHART_BOUNCES) {
                     let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                         label: Some("dzog room field gi cascade"),
                         timestamp_writes: None,

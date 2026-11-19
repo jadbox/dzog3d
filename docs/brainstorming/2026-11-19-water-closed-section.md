@@ -163,8 +163,11 @@ change, and it must not break the wood's support contact.
   (the fall's 2% reflection trace is skipped). With the page fixed, p95 is
   **21.77 ms** (off 18.09); the room chart-GI baseline alone is 18.09 at
   960x720. Turning chart GI off passes p95 16.45 but removes the mist; that is
-  an empty metric, rejected. The GI boundary is not part of the page yet. The
-  page is a working first slice, not certified.
+  an empty metric, rejected. The GI boundary is now in the page: the
+  chart cascade's edge is the sky irradiance and the chart direct pass honors
+  the sun bit. The global 13-bounce chart cascade is capped at 2 for the 16^3
+  local chart; p95 **19.19 ms** (off 14.14) in the quietest run, 20.7-22.9
+  under concurrent load — not certified. The page is a working first slice.
 - **Gust** is in progress in the working tree (not committed here).
 - The water's remaining work is precise: an **outdoor field page** (index, GI
   boundary, scatter) for the fall/pool, then the chart and the scenic A/B. No
