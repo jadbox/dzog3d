@@ -842,9 +842,11 @@ fn checker_color(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
         );
         mean = vec3<f32>(0.1975, 0.165, 0.1225);
     }
-    // Same rule as the brick: a checker cell smaller than a pixel is its mean.
-    let footprint = max(fwidth(p.x), fwidth(p.z)) * 0.5;
-    return mix(color, mean, smoothstep(0.5, 1.0, footprint));
+    // Same rule as the brick: a checker cell approaching a pixel fades to its
+    // mean. The threshold starts at a third of a pixel, where the 1 m cells
+    // begin to beat.
+    let footprint = max(fwidth(p.x), fwidth(p.z));
+    return mix(color, mean, smoothstep(0.35, 0.9, footprint));
 }
 
 fn terrain_color(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {

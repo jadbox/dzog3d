@@ -1223,7 +1223,7 @@ impl Scene {
                             a: position,
                             b: position,
                             radius,
-                            color: [0.12, 0.11, 0.10],
+                            color: [0.32, 0.30, 0.27],
                             emission: 0.0,
                         });
                     } else {
@@ -1270,7 +1270,7 @@ impl Scene {
                     a: position,
                     b: position,
                     radius,
-                    color: [0.12, 0.11, 0.10],
+                    color: [0.32, 0.30, 0.27],
                     emission: 0.0,
                 });
             } else {
@@ -1759,7 +1759,7 @@ impl Scene {
                     a: flying.position,
                     b: flying.position,
                     radius,
-                    color: [0.12, 0.11, 0.10],
+                    color: [0.32, 0.30, 0.27],
                     emission: 0.0,
                 };
             }

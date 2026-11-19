@@ -1503,6 +1503,15 @@ stalls (5).
   interactive stall is in the window frame path (accumulator catch-up or the
   per-frame GPU upload/render), not the cloth solve.
 
+- **Visual polish pass (2026-11-18).** Checker fading now starts at a third of
+  a pixel (`smoothstep(0.35, 0.9, footprint)`), the embedded cannonball is iron
+  grey `[0.32, 0.30, 0.27]` instead of near-black, and the red pinpoint on the
+  left wall is **diagnosed as a stuck arrow's fletching** (`[0.85, 0.12,
+  0.08]` in `push_arrow_at`), not a field artifact. `--bot` prov 0; `--wood`
+  close-up p95 34.6. Remaining visual items: floating pendant bulb (needs a
+  cord/fixture), the hole's black tear shards, outdoor terrain detail, and the
+  portal edge seam.
+
 ## 3. Recorded losers (standing)
 
 - **Free-shell fall for a released wall piece.** Releasing the component's
