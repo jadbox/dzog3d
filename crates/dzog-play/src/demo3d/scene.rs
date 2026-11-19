@@ -823,32 +823,68 @@ impl Scene {
             for axis in 0..3 {
                 fall.offset[axis] += fall.velocity[axis] * dt;
             }
-            // The component is a projection of its centroid: the one support
-            // answers whether the center is inside a blocked cell, and the
-            // offset is lifted to that cell's free face.
-            let center = [
-                fall.center[0] + fall.offset[0],
-                fall.center[1] + fall.offset[1],
-                fall.center[2] + fall.offset[2],
-            ];
-            let cell_index = [
-                ((center[0] - support.origin[0]) / cell).floor() as i32,
-                ((center[1] - support.origin[1]) / cell).floor() as i32,
-                ((center[2] - support.origin[2]) / cell).floor() as i32,
-            ];
-            if !cell_index.iter().any(|value| *value < 0)
-                && (cell_index[0] as usize) < support.dims[0]
-                && (cell_index[1] as usize) < support.dims[1]
-                && (cell_index[2] as usize) < support.dims[2]
-                && support.blocked(cell_index)
-            {
+            let Some(component) = released
+                .iter()
+                .find(|component| component.iter().copied().min() == Some(fall.key))
+            else {
+                continue;
+            };
+            // Per-vertex support contact on the rigid component: every sample
+            // is queried, and the offset is lifted/pushed by the deepest
+            // contact. The shell solver is not run on free vertices (that
+            // trial diverged); the projection keeps the component rigid while
+            // the contact is the one support.
+            let mut lift = 0.0f32;
+            let mut push = [0.0f32; 3];
+            for &index in component {
+                let point = self.wood.positions[index];
+                let world = [
+                    point[0] + fall.offset[0],
+                    point[1] + fall.offset[1],
+                    point[2] + fall.offset[2],
+                ];
+                let cell_index = [
+                    ((world[0] - support.origin[0]) / cell).floor() as i32,
+                    ((world[1] - support.origin[1]) / cell).floor() as i32,
+                    ((world[2] - support.origin[2]) / cell).floor() as i32,
+                ];
+                if cell_index.iter().any(|value| *value < 0)
+                    || cell_index[0] as usize >= support.dims[0]
+                    || cell_index[1] as usize >= support.dims[1]
+                    || cell_index[2] as usize >= support.dims[2]
+                {
+                    continue;
+                }
+                if !support.blocked(cell_index) {
+                    continue;
+                }
                 let top = support.origin[1]
                     + (cell_index[1] as f32 + 1.0) * cell
                     + cell * 1.0e-3;
-                if center[1] < top {
-                    fall.offset[1] += top - center[1];
-                    fall.velocity[1] = 0.0;
+                lift = lift.max(top - world[1]);
+                // Horizontal escape along the shallowest x/z face, so a wall
+                // hit pushes the sample out instead of lifting it.
+                let min = [
+                    support.origin[0] + cell_index[0] as f32 * cell,
+                    support.origin[1] + cell_index[1] as f32 * cell,
+                    support.origin[2] + cell_index[2] as f32 * cell,
+                ];
+                for axis in [0usize, 2] {
+                    let low = world[axis] - min[axis];
+                    let high = min[axis] + cell - world[axis];
+                    if low < high {
+                        push[axis] = push[axis].min(-low - cell * 1.0e-3);
+                    } else {
+                        push[axis] = push[axis].max(high + cell * 1.0e-3);
+                    }
                 }
+            }
+            if lift > 0.0 {
+                fall.offset[1] += lift;
+                fall.velocity[1] = 0.0;
+            }
+            for axis in [0usize, 2] {
+                fall.offset[axis] += push[axis];
             }
             // The floor is the room boundary. The demo's support does not
             // block the floor cells (the probe records that), so the vertical
@@ -2146,6 +2182,33 @@ mod matter_tests {
             min[1] < 0.4,
             "the fragment did not reach the floor: {min:?}"
         );
+        // Per-vertex contact: no sample of any released piece is inside a
+        // blocked cell once the piece has settled.
+        for piece in scene.wood_mesh(scene.wood_material) {
+            if piece.bounds_min[2] >= WOOD_MIN[2] - 0.1 {
+                continue;
+            }
+            for triangle in piece.triangles {
+                for point in [triangle.p0, triangle.p1, triangle.p2] {
+                    let index = [
+                        ((point[0] - support.origin[0]) / support.cell).floor() as i32,
+                        ((point[1] - support.origin[1]) / support.cell).floor() as i32,
+                        ((point[2] - support.origin[2]) / support.cell).floor() as i32,
+                    ];
+                    if index.iter().any(|value| *value < 0)
+                        || index[0] as usize >= support.dims[0]
+                        || index[1] as usize >= support.dims[1]
+                        || index[2] as usize >= support.dims[2]
+                    {
+                        continue;
+                    }
+                    assert!(
+                        !support.blocked(index),
+                        "a released vertex is inside blocked cell {index:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
