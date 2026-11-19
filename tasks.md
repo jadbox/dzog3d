@@ -25,8 +25,12 @@ Tests: **221 + 11 + 1 engine, 148 renderer, 6 dzog-play** green.
   sliver lattice and the per-island piece explosion are gone.
 - **Brick wall: matter section.** `BRICK_FRAME`, 40×24, brittle brick record;
   `--wall`: first `(1, (12, 1788, 2, 4))`, second unchanged; the cannonball
-  keeps its coherent mode and punches through, so the hole is clear. Static
-  panel yields after the first breach. Capture `out/demo3d_brick.png`.
+  keeps its coherent mode and punches through, so the hole is clear. The cut
+  boundary now emits a rim (`Shell::rim_tris_keyed`), so the hole shows wall
+  thickness. `--breach`: first `(1, (10, 2), 3, 0)`, second
+  `(1, (10, 2), 3, 1)`, ceiling `(1, 51)`, release y 0.200..0.821; the second
+  ball passes the wood and reaches the back brick wall without re-hitting the
+  wood. Capture `out/demo3d_brick.png`.
 - **Ball cross-section.** `ProjectileSection::cross_section` is the authored
   transverse radius; the equal-mass sphere is only the rigid diagnostic.
   Cannon 0.2, arrow 0.03. `--bot` exit 0; breach wall+ceiling unchanged.
@@ -46,10 +50,12 @@ Tests: **221 + 11 + 1 engine, 148 renderer, 6 dzog-play** green.
 1. **Tenure — landed.** `Shell::Boundary` is the section's boundary relation:
    `Rigid` holds the frame, `Membrane` holds the clamped samples.
    `connectivity.held` is that one record; `release_detached_components` and
-   `released_components` read it, not the outer-row scan. Evidence: 221 engine,
-   6 play, `--bot`/`--breach` green. Falsified alternative: clamping only the
-   matter frame made the rigid wood release 156 spalls that overlapped and
-   tunneled (blocked cell `[27,0,106]`); the boundary relation is the fix.
+   `released_components` read it, not the outer-row scan. Rigid: wood, ceiling,
+   brick, pool; membrane: cloth/water fall. Falsified alternative: clamping
+   every matter section by the frame only made the rigid wood release 156
+   spalls that overlapped and tunneled (blocked cell `[27,0,106]`); the
+   boundary relation is the fix. Evidence: 221 engine / 6 play; `--breach`,
+   `--wall`, `--bot` green; `--wood` debris y **0.200..0.821**.
 2. **Support aperture — open.** A released support cell is an aperture; the
    renderer's view/GI residency reads the one support, not an authored portal
    rectangle. Gate: through a hole the side room is resident, lit and in
