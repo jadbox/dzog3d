@@ -121,6 +121,15 @@ pub fn main() -> ExitCode {
             }
         };
     }
+    if args.iter().any(|arg| arg == "--breach") {
+        return match run_breach() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d breach: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
     if args.iter().any(|arg| arg == "--pyramid") {
         return match run_pyramid() {
             Ok(()) => ExitCode::SUCCESS,
@@ -1391,6 +1400,43 @@ fn run_stress(shots: usize, heavy: bool) -> Result<(), String> {
 
 /// Four phases of the rotating pyramid, from above: the four shadow strata
 /// are checked against the floor around the base.
+/// The breach test: two cannonballs at the same wall section. The first opens
+/// the support and releases a piece; the second must pass through the hole
+/// instead of embedding in the same cell.
+fn run_breach() -> Result<(), String> {
+    let mut scene = Scene::new()?;
+    scene.camera.position = [0.5, 2.0, 10.5];
+    scene.aim([-2.5, 2.4, 19.5]);
+    scene.shoot_heavy();
+    for _ in 0..240 {
+        scene.step(1.0 / 120.0)?;
+    }
+    scene.prepare_room()?;
+    let first = (scene.cannon_hits, scene.wood_tear(), scene.wood_pieces());
+    scene.aim([-2.5, 2.4, 19.5]);
+    scene.shoot_heavy();
+    for _ in 0..240 {
+        scene.step(1.0 / 120.0)?;
+    }
+    scene.prepare_room()?;
+    let second = (scene.cannon_hits, scene.wood_tear(), scene.wood_pieces());
+    println!(
+        "demo3d breach: first {:?} second {:?} release y {:?}",
+        first,
+        second,
+        scene.debris_bounds().map(|(min, max)| (min[1], max[1]))
+    );
+    if first.0 != 1 || second.0 != 1 {
+        return Err(format!(
+            "the second cannonball did not pass through the breach: {first:?} -> {second:?}"
+        ));
+    }
+    if first.1 .0 == 0 || first.2 < 1 {
+        return Err("the first shot did not open the wall".into());
+    }
+    Ok(())
+}
+
 fn run_pyramid() -> Result<(), String> {
     let (device, queue) = headless_device()?;
     let (width, height) = (960u32, 720u32);

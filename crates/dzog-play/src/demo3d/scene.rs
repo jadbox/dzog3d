@@ -1265,7 +1265,7 @@ impl Scene {
                 let strain = (2.0 * energy / (youngs * volume)).sqrt().clamp(0.0, 1.0);
                 self.wood
                     .contact_capsule(previous, position, radius, [0.0; 3], strain, dt);
-                release_failed_support(&self.wood, &mut self.projections.support);
+                release_failed_support(&self.wood, &mut self.projections.support, position, radius);
                 if heavy {
                     self.cannon_hits += 1;
                 } else {
@@ -1928,9 +1928,26 @@ impl Scene {
     }
 }
 
-fn release_failed_support(shell: &Shell, support: &mut FieldSupport) {
+fn release_failed_support(shell: &Shell, support: &mut FieldSupport, point: [f32; 3], radius: f32) {
     let cell = 0.2;
-    let layer = ((WOOD_MIN[2] - ROOM_MIN[2]) / cell).round() as isize;
+    let layer = ((WOOD_MIN[2] - ROOM_MIN[2]) / cell).floor() as isize;
+    // The breach is the section's footprint: every support cell within the
+    // contact radius opens, so the projectile passes the hole it made.
+    let reach = radius + 0.1;
+    let x0 = ((point[0] - reach - ROOM_MIN[0]) / cell).floor() as isize;
+    let x1 = ((point[0] + reach - ROOM_MIN[0]) / cell).ceil() as isize;
+    let y0 = ((point[1] - reach - ROOM_MIN[1]) / cell).floor() as isize;
+    let y1 = ((point[1] + reach - ROOM_MIN[1]) / cell).ceil() as isize;
+    for y in y0..=y1 {
+        for x in x0..=x1 {
+            for dz in 0..=1 {
+                support.set_blocked(
+                    [x.max(0) as usize, y.max(0) as usize, (layer + dz).max(0) as usize],
+                    false,
+                );
+            }
+        }
+    }
     for link in &shell.links {
         if !link.failed || link.kind != rheo_dzog::shell::LinkKind::Structural {
             continue;

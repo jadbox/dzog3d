@@ -154,7 +154,16 @@ of the stage, not a side note.
   5 px are framing diagnostics, not failures). The breakout underside-band
   polish must be achieved without a global fill that masks GI; keep 0.01 until
   a material-level underside treatment exists.
-- **Cannonball destructible walls and ceiling (test).** Make the room's walls
+- **Cannonball destructible walls and ceiling (test, fails at the pass-through).**
+  `demo3d --breach` fires twice at the wall section: first (cannon hits 1, tear
+  10/2, pieces 3), second (**cannon hits 2**) — the support hole opens and the
+  debris falls (y 0.20..0.27), but the second ball still embeds because the
+  remaining clamped shell samples sit within the ball's radius of the path.
+  The support footprint was widened to the contact radius and the unblock
+  layer fixed from 108 to 107 (floor) + 108. **Remaining:** a breach must also
+  remove/clear the shell samples the projectile crosses, or require a hole
+  wider than the ball's diameter; the current test is the failing gate.
+  Original task: Make the room's walls
   and ceiling matter sections (thick shells with support cells), so a
   cannonball breach opens the support, releases debris and lets a projectile
   pass. Same `contact_capsule`/`UniaxialState` law as the wood, no renderer
