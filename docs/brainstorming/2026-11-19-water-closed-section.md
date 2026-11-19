@@ -215,3 +215,23 @@ fall chart (A/B 1.01). The scene is still not scenic: the mist is faint, the GI
 boundary is not part of the page, and the p95 is not certified. The next step is
 the page's strength/GI boundary and a quiet-window performance gate. The one-active-set leak — three manual shell step paths — is
 named and queued after that gate.
+
+## 2026-11-19: the pool body and the shadow ray
+
+Two relations, both measured.
+
+**A piece key is provenance, not an index.** The fall and the pool are two
+shells of one water material, so their component keys collide. The stable-slot
+cache keyed only on the key: the second body found the first body's slot,
+reused its root, and never uploaded its triangles. The pool rendered the fall's
+tree. Slots now key on `(key, occurrence)`. Evidence: with the old code the
+dynamic water mesh changed **0.000** pixels (on/off mean); the parent commit
+changed **0.216**. Water A/B is back to **0.45**.
+
+**Shadow refinement is a boundary, not a blanket.** Two structural shadow rays
+per pixel cost **12.5 ms** of the room frame (`--gust` 24.35 → 12.28 with
+`structural_shadows` off) while the field-only image is nearly identical. The
+strongest shadowed light now takes the one ray; the rest keep the field
+stratum and the capsule boundary. The second light's contact shadow moves
+**1.6/255 mean**; water moves **0.11/255**. p95 under load ~3: water **10.70**
+(off 9.08), gust **15.66**. No idle window yet; these are not certified.

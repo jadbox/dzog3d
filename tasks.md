@@ -7,7 +7,7 @@ Fresh list, 2026-11-19. The previous ladder and its evidence are archived in
 
 **State:** demo3d and breakout certified for the stage. Tenure green:
 `Boundary::Rigid` + `clamp_frame`; the wood hole `(10,2,3)` persists, the second
-shot hits the back brick wall; `--breach`, `--wall`, `--bot` exit 0. 221 engine / 148
+shot hits the back brick wall; `--breach`, `--wall`, `--bot` exit 0. 222 engine / 148
 renderer / 6 dzog-play tests; `--bot` and `--breach` (wall + ceiling) exit 0;
 capture matrix and p95 in the archive. One FieldFrame, one FieldSupport, one
 active set, one provenance.
@@ -251,6 +251,15 @@ process channel, then prove it with the elements in demo3d, then content.
    boundary is not yet in the page. Next: the page's GI boundary and a room/chart
    GI perf decision; then caustics on the pool and a lit cliff backdrop. No
    scrolling normal maps, no billboard spray, no water-only shader.
+   **2026-11-19 (body fix + shadow importance).** The A/B regression was the
+   water body, not a scene parameter: the fall and pool shells share a piece
+   key, and the stable-slot cache keyed on it alone, so the pool reused the
+   fall's root and never uploaded its triangles (mesh delta 0.0). Slots key on
+   `(key, occurrence)`; the mesh delta is restored (0.216 mean) and the A/B is
+   **0.45**. One structural shadow ray for the strongest light; the other
+   shadowed lights keep the field stratum (contact delta 1.6/255 mean). p95
+   under load ~3: water **10.70** (off 9.08), gust **15.66**; not
+   idle-certified.
 4. **One shell step / active set (P0) — landed.** `Shell::step_in_field(dt,
    gravity, flow, support)` is the one call for flow + solver + support; the
    wood, ceiling, water fall/pool and cloth all route through it. Evidence at
