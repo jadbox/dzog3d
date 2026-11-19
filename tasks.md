@@ -1223,7 +1223,7 @@ projection, not a free label.
   `cannon_hits == 1`. Evidence: `demo3d --bot` reports **wood hits 2, cannon
   hits 1**, all A/B checks pass (`albedo px 405`, `chart gi px 675`, `prov
   mismatch 0`); `--audit` pass at 1280×720 p95 **14.86 ms**; `--outdoor`
-  1080p 16.68–18.49 ms (load 1.1–3.7; U14.5's quiet protocol still owed).
+  1080p 16.68-18.49 ms at load 1.1-3.7; the quiet protocol is recorded under U14.5.
   **Destruction path landed:** the wood is a `MatterPanel` with one
   `UniaxialState` per cell, so the same cannon impact dents it and, once the
   damage relation is met, fractures it into a released section and opens the
@@ -1259,12 +1259,17 @@ projection, not a free label.
   `demo3d --banner` publishes **2 dynamic sections** (the intact piece + the
   debris faces); the synthetic cut fixture yields **2 components** and the
   freed rows fall under the one gravity. p95: cloth **26.46 ms**, banner
-  **27.17 ms** at 1920×1080. **Remaining:** these are page-root instances, not
-  group-1 `SectionInstance` records (template/material/damage/frame in the
-  section table); the piece tessellation covers interior cells, so severed
-  sub-triangles remain only in the full intact/fragment count; and the demo's
-  material-driven tear yields one large piece plus debris, not two large
-  falling sheets (the synthetic cut is that fixture).
+  **27.17 ms** at 1920x1080. **Group-1 records:** every piece also gets a Mesh
+  `SectionTemplate` (its bounds, `Inferred`) and a `SectionInstance`
+  (`base = DYNAMIC_TRI_BASE + offset`, `count`, `frame = generation`,
+  activity), so the section table carries the piece record, not only a page
+  root; the shader still traverses the page BVH **once** for all Mesh
+  instances. `--audit` reports sections 5/6/7 as pieces are added, and the
+  wood's detached piece has its own bounds. **Remaining:** the piece
+  tessellation covers interior cells, so severed sub-triangles remain only in
+  the full intact/fragment count; and the demo's material-driven tear yields
+  one large piece plus debris, not two large falling sheets (the synthetic cut
+  is that fixture).
 
 - **Static matter sections with damage.** **Dent + fracture landed.** The
   wood is no longer a decorative panel; `MatterPanel` (12×10 grid) carries the
@@ -1290,8 +1295,9 @@ projection, not a free label.
   0.0172**, detached bounds `[-2.68, 1.88, 19.20] .. [-1.95, 2.51, 19.22]`
   (0.73 × 0.62 m chip off the 19.5 wall), p95 17.46 ms at 720p; `demo3d
   --wood` records `out/302_demo3d_wood_fracture.mp4` + `out/demo3d_wood.png`,
-  **cannon hits 1, dent 0.0172, pieces 2, debris 1, p95 24.67 ms** at
-  1920×1080 (wall-filling camera, load ~0.9). **Remaining:** the debris is a
+  **cannon hits 1, dent 0.0172, pieces 2, debris 1, p95 24.71 ms** at
+  1920×1080, median of 2 runs 24.71/24.78 (wall-filling camera, load ~1.05,
+  SM 2355 MHz). **Remaining:** the debris is a
   released static section at its spall offset, not a falling rigid body; the
   chip is one `UniaxialState` cluster, not a per-fragment simulation.
 
