@@ -1420,10 +1420,19 @@ fn run_breach() -> Result<(), String> {
     }
     scene.prepare_room()?;
     let second = (scene.cannon_hits, scene.wood_tear(), scene.wood_pieces());
+    // The ceiling is the same relation in XZ: fire up through the slab.
+    scene.camera.position = [0.5, 2.0, 10.5];
+    scene.aim([scene::CEIL_MIN[0] + 2.0, scene::CEIL_MIN[1], scene::CEIL_MIN[2] + 1.2]);
+    scene.shoot_heavy();
+    for _ in 0..240 {
+        scene.step(1.0 / 120.0)?;
+    }
+    let ceiling = scene.ceiling_breach();
     println!(
-        "demo3d breach: first {:?} second {:?} release y {:?}",
+        "demo3d breach: first {:?} second {:?} ceiling {:?} release y {:?}",
         first,
         second,
+        ceiling,
         scene.debris_bounds().map(|(min, max)| (min[1], max[1]))
     );
     if first.0 != 1 || second.0 != 1 {
@@ -1433,6 +1442,9 @@ fn run_breach() -> Result<(), String> {
     }
     if first.1 .0 == 0 || first.2 < 1 {
         return Err("the first shot did not open the wall".into());
+    }
+    if ceiling.0 != 1 || ceiling.1 == 0 {
+        return Err(format!("the ceiling did not breach: {ceiling:?}"));
     }
     Ok(())
 }

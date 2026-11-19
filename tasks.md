@@ -129,10 +129,12 @@ of the stage, not a side note.
 frame (the old hardcoded +z was the first falsifier; the ceiling caught it).
 Test `the_ceiling_is_the_same_slab_in_a_rotated_frame` passes: framed bounds,
 breach clears samples and moves them along +y, and the ceiling publishes a
-face. **Wired:** the scene carries `ceiling: Shell`, a plaster material, and
-publishes its pieces via `ceiling_mesh` into the dynamic section (6 play tests
-pass, demo builds). Still to wire: the projectile's ceiling-crossing
-contact/support release and the `--breach` ceiling shot. 6 dzog-play tests,
+face. **Wired and passing:** the scene carries `ceiling: Shell`, a plaster material,
+publishes its pieces via `ceiling_mesh`, and the projectile's ceiling-crossing
+branch calls `contact_capsule` + `breach` (push +y) + `release_ceiling_support`
+(layer 24/25). `--breach` now fires at the ceiling: **ceiling (1 hit, 51 failed
+links)**, wall `second (1)`, release y 0.20..0.27, exit 0. 6 play tests; bot
+exit 0. 6 dzog-play tests,
 `--breach` and `--bot` exit 0.
 The wall and ceiling are the same `Shell::slab` + `Shell::breach` +
 `contact_capsule` relation with a different frame (origin + orientation). If

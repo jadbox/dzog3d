@@ -935,6 +935,11 @@ impl Scene {
             })
     }
 
+    /// The ceiling's breach: heavy hits and failed links.
+    pub fn ceiling_breach(&self) -> (u32, usize) {
+        (self.ceiling_hits, self.ceiling.failed_links())
+    }
+
     /// The heavy section's presentation radius, for the report.
     pub fn cannon_radius(&self) -> f32 {
         self.projectile_at(true).rigid_radius().clamp(0.05, 0.16)
@@ -1283,6 +1288,32 @@ impl Scene {
                 } else {
                     self.wood_hits += 1;
                 }
+            }
+            // The ceiling is the same matter section in its XZ frame.
+            if heavy
+                && (position[1] - CEIL_MIN[1]).abs() <= 0.35
+                && position[0] >= CEIL_MIN[0]
+                && position[0] <= CEIL_MAX[0]
+                && position[2] >= CEIL_MIN[2]
+                && position[2] <= CEIL_MAX[2]
+            {
+                let (energy, radius) = {
+                    let section = self.projectile_at(true);
+                    (
+                        0.5 * section.coherent_mass() * flying.speed * flying.speed,
+                        section.rigid_radius().clamp(0.02, 0.2),
+                    )
+                };
+                let youngs = self.ceiling.material.youngs_modulus().max(1.0);
+                let volume = (std::f32::consts::PI * radius * radius * self.ceiling.thickness)
+                    .max(1.0e-6);
+                let strain = (2.0 * energy / (youngs * volume)).sqrt().clamp(0.0, 1.0);
+                self.ceiling
+                    .contact_capsule(previous, position, radius, [0.0; 3], strain, dt);
+                self.ceiling
+                    .breach(previous, position, radius, [0.0, 0.6, 0.0]);
+                release_ceiling_support(&mut self.projections.support, position, radius);
+                self.ceiling_hits += 1;
             }
             if heavy {
                 let radius = self.projectile_at(true).rigid_radius().clamp(0.05, 0.16);
@@ -2055,6 +2086,28 @@ impl Scene {
                 })
             })
             .collect()
+    }
+}
+
+/// The ceiling's support layer opens over the contact footprint, exactly like
+/// the wall's: the hole is the section's body, not a cell.
+fn release_ceiling_support(support: &mut FieldSupport, point: [f32; 3], radius: f32) {
+    let cell = 0.2;
+    let layer = ((CEIL_MIN[1] - ROOM_MIN[1]) / cell).floor() as isize;
+    let reach = radius + 0.1;
+    let x0 = ((point[0] - reach - ROOM_MIN[0]) / cell).floor() as isize;
+    let x1 = ((point[0] + reach - ROOM_MIN[0]) / cell).ceil() as isize;
+    let z0 = ((point[2] - reach - ROOM_MIN[2]) / cell).floor() as isize;
+    let z1 = ((point[2] + reach - ROOM_MIN[2]) / cell).ceil() as isize;
+    for y in [layer - 1, layer] {
+        for z in z0..=z1 {
+            for x in x0..=x1 {
+                support.set_blocked(
+                    [x.max(0) as usize, y.max(0) as usize, z.max(0) as usize],
+                    false,
+                );
+            }
+        }
     }
 }
 
