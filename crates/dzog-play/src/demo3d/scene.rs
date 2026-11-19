@@ -1213,11 +1213,14 @@ impl Scene {
         let cloth = self.cloth();
         let fragments = cloth.surface_and_fragments().1.len();
         let generation = cloth.content_generation();
-        let build = |corners: &[[[f32; 3]; 3]], material_index: usize| {
-            let mut triangles = Vec::with_capacity(corners.len());
+        // The material coordinate is read from the rest corner, not the
+        // deformed world position: a torn flap keeps its ring pattern instead
+        // of sliding the world-projected bullseye into flat colour blocks.
+        let build = |faces: &[([[f32; 3]; 3], [[f32; 3]; 3])], material_index: usize| {
+            let mut triangles = Vec::with_capacity(faces.len());
             let mut min = [f32::INFINITY; 3];
             let mut max = [f32::NEG_INFINITY; 3];
-            for corners in corners {
+            for (corners, rest) in faces {
                 let p = corners.map(|world| {
                     for axis in 0..3 {
                         min[axis] = min[axis].min(world[axis]);
@@ -1233,10 +1236,10 @@ impl Scene {
                     e1[0] * e2[1] - e1[1] * e2[0],
                 ];
                 let length = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1.0e-9);
-                let uv = corners.map(|world| {
+                let uv = rest.map(|point| {
                     [
-                        (world[0] - CLOTH_MIN[0]) / (CLOTH_MAX[0] - CLOTH_MIN[0]).max(1.0e-6),
-                        (world[1] - CLOTH_MIN[1]) / (CLOTH_MAX[1] - CLOTH_MIN[1]).max(1.0e-6),
+                        (point[0] - CLOTH_MIN[0]) / (CLOTH_MAX[0] - CLOTH_MIN[0]).max(1.0e-6),
+                        (point[1] - CLOTH_MIN[1]) / (CLOTH_MAX[1] - CLOTH_MIN[1]).max(1.0e-6),
                     ]
                 });
                 triangles.push(rheo_dzog_render::room::ObservedTriangle {
@@ -1276,10 +1279,12 @@ impl Scene {
                 .collect();
         let mut held_faces = Vec::new();
         let mut free_faces = Vec::new();
-        for (key, triangles, _bounds) in cloth.piece_tris_keyed() {
-            let mut triangles = triangles;
+        for (key, faces, _bounds) in cloth.piece_rest_tris_keyed() {
+            let mut triangles = faces;
             if let Some(rim) = rims.remove(&key) {
-                triangles.extend(rim);
+                // A rim is a cut face, not a surface patch: its material
+                // coordinate is its world position.
+                triangles.extend(rim.into_iter().map(|triangle| (triangle, triangle)));
             }
             let label = connectivity.labels[key];
             if label != usize::MAX && connectivity.held[label] {
@@ -1998,7 +2003,10 @@ impl Scene {
             max: [WATER_MAX[0] + 0.6, 4.8, WATER_MIN[2] + 1.0],
             sources: 0x8000_0000,
             priority: WATER_CHART_PRIORITY,
-            medium_density: 0.9,
+            // The bounded medium march integrates the chart over its own
+            // support; the old full-ray march undersampled it. The density is
+            // calibrated to the corrected integral, not to the undercount.
+            medium_density: 0.1,
             medium_radius: 2.2,
             medium_albedo: [0.94, 0.97, 1.0],
             gi_material: rheo_dzog_render::room::ChartMaterial::Record(SyntheticMaterial {
@@ -2368,6 +2376,32 @@ impl Scene {
 
     /// Aim at the cloth and release one arrow; the caller advances the one
     /// clock and renders.
+    /// QA label: paint the cloth's reverse side magenta to identify which
+    /// pixels read the back-face path. The material record is the one source,
+    /// so this changes appearance only, never geometry.
+    pub fn set_cloth_back_albedo(&mut self, back: [f32; 3]) {
+        let index = self.cloth_material;
+        if index == usize::MAX {
+            return;
+        }
+        if let Some(complex) = &mut self.complex {
+            if let Some(material) = complex.synthetic_materials.get_mut(index) {
+                material.back_albedo = back;
+            }
+        }
+    }
+
+    /// The cloth's rim triangles: the cut faces the one rim policy publishes
+    /// into its pieces. The section coverage gate must count them.
+    pub fn cloth_rim_triangles(&self) -> usize {
+        let cloth = self.cloth();
+        cloth
+            .rim_tris_keyed(cloth.rest_normal(), cloth.thickness)
+            .iter()
+            .map(|(_, triangles)| triangles.len())
+            .sum()
+    }
+
     pub fn cloth_shot(&mut self) {
         self.camera.position = [1.4, 2.1, 10.5];
         look_at(&mut self.camera, [3.4, 2.2, 19.2]);

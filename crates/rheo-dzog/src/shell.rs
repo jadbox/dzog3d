@@ -683,6 +683,19 @@ impl Shell {
     /// a face touching a severed link is the hole; a face in an unheld
     /// component is a fragment. No half-cell slivers, no per-material branch.
     fn for_each_face(&self, mut visit: impl FnMut(bool, usize, [[f32; 3]; 3])) {
+        self.for_each_face_indices(|fragment, anchor, corners| {
+            visit(
+                fragment,
+                anchor,
+                corners.map(|sample| self.positions[sample]),
+            );
+        });
+    }
+
+    /// Visit every emitted face with its corner sample indices. The indices let
+    /// a consumer read the rest configuration, so a material coordinate stays
+    /// attached to the section instead of to its deformed world position.
+    fn for_each_face_indices(&self, mut visit: impl FnMut(bool, usize, [usize; 3])) {
         let mut severed = vec![false; self.cols * self.rows * 2];
         for link in &self.links {
             if !link.failed || link.kind != LinkKind::Structural {
@@ -708,21 +721,13 @@ impl Shell {
                 let free = connectivity.labels[a] != usize::MAX
                     && !connectivity.held[connectivity.labels[a]];
                 if free || (!severed[a * 2] && !severed[a * 2 + 1]) {
-                    visit(
-                        free,
-                        a,
-                        [self.positions[a], self.positions[c], self.positions[b]],
-                    );
+                    visit(free, a, [a, c, b]);
                 }
                 // Bottom face: structural edges b-d and c-d share d.
                 let free = connectivity.labels[d] != usize::MAX
                     && !connectivity.held[connectivity.labels[d]];
                 if free || (!severed[b * 2 + 1] && !severed[c * 2]) {
-                    visit(
-                        free,
-                        d,
-                        [self.positions[b], self.positions[c], self.positions[d]],
-                    );
+                    visit(free, d, [b, c, d]);
                 }
             }
         }
@@ -845,6 +850,52 @@ impl Shell {
             .map(|(index, (triangles, bounds))| {
                 let key = components[index].iter().copied().min().unwrap_or(index);
                 (key, triangles, bounds)
+            })
+            .collect()
+    }
+
+    /// Each piece's faces with both the current and the rest corners. A
+    /// material coordinate read from the rest corner stays on the fabric when
+    /// a flap tears and rotates; the current corner still carries the normal
+    /// and the bounds.
+    pub fn piece_rest_tris_keyed(
+        &self,
+    ) -> Vec<(
+        usize,
+        Vec<([[f32; 3]; 3], [[f32; 3]; 3])>,
+        ([f32; 3], [f32; 3]),
+    )> {
+        let connectivity = self.connectivity();
+        let components = &connectivity.components;
+        let label = &connectivity.labels;
+        let mut pieces: Vec<(Vec<([[f32; 3]; 3], [[f32; 3]; 3])>, ([f32; 3], [f32; 3]))> =
+            components
+                .iter()
+                .map(|_| (Vec::new(), ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3])))
+                .collect();
+        self.for_each_face_indices(|_fragment, anchor, corners| {
+            let piece = label[anchor];
+            if piece == usize::MAX {
+                return;
+            }
+            let world = corners.map(|sample| self.positions[sample]);
+            let rest = corners.map(|sample| self.rest[sample]);
+            let (faces, (min, max)) = &mut pieces[piece];
+            faces.push((world, rest));
+            for point in world {
+                for axis in 0..3 {
+                    min[axis] = min[axis].min(point[axis]);
+                    max[axis] = max[axis].max(point[axis]);
+                }
+            }
+        });
+        pieces
+            .into_iter()
+            .enumerate()
+            .filter(|(_, (faces, _))| !faces.is_empty())
+            .map(|(index, (faces, bounds))| {
+                let key = components[index].iter().copied().min().unwrap_or(index);
+                (key, faces, bounds)
             })
             .collect()
     }
@@ -1333,6 +1384,27 @@ mod tests {
             "the slab's ranges cover its emitted tessellation"
         );
         assert!(published <= 8192);
+    }
+
+    #[test]
+    fn rest_faces_follow_the_section_not_the_deformation() {
+        let mut shell = Shell::hanging_rect(cloth(), [8, 6], [1.4, 0.6]);
+        let sample = shell.cols + 2;
+        shell.positions[sample][2] += 0.3;
+        let faces = shell.piece_rest_tris_keyed();
+        let moved = faces
+            .iter()
+            .flat_map(|(_, faces, _)| faces)
+            .find(|(world, _)| world.iter().any(|point| point[2].abs() > 0.1))
+            .expect("a face follows the deformed sample");
+        assert!(
+            moved.1.iter().all(|point| point[2].abs() < 1.0e-6),
+            "the rest corner stayed in the rest plane"
+        );
+        assert!(
+            moved.0.iter().any(|point| (point[2] - 0.3).abs() < 1.0e-6),
+            "the world corner carries the deformation"
+        );
     }
 
     #[test]

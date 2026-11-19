@@ -18,7 +18,7 @@ use rheo_dzog_render::room::{
     GI_MAX_BOUNCES, RoomCamera, RoomRenderer, RoomScene, audit_frame,
     field_chart_order, gi_bounce_count,
 };
-use self::scene::{GI_DIMS, LOCAL_SCATTER_DIMS, SCATTER_DIMS, Scene};
+use self::scene::{GI_DIMS, LOCAL_SCATTER_DIMS, ROOM_MAX, ROOM_MIN, SCATTER_DIMS, Scene};
 use crate::render::{
     headless_device, new_renderer, optical_difference, page_pixel_counts, read_provenance,
     render_frame, render_image,
@@ -118,6 +118,15 @@ pub fn main() -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("demo3d stress: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
+    if args.iter().any(|arg| arg == "--qa-fabric") {
+        return match run_qa_fabric() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d qa fabric: {error}");
                 ExitCode::from(1)
             }
         };
@@ -587,14 +596,16 @@ fn run_cloth(banner: bool, heavy: bool) -> Result<(), String> {
     }
     let hole = if low.is_finite() { high - low } else { 0.0 };
     let (intact, fragments) = scene.cloth_counts();
-    let published = intact + fragments;
+    let rim = scene.cloth_rim_triangles();
+    let published = intact + fragments + rim;
     println!(
-        "demo3d cloth: hits {} hole {:.3} m failed {} intact {} fragments {} published {} pieces {} |z| {:.4} |v| {:.4} gen {} png {png} mp4 {output}",
+        "demo3d cloth: hits {} hole {:.3} m failed {} intact {} fragments {} rim {} published {} pieces {} |z| {:.4} |v| {:.4} gen {} png {png} mp4 {output}",
         scene.cloth_hits,
         hole,
         cloth.failed_links(),
         intact,
         fragments,
+        rim,
         published,
         cloth.components().iter().filter(|part| part.len() >= 4).count(),
         cloth.max_displacement(2),
@@ -633,11 +644,11 @@ fn run_cloth(banner: bool, heavy: bool) -> Result<(), String> {
         .saturating_sub(scene.ceiling_triangles())
         .saturating_sub(scene.brick_triangles());
     // The piece range follows the cut: every intact face (including the
-    // boundary sub-triangles at half-cell depth) and every shard is published,
-    // so the section and the surface tessellation agree exactly.
-    if section != intact + fragments {
+    // boundary sub-triangles at half-cell depth), every shard, and the cut
+    // rim are published, so the section and the surface tessellation agree.
+    if section != published {
         return Err(format!(
-            "the section does not cover the tessellation: intact {intact}, fragments {fragments}, published {section}"
+            "the section does not cover the tessellation: intact {intact}, fragments {fragments}, rim {rim}, published {section}"
         ));
     }
     let published_pieces = frame
@@ -1773,6 +1784,126 @@ fn run_look(performance: bool, native: bool) -> Result<(), String> {
         "demo3d look: render p95 {render_ms:.2} ms, capture present {present_ms:.2} ms, internal {width}x{height} output {out_w}x{out_h}, preset {} png {png}",
         if performance { "performance" } else { "quality" }
     );
+    Ok(())
+}
+
+/// Close-up QA of the cloth under both projectile sections. The camera is
+/// 4.2 m from the target so the rim, shards, back faces and the stuck section
+/// are readable; each capture reports the section counts and bounds.
+fn run_qa_fabric() -> Result<(), String> {
+    let (device, queue) = headless_device()?;
+    let mut renderer: Option<RoomRenderer> = None;
+    let (width, height) = (1280u32, 720u32);
+    let mut capture = |heavy: bool,
+                       steps: usize,
+                       png: &str,
+                       renderer: &mut Option<RoomRenderer>|
+     -> Result<(), String> {
+        let mut scene = Scene::new()?;
+        scene.camera.position = [2.75, 2.7, 15.0];
+        scene.aim([2.75, 2.7, 19.2]);
+        if heavy {
+            scene.shoot_heavy();
+        } else {
+            scene.shoot();
+        }
+        for _ in 0..steps {
+            scene.step(1.0 / 120.0)?;
+        }
+        let (room, frame) = scene.prepare_room()?;
+        // A glitch is often a vertex escaping the section bounds; audit the
+        // published mesh before it reaches the renderer.
+        let (space, finite, escaped) = frame
+            .field
+            .dynamic_mesh
+            .as_ref()
+            .map(|mesh| {
+                let (mut space, mut finite, mut escaped) = (0usize, 0usize, 0usize);
+                for piece in &mesh.pieces {
+                    for triangle in &piece.triangles {
+                        space += 1;
+                        for p in [triangle.p0, triangle.p1, triangle.p2] {
+                            if !p[..3].iter().all(|value| value.is_finite()) {
+                                finite += 1;
+                                continue;
+                            }
+                            if p[0] < ROOM_MIN[0] - 1.0
+                                || p[0] > ROOM_MAX[0] + 1.0
+                                || p[1] < ROOM_MIN[1] - 1.0
+                                || p[1] > ROOM_MAX[1] + 1.0
+                                || p[2] < ROOM_MIN[2] - 1.0
+                                || p[2] > ROOM_MAX[2] + 1.0
+                            {
+                                escaped += 1;
+                            }
+                        }
+                    }
+                }
+                (space, finite, escaped)
+            })
+            .unwrap_or((0, 0, 0));
+        let renderer = match renderer {
+            Some(renderer) => renderer,
+            slot => slot.insert(new_renderer(
+                &device,
+                &queue,
+                GI_DIMS,
+                scene.optics.dims,
+                SCATTER_DIMS,
+                LOCAL_SCATTER_DIMS,
+            )?),
+        };
+        renderer.update_with_frame(&queue, &room, &frame.field)?;
+        for _ in 0..6 {
+            render_image(&device, &queue, renderer, &room, width, height)?;
+        }
+        let rgba = render_image(&device, &queue, renderer, &room, width, height)?;
+        image::save_buffer(png, &rgba, width, height, image::ColorType::Rgba8)
+            .map_err(|error| format!("png: {error}"))?;
+        // Label the reverse side: magenta pixels are the cloth's back face.
+        let back_png = png.trim_end_matches(".png").to_string() + "_backfaces.png";
+        scene.set_cloth_back_albedo([1.0, 0.0, 1.0]);
+        let (room_back, frame_back) = scene.prepare_room()?;
+        renderer.update_with_frame(&queue, &room_back, &frame_back.field)?;
+        let back = render_image(&device, &queue, renderer, &room_back, width, height)?;
+        image::save_buffer(&back_png, &back, width, height, image::ColorType::Rgba8)
+            .map_err(|error| format!("png: {error}"))?;
+        let (intact, fragments) = scene.cloth_counts();
+        let rim = scene.cloth_rim_triangles();
+        let cloth = scene.cloth();
+        let mut low = f32::INFINITY;
+        let mut high = f32::NEG_INFINITY;
+        for link in &cloth.links {
+            if !link.failed {
+                continue;
+            }
+            let y = (cloth.positions[link.a][1] + cloth.positions[link.b][1]) * 0.5;
+            low = low.min(y);
+            high = high.max(y);
+        }
+        let hole = if low.is_finite() { high - low } else { 0.0 };
+        println!(
+            "demo3d qa fabric: {} hits {} hole {:.3} m failed {} intact {intact} fragments {fragments} rim {rim} pieces {} triangles {space} non-finite {finite} escaped {escaped} png {png}",
+            if heavy { "cannon" } else { "arrow" },
+            scene.cloth_hits,
+            hole,
+            cloth.failed_links(),
+            cloth.components().iter().filter(|part| part.len() >= 4).count(),
+        );
+        if finite > 0 || escaped > 0 {
+            return Err(format!(
+                "dynamic mesh is invalid: {finite} non-finite, {escaped} escaped"
+            ));
+        }
+        Ok(())
+    };
+    // Arrow: 4.2 m at 26 m/s is ~19 steps; capture just after impact.
+    capture(false, 23, "out/demo3d_qa_arrow.png", &mut renderer)?;
+    // Cannon: 4.2 m at 17 m/s is ~30 steps; capture just after impact.
+    capture(true, 34, "out/demo3d_qa_cannon.png", &mut renderer)?;
+    // Settled frames: shards should keep their pattern and leave the hole.
+    capture(false, 80, "out/demo3d_qa_arrow_late.png", &mut renderer)?;
+    capture(true, 90, "out/demo3d_qa_cannon_late.png", &mut renderer)?;
     Ok(())
 }
 
