@@ -1151,7 +1151,10 @@ impl Scene {
         // The shaft's body overlaps the cloth for the time its length takes to
         // cross the plane; the contact stays live until it clears, so the
         // fabric keeps receiving momentum instead of one instantaneous tap.
-        let near_cloth = (position[2] - CLOTH_MIN[2]).abs() <= 0.25
+        // The contact is live while the section's own body crosses the plane:
+        // a ball is 0.32 m across, so its interaction is not one step.
+        let reach = if flying.heavy { 0.55 } else { 0.25 };
+        let near_cloth = (position[2] - CLOTH_MIN[2]).abs() <= reach
             || crossing(previous[2], position[2], CLOTH_MIN[2]);
         if near_cloth {
             let t = plane_t(previous, position, CLOTH_MIN[2])
