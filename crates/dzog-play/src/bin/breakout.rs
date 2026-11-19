@@ -311,26 +311,27 @@ fn room_scene(game: &Breakout, flash: f32, flash_pos: [f32; 2], trail: &[[f32; 2
             gi_material: rheo_dzog_render::room::ChartMaterial::Record(rheo_dzog_render::level::SyntheticMaterial { base: [0.6; 3], ..Default::default() }),
         },
     ];
-    let mut spheres = Vec::with_capacity(trail.len() + 2);
-    for (index, point) in trail.iter().enumerate() {
-        let fade = (index + 1) as f32 / trail.len().max(1) as f32;
-        spheres.push(Sphere {
-            center: [point[0], world_y(point[1]), 19.45],
-            radius: 0.025 + 0.055 * fade,
-            material: PhysicalMaterial {
-                albedo: [0.3, 0.75, 1.0],
-                emission: 1.5 + 2.5 * fade,
-                transmission: 0.0,
-                ior: 1.0,
-                metallic: 0.0,
-                roughness: 0.0,
-                absorption: [0.0; 3],
-                density: 0.0,
-                ..Default::default()
-            },
-            surface: None,
+    // The trail is one tapering capsule chain, not a row of sub-pixel
+    // spheres: consecutive positions are joined, so the streak stays smooth at
+    // any resolution instead of breaking into blocky dots.
+    let mut capsules = vec![Capsule {
+        a: [game.paddle_x, paddle_y, 19.7],
+        b: [game.paddle_x + PADDLE_W, paddle_y, 19.7],
+        radius: 0.18,
+        color: [0.2, 0.65, 1.0],
+        emission: 0.0,
+    }];
+    for (index, pair) in trail.windows(2).enumerate() {
+        let fade = (index + 1) as f32 / trail.len().max(2) as f32;
+        capsules.push(Capsule {
+            a: [pair[0][0], world_y(pair[0][1]), 19.45],
+            b: [pair[1][0], world_y(pair[1][1]), 19.45],
+            radius: 0.02 + 0.045 * fade,
+            color: [0.3, 0.75, 1.0],
+            emission: 1.5 + 2.5 * fade,
         });
     }
+    let mut spheres = Vec::with_capacity(2);
     spheres.push(Sphere {
         center: [ball[0], ball[1], 19.55],
         radius: 0.16,
@@ -415,13 +416,7 @@ fn room_scene(game: &Breakout, flash: f32, flash_pos: [f32; 2], trail: &[[f32; 2
             ..RoomOptions::default()
         },
         spheres,
-        capsules: vec![Capsule {
-            a: [game.paddle_x, paddle_y, 19.7],
-            b: [game.paddle_x + PADDLE_W, paddle_y, 19.7],
-            radius: 0.18,
-            color: [0.2, 0.65, 1.0],
-            emission: 0.0,
-        }],
+        capsules,
         side_room: None,
         portal: None,
         sectors: vec![([0.0, 0.0, 0.0], [WORLD_W, WORLD_H, 24.0])],
