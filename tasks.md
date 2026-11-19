@@ -29,22 +29,33 @@ New features stop here until `demo3d` reads well and holds its frame time.
 
 ## P0 — demo3d product fixes (user-reported, 2026-11-19)
 
-1. **Cannonballs leave no transparent hole in the fabric.** They tear links,
-   but the sheet still covers the tear. Find whether `surface_and_fragments`
-   keeps the face, whether the fragment mesh is drawn over the hole, or whether
-   the heavy contact never fails the structural ring. Gate: a cannonball hole
-   is see-through at reading distance (`--cloth --heavy` capture), counts
-   recorded.
+Review: [`2026-11-19-demo3d-tears-walls-review.md`](./docs/brainstorming/2026-11-19-demo3d-tears-walls-review.md).
+
+1. **Cannonballs leave no transparent hole in the fabric.** The ball severs
+   structural links, but shear/bending links across the same cut are still
+   solved, so the "free" patch stays held; the renderer draws a hole the
+   physics does not have. Fix as one relation: compute **one connectivity
+   record** (`label`, `held`) per shell after damage; every link kind acts only
+   within a label; the face walk, fragment set and release read the same record.
+   Then give the cloth the one support so shards land. Gate: a unit test
+   asserts zero solved links across a cut; a close capture shows the wall
+   through the hole and the shard resting on the floor.
 2. **Cannonballs do not break the brick walls.** Make the brick room walls
    authored matter sections (same `Shell::slab` + `breach` + support release as
    wood/ceiling) — no wall-only shader or projectile branch. Gate: a cannonball
    opens a hole in a brick wall, support releases, `--breach` stays green.
-3. **Frame time collapses after a few cannonballs at the cloth.** Profile
-   after 1/2/4/8 heavy shots: section uploads, GI/shadow rebakes, fragment
-   pieces and active-set size. Fix the general cause (likely per-fragment
-   section churn or unbounded piece generation), not the demo. Gate: p95 over
-   the shot sequence within the scene's current band, no per-shot growth.
-4. **World polish after 1–3:** silhouettes, hole edges, materials, contact
+3. **Frame time collapses after a few cannonballs at the cloth.** Not
+   reproduced at 720p (`--stress 4 --heavy`: render p95 28.89 → 24.77 ms,
+   step 6.59 → 6.33). First reproduce on the production path at 1080p,
+   interactive and recorded, 1/2/4/8 shots, counting generation changes and
+   GI/shadow rebakes. Principled candidate: **generation is content-addressed**
+   (quantized geometry + labels), not `clock.step`, so a resting shard stops
+   rebaking. Gate: no monotonic per-shot growth on the failing path; resting
+   generation stable.
+4. **Settle gate is a decay ratio, not 0.02.** `--bot` fails at max |v|
+   0.0348 on a 131-link tear with a ~5 cm z bulge. Record the peak after impact
+   and pass on a small residual fraction; no absolute magic number.
+5. **World polish after 1–4:** silhouettes, hole edges, materials, contact
    shadows, HUD. Capture matrix refreshed with p95.
 
 ## Backlog (prioritized; kept as backlog until started)
