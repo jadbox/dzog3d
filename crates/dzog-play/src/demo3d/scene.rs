@@ -2251,7 +2251,7 @@ impl Scene {
                     emitted.push(rheo_dzog_render::room::ObservedTriangle {
                         p0: [p[0][0], p[0][1], p[0][2], 0.0],
                         p1: [p[1][0], p[1][1], p[1][2], 0.0],
-                        p2: [p[2][0], p[2][1], p[2][2], if frame.transmission > 0.0 { -2.0 } else { -1.0 }],
+                        p2: [p[2][0], p[2][1], p[2][2], if frame.transmission > 0.0 { -2.0 - shell.thickness.max(1.0e-4) } else { -1.0 }],
                         normal: [
                             n[0] / length,
                             n[1] / length,

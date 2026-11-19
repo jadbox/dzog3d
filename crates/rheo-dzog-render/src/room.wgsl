@@ -148,6 +148,8 @@ struct Hit {
     emission: f32,
     base: u32,
     glass: u32,
+    /// Optical thickness of a thin transmissive section; 0 for a volume.
+    thin: f32,
 };
 
 @group(0) @binding(0) var<uniform> camera: Camera;
@@ -411,6 +413,7 @@ fn observed_intersect(hit_in: Hit, tri: ObservedTri, ro: vec3<f32>, rd: vec3<f32
     }
     hit.emission = tri.albedo.w;
     hit.glass = select(0u, 1u, tri.p2.w <= -1.5);
+    hit.thin = select(0.0, -tri.p2.w - 2.0, tri.p2.w <= -1.5);
     hit.lm_uv = vec2<f32>(
         w * tri.uv0.x + u * tri.uv1.x + v * tri.uv2.x,
         w * tri.uv0.y + u * tri.uv1.y + v * tri.uv2.y,
@@ -436,6 +439,7 @@ fn empty_hit(tmax: f32) -> Hit {
     hit.page = 0xFFFFFFFFu;
     hit.lm_uv = vec2<f32>(0.0);
     hit.water = 0.0;
+    hit.thin = 0.0;
     hit.tex = 0xFFFFFFFFu;
     hit.tex_uv = vec2<f32>(0.0);
     hit.synth = 0xFFFFFFFFu;
@@ -543,6 +547,7 @@ fn trace_observed(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
     hit.page = 0xFFFFFFFFu;
     hit.lm_uv = vec2<f32>(0.0);
     hit.water = 0.0;
+    hit.thin = 0.0;
     hit.tex = 0xFFFFFFFFu;
     hit.tex_uv = vec2<f32>(0.0);
     hit.synth = 0xFFFFFFFFu;
@@ -1915,9 +1920,6 @@ struct GlassResult {
     color: vec3<f32>,
 };
 
-/// Observed dielectric propagation: entry refraction, exit trace through the
-/// observed BVH, absorption along the path, and an environment trace. The
-/// material fields are the shared SyntheticMaterial/MaterialSection record.
 fn sky_color(rd: vec3<f32>) -> vec3<f32> {
     let up = clamp(rd.y, -1.0, 1.0);
     let sky = mix(
@@ -1982,6 +1984,9 @@ fn rough_normal(p: vec3<f32>, roughness: f32, n: vec3<f32>, salt: f32) -> vec3<f
     return normalize(n + (t * e.x + b * e.y) * roughness);
 }
 
+/// Observed dielectric propagation: entry refraction, thin-section exit,
+/// absorption along the path, and an environment trace. The material fields are
+/// the shared SyntheticMaterial/MaterialSection record.
 fn observed_glass(hit: Hit, dir: vec3<f32>) -> GlassResult {
     var result = GlassResult(false, vec3<f32>(0.0));
     let slot = material_slot(hit.synth);
@@ -2006,6 +2011,37 @@ fn observed_glass(hit: Hit, dir: vec3<f32>) -> GlassResult {
             reflected = surface_linear(reflected_hit);
         }
         return GlassResult(true, reflected);
+    }
+    // A thin section has parallel faces: the exit is the entry point plus the
+    // refracted path through the section's thickness. One trace fewer than the
+    // volume exit search, and no back-face triangles.
+    if (hit.thin > 1.0e-5) {
+        let cos_inside = clamp(dot(inside, -normal), 1.0e-4, 1.0);
+        let path = hit.thin / cos_inside;
+        let exit_p = hit.p + inside * path;
+        let exit_normal = rough_normal(exit_p, roughness, normal, 3.7);
+        let exit_dir = refract_dir(inside, exit_normal, ior);
+        if (dot(exit_dir, exit_dir) > 0.5) {
+            let absorb = exp(-absorption * density * path);
+            let out_hit = trace(exit_p + exit_dir * SURFACE_EPSILON, exit_dir);
+            var transmitted = background_radiance(exit_dir);
+            if (out_hit.valid) {
+                transmitted = surface_linear(out_hit);
+            }
+            let reflected_dir = reflect(dir, normal);
+            let reflected_hit = trace(hit.p + normal * SURFACE_EPSILON, reflected_dir);
+            var reflected = background_radiance(reflected_dir);
+            if (reflected_hit.valid) {
+                reflected = surface_linear(reflected_hit);
+            }
+            let cosv = clamp(dot(-dir, normal), 0.0, 1.0);
+            let fresnel = fresnel_dielectric(cosv, 1.0, ior);
+            return GlassResult(
+                true,
+                transmitted * absorb * (1.0 - fresnel) + reflected * fresnel,
+            );
+        }
+        return result;
     }
     var inside_p = hit.p + inside * GLASS_EPSILON;
     var inside_dir = inside;

@@ -684,61 +684,6 @@ impl Shell {
                 (a[2] + b[2]) * 0.5,
             ]
         };
-        // A transmissive section is a thin volume, not a surface: emit the two
-        // boundaries at +-half the shell thickness. Then one dielectric law
-        // (entry, exit, absorption) serves a water sheet and a glass sphere
-        // alike. An opaque section stays one boundary; the shader faces it to
-        // the ray, so a second face would only cost triangles.
-        let half = if self.material.transmission > 0.0 {
-            self.thickness.max(0.0) * 0.5
-        } else {
-            0.0
-        };
-        let mut emit = |fragment: bool, anchor: usize, triangle: [[f32; 3]; 3]| {
-            if half <= 0.0 {
-                visit(fragment, anchor, triangle);
-                return;
-            }
-            let e1 = [
-                triangle[1][0] - triangle[0][0],
-                triangle[1][1] - triangle[0][1],
-                triangle[1][2] - triangle[0][2],
-            ];
-            let e2 = [
-                triangle[2][0] - triangle[0][0],
-                triangle[2][1] - triangle[0][1],
-                triangle[2][2] - triangle[0][2],
-            ];
-            let n = [
-                e1[1] * e2[2] - e1[2] * e2[1],
-                e1[2] * e2[0] - e1[0] * e2[2],
-                e1[0] * e2[1] - e1[1] * e2[0],
-            ];
-            let length = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
-            if length <= 1.0e-9 {
-                visit(fragment, anchor, triangle);
-                return;
-            }
-            let offset = |point: [f32; 3], sign: f32| {
-                [
-                    point[0] + n[0] / length * half * sign,
-                    point[1] + n[1] / length * half * sign,
-                    point[2] + n[2] / length * half * sign,
-                ]
-            };
-            let front = [
-                offset(triangle[0], 1.0),
-                offset(triangle[1], 1.0),
-                offset(triangle[2], 1.0),
-            ];
-            visit(fragment, anchor, front);
-            let back = [
-                offset(triangle[2], -1.0),
-                offset(triangle[1], -1.0),
-                offset(triangle[0], -1.0),
-            ];
-            visit(fragment, anchor, back);
-        };
         for row in 0..self.rows - 1 {
             for column in 0..self.cols - 1 {
                 let a = row * self.cols + column;
@@ -747,9 +692,9 @@ impl Shell {
                 let d = c + 1;
                 // Top face: structural edges a-b and a-c share a.
                 if !severed[a * 2] && !severed[a * 2 + 1] {
-                    emit(false, a, [self.positions[a], self.positions[c], self.positions[b]]);
+                    visit(false, a, [self.positions[a], self.positions[c], self.positions[b]]);
                 } else if shard(a, b, c) {
-                    emit(true, a, [self.positions[a], self.positions[c], self.positions[b]]);
+                    visit(true, a, [self.positions[a], self.positions[c], self.positions[b]]);
                 } else {
                     let (p0, p1, p2) = (self.positions[a], self.positions[b], self.positions[c]);
                     let m01 = mid(p0, p1);
@@ -758,13 +703,13 @@ impl Shell {
                     let f1 = severed[a * 2];
                     let f2 = severed[a * 2 + 1];
                     if !f1 && !f2 {
-                        emit(false, a, [p0, m01, m20]);
+                        visit(false, a, [p0, m01, m20]);
                     }
                     if !f1 {
-                        emit(false, b, [m01, p1, m12]);
+                        visit(false, b, [m01, p1, m12]);
                     }
                     if !f2 {
-                        emit(false, c, [m12, p2, m20]);
+                        visit(false, c, [m12, p2, m20]);
                     }
                     // The central sub-triangle borders the cut; it belongs to
                     // the side the cut did not sever.
@@ -777,13 +722,13 @@ impl Shell {
                     } else {
                         b
                     };
-                    emit(false, anchor, [m01, m12, m20]);
+                    visit(false, anchor, [m01, m12, m20]);
                 }
                 // Bottom face: structural edges b-d and c-d share d.
                 if !severed[b * 2 + 1] && !severed[c * 2] {
-                    emit(false, d, [self.positions[b], self.positions[c], self.positions[d]]);
+                    visit(false, d, [self.positions[b], self.positions[c], self.positions[d]]);
                 } else if shard(b, c, d) {
-                    emit(true, d, [self.positions[b], self.positions[c], self.positions[d]]);
+                    visit(true, d, [self.positions[b], self.positions[c], self.positions[d]]);
                 } else {
                     let (p0, p1, p2) = (self.positions[d], self.positions[b], self.positions[c]);
                     let m01 = mid(p0, p1);
@@ -792,13 +737,13 @@ impl Shell {
                     let f1 = severed[b * 2 + 1];
                     let f2 = severed[c * 2];
                     if !f1 && !f2 {
-                        emit(false, d, [p0, m01, m20]);
+                        visit(false, d, [p0, m01, m20]);
                     }
                     if !f1 {
-                        emit(false, b, [m01, p1, m12]);
+                        visit(false, b, [m01, p1, m12]);
                     }
                     if !f2 {
-                        emit(false, c, [m12, p2, m20]);
+                        visit(false, c, [m12, p2, m20]);
                     }
                     let anchor = if f1 {
                         if f2 {
@@ -809,7 +754,7 @@ impl Shell {
                     } else {
                         b
                     };
-                    emit(false, anchor, [m01, m12, m20]);
+                    visit(false, anchor, [m01, m12, m20]);
                 }
             }
         }
