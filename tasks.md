@@ -1307,8 +1307,9 @@ projection, not a free label.
   (0.73 × 0.62 m chip off the 19.5 wall), p95 17.46 ms at 720p; `demo3d
   --wood` records `out/302_demo3d_wood_fracture.mp4` + `out/demo3d_wood.png`,
   **cannon hits 1, dent 0.0172, pieces 2, debris 1, provenance Inferred,
-  p95 23.61 ms** at 1920×1080 (three runs 23.61/24.71/24.78, median 24.71;
-  wall-filling camera, load ~1.1, SM 2355 MHz). **Debris falls:** each
+  p95 27.43 ms** at 1920×1080 with the panel-and-floor camera (the earlier
+  panel-only framing read 23.61-24.78; the wider frame costs the floor and the
+  chip, load ~3.5). **Debris falls:** each
   released region is a `DebrisBody` with its own offset, velocity, and floor,
   stepped by the one clock and gravity in `Scene::step`; a moving body advances
   the section generation, so the piece is a refit. Test
