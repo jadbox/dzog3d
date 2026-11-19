@@ -2702,8 +2702,27 @@ fn run_water_close() -> Result<(), String> {
     )
     .map_err(|error| format!("png: {error}"))?;
     let (caustic_px, caustic_chroma) = optical_difference(&with_water, &caustic_off);
+    // The form A/B: same source and boundary amplitude, normalized focus off.
+    let mut no_form = room.clone();
+    if let Some(observed) = &mut no_form.observed {
+        for chart in std::sync::Arc::make_mut(&mut observed.caustic) {
+            chart.form_focus = false;
+            chart.build();
+        }
+    }
+    renderer.update_with_frame(&queue, &no_form, &frame.field)?;
+    let no_form_image = render_image(&device, &queue, &mut renderer, &no_form, width, height)?;
+    image::save_buffer(
+        "out/demo3d_water_close_noform.png",
+        &no_form_image,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+    let (form_px, form_chroma) = optical_difference(&with_water, &no_form_image);
     println!(
-        "demo3d water close: p95 {p95:.2} ms A/B mean |d| {mean:.2} over {} px caustic {caustic_px} px chroma {caustic_chroma} png out/demo3d_water_close.png",
+        "demo3d water close: p95 {p95:.2} ms A/B mean |d| {mean:.2} over {} px caustic {caustic_px} px chroma {caustic_chroma} form {form_px} px chroma {form_chroma} png out/demo3d_water_close.png",
         width * height
     );
     Ok(())

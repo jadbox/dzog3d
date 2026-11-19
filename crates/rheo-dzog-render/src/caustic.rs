@@ -34,6 +34,9 @@ pub struct RefractiveChart {
     /// Receiver plane where the focused light lands. It is a section relation,
     /// not a hidden 64 m offset.
     pub receiver_y: f32,
+    /// Use the normalized boundary form as the focus weight. The A/B can turn
+    /// it off without changing the source amplitude.
+    pub form_focus: bool,
     pub normal: [f32; 3],
     pub material: MaterialSection,
     pub emitter_radius: f32,
@@ -173,6 +176,7 @@ impl RefractiveChart {
             max,
             plane_y,
             receiver_y: plane_y - 64.0,
+            form_focus: true,
             normal: [0.0, 1.0, 0.0],
             material: water_section(),
             emitter_radius: 4.0,
@@ -214,7 +218,12 @@ impl RefractiveChart {
                 let pz = self.min[2] + (z as f32 + 0.5) / CAUSTIC_DIMS[1] as f32 * sz;
                 let p = [px, receiver_y, pz];
                 let mut rgb = [0.0f32; 3];
-                let sun = self.analytic(p, 1.0);
+                let form = if self.form_focus {
+                    self.boundary_form(px, pz).focus()
+                } else {
+                    1.0
+                };
+                let sun = self.analytic(p, 1.0) * form;
                 for axis in 0..3 {
                     rgb[axis] += self.sun_color[axis] * SUN_CAUSTIC_GAIN * sun;
                 }
@@ -228,9 +237,14 @@ impl RefractiveChart {
                     let gain = light.intensity / (0.6 + d2);
                     let position = light.position;
                     let radius = light.radius;
-                    let focus = self.analytic_from(p, radius, |q| {
-                        normalize([position[0] - q[0], position[1] - q[1], position[2] - q[2]])
-                    });
+                    let focus = form
+                        * self.analytic_from(p, radius, |q| {
+                            normalize([
+                                position[0] - q[0],
+                                position[1] - q[1],
+                                position[2] - q[2],
+                            ])
+                        });
                     for axis in 0..3 {
                         rgb[axis] += light.color[axis] * gain * focus;
                     }
@@ -473,6 +487,7 @@ mod tests {
             max: [8.0, 2.0, 8.0],
             plane_y: 0.0,
             receiver_y: -64.0,
+            form_focus: true,
             normal: [0.0, 1.0, 0.0],
             material: MaterialSection {
                 absorption: [0.0; 3],

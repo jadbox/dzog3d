@@ -53,8 +53,8 @@ and every consumer projects it; the gate is in the review.
 **Implementation note (2026-11-19).** Engine 229 / renderer 166 tests green;
 `--bot` exit 0, `prov mismatch 0`; `--breach` ceiling **51**; `--wall` support A/B
 **12.738**, **243,700 px > 3**; `--waterfall` p95 **10.63 ms**, A/B **5.08**;
-`--water-close` p95 **10.33 ms**, A/B **12.93**, caustic **3,958 px** (chroma
-**3,751**); `--mist` A/B **4.200**, p95 on **15.26** / off **15.61 ms** at full
+`--water-close` p95 **9.78 ms**, A/B **21.16**, caustic **108,441 px**,
+form A/B **107,479 px**; `--mist` A/B **4.200**, p95 on **15.26** / off **15.61 ms** at full
 quality with chart GI on; breakout bot `score 3/50`, p95 **13.13 ms**, capture
 `out/breakout_bot.png`.
 
@@ -158,14 +158,18 @@ runtime. The one sentence is **form, not magnitude**.
    onto the refractive height. Tests: `uniform_amplitude_scaling_leaves_form_invariant`,
    `a_flat_relation_has_no_form`, `a_quadratic_relation_has_constant_curvature`,
    `a_section_axis_is_ignored`, `form_probe_is_scale_invariant`,
-   `caustic_boundary_form_is_scale_invariant`. Still open: use the form in the
-   caustic radiance, cloth strain, smoke vorticity, water normal, crack path,
-   dust/wetness. No new pass or Fire/Water/Cloth type. Gate for each projection:
+   `caustic_boundary_form_is_scale_invariant`. **Caustic radiance — landed:**
+   `RefractiveChart.form_focus` weights the baked focus by `FormSample::focus`
+   (a normalized curvature damp, not a gain); the A/B rebuilds the chart with
+   `form_focus=false` and changes **107,479 px** (chroma **106,243**) at the
+   same source/boundary amplitude. `--water-close` p95 **9.78 ms**, A/B **21.16**,
+   caustic **108,441 px**. Still open: cloth strain, smoke vorticity, water
+   normal, crack path, dust/wetness. No new pass or Fire/Water/Cloth type. Gate for each projection:
    amplitude x2 leaves the normalized form and `form_gain` unchanged; null
    controls lose the gain; p95 inside the active-set budget; capture.
-   The current `--water-close` capture shows the receiver caustic as a large
-   blue focus patch (A/B **21.15**, caustic **108,503 px**); that is the open
-   visual-projection gap, not the operator.
+   The current `--water-close` capture still shows the receiver caustic as a
+   large blue focus patch; the form weight is now live, but the chart's art and
+   receiver composition are the remaining visual gap.
 3. **Enfolded relaxation memory — open.** Sparse `SectionMemory` on the one
    support: damage, heat, wetness, fuel, stress; relaxation spectra come from
    the material record; one clock; quiet cells decay analytically. The renderer

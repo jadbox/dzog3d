@@ -2338,6 +2338,7 @@ fn water_caustic_chart(water: &WaterSection, sky: Sky, lights: &[RoomLight]) -> 
         max: [max[0], plane_y, max[2]],
         plane_y,
         receiver_y: plane_y - water.pool.thickness.max(1.0e-4),
+        form_focus: true,
         normal: [0.0, 1.0, 0.0],
         material: water.pool.material,
         emitter_radius: 4.0,

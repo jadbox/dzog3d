@@ -8215,6 +8215,7 @@ impl RoomRenderer {
             }
             caustic_hash ^= chart.sun_color[0].to_bits() as u64;
             caustic_hash = caustic_hash.wrapping_mul(1099511628211);
+            caustic_hash ^= u64::from(chart.form_focus);
         }
         for light in &caustic_lights {
             for value in light

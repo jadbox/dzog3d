@@ -40,7 +40,7 @@ impl FormSample {
 
     /// A scale-free focus weight in `[0.25, 2.0]`. A flat relation is 1.
     pub fn focus(self) -> f32 {
-        (1.0 + self.curvature).clamp(0.25, 2.0)
+        1.0 / (1.0 + self.curvature.abs()).clamp(0.25, 2.0)
     }
 }
 
