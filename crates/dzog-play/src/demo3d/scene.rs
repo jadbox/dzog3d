@@ -1027,8 +1027,14 @@ impl Scene {
                     .projectile_at(flying.heavy)
                     .rigid_radius()
                     .clamp(0.02, 0.2);
-                let shaft = section_radius;
-                let patch_radius = section_radius.max(0.12);
+                // The shaft's mouth is its own size; only the heavy section has
+                // a ball-sized contact. The arrow keeps its thin shaft.
+                let shaft = if flying.heavy { section_radius } else { 0.02 };
+                let patch_radius = if flying.heavy {
+                    section_radius.max(0.12)
+                } else {
+                    0.12
+                };
                 let patch = self.cloth_patch_mass(patch_radius);
                 let section = self.projectile_at_mut(flying.heavy);
                 section.set_speed(speed);
