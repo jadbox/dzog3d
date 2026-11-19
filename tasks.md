@@ -39,6 +39,23 @@ fixtures only.
   the P4 event stream, and the rigid tile rebuild now live in
   [`docs/accepted-limits.md`](./docs/accepted-limits.md), not in this list.
 
+### Post-stage review bends (2026-11-18, in review order)
+
+1. **q2 producers publish vertex ids — landed.** The BSP loader assigns one
+   fan vertex set per face (`LevelTriangle.vertices`), so scanned levels use
+   the same index table as the scene producer; adjacent fan triangles share ids
+   and separate faces stay separate props. The exact-corner path remains only
+   for producers that publish none. Renderer suite green (147).
+2. **Shadow strata generality — next.** Two slots are the priced stratum. Widen
+   the slot array to N when a scene needs a third shadow source, with the
+   point-sampled readback fixture extended and p95 measured. Do not widen
+   speculatively.
+3. **Fragment field projection — conditional.** Only if a scene falsifies the
+   rigid chip (see `docs/accepted-limits.md`); the free-vertex solve remains the
+   recorded loser.
+4. **Terrain normals / LOD — accepted.** The detail octave landed; smooth
+   normals are heightfield LOD work. Reopen with the terrain-normal pass.
+
 **Pruning (2026-11-18):** completed U0, U2, and U14.6 and the FieldChart
 T3.8–T3.24 harness track are archived with their evidence. The ladder below is
 open or partial only.

@@ -302,6 +302,8 @@ impl Q2Level {
         let mut bounds_min = [f32::INFINITY; 3];
         let mut bounds_max = [f32::NEG_INFINITY; 3];
 
+        let mut next_vertex = 0u32;
+
         for face_index in 0..faces.len() / face_size {
             let base = face_index * face_size;
             let planenum = le_u16(faces, base)? as usize;
@@ -380,6 +382,11 @@ impl Q2Level {
                 continue;
             }
             let lightmap = face_lightmap(face_light_uv.as_slice(), lightofs, light.len());
+            // The producer publishes its own corner ids: one vertex set per
+            // BSP face fan, so adjacent triangles share ids without a downstream
+            // position weld. Separate faces stay separate props.
+            let vertex_base = next_vertex;
+            next_vertex = next_vertex.saturating_add(face_positions.len() as u32);
             for triangle in 1..face_positions.len() - 1 {
                 let p = [
                     q2_to_y_up(face_positions[0]),
@@ -397,7 +404,11 @@ impl Q2Level {
                     }
                 }
                 triangles.push(LevelTriangle {
-                    vertices: None,
+                    vertices: Some([
+                        vertex_base,
+                        vertex_base + triangle as u32,
+                        vertex_base + triangle as u32 + 1,
+                    ]),
                     p,
                     uv,
                     normal,
