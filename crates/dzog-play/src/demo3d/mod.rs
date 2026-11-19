@@ -121,6 +121,15 @@ pub fn main() -> ExitCode {
             }
         };
     }
+    if args.iter().any(|arg| arg == "--pyramid") {
+        return match run_pyramid() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d pyramid: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
     if args.iter().any(|arg| arg == "--split") {
         return match run_split() {
             Ok(()) => ExitCode::SUCCESS,
@@ -1372,6 +1381,37 @@ fn run_stress(shots: usize, heavy: bool) -> Result<(), String> {
                 shot + 1
             ));
         }
+    }
+    Ok(())
+}
+
+/// Four phases of the rotating pyramid, from above: the four shadow strata
+/// are checked against the floor around the base.
+fn run_pyramid() -> Result<(), String> {
+    let (device, queue) = headless_device()?;
+    let (width, height) = (960u32, 720u32);
+    for phase in 0..4u32 {
+        let mut scene = Scene::new()?;
+        scene.camera.position = [2.2, 3.2, 13.6];
+        scene.aim([2.2, 0.7, 15.9]);
+        for _ in 0..(phase * 60) {
+            scene.step(1.0 / 120.0)?;
+        }
+        let (room, frame) = scene.prepare_room()?;
+        let mut renderer = new_renderer(
+            &device,
+            &queue,
+            GI_DIMS,
+            scene.optics.dims,
+            SCATTER_DIMS,
+            LOCAL_SCATTER_DIMS,
+        )?;
+        renderer.update_with_frame(&queue, &room, &frame.field)?;
+        let rgba = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+        let path = format!("out/pyramid_{phase}.png");
+        image::save_buffer(&path, &rgba, width, height, image::ColorType::Rgba8)
+            .map_err(|error| format!("png: {error}"))?;
+        println!("pyramid phase {phase}: {path}");
     }
     Ok(())
 }

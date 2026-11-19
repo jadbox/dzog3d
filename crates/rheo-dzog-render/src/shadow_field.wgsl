@@ -95,6 +95,13 @@ fn shadow_field(@builtin(global_invocation_id) id: vec3<u32>) {
                     if (capsule.color.w > 0.0) {
                         continue;
                     }
+                    // Small dynamic bodies are below the field's resolution: a
+                    // single voxel would print a square. Their analytic
+                    // capsule shadow is the correct representation.
+                    let cell = (params.grid_max.x - params.grid_min.x) / f32(dims.x);
+                    if (capsule.a.w < cell) {
+                        continue;
+                    }
                     let hit = ray_segment(p, dir, capsule.a.xyz, capsule.b.xyz);
                     if (hit.x < capsule.a.w && hit.y < distance) {
                         visible = 0u;

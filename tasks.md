@@ -87,11 +87,14 @@ of the stage, not a side note.
   section/lights, so the A/B is confounded. Fix path: force `set_dynamic` and
   the light section rebuild between the two captures, then require a non-zero
   wall chroma delta; if it is still zero, the GI probe gather is the cause.
-- **Pyramid multi-shadow QA.** With four shadow strata, capture the pyramid at
-  several rotations and zoom the floor; check that each visible shadow matches a
-  selected light position, and for acne/duplicate edges. If a stratum is
-  missing, the capsule-shadow light binding is the suspect; if doubled, the
-  per-slot field is.
+- **Pyramid multi-shadow QA — run; blocky shadow fixed.** New `--pyramid`
+  captures four phases from above. The "glitch" was a **voxel square** from the
+  coarse shadow field applied to small dynamic capsules; the field now skips
+  capsules smaller than a cell, and the analytic capsule shadow prints the
+  crisp pyramid silhouette (`out/pyramid_0.png`..`3.png`). **Remaining:** only
+  one distinct pyramid shadow is visible at this light layout; the three-light
+  fixture proves three slots, so seeing multiple by eye needs a scene with
+  three strong side lights.
 
 ### Backlog (new, not started)### Backlog (new, not started)
 
