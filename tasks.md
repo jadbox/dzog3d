@@ -21,14 +21,37 @@ active set, one provenance.
   a bot plays a full loop; all named A/Bs; p95. This is the real generality
   test beyond the archery/breakout pair.
 
-## P1 — engine quality
+## Backlog (prioritized, not started)
 
-- **Contact-local tear refinement.** Sub-cell failure samples only at the
-  contact, so the cannon hole is ball-round without the 48×40 global cost
-  (88.35 ms rejected). Gate: hole roundness at the same p95 band.
-- **Terrain LOD / material bands.** Smooth normals landed; the residual is the
-  256×256 heightfield and material bands. Gate: outdoor capture without
-  faceting, p95 unchanged.
+Copied at your request; keep as backlog until the current stage's evidence is
+reviewed. The engine review that motivates the element items is
+[`docs/brainstorming/2026-11-19-engine-review-elements.md`](./docs/brainstorming/2026-11-19-engine-review-elements.md).
+
+1. **Terrain LOD / material bands.** Smooth normals landed; residual faceting is
+   the 256×256 heightfield and its material bands. Gate: outdoor capture without
+   faceting, p95 unchanged.
+2. **Contact-local tear refinement.** Sub-cell failure samples only at the
+   contact, so the cannon hole is round without the 48×40 global cost (88.35 ms
+   rejected). Gate: roundness at the same p95 band.
+3. **`SectionFrame` + one `slab_mesh`.** Reuse the `FieldFrame` motor for section
+   orientation; wall/ceiling/water become frames, not axis swaps, and the
+   duplicated `wood_mesh`/`ceiling_mesh` collapse to one path.
+4. **`FlowSection` (wind, currents, explosions).** One vector field sampled by
+   shells, projectiles and the medium; `gravity` is its constant part. Gate: a
+   cloth in a wind volume moves and settles with no per-element branch.
+5. **Medium source (fire).** Extend the participating medium with `fuel`/`heat`;
+   emission + GI read it. Gate: a fire source changes GI chroma at a measured
+   point, not only the emitter pixel.
+6. **Water as a composition.** A shell with IOR + the existing optical field +
+   flow; no water-specific pass. Gate: refraction of a target through the
+   surface, p95.
+7. **demo3d elements.** Brazier (fire), fountain/basin (water), wind volume
+   through the cloth — three uses of the same flow/medium/frame. Visual gate:
+   captures in `out/` showing each element affecting the field.
+8. **Rigid fragments** — conditional, falsifier in accepted-limits.
+9. **Shadow slots beyond four** — conditional on a fifth source and p95.
+10. **GI seeding for tiny emitters** — the ball A/B passes; sub-probe emitters
+    may still need seeding.
 
 ## Blocked / conditional (copied)
 
