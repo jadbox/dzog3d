@@ -100,13 +100,12 @@ Review: [`2026-11-19-seams-aperture-backface-review.md`](./docs/brainstorming/20
    material record; the kind/constant placeholder is deleted.
 5. **One rim for thin sections — landed.** Cloth uses `rim_tris_keyed` with
    `Shell::rest_normal`; one edge treatment for brick, wood, ceiling, cloth.
-6. **One chart table — open seam found by the torch A/B.** `Scene.field_charts`
-   is the authored table, but `prepare_room` replaces `room.field_charts` with
-   `complex.field_charts`, which carries the registered material indices. A
-   runtime change to the authored table is ignored by the renderer unless the
-   complex copy is also changed (the `--charts` A/B updates both). Next
-   subtraction: make the complex register chart materials without owning a
-   second table.
+6. **One chart table — landed.** `Scene.field_charts` is the one authored
+   source. `FieldComplex::set_field_charts` resolves each `Record` into the
+   material namespace idempotently (same slot on unchanged charts, new slot
+   only on a changed record) and `prepare_room` syncs it every frame. The
+   `--charts` A/B now edits only the authored table and still moves the image
+   (mean |d| 0.005, 232 px > 3); the complex no longer holds a divergent copy.
 7. **Quality tier — budget controller landed.** `FrameBudget` chooses the
    largest internal scale that fits the deadline; it does not branch the scene.
    `--budget`: deadline **16.70 ms**, scale **0.781**, internal **1125×703**
@@ -182,12 +181,13 @@ Review: [`2026-11-19-seams-aperture-backface-review.md`](./docs/brainstorming/20
    the wall stays lit, the bright rectangle is gone, and 50 support apertures
    remain. `--bot` exit 0, **prov mismatch 0**, `prov px 921600`. Tests: 222
    engine, 148 renderer, 6 play.
-   **Direct sub-cell term — landed.** `gi_update`/`gi_update_sparse` multiply
-   the cell's direct light by its aperture fraction (binding 46), so direct
-   transport through a partial boundary is a transmission, not a free cell.
-   The `--wall` A/B is unchanged at **0.072 / 4,707 px > 3**, so the visible
-   leak is the indirect composition, not the direct term; the cell-scale
-   residual is recorded rather than claimed fixed.
+   **Direct shadow-ray term — landed.** The structural shadow ray reads the
+   same aperture record at the blocker (`aperture_fraction_at`, binding 46):
+   a partial cell transmits its open fraction instead of turning binary. The
+   binding is declared in every room.wgsl layout (room, field GI, coarse GI,
+   coarse cascade), so the render and compute pipelines validate. The
+   `--wall` A/B stays **0.072 / 4,707 px > 3**; the visible residual is the
+   indirect cell composition, recorded in `docs/accepted-limits.md`.
 
 3. **Section rim — one policy, landed.** `Shell::rim_tris_keyed` closes every
    severed structural edge into the section's thickness, using the section's

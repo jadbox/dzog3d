@@ -3808,9 +3808,11 @@ impl RoomRenderer {
                     },
                     count: None,
                 },
+                // The direct shadow ray reads the same aperture record as the
+                // GI probe; the room render and the GI compute share the module.
                 wgpu::BindGroupLayoutEntry {
                     binding: 46,
-                    visibility: wgpu::ShaderStages::COMPUTE,
+                    visibility: wgpu::ShaderStages::COMPUTE | wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Texture {
                         sample_type: wgpu::TextureSampleType::Float { filterable: false },
                         view_dimension: wgpu::TextureViewDimension::D3,
@@ -4181,6 +4183,16 @@ impl RoomRenderer {
                         ty: wgpu::BufferBindingType::Storage { read_only: true },
                         has_dynamic_offset: false,
                         min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 46,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D3,
+                        multisampled: false,
                     },
                     count: None,
                 },
@@ -5357,6 +5369,16 @@ impl RoomRenderer {
                     },
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 46,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D3,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
             ],
         });
         let gi_coarse_pipeline_layout =
@@ -5405,6 +5427,10 @@ impl RoomRenderer {
                     binding: 41,
                     resource: observed_page_roots.as_entire_binding(),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 46,
+                    resource: wgpu::BindingResource::TextureView(&gi_aperture_view),
+                },
             ],
         });
         let gi_coarse_cascade_layout =
@@ -5441,6 +5467,16 @@ impl RoomRenderer {
                         },
                         count: None,
                     },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 46,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                            view_dimension: wgpu::TextureViewDimension::D3,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
                 ],
             });
         let gi_coarse_cascade_pipeline_layout =
@@ -5474,6 +5510,10 @@ impl RoomRenderer {
                     binding: 35,
                     resource: wgpu::BindingResource::TextureView(&gi_coarse_b_view),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 46,
+                    resource: wgpu::BindingResource::TextureView(&gi_aperture_view),
+                },
             ],
         });
         let gi_coarse_cascade_bind_b = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -5491,6 +5531,10 @@ impl RoomRenderer {
                 wgpu::BindGroupEntry {
                     binding: 35,
                     resource: wgpu::BindingResource::TextureView(&gi_coarse_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 46,
+                    resource: wgpu::BindingResource::TextureView(&gi_aperture_view),
                 },
             ],
         });
@@ -5593,6 +5637,10 @@ impl RoomRenderer {
                 wgpu::BindGroupEntry {
                     binding: 41,
                     resource: observed_page_roots.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 46,
+                    resource: wgpu::BindingResource::TextureView(&gi_aperture_view),
                 },
             ],
         });
@@ -9316,6 +9364,31 @@ mod tests {
             medium_albedo: [1.0; 3],
             gi_material: ChartMaterial::Record(SyntheticMaterial::default()),
         }
+    }
+
+    #[test]
+    fn aperture_support_records_half_of_a_cell() {
+        // A one-metre room in two cells, and a thin aperture plane covering
+        // half of the first x cell. The record is the open area fraction; the
+        // direct ray and the GI probes read this same number.
+        let dims = [2usize, 2, 2];
+        let (cells, _, aperture) = build_gi_support(SupportSpec {
+            room_min: [0.0; 3],
+            room_max: [1.0; 3],
+            sectors: &[],
+            portals: &[],
+            side_room: None,
+            legacy_portal: None,
+            dims,
+            enabled: true,
+            aperture: false,
+            apertures: &[([0.0, 0.0, 0.24], [0.25, 1.0, 0.26])],
+        });
+        let index = |x: usize, y: usize, z: usize| (z * dims[1] + y) * dims[0] + x;
+        assert_eq!(cells[index(0, 0, 0)], 2);
+        assert!((aperture[index(0, 0, 0)] - 0.5).abs() < 1.0e-6);
+        assert_eq!(cells[index(1, 0, 0)], 1);
+        assert_eq!(aperture[index(1, 0, 0)], 1.0);
     }
 
     #[test]

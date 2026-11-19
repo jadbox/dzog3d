@@ -196,6 +196,10 @@ pub struct FieldComplex {
     /// The authored field-chart set the frame's active set selects from. It is
     /// one section of the complex, not a per-frame room override.
     pub field_charts: Vec<crate::room::FieldChart>,
+    /// The material slot each authored chart position registered. The authored
+    /// table stays the source; this record makes registration idempotent so a
+    /// sync never duplicates a chart material.
+    chart_slots: Vec<Option<usize>>,
     /// Procedural materials and their per-material slots; -1 means textured
     /// or mean-colour observed geometry.
     pub synthetic_materials: Vec<SyntheticMaterial>,
@@ -526,6 +530,7 @@ impl FieldComplex {
             page_obs_material: std::sync::Arc::new(page_obs_material),
             emission_slots: vec![0.0; material_count],
             field_charts: Vec::new(),
+            chart_slots: Vec::new(),
             synthetic_materials: Vec::new(),
             synthetic_slots: vec![-1; material_count],
             transmissive_spheres: Vec::new(),
@@ -1008,18 +1013,10 @@ impl FieldComplex {
         complex.apply_synthetic(synthetic);
         complex.apply_emissions(emissions);
         complex.transmissive_spheres = glass;
-        // The authored chart set is a section of the same complex; the frame
-        // selects it, the renderer reads its data from the room it was made
-        // from. Register each chart's authored material in the one material
-        // table and replace the record with its logical index.
-        let mut charts = scene.field_charts.clone();
-        for chart in &mut charts {
-            if let crate::room::ChartMaterial::Record(record) = chart.gi_material {
-                let index = complex.push_synthetic_material(record);
-                chart.gi_material = crate::room::ChartMaterial::Index(index as u32);
-            }
-        }
-        complex.field_charts = charts;
+        // The authored chart set is the one source. Resolve its records into
+        // the complex's material namespace; the authored table is not copied
+        // into a second, divergent authority.
+        complex.set_field_charts(scene.field_charts.clone());
         Ok(complex)
     }
 
@@ -1038,6 +1035,38 @@ impl FieldComplex {
         self.synthetic_materials.push(material);
         self.synthetic_slots.push(index as i32);
         index
+    }
+
+    /// Resolve the authored chart table into the one material namespace.
+    ///
+    /// The authored table stays the source of truth. Each `Record` is
+    /// registered once; if the chart order and record are unchanged the same
+    /// slot is reused, so calling this every frame is idempotent. A changed
+    /// record or a new chart registers a new slot. `Index` charts already
+    /// point into the namespace and are left alone.
+    pub fn set_field_charts(&mut self, charts: Vec<crate::room::FieldChart>) {
+        let mut resolved = charts;
+        self.chart_slots.truncate(resolved.len());
+        self.chart_slots.resize(resolved.len(), None);
+        for (position, chart) in resolved.iter_mut().enumerate() {
+            match chart.gi_material {
+                crate::room::ChartMaterial::Record(record) => {
+                    let slot = match self.chart_slots[position] {
+                        Some(slot) if self.synthetic_materials.get(slot) == Some(&record) => slot,
+                        _ => {
+                            let slot = self.push_synthetic_material(record);
+                            self.chart_slots[position] = Some(slot);
+                            slot
+                        }
+                    };
+                    chart.gi_material = crate::room::ChartMaterial::Index(slot as u32);
+                }
+                crate::room::ChartMaterial::Index(_) => {
+                    self.chart_slots[position] = None;
+                }
+            }
+        }
+        self.field_charts = resolved;
     }
 
     /// Attach the procedural material table and the per-material slots. The
@@ -2708,12 +2737,33 @@ mod tests {
             terrain: None,
             page_snapshot: None,
         };
-        let complex = FieldComplex::from_scene_sections(&scene, 4.0, 8, [16, 8, 16])
+        let mut complex = FieldComplex::from_scene_sections(&scene, 4.0, 8, [16, 8, 16])
             .expect("projection");
         let crate::room::ChartMaterial::Index(index) = complex.field_charts[0].gi_material else {
             panic!("the chart still carries an authored record");
         };
         assert_eq!(complex.synthetic_materials[index as usize].base, [0.2, 0.4, 0.6]);
+
+        // The authored table is the source: syncing it again reuses the slot.
+        let materials = complex.synthetic_materials.len();
+        complex.set_field_charts(scene.field_charts.clone());
+        assert_eq!(complex.field_charts[0].gi_material, crate::room::ChartMaterial::Index(index));
+        assert_eq!(complex.synthetic_materials.len(), materials);
+
+        // A runtime edit to the authored chart reaches the resolved table.
+        let mut edited = scene.field_charts.clone();
+        edited[0].medium_density = 0.5;
+        complex.set_field_charts(edited);
+        assert_eq!(complex.field_charts[0].medium_density, 0.5);
+        assert_eq!(complex.synthetic_materials.len(), materials);
+
+        // A changed record is a new material, not a silent reuse.
+        let mut changed = scene.field_charts.clone();
+        if let crate::room::ChartMaterial::Record(material) = &mut changed[0].gi_material {
+            material.base = [0.9, 0.1, 0.1];
+        }
+        complex.set_field_charts(changed);
+        assert_eq!(complex.synthetic_materials.len(), materials + 1);
     }
 }
 

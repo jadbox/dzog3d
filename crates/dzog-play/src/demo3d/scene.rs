@@ -1868,7 +1868,12 @@ impl Scene {
                 ));
             }
         }
+        // The authored chart table is the one source. Resolve it into the
+        // complex's material namespace every frame; unchanged charts reuse
+        // their slot, so a runtime edit (density, colour) reaches the frame.
+        let authored_charts = self.field_charts.clone();
         let complex = self.complex.as_mut().expect("complex");
+        complex.set_field_charts(authored_charts);
         if let Some(views) = &self.views {
             // One simulation active set for every view; the views only add
             // selection rays. Fill the latency window once on a fresh complex.
@@ -2139,13 +2144,6 @@ impl Scene {
     pub fn disable_chart_medium(&mut self) {
         for chart in &mut self.field_charts {
             chart.medium_density = 0.0;
-        }
-        // The built complex's chart table is the authority after the first
-        // build; both copies must carry the A/B state.
-        if let Some(complex) = &mut self.complex {
-            for chart in &mut complex.field_charts {
-                chart.medium_density = 0.0;
-            }
         }
     }
 
