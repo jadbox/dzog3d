@@ -77,7 +77,7 @@ of the stage, not a side note.
   no visible artifacts in the capture matrix; all named gates green; final
   screenshots and clips in `out/`.
 
-- **Breakout: ball GI colour bleed — A/B proves it is absent.** The new
+- **Breakout: ball GI colour bleed — verified, fixed.** The new
   `BREAKOUT_AB=1` path renders the same frame with the ball/trail emission on
   and off and compares the left wall: **mean |B| delta 0.0000 over 153,360
   px**, even with the ball emission raised to 25. Derived emissive capsule

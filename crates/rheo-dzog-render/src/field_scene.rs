@@ -485,6 +485,12 @@ fn capsule_activity(
             moved = moved.max((dx * dx + dy * dy + dz * dz).sqrt());
         }
         moved = moved.max((old.radius - new.radius).abs());
+        // A changed emitter is a section change: the light it derives must be
+        // rebaked even when the body is at rest.
+        for axis in 0..3 {
+            moved = moved.max((old.color[axis] - new.color[axis]).abs());
+        }
+        moved = moved.max((old.emission - new.emission).abs() * 0.25);
     }
     let activity = (moved / scale).clamp(0.0, 1.0);
     SectionActivity {
