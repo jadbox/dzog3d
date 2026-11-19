@@ -18,23 +18,26 @@ fixtures only.
   deleted.
 - **Contact scalars / CFL** — closed: one `contact_capsule(radius, velocity,
   strain, dt)`, half-link bound, wall passes zero velocity.
-- **Released piece** — closed: per-vertex support contact + rigid decision
-  (accepted, falsifier recorded). AABB pass deleted.
+- **Released piece** — closed: per-vertex support contact; the rigid
+  correction is an accepted limit with a falsifier in
+  [`docs/accepted-limits.md`](./docs/accepted-limits.md). AABB pass deleted.
 - **Shadows** — closed: two slots, selection unit gate, point-sampled readback
   fixture.
 - **Emissive table** — closed: producers publish vertex ids; exact-corner path
   is a labelled fallback.
 - **Dent** — closed: replaced by `wood_tear` (links/released).
-- **Wood p95** — accepted budget for the close-up camera (35.6 ms = room 21.95
-  + section 13.65); 60 fps remains the room view.
+- **Wood p95** — accepted budget for the close-up camera (35.5 ms = room 21.95
+  + section 13.65); 60 fps remains the room view. See
+  [`docs/accepted-limits.md`](./docs/accepted-limits.md).
 - **Visual pass** — closed: checker fade, analytic capsule normals, pendant
-  cord, terrain octave/clump, portal jamb diagnosed. **Terrain faceting** is
-  accepted as heightfield LOD (geometric normals); a smooth-normal terrain
-  pass is future asset work, not a demo blocker.
-- **Slowdown** — measured: solve flat; frame path is the suspect, stress probe
-  in place.
-- **Deferred (recorded, no gate):** fog/room-shading headroom, q2 loader
-  positions-only fallback, the P4 event stream, and the rigid tile rebuild.
+  cord, terrain octave/clump, portal jamb diagnosed. Terrain faceting and the
+  remaining visual limits are in
+  [`docs/accepted-limits.md`](./docs/accepted-limits.md).
+- **Slowdown** — measured: solve flat; the frame-path measurement is a
+  deferred limit with its trigger in the same record.
+- **Deferred work** — fog/room-shading headroom, q2 positions-only fallback,
+  the P4 event stream, and the rigid tile rebuild now live in
+  [`docs/accepted-limits.md`](./docs/accepted-limits.md), not in this list.
 
 **Pruning (2026-11-18):** completed U0, U2, and U14.6 and the FieldChart
 T3.8–T3.24 harness track are archived with their evidence. The ladder below is
@@ -914,7 +917,7 @@ projection, not a free label.
   **1 / 5 / 20 / 50 / 100 m/s**; the measured rigid limit is **50 m/s** (the
   mode is destroyed at 100). Contact is one two-way impulse with `Inferred`
   provenance; the section joins `FieldProjections` (clock 8, one report,
-  `Inferred`). No kinematic ray and no scripted hole. Deferred (recorded): the same source
+  `Inferred`). No kinematic ray and no scripted hole. Deferred (see docs/accepted-limits.md): the same source
   stream to sheet/bulk/GI/scatter/audio (the contact does not yet emit the
   light/impact event), the mode radius in the reduced 1D contact, and the
   renderer/GI projection of the projectile (P5). 202 `rheo-dzog` tests.
@@ -950,7 +953,7 @@ projection, not a free label.
   including the chart section: `LevelFrame::prepare` selects the complex's
   authored charts (`FieldComplex::field_charts`), which the frame previously
   left empty, so authored charts had no image effect; chart A/B **1,711 px**,
-  chart GI **659 px**, albedo **393 px**. Deferred (recorded): fragment sets use the same
+  chart GI **659 px**, albedo **393 px**. Deferred (see docs/accepted-limits.md): fragment sets use the same
   section but are not yet a fixture; the section root is one leaf over its
   triangles (a hierarchical dynamic BVH is an optimization); and the heightfield
   sheet path is dead in the demo but still compiled.
@@ -1150,7 +1153,7 @@ projection, not a free label.
   depth maps, no rasterized occluder atlas, no second distance field. A cheaper
   tier, if a product scene needs it, is a per-frame field stratum invalidated
   by the same active set — recorded in `docs/dzogplan.md` §14.5.
-  **Deferred (recorded):** the fog (≈5 ms) and the room shading remain the place to
+  **Deferred (see docs/accepted-limits.md):** the fog (≈5 ms) and the room shading remain the place to
   recover headroom; the torn-hole boundary is separate.
 
 ### U13 — Production 1080p60 gate
@@ -1586,7 +1589,7 @@ not open tasks.
   mismatch, not a coarse-operator error.
 - **Interactive.** `process::exit` ran driver atexit handlers (SIGSEGV 139);
   `libc::_exit` exits 0. The wall noise was `portal_visible` flipping sides on
-  the door plane; signed distances with an aperture edge fixed it. Deferred:
+  the door plane; signed distances with an aperture edge fixed it. Deferred (see docs/accepted-limits.md):
   observed→dynamic promotion for baked geometry, capsule shadows only for the
   selector light, and the 16.7 ms gate.
 - **MPM node sampling.** MPM nodes are **cell corners** (`base = floor(u−0.5)`,
