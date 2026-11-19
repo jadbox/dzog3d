@@ -1133,6 +1133,9 @@ fn field_gi_chart(p: vec3<f32>, i: u32) -> vec4<f32> {
 }
 
 fn field_gi_scatter(p: vec3<f32>) -> vec4<f32> {
+    if (camera.gi_dims.w == 1.0) {
+        return field_gi_chart(p, 0u);
+    }
     let index = field_index_at(p).x;
     if (index == 0u) {
         return vec4<f32>(0.0, 0.0, 0.0, -1.0);

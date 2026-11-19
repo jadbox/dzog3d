@@ -2400,8 +2400,7 @@ fn run_fire() -> Result<(), String> {
         render_image(&device, &queue, &mut renderer, &room_on, width, height)?;
     }
     let with = render_image(&device, &queue, &mut renderer, &room_on, width, height)?;
-    let (mut room_off, frame_off) = off.prepare_room()?;
-    room_off.options.chart_gi = false;
+    let (room_off, frame_off) = off.prepare_room()?;
     renderer.update_with_frame(&queue, &room_off, &frame_off.field)?;
     for _ in 0..8 {
         render_image(&device, &queue, &mut renderer, &room_off, width, height)?;
@@ -2480,8 +2479,7 @@ fn run_mist() -> Result<(), String> {
         LOCAL_SCATTER_DIMS,
     )?;
     let (width, height) = (960u32, 720u32);
-    let (mut room_on, frame_on) = on.prepare_room()?;
-    room_on.options.chart_gi = false;
+    let (room_on, frame_on) = on.prepare_room()?;
     renderer.update_with_frame(&queue, &room_on, &frame_on.field)?;
     for _ in 0..8 {
         render_image(&device, &queue, &mut renderer, &room_on, width, height)?;

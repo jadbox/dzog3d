@@ -3517,6 +3517,8 @@ pub struct RoomRenderer {
     /// pass. The source includes the chart medium and the lights it uses.
     field_source_hashes: Vec<u64>,
     field_source_mask: u32,
+    chart_gi_valid: bool,
+    chart_gi_key: u64,
     fxaa_pipeline: wgpu::RenderPipeline,
     fxaa_layout: wgpu::BindGroupLayout,
     fxaa_sampler: wgpu::Sampler,
@@ -5937,6 +5939,8 @@ impl RoomRenderer {
             chart_gi_mask: 0,
             field_source_hashes: vec![0u64; MAX_FIELD_CHARTS],
             field_source_mask: 0,
+            chart_gi_valid: false,
+            chart_gi_key: 0,
             optics,
             optics_support,
             optics_dims,
@@ -6894,6 +6898,32 @@ impl RoomRenderer {
         // The source also depends on the camera/portal/optics context, which the
         // page charts do not cross (static camera). Outside the page scenes the
         // expensive context hash is avoided by refreshing every chart.
+        let mut chart_gi_key = 1469598103934665603u64;
+        hash_mix(&mut chart_gi_key, self.gi_bounces as u64);
+        hash_mix(&mut chart_gi_key, u64::from(scene.options.chart_bounces));
+        hash_mix(&mut chart_gi_key, u64::from(scene.options.chart_gi));
+        hash_f32(&mut chart_gi_key, scene.options.gi_albedo);
+        hash_f32(&mut chart_gi_key, scene.options.gi_threshold);
+        hash_mix(
+            &mut chart_gi_key,
+            scene
+                .observed
+                .as_ref()
+                .map_or(0, |observed| observed.geometry_generation),
+        );
+        hash_mix(
+            &mut chart_gi_key,
+            frame
+                .and_then(|frame| frame.dynamic_mesh.as_ref())
+                .map_or(0, |mesh| mesh.generation),
+        );
+        if chart_gi_key != self.chart_gi_key {
+            self.chart_gi_key = chart_gi_key;
+            self.chart_gi_valid = false;
+        }
+        if field_source_mask != 0 {
+            self.chart_gi_valid = false;
+        }
         self.field_source_mask = if scene.options.chart_gi_page_only {
             field_source_mask
         } else {
@@ -9196,7 +9226,7 @@ impl RoomRenderer {
                 drop(pass);
                 copy_texture_3d(&mut encoder, &self.gi_storage, &self.gi_sample, gi_dims);
             }
-            if self.field_chart_count > 0 && scene.options.chart_gi {
+            if self.field_chart_count > 0 && scene.options.chart_gi && !self.chart_gi_valid {
                 let field_groups = [
                     (FIELD_ATLAS_DIMS[0] as u32).div_ceil(4),
                     (FIELD_ATLAS_DIMS[1] as u32).div_ceil(4),
@@ -9246,6 +9276,7 @@ impl RoomRenderer {
                         FIELD_ATLAS_DIMS,
                     );
                 }
+                self.chart_gi_valid = true;
                 let refresh_field = self.field_source_mask != 0;
                 if refresh_field {
                     let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
