@@ -1455,7 +1455,7 @@ impl Scene {
             });
             // The torn faces are the same section's debris: a darker weave.
             self.wood_material = complex.push_synthetic_material(SyntheticMaterial {
-                base: [0.36, 0.21, 0.10],
+                base: [0.52, 0.34, 0.19],
                 accent: [0.68, 0.08, 0.06],
                 kind: 8,
                 bullseye: 3.0,
@@ -1792,7 +1792,7 @@ impl Scene {
 /// decorative panel.
 fn wood_section() -> MaterialSection {
     MaterialSection {
-        albedo: [0.36, 0.21, 0.10],
+        albedo: [0.52, 0.34, 0.19],
         density: 700.0,
         stiffness: 1.0e10,
         damping: 0.2,

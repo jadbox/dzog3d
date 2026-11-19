@@ -1511,8 +1511,11 @@ stalls (5).
   close-up p95 34.6. **Capsule normals + cord landed:** implicit capsule hits
   now use the analytic segment normal (the ball shades as a sphere with a
   highlight; the paddle and arrows too), and the pendant bulb hangs from a
-  cord capsule instead of floating. Remaining visual items: the hole's dark
-  tear shards, outdoor terrain detail, and the portal edge seam. The red
+  cord capsule instead of floating. **Tear shards diagnosed:** the dark flaps are the
+  bullseye's own **red accent rings** torn by the cut-consistent boundary and
+  seen in the hole's shadow, not a material or UV defect; the wood base was
+  lifted to `[0.52, 0.34, 0.19]` while diagnosing. Remaining visual items:
+  outdoor terrain detail and the portal edge seam. The red
   points in the bot capture are stuck arrows' fletchings.
 
 ## 3. Recorded losers (standing)
