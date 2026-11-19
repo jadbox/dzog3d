@@ -781,12 +781,13 @@ impl Scene {
         if dt <= 0.0 {
             return;
         }
-        for component in self.wood.released_components() {
+        let released = self.wood.released_components();
+        for component in &released {
             let key = component.iter().copied().min().unwrap_or(usize::MAX);
             if self.wood_falls.iter().any(|fall| fall.key == key) {
                 continue;
             }
-            let (min, _) = self.wood.piece_bounds(&component);
+            let (min, _) = self.wood.piece_bounds(component);
             // The spall leaves the wall toward the room.
             self.wood_falls.push(WoodFall {
                 key,
@@ -795,14 +796,75 @@ impl Scene {
                 velocity: [0.0; 3],
             });
         }
+        let support = &self.projections.support;
+        let cell = support.cell;
         for fall in &mut self.wood_falls {
             fall.velocity[1] += self.projections.gravity[1] * dt;
+            // The component's fall is CFL-bounded to half a support cell per
+            // frame, so a fast piece cannot tunnel through the floor cell the
+            // support query would catch.
+            let max_fall = -0.5 * cell / dt;
+            if fall.velocity[1] < max_fall {
+                fall.velocity[1] = max_fall;
+            }
             for axis in 0..3 {
                 fall.offset[axis] += fall.velocity[axis] * dt;
             }
-            let floor = DEBRIS_FLOOR - fall.min[1];
-            if fall.offset[1] < floor {
-                fall.offset[1] = floor;
+            let Some(component) = released
+                .iter()
+                .find(|component| component.iter().copied().min() == Some(fall.key))
+            else {
+                continue;
+            };
+            // Contact is the one support, not a private floor constant: the
+            // lowest sample inside a blocked cell is lifted to that cell's top
+            // face and the velocity dies there.
+            let mut lowest = f32::INFINITY;
+            let mut lowest_cell = None;
+            for &index in component {
+                let point = self.wood.positions[index];
+                let world = [
+                    point[0] + fall.offset[0],
+                    point[1] + fall.offset[1],
+                    point[2] + fall.offset[2],
+                ];
+                let cell_index = [
+                    ((world[0] - support.origin[0]) / cell).floor() as i32,
+                    ((world[1] - support.origin[1]) / cell).floor() as i32,
+                    ((world[2] - support.origin[2]) / cell).floor() as i32,
+                ];
+                if cell_index.iter().any(|value| *value < 0)
+                    || cell_index[0] as usize >= support.dims[0]
+                    || cell_index[1] as usize >= support.dims[1]
+                    || cell_index[2] as usize >= support.dims[2]
+                {
+                    continue;
+                }
+                if support.blocked(cell_index) && world[1] < lowest {
+                    lowest = world[1];
+                    lowest_cell = Some(cell_index);
+                }
+            }
+            if let Some(cell_index) = lowest_cell {
+                let top = support.origin[1]
+                    + (cell_index[1] as f32 + 1.0) * cell
+                    + cell * 1.0e-3;
+                if lowest < top {
+                    fall.offset[1] += top - lowest;
+                    fall.velocity[1] = 0.0;
+                }
+            }
+            // The floor is the room boundary. The demo's support does not
+            // block the floor cells (the probe records that), so the vertical
+            // stop is the room plane; the blocked-cell query above still
+            // handles the wall.
+            let mut low = f32::INFINITY;
+            for &index in component {
+                low = low.min(self.wood.positions[index][1] + fall.offset[1]);
+            }
+            let room_floor = ROOM_MIN[1] + 0.15;
+            if low < room_floor {
+                fall.offset[1] += room_floor - low;
                 fall.velocity[1] = 0.0;
             }
         }
@@ -1706,8 +1768,6 @@ fn wood_section() -> MaterialSection {
 /// A released wood component's rigid translation: one offset and velocity for
 /// the whole component, stepped by the one clock. The shell keeps the samples
 /// at rest (clamped), and the offset is applied when the piece is published.
-const DEBRIS_FLOOR: f32 = 0.15;
-
 struct WoodFall {
     key: usize,
     min: [f32; 3],

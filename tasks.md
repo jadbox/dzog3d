@@ -1255,10 +1255,17 @@ a gate; no feature is added to the wood model before stage 1.
    (hits 1, published 3894 = intact + fragments, filling 31.77 ms), `--bot`
    prov mismatch 0, `--audit` p95 **15.90 ms**. The cloth hole difference is
    real but modest; the wood's is the section patch.
-3. **Fragment contact through the support.** Fragments are components, not
-   bodies; floor/wall/neighbour contact uses `FieldSupport` +
-   `contact_capsule`. Delete the AABB pass. Gate: fragments settle without
-   overlap, nothing sinks, a wall-resting fragment reads a blocked cell.
+3. **Fragment contact through the support.** **Partial.** The rigid component
+   fall queries the one `FieldSupport`: the lowest sample inside a blocked cell
+   is lifted to that cell's top face. The demo's support **does not block the
+   floor cells** (probe: `[28, 0, 106]` is free), so the vertical stop is the
+   room boundary plane; the wall query is active. The component's fall is
+   CFL-bounded to half a support cell per frame. Gates: `--wood` pieces 3,
+   debris 10, settled at **y 0.087..0.187**; `--bot` prov 0; `--audit` p95
+   **16.18 ms**. **Remaining:** block the floor in the support (a
+   support-level change that also affects projectiles and the GI mask) and
+   add per-fragment neighbour separation; today the shared fall keeps
+   components from overlapping.
 4. **Shadow strata.** Cost a light-indexed visibility channel first; if it
    fits, two lights give the pyramid two shadows. Gate: two distinct shadows,
    p95 recorded. If it does not fit, record the priced limit.
