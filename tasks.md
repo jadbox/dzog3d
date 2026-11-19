@@ -36,16 +36,21 @@ process channel, then prove it with the elements in demo3d, then content.
    - the dielectric path samples the sky on a miss and perturbs the normal from
      the material roughness (`absorption.w`); water roughness 0.18;
    - the pool grid is rotated into XZ (it was a vertical wall).
-   `--waterfall`: p95 **35.35 ms** at 960x720 (step + prepare + upload + render;
-   over the 16.7 ms target) and water on/off mean |d| **0.55** over 691,200 px.
-   The sheet is transmissive and rippled but has no body: a clear 3.5 cm layer
-   at normal incidence is physically faint.
-   **Gap:** a **local medium section** (density/albedo box, priority-composed
-   with the global medium, sampled by the scatter source and view transmittance)
-   for aeration/mist and the fire volume. Then caustics on the pool and a lit
-   cliff backdrop. No scrolling normal maps, no billboard spray, no water-only
-   shader. Gate: mist A/B, door-view capture, p95 <= 16.7 ms at 720p.
-4. **One shell step / active set (P0) — in progress.** `Shell::step_in_field(dt,
+   `--waterfall`: render-only p95 **25.16 ms** at 960x720; the same camera
+   without water is **12.60 ms**, so the section costs **12.56 ms** marginal for
+   an on/off mean |d| of **0.55** over 691,200 px. Over the 16.7 ms target and
+   nearly invisible. The sheet is transmissive and rippled but has no body: a
+   clear 3.5 cm layer at normal incidence is physically faint.
+   **Gap 1 (perf):** the closed-section exact exit trace is over-modeled for a
+   thin sheet. Use the thin-section analytic exit (parallel faces, thickness
+   from the section) and drop the back-face triangles; keep the closed volume
+   for thick media. Gate: p95 back in band, A/B >= 2.0.
+   **Gap 2 (look):** a **local medium section** (density/albedo box,
+   priority-composed with the global medium, sampled by the scatter source and
+   view transmittance) for aeration/mist and the fire volume. Then caustics on
+   the pool and a lit cliff backdrop. No scrolling normal maps, no billboard
+   spray, no water-only shader.
+4. **One shell step / active set (P0) — landed.** `Shell::step_in_field(dt,
    gravity, flow, support)` landed: one call for the medium flow + solver +
    support. The wood now uses it (`--breach` wall+ceiling pass, `--bot` exit 0,
    6 tests). **Remaining:** route the ceiling, water fall/pool and cloth

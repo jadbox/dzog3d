@@ -239,7 +239,9 @@ impl FieldProjections {
                     bulk_step(grid, bodies.as_mut_slice(), support, gravity, dt);
                 }
                 Projection::Shell(shell) => {
-                    let report = shell.step_with_flow(dt, gravity, flow);
+                    // One projection step: flow + solver; support is the
+                    // section's own boundary (the cloth is free).
+                    let report = shell.step_in_field(dt, gravity, flow, None);
                     self.solver.steps += 1;
                     self.solver.sweeps += u64::from(report.sweeps);
                     self.solver.max_sweeps = self.solver.max_sweeps.max(report.sweeps);

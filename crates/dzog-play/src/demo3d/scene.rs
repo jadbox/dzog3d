@@ -1203,7 +1203,12 @@ impl Scene {
         if let Some(water) = &mut self.water {
             water
                 .fall
-                .step_with_flow(dt, self.projections.gravity, &self.flow);
+                .step_in_field(
+                    dt,
+                    self.projections.gravity,
+                    &self.flow,
+                    Some(&self.projections.support),
+                );
         }
         self.update_lamps();
         self.update_optics()?;
@@ -1221,6 +1226,12 @@ impl Scene {
                     &self.flow,
                     Some(&self.projections.support),
                 );
+            self.ceiling.step_in_field(
+                dt,
+                self.projections.gravity,
+                &self.flow,
+                Some(&self.projections.support),
+            );
             self.step_wood(dt);
             return Ok(());
         };
