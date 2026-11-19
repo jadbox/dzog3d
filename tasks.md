@@ -39,6 +39,30 @@ fixtures only.
   the P4 event stream, and the rigid tile rebuild now live in
   [`docs/accepted-limits.md`](./docs/accepted-limits.md), not in this list.
 
+### Product questions (2026-11-18)
+
+- **Cannonball vs cloth.** The fixture shows the ball tears a wider hole and
+  fails more links than the arrow (0.82 vs 0.67 width, 186 vs 140), but the
+  interactive ball's hole is not ball-sized and was reported as "no hole". Task:
+  add a `--cloth --heavy` capture, measure the hole, and if the drag/tear is
+  the cause, make the cloth contact use the section's foot directly (not a
+  capped displacement). Gate: ball hole ≫ arrow hole at the same camera.
+- **4–5 cannonball slowdown.** The stress probe fires arrows only. Task: extend
+  `--stress` with `--heavy` and time step/prepare/upload/render for 6 cannon
+  shots at the cloth; if render grows with dynamic pieces, fix the per-piece
+  path (root/BVH/refit), not the solver.
+- **Wall breaking.** Only the wood target tears; the brick room walls are
+  static panels and the support opens only at failed wood links. Task: decide
+  scope (wood target only vs. every wall a matter section) and record it; do not
+  special-case.
+
+### Backlog (new, not started)
+
+- **q2 BSP demo.** A standalone demo that loads a real BSP, renders through the
+  one field, and bots a short walk. Needs the scanned-level coherency pass;
+  deferred while the authored demos are polished.
+- **Terrain normals / LOD.** Smooth heightfield normals; deferred.
+
 ### Post-stage review bends (2026-11-18, in review order)
 
 1. **q2 producers publish vertex ids — landed.** The BSP loader assigns one
