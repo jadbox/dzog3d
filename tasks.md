@@ -109,7 +109,7 @@ Review: [`2026-11-19-seams-aperture-backface-review.md`](./docs/brainstorming/20
 7. **Quality tier — budget controller landed.** `FrameBudget` chooses the
    largest internal scale that fits the deadline; it does not branch the scene.
    `--budget`: deadline **16.70 ms**, scale **0.781**, internal **1125×703**
-   presented to 2560×1600, p95 **15.98 ms**, gate passes.
+   presented to 2560×1600, p95 **15.98–16.51 ms**, gate passes.
 
 ## P0 — performance, then the one relation
 
@@ -186,7 +186,7 @@ Review: [`2026-11-19-seams-aperture-backface-review.md`](./docs/brainstorming/20
    a partial cell transmits its open fraction instead of turning binary. The
    binding is declared in every room.wgsl layout (room, field GI, coarse GI,
    coarse cascade), so the render and compute pipelines validate. The
-   `--wall` A/B stays **0.072 / 4,707 px > 3**; the visible residual is the
+   `--wall` A/B stays **0.072 / 4,713 px > 3**; the visible residual is the
    indirect cell composition, recorded in `docs/accepted-limits.md`.
 
 3. **Section rim — one policy, landed.** `Shell::rim_tris_keyed` closes every
