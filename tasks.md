@@ -1277,8 +1277,11 @@ a gate; no feature is added to the wood model before stage 1.
    **shadow strata 2**, p95 **16.00 ms** at 720p; `--bot` prov mismatch 0; the
    bot capture shows the pyramid lit by the two selected sources. The field is
    **32 KB** and the extra dispatch is inside the recorded p95.
+   **Selection gated:** `select_shadow_lights` is a pure function
+   (`shadow_selection_tests`: the two strongest shadow-casting lights take the
+   slots; a non-shadow light never does; the disable switch empties both).
    **Remaining:** a point-sampled two-shadow fixture (two wall samples each
-   shadowed by a different source) rather than only the dispatch count.
+   shadowed by a different source) rather than selection plus dispatch count.
 5. **Interactive slowdown.** Instrument steps / upload / render per frame and
    shoot the cloth 8 times. The solve is already known flat (`--stress 6`:
    step 5–10 ms, prepare 1.3 ms as pieces 3→11). Gate: no frame over 33 ms

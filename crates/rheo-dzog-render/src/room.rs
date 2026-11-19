@@ -2322,6 +2322,27 @@ pub fn derived_observed_lights(
     lights
 }
 
+/// The two strongest shadow-casting lights, in slot order. A source that does
+/// not cast shadows never takes a stratum; the caller's enable flag is the
+/// section-table switch, not a second selection.
+pub fn select_shadow_lights(lights: &[RoomLight], enabled: bool) -> [Option<u32>; 2] {
+    if !enabled {
+        return [None, None];
+    }
+    let mut order: Vec<u32> = lights
+        .iter()
+        .enumerate()
+        .filter(|(_, light)| light.shadows)
+        .map(|(index, _)| index as u32)
+        .collect();
+    order.sort_by(|left, right| {
+        lights[*right as usize]
+            .intensity
+            .total_cmp(&lights[*left as usize].intensity)
+    });
+    [order.first().copied(), order.get(1).copied()]
+}
+
 /// One explicit record of what the renderer actually did. Counts are the
 /// projection used for this frame, not the scene's requested arrays.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -7152,23 +7173,8 @@ impl RoomRenderer {
         }
         // Two shadow strata: the two strongest shadow-casting lights. Every
         // other light keeps the observed ray.
-        let mut shadow_order: Vec<u32> = if self.shadow_field_enabled {
-            active_lights
-                .iter()
-                .enumerate()
-                .filter(|(_, light)| light.shadows)
-                .map(|(index, _)| index as u32)
-                .collect()
-        } else {
-            Vec::new()
-        };
-        shadow_order.sort_by(|left, right| {
-            active_lights[*right as usize]
-                .intensity
-                .total_cmp(&active_lights[*left as usize].intensity)
-        });
-        let shadow_light = shadow_order.first().copied();
-        let shadow_light_2 = shadow_order.get(1).copied();
+        let [shadow_light, shadow_light_2] =
+            select_shadow_lights(&active_lights, self.shadow_field_enabled);
         let frame_key = frame
             .map(|frame| frame.active.frame_epoch.min(u64::from(u32::MAX)) as u32)
             .unwrap_or(0);
@@ -10148,4 +10154,30 @@ mod gi_readback_tests {
             "distinct vertex ids must stay two props even at identical positions"
         );
     }
+
+#[cfg(test)]
+mod shadow_selection_tests {
+    use super::*;
+
+    #[test]
+    fn two_strongest_shadow_lights_take_the_slots() {
+        let light = |intensity: f32, shadows: bool| RoomLight {
+            position: [0.0; 3],
+            color: [1.0; 3],
+            intensity,
+            radius: 0.1,
+            direction: [0.0; 3],
+            outer_cos: -1.0,
+            inner_cos: -1.0,
+            shadows,
+            caustics: false,
+            room: 0,
+        };
+        let lights = [light(10.0, false), light(5.0, true), light(7.0, true)];
+        assert_eq!(select_shadow_lights(&lights, true), [Some(2), Some(1)]);
+        assert_eq!(select_shadow_lights(&lights, false), [None, None]);
+        let one = [light(3.0, true), light(1.0, false)];
+        assert_eq!(select_shadow_lights(&one, true), [Some(0), None]);
+    }
+}
 }
