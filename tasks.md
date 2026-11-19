@@ -82,9 +82,11 @@ of the stage, not a side note.
   and off and compares the left wall: **mean |B| delta 0.0000 over 153,360
   px**, even with the ball emission raised to 25. Derived emissive capsule
   lights shade the surface but do **not** enter the GI probe set, so the ball
-  cannot bleed colour onto bricks. Fix: the derived lights must join the one
-  light section **before** the GI pass (one light set), not only the renderer's
-  active list; gate on a non-zero wall chroma delta in the A/B.
+  cannot bleed colour onto bricks. **Caveat:** raising the emission to 1000
+  also reads 0.0000, and the second render may reuse the cached dynamic
+  section/lights, so the A/B is confounded. Fix path: force `set_dynamic` and
+  the light section rebuild between the two captures, then require a non-zero
+  wall chroma delta; if it is still zero, the GI probe gather is the cause.
 - **Pyramid multi-shadow QA.** With four shadow strata, capture the pyramid at
   several rotations and zoom the floor; check that each visible shadow matches a
   selected light position, and for acne/duplicate edges. If a stratum is
