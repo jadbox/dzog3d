@@ -89,6 +89,11 @@ fn shadow_field(@builtin(global_invocation_id) id: vec3<u32>) {
                 let end = instance.base + instance.count;
                 for (var c = instance.base; c < end; c = c + 1u) {
                     let capsule = capsules[c];
+                    // A source is not an occluder: an emissive body does not
+                    // write its (voxel-blocky) silhouette into the field.
+                    if (capsule.color.w > 0.0) {
+                        continue;
+                    }
                     let hit = ray_segment(p, dir, capsule.a.xyz, capsule.b.xyz);
                     if (hit.x < capsule.a.w && hit.y < distance) {
                         visible = 0u;

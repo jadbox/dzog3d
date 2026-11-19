@@ -1350,9 +1350,12 @@ projection, not a free label.
   tapering capsule chain** between consecutive positions (smooth at any
   resolution), and `capsule_shadow` skips emissive capsules under the same
   "a source is not an occluder" rule the observed path already uses.
-  Evidence: `rheo-breakout --bot --frames 500` p95 **17.05 ms** at 1280x720,
-  `out/breakout_check.png` shows the smooth streak and no ball shadow; lights
-  9 (one per trail segment), 52 materials resident.
+  The **shadow field** (`shadow_field.wgsl`) still wrote every emissive capsule
+  into its occupancy grid, so the ball's silhouette reappeared as a
+  voxel-blocky square; it now applies the same skip. Evidence:
+  `rheo-breakout --bot --frames 500` p95 **17.05-19.53 ms** at 1280x720,
+  `out/bk_shadow_200/360/500.png` show the smooth streak and no ball shadow;
+  lights 9 (one per trail segment), 52 materials resident.
 
 - **Dynamic node budget.** `MAX_DYNAMIC_NODES` is a fixed 256-slot range, but
   the median-split recursion could allocate a left subtree that consumed the
