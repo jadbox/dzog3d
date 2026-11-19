@@ -1166,6 +1166,9 @@ pub struct RoomOptions {
     /// Project the terrain height form onto the terrain albedo: dust settles
     /// in the concave cells. Off for the A/B; the form is not a pass.
     pub terrain_dust: bool,
+    /// Camera exposure before the one filmic display curve. A presentation
+    /// parameter, like fov; the field remains linear.
+    pub exposure: f32,
 }
 
 impl Default for RoomOptions {
@@ -1188,6 +1191,7 @@ impl Default for RoomOptions {
             chart_gi_page_only: false,
             apertures: Vec::new(),
             terrain_dust: true,
+            exposure: 0.75,
         }
     }
 }
@@ -8371,7 +8375,10 @@ impl RoomRenderer {
             [forward[0], forward[1], forward[2], tan],
         );
         write_vec4(&mut bytes[32..48], [right[0], right[1], right[2], aspect]);
-        write_vec4(&mut bytes[48..64], [up[0], up[1], up[2], 0.0]);
+        write_vec4(
+            &mut bytes[48..64],
+            [up[0], up[1], up[2], scene.options.exposure.max(1.0e-4)],
+        );
         write_vec4(
             &mut bytes[64..80],
             [

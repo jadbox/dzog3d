@@ -308,6 +308,10 @@ const CREASE_GAIN: f32 = 0.5;
 /// Presentation gain and tint for the terrain's dust form.
 const DUST_GAIN: f32 = 0.35;
 const DUST_TINT: vec3<f32> = vec3<f32>(0.62, 0.56, 0.44);
+/// Display exposure before the filmic curve. The field values are linear; the
+/// curve is presentation, not transport. The camera uniform carries the
+/// scene's exposure so authored exteriors and dim rooms share one curve.
+
 const DIRECT_GAIN: f32 = 1.0;
 const DIELECTRIC_F0: f32 = 0.04;
 // Near the focal plane the ideal ball-lens gain diverges; the finite light
@@ -1892,6 +1896,16 @@ struct Shade {
     field: vec3<f32>,
 };
 
+/// One filmic display curve for every boundary and every field term.
+fn tonemap(x: vec3<f32>) -> vec3<f32> {
+    let a = 2.51;
+    let b = 0.03;
+    let c = 2.43;
+    let d = 0.59;
+    let e = 0.14;
+    return clamp((x * (a * x + b)) / (x * (c * x + d) + e), vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
 fn receiver_caustic(p: vec3<f32>) -> vec3<f32> {
     // One chart per refractive receiver section. Disjoint charts sum; the
     // bounds test is the same relation the chart was built from.
@@ -1922,9 +1936,37 @@ fn receiver_caustic(p: vec3<f32>) -> vec3<f32> {
     return value;
 }
 
-fn shade(albedo: vec3<f32>, p: vec3<f32>, n: vec3<f32>) -> Shade {
+/// One dielectric specular lobe for every non-metal boundary. The material's
+/// roughness is the relation; this is its projection, not a second material.
+fn specular_ggx(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, roughness: f32, f0: f32) -> f32 {
+    let a = max(roughness * roughness, 1.0e-3);
+    let a2 = a * a;
+    let h = normalize(v + l);
+    let ndl = max(dot(n, l), 0.0);
+    let ndv = max(dot(n, v), 1.0e-4);
+    let ndh = max(dot(n, h), 0.0);
+    let vdh = max(dot(v, h), 0.0);
+    let denom = ndh * ndh * (a2 - 1.0) + 1.0;
+    let d = a2 / (3.14159265 * max(denom * denom, 1.0e-6));
+    let k = a * 0.5;
+    let g = (ndl / (ndl * (1.0 - k) + k)) * (ndv / (ndv * (1.0 - k) + k));
+    let f = f0 + (1.0 - f0) * pow(1.0 - vdh, 5.0);
+    return d * g * f / max(4.0 * ndl * ndv, 1.0e-4) * ndl;
+}
+
+fn shade(
+    albedo: vec3<f32>,
+    p: vec3<f32>,
+    n: vec3<f32>,
+    rd: vec3<f32>,
+    roughness: f32,
+    specular_weight: f32,
+) -> Shade {
     var base = vec3<f32>(0.025, 0.025, 0.03);
     var field = gi_at(p) * GI_DISPLAY_GAIN;
+    var specular = vec3<f32>(0.0);
+    var specular_field = vec3<f32>(0.0);
+    let v = -rd;
     field += albedo * receiver_caustic(p);
     let count = u32(camera.resolution.z);
     // Two shadow rays per pixel, chosen by attenuated ndotl. Remaining
@@ -2007,6 +2049,12 @@ fn shade(albedo: vec3<f32>, p: vec3<f32>, n: vec3<f32>) -> Shade {
             }
         }
         base += light_i.color.rgb * (direct * occlusion + fill * occlusion);
+        if (specular_weight > 0.0) {
+            let radiance = light_i.color.w / (0.6 + d2) * DIRECT_GAIN * spot;
+            let spec = specular_ggx(n, v, l, roughness, 0.04) * specular_weight;
+            specular += light_i.color.rgb * spec * radiance * occlusion;
+            specular_field += light_i.color.rgb * spec * radiance * (transport - occlusion);
+        }
         field += light_i.color.rgb * (
             direct * (transport - occlusion) + fill * (transport - occlusion) + caustic
         );
@@ -2024,7 +2072,11 @@ fn shade(albedo: vec3<f32>, p: vec3<f32>, n: vec3<f32>) -> Shade {
     }
     // A material-level self-ambient: undersides keep their colour without a
     // light-dependent fill that would flatten the GI bounce A/B.
-    return Shade(albedo * base, albedo * field + albedo * 0.02);
+    // A dielectric's specular lobe is the boundary's, not the albedo's.
+    return Shade(
+        albedo * base + specular,
+        albedo * field + specular_field + albedo * 0.02,
+    );
 }
 
 fn observed_lightmap(hit: Hit) -> vec3<f32> {
@@ -2317,6 +2369,37 @@ fn observed_glass(hit: Hit, dir: vec3<f32>) -> GlassResult {
     );
 }
 
+fn boundary_roughness(hit: Hit) -> f32 {
+    if (hit.kind == 7u) {
+        return clamp(spheres[hit.sphere].absorption.w, 0.02, 1.0);
+    }
+    let slot = material_slot(hit.synth);
+    if (hit.kind == 9u && hit.synth < 4096u && slot < 256u) {
+        return clamp(synth_materials[slot].absorption.w, 0.02, 1.0);
+    }
+    if (hit.kind == 0u) {
+        // The room's horizontal checker section is the polished tile floor;
+        // the vertical brick is the rough wall. The boundary normal is the
+        // relation, not a second material record.
+        return select(0.8, 0.22, abs(hit.n.y) > 0.5);
+    }
+    if (hit.kind == 8u) {
+        return 0.9;
+    }
+    return 0.55;
+}
+
+fn boundary_specular_weight(hit: Hit) -> f32 {
+    if (hit.kind == 7u) {
+        return 1.0 - clamp(spheres[hit.sphere].medium.w, 0.0, 1.0);
+    }
+    let slot = material_slot(hit.synth);
+    if (hit.kind == 9u && hit.synth < 4096u && slot < 256u) {
+        return 1.0 - clamp(synth_materials[slot].medium.w, 0.0, 1.0);
+    }
+    return 1.0;
+}
+
 fn surface_split(hit: Hit, rd: vec3<f32>) -> Shade {
     var albedo = vec3<f32>(0.2);
     var light = vec3<f32>(1.0);
@@ -2394,7 +2477,14 @@ fn surface_split(hit: Hit, rd: vec3<f32>) -> Shade {
             albedo = synth_materials[slot].back.rgb * light;
         }
     }
-    var split = shade(albedo, hit.p, normal);
+    var split = shade(
+        albedo,
+        hit.p,
+        normal,
+        rd,
+        boundary_roughness(hit),
+        boundary_specular_weight(hit),
+    );
     // Emission is a property of the boundary record, not of one shading kind:
     // an observed triangle and an implicit sphere section both carry it.
     if (hit.emission > 0.0) {
@@ -2700,7 +2790,7 @@ fn fs(@builtin(position) frag: vec4<f32>) -> FsOut {
         if (camera.sky_sun.w > 0.5 && camera.field_params.x > 0.0) {
             let sky = sky_color(dir);
             return FsOut(
-                vec4<f32>(sky / (1.0 + sky), 1.0),
+                vec4<f32>(tonemap(sky * camera.up_pad.w), 1.0),
                 vec4<u32>(
                     1u,
                     0u,
@@ -2783,7 +2873,7 @@ fn fs(@builtin(position) frag: vec4<f32>) -> FsOut {
         let haze = clamp(1.0 - exp(-hit.t * camera.sky_horizon.w), 0.0, 0.85);
         full = mix(full, camera.sky_horizon.rgb, haze);
     }
-    let color = full / (1.0 + full);
+    let color = tonemap(full * camera.up_pad.w);
     var page_state = select(3u, page_state_at(hit.p), hit.valid);
     if (hit.valid && hit.base > 0u) {
         page_state = 4u;

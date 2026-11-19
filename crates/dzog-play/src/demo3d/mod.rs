@@ -1261,7 +1261,8 @@ fn run_horizon() -> Result<(), String> {
     for _ in 0..4 {
         scene.update_pages();
     }
-    let (room, frame) = scene.prepare_room()?;
+    let (mut room, frame) = scene.prepare_room()?;
+    room.options.exposure = 0.4;
     renderer.update_with_frame(&queue, &room, &frame.field)?;
     std::fs::create_dir_all("out").map_err(|error| format!("out dir: {error}"))?;
     let (width, height) = (1920u32, 1080u32);
@@ -2885,7 +2886,8 @@ fn run_waterfall() -> Result<(), String> {
     // The scene step may own the camera while settling; set the water view last.
     scene.camera.position = [6.0, 1.8, 19.5];
     scene.aim([6.0, 2.8, 31.0]);
-    let (room, frame) = scene.prepare_room()?;
+    let (mut room, frame) = scene.prepare_room()?;
+    room.options.exposure = 0.65;
     if std::env::var("WF_DEBUG").is_ok() {
         let dyn_count = frame
             .field.dynamic_mesh
@@ -3158,7 +3160,10 @@ fn run_outdoor() -> Result<(), String> {
     for _ in 0..4 {
         scene.update_pages();
     }
-    let (room, frame) = scene.prepare_room()?;
+    let (mut room, frame) = scene.prepare_room()?;
+    // The terrace is a sunlit exterior; the dim room uses the default. One
+    // filmic curve, a camera exposure per authored sky.
+    room.options.exposure = 0.4;
     if !room.capsules.is_empty() {
         return Err("scene capsules are authoring-only".into());
     }
