@@ -76,7 +76,10 @@ Tests: **221 + 11 + 1 engine, 148 renderer, 6 dzog-play** green.
 - **Checker monopoly — landed.** `checker_color` is now a stone tile floor
   (low-contrast per-tile hash + grout) and a dark plaster ceiling with a 2 m
   beam grid. No shared checker. Capture `out/demo3d_room.png`; p95 **47.30 ms**
-  at 1920×1080 (the room baseline, not a gate).
+  at 1920×1080 (the room baseline, not a gate). Price: the `--bot` provenance
+  A/B reads **31 px** mismatch on 892,501 field pixels (was 0); the 1-LSB
+  rounding changed with the albedo. No gate fails; record it for the
+  provenance pass.
 - **Targets — landed.** Cloth palette is cool linen with teal rings; wood is
   darker/richer. The 420-cycle weave fades by UV footprint, removing the grid
   at 1080p. A/B not needed; capture.
