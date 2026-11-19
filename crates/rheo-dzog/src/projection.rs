@@ -59,9 +59,7 @@ impl FieldSupport {
         if cell[0] < self.dims[0] && cell[1] < self.dims[1] && cell[2] < self.dims[2] {
             let index = (cell[2] * self.dims[1] + cell[1]) * self.dims[0] + cell[0];
             if open {
-                if self.cells[index] != 0 {
-                    self.cells[index] = 2;
-                }
+                self.cells[index] = 2;
             } else if self.cells[index] == 2 {
                 self.cells[index] = 1;
             }

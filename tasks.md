@@ -56,10 +56,16 @@ Tests: **221 + 11 + 1 engine, 148 renderer, 6 dzog-play** green.
    spalls that overlapped and tunneled (blocked cell `[27,0,106]`); the
    boundary relation is the fix. Evidence: 221 engine / 6 play; `--breach`,
    `--wall`, `--bot` green; `--wood` debris y **0.200..0.821**.
-2. **Support aperture — open.** A released support cell is an aperture; the
-   renderer's view/GI residency reads the one support, not an authored portal
-   rectangle. Gate: through a hole the side room is resident, lit and in
-   parallax; no beige plane. `--wall` and a cloth-hole capture.
+2. **Support aperture — state landed; renderer projection falsified.**
+   `FieldSupport` is now `0` blocked / `1` free / `2` aperture;
+   `set_aperture`/`aperture_cells`/`apertures`; `release_matter_support` marks
+   the breach (25 cells in `--wall`), and the projectile sees them free. The
+   one-support unit test passes. **Falsified:** projecting the 1×1×0.2 m
+   cluster as a `RoomScene.portal` darkened the wall around the hole and
+   produced a lit 1 m rectangle — the GI support is too coarse for a 0.4 m
+   breach. Reverted; portals remain the 3 authored ones. Next: a local GI
+   aperture at support resolution (or a side-room material/light), not a
+   sector portal. The beige far wall remains.
 3. **Section rim — landed.** `Shell::rim_tris_keyed` closes every severed
    structural edge into the section's thickness; `matter_mesh` attaches each
    rim to its component, so a rigid shard carries its cut face. `--wall` shows
