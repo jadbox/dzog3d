@@ -356,8 +356,32 @@ beat the simpler implementation on a measured metric.
    boundary the mask can catch. The exact ray remains the 0 px path;
    **retirement parity stays open**. Checkpoint `out/318`.
 
+5a. **V2.4.5 — One radiance element and product-path moment (foundation) — open.**
+   **Why:** V2.5's reflection sandwich and Snell/curvature Jacobian are written
+   on `CliffordRadiance` inside the one cascade. The live field is an isotropic
+   rgba8 grid with a dense-only chromatic direction; the product renders through
+   the chart/sparse paths; `HolonMip::build_mip` is unused outside tests; and
+   `optics_tex`/`scatter_support`/`caustic_chart`/`portal_visible` remain
+   separate. Starting V2.5 on that split would add the seventh lighting path
+   the standing falsifiers reject.
+   **F1 — one element:** define the shared `CliffordRadiance` grade-0/1 POD
+   (grade-2 reduction documented) in `rheo-dzog` plus one WGSL layout, used by
+   the dense, sparse, and chart paths.
+   **F2 — product-path moment:** write and sample the chromatic moment in the
+   sparse and chart cascades; `gi_at_surface` mixes the local chart moment with
+   the global sparse/dense fallback. `--moment` passes on the sparse path.
+   **F3 — HDR:** f16 radiance/caustic channel; no clip at 2×/caustics.
+   **F4 — two-sided boundary:** side A/B boundary radiance in the field.
+   **F5 — hierarchy:** resident `build_mip` mips and coarse plane sets.
+   **F6 — V2.1 optics/scatter/portal unification** before V2.5.
+   **Gate:** dense/sparse/chart moment parity (receiver Δ >0.5 LSB, floor ≤1),
+   field-only 2× = 2.000, 200-source 1080p gate green, one cascade (no second
+   transport), qa-fast and tests. **Order:** F1/F2, F3/F4, F5, F6, then V2.5.
+
 6. **V2.5 — Refractive/specular transport and caustics — open.**
-   **Requires:** Clifford reflection sandwich, Snell versor, curvature
+   **Requires:** only after V2.4.5's one radiance element and product-path
+   moment (F1/F2) and the f16/two-sided slice (F3/F4); Clifford reflection
+   sandwich, Snell versor, curvature
    Jacobian `|det DΦ|^-1`, optical-form regularization, and an adaptive fine
    receiver chart only where the fold exceeds the coarse Nyquist limit; delete
    the `lens_radius` branch and the separate caustic transport.

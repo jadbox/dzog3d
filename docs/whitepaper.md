@@ -339,6 +339,18 @@ cleaner source isolation. Reducing `pixel_lights` 16→1 saves only ~0.4 ms, so
 the key loop is not the 1080p bottleneck; the fixed update and base render
 are.
 
+**Foundation gate before V2.5 (2026-11-20 review).** V2.5's refractive versors
+are written on `CliffordRadiance`; the live field is still an isotropic rgba8
+grid with a dense-only chromatic direction. `grep CliffordRadiance crates/`
+finds no type, the product renders through the chart/sparse paths,
+`HolonMip::build_mip` is used only in tests, and
+`optics_tex`/`scatter_support`/`caustic_chart`/`portal_visible` remain separate.
+V2.5 therefore waits on V2.4.5: one grade-0/1 element (with a documented grade-2
+reduction), the moment in the product paths, an f16 radiance/caustic channel,
+two-sided boundary radiance, resident mips, and the V2.1 optics/scatter/portal
+unification. Starting V2.5 on the current split would add the seventh lighting
+path the standing falsifiers reject.
+
 #### What Disappears Instantly in Dzog v2
 
 | Legacy v1 Subsystem | Status in Dzog v2 |
