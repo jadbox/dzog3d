@@ -585,9 +585,24 @@ mechanism is cheap, the content is not.
    three channels (0.106 ms for one). `channels_do_not_mix` and
    `no_channel_can_grow` cover the pair on one clock.
    Still open in F2.3: `stress` feeding F3, and per-pixel wetness legibility.
-4. **F4.1 — living transitions — open.** `Ignite`, `Wet`, `Dry`, `Consume`; a
-   burning cell is a source on the existing medium/flow, not a `Flame` type.
-   Gate: fire spreads along fuel, stops at a wet cell, light/shafts follow.
+4. **F4.1 — living transitions — transitions landed; light/shafts open.**
+   `rheo_dzog::transition` is the transition set over the three residuals:
+   `is_burning` is the F2.3 `IgnitionLaw` applied to a cell (the predicate *is*
+   the state), `wet`/`dry` write the wetness channel, and one `step` collects
+   every write before applying it, so the result does not depend on iteration
+   order. `transition::step(field, laws, transitions, dt)` is the one order:
+   **transport, then transitions**. A burning cell is a dry, fuelled, hot cell —
+   a source on the existing heat channel — so it warms its six neighbours and
+   consumes its own fuel. There is no `Flame` or `Water` type in the path.
+   Gate, measured: `demo3d fire: f4.1 fire_spreads true fuel_after 0.0428
+   wet_blocks true dried_burns true`. Five tests: fire spreads along fuel;
+   fire stops at a wet cell **and the predicate holds as soon as it dries**;
+   fuel is consumed and the burn dies when it runs out; `wet`/`dry` move one
+   channel; and transport-then-transitions can extinguish a cell by cooling it.
+   Note learned twice: a thin fuel load burns out in seconds, so the gate is
+   *took* (ignited and consumed fuel), not *still alight*.
+   Still open in F4.1: **light and shafts follow** the burn (the residual is not
+   yet projected as a light source), and per-pixel legibility.
 5. **3D living world showcase — open.** Fire/water/heat persistence, leave and
    return, moving source; frozen 3D then Q2 BSP. Gate: spread, extinguish,
    persistence across eviction, p95 **≤16.7 ms**; MP4.

@@ -3374,6 +3374,37 @@ fn run_residual() -> Result<(), String> {
     }
     let wetness_after = store.sample(page, Channel::Wetness, wet);
     let dried_ignites = ignites(&store, wet);
+    // F4.1: the transitions over a small field. Fire spreads along fuel and
+    // stops at a wet cell; there is no Flame or Water type in the path.
+    let mut line = rheo_dzog::heat::ChannelField::new([8, 1, 1], [0.0; 3], 0.5)?;
+    let tlaw = rheo_dzog::transition::TransitionLaw::default();
+    line.set(rheo_dzog::heat::Channel::Heat, [1, 0, 0], 1.0);
+    line.set(rheo_dzog::heat::Channel::Fuel, [1, 0, 0], 1.0);
+    line.set(rheo_dzog::heat::Channel::Fuel, [2, 0, 0], 1.0);
+    let mut spread_ignitions = 0usize;
+    for _ in 0..240 {
+        spread_ignitions += rheo_dzog::transition::step(&mut line, laws, tlaw, 1.0 / 60.0).ignited;
+    }
+    // A thin fuel load burns out in seconds, so the gate is that the neighbour
+    // *took* (ignited and consumed fuel), not that it is still alight.
+    let fuel_after = line.get(rheo_dzog::heat::Channel::Fuel, [2, 0, 0]);
+    let spread = spread_ignitions > 0 && fuel_after < 0.9;
+
+    let mut wet_line = rheo_dzog::heat::ChannelField::new([8, 1, 1], [0.0; 3], 0.5)?;
+    wet_line.set(rheo_dzog::heat::Channel::Heat, [1, 0, 0], 1.0);
+    wet_line.set(rheo_dzog::heat::Channel::Fuel, [1, 0, 0], 1.0);
+    wet_line.set(rheo_dzog::heat::Channel::Fuel, [2, 0, 0], 1.0);
+    wet_line.set(rheo_dzog::heat::Channel::Wetness, [2, 0, 0], 0.9);
+    let mut wet_ignitions = 0usize;
+    for _ in 0..120 {
+        wet_ignitions += rheo_dzog::transition::step(&mut wet_line, laws, tlaw, 1.0 / 60.0).ignited;
+    }
+    let wet_blocks = !tlaw.is_burning(&wet_line, [2, 0, 0]) && wet_ignitions == 0;
+    for _ in 0..900 {
+        wet_line.step(1.0 / 60.0, laws);
+    }
+    let dried_burns = tlaw.is_burning(&wet_line, [2, 0, 0]);
+
     println!(
         "demo3d residual: pages {} capacity {capacity} cells {} sections {} dropped {} clock {}; leave/return start {start:.3} stale_after_evict {stale_after_evict} kept {kept:.4} analytic {analytic:.4} alive_before {observed_alive} alive_after {alive_again} after_return {after_return:.4} bounded {}; f2.3 channels {} dry_ignites {dry_ignites} wet_ignites {wet_ignites} wetness_after_15s {wetness_after:.4} dried_ignites {dried_ignites}",
         pages.len(),
@@ -3383,6 +3414,9 @@ fn run_residual() -> Result<(), String> {
         store.clock(),
         store.cells() <= capacity,
         Channel::ALL.len(),
+    );
+    println!(
+        "demo3d fire: f4.1 fire_spreads {spread} fuel_after {fuel_after:.4} wet_blocks {wet_blocks} dried_burns {dried_burns} (no Flame/Water type)"
     );
     Ok(())
 }
