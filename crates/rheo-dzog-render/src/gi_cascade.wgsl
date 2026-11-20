@@ -24,6 +24,7 @@ struct GiParams {
 @group(0) @binding(4) var albedo_tex: texture_3d<f32>;
 @group(0) @binding(5) var support_tex: texture_3d<u32>;
 @group(0) @binding(8) var aperture_tex: texture_3d<f32>;
+@group(0) @binding(9) var moment_storage: texture_storage_3d<rgba8unorm, write>;
 
 @compute @workgroup_size(4, 4, 4)
 fn gi_cascade(@builtin(global_invocation_id) id: vec3<u32>) {
@@ -43,6 +44,7 @@ fn gi_cascade(@builtin(global_invocation_id) id: vec3<u32>) {
     let direct_rgb = textureLoad(direct, id, 0).rgb * scale;
     let center = textureLoad(previous, id, 0).rgb * scale;
     var sum = vec3<f32>(0.0);
+    var moment = vec3<f32>(0.0);
     var weight = 0.0;
     for (var dz = -1; dz <= 1; dz = dz + 1) {
         for (var dy = -1; dy <= 1; dy = dy + 1) {
@@ -57,12 +59,37 @@ fn gi_cascade(@builtin(global_invocation_id) id: vec3<u32>) {
                     continue;
                 }
                 let transmission = textureLoad(aperture_tex, neighbor, 0).r;
-                sum += textureLoad(previous, neighbor, 0).rgb * scale * transmission;
+                let radiance = textureLoad(previous, neighbor, 0).rgb * scale * transmission;
+                sum += radiance;
+                let offset =
+                    vec3<f32>(f32(dx), f32(dy), f32(dz));
+                let length_sq = dot(offset, offset);
+                if (length_sq > 0.0) {
+                    // The grade-1 colour moment: the direction of the chromatic
+                    // flux, not the dominant white key. A red wall's tint has a
+                    // direction even when the room's total light is white.
+                    let chroma = radiance
+                        - vec3<f32>(dot(radiance, vec3<f32>(0.2126, 0.7152, 0.0722)));
+                    moment += (offset * inverseSqrt(length_sq)) * length(chroma);
+                }
                 weight += 1.0;
             }
         }
     }
     let gather = center * 0.55 + (sum / max(weight, 1.0)) * 0.45;
+    // Grade-1 moment: direction of the brighter hemisphere and its relative
+    // magnitude. Stored as RGB direction [-1,1] and A magnitude [0,1].
+    let m = moment / max(weight, 1.0);
+    let m_len = length(m);
+    let dir = select(vec3<f32>(0.0), m / max(m_len, 1.0e-5), m_len > 1.0e-5);
+    let chroma_gather =
+        gather - vec3<f32>(dot(gather, vec3<f32>(0.2126, 0.7152, 0.0722)));
+    let mag = clamp(m_len / max(length(chroma_gather), 1.0e-5), 0.0, 1.0);
+    textureStore(
+        moment_storage,
+        id,
+        vec4<f32>(clamp(dir * 0.5 + 0.5, vec3<f32>(0.0), vec3<f32>(1.0)), mag),
+    );
     // A(x) is the local diffuse form, not a global constant. The pass count
     // uses the maximum albedo, so the energy bound still holds everywhere.
     // A(x) is a per-channel boundary form: a red wall returns red, not a

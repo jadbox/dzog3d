@@ -185,6 +185,15 @@ pub fn main() -> ExitCode {
             }
         };
     }
+    if args.iter().any(|arg| arg == "--moment") {
+        return match run_moment() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d moment: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
     if args.iter().any(|arg| arg == "--color-bleed") {
         return match run_color_bleed() {
             Ok(()) => ExitCode::SUCCESS,
@@ -3143,6 +3152,213 @@ fn run_emitters() -> Result<(), String> {
     }
     if bounces != bounces_two {
         return Err(format!("2x emission changed the pass count: {bounces} -> {bounces_two}"));
+    }
+    Ok(())
+}
+
+/// Grade-1 moment probe: a white receiver wall faces a red wall, with the
+/// camera between them. The moment-on/off difference on the receiver is the
+/// directional term; the floor is the perpendicular control.
+fn run_moment() -> Result<(), String> {
+    use rheo_dzog_render::level::{FieldComplex, LevelFrame};
+    use rheo_dzog_render::room::{
+        Panel, PanelKind, RoomCamera, RoomLight, RoomOptions, RoomScene,
+    };
+
+    let (width, height) = (1280u32, 720u32);
+    let room_min = [-2.0, 0.0, -2.0];
+    let room_max = [2.0, 3.0, 2.0];
+    let wall_dims = [48usize, 36, 48];
+    let position: [f32; 3] = [-0.7, 1.3, 0.9];
+    let target: [f32; 3] = [0.0, 0.9, 0.0];
+    let delta = [
+        target[0] - position[0],
+        target[1] - position[1],
+        target[2] - position[2],
+    ];
+    let length = (delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2]).sqrt();
+    let camera = RoomCamera {
+        position,
+        yaw: delta[0].atan2(delta[2]),
+        pitch: (delta[1] / length.max(1.0e-6)).asin(),
+        fov_deg: 55.0,
+    };
+    let light = RoomLight {
+        position: [0.0, 2.8, 0.0],
+        color: [1.0, 1.0, 1.0],
+        intensity: 12.0,
+        radius: 0.08,
+        direction: [0.0; 3],
+        outer_cos: -1.0,
+        inner_cos: -1.0,
+        shadows: true,
+        caustics: false,
+        room: 0,
+    };
+    let mut floor = Panel::new(
+        [-2.0, 0.0, -2.0],
+        [2.0, 0.01, 2.0],
+        PanelKind::Plain,
+        [0.8, 0.8, 0.8],
+        [0.8, 0.8, 0.8],
+        0.0,
+    );
+    floor.material.roughness = 1.0;
+    floor.material.metallic = 0.0;
+    let mut red = Panel::new(
+        [-1.5, 0.0, -2.0],
+        [-1.3, 2.0, 2.0],
+        PanelKind::Plain,
+        [0.8, 0.02, 0.02],
+        [0.8, 0.02, 0.02],
+        0.0,
+    );
+    red.material.roughness = 1.0;
+    red.material.metallic = 0.0;
+    let mut receiver = Panel::new(
+        [0.0, 0.2, -1.0],
+        [0.05, 2.0, 1.0],
+        PanelKind::Plain,
+        [0.8, 0.8, 0.8],
+        [0.8, 0.8, 0.8],
+        0.0,
+    );
+    receiver.material.roughness = 1.0;
+    receiver.material.metallic = 0.0;
+    let options = RoomOptions {
+        fxaa: false,
+        gi_support: true,
+        gi_albedo: 0.6,
+        gi_threshold: 0.02,
+        metal_reflections: false,
+        field_gain: 1.0,
+        ..RoomOptions::default()
+    };
+    let authored = RoomScene {
+        residual: None,
+        observed: None,
+        camera,
+        room_min,
+        room_max,
+        lights: vec![light],
+        panels: vec![floor, red, receiver],
+        optics: None,
+        scatter: None,
+        local_scatter: None,
+        field_charts: Vec::new(),
+        options: options.clone(),
+        spheres: Vec::new(),
+        capsules: Vec::new(),
+        side_room: None,
+        portal: None,
+        sectors: vec![(room_min, room_max)],
+        portals: Vec::new(),
+        sky: None,
+        terrain: None,
+        page_snapshot: None,
+    };
+    let mut complex = FieldComplex::from_scene_sections(&authored, 16.0, 24, wall_dims)?;
+    complex.update(camera.position, camera.forward(), 64.0);
+    complex.flush();
+    let mut frame: LevelFrame = complex.prepare(camera.position);
+    frame.field.set_lights(&authored.lights, camera.position);
+    frame.field.support_section = None;
+    let observed = complex.observed_geometry_pages(&frame);
+    let mut room = authored;
+    room.observed = Some(observed);
+    room.field_charts = complex.field_charts.clone();
+    room.panels.clear();
+    room.spheres.clear();
+    room.capsules.clear();
+
+    let (device, queue) = headless_device()?;
+    let mut renderer = rheo_dzog_render::room::RoomRenderer::new(
+        &device,
+        &queue,
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        wall_dims,
+        [8, 8, 8],
+        [8, 8, 8],
+        [8, 8, 8],
+    )?;
+    let mut render = |renderer: &mut rheo_dzog_render::room::RoomRenderer,
+                      moment: bool|
+     -> Result<Vec<u8>, String> {
+        room.options.gi_moment = moment;
+        let mut rgba = Vec::new();
+        for _ in 0..320 {
+            renderer.update_with_frame(&queue, &room, &frame.field)?;
+            rgba = render_image(&device, &queue, renderer, &room, width, height)?;
+        }
+        Ok(rgba)
+    };
+    let off = render(&mut renderer, false)?;
+    let on = render(&mut renderer, true)?;
+    std::fs::create_dir_all("out").map_err(|error| format!("out dir: {error}"))?;
+    image::save_buffer(
+        "out/demo3d_moment_off.png",
+        &off,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+    image::save_buffer(
+        "out/demo3d_moment_on.png",
+        &on,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+
+    let excess = |rgba: &[u8], p: [f32; 2]| -> f32 {
+        let cx = p[0].round().clamp(2.0, width as f32 - 3.0) as u32;
+        let cy = p[1].round().clamp(2.0, height as f32 - 3.0) as u32;
+        let mut sum = 0.0;
+        for y in cy - 2..=cy + 2 {
+            for x in cx - 2..=cx + 2 {
+                let i = ((y * width + x) * 4) as usize;
+                sum += rgba[i] as f32 - (rgba[i + 1] as f32 + rgba[i + 2] as f32) * 0.5;
+            }
+        }
+        sum / 25.0
+    };
+    let sample = |camera: &rheo_dzog_render::room::RoomCamera, point: [f32; 3]| {
+        project_pixel(camera, point, width as f32, height as f32)
+    };
+    let receiver_points = [
+        [0.0, 0.7, -0.4],
+        [0.0, 0.9, 0.0],
+        [0.0, 1.1, 0.4],
+    ];
+    let floor_point = [-0.4, 0.02, 0.2];
+    let mut recv = (0.0f32, 0.0f32);
+    for point in receiver_points {
+        if let Some(p) = sample(&room.camera, point) {
+            recv.0 += excess(&off, p);
+            recv.1 += excess(&on, p);
+        }
+    }
+    recv.0 /= receiver_points.len() as f32;
+    recv.1 /= receiver_points.len() as f32;
+    let floor_off = sample(&room.camera, floor_point)
+        .map(|p| excess(&off, p))
+        .unwrap_or(0.0);
+    let floor_on = sample(&room.camera, floor_point)
+        .map(|p| excess(&on, p))
+        .unwrap_or(0.0);
+    let delta = recv.1 - recv.0;
+    let floor_delta = floor_on - floor_off;
+    let gate = delta > 0.5 && floor_delta.abs() <= 1.0;
+    println!(
+        "demo3d moment: receiver tint off {:.2} on {:.2} delta {delta:.2} | floor off {:.2} on {:.2} delta {floor_delta:.2} | gate directional {gate} png out/demo3d_moment_on.png",
+        recv.0, recv.1, floor_off, floor_on
+    );
+    if !gate {
+        return Err(format!(
+            "moment directional gate failed: receiver delta {delta:.2}, floor delta {floor_delta:.2}"
+        ));
     }
     Ok(())
 }

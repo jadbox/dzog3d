@@ -46,6 +46,7 @@ struct Camera {
     medium_min: vec4<f32>,    // xyz, step cell
     medium_max: vec4<f32>,    // xyz, present
     light_split: vec4<f32>,   // x, per-pixel key light limit; y, total
+    moment_params: vec4<f32>, // x, grade-1 moment enabled
 };
 
 struct ObservedTri {
@@ -314,6 +315,7 @@ struct HolonPlaneGpu {
     ap: vec4<f32>,            // aperture, transmission, pad, pad
 };
 
+@group(0) @binding(55) var gi_moment_tex: texture_3d<f32>;
 @group(0) @binding(50) var<storage, read> holon_cells: array<vec4<u32>>;
 @group(0) @binding(51) var<storage, read> holon_headers: array<HolonHeader>;
 @group(0) @binding(52) var<storage, read> holon_planes: array<HolonPlaneGpu>;
@@ -1410,7 +1412,32 @@ fn gi_global_at(p: vec3<f32>) -> vec3<f32> {
 fn gi_at_surface(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     let cell = (camera.room_max.xyz - camera.room_min.xyz)
         / max(camera.gi_dims.xyz, vec3<f32>(1.0));
-    return gi_at(p + n * cell * 1.5);
+    // The boundary flux and its moment are read at the same free-side point;
+    // the solid surface cell carries neither.
+    let q = p + n * cell * 1.5;
+    var field = gi_at(q);
+    // Grade-1 term: the moment points toward the brighter hemisphere. A
+    // surface facing it receives more of that tint; a perpendicular surface is
+    // unchanged. Off by default; dense cascade only.
+    if (camera.moment_params.x > 0.5) {
+        let dims = max(camera.gi_dims.xyz, vec3<f32>(1.0));
+        let uv = clamp(
+            (q - camera.room_min.xyz)
+                / max(camera.room_max.xyz - camera.room_min.xyz, vec3<f32>(1.0e-5)),
+            vec3<f32>(0.0),
+            vec3<f32>(1.0),
+        );
+        let c = min(vec3<u32>(uv * dims), vec3<u32>(dims) - vec3<u32>(1u));
+        let m = textureLoad(gi_moment_tex, c, 0);
+        let dir = m.rgb * 2.0 - 1.0;
+        let facing = clamp(dot(n, dir), -1.0, 1.0);
+        // Only the chromatic part is directional; the white base flux is
+        // already isotropic in the scalar field.
+        let lum = dot(field, vec3<f32>(0.2126, 0.7152, 0.0722));
+        let chroma = field - vec3<f32>(lum);
+        field += chroma * (0.5 * facing * m.a);
+    }
+    return field;
 }
 
 fn gi_at(p: vec3<f32>) -> vec3<f32> {

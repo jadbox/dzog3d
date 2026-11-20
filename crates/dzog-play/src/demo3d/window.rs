@@ -111,7 +111,10 @@ impl WindowState {
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("demo3d window"),
             required_features: wgpu::Features::empty(),
-            required_limits: wgpu::Limits::default(),
+            // Match headless: the one field binds every support its sections
+            // read at once. The downlevel default caps sampled textures and
+            // storage buffers below what the unified field needs.
+            required_limits: adapter.limits(),
             experimental_features: wgpu::ExperimentalFeatures::disabled(),
             memory_hints: wgpu::MemoryHints::Performance,
             trace: wgpu::Trace::Off,

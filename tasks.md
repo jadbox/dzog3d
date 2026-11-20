@@ -297,6 +297,13 @@ beat the simpler implementation on a measured metric.
    re-baselined (parity 0, base 0); the bot convergence A/B now warms 64
    frames after changing the pass count, because the surface flux makes the
    last pass visible.
+   **Grade-1 chromatic moment (dense, landed):** the dense cascade stores the
+   direction of the chromatic flux (RGB minus luminance) and its relative
+   magnitude per cell; `gi_at_surface` adds the chromatic part along that
+   direction (gain 0.5), leaving the white base flux isotropic. `--moment`
+   (white receiver facing a red wall, 12 W key): receiver tint **0.95 → 1.64
+   (Δ +0.69 LSB)**, perpendicular floor control **0.00**. Gate met. Dense path
+   only; the sparse/chart moment and the 2× field ratio remain open.
    **Static convergence skip + exact-ray gate (landed):** once the camera,
    lights, geometry, options, textures, and dynamic frame are unchanged for
    **256 updates**, the renderer stops re-uploading and re-solving; the resolve

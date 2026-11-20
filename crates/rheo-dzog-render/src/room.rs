@@ -1176,6 +1176,8 @@ pub struct RoomOptions {
     /// Refine the key light's field visibility with the exact ray only in the
     /// transition band. Off keeps the exact ray on every pixel.
     pub key_ray_refine: bool,
+    /// Store and apply the grade-1 radiance direction moment (dense path).
+    pub gi_moment: bool,
     /// Half-width of the field transition band that keeps the exact ray.
     pub key_refine_band: f32,
     /// The product's resident Field–Region Complex pack. The scene publishes
@@ -1222,6 +1224,7 @@ impl Default for RoomOptions {
             apertures: Vec::new(),
             pixel_lights: 16,
             key_ray_refine: false,
+            gi_moment: false,
             key_refine_band: 0.05,
             holon_pack: None,
             terrain_dust: true,
@@ -3815,6 +3818,8 @@ pub struct RoomRenderer {
     gi_storage: wgpu::Texture,
     gi_sample: wgpu::Texture,
     gi_direct_sample: wgpu::Texture,
+    gi_moment_storage: wgpu::Texture,
+    gi_moment_sample: wgpu::Texture,
     gi_albedo_tex: wgpu::Texture,
     gi_sparse: bool,
     gi_copy_dims: [usize; 3],
@@ -4506,6 +4511,14 @@ impl RoomRenderer {
                         ty: wgpu::BufferBindingType::Uniform,
                         has_dynamic_offset: false,
                         min_binding_size: None,
+                    },
+                ),
+                entry(
+                    55,
+                    wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D3,
+                        multisampled: false,
                     },
                 ),
             ],
@@ -5419,6 +5432,16 @@ impl RoomRenderer {
                     },
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 9,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::StorageTexture {
+                        access: wgpu::StorageTextureAccess::WriteOnly,
+                        format: wgpu::TextureFormat::Rgba8Unorm,
+                        view_dimension: wgpu::TextureViewDimension::D3,
+                    },
+                    count: None,
+                },
             ],
         });
         let gi_cascade_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -5647,7 +5670,7 @@ impl RoomRenderer {
         });
         let camera = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("dzog room camera"),
-            size: 752,
+            size: 768,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -5692,6 +5715,34 @@ impl RoomRenderer {
         });
         let gi_sample = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("dzog room gi sample"),
+            size: wgpu::Extent3d {
+                width: gi_tex_dims[0] as u32,
+                height: gi_tex_dims[1] as u32,
+                depth_or_array_layers: gi_tex_dims[2] as u32,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D3,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let gi_moment_storage = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("dzog room gi moment storage"),
+            size: wgpu::Extent3d {
+                width: gi_tex_dims[0] as u32,
+                height: gi_tex_dims[1] as u32,
+                depth_or_array_layers: gi_tex_dims[2] as u32,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D3,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let gi_moment_sample = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("dzog room gi moment sample"),
             size: wgpu::Extent3d {
                 width: gi_tex_dims[0] as u32,
                 height: gi_tex_dims[1] as u32,
@@ -6156,6 +6207,9 @@ impl RoomRenderer {
         let gi_view = gi_sample.create_view(&wgpu::TextureViewDescriptor::default());
         let gi_storage_view = gi_storage.create_view(&wgpu::TextureViewDescriptor::default());
         let gi_direct_view = gi_direct_sample.create_view(&wgpu::TextureViewDescriptor::default());
+        let gi_moment_view = gi_moment_sample.create_view(&wgpu::TextureViewDescriptor::default());
+        let gi_moment_storage_view =
+            gi_moment_storage.create_view(&wgpu::TextureViewDescriptor::default());
         let gi_albedo_view = gi_albedo_tex.create_view(&wgpu::TextureViewDescriptor::default());
         let gi_support_view = gi_support_mask.create_view(&wgpu::TextureViewDescriptor::default());
         let gi_aperture_view = gi_aperture.create_view(&wgpu::TextureViewDescriptor::default());
@@ -6255,6 +6309,10 @@ impl RoomRenderer {
                 wgpu::BindGroupEntry {
                     binding: 54,
                     resource: holons.params.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 55,
+                    resource: wgpu::BindingResource::TextureView(&gi_moment_view),
                 },
                 wgpu::BindGroupEntry {
                     binding: 0,
@@ -6873,6 +6931,10 @@ impl RoomRenderer {
                     binding: 8,
                     resource: wgpu::BindingResource::TextureView(&gi_aperture_view),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 9,
+                    resource: wgpu::BindingResource::TextureView(&gi_moment_storage_view),
+                },
             ],
         });
         let gi_sparse_cascade_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -6999,6 +7061,8 @@ impl RoomRenderer {
             gi_storage,
             gi_sample,
             gi_direct_sample,
+            gi_moment_storage,
+            gi_moment_sample,
             gi_albedo_tex,
             gi_sparse: sparse,
             gi_copy_dims: gi_tex_dims,
@@ -7743,6 +7807,7 @@ impl RoomRenderer {
         }
         mix(scene.options.pixel_lights as u64);
         mix(scene.options.key_ray_refine as u64);
+        mix(scene.options.gi_moment as u64);
         mix(scene.options.gi_support as u64);
         mix(scene.options.structural_shadows as u64);
         mix(scene.options.volumetric as u64);
@@ -10157,7 +10222,7 @@ impl RoomRenderer {
         let up = camera.up();
         let tan = (camera.fov_deg.to_radians() * 0.5).tan();
         let aspect = width as f32 / height as f32;
-        let mut bytes = [0u8; 752];
+        let mut bytes = [0u8; 768];
         write_vec4(
             &mut bytes[0..16],
             [
@@ -10367,6 +10432,15 @@ impl RoomRenderer {
                 self.active_light_count as f32,
                 if scene.options.key_ray_refine { 1.0 } else { 0.0 },
                 scene.options.key_refine_band.clamp(0.0, 0.5),
+            ],
+        );
+        write_vec4(
+            &mut bytes[752..768],
+            [
+                if scene.options.gi_moment { 1.0 } else { 0.0 },
+                0.0,
+                0.0,
+                0.0,
             ],
         );
         let (local_min, local_max, local_dims) = match &scene.local_scatter {
@@ -11109,6 +11183,12 @@ impl RoomRenderer {
                 pass.dispatch_workgroups(gi_groups[0], gi_groups[1], gi_groups[2]);
                 drop(pass);
                 copy_texture_3d(&mut encoder, &self.gi_storage, &self.gi_sample, gi_dims);
+                copy_texture_3d(
+                    &mut encoder,
+                    &self.gi_moment_storage,
+                    &self.gi_moment_sample,
+                    gi_dims,
+                );
             }
             if self.field_chart_count > 0 && scene.options.chart_gi && !self.chart_gi_valid {
                 let field_groups = [

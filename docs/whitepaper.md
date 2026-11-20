@@ -301,6 +301,15 @@ p95 is **11.80–12.34 ms** (update 0.06 + render 12.3); the one-time solve is
 ~16.5 ms for 256 frames. The refined path's 4954 px and exact-ray retirement
 remain V2.4 work.
 
+**Stored grade-1 chromatic moment.** The dense cascade stores the direction of
+the chromatic flux — each supported neighbour's direction weighted by the
+length of its chromatic radiance, normalized by the chromatic gather — with its
+relative magnitude. `gi_at_surface` adds the chromatic part of the field along
+that direction (gain 0.5); the white base flux stays isotropic, so a
+perpendicular boundary is unchanged. The white-receiver/red-wall probe measures
+**0.95 → 1.64 LSB (Δ +0.69)** with the floor control at **0.00**. Dense path
+only; the sparse/chart moment and the 2× ratio remain.
+
 **One source buffer, two resolves.** The per-pixel key loop is bounded at 16
 sources; every further source in the one light buffer is read only by
 `gi_direct_at`. That is the V2.3 split: the field carries emission, the exact
