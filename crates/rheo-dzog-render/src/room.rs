@@ -5112,23 +5112,21 @@ impl RoomRenderer {
                 compilation_options: Default::default(),
                 cache: None,
             });
+        // One GI update entry point per renderer mode; the unused dense/sparse
+        // variant is the same pipeline handle, not a second cold compile.
         let gi_pipeline = timed_compute(&device, &wgpu::ComputePipelineDescriptor {
-            label: Some("dzog room gi pipeline"),
+            label: Some(if sparse {
+                "dzog room sparse gi pipeline"
+            } else {
+                "dzog room gi pipeline"
+            }),
             layout: Some(&pipeline_layout),
             module: &module,
-            entry_point: Some("gi_update"),
+            entry_point: Some(if sparse { "gi_update_sparse" } else { "gi_update" }),
             compilation_options: Default::default(),
             cache: None,
         });
-        let gi_sparse_update_pipeline =
-            timed_compute(&device, &wgpu::ComputePipelineDescriptor {
-                label: Some("dzog room sparse gi pipeline"),
-                layout: Some(&pipeline_layout),
-                module: &module,
-                entry_point: Some("gi_update_sparse"),
-                compilation_options: Default::default(),
-                cache: None,
-            });
+        let gi_sparse_update_pipeline = gi_pipeline.clone();
         let gi_cascade_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("dzog room gi cascade layout"),
             entries: &[
@@ -5213,15 +5211,6 @@ impl RoomRenderer {
                 label: Some("dzog room gi cascade pipeline layout"),
                 bind_group_layouts: &[Some(&gi_cascade_layout)],
                 immediate_size: 0,
-            });
-        let gi_cascade_pipeline =
-            timed_compute(&device, &wgpu::ComputePipelineDescriptor {
-                label: Some("dzog room gi cascade pipeline"),
-                layout: Some(&gi_cascade_pipeline_layout),
-                module: &gi_cascade_module,
-                entry_point: Some("gi_cascade"),
-                compilation_options: Default::default(),
-                cache: None,
             });
         let gi_sparse_cascade_layout =
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -5325,15 +5314,30 @@ impl RoomRenderer {
                 bind_group_layouts: &[Some(&gi_sparse_cascade_layout)],
                 immediate_size: 0,
             });
-        let gi_sparse_cascade_pipeline =
+        // One cascade entry point per renderer mode, created after both
+        // layouts exist; the other field is the same handle.
+        let gi_cascade_pipeline =
             timed_compute(&device, &wgpu::ComputePipelineDescriptor {
-                label: Some("dzog room sparse gi cascade pipeline"),
-                layout: Some(&gi_sparse_cascade_pipeline_layout),
+                label: Some(if sparse {
+                    "dzog room sparse gi cascade pipeline"
+                } else {
+                    "dzog room gi cascade pipeline"
+                }),
+                layout: Some(if sparse {
+                    &gi_sparse_cascade_pipeline_layout
+                } else {
+                    &gi_cascade_pipeline_layout
+                }),
                 module: &gi_cascade_module,
-                entry_point: Some("gi_cascade_sparse"),
+                entry_point: Some(if sparse {
+                    "gi_cascade_sparse"
+                } else {
+                    "gi_cascade"
+                }),
                 compilation_options: Default::default(),
                 cache: None,
             });
+        let gi_sparse_cascade_pipeline = gi_cascade_pipeline.clone();
 
         let fxaa_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("dzog room fxaa layout"),

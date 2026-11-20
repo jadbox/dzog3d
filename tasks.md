@@ -45,8 +45,18 @@ beat the simpler implementation on a measured metric.
    Per-pipeline warm timing now logs under `DZOG_PIPELINE_TIME=1`: deferred
    **91 ms**, field-GI direct **18 ms**, field scatter **18 ms**, sparse GI
    **18 ms**, GI **17 ms**, scatter **16 ms**, local **14 ms**, field-GI
-   cascade **6 ms**; total warm **225 ms**. Open: transport/resolve split and
-   the cold ≥10× cut.
+   cascade **6 ms**; total warm **225 ms**. The product constructor now creates
+   **one** GI update and **one** cascade pipeline per mode (the dense/sparse
+   variants are one handle), removing two cold compiles.
+   **Cold-cache profile (landed):** cache reset, `demo3d --fixture`,
+   `DZOG_PIPELINE_TIME=1`: deferred **299 131.9 ms = 299.1 s** of **300 386 ms**
+   total (**99.6%**); every other pipeline is **9–226 ms** (scatter 146, local
+   138, field scatter 151, field GI direct 210, GI 216, sparse GI 226, cascade
+   9–34; visibility 7–19). Warm deferred **89–91 ms**, warm total **225 ms**.
+   The transport compute stages are not the cold cost. The ≤28 s gate therefore
+   requires a **deferred-fragment split** (visibility/transport/resolve) or the
+   V2.3 loop retirement; moving or deduping compute pipelines cannot reach it.
+   Open: that split and the cold ≥10× cut.
 
 2. **V2.1 — Two-sided Field–Region Complex — flat-wall gate measured; support sync open.**
    **Requires:** add `HolonRegion`/`HolonComplex` as the one sparse hierarchy
