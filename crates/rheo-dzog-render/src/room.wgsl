@@ -3968,7 +3968,10 @@ fn vs_observed_gbuffer(@builtin(vertex_index) index: u32) -> ObservedVaryings {
         );
     }
     var p = tri.p0.xyz;
-    var n = tri.normal.xyz;
+    // Corner 0 carries its own boundary normal; the face normal is only the
+    // fallback for a hard triangle. Using the face normal here while corners 1
+    // and 2 interpolate smoothed boundary normals shades a mixed field.
+    var n = tri.corner0.xyz;
     var lm_tex = tri.uv0;
     if (corner == 1u) {
         p = tri.p1.xyz;
@@ -4029,9 +4032,10 @@ fn visibility_owns(coord: vec2<u32>, depth: f32) -> bool {
     return abs(textureLoad(visibility_depth, vec2<i32>(coord), 0) - depth) < 1.0e-5;
 }
 
-/// A more specific section owns an exact tie. The implicit boundary carries a
-/// one-quantum bias so a coincident shell fragment cannot also claim the pixel.
-const SECTION_TIE_BIAS: f32 = 5.0e-5;
+/// An exact tie belongs to the section drawn first, which is the observed shell.
+/// The product trace also keeps the observed hit on a strict tie, so the
+/// prepass and the trace agree on which surface owns the pixel.
+const SECTION_TIE_BIAS: f32 = 0.0;
 
 fn window_depth(p: vec3<f32>) -> f32 {
     let rel = p - camera.position_time.xyz;

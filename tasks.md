@@ -66,13 +66,13 @@ partition is measured.
    remaining 6.35 ms is the exact direct ray, and the support-grid skip is not
    yet measured.
 4. **E1 — deferred visibility + field resolve — open (image near-parity).**
-   The deferred path is **19.68 ms** vs merged **29.48 ms**. Against the merged
-   frame it differs in **0.47 %** of pixels by >12/255 (mean |diff| 0.20). The
-   residual is the glass ball's rim and interior pattern (**2.44 %** of its
-   box), the mirror ball (**4.81 %**), and thin seams where a capsule meets the
-   shell. Room, walls, floor and poster rings match. Fixture parity 0,
-   `prov mismatch 0`. The product stays merged until the residual is closed;
-   the combined p95 is **29.48 ms**, over **≤16.7 ms**. Report
+   The deferred path is **20–22 ms** vs merged **30 ms**. Against the merged
+   frame it differs in **0.18 %** of pixels by >12/255 (mean |diff| 0.12). The
+   mirror ball is **exact**; the glass ball is **0.65 %** of its box; the
+   residual is a thin sliver at the tripod apex where a synthetic-material
+   surface shades differently (**3.58 %** of the strut box). Room, walls, floor,
+   posters and lamp match. Fixture parity 0, `prov mismatch 0`. The product
+   stays merged; the combined p95 is **~30 ms**, over **≤16.7 ms**. Report
    `out/demo3d_e1.txt`, `out/demo3d_e1_merged.png`,
    `out/demo3d_e1_deferred.png`.
 5. **E1.1 — base-shade partition — landed (before E1.2).** Base-shade
@@ -116,11 +116,15 @@ partition is measured.
    the tie. The rule is now: **implicit sections own visibility in the prepass
    but leave the cell invalid, so the one trace shades them** (they are ~1 % of
    pixels). That took the image diff from **1.25 % → 0.47 %** (mean 0.52 →
-   0.20) and the tripod box from 19.3 % → 3.6 %. Deferred **19.68 ms** vs
-   merged **29.48 ms**. Residual: glass ball rim/interior (**2.44 %** of its
-   box), mirror ball (**4.81 %**), capsule/shell seams. Fixture parity **0 px**,
-   `--bot` **prov mismatch 0**. Next: close the glass residual. Gate: image
-   parity + combined **≤16.7**; no regression.
+   0.20). The glass residual then traced to the observed raster itself: corner 0
+   of a smoothed triangle interpolated the **face** normal while corners 1–2
+   used their boundary normals, so the raster normal blended the wrong field.
+   Using `corner0.xyz` (face normal only when `corner0.w == 0`) took the diff to
+   **0.18 %** (mean 0.12), the ball box to **0.65 %** and the mirror ball to
+   **0.00 %**. Deferred **20–22 ms** vs merged **30 ms**. Residual: a thin apex
+   sliver where a synthetic-material surface shades differently (**3.58 %** of
+   the strut box). Fixture parity **0 px**, `--bot` **prov mismatch 0**.
+   Gate: image parity + combined **≤16.7**; no regression.
 10. **Sustained fire — open.** Per-piece validity, stable slots and the
    content-addressed generation landed. Gate: 1080p over 1/2/4/8 shots with no
    monotonic p95 growth and **≤16.7 ms** without resolution downscaling.
