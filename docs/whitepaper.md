@@ -526,9 +526,16 @@ temporal field). The product `Scene` base support is now derived from the one co
 `HolonComplex::stamp_shell` stamps the wood and brick shell triangles and the
 floor into the complex, and `project_support` writes the `FieldSupport`. The
 bot image is **0 px / peak 0** against the old scene-built support, `prov
-mismatch 0`, and `--support`/`--debris` pass. Dynamic fracture deltas still
-update the `FieldSupport` directly; feeding them through the complex and
-keeping the pack resident for the renderer remain V2.1 work.
+mismatch 0`, and `--support`/`--debris` pass. The Scene also keeps the resident
+`HolonComplex` and a cached `Arc<HolonPack>` in `RoomOptions`; the renderer
+uploads only the tables when the pack changes, with the support already
+projected and the plane-wedge AO gated by a 2+ plane region. A brick release
+clears the complex and rebuilds the pack only on a real cell removal; the
+physics support delta is mirrored. The product complex is **12 272 regions**
+(32 768/65 536/192³ table); `--support` **11.41 ms**, `--debris`
+**10.63/9.46/9.81/10.39 ms**, stress **15.07 ms**, warm **204–217 ms**. Fully
+deriving the support delta from the complex, and unifying portals/optics/
+scatter, remain V2.1 work.
 
 **V2.2 stair-step cause and the contact-AO slice.** The visible 0.083 m
 stair-step in the GI clip is the binary coarse support cell, not a leak. A

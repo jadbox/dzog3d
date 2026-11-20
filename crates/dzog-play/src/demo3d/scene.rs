@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use rheo_dzog::FieldFrame;
 use rheo_dzog::gi::flicker;
-use rheo_dzog::holon::{HolonComplex, HolonPlane, HolonRegion, HolonSupport};
+use rheo_dzog::holon::{HolonComplex, HolonPack, HolonPlane, HolonRegion, HolonSupport};
 use rheo_dzog::material::{MaterialDamage, MaterialSection};
 use rheo_dzog::optics::{OpticalField, WAVE_AXIS};
 use rheo_dzog::projectile::{CoherentMode, ContactTarget, ProjectileSection};
@@ -170,6 +170,10 @@ pub struct Scene {
     pub sky: Sky,
     pub terrain: Terrain,
     pub complex: Option<FieldComplex>,
+    /// The resident product Field–Region Complex and its cached pack. The
+    /// support and the renderer's plane tables are projections of this record.
+    pub holons: Option<HolonComplex>,
+    pub holon_pack: Option<std::sync::Arc<HolonPack>>,
     pub views: Option<ViewSet>,
     pub outdoor_open: bool,
     stale_door: bool,
@@ -718,6 +722,8 @@ impl Scene {
             },
             sky: outdoor_sky(),
             terrain: outdoor_terrain(),
+            holons: Some(complex),
+            holon_pack: Some(std::sync::Arc::new(pack)),
             complex: None,
             views: None,
             outdoor_open: true,
@@ -964,6 +970,13 @@ impl Scene {
         // The cut span leaves the support: its former wall cells are free, and
         // it falls into the room, not through its own plane.
         for component in &released {
+            if let Some(holons) = &mut self.holons {
+                // The released component is re-offered on later steps; only a
+                // real cell removal changes the resident pack.
+                if holons.clear_shell_component(&self.brick, component) > 0 {
+                    self.holon_pack = Some(std::sync::Arc::new(holons.pack()));
+                }
+            }
             self.projections
                 .support
                 .clear_shell_component(&self.brick, component);
@@ -1804,7 +1817,8 @@ impl Scene {
     pub fn prepare_room(
         &mut self,
     ) -> Result<(RoomScene, rheo_dzog_render::level::LevelFrame), String> {
-        let authored = self.room_scene();
+        let mut authored = self.room_scene();
+        authored.options.holon_pack = self.holon_pack.clone();
         let dynamic_capsules = self.dynamic_capsules();
         // A cut removes an authored panel; the observed support is a projection
         // of that set, so the one complex is rebuilt when its cardinality

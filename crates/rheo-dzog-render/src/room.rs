@@ -1170,6 +1170,10 @@ pub struct RoomOptions {
     /// support; this is its cell-resolution projection for the GI probes. It
     /// is not a sector portal and does not change the observed room.
     pub apertures: Vec<([f32; 3], [f32; 3])>,
+    /// The product's resident Field–Region Complex pack. The scene publishes
+    /// the same pack it projected its support from; the renderer keeps the
+    /// tables for the plane/AO queries without enabling the direct DDA.
+    pub holon_pack: Option<std::sync::Arc<rheo_dzog::holon::HolonPack>>,
     /// Project the terrain height form onto the terrain albedo: dust settles
     /// in the concave cells. Off for the A/B; the form is not a pass.
     pub terrain_dust: bool,
@@ -1208,6 +1212,7 @@ impl Default for RoomOptions {
             chart_bounces: 0,
             chart_gi_page_only: false,
             apertures: Vec::new(),
+            holon_pack: None,
             terrain_dust: true,
             exposure: 0.75,
             surface_relief: true,
@@ -3780,6 +3785,7 @@ pub struct RoomRenderer {
     shadow_dispatched: u64,
     /// The v2 sparse Field–Region Complex, when a caller uploads one.
     holons: HolonTable,
+    holons_source: Option<std::sync::Arc<rheo_dzog::holon::HolonPack>>,
     /// The scene's coarse support before the holon projection. A holon upload
     /// reprojects this base; it never accumulates a second support.
     base_support: Vec<u8>,
@@ -6962,6 +6968,7 @@ impl RoomRenderer {
             shadow_hash: 0,
             shadow_dispatched: 0,
             holons,
+            holons_source: None,
             base_support: Vec::new(),
             base_aperture: Vec::new(),
             base_room: ([0.0; 3], [0.0; 3]),
@@ -7712,6 +7719,16 @@ impl RoomRenderer {
             }
             _ => scene,
         };
+        if let Some(pack) = scene.options.holon_pack.as_ref() {
+            let changed = match self.holons_source.as_ref() {
+                Some(previous) => !std::sync::Arc::ptr_eq(previous, pack),
+                None => true,
+            };
+            if changed {
+                self.holons.upload_tables_only(queue, pack)?;
+                self.holons_source = Some(std::sync::Arc::clone(pack));
+            }
+        }
         let overflow = scene.observed.as_ref().is_some_and(|observed| {
             observed.triangles.len() > self.observed_tri_cap
                 || observed.nodes.len() > self.observed_node_cap
@@ -8400,14 +8417,16 @@ impl RoomRenderer {
         self.base_support = support_bytes.clone();
         self.base_aperture = support_aperture.clone();
         self.base_room = (scene.room_min, scene.room_max);
-        if let Some(pack) = self.holons.pack.as_ref() {
-            self.holon_support_cells = pack.project_support(
-                self.gi_dims,
-                scene.room_min,
-                scene.room_max,
-                &mut support_bytes,
-                &mut support_aperture,
-            )?;
+        if !self.holons.support_projected {
+            if let Some(pack) = self.holons.pack.as_ref() {
+                self.holon_support_cells = pack.project_support(
+                    self.gi_dims,
+                    scene.room_min,
+                    scene.room_max,
+                    &mut support_bytes,
+                    &mut support_aperture,
+                )?;
+            }
         }
         self.gi_support_counts = support_counts;
         let (brick_table, brick_stats) = if let Some(frame) = frame {
@@ -9741,6 +9760,7 @@ impl RoomRenderer {
     /// Project the one complex into the coarse GI support. This is one of the
     /// complex's lawful projections; it does not enable the direct DDA.
     fn project_holon_support(&mut self, queue: &wgpu::Queue) -> Result<(), String> {
+        self.holons.support_projected = false;
         if self.base_support.is_empty() {
             return Ok(());
         }

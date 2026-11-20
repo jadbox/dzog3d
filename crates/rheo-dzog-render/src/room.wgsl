@@ -1852,7 +1852,7 @@ fn holon_transmission(origin: vec3<f32>, dir: vec3<f32>, sealed: bool) -> f32 {
 /// wedge; two or more planes darken the contact field by the wedge angle.
 fn holon_wedge_ao(p: vec3<f32>) -> f32 {
     let dims = holon_params.dims_counts.xyz;
-    if (dims.x == 0u) {
+    if (dims.x == 0u || holon_params.gi.y == 0u) {
         return 0.0;
     }
     let base = holon_params.origin_cell.xyz;
@@ -4437,6 +4437,46 @@ fn primary_ray(frag: vec4<f32>) -> PrimaryRay {
     return PrimaryRay(ro, dir, hit);
 }
 
+/// The mask's cheaper ray: observed surfaces and glass/metal spheres only.
+/// Implicit sections are opaque and remain the primary's; tracing them in the
+/// mask duplicates the deferred hit for every dynamic fragment.
+fn mask_ray(frag: vec4<f32>) -> Hit {
+    let res = camera.resolution.xy;
+    let ndc = vec2<f32>(frag.x / res.x * 2.0 - 1.0, 1.0 - frag.y / res.y * 2.0);
+    let dir = normalize(
+        camera.forward_tan.xyz
+            + camera.right_aspect.xyz * (ndc.x * camera.right_aspect.w * camera.forward_tan.w)
+            + camera.up_pad.xyz * (ndc.y * camera.forward_tan.w),
+    );
+    let ro = camera.position_time.xyz;
+    let id = read_visibility(vec2<u32>(frag.xy));
+    var hit = empty_hit(1.0e4);
+    if (id != 0u) {
+        observed_intersect(&hit, observed_tris[id - 1u], ro, dir);
+        return hit;
+    }
+    let glass = trace_glass(ro, dir, hit.t);
+    if (glass.valid && glass.t < hit.t) {
+        hit = glass;
+    }
+    let instance_count = min(section_table.count, 32u);
+    for (var i = 0u; i < instance_count; i = i + 1u) {
+        let instance = section_table.instances[i];
+        if (instance.template_index >= section_table.template_count) {
+            continue;
+        }
+        let section = section_table.templates[instance.template_index];
+        if (section.kind == 1u
+            && (section.flags & SECTION_PRIMITIVE_MASK) == SECTION_PRIMITIVE_SPHERE) {
+            let candidate = trace_sphere(ro, dir, hit.t, instance.base, instance.count);
+            if (candidate.valid && candidate.t < hit.t) {
+                hit = candidate;
+            }
+        }
+    }
+    return hit;
+}
+
 /// A pixel whose boundary needs the secondary bounce (glass or metal). The
 /// mask prepass writes the depth gate; the primary and secondary test it.
 fn needs_secondary(hit: Hit) -> bool {
@@ -4493,9 +4533,9 @@ fn fs_deferred(@builtin(position) frag: vec4<f32>) -> FsOut {
 
 @fragment
 fn fs_secondary_mask(@builtin(position) frag: vec4<f32>) -> MaskOut {
-    let ray = primary_ray(frag);
+    let hit = mask_ray(frag);
     var out: MaskOut;
-    out.depth = select(1.0, 0.5, needs_secondary(ray.hit));
+    out.depth = select(1.0, 0.5, needs_secondary(hit));
     return out;
 }
 

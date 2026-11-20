@@ -68,9 +68,9 @@ impl HolonBuffer {
 /// Fixed-capacity GPU table used by the product renderer. The bind group is
 /// created once; an upload rewrites the arrays and the params. A region is
 /// addressed by the dense cell index: 0 empty, `header + 1` otherwise.
-pub const MAX_HOLON_REGIONS: usize = 4096;
-pub const MAX_HOLON_PLANES: usize = 16384;
-pub const MAX_HOLON_DIMS: usize = 64;
+pub const MAX_HOLON_REGIONS: usize = 32768;
+pub const MAX_HOLON_PLANES: usize = 65536;
+pub const MAX_HOLON_DIMS: usize = 192;
 
 pub struct HolonTable {
     pub cells: wgpu::Buffer,
@@ -86,6 +86,9 @@ pub struct HolonTable {
     pub pack: Option<rheo_dzog::holon::HolonPack>,
     /// Bumped on every upload; the resolve pass uses it to dirty the GI bricks.
     pub generation: u64,
+    /// The support was already projected by the scene's complex; the renderer
+    /// must not re-project it per frame.
+    pub support_projected: bool,
 }
 
 impl HolonTable {
@@ -138,6 +141,7 @@ impl HolonTable {
             used_bytes: 0,
             pack: None,
             generation: 0,
+            support_projected: false,
         }
     }
 
@@ -189,6 +193,13 @@ impl HolonTable {
         params[28..32].copy_from_slice(&pack.region_count.to_le_bytes());
         // The GI visibility is active only when a boundary set is resident.
         params[32..36].copy_from_slice(&u32::from(pack.region_count > 0).to_le_bytes());
+        // The plane-wedge AO is active only when the pack carries a 2+ plane
+        // region. A one-plane shell/floor pack must not pay the 3x3x3 query.
+        let wedges = pack
+            .headers
+            .chunks_exact(HOLON_HEADER_BYTES)
+            .any(|header| u32::from_le_bytes(header[32..36].try_into().unwrap()) >= 2);
+        params[36..40].copy_from_slice(&u32::from(wedges).to_le_bytes());
         queue.write_buffer(&self.params, 0, &params);
         self.region_count = pack.region_count;
         self.plane_count = pack.plane_count;
@@ -284,5 +295,22 @@ mod tests {
             (HOLON_CELL_BYTES + HOLON_HEADER_BYTES + HOLON_PLANE_BYTES) as u64
                 + 8 * 8 * 8 * 4
         );
+    }
+}
+
+impl HolonTable {
+    /// Publish the tables for the AO/plane queries but keep the direct DDA and
+    /// the GI visibility off. The scene's support is already the complex
+    /// projection, so the support is not reprojected.
+    pub fn upload_tables_only(
+        &mut self,
+        queue: &wgpu::Queue,
+        pack: &rheo_dzog::holon::HolonPack,
+    ) -> Result<(), String> {
+        self.upload(queue, pack)?;
+        queue.write_buffer(&self.params, 28, &0u32.to_le_bytes());
+        queue.write_buffer(&self.params, 32, &0u32.to_le_bytes());
+        self.support_projected = true;
+        Ok(())
     }
 }

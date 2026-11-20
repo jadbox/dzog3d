@@ -114,7 +114,7 @@ beat the simpler implementation on a measured metric.
    pass (Stage B); the cold gate itself is met. Open: the modular file split
    and the secondary pass.
 
-2. **V2.1 — Two-sided Field–Region Complex — flat-wall gate measured; support sync open.**
+2. **V2.1 — Two-sided Field–Region Complex — flat-wall and resident-pack gates measured; support deltas/portals open.**
    **Requires:** add `HolonRegion`/`HolonComplex` as the one sparse hierarchy
    (leaf clusters reference the existing exact observed/dynamic geometry; 2D is
    `d_z = 0`); a two-sided `[A, B]` aperture/transmission record; unify the
@@ -198,11 +198,20 @@ beat the simpler implementation on a measured metric.
    floor is a boundary region; `project_support` writes the product
    `FieldSupport`. The bot image is **0 px / peak 0** against the old
    scene-built support, `prov mismatch 0`, and `--support`/`--debris` pass all
-   gates. Dynamic fracture deltas still update the `FieldSupport` directly;
-   feeding them through the complex and keeping the pack resident for the
-   renderer remain V2.1 work. The coarse GI field still leaves a **0.083 m
-   stair-step** at the shadow boundary (visible in `out/308`); that is the V2.2
-   directional-visibility/contact problem, not a leak.
+   gates.
+   **Resident pack + dynamic delta (landed):** the Scene keeps the product
+   `HolonComplex` and a cached `Arc<HolonPack>` in `RoomOptions`; the renderer
+   uploads only the tables when the Arc changes, with the support already
+   projected (direct DDA/GI off; the plane-wedge AO active only when the pack
+   carries a 2+ plane region). The brick release clears the complex and rebuilds
+   the pack only on a real cell removal; the support's physics delta is mirrored.
+   The product complex is **12 272 regions**; the table holds 32 768 regions,
+   65 536 planes, 192³ index. `--support` p95 **11.41 ms**; `--debris`
+   **10.63 / 9.46 / 9.81 / 10.39 ms**, all gates; stress **15.07 ms**; warm
+   **204–217 ms**; fixture parity 0; bot image diff 0. Still open: the support
+   delta fully derived from the complex (the physics mirror), and
+   portals/optics/scatter unification. The coarse GI field still leaves a
+   **0.083 m stair-step** at the shadow boundary; that is V2.2.
 
 3. **V2.2 — Coarse plane set, corners, and contact AO — open.**
    **Requires:** at levels ≥1 store a dominant plane **plus a 2–4 plane set**

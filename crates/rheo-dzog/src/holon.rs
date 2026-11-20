@@ -206,7 +206,7 @@ pub enum HolonResidency {
 /// One packed upload record set. The cell table says where; the header says what;
 /// the plane table carries the 2–4 plane set. The renderer uploads the three
 /// arrays into one buffer group; the future resolve pass indexes them.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct HolonPack {
     pub cells: Vec<u8>,
     pub headers: Vec<u8>,
@@ -275,6 +275,52 @@ impl HolonComplex {
         self.regions.insert(cell, region);
         self.residency.insert(cell, HolonResidency::Active);
         Ok(self.regions.len())
+    }
+
+    /// Clear a shell component's cells from the complex. The renderer's
+    /// resident pack follows the same delta as the physics support; the shell
+    /// is the source, not a second geometry record.
+    pub fn clear_shell_component(
+        &mut self,
+        shell: &crate::shell::Shell,
+        component: &[usize],
+    ) -> usize {
+        let radius = (shell.thickness * 0.5).max(self.support.cell * 0.55);
+        let cell = self.support.cell.max(1.0e-4);
+        let origin = self.support.origin;
+        let dims = self.support.dims;
+        let mut cleared = 0usize;
+        for &sample in component {
+            let point = shell.positions[sample];
+            let low = [
+                (((point[0] - radius - origin[0]) / cell).floor() as i32).max(0) as usize,
+                (((point[1] - radius - origin[1]) / cell).floor() as i32).max(0) as usize,
+                (((point[2] - radius - origin[2]) / cell).floor() as i32).max(0) as usize,
+            ];
+            let high = [
+                (((point[0] + radius - origin[0]) / cell).floor() as i32)
+                    .min(dims[0] as i32 - 1)
+                    .max(0) as usize,
+                (((point[1] + radius - origin[1]) / cell).floor() as i32)
+                    .min(dims[1] as i32 - 1)
+                    .max(0) as usize,
+                (((point[2] + radius - origin[2]) / cell).floor() as i32)
+                    .min(dims[2] as i32 - 1)
+                    .max(0) as usize,
+            ];
+            for z in low[2]..=high[2] {
+                for y in low[1]..=high[1] {
+                    for x in low[0]..=high[0] {
+                        let key = [x as i32, y as i32, z as i32];
+                        if self.regions.remove(&key).is_some() {
+                            cleared += 1;
+                        }
+                        self.residency.remove(&key);
+                    }
+                }
+            }
+        }
+        cleared
     }
 
     /// Stamp a shell's surface triangles into the complex at the support
