@@ -60,6 +60,34 @@ pub fn new_renderer(
 
 /// The debug renderer: one extra pipeline, built only when a diagnostic needs
 /// it. Product renderers keep the smaller cold set.
+/// The e1/partition renderer: merged, base, trace, raster and deferred.
+pub fn new_renderer_full(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    gi_dims: [usize; 3],
+    optics_dims: [usize; 3],
+    scatter_dims: [usize; 3],
+    local_dims: [usize; 3],
+) -> Result<RoomRenderer, String> {
+    let started = std::time::Instant::now();
+    let renderer = RoomRenderer::new_sparse_full(
+        device,
+        queue,
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        gi_dims,
+        optics_dims,
+        scatter_dims,
+        local_dims,
+    )?;
+    if std::env::var("DZOG_PIPELINE_TIME").is_ok() {
+        eprintln!(
+            "full pipelines: {:.1} ms",
+            started.elapsed().as_secs_f64() * 1000.0
+        );
+    }
+    Ok(renderer)
+}
+
 pub fn new_renderer_debug(
     device: &wgpu::Device,
     queue: &wgpu::Queue,

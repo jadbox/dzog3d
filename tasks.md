@@ -804,7 +804,11 @@ models**. Land order: V1, V2, V3, then V4–V8.
    G-buffer debug pipeline; product renderers skip that cold compile.
 3. **The observed-shell visibility is its own module** (`room_observed.wgsl`).
    A material change no longer invalidates the visibility pipeline.
-   `DZOG_PIPELINE_TIME=1` logs pipeline creation.
+4. **Diagnostics are opt-in.** `new_sparse` builds the deferred product only;
+   `new_sparse_full` adds merged/base/trace/raster for `--e1` and
+   `partition_measure`. Cold product **283.6 s** vs **412.7 s** full;
+   diagnostics add **104.3 s** once. Warm product **194–212 ms**, full
+   **325–374 ms**. `DZOG_PIPELINE_TIME=1` logs pipeline creation.
 
 **Measured and verified.** Cold pipeline creation after a driver-cache reset
 **412.7 s** once; subsequent renderers **0.36–0.38 s** (the driver cache hits).
@@ -812,8 +816,9 @@ The earlier >30 min readings were a stale demo binary panicking on an invalid
 split module, with the panic hidden by a grep filter — not a wedged driver. The
 observed module now contains only `Camera`, `ObservedTri`, the two bindings, and
 the visibility entry points. Gates: fixture parity **0 px**, `--stress 8` worst
-**15.83 ms**, `prov mismatch 0`, **267 + 174 tests**, `--e1` residual **0 px**,
-deferred **15.46–15.61 ms**. The 1.5 GB driver cache backup at
+**15.94 ms**, `prov mismatch 0`, **267 + 174 tests**, `--e1` residual **0 px**,
+deferred **15.40 ms**. The renderer test suite is still a cold **378.8 s** when
+it builds the dense/full set; the product demo path is the 283.6 s set above. The 1.5 GB driver cache backup at
 `/mnt/storage/opencode/nvidia-glcache-backup-20261120` can be deleted.
 
 ## Rules

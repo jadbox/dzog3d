@@ -23,8 +23,8 @@ use rheo_dzog_render::room::{
 };
 use self::scene::{GI_DIMS, LOCAL_SCATTER_DIMS, ROOM_MAX, ROOM_MIN, SCATTER_DIMS, Scene};
 use crate::render::{
-    headless_device, new_renderer, new_renderer_debug, optical_difference, page_pixel_counts,
-    read_provenance, render_frame, render_image, FrameTarget,
+    headless_device, new_renderer, new_renderer_debug, new_renderer_full, optical_difference,
+    page_pixel_counts, read_provenance, render_frame, render_image, FrameTarget,
 };
 
 pub fn main() -> ExitCode {
@@ -2059,7 +2059,7 @@ fn run_e1() -> Result<(), String> {
         false,
         false,
     )?;
-    let mut raster_renderer = new_renderer(
+    let mut raster_renderer = new_renderer_full(
         &device,
         &queue,
         GI_DIMS,
@@ -2084,7 +2084,7 @@ fn run_e1() -> Result<(), String> {
 
     // Save the base/visibility image once for inspection; it is not a product
     // frame (no field resolve), only the split diagnostic.
-    let mut base_renderer = new_renderer(
+    let mut base_renderer = new_renderer_full(
         &device,
         &queue,
         GI_DIMS,
@@ -2121,7 +2121,7 @@ fn run_e1() -> Result<(), String> {
     )
     .map_err(|error| format!("base png: {error}"))?;
 
-    let mut merged_renderer = new_renderer(
+    let mut merged_renderer = new_renderer_full(
         &device,
         &queue,
         GI_DIMS,
@@ -2396,7 +2396,7 @@ fn partition_measure(
     trace_only: bool,
     deferred: bool,
 ) -> Result<f64, String> {
-    let mut renderer = new_renderer(
+    let mut renderer = new_renderer_full(
         device,
         queue,
         GI_DIMS,

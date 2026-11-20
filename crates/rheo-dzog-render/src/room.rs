@@ -3547,10 +3547,10 @@ impl RoomScene {
 }
 
 pub struct RoomRenderer {
-    pipeline: wgpu::RenderPipeline,
-    base_pipeline: wgpu::RenderPipeline,
-    trace_pipeline: wgpu::RenderPipeline,
-    raster_pipeline: wgpu::RenderPipeline,
+    pipeline: Option<wgpu::RenderPipeline>,
+    base_pipeline: Option<wgpu::RenderPipeline>,
+    trace_pipeline: Option<wgpu::RenderPipeline>,
+    raster_pipeline: Option<wgpu::RenderPipeline>,
     gbuffer_pipeline: wgpu::RenderPipeline,
     capsule_depth_pipeline: wgpu::RenderPipeline,
     sphere_depth_pipeline: wgpu::RenderPipeline,
@@ -3791,6 +3791,7 @@ impl RoomRenderer {
             local_dims,
             false,
             false,
+            true,
         )
     }
 
@@ -3812,6 +3813,7 @@ impl RoomRenderer {
             scatter_dims,
             local_dims,
             true,
+            false,
             false,
         )
     }
@@ -3838,6 +3840,33 @@ impl RoomRenderer {
             local_dims,
             true,
             true,
+            false,
+        )
+    }
+
+    /// A renderer with the merged/base/trace/raster diagnostics. The product
+    /// deferred path does not build them; `--e1` does.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_sparse_full(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        format: wgpu::TextureFormat,
+        gi_dims: [usize; 3],
+        optics_dims: [usize; 3],
+        scatter_dims: [usize; 3],
+        local_dims: [usize; 3],
+    ) -> Result<Self, String> {
+        Self::new_with_gi(
+            device,
+            queue,
+            format,
+            gi_dims,
+            optics_dims,
+            scatter_dims,
+            local_dims,
+            true,
+            false,
+            true,
         )
     }
 
@@ -3852,6 +3881,7 @@ impl RoomRenderer {
         local_dims: [usize; 3],
         sparse: bool,
         debug_pipelines: bool,
+        diagnostic_pipelines: bool,
     ) -> Result<Self, String> {
         if gi_dims.contains(&0) || gi_dims.iter().any(|size| *size > 64) {
             return Err("GI dims must be in 1..=64".into());
@@ -4595,7 +4625,8 @@ impl RoomRenderer {
             bind_group_layouts: &[Some(&layout), Some(&extra_layout), Some(&gbuffer_layout)],
             immediate_size: 0,
         });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let pipeline = if diagnostic_pipelines {
+            Some(device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("dzog room pipeline"),
             layout: Some(&room_pipeline_layout),
             vertex: wgpu::VertexState {
@@ -4626,9 +4657,13 @@ impl RoomRenderer {
             }),
             multiview_mask: None,
             cache: None,
-        });
+        }))
+        } else {
+            None
+        };
 
-        let base_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let base_pipeline = if diagnostic_pipelines {
+            Some(device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("dzog room base pipeline"),
             layout: Some(&room_pipeline_layout),
             vertex: wgpu::VertexState {
@@ -4659,9 +4694,13 @@ impl RoomRenderer {
             }),
             multiview_mask: None,
             cache: None,
-        });
+        }))
+        } else {
+            None
+        };
 
-        let trace_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let trace_pipeline = if diagnostic_pipelines {
+            Some(device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("dzog room trace pipeline"),
             layout: Some(&room_pipeline_layout),
             vertex: wgpu::VertexState {
@@ -4692,9 +4731,13 @@ impl RoomRenderer {
             }),
             multiview_mask: None,
             cache: None,
-        });
+        }))
+        } else {
+            None
+        };
 
-        let raster_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let raster_pipeline = if diagnostic_pipelines {
+            Some(device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("dzog room raster probe pipeline"),
             layout: Some(&room_pipeline_layout),
             vertex: wgpu::VertexState {
@@ -4724,7 +4767,10 @@ impl RoomRenderer {
             }),
             multiview_mask: None,
             cache: None,
-        });
+        }))
+        } else {
+            None
+        };
 
         let gbuffer_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("dzog room gbuffer pipeline"),
@@ -9330,7 +9376,11 @@ impl RoomRenderer {
                     timestamp_writes: None,
                     occlusion_query_set: None,
                 });
-                pass.set_pipeline(&self.raster_pipeline);
+                pass.set_pipeline(
+                    self.raster_pipeline
+                        .as_ref()
+                        .expect("raster pipeline not built by this renderer"),
+                );
                 pass.set_bind_group(0, &self.bind_group, &[]);
                 pass.set_bind_group(1, &self.extra_bind, &[]);
                 pass.draw(0..(self.observed_triangles as u32 * 3), 0..1);
@@ -10585,11 +10635,17 @@ impl RoomRenderer {
             } else if self.deferred {
                 &self.deferred_pipeline
             } else if self.trace_only {
-                &self.trace_pipeline
+                self.trace_pipeline
+                    .as_ref()
+                    .expect("trace pipeline not built by this renderer")
             } else if self.base_only {
-                &self.base_pipeline
+                self.base_pipeline
+                    .as_ref()
+                    .expect("base pipeline not built by this renderer")
             } else {
-                &self.pipeline
+                self.pipeline
+                    .as_ref()
+                    .expect("merged pipeline not built by this renderer")
             });
             pass.set_bind_group(0, &self.bind_group, &[]);
             pass.set_bind_group(1, &self.extra_bind, &[]);
