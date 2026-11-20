@@ -44,7 +44,7 @@ beat the simpler implementation on a measured metric.
    `f95edcc`); product cold **283.6 s**, full **412.7 s**, warm **194–212 ms**.
    Open: transport/resolve split.
 
-2. **V2.1 — Two-sided Field–Region Complex — open.**
+2. **V2.1 — Two-sided Field–Region Complex — schema landed; renderer integration open.**
    **Requires:** add `HolonRegion`/`HolonComplex` as the one sparse hierarchy
    (leaf clusters reference the existing exact observed/dynamic geometry; 2D is
    `d_z = 0`); a two-sided `[A, B]` aperture/transmission record; unify the
@@ -56,6 +56,13 @@ beat the simpler implementation on a measured metric.
    the leaf authority; do not replace it for parity.
    **Falsifier:** any manual geometry/lighting sync hook, second acceleration
    structure, or room-id transport branch.
+   **Schema foundation (landed):** `rheo-dzog/src/holon.rs` defines the bounded
+   `HolonPlane` set (2–4), `HolonRegion` with two-sided transmission, the 2D
+   `d_z = 0` `HolonSupport`, one `HolonComplex` clock, and the `Stratum`
+   transport/form/provenance contract. Five tests: opaque thin wall blocks both
+   sides, a corner keeps two independent planes, the plane set is not silently
+   truncated, a 2D world is the z-section, and two very different effective laws
+   share one clock. Renderer upload and the sparse hierarchy are the open half.
 
 3. **V2.2 — Coarse plane set, corners, and contact AO — open.**
    **Requires:** at levels ≥1 store a dominant plane **plus a 2–4 plane set**
@@ -116,6 +123,26 @@ beat the simpler implementation on a measured metric.
    simulation digest; leave/return persistence exact; MP4 evidence in `out/`;
    p95 inside budget.
 
+## QA checkpoints — 2026-11-20 (v2 branch)
+
+- **demo3d:** `--fixture` parity **0 px**, p95 6.50 ms; `--bot` **prov mismatch
+  0**; `--living` p95 **12.28 ms**, spread 29, wet block 0 ignitions,
+  extinguished at 121, leave/return kept 0.87268 vs field 0.87247.
+  MP4: `out/305_demo3d_v2_checkpoint.mp4`.
+- **breakout:** headless `--bot --frames 300` reaches score **1**, 49 bricks
+  alive, phase Playing, product p95 **4.18 ms** at 1280×720. The recording run
+  is 22.04 ms p95 because it writes a PNG between frames; that is harness I/O,
+  not the product path. MP4: `out/306_breakout_v2_checkpoint.mp4` (300 frames,
+  5 s, AV1 Main + AAC). Still image: `out/breakout_v2.png`.
+- **breakout QA fixes:** the device now requests `adapter.limits()` (the room
+  needs 17 sampled textures; the default exposes 16), the product constructor
+  is `new_sparse`, a headless QA/record path exists, and the score flash no
+  longer rebuilds the static complex (the flash chart is dynamic).
+- **tests:** `rheo-dzog` **272**; `rheo-dzog-render` **174** (the last suite is
+  slow only on a cold driver cache).
+- **Known:** the headless breakout has no Bevy HUD overlay; the MP4 is the field
+  render, not the window chrome.
+
 ## Standing falsifiers
 
 1. **Dual world:** a second acceleration structure, active set, provenance
@@ -142,6 +169,8 @@ beat the simpler implementation on a measured metric.
 
 ## Land order
 
-V2.0 → V2.1 → V2.2 → V2.3 → V2.4 → V2.5 → V2.6 → V2.7. V2.1 and V2.3 may be
+V2.0 → V2.1 → V2.2 → V2.3 → V2.4 → V2.5 → V2.6 → V2.7. V2.0's visibility and
+diagnostic splits plus the V2.1 schema are landed; the transport/resolve split
+and the region-complex renderer upload are next. V2.1 and V2.3 may be
 prototyped in parallel after V2.0, but V2.3 cannot retire anything until its
 edge-parity and 200-emitter gates are measured.

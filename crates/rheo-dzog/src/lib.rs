@@ -15,6 +15,7 @@ pub mod appearance;
 pub mod burn;
 pub mod damage;
 pub mod heat;
+pub mod holon;
 pub mod residual;
 pub mod transition;
 pub mod brick3;

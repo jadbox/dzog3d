@@ -1,0 +1,355 @@
+//! The v2 Field–Region Complex: one sparse support for geometry, light, and
+//! matter.
+//!
+//! This is the schema foundation, not the renderer integration. A `HolonRegion`
+//! carries the distinctions the later passes will share:
+//!
+//! - a bounded **plane set** (2–4 planes at coarse scale, so a corner is not
+//!   collapsed into one averaged normal),
+//! - a **two-sided** aperture/transmission distinction `[A, B]`,
+//! - one material index, one provenance label, one residual-memory slot,
+//! - a leaf/cluster handle into the exact observed or dynamic geometry.
+//!
+//! The renderer may keep the exact observed BVH as its leaf authority; this
+//! complex is the one index and the one aggregate, not a second geometry store.
+//! The support is the same in 2D (`d_z = 0`, one cell in z) and 3D.
+
+use crate::provenance::Origin;
+
+/// The maximum plane set a coarse region may carry. One plane is the leaf
+/// distinction; a corner, a wall plus floor, or a thin wall with free space on
+/// both sides needs more than one.
+pub const MAX_HOLON_PLANES: usize = 4;
+
+/// One PGA boundary plane and its two-sided transmission.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HolonPlane {
+    /// Plane coefficients `(nx, ny, nz, d)` in the region frame. The normal is
+    /// normalized; a zero normal is free space, not a boundary.
+    pub plane: [f32; 4],
+    /// Occupancy/opacity in `[0, 1]` across the plane.
+    pub aperture: f32,
+    /// Transmission in `[0, 1]`: 0 opaque, 1 open. Applied on both sides.
+    pub transmission: f32,
+}
+
+impl HolonPlane {
+    pub fn new(normal: [f32; 3], offset: f32, aperture: f32, transmission: f32) -> Option<Self> {
+        let length = (normal[0] * normal[0]
+            + normal[1] * normal[1]
+            + normal[2] * normal[2])
+            .sqrt();
+        if !length.is_finite() || length <= 1.0e-6 {
+            return None;
+        }
+        if !offset.is_finite()
+            || !aperture.is_finite()
+            || !transmission.is_finite()
+            || !(0.0..=1.0).contains(&aperture)
+            || !(0.0..=1.0).contains(&transmission)
+        {
+            return None;
+        }
+        Some(Self {
+            plane: [
+                normal[0] / length,
+                normal[1] / length,
+                normal[2] / length,
+                offset,
+            ],
+            aperture,
+            transmission,
+        })
+    }
+
+    pub fn normal(&self) -> [f32; 3] {
+        [self.plane[0], self.plane[1], self.plane[2]]
+    }
+}
+
+/// One region of the complex. The same record is used at leaf and coarse
+/// levels; only the plane-set size and the leaf handle differ.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HolonRegion {
+    planes: [HolonPlane; MAX_HOLON_PLANES],
+    plane_count: u8,
+    /// Two-sided distinction: `[coherence A, coherence B, curvature, aperture]`.
+    pub distinction: [f32; 4],
+    pub material: u32,
+    pub provenance: Origin,
+    /// Sparse handle into the one residual store; 0 is ambient.
+    pub memory_slot: u32,
+    /// Leaf/cluster handle into the exact observed or dynamic geometry.
+    pub leaf: u32,
+}
+
+impl HolonRegion {
+    /// A free-space region: no boundary, one material/leaf.
+    pub fn free_space(material: u32, provenance: Origin) -> Self {
+        Self {
+            planes: [HolonPlane {
+                plane: [0.0; 4],
+                aperture: 0.0,
+                transmission: 1.0,
+            }; MAX_HOLON_PLANES],
+            plane_count: 0,
+            distinction: [0.0, 0.0, 0.0, 1.0],
+            material,
+            provenance,
+            memory_slot: 0,
+            leaf: 0,
+        }
+    }
+
+    /// A region with an explicit plane set. More than `MAX_HOLON_PLANES` is
+    /// rejected rather than silently dropped: the caller must split the
+    /// region.
+    pub fn from_planes(
+        planes: &[HolonPlane],
+        material: u32,
+        provenance: Origin,
+    ) -> Result<Self, String> {
+        if planes.len() > MAX_HOLON_PLANES {
+            return Err(format!(
+                "holon region carries {} planes; the bound is {MAX_HOLON_PLANES}",
+                planes.len()
+            ));
+        }
+        let mut region = Self::free_space(material, provenance);
+        region.plane_count = planes.len() as u8;
+        for (slot, plane) in planes.iter().enumerate() {
+            region.planes[slot] = *plane;
+        }
+        // The distinction's aperture is the strongest opacity in the set.
+        region.distinction[3] = planes
+            .iter()
+            .map(|plane| plane.aperture)
+            .fold(0.0f32, f32::max);
+        Ok(region)
+    }
+
+    pub fn planes(&self) -> &[HolonPlane] {
+        &self.planes[..self.plane_count as usize]
+    }
+
+    /// Transmission along a direction: every plane the direction crosses scales
+    /// the result. A plane the direction is parallel to does not block it. An
+    /// opaque wall blocks both orientations, so a thin wall cannot leak.
+    pub fn transmission_along(&self, direction: [f32; 3]) -> f32 {
+        let length = (direction[0] * direction[0]
+            + direction[1] * direction[1]
+            + direction[2] * direction[2])
+            .sqrt();
+        if length <= 1.0e-9 {
+            return 1.0;
+        }
+        let direction = [
+            direction[0] / length,
+            direction[1] / length,
+            direction[2] / length,
+        ];
+        let mut transmission = 1.0f32;
+        for plane in self.planes() {
+            let normal = plane.normal();
+            let facing = normal[0] * direction[0]
+                + normal[1] * direction[1]
+                + normal[2] * direction[2];
+            if facing.abs() > 1.0e-6 {
+                transmission *= plane.transmission;
+            }
+        }
+        transmission
+    }
+
+    /// True when the region carries a two-sided boundary distinction.
+    pub fn is_boundary(&self) -> bool {
+        self.plane_count > 0
+    }
+}
+
+/// The support the complex samples. A two-dimensional world is the `d_z = 0`
+/// section of the same support, not a second grid.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HolonSupport {
+    pub dims: [usize; 3],
+    pub origin: [f32; 3],
+    pub cell: f32,
+}
+
+impl HolonSupport {
+    pub fn new(dims: [usize; 3], origin: [f32; 3], cell: f32) -> Result<Self, String> {
+        if dims.iter().any(|value| *value == 0) {
+            return Err("holon support dims must be non-zero".into());
+        }
+        if !origin.iter().all(|value| value.is_finite()) || !cell.is_finite() || cell <= 0.0 {
+            return Err("holon support is invalid".into());
+        }
+        Ok(Self { dims, origin, cell })
+    }
+
+    pub fn is_2d(&self) -> bool {
+        self.dims[2] == 1
+    }
+}
+
+/// The one complex. The sparse hierarchy, residency, and GPU upload are later
+/// V2.1 steps; this type is the schema and the shared clock they will use.
+#[derive(Clone, Debug)]
+pub struct HolonComplex {
+    pub support: HolonSupport,
+    /// One clock for every stratum on the complex.
+    pub clock: u64,
+    pub time: f32,
+    regions: Vec<HolonRegion>,
+}
+
+impl HolonComplex {
+    pub fn new(support: HolonSupport) -> Self {
+        Self {
+            support,
+            clock: 0,
+            time: 0.0,
+            regions: Vec::new(),
+        }
+    }
+
+    pub fn push(&mut self, region: HolonRegion) -> usize {
+        self.regions.push(region);
+        self.regions.len() - 1
+    }
+
+    pub fn regions(&self) -> &[HolonRegion] {
+        &self.regions
+    }
+
+    pub fn region(&self, index: usize) -> Option<&HolonRegion> {
+        self.regions.get(index)
+    }
+
+    /// Advance the one clock. Every stratum reads this same time; no stratum
+    /// owns a private timer.
+    pub fn advance(&mut self, dt: f32) {
+        if dt.is_finite() && dt > 0.0 {
+            self.time += dt;
+            self.clock = self.clock.wrapping_add(1);
+        }
+    }
+}
+
+/// The one generative pair as a contract: transport (conservation) and form
+/// (eikonal/degree-0) over the same complex. The numerical kernel is the
+/// stratum's own — one pair, many effective laws.
+pub trait Stratum {
+    fn transport(&mut self, dt: f32, complex: &mut HolonComplex);
+    fn form(&self) -> [f32; 4];
+    fn provenance(&self) -> Origin;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn support() -> HolonSupport {
+        HolonSupport::new([8, 8, 8], [0.0; 3], 0.25).expect("support")
+    }
+
+    fn wall(normal: [f32; 3], transmission: f32) -> HolonPlane {
+        HolonPlane::new(normal, 0.0, 1.0, transmission).expect("plane")
+    }
+
+    #[test]
+    fn an_opaque_thin_wall_blocks_both_sides() {
+        let region = HolonRegion::from_planes(&[wall([0.0, 0.0, 1.0], 0.0)], 0, Origin::Observed)
+            .expect("region");
+        assert_eq!(region.plane_count, 1);
+        assert_eq!(region.transmission_along([0.0, 0.0, 1.0]), 0.0);
+        assert_eq!(region.transmission_along([0.0, 0.0, -1.0]), 0.0);
+        // A direction parallel to the wall does not cross it.
+        assert_eq!(region.transmission_along([1.0, 0.0, 0.0]), 1.0);
+    }
+
+    #[test]
+    fn a_corner_keeps_two_orthogonal_planes() {
+        let region = HolonRegion::from_planes(
+            &[wall([1.0, 0.0, 0.0], 0.0), wall([0.0, 0.0, 1.0], 0.0)],
+            0,
+            Origin::Observed,
+        )
+        .expect("region");
+        assert_eq!(region.plane_count, 2);
+        let planes = region.planes();
+        let dot = planes[0].normal()[0] * planes[1].normal()[0]
+            + planes[0].normal()[1] * planes[1].normal()[1]
+            + planes[0].normal()[2] * planes[1].normal()[2];
+        assert!(dot.abs() < 1.0e-6, "corner planes are not independent");
+        assert_eq!(region.transmission_along([1.0, 0.0, 1.0]), 0.0);
+    }
+
+    #[test]
+    fn the_plane_set_is_bounded_and_not_silently_truncated() {
+        let planes = [
+            wall([1.0, 0.0, 0.0], 0.0),
+            wall([0.0, 1.0, 0.0], 0.0),
+            wall([0.0, 0.0, 1.0], 0.0),
+            wall([1.0, 1.0, 0.0], 0.0),
+            wall([1.0, 0.0, 1.0], 0.0),
+        ];
+        let error = HolonRegion::from_planes(&planes, 0, Origin::Observed).unwrap_err();
+        assert!(error.contains("bound"), "{error}");
+    }
+
+    #[test]
+    fn a_two_dimensional_world_is_the_z_section() {
+        let support = HolonSupport::new([16, 16, 1], [0.0; 3], 0.25).expect("support");
+        assert!(support.is_2d());
+        let complex = HolonComplex::new(support);
+        assert_eq!(complex.support.dims[2], 1);
+    }
+
+    /// One clock, two very different effective laws: a radiative decay and a
+    /// mechanical relaxation. They share the complex and keep their kernels.
+    #[test]
+    fn one_pair_carries_many_effective_laws_on_one_clock() {
+        struct Decay {
+            value: f32,
+        }
+        struct Spring {
+            stretch: f32,
+        }
+        impl Stratum for Decay {
+            fn transport(&mut self, dt: f32, _complex: &mut HolonComplex) {
+                self.value *= (-(dt) / 8.0f32).exp();
+            }
+            fn form(&self) -> [f32; 4] {
+                [self.value, 0.0, 0.0, 0.0]
+            }
+            fn provenance(&self) -> Origin {
+                Origin::Inferred
+            }
+        }
+        impl Stratum for Spring {
+            fn transport(&mut self, dt: f32, _complex: &mut HolonComplex) {
+                self.stretch *= (-(dt) / 0.5f32).exp();
+            }
+            fn form(&self) -> [f32; 4] {
+                [0.0, self.stretch, 0.0, 0.0]
+            }
+            fn provenance(&self) -> Origin {
+                Origin::Observed
+            }
+        }
+
+        let mut complex = HolonComplex::new(support());
+        let mut decay = Decay { value: 1.0 };
+        let mut spring = Spring { stretch: 1.0 };
+        for _ in 0..10 {
+            complex.advance(1.0 / 60.0);
+            decay.transport(1.0 / 60.0, &mut complex);
+            spring.transport(1.0 / 60.0, &mut complex);
+        }
+        assert_eq!(complex.clock, 10);
+        assert!(decay.value > spring.stretch, "the two laws must differ");
+        assert_eq!(decay.provenance(), Origin::Inferred);
+        assert_eq!(spring.provenance(), Origin::Observed);
+    }
+}

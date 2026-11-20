@@ -119,7 +119,9 @@ fn headless_device() -> Result<(wgpu::Device, wgpu::Queue), String> {
     pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
         label: Some("rheo-breakout"),
         required_features: wgpu::Features::empty(),
-        required_limits: wgpu::Limits::default(),
+        // The room renderer needs 17 sampled textures in one stage; the
+        // default limits expose 16. Ask for what the adapter actually reports.
+        required_limits: adapter.limits(),
         experimental_features: wgpu::ExperimentalFeatures::disabled(),
         memory_hints: wgpu::MemoryHints::Performance,
         trace: wgpu::Trace::Off,
@@ -132,7 +134,8 @@ fn new_state(options: &Options) -> Result<BreakoutState, String> {
     let width = options.width;
     let height = options.height;
     let (device, queue) = headless_device()?;
-    let renderer = RoomRenderer::new(
+    // Product path: the deferred set only; diagnostics are opt-in.
+    let renderer = RoomRenderer::new_sparse(
         &device,
         &queue,
         wgpu::TextureFormat::Rgba8UnormSrgb,
@@ -422,15 +425,10 @@ fn static_geometry_hash(scene: &RoomScene) -> u64 {
             mix(panel.max[axis].to_bits() as u64);
         }
     }
-    for chart in &scene.field_charts {
-        for axis in 0..3 {
-            mix(chart.min[axis].to_bits() as u64);
-            mix(chart.max[axis].to_bits() as u64);
-        }
-        mix(chart.sources as u64);
-    }
+    // Field charts are a dynamic emitter/medium relation (the score flash
+    // appears and fades). They must not rebuild the static complex; the chart
+    // table is updated on the cached complex each frame.
     mix(scene.panels.len() as u64);
-    mix(scene.field_charts.len() as u64);
     hash
 }
 
@@ -486,7 +484,12 @@ fn render_frame(state: &mut BreakoutState) -> Result<(Vec<u8>, RenderReport), St
         return Err("breakout cache missing".into());
     };
     scene.lights = authored.lights;
-    scene.field_charts = authored.field_charts;
+    scene.field_charts = authored.field_charts.clone();
+    // Update the one chart table on the cached complex, then prepare the frame.
+    // This is the same relation demo3d uses; it replaces the static rebuild
+    // that the score flash used to trigger.
+    complex.set_field_charts(authored.field_charts.clone());
+    *level_frame = complex.prepare(authored.camera.position);
     complex.set_dynamic(level_frame, &dynamic);
     level_frame
         .field
@@ -1026,6 +1029,102 @@ fn run_split() -> Result<(), String> {
 
 static EMIT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
+/// Deterministic QA/record path: the same game law and renderer as the Bevy
+/// window, without a compositor. `--bot --headless --record <dir>` writes one
+/// PNG per simulation frame; encode them to MP4 outside the loop.
+fn run_headless(options: &Options) -> Result<(), String> {
+    let mut state = new_state(options)?;
+    let frames = if options.frames > 0 { options.frames } else { 300 };
+    let mut samples = Vec::with_capacity(frames as usize);
+    for index in 0..frames {
+        let before = state.game.score;
+        let input = if state.bot {
+            bot_input(&state.game)
+        } else {
+            PaddleInput {
+                direction: 0.0,
+                launch: true,
+            }
+        };
+        if let Err(error) = state.game.step(input) {
+            state.last_error = Some(error);
+            break;
+        }
+        if state.game.score > before {
+            state.flash = 1.0;
+            state.flash_pos = state.game.ball;
+        }
+        state.flash = (state.flash - DT * 4.0).max(0.0);
+        if state.game.phase == Phase::Playing {
+            state.trail.push(state.game.ball);
+            if state.trail.len() > 9 {
+                state.trail.remove(0);
+            }
+        } else {
+            state.trail.clear();
+        }
+        state.frames = index;
+        let started = Instant::now();
+        let (rgba, report) = render_frame(&mut state)?;
+        samples.push(started.elapsed().as_secs_f64() * 1000.0);
+        state.last_report = Some(report);
+        if let Some(dir) = state.record.as_ref() {
+            std::fs::create_dir_all(dir)
+                .map_err(|error| format!("record dir: {error}"))?;
+            let path = format!("{dir}/frame_{index:04}.png");
+            ::image::save_buffer(
+                &path,
+                &rgba,
+                state.width,
+                state.height,
+                ::image::ColorType::Rgba8,
+            )
+            .map_err(|error| format!("record png: {error}"))?;
+        }
+        if let Some(path) = state.capture.as_ref()
+            && index + 1 == frames
+        {
+            if let Some(parent) = std::path::Path::new(path).parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            ::image::save_buffer(
+                path,
+                &rgba,
+                state.width,
+                state.height,
+                ::image::ColorType::Rgba8,
+            )
+            .map_err(|error| format!("capture png: {error}"))?;
+        }
+    }
+    samples.sort_by(f64::total_cmp);
+    let p95 = samples
+        .get(((samples.len().saturating_sub(1)) as f64 * 0.95).round() as usize)
+        .copied()
+        .unwrap_or(0.0);
+    let live = state
+        .game
+        .bricks
+        .iter()
+        .filter(|brick| brick.alive)
+        .count();
+    println!(
+        "breakout headless: frames {} score {} lives {} bricks {} phase {:?} bounces {} p95 {p95:.2} ms {}x{}",
+        state.frames + 1,
+        state.game.score,
+        state.game.lives,
+        live,
+        state.game.phase,
+        state.game.bounces,
+        state.width,
+        state.height,
+    );
+    if let Some(error) = state.last_error {
+        return Err(error);
+    }
+    Ok(())
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|arg| arg == "--split") {
@@ -1056,6 +1155,13 @@ fn main() {
         .and_then(|index| args.get(index + 1))
         .and_then(|value| value.parse::<u32>().ok())
         .unwrap_or(0);
+    if args.iter().any(|arg| arg == "--headless") {
+        match run_headless(&options) {
+            Ok(()) => {}
+            Err(error) => eprintln!("breakout headless: {error}"),
+        }
+        return;
+    }
     let state = match new_state(&options) {
         Ok(state) => state,
         Err(error) => {
