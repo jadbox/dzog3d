@@ -1790,6 +1790,10 @@ fn aperture_fraction_at(p: vec3<f32>) -> f32 {
     return textureLoad(gi_aperture_tex, cell, 0).r;
 }
 
+// V2.2 contact AO. One plane is a wall; two or more planes form a wedge.
+const CONTACT_AO: u32 = 1u;
+const CONTACT_AO_STRENGTH: f32 = 0.5;
+
 /// The one Field–Region Complex's boundary transmission along a shadow ray.
 /// It is a read-only stratum: a 3D DDA over the dense cell index, multiplying
 /// the transmission of every plane the ray crosses. Count 0 is the v1 product
@@ -1839,6 +1843,34 @@ fn holon_transmission(origin: vec3<f32>, dir: vec3<f32>) -> f32 {
         t += cell * 0.5;
     }
     return transmission;
+}
+
+/// V2.2 contact AO from the region's plane wedge. A one-plane wall has no
+/// wedge; two or more planes darken the contact field by the wedge angle.
+fn holon_wedge_ao(p: vec3<f32>) -> f32 {
+    let dims = holon_params.dims_counts.xyz;
+    if (dims.x == 0u) {
+        return 0.0;
+    }
+    let base = holon_params.origin_cell.xyz;
+    let cell = max(holon_params.origin_cell.w, 1.0e-4);
+    let q = floor((p - base) / cell);
+    if (any(q < vec3<f32>(0.0)) || any(q >= vec3<f32>(dims))) {
+        return 0.0;
+    }
+    let v = vec3<i32>(q);
+    let linear = u32(v.z) * dims.x * dims.y + u32(v.y) * dims.x + u32(v.x);
+    let id = holon_index[linear];
+    if (id == 0u) {
+        return 0.0;
+    }
+    let header = holon_headers[id - 1u];
+    if (header.counts.x < 2u) {
+        return 0.0;
+    }
+    let a = holon_planes[header.aux.y];
+    let b = holon_planes[header.aux.y + 1u];
+    return clamp(1.0 - abs(dot(a.plane.xyz, b.plane.xyz)), 0.0, 1.0);
 }
 
 fn opaque_occlusion_dir(
@@ -3348,6 +3380,10 @@ fn shade_hit(ro: vec3<f32>, dir: vec3<f32>, hit_in: Hit) -> FsOut {
     if (hit.valid) {
         let terms = residual_appearance(hit.p);
         base_color = base_color * terms.tint + terms.emission;
+    }
+    // Contact AO is a field term: the direct boundary remains exact.
+    if (CONTACT_AO == 1u && hit.valid) {
+        field_color *= 1.0 - CONTACT_AO_STRENGTH * holon_wedge_ao(hit.p);
     }
     let max_t = select(0.0, hit.t, hit.valid);
     let gain = clamp(camera.field_params.x, 0.0, 1.0);

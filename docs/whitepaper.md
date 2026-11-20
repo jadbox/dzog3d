@@ -504,10 +504,18 @@ temporal field). The product `Scene` path still builds its base support from
 scene AABBs; deriving that base from the scene's complex alone remains V2.1
 work.
 
-**V2.2 stair-step cause.** The visible 0.083 m stair-step in the GI clip is the
-binary coarse support cell, not a leak. The directional visibility/contact
-term from adjacent plane wedges (`|P_i ∧ P_j|`) is the V2.2 fix; it must replace
-the binary cell, not shadow it with a screen-space decal.
+**V2.2 stair-step cause and the contact-AO slice.** The visible 0.083 m
+stair-step in the GI clip is the binary coarse support cell, not a leak. A
+fractional support aperture was implemented and measured; at 48×36×48 the wall
+fully covers its coarse cells, so it was byte-identical and was reverted. The
+directional visibility/contact term from adjacent plane wedges (`|P_i ∧ P_j|`)
+is the V2.2 fix; it must add the missing direction, not merely smooth the cell.
+Its first slice has landed: `holon_wedge_ao` reads the region's 2–4 plane set,
+returns `1 - |dot(n0, n1)|`, and attenuates only the field term. The `--corner`
+A/B (two-plane column, 0.2 m) changes **2168 px with peak 30** in a 35×178 px
+corner strip; the flat floor is unchanged and a one-plane wall is a no-op. The
+wedge is uniform along the column; the distance falloff, bevel, and the
+directional GI edge remain.
 
 **Scope note.** Counterfactual copy-on-write branching is a gameplay/AI track; it does not gate the renderer phases. The renderer v2 is the modular split, the region complex, the directional cascade, the refractive/form projections, and the observed provenance boundary.
 

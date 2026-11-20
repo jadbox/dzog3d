@@ -21,6 +21,12 @@ target/fast/demo3d --thin-wall 2>&1 | tail -1
 echo "== thin wall GI =="
 target/fast/demo3d --thin-wall-gi 2>&1 | tail -1
 
+echo "== corner AO =="
+target/fast/demo3d --corner 2>&1 | tail -1
+
 echo "== breakout =="
+# The first invocation after a shader change compiles cold; the second is the
+# honest product p95.
+target/fast/rheo-breakout --headless --bot --frames 1 > /dev/null 2>&1
 target/fast/rheo-breakout --headless --bot --frames 300 2>&1 \
   | grep -E "breakout headless" | tail -1

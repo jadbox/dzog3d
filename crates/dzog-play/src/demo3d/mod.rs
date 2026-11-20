@@ -176,6 +176,15 @@ pub fn main() -> ExitCode {
             }
         };
     }
+    if args.iter().any(|arg| arg == "--corner") {
+        return match run_corner() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d corner: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
     if args.iter().any(|arg| arg == "--thin-wall-gi") {
         return match run_thin_wall(true) {
             Ok(()) => ExitCode::SUCCESS,
@@ -2454,6 +2463,60 @@ fn partition_measure(
 /// two repeated batches, a stored base image and p95 baseline, and one
 /// leave/return camera path. `--cut` proves the same observed wall is
 /// cuttable. The scene is never edited by this mode.
+/// V2.2 corner A/B: the real room's far corner with a two-plane holon column.
+/// The observed BVH remains the direct authority; the holon table is published
+/// for the plane-wedge contact AO only. The A/B is the compiled CONTACT_AO
+/// constant in room.wgsl (0 = off, 1 = on).
+// Kept in sync with room.wgsl's CONTACT_AO compile-time flag.
+const CONTACT_AO_ON: bool = true;
+
+fn run_corner() -> Result<(), String> {
+    use rheo_dzog::holon::{HolonComplex, HolonPlane, HolonRegion, HolonSupport};
+    use rheo_dzog::provenance::Origin;
+
+    let mut scene = Scene::new()?;
+    scene.camera.position = [1.6, 1.5, 1.6];
+    scene.aim([-1.9, 0.35, -1.9]);
+    let (room, frame) = scene.prepare_room()?;
+    let (device, queue) = headless_device()?;
+    let (width, height) = (1280u32, 720u32);
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    renderer.update_with_frame(&queue, &room, &frame.field)?;
+
+    // The far corner column: the two room walls meet at x = z = room_min.
+    let cell = 0.2f32;
+    let dims = [20usize, 15, 20];
+    let mut complex = HolonComplex::new(HolonSupport::new(dims, room.room_min, cell)?);
+    let px = HolonPlane::new([1.0, 0.0, 0.0], 0.0, 1.0, 0.0).ok_or("corner x plane")?;
+    let pz = HolonPlane::new([0.0, 0.0, 1.0], 0.0, 1.0, 0.0).ok_or("corner z plane")?;
+    let region = HolonRegion::from_planes(&[px, pz], 0, Origin::Observed)?;
+    for y in 0..dims[1] {
+        complex.insert([0, y as i32, 0], region)?;
+    }
+    let counts = renderer.upload_holons_ao_only(&queue, &complex.pack())?;
+    renderer.update_with_frame(&queue, &room, &frame.field)?;
+    let mut rgba = Vec::new();
+    for _ in 0..8 {
+        rgba = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+    }
+    rgba = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+    std::fs::create_dir_all("out").map_err(|error| format!("out dir: {error}"))?;
+    image::save_buffer("out/demo3d_corner.png", &rgba, width, height, image::ColorType::Rgba8)
+        .map_err(|error| format!("png: {error}"))?;
+    println!(
+        "demo3d corner: counts {counts:?} cell {cell} planes 2 ao {} png out/demo3d_corner.png",
+        if CONTACT_AO_ON { "on" } else { "off" }
+    );
+    Ok(())
+}
+
 /// A synthetic behind-wall receiver: a lit floor, a lamp above it, and a thin
 /// wall between them. The camera stays below the wall so the wall itself is out
 /// of frame; the only visible difference is the floor shadow. The observed BVH

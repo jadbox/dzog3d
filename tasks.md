@@ -187,6 +187,17 @@ beat the simpler implementation on a measured metric.
    (170 adjacent steps, 5 direction switches, std 13.75), leak, and image were
    byte-identical. It was reverted. The stair-step needs the directional
    plane-wedge term, not sub-cell averaging.
+   **Plane-wedge contact AO (first slice, landed):** `holon_wedge_ao(p)` reads
+   the region at the hit and, for a 2–4 plane set, returns
+   `1 - |dot(n0, n1)|`; the field term is multiplied by `1 - 0.5*wedge` and the
+   direct base is never touched. `--corner` uses the room's far corner with a
+   0.2 m two-plane holon column, published through `upload_holons_ao_only`
+   (DDA count 0; the observed BVH stays the direct authority). A/B: **2168 px
+   changed, peak 30**, in a 35×178 px corner strip (bbox 867,149..901,326);
+   the flat floor is unchanged, and the one-plane thin wall is a no-op. The
+   wedge is uniform along the corner column; the distance falloff/bevel and the
+   full corner + wall/floor + thin-wall gate remain. The 0.083 m GI stair-step
+   is unchanged — it needs V2.3's direction.
 
 4. **V2.3 — Directional Clifford radiance cascade, hybrid — open.**
    **Requires:** `CliffordRadiance` grade-0/1/2 on the same complex; space–angle

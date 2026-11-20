@@ -9577,6 +9577,21 @@ impl RoomRenderer {
         Ok(self.holons.counts())
     }
 
+    /// Publish the tables for the plane-wedge contact AO but leave the direct
+    /// DDA count at 0. The observed BVH remains the direct authority.
+    pub fn upload_holons_ao_only(
+        &mut self,
+        queue: &wgpu::Queue,
+        pack: &rheo_dzog::holon::HolonPack,
+    ) -> Result<(u32, u32), String> {
+        self.holons.upload(queue, pack)?;
+        // The params' w is the direct DDA region count; the AO reads the
+        // index/planes and does not require it.
+        queue.write_buffer(&self.holons.params, 28, &0u32.to_le_bytes());
+        self.project_holon_support(queue)?;
+        Ok((0, self.holons.plane_count))
+    }
+
     /// Publish only the support projection of the complex. The observed-BVH
     /// reference then reads the same coarse support as the holon stratum while
     /// its direct shadow remains the observed leaf authority (DDA count 0).
