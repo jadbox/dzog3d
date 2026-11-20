@@ -4047,14 +4047,18 @@ fn visibility_owns(coord: vec2<u32>, depth: f32) -> bool {
 /// prepass and the trace agree on which surface owns the pixel.
 const SECTION_TIE_BIAS: f32 = 0.0;
 
+/// The window depth the shell vertex stage writes. That stage emits
+/// clip.z / clip.w directly, and wgpu maps clip z to [0, 1] without the OpenGL
+/// half-scale, so this must use the same two-term quotient: adding 0.5*(1 + d)
+/// inflates every implicit-section depth by ~0.02 and loses it to shells metres
+/// behind it.
 fn window_depth(p: vec3<f32>) -> f32 {
     let rel = p - camera.position_time.xyz;
     let z = dot(rel, camera.forward_tan.xyz);
     let near = 0.05;
     let far = 100.0;
-    return ((far + near) / (far - near) * z - 2.0 * far * near / (far - near)) / z * 0.5
-        + 0.5
-        - SECTION_TIE_BIAS;
+    let depth = ((far + near) / (far - near) * z - 2.0 * far * near / (far - near)) / z;
+    return clamp(depth - SECTION_TIE_BIAS, 0.0, 1.0);
 }
 
 fn capture_normal(n: vec3<f32>) -> vec3<f32> {

@@ -197,10 +197,23 @@ partition is measured.
    now localised to **one object**: 64-px cluster blocks (896–1024 × 640–1024),
    the tripod apex, where the merged frame is white and the deferred cell is
    dark — the cell holds a synth-material observed triangle the trace does not
-   pick at that pixel. Three measured points, same scene: deferred + cells
-   **15.6–15.9 ms / 0.182 %**; deferred + trace for synth **25.8 ms / 0.000 %**;
-   merged **25.1–25.4 ms / reference**. The remaining diagnostic is a
-   shader-side field dump at that one pixel, which needs a probe pipeline.
+   pick at that pixel.
+   **Root cause found (second opinion) and fixed: a depth-convention bug.**
+   `vs_observed_gbuffer` emits `clip.z / clip.w` and wgpu maps clip z straight
+   to [0,1], so the shell writes `d ≈ 1.001 − 0.10005/z`. `window_depth` added
+   the OpenGL half-scale (`*0.5 + 0.5`), so every implicit-section depth was
+   inflated by ~0.02 and lost `Less` against shells up to **2× its depth**
+   behind it. That is exactly the apex symptom, and it explains why forcing the
+   capsule depth to `0.0` fixed it while `LessEqual` and quad inflation did not.
+   With `window_depth` using the shell's own quotient (clamped), the
+   deferred-vs-merged diff goes **0.182 % → 0.0062 %** (mean 0.0034):
+   >0 0.42 %, >4 0.025 %, >12 **128 px**, >20 31 px, max 45, all scattered on
+   edges. The merged product frame is **bit-identical** (0 differing pixels), so
+   this is a deferred-path correctness fix only. Deferred **15.7–16.2 ms**,
+   merged **25.3–25.5 ms**, partition total **25.2–25.7**, E2 shadow
+   **3.18–3.70 ms**. A bounding-volume claim was also tried and reached only
+   0.047 % at 16.6 ms; it is structurally rejected (it puts a phantom volume
+   into the one visibility support).
 10. **Sustained fire — open.** Per-piece validity, stable slots and the
    content-addressed generation landed. Gate: 1080p over 1/2/4/8 shots with no
    monotonic p95 growth and **≤16.7 ms** without resolution downscaling.

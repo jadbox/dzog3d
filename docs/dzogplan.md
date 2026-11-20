@@ -2509,11 +2509,15 @@ The merged frame is **25.3 ms**, the deferred path **15.9 ms** — under the
 ≤16.7 gate — and the E2 shadow delta **3.30 ms** — under its ≤4 gate. Making
 synth-material cells take the one trace makes the deferred frame bit-exact
 (0.000 %) but that is trivially the merged expression, and it costs the whole
-win (25.8 ms). Two causes are ruled out: dropping the dynamic triangle range
-from the cell pass changes nothing (0.182 %) and costs 5 ms in fallbacks, and
-the page BVH covers all 8140 triangles. The residual is one object — the tripod
-apex — where a synth-material observed cell disagrees with the trace's choice.
-The path is:
+win (25.8 ms). Two causes were ruled out: dropping the dynamic triangle range
+from the cell pass changes nothing and costs 5 ms in fallbacks, and the page BVH
+covers all 8140 triangles. The residual's root cause was a **depth-convention
+bug**: the shell writes `clip.z/clip.w` (which wgpu maps straight to [0,1]) while
+`window_depth` added the OpenGL half-scale, inflating every implicit-section
+depth by ~0.02 so a capsule lost `Less` to shells up to twice its depth behind
+it. Matching the shell's own quotient took deferred-vs-merged from **0.182 % to
+0.0062 %** (128 px above 12/255, max 45, on edges) with the merged frame
+bit-identical. The path is:
 
 1. **Measure and freeze.** One observed reference scene; a pass partition
    (primary, shadow, GI, scatter, caustic, reflection, refraction, relief) with
