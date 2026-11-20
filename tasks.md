@@ -66,13 +66,14 @@ partition is measured.
    remaining 6.35 ms is the exact direct ray, and the support-grid skip is not
    yet measured.
 4. **E1 — deferred visibility + field resolve — open.** E1.4's raster probe is
-   **0.49 ms** for the full-res static observed section (trace **9.45 ms**);
-   the primary replacement is viable. The base shade **16.94 ms** is now the
-   top blocker: even a free trace leaves ~**22.3 ms**. The base shade is
-   surface **~10.15**, shadow **5.89**, glass **1.15**. The combined E1+E2
-   native 1080p p95 is **29.78–31.29 ms**, still over **≤16.7 ms**. Gate:
-   combined **≤16.7 ms**; `prov mismatch 0`; fixture parity; the raster/trace/
-   base-shade split is reported. Report `out/demo3d_e1.txt`.
+   **0.31–0.49 ms** for the full-res static observed section (trace
+   **7.94–9.45 ms**); the primary replacement is viable. The base shade
+   **16.94–17.40 ms** is now the top blocker: even a free trace leaves
+   ~**22 ms**. The base shade is surface **~10.15**, shadow **5.89**, glass
+   **1.15–2.09**. The combined E1+E2 native 1080p p95 is **29.78–31.29 ms**,
+   still over **≤16.7 ms**. Gate: combined **≤16.7 ms**; `prov mismatch 0`;
+   fixture parity; the raster/trace/base-shade split is reported. Report
+   `out/demo3d_e1.txt`.
 5. **E1.1 — base-shade partition — landed (before E1.2).** Base-shade
    **20.64 ms** = observed-glass **6.83 ms** (top) + direct shadow **6.35 ms**
    + surface remainder **~7.46 ms**. The partition's no-glass row read
@@ -96,16 +97,19 @@ partition is measured.
    row is shadow 5.89; the `--e1` trace 8.29 is the largest single item.
    Report `out/demo3d_e1.txt` + `out/demo3d_partition.txt`.
 8. **E1.4 — raster visibility probe — landed; replacement open.** A full-res
-   static observed color/depth raster is **0.49 ms** (trace **9.45 ms**). The
-   probe is not the product replacement: it has no G-buffer/deferred shading
-   and excludes dynamic sections. A free trace would leave ~**22.3 ms** because
-   the base shade is **16.94 ms**; the base shade is now the blocker. Report
-   `out/demo3d_e1.txt`.
+   static observed color/depth raster is **0.31–0.49 ms** (trace
+   **7.94–9.45 ms**). The probe is not the product replacement: it has no
+   G-buffer/deferred shading and excludes dynamic sections. A free trace would
+   leave ~**22 ms** because the base shade is **16.94–17.40 ms**; the base shade
+   is the blocker. Report `out/demo3d_e1.txt`.
 9. **E1.5 — deferred base shading / surface target — open.** Base shade
-   **16.94 ms** = surface **~10.15**, shadow **5.89**, glass **1.15**. The
-   top-8 direct-light cap is a recorded loser. Target the surface/direct-light
-   relation with a cheaper law, then the deferred G-buffer. Gate: combined
-   **≤16.7**; no image regression; p95.
+   **16.94–17.40 ms** = surface **~10.15**, shadow **5.89**, glass
+   **1.15–2.09**. Both the per-pixel top-8 and the camera-importance top-8 light
+   caps are recorded losers; the camera cap cut merged to **29.08** but dropped
+   relief A/B **227,262 → 155,333** and visibly darkened the wall/floor. The
+   light field is not a free variable. Next: deferred G-buffer/base shading
+   that keeps the light field. Gate: combined **≤16.7**; no image regression;
+   p95.
 10. **Sustained fire — open.** Per-piece validity, stable slots and the
    content-addressed generation landed. Gate: 1080p over 1/2/4/8 shots with no
    monotonic p95 growth and **≤16.7 ms** without resolution downscaling.
@@ -298,8 +302,10 @@ synthetic room. These gates follow the demo3d rendering and physics work.
 - **Caustic chart relocation:** moving the glass chart to a wall the light does
   not focus is a fake receiver, not a caustic improvement.
 - **Top-8 direct-light cap:** the per-pixel insertion sort cost more than the
-  dropped lights; merged **29.99 → 31.12**, base **25.94 → 27.23**. Reverted;
-  the light loop is not the lever, the primary trace is.
+  dropped lights; merged **29.99 → 31.12**, base **25.94 → 27.23**. Reverted.
+- **Camera-importance top-8 light cap:** merged **29.99 → 29.08** but relief
+  A/B **227,262 → 155,333** and visible wall/floor darkening. Reverted; the
+  light field is not a free variable.
 
 ## Game Mechanics Backlog (on hold)
 
