@@ -634,10 +634,28 @@ mechanism is cheap, the content is not.
    the burn has to be added there (a 0 px A/B until fixed), and a cell whose
    centre sits inside the wall it belongs to emits nothing — the burn is placed on
    the floor so its centre is above the surface.
-   Still open in F4.1: per-pixel legibility.
-5. **3D living world showcase — open.** Fire/water/heat persistence, leave and
-   return, moving source; frozen 3D then Q2 BSP. Gate: spread, extinguish,
-   persistence across eviction, p95 **≤16.7 ms**; MP4.
+   **Arrow charges (landed).** An arrow's "type" is the charge it deposits at the
+   impact cell: `ArrowCharge::{REGULAR, FIRE, WATER}` with `SPLASH_RADIUS = 1`.
+   The engine never learns an arrow kind — `apply_charge` writes heat/fuel/wetness
+   and the existing predicate decides. A water charge has **negative heat**: it
+   wets *and* absorbs, so a doused burn goes dark instead of leaving a glowing
+   patch. Every channel clamps to the normalized `RESIDUAL_CEILING = 1.0`, which
+   fixed `heat_max` **12.09 → 0.779**. Four-shot headless matrix
+   (`demo3d --arrows`, aimed at the range's wood target): **fire peak 18 and it
+   ignites; water-then-fire peak 0 (blocked); fire-then-water burning before and
+   not after; regular heat 0.000; gate spread true, blocked true, extinguished
+   true, noop true.** F4.1 is complete.
+5. **3D living world showcase — first MP4 recorded; p95 and leave/return open.**
+   `demo3d --living` renders 240 frames at 1280×720: heat and fuel seeded on the
+   floor with a soaked blockade, burn and spread, a water douse at frame 96, and
+   an AV1 Main + AAC stereo encode to **`out/304_demo3d_living.mp4`** (438 KB).
+   Measured: **burning_peak 25**, **wet_ignitions 0**, **extinguished_at
+   Some(97)**, **heat_max 0.779**, and frames 60 vs 150 differ by **10 610 px**
+   (the doused centre goes dark while the ring still burns). Render **p95
+   24.02 ms**, so the **≤16.7 ms gate is open** for this mode: it clones the scene
+   and rebuilds the residual projection every frame. Still open: seeding from the
+   **cloth/wood sections** instead of a floor cell, the **arrow as carrier**
+   wiring, and the **leave/return camera path**.
 6. **Agentic response — open.** NPC trip/slip, schedules, quests. The field
    supplies wet/solid/weak conditions; `field_law`/program supplies the
    response. Gate: no `Trip`/`Flame`/`Water` engine type; the same conditions
