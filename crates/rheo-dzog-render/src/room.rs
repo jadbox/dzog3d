@@ -3549,7 +3549,6 @@ pub struct RoomRenderer {
     trace_pipeline: wgpu::RenderPipeline,
     raster_pipeline: wgpu::RenderPipeline,
     gbuffer_pipeline: wgpu::RenderPipeline,
-    shell_depth_pipeline: wgpu::RenderPipeline,
     capsule_depth_pipeline: wgpu::RenderPipeline,
     sphere_depth_pipeline: wgpu::RenderPipeline,
     deferred_pipeline: wgpu::RenderPipeline,
@@ -4704,8 +4703,8 @@ impl RoomRenderer {
             primitive: wgpu::PrimitiveState::default(),
             depth_stencil: Some(wgpu::DepthStencilState {
                 format: wgpu::TextureFormat::Depth32Float,
-                depth_write_enabled: Some(false),
-                depth_compare: Some(wgpu::CompareFunction::Equal),
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::Less),
                 stencil: wgpu::StencilState::default(),
                 bias: wgpu::DepthBiasState::default(),
             }),
@@ -4733,22 +4732,6 @@ impl RoomRenderer {
             stencil: wgpu::StencilState::default(),
             bias: wgpu::DepthBiasState::default(),
         };
-        let shell_depth_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("dzog room shell visibility pipeline"),
-            layout: Some(&room_pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &module,
-                entry_point: Some("vs_observed_gbuffer"),
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: Some(depth_state.clone()),
-            multisample: wgpu::MultisampleState::default(),
-            fragment: None,
-            multiview_mask: None,
-            cache: None,
-        });
         let capsule_depth_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("dzog room capsule visibility pipeline"),
             layout: Some(&room_pipeline_layout),
@@ -4765,7 +4748,11 @@ impl RoomRenderer {
                 module: &module,
                 entry_point: Some("fs_capsule_depth"),
                 compilation_options: Default::default(),
-                targets: &[],
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: wgpu::TextureFormat::R32Uint,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
             }),
             multiview_mask: None,
             cache: None,
@@ -4786,7 +4773,11 @@ impl RoomRenderer {
                 module: &module,
                 entry_point: Some("fs_sphere_depth"),
                 compilation_options: Default::default(),
-                targets: &[],
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: wgpu::TextureFormat::R32Uint,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
             }),
             multiview_mask: None,
             cache: None,
@@ -6399,7 +6390,6 @@ impl RoomRenderer {
             trace_pipeline,
             raster_pipeline,
             gbuffer_pipeline,
-            shell_depth_pipeline,
             capsule_depth_pipeline,
             sphere_depth_pipeline,
             deferred_pipeline,
@@ -10450,14 +10440,24 @@ impl RoomRenderer {
                 .ok_or_else(|| "gbuffer bind missing".to_string())?;
             let capsule_count = self.active_capsule_count as u32;
             let sphere_count = scene.spheres.len() as u32;
-            // One visibility support: the depth prepass resolves the nearest
-            // section per pixel. Storage effects are not depth-gated, so pass
-            // two admits only the fragment whose depth owns the pixel.
+            // One visibility support: a single Less pass writes the winning
+            // triangle id and its depth. A strictly closer implicit section
+            // writes 0, so the deferred shade takes the trace for it. Less (not
+            // Equal) keeps the first coplanar triangle, matching the trace's
+            // ascending-id tie-break.
             {
                 let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("dzog room visibility pass"),
                     multiview_mask: None,
-                    color_attachments: &[],
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &self.gbuffer_views[0],
+                        resolve_target: None,
+                        depth_slice: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
                     depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                         view: depth,
                         depth_ops: Some(wgpu::Operations {
@@ -10472,13 +10472,13 @@ impl RoomRenderer {
                 pass.set_bind_group(0, &self.bind_group, &[]);
                 pass.set_bind_group(1, &self.extra_bind, &[]);
                 if self.observed_triangles > 0 {
-                    pass.set_pipeline(&self.shell_depth_pipeline);
+                    pass.set_pipeline(&self.gbuffer_pipeline);
                     pass.draw(0..(self.observed_triangles as u32 * 3), 0..1);
                 }
                 if self.dynamic_mesh_triangles > 0 {
                     let base = DYNAMIC_TRI_BASE as u32;
                     let end = base + self.dynamic_mesh_triangles as u32;
-                    pass.set_pipeline(&self.shell_depth_pipeline);
+                    pass.set_pipeline(&self.gbuffer_pipeline);
                     pass.draw((base * 3)..(end * 3), 0..1);
                 }
                 if capsule_count > 0 {
@@ -10489,46 +10489,6 @@ impl RoomRenderer {
                     pass.set_pipeline(&self.sphere_depth_pipeline);
                     pass.draw(0..(sphere_count * 6), 0..1);
                 }
-            }
-            {
-                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("dzog room gbuffer pass"),
-                    multiview_mask: None,
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: &self.gbuffer_views[0],
-                        resolve_target: None,
-                        depth_slice: None,
-                        ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                            store: wgpu::StoreOp::Store,
-                        },
-                    })],
-                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                        view: depth,
-                        depth_ops: Some(wgpu::Operations {
-                            load: wgpu::LoadOp::Load,
-                            store: wgpu::StoreOp::Store,
-                        }),
-                        stencil_ops: None,
-                    }),
-                    timestamp_writes: None,
-                    occlusion_query_set: None,
-                });
-                pass.set_bind_group(0, &self.bind_group, &[]);
-                pass.set_bind_group(1, &self.extra_bind, &[]);
-                if self.observed_triangles > 0 {
-                    pass.set_pipeline(&self.gbuffer_pipeline);
-                    pass.draw(0..(self.observed_triangles as u32 * 3), 0..1);
-                }
-                if self.dynamic_mesh_triangles > 0 {
-                    let base = DYNAMIC_TRI_BASE as u32;
-                    let end = base + self.dynamic_mesh_triangles as u32;
-                    pass.set_pipeline(&self.gbuffer_pipeline);
-                    pass.draw((base * 3)..(end * 3), 0..1);
-                }
-                // Implicit sections own visibility in the prepass but leave
-                // the cell invalid: the one trace shades them exactly as the
-                // product path does. They are a small screen fraction.
             }
         }
         {

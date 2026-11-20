@@ -222,13 +222,23 @@ partition is measured.
    `R32Uint` attachment storing `tri_id + 1`**; `fs_deferred` re-intersects that
    single triangle with `observed_intersect`, so the hit is the trace's own —
    bit-exact `p`, `n`, `uv` — with no packed material decode and 4 B/px instead
-   of 64. Deferred **15.34 ms**. **Residual 83 → 41 px** (max 52):
-   tightening `observed_intersect`'s barycentric slop from `1e-5` to `1e-7`
-   removed **4 px** (45 → 41) and moved 5 fixture pixels by ≤8/255 (sub-threshold;
-   the fixture baseline was regenerated after checking them). The remaining 41
-   are **shared-edge triangle selection** at the doorway lintel, not slop: an
-   edge-band trace fallback cut it to 37 but cost **+9.5 ms**, so it was
-   reverted. Sustained fire **17.57 → 15.94 ms**, met (see item 10).
+   of 64. Deferred **15.34 ms**. Residual **83 → 45 → 41 px**; the final 41 were
+   later proven **coplanar tie-break inversions**, not shared edges (see the
+   single-pass `Less` note below). Sustained fire **17.57 → 15.94 ms**, met
+   (see item 10).
+   **Single-pass `Less` visibility (landed).** The doorway lintel panel's back
+   face at `z = 24.0` is bit-identical to the shell. Pass 1 (`Less`) kept the
+   brick; Pass 2 (`Equal`, depth-write off) let the tan panel overwrite the id
+   (last-wins), while the trace keeps the first. Folding both passes into **one
+   `depth_compare: Less` pass with depth write** (implicit capsules/spheres
+   write `0u` only when strictly closer and `discard` on miss), slimming
+   `vs_observed_gbuffer` to clip + flat id, and pushing `node.right` before
+   `node.first` so both paths order ties by ascending triangle id gives
+   **deferred-vs-merged 0 px (max 12)** at **15.11 ms**. A neighbour-id vote had
+   changed nothing and a shading-discontinuity trace fixed only 6 px at
+   **+5.2 ms**; both were reverted after Neon's inspection proved the coplanar
+   cause. Fixture parity 0 px, stress worst **15.62 ms**, `prov mismatch 0`,
+   **267 tests**.
    **Adoption attempt 2 — MRT cells + hardware `Equal` (landed).** The cell is
    now **four RGBA32Float colour attachments** (`p`, `n`, `albedo`, `uv`) with
    the prepass depth attached `Load`/`Equal`/no-write, so the hardware picks the
@@ -272,7 +282,9 @@ partition is measured.
    timed loop; the render path is unchanged. Gate now **warm p95
    [15.85, 15.94, 15.64, 15.40, 14.97, 15.27, 15.20], worst 15.94 ms — met**,
    no monotonic growth, with a 40-frame warm-up so shot 1 is measured warm
-   (16.21). Fixture parity **0 px**, residual **41 px**.
+   (16.21). After the single-pass `Less` visibility fold the warm p95 is
+   **[15.40, 15.62, 15.00, 14.84, 14.57, 14.70, 14.83], worst 15.62 ms**.
+   Fixture parity **0 px**, residual **0 px**.
    Two cleanups landed with it: the shadow field hash now covers only what the
    kernel reads (implicit sections + qualifying capsules + every selected
    light), so cloth `Mesh` motion no longer dispatches it; and the shadow ray

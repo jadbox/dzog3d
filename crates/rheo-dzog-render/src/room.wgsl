@@ -424,12 +424,12 @@ fn observed_intersect(hit: ptr<function, Hit>, tri: ObservedTri, ro: vec3<f32>, 
     let inv_det = 1.0 / det;
     let tvec = ro - tri.p0.xyz;
     let u = dot(tvec, pvec) * inv_det;
-    if (u < -1.0e-7 || u > 1.000001) {
+    if (u < -1.0e-7 || u > 1.0000001) {
         return;
     }
     let qvec = cross(tvec, e1);
     let v = dot(rd, qvec) * inv_det;
-    if (v < -1.0e-7 || u + v > 1.000001) {
+    if (v < -1.0e-7 || u + v > 1.0000001) {
         return;
     }
     let t = dot(e2, qvec) * inv_det;
@@ -524,12 +524,12 @@ fn observed_intersect_shadow(
     let inv_det = 1.0 / det;
     let tvec = ro - p0.xyz;
     let u = dot(tvec, pvec) * inv_det;
-    if (u < -1.0e-7 || u > 1.000001) {
+    if (u < -1.0e-7 || u > 1.0000001) {
         return;
     }
     let qvec = cross(tvec, e1);
     let v = dot(rd, qvec) * inv_det;
-    if (v < -1.0e-7 || u + v > 1.000001) {
+    if (v < -1.0e-7 || u + v > 1.0000001) {
         return;
     }
     let t = dot(e2, qvec) * inv_det;
@@ -584,8 +584,8 @@ fn trace_observed_shadow(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> ShadowHit {
                     if (top + 2u > 31u) {
                         break;
                     }
-                    stack[top] = node.first;
-                    stack[top + 1u] = node.right;
+                    stack[top] = node.right;
+                    stack[top + 1u] = node.first;
                     top = top + 2u;
                 }
             }
@@ -613,8 +613,8 @@ fn trace_observed_shadow(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> ShadowHit {
             if (top + 2u > 31u) {
                 break;
             }
-            stack[top] = node.first;
-            stack[top + 1u] = node.right;
+            stack[top] = node.right;
+            stack[top + 1u] = node.first;
             top = top + 2u;
         }
     }
@@ -803,8 +803,8 @@ fn trace_observed(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
                     if (top + 2u > 31u) {
                         break;
                     }
-                    stack[top] = node.first;
-                    stack[top + 1u] = node.right;
+                    stack[top] = node.right;
+                    stack[top + 1u] = node.first;
                     top = top + 2u;
                 }
             }
@@ -832,8 +832,8 @@ fn trace_observed(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
             if (top + 2u > 31u) {
                 break;
             }
-            stack[top] = node.first;
-            stack[top + 1u] = node.right;
+            stack[top] = node.right;
+            stack[top + 1u] = node.first;
             top = top + 2u;
         }
     }
@@ -4070,14 +4070,7 @@ fn fs_probe() -> @location(0) vec4<f32> {
 
 struct ObservedVaryings {
     @builtin(position) clip: vec4<f32>,
-    @location(7) @interpolate(flat) tri_index: u32,
-    @location(0) world: vec3<f32>,
-    @location(1) normal: vec3<f32>,
-    @location(2) albedo: vec4<f32>,
-    @location(3) lm_tex: vec4<f32>,
-    @location(4) @interpolate(flat) p2w: f32,
-    @location(5) @interpolate(flat) material: f32,
-    @location(6) @interpolate(flat) water: f32,
+    @location(0) @interpolate(flat) tri_index: u32,
 }
 
 @vertex
@@ -4085,38 +4078,16 @@ fn vs_observed_gbuffer(@builtin(vertex_index) index: u32) -> ObservedVaryings {
     let tri = observed_tris[index / 3u];
     let corner = index % 3u;
     // A sky surface is a boundary to the sky, not a visible section. The
-    // primary trace skips it (observed_intersect returns early) and the
-    // background owns those pixels, so the raster must skip it too.
+    // primary trace skips it and the background owns those pixels, so the
+    // raster must skip it too.
     if (tri.p1.w > 0.5) {
-        return ObservedVaryings(
-            vec4<f32>(2.0, 2.0, 2.0, 1.0),
-            index / 3u,
-            tri.p0.xyz,
-            tri.normal.xyz,
-            tri.albedo,
-            tri.uv0,
-            tri.p2.w,
-            tri.normal.w,
-            tri.p0.w,
-        );
+        return ObservedVaryings(vec4<f32>(2.0, 2.0, 2.0, 1.0), index / 3u);
     }
     var p = tri.p0.xyz;
-    // Corner 0 carries its own boundary normal; the face normal is only the
-    // fallback for a hard triangle. Using the face normal here while corners 1
-    // and 2 interpolate smoothed boundary normals shades a mixed field.
-    var n = tri.corner0.xyz;
-    var lm_tex = tri.uv0;
     if (corner == 1u) {
         p = tri.p1.xyz;
-        n = tri.corner1.xyz;
-        lm_tex = tri.uv1;
     } else if (corner == 2u) {
         p = tri.p2.xyz;
-        n = tri.corner2.xyz;
-        lm_tex = tri.uv2;
-    }
-    if (tri.corner0.w == 0.0) {
-        n = tri.normal.xyz;
     }
     let rel = p - camera.position_time.xyz;
     let view = vec3<f32>(
@@ -4134,16 +4105,8 @@ fn vs_observed_gbuffer(@builtin(vertex_index) index: u32) -> ObservedVaryings {
             view.z,
         ),
         index / 3u,
-        p,
-        n,
-        tri.albedo,
-        lm_tex,
-        tri.p2.w,
-        tri.normal.w,
-        tri.p0.w,
     );
 }
-
 /// Per-pixel residual legibility: two channels on the one support, sampled at
 /// the shaded point, with the appearance law as uniforms so no channel adds a
 /// shading branch.
@@ -4278,8 +4241,13 @@ fn vs_capsule_gbuffer(@builtin(vertex_index) index: u32) -> CapsuleVaryings {
     );
 }
 
+struct ImplicitVisOut {
+    @location(0) id: u32,
+    @builtin(frag_depth) depth: f32,
+}
+
 @fragment
-fn fs_capsule_depth(in: CapsuleVaryings) -> @builtin(frag_depth) f32 {
+fn fs_capsule_depth(in: CapsuleVaryings) -> ImplicitVisOut {
     let res = camera.resolution.xy;
     let ndc = vec2<f32>(in.clip.x / res.x * 2.0 - 1.0, 1.0 - in.clip.y / res.y * 2.0);
     let dir = normalize(
@@ -4293,11 +4261,14 @@ fn fs_capsule_depth(in: CapsuleVaryings) -> @builtin(frag_depth) f32 {
         1.0e4,
         capsules[in.capsule_index],
     );
-    return select(1.0, window_depth(hit.p), hit.valid);
+    if (!hit.valid) {
+        discard;
+    }
+    return ImplicitVisOut(0u, window_depth(hit.p));
 }
 
 @fragment
-fn fs_sphere_depth(in: SphereVaryings) -> @builtin(frag_depth) f32 {
+fn fs_sphere_depth(in: SphereVaryings) -> ImplicitVisOut {
     let res = camera.resolution.xy;
     let ndc = vec2<f32>(in.clip.x / res.x * 2.0 - 1.0, 1.0 - in.clip.y / res.y * 2.0);
     let dir = normalize(
@@ -4307,7 +4278,10 @@ fn fs_sphere_depth(in: SphereVaryings) -> @builtin(frag_depth) f32 {
     );
     let ro = camera.position_time.xyz;
     let t = sphere_entry(ro, dir, 1.0e4, spheres[in.sphere_index]);
-    return select(1.0, window_depth(ro + dir * t), t > 0.0);
+    if (t <= 0.0) {
+        discard;
+    }
+    return ImplicitVisOut(0u, window_depth(ro + dir * t));
 }
 
 @fragment
