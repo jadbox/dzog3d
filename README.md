@@ -42,6 +42,9 @@ cargo run -p dzog-play --profile fast --bin demo3d
 cargo run -p dzog-play --profile fast --bin demo3d -- --bench
 cargo run -p dzog-play --profile fast --bin demo3d -- --outdoor
 
+# Frozen parity fixture (fixed camera on the observed wall; --cut to cut it)
+cargo run -p dzog-play --profile fast --bin demo3d -- --fixture
+
 # Breakout: Bevy window over the same field renderer
 cargo run -p dzog-play --profile fast --bin rheo-breakout
 cargo run -p dzog-play --profile fast --bin rheo-breakout -- --bot

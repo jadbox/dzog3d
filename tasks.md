@@ -34,11 +34,14 @@ fuel, agentic response, living worlds — are on hold in the backlog.
 The close view is **2.4×** over the 16.7 ms gate. Surface work waits until the
 partition is measured.
 
-1. **Frozen reference scene — open.** One small observed-only fixture with a
-   fixed camera, one cuttable observed wall, and one leave/return path; no
-   scene edits during the refactor. Gate: repeated runs within the declared p95
-   noise; a stored base image and p95 baseline; parity comparisons use the
-   fixture, not the evolving `demo3d` art.
+1. **Frozen reference scene — landed.** `demo3d --fixture` fixes the camera on
+   the intact observed brick wall; `--fixture --cut` proves the same wall is
+   cuttable. Evidence: 1280x720 p95 15.49/16.76 ms (delta 1.27, declared noise
+   2.00), repeat parity 0 px, stored base-image parity 0 px; cut hits 1, hole
+   (23, 1784, 4, 6); `out/demo3d_fixture.png`,
+   `out/demo3d_fixture_base.png`, `out/demo3d_fixture_baseline.txt`. The
+   leave/return path is **open** at 224,343 px / 211,367 chroma; it is the
+   first F2.2/F4.2 persistence gate (on hold).
 2. **Pass partition — open.** `--look` reports only total p95. Report primary,
    structural shadow, GI, scatter, caustic, reflection, refraction, and relief
    separately, and time the same work **split vs merged** to measure

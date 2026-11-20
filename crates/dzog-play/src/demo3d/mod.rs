@@ -5,6 +5,7 @@
 //! Outdoor doorway: `cargo run -p dzog-play --bin demo3d -- --outdoor`.
 //! Doorway film: `cargo run -p dzog-play --bin demo3d -- --film`.
 //! 4 km horizon reference: `cargo run -p dzog-play --bin demo3d -- --horizon`.
+//! Frozen fixture: `-- --fixture`; cuttable wall: `--fixture --cut`.
 
 mod scene;
 mod window;
@@ -157,6 +158,18 @@ pub fn main() -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("demo3d look: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
+    if args.iter().any(|arg| arg == "--fixture") {
+        return match run_fixture(
+            args.iter().any(|arg| arg == "--cut"),
+            args.iter().any(|arg| arg == "--fixture-reset"),
+        ) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d fixture: {error}");
                 ExitCode::from(1)
             }
         };
@@ -1827,6 +1840,259 @@ fn run_cannon() -> Result<(), String> {
 }
 
 /// A clean room still at the production camera: the product look, no bot.
+/// A frozen observed-only fixture: one fixed camera on the intact brick wall,
+/// two repeated batches, a stored base image and p95 baseline, and one
+/// leave/return camera path. `--cut` proves the same observed wall is
+/// cuttable. The scene is never edited by this mode.
+fn run_fixture(cut: bool, reset: bool) -> Result<(), String> {
+    let target = [-6.0, 1.8, 19.96];
+    let base_position = [-6.0, 1.6, 15.5];
+    let mut scene = Scene::new()?;
+    scene.camera.position = base_position;
+    scene.aim(target);
+    if cut {
+        scene.shoot_heavy();
+        for _ in 0..240 {
+            scene.step(1.0 / 120.0)?;
+        }
+        let (room, frame) = scene.prepare_room()?;
+        if scene.brick_hits == 0 {
+            return Err(format!("fixture wall did not cut: {:?}", scene.brick_hole()));
+        }
+        let (device, queue) = headless_device()?;
+        let mut renderer = new_renderer(
+            &device,
+            &queue,
+            GI_DIMS,
+            scene.optics.dims,
+            SCATTER_DIMS,
+            LOCAL_SCATTER_DIMS,
+        )?;
+        renderer.update_with_frame(&queue, &room, &frame.field)?;
+        let (width, height) = (1280u32, 720u32);
+        for _ in 0..8 {
+            render_image(&device, &queue, &mut renderer, &room, width, height)?;
+        }
+        let rgba = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+        std::fs::create_dir_all("out").map_err(|error| format!("out dir: {error}"))?;
+        image::save_buffer(
+            "out/demo3d_fixture_cut.png",
+            &rgba,
+            width,
+            height,
+            image::ColorType::Rgba8,
+        )
+        .map_err(|error| format!("png: {error}"))?;
+        println!(
+            "demo3d fixture: cut wall hits {} hole {:?} png out/demo3d_fixture_cut.png",
+            scene.brick_hits,
+            scene.brick_hole()
+        );
+        return Ok(());
+    }
+
+    let (device, queue) = headless_device()?;
+    let (width, height) = (1280u32, 720u32);
+
+    let mut runs: Vec<(f64, Vec<u8>)> = Vec::with_capacity(3);
+    for _ in 0..3 {
+        // A fresh renderer per batch: the fixture compares like with like.
+        // The renderer's temporal GI state is not allowed to carry between
+        // the repeated runs.
+        let mut renderer = new_renderer(
+            &device,
+            &queue,
+            GI_DIMS,
+            scene.optics.dims,
+            SCATTER_DIMS,
+            LOCAL_SCATTER_DIMS,
+        )?;
+        // Advance the one complex every warmup frame: page residency is a
+        // per-frame relation. The measured samples then use the resident
+        // snapshot, as the return path does.
+        let (mut room, mut frame) = scene.prepare_room()?;
+        for _ in 0..60 {
+            renderer.update_with_frame(&queue, &room, &frame.field)?;
+            render_image(&device, &queue, &mut renderer, &room, width, height)?;
+            let next = scene.prepare_room()?;
+            room = next.0;
+            frame = next.1;
+        }
+        renderer.update_with_frame(&queue, &room, &frame.field)?;
+        let mut samples = Vec::with_capacity(30);
+        let mut rgba = Vec::new();
+        for _ in 0..30 {
+            let started = Instant::now();
+            rgba = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+            samples.push(started.elapsed().as_secs_f64() * 1000.0);
+        }
+        samples.sort_by(f64::total_cmp);
+        let p95 = samples[((samples.len() - 1) as f64 * 0.95).round() as usize];
+        runs.push((p95, rgba));
+    }
+    let (p95_a, rgba_a) = &runs[1];
+    let (p95_b, rgba_b) = &runs[2];
+    let repeat_delta = (p95_a - p95_b).abs();
+    let (parity_px, parity_chroma) = optical_difference(rgba_a, rgba_b);
+
+    let baseline_path = "out/demo3d_fixture_baseline.txt";
+    let base_png = "out/demo3d_fixture_base.png";
+    let noise = 2.0f64;
+    let mut base_px = 0usize;
+    let mut wrote_baseline = false;
+    std::fs::create_dir_all("out").map_err(|error| format!("out dir: {error}"))?;
+    if reset || !std::path::Path::new(baseline_path).exists() {
+        let baseline = format!(
+            "width={width}\nheight={height}\nframes=30\np95_ms={:.4}\np95_noise_ms={noise:.2}\nimage={base_png}\n",
+            *p95_b
+        );
+        std::fs::write(baseline_path, baseline)
+            .map_err(|error| format!("baseline: {error}"))?;
+        image::save_buffer(
+            base_png,
+            rgba_b,
+            width,
+            height,
+            image::ColorType::Rgba8,
+        )
+        .map_err(|error| format!("base png: {error}"))?;
+        wrote_baseline = true;
+    } else {
+        let text = std::fs::read_to_string(baseline_path)
+            .map_err(|error| format!("baseline read: {error}"))?;
+        let baseline_p95 = fixture_number(&text, "p95_ms")
+            .ok_or_else(|| "baseline is missing p95_ms".to_string())?;
+        let baseline_noise = fixture_number(&text, "p95_noise_ms").unwrap_or(noise);
+        let baseline_width = fixture_number(&text, "width").unwrap_or(width as f64) as u32;
+        let baseline_height = fixture_number(&text, "height").unwrap_or(height as f64) as u32;
+        if baseline_width != width || baseline_height != height {
+            return Err(format!(
+                "fixture size changed: {baseline_width}x{baseline_height} -> {width}x{height}"
+            ));
+        }
+        let delta = (*p95_b - baseline_p95).abs();
+        if delta > baseline_noise {
+            return Err(format!(
+                "fixture p95 drift {delta:.2} ms > {baseline_noise:.2} ms (baseline {baseline_p95:.2}, now {:.2})",
+                *p95_b
+            ));
+        }
+        if std::path::Path::new(base_png).exists() {
+            let base = image::open(base_png)
+                .map_err(|error| format!("base png open: {error}"))?
+                .to_rgba8();
+            if base.width() != width || base.height() != height {
+                return Err(format!(
+                    "fixture base image size changed: {}x{}",
+                    base.width(),
+                    base.height()
+                ));
+            }
+            let (px, _) = optical_difference(rgba_b, &base.into_raw());
+            base_px = px;
+            if px > 0 {
+                return Err(format!("fixture base image mismatch: {px} px > 0"));
+            }
+        }
+    }
+
+    image::save_buffer(
+        "out/demo3d_fixture.png",
+        rgba_b,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+
+    // One leave/return path: move to the room's near edge, then return to the
+    // frozen pose and compare. This exercises the same section/residency path
+    // the later persistence gates use.
+    scene.camera.position = [0.0, 1.7, 2.0];
+    scene.camera.yaw = 0.0;
+    scene.camera.pitch = 0.0;
+    let mut leave_renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    // Advance the one complex every frame: page residency is a per-frame
+    // relation, not a one-shot snapshot.
+    for _ in 0..30 {
+        let (room, frame) = scene.prepare_room()?;
+        leave_renderer.update_with_frame(&queue, &room, &frame.field)?;
+        render_image(&device, &queue, &mut leave_renderer, &room, width, height)?;
+    }
+    scene.camera.position = base_position;
+    scene.aim(target);
+    let mut return_renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    for _ in 0..60 {
+        let (room, frame) = scene.prepare_room()?;
+        return_renderer.update_with_frame(&queue, &room, &frame.field)?;
+        render_image(&device, &queue, &mut return_renderer, &room, width, height)?;
+    }
+    let (room, frame) = scene.prepare_room()?;
+    return_renderer.update_with_frame(&queue, &room, &frame.field)?;
+    let returned = render_image(&device, &queue, &mut return_renderer, &room, width, height)?;
+    let (stream_px, stream_chroma) = optical_difference(rgba_b, &returned);
+
+    println!(
+        "demo3d fixture: {width}x{height} p95 {:.2}/{:.2} ms delta {repeat_delta:.2} noise {noise:.2}, parity {parity_px} px chroma {parity_chroma}, base {base_px} px, stream {stream_px} px chroma {stream_chroma}, png out/demo3d_fixture.png",
+        *p95_a,
+        *p95_b
+    );
+    if wrote_baseline {
+        println!("demo3d fixture: baseline written {baseline_path} + {base_png}");
+    }
+    if repeat_delta > noise {
+        return Err(format!(
+            "fixture repeat p95 delta {repeat_delta:.2} ms > {noise:.2} ms"
+        ));
+    }
+    if parity_px > 0 || parity_chroma > 0 {
+        return Err(format!(
+            "fixture repeat parity {parity_px} px / {parity_chroma} chroma > 0"
+        ));
+    }
+    let stream_status = if stream_px == 0 && stream_chroma == 0 {
+        "clean"
+    } else {
+        "open"
+    };
+    std::fs::write(
+        "out/demo3d_fixture_stream.txt",
+        format!("px={stream_px}\nchroma={stream_chroma}\nstatus={stream_status}\n"),
+    )
+    .map_err(|error| format!("stream report: {error}"))?;
+    if stream_status == "open" {
+        println!(
+            "demo3d fixture: leave/return is open ({stream_px} px / {stream_chroma} chroma); recorded for F2.2/F4.2"
+        );
+    }
+    Ok(())
+}
+
+fn fixture_number(text: &str, key: &str) -> Option<f64> {
+    text.lines().find_map(|line| {
+        let (name, value) = line.split_once('=')?;
+        if name.trim() == key {
+            value.trim().parse().ok()
+        } else {
+            None
+        }
+    })
+}
+
 fn run_look(performance: bool, native: bool) -> Result<(), String> {
     let mut scene = Scene::new()?;
     scene.camera.position = [0.0, 1.7, 2.0];
