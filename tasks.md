@@ -67,14 +67,14 @@ partition is measured.
    yet measured.
 4. **E1 — deferred visibility + field resolve — open (G-buffer wired, image
    incomplete).** The G-buffer raster + `fs_deferred` → `shade_hit` path runs at
-   **21.23 ms** vs merged **30.14 ms**; the timing win is real. The deferred
-   image is still incomplete: the banner patterns remain a material/UV decode
-   gap, and the glass ball/tripod are foreground implicit/dynamic sections. A
-   valid=0 fallback cannot recover them because the wall behind is a valid
-   observed pixel. The product stays merged; fixture parity 0,
-   `prov mismatch 0`. The combined p95 is **30.14 ms**, over **≤16.7 ms**; the
-   deferred 21.23 is not accepted until image parity. Report
-   `out/demo3d_e1.txt` + `out/demo3d_e1_deferred.png`.
+   **20.07 ms** vs merged **29.82 ms**. The dynamic G-buffer draw + 12-bit
+   material fixed the banner patterns; the tripod is partially present. The
+   glass ball is still absent: the sphere billboard pass is wired but the
+   deferred image does not show it, so the sphere coverage/kind-7 branch needs
+   debug. The product stays merged; fixture parity 0, `prov mismatch 0`. The
+   combined p95 is **29.82 ms**, over **≤16.7 ms**; the deferred 20.07 is not
+   accepted until image parity. Report `out/demo3d_e1.txt` +
+   `out/demo3d_e1_deferred.png`.
 5. **E1.1 — base-shade partition — landed (before E1.2).** Base-shade
    **20.64 ms** = observed-glass **6.83 ms** (top) + direct shadow **6.35 ms**
    + surface remainder **~7.46 ms**. The partition's no-glass row read
@@ -104,17 +104,16 @@ partition is measured.
    leave ~**22 ms** because the base shade is **16.94–17.40 ms**; the base shade
    is the blocker. Report `out/demo3d_e1.txt`.
 9. **E1.5 — deferred G-buffer / surface target — open (wired, image
-   incomplete).** One packed 64-byte/pixel storage G-buffer (the six-texture
-   MRT exceeded the 16 sampled-texture limit). `vs_observed_gbuffer` +
-   `fs_gbuffer` + `fs_deferred` → `shade_hit` are wired. Deferred **21.23 ms**
-   vs merged **30.14 ms**. The 12-bit material field and valid=0 fallback were
-   added, but the image remains incomplete: the banner patterns are still a
-   material/UV decode gap; the glass ball/tripod are foreground implicit/dynamic
-   sections, and the wall behind is a valid observed pixel, so a valid=0
-   fallback cannot recover them. Product stays merged; fixture parity **0 px**,
-   `--bot` **prov mismatch 0**. Next: a shared-depth implicit pass
-   (spheres/panels/capsules/dynamic) or a full trace fallback, then image
-   parity. Gate: image parity + combined **≤16.7**; no regression.
+   incomplete).** One packed 64-byte/pixel storage G-buffer. The dynamic
+   triangle range is now drawn into it, and the 12-bit material field fixed the
+   **banner ring patterns**. A sphere billboard pass is wired
+   (`vs_sphere_gbuffer` + `fs_sphere_gbuffer`, kind-7 record, bit-31 is_sphere,
+   `n.w` sphere index), but the **glass ball is still absent** from the
+   deferred image, so the sphere coverage/kind-7 branch needs debug. The tripod
+   is partially present. Deferred **20.07 ms** vs merged **29.82 ms**. Product
+   stays merged; fixture parity **0 px**, `--bot` **prov mismatch 0**. Next:
+   debug the sphere pass (count/bind/kind-7) and the tripod, then image parity.
+   Gate: image parity + combined **≤16.7**; no regression.
 10. **Sustained fire — open.** Per-piece validity, stable slots and the
    content-addressed generation landed. Gate: 1080p over 1/2/4/8 shots with no
    monotonic p95 growth and **≤16.7 ms** without resolution downscaling.

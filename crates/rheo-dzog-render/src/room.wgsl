@@ -4045,6 +4045,26 @@ fn fs_deferred(@builtin(position) frag: vec4<f32>) -> FsOut {
         // observed trace.
         return shade_hit(ro, dir, trace(ro, dir));
     }
+    let is_sphere = (packed >> 31u) & 1u;
+    if (is_sphere != 0u) {
+        var sphere_hit = empty_hit(1.0e4);
+        sphere_hit.valid = true;
+        sphere_hit.kind = 7u;
+        sphere_hit.sphere = u32(cell.n.w) - 1u;
+        sphere_hit.p = cell.p.xyz;
+        sphere_hit.n = cell.n.xyz;
+        if (dot(dir, sphere_hit.n) > 0.0) {
+            sphere_hit.n = -sphere_hit.n;
+        }
+        sphere_hit.t = length(sphere_hit.p - ro);
+        sphere_hit.color = cell.albedo.xyz;
+        sphere_hit.emission = cell.albedo.w;
+        sphere_hit.base = 0u;
+        sphere_hit.page = 0xFFFFFFFFu;
+        sphere_hit.tex = 0xFFFFFFFFu;
+        sphere_hit.synth = 0xFFFFFFFFu;
+        return shade_hit(ro, dir, sphere_hit);
+    }
     let page = packed & 0xFFu;
     let material = (packed >> 8u) & 0xFFFu;
     let is_synth = (packed >> 20u) & 1u;
@@ -4083,4 +4103,88 @@ fn fs_deferred(@builtin(position) frag: vec4<f32>) -> FsOut {
         hit.crease = vec3<f32>(cell.uv.x, cell.uv.y, 0.0);
     }
     return shade_hit(ro, dir, hit);
+}
+
+struct SphereVaryings {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) @interpolate(flat) sphere_index: u32,
+}
+
+@vertex
+fn vs_sphere_gbuffer(@builtin(vertex_index) index: u32) -> SphereVaryings {
+    let sphere_index = index / 6u;
+    let corner = index % 6u;
+    let sphere = spheres[sphere_index];
+    let radius = sphere.center_radius.w * (1.0 + abs(sphere.surface.x));
+    var offsets = array<vec2<f32>, 6>(
+        vec2<f32>(-1.0, -1.0),
+        vec2<f32>(1.0, -1.0),
+        vec2<f32>(-1.0, 1.0),
+        vec2<f32>(-1.0, 1.0),
+        vec2<f32>(1.0, -1.0),
+        vec2<f32>(1.0, 1.0),
+    );
+    let off = offsets[corner];
+    let p = sphere.center_radius.xyz
+        + camera.right_aspect.xyz * off.x * radius
+        + camera.up_pad.xyz * off.y * radius;
+    let rel = p - camera.position_time.xyz;
+    let view = vec3<f32>(
+        dot(rel, camera.right_aspect.xyz),
+        dot(rel, camera.up_pad.xyz),
+        dot(rel, camera.forward_tan.xyz),
+    );
+    let near = 0.05;
+    let far = 100.0;
+    return SphereVaryings(
+        vec4<f32>(
+            view.x / (camera.forward_tan.w * camera.right_aspect.w),
+            view.y / camera.forward_tan.w,
+            (far + near) / (far - near) * view.z - 2.0 * far * near / (far - near),
+            view.z,
+        ),
+        sphere_index,
+    );
+}
+
+struct SphereOut {
+    @location(0) color: vec4<f32>,
+    @builtin(frag_depth) depth: f32,
+}
+
+@fragment
+fn fs_sphere_gbuffer(in: SphereVaryings) -> SphereOut {
+    let res = camera.resolution.xy;
+    let ndc = vec2<f32>(in.clip.x / res.x * 2.0 - 1.0, 1.0 - in.clip.y / res.y * 2.0);
+    let dir = normalize(
+        camera.forward_tan.xyz
+            + camera.right_aspect.xyz * (ndc.x * camera.right_aspect.w * camera.forward_tan.w)
+            + camera.up_pad.xyz * (ndc.y * camera.forward_tan.w),
+    );
+    let ro = camera.position_time.xyz;
+    let sphere = spheres[in.sphere_index];
+    let t = sphere_entry(ro, dir, 1.0e4, sphere);
+    if (t <= 0.0) {
+        return SphereOut(vec4<f32>(0.0), 1.0);
+    }
+    let p = ro + dir * t;
+    var n = sphere_normal(p, sphere);
+    if (dot(dir, n) > 0.0) {
+        n = -n;
+    }
+    let packed = 0xFFu | (0xFFFu << 8u) | (1u << 30u) | (1u << 31u);
+    let coord = vec2<u32>(in.clip.xy);
+    let index = coord.x + coord.y * u32(camera.resolution.x);
+    gbuffer[index] = GBufferPixel(
+        vec4<f32>(p, bitcast<f32>(packed)),
+        vec4<f32>(n, f32(in.sphere_index) + 1.0),
+        sphere.albedo_emission,
+        vec4<f32>(0.0),
+    );
+    let rel = p - camera.position_time.xyz;
+    let view_z = dot(rel, camera.forward_tan.xyz);
+    let near = 0.05;
+    let far = 100.0;
+    let clip_z = (far + near) / (far - near) * view_z - 2.0 * far * near / (far - near);
+    return SphereOut(vec4<f32>(0.0), (clip_z / view_z + 1.0) * 0.5);
 }

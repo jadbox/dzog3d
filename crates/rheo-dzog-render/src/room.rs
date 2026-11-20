@@ -3371,6 +3371,7 @@ pub struct RoomRenderer {
     trace_pipeline: wgpu::RenderPipeline,
     raster_pipeline: wgpu::RenderPipeline,
     gbuffer_pipeline: wgpu::RenderPipeline,
+    sphere_gbuffer_pipeline: wgpu::RenderPipeline,
     deferred_pipeline: wgpu::RenderPipeline,
     gbuffer_layout: wgpu::BindGroupLayout,
     gbuffer_bind: Option<wgpu::BindGroup>,
@@ -3725,7 +3726,7 @@ impl RoomRenderer {
                         multisampled: false,
                     },
                 ),
-                entry(
+                entry_vertex(
                     9,
                     wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
@@ -4493,6 +4494,38 @@ impl RoomRenderer {
             fragment: Some(wgpu::FragmentState {
                 module: &module,
                 entry_point: Some("fs_gbuffer"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: wgpu::TextureFormat::Rgba16Float,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+
+        let sphere_gbuffer_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("dzog room sphere gbuffer pipeline"),
+            layout: Some(&deferred_layout),
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some("vs_sphere_gbuffer"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::Less),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("fs_sphere_gbuffer"),
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
                     format: wgpu::TextureFormat::Rgba16Float,
@@ -6038,6 +6071,7 @@ impl RoomRenderer {
             trace_pipeline,
             raster_pipeline,
             gbuffer_pipeline,
+            sphere_gbuffer_pipeline,
             deferred_pipeline,
             gbuffer_layout,
             gbuffer_bind: None,
@@ -9913,6 +9947,16 @@ impl RoomRenderer {
             pass.set_bind_group(1, &self.extra_bind, &[]);
             pass.set_bind_group(2, bind, &[]);
             pass.draw(0..(self.observed_triangles as u32 * 3), 0..1);
+            if self.dynamic_mesh_triangles > 0 {
+                let base = DYNAMIC_TRI_BASE as u32;
+                let end = base + self.dynamic_mesh_triangles as u32;
+                pass.draw((base * 3)..(end * 3), 0..1);
+            }
+            let sphere_count = scene.spheres.len() as u32;
+            if sphere_count > 0 {
+                pass.set_pipeline(&self.sphere_gbuffer_pipeline);
+                pass.draw(0..(sphere_count * 6), 0..1);
+            }
         }
         {
             let fxaa_flag: f32 = if scene.options.fxaa { 1.0 } else { 0.0 };
