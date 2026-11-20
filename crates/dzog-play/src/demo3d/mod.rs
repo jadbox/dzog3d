@@ -2469,6 +2469,7 @@ fn partition_measure(
 /// constant in room.wgsl (0 = off, 1 = on).
 // Kept in sync with room.wgsl's CONTACT_AO compile-time flag.
 const CONTACT_AO_ON: bool = true;
+const CONTACT_BEVEL_ON: bool = true;
 
 fn run_corner() -> Result<(), String> {
     use rheo_dzog::holon::{HolonComplex, HolonPlane, HolonRegion, HolonSupport};
@@ -2496,9 +2497,14 @@ fn run_corner() -> Result<(), String> {
     let mut complex = HolonComplex::new(HolonSupport::new(dims, room.room_min, cell)?);
     let px = HolonPlane::new([1.0, 0.0, 0.0], 0.0, 1.0, 0.0).ok_or("corner x plane")?;
     let pz = HolonPlane::new([0.0, 0.0, 1.0], 0.0, 1.0, 0.0).ok_or("corner z plane")?;
+    let floor_plane =
+        HolonPlane::new([0.0, 1.0, 0.0], 0.0, 1.0, 0.0).ok_or("corner floor plane")?;
     let region = HolonRegion::from_planes(&[px, pz], 0, Origin::Observed)?;
+    // The wall/floor junction is one 3-plane region at the base.
+    let base_region =
+        HolonRegion::from_planes(&[px, pz, floor_plane], 0, Origin::Observed)?;
     for y in 0..dims[1] {
-        complex.insert([0, y as i32, 0], region)?;
+        complex.insert([0, y as i32, 0], if y == 0 { base_region } else { region })?;
     }
     let counts = renderer.upload_holons_ao_only(&queue, &complex.pack(), false)?;
     renderer.update_with_frame(&queue, &room, &frame.field)?;
@@ -2511,8 +2517,9 @@ fn run_corner() -> Result<(), String> {
     image::save_buffer("out/demo3d_corner.png", &rgba, width, height, image::ColorType::Rgba8)
         .map_err(|error| format!("png: {error}"))?;
     println!(
-        "demo3d corner: counts {counts:?} cell {cell} planes 2 ao {} png out/demo3d_corner.png",
-        if CONTACT_AO_ON { "on" } else { "off" }
+        "demo3d corner: counts {counts:?} cell {cell} planes 2+floor ao {} bevel {} png out/demo3d_corner.png",
+        if CONTACT_AO_ON { "on" } else { "off" },
+        if CONTACT_BEVEL_ON { "on" } else { "off" }
     );
     Ok(())
 }

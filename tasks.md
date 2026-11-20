@@ -213,7 +213,7 @@ beat the simpler implementation on a measured metric.
    portals/optics/scatter unification. The coarse GI field still leaves a
    **0.083 m stair-step** at the shadow boundary; that is V2.2.
 
-3. **V2.2 — Coarse plane set, corners, and contact AO — open.**
+3. **V2.2 — Coarse plane set, corners, and contact AO — AO/bevel slices landed; full 4-plane gate open.**
    **Requires:** at levels ≥1 store a dominant plane **plus a 2–4 plane set**
    with per-plane aperture/transmission, or a directional visibility function;
    derive contact bevel/AO from adjacent plane wedges, never from a decal or a
@@ -242,6 +242,14 @@ beat the simpler implementation on a measured metric.
    neighborhood and weighted by `1 - d/(1.5 cell)`. A/B: **3212 px, peak 30**,
    bbox 865,148..908,327 (43×179) — a graded contact ring instead of the uniform
    column. The bevel and the full corner + wall/floor + thin-wall gate remain.
+   **Plane-wedge bevel (landed):** `holon_bevel_normal` searches the 3×3×3
+   neighborhood and turns the surface normal toward an adjacent plane by up to
+   half the wedge. `--corner` now carries a **3-plane wall/floor base** (two
+   walls + floor; 31-plane pack). Bevel on/off with the AO fixed: **3547 px,
+   peak 30**, bbox 865,148..910,326 (46×179); the AO-only slice is 3212/43×179.
+   The product pack is 1-plane, so the bevel is a no-op (bot 0, fixture 0);
+   stress 14.89. The full V2.2 gate still needs the thin wall in the same
+   4-plane region and the ≤1 LSB smear/leak.
    **Directional GI visibility (landed):** `holon_gi_visibility` traces five
    upward hemisphere rays through the one complex with a **sealed exit** (the
    compact support boundary is the room shell). `--thin-wall-gi` shadow field

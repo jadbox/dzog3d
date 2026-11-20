@@ -1794,6 +1794,7 @@ fn aperture_fraction_at(p: vec3<f32>) -> f32 {
 // V2.2 contact AO. One plane is a wall; two or more planes form a wedge.
 const CONTACT_AO: u32 = 1u;
 const CONTACT_AO_STRENGTH: f32 = 0.5;
+const CONTACT_BEVEL: u32 = 1u;
 
 /// The one Field–Region Complex's boundary transmission along a shadow ray.
 /// It is a read-only stratum: a 3D DDA over the dense cell index, multiplying
@@ -1893,6 +1894,65 @@ fn holon_wedge_ao(p: vec3<f32>) -> f32 {
         }
     }
     return ao;
+}
+
+/// V2.2 plane-wedge bevel: near a 2+ plane region the surface normal turns
+/// toward the adjacent plane, so the corner reads as a rounded geometric edge
+/// and not only as a dark AO patch.
+fn holon_bevel_normal(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    if (holon_params.gi.y == 0u || holon_params.dims_counts.x == 0u) {
+        return n;
+    }
+    let dims = holon_params.dims_counts.xyz;
+    let base = holon_params.origin_cell.xyz;
+    let cell = max(holon_params.origin_cell.w, 1.0e-4);
+    let q = floor((p - base) / cell);
+    if (any(q < vec3<f32>(0.0)) || any(q >= vec3<f32>(dims))) {
+        return n;
+    }
+    let center = vec3<i32>(q);
+    var best = n;
+    var best_w = 0.0;
+    for (var dz = -1; dz <= 1; dz = dz + 1) {
+        for (var dy = -1; dy <= 1; dy = dy + 1) {
+            for (var dx = -1; dx <= 1; dx = dx + 1) {
+                let v = center + vec3<i32>(dx, dy, dz);
+                if (any(v < vec3<i32>(0)) || any(v >= vec3<i32>(dims))) {
+                    continue;
+                }
+                let linear =
+                    u32(v.z) * dims.x * dims.y + u32(v.y) * dims.x + u32(v.x);
+                let id = holon_index[linear];
+                if (id == 0u) {
+                    continue;
+                }
+                let header = holon_headers[id - 1u];
+                let count = header.counts.x;
+                if (count < 2u) {
+                    continue;
+                }
+                let cell_center = base + (vec3<f32>(v) + vec3<f32>(0.5)) * cell;
+                let falloff =
+                    clamp(1.0 - length(p - cell_center) / (cell * 1.5), 0.0, 1.0);
+                for (var k = 0u; k < count; k = k + 1u) {
+                    let pn = holon_planes[header.aux.y + k].plane.xyz;
+                    let alignment = abs(dot(pn, n));
+                    if (alignment > 0.9) {
+                        continue;
+                    }
+                    let w = falloff * (1.0 - alignment);
+                    if (w > best_w) {
+                        best_w = w;
+                        best = pn;
+                    }
+                }
+            }
+        }
+    }
+    if (best_w <= 0.0) {
+        return n;
+    }
+    return normalize(mix(n, best, clamp(best_w * 0.5, 0.0, 0.5)));
 }
 
 /// V2.2 directional GI visibility: five upward hemisphere rays through the
@@ -3246,6 +3306,9 @@ struct FsOut {
 
 fn shade_hit(ro: vec3<f32>, dir: vec3<f32>, hit_in: Hit) -> FsOut {
     var hit = hit_in;
+    if (CONTACT_BEVEL == 1u && hit.valid && hit.kind != 7u && hit.kind != 3u) {
+        hit.n = holon_bevel_normal(hit.p, hit.n);
+    }
 
     var glass_valid = false;
     var glass_color = vec3<f32>(0.0);

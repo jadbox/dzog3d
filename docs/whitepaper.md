@@ -548,13 +548,20 @@ returns `1 - |dot(n0, n1)|`, and attenuates only the field term. The `--corner`
 A/B (two-plane column, 0.2 m) changes **2168 px with peak 30** in a 35×178 px
 corner strip; the flat floor is unchanged and a one-plane wall is a no-op. A
 3×3×3 neighborhood with a `1 - d/(1.5 cell)` weight grades it into a **3212 px,
-43×179** contact ring at the same peak. The sealed 5-ray GI visibility then
+43×179** contact ring at the same peak. A 3-plane wall/floor corner base (two
+walls + floor) then adds the geometric bevel: `holon_bevel_normal` turns the
+surface normal toward the adjacent plane by up to half the wedge. With the AO
+fixed, bevel on/off changes **3547 px, peak 30** (46×179); the AO-only slice is
+3212/43×179. The product pack is 1-plane, so the bevel is a no-op there; stress
+14.89. The thin wall in the same 4-plane region and the ≤1 LSB smear/leak
+remain the V2.2 gate. The sealed 5-ray GI visibility then
 removes the 0.083 m stair-step: the thin-wall GI
 shadow becomes the exact base (**24.59 → 11.00**), the edge profile goes
 **170/5/13.75 → 0/0/0**, and the leak is 0. The cut's GI field keeps a 5 LSB
 temporal residual while the direct cut is exact. The product/corner paths keep
-the GI flag off until the pack is resident; the contact-AO distance falloff,
-bevel, and full corner + wall/floor gate remain.
+the GI flag off until the pack is resident; the contact-AO distance falloff and
+the bevel have landed. The full corner + wall/floor + thin-wall-in-one-region
+smear/leak gate remains.
 
 **Scope note.** Counterfactual copy-on-write branching is a gameplay/AI track; it does not gate the renderer phases. The renderer v2 is the modular split, the region complex, the directional cascade, the refractive/form projections, and the observed provenance boundary.
 
