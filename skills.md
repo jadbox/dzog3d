@@ -1,5 +1,13 @@
 # Skills and second opinions
 
+**Always run subagents in the background.** `subagent` is non-blocking: launch
+it, keep working on non-overlapping files, and integrate its report when it
+arrives. Never stop to wait on a subagent unless its result genuinely gates the
+next edit. The advisors below (Hydrogen/Neon, Argon, Perplexity) follow the
+same rule when called through an agent: advisory, asynchronous, never a
+foreground block. Split wide reviews into separate sessions.
+
+
 ## Gemini-Neon: second opinion / extra eyes
 
 When you need a second opinion or extra eyes to determine results, ask the
