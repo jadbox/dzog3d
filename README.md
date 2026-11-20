@@ -1,25 +1,79 @@
 # Dzog3d
 
-A GPU continuum field renderer built on the Rheo evidence model, with a small
+A GPU field–region renderer built on the Rheo evidence model, with a small
 archery range and a playable Breakout as its demos.
 
-> One evolving field, many lawful projections: one `FieldFrame`, one
-> `FieldSupport`, one active set, one provenance channel, one clock. Form, not
-> magnitude. Memory on the one support, not per-object timers. Composition by
-> relation, not per-game branches. Identity is provenance, not type. Observed
-> never upgrades; inference is labelled.
+> **One undivided pre-space, one generative pair, many lawful projections.**
+> One frame, one Field–Region Complex, one active set, one provenance channel,
+> one clock.
+> Geometry and light are dual explicate faces: a surface is a distinction, a
+> field is its flux, a camera is an observer idempotent.
+> Form, not magnitude. Memory on the one support, not per-object timers.
+> Composition by relation, not per-game branches. Identity is provenance, not
+> type. Observed never upgrades; inference is labelled.
 
-Dzog3d is not a second game runtime. It is one field over the observed bundle:
+Dzog3d is not a second game runtime. V1 is the working, measured field renderer:
 one `FieldFrame`, one `FieldSupport`, one `MaterialSection`, one active set, one
-provenance channel, one clock. The base appearance always comes from the
-bundle; the field adds dynamic light, material response, and failure. The
-renderer is optional, and a field failure falls back to the base frame.
+provenance channel, one clock. V2, specified in
+[`docs/whitepaper.md`](./docs/whitepaper.md), folds the remaining geometry/light
+split into one **Field–Region Complex**; it is the plan on the `v2` branch, not
+a measured claim yet.
+
+The base appearance always comes from the observed bundle; the field adds
+dynamic light, material response, and failure. The renderer is optional, and a
+field failure falls back to the base frame.
 
 The current tree is the engine and renderer harness, not the finished
 production level path. The demos are the acceptance pair; the 1080p60
 production gate remains open.
 
-## The renderer
+## V2 — the undivided field–region engine
+
+> **Status:** system plan. V1 is the measured renderer; V2 is specified in
+> [`docs/whitepaper.md`](./docs/whitepaper.md) and gated task by task. No V2
+> performance figure below is a measured claim.
+
+V2 is not a faster path tracer, a rasterizer with a GI pass, a Gaussian-splat
+renderer, or a neural denoiser. It is one sparse hierarchical **Field–Region
+Complex**: every active region carries a PGA boundary distinction, its two-sided
+`[A, B]` aperture, the material record, enfolded residuals, provenance, and
+directional **Clifford radiance**. Geometry and light are not two systems; they
+are dual explicate projections of the same complex.
+
+### How it differs from existing engines
+
+| existing family | its split | V2 |
+|---|---|---|
+| path tracer | stochastic rays; noise; geometry and light sampled separately | one deterministic directional radiance field evolved on the same regions; per-pixel resolve is O(1) in emitter count |
+| rasterizer + GI | separate depth/shadow/GI/media caches; per-light loops | one region hierarchy; a cut changes one complex, not five caches |
+| Gaussian splats | primitive/alpha representation; no exact observed authority | exact observed leaf geometry + hierarchical region aggregates; the observed base is never overwritten |
+| neural denoiser | learned reconstruction without causal provenance | analytic transport with a provenance join; inferred and stale are labelled |
+| voxel GI | isotropic cells; thin walls leak | two-sided `[A, B]` distinctions; an opaque thin wall has zero transmission by construction |
+
+- **One substrate, dual projection.** A surface is a distinction; light is the
+  flux through the same contact algebra; a camera is an observer idempotent.
+- **One generative pair, many effective laws.** The commutator/anticommutator
+  pair is shared; radiance, shell/MPM, acoustics, and residuals keep the best
+  numerical kernel for their projection. One process contract is not one scalar
+  equation.
+- **Two-sided apertures.** Doors, breaches, and thin cloth are one aperture
+  record read by light, GI, media, and collision; no room-id branch.
+- **Directional, not isotropic.** Grade-0 fluence, grade-1 flux, and grade-2
+  concentration on the same regions; space–angle duality instead of a
+  direction-blind 3D grid.
+- **Observed stays observed.** `L_base + L_field_dynamic` with the provenance
+  join; a zero-contribution field sample never taints an observed pixel.
+- **2D and 3D are one section.** A 2D game is the `d_z = 0` plane of the same
+  complex, not a second renderer.
+- **No bitmap dependence.** Brick chamfer, cloth weave, wood grain, contact AO,
+  and bevels are analytic material/form projections; no texture atlas is
+  required.
+
+The first V2 gate is the modular shader split; the second is the two-sided
+region complex; the directional cascade is prototyped against the measured
+key-light ray before the 16-light loop is retired. See [`tasks.md`](./tasks.md).
+
+## V1 — the current, measured renderer
 
 **Dzog is a deferred, hybrid visibility/ray-cast field renderer.** Visibility
 is resolved once over the one observed geometry — a raster probe for static
@@ -159,7 +213,7 @@ path. Both projects read the same algebra and the same material record.
 
 Design, philosophy, and tasks are local; evidence stays with the main project:
 
-- `docs/dzogplan.md`
+- `docs/whitepaper.md`
 - `docs/philosophy.md`
 - `tasks.md`
 - `../implicatemodel/docs/ledgers/`

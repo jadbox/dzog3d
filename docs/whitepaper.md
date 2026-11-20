@@ -4,9 +4,12 @@
 
 *Status: System Design v2 Proposal (2026-11-20). Supersedes the lighting/geometry separation of v1 while preserving every measured contract of [`README.md`](../README.md), [`docs/dzogplan.md`](./dzogplan.md), and [`tasks.md`](../tasks.md).*
 
-> **v1 Motto (preserved):** One evolving field, many lawful projections: one `FieldFrame`, one `FieldSupport`, one active set, one provenance channel, one clock. Form, not magnitude. Memory on the one support, not per-object timers. Composition by relation, not per-game branches. Identity is provenance, not type. Observed never upgrades; inference is labelled.
->
-> **v2 Extension (the next fold):** Geometry and light are not two systems sharing a coordinate frame. They are **dual explicate projections of one undivided Field–Region Complex**. A surface is a sharp optical–mechanical distinction; a light field is directional Clifford flux flowing through the exact same contact algebra; a camera is an observer idempotent unfolding a shadow manifold.
+> **One undivided pre-space, one generative pair, many lawful projections.**
+> One frame, one Field–Region Complex, one active set, one provenance channel, one clock.
+> Geometry and light are dual explicate faces: a surface is a distinction, a field is its flux, a camera is an observer idempotent.
+> Form, not magnitude. Memory on the one support, not per-object timers. Composition by relation, not per-game branches. Identity is provenance, not type. Observed never upgrades; inference is labelled.
+
+**v2 Extension.** Geometry and light are not two systems sharing a coordinate frame. They are **dual explicate projections of one undivided Field–Region Complex**. A surface is a sharp optical–mechanical distinction; a light field is directional Clifford flux flowing through the exact same contact algebra; a camera is an observer idempotent unfolding a shadow manifold.
 
 ---
 
@@ -24,8 +27,8 @@ Because geometry and light have different native representations, every breach, 
 Drawing directly from Basil Hiley's algebraic pre-space program — *Process, Distinction, Groupoids and Clifford Algebras* (`docs/papers/procress clifford algebra-hiley-paper.pdf`, arXiv:1211.2107) and Bohm & Hiley's *The Undivided Universe* (`docs/papers/The_Undivided_universe.pdf`, 1993) — **Dzog Engine v2** resolves this split with five concrete, GPU-native architectural unifications:
 
 1. **Field–Region Duality (`HolonComplex`):** Replace separate geometry/support/media grids with one hierarchical sparse **Clifford Field–Region Complex** $(R_i, C_{ij})$. Leaf regions carry exact observed geometry; every region at every scale carries one **PGA boundary plane $P_i$**, a **two-sided Kauffman distinction $[A, B]$**, occupancy/aperture, optical extinction, curvature form, material record, enfolded memory residuals, and provenance.
-2. **Unified Directional Light (`CliffordRadiance` $\hat{\mathcal{L}}$):** Replace all six v1 lighting pipelines with one **Clifford Radiance Density Element** (grade-0 fluence, grade-1 Poynting flux vector, grade-2 directional concentration/bivector) transported across the exact same contact algebra $C_{ij}$ via a hierarchical **Clifford Radiance Cascade**. Per-pixel shading becomes **$O(1)$ in emitter count** — eliminating the 16-light loop and per-pixel full-BVH shadow rays.
-3. **One Dual Dynamical Law (Dirac Commutator & Anticommutator):** Unify transport (radiative transfer, caustics $|\det D\Phi|^{-1}$, acoustics, mass/momentum conservation) under the **commutator** $[H, \hat{\rho}]_-$ and form/refraction/guidance (optical eikonal, Snell dispersion, caustic regularization, stress/strain form, active information) under the **anticommutator** $[H, \hat{\rho}]_+$.
+2. **Unified Directional Light (`CliffordRadiance` $\hat{\mathcal{L}}$):** Replace all six v1 lighting pipelines with one **Clifford Radiance Density Element** (grade-0 fluence, grade-1 Poynting flux vector, grade-2 directional concentration/bivector) transported across the exact same contact algebra $C_{ij}$ via a hierarchical **Clifford Radiance Cascade**. Per-pixel resolve becomes **$O(1)$ in emitter count**. That is a resolve statement, not a frame statement: emission injection and cascade transport still scale with active emitters and directions, so the 200-emitter gate is the falsifier. The 16-light loop is retired only after that gate, and the key-light observed ray stays until the cascade matches its edge parity.
+3. **One Generative Pair, Many Effective Laws (Dirac Commutator & Anticommutator):** Unify transport (radiative transfer, caustics $|\det D\Phi|^{-1}$, acoustics, mass/momentum conservation) under the **commutator** $[H, \hat{\rho}]_-$ and form/refraction/guidance (optical eikonal, Snell dispersion, caustic regularization, stress/strain form, active information) under the **anticommutator** $[H, \hat{\rho}]_+$. One generative pair, many effective laws: the pair is shared, while every stratum keeps its own Hamiltonian, state, and numerical kernel.
 4. **Geometry-as-Form (Modular Micro-Explication):** Factor the 4,384-line uber-shader along Hiley's algebraic seams — Visibility (`HolonId`), Transport (`CliffordRadiance`), and Boundary Form Resolve (`MaterialSection` micro-form, contact bevels/AO from adjacent planes in $C_{ij}$) — solving v1's CAD-flatness and 412 s cold shader compile without bitmap dependencies.
 5. **World Simulator and Game Engine on One Ground:** Treat time as Hiley's **moment** (enfolded past via sparse relaxation memory + adjacent possible via copy-on-write counterfactual `ActiveSet` branches), causality as a **Brandt Event Groupoid**, and cameras/players/sensors as **observer idempotents** projecting shadow manifolds from one simulated whole.
 
@@ -217,6 +220,8 @@ struct HolonRegion {
 };
 ```
 
+**One plane is the leaf distinction; a coarse region needs a plane set.** A region containing a corner, a wall plus a floor, or a thin wall with free space on both sides cannot be represented by one dominant plane. At levels $\ell \ge 1$, `boundary_plane` is the dominant plane and `leaf_or_child` indexes a small side table of **2–4 planes** with per-plane aperture/transmission, or a directional visibility function. The corner/wall-floor/thin-wall-in-one-brick test is a standing gate (V2.2). Without it, the thin-wall falsifier passes while corners smear.
+
 **Why this 64-byte record dissolves S1, S3, and S5 in one stroke:**
 - **Solid wall:** `|boundary_plane.xyz| = 1`, `alpha = 1`, `kappa = 1`, `T_AB = 0`. Two sides (`optics_ab`, `optics_ba`) can even have different materials (painted interior vs. exterior brick!) with **zero light leak across the plane**.
 - **Thin cloth / torn banner:** `|boundary_plane.xyz| = 1`, `alpha = 1 - tear_fraction`, `T_AB = translucency`. When an arrow tears 3 links, the leaf updates `alpha` and `T_AB`, bottom-up aggregation propagates the aperture upward in 0.1 ms, and direct shadows, GI, shafts, and wind flow immediately pass through the exact hole!
@@ -254,7 +259,7 @@ Hiley's §8 proves that position resolution $\Delta x$ and momentum/angular reso
 - **Far from an emitter or occluder (Coarse Level $\ell$):** You need **high angular resolution** (many directions $\omega_k$) to resolve sharp shadows and small distant lamps, but only **low spatial resolution** ($\Delta x_\ell = 2^\ell \Delta x_0$).
 - **Near a surface or emitter (Fine Level $\ell = 0$):** You need **high spatial resolution** ($\Delta x_0$) to resolve contact shadows, thin geometry, and creases, while angular detail over short intervals is smooth!
 
-Therefore, the total number of `(region, direction)` phase-space elements at **every level $\ell$** stays **bounded and nearly constant**!
+Therefore, the total number of `(region, direction)` phase-space elements at **every level $\ell$** stays **bounded and nearly constant**. The per-pixel lookup is $O(1)$ in emitter count; the **cascade update is bounded, not $O(1)$** — active emitters and directions still cost work. The 200-emitter gate measures that distinction.
 
 **One Unified Transport Pass (Coarse-to-Fine Merging + Boundary Scattering):**
 1. **Emit & Inject:** Every active region with `emission > 0` (lamps, sun/sky boundary at level $L$, burning cells, glowing projectiles) seeds $\hat{\mathcal{L}}$ at its native scale.
@@ -272,8 +277,8 @@ Therefore, the total number of `(region, direction)` phase-space elements at **e
 
 | Legacy v1 Subsystem | Status in Dzog v2 |
 |---|---|
-| 16-light direct fragment loop | **Deleted.** All emitters (1 or 500) live in `HolonComplex` emission; pixel resolve is $O(1)$ in light count. |
-| Per-pixel full-BVH `shadow0` ray (3.3–5.2 ms) | **Replaced** by the cascade's directional visibility + a boundary-only leaf refinement ray on silhouette penumbrae ($\alpha \in (0, 1)$). |
+| 16-light direct fragment loop | **Retired after the 200-emitter and edge-parity gates.** All emitters live in `HolonComplex` emission; pixel resolve is $O(1)$ in light count. |
+| Per-pixel full-BVH `shadow0` ray (3.3–5.2 ms) | **Kept for the key light until** the cascade's directional visibility + boundary-only leaf refinement matches its edge parity; then retired. The refinement handles penumbrae ($\alpha \in (0, 1)$); the exact ray is the reference. |
 | `shadow_field.wgsl` capsule bitmask | **Deleted.** Dynamic capsules/cloth/projectiles are leaf `HolonRegion`s in the same hierarchy. |
 | `gi_cascade.wgsl` isotropic 3D grid | **Subsumed** by the directional Clifford Radiance Cascade. |
 | `scatter_tex` + `local_scatter_tex` + `FieldChart` atlas | **Subsumed.** Free-space `HolonRegion`s carry medium density and directional $\hat{\mathcal{L}}$; view rays integrate them directly. |
@@ -295,9 +300,9 @@ flowchart TD
 
 ---
 
-### 3.3 One Dual Law for Matter, Light, Acoustics, and Form
+### 3.3 One Generative Pair, Many Effective Laws
 
-Dzog v2 preserves v1's hard-won discipline: **do not force every physical phenomenon into one scalar PDE.** Instead, every stratum is an explicit realization of Hiley's **Dirac commutator / anticommutator pair** (§6.2) operating on the **same `HolonComplex` contact algebra $C_{ij}$** and **same `MaterialSection`**:
+The commutator/anticommutator pair is the one generative form; the effective laws are many. Every stratum implements the pair over the same contact algebra with its own Hamiltonian, state, and numerical kernel. The unity is in the generative pair, the contact matrix, and the invariants — not in the discretization. Dzog v2 preserves v1's hard-won discipline: **do not force every physical phenomenon into one scalar PDE.** Instead, every stratum is an explicit realization of Hiley's **Dirac commutator / anticommutator pair** (§6.2) operating on the **same `HolonComplex` contact algebra $C_{ij}$** and **same `MaterialSection`**:
 
 | Stratum | State on `HolonComplex` | Commutator $[H, \hat{\rho}]_-$ (Conservation / Transport) | Anticommutator $[H, \hat{\rho}]_+$ (Eikonal / Degree-0 Form) | High-Coherence Limit ($\kappa \to 1$) |
 |---|---|---|---|---|
@@ -384,7 +389,7 @@ Per [`docs/brainstorming.md`](./brainstorming.md), no architecture ships on eleg
 
 ### Attack 2 (Carmack): *"What about razor-sharp mirror reflections, tiny point-light shadow edges, and crisp glass caustics? A 0.25 m cascade cell cannot resolve a 2 mm silhouette!"*
 **Resolution:** **Hybrid Explicate Refinement on the SAME `HolonComplex`** — never a second world!
-- **Direct Shadow Silhouettes:** Most pixels are deep inside lit or fully shadowed zones (resolved in $O(1)$ directly from the cascade's directional visibility + `horizon_disp`). Only pixels where the hierarchical cone query detects a **boundary transition** ($\alpha \in (0, 1)$ or high visibility variance across neighbors) fire **one short leaf-level refinement query** against the exact `HolonComplex` leaf triangles! That cuts shadow ray work by 70–85% compared to v1's every-pixel full-BVH trace while preserving razor-sharp edges.
+- **Direct Shadow Silhouettes:** Most pixels are deep inside lit or fully shadowed zones (resolved in $O(1)$ directly from the cascade's directional visibility + `horizon_disp`). Only pixels where the hierarchical cone query detects a **boundary transition** ($\alpha \in (0, 1)$ or high visibility variance across neighbors) fire **one short leaf-level refinement query** against the exact `HolonComplex` leaf triangles! The **target** is a 70–85% cut compared with v1's every-pixel full-BVH trace; the edge-parity gate, not the target, decides when the exact ray is retired.
 - **Mirrors ($\text{roughness} < 0.08$):** Trace one reflected ray $-P_i \omega P_i$ through the exact same `HolonComplex` (coarse-to-fine empty-space skip, leaf hit, then O(1) `CliffordRadiance` lookup at the reflected hit — no recursive lighting loop!).
 - **Sharp Caustics (Glass Ball / Prism / Water):** Refractive boundaries with high curvature inject coherent flux bundles directly into the fine receiver level; where $|\det D\Phi|^{-1}$ exceeds the coarse grid's Nyquist limit, an **adaptive fine `HolonRegion` chart** (using the exact same `HolonRegion` / `CliffordRadiance` schema!) refines the focal receiver patch. One operator, zero shape-specific `if lens_radius > 0` branches!
 
@@ -420,7 +425,7 @@ All v1 figures below are **measured** (`tasks.md`, 2026-11-20); all v2 figures a
 | **Total Frame (p95)** | **15.1–15.8 ms** (room), **17.6 ms** (old stress) | **~11.3 ms** (**5.4 ms headroom**) | Scales to 100+ dynamic lights (burning rooms, spells, explosions) without breaking 16.7 ms. |
 
 **Shader & Codebase Hygiene Targets:**
-- `room.wgsl` (4,384 lines, 46+ bindings, 412 s cold compile) → **4 modular WGSL shaders** (≤600 lines each, ≤12 bindings each, **<5 s cold compile**).
+- `room.wgsl` (4,384 lines, 46+ bindings, **283.6–412.7 s** cold compile measured) → **4 modular WGSL shaders** (≤600 lines each, ≤12 bindings each) with a **≥10× cold-compile reduction**, measured per module.
 - `room.rs` (11,290 lines) → factored cleanly into `holon.rs`, `radiance_cascade.rs`, `visibility.rs`, `resolve.rs`, `micro_form.rs`.
 
 ---
@@ -432,13 +437,16 @@ Every phase maps directly onto the existing workspace (`crates/rheo-algebra`, `c
 | Phase | Milestone | Concrete Changes | Hard Falsifier / Gate |
 |---|---|---|---|
 | **V2.0** | **Modular Shader Split & `HolonRegion` Schema** | Add `HolonRegion` (64 B) & `CliffordRadiance` (32 B) POD types in `rheo-algebra` / `rheo-dzog`. Split `room.wgsl` into visibility, transport, and resolve modules without changing behavior. | Fixture parity **0 px**, `prov mismatch 0`, cold pipeline compile drops >10×, p95 ≤ v1 baseline (**≤15.6 ms**). |
-| **V2.1** | **Two-Sided Distinction & Dirty-Brick `HolonComplex`** | Unify `support_tex`, `gi_aperture_tex`, `optics_tex`, `scatter_support`, and `portals` into the hierarchical `HolonComplex` with PGA boundary plane $P_i$ and two-sided `[A, B]` split. | **Zero light leak** across a 0-thickness opaque wall in a synthetic thin-wall test; cutting the brick wall updates shadows/GI/apertures in **one** dirty-brick mip pass (≤0.6 ms); `demo3d --wall` / `--support` / `--debris` pass. |
-| **V2.2** | **Clifford Radiance Cascade (Retiring the 16-Light Loop)** | Replace isotropic `gi_cascade.wgsl` + `scatter_tex` + `FieldChart` atlas + 16-light direct loop with the directional `CliffordRadiance` cascade + silhouette-only shadow refinement. | **200 burning fire cells** render at **≤16.7 ms** (1080p) with O(1) resolve cost; directional color bleed & portal shafts beat v1 reference; scale-invariance test (`2×` emission leaves coherence/pass-count unchanged). |
+| **V2.1** | **Two-Sided Distinction & Dirty-Brick `HolonComplex`** | Unify `support_tex`, `gi_aperture_tex`, `optics_tex`, `scatter_support`, and `portals` into the hierarchical `HolonComplex` with a dominant PGA plane $P_i$, a **2–4 plane set at coarse levels**, and a two-sided `[A, B]` split. | **Zero light leak** across a 0-thickness opaque wall in a synthetic thin-wall test; cutting the brick wall updates shadows/GI/apertures in **one** dirty-brick mip pass (≤0.6 ms); `demo3d --wall` / `--support` / `--debris` pass. |
+| **V2.2** | **Clifford Radiance Cascade (Hybrid Prototype)** | Replace the isotropic `gi_cascade.wgsl` + `scatter_tex` + `FieldChart` atlas with the directional `CliffordRadiance` cascade; **keep the exact key-light ray** and the 16-light loop until the edge-parity gate. Retire them only after the next row. | **200 burning fire cells** render at **≤16.7 ms** (1080p) with O(1) resolve cost; directional color bleed & portal shafts beat v1 reference; scale-invariance test (`2×` emission leaves coherence/pass-count unchanged). |
+| **V2.2b** | **Retire the 16-Light Loop and Exact Key Ray** | Only after V2.2: remove the per-pixel light loop and the exact `shadow0` ray; keep glass/mirror refinement. | Per-pixel resolve flat as emitters go **8 → 128**; shadow-edge parity **0 px** on the fixture; 200 emitters ≤16.7 ms; p95 ≤15.6; no second world. |
 | **V2.3** | **Unified Refractive & Specular Versors (Retiring `caustic_chart`)** | Implement Clifford reflection sandwich ($-P\hat{\mathcal{L}}P$) and Snell refraction versor + curvature Jacobian $|\det D\Phi|^{-1}$ with optical form regularization $Q_{\text{opt}}$ inside the cascade + adaptive fine receiver chart. | Delete `caustic_transport` and `if lens_radius > 0`; glass ball (`--look`), water pool (`--water-close`), and prism dispersion pass forward-splat reference gate within declared error. |
 | **V2.4** | **Micro-Form & Contact-Bevel Explication** | Compute edge bevels and contact AO directly from adjacent plane wedges $|P_i \wedge P_j|$ in `HolonComplex`; wire data-driven micro-form (cloth weave, brick mortar, wear, volumetric fire) into `explicate_resolve.wgsl`. | Visual realism gates (V1–V8 in `tasks.md`) pass with zero bitmap assets, zero double-relief on tessellated meshes, and p95 ≤14 ms at 1080p. |
-| **V2.5** | **Full World Simulator Proof (2D + 3D + Counterfactuals)** | Wire `EventGroupoid` ledger, `ResidualStore` persistence, copy-on-write `ActiveSet` counterfactual branching, and multi-view `FieldView` across: (1) 2D observed bundle (`rheo-breakout` / Pac-Man / Raptor), (2) 3D observed Quake 2 BSP with live destruction + fire + flooding, (3) 2-observer split-view parity test. | All three showcases pass with zero per-game branches, `prov mismatch 0`, leave/return persistence exact, 2-observer simulation digest bit-identical, and MP4 proof clips recorded in `out/`. |
+| **V2.5** | **Full World Simulator Proof (2D + 3D)** | Wire `EventGroupoid` ledger, `ResidualStore` persistence, copy-on-write `ActiveSet` counterfactual branching, and multi-view `FieldView` across: (1) 2D observed bundle (`rheo-breakout` / Pac-Man / Raptor), (2) 3D observed Quake 2 BSP with live destruction + fire + flooding, (3) 2-observer split-view parity test. | All three showcases pass with zero per-game branches, `prov mismatch 0`, leave/return persistence exact, 2-observer simulation digest bit-identical, and MP4 proof clips recorded in `out/`. |
 
 ---
+
+**Scope note.** Counterfactual copy-on-write branching is a gameplay/AI track; it does not gate the renderer phases. The renderer v2 is the modular split, the region complex, the directional cascade, the refractive/form projections, and the observed provenance boundary.
 
 ## 7. Standing Falsifiers (What Proves v2 Wrong)
 
@@ -452,6 +460,10 @@ Dzog v2 is rejected or must be revised if **any** of the following falsifiers tr
 6. **Budget Miss:** Native 1920×1080 p95 exceeds **16.7 ms** on the reference scene without dynamic downscaling hiding the cost.
 7. **2D Divergence:** A 2D game requires a separate renderer or solver rather than the $d_z = 0$ plane section of `HolonComplex`.
 8. **Empty Metaphor:** Any Clifford or groupoid abstraction fails to beat the simpler v1 implementation on a concrete metric (frame time, memory, leak error, visual reference residual, or code/binding simplicity).
+9. **Corner Failure:** A coarse region containing a corner, a wall/floor junction, or a thin wall plus free space cannot represent the dominant planes; the corner/thin-wall test leaks or smears.
+10. **One-Solver Overreach:** A stratum forced into another stratum's numerical kernel loses quality or performance. The generative pair is shared; the kernels need not be.
+11. **Compile Regression:** A module split fails to cut the measured cold compile by at least 10×, or a product run recompiles diagnostic pipelines.
+12. **Shadow-Edge Regression:** The cascade's silhouette refinement differs from the exact key-light ray on the fixture edge before the ray is retired.
 
 ---
 

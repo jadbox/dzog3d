@@ -1,12 +1,12 @@
 # Agent wisdom
 
 **Before starting work, read every file below in full. Not a skim, not a grep,
-not "the relevant sections". The dzogplan.md should be fully read.**
+not "the relevant sections". The whitepaper should be fully read.**
 
 - [`tasks.md`](./tasks.md) — **the construction ladder and current status; must be
   read entirely before any work.**
 - [`README.md`](./README.md)
-- [`docs/dzogplan.md`](./docs/dzogplan.md)
+- [`docs/whitepaper.md`](./docs/whitepaper.md)
 - [`docs/brainstorming.md`](./docs/brainstorming.md)
 - [`docs/testingtips.md`](../implicatemodel/docs/testingtips.md) — **read before writing, running, or judging any test.** Metrics certify a reconstruction, not a scene
 - [`skills.md`](./skills.md) — second-opinion and search tools; read before asking Gemini, Neon, or Perplexity
@@ -14,11 +14,14 @@ not "the relevant sections". The dzogplan.md should be fully read.**
 <TIP>
 Remember the engine should always follow this motto:
 
-> **One evolving field, many lawful projections: one `FieldFrame`, one
-> `FieldSupport`, one active set, one provenance channel, one clock. Form, not
-> magnitude. Memory on the one support, not per-object timers. Composition by
-> relation, not per-game branches. Identity is provenance, not type. Observed
-> never upgrades; inference is labelled.**
+> **One undivided pre-space, one generative pair, many lawful projections.**
+> One frame, one Field–Region Complex, one active set, one provenance channel,
+> one clock.
+> Geometry and light are dual explicate faces: a surface is a distinction, a
+> field is its flux, a camera is an observer idempotent.
+> Form, not magnitude. Memory on the one support, not per-object timers.
+> Composition by relation, not per-game branches. Identity is provenance, not
+> type. Observed never upgrades; inference is labelled.**
 
 Our engine should be powerful and robust, while keeping complexity to a minimum
 by unifying systems with robust capabilities. Ensure our system design plan is

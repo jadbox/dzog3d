@@ -1,3 +1,8 @@
+> **Superseded for direction.** This is the v1 system plan, kept for history and
+> measurement provenance. The v2 plan is [`docs/whitepaper.md`](./whitepaper.md);
+> read the whitepaper first. The v1 measured evidence remains in
+> [`tasks_backup_2026-11-20.md`](../tasks_backup_2026-11-20.md).
+
 # DzogPlan: the Rheo continuum field renderer
 
 **Status:** point of truth for project direction and system design,

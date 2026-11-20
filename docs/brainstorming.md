@@ -1,3 +1,8 @@
+> **Current direction:** the v2 plan is [`docs/whitepaper.md`]. The dated
+> notes in this folder are historical: where they cite the v1 plan
+> (`docs/dzogplan.md`) or its section numbers, that is the record at the time,
+> not current guidance.
+
 # Brainstorming: how this project argues with itself
 
 > **Read [`AGENTS.md`](../AGENTS.md) first.** It is the standing engine and
