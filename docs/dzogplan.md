@@ -1216,10 +1216,11 @@ E1.2, `demo3d --e1` reads merged **29.99 ms**, base **25.94 ms**, trace
 first; the surface **~10.15 ms** is mostly the direct-light/specular remainder
 **~6.5 ms**, then shadow **5.89 ms**, field **4.05 ms**, glass **1.15 ms**.
 Texture **0.23**, relief **0.40**, caustic **1.05** are not the cost. The top
-single stage is the primary trace; the next lever is raster/compact visibility
-or a top-N direct-light loop. The measured partition is in
-[`tasks.md`](../tasks.md). This table is the production target, not the current
-reading.
+single stage is the primary trace. A top-8 direct-light cap was tried and
+reverted: the per-pixel insertion sort regressed merged **29.99 → 31.12**, base
+**25.94 → 27.23**. The next lever is raster/compact visibility, not a light
+cap. The measured partition is in [`tasks.md`](../tasks.md). This table is the
+production target, not the current reading.
 
 Portal reverb is not automatically 0.5 ms: a long per-source IR convolution is a budget item. Use a low-rank/parameterized sector reverb or a partitioned convolution with a measured tap cap; the row is a target, not a claim. The reduce→modes sync is part of the coupling/reduce row; its stall is measured, not hidden behind “zero readback.”
 
@@ -1924,9 +1925,11 @@ ms**; after E2 and E1.2 it is merged **29.99 ms**, base **25.94 ms**, trace
 **8.29 ms**, base-shade **17.65 ms**, glass **1.15 ms**, field split
 **4.05 ms**. The E1.3 partition puts the primary trace **8.29 ms** first, the
 direct-light/specular remainder **~6.5 ms** next, then shadow **5.89 ms**,
-field **4.05 ms**, glass **1.15 ms**. E1's next slice is raster/compact
-visibility or a top-N direct-light loop. E2's exact direct-shadow 4 ms gate is
-still open. A split that does not pay is recorded and reverted.
+field **4.05 ms**, glass **1.15 ms**. A top-8 direct-light cap was tried and
+reverted: the per-pixel insertion sort regressed merged **29.99 → 31.12**, base
+**25.94 → 27.23**. E1's next slice is raster/compact visibility. E2's exact
+direct-shadow 4 ms gate is still open. A split that does not pay is recorded and
+reverted.
 
 The harness and the production path share the field contract, not the scene
 containers. If the production adapter cannot share the contract, the split is

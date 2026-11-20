@@ -96,10 +96,11 @@ partition is measured.
    no_texture **0.23**; the texture atlas is not the cost. The partition's top
    row is shadow 5.89; the `--e1` trace 8.29 is the largest single item.
    Report `out/demo3d_e1.txt` + `out/demo3d_partition.txt`.
-8. **E1.4 — primary trace / direct-light target — open.** Target trace
-   **8.29** with a raster/compact visibility, or the surface direct-light loop
-   **~6.5** with a top-N importance cap. Gate: combined **≤16.7**; no image
-   regression; p95.
+8. **E1.4 — primary trace / direct-light target — open.** A top-8 direct-light
+   cap was tried: the per-pixel insertion sort regressed merged **29.99 →
+   31.12**, base **25.94 → 27.23**; reverted. The light loop is not the lever.
+   Target the primary trace **7.94–8.29 ms** with a raster/compact visibility.
+   Gate: combined **≤16.7**; no image regression; p95.
 9. **Sustained fire — open.** Per-piece validity, stable slots and the
    content-addressed generation landed. Gate: 1080p over 1/2/4/8 shots with no
    monotonic p95 growth and **≤16.7 ms** without resolution downscaling.
@@ -291,6 +292,9 @@ synthetic room. These gates follow the demo3d rendering and physics work.
   tunneled; the per-section `Boundary` is the fix.
 - **Caustic chart relocation:** moving the glass chart to a wall the light does
   not focus is a fake receiver, not a caustic improvement.
+- **Top-8 direct-light cap:** the per-pixel insertion sort cost more than the
+  dropped lights; merged **29.99 → 31.12**, base **25.94 → 27.23**. Reverted;
+  the light loop is not the lever, the primary trace is.
 
 ## Game Mechanics Backlog (on hold)
 
