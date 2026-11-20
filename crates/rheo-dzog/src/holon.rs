@@ -211,6 +211,11 @@ pub struct HolonPack {
     pub cells: Vec<u8>,
     pub headers: Vec<u8>,
     pub planes: Vec<u8>,
+    /// Dense cell -> header index; 0 means empty, otherwise header index + 1.
+    pub index: Vec<u32>,
+    pub dims: [u32; 3],
+    pub support_origin: [f32; 3],
+    pub support_cell: f32,
     pub region_count: u32,
     pub plane_count: u32,
 }
@@ -322,14 +327,29 @@ impl HolonComplex {
     /// Pack the sparse store for the renderer. The layout is deterministic by
     /// cell: cells, 64-byte headers, then the 32-byte plane side table.
     pub fn pack(&self) -> HolonPack {
+        let dims = [
+            self.support.dims[0] as u32,
+            self.support.dims[1] as u32,
+            self.support.dims[2] as u32,
+        ];
         let mut pack = HolonPack {
             cells: Vec::with_capacity(self.regions.len() * HOLON_CELL_BYTES),
             headers: Vec::with_capacity(self.regions.len() * HOLON_HEADER_BYTES),
             planes: Vec::new(),
+            index: vec![0u32; self.support.dims[0] * self.support.dims[1] * self.support.dims[2]],
+            dims,
+            support_origin: self.support.origin,
+            support_cell: self.support.cell,
             region_count: self.regions.len() as u32,
             plane_count: 0,
         };
+        let mut region_index = 0u32;
         for (cell, region) in &self.regions {
+            let linear = (cell[2] as usize * self.support.dims[1] + cell[1] as usize)
+                * self.support.dims[0]
+                + cell[0] as usize;
+            pack.index[linear] = region_index + 1;
+            region_index += 1;
             let plane_offset = (pack.planes.len() / HOLON_PLANE_BYTES) as u32;
             let dominant = region.planes().first().map(|plane| plane.plane).unwrap_or([0.0; 4]);
             let residency = self
@@ -653,6 +673,13 @@ mod tests {
         let pack = complex.pack();
         assert_eq!(pack.region_count, 2);
         assert_eq!(pack.plane_count, 3);
+        assert_eq!(pack.dims, [8, 8, 8]);
+        assert_eq!(pack.index.len(), 8 * 8 * 8);
+        let cell_index = (1 * 8 + 1) * 8 + 1;
+        assert_eq!(pack.index[cell_index], 1, "first header index");
+        let corner_index = (2 * 8 + 2) * 8 + 2;
+        assert_eq!(pack.index[corner_index], 2, "second header index");
+        assert_eq!(pack.index[0], 0, "empty cell");
         assert_eq!(pack.cells.len(), 2 * HOLON_CELL_BYTES);
         assert_eq!(pack.headers.len(), 2 * HOLON_HEADER_BYTES);
         assert_eq!(pack.planes.len(), 3 * HOLON_PLANE_BYTES);

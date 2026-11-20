@@ -75,9 +75,13 @@ beat the simpler implementation on a measured metric.
    opaque child. Measured **4096 children → 512 parents in 0.546 ms** (fast
    profile; gate ≤0.6). The opaque parent transmits **0** (no leak); changing a
    child's transmission 0 → 1 updates the parent in **one pass**.
-   **Still open:** the deferred resolve does not sample the holon buffers, so
-   the in-renderer thin-wall leak/cut A/B and the one-pass support sync are
-   not yet measured. Renderer consumption is the next step.
+   **Dense index (landed):** `HolonComplex::pack` emits a `dims`-shaped dense
+   `index: Vec<u32>` (0 = empty, `header + 1` otherwise) alongside the cell
+   table; `HolonBuffer` uploads it as a fourth storage buffer and exposes
+   `dims/support_origin/support_cell`. **Still open:** the deferred resolve
+   does not sample the holon buffers; the bind-group entries, the
+   `holon_transmission` DDA, and the in-renderer thin-wall leak/cut A/B are the
+   next step. The one-pass support sync follows that.
 
 3. **V2.2 — Coarse plane set, corners, and contact AO — open.**
    **Requires:** at levels ≥1 store a dominant plane **plus a 2–4 plane set**

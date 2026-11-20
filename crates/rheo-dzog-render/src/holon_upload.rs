@@ -11,6 +11,10 @@ pub struct HolonBuffer {
     pub cells: wgpu::Buffer,
     pub headers: wgpu::Buffer,
     pub planes: wgpu::Buffer,
+    pub index: wgpu::Buffer,
+    pub dims: [u32; 3],
+    pub support_origin: [f32; 3],
+    pub support_cell: f32,
     pub region_count: u32,
     pub plane_count: u32,
 }
@@ -30,10 +34,19 @@ impl HolonBuffer {
             buffer
         };
         let usage = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST;
+        let index_bytes: Vec<u8> = pack
+            .index
+            .iter()
+            .flat_map(|value| value.to_le_bytes())
+            .collect();
         Self {
             cells: buffer("dzog holon cells", &pack.cells, usage),
             headers: buffer("dzog holon headers", &pack.headers, usage),
             planes: buffer("dzog holon planes", &pack.planes, usage),
+            index: buffer("dzog holon index", &index_bytes, usage),
+            dims: pack.dims,
+            support_origin: pack.support_origin,
+            support_cell: pack.support_cell,
             region_count: pack.region_count,
             plane_count: pack.plane_count,
         }
@@ -45,7 +58,10 @@ impl HolonBuffer {
 
     /// Byte sizes of the three buffers, for residency accounting.
     pub fn bytes(&self) -> u64 {
-        self.cells.size() + self.headers.size() + self.planes.size()
+        self.cells.size()
+            + self.headers.size()
+            + self.planes.size()
+            + self.index.size()
     }
 }
 
@@ -96,9 +112,11 @@ mod tests {
         assert_eq!(uploaded.cells.size(), HOLON_CELL_BYTES as u64);
         assert_eq!(uploaded.headers.size(), HOLON_HEADER_BYTES as u64);
         assert_eq!(uploaded.planes.size(), HOLON_PLANE_BYTES as u64);
+        assert_eq!(uploaded.index.size(), 8 * 8 * 8 * 4);
         assert_eq!(
             uploaded.bytes(),
             (HOLON_CELL_BYTES + HOLON_HEADER_BYTES + HOLON_PLANE_BYTES) as u64
+                + 8 * 8 * 8 * 4
         );
     }
 }
