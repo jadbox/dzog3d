@@ -2028,6 +2028,10 @@ fn run_e1() -> Result<(), String> {
         SCATTER_DIMS,
         LOCAL_SCATTER_DIMS,
     )?;
+    // The e1 reference frame is the merged trace path, which is no longer the
+    // product default; ask for it explicitly or the split compares deferred to
+    // itself.
+    merged_renderer.set_deferred(false);
     merged_renderer.update_with_frame(&queue, &room, &frame.field)?;
     for _ in 0..10 {
         render_image(&device, &queue, &mut merged_renderer, &room, width, height)?;

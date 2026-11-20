@@ -224,11 +224,20 @@ partition is measured.
    single writer: no epsilon, no storage buffer, no race. The dead capsule and
    sphere *cell* pipelines are gone (implicit sections are depth-only; their
    pixels keep the cleared cell and take the trace). Results:
-   `--e1` **deferred 15.56–15.89 ms** vs merged 24.66–25.33; deferred-vs-merged
+   `--e1` **deferred 15.50–15.57 ms** vs merged 25.45–25.58; deferred-vs-merged
    **83 px >12/255** (0.0040 %, max 52); `--fixture` **parity 0 px, base 0 px,
-   repeat parity 0**, p95 6.92 ms (720p) against a re-baselined 7.68 ms (drift
-   0.56 < 3.0); `--bot` **prov mismatch 0**; E2 shadow **3.40–3.46 ms**.
-   **The product default is now the deferred path.**
+   repeat parity 0**, p95 7.47 ms (720p); `--bot` **prov mismatch 0**; E2 shadow
+   **3.40–3.46 ms**. **The product default is now the deferred path.**
+   **Measurement bug found and fixed.** After the default flip, `run_e1`'s
+   "merged" reference renderer inherited `deferred = true`, so `--e1` compared
+   the deferred path *against itself* and reported a false **0 px parity**. The
+   reference now calls `set_deferred(false)` explicitly; the true residual is
+   **83 px**.
+   Two cuts measured and rejected this pass: trimming `trace` (skip the glass
+   pass when there is no transmissive sphere; drop the per-instance dead
+   `empty_hit`) costs **+0.9 ms** (15.6 → 16.5), and folding the visibility
+   prepass into the cell pass with `LessEqual` is neutral-to-worse
+   (15.8–16.0 vs 15.6–15.7). Both reverted.
 10. **Sustained fire — stability met, timing open.** Per-piece validity, stable
    slots and content-addressed generation landed. This pass added **slot
    reclamation** (identities that leave the frame return their range to a free
@@ -242,10 +251,10 @@ partition is measured.
    with the merged product — **no monotonic growth**; cloth 3845→3794 intact,
    65 failed links, 3→4 pieces. With the deferred product now adopted the same
    runs measure **4 shots 17.86/17.31/17.63** and **8 shots
-   17.61/16.98/17.59/16.46/17.06/17.23/17.01**, still no growth: the timing half
-   moved from 26–27 ms to **17.6 ms worst**, i.e. **0.9 ms over** the ≤16.7 gate
-   rather than 10 ms over. The remaining deficit is the base shade, not the
-   sustained-fire path.
+   17.57/16.97/17.51/16.60/16.45/16.53/17.07**, still no growth: the timing half
+   moved from 26–27 ms to **17.57 ms worst** — **five of seven warm shots are
+   already under 16.7** (16.45–16.60) and the worst is **0.87 ms over**. The
+   remaining deficit is the base shade, not the sustained-fire path.
 
 ## Correctness hygiene — form bug, F0, and the remaining folds
 
