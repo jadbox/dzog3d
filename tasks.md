@@ -20,5 +20,128 @@ The v2 plan is [`docs/whitepaper.md`](./docs/whitepaper.md). The v1 plan
 
 ## V2 construction ladder
 
-_To be filled: modular split → two-sided region complex → plane set → cascade
-prototype → retirement → refraction/form → world proofs._
+**Scope.** The renderer track is the modular split, the two-sided Field–Region
+Complex, the directional cascade, refraction/form, micro-form, and the observed
+provenance boundary. **One generative pair, many effective laws:** radiance,
+shell/MPM, acoustics, and residuals keep their own kernels under one contract.
+Counterfactual copy-on-write branching is a separate gameplay/AI track and does
+not gate these tasks.
+
+**Standing rules.** One clock; `Observed` never upgrades; no per-game branches;
+no bitmap textures or imported models; fixture parity 0 px; `prov mismatch 0`;
+p95 inside 16.7 ms unless a task states tighter. Every Clifford abstraction must
+beat the simpler implementation on a measured metric.
+
+1. **V2.0 — Modular shader and pipeline split — partial.**
+   **Requires:** split the room shader along visibility / transport / resolve;
+   a shared common source without duplicating the shading core; product
+   constructors that build only the deferred set; diagnostics (merged/base/trace/
+   raster) opt-in; lazy debug; `DZOG_PIPELINE_TIME=1` evidence.
+   **Gate:** fixture parity **0 px**, `prov mismatch 0`, stress ≤16.7; product
+   cold compile **≥10× below 283.6 s** (target ≤28 s); warm product creation
+   ≤250 ms; `--e1` residual 0 px.
+   **Evidence:** visibility and diagnostic splits landed (`32ad75b`,
+   `f95edcc`); product cold **283.6 s**, full **412.7 s**, warm **194–212 ms**.
+   Open: transport/resolve split.
+
+2. **V2.1 — Two-sided Field–Region Complex — open.**
+   **Requires:** add `HolonRegion`/`HolonComplex` as the one sparse hierarchy
+   (leaf clusters reference the existing exact observed/dynamic geometry; 2D is
+   `d_z = 0`); a two-sided `[A, B]` aperture/transmission record; unify the
+   support/aperture/portals caches first, optics/scatter after; one dirty-brick
+   mip pass on the one clock; no second BVH, active set, or provenance channel.
+   **Gate:** a 0-thickness opaque wall leaks **≤1 LSB**; cutting the brick wall
+   updates shadows/GI/apertures in **one** pass ≤0.6 ms; `--wall`, `--support`,
+   `--debris` pass; fixture parity 0; p95 ≤15.6 ms. The observed BVH may remain
+   the leaf authority; do not replace it for parity.
+   **Falsifier:** any manual geometry/lighting sync hook, second acceleration
+   structure, or room-id transport branch.
+
+3. **V2.2 — Coarse plane set, corners, and contact AO — open.**
+   **Requires:** at levels ≥1 store a dominant plane **plus a 2–4 plane set**
+   with per-plane aperture/transmission, or a directional visibility function;
+   derive contact bevel/AO from adjacent plane wedges, never from a decal or a
+   screen-space halo; corner, wall/floor, and thin-wall-in-one-brick cases.
+   **Gate:** corner + wall/floor + thin wall in one coarse region leak/smear
+   ≤1 LSB; bevel/AO A/B reads as geometry; no per-material shading branch; p95
+   ≤15.6 ms; fixture parity 0.
+   **Why separate:** one plane per region is insufficient at coarse scale; this
+   is the standing corner falsifier (whitepaper §7.9).
+
+4. **V2.3 — Directional Clifford radiance cascade, hybrid — open.**
+   **Requires:** `CliffordRadiance` grade-0/1/2 on the same complex; space–angle
+   cascade; coarse-to-fine merging; two-sided boundary transmission; Beer–
+   Lambert; **keep the exact key-light observed ray and the 16-light loop** until
+   the retirement gate; 200 emitters incl. burning cells.
+   **Gate:** 200 emitters ≤16.7 ms at 1080p; directional color bleed and portal
+   shafts beat the v1 reference; **shadow-edge parity 0 px** against the exact
+   key-light ray on the fixture; uniform 2× emission leaves coherence/pass count
+   unchanged; active cascade memory ≤96 MB; no second world.
+   **Note:** O(1) is the per-pixel resolve; the cascade update is bounded, not
+   O(1). Measure both.
+
+5. **V2.4 — Retire the 16-light loop and exact key ray — open, gated by V2.3.**
+   **Requires:** only after V2.3's edge-parity and 200-emitter gates; per-pixel
+   O(1) cascade lookup; boundary-only silhouette refinement; keep the mirror and
+   glass refinement rays; no new light registry or MAX_LIGHTS branch.
+   **Gate:** per-pixel resolve flat from **8 → 128 emitters**; shadow-edge parity
+   **0 px**; 200 emitters ≤16.7 ms; p95 ≤15.6 ms; `prov mismatch 0`; fixture
+   parity 0. Removing the old loop without these gates is a regression.
+
+6. **V2.5 — Refractive/specular transport and caustics — open.**
+   **Requires:** Clifford reflection sandwich, Snell versor, curvature
+   Jacobian `|det DΦ|^-1`, optical-form regularization, and an adaptive fine
+   receiver chart only where the fold exceeds the coarse Nyquist limit; delete
+   the `lens_radius` branch and the separate caustic transport.
+   **Gate:** glass ball, water pool, and prism dispersion pass a forward-splat
+   reference within declared error; caustic sharpness at the receiver; no
+   shape-specific branch; p95 inside budget; fixture parity 0.
+
+7. **V2.6 — Micro-form and contact bevel — open.**
+   **Requires:** analytic brick chamfer/mortar, tile grout, wood grain, cloth
+   weave/sheen, contact bevel/AO from the plane set; material form descriptors as
+   data, not per-material shader branches; no bitmap and no duplicate relief on
+   tessellated geometry.
+   **Gate:** the V1–V9 visual realism gates pass; fixture parity 0; p95 ≤15.6 ms
+   (target ≤14); no texture asset; a wall/floor close-up and a cloth tear read as
+   material, not a painted plane.
+
+8. **V2.7 — World proofs: 2D, 3D, multi-observer — open.**
+   **Requires:** the `EventGroupoid` ledger, `ResidualStore` persistence, and
+   `FieldView` multi-observer on the one complex; a 2D observed bundle
+   (`rheo-breakout`/Pac-Man/Raptor) and a 3D Q2 BSP with live destruction, fire,
+   and water; CoW counterfactual branching stays a separate track.
+   **Gate:** 2D pixel-art parity and zero per-game branches; Q2 destruction/fire/
+   water with observed parity and `prov mismatch 0`; two observers share one
+   simulation digest; leave/return persistence exact; MP4 evidence in `out/`;
+   p95 inside budget.
+
+## Standing falsifiers
+
+1. **Dual world:** a second acceleration structure, active set, provenance
+   channel, room-id transport branch, or manual geometry/lighting sync.
+2. **Thin-wall leak:** an opaque `[A, B]` distinction leaks >1 LSB.
+3. **Corner failure:** a coarse region with a corner/wall-floor/thin-wall cannot
+   represent its planes; the corner test smears or leaks.
+4. **Emitter scaling:** 8 → 128 emitters grows per-pixel resolve linearly.
+5. **Magnitude as form:** uniform 2× emission changes pass count, coherence, or
+   caustic shape.
+6. **Observed regression:** a bundle loses base appearance or upgrades
+   `Inferred`/`Predicted`/`Stale` to `Observed`.
+7. **Budget miss:** 1080p p95 >16.7 ms without dynamic downscaling hiding it.
+8. **2D divergence:** a 2D game needs a separate renderer or solver.
+9. **Empty metaphor:** a Clifford/groupoid abstraction loses to the simpler v1
+   implementation on a concrete metric.
+10. **One-solver overreach:** a stratum forced into another's kernel loses
+    quality or performance; the generative pair is shared, the kernels need not
+    be.
+11. **Compile regression:** a module split fails a ≥10× cold-compile cut, or a
+    product run recompiles diagnostic pipelines.
+12. **Shadow-edge regression:** cascade refinement differs from the exact
+    key-light ray before the ray is retired.
+
+## Land order
+
+V2.0 → V2.1 → V2.2 → V2.3 → V2.4 → V2.5 → V2.6 → V2.7. V2.1 and V2.3 may be
+prototyped in parallel after V2.0, but V2.3 cannot retire anything until its
+edge-parity and 200-emitter gates are measured.
