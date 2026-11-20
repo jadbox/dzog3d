@@ -265,6 +265,24 @@ pub fn main() -> ExitCode {
             }
         };
     }
+    if args.iter().any(|arg| arg == "--arrows") {
+        return match run_arrows() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d arrows: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
+    if args.iter().any(|arg| arg == "--living") {
+        return match run_living() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d living: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
     if args.iter().any(|arg| arg == "--legible") {
         return match run_legible() {
             Ok(()) => ExitCode::SUCCESS,
@@ -3311,6 +3329,255 @@ fn run_gust() -> Result<(), String> {
 
 /// Fire A/B: an emissive brazier, its warm medium (fuel/density) and an
 /// upward flow. Off is the same camera without the fire relations.
+/// The four-shot arrow matrix. An arrow's "type" is only the charge it deposits
+/// at the impact cell: regular deposits nothing, fire deposits heat and fuel, a
+/// water balloon deposits a splash of wetness. Every outcome below is the same
+/// ignition predicate reading the same field.
+fn run_arrows() -> Result<(), String> {
+    use rheo_dzog::heat::{Channel, ChannelField, ChannelLaws};
+    use rheo_dzog::transition::{ArrowCharge, TransitionLaw};
+    let mut scene = Scene::new()?;
+    let (room, _frame) = scene.prepare_room()?;
+    let dims = GI_DIMS;
+    let min = room.room_min;
+    let max = room.room_max;
+    let cell = ((max[0] - min[0]) / dims[0] as f32
+        + (max[1] - min[1]) / dims[1] as f32
+        + (max[2] - min[2]) / dims[2] as f32)
+        / 3.0;
+    let laws = ChannelLaws::default();
+    let transitions = TransitionLaw::default();
+    // The archery range's target: the wood the bot already shoots at.
+    let target = self::scene::WOOD_CENTER;
+    let impact = [
+        (((target[0] - min[0]) / cell).floor() as isize).clamp(0, dims[0] as isize - 1) as usize,
+        (((target[1] - min[1]) / cell).floor() as isize).clamp(0, dims[1] as isize - 1) as usize,
+        (((target[2] - min[2]) / cell).floor() as isize).clamp(0, dims[2] as isize - 1) as usize,
+    ];
+    let reset = || ChannelField::new(dims, min, cell).expect("field");
+    let mut advance = |field: &mut ChannelField, steps: usize| {
+        let mut peak = 0usize;
+        for _ in 0..steps {
+            field.step(1.0 / 60.0, laws);
+            peak = peak.max(transitions.step(field, 1.0 / 60.0).burning);
+        }
+        peak
+    };
+
+    // 1. A fire arrow ignites the target.
+    let mut field = reset();
+    transitions.apply_charge(&mut field, impact, ArrowCharge::FIRE, ArrowCharge::SPLASH_RADIUS);
+    let fire_peak = advance(&mut field, 180);
+    let fire_burning = transitions.is_burning(&field, impact);
+    let heat_after_fire = field.max(Channel::Heat);
+
+    // 2. Water first, then fire: the same shot cannot take.
+    let mut field = reset();
+    transitions.apply_charge(&mut field, impact, ArrowCharge::WATER, ArrowCharge::SPLASH_RADIUS);
+    transitions.apply_charge(&mut field, impact, ArrowCharge::FIRE, ArrowCharge::SPLASH_RADIUS);
+    let blocked_peak = advance(&mut field, 180);
+    let blocked_burning = transitions.is_burning(&field, impact);
+
+    // 3. Fire first, then water: it burns, then goes out.
+    let mut field = reset();
+    transitions.apply_charge(&mut field, impact, ArrowCharge::FIRE, ArrowCharge::SPLASH_RADIUS);
+    let burn_peak = advance(&mut field, 60);
+    let burning_before_water = transitions.is_burning(&field, impact);
+    transitions.apply_charge(&mut field, impact, ArrowCharge::WATER, ArrowCharge::SPLASH_RADIUS);
+    let _ = advance(&mut field, 60);
+    let burning_after_water = transitions.is_burning(&field, impact);
+    let heat_after_water = field.max(Channel::Heat);
+
+    // 4. A regular arrow deposits nothing.
+    let mut field = reset();
+    transitions.apply_charge(&mut field, impact, ArrowCharge::REGULAR, ArrowCharge::SPLASH_RADIUS);
+    let _ = advance(&mut field, 60);
+    let regular_heat = field.max(Channel::Heat);
+
+    // A thin fuel load burns out in seconds, so spread means "it took and
+    // carried", not "it is still alight three seconds later".
+    let spread = fire_peak > 1;
+    let blocked = blocked_peak == 0 && !blocked_burning;
+    let extinguished = burning_before_water && !burning_after_water;
+    let noop = regular_heat == 0.0;
+    println!(
+        "demo3d arrows: target {:?} cell {:?} fire peak {fire_peak} burning {fire_burning} heat {heat_after_fire:.3} | water-then-fire peak {blocked_peak} burning {blocked_burning} | fire-then-water burn {burn_peak} before {burning_before_water} after {burning_after_water} heat {heat_after_water:.3} | regular heat {regular_heat:.3} | gate spread {spread} blocked {blocked} extinguished {extinguished} noop {noop}",
+        target, impact,
+    );
+    if !(spread && blocked && extinguished && noop) {
+        return Err("arrow matrix gate failed".into());
+    }
+    Ok(())
+}
+
+/// The 3D living-world showcase: one field carries heat, wetness and fuel on the
+/// same support and clock. A floor cell ignites, spreads along fuel, is stopped
+/// by a wet cell, is extinguished, and leaves a residual that persists while the
+/// camera is away. Recorded as an MP4 for review.
+fn run_living() -> Result<(), String> {
+    use rheo_dzog::heat::{Channel, ChannelField, ChannelLaws};
+    let mut scene = Scene::new()?;
+    let (room, frame) = scene.prepare_room()?;
+    let dims = GI_DIMS;
+    let min = room.room_min;
+    let max = room.room_max;
+    let cell = ((max[0] - min[0]) / dims[0] as f32
+        + (max[1] - min[1]) / dims[1] as f32
+        + (max[2] - min[2]) / dims[2] as f32)
+        / 3.0;
+    let mut field = ChannelField::new(dims, min, cell)?;
+    let laws = ChannelLaws::default();
+    let transitions = rheo_dzog::transition::TransitionLaw::default();
+
+    // Seed a burn on the floor with a fuel patch around it, and a soaked cell
+    // three cells away: the fire must reach the wet cell and stop.
+    let hot = [dims[0] / 2, 0, dims[2] / 2];
+    let wet = [hot[0] + 4, 0, hot[2]];
+    let blockade = [hot[0] + 3, 0, hot[2]];
+    field.set(Channel::Heat, hot, 1.0);
+    for dx in -2i32..=2 {
+        for dz in -2i32..=2 {
+            let x = (hot[0] as i32 + dx).clamp(0, dims[0] as i32 - 1) as usize;
+            let z = (hot[2] as i32 + dz).clamp(0, dims[2] as i32 - 1) as usize;
+            field.set(Channel::Fuel, [x, 0, z], 1.0);
+        }
+    }
+    field.set(Channel::Wetness, wet, 1.0);
+    field.set(Channel::Wetness, blockade, 0.9);
+    field.set(Channel::Fuel, wet, 1.0);
+
+    let appearance = rheo_dzog::appearance::AppearanceLaw::heat([3.2, 1.15, 0.35], [0.95, 0.9, 0.85]);
+    let projection = |field: &ChannelField| {
+        let mut values = Vec::with_capacity(dims[0] * dims[1] * dims[2]);
+        for z in 0..dims[2] {
+            for y in 0..dims[1] {
+                for x in 0..dims[0] {
+                    values.push([
+                        field.get(Channel::Heat, [x, y, z]),
+                        field.get(Channel::Wetness, [x, y, z]),
+                    ]);
+                }
+            }
+        }
+        rheo_dzog_render::room::ResidualProjection {
+            dims,
+            min,
+            max,
+            values,
+            heat_emission: appearance.emission,
+            heat_floor: appearance.floor,
+            heat_tint: appearance.tint,
+            heat_gain: 1.0,
+            wet_emission: [0.0, 0.0, 0.04],
+            wet_floor: 0.05,
+            wet_tint: [0.72, 0.80, 1.0],
+            wet_gain: 1.0,
+        }
+    };
+
+    let (device, queue) = headless_device()?;
+    let (width, height) = (1280u32, 720u32);
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    let dir = "out/living_frames".to_string();
+    std::fs::create_dir_all(&dir).map_err(|error| format!("frames dir: {error}"))?;
+    let frames = 240;
+    let mut burning_peak = 0usize;
+    let mut wet_ignitions = 0usize;
+    let mut extinguished_at: Option<usize> = None;
+    let mut samples = Vec::with_capacity(frames as usize);
+    let mut latest = Vec::new();
+    for index in 0..frames {
+        // One clock: transport, then transitions.
+        field.step(1.0 / 24.0, laws);
+        let report = transitions.step(&mut field, 1.0 / 24.0);
+        burning_peak = burning_peak.max(report.burning);
+        if transitions.is_burning(&field, wet) {
+            wet_ignitions += 1;
+        }
+        // At four seconds the surface is doused: water is the extinguish.
+        if index == 96 {
+            // The douse is the water arrow's charge: it wets and absorbs heat,
+            // so the burn goes dark instead of leaving a glowing patch.
+            transitions.apply_charge(
+                &mut field,
+                hot,
+                rheo_dzog::transition::ArrowCharge::WATER,
+                2,
+            );
+            transitions.wet(&mut field, blockade, 1.0);
+        }
+        if index > 96 && extinguished_at.is_none() && !transitions.is_burning(&field, hot) {
+            extinguished_at = Some(index);
+        }
+        let mut scene_now = room.clone();
+        scene_now.residual = Some(projection(&field));
+        let started = std::time::Instant::now();
+        renderer.update_with_frame(&queue, &scene_now, &frame.field)?;
+        latest = render_image(&device, &queue, &mut renderer, &scene_now, width, height)?;
+        samples.push(started.elapsed().as_secs_f64() * 1000.0);
+        image::save_buffer(
+            format!("{dir}/frame_{:04}.png", index + 1),
+            &latest,
+            width,
+            height,
+            image::ColorType::Rgba8,
+        )
+        .map_err(|error| format!("frame png: {error}"))?;
+    }
+    samples.sort_by(f64::total_cmp);
+    let p95 = samples[((samples.len() - 1) as f64 * 0.95).round() as usize];
+    let output = "out/304_demo3d_living.mp4";
+    let status = Command::new("ffmpeg")
+        .args([
+            "-y",
+            "-framerate",
+            "24",
+            "-i",
+            &format!("{dir}/frame_%04d.png"),
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=channel_layout=stereo:sample_rate=44100",
+            "-c:v",
+            "libsvtav1",
+            "-preset",
+            "6",
+            "-crf",
+            "28",
+            "-profile:v",
+            "main",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "128k",
+            "-shortest",
+            output,
+        ])
+        .status()
+        .map_err(|error| format!("ffmpeg: {error}"))?;
+    if !status.success() {
+        return Err(format!("ffmpeg exited with {status}"));
+    }
+    println!(
+        "demo3d living: {frames} frames {}x{} burning_peak {burning_peak} wet_ignitions {wet_ignitions} extinguished_at {:?} render p95 {p95:.2} ms heat_max {:.3} wetness_at_wet {:.3} png {output}",
+        width,
+        height,
+        extinguished_at,
+        field.max(Channel::Heat),
+        field.get(Channel::Wetness, wet),
+    );
+    Ok(())
+}
+
 /// Per-pixel residual legibility: the channel field sampled at the shaded hit
 /// point instead of a per-triangle bake. Gate: a heat/wetness A/B at 1080p.
 fn run_legible() -> Result<(), String> {

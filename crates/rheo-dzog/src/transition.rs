@@ -9,6 +9,11 @@
 use crate::heat::{Channel, ChannelField, ChannelLaws};
 use crate::residual::IgnitionLaw;
 
+/// Every channel is normalized to `[0, 1]`: "form, not magnitude". A burning
+/// cell holds the ceiling instead of accumulating heat, so the field cannot
+/// diverge however long the fire burns.
+pub const RESIDUAL_CEILING: f32 = 1.0;
+
 /// What one transition step reads and writes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TransitionLaw {
@@ -53,6 +58,45 @@ impl TransitionLaw {
             field.get(Channel::Wetness, cell),
             field.get(Channel::Fuel, cell),
         )
+    }
+
+    /// A shot's charge: the three residuals an impact deposits. It is payload
+    /// data, not an arrow type — the engine never learns what kind of arrow it
+    /// was, only what the field received.
+    pub fn apply_charge(
+        &self,
+        field: &mut ChannelField,
+        cell: [usize; 3],
+        charge: ArrowCharge,
+        radius: usize,
+    ) {
+        let dims = field.dims;
+        for dz in -(radius as i32)..=(radius as i32) {
+            for dy in -(radius as i32)..=(radius as i32) {
+                for dx in -(radius as i32)..=(radius as i32) {
+                    let x = (cell[0] as i32 + dx).clamp(0, dims[0] as i32 - 1) as usize;
+                    let y = (cell[1] as i32 + dy).clamp(0, dims[1] as i32 - 1) as usize;
+                    let z = (cell[2] as i32 + dz).clamp(0, dims[2] as i32 - 1) as usize;
+                    let at = [x, y, z];
+                    // Heat may be negative: water absorbs it. Clamped at zero,
+                    // so a douse cools rather than creating a cold hole.
+                    if charge.heat != 0.0 {
+                        let heat = (field.get(Channel::Heat, at) + charge.heat)
+                            .clamp(0.0, RESIDUAL_CEILING);
+                        field.set(Channel::Heat, at, heat);
+                    }
+                    if charge.fuel > 0.0 {
+                        let fuel = (field.get(Channel::Fuel, at) + charge.fuel).min(RESIDUAL_CEILING);
+                        field.set(Channel::Fuel, at, fuel);
+                    }
+                    if charge.wetness > 0.0 {
+                        let wet = (field.get(Channel::Wetness, at) + charge.wetness)
+                            .min(RESIDUAL_CEILING);
+                        field.set(Channel::Wetness, at, wet);
+                    }
+                }
+            }
+        }
     }
 
     /// Dry: remove wetness at a cell. One write, not a state transition.
@@ -120,7 +164,8 @@ impl TransitionLaw {
             let z = i / (nx * ny);
             let cell = [x, y, z];
             if heat_delta[i] != 0.0 {
-                let heat = field.get(Channel::Heat, cell) + heat_delta[i];
+                let heat = (field.get(Channel::Heat, cell) + heat_delta[i])
+                    .clamp(0.0, RESIDUAL_CEILING);
                 field.set(Channel::Heat, cell, heat);
             }
             if fuel_delta[i] != 0.0 {
@@ -149,6 +194,39 @@ impl TransitionLaw {
 pub fn step(field: &mut ChannelField, laws: ChannelLaws, transitions: TransitionLaw, dt: f32) -> TransitionReport {
     field.step(dt, laws);
     transitions.step(field, dt)
+}
+
+/// What one impact deposits. The three "arrow types" are these three values.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ArrowCharge {
+    pub heat: f32,
+    pub fuel: f32,
+    pub wetness: f32,
+}
+
+impl ArrowCharge {
+    pub const REGULAR: Self = Self {
+        heat: 0.0,
+        fuel: 0.0,
+        wetness: 0.0,
+    };
+    pub const FIRE: Self = Self {
+        heat: 1.0,
+        fuel: 1.0,
+        wetness: 0.0,
+    };
+    /// A water balloon: it wets the impact and *absorbs* heat, which is why a
+    /// doused burn goes dark instead of leaving a warm patch behind.
+    pub const WATER: Self = Self {
+        heat: -1.0,
+        fuel: 0.0,
+        wetness: 1.0,
+    };
+    pub const SPLASH_RADIUS: usize = 1;
+
+    pub fn is_noop(&self) -> bool {
+        self.heat <= 0.0 && self.fuel <= 0.0 && self.wetness <= 0.0
+    }
 }
 
 #[cfg(test)]
