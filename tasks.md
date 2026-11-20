@@ -6,8 +6,8 @@ Earlier lists: `tasks_backup_2026-11-17.md`, `-18`, `-19`. Accepted limits:
 [`docs/accepted-limits.md`](./docs/accepted-limits.md). Future work:
 [`docs/future-work.md`](./docs/future-work.md).
 
-**State.** One `FieldFrame`, one `FieldSupport`, one active set, one provenance,
-one clock. 231 engine / 169 renderer / 7 dzog-play tests green. `--bot` exit 0,
+**State.** One `FieldFrame`, one `FieldSupport`, one active set, one provenance
+channel, one clock. 231 engine / 169 renderer / 7 dzog-play tests green. `--bot` exit 0,
 18 spheres, `prov mismatch 0`, medium t **0.06/0.97/0.35**; `--breach` ceiling
 **51**; `--wall` **7.986**; `--mist` form A/B **134,815 px**, p95 **16.33 ms**;
 `--water-close` p95 **9.28 ms**, caustic **106,763 px**, A/B **21.31**;
@@ -17,14 +17,15 @@ breakout p95 **13.15 ms**. `--look` close glass p95 **41.17 ms** at 1920×1080
 rays cost **12.5 ms** of the room frame. Renderer surface: `room.rs` **11,290**
 lines, `room.wgsl` **3,565** lines.
 
+**Motto.** One evolving field, many lawful projections: one `FieldFrame`, one
+`FieldSupport`, one active set, one provenance channel, one clock. Form, not
+magnitude. Memory on the one support, not per-object timers. Composition by
+relation, not per-game branches. Identity is provenance, not type. Observed
+never upgrades; inference is labelled.
+
 **Order.** Measure and freeze first; split the 41 ms pass; make the support the
 shadow authority; then the implicate core (memory, transitions, coherence);
-then transport and geometry; then two observed-bundle proofs. The form law is
-**degree-0 amplitude invariance**: each stratum projects its own normalized
-operator (scalar curvature/gradient, inverse ray-bundle Jacobian, relative
-spectral contraction). The shared law is invariance, not one stencil. A display
-gain is not a form; forcing a Jacobian through `form::sample` is the category
-error.
+then transport and geometry; then two observed-bundle proofs.
 
 ## P0 — 1080p60 foundation (measure, freeze, split, shadows)
 

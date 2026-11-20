@@ -9,12 +9,26 @@ not "the relevant sections". The dzogplan.md should be fully read.**
 - [`docs/dzogplan.md`](./docs/dzogplan.md)
 - [`docs/brainstorming.md`](./docs/brainstorming.md)
 - [`docs/testingtips.md`](../implicatemodel/docs/testingtips.md) — **read before writing, running, or judging any test.** Metrics certify a reconstruction, not a scene
-- [`skills.md`](./skills.md) — second-opinion and search tools; read before asking Hydrogen or Perplexity
+- [`skills.md`](./skills.md) — second-opinion and search tools; read before asking Gemini, Neon, or Perplexity
 
 <TIP>
-Remember the engine should always follow the simplicity of ""one FieldFrame, one FieldSupport, one active set, one provenance"". Our engine should be powerful and robust, while keeping complexity to a minimum by unifying systems with robust capabilities. Ensure out system design plan is robust. Our graphics engine must be magical and do things unimaginable compared to Old Old Cartesian graphics engines of the past.
+Remember the engine should always follow this motto:
 
-All renderer systems should be in harmony, working together under a unified dynamic field. Read @docs/brainstorming.md and @docs/brainstorming/2026-11-16-hiley-fieldchart-groupoid-review.md. Stay true to our magical dzog render.
+> **One evolving field, many lawful projections: one `FieldFrame`, one
+> `FieldSupport`, one active set, one provenance channel, one clock. Form, not
+> magnitude. Memory on the one support, not per-object timers. Composition by
+> relation, not per-game branches. Identity is provenance, not type. Observed
+> never upgrades; inference is labelled.**
+
+Our engine should be powerful and robust, while keeping complexity to a minimum
+by unifying systems with robust capabilities. Ensure our system design plan is
+robust. Our graphics engine must be magical and do things unimaginable compared
+to Old Cartesian graphics engines of the past.
+
+All renderer systems should be in harmony, working together under a unified
+dynamic field. Read @docs/brainstorming.md and
+@docs/brainstorming/2026-11-16-hiley-fieldchart-groupoid-review.md. Stay true
+to our magical dzog render.
 </TIP>
 
 ## Values

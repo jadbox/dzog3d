@@ -1,20 +1,27 @@
 # DzogPlan: the Rheo continuum field renderer
 
-**Status:** architecture plan, 2026-11-19. Design and contracts; measured
-status and evidence live in [`tasks.md`](../tasks.md).
+**Status:** point of truth for project direction and system design,
+2026-11-19. Measured status and evidence live in [`tasks.md`](../tasks.md).
 **Read with:** [`tasks.md`](../tasks.md), [`docs/implicate_model_whitepaper.md`](../../implicatemodel/docs/implicate_model_whitepaper.md), [`docs/brainstorming.md`](../../implicatemodel/docs/brainstorming.md), [`docs/implicate_model_philosophy.md`](./philosophy.md), [`docs/testingtips.md`](../../implicatemodel/docs/testingtips.md), [`docs/brainstorming/2026-11-15-pre-space-field-mechanics.md`](../../implicatemodel/docs/brainstorming/2026-11-15-pre-space-field-mechanics.md), and the dzoglang handbook [`../dzoglang/docs/field_first_whitepaper.md`](../../dzoglang2d/docs/field_first_whitepaper.md).
 
-**Vision.** All renderer systems are in harmony, working together under one
-dynamic field: one `FieldFrame`, one `FieldSupport`, one active set, one
-provenance, and one form operator — the normalized curvature/gradient of the
-relation each consumer already holds.
+**Motto.** One evolving field, many lawful projections: one `FieldFrame`, one
+`FieldSupport`, one active set, one provenance channel, one clock. Form, not
+magnitude. Memory on the one support, not per-object timers. Composition by
+relation, not per-game branches. Identity is provenance, not type. Observed
+never upgrades; inference is labelled.
+
+All renderer systems are sections of that one dynamic field. The motto is the
+decision rule: a feature that needs a second frame/support/active set, a
+per-object timer, a per-game branch, a type tag, or a provenance upgrade is
+outside the design.
 
 **Decision record.** Build an optional, GPU-only **Dzog continuum field** for
 RheoPlay. It is not a second game runtime. It is one field with three strata
 (local lattice, portal/spectral transport, structural complex), one
 `FieldFrame`, one `FieldSupport`, one active set, one provenance channel, one
-clock, one step, and one form operator: the normalized curvature/gradient of
-the relation each consumer already holds. All renderer systems are sections of
+clock, one step, and one form law: degree-0 amplitude invariance, projected by
+each stratum's native operator (scalar curvature/gradient, inverse ray-bundle
+Jacobian, relative spectral contraction). All renderer systems are sections of
 that one dynamic field; a second pass, mesh, active set, or provenance channel
 is the falsifier. Observed modes remain kinematic; inferred/new modes become
 dynamic. The 2D gate ships first; 3D is the same algebra with a sparse shell.
@@ -31,13 +38,17 @@ See §14.
 
 **Current renderer (2026-11-19).** When observed geometry is present it is the
 authority: one `FieldComplex` emits support and the observed BVH; the GPU traces
-`observed_tris` / `observed_nodes`, and the synthetic registry is the fallback. One form operator
-(`rheo_dzog::form`) projects GPE, caustic focus, water normal, cloth strain,
-crack path, medium/plume, and dust. A caustic is one `RefractiveChart` receiver,
-shared by water and glass; the per-pixel caustic path is not the authority.
-Surface relief is the one height relation projected to normal and cavity; true
-displacement is the open slice (tessellated observed section). See §15 and
-[`tasks.md`](../tasks.md).
+`observed_tris` / `observed_nodes`, and the synthetic registry is the fallback.
+The scalar form projection (`rheo_dzog::form`) serves GPE, water normal, cloth
+strain, crack path, medium/plume, and dust. A caustic is one
+`RefractiveChart` receiver, shared by water and glass; its focus must be the
+inverse ray-bundle Jacobian, not a fabricated `FormSample`. The per-pixel
+caustic path is not the authority. `FormSample::focus` currently traps its
+weight in **[0.5, 1.0]**; that bug is a hygiene gate. Surface relief is the one
+height relation projected to normal and cavity; true displacement is the open
+slice (tessellated observed section). Performance is the open gate: close glass
+**41.17 ms**, room **35.27 ms**; §5.1 and §15.7 hold the partition and the
+E1/E2 path. See [`tasks.md`](../tasks.md).
 
 **Design lineage.** The architecture was settled through the reviews below;
 their decisions are folded into §3, §13, §14, and §15, and the transcripts remain in
@@ -49,7 +60,8 @@ their decisions are folded into §3, §13, §14, and §15, and the transcripts r
 - 2026-11-16 algebraic transport — Hodge/DEC topology + certified ROM.
 - 2026-11-17 unified field — one complex/frame/support/material/source/active/provenance.
 - 2026-11-18 material process — one material record, bulk/shell/projectile projections.
-- 2026-11-19 form/memory/harmony — one form operator, F1 projections, F2–F5 ladder.
+- 2026-11-19 form/memory/harmony — one form law, F1 projections, F2–F5 ladder.
+- 2026-11-19 neon proposal — E1/E2, degree-0 form law, heat-first F2, two showcases.
 
 **Scope.** This document is system design and philosophy. Task IDs, status,
 and measured evidence live in [`tasks.md`](../tasks.md) and
@@ -98,13 +110,13 @@ RheoPlay (optional --renderer dzog)
 - **60 FPS at 1080p.** The field resolution is independent of the output resolution. 2D targets `512×288` cells; 3D targets **1–2 M active cells**, not a dense volume.
 - **Active only.** Quiet bricks freeze; energy wakes them. A sleeping brick decays analytically, so waking does not resurrect stale energy.
 - **Evidence-preserving.** The field never invents base colour, never writes `Observed`, and never overwrites an observed mode's trajectory.
-- **Magical, but measured.** The player-facing quality is the **one form operator**: normalized curvature/gradient guiding the observed response, null-tested and scale-invariant. The experience contract gates causal attachment, material/room response, honesty, and continuity; “more glow” is not a feature.
+- **Magical, but measured.** The player-facing quality is **form, not magnitude**: a normalized, degree-0 response guides the observed result, null-tested and scale-invariant. The experience contract gates causal attachment, material/room response, honesty, and continuity; “more glow” is not a feature.
 - **One algebra.** PGA `Cl(3,0,1)` for geometry, a symplectic leapfrog for evolution, and a portal/spectral complex for room acoustics and light transport. 2D is the `d_z = 0` section of the same construction.
-- **One form operator.** Every consumer projects the normalized curvature/gradient
-  of the relation it already holds: support concavity, boundary curvature,
-  strain, damage, medium density. The form is not a pass, not a display gain,
-  and not a magnitude; amplitude scaling leaves it unchanged. This is the
-  player-facing quality (§15).
+- **One form law.** Every consumer is degree-0 in amplitude: uniform scaling of
+  the relation leaves the response unchanged. The projection is native to the
+  stratum: scalar curvature/gradient, inverse ray-bundle Jacobian, or relative
+  spectral contraction. Form is not a pass, a display gain, or a magnitude;
+  forcing a Jacobian through `form::sample` is the category error (§15).
 - **One process contract.** One `FieldFrame`, one `FieldSupport`, one
   `MaterialSection`, one excitation/source stream, one `TransportGraph`, one
   `ActiveSet`, one `Provenance`. Light and matter share support, material,
@@ -286,12 +298,14 @@ FieldSupport
 | Views | camera, visibility, importance | projection | per-view render residency |
 | Modes/provenance | identity, response, evidence | `field_law` | mode list |
 
-**One form operator across the strata.** Each consumer projects the same
-normalized `FormSample` of the relation it already holds: support concavity
-(GPE probe), boundary curvature (caustic focus), water height (`normal_form`),
-shell strain, damage ridge, medium density, terrain height (dust). Form is
-normalized; magnitude and display gain are presentation. A feature that needs a
-new pass to expose its form is the falsifier (§15).
+**One form law across the strata.** The invariant is degree-0 amplitude
+invariance: a uniform scaling of the relation leaves the normalized response
+unchanged. The projection is native to the stratum: scalar fields use
+`form::sample` (support concavity, water height, shell strain, damage ridge,
+medium density, terrain height); refractive transport uses the inverse
+ray-bundle Jacobian; the GI cascade uses relative spectral contraction. A
+feature that needs a display gain or a new pass to expose its form is the
+falsifier (§15).
 
 **Material response is a projection, not a new world.** The same
 `MaterialSection` is read by bulk solids (MLS-MPM), thin shells (shell
@@ -783,11 +797,12 @@ readback.
 the same field with one mirror ray; there is no cubemap or second reflected
 world. A transmissive boundary forms a **reciprocal light-path caustic** through
 one `RefractiveChart` receiver, the same chart the water pool uses. The chart
-carries the boundary normal/IOR/absorption, the finite emitter, and the
-receiver section; the focus is the boundary form, not a caustic map or a
-second pass. The per-fragment `caustic_transport` is a reference/diagnostic
-until it is retired; it is not the authority. The GI is diffuse ambient and
-does not carry the caustic.
+carries the boundary normal/IOR/absorption, the finite emitter, the receiver
+section, and the inverse ray-bundle Jacobian `|det DΦ|^-1` as its focus. One
+boundary-transport operator covers water, glass, prisms, and heat shimmer; no
+`lens_radius > 0` shape branch. The per-fragment `caustic_transport` is a
+reference/diagnostic until the chart matches the close-view receiver, then it
+is deleted. The GI is diffuse ambient and does not carry the caustic.
 
 **Volumetric shafts.** The scatter field is a dynamic single-scattering source
 field updated by a GPU compute pass from the same structural/optical transport;
@@ -1175,11 +1190,17 @@ The coupling is data; no mode type branch in the kernel. The provenance rule dec
 
 These are planning estimates. P1/P3 measure p95 on the target GPU and record the partition. If a stage misses, reduce active cells/resolution/substeps or fall back; do not raise the budget silently.
 
-**Current harness (2026-11-19).** The 1080p60 gate is not met. `--look` at
-1920×1080 reads p95 **41.17 ms**; `--look --performance` reads **20.52 ms** at
-1440×810; `FrameBudget` holds **16.7 ms** at scale **0.781** (1125×703
-presented to 2560×1600). The measured partition is in [`tasks.md`](../tasks.md);
-this table is the production target, not the current reading.
+**Current harness (2026-11-19).** The 1080p60 gate is not met. `--look` close
+glass reads p95 **41.17 ms**; the room baseline is **35.27 ms**; `--look
+--performance` reads **20.52 ms** at 1440×810; `FrameBudget` holds **16.7 ms**
+at scale **0.781** (1125×703 presented to 2560×1600). Two structural shadow BVH
+rays cost **12.5 ms**, but removing them entirely still leaves **22.77 ms**
+room / **28.67 ms** close glass; at the E2 target of 4 ms the room is still
+**~26.8 ms**. E2 cannot close the gate alone: E1 must recover the occupancy tax
+of the 3,565-line merged kernel. The pass partition and split-vs-merged
+occupancy measurement order E1/E2; the measured partition is in
+[`tasks.md`](../tasks.md). This table is the production target, not the current
+reading.
 
 Portal reverb is not automatically 0.5 ms: a long per-source IR convolution is a budget item. Use a low-rank/parameterized sector reverb or a partitioned convolution with a measured tap cap; the row is a target, not a claim. The reduce→modes sync is part of the coupling/reduce row; its stall is measured, not hidden behind “zero readback.”
 
@@ -1598,18 +1619,19 @@ checklist for any new subsystem.
 - **One material process.** Bulk, shell, and projectile are projections of one
   material record. The groupoid is composition; the soliton is a named pattern
   with a measured rigid limit; an MPM particle is a quadrature sample.
-- **One form operator.** Each consumer projects the normalized curvature or
-  gradient of the relation it already holds. The form is not a pass, and a
-  display gain is not a form. Amplitude scaling leaves it unchanged.
+- **One form law.** Each consumer is degree-0 in amplitude: uniform scaling
+  leaves the normalized response unchanged. The projection is native to the
+  stratum, not one stencil. A display gain is not a form; a Jacobian is not a
+  Laplacian.
 - **One GPU pipeline.** The product loop is GPU-only; CPU is reference, offline
   bake, or diagnostic. The production gate is 1080p60, p95 ≤16.7 ms.
 
 **The one-sentence thesis.** The Dzog field is one process: a power-consistent,
 form-coherent section of the same Rheo field, local wave-matter where the
 process is, portal/spectral where the whole constrains it, one material record
-projected as bulk, thin shell, and coherent projectile, and one form operator
-projected by every consumer — fitted only as far as the evidence identifies,
-and always labelled by provenance.
+projected as bulk, thin shell, and coherent projectile, and form, not
+magnitude, across every consumer — fitted only as far as the evidence
+identifies, and always labelled by provenance.
 
 ## 12. Local sections and the unbounded GI cascade
 
@@ -1870,6 +1892,16 @@ resolutions are allowed; separate active sets are not. The landed slice is the
 observed BVH and streamed lightmap pages; streaming, animated geometry, and the
 full texture/lightmap base remain.
 
+**The 1080p60 foundation (2026-11-19).** Measure a pass partition first:
+primary, structural shadow, GI, scatter, caustic, reflection, refraction, and
+relief, plus the same work timed split vs merged to expose wavefront/register
+occupancy. **E1** writes the observed section once into a visibility/surface
+buffer and runs field resolve in a deferred pass; **E2** makes `FieldSupport` +
+`Aperture(f32)` the shadow authority and refines to the observed BVH only in
+occupied boundary cells. The order is set by the partition, not by preference.
+The combined gate is native 1080p **≤16.7 ms**; E1 alone is not promised to
+close it. A split that does not pay is recorded and reverted.
+
 The harness and the production path share the field contract, not the scene
 containers. If the production adapter cannot share the contract, the split is
 wrong; if it cannot pass a real-level gate, the harness stays a harness. The
@@ -1888,9 +1920,14 @@ tracer or a photon map.
 - Diffuse GI: the field cascade, no path tracing.
 - Specular/RTX: the existing `Radiance` representation, not this field.
 - Sphere/glass caustics: one `RefractiveChart` receiver; the chart is the
-  consumer and the CPU lens bake is its reference.
-- Water caustics: the same receiver chart; `--water-close` measures the A/B. If
-  a chart cannot be bounded, record the loser and keep the declared error.
+  consumer and the CPU lens bake is its reference. The focus is
+  `|det DΦ|^-1`, regularized by the finite emitter, not a fabricated
+  `FormSample`.
+- Water caustics: the same receiver chart; `--water-close` measures the A/B.
+- One boundary-transport operator covers water, glass, prisms, and heat
+  shimmer; no `lens_radius > 0` shape branch. The per-fragment
+  `caustic_transport` is retired only after the chart matches the close-view
+  receiver.
 
 **Falsifier:** a water/glass caustic reference patch outside the declared error,
 a caustic chart that requires a path tracer, or a p95 miss.
@@ -1914,7 +1951,7 @@ FieldProcess
   material    one MaterialSection: density, elastic tensor, plastic state,
               yield, hardening, fracture energy, dissipation, damage,
               impedance, IOR, absorption, emission, cohesion, roughness
-  form        one form operator: normalized curvature/gradient per consumer
+  form        one form law: degree-0 amplitude invariance; native operator per stratum
   sources     one excitation stream: matter, light, impact, player, projectile
   transport   one TransportGraph: apertures, portals, occlusion, boundaries
   active      one ActiveSet: pages, bricks, charts, lights, strata, generation
@@ -1933,10 +1970,11 @@ FieldProcess
   and cohesion. Fresnel/contact, refraction, caustics, radiance, plastic
   indentation, fracture, and tearing are boundary/constitutive projections of
   that record.
-- The **form** is one operator. Every consumer projects the normalized
-  curvature/gradient of the relation it already holds; it is not a pass, an
-  object type, or a display gain. The relation may differ, the operator does
-  not.
+- The **form** is one law. Every consumer is degree-0 in amplitude: uniform
+  scaling of its relation leaves the normalized response unchanged. The
+  projection is native to the stratum (scalar curvature/gradient, inverse
+  ray-bundle Jacobian, relative spectral contraction); it is not a pass, an
+  object type, or a display gain. A Jacobian is not a Laplacian.
 - The **source/excitation** is one stream. A projectile, muzzle flash, player
   flashlight, impact, or matter wave has power, spectrum, coherence, support,
   and provenance; it does not have a second world.
@@ -1955,7 +1993,7 @@ projections of one process, not two substances. The engineering reading is
 precise and bounded:
 
 - **Shared now:** support, material, apertures, sources, transport graph,
-  active set, provenance, frame, and the one form operator.
+  active set, provenance, frame, and the one form law.
 - **Distinct now:** the matter propagator (GPE/Madelung or nonlinear
   pressure-velocity), the radiance propagator (Neumann/radiosity/probe
   transport), and the material projections (bulk elastoplastic/fracture, thin
@@ -2277,15 +2315,16 @@ produce a lifelike image.
 ```text
 FieldProcess
   frame/support/material/source/transport/active/views/provenance/clock  (existing)
-  form        one normalized projection of the relation a consumer already has
+  form        one form law: degree-0 amplitude invariance; native operator per stratum
   memory      sparse residuals on the one support; material relaxation spectra
   transitions EventGroupoid: partial, associative, provenance-labelled
 ```
 
-- **Form is not a pass.** The form operator reads the relation the consumer
-  already holds: support concavity, boundary curvature, strain, vorticity,
-  damage gradient, or medium density. It is normalized; display gain is
-  presentation.
+- **Form is not a pass.** The form law is degree-0 in amplitude. The projection
+  reads the relation the consumer already holds: scalar concavity, curvature,
+  strain, vorticity, damage, or density via `form::sample`; the inverse
+  ray-bundle Jacobian for refractive transport; relative spectral contraction
+  for GI. Display gain is presentation.
 - **Memory is not a second world.** A section stores only residuals in the
   active set. The material record supplies the relaxation spectrum; the one
   clock advances them; quiet cells decay analytically. Wake starts from the
@@ -2302,30 +2341,35 @@ FieldProcess
 | # | Workstream | Relation | Gate |
 |---|---|---|---|
 | F0 | Idempotent projection audit | active set, residency, chart weights, support projection, provenance join | `select(select(S)) = select(S)`; overlap order/priority independent; weights sum to one |
-| F1 | One form operator | normalized curvature/gradient of support, boundary, strain, vorticity, damage, medium | amplitude x2 leaves form and `form_gain` unchanged; null controls lose the gain; no new pass |
-| F2 | Enfolded relaxation memory | sparse damage/heat/wetness/fuel/stress residuals + material relaxation spectra | rest decays to tolerance; wake from the decayed state; wet/heat/fuel A/B; p95 inside active budget |
+| F1 | One form law | degree-0 amplitude invariance; native operator per stratum | amplitude x2 leaves form and `form_gain` unchanged; null controls lose the gain; no new pass; a Jacobian is not forced through `form::sample` |
+| F2 | Enfolded relaxation memory | **heat first** (surface thermal residual), then wetness/fuel/stress/damage; material relaxation spectra | rest decays to tolerance; wake from the decayed state; heat A/B first; p95 inside active budget |
 | F3 | Coherence regimes | one `kappa` blends wave/rigid/shell/plume for the same pattern | three impacts from one material record; no new type or per-game branch |
 | F4 | Transition ledger | `EventGroupoid` wired into demo/diagnostic/renderer provenance | associative composition; no cross-source transition; shoot -> impact -> light -> fracture reported |
 | F5 | Space-time harmony audit | one frame/clock/support/active set; views as projections; page/chart/portal overlaps | camera fly-through and transitions with no second frame/clock; `Stale`/`Unknown` honest |
 
-**F1 status (2026-11-19).** `rheo_dzog::form` is the one operator. Landed
-projections: GPE probe/guidance, caustic focus (`RefractiveChart::form_focus`),
-water normal (`normal_form`), cloth strain (`Shell::strain_form`), and crack
-path (`Shell::damage_form` biases link fracture energy during propagation),
-medium/plume (`FieldChart.medium_form` shapes the scatter source), and dust
-(`terrain_dust` settles the height form in concave cells). F1 is closed for
-the memory-free relations; wetness darkening is the F2 memory projection, not
-a new pass. One case reopens the sphere-lens caustic: a sphere's curvature is
-constant, so its form must come from the boundary × source-angle relation.
-That is the caustic item in [`tasks.md`](../tasks.md), not a new operator.
+**F1 status (2026-11-19).** The form law is degree-0 amplitude invariance;
+`rheo_dzog::form` is its scalar projection. Landed projections: GPE probe/
+guidance, water normal (`normal_form`), cloth strain (`Shell::strain_form`),
+crack path (`Shell::damage_form` biases link fracture energy during
+propagation), medium/plume (`FieldChart.medium_form` shapes the scatter
+source), and dust (`terrain_dust` settles the height form in concave cells).
+The sphere-lens caustic is not a scalar curvature projection: it is the inverse
+ray-bundle Jacobian `|det DΦ|^-1`, regularized by the finite emitter. Near a
+fold `J → 0`, so the response is `1/J`; a Laplacian of `J` diverges with the
+wrong sign and order. The current `lens_form()` fabricates a `FormSample`; that
+is the category error to remove. One defect is open: `FormSample::focus` traps
+its weight in **[0.5, 1.0]** (`1.0 / (1.0 + |curvature|).clamp(...)`), so higher
+curvature always dims. The signed weight and its A/B are the first correctness-hygiene gate. F1 is
+otherwise closed for the memory-free relations; wetness is F2, not a new pass.
 
-Order: F0 and F1 first. They are cheap and measurable. F2 is the larger
-lifelike step; F3 and F4 follow once a measured consumer exists. F5 is the
-standing audit, not a new subsystem.
+Order: measure and freeze, then E1/E2 (the 1080p60 foundation), then F0, then
+F2 heat, F4, and F3. F5 is the standing audit, not a new subsystem. The
+canonical order and gates are in [`tasks.md`](../tasks.md).
 
 ### 15.3 What this buys visually
 
-- A caustic is the form of a boundary and source, not a gain or a LUT.
+- A caustic is the inverse ray-bundle Jacobian of a boundary and source on the
+  receiver, not a gain or a LUT.
 - A cloth crease follows strain and catches light; a tear follows failed
   support and frays by material coherence.
 - Fire and smoke follow vorticity and density form; no billboard flame.
@@ -2349,6 +2393,12 @@ standing audit, not a new subsystem.
   without a script.
 - A camera fly-through needs a second frame, support, or active set.
 - A form or memory feature requires a new pass without a measured consumer.
+- A form projection scales with amplitude, or a Jacobian is forced through
+  `form::sample`; the projection is the wrong relation.
+- A support change needs a manual sync hook, a second world, or a script.
+- A showcase is claimed on `demo3d` alone, or a 2D slice is asked to prove 3D
+  shafts/apertures.
+- A performance claim hides behind resolution downscaling.
 
 ### 15.5 Honesty boundary
 
@@ -2358,9 +2408,44 @@ potential" names a **form measurement**, not a steering force; a guidance
 consumer needs its own measured gate. The Clifford density element and per-cell
 spinors remain a v2 research track, never a per-cell runtime.
 
+Engineering wording: **one support change, many lawful projections, with
+history and provenance.** Status is explicit: support coupling is **partial**
+(shadows/GI/scatter; acoustics is probe-only); F2 is **not started**; provenance
+is **landed**, counterfactual branching is **design-only**. Do not write
+"holomovement made executable"; that is a metaphysical claim, not an engine
+claim.
+
 ### 15.6 The milestone sentence
 
 The field is one process: its sections compose by relation, its materials
-remember by relaxation, its light and matter follow normalized form, its
+remember by relaxation, its light and matter follow form, not magnitude, its
 transitions are a groupoid, and its renderer unfolds one explicate slice. That
 is the harmony of space and time the next milestone is for.
+
+### 15.7 Operational direction (2026-11-19)
+
+The 1080p60 gate is the first constraint. The close glass view is **41.17 ms**
+and the room baseline **35.27 ms**; two structural shadow rays are **12.5 ms**.
+Removing all shadow cost still leaves **22.77/28.67 ms**, so the path is:
+
+1. **Measure and freeze.** One observed reference scene; a pass partition
+   (primary, shadow, GI, scatter, caustic, reflection, refraction, relief) with
+   split-vs-merged occupancy.
+2. **E1 + E2.** Deferred visibility/field resolve, and `FieldSupport` +
+   `Aperture(f32)` as the shadow authority. The combined gate is native 1080p
+   **≤16.7 ms**; E2 alone cannot close it.
+3. **The magical core.** F2's first channel is **heat** (surface thermal
+   residual, analytic decay, no extra raymarch; optical shimmer deferred), then
+   F4 transition ledger, then F3 coherence. They are separate gates, not one
+   "E3".
+4. **Transport and geometry.** E4 is one boundary-transport operator with the
+   inverse Jacobian and dispersion; the per-fragment `caustic_transport` is
+   retired only after receiver parity. True displacement follows the budget.
+5. **Two showcases.** A 2D `d_z = 0` observed slice (generality, provenance
+   honesty; dormant GI, no 3D shafts) first; a 3D coupled breach (frozen 3D
+   reference, then Q2 BSP) second. `demo3d` is the testbed, not the generality
+   proof.
+
+The magic claim is cost-gated and evidence-gated: one support change must
+reorganize shadows, GI, shafts, matter, memory, and provenance without a second
+world, a script, or a per-game branch.
