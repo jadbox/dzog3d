@@ -3369,6 +3369,7 @@ pub struct RoomRenderer {
     pipeline: wgpu::RenderPipeline,
     base_pipeline: wgpu::RenderPipeline,
     trace_pipeline: wgpu::RenderPipeline,
+    raster_pipeline: wgpu::RenderPipeline,
     base_only: bool,
     trace_only: bool,
     bind_group: wgpu::BindGroup,
@@ -3655,6 +3656,14 @@ impl RoomRenderer {
             ty,
             count: None,
         };
+        let entry_vertex = |binding: u32, ty: wgpu::BindingType| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT
+                | wgpu::ShaderStages::COMPUTE
+                | wgpu::ShaderStages::VERTEX,
+            ty,
+            count: None,
+        };
         let storage = |read_only: bool| wgpu::BindingType::Buffer {
             ty: wgpu::BufferBindingType::Storage { read_only },
             has_dynamic_offset: false,
@@ -3663,7 +3672,7 @@ impl RoomRenderer {
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("dzog room layout"),
             entries: &[
-                entry(
+                entry_vertex(
                     0,
                     wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
@@ -3861,7 +3870,7 @@ impl RoomRenderer {
                     },
                 ),
                 entry(34, storage(true)),
-                entry(36, storage(true)),
+                entry_vertex(36, storage(true)),
                 entry(37, storage(true)),
                 entry(
                     38,
@@ -4400,6 +4409,38 @@ impl RoomRenderer {
                         write_mask: wgpu::ColorWrites::ALL,
                     }),
                 ],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+
+        let raster_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("dzog room raster probe pipeline"),
+            layout: Some(&room_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some("vs_observed"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::Less),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("fs_probe"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
             }),
             multiview_mask: None,
             cache: None,
@@ -5904,6 +5945,7 @@ impl RoomRenderer {
             pipeline,
             base_pipeline,
             trace_pipeline,
+            raster_pipeline,
             base_only: false,
             trace_only: false,
             bind_group,
@@ -8467,6 +8509,127 @@ impl RoomRenderer {
     /// visibility cost from base shading, glass, and shadows.
     pub fn set_trace_only(&mut self, trace_only: bool) {
         self.trace_only = trace_only;
+    }
+
+    /// Measure the full-resolution raster cost of the observed section: one
+    /// color/depth pass over `observed_tris`, with a one-pixel readback to
+    /// force completion. This prices the E1.4 visibility replacement; it is
+    /// not a product path and does not include the dynamic sections.
+    pub fn raster_probe(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        width: u32,
+        height: u32,
+    ) -> Result<f64, String> {
+        let color = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("dzog room raster probe color"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let depth = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("dzog room raster probe depth"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Depth32Float,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let color_view = color.create_view(&wgpu::TextureViewDescriptor::default());
+        let depth_view = depth.create_view(&wgpu::TextureViewDescriptor::default());
+        let readback = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("dzog room raster probe readback"),
+            size: 256,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut samples = Vec::with_capacity(30);
+        for _ in 0..30 {
+            let started = std::time::Instant::now();
+            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("dzog room raster probe"),
+            });
+            {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("dzog room raster probe pass"),
+                    multiview_mask: None,
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &color_view,
+                        resolve_target: None,
+                        depth_slice: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view: &depth_view,
+                        depth_ops: Some(wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(1.0),
+                            store: wgpu::StoreOp::Store,
+                        }),
+                        stencil_ops: None,
+                    }),
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                });
+                pass.set_pipeline(&self.raster_pipeline);
+                pass.set_bind_group(0, &self.bind_group, &[]);
+                pass.set_bind_group(1, &self.extra_bind, &[]);
+                pass.draw(0..(self.observed_triangles as u32 * 3), 0..1);
+            }
+            encoder.copy_texture_to_buffer(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &color,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &readback,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(256),
+                        rows_per_image: Some(1),
+                    },
+                },
+                wgpu::Extent3d {
+                    width: 1,
+                    height: 1,
+                    depth_or_array_layers: 1,
+                },
+            );
+            queue.submit(Some(encoder.finish()));
+            let slice = readback.slice(..4);
+            slice.map_async(wgpu::MapMode::Read, |_| {});
+            device
+                .poll(wgpu::PollType::wait_indefinitely())
+                .map_err(|error| format!("raster probe poll: {error}"))?;
+            {
+                let _ = slice
+                    .get_mapped_range()
+                    .map_err(|error| format!("raster probe map: {error}"))?;
+            }
+            readback.unmap();
+            samples.push(started.elapsed().as_secs_f64() * 1000.0);
+        }
+        samples.sort_by(f64::total_cmp);
+        Ok(samples[((samples.len() - 1) as f64 * 0.95).round() as usize])
     }
 
     pub fn render(

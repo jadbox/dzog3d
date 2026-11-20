@@ -1930,6 +1930,16 @@ fn run_e1() -> Result<(), String> {
         true,
         false,
     )?;
+    let mut raster_renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        optics_dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    raster_renderer.update_with_frame(&queue, &room, &frame.field)?;
+    let raster = raster_renderer.raster_probe(&device, &queue, width, height)?;
 
     // Save the base/visibility image once for inspection; it is not a product
     // frame (no field resolve), only the split diagnostic.
@@ -1977,12 +1987,12 @@ fn run_e1() -> Result<(), String> {
     std::fs::write(
         "out/demo3d_e1.txt",
         format!(
-            "width={width}\nheight={height}\nmerged_p95_ms={merged:.4}\nbase_p95_ms={base:.4}\ntrace_p95_ms={trace:.4}\nsplit_ms={split:.4}\nbase_shade_ms={base_shade:.4}\nglass_ms={glass:.4}\nnote=trace-only is primary observed trace plus the same compute; base_shade is base minus trace; glass_ms is base minus base with observed_glass off; deferred field resolve open; combined E1+E2 gate open\n"
+            "width={width}\nheight={height}\nmerged_p95_ms={merged:.4}\nbase_p95_ms={base:.4}\ntrace_p95_ms={trace:.4}\nraster_p95_ms={raster:.4}\nsplit_ms={split:.4}\nbase_shade_ms={base_shade:.4}\nglass_ms={glass:.4}\nnote=trace-only is primary observed trace plus the same compute; raster is a full-res static observed color/depth pass with 1-pixel readback; base_shade is base minus trace; glass_ms is base minus base with observed_glass off; deferred field resolve open; combined E1+E2 gate open\n"
         ),
     )
     .map_err(|error| format!("e1 report: {error}"))?;
     println!(
-        "demo3d e1: {width}x{height} merged {merged:.2} ms base {base:.2} ms trace {trace:.2} ms split {split:.2} ms base-shade {base_shade:.2} ms glass {glass:.2} ms; deferred field resolve open; png out/demo3d_e1_base.png report out/demo3d_e1.txt"
+        "demo3d e1: {width}x{height} merged {merged:.2} ms base {base:.2} ms trace {trace:.2} ms raster {raster:.2} ms split {split:.2} ms base-shade {base_shade:.2} ms glass {glass:.2} ms; deferred field resolve open; png out/demo3d_e1_base.png report out/demo3d_e1.txt"
     );
     Ok(())
 }

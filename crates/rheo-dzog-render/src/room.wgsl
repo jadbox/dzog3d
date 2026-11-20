@@ -3887,3 +3887,34 @@ fn fs_trace(@builtin(position) frag: vec4<f32>) -> FsOut {
     let color = select(vec3<f32>(0.0), hit.p, hit.valid);
     return FsOut(vec4<f32>(color, 1.0), vec4<u32>(0u));
 }
+
+@vertex
+fn vs_observed(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
+    let tri = observed_tris[index / 3u];
+    let corner = index % 3u;
+    var p = tri.p0.xyz;
+    if (corner == 1u) {
+        p = tri.p1.xyz;
+    } else if (corner == 2u) {
+        p = tri.p2.xyz;
+    }
+    let rel = p - camera.position_time.xyz;
+    let view = vec3<f32>(
+        dot(rel, camera.right_aspect.xyz),
+        dot(rel, camera.up_pad.xyz),
+        dot(rel, camera.forward_tan.xyz),
+    );
+    let near = 0.05;
+    let far = 100.0;
+    return vec4<f32>(
+        view.x / (camera.forward_tan.w * camera.right_aspect.w),
+        view.y / camera.forward_tan.w,
+        (far + near) / (far - near) * view.z - 2.0 * far * near / (far - near),
+        view.z,
+    );
+}
+
+@fragment
+fn fs_probe() -> @location(0) vec4<f32> {
+    return vec4<f32>(1.0);
+}

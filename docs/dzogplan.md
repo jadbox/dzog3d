@@ -1212,15 +1212,14 @@ shadow rays cost **12.5 ms**; the E2 scatter field-shadow slice cuts shadow
 **11.2–11.5 → 6.35 ms**, and E1.2 cuts the glass **6.83 → 1.15 ms**. After
 E1.2, `demo3d --e1` reads merged **29.99 ms**, base **25.94 ms**, trace
 **8.29 ms**, base-shade **17.65 ms**, glass **1.15 ms**, field split
-**4.05 ms**. The E1.3 sub-partition puts the primary trace **8.29 ms**
-first; the surface **~10.15 ms** is mostly the direct-light/specular remainder
-**~6.5 ms**, then shadow **5.89 ms**, field **4.05 ms**, glass **1.15 ms**.
-Texture **0.23**, relief **0.40**, caustic **1.05** are not the cost. The top
-single stage is the primary trace. A top-8 direct-light cap was tried and
-reverted: the per-pixel insertion sort regressed merged **29.99 → 31.12**, base
-**25.94 → 27.23**. The next lever is raster/compact visibility, not a light
-cap. The measured partition is in [`tasks.md`](../tasks.md). This table is the
-production target, not the current reading.
+**4.05 ms**. The E1.4 raster probe is **0.49 ms** for the full-res
+static observed section; the trace is **9.45 ms**. The primary replacement is
+viable, but the base shade **16.94 ms** is the new top blocker: even a free
+trace leaves ~**22.3 ms**. The base shade is surface **~10.15**, shadow
+**5.89**, glass **1.15**; the top-8 direct-light cap regressed and is reverted.
+The next lever is deferred base shading/surface work, not the trace alone. The
+measured partition is in [`tasks.md`](../tasks.md). This table is the production
+target, not the current reading.
 
 Portal reverb is not automatically 0.5 ms: a long per-source IR convolution is a budget item. Use a low-rank/parameterized sector reverb or a partitioned convolution with a measured tap cap; the row is a target, not a claim. The reduce→modes sync is part of the coupling/reduce row; its stall is measured, not hidden behind “zero readback.”
 
@@ -1923,13 +1922,12 @@ The combined gate is native 1080p **≤16.7 ms**; E1 alone is not promised to
 close it. The first E1 slice was merged **38.75 ms**, base **34.98 ms**, split **3.77
 ms**; after E2 and E1.2 it is merged **29.99 ms**, base **25.94 ms**, trace
 **8.29 ms**, base-shade **17.65 ms**, glass **1.15 ms**, field split
-**4.05 ms**. The E1.3 partition puts the primary trace **8.29 ms** first, the
-direct-light/specular remainder **~6.5 ms** next, then shadow **5.89 ms**,
-field **4.05 ms**, glass **1.15 ms**. A top-8 direct-light cap was tried and
-reverted: the per-pixel insertion sort regressed merged **29.99 → 31.12**, base
-**25.94 → 27.23**. E1's next slice is raster/compact visibility. E2's exact
-direct-shadow 4 ms gate is still open. A split that does not pay is recorded and
-reverted.
+**4.05 ms**. The E1.4 raster probe is **0.49 ms** for the static observed section (trace
+**9.45 ms**); the base shade **16.94 ms** is the top blocker, so a free trace
+still leaves ~**22.3 ms**. The base shade is surface **~10.15**, shadow
+**5.89**, glass **1.15**. The top-8 direct-light cap regressed and is reverted.
+E1's next slice is deferred base shading/surface work. E2's exact direct-shadow
+4 ms gate is still open. A split that does not pay is recorded and reverted.
 
 The harness and the production path share the field contract, not the scene
 containers. If the production adapter cannot share the contract, the split is
@@ -2478,9 +2476,9 @@ The 1080p60 gate is the first constraint. The close glass view is **31.09 ms**
 and the room baseline **35.27 ms**. E2's scatter field shadow cuts the shadow
 delta **11.2–11.5 → 6.35 ms**; E1.2 cuts glass **6.83 → 1.15 ms**. The exact
 direct 4 ms gate is open. `demo3d --e1` reads trace **8.29 ms**, base-shade
-**17.65 ms**, glass **1.15 ms**, field **4.05 ms**. The E1.3 partition puts the trace **8.29 ms** first, the direct-light/specular
-remainder **~6.5 ms** next, then shadow **5.89 ms**, field **4.05 ms**, glass
-**1.15 ms**; the path is:
+**17.65 ms**, glass **1.15 ms**, field **4.05 ms**. The E1.4 raster probe is **0.49 ms** for the static observed section, so the
+trace **9.45 ms** is replaceable; but the base shade **16.94 ms** is the top
+blocker (surface ~10.15, shadow 5.89, glass 1.15); the path is:
 
 1. **Measure and freeze.** One observed reference scene; a pass partition
    (primary, shadow, GI, scatter, caustic, reflection, refraction, relief) with

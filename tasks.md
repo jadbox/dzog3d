@@ -65,15 +65,14 @@ partition is measured.
    fixture p95 **12.02/10.64**, parity 0. The **≤4 ms gate is open**; the
    remaining 6.35 ms is the exact direct ray, and the support-grid skip is not
    yet measured.
-4. **E1 — deferred visibility + field resolve — open.** After E1.2 the split
-   is merged **29.99 ms**, base **25.94 ms**, trace **8.29 ms**, base-shade
-   **17.65 ms**, glass **1.15 ms**, field **4.05 ms**. E1.3 puts the primary
-   trace **8.29 ms** first, the surface direct-light/specular remainder
-   **~6.5 ms** next, then shadow **5.89 ms**, field **4.05 ms**, glass
-   **1.15 ms**. The combined E1+E2 native 1080p p95 is **29.99 ms**, still over
-   **≤16.7 ms**. Gate: combined E1+E2 **≤16.7 ms**; `prov mismatch 0`;
-   frozen-reference parity; the trace/base-shade split is reported. Report
-   `out/demo3d_e1.txt`.
+4. **E1 — deferred visibility + field resolve — open.** E1.4's raster probe is
+   **0.49 ms** for the full-res static observed section (trace **9.45 ms**);
+   the primary replacement is viable. The base shade **16.94 ms** is now the
+   top blocker: even a free trace leaves ~**22.3 ms**. The base shade is
+   surface **~10.15**, shadow **5.89**, glass **1.15**. The combined E1+E2
+   native 1080p p95 is **29.78–31.29 ms**, still over **≤16.7 ms**. Gate:
+   combined **≤16.7 ms**; `prov mismatch 0`; fixture parity; the raster/trace/
+   base-shade split is reported. Report `out/demo3d_e1.txt`.
 5. **E1.1 — base-shade partition — landed (before E1.2).** Base-shade
    **20.64 ms** = observed-glass **6.83 ms** (top) + direct shadow **6.35 ms**
    + surface remainder **~7.46 ms**. The partition's no-glass row read
@@ -96,12 +95,18 @@ partition is measured.
    no_texture **0.23**; the texture atlas is not the cost. The partition's top
    row is shadow 5.89; the `--e1` trace 8.29 is the largest single item.
    Report `out/demo3d_e1.txt` + `out/demo3d_partition.txt`.
-8. **E1.4 — primary trace / direct-light target — open.** A top-8 direct-light
-   cap was tried: the per-pixel insertion sort regressed merged **29.99 →
-   31.12**, base **25.94 → 27.23**; reverted. The light loop is not the lever.
-   Target the primary trace **7.94–8.29 ms** with a raster/compact visibility.
-   Gate: combined **≤16.7**; no image regression; p95.
-9. **Sustained fire — open.** Per-piece validity, stable slots and the
+8. **E1.4 — raster visibility probe — landed; replacement open.** A full-res
+   static observed color/depth raster is **0.49 ms** (trace **9.45 ms**). The
+   probe is not the product replacement: it has no G-buffer/deferred shading
+   and excludes dynamic sections. A free trace would leave ~**22.3 ms** because
+   the base shade is **16.94 ms**; the base shade is now the blocker. Report
+   `out/demo3d_e1.txt`.
+9. **E1.5 — deferred base shading / surface target — open.** Base shade
+   **16.94 ms** = surface **~10.15**, shadow **5.89**, glass **1.15**. The
+   top-8 direct-light cap is a recorded loser. Target the surface/direct-light
+   relation with a cheaper law, then the deferred G-buffer. Gate: combined
+   **≤16.7**; no image regression; p95.
+10. **Sustained fire — open.** Per-piece validity, stable slots and the
    content-addressed generation landed. Gate: 1080p over 1/2/4/8 shots with no
    monotonic p95 growth and **≤16.7 ms** without resolution downscaling.
 
