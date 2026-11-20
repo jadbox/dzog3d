@@ -3561,6 +3561,7 @@ pub struct RoomRenderer {
     /// Per-pixel residual legibility: two channels on the one support.
     residual_tex: wgpu::Texture,
     residual_params: wgpu::Buffer,
+    light_params: wgpu::Buffer,
     residual_hash: u64,
     gbuffer_depth_view: Option<wgpu::TextureView>,
     gbuffer_size: (u32, u32),
@@ -4140,6 +4141,14 @@ impl RoomRenderer {
                         min_binding_size: None,
                     },
                 ),
+                entry(
+                    49,
+                    wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                ),
             ],
         });
         let extra_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -4536,16 +4545,16 @@ impl RoomRenderer {
         });
         let gbuffer_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("dzog room gbuffer layout"),
-            entries: &[0, 1, 2, 3].map(|binding| wgpu::BindGroupLayoutEntry {
-                binding,
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
                 visibility: wgpu::ShaderStages::FRAGMENT,
                 ty: wgpu::BindingType::Texture {
-                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    sample_type: wgpu::TextureSampleType::Uint,
                     view_dimension: wgpu::TextureViewDimension::D2,
                     multisampled: false,
                 },
                 count: None,
-            }),
+            }],
         });
         let deferred_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("dzog room deferred layout"),
@@ -4705,13 +4714,11 @@ impl RoomRenderer {
                 module: &module,
                 entry_point: Some("fs_gbuffer"),
                 compilation_options: Default::default(),
-                targets: &[0, 1, 2, 3].map(|_| {
-                    Some(wgpu::ColorTargetState {
-                        format: wgpu::TextureFormat::Rgba32Float,
-                        blend: None,
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })
-                }),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: wgpu::TextureFormat::R32Uint,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
             }),
             multiview_mask: None,
             cache: None,
@@ -5771,6 +5778,12 @@ impl RoomRenderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let light_params = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("dzog room light params"),
+            size: 16,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("dzog room bind"),
             layout: &layout,
@@ -5782,6 +5795,10 @@ impl RoomRenderer {
                 wgpu::BindGroupEntry {
                     binding: 48,
                     resource: residual_params.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 49,
+                    resource: light_params.as_entire_binding(),
                 },
                 wgpu::BindGroupEntry {
                     binding: 0,
@@ -6393,6 +6410,7 @@ impl RoomRenderer {
             gbuffer_views: Vec::new(),
             residual_tex,
             residual_params,
+            light_params,
             residual_hash: 0,
             gbuffer_depth_view: None,
             gbuffer_size: (0, 0),
@@ -7434,6 +7452,26 @@ impl RoomRenderer {
             active_lights.extend(self.observed_emitters.iter().copied());
             active_lights.truncate(MAX_LIGHTS);
         }
+        // The caustic stratum's two strongest sources depend only on the active
+        // set: resolve them once, not sixteen times per pixel.
+        let mut caustic_first = 0.0f32;
+        let mut caustic_second = 0.0f32;
+        for light in &active_lights {
+            if light.caustics {
+                let weight = light.intensity;
+                if weight > caustic_first {
+                    caustic_second = caustic_first;
+                    caustic_first = weight;
+                } else if weight > caustic_second {
+                    caustic_second = weight;
+                }
+            }
+        }
+        queue.write_buffer(
+            &self.light_params,
+            0,
+            bytemuck::cast_slice(&[caustic_first, caustic_second, 0.0f32, 0.0f32]),
+        );
         self.active_light_count = active_lights.len();
         self.active_lights = active_lights.clone();
         // The frame's medium section wins; `scene.optics` is the compatibility
@@ -9133,48 +9171,32 @@ impl RoomRenderer {
             view_formats: &[],
         });
         let depth_view = depth.create_view(&wgpu::TextureViewDescriptor::default());
-        let mut views = Vec::with_capacity(4);
-        for index in 0..4 {
-            let texture = device.create_texture(&wgpu::TextureDescriptor {
-                label: Some(&format!("dzog room gbuffer cell {index}")),
-                size: wgpu::Extent3d {
-                    width,
-                    height,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::Rgba32Float,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                    | wgpu::TextureUsages::TEXTURE_BINDING,
-                view_formats: &[],
-            });
-            views.push(texture.create_view(&wgpu::TextureViewDescriptor::default()));
-        }
+        let visibility = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("dzog room visibility ids"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            // One triangle id per pixel, not a 64-byte packed cell.
+            format: wgpu::TextureFormat::R32Uint,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let view = visibility.create_view(&wgpu::TextureViewDescriptor::default());
         let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("dzog room gbuffer bind"),
             layout: &self.gbuffer_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&views[0]),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&views[1]),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::TextureView(&views[2]),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: wgpu::BindingResource::TextureView(&views[3]),
-                },
-            ],
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&view),
+            }],
         });
-        self.gbuffer_views = views;
+        self.gbuffer_views = vec![view];
         self.gbuffer_depth_view = Some(depth_view);
         self.gbuffer_bind = Some(bind);
         self.gbuffer_size = (width, height);
@@ -10447,44 +10469,15 @@ impl RoomRenderer {
                 let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("dzog room gbuffer pass"),
                     multiview_mask: None,
-                    color_attachments: &[
-                        Some(wgpu::RenderPassColorAttachment {
-                            view: &self.gbuffer_views[0],
-                            resolve_target: None,
-                            depth_slice: None,
-                            ops: wgpu::Operations {
-                                load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                                store: wgpu::StoreOp::Store,
-                            },
-                        }),
-                        Some(wgpu::RenderPassColorAttachment {
-                            view: &self.gbuffer_views[1],
-                            resolve_target: None,
-                            depth_slice: None,
-                            ops: wgpu::Operations {
-                                load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                                store: wgpu::StoreOp::Store,
-                            },
-                        }),
-                        Some(wgpu::RenderPassColorAttachment {
-                            view: &self.gbuffer_views[2],
-                            resolve_target: None,
-                            depth_slice: None,
-                            ops: wgpu::Operations {
-                                load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                                store: wgpu::StoreOp::Store,
-                            },
-                        }),
-                        Some(wgpu::RenderPassColorAttachment {
-                            view: &self.gbuffer_views[3],
-                            resolve_target: None,
-                            depth_slice: None,
-                            ops: wgpu::Operations {
-                                load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                                store: wgpu::StoreOp::Store,
-                            },
-                        }),
-                    ],
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &self.gbuffer_views[0],
+                        resolve_target: None,
+                        depth_slice: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
                     depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                         view: depth,
                         depth_ops: Some(wgpu::Operations {

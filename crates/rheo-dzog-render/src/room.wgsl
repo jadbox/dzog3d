@@ -2105,23 +2105,9 @@ fn shade(
             }
         }
     }
-    // The two strongest caustic lights are evaluated independently of the
-    // shadow-importance slot. A glass lens can be lit by a lamp that is not
-    // the surface's shadow0.
-    var caustic_first = 0.0;
-    var caustic_second = 0.0;
-    for (var i = 0u; i < count; i = i + 1u) {
-        if (lights[i].spot_inner.z <= 0.5) {
-            continue;
-        }
-        let weight = lights[i].color.w;
-        if (weight > caustic_first) {
-            caustic_second = caustic_first;
-            caustic_first = weight;
-        } else if (weight > caustic_second) {
-            caustic_second = weight;
-        }
-    }
+    // The two strongest caustic lights are a property of the active set, not of
+    // this surface: the CPU resolves them once per frame.
+    let caustic_second = light_params.y;
     for (var i = 0u; i < count; i = i + 1u) {
         let light_i = lights[i];
         if (portal_visible(p, light_i.position.xyz) <= 0.5) {
@@ -3954,6 +3940,7 @@ fn fs_probe() -> @location(0) vec4<f32> {
 
 struct ObservedVaryings {
     @builtin(position) clip: vec4<f32>,
+    @location(7) @interpolate(flat) tri_index: u32,
     @location(0) world: vec3<f32>,
     @location(1) normal: vec3<f32>,
     @location(2) albedo: vec4<f32>,
@@ -3973,6 +3960,7 @@ fn vs_observed_gbuffer(@builtin(vertex_index) index: u32) -> ObservedVaryings {
     if (tri.p1.w > 0.5) {
         return ObservedVaryings(
             vec4<f32>(2.0, 2.0, 2.0, 1.0),
+            index / 3u,
             tri.p0.xyz,
             tri.normal.xyz,
             tri.albedo,
@@ -4015,6 +4003,7 @@ fn vs_observed_gbuffer(@builtin(vertex_index) index: u32) -> ObservedVaryings {
             (far + near) / (far - near) * view.z - 2.0 * far * near / (far - near),
             view.z,
         ),
+        index / 3u,
         p,
         n,
         tri.albedo,
@@ -4025,26 +4014,9 @@ fn vs_observed_gbuffer(@builtin(vertex_index) index: u32) -> ObservedVaryings {
     );
 }
 
-// One 64-byte G-buffer cell per pixel, carried by four colour attachments. The
-// prepass depth and the hardware Equal test pick the single writer, so there is
-// no admission epsilon and no storage-write race.
-struct GBufferPixel {
-    p: vec4<f32>,
-    n: vec4<f32>,
-    albedo: vec4<f32>,
-    uv: vec4<f32>,
-};
-
-struct GBufferOut {
-    @location(0) p: vec4<f32>,
-    @location(1) n: vec4<f32>,
-    @location(2) albedo: vec4<f32>,
-    @location(3) uv: vec4<f32>,
-};
-
-/// Per-pixel residual legibility. Two channels on the one support, sampled at
-/// the shaded point: the same appearance relation the CPU projection uses, with
-/// the law as uniforms so no channel adds a shading branch.
+/// Per-pixel residual legibility: two channels on the one support, sampled at
+/// the shaded point, with the appearance law as uniforms so no channel adds a
+/// shading branch.
 struct ResidualParams {
     min: vec4<f32>,
     max: vec4<f32>,
@@ -4057,6 +4029,9 @@ struct ResidualParams {
 
 @group(0) @binding(47) var residual_tex: texture_3d<f32>;
 @group(0) @binding(48) var<uniform> residual: ResidualParams;
+/// Frame-level light facts: the two strongest caustic sources, resolved once by
+/// the CPU instead of once per pixel.
+@group(0) @binding(49) var<uniform> light_params: vec4<f32>;
 
 struct ResidualTerms {
     tint: vec3<f32>,
@@ -4089,19 +4064,14 @@ fn residual_appearance(p: vec3<f32>) -> ResidualTerms {
     return ResidualTerms(tint, emission);
 }
 
-@group(2) @binding(0) var cell_p: texture_2d<f32>;
-@group(2) @binding(1) var cell_n: texture_2d<f32>;
-@group(2) @binding(2) var cell_albedo: texture_2d<f32>;
-@group(2) @binding(3) var cell_uv: texture_2d<f32>;
+// One visibility id per pixel: the triangle the depth prepass resolved, or zero
+// for "no observed surface here". The deferred pass re-intersects that one
+// triangle, so its hit is bit-exact against the trace and costs 4 bytes per
+// pixel instead of the 64 a packed cell needed.
+@group(2) @binding(0) var visibility_tex: texture_2d<u32>;
 
-fn read_cell(coord: vec2<u32>) -> GBufferPixel {
-    let at = vec2<i32>(coord);
-    return GBufferPixel(
-        textureLoad(cell_p, at, 0),
-        textureLoad(cell_n, at, 0),
-        textureLoad(cell_albedo, at, 0),
-        textureLoad(cell_uv, at, 0),
-    );
+fn read_visibility(coord: vec2<u32>) -> u32 {
+    return textureLoad(visibility_tex, vec2<i32>(coord), 0).r;
 }
 
 /// An exact tie belongs to the section drawn first, which is the observed shell.
@@ -4128,34 +4098,10 @@ fn capture_normal(n: vec3<f32>) -> vec3<f32> {
 }
 
 @fragment
-fn fs_gbuffer(in: ObservedVaryings) -> GBufferOut {
-    var page = 0xFFu;
-    if (in.p2w >= 0.0) {
-        page = min(u32(in.p2w), 0xFFu);
-    }
-    var material = 0xFFFu;
-    var is_synth = 0u;
-    if (in.material >= 0.0) {
-        material = min(u32(in.material), 0xFFFu);
-    } else if (in.material <= -2.0) {
-        material = min(u32(-in.material - 2.0), 0xFFFu);
-        is_synth = 1u;
-    }
-    let glass = select(0u, 1u, in.p2w <= -1.5);
-    let thin = select(0.0, -in.p2w - 2.0, in.p2w <= -1.5);
-    let thin_q = u32(clamp(thin * 1024.0, 0.0, 255.0) + 0.5);
-    let packed = page
-        | (material << 8u)
-        | (is_synth << 20u)
-        | (glass << 21u)
-        | (thin_q << 22u)
-        | (1u << 30u);
-    return GBufferOut(
-        vec4<f32>(in.world, bitcast<f32>(packed)),
-        vec4<f32>(in.normal, in.water),
-        in.albedo,
-        in.lm_tex,
-    );
+fn fs_gbuffer(in: ObservedVaryings) -> @location(0) u32 {
+    // One id: the triangle the depth prepass resolved. Sky and implicit
+    // sections never reach here.
+    return in.tri_index + 1u;
 }
 
 struct CapsuleVaryings {
@@ -4236,14 +4182,14 @@ fn fs_sphere_depth(in: SphereVaryings) -> @builtin(frag_depth) f32 {
 
 @fragment
 fn fs_gbuffer_debug(@builtin(position) frag: vec4<f32>) -> FsOut {
-    let coord = vec2<u32>(frag.xy);
-    let cell = read_cell(coord);
-    let packed = bitcast<u32>(cell.p.w);
-    if (((packed >> 30u) & 1u) == 0u) {
+    let id = read_visibility(vec2<u32>(frag.xy));
+    if (id == 0u) {
         return FsOut(vec4<f32>(0.0, 0.0, 0.12, 1.0), vec4<u32>(0u));
     }
+    // One height per id, so a covered pixel reads as a stable grey.
+    let tri = observed_tris[id - 1u];
     return FsOut(
-        vec4<f32>(clamp(cell.albedo.xyz, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0),
+        vec4<f32>(clamp(tri.albedo.xyz, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0),
         vec4<u32>(0u),
     );
 }
@@ -4258,82 +4204,38 @@ fn fs_deferred(@builtin(position) frag: vec4<f32>) -> FsOut {
             + camera.up_pad.xyz * (ndc.y * camera.forward_tan.w),
     );
     let ro = camera.position_time.xyz;
-    let coord = vec2<u32>(frag.xy);
-    let cell = read_cell(coord);
-    let packed = bitcast<u32>(cell.p.w);
-    let valid = (packed >> 30u) & 1u;
-    if (valid == 0u) {
-        // The G-buffer covers the observed static section; implicit spheres,
-        // panels, capsules, dynamic sections, and the background keep the one
-        // observed trace.
+    let id = read_visibility(vec2<u32>(frag.xy));
+    if (id == 0u) {
+        // No observed surface owns this pixel: implicit sections, the
+        // background and anything outside the shell keep the one trace.
         return shade_hit(ro, dir, trace(ro, dir));
     }
-    let is_sphere = (packed >> 31u) & 1u;
-    if (is_sphere != 0u) {
-        var sphere_hit = empty_hit(1.0e4);
-        sphere_hit.valid = true;
-        sphere_hit.kind = 7u;
-        sphere_hit.sphere = u32(cell.n.w) - 1u;
-        sphere_hit.p = cell.p.xyz;
-        sphere_hit.n = cell.n.xyz;
-        if (dot(dir, sphere_hit.n) > 0.0) {
-            sphere_hit.n = -sphere_hit.n;
-        }
-        sphere_hit.t = length(sphere_hit.p - ro);
-        sphere_hit.color = cell.albedo.xyz;
-        sphere_hit.emission = cell.albedo.w;
-        sphere_hit.base = 0u;
-        sphere_hit.page = 0xFFFFFFFFu;
-        sphere_hit.tex = 0xFFFFFFFFu;
-        sphere_hit.synth = 0xFFFFFFFFu;
-        return shade_hit(ro, dir, sphere_hit);
-    }
-    let page = packed & 0xFFu;
-    let material = (packed >> 8u) & 0xFFFu;
-    let is_synth = (packed >> 20u) & 1u;
-    let glass = (packed >> 21u) & 1u;
-    let thin = f32((packed >> 22u) & 0xFFu) / 1024.0;
+    // Re-intersect the one triangle the prepass resolved. The hit is therefore
+    // the trace's own, bit for bit: no interpolated world position, no packed
+    // material decode, no epsilon.
     var hit = empty_hit(1.0e4);
-    hit.valid = true;
-    hit.p = cell.p.xyz;
-    // The captured varying is an unnormalized interpolated corner normal; the
-    // trace normalizes its blended normal, so the decode must too.
-    let captured = cell.n.xyz;
-    hit.n = select(
-        capture_normal(captured),
-        vec3<f32>(0.0, 1.0, 0.0),
-        dot(captured, captured) <= 1.0e-12,
-    );
-    if (dot(dir, hit.n) > 0.0) {
-        hit.n = -hit.n;
-    }
-    hit.t = length(hit.p - ro);
-    hit.kind = 9u;
-    hit.color = cell.albedo.xyz;
-    hit.water = cell.n.w;
-    hit.page = page;
-    if (page == 0xFFu) {
-        hit.page = 0xFFFFFFFFu;
-    }
-    hit.tex = 0xFFFFFFFFu;
-    hit.synth = 0xFFFFFFFFu;
-    if (is_synth != 0u) {
-        hit.synth = material;
-    } else if (material != 0xFFFu) {
-        hit.tex = material;
-    }
-    hit.glass = glass;
-    hit.thin = thin;
-    hit.emission = cell.albedo.w;
-    hit.lm_uv = cell.uv.xy;
-    hit.tex_uv = cell.uv.zw;
-    hit.base = 0u;
-    hit.sphere = 0xFFFFFFFFu;
-    if (hit.page == 0xFFFFFFFFu) {
-        hit.crease = vec3<f32>(cell.uv.x, cell.uv.y, 0.0);
+    observed_intersect(&hit, observed_tris[id - 1u], ro, dir);
+    if (!hit.valid) {
+        return shade_hit(ro, dir, trace(ro, dir));
     }
     return shade_hit(ro, dir, hit);
 }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 struct SphereVaryings {
     @builtin(position) clip: vec4<f32>,
     @location(0) @interpolate(flat) sphere_index: u32,
@@ -4378,4 +4280,3 @@ fn vs_sphere_gbuffer(@builtin(vertex_index) index: u32) -> SphereVaryings {
 
 
 
-@fragment

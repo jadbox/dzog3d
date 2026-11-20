@@ -218,6 +218,14 @@ partition is measured.
    the epsilon admission, the product gates fail: `--fixture` reports **repeat
    parity 8 px / 8 chroma** — two identical renders differ — because fragment
    storage effects are not depth-gated, so the admission cannot remove the race.
+   **Visibility id (landed).** The four RGBA32Float cell attachments became **one
+   `R32Uint` attachment storing `tri_id + 1`**; `fs_deferred` re-intersects that
+   single triangle with `observed_intersect`, so the hit is the trace's own —
+   bit-exact `p`, `n`, `uv` — with no packed material decode and 4 B/px instead
+   of 64. Deferred **15.34 ms**; deferred-vs-merged **83 px → 45 px** (max 52),
+   i.e. 38 of the 42 procedural-threshold pixels Neon identified are gone; what
+   remains is the 1-px doorway-lintel raster-vs-ray edge. Sustained fire worst
+   **17.57 → 17.28 ms** (still open by 0.58).
    **Adoption attempt 2 — MRT cells + hardware `Equal` (landed).** The cell is
    now **four RGBA32Float colour attachments** (`p`, `n`, `albedo`, `uv`) with
    the prepass depth attached `Load`/`Equal`/no-write, so the hardware picks the
