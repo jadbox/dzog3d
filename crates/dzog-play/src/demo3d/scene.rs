@@ -1207,6 +1207,10 @@ impl Scene {
                 continue;
             }
             pieces.push(rheo_dzog_render::field_scene::DynamicPiece {
+                // The two bodies of the shell: the intact fall and the freed
+                // fragments. They are the identity; `key` stays the material
+                // component.
+                body: key,
                 key,
                 triangles: emitted,
                 bounds_min: min,
@@ -2608,6 +2612,8 @@ impl Scene {
                     });
                 }
                 Some(rheo_dzog_render::field_scene::DynamicPiece {
+                    // One body per intact wood component, minted here.
+                    body: 0x2000_0000_0000_0000 | ((material_index as u64) << 32) | key as u64,
                     key: 0x2000_0000_0000_0000 | ((material_index as u64) << 32) | key as u64,
                     triangles: emitted,
                     bounds_min: [

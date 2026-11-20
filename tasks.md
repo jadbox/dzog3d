@@ -295,10 +295,21 @@ partition is measured.
    `rheo-dzog-render --lib` target, not just its own tests. Completed with the
    neutral values (no glass lens). The suite now runs: **171 passed, 0 failed,
    280 s** — the cost is the run, not the compile.
-3. **Fold 4 — body identity — open.** Slots key on `(key, occurrence)`; the
-   occurrence is an array ordinal. The section should mint the body key (fall vs
-   pool); the occurrence stays a safety net. Gate: duplicate-key uniqueness
-   test; a tear does not move the other body.
+3. **Fold 4 — body identity — landed.** Slots keyed on `(key, occurrence)`, and
+   the occurrence was an array ordinal, so a reordering could hand one body's
+   slot to another. `DynamicPiece` now carries a **minted `body` identity**
+   (the fall, the pool, one recovered fragment) separate from the component
+   `key`; producers mint it (cloth: the two shell bodies; wood: one per intact
+   component). `dynamic_piece_identity` keys on `body` when present and falls
+   back to `(key, occurrence)` only for pieces that did not mint one, so the
+   occurrence is the safety net it was meant to be. Three audit tests:
+   `body_identity_is_unique_and_order_independent` (duplicate key, distinct
+   bodies, identity stable under array reversal),
+   `body_identity_falls_back_to_the_occurrence`, and
+   `a_tear_does_not_move_the_other_body` (a neighbour's tear and generation
+   bump leave the intact body's identity unchanged). Suite **174 passed,
+   0 failed** in 1.84 s; product gates unchanged — fixture parity **0 px**,
+   `prov mismatch 0`, deferred **15.62 ms**, residual **83 px**.
 4. **Fold 5 — ground — open.** The terrace floor is a plane and the terrain is a
    heightfield; the relief starts at z=24 and rises under the pool. Make the
    terrace a flattening patch of the one heightfield. Gate: `--outdoor` relief;

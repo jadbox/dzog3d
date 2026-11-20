@@ -2763,6 +2763,20 @@ fn build_dynamic_node(
     DYNAMIC_NODE_BASE as u32 + node_offset + slot as u32
 }
 
+/// The slot identity of one dynamic piece. A minted body key is the identity:
+/// the array ordinal only disambiguates pieces that share a key *and* did not
+/// mint one, so a reordering can never move a body's slot.
+fn dynamic_piece_identity(
+    piece: &crate::field_scene::DynamicPiece,
+    occurrence: u32,
+) -> (u64, u32) {
+    if piece.body != 0 {
+        (piece.body, 0)
+    } else {
+        (piece.key, occurrence)
+    }
+}
+
 #[cfg(test)]
 mod dynamic_cap_tests {
     use super::*;
@@ -2773,6 +2787,7 @@ mod dynamic_cap_tests {
             .iter()
             .enumerate()
             .map(|(index, &count)| DynamicPiece {
+                body: index as u64 + 1,
                 key: index as u64,
                 triangles: (0..count)
                     .map(|triangle| {
@@ -2799,6 +2814,100 @@ mod dynamic_cap_tests {
 
     fn x_margin(index: usize) -> f32 {
         (index * 4096) as f32 * 0.001
+    }
+
+    /// Fold 4: the section mints the body key, so the array ordinal cannot
+    /// decide a body's slot. Two bodies of one material share `key` but are
+    /// distinct; a reordering assigns every body the same identity.
+    #[test]
+    fn body_identity_is_unique_and_order_independent() {
+        let bodies = [
+            DynamicPiece {
+                body: 0x11,
+                key: 7,
+                triangles: Vec::new(),
+                bounds_min: [0.0; 3],
+                bounds_max: [1.0; 3],
+                generation: 1,
+            },
+            DynamicPiece {
+                body: 0x12,
+                key: 7,
+                triangles: Vec::new(),
+                bounds_min: [2.0; 3],
+                bounds_max: [3.0; 3],
+                generation: 1,
+            },
+        ];
+        let forward: Vec<_> = bodies
+            .iter()
+            .enumerate()
+            .map(|(i, piece)| dynamic_piece_identity(piece, i as u32))
+            .collect();
+        let reversed: Vec<_> = bodies
+            .iter()
+            .rev()
+            .enumerate()
+            .map(|(i, piece)| dynamic_piece_identity(piece, i as u32))
+            .collect();
+        assert_ne!(forward[0], forward[1], "duplicate key, distinct bodies");
+        assert_eq!(
+            forward[0], reversed[1],
+            "a body keeps its identity when the array order changes"
+        );
+        assert_eq!(forward[1], reversed[0]);
+    }
+
+    /// The occurrence counter is only the safety net for pieces that did not
+    /// mint a body: a duplicate key still gets distinct identities.
+    #[test]
+    fn body_identity_falls_back_to_the_occurrence() {
+        let piece = DynamicPiece {
+            body: 0,
+            key: 9,
+            triangles: Vec::new(),
+            bounds_min: [0.0; 3],
+            bounds_max: [1.0; 3],
+            generation: 1,
+        };
+        assert_ne!(
+            dynamic_piece_identity(&piece, 0),
+            dynamic_piece_identity(&piece, 1),
+            "an unminted body still disambiguates by occurrence"
+        );
+    }
+
+    /// The gate: a tear in one body must not move another body's slot. A body's
+    /// identity depends on its minted key, not on any piece's triangle count.
+    #[test]
+    fn a_tear_does_not_move_the_other_body() {
+        let intact = DynamicPiece {
+            body: 0x21,
+            key: 3,
+            triangles: Vec::new(),
+            bounds_min: [0.0; 3],
+            bounds_max: [1.0; 3],
+            generation: 1,
+        };
+        let mut tearing = DynamicPiece {
+            body: 0x22,
+            key: 3,
+            triangles: Vec::new(),
+            bounds_min: [2.0; 3],
+            bounds_max: [3.0; 3],
+            generation: 1,
+        };
+        let before = dynamic_piece_identity(&intact, 0);
+        // The neighbour tears: fewer triangles, a new generation.
+        tearing.triangles.truncate(0);
+        tearing.generation = 2;
+        let after = dynamic_piece_identity(&intact, 1);
+        assert_eq!(before, after, "the intact body's slot identity is unchanged");
+        assert_ne!(
+            dynamic_piece_identity(&tearing, 0),
+            before,
+            "the torn body is still a distinct slot"
+        );
     }
 
     #[test]
@@ -6903,7 +7012,7 @@ impl RoomRenderer {
                             continue;
                         }
                         let ordinal = occurrences.entry(piece.key).or_insert(0);
-                        let identity = (piece.key, *ordinal);
+                        let identity = dynamic_piece_identity(piece, *ordinal);
                         *ordinal += 1;
                         let existing = self.dynamic_slots.get(&identity).cloned();
                         if let Some(slot) = &existing {

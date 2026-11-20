@@ -613,8 +613,14 @@ pub struct DynamicMesh {
 /// One connected component of a dynamic mesh section.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DynamicPiece {
-    /// Stable piece identity across frames: the renderer's per-piece validity
-    /// cache keys on this, not on the piece's array index.
+    /// The section's stable body identity: the fall, the pool, one recovered
+    /// fragment. The renderer's per-piece validity cache keys on this, so a
+    /// reordering of the piece array cannot move one body's slot to another.
+    /// Zero means the section did not mint one and the renderer falls back to
+    /// `(key, occurrence)`.
+    pub body: u64,
+    /// The component/material key this body belongs to. Several bodies of one
+    /// material share it, which is why it is not the identity on its own.
     pub key: u64,
     pub triangles: Vec<crate::room::ObservedTriangle>,
     pub bounds_min: [f32; 3],
@@ -1279,6 +1285,7 @@ impl PreparedFrame {
             return Ok(());
         }
         self.set_dynamic_pieces(vec![DynamicPiece {
+            body: 0,
             key: 0,
             triangles,
             bounds_min,
