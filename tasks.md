@@ -7,8 +7,9 @@ Earlier lists: `tasks_backup_2026-11-17.md`, `-18`, `-19`. Accepted limits:
 [`docs/future-work.md`](./docs/future-work.md).
 
 **State.** One `FieldFrame`, one `FieldSupport`, one active set, one provenance
-channel, one clock. 231 engine / 169 renderer / 7 dzog-play tests green. `--bot` exit 0,
-18 spheres, `prov mismatch 0`, medium t **0.06/0.97/0.35**; `--breach` ceiling
+channel, one clock. 231 engine / 169 renderer / 7 dzog-play tests green.
+`--bot` exit 0, 18 spheres, `prov mismatch 0`, medium t **0.06/0.97/0.35**;
+`--breach` ceiling
 **51**; `--wall` **7.986**; `--mist` form A/B **134,815 px**, p95 **16.33 ms**;
 `--water-close` p95 **9.28 ms**, caustic **106,763 px**, A/B **21.31**;
 breakout p95 **13.15 ms**. `--look` close glass p95 **41.17 ms** at 1920×1080
@@ -24,8 +25,8 @@ relation, not per-game branches. Identity is provenance, not type. Observed
 never upgrades; inference is labelled.
 
 **Order.** Measure and freeze first; split the 41 ms pass; make the support the
-shadow authority; then the implicate core (memory, transitions, coherence);
-then transport and geometry; then two observed-bundle proofs.
+shadow authority; then the implicate core (memory, coherence, transitions);
+then transport and geometry; then the observed-bundle proofs.
 
 ## P0 — 1080p60 foundation (measure, freeze, split, shadows)
 
@@ -33,9 +34,10 @@ The close view is **2.4×** over the 16.7 ms gate. Surface work waits until the
 partition is measured.
 
 1. **Frozen reference scene — open.** One small observed-only fixture with a
-   fixed camera; no scene edits during the refactor. Gate: repeated runs within
-   the declared p95 noise; a stored base image and p95 baseline; parity
-   comparisons use the fixture, not the evolving `demo3d` art.
+   fixed camera, one cuttable observed wall, and one leave/return path; no
+   scene edits during the refactor. Gate: repeated runs within the declared p95
+   noise; a stored base image and p95 baseline; parity comparisons use the
+   fixture, not the evolving `demo3d` art.
 2. **Pass partition — open.** `--look` reports only total p95. Report primary,
    structural shadow, GI, scatter, caustic, reflection, refraction, and relief
    separately, and time the same work **split vs merged** to measure
@@ -95,37 +97,93 @@ partition is measured.
 Fold 3 (aperture) and Fold 6 (gust margin) are folded into E2; their gates are
 measured there, not duplicated here.
 
-## Magical core — memory, transitions, coherence
+## Magical core — memory, coherence, transitions
 
-This is the differentiator: one support change reorganizes shadows, GI, shafts,
-material stress, and memory without a second world or a script. The proposal
-bundles this as one `E3`; keep the three relations separate with their own
-gates. The prices in the proposal are not gates.
+The core is environmental state and lawful change, not NPC scripting. A world
+that resets when the camera leaves is not living. A living world is persistent
+heat, wetness, fuel, damage, and stress on the one support, spread by one
+transport and surviving streaming. A fully destructible world is
+support mutation + load + coherence: the same support change invalidates light,
+GI, shafts, and matter, and a disconnected component becomes debris. No new
+object types, no per-object timers, no per-game branches. NPC schedules and
+quests stay in `field_law`/program; day/night is a source schedule.
 
-1. **F2 — enfolded relaxation memory — open.** v1 is **heat only**: a surface
-   thermal residual on the one support, analytic decay by the material's
-   thermal `tau`, albedo/emissive modulation, no extra raymarch. Heat is the
-   first channel because Breakout, demo3d and Q2 all produce impact energy
-   without needing a pool or a combustible volume. The write is one
-   `SectionMemory` field; wetness, fuel, stress and damage follow after the heat
-   gate. Gate: rest decays to tolerance; wake starts from the decayed state; a
-   heat A/B moves the image; p95 inside the active-set budget.
-2. **F4 — transition ledger — open.** Wire `rheo_dzog::event::EventGroupoid`
-   into the demo/diagnostic and renderer provenance. Contact, impulse, dent,
-   tear, fracture, light, portal, spawn, phase are partial relations; the
-   sequence shoot -> impact -> light -> fracture is composed, not scripted. It
-   can land on existing damage/light first; the full chain uses F2 heat/stress.
-   Gate: associative composition, no cross-source transition, provenance never
-   upgraded, one reported sequence.
-3. **F3 — coherence regimes — open.** One measured `kappa` blends the
+The proposal bundles this as one `E3`; keep the relations separate with their
+own gates. The prices in the proposal are not gates.
+
+Land order: F2.1/F2.2 (memory substrate) -> F3.2 + F4.2 as one pair (a cut
+removes support and the load relation decides collapse) -> F2.3 + F4.1 (living
+transitions) -> F3.3 (debris residency). F3.1 can land early; the 2D showcase
+uses F2.1 + F4.1.
+
+### F2 — memory (the substrate)
+
+1. **F2.1 — heat + conduction — open.** v1 is a surface thermal residual with
+   analytic decay by the material's thermal `tau` and one sparse neighbor
+   exchange on the support in the one step, not a render pass (heat conducts;
+   no extra raymarch). Heat is the first channel because Breakout, demo3d and
+   Q2 all produce impact energy without needing a pool or a combustible volume.
+   The residual is `Inferred`; the heat
+   A/B carries the field provenance bit and never upgrades `Observed`. Gate: a
+   hot cell warms a neighbor; rest decays to tolerance; a heat A/B moves the
+   image; p95 inside the active-set budget.
+2. **F2.2 — persistence across eviction — open.** Memory lives in a compact
+   section store, not only the active set. The store is a persistence
+   projection, not a second active set; the one clock decays evicted residuals
+   analytically. An evicted page keeps its residual as `Stale`; a revisited
+   cell does not reset. Gate: leave and return; the heat/wet residual is the
+   same or lawfully decayed; memory under the page budget; no unbounded growth;
+   no second active set.
+3. **F2.3 — wetness, fuel, stress, damage — open.** Add the next channels one
+   at a time. Wetness spreads and evaporates; fuel is consumed; stress feeds
+   F3; damage is the existing material state. Gate: water wets a region and
+   blocks ignition; fuel burns down; a wet cell dries; each A/B; p95 inside
+   budget.
+
+### F3 — coherence (what holds)
+
+1. **F3.1 — one kappa — open.** One measured `kappa` blends the
    representations of the same pattern: projectile wave to rigid; cloth held to
    shard; burning volume to smoke; water sheet to spray. A low kappa is a
-   labelled transition, not a new entity. After F2/F4 consumers exist. Gate: the
-   three impacts stay on one material record; a new `ProjectileBecameDebris`
-   type or per-game branch fails.
+   labelled transition, not a new entity. Gate: the three impacts stay on one
+   material record; a new `ProjectileBecameDebris` type or per-game branch
+   fails.
+2. **F3.2 — load and collapse — open.** Build one sparse load/connectivity
+   relation on the observed support from material strength and gravity. When a
+   cut disconnects a component, `kappa` drops and the component becomes debris
+   with `Inferred` provenance. Gate: cut a cantilever; it falls; a column loss
+   collapses the span; no script; one material record.
+3. **F3.3 — debris residency — open.** Fracture a section into many pieces;
+   reuse slots; settle; LOD and evict under the one active set. Memory follows
+   the material into debris; a burning fragment stays a source. Settled debris
+   is promoted to static support (or a compact residual), not dropped on
+   eviction. Rigid fragments are part of this gate. Gate: a wall section breaks
+   into N pieces; they settle without tunneling; a burning fragment remains a
+   source; settled debris persists; no monotonic p95; slot reuse; provenance.
 
-The two showcase gates are in *Generality proof*: the 2D observed slice first,
-then the 3D coupled breach. Neither replaces the other.
+### F4 — transitions (what happens)
+
+1. **F4.1 — ledger + living transitions — open.** Wire
+   `rheo_dzog::event::EventGroupoid` into the demo/diagnostic and renderer
+   provenance. Add `Ignite`, `Wet`, `Dry`, `Consume` to the relation set. The
+   ledger can land early on existing damage/light; the living transitions follow
+   F2.3. A burning cell is a source relation on the existing medium/flow, not a
+   `Flame` type or a new plume. Gate: fire spreads along fuel, stops at a wet
+   cell, and light/shafts follow; associative composition; no cross-source
+   transition; provenance never upgraded.
+2. **F4.2 — support mutation — open.** A cut removes support from the observed
+   section as a sparse support delta, not a bundle rewrite or a second support;
+   the same event updates the BVH, GI, optics, scatter, pages, and the E2
+   occupancy/aperture cache. Use the tiered rebuild (§3.5), not a full scene
+   rebuild. The delta and debris are `Inferred`; the delta persists across
+   eviction, so a revisited page keeps the breach. Gate: cut an observed Q2
+   wall, not only a synthetic shell; shadows/GI/shafts update; no stale shadow;
+   leave/return keeps the breach; p95 inside budget.
+
+The showcase gates are in *Generality proof*: 2D slice, 3D destructible world,
+and 3D living world. They are orthogonal: the 2D slice proves generality; the
+destructible world proves support mutation/load/debris; the living world proves
+memory spread and persistence.
 
 ## Transport and geometry — after the budget
 
@@ -178,23 +236,32 @@ then the 3D coupled breach. Neither replaces the other.
 Every milestone is validated on at least one observed bundle, not only the
 synthetic room.
 
-1. **2D observed showcase — open.** Breakout or Pac-Man with F2 heat + F4;
-   proves generality and provenance honesty on observed game law with no
+1. **2D observed showcase — open.** Breakout or Pac-Man with F2.1 heat + F4.1
+   ledger; proves generality and provenance honesty on observed game law with no
    per-game branch. A 2D slice has a dormant global GI stratum and no 3D
-   shafts/apertures, so it is the first gate, not the 3D proof. Gate: one
-   field, one support, no per-game branch; p95 inside budget; MP4 in `out/`.
-2. **3D coupled breach — open.** First on the frozen 3D reference scene at
-   1080p60, then on the observed **Q2 BSP** level. One unscripted chain
-   (impact -> heat residual -> breach -> simultaneous support/aperture/shadow/
-   GI/shaft/provenance change). Gate: one composed sequence, no per-game
-   branch, no null-control gain, p95 **≤16.7 ms** on the frozen scene; MP4 in
-   `out/`.
-3. **Second game family — open.** Doom corridor or Pac-Man slice, no per-game
+   shafts/apertures, so it is the first gate, not the 3D proof. Gate: one field,
+   one support, no per-game branch, `prov mismatch 0`; p95 inside budget;
+   MP4 in `out/`.
+2. **3D destructible world — open.** First on the frozen 3D reference scene at
+   1080p60, then on the observed **Q2 BSP** level. One unscripted chain: cut ->
+   load -> collapse -> debris -> simultaneous support/aperture/shadow/GI/shaft/
+   provenance change, with a heat residual; leave/return keeps the breach.
+   Gate: one composed sequence, no per-game branch, no null-control gain,
+   `prov mismatch 0`, p95 **≤16.7 ms** on the frozen scene; MP4 in `out/`.
+3. **3D living world — open.** First on the frozen 3D reference scene, then on
+   Q2 BSP. Fire spreads along fuel, water wets and extinguishes, heat/smoke
+   persists, light/shafts follow; a moving sun/torch exercises the source
+   stream; leave and return and the residual is still there. Gate: spread,
+   extinguish, persistence across eviction, `prov mismatch 0`, p95 **≤16.7 ms**
+   on the frozen scene; MP4 in `out/`.
+4. **Second game family — open.** Doom corridor or Pac-Man slice, no per-game
    branch, after the Q2 proof.
-4. **F5 — space-time harmony audit — open.** One frame, one clock, one support,
+5. **F5 — space-time harmony audit — open.** One frame, one clock, one support,
    one active set; views are projections; pages/charts/portals are sections and
-   overlaps. Gate: camera fly-through and page/chart/portal transitions with no
-   second frame/clock; labels stay `Stale`/`Unknown` honestly.
+   overlaps; memory persists across eviction as `Stale`; support mutation
+   invalidates transport. Gate: camera fly-through and page/chart/portal
+   transitions with no second frame/clock; leave/return preserves memory;
+   labels stay `Stale`/`Unknown` honestly.
 
 ## Backlog (prioritized; kept until started)
 
@@ -210,8 +277,8 @@ synthetic room.
 3. **Contact-local tear (P2).** Sub-cell failure samples at the contact; the
    round hole without the 48x40 cost.
 4. **Terrain LOD (P2).** Heightfield/material bands.
-5. **Conditional:** rigid fragments (reopen on bending/stacking), shadow slots
-   beyond four, GI seeding for sub-probe emitters.
+5. **Conditional:** shadow slots beyond four, GI seeding for sub-probe
+   emitters. Rigid fragments are now part of F3.3.
 
 ## Recorded losers — do not retry unchanged
 

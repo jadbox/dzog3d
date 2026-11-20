@@ -588,6 +588,16 @@ The destruction sequence, in order:
 5. The renderer shows the crack/debris immediately; audio/GI crossfade when the new response commits.
 6. A bot in the affected region treats the new support as `Inferred` until the rebuild confirms it; no invisible-wall walk-through.
 
+A fully destructible world adds one relation, not one system: a sparse
+load/connectivity check on the same support. A cut removes support; the load
+relation decides which disconnected component becomes debris; the transport
+rebuild follows once. Support mutation is a sparse delta, not a bundle rewrite;
+it persists across eviction with the memory store. Settled debris is promoted
+to static support (or a compact residual), so a revisited world is not reset.
+A living world adds one relation too: residuals spread and persist on the same
+support, and a transition ignites or wets a cell because of those residuals,
+not because a script says so.
+
 Acoustics and GI share the same complex/portal graph. A wall change invalidates both, and the rebuild event carries both. This is the structure-process reading in code: one boundary change, one whole-field consequence. One graph, two transfer operators: a portal's acoustic aperture and optical aperture are separate material relations (a glass window transmits light and reflects sound). The topology is shared; the coefficients are not.
 
 ### 3.6 The structural complex
@@ -2325,10 +2335,11 @@ FieldProcess
   strain, vorticity, damage, or density via `form::sample`; the inverse
   ray-bundle Jacobian for refractive transport; relative spectral contraction
   for GI. Display gain is presentation.
-- **Memory is not a second world.** A section stores only residuals in the
-  active set. The material record supplies the relaxation spectrum; the one
-  clock advances them; quiet cells decay analytically. Wake starts from the
-  decayed state.
+- **Memory is not a second world.** A section stores only residuals, persisted
+  across eviction as `Stale`, not only in the active set. The material record
+  supplies the relaxation spectrum; the one clock advances them; quiet cells
+  decay analytically. Wake starts from the decayed state; a revisited cell does
+  not reset.
 - **Transitions are not scripts.** Contact, impulse, dent, tear, fracture,
   light, portal, spawn, and phase compose by the existing event groupoid. The
   renderer reads the current explicate slice; the diagnostic reads the ledger.
@@ -2342,9 +2353,9 @@ FieldProcess
 |---|---|---|---|
 | F0 | Idempotent projection audit | active set, residency, chart weights, support projection, provenance join | `select(select(S)) = select(S)`; overlap order/priority independent; weights sum to one |
 | F1 | One form law | degree-0 amplitude invariance; native operator per stratum | amplitude x2 leaves form and `form_gain` unchanged; null controls lose the gain; no new pass; a Jacobian is not forced through `form::sample` |
-| F2 | Enfolded relaxation memory | **heat first** (surface thermal residual), then wetness/fuel/stress/damage; material relaxation spectra | rest decays to tolerance; wake from the decayed state; heat A/B first; p95 inside active budget |
-| F3 | Coherence regimes | one `kappa` blends wave/rigid/shell/plume for the same pattern | three impacts from one material record; no new type or per-game branch |
-| F4 | Transition ledger | `EventGroupoid` wired into demo/diagnostic/renderer provenance | associative composition; no cross-source transition; shoot -> impact -> light -> fracture reported |
+| F2 | Enfolded relaxation memory | **heat first + conduction + persistence**, then wetness/fuel/stress/damage; material relaxation spectra | a hot cell warms a neighbor; leave/return preserves the residual; heat A/B first; p95 inside active budget |
+| F3 | Coherence regimes | one `kappa` blends wave/rigid/shell/plume; load/connectivity collapses a component to debris | three impacts + a cut/collapse on one material record; no new type or per-game branch |
+| F4 | Transition ledger | `EventGroupoid` + support mutation + ignite/wet/dry/consume | associative composition; no cross-source transition; cut -> collapse -> debris and fire -> wet -> light reported |
 | F5 | Space-time harmony audit | one frame/clock/support/active set; views as projections; page/chart/portal overlaps | camera fly-through and transitions with no second frame/clock; `Stale`/`Unknown` honest |
 
 **F1 status (2026-11-19).** The form law is degree-0 amplitude invariance;
@@ -2362,9 +2373,10 @@ its weight in **[0.5, 1.0]** (`1.0 / (1.0 + |curvature|).clamp(...)`), so higher
 curvature always dims. The signed weight and its A/B are the first correctness-hygiene gate. F1 is
 otherwise closed for the memory-free relations; wetness is F2, not a new pass.
 
-Order: measure and freeze, then E1/E2 (the 1080p60 foundation), then F0, then
-F2 heat, F4, and F3. F5 is the standing audit, not a new subsystem. The
-canonical order and gates are in [`tasks.md`](../tasks.md).
+Order: measure and freeze, then E1/E2 (the 1080p60 foundation), then F0. The
+magical core lands F2.1/F2.2 memory, then F3.2 + F4.2 as one support pair, then
+F2.3 + F4.1 living transitions, then F3.3 debris. F5 is the standing audit.
+The canonical order and gates are in [`tasks.md`](../tasks.md).
 
 ### 15.3 What this buys visually
 
@@ -2377,8 +2389,9 @@ canonical order and gates are in [`tasks.md`](../tasks.md).
   same boundary relation.
 - Cracks follow stress form and stop at material boundaries; debris carries
   provenance.
-- Wet stone stays dark, a crease remembers, heat shimmers, fuel feeds the
-  flame: history is enfolded in sparse residuals, not an object timer.
+- Wet stone stays dark, a burned cell stays burned, a fire spreads along fuel
+  and stops at a wet cell, heat shimmers: history is a sparse residual on the
+  one support, not an object timer, and it survives streaming.
 - A room answers a door or a breach through one transition ledger; GI, optics,
   and acoustics see the same boundary change.
 
@@ -2399,6 +2412,13 @@ canonical order and gates are in [`tasks.md`](../tasks.md).
 - A showcase is claimed on `demo3d` alone, or a 2D slice is asked to prove 3D
   shafts/apertures.
 - A performance claim hides behind resolution downscaling.
+- Memory is lost on page eviction, or a revisited cell resets.
+- A breach or a settled debris field resets when the page is revisited.
+- A living world needs a per-cell timer or a separate fire system.
+- A destructible world needs a per-object fracture script or a second collapse
+  system.
+- A fully destructible showcase is claimed from a single local breach; load,
+  collapse, and debris are the gate.
 
 ### 15.5 Honesty boundary
 
@@ -2434,18 +2454,23 @@ Removing all shadow cost still leaves **22.77/28.67 ms**, so the path is:
 2. **E1 + E2.** Deferred visibility/field resolve, and `FieldSupport` +
    `Aperture(f32)` as the shadow authority. The combined gate is native 1080p
    **≤16.7 ms**; E2 alone cannot close it.
-3. **The magical core.** F2's first channel is **heat** (surface thermal
-   residual, analytic decay, no extra raymarch; optical shimmer deferred), then
-   F4 transition ledger, then F3 coherence. They are separate gates, not one
-   "E3".
+3. **The magical core.** F2.1 heat + conduction and F2.2 persistence first;
+   then F3.2 load/collapse + F4.2 support mutation as one pair; then F2.3
+   wetness/fuel and F4.1 living transitions; then F3.3 debris. They are
+   separate gates, not one "E3".
 4. **Transport and geometry.** E4 is one boundary-transport operator with the
    inverse Jacobian and dispersion; the per-fragment `caustic_transport` is
    retired only after receiver parity. True displacement follows the budget.
-5. **Two showcases.** A 2D `d_z = 0` observed slice (generality, provenance
-   honesty; dormant GI, no 3D shafts) first; a 3D coupled breach (frozen 3D
-   reference, then Q2 BSP) second. `demo3d` is the testbed, not the generality
-   proof.
+5. **Three showcases.** A 2D `d_z = 0` observed slice (generality, provenance
+   honesty; dormant GI, no 3D shafts) first; a 3D destructible world (cut ->
+   load -> collapse -> debris) second; a 3D living world (fire/water/heat
+   persistence) third. Each on the frozen 3D scene, then Q2 BSP. `demo3d` is
+   the testbed, not the generality proof.
 
 The magic claim is cost-gated and evidence-gated: one support change must
 reorganize shadows, GI, shafts, matter, memory, and provenance without a second
-world, a script, or a per-game branch.
+world, a script, or a per-game branch. A living world is that change persisting
+across streaming; a destructible world is that change removing support and
+collapsing to debris. The static-world problem is a persistence problem: a world
+that resets when the camera leaves is not living. Memory and support deltas
+survive eviction as `Stale`, not a second world.
