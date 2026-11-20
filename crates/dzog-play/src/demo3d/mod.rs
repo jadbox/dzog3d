@@ -2522,6 +2522,9 @@ fn run_thin_wall(gi: bool) -> Result<(), String> {
     };
     let room_min = [-2.0, 0.0, -2.0];
     let room_max = [2.0, 3.0, 2.0];
+    // A diagnostic grid at ~0.083 m: the 0.1 m wall is resolved, not a
+    // 0.3 m GI layer. The production room keeps its anisotropic GI_DIMS.
+    let wall_dims = [48usize, 36, 48];
     // The base-only A/B isolates the shadow ray: a LSB is a leak, not field
     // lag. The GI variant keeps the field on so the coarse support projection
     // has a visible consequence.
@@ -2562,7 +2565,7 @@ fn run_thin_wall(gi: bool) -> Result<(), String> {
             terrain: None,
             page_snapshot: None,
         };
-        let mut complex = FieldComplex::from_scene_sections(&authored, 16.0, 24, GI_DIMS)?;
+        let mut complex = FieldComplex::from_scene_sections(&authored, 16.0, 24, wall_dims)?;
         complex.update(camera.position, camera.forward(), 64.0);
         complex.flush();
         let mut level_frame = complex.prepare(camera.position);
@@ -2583,7 +2586,7 @@ fn run_thin_wall(gi: bool) -> Result<(), String> {
     let mut renderer = new_renderer(
         &device,
         &queue,
-        GI_DIMS,
+        wall_dims,
         [8, 8, 8],
         [8, 8, 8],
         [8, 8, 8],

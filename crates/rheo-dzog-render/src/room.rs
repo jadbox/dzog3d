@@ -1758,6 +1758,40 @@ impl PageSnapshot {
     }
 }
 
+/// Time one pipeline creation when `DZOG_PIPELINE_TIME` is set. The label is
+/// the stratum, so a cold run names the expensive part instead of a total.
+fn timed_compute(
+    device: &wgpu::Device,
+    desc: &wgpu::ComputePipelineDescriptor<'_>,
+) -> wgpu::ComputePipeline {
+    let started = std::time::Instant::now();
+    let pipeline = device.create_compute_pipeline(desc);
+    if std::env::var("DZOG_PIPELINE_TIME").is_ok() {
+        eprintln!(
+            "  compute {:?}: {:.1} ms",
+            desc.label,
+            started.elapsed().as_secs_f64() * 1000.0
+        );
+    }
+    pipeline
+}
+
+fn timed_render(
+    device: &wgpu::Device,
+    desc: &wgpu::RenderPipelineDescriptor<'_>,
+) -> wgpu::RenderPipeline {
+    let started = std::time::Instant::now();
+    let pipeline = device.create_render_pipeline(desc);
+    if std::env::var("DZOG_PIPELINE_TIME").is_ok() {
+        eprintln!(
+            "  render {:?}: {:.1} ms",
+            desc.label,
+            started.elapsed().as_secs_f64() * 1000.0
+        );
+    }
+    pipeline
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct RoomScene {
     pub camera: RoomCamera,
@@ -4384,7 +4418,7 @@ impl RoomRenderer {
             label: Some("dzog room observed visibility"),
             source: wgpu::ShaderSource::Wgsl(include_str!("room_observed.wgsl").into()),
         });
-        let shadow_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        let shadow_pipeline = timed_compute(&device, &wgpu::ComputePipelineDescriptor {
             label: Some("dzog room shadow field pipeline"),
             layout: Some(&shadow_pipeline_layout),
             module: &shadow_module,
@@ -4728,7 +4762,7 @@ impl RoomRenderer {
             immediate_size: 0,
         });
         let pipeline = if diagnostic_pipelines {
-            Some(device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            Some(timed_render(&device, &wgpu::RenderPipelineDescriptor {
             label: Some("dzog room pipeline"),
             layout: Some(&room_pipeline_layout),
             vertex: wgpu::VertexState {
@@ -4765,7 +4799,7 @@ impl RoomRenderer {
         };
 
         let base_pipeline = if diagnostic_pipelines {
-            Some(device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            Some(timed_render(&device, &wgpu::RenderPipelineDescriptor {
             label: Some("dzog room base pipeline"),
             layout: Some(&room_pipeline_layout),
             vertex: wgpu::VertexState {
@@ -4802,7 +4836,7 @@ impl RoomRenderer {
         };
 
         let trace_pipeline = if diagnostic_pipelines {
-            Some(device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            Some(timed_render(&device, &wgpu::RenderPipelineDescriptor {
             label: Some("dzog room trace pipeline"),
             layout: Some(&room_pipeline_layout),
             vertex: wgpu::VertexState {
@@ -4839,7 +4873,7 @@ impl RoomRenderer {
         };
 
         let raster_pipeline = if diagnostic_pipelines {
-            Some(device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            Some(timed_render(&device, &wgpu::RenderPipelineDescriptor {
             label: Some("dzog room raster probe pipeline"),
             layout: Some(&room_pipeline_layout),
             vertex: wgpu::VertexState {
@@ -4874,7 +4908,7 @@ impl RoomRenderer {
             None
         };
 
-        let gbuffer_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let gbuffer_pipeline = timed_render(&device, &wgpu::RenderPipelineDescriptor {
             label: Some("dzog room gbuffer pipeline"),
             layout: Some(&room_pipeline_layout),
             vertex: wgpu::VertexState {
@@ -4915,7 +4949,7 @@ impl RoomRenderer {
             stencil: wgpu::StencilState::default(),
             bias: wgpu::DepthBiasState::default(),
         };
-        let capsule_depth_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let capsule_depth_pipeline = timed_render(&device, &wgpu::RenderPipelineDescriptor {
             label: Some("dzog room capsule visibility pipeline"),
             layout: Some(&room_pipeline_layout),
             vertex: wgpu::VertexState {
@@ -4940,7 +4974,7 @@ impl RoomRenderer {
             multiview_mask: None,
             cache: None,
         });
-        let sphere_depth_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let sphere_depth_pipeline = timed_render(&device, &wgpu::RenderPipelineDescriptor {
             label: Some("dzog room sphere visibility pipeline"),
             layout: Some(&room_pipeline_layout),
             vertex: wgpu::VertexState {
@@ -4969,7 +5003,7 @@ impl RoomRenderer {
         let gbuffer_debug_pipeline = if !debug_pipelines {
             None
         } else {
-            Some(device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            Some(timed_render(&device, &wgpu::RenderPipelineDescriptor {
             label: Some("dzog room gbuffer debug pipeline"),
             layout: Some(&deferred_layout),
             vertex: wgpu::VertexState {
@@ -5003,7 +5037,7 @@ impl RoomRenderer {
             }))
         };
 
-        let deferred_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let deferred_pipeline = timed_render(&device, &wgpu::RenderPipelineDescriptor {
             label: Some("dzog room deferred pipeline"),
             layout: Some(&deferred_layout),
             vertex: wgpu::VertexState {
@@ -5036,7 +5070,7 @@ impl RoomRenderer {
             cache: None,
         });
 
-        let scatter_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        let scatter_pipeline = timed_compute(&device, &wgpu::ComputePipelineDescriptor {
             label: Some("dzog room scatter pipeline"),
             layout: Some(&pipeline_layout),
             module: &module,
@@ -5044,7 +5078,7 @@ impl RoomRenderer {
             compilation_options: Default::default(),
             cache: None,
         });
-        let local_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        let local_pipeline = timed_compute(&device, &wgpu::ComputePipelineDescriptor {
             label: Some("dzog room local scatter pipeline"),
             layout: Some(&pipeline_layout),
             module: &module,
@@ -5052,7 +5086,7 @@ impl RoomRenderer {
             compilation_options: Default::default(),
             cache: None,
         });
-        let field_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        let field_pipeline = timed_compute(&device, &wgpu::ComputePipelineDescriptor {
             label: Some("dzog room field scatter pipeline"),
             layout: Some(&pipeline_layout),
             module: &module,
@@ -5061,7 +5095,7 @@ impl RoomRenderer {
             cache: None,
         });
         let field_gi_direct_pipeline =
-            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            timed_compute(&device, &wgpu::ComputePipelineDescriptor {
                 label: Some("dzog room field gi direct pipeline"),
                 layout: Some(&field_gi_pipeline_layout),
                 module: &module,
@@ -5070,7 +5104,7 @@ impl RoomRenderer {
                 cache: None,
             });
         let field_gi_cascade_pipeline =
-            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            timed_compute(&device, &wgpu::ComputePipelineDescriptor {
                 label: Some("dzog room field gi cascade pipeline"),
                 layout: Some(&field_gi_pipeline_layout),
                 module: &module,
@@ -5078,7 +5112,7 @@ impl RoomRenderer {
                 compilation_options: Default::default(),
                 cache: None,
             });
-        let gi_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        let gi_pipeline = timed_compute(&device, &wgpu::ComputePipelineDescriptor {
             label: Some("dzog room gi pipeline"),
             layout: Some(&pipeline_layout),
             module: &module,
@@ -5087,7 +5121,7 @@ impl RoomRenderer {
             cache: None,
         });
         let gi_sparse_update_pipeline =
-            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            timed_compute(&device, &wgpu::ComputePipelineDescriptor {
                 label: Some("dzog room sparse gi pipeline"),
                 layout: Some(&pipeline_layout),
                 module: &module,
@@ -5181,7 +5215,7 @@ impl RoomRenderer {
                 immediate_size: 0,
             });
         let gi_cascade_pipeline =
-            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            timed_compute(&device, &wgpu::ComputePipelineDescriptor {
                 label: Some("dzog room gi cascade pipeline"),
                 layout: Some(&gi_cascade_pipeline_layout),
                 module: &gi_cascade_module,
@@ -5292,7 +5326,7 @@ impl RoomRenderer {
                 immediate_size: 0,
             });
         let gi_sparse_cascade_pipeline =
-            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            timed_compute(&device, &wgpu::ComputePipelineDescriptor {
                 label: Some("dzog room sparse gi cascade pipeline"),
                 layout: Some(&gi_sparse_cascade_pipeline_layout),
                 module: &gi_cascade_module,
@@ -5341,7 +5375,7 @@ impl RoomRenderer {
             bind_group_layouts: &[Some(&fxaa_layout)],
             immediate_size: 0,
         });
-        let fxaa_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let fxaa_pipeline = timed_render(&device, &wgpu::RenderPipelineDescriptor {
             label: Some("dzog room fxaa pipeline"),
             layout: Some(&fxaa_pipeline_layout),
             vertex: wgpu::VertexState {
@@ -6287,7 +6321,7 @@ impl RoomRenderer {
                 bind_group_layouts: &[Some(&gi_coarse_layout)],
                 immediate_size: 0,
             });
-        let gi_coarse_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        let gi_coarse_pipeline = timed_compute(&device, &wgpu::ComputePipelineDescriptor {
             label: Some("dzog room gi coarse pipeline"),
             layout: Some(&gi_coarse_pipeline_layout),
             module: &module,
@@ -6406,7 +6440,7 @@ impl RoomRenderer {
                 immediate_size: 0,
             });
         let gi_coarse_cascade_pipeline =
-            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            timed_compute(&device, &wgpu::ComputePipelineDescriptor {
                 label: Some("dzog room gi coarse cascade pipeline"),
                 layout: Some(&gi_coarse_cascade_pipeline_layout),
                 module: &module,

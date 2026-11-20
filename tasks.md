@@ -42,7 +42,11 @@ beat the simpler implementation on a measured metric.
    ≤250 ms; `--e1` residual 0 px.
    **Evidence:** visibility and diagnostic splits landed (`32ad75b`,
    `f95edcc`); product cold **283.6 s**, full **412.7 s**, warm **194–212 ms**.
-   Open: transport/resolve split.
+   Per-pipeline warm timing now logs under `DZOG_PIPELINE_TIME=1`: deferred
+   **91 ms**, field-GI direct **18 ms**, field scatter **18 ms**, sparse GI
+   **18 ms**, GI **17 ms**, scatter **16 ms**, local **14 ms**, field-GI
+   cascade **6 ms**; total warm **225 ms**. Open: transport/resolve split and
+   the cold ≥10× cut.
 
 2. **V2.1 — Two-sided Field–Region Complex — flat-wall gate measured; support sync open.**
    **Requires:** add `HolonRegion`/`HolonComplex` as the one sparse hierarchy
@@ -114,14 +118,18 @@ beat the simpler implementation on a measured metric.
    covers an opaque layer (64 cells) and a 0.4 glass region. `RoomRenderer`
    keeps the scene's base support and, on `upload_holons`, reprojects it and
    rewrites `gi_support_mask`/`gi_aperture` immediately; a holon generation
-   change dirties every GI brick once. In `--thin-wall` the wall projects **616**
-   coarse cells and the cut returns to **0**. With GI on (`--thin-wall-gi`) the
-   holon wall matches the observed-BVH wall exactly (leak peak **0**), so the
-   support, not only the direct ray, sees the wall.
-   **Still open:** the GI field's temporal convergence after the cut (after 32
-   frames the receiver mean is **234.73** vs open **234.03**, peak 5; the direct
-   cut is already one frame), replacing the scene-built base support with a pure
-   complex projection, and V2.2's corner plane set.
+   change dirties every GI brick once. The thin-wall diagnostic uses a
+   **48×36×48** grid (0.083 m cells), not the room's anisotropic `[24, 10, 30]`;
+   the wall projects **4232** coarse cells and the cut returns to **0**. With GI
+   on (`--thin-wall-gi`) the holon wall matches the observed-BVH wall exactly:
+   open **222.95**, observed/holon **24.59**, leak peak **0**, and the cut
+   restores **222.95** with **peak 0** in one frame. The support, not only the
+   direct ray, sees the wall.
+   **Still open:** the coarse GI field still leaves a **0.083 m stair-step** at
+   the shadow boundary and a thin lit strip at the wall/floor junction (visible
+   in `out/308`); that is the V2.2 directional-visibility/contact problem, not a
+   leak. Also open: replacing the scene-built base support with a pure complex
+   projection, and V2.2's corner plane set.
 
 3. **V2.2 — Coarse plane set, corners, and contact AO — open.**
    **Requires:** at levels ≥1 store a dominant plane **plus a 2–4 plane set**
@@ -204,12 +212,13 @@ beat the simpler implementation on a measured metric.
 - **holon gate:** wall 1688 px, one-frame cut 1682 px, restored patch 28; images
   `out/demo3d_holon_{ref,wall,cut}.png`.
 - **synthetic thin wall:** 0 LSB leak over 341 432 receiver px; one-frame cut
-  restores all 341 432 px, converged peak 0; support projection **616 → 0**
-  cells; GI-on holon/observed leak 0; images
+  restores all 341 432 px, converged peak 0; support projection **4232 → 0**
+  cells; GI-on open/observed/holon **222.95 / 24.59 / 24.59**, leak 0, cut
+  restore **222.95** peak 0; images
   `out/demo3d_thinwall_{open,obs,holon,cut_first,cut,leak}.png` and
   `..._gi.png`; MP4s `out/307_demo3d_thinwall_gate.mp4` and
   `out/308_demo3d_thinwall_gi_support.mp4` (240 frames, 10 s each, AV1 Main
-  yuv420p + AAC).
+  yuv420p + AAC; `308` is a labelled coarse-GI diagnostic).
 - **gate modes:** `--wall` A/B mean 7.969, 9 apertures/3 portals; `--support`
   cut 2 components, 1 inferred release, collapse 2.41 m, 10.09→8.30 ms;
   `--debris` 4+8 releases, 8 promoted, 0 dynamic, 8.64 ms. All pass.
