@@ -49,6 +49,14 @@ beat the simpler implementation on a measured metric.
    single deferred module; the visibility/transport/resolve file split and the
    stencil-gated secondary pass remain open as architecture, not as the cold
    gate.
+   **Resolve split (landed):** the deferred pipeline now compiles a generated
+   resolve-only module from the one `room.wgsl` (all declarations + helpers,
+   then `vs` + `fs_deferred`); the full module remains for compute and
+   diagnostics. Source **129,247** vs **166,811** bytes (**−22.5%**); deferred
+   warm **72–77 ms**, total warm **214–218 ms**; cold **24.46 s** total
+   (≤28 s), fixture parity 0. The visibility module (`room_observed.wgsl`) and
+   the resolve module are split; the generated transport module and the
+   stencil-gated secondary pass remain.
    Per-pipeline warm timing now logs under `DZOG_PIPELINE_TIME=1`: deferred
    **91 ms**, field-GI direct **18 ms**, field scatter **18 ms**, sparse GI
    **18 ms**, GI **17 ms**, scatter **16 ms**, local **14 ms**, field-GI

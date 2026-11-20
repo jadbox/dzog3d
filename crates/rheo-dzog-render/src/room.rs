@@ -1758,6 +1758,100 @@ impl PageSnapshot {
     }
 }
 
+/// Compose the resolve-only WGSL module from the one shader source. Every
+/// top-level declaration and helper is shared; only `vs` and the deferred
+/// fragment are selected. The transport compute entries and diagnostics stay
+/// in the full module. The split is a projection of one source, not a copied
+/// shading core.
+fn resolve_shader_source(source: &str) -> String {
+    const DECL: u8 = 0;
+    const HELPER: u8 = 1;
+    const ENTRY: u8 = 2;
+    struct Block<'a> {
+        kind: u8,
+        name: String,
+        lines: Vec<&'a str>,
+    }
+    let mut blocks: Vec<Block<'_>> = Vec::new();
+    let mut lines: Vec<&str> = Vec::new();
+    let mut started = false;
+    let mut depth = 0i32;
+    let mut seen_brace = false;
+    let mut kind = DECL;
+    let mut name = String::new();
+    for line in source.lines() {
+        let trimmed = line.trim();
+        if !started {
+            if trimmed.is_empty() || trimmed.starts_with("//") {
+                continue;
+            }
+            started = true;
+            depth = 0;
+            seen_brace = false;
+            kind = DECL;
+            name.clear();
+            if trimmed.starts_with("@fragment")
+                || trimmed.starts_with("@vertex")
+                || trimmed.starts_with("@compute")
+            {
+                kind = ENTRY;
+            } else if trimmed.starts_with("fn ") {
+                kind = HELPER;
+            }
+        }
+        lines.push(line);
+        if let Some(rest) = trimmed.strip_prefix("fn ") {
+            name = rest.split('(').next().unwrap_or("").trim().to_string();
+        }
+        if !trimmed.starts_with("//") {
+            for ch in line.chars() {
+                if ch == '{' {
+                    depth += 1;
+                    seen_brace = true;
+                } else if ch == '}' {
+                    depth -= 1;
+                }
+            }
+        }
+        let end = if seen_brace {
+            depth <= 0
+        } else {
+            trimmed.ends_with(';')
+        };
+        if end {
+            blocks.push(Block {
+                kind,
+                name: name.clone(),
+                lines: std::mem::take(&mut lines),
+            });
+            started = false;
+        }
+    }
+    if !lines.is_empty() {
+        blocks.push(Block {
+            kind,
+            name,
+            lines,
+        });
+    }
+    let mut out = String::new();
+    for block in blocks.iter().filter(|block| block.kind == DECL) {
+        out.push_str(&block.lines.join("\n"));
+        out.push('\n');
+    }
+    for block in blocks.iter().filter(|block| block.kind == HELPER) {
+        out.push_str(&block.lines.join("\n"));
+        out.push('\n');
+    }
+    for block in blocks.iter().filter(|block| {
+        block.kind == ENTRY && (block.name == "vs" || block.name == "fs_deferred")
+    }) {
+        out.push_str(&block.lines.join("\n"));
+        out.push('\n');
+    }
+    out
+}
+
 /// Time one pipeline creation when `DZOG_PIPELINE_TIME` is set. The label is
 /// the stratum, so a cold run names the expensive part instead of a total.
 fn timed_compute(
@@ -3954,6 +4048,18 @@ impl RoomRenderer {
             label: Some("dzog room shader"),
             source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(SHADER)),
         });
+        let resolve_source = resolve_shader_source(SHADER);
+        if std::env::var("DZOG_PIPELINE_TIME").is_ok() {
+            eprintln!(
+                "room shader {} bytes, resolve {} bytes",
+                SHADER.len(),
+                resolve_source.len()
+            );
+        }
+        let resolve_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("dzog room resolve shader"),
+            source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Owned(resolve_source)),
+        });
         let entry = |binding: u32, ty: wgpu::BindingType| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
@@ -5041,7 +5147,7 @@ impl RoomRenderer {
             label: Some("dzog room deferred pipeline"),
             layout: Some(&deferred_layout),
             vertex: wgpu::VertexState {
-                module: &module,
+                module: &resolve_module,
                 entry_point: Some("vs"),
                 compilation_options: Default::default(),
                 buffers: &[],
@@ -5050,7 +5156,7 @@ impl RoomRenderer {
             depth_stencil: None,
             multisample: wgpu::MultisampleState::default(),
             fragment: Some(wgpu::FragmentState {
-                module: &module,
+                module: &resolve_module,
                 entry_point: Some("fs_deferred"),
                 compilation_options: Default::default(),
                 targets: &[

@@ -373,8 +373,13 @@ The design law is therefore:
 Moving `fs_deferred` to another file does nothing (Naga already dead-code
 eliminates per entry point). The remaining glass/metal/sky copies belong to the
 stencil-gated secondary pass (Stage B); the cold gate itself is met.
-`gi_update_sparse` compiles in **0.226 s** with six BVH loops; that is the
-target size for the final resolve.
+The first real module split has landed: the deferred pipeline compiles a
+generated **resolve-only** module from the one `room.wgsl` (declarations +
+helpers + `vs` + `fs_deferred`), while the full module remains for compute and
+diagnostics. Source **129,247 vs 166,811 bytes (−22.5%)**, deferred warm
+**72–77 ms**, total warm **214–218 ms**, cold **24.46 s** (≤28 s), fixture
+parity 0. `gi_update_sparse` compiles in **0.226 s** with six BVH loops; that
+is the target size for the final transport module.
 
 ---
 
