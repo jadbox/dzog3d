@@ -14,10 +14,14 @@ pub fn headless_device() -> Result<(wgpu::Device, wgpu::Queue), String> {
         apply_limit_buckets: false,
     }))
     .map_err(|error| format!("no GPU adapter: {error}"))?;
+    // The one field binds every support its sections read at once; ask the
+    // adapter for the limits it actually reports rather than the downlevel
+    // default, which caps a fragment stage at 16 sampled textures.
+    let limits = adapter.limits();
     pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
         label: Some("dzog headless"),
         required_features: wgpu::Features::empty(),
-        required_limits: wgpu::Limits::default(),
+        required_limits: limits,
         experimental_features: wgpu::ExperimentalFeatures::disabled(),
         memory_hints: wgpu::MemoryHints::Performance,
         trace: wgpu::Trace::Off,

@@ -1883,7 +1883,6 @@ fn run_e1() -> Result<(), String> {
     let (width, height) = (1920u32, 1080u32);
     let (room, frame) = scene.prepare_room()?;
     let optics_dims = scene.optics.dims;
-
     let merged = partition_measure(
         &device,
         &queue,
@@ -1996,6 +1995,28 @@ fn run_e1() -> Result<(), String> {
     )
     .map_err(|error| format!("base png: {error}"))?;
 
+    let mut merged_renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        optics_dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    merged_renderer.update_with_frame(&queue, &room, &frame.field)?;
+    for _ in 0..10 {
+        render_image(&device, &queue, &mut merged_renderer, &room, width, height)?;
+    }
+    let merged_rgba = render_image(&device, &queue, &mut merged_renderer, &room, width, height)?;
+    image::save_buffer(
+        "out/demo3d_e1_merged.png",
+        &merged_rgba,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("merged png: {error}"))?;
+
     let mut deferred_renderer = new_renderer(
         &device,
         &queue,
@@ -2032,6 +2053,32 @@ fn run_e1() -> Result<(), String> {
         image::ColorType::Rgba8,
     )
     .map_err(|error| format!("deferred png: {error}"))?;
+    if std::env::var("DZOG_GBUFFER_DEBUG").is_ok() {
+        let mut dbg_renderer = new_renderer(
+            &device,
+            &queue,
+            GI_DIMS,
+            optics_dims,
+            SCATTER_DIMS,
+            LOCAL_SCATTER_DIMS,
+        )?;
+        dbg_renderer.set_deferred(true);
+        dbg_renderer.set_debug_gbuffer(true);
+        dbg_renderer.update_with_frame(&queue, &room, &frame.field)?;
+        for _ in 0..5 {
+            render_image(&device, &queue, &mut dbg_renderer, &room, width, height)?;
+        }
+        let dbg_rgba = render_image(&device, &queue, &mut dbg_renderer, &room, width, height)?;
+        image::save_buffer(
+            "out/demo3d_e1_gbuffer.png",
+            &dbg_rgba,
+            width,
+            height,
+            image::ColorType::Rgba8,
+        )
+        .map_err(|error| format!("gbuffer debug png: {error}"))?;
+        println!("gbuffer debug: out/demo3d_e1_gbuffer.png");
+    }
     let split = merged - base;
     let base_shade = base - trace;
     let glass = base - glass_base;
@@ -2039,12 +2086,12 @@ fn run_e1() -> Result<(), String> {
     std::fs::write(
         "out/demo3d_e1.txt",
         format!(
-            "width={width}\nheight={height}\nmerged_p95_ms={merged:.4}\nbase_p95_ms={base:.4}\ntrace_p95_ms={trace:.4}\nraster_p95_ms={raster:.4}\ndeferred_p95_ms={deferred:.4}\nsplit_ms={split:.4}\nbase_shade_ms={base_shade:.4}\nglass_ms={glass:.4}\nnote=trace-only is primary observed trace plus the same compute; raster is a full-res static observed color/depth pass with 1-pixel readback; deferred is the G-buffer raster + fs_deferred shade_hit pass (static observed only); base_shade is base minus trace; glass_ms is base minus base with observed_glass off; combined E1+E2 gate open\n"
+            "width={width}\nheight={height}\nmerged_p95_ms={merged:.4}\nbase_p95_ms={base:.4}\ntrace_p95_ms={trace:.4}\nraster_p95_ms={raster:.4}\ndeferred_p95_ms={deferred:.4}\nsplit_ms={split:.4}\nbase_shade_ms={base_shade:.4}\nglass_ms={glass:.4}\nnote=trace-only is primary observed trace plus the same compute; raster is a full-res static observed color/depth pass with 1-pixel readback; deferred is the visibility prepass + G-buffer cells + fs_deferred shade_hit (observed shell, dynamic matter, implicit capsules); base_shade is base minus trace; glass_ms is base minus base with observed_glass off; combined E1+E2 gate open\n"
         ),
     )
     .map_err(|error| format!("e1 report: {error}"))?;
     println!(
-        "demo3d e1: {width}x{height} merged {merged:.2} ms base {base:.2} ms trace {trace:.2} ms raster {raster:.2} ms deferred {deferred:.2} ms split {split:.2} ms base-shade {base_shade:.2} ms glass {glass:.2} ms; png out/demo3d_e1_base.png + out/demo3d_e1_deferred.png report out/demo3d_e1.txt"
+        "demo3d e1: {width}x{height} merged {merged:.2} ms base {base:.2} ms trace {trace:.2} ms raster {raster:.2} ms deferred {deferred:.2} ms split {split:.2} ms base-shade {base_shade:.2} ms glass {glass:.2} ms; png out/demo3d_e1_merged.png + out/demo3d_e1_base.png + out/demo3d_e1_deferred.png report out/demo3d_e1.txt"
     );
     Ok(())
 }

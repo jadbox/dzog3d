@@ -1214,15 +1214,16 @@ E1.2, `demo3d --e1` reads merged **29.99 ms**, base **25.94 ms**, trace
 **8.29 ms**, base-shade **17.65 ms**, glass **1.15 ms**, field split
 **4.05 ms**. The E1.4 raster probe is **0.31–0.49 ms** for the full-res
 static observed section; the trace is **7.94–9.45 ms**. The merged fragment is
-split into `shade_hit(ro, dir, hit)`, and the G-buffer raster + `fs_deferred` →
-`shade_hit` path is wired through one packed 64-byte/pixel storage buffer. It
-runs at **20.07 ms** vs merged **29.82 ms**. The dynamic G-buffer draw + 12-bit
-material fixed the banner patterns; the tripod is partial; the sphere billboard
-is wired but the glass ball is still absent, so the kind-7 coverage needs debug.
-The product stays merged. Both top-8 light caps regressed and are reverted. The
-next lever is the sphere coverage/tripod, then image parity. The measured
-partition is in [`tasks.md`](../tasks.md). This table is the production target,
-not the current reading.
+split into `shade_hit(ro, dir, hit)`, and the deferred path is a visibility
+prepass over one depth support followed by one 64-byte/pixel G-buffer cell per
+pixel. Fragment storage effects are not depth-gated, so pass two admits exactly
+the owning fragment by an explicit depth-equality test; the prepass, not the
+pipeline state, decides visibility. It runs at **19.36 ms** vs merged
+**30.32 ms**, and differs from the merged frame in **1.25 %** of pixels
+(>12/255). The residual is the implicit capsule struts, the glass rim and the
+mirror ball. The product stays merged. Both top-8 light caps regressed and are
+reverted. The measured partition is in [`tasks.md`](../tasks.md). This table is
+the production target, not the current reading.
 
 Portal reverb is not automatically 0.5 ms: a long per-source IR convolution is a budget item. Use a low-rank/parameterized sector reverb or a partitioned convolution with a measured tap cap; the row is a target, not a claim. The reduce→modes sync is part of the coupling/reduce row; its stall is measured, not hidden behind “zero readback.”
 
@@ -1926,12 +1927,12 @@ close it. The first E1 slice was merged **38.75 ms**, base **34.98 ms**, split *
 ms**; after E2 and E1.2 it is merged **29.99 ms**, base **25.94 ms**, trace
 **8.29 ms**, base-shade **17.65 ms**, glass **1.15 ms**, field split
 **4.05 ms**. The E1.4 raster probe is **0.31–0.49 ms** for the static observed section; the
-deferred G-buffer + `shade_hit` path is wired and runs at **20.07 ms** vs
-merged **29.82 ms**. The banners/dynamic sections now match; the glass sphere
-billboard is wired but still absent, so the kind-7 coverage needs debug. The
-product stays merged; fixture parity 0 and `prov mismatch 0` hold. Both top-8
-light caps regressed. E1's next slice is sphere/tripod coverage. E2's exact
-direct-shadow 4 ms gate is still open.
+deferred visibility prepass + G-buffer + `shade_hit` path runs at **19.36 ms**
+vs merged **30.32 ms** and differs from the merged frame in **1.25 %** of
+pixels (capsule struts, glass rim, mirror ball). The product stays merged;
+fixture parity 0 and `prov mismatch 0` hold. Both top-8 light caps regressed.
+E1's next slice is the implicit/glass residual. E2's exact direct-shadow 4 ms
+gate is still open.
 
 The harness and the production path share the field contract, not the scene
 containers. If the production adapter cannot share the contract, the split is
@@ -2481,10 +2482,9 @@ and the room baseline **35.27 ms**. E2's scatter field shadow cuts the shadow
 delta **11.2–11.5 → 6.35 ms**; E1.2 cuts glass **6.83 → 1.15 ms**. The exact
 direct 4 ms gate is open. `demo3d --e1` reads trace **8.29 ms**, base-shade
 **17.65 ms**, glass **1.15 ms**, field **4.05 ms**. The E1.4 raster probe is **0.31–0.49 ms** for the static observed section; the
-deferred G-buffer + `shade_hit` path is wired and runs at **20.07 ms** vs
-merged **29.82 ms**. The banners/dynamic sections now match; the glass sphere
-billboard is wired but still absent, so the kind-7 coverage needs debug. The
-base shade remains the blocker; the path is:
+deferred visibility prepass + G-buffer + `shade_hit` path runs at **19.36 ms**
+vs merged **30.32 ms** and differs from the merged frame in **1.25 %** of
+pixels. The base shade remains the blocker; the path is:
 
 1. **Measure and freeze.** One observed reference scene; a pass partition
    (primary, shadow, GI, scatter, caustic, reflection, refraction, relief) with

@@ -3372,9 +3372,15 @@ pub struct RoomRenderer {
     raster_pipeline: wgpu::RenderPipeline,
     gbuffer_pipeline: wgpu::RenderPipeline,
     sphere_gbuffer_pipeline: wgpu::RenderPipeline,
+    capsule_gbuffer_pipeline: wgpu::RenderPipeline,
+    shell_depth_pipeline: wgpu::RenderPipeline,
+    capsule_depth_pipeline: wgpu::RenderPipeline,
+    sphere_depth_pipeline: wgpu::RenderPipeline,
     deferred_pipeline: wgpu::RenderPipeline,
+    gbuffer_debug_pipeline: wgpu::RenderPipeline,
     gbuffer_layout: wgpu::BindGroupLayout,
     gbuffer_bind: Option<wgpu::BindGroup>,
+    debug_gbuffer: bool,
     gbuffer_buffer: Option<wgpu::Buffer>,
     gbuffer_depth_view: Option<wgpu::TextureView>,
     gbuffer_size: (u32, u32),
@@ -3690,7 +3696,7 @@ impl RoomRenderer {
                     },
                 ),
                 entry(1, storage(true)),
-                entry(
+                entry_vertex(
                     3,
                     wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
@@ -4326,16 +4332,28 @@ impl RoomRenderer {
         });
         let gbuffer_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("dzog room gbuffer layout"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Storage { read_only: false },
-                    has_dynamic_offset: false,
-                    min_binding_size: wgpu::BufferSize::new(64),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: false },
+                        has_dynamic_offset: false,
+                        min_binding_size: wgpu::BufferSize::new(64),
+                    },
+                    count: None,
                 },
-                count: None,
-            }],
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+            ],
         });
         let deferred_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("dzog room deferred layout"),
@@ -4483,13 +4501,7 @@ impl RoomRenderer {
                 buffers: &[],
             },
             primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: wgpu::TextureFormat::Depth32Float,
-                depth_write_enabled: Some(true),
-                depth_compare: Some(wgpu::CompareFunction::Less),
-                stencil: wgpu::StencilState::default(),
-                bias: wgpu::DepthBiasState::default(),
-            }),
+            depth_stencil: None,
             multisample: wgpu::MultisampleState::default(),
             fragment: Some(wgpu::FragmentState {
                 module: &module,
@@ -4515,13 +4527,7 @@ impl RoomRenderer {
                 buffers: &[],
             },
             primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: wgpu::TextureFormat::Depth32Float,
-                depth_write_enabled: Some(true),
-                depth_compare: Some(wgpu::CompareFunction::Less),
-                stencil: wgpu::StencilState::default(),
-                bias: wgpu::DepthBiasState::default(),
-            }),
+            depth_stencil: None,
             multisample: wgpu::MultisampleState::default(),
             fragment: Some(wgpu::FragmentState {
                 module: &module,
@@ -4532,6 +4538,131 @@ impl RoomRenderer {
                     blend: None,
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+
+        let capsule_gbuffer_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("dzog room capsule gbuffer pipeline"),
+            layout: Some(&deferred_layout),
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some("vs_capsule_gbuffer"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("fs_capsule_gbuffer"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: wgpu::TextureFormat::Rgba16Float,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+
+        let depth_state = wgpu::DepthStencilState {
+            format: wgpu::TextureFormat::Depth32Float,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(wgpu::CompareFunction::Less),
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState::default(),
+        };
+        let shell_depth_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("dzog room shell visibility pipeline"),
+            layout: Some(&room_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some("vs_observed_gbuffer"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: Some(depth_state.clone()),
+            multisample: wgpu::MultisampleState::default(),
+            fragment: None,
+            multiview_mask: None,
+            cache: None,
+        });
+        let capsule_depth_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("dzog room capsule visibility pipeline"),
+            layout: Some(&room_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some("vs_capsule_gbuffer"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: Some(depth_state.clone()),
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("fs_capsule_depth"),
+                compilation_options: Default::default(),
+                targets: &[],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        let sphere_depth_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("dzog room sphere visibility pipeline"),
+            layout: Some(&room_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some("vs_sphere_gbuffer"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: Some(depth_state),
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("fs_sphere_depth"),
+                compilation_options: Default::default(),
+                targets: &[],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+
+        let gbuffer_debug_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("dzog room gbuffer debug pipeline"),
+            layout: Some(&deferred_layout),
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some("vs"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("fs_gbuffer_debug"),
+                compilation_options: Default::default(),
+                targets: &[
+                    Some(wgpu::ColorTargetState {
+                        format: wgpu::TextureFormat::Rgba16Float,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    }),
+                    Some(wgpu::ColorTargetState {
+                        format: wgpu::TextureFormat::Rgba8Uint,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    }),
+                ],
             }),
             multiview_mask: None,
             cache: None,
@@ -6072,9 +6203,15 @@ impl RoomRenderer {
             raster_pipeline,
             gbuffer_pipeline,
             sphere_gbuffer_pipeline,
+            capsule_gbuffer_pipeline,
+            shell_depth_pipeline,
+            capsule_depth_pipeline,
+            sphere_depth_pipeline,
             deferred_pipeline,
+            gbuffer_debug_pipeline,
             gbuffer_layout,
             gbuffer_bind: None,
+            debug_gbuffer: false,
             gbuffer_buffer: None,
             gbuffer_depth_view: None,
             gbuffer_size: (0, 0),
@@ -8650,6 +8787,10 @@ impl RoomRenderer {
         self.deferred = deferred;
     }
 
+    pub fn set_debug_gbuffer(&mut self, debug: bool) {
+        self.debug_gbuffer = debug;
+    }
+
     fn ensure_gbuffer(
         &mut self,
         device: &wgpu::Device,
@@ -8660,12 +8801,6 @@ impl RoomRenderer {
             return Ok(());
         }
         let size = u64::from(width) * u64::from(height) * 64;
-        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("dzog room gbuffer storage"),
-            size,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
         let depth = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("dzog room gbuffer depth"),
             size: wgpu::Extent3d {
@@ -8677,17 +8812,30 @@ impl RoomRenderer {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Depth32Float,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
         });
         let depth_view = depth.create_view(&wgpu::TextureViewDescriptor::default());
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("dzog room gbuffer storage"),
+            size,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("dzog room gbuffer bind"),
             layout: &self.gbuffer_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: buffer.as_entire_binding(),
-            }],
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&depth_view),
+                },
+            ],
         });
         self.gbuffer_buffer = Some(buffer);
         self.gbuffer_depth_view = Some(depth_view);
@@ -9919,43 +10067,86 @@ impl RoomRenderer {
             if let Some(buffer) = &self.gbuffer_buffer {
                 encoder.clear_buffer(buffer, 0, None);
             }
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("dzog room gbuffer pass"),
-                multiview_mask: None,
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: scene_view,
-                    resolve_target: None,
-                    depth_slice: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: depth,
-                    depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(1.0),
-                        store: wgpu::StoreOp::Store,
-                    }),
-                    stencil_ops: None,
-                }),
-                timestamp_writes: None,
-                occlusion_query_set: None,
-            });
-            pass.set_pipeline(&self.gbuffer_pipeline);
-            pass.set_bind_group(0, &self.bind_group, &[]);
-            pass.set_bind_group(1, &self.extra_bind, &[]);
-            pass.set_bind_group(2, bind, &[]);
-            pass.draw(0..(self.observed_triangles as u32 * 3), 0..1);
-            if self.dynamic_mesh_triangles > 0 {
-                let base = DYNAMIC_TRI_BASE as u32;
-                let end = base + self.dynamic_mesh_triangles as u32;
-                pass.draw((base * 3)..(end * 3), 0..1);
-            }
+            let capsule_count = self.active_capsule_count as u32;
             let sphere_count = scene.spheres.len() as u32;
-            if sphere_count > 0 {
-                pass.set_pipeline(&self.sphere_gbuffer_pipeline);
-                pass.draw(0..(sphere_count * 6), 0..1);
+            // One visibility support: the depth prepass resolves the nearest
+            // section per pixel. Storage effects are not depth-gated, so pass
+            // two admits only the fragment whose depth owns the pixel.
+            {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("dzog room visibility pass"),
+                    multiview_mask: None,
+                    color_attachments: &[],
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view: depth,
+                        depth_ops: Some(wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(1.0),
+                            store: wgpu::StoreOp::Store,
+                        }),
+                        stencil_ops: None,
+                    }),
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                });
+                pass.set_bind_group(0, &self.bind_group, &[]);
+                pass.set_bind_group(1, &self.extra_bind, &[]);
+                if self.observed_triangles > 0 {
+                    pass.set_pipeline(&self.shell_depth_pipeline);
+                    pass.draw(0..(self.observed_triangles as u32 * 3), 0..1);
+                }
+                if self.dynamic_mesh_triangles > 0 {
+                    let base = DYNAMIC_TRI_BASE as u32;
+                    let end = base + self.dynamic_mesh_triangles as u32;
+                    pass.set_pipeline(&self.shell_depth_pipeline);
+                    pass.draw((base * 3)..(end * 3), 0..1);
+                }
+                if capsule_count > 0 {
+                    pass.set_pipeline(&self.capsule_depth_pipeline);
+                    pass.draw(0..(capsule_count * 6), 0..1);
+                }
+                if sphere_count > 0 {
+                    pass.set_pipeline(&self.sphere_depth_pipeline);
+                    pass.draw(0..(sphere_count * 6), 0..1);
+                }
+            }
+            {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("dzog room gbuffer pass"),
+                    multiview_mask: None,
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: scene_view,
+                        resolve_target: None,
+                        depth_slice: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                });
+                pass.set_bind_group(0, &self.bind_group, &[]);
+                pass.set_bind_group(1, &self.extra_bind, &[]);
+                pass.set_bind_group(2, bind, &[]);
+                if self.observed_triangles > 0 {
+                    pass.set_pipeline(&self.gbuffer_pipeline);
+                    pass.draw(0..(self.observed_triangles as u32 * 3), 0..1);
+                }
+                if self.dynamic_mesh_triangles > 0 {
+                    let base = DYNAMIC_TRI_BASE as u32;
+                    let end = base + self.dynamic_mesh_triangles as u32;
+                    pass.set_pipeline(&self.gbuffer_pipeline);
+                    pass.draw((base * 3)..(end * 3), 0..1);
+                }
+                if capsule_count > 0 {
+                    pass.set_pipeline(&self.capsule_gbuffer_pipeline);
+                    pass.draw(0..(capsule_count * 6), 0..1);
+                }
+                if sphere_count > 0 {
+                    pass.set_pipeline(&self.sphere_gbuffer_pipeline);
+                    pass.draw(0..(sphere_count * 6), 0..1);
+                }
             }
         }
         {
@@ -9998,7 +10189,9 @@ impl RoomRenderer {
                 timestamp_writes: None,
                 occlusion_query_set: None,
             });
-            pass.set_pipeline(if self.deferred {
+            pass.set_pipeline(if self.deferred && self.debug_gbuffer {
+                &self.gbuffer_debug_pipeline
+            } else if self.deferred {
                 &self.deferred_pipeline
             } else if self.trace_only {
                 &self.trace_pipeline

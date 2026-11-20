@@ -515,6 +515,54 @@ fn empty_hit(tmax: f32) -> Hit {
     return hit;
 }
 
+fn implicit_capsule_hit(
+    ro: vec3<f32>,
+    rd: vec3<f32>,
+    tmax: f32,
+    capsule: Capsule,
+) -> Hit {
+    var hit = empty_hit(tmax);
+    for (var endpoint = 0u; endpoint < 2u; endpoint = endpoint + 1u) {
+        let center = select(capsule.a.xyz, capsule.b.xyz, endpoint == 1u);
+        let oc = center - ro;
+        let tca = dot(oc, rd);
+        if (tca > 0.05 && tca < hit.t) {
+            let d2 = dot(oc, oc) - tca * tca;
+            if (d2 < capsule.a.w * capsule.a.w) {
+                hit.valid = true;
+                hit.t = tca;
+                hit.p = ro + rd * tca;
+                let radial = hit.p - center;
+                hit.n = select(-rd, normalize(radial), length(radial) > 1.0e-6);
+                hit.kind = 6u;
+                hit.color = capsule.color.rgb;
+                hit.emission = capsule.color.w;
+            }
+        }
+    }
+    let result = segment_distance(ro, rd, capsule.a.xyz, capsule.b.xyz);
+    if (result.x < capsule.a.w && result.y < hit.t) {
+        hit.valid = true;
+        hit.t = result.y;
+        hit.p = ro + rd * result.y;
+        // The analytic capsule normal: from the closest point on the segment to
+        // the hit, not the view ray. A ball then shades as a sphere and the
+        // paddle as a lit capsule.
+        let ba = capsule.b.xyz - capsule.a.xyz;
+        let s = clamp(
+            dot(hit.p - capsule.a.xyz, ba) / max(dot(ba, ba), 1.0e-9),
+            0.0,
+            1.0,
+        );
+        let radial = hit.p - (capsule.a.xyz + ba * s);
+        hit.n = select(-rd, normalize(radial), length(radial) > 1.0e-6);
+        hit.kind = 6u;
+        hit.color = capsule.color.rgb;
+        hit.emission = capsule.color.w;
+    }
+    return hit;
+}
+
 fn trace_implicit(
     ro: vec3<f32>,
     rd: vec3<f32>,
@@ -524,44 +572,9 @@ fn trace_implicit(
 ) -> Hit {
     var hit = empty_hit(tmax);
     for (var i = 0u; i < count; i = i + 1u) {
-        let capsule = capsules[base + i];
-        for (var endpoint = 0u; endpoint < 2u; endpoint = endpoint + 1u) {
-            let center = select(capsule.a.xyz, capsule.b.xyz, endpoint == 1u);
-            let oc = center - ro;
-            let tca = dot(oc, rd);
-            if (tca > 0.05 && tca < hit.t) {
-                let d2 = dot(oc, oc) - tca * tca;
-                if (d2 < capsule.a.w * capsule.a.w) {
-                    hit.valid = true;
-                    hit.t = tca;
-                    hit.p = ro + rd * tca;
-                    let radial = hit.p - center;
-                    hit.n = select(-rd, normalize(radial), length(radial) > 1.0e-6);
-                    hit.kind = 6u;
-                    hit.color = capsule.color.rgb;
-                    hit.emission = capsule.color.w;
-                }
-            }
-        }
-        let result = segment_distance(ro, rd, capsule.a.xyz, capsule.b.xyz);
-        if (result.x < capsule.a.w && result.y < hit.t) {
-            hit.valid = true;
-            hit.t = result.y;
-            hit.p = ro + rd * result.y;
-            // The analytic capsule normal: from the closest point on the
-            // segment to the hit, not the view ray. A ball then shades as a
-            // sphere and the paddle as a lit capsule.
-            let ba = capsule.b.xyz - capsule.a.xyz;
-            let s = clamp(
-                dot(hit.p - capsule.a.xyz, ba) / max(dot(ba, ba), 1.0e-9),
-                0.0,
-                1.0,
-            );
-            let radial = hit.p - (capsule.a.xyz + ba * s);
-            hit.n = select(-rd, normalize(radial), length(radial) > 1.0e-6);
-            hit.kind = 6u;
-            hit.color = capsule.color.rgb;
-            hit.emission = capsule.color.w;
+        let candidate = implicit_capsule_hit(ro, rd, hit.t, capsules[base + i]);
+        if (candidate.valid) {
+            hit = candidate;
         }
     }
     return hit;
@@ -3939,6 +3952,21 @@ struct ObservedVaryings {
 fn vs_observed_gbuffer(@builtin(vertex_index) index: u32) -> ObservedVaryings {
     let tri = observed_tris[index / 3u];
     let corner = index % 3u;
+    // A sky surface is a boundary to the sky, not a visible section. The
+    // primary trace skips it (observed_intersect returns early) and the
+    // background owns those pixels, so the raster must skip it too.
+    if (tri.p1.w > 0.5) {
+        return ObservedVaryings(
+            vec4<f32>(2.0, 2.0, 2.0, 1.0),
+            tri.p0.xyz,
+            tri.normal.xyz,
+            tri.albedo,
+            tri.uv0,
+            tri.p2.w,
+            tri.normal.w,
+            tri.p0.w,
+        );
+    }
     var p = tri.p0.xyz;
     var n = tri.normal.xyz;
     var lm_tex = tri.uv0;
@@ -3989,6 +4017,31 @@ struct GBufferPixel {
 };
 
 @group(2) @binding(0) var<storage, read_write> gbuffer: array<GBufferPixel>;
+/// The visibility prepass writes one depth support; pass two admits exactly the
+/// fragment that owns each pixel. Storage effects are not depth-gated, so the
+/// equality test is the arbiter, not the pipeline state.
+@group(2) @binding(1) var visibility_depth: texture_depth_2d;
+
+fn visibility_owns(coord: vec2<u32>, depth: f32) -> bool {
+    // The prepass and the shade entry point are separate compilations; one
+    // quantum of window depth is the admission tolerance, far tighter than the
+    // separation between distinct sections.
+    return abs(textureLoad(visibility_depth, vec2<i32>(coord), 0) - depth) < 1.0e-4;
+}
+
+/// A more specific section owns an exact tie. The implicit boundary carries a
+/// one-quantum bias so a coincident shell fragment cannot also claim the pixel.
+const SECTION_TIE_BIAS: f32 = 0.0;
+
+fn window_depth(p: vec3<f32>) -> f32 {
+    let rel = p - camera.position_time.xyz;
+    let z = dot(rel, camera.forward_tan.xyz);
+    let near = 0.05;
+    let far = 100.0;
+    return ((far + near) / (far - near) * z - 2.0 * far * near / (far - near)) / z * 0.5
+        + 0.5
+        - SECTION_TIE_BIAS;
+}
 
 @fragment
 fn fs_gbuffer(in: ObservedVaryings) -> @location(0) vec4<f32> {
@@ -4014,6 +4067,9 @@ fn fs_gbuffer(in: ObservedVaryings) -> @location(0) vec4<f32> {
         | (thin_q << 22u)
         | (1u << 30u);
     let coord = vec2<u32>(in.clip.xy);
+    if (!visibility_owns(coord, in.clip.z)) {
+        return vec4<f32>(0.0);
+    }
     let index = coord.x + coord.y * u32(camera.resolution.x);
     gbuffer[index] = GBufferPixel(
         vec4<f32>(in.world, bitcast<f32>(packed)),
@@ -4022,6 +4078,140 @@ fn fs_gbuffer(in: ObservedVaryings) -> @location(0) vec4<f32> {
         in.lm_tex,
     );
     return vec4<f32>(0.0);
+}
+
+struct CapsuleVaryings {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) @interpolate(flat) capsule_index: u32,
+}
+
+@vertex
+fn vs_capsule_gbuffer(@builtin(vertex_index) index: u32) -> CapsuleVaryings {
+    let capsule_index = index / 6u;
+    let corner = index % 6u;
+    let capsule = capsules[capsule_index];
+    let half = length(capsule.b.xyz - capsule.a.xyz) * 0.5;
+    let center = (capsule.a.xyz + capsule.b.xyz) * 0.5;
+    let radius = half + capsule.a.w;
+    var offsets = array<vec2<f32>, 6>(
+        vec2<f32>(-1.0, -1.0),
+        vec2<f32>(1.0, -1.0),
+        vec2<f32>(-1.0, 1.0),
+        vec2<f32>(-1.0, 1.0),
+        vec2<f32>(1.0, -1.0),
+        vec2<f32>(1.0, 1.0),
+    );
+    let off = offsets[corner];
+    let p = center
+        + camera.right_aspect.xyz * off.x * radius
+        + camera.up_pad.xyz * off.y * radius;
+    let rel = p - camera.position_time.xyz;
+    let view = vec3<f32>(
+        dot(rel, camera.right_aspect.xyz),
+        dot(rel, camera.up_pad.xyz),
+        dot(rel, camera.forward_tan.xyz),
+    );
+    // The billboard sits on the near plane so early depth never rejects it; the
+    // fragment's analytic boundary depth is the one that participates.
+    return CapsuleVaryings(
+        vec4<f32>(
+            view.x / (camera.forward_tan.w * camera.right_aspect.w),
+            view.y / camera.forward_tan.w,
+            0.0,
+            view.z,
+        ),
+        capsule_index,
+    );
+}
+
+@fragment
+fn fs_capsule_gbuffer(in: CapsuleVaryings) -> @location(0) vec4<f32> {
+    let res = camera.resolution.xy;
+    let ndc = vec2<f32>(in.clip.x / res.x * 2.0 - 1.0, 1.0 - in.clip.y / res.y * 2.0);
+    let dir = normalize(
+        camera.forward_tan.xyz
+            + camera.right_aspect.xyz * (ndc.x * camera.right_aspect.w * camera.forward_tan.w)
+            + camera.up_pad.xyz * (ndc.y * camera.forward_tan.w),
+    );
+    let ro = camera.position_time.xyz;
+    let hit = implicit_capsule_hit(ro, dir, 1.0e4, capsules[in.capsule_index]);
+    if (!hit.valid) {
+        return vec4<f32>(0.0);
+    }
+    let coord = vec2<u32>(in.clip.xy);
+    if (!visibility_owns(coord, window_depth(hit.p))) {
+        return vec4<f32>(0.0);
+    }
+    let index = coord.x + coord.y * u32(camera.resolution.x);
+    // 0xFE names the opaque implicit capsule section; it carries no page or
+    // material index, only the boundary colour and emission.
+    let packed = 0xFEu | (0xFFFu << 8u) | (1u << 30u);
+    gbuffer[index] = GBufferPixel(
+        vec4<f32>(hit.p, bitcast<f32>(packed)),
+        vec4<f32>(hit.n, 0.0),
+        vec4<f32>(hit.color, hit.emission),
+        vec4<f32>(0.0),
+    );
+    return vec4<f32>(0.0);
+}
+
+@fragment
+fn fs_capsule_depth(in: CapsuleVaryings) -> @builtin(frag_depth) f32 {
+    let res = camera.resolution.xy;
+    let ndc = vec2<f32>(in.clip.x / res.x * 2.0 - 1.0, 1.0 - in.clip.y / res.y * 2.0);
+    let dir = normalize(
+        camera.forward_tan.xyz
+            + camera.right_aspect.xyz * (ndc.x * camera.right_aspect.w * camera.forward_tan.w)
+            + camera.up_pad.xyz * (ndc.y * camera.forward_tan.w),
+    );
+    let hit = implicit_capsule_hit(
+        camera.position_time.xyz,
+        dir,
+        1.0e4,
+        capsules[in.capsule_index],
+    );
+    return select(1.0, window_depth(hit.p), hit.valid);
+}
+
+@fragment
+fn fs_sphere_depth(in: SphereVaryings) -> @builtin(frag_depth) f32 {
+    let res = camera.resolution.xy;
+    let ndc = vec2<f32>(in.clip.x / res.x * 2.0 - 1.0, 1.0 - in.clip.y / res.y * 2.0);
+    let dir = normalize(
+        camera.forward_tan.xyz
+            + camera.right_aspect.xyz * (ndc.x * camera.right_aspect.w * camera.forward_tan.w)
+            + camera.up_pad.xyz * (ndc.y * camera.forward_tan.w),
+    );
+    let ro = camera.position_time.xyz;
+    let t = sphere_entry(ro, dir, 1.0e4, spheres[in.sphere_index]);
+    return select(1.0, window_depth(ro + dir * t), t > 0.0);
+}
+
+@fragment
+fn fs_gbuffer_debug(@builtin(position) frag: vec4<f32>) -> FsOut {
+    let coord = vec2<u32>(frag.xy);
+    let index = coord.x + coord.y * u32(camera.resolution.x);
+    let cell = gbuffer[index];
+    let packed = bitcast<u32>(cell.p.w);
+    if (((packed >> 30u) & 1u) == 0u) {
+        return FsOut(vec4<f32>(0.0, 0.0, 0.12, 1.0), vec4<u32>(0u));
+    }
+    if (((packed >> 31u) & 1u) != 0u) {
+        return FsOut(vec4<f32>(1.0, 1.0, 1.0, 1.0), vec4<u32>(0u));
+    }
+    let page = packed & 0xFFu;
+    if (page == 0xFEu) {
+        return FsOut(vec4<f32>(0.0, 1.0, 1.0, 1.0), vec4<u32>(0u));
+    }
+    let dist = length(cell.p.xyz - camera.position_time.xyz);
+    if (page == 0xFFu) {
+        return FsOut(vec4<f32>(dist / 20.0, 0.0, 0.0, 1.0), vec4<u32>(0u));
+    }
+    return FsOut(vec4<f32>(dist / 20.0, f32(page) / 16.0, 0.0, 1.0), vec4<u32>(0u));
+}
+
+fn capture_normal(n: vec3<f32>) -> vec3<f32> {
+    return n / sqrt(max(dot(n, n), 1.0e-24));
 }
 
 @fragment
@@ -4066,6 +4256,24 @@ fn fs_deferred(@builtin(position) frag: vec4<f32>) -> FsOut {
         return shade_hit(ro, dir, sphere_hit);
     }
     let page = packed & 0xFFu;
+    if (page == 0xFEu) {
+        var capsule_hit = empty_hit(1.0e4);
+        capsule_hit.valid = true;
+        capsule_hit.kind = 6u;
+        capsule_hit.p = cell.p.xyz;
+        capsule_hit.n = cell.n.xyz;
+        if (dot(dir, capsule_hit.n) > 0.0) {
+            capsule_hit.n = -capsule_hit.n;
+        }
+        capsule_hit.t = length(capsule_hit.p - ro);
+        capsule_hit.color = cell.albedo.xyz;
+        capsule_hit.emission = cell.albedo.w;
+        capsule_hit.base = 0u;
+        capsule_hit.page = 0xFFFFFFFFu;
+        capsule_hit.tex = 0xFFFFFFFFu;
+        capsule_hit.synth = 0xFFFFFFFFu;
+        return shade_hit(ro, dir, capsule_hit);
+    }
     let material = (packed >> 8u) & 0xFFFu;
     let is_synth = (packed >> 20u) & 1u;
     let glass = (packed >> 21u) & 1u;
@@ -4073,7 +4281,14 @@ fn fs_deferred(@builtin(position) frag: vec4<f32>) -> FsOut {
     var hit = empty_hit(1.0e4);
     hit.valid = true;
     hit.p = cell.p.xyz;
-    hit.n = cell.n.xyz;
+    // The captured varying is an unnormalized interpolated corner normal; the
+    // trace normalizes its blended normal, so the decode must too.
+    let captured = cell.n.xyz;
+    hit.n = select(
+        capture_normal(captured),
+        vec3<f32>(0.0, 1.0, 0.0),
+        dot(captured, captured) <= 1.0e-12,
+    );
     if (dot(dir, hit.n) > 0.0) {
         hit.n = -hit.n;
     }
@@ -4140,7 +4355,7 @@ fn vs_sphere_gbuffer(@builtin(vertex_index) index: u32) -> SphereVaryings {
         vec4<f32>(
             view.x / (camera.forward_tan.w * camera.right_aspect.w),
             view.y / camera.forward_tan.w,
-            (far + near) / (far - near) * view.z - 2.0 * far * near / (far - near),
+            0.0,
             view.z,
         ),
         sphere_index,
@@ -4149,7 +4364,6 @@ fn vs_sphere_gbuffer(@builtin(vertex_index) index: u32) -> SphereVaryings {
 
 struct SphereOut {
     @location(0) color: vec4<f32>,
-    @builtin(frag_depth) depth: f32,
 }
 
 @fragment
@@ -4165,7 +4379,7 @@ fn fs_sphere_gbuffer(in: SphereVaryings) -> SphereOut {
     let sphere = spheres[in.sphere_index];
     let t = sphere_entry(ro, dir, 1.0e4, sphere);
     if (t <= 0.0) {
-        return SphereOut(vec4<f32>(0.0), 1.0);
+        return SphereOut(vec4<f32>(0.0));
     }
     let p = ro + dir * t;
     var n = sphere_normal(p, sphere);
@@ -4174,6 +4388,9 @@ fn fs_sphere_gbuffer(in: SphereVaryings) -> SphereOut {
     }
     let packed = 0xFFu | (0xFFFu << 8u) | (1u << 30u) | (1u << 31u);
     let coord = vec2<u32>(in.clip.xy);
+    if (!visibility_owns(coord, window_depth(p))) {
+        return SphereOut(vec4<f32>(0.0));
+    }
     let index = coord.x + coord.y * u32(camera.resolution.x);
     gbuffer[index] = GBufferPixel(
         vec4<f32>(p, bitcast<f32>(packed)),
@@ -4181,10 +4398,5 @@ fn fs_sphere_gbuffer(in: SphereVaryings) -> SphereOut {
         sphere.albedo_emission,
         vec4<f32>(0.0),
     );
-    let rel = p - camera.position_time.xyz;
-    let view_z = dot(rel, camera.forward_tan.xyz);
-    let near = 0.05;
-    let far = 100.0;
-    let clip_z = (far + near) / (far - near) * view_z - 2.0 * far * near / (far - near);
-    return SphereOut(vec4<f32>(0.0), (clip_z / view_z + 1.0) * 0.5);
+    return SphereOut(vec4<f32>(0.0));
 }
