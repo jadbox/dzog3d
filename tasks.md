@@ -214,16 +214,21 @@ partition is measured.
    **3.18–3.70 ms**. A bounding-volume claim was also tried and reached only
    0.047 % at 16.6 ms; it is structurally rejected (it puts a phantom volume
    into the one visibility support).
-   **Adoption attempt (measured, reverted).** With the engine default flipped to
-   deferred, the product gates fail: `--fixture` reports **repeat parity 8 px /
-   8 chroma** — two identical renders differ — and a **7 px** base-image
-   mismatch against the stored baseline. So the deferred path is
-   **nondeterministic at ~8 px**, which is the storage-write race the
-   depth-equality admission cannot remove (fragment storage effects are not
-   depth-gated). Reverted; product stays merged, fixture parity 0 px. The
-   structural fix is Neon's: write the cell to **MRT colour attachments** and
-   admit pass two with hardware `depth_compare: Equal` (plus a section stencil
-   bit), so the hardware, not an epsilon, decides the single writer.
+   **Adoption attempt 1 (measured, reverted).** With the storage-buffer cell and
+   the epsilon admission, the product gates fail: `--fixture` reports **repeat
+   parity 8 px / 8 chroma** — two identical renders differ — because fragment
+   storage effects are not depth-gated, so the admission cannot remove the race.
+   **Adoption attempt 2 — MRT cells + hardware `Equal` (landed).** The cell is
+   now **four RGBA32Float colour attachments** (`p`, `n`, `albedo`, `uv`) with
+   the prepass depth attached `Load`/`Equal`/no-write, so the hardware picks the
+   single writer: no epsilon, no storage buffer, no race. The dead capsule and
+   sphere *cell* pipelines are gone (implicit sections are depth-only; their
+   pixels keep the cleared cell and take the trace). Results:
+   `--e1` **deferred 15.56–15.89 ms** vs merged 24.66–25.33; deferred-vs-merged
+   **83 px >12/255** (0.0040 %, max 52); `--fixture` **parity 0 px, base 0 px,
+   repeat parity 0**, p95 6.92 ms (720p) against a re-baselined 7.68 ms (drift
+   0.56 < 3.0); `--bot` **prov mismatch 0**; E2 shadow **3.40–3.46 ms**.
+   **The product default is now the deferred path.**
 10. **Sustained fire — stability met, timing open.** Per-piece validity, stable
    slots and content-addressed generation landed. This pass added **slot
    reclamation** (identities that leave the frame return their range to a free
@@ -234,9 +239,13 @@ partition is measured.
    not run at all. Gate measured with `STRESS_HD=1 --stress 1|2|4|8` at
    1920×1080 and asserted in the harness (no monotonic p95 growth):
    4 shots 25.80/26.62/25.91, 8 shots 26.22/27.05/25.81/26.23/25.87/25.80/25.99
-   — **no monotonic growth**; cloth 3845→3794 intact, 65 failed links, 3→4
-   pieces. The **≤16.7 ms** half is **open** (26–27 ms) and is the same
-   base-shade wall as E1, not a sustained-fire defect.
+   with the merged product — **no monotonic growth**; cloth 3845→3794 intact,
+   65 failed links, 3→4 pieces. With the deferred product now adopted the same
+   runs measure **4 shots 17.86/17.31/17.63** and **8 shots
+   17.61/16.98/17.59/16.46/17.06/17.23/17.01**, still no growth: the timing half
+   moved from 26–27 ms to **17.6 ms worst**, i.e. **0.9 ms over** the ≤16.7 gate
+   rather than 10 ms over. The remaining deficit is the base shade, not the
+   sustained-fire path.
 
 ## Correctness hygiene — form bug, F0, and the remaining folds
 

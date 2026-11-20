@@ -4020,8 +4020,9 @@ fn vs_observed_gbuffer(@builtin(vertex_index) index: u32) -> ObservedVaryings {
     );
 }
 
-// One 64-byte G-buffer cell per pixel. The packed `p.w` word carries the page,
-// material/synth index, glass flag, quantized thin thickness, and valid bit.
+// One 64-byte G-buffer cell per pixel, carried by four colour attachments. The
+// prepass depth and the hardware Equal test pick the single writer, so there is
+// no admission epsilon and no storage-write race.
 struct GBufferPixel {
     p: vec4<f32>,
     n: vec4<f32>,
@@ -4029,17 +4030,26 @@ struct GBufferPixel {
     uv: vec4<f32>,
 };
 
-@group(2) @binding(0) var<storage, read_write> gbuffer: array<GBufferPixel>;
-/// The visibility prepass writes one depth support; pass two admits exactly the
-/// fragment that owns each pixel. Storage effects are not depth-gated, so the
-/// equality test is the arbiter, not the pipeline state.
-@group(2) @binding(1) var visibility_depth: texture_depth_2d;
+struct GBufferOut {
+    @location(0) p: vec4<f32>,
+    @location(1) n: vec4<f32>,
+    @location(2) albedo: vec4<f32>,
+    @location(3) uv: vec4<f32>,
+};
 
-fn visibility_owns(coord: vec2<u32>, depth: f32) -> bool {
-    // The prepass and the shade entry point are separate compilations, so the
-    // tolerance must exceed their one-ulp difference and stay below the tie
-    // bias that a more specific section carries.
-    return abs(textureLoad(visibility_depth, vec2<i32>(coord), 0) - depth) < 1.0e-5;
+@group(2) @binding(0) var cell_p: texture_2d<f32>;
+@group(2) @binding(1) var cell_n: texture_2d<f32>;
+@group(2) @binding(2) var cell_albedo: texture_2d<f32>;
+@group(2) @binding(3) var cell_uv: texture_2d<f32>;
+
+fn read_cell(coord: vec2<u32>) -> GBufferPixel {
+    let at = vec2<i32>(coord);
+    return GBufferPixel(
+        textureLoad(cell_p, at, 0),
+        textureLoad(cell_n, at, 0),
+        textureLoad(cell_albedo, at, 0),
+        textureLoad(cell_uv, at, 0),
+    );
 }
 
 /// An exact tie belongs to the section drawn first, which is the observed shell.
@@ -4066,7 +4076,7 @@ fn capture_normal(n: vec3<f32>) -> vec3<f32> {
 }
 
 @fragment
-fn fs_gbuffer(in: ObservedVaryings) -> @location(0) vec4<f32> {
+fn fs_gbuffer(in: ObservedVaryings) -> GBufferOut {
     var page = 0xFFu;
     if (in.p2w >= 0.0) {
         page = min(u32(in.p2w), 0xFFu);
@@ -4088,18 +4098,12 @@ fn fs_gbuffer(in: ObservedVaryings) -> @location(0) vec4<f32> {
         | (glass << 21u)
         | (thin_q << 22u)
         | (1u << 30u);
-    let coord = vec2<u32>(in.clip.xy);
-    if (!visibility_owns(coord, in.clip.z)) {
-        return vec4<f32>(0.0);
-    }
-    let index = coord.x + coord.y * u32(camera.resolution.x);
-    gbuffer[index] = GBufferPixel(
+    return GBufferOut(
         vec4<f32>(in.world, bitcast<f32>(packed)),
         vec4<f32>(in.normal, in.water),
         in.albedo,
         in.lm_tex,
     );
-    return vec4<f32>(0.0);
 }
 
 struct CapsuleVaryings {
@@ -4147,37 +4151,6 @@ fn vs_capsule_gbuffer(@builtin(vertex_index) index: u32) -> CapsuleVaryings {
 }
 
 @fragment
-fn fs_capsule_gbuffer(in: CapsuleVaryings) -> @location(0) vec4<f32> {
-    let res = camera.resolution.xy;
-    let ndc = vec2<f32>(in.clip.x / res.x * 2.0 - 1.0, 1.0 - in.clip.y / res.y * 2.0);
-    let dir = normalize(
-        camera.forward_tan.xyz
-            + camera.right_aspect.xyz * (ndc.x * camera.right_aspect.w * camera.forward_tan.w)
-            + camera.up_pad.xyz * (ndc.y * camera.forward_tan.w),
-    );
-    let ro = camera.position_time.xyz;
-    let hit = implicit_capsule_hit(ro, dir, 1.0e4, capsules[in.capsule_index]);
-    if (!hit.valid) {
-        return vec4<f32>(0.0);
-    }
-    let coord = vec2<u32>(in.clip.xy);
-    if (!visibility_owns(coord, window_depth(hit.p))) {
-        return vec4<f32>(0.0);
-    }
-    let index = coord.x + coord.y * u32(camera.resolution.x);
-    // 0xFE names the opaque implicit capsule section; it carries no page or
-    // material index, only the boundary colour and emission.
-    let packed = 0xFEu | (0xFFFu << 8u) | (1u << 30u);
-    gbuffer[index] = GBufferPixel(
-        vec4<f32>(hit.p, bitcast<f32>(packed)),
-        vec4<f32>(hit.n, 0.0),
-        vec4<f32>(hit.color, hit.emission),
-        vec4<f32>(f32(in.capsule_index), hit.t, 0.0, 0.0),
-    );
-    return vec4<f32>(0.0);
-}
-
-@fragment
 fn fs_capsule_depth(in: CapsuleVaryings) -> @builtin(frag_depth) f32 {
     let res = camera.resolution.xy;
     let ndc = vec2<f32>(in.clip.x / res.x * 2.0 - 1.0, 1.0 - in.clip.y / res.y * 2.0);
@@ -4212,8 +4185,7 @@ fn fs_sphere_depth(in: SphereVaryings) -> @builtin(frag_depth) f32 {
 @fragment
 fn fs_gbuffer_debug(@builtin(position) frag: vec4<f32>) -> FsOut {
     let coord = vec2<u32>(frag.xy);
-    let index = coord.x + coord.y * u32(camera.resolution.x);
-    let cell = gbuffer[index];
+    let cell = read_cell(coord);
     let packed = bitcast<u32>(cell.p.w);
     if (((packed >> 30u) & 1u) == 0u) {
         return FsOut(vec4<f32>(0.0, 0.0, 0.12, 1.0), vec4<u32>(0u));
@@ -4235,8 +4207,7 @@ fn fs_deferred(@builtin(position) frag: vec4<f32>) -> FsOut {
     );
     let ro = camera.position_time.xyz;
     let coord = vec2<u32>(frag.xy);
-    let index = coord.x + coord.y * u32(camera.resolution.x);
-    let cell = gbuffer[index];
+    let cell = read_cell(coord);
     let packed = bitcast<u32>(cell.p.w);
     let valid = (packed >> 30u) & 1u;
     if (valid == 0u) {
@@ -4353,41 +4324,7 @@ fn vs_sphere_gbuffer(@builtin(vertex_index) index: u32) -> SphereVaryings {
     );
 }
 
-struct SphereOut {
-    @location(0) color: vec4<f32>,
-}
+
 
 @fragment
-fn fs_sphere_gbuffer(in: SphereVaryings) -> SphereOut {
-    let res = camera.resolution.xy;
-    let ndc = vec2<f32>(in.clip.x / res.x * 2.0 - 1.0, 1.0 - in.clip.y / res.y * 2.0);
-    let dir = normalize(
-        camera.forward_tan.xyz
-            + camera.right_aspect.xyz * (ndc.x * camera.right_aspect.w * camera.forward_tan.w)
-            + camera.up_pad.xyz * (ndc.y * camera.forward_tan.w),
-    );
-    let ro = camera.position_time.xyz;
-    let sphere = spheres[in.sphere_index];
-    let t = sphere_entry(ro, dir, 1.0e4, sphere);
-    if (t <= 0.0) {
-        return SphereOut(vec4<f32>(0.0));
-    }
-    let p = ro + dir * t;
-    var n = sphere_normal(p, sphere);
-    if (dot(dir, n) > 0.0) {
-        n = -n;
-    }
-    let packed = 0xFFu | (0xFFFu << 8u) | (1u << 30u) | (1u << 31u);
-    let coord = vec2<u32>(in.clip.xy);
-    if (!visibility_owns(coord, window_depth(p))) {
-        return SphereOut(vec4<f32>(0.0));
-    }
-    let index = coord.x + coord.y * u32(camera.resolution.x);
-    gbuffer[index] = GBufferPixel(
-        vec4<f32>(p, bitcast<f32>(packed)),
-        vec4<f32>(n, f32(in.sphere_index) + 1.0),
-        sphere.albedo_emission,
-        vec4<f32>(0.0),
-    );
-    return SphereOut(vec4<f32>(0.0));
-}
+

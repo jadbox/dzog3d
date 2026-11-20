@@ -2505,8 +2505,14 @@ was one closest-hit BVH shadow ray per pixel**. Passing the `Hit` to
 `observed_intersect` by pointer instead of by value removed ~0.8 ms from the
 merged frame, and shrinking the traversal stack from 64 to its bounded 32
 removed another 3.5 ms (it had spilled to local memory), both bit-identical.
-The merged frame is **25.3 ms**, the deferred path **15.9 ms** — under the
-≤16.7 gate — and the E2 shadow delta **3.30 ms** — under its ≤4 gate. Making
+The product path is now the deferred one: the cell is **four colour
+attachments** admitted by the hardware depth `Equal` test, which removed the
+storage-write race that made the earlier storage-buffer version nondeterministic
+(fixture repeat parity 8 px). Product **15.56–15.89 ms** at 1080p, merged
+reference 24.66–25.33, image difference **83 px >12/255 (0.0040 %)**, fixture
+parity **0 px** and repeat parity **0**, `prov mismatch 0`, E2 shadow
+**3.40–3.46 ms**. Sustained fire at 1080p is **17.6 ms worst** (8 shots, no
+growth) against the ≤16.7 gate. Making
 synth-material cells take the one trace makes the deferred frame bit-exact
 (0.000 %) but that is trivially the merged expression, and it costs the whole
 win (25.8 ms). Two causes were ruled out: dropping the dynamic triangle range
