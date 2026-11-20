@@ -191,6 +191,7 @@ fn main() -> Result<(), String> {
             .collect()
     };
     let mut scene = RoomScene {
+        residual: None,
         observed: None,
         camera: RoomCamera {
             position: start,

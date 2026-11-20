@@ -56,6 +56,7 @@ fn cpu_mask() -> Vec<u32> {
 
 fn scene() -> RoomScene {
     RoomScene {
+        residual: None,
         observed: None,
         camera: RoomCamera {
             position: [0.0, 3.0, 7.0],

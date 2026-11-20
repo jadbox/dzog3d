@@ -29,6 +29,7 @@ fn main() -> Result<(), String> {
     let retained = observed.clone();
 
     let scene = RoomScene {
+        residual: None,
         observed: Some(observed),
         camera: RoomCamera {
             position: camera,

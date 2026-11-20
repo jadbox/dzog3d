@@ -79,6 +79,7 @@ fn main() -> Result<(), String> {
         room: 0,
     });
     let scene = RoomScene {
+        residual: None,
         observed: Some(observed),
         camera: RoomCamera {
             position: start,

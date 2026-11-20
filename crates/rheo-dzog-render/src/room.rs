@@ -1757,6 +1757,9 @@ impl PageSnapshot {
 #[derive(Clone, Debug, PartialEq)]
 pub struct RoomScene {
     pub camera: RoomCamera,
+    /// Per-pixel residual legibility: the channel field sampled at the shaded
+    /// point. One support, many channels; `None` costs nothing.
+    pub residual: Option<ResidualProjection>,
     pub room_min: [f32; 3],
     pub room_max: [f32; 3],
     pub lights: Vec<RoomLight>,
@@ -1790,6 +1793,27 @@ pub struct RoomScene {
     /// Optional observed triangle/BVH geometry. When present the primary and
     /// shadow queries use it instead of the synthetic room/panel registry.
     pub observed: Option<ObservedGeometry>,
+}
+
+/// A channel field projected for the shader: two residuals (heat, wetness) on
+/// one support, plus the appearance laws that turn them into tint and emission.
+/// The values are `[0, 1]` per cell and `dims` is the field's own grid, so the
+/// shader samples the same field the CPU stepped.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ResidualProjection {
+    pub dims: [usize; 3],
+    pub min: [f32; 3],
+    pub max: [f32; 3],
+    /// `dims.x * dims.y * dims.z` pairs of `(heat, wetness)`.
+    pub values: Vec<[f32; 2]>,
+    pub heat_emission: [f32; 3],
+    pub heat_floor: f32,
+    pub heat_tint: [f32; 3],
+    pub heat_gain: f32,
+    pub wet_emission: [f32; 3],
+    pub wet_floor: f32,
+    pub wet_tint: [f32; 3],
+    pub wet_gain: f32,
 }
 
 /// One observed triangle in the GPU layout. Lightmap coordinates are in the
@@ -3454,6 +3478,7 @@ impl RoomScene {
     /// lightmaps, and BVH are validated once per observed generation.
     pub fn validate_without_observed(&self) -> Result<(), String> {
         let clone = RoomScene {
+            residual: None,
             observed: None,
             ..self.clone()
         };
@@ -3533,6 +3558,10 @@ pub struct RoomRenderer {
     gbuffer_bind: Option<wgpu::BindGroup>,
     debug_gbuffer: bool,
     gbuffer_views: Vec<wgpu::TextureView>,
+    /// Per-pixel residual legibility: two channels on the one support.
+    residual_tex: wgpu::Texture,
+    residual_params: wgpu::Buffer,
+    residual_hash: u64,
     gbuffer_depth_view: Option<wgpu::TextureView>,
     gbuffer_size: (u32, u32),
     base_only: bool,
@@ -4091,6 +4120,26 @@ impl RoomRenderer {
                     },
                     count: None,
                 },
+                // Per-pixel residual legibility: the channel field on the one
+                // support, and the appearance law as data.
+                wgpu::BindGroupLayoutEntry {
+                    binding: 47,
+                    visibility: wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D3,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                entry(
+                    48,
+                    wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                ),
             ],
         });
         let extra_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -5700,10 +5749,40 @@ impl RoomRenderer {
             mipmap_filter: wgpu::MipmapFilterMode::Nearest,
             ..Default::default()
         });
+        let residual_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("dzog room residual channels"),
+            size: wgpu::Extent3d {
+                width: gi_dims[0] as u32,
+                height: gi_dims[1] as u32,
+                depth_or_array_layers: gi_dims[2] as u32,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D3,
+            // Two channels on the one support: heat in r, wetness in g.
+            format: wgpu::TextureFormat::Rg8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let residual_view = residual_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let residual_params = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("dzog room residual params"),
+            size: 112,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("dzog room bind"),
             layout: &layout,
             entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 47,
+                    resource: wgpu::BindingResource::TextureView(&residual_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 48,
+                    resource: residual_params.as_entire_binding(),
+                },
                 wgpu::BindGroupEntry {
                     binding: 0,
                     resource: camera.as_entire_binding(),
@@ -6312,6 +6391,9 @@ impl RoomRenderer {
             gbuffer_bind: None,
             debug_gbuffer: false,
             gbuffer_views: Vec::new(),
+            residual_tex,
+            residual_params,
+            residual_hash: 0,
             gbuffer_depth_view: None,
             gbuffer_size: (0, 0),
             base_only: false,
@@ -6500,6 +6582,7 @@ impl RoomRenderer {
             format,
         };
         let default_scene = RoomScene {
+            residual: None,
             observed: None,
             camera: RoomCamera {
                 position: [0.0, 1.7, 2.0],
@@ -7220,6 +7303,92 @@ impl RoomRenderer {
             self.dynamic_mesh_generation = 0;
             self.dynamic_mesh_provenance = SectionProvenance::Stale;
         }
+        // Per-pixel residual legibility: upload the channel field once per
+        // change, and the appearance law as uniforms.
+        let mut params = [0.0f32; 28];
+        if let Some(projection) = &scene.residual {
+            let same_dims = projection.dims == [self.gi_dims[0], self.gi_dims[1], self.gi_dims[2]]
+                && projection.values.len()
+                    == projection.dims[0] * projection.dims[1] * projection.dims[2];
+            if same_dims {
+                let hash = {
+                    use std::hash::{Hash, Hasher};
+                    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                    projection.values.len().hash(&mut hasher);
+                    for [heat, wet] in &projection.values {
+                        heat.to_bits().hash(&mut hasher);
+                        wet.to_bits().hash(&mut hasher);
+                    }
+                    projection.heat_gain.to_bits().hash(&mut hasher);
+                    projection.wet_gain.to_bits().hash(&mut hasher);
+                    hasher.finish()
+                };
+                if hash != self.residual_hash {
+                    let mut bytes = Vec::with_capacity(projection.values.len() * 2);
+                    for [heat, wet] in &projection.values {
+                        bytes.push((heat.clamp(0.0, 1.0) * 255.0).round() as u8);
+                        bytes.push((wet.clamp(0.0, 1.0) * 255.0).round() as u8);
+                    }
+                    queue.write_texture(
+                        wgpu::TexelCopyTextureInfo {
+                            texture: &self.residual_tex,
+                            mip_level: 0,
+                            origin: wgpu::Origin3d::ZERO,
+                            aspect: wgpu::TextureAspect::All,
+                        },
+                        &bytes,
+                        wgpu::TexelCopyBufferLayout {
+                            offset: 0,
+                            bytes_per_row: Some(projection.dims[0] as u32 * 2),
+                            rows_per_image: Some(projection.dims[1] as u32),
+                        },
+                        wgpu::Extent3d {
+                            width: projection.dims[0] as u32,
+                            height: projection.dims[1] as u32,
+                            depth_or_array_layers: projection.dims[2] as u32,
+                        },
+                    );
+                    self.residual_hash = hash;
+                }
+                params[0..4].copy_from_slice(&[projection.min[0], projection.min[1], projection.min[2], 0.0]);
+                params[4..8].copy_from_slice(&[projection.max[0], projection.max[1], projection.max[2], 0.0]);
+                params[8..12].copy_from_slice(&[
+                    projection.dims[0] as f32,
+                    projection.dims[1] as f32,
+                    projection.dims[2] as f32,
+                    1.0,
+                ]);
+                params[12..16].copy_from_slice(&[
+                    projection.heat_emission[0],
+                    projection.heat_emission[1],
+                    projection.heat_emission[2],
+                    projection.heat_floor,
+                ]);
+                params[16..20].copy_from_slice(&[
+                    projection.heat_tint[0],
+                    projection.heat_tint[1],
+                    projection.heat_tint[2],
+                    projection.heat_gain,
+                ]);
+                params[20..24].copy_from_slice(&[
+                    projection.wet_emission[0],
+                    projection.wet_emission[1],
+                    projection.wet_emission[2],
+                    projection.wet_floor,
+                ]);
+                params[24..28].copy_from_slice(&[
+                    projection.wet_tint[0],
+                    projection.wet_tint[1],
+                    projection.wet_tint[2],
+                    projection.wet_gain,
+                ]);
+            }
+        }
+        queue.write_buffer(
+            &self.residual_params,
+            0,
+            bytemuck::cast_slice(&params),
+        );
         let mut active_lights: Vec<RoomLight> = match frame {
             Some(frame) if frame.lights_active => frame.lights.clone(),
             _ => scene.lights[..scene.lights.len().min(MAX_LIGHTS)].to_vec(),
@@ -10729,6 +10898,7 @@ mod tests {
 
     fn valid_scene() -> RoomScene {
         RoomScene {
+            residual: None,
             observed: None,
             camera: RoomCamera {
                 position: [8.0, 6.0, 7.0],
@@ -12053,6 +12223,7 @@ mod shadow_slot_tests {
         }))
         .expect("device");
         let mut scene = RoomScene {
+            residual: None,
             observed: None,
             camera: RoomCamera {
                 position: [8.0, 6.0, 7.0],

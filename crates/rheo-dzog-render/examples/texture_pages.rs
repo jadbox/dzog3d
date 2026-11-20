@@ -199,6 +199,7 @@ fn main() -> Result<(), String> {
         let observed = adapter.observed_geometry_pages(&frame);
         let observed_triangles = observed.triangles.len();
         let scene = RoomScene {
+            residual: None,
             observed: Some(observed),
             camera: RoomCamera {
                 position: camera,

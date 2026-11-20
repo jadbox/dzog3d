@@ -95,6 +95,7 @@ fn main() -> Result<(), String> {
         })
         .collect();
     let scene = RoomScene {
+        residual: None,
         observed: Some(observed),
         camera: RoomCamera {
             position: camera,

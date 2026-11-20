@@ -127,6 +127,7 @@ fn scene(charts: Vec<FieldChart>) -> RoomScene {
         rheo_dzog_render::room::Capsule::new([1.2, 0.8, 1.4], [1.2, 2.2, 1.4], 0.03, [0.18, 0.19, 0.21], 0.0),
     ];
     RoomScene {
+        residual: None,
         observed: None,
         camera: RoomCamera {
             position: [0.0, 1.6, -3.5],

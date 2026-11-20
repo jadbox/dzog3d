@@ -66,6 +66,7 @@ fn scene(mesh: bool) -> RoomScene {
         Vec::new()
     };
     RoomScene {
+        residual: None,
         observed: None,
         camera: RoomCamera {
             position: [0.0, 2.0, -1.8],

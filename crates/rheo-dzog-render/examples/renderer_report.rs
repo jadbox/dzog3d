@@ -39,6 +39,7 @@ fn headless_device() -> Result<(wgpu::Device, wgpu::Queue), String> {
 
 fn scene() -> RoomScene {
     RoomScene {
+        residual: None,
         observed: None,
         camera: RoomCamera {
             position: [4.0, 3.0, 2.0],

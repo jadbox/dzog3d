@@ -140,6 +140,7 @@ fn main() -> Result<(), String> {
         room: 0,
     });
     let scene = RoomScene {
+        residual: None,
         observed: Some(observed),
         camera: RoomCamera {
             position: camera,
@@ -228,6 +229,7 @@ fn main() -> Result<(), String> {
     }
 
     let direct_scene = RoomScene {
+        residual: None,
         options: RoomOptions {
             gi_threshold: 1.0,
             ..scene.options.clone()
@@ -349,6 +351,7 @@ fn main() -> Result<(), String> {
     };
 
     let bounce_scene = RoomScene {
+        residual: None,
         options: RoomOptions {
             gi_threshold: std::env::var("BOUNCE_BOUNCES")
                 .ok()
@@ -550,6 +553,7 @@ fn main() -> Result<(), String> {
         let rebased_frame = adapter.prepare(camera);
         let rebased_observed = adapter.observed_geometry_pages(&rebased_frame);
         let rebased_scene = RoomScene {
+            residual: None,
             observed: Some(rebased_observed),
             ..scene.clone()
         };

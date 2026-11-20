@@ -22,6 +22,7 @@ const SIZE: f32 = 2.0;
 
 fn authored() -> RoomScene {
     RoomScene {
+        residual: None,
         observed: None,
         camera: RoomCamera {
             position: [0.0, 1.0, -5.0],

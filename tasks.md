@@ -584,7 +584,17 @@ mechanism is cheap, the content is not.
    where heat spread **0.0061**; wetness total 0.6101; step p95 0.222 ms for
    three channels (0.106 ms for one). `channels_do_not_mix` and
    `no_channel_can_grow` cover the pair on one clock.
-   Still open in F2.3: `stress` feeding F3, and per-pixel wetness legibility.
+   **Per-pixel legibility landed.** The residual is uploaded as an `Rg8Unorm` 3D
+   texture (heat in `r`, wetness in `g`) on the renderer's own support, plus a
+   uniform carrying the appearance laws; `residual_appearance(p)` samples at the
+   shaded hit point and applies `base = base·tint + emission` after the surface
+   split, so every path (observed, glass, metal, terrain) is covered by one
+   relation. The law is uniforms, not a branch: heat and wetness differ only in
+   `emission/tint/floor/gain`. Gate `demo3d --legible` at **1920×1080**: a
+   heat/wetness A/B of **2331 px** (>12/255), chroma 0.09, peak **191**, render
+   14.48 ms (`out/demo3d_legible.png`) — the patch is smooth and round, not the
+   blocky per-triangle bake.
+   Still open in F2.3: `stress` feeding F3.
 4. **F4.1 — living transitions — transitions landed; light/shafts open.**
    `rheo_dzog::transition` is the transition set over the three residuals:
    `is_burning` is the F2.3 `IgnitionLaw` applied to a cell (the predicate *is*

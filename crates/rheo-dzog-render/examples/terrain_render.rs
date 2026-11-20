@@ -43,6 +43,7 @@ fn main() -> Result<(), String> {
         haze: 0.00005,
     };
     let scene = RoomScene {
+        residual: None,
         observed: Some(observed),
         camera: RoomCamera {
             position: start,

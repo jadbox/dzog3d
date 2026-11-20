@@ -1918,6 +1918,7 @@ impl Scene {
         // The pendant bulb hangs from the ceiling on its cord, not in mid-air.
         capsules.push(Capsule::new([0.0, 5.0, 11.5], [0.0, 4.71, 11.5], 0.012, [0.05, 0.05, 0.05], 0.0));
         RoomScene {
+            residual: None,
             observed: None,
             camera: self.camera,
             room_min: ROOM_MIN,

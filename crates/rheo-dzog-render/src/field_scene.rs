@@ -1375,6 +1375,7 @@ mod tests {
 
     fn scene() -> RoomScene {
         RoomScene {
+            residual: None,
             observed: None,
             camera: RoomCamera {
                 position: [4.0, 3.0, 2.0],

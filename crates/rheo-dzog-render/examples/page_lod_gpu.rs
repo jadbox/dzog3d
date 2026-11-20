@@ -135,6 +135,7 @@ fn render(
     camera: [f32; 3],
 ) -> Result<Vec<u8>, String> {
     let scene = RoomScene {
+        residual: None,
         observed: Some(observed),
         camera: RoomCamera {
             position: camera,

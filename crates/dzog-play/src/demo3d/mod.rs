@@ -265,6 +265,15 @@ pub fn main() -> ExitCode {
             }
         };
     }
+    if args.iter().any(|arg| arg == "--legible") {
+        return match run_legible() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d legible: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
     if args.iter().any(|arg| arg == "--burn") {
         return match run_burn() {
             Ok(()) => ExitCode::SUCCESS,
@@ -3302,6 +3311,112 @@ fn run_gust() -> Result<(), String> {
 
 /// Fire A/B: an emissive brazier, its warm medium (fuel/density) and an
 /// upward flow. Off is the same camera without the fire relations.
+/// Per-pixel residual legibility: the channel field sampled at the shaded hit
+/// point instead of a per-triangle bake. Gate: a heat/wetness A/B at 1080p.
+fn run_legible() -> Result<(), String> {
+    use rheo_dzog::heat::{Channel, ChannelField, ChannelLaws};
+    let mut scene = Scene::new()?;
+    let (room, frame) = scene.prepare_room()?;
+    let dims = GI_DIMS;
+    let min = room.room_min;
+    let max = room.room_max;
+    let cell = ((max[0] - min[0]) / dims[0] as f32
+        + (max[1] - min[1]) / dims[1] as f32
+        + (max[2] - min[2]) / dims[2] as f32)
+        / 3.0;
+    let mut field = ChannelField::new(dims, min, cell)?;
+    let laws = ChannelLaws::default();
+    let hot = [dims[0] / 2, 0, dims[2] / 2];
+    let wet = [dims[0] / 2 + 3, 0, dims[2] / 2];
+    field.set(Channel::Heat, hot, 1.0);
+    field.set(Channel::Wetness, wet, 0.9);
+    for _ in 0..120 {
+        field.step(1.0 / 60.0, laws);
+    }
+    let mut values = Vec::with_capacity(dims[0] * dims[1] * dims[2]);
+    for z in 0..dims[2] {
+        for y in 0..dims[1] {
+            for x in 0..dims[0] {
+                values.push([
+                    field.get(Channel::Heat, [x, y, z]),
+                    field.get(Channel::Wetness, [x, y, z]),
+                ]);
+            }
+        }
+    }
+    let projection = |gain: f32| rheo_dzog_render::room::ResidualProjection {
+        dims,
+        min,
+        max,
+        values: values.clone(),
+        heat_emission: [3.0, 1.0, 0.3],
+        heat_floor: 0.03,
+        heat_tint: [0.95, 0.9, 0.85],
+        heat_gain: gain,
+        wet_emission: [0.0, 0.0, 0.04],
+        wet_floor: 0.05,
+        wet_tint: [0.72, 0.80, 1.0],
+        wet_gain: gain,
+    };
+    let mut off = room.clone();
+    off.residual = Some(projection(0.0));
+    let mut on = room.clone();
+    on.residual = Some(projection(1.0));
+
+    let (device, queue) = headless_device()?;
+    let (width, height) = (1920u32, 1080u32);
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    renderer.update_with_frame(&queue, &off, &frame.field)?;
+    for _ in 0..8 {
+        render_image(&device, &queue, &mut renderer, &off, width, height)?;
+    }
+    let base = render_image(&device, &queue, &mut renderer, &off, width, height)?;
+    renderer.update_with_frame(&queue, &on, &frame.field)?;
+    for _ in 0..8 {
+        render_image(&device, &queue, &mut renderer, &on, width, height)?;
+    }
+    let started = std::time::Instant::now();
+    let lit = render_image(&device, &queue, &mut renderer, &on, width, height)?;
+    let p95 = started.elapsed().as_secs_f64() * 1000.0;
+    image::save_buffer(
+        "out/demo3d_legible.png",
+        &lit,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("legible png: {error}"))?;
+    let mut changed = 0usize;
+    let mut chroma = 0f64;
+    let mut peak = 0u8;
+    for (a, b) in base.chunks_exact(4).zip(lit.chunks_exact(4)) {
+        let delta = (0..3)
+            .map(|c| (i32::from(a[c]) - i32::from(b[c])).unsigned_abs() as u8)
+            .max()
+            .unwrap_or(0);
+        if delta > 12 {
+            changed += 1;
+        }
+        for c in 0..3 {
+            chroma += f64::from((i32::from(a[c]) - i32::from(b[c])).unsigned_abs());
+        }
+        peak = peak.max(delta);
+    }
+    chroma /= (width as f64) * (height as f64) * 3.0;
+    println!(
+        "demo3d legible: per-pixel residual {}x{}x{} cell {:.3} m, heat/wetness A/B {changed} px chroma {chroma:.2} peak {peak} render {p95:.2} ms {width}x{height} png out/demo3d_legible.png",
+        dims[0], dims[1], dims[2], cell,
+    );
+    Ok(())
+}
+
 /// F4.1's second half: a burning cell becomes an emissive source through the
 /// appearance relation and the existing light path. Gate: a shaft A/B — render
 /// with and without the burn — and the frame's p95.

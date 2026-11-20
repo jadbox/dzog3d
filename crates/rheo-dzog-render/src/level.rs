@@ -2221,6 +2221,7 @@ mod tests {
 
     fn gi_scene(offset: [f32; 3]) -> RoomScene {
         RoomScene {
+            residual: None,
             camera: crate::room::RoomCamera {
                 position: [offset[0], offset[1] + 50.0, offset[2] - 100.0],
                 yaw: 0.0,
@@ -2411,6 +2412,7 @@ mod tests {
             crate::room::Panel::new(min, max, kind, [0.4, 0.3, 0.2], [0.7, 0.1, 0.1], bullseye)
         };
         let scene = crate::room::RoomScene {
+            residual: None,
             observed: None,
             camera: crate::room::RoomCamera {
                 position: [4.0, 3.0, 1.0],
@@ -2507,6 +2509,7 @@ mod tests {
     #[test]
     fn synthetic_sections_project_to_one_observed_complex() {
         let scene = crate::room::RoomScene {
+            residual: None,
             observed: None,
             camera: crate::room::RoomCamera {
                 position: [4.0, 3.0, 1.0],
@@ -2672,6 +2675,7 @@ mod tests {
     #[test]
     fn chart_gi_albedo_is_one_color_relation() {
         let scene = crate::room::RoomScene {
+            residual: None,
             observed: None,
             camera: crate::room::RoomCamera {
                 position: [0.0, 1.6, -2.0],

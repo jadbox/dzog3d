@@ -100,6 +100,7 @@ fn main() -> Result<(), String> {
         + observed.nodes.len() * 48
         + observed.lightmaps.len() * 128 * 128 * 4;
     let scene = RoomScene {
+        residual: None,
         observed: Some(observed),
         camera: RoomCamera {
             position: camera,

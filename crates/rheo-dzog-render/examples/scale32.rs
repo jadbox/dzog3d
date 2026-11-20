@@ -113,6 +113,7 @@ fn scene() -> RoomScene {
         }
     }
     RoomScene {
+        residual: None,
         observed: None,
         camera: RoomCamera {
             position: [0.0, 1.7, -7.4],

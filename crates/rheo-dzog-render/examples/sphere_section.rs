@@ -55,6 +55,7 @@ fn spheres() -> Vec<Sphere> {
 
 fn scene() -> RoomScene {
     RoomScene {
+        residual: None,
         observed: None,
         camera: RoomCamera {
             position: [0.0, 0.0, -5.0],

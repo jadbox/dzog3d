@@ -373,6 +373,7 @@ fn room_scene(game: &Breakout, flash: f32, flash_pos: [f32; 2], trail: &[[f32; 2
         });
     }
     RoomScene {
+        residual: None,
         observed: None,
         camera: RoomCamera {
             position: [WORLD_W / 2.0, WORLD_H / 2.0, 7.0],

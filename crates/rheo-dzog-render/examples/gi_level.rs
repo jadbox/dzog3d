@@ -117,6 +117,7 @@ fn scene() -> RoomScene {
         })
         .collect();
     RoomScene {
+        residual: None,
         observed: None,
         camera: RoomCamera {
             position: [0.0, 1.6, -20.0],

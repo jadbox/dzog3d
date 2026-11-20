@@ -27,6 +27,7 @@ fn main() -> Result<(), String> {
     let frame = adapter.prepare(camera);
     let observed = adapter.observed_geometry(&frame);
     let scene = RoomScene {
+        residual: None,
         observed: Some(observed),
         camera: RoomCamera {
             position: camera,

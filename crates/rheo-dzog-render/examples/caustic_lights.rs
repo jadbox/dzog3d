@@ -157,6 +157,7 @@ fn main() -> Result<(), String> {
         return Err("the water surface produced no caustic chart".into());
     }
     let mut scene = RoomScene {
+        residual: None,
         observed: Some(observed),
         camera: RoomCamera {
             position: camera,

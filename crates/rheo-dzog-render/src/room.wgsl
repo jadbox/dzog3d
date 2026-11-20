@@ -3201,6 +3201,11 @@ fn shade_hit(ro: vec3<f32>, dir: vec3<f32>, hit_in: Hit) -> FsOut {
             field_color = split.field;
         }
     }
+    // The channel field at this hit point, not a per-triangle bake.
+    if (hit.valid) {
+        let terms = residual_appearance(hit.p);
+        base_color = base_color * terms.tint + terms.emission;
+    }
     let max_t = select(0.0, hit.t, hit.valid);
     let gain = clamp(camera.field_params.x, 0.0, 1.0);
     var fog = Atmosphere(vec3<f32>(0.0), 1.0);
@@ -4036,6 +4041,53 @@ struct GBufferOut {
     @location(2) albedo: vec4<f32>,
     @location(3) uv: vec4<f32>,
 };
+
+/// Per-pixel residual legibility. Two channels on the one support, sampled at
+/// the shaded point: the same appearance relation the CPU projection uses, with
+/// the law as uniforms so no channel adds a shading branch.
+struct ResidualParams {
+    min: vec4<f32>,
+    max: vec4<f32>,
+    dims: vec4<f32>,          // xyz dims, w enabled
+    heat_emission: vec4<f32>, // rgb, floor
+    heat_tint: vec4<f32>,     // rgb, gain (the A/B knob)
+    wet_emission: vec4<f32>,  // rgb, floor
+    wet_tint: vec4<f32>,      // rgb, gain
+};
+
+@group(0) @binding(47) var residual_tex: texture_3d<f32>;
+@group(0) @binding(48) var<uniform> residual: ResidualParams;
+
+struct ResidualTerms {
+    tint: vec3<f32>,
+    emission: vec3<f32>,
+};
+
+fn residual_appearance(p: vec3<f32>) -> ResidualTerms {
+    if (residual.dims.w < 0.5) {
+        return ResidualTerms(vec3<f32>(1.0), vec3<f32>(0.0));
+    }
+    let extent = max(residual.max.xyz - residual.min.xyz, vec3<f32>(1.0e-6));
+    let uv = (p - residual.min.xyz) / extent;
+    if (any(uv < vec3<f32>(0.0)) || any(uv > vec3<f32>(1.0))) {
+        return ResidualTerms(vec3<f32>(1.0), vec3<f32>(0.0));
+    }
+    let sample = textureSampleLevel(residual_tex, samp, uv, 0.0).rg;
+    let heat_w = clamp(
+        (sample.r - residual.heat_emission.w) / max(1.0 - residual.heat_emission.w, 1.0e-6),
+        0.0,
+        1.0,
+    ) * clamp(residual.heat_tint.w, 0.0, 1.0);
+    let wet_w = clamp(
+        (sample.g - residual.wet_emission.w) / max(1.0 - residual.wet_emission.w, 1.0e-6),
+        0.0,
+        1.0,
+    ) * clamp(residual.wet_tint.w, 0.0, 1.0);
+    let tint = mix(vec3<f32>(1.0), residual.heat_tint.rgb, heat_w)
+        * mix(vec3<f32>(1.0), residual.wet_tint.rgb, wet_w);
+    let emission = residual.heat_emission.rgb * heat_w + residual.wet_emission.rgb * wet_w;
+    return ResidualTerms(tint, emission);
+}
 
 @group(2) @binding(0) var cell_p: texture_2d<f32>;
 @group(2) @binding(1) var cell_n: texture_2d<f32>;
