@@ -208,9 +208,12 @@ beat the simpler implementation on a measured metric.
    The product complex is **12 272 regions**; the table holds 32 768 regions,
    65 536 planes, 192³ index. `--support` p95 **11.41 ms**; `--debris`
    **10.63 / 9.46 / 9.81 / 10.39 ms**, all gates; stress **15.07 ms**; warm
-   **204–217 ms**; fixture parity 0; bot image diff 0. Still open: the support
-   delta fully derived from the complex (the physics mirror), and
-   portals/optics/scatter unification. The coarse GI field still leaves a
+   **204–217 ms**; fixture parity 0; bot image diff 0. **Physics support mirror (landed):** a brick release no longer clears a sphere in
+   `FieldSupport`; the resident pack is re-projected on the physics grid and
+   exactly the cells the new pack no longer bounds open, while breach apertures
+   are preserved (only Blocked -> open changes). `--support` gates all true
+   (released 1 component, collapse 2.41 m, p95 8.97); `--debris` all true
+   (p95 8.98/9.89/9.59/9.51). Still open: portals/optics/scatter unification. The coarse GI field still leaves a
    **0.083 m stair-step** at the shadow boundary; that is V2.2.
 
 3. **V2.2 — Coarse plane set, corners, and contact AO — gate met (4-plane corner + thin wall).**

@@ -588,9 +588,9 @@ projected and the plane-wedge AO gated by a 2+ plane region. A brick release
 clears the complex and rebuilds the pack only on a real cell removal; the
 physics support delta is mirrored. The product complex is **12 272 regions**
 (32 768/65 536/192³ table); `--support` **11.41 ms**, `--debris`
-**10.63/9.46/9.81/10.39 ms**, stress **15.07 ms**, warm **204–217 ms**. Fully
-deriving the support delta from the complex, and unifying portals/optics/
-scatter, remain V2.1 work.
+**10.63/9.46/9.81/10.39 ms**, stress **15.07 ms**, warm **204–217 ms**. The post-cut physics support is now the same projection: the resident pack is
+re-projected on the physics grid and only Blocked -> open cells change, so
+breach apertures survive. Unifying portals/optics/scatter remains V2.1 work.
 
 **V2.2 stair-step cause and the contact-AO slice.** The visible 0.083 m
 stair-step in the GI clip is the binary coarse support cell, not a leak. A

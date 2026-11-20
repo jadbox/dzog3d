@@ -952,9 +952,38 @@ impl Scene {
         );
     }
 
+    /// Derive the post-cut physics support from the resident Field–Region
+    /// Complex. The pack is the boundary authority; the physics mirror opens
+    /// exactly the cells the new pack no longer bounds, and preserves any
+    /// breach aperture that was already open.
+    fn mirror_support_from_pack(&mut self) -> Result<(), String> {
+        let Some(pack) = self.holon_pack.clone() else {
+            return Ok(());
+        };
+        let support = &self.projections.support;
+        let dims = support.dims;
+        let origin = support.origin;
+        let cell = support.cell;
+        let max = [
+            origin[0] + dims[0] as f32 * cell,
+            origin[1] + dims[1] as f32 * cell,
+            origin[2] + dims[2] as f32 * cell,
+        ];
+        let count = dims[0] * dims[1] * dims[2];
+        let mut open = vec![1u8; count];
+        let mut aperture = vec![1.0f32; count];
+        pack.project_support(dims, origin, max, &mut open, &mut aperture)?;
+        for (index, occupancy) in self.projections.support.cells.iter_mut().enumerate() {
+            if !occupancy.is_open() && open[index] != 0 {
+                *occupancy = Occupancy::from_projection(open[index], aperture[index]);
+            }
+        }
+        Ok(())
+    }
+
     /// A brick span leaves its load path when a cut divides the wall: the
     /// support relation, not a script, decides which component falls.
-    fn step_brick(&mut self, dt: f32) {
+    fn step_brick(&mut self, dt: f32) -> Result<(), String> {
         let anchors = self.brick.ground_anchors();
         let promoted = self.promoted_brick();
         let released: Vec<_> = self
@@ -977,10 +1006,11 @@ impl Scene {
                     self.holon_pack = Some(std::sync::Arc::new(holons.pack()));
                 }
             }
-            self.projections
-                .support
-                .clear_shell_component(&self.brick, component);
         }
+        // The post-cut physics support is the complex's own projection: the
+        // pack no longer bounds the released cells, so they open in the one
+        // support. No second sphere clear, no per-object record.
+        self.mirror_support_from_pack()?;
         Self::step_falls(
             &self.brick,
             &mut self.brick_falls,
@@ -991,6 +1021,7 @@ impl Scene {
             &self.projections.support,
             dt,
         );
+        Ok(())
     }
 
     /// One fall law for every section: an unanchored component accelerates by
@@ -1471,7 +1502,7 @@ impl Scene {
                 Some(&self.projections.support),
             );
             self.step_wood(dt);
-            self.step_brick(dt);
+            self.step_brick(dt)?;
             return Ok(());
         };
         let previous = flying.position;
