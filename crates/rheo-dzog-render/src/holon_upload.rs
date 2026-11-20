@@ -121,12 +121,12 @@ impl HolonTable {
         );
         let params = make(
             "dzog holon params",
-            32,
+            48,
             wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         );
         // Empty complex: zero index, zero region count.
         queue.write_buffer(&index, 0, &vec![0u8; MAX_HOLON_DIMS * MAX_HOLON_DIMS * MAX_HOLON_DIMS * 4]);
-        queue.write_buffer(&params, 0, &[0u8; 32]);
+        queue.write_buffer(&params, 0, &[0u8; 48]);
         Self {
             cells,
             headers,
@@ -178,7 +178,7 @@ impl HolonTable {
         if !index_bytes.is_empty() {
             queue.write_buffer(&self.index, 0, &index_bytes);
         }
-        let mut params = [0u8; 32];
+        let mut params = [0u8; 48];
         for (axis, value) in pack.support_origin.iter().enumerate() {
             params[axis * 4..axis * 4 + 4].copy_from_slice(&value.to_le_bytes());
         }
@@ -187,6 +187,8 @@ impl HolonTable {
             params[16 + axis * 4..16 + axis * 4 + 4].copy_from_slice(&value.to_le_bytes());
         }
         params[28..32].copy_from_slice(&pack.region_count.to_le_bytes());
+        // The GI visibility is active only when a boundary set is resident.
+        params[32..36].copy_from_slice(&u32::from(pack.region_count > 0).to_le_bytes());
         queue.write_buffer(&self.params, 0, &params);
         self.region_count = pack.region_count;
         self.plane_count = pack.plane_count;

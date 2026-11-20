@@ -2500,7 +2500,7 @@ fn run_corner() -> Result<(), String> {
     for y in 0..dims[1] {
         complex.insert([0, y as i32, 0], region)?;
     }
-    let counts = renderer.upload_holons_ao_only(&queue, &complex.pack())?;
+    let counts = renderer.upload_holons_ao_only(&queue, &complex.pack(), false)?;
     renderer.update_with_frame(&queue, &room, &frame.field)?;
     let mut rgba = Vec::new();
     for _ in 0..8 {
@@ -2692,7 +2692,7 @@ fn run_thin_wall(gi: bool) -> Result<(), String> {
     let (open_scene, open_frame) = build(false)?;
     let open = render(&mut renderer, &open_scene, &open_frame)?;
     let (obs_scene, obs_frame) = build(true)?;
-    renderer.upload_holons_support_only(&queue, &wall_pack)?;
+    renderer.upload_holons_ao_only(&queue, &wall_pack, true)?;
     let observed = render(&mut renderer, &obs_scene, &obs_frame)?;
     let obs_support = renderer.holon_support_cells();
     let holon_counts = renderer.upload_holons(&queue, &wall_pack)?;

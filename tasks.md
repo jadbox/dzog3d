@@ -201,8 +201,16 @@ beat the simpler implementation on a measured metric.
    changed, peak 30**, in a 35×178 px corner strip (bbox 867,149..901,326);
    the flat floor is unchanged, and the one-plane thin wall is a no-op. The
    wedge is uniform along the corner column; the distance falloff/bevel and the
-   full corner + wall/floor + thin-wall gate remain. The 0.083 m GI stair-step
-   is unchanged — it needs V2.3's direction.
+   full corner + wall/floor + thin-wall gate remain.
+   **Directional GI visibility (landed):** `holon_gi_visibility` traces five
+   upward hemisphere rays through the one complex with a **sealed exit** (the
+   compact support boundary is the room shell). `--thin-wall-gi` shadow field
+   drops from **24.59** to the exact base **11.00**; the edge profile goes from
+   **170 steps / 5 switches / std 13.75** to **0 / 0 / 0**; leak 0; the base
+   gate is unchanged. The cut's GI field keeps a **5 LSB / 56 438 px** temporal
+   residual (the direct cut is exact). The product and corner paths keep the
+   GI flag off until the pack is resident; the contact-AO distance falloff and
+   the full corner + wall/floor gate remain.
 
 4. **V2.3 — Directional Clifford radiance cascade, hybrid — open.**
    **Requires:** `CliffordRadiance` grade-0/1/2 on the same complex; space–angle

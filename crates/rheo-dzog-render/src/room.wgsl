@@ -297,7 +297,8 @@ fn material_tile(index: u32) -> u32 {
 // `index - 1`. The plane side table is addressed by the header's aux.y.
 struct HolonParams {
     origin_cell: vec4<f32>,   // xyz origin, w cell size
-    dims_counts: vec4<u32>,   // xyz dims, w region count
+    dims_counts: vec4<u32>,   // xyz dims, w direct DDA region count
+    gi: vec4<u32>,            // x GI visibility active
 };
 
 struct HolonHeader {
@@ -1798,8 +1799,10 @@ const CONTACT_AO_STRENGTH: f32 = 0.5;
 /// It is a read-only stratum: a 3D DDA over the dense cell index, multiplying
 /// the transmission of every plane the ray crosses. Count 0 is the v1 product
 /// path and returns immediately.
-fn holon_transmission(origin: vec3<f32>, dir: vec3<f32>) -> f32 {
-    let count = holon_params.dims_counts.w;
+fn holon_transmission(origin: vec3<f32>, dir: vec3<f32>, sealed: bool) -> f32 {
+    // The sealed GI projection uses the resident-boundary flag, not the direct
+    // DDA count; the two projections share the same tables.
+    let count = select(holon_params.dims_counts.w, holon_params.gi.x, sealed);
     if (count == 0u) {
         return 1.0;
     }
@@ -1809,7 +1812,7 @@ fn holon_transmission(origin: vec3<f32>, dir: vec3<f32>) -> f32 {
     let rd = normalize(dir);
     let p0 = (origin - base) / cell;
     if (any(p0 < vec3<f32>(0.0)) || any(p0 >= vec3<f32>(dims))) {
-        return 1.0;
+        return select(1.0, 0.0, sealed);
     }
     var t = 0.0;
     var last = vec3<i32>(-1);
@@ -1817,7 +1820,7 @@ fn holon_transmission(origin: vec3<f32>, dir: vec3<f32>) -> f32 {
     for (var i = 0u; i < 96u; i = i + 1u) {
         let q = (origin + rd * t - base) / cell;
         if (any(q < vec3<f32>(0.0)) || any(q >= vec3<f32>(dims))) {
-            break;
+            return select(transmission, 0.0, sealed);
         }
         let v = vec3<i32>(floor(q));
         if (any(v != last)) {
@@ -1873,6 +1876,28 @@ fn holon_wedge_ao(p: vec3<f32>) -> f32 {
     return clamp(1.0 - abs(dot(a.plane.xyz, b.plane.xyz)), 0.0, 1.0);
 }
 
+/// V2.2 directional GI visibility: five upward hemisphere rays through the
+/// one complex. The compact support is sealed at its exit (the room shell), so
+/// a cavity below a full-span wall returns zero instead of a coarse leak.
+fn holon_gi_visibility(p: vec3<f32>, n: vec3<f32>) -> f32 {
+    if (holon_params.gi.x == 0u || holon_params.dims_counts.x == 0u) {
+        return 1.0;
+    }
+    let dirs = array<vec3<f32>, 5>(
+        vec3<f32>(0.0, 1.0, 0.0),
+        normalize(vec3<f32>(0.707, 0.707, 0.0)),
+        normalize(vec3<f32>(-0.707, 0.707, 0.0)),
+        normalize(vec3<f32>(0.0, 0.707, 0.707)),
+        normalize(vec3<f32>(0.0, 0.707, -0.707)),
+    );
+    let origin = p + n * SHADOW_EPSILON;
+    var visibility = 0.0;
+    for (var k = 0u; k < 5u; k = k + 1u) {
+        visibility += holon_transmission(origin, dirs[k], true);
+    }
+    return visibility * 0.2;
+}
+
 fn opaque_occlusion_dir(
     origin: vec3<f32>,
     dir: vec3<f32>,
@@ -1888,7 +1913,7 @@ fn opaque_occlusion_dir(
     // With no complex uploaded the product path does not enter the DDA.
     var holon = 1.0;
     if (holon_params.dims_counts.w > 0u) {
-        holon = holon_transmission(origin + dir * SHADOW_EPSILON, dir);
+        holon = holon_transmission(origin + dir * SHADOW_EPSILON, dir, false);
         if (holon <= 0.0) {
             return 0.0;
         }
@@ -3384,6 +3409,10 @@ fn shade_hit(ro: vec3<f32>, dir: vec3<f32>, hit_in: Hit) -> FsOut {
     // Contact AO is a field term: the direct boundary remains exact.
     if (CONTACT_AO == 1u && hit.valid) {
         field_color *= 1.0 - CONTACT_AO_STRENGTH * holon_wedge_ao(hit.p);
+    }
+    // V2.2 directional GI visibility from the same complex.
+    if (hit.valid) {
+        field_color *= holon_gi_visibility(hit.p, hit.n);
     }
     let max_t = select(0.0, hit.t, hit.valid);
     let gain = clamp(camera.field_params.x, 0.0, 1.0);
