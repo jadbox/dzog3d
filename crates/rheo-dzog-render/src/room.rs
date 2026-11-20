@@ -8820,7 +8820,9 @@ impl RoomRenderer {
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("dzog room gbuffer storage"),
             size,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_DST
+                | wgpu::BufferUsages::COPY_SRC,
             mapped_at_creation: false,
         });
         let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -8842,6 +8844,53 @@ impl RoomRenderer {
         self.gbuffer_bind = Some(bind);
         self.gbuffer_size = (width, height);
         Ok(())
+    }
+
+    /// Read one G-buffer cell for the diagnostic that compares a stored cell
+    /// with the analytic boundary hit at the same pixel.
+    pub fn read_gbuffer_cell(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        x: u32,
+        y: u32,
+    ) -> Result<[f32; 16], String> {
+        let buffer = self
+            .gbuffer_buffer
+            .as_ref()
+            .ok_or_else(|| "gbuffer missing".to_string())?;
+        let offset = (u64::from(y) * u64::from(self.gbuffer_size.0) + u64::from(x)) * 64;
+        let readback = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("dzog gbuffer cell readback"),
+            size: 64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("dzog gbuffer cell copy"),
+        });
+        encoder.copy_buffer_to_buffer(buffer, offset, &readback, 0, 64);
+        queue.submit(Some(encoder.finish()));
+        let slice = readback.slice(..);
+        slice.map_async(wgpu::MapMode::Read, |_| {});
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|error| format!("cell poll: {error}"))?;
+        let data = slice
+            .get_mapped_range()
+            .map_err(|error| format!("cell map: {error}"))?;
+        let mut out = [0.0f32; 16];
+        for (i, slot) in out.iter_mut().enumerate() {
+            *slot = f32::from_le_bytes([
+                data[i * 4],
+                data[i * 4 + 1],
+                data[i * 4 + 2],
+                data[i * 4 + 3],
+            ]);
+        }
+        drop(data);
+        readback.unmap();
+        Ok(out)
     }
 
     pub fn raster_probe(
@@ -10139,14 +10188,9 @@ impl RoomRenderer {
                     pass.set_pipeline(&self.gbuffer_pipeline);
                     pass.draw((base * 3)..(end * 3), 0..1);
                 }
-                if capsule_count > 0 {
-                    pass.set_pipeline(&self.capsule_gbuffer_pipeline);
-                    pass.draw(0..(capsule_count * 6), 0..1);
-                }
-                if sphere_count > 0 {
-                    pass.set_pipeline(&self.sphere_gbuffer_pipeline);
-                    pass.draw(0..(sphere_count * 6), 0..1);
-                }
+                // Implicit sections own visibility in the prepass but leave
+                // the cell invalid: the one trace shades them exactly as the
+                // product path does. They are a small screen fraction.
             }
         }
         {

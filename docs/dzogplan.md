@@ -1218,10 +1218,12 @@ split into `shade_hit(ro, dir, hit)`, and the deferred path is a visibility
 prepass over one depth support followed by one 64-byte/pixel G-buffer cell per
 pixel. Fragment storage effects are not depth-gated, so pass two admits exactly
 the owning fragment by an explicit depth-equality test; the prepass, not the
-pipeline state, decides visibility. It runs at **19.36 ms** vs merged
-**30.32 ms**, and differs from the merged frame in **1.25 %** of pixels
-(>12/255). The residual is the implicit capsule struts, the glass rim and the
-mirror ball. The product stays merged. Both top-8 light caps regressed and are
+pipeline state, decides visibility. It runs at **19.68 ms** vs merged
+**29.48 ms**, and differs from the merged frame in **0.47 %** of pixels
+(>12/255, mean 0.20). Implicit sections keep the cell invalid and are shaded by
+the one trace: raster and trace disagree on kind-6 ties at tube intersections,
+so the cell is the wrong support for them. The residual is the glass ball's rim
+and interior, and the mirror ball. The product stays merged. Both top-8 light caps regressed and are
 reverted. The measured partition is in [`tasks.md`](../tasks.md). This table is
 the production target, not the current reading.
 
@@ -1927,12 +1929,12 @@ close it. The first E1 slice was merged **38.75 ms**, base **34.98 ms**, split *
 ms**; after E2 and E1.2 it is merged **29.99 ms**, base **25.94 ms**, trace
 **8.29 ms**, base-shade **17.65 ms**, glass **1.15 ms**, field split
 **4.05 ms**. The E1.4 raster probe is **0.31–0.49 ms** for the static observed section; the
-deferred visibility prepass + G-buffer + `shade_hit` path runs at **19.36 ms**
-vs merged **30.32 ms** and differs from the merged frame in **1.25 %** of
-pixels (capsule struts, glass rim, mirror ball). The product stays merged;
+deferred visibility prepass + G-buffer + `shade_hit` path runs at **19.68 ms**
+vs merged **29.48 ms** and differs from the merged frame in **0.47 %** of
+pixels (glass ball rim/interior, mirror ball). The product stays merged;
 fixture parity 0 and `prov mismatch 0` hold. Both top-8 light caps regressed.
-E1's next slice is the implicit/glass residual. E2's exact direct-shadow 4 ms
-gate is still open.
+E1's next slice is the glass residual. E2's exact direct-shadow 4 ms gate is
+still open.
 
 The harness and the production path share the field contract, not the scene
 containers. If the production adapter cannot share the contract, the split is
@@ -2482,8 +2484,8 @@ and the room baseline **35.27 ms**. E2's scatter field shadow cuts the shadow
 delta **11.2–11.5 → 6.35 ms**; E1.2 cuts glass **6.83 → 1.15 ms**. The exact
 direct 4 ms gate is open. `demo3d --e1` reads trace **8.29 ms**, base-shade
 **17.65 ms**, glass **1.15 ms**, field **4.05 ms**. The E1.4 raster probe is **0.31–0.49 ms** for the static observed section; the
-deferred visibility prepass + G-buffer + `shade_hit` path runs at **19.36 ms**
-vs merged **30.32 ms** and differs from the merged frame in **1.25 %** of
+deferred visibility prepass + G-buffer + `shade_hit` path runs at **19.68 ms**
+vs merged **29.48 ms** and differs from the merged frame in **0.47 %** of
 pixels. The base shade remains the blocker; the path is:
 
 1. **Measure and freeze.** One observed reference scene; a pass partition

@@ -4023,15 +4023,15 @@ struct GBufferPixel {
 @group(2) @binding(1) var visibility_depth: texture_depth_2d;
 
 fn visibility_owns(coord: vec2<u32>, depth: f32) -> bool {
-    // The prepass and the shade entry point are separate compilations; one
-    // quantum of window depth is the admission tolerance, far tighter than the
-    // separation between distinct sections.
-    return abs(textureLoad(visibility_depth, vec2<i32>(coord), 0) - depth) < 1.0e-4;
+    // The prepass and the shade entry point are separate compilations, so the
+    // tolerance must exceed their one-ulp difference and stay below the tie
+    // bias that a more specific section carries.
+    return abs(textureLoad(visibility_depth, vec2<i32>(coord), 0) - depth) < 1.0e-5;
 }
 
 /// A more specific section owns an exact tie. The implicit boundary carries a
 /// one-quantum bias so a coincident shell fragment cannot also claim the pixel.
-const SECTION_TIE_BIAS: f32 = 0.0;
+const SECTION_TIE_BIAS: f32 = 5.0e-5;
 
 fn window_depth(p: vec3<f32>) -> f32 {
     let rel = p - camera.position_time.xyz;
@@ -4041,6 +4041,10 @@ fn window_depth(p: vec3<f32>) -> f32 {
     return ((far + near) / (far - near) * z - 2.0 * far * near / (far - near)) / z * 0.5
         + 0.5
         - SECTION_TIE_BIAS;
+}
+
+fn capture_normal(n: vec3<f32>) -> vec3<f32> {
+    return n / sqrt(max(dot(n, n), 1.0e-24));
 }
 
 @fragment
@@ -4150,7 +4154,7 @@ fn fs_capsule_gbuffer(in: CapsuleVaryings) -> @location(0) vec4<f32> {
         vec4<f32>(hit.p, bitcast<f32>(packed)),
         vec4<f32>(hit.n, 0.0),
         vec4<f32>(hit.color, hit.emission),
-        vec4<f32>(0.0),
+        vec4<f32>(f32(in.capsule_index), hit.t, 0.0, 0.0),
     );
     return vec4<f32>(0.0);
 }
@@ -4196,22 +4200,10 @@ fn fs_gbuffer_debug(@builtin(position) frag: vec4<f32>) -> FsOut {
     if (((packed >> 30u) & 1u) == 0u) {
         return FsOut(vec4<f32>(0.0, 0.0, 0.12, 1.0), vec4<u32>(0u));
     }
-    if (((packed >> 31u) & 1u) != 0u) {
-        return FsOut(vec4<f32>(1.0, 1.0, 1.0, 1.0), vec4<u32>(0u));
-    }
-    let page = packed & 0xFFu;
-    if (page == 0xFEu) {
-        return FsOut(vec4<f32>(0.0, 1.0, 1.0, 1.0), vec4<u32>(0u));
-    }
-    let dist = length(cell.p.xyz - camera.position_time.xyz);
-    if (page == 0xFFu) {
-        return FsOut(vec4<f32>(dist / 20.0, 0.0, 0.0, 1.0), vec4<u32>(0u));
-    }
-    return FsOut(vec4<f32>(dist / 20.0, f32(page) / 16.0, 0.0, 1.0), vec4<u32>(0u));
-}
-
-fn capture_normal(n: vec3<f32>) -> vec3<f32> {
-    return n / sqrt(max(dot(n, n), 1.0e-24));
+    return FsOut(
+        vec4<f32>(clamp(cell.albedo.xyz, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0),
+        vec4<u32>(0u),
+    );
 }
 
 @fragment
@@ -4256,24 +4248,6 @@ fn fs_deferred(@builtin(position) frag: vec4<f32>) -> FsOut {
         return shade_hit(ro, dir, sphere_hit);
     }
     let page = packed & 0xFFu;
-    if (page == 0xFEu) {
-        var capsule_hit = empty_hit(1.0e4);
-        capsule_hit.valid = true;
-        capsule_hit.kind = 6u;
-        capsule_hit.p = cell.p.xyz;
-        capsule_hit.n = cell.n.xyz;
-        if (dot(dir, capsule_hit.n) > 0.0) {
-            capsule_hit.n = -capsule_hit.n;
-        }
-        capsule_hit.t = length(capsule_hit.p - ro);
-        capsule_hit.color = cell.albedo.xyz;
-        capsule_hit.emission = cell.albedo.w;
-        capsule_hit.base = 0u;
-        capsule_hit.page = 0xFFFFFFFFu;
-        capsule_hit.tex = 0xFFFFFFFFu;
-        capsule_hit.synth = 0xFFFFFFFFu;
-        return shade_hit(ro, dir, capsule_hit);
-    }
     let material = (packed >> 8u) & 0xFFFu;
     let is_synth = (packed >> 20u) & 1u;
     let glass = (packed >> 21u) & 1u;
@@ -4319,7 +4293,6 @@ fn fs_deferred(@builtin(position) frag: vec4<f32>) -> FsOut {
     }
     return shade_hit(ro, dir, hit);
 }
-
 struct SphereVaryings {
     @builtin(position) clip: vec4<f32>,
     @location(0) @interpolate(flat) sphere_index: u32,

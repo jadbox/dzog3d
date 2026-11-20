@@ -1863,6 +1863,7 @@ fn run_cannon() -> Result<(), String> {
 /// visibility fragment entry. The base entry traces the observed section and
 /// shades the base appearance without the field resolve. The deferred field
 /// resolve is still open; this measures the occupancy/split payoff first.
+
 fn run_e1() -> Result<(), String> {
     let mut scene = Scene::new()?;
     scene.camera.position = [3.5, 2.3, 14.0];
@@ -2086,7 +2087,7 @@ fn run_e1() -> Result<(), String> {
     std::fs::write(
         "out/demo3d_e1.txt",
         format!(
-            "width={width}\nheight={height}\nmerged_p95_ms={merged:.4}\nbase_p95_ms={base:.4}\ntrace_p95_ms={trace:.4}\nraster_p95_ms={raster:.4}\ndeferred_p95_ms={deferred:.4}\nsplit_ms={split:.4}\nbase_shade_ms={base_shade:.4}\nglass_ms={glass:.4}\nnote=trace-only is primary observed trace plus the same compute; raster is a full-res static observed color/depth pass with 1-pixel readback; deferred is the visibility prepass + G-buffer cells + fs_deferred shade_hit (observed shell, dynamic matter, implicit capsules); base_shade is base minus trace; glass_ms is base minus base with observed_glass off; combined E1+E2 gate open\n"
+            "width={width}\nheight={height}\nmerged_p95_ms={merged:.4}\nbase_p95_ms={base:.4}\ntrace_p95_ms={trace:.4}\nraster_p95_ms={raster:.4}\ndeferred_p95_ms={deferred:.4}\nsplit_ms={split:.4}\nbase_shade_ms={base_shade:.4}\nglass_ms={glass:.4}\nnote=trace-only is primary observed trace plus the same compute; raster is a full-res static observed color/depth pass with 1-pixel readback; deferred is the visibility prepass + G-buffer cells + fs_deferred shade_hit (observed shell and dynamic matter; implicit sections keep the cell invalid and take the one trace); base_shade is base minus trace; glass_ms is base minus base with observed_glass off; combined E1+E2 gate open\n"
         ),
     )
     .map_err(|error| format!("e1 report: {error}"))?;
