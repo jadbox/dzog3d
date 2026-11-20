@@ -327,9 +327,13 @@ only through the field. The key light's interior visibility now comes from
 (0.05), the boundary-only silhouette refinement. In the controlled 200-source
 gate room at 1920×1080 the exact key ray measures **17.12–17.40 ms** (fails);
 the refined path measures **15.61–16.66 ms** across runs (passes, marginal),
-with update **~3.8 ms** and render **~12.7 ms**. The shadow A/B is **4954 px
->2, peak 46** (0.24%), so the **0 px shadow-edge parity / exact-ray retirement
-gate remains open**. The 2× emission pass count is unchanged (**13 = 13**); the
+with update **~3.8 ms** and render **~12.7 ms**. The shadow A/B was **4954 px >2, peak 46** before the scene was cleaned; on
+the cleaned field-only 200-source scene the silhouette + normal-edge mask
+measures **1087 px >2, peak 52** raw (FXAA off; 1275/44 with FXAA) at
+**8.58 ms** (exact 8.84 ms), invariant to the mask threshold and the
+normal-edge term. The residual is material relief
+the coarse visibility cannot classify, so the exact ray remains the 0 px path
+and **retirement parity stays open**. The 2× emission pass count is unchanged (**13 = 13**); the
 field ratio is confounded by a constant field source (1.039 keyed) and needs a
 cleaner source isolation. Reducing `pixel_lights` 16→1 saves only ~0.4 ms, so
 the key loop is not the 1080p bottleneck; the fixed update and base render

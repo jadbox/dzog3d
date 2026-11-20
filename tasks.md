@@ -342,6 +342,16 @@ beat the simpler implementation on a measured metric.
    **Gate:** per-pixel resolve flat from **8 → 128 emitters**; shadow-edge parity
    **0 px**; 200 emitters ≤16.7 ms; p95 ≤15.6 ms; `prov mismatch 0`; fixture
    parity 0. Removing the old loop without these gates is a regression.
+   **Key-ray mask (measured; parity open):** the refined path uses the field
+   interior, the exact ray inside the field band, and the exact ray at
+   screen-space silhouette/normal edges (footprint > 0.0005,
+   `|dpdx n| + |dpdy n| > 0.02`). On the cleaned field-only 200-source scene:
+   exact **8.84 ms**; masked **8.58 ms**; raw residual **1087 px >2, peak 52**
+   (FXAA off; 1275/44 with FXAA), invariant to the threshold and the
+   normal-edge term. The remaining
+   difference is material relief the coarse visibility cannot classify, not a
+   boundary the mask can catch. The exact ray remains the 0 px path;
+   **retirement parity stays open**. Checkpoint `out/318`.
 
 6. **V2.5 — Refractive/specular transport and caustics — open.**
    **Requires:** Clifford reflection sandwich, Snell versor, curvature

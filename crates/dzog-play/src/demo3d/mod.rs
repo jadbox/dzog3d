@@ -2996,6 +2996,9 @@ fn run_emitters() -> Result<(), String> {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(0.05);
+    // Exact per-pixel evidence: the parity gate compares raw pixels, not the
+    // presentation filter's neighbourhood.
+    room.options.fxaa = false;
     room.options.pixel_lights = std::env::var("PIXEL_LIGHTS")
         .ok()
         .and_then(|v| v.parse().ok())

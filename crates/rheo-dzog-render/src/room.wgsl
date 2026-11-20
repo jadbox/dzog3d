@@ -2483,7 +2483,14 @@ fn shade(
                 if (camera.light_split.z > 0.5) {
                     let coarse = f32(field_visibility(p, i));
                     let band = clamp(camera.light_split.w, 0.0, 0.5);
-                    if (coarse < band || coarse > 1.0 - band) {
+                    // V2.4 silhouette mask: a screen-space footprint far larger
+                    // than the surface differential marks a crease or a depth
+                    // step, where the coarse field is least reliable. The exact
+                    // ray is cast there even when the cell is confidently 0/1.
+                    let footprint = length(dpdx(p)) + length(dpdy(p));
+                    let normal_edge = length(dpdx(n)) + length(dpdy(n)) > 0.02;
+                    let silhouette = footprint > 0.0005 || normal_edge;
+                    if (!silhouette && (coarse < band || coarse > 1.0 - band)) {
                         occlusion = coarse;
                         refined = true;
                     }
