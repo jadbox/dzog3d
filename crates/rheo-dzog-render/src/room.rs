@@ -1178,6 +1178,8 @@ pub struct RoomOptions {
     /// Project the surface's own relief relation into the normal and crevice
     /// weight. Off for the A/B; no tessellation pass.
     pub surface_relief: bool,
+    /// Relief strength, 0 disables. A presentation gain, not transport.
+    pub surface_relief_gain: f32,
     /// Diagnostic: shade the observed glass (refraction/absorption). Off for
     /// the base-shade partition; not a product switch.
     pub observed_glass: bool,
@@ -1208,6 +1210,7 @@ impl Default for RoomOptions {
             terrain_dust: true,
             exposure: 0.75,
             surface_relief: true,
+            surface_relief_gain: 1.0,
             observed_glass: true,
             textures: true,
         }
@@ -3552,7 +3555,7 @@ pub struct RoomRenderer {
     capsule_depth_pipeline: wgpu::RenderPipeline,
     sphere_depth_pipeline: wgpu::RenderPipeline,
     deferred_pipeline: wgpu::RenderPipeline,
-    gbuffer_debug_pipeline: wgpu::RenderPipeline,
+    gbuffer_debug_pipeline: Option<wgpu::RenderPipeline>,
     gbuffer_layout: wgpu::BindGroupLayout,
     gbuffer_bind: Option<wgpu::BindGroup>,
     debug_gbuffer: bool,
@@ -3787,6 +3790,7 @@ impl RoomRenderer {
             scatter_dims,
             local_dims,
             false,
+            false,
         )
     }
 
@@ -3808,6 +3812,32 @@ impl RoomRenderer {
             scatter_dims,
             local_dims,
             true,
+            false,
+        )
+    }
+
+    /// A renderer that also builds the debug G-buffer pipeline. Product
+    /// renderers skip it; the pipeline is one more cold shader compile.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_sparse_debug(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        format: wgpu::TextureFormat,
+        gi_dims: [usize; 3],
+        optics_dims: [usize; 3],
+        scatter_dims: [usize; 3],
+        local_dims: [usize; 3],
+    ) -> Result<Self, String> {
+        Self::new_with_gi(
+            device,
+            queue,
+            format,
+            gi_dims,
+            optics_dims,
+            scatter_dims,
+            local_dims,
+            true,
+            true,
         )
     }
 
@@ -3821,6 +3851,7 @@ impl RoomRenderer {
         scatter_dims: [usize; 3],
         local_dims: [usize; 3],
         sparse: bool,
+        debug_pipelines: bool,
     ) -> Result<Self, String> {
         if gi_dims.contains(&0) || gi_dims.iter().any(|size| *size > 64) {
             return Err("GI dims must be in 1..=64".into());
@@ -4267,6 +4298,10 @@ impl RoomRenderer {
             label: Some("dzog room shadow field"),
             source: wgpu::ShaderSource::Wgsl(SHADOW_WGSL.into()),
         });
+        let observed_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("dzog room observed visibility"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("room_observed.wgsl").into()),
+        });
         let shadow_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some("dzog room shadow field pipeline"),
             layout: Some(&shadow_pipeline_layout),
@@ -4695,7 +4730,7 @@ impl RoomRenderer {
             label: Some("dzog room gbuffer pipeline"),
             layout: Some(&room_pipeline_layout),
             vertex: wgpu::VertexState {
-                module: &module,
+                module: &observed_module,
                 entry_point: Some("vs_observed_gbuffer"),
                 compilation_options: Default::default(),
                 buffers: &[],
@@ -4710,7 +4745,7 @@ impl RoomRenderer {
             }),
             multisample: wgpu::MultisampleState::default(),
             fragment: Some(wgpu::FragmentState {
-                module: &module,
+                module: &observed_module,
                 entry_point: Some("fs_gbuffer"),
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
@@ -4783,7 +4818,10 @@ impl RoomRenderer {
             cache: None,
         });
 
-        let gbuffer_debug_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let gbuffer_debug_pipeline = if !debug_pipelines {
+            None
+        } else {
+            Some(device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("dzog room gbuffer debug pipeline"),
             layout: Some(&deferred_layout),
             vertex: wgpu::VertexState {
@@ -4814,7 +4852,8 @@ impl RoomRenderer {
             }),
             multiview_mask: None,
             cache: None,
-        });
+            }))
+        };
 
         let deferred_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("dzog room deferred pipeline"),
@@ -9734,7 +9773,11 @@ impl RoomRenderer {
                         near.albedo[0],
                         near.albedo[1],
                         near.albedo[2],
-                        if scene.options.surface_relief { 1.0 } else { 0.0 },
+                        if scene.options.surface_relief {
+                            scene.options.surface_relief_gain
+                        } else {
+                            0.0
+                        },
                     ],
                 );
             } else {
@@ -9747,7 +9790,11 @@ impl RoomRenderer {
                         0.0,
                         0.0,
                         0.0,
-                        if scene.options.surface_relief { 1.0 } else { 0.0 },
+                        if scene.options.surface_relief {
+                            scene.options.surface_relief_gain
+                        } else {
+                            0.0
+                        },
                     ],
                 );
             }
@@ -10532,7 +10579,9 @@ impl RoomRenderer {
                 occlusion_query_set: None,
             });
             pass.set_pipeline(if self.deferred && self.debug_gbuffer {
-                &self.gbuffer_debug_pipeline
+                self.gbuffer_debug_pipeline
+                    .as_ref()
+                    .expect("debug renderer built without the debug pipeline")
             } else if self.deferred {
                 &self.deferred_pipeline
             } else if self.trace_only {

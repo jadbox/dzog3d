@@ -2888,7 +2888,8 @@ fn surface_split_mode(hit: Hit, rd: vec3<f32>, cheap: bool) -> Shade {
             relief_surface = relief_kind == 3u || relief_kind == 4u;
         }
     }
-    if (camera.terrain_near_albedo.w > 0.5 && relief_surface) {
+    let relief_gain = camera.terrain_near_albedo.w;
+    if (relief_gain > 0.0 && relief_surface) {
         let e = 0.01;
         let base_n = normal;
         let h0 = room_relief(hit.p, base_n);
@@ -2901,9 +2902,9 @@ fn surface_split_mode(hit: Hit, rd: vec3<f32>, cheap: bool) -> Shade {
         var gradient = vec3<f32>(hx, hy, hz) / (2.0 * e);
         gradient = gradient - base_n * dot(gradient, base_n);
         let tilt = gradient * inverseSqrt(dot(gradient, gradient) + 1.0);
-        normal = normalize(base_n - tilt * RELIEF_GAIN);
+        normal = normalize(base_n - tilt * RELIEF_GAIN * relief_gain);
         let cavity = 1.0 - smoothstep(0.0, 0.55, h0);
-        albedo = albedo * (1.0 - CAVITY_GAIN * cavity);
+        albedo = albedo * (1.0 - CAVITY_GAIN * relief_gain * cavity);
     }
     var split = Shade(vec3<f32>(0.0), vec3<f32>(0.0));
     if (cheap) {

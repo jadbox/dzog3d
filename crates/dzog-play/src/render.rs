@@ -39,7 +39,8 @@ pub fn new_renderer(
     scatter_dims: [usize; 3],
     local_dims: [usize; 3],
 ) -> Result<RoomRenderer, String> {
-    RoomRenderer::new_sparse(
+    let started = std::time::Instant::now();
+    let renderer = RoomRenderer::new_sparse(
         device,
         queue,
         wgpu::TextureFormat::Rgba8UnormSrgb,
@@ -47,7 +48,43 @@ pub fn new_renderer(
         optics_dims,
         scatter_dims,
         local_dims,
-    )
+    )?;
+    if std::env::var("DZOG_PIPELINE_TIME").is_ok() {
+        eprintln!(
+            "pipelines: {:.1} ms",
+            started.elapsed().as_secs_f64() * 1000.0
+        );
+    }
+    Ok(renderer)
+}
+
+/// The debug renderer: one extra pipeline, built only when a diagnostic needs
+/// it. Product renderers keep the smaller cold set.
+pub fn new_renderer_debug(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    gi_dims: [usize; 3],
+    optics_dims: [usize; 3],
+    scatter_dims: [usize; 3],
+    local_dims: [usize; 3],
+) -> Result<RoomRenderer, String> {
+    let started = std::time::Instant::now();
+    let renderer = RoomRenderer::new_sparse_debug(
+        device,
+        queue,
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        gi_dims,
+        optics_dims,
+        scatter_dims,
+        local_dims,
+    )?;
+    if std::env::var("DZOG_PIPELINE_TIME").is_ok() {
+        eprintln!(
+            "debug pipelines: {:.1} ms",
+            started.elapsed().as_secs_f64() * 1000.0
+        );
+    }
+    Ok(renderer)
 }
 
 pub fn render_image(

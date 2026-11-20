@@ -768,8 +768,8 @@ models**. Land order: V1, V2, V3, then V4–V8.
    cavity), but cost **+1.4–1.7 ms** in `--stress 8` (16.98–17.59 ms) and then
    wedged `libnvidia-gpucomp` for >30 min even on the committed shader.
    Reverted to the committed relief; the gain is now a `RoomOptions` uniform.
-   Reopen after the driver/cache is healthy and the pipeline split below has
-   reduced the cold set.
+   Reopen with a cheaper formulation (3 tangent samples or a precomputed brick
+   normal) after the pipeline split has reduced the cold set.
 2. **V2 — edge and contact AO — open.** A boundary-distance bevel/AO for panels
    and a support-contact term at wall/floor and under props. One relation, not a
    decal. Gate: contact darkening measured, no halos, p95 inside budget.
@@ -796,7 +796,7 @@ models**. Land order: V1, V2, V3, then V4–V8.
    at 720p; temporal jitter or still-frame supersampling. Gate: edge A/B, p95
    inside budget.
 
-## Pipeline cache — implemented, verification blocked
+## Pipeline cache — landed
 
 1. **Relief gain is a uniform.** `RoomOptions::surface_relief_gain`; no shader
    edit to tune the strength.
@@ -806,13 +806,15 @@ models**. Land order: V1, V2, V3, then V4–V8.
    A material change no longer invalidates the visibility pipeline.
    `DZOG_PIPELINE_TIME=1` logs pipeline creation.
 
-**Verification blocked:** on this machine `libnvidia-gpucomp` now exceeds
-**30 min** for the previously committed room shader (gdb: main thread in the
-NVIDIA compiler, GPU idle). The 1.5 GB driver cache was moved to
-`/mnt/storage/opencode/nvidia-glcache-backup-20261120`; a fresh cache still
-exceeded 600 s. A reboot or NVIDIA driver/cache reset is required before these
-changes can be gated. The working tree is otherwise the verified `56a3b55`
-renderer plus the three cache changes above.
+**Measured and verified.** Cold pipeline creation after a driver-cache reset
+**412.7 s** once; subsequent renderers **0.36–0.38 s** (the driver cache hits).
+The earlier >30 min readings were a stale demo binary panicking on an invalid
+split module, with the panic hidden by a grep filter — not a wedged driver. The
+observed module now contains only `Camera`, `ObservedTri`, the two bindings, and
+the visibility entry points. Gates: fixture parity **0 px**, `--stress 8` worst
+**15.83 ms**, `prov mismatch 0`, **267 + 174 tests**, `--e1` residual **0 px**,
+deferred **15.46–15.61 ms**. The 1.5 GB driver cache backup at
+`/mnt/storage/opencode/nvidia-glcache-backup-20261120` can be deleted.
 
 ## Rules
 

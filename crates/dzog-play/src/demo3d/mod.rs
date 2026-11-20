@@ -23,8 +23,8 @@ use rheo_dzog_render::room::{
 };
 use self::scene::{GI_DIMS, LOCAL_SCATTER_DIMS, ROOM_MAX, ROOM_MIN, SCATTER_DIMS, Scene};
 use crate::render::{
-    headless_device, new_renderer, optical_difference, page_pixel_counts, read_provenance,
-    render_frame, render_image, FrameTarget,
+    headless_device, new_renderer, new_renderer_debug, optical_difference, page_pixel_counts,
+    read_provenance, render_frame, render_image, FrameTarget,
 };
 
 pub fn main() -> ExitCode {
@@ -2184,7 +2184,7 @@ fn run_e1() -> Result<(), String> {
     )
     .map_err(|error| format!("deferred png: {error}"))?;
     if std::env::var("DZOG_GBUFFER_DEBUG").is_ok() {
-        let mut dbg_renderer = new_renderer(
+        let mut dbg_renderer = new_renderer_debug(
             &device,
             &queue,
             GI_DIMS,
