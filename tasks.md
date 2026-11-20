@@ -281,8 +281,15 @@ partition is measured.
    and `select(4)` after `select(2)` equals a direct `select(4)`) and
    `one_order_is_total_so_a_permutation_cannot_move_the_set` (the order is total
    in `priority, stamp, kind, key`, so a permutation cannot change the selected
-   set). Still open: chart-weight normalisation (weights sum to one) and
-   `project_to` idempotence at the same resolution.
+   set). **Support projection audited too:**
+   `project_to_same_resolution_is_idempotent` in `rheo-dzog/src/projection.rs`
+   projects a support with blocked and aperture cells at its own resolution
+   (2 blocked, 1 aperture preserved), rebuilds a support from those bytes and
+   projects again — identical. **Chart weights need no normalisation:** overlap
+   is a one-hot winner by the same total order (`FieldChart::priority`, highest
+   containing chart wins), not a weighted blend, so "weights sum to one" holds
+   by construction and there is no weighted path to test. F0's three stated
+   properties are therefore all discharged.
    **Test suite unblocked.** `caustic.rs`'s own fixture had been missing nine
    `RefractiveChart` fields and failed to compile, which blocked the whole
    `rheo-dzog-render --lib` target, not just its own tests. Completed with the

@@ -703,6 +703,48 @@ fn point_triangle_distance(p: [f32; 3], triangle: [[f32; 3]; 3]) -> f32 {
 
 #[cfg(test)]
 mod tests {
+
+    /// F0: the support projection is a projection. At the same resolution it is
+    /// the identity on occupancy class, and re-projecting its own result is a
+    /// no-op.
+    #[test]
+    fn project_to_same_resolution_is_idempotent() {
+        let dims = [4usize, 3, 2];
+        let origin = [0.0f32, 0.0, 0.0];
+        let cell = 0.5f32;
+        let mut support = FieldSupport::new(dims, origin, cell).unwrap();
+        support.set_blocked([1, 1, 0], true);
+        support.set_blocked([3, 0, 1], true);
+        support.set_aperture([2, 2, 0], true);
+
+        let max = [
+            origin[0] + dims[0] as f32 * cell,
+            origin[1] + dims[1] as f32 * cell,
+            origin[2] + dims[2] as f32 * cell,
+        ];
+        let (once, counts) = support.project_to(origin, max, dims);
+        assert_eq!(once.len(), dims[0] * dims[1] * dims[2]);
+        assert_eq!(counts[2], 2, "two blocked cells survive at the same resolution");
+        assert_eq!(counts[1], 1, "one aperture survives at the same resolution");
+
+        // Re-build a support from the projection and project it again: the same
+        // resolution must be unchanged.
+        let mut rebuilt = FieldSupport::new(dims, origin, cell).unwrap();
+        for z in 0..dims[2] {
+            for y in 0..dims[1] {
+                for x in 0..dims[0] {
+                    let index = (z * dims[1] + y) * dims[0] + x;
+                    match once[index] {
+                        0 => rebuilt.set_blocked([x, y, z], true),
+                        2 => rebuilt.set_aperture([x, y, z], true),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        let (twice, _) = rebuilt.project_to(origin, max, dims);
+        assert_eq!(once, twice, "project_to twice at the same resolution is unchanged");
+    }
     use super::*;
     use crate::material::{MaterialDamage, MaterialSection};
 
