@@ -176,6 +176,15 @@ pub fn main() -> ExitCode {
             }
         };
     }
+    if args.iter().any(|arg| arg == "--color-bleed") {
+        return match run_color_bleed() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d color-bleed: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
     if args.iter().any(|arg| arg == "--corner-gate") {
         return match run_corner_gate() {
             Ok(()) => ExitCode::SUCCESS,
@@ -2693,6 +2702,211 @@ fn run_corner_gate() -> Result<(), String> {
     }
     if smear != 0 {
         return Err(format!("4-plane region smeared {smear} px outside its footprint"));
+    }
+    Ok(())
+}
+
+/// V2.3 directional color-bleed probe: a white floor beside a red wall, with
+/// the same geometry and light and a white wall as the control. The red minus
+/// white image isolates the transported wall colour from the neutral bounce.
+fn run_color_bleed() -> Result<(), String> {
+    use rheo_dzog_render::level::FieldComplex;
+    use rheo_dzog_render::room::{
+        Panel, PanelKind, RoomCamera, RoomLight, RoomOptions, RoomScene,
+    };
+
+    let (width, height) = (1280u32, 720u32);
+    let room_min = [-2.0, 0.0, -2.0];
+    let room_max = [2.0, 3.0, 2.0];
+    // 180 bricks: the whole room fits the fine cascade window, so the probe
+    // measures transport, not the coarse isotropic fallback.
+    let wall_dims = [24usize, 18, 24];
+    let position: [f32; 3] = [0.9, 1.5, 2.0];
+    let target: [f32; 3] = [-0.5, 0.0, 0.1];
+    let delta = [
+        target[0] - position[0],
+        target[1] - position[1],
+        target[2] - position[2],
+    ];
+    let length = (delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2]).sqrt();
+    let camera = RoomCamera {
+        position,
+        yaw: delta[0].atan2(delta[2]),
+        pitch: (delta[1] / length.max(1.0e-6)).asin(),
+        fov_deg: 55.0,
+    };
+    let light = RoomLight {
+        position: [0.0, 2.8, 0.0],
+        color: [1.0, 1.0, 1.0],
+        intensity: 6.0,
+        radius: 0.08,
+        direction: [0.0; 3],
+        outer_cos: -1.0,
+        inner_cos: -1.0,
+        shadows: true,
+        caustics: false,
+        room: 0,
+    };
+    let build = |wall_color: [f32; 3]| -> Result<
+        (RoomScene, rheo_dzog_render::level::LevelFrame),
+        String,
+    > {
+        let mut floor = Panel::new(
+            [-2.0, 0.0, -2.0],
+            [2.0, 0.01, 2.0],
+            PanelKind::Plain,
+            [0.8, 0.8, 0.8],
+            [0.8, 0.8, 0.8],
+            0.0,
+        );
+        floor.material.roughness = 1.0;
+        floor.material.metallic = 0.0;
+        let mut wall = Panel::new(
+            [-1.5, 0.0, -2.0],
+            [-1.3, 2.0, 2.0],
+            PanelKind::Plain,
+            wall_color,
+            wall_color,
+            0.0,
+        );
+        wall.material.roughness = 1.0;
+        wall.material.metallic = 0.0;
+        let options = RoomOptions {
+            fxaa: false,
+            gi_support: true,
+            gi_albedo: 1.0,
+            metal_reflections: false,
+            field_gain: 1.0,
+            ..RoomOptions::default()
+        };
+        let authored = RoomScene {
+            residual: None,
+            observed: None,
+            camera,
+            room_min,
+            room_max,
+            lights: vec![light],
+            panels: vec![floor, wall],
+            optics: None,
+            scatter: None,
+            local_scatter: None,
+            field_charts: Vec::new(),
+            options: options.clone(),
+            spheres: Vec::new(),
+            capsules: Vec::new(),
+            side_room: None,
+            portal: None,
+            sectors: vec![(room_min, room_max)],
+            portals: Vec::new(),
+            sky: None,
+            terrain: None,
+            page_snapshot: None,
+        };
+        let mut complex = FieldComplex::from_scene_sections(&authored, 16.0, 24, wall_dims)?;
+        complex.update(camera.position, camera.forward(), 64.0);
+        complex.flush();
+        let mut level_frame = complex.prepare(camera.position);
+        level_frame
+            .field
+            .set_lights(&authored.lights, camera.position);
+        // The voxelized support is the boundary authority: the wall cells are
+        // solid, so the GI albedo lands in the lit air cell in front of them.
+        level_frame.field.support_section = None;
+        let observed = complex.observed_geometry_pages(&level_frame);
+        let mut scene = authored;
+        scene.observed = Some(observed);
+        scene.field_charts = complex.field_charts.clone();
+        scene.panels.clear();
+        scene.spheres.clear();
+        scene.capsules.clear();
+        Ok((scene, level_frame))
+    };
+
+    let (device, queue) = headless_device()?;
+    let mut renderer = rheo_dzog_render::room::RoomRenderer::new(
+        &device,
+        &queue,
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        wall_dims,
+        [8, 8, 8],
+        [8, 8, 8],
+        [8, 8, 8],
+    )?;
+    let mut render = |renderer: &mut rheo_dzog_render::room::RoomRenderer,
+                      scene: &RoomScene,
+                      frame: &rheo_dzog_render::level::LevelFrame|
+     -> Result<Vec<u8>, String> {
+        renderer.update_with_frame(&queue, scene, &frame.field)?;
+        let mut rgba = Vec::new();
+        for _ in 0..64 {
+            rgba = render_image(&device, &queue, renderer, scene, width, height)?;
+        }
+        Ok(rgba)
+    };
+
+    // White first, so the red pass converges from a neutral history.
+    let (white_scene, white_frame) = build([0.8, 0.8, 0.8])?;
+    let white = render(&mut renderer, &white_scene, &white_frame)?;
+    let (red_scene, red_frame) = build([0.8, 0.02, 0.02])?;
+    let red = render(&mut renderer, &red_scene, &red_frame)?;
+    std::fs::create_dir_all("out").map_err(|error| format!("out dir: {error}"))?;
+    image::save_buffer(
+        "out/demo3d_color_bleed_white.png",
+        &white,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+    image::save_buffer(
+        "out/demo3d_color_bleed_red.png",
+        &red,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+
+    // A 5x5 average of the red excess R - (G+B)/2 at a floor point.
+    let excess = |rgba: &[u8], p: [f32; 2]| -> f32 {
+        let cx = p[0].round().clamp(2.0, width as f32 - 3.0) as u32;
+        let cy = p[1].round().clamp(2.0, height as f32 - 3.0) as u32;
+        let mut sum = 0.0;
+        for y in cy - 2..=cy + 2 {
+            for x in cx - 2..=cx + 2 {
+                let i = ((y * width + x) * 4) as usize;
+                let r = rgba[i] as f32;
+                let g = rgba[i + 1] as f32;
+                let b = rgba[i + 2] as f32;
+                sum += r - (g + b) * 0.5;
+            }
+        }
+        sum / 25.0
+    };
+    let distances = [-1.2f32, -0.9, -0.5, -0.1, 0.3, 0.7];
+    let mut tints = [0.0f32; 6];
+    let mut control = 0.0f32;
+    for (slot, x) in distances.iter().enumerate() {
+        let point = [*x, 0.02, 0.1];
+        let p = project_pixel(&red_scene.camera, point, width as f32, height as f32)
+            .ok_or("color bleed point behind camera")?;
+        tints[slot] = excess(&red, p) - excess(&white, p);
+        control = control.max(excess(&white, p).abs());
+    }
+    let peak = tints.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
+    let decay = tints
+        .windows(2)
+        .all(|pair| pair[1] <= pair[0] + 0.5);
+    let tint_ok = peak >= 1.0;
+    let control_ok = control <= 1.0;
+    println!(
+        "demo3d color-bleed: tint/0.6m {:?} peak {:.2} control {:.2} | gate tint {tint_ok} decay {decay} control {control_ok} png out/demo3d_color_bleed_red.png",
+        tints.map(|t| (t * 100.0).round() / 100.0),
+        peak,
+        control
+    );
+    if !(tint_ok && decay && control_ok) {
+        return Err("color bleed failed its tint/decay/control gate".into());
     }
     Ok(())
 }

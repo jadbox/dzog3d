@@ -281,8 +281,13 @@ bleed radius, and no per-material switch: it is ordinary multi-bounce transport
 of the same `CliffordRadiance` element. The grade-1/2 terms make the bleed
 directional (the floor is tinted from the wall's side, not uniformly), and the
 two-sided boundary transmission carries it through apertures and glass. The
-current probe cascade already produces RGB bleed; V2.3 preserves it and adds
-direction/coherence — it does not add a new phenomenon.
+probe cascade carries the per-cell albedo correctly (the wall-adjacent cell
+reads `[204,5,5]` for a red wall), but its normalized gather applies the albedo
+at the receiving cell, so the boundary tint enters only at second order: the
+measured floor tint from a red wall is **0.00 LSB from 0.2 to 1.7 m**
+(`--color-bleed`, 2026-11-20; control 0.50 LSB). V2.3 must carry the boundary
+radiance at first order — grade-0 colour plus a grade-1 direction moment — and
+add direction/coherence; it is one transport law, not a bleed pass.
 
 #### What Disappears Instantly in Dzog v2
 

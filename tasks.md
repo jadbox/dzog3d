@@ -283,6 +283,16 @@ beat the simpler implementation on a measured metric.
    second world.
    **Note:** O(1) is the per-pixel resolve; the cascade update is bounded, not
    O(1). Measure both.
+   **Color-bleed baseline (2026-11-20, negative):** `--color-bleed` renders a
+   white floor beside a red wall with a white-wall control (24×18×24, 64
+   frames; dense and sparse share the result). The per-cell albedo volume is
+   correct — the wall-adjacent cell reads **[204,5,5]** red vs **[204,204,204]**
+   white — but the floor's transported tint is **0.00 LSB from 0.2 to 1.7 m**
+   (control 0.50). A red floor's own bounce adds only **+3 R / +1 G** over the
+   direct field. The normalized 3×3×3 gather applies the albedo at the
+   receiving cell, so the wall's tint enters only at second order and falls
+   below 1 LSB. V2.3 must carry the boundary radiance at first order (grade-0
+   colour plus a grade-1 direction moment), not just the receiving albedo.
 
 5. **V2.4 — Retire the 16-light loop and exact key ray — open, gated by V2.3.**
    **Requires:** only after V2.3's edge-parity and 200-emitter gates; per-pixel
