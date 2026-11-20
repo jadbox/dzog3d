@@ -2449,7 +2449,21 @@ fn shade(
             // sharper shadow changes the image. The other shadowed lights keep
             // the field's coarse stratum and the capsule boundary.
             if (i == shadow0) {
-                occlusion = opaque_occlusion(p, light_i.position.xyz, n, i, true);
+                // V2.4 boundary refinement: the field carries the interior; the
+                // exact ray is cast only where the field is in transition.
+                // Refine off pays no field sample at all.
+                var refined = false;
+                if (camera.light_split.z > 0.5) {
+                    let coarse = f32(field_visibility(p, i));
+                    let band = clamp(camera.light_split.w, 0.0, 0.5);
+                    if (coarse < band || coarse > 1.0 - band) {
+                        occlusion = coarse;
+                        refined = true;
+                    }
+                }
+                if (!refined) {
+                    occlusion = opaque_occlusion(p, light_i.position.xyz, n, i, true);
+                }
             } else {
                 occlusion = f32(field_visibility(p, i));
             }

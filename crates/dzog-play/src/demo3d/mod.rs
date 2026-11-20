@@ -2944,13 +2944,39 @@ fn run_emitters() -> Result<(), String> {
     frame.field.lights_active = false;
     // The emitter gate measures the field sources and the key ray, not the
     // demo's chart/scatter stack.
-    if std::env::var("SIMPLE_EMITTERS").is_ok() {
-        room.field_charts.clear();
-        room.optics = None;
-        room.scatter = None;
-        room.local_scatter = None;
-        frame.field.active.charts.clear();
+    // The emitter gate is a controlled field-source benchmark: no local
+    // charts, scatter, or fog. The product scene keeps them; the gate isolates
+    // the 200 sources, the key ray, and the base resolve.
+    room.field_charts.clear();
+    room.optics = None;
+    room.scatter = None;
+    room.local_scatter = None;
+    room.options.volumetric = false;
+    frame.field.active.charts.clear();
+    let off = |name: &str| std::env::var(name).is_ok();
+    if off("NO_SHADOWS") {
+        room.options.structural_shadows = false;
     }
+    if off("NO_VOLUMETRIC") {
+        room.options.volumetric = false;
+    }
+    if off("NO_METAL") {
+        room.options.metal_reflections = false;
+    }
+    if off("NO_CAUSTICS") {
+        room.options.caustics = false;
+    }
+    if off("NO_GI") {
+        room.options.gi_support = false;
+    }
+    if off("NO_RELIEF") {
+        room.options.surface_relief = false;
+    }
+    room.options.key_ray_refine = !std::env::var("NO_REFINE").is_ok();
+    room.options.key_refine_band = std::env::var("REFINE_BAND")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0.05);
     room.options.pixel_lights = std::env::var("PIXEL_LIGHTS")
         .ok()
         .and_then(|v| v.parse().ok())

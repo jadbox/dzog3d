@@ -1173,6 +1173,11 @@ pub struct RoomOptions {
     /// Per-pixel direct key lights. Sources beyond this bound remain in the
     /// field's direct term only; the resolve is O(1) in the total set.
     pub pixel_lights: u32,
+    /// Refine the key light's field visibility with the exact ray only in the
+    /// transition band. Off keeps the exact ray on every pixel.
+    pub key_ray_refine: bool,
+    /// Half-width of the field transition band that keeps the exact ray.
+    pub key_refine_band: f32,
     /// The product's resident Field–Region Complex pack. The scene publishes
     /// the same pack it projected its support from; the renderer keeps the
     /// tables for the plane/AO queries without enabling the direct DDA.
@@ -1216,6 +1221,8 @@ impl Default for RoomOptions {
             chart_gi_page_only: false,
             apertures: Vec::new(),
             pixel_lights: 16,
+            key_ray_refine: false,
+            key_refine_band: 0.05,
             holon_pack: None,
             terrain_dust: true,
             exposure: 0.75,
@@ -10261,8 +10268,8 @@ impl RoomRenderer {
                 self.active_light_count
                     .min(scene.options.pixel_lights.max(1) as usize) as f32,
                 self.active_light_count as f32,
-                0.0,
-                0.0,
+                if scene.options.key_ray_refine { 1.0 } else { 0.0 },
+                scene.options.key_refine_band.clamp(0.0, 0.5),
             ],
         );
         let (local_min, local_max, local_dims) = match &scene.local_scatter {

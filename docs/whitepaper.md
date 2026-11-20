@@ -297,15 +297,18 @@ sources; every further source in the one light buffer is read only by
 `gi_direct_at`. That is the V2.3 split: the field carries emission, the exact
 key ray stays. The per-pixel bound is a scene relation
 (`options.pixel_lights`, default 16); every source beyond it reaches the image
-only through the field. At 1920×1080 the 16-key base measures **18.4–18.5 ms**
-(update **4.0** + render **14.5**); 200 field sources add about **1 ms**, and a
-field-only 200-source room measures **15.1–16.2 ms** (passes). Reducing
-`pixel_lights` from 16 to 1 saves only **~0.4 ms**, so the key loop is not the
-1080p bottleneck: the fixed update and base render are. The 200-emitter ≤16.7
-gate therefore needs the V2.4 base reduction, not a smaller pixel light loop.
-The 2× emission pass count is unchanged (**13 = 13**); the field ratio is
-confounded by a constant field source (1.04 keyed, 1.19 field-only) and needs a
-cleaner source isolation.
+only through the field. The key light's interior visibility now comes from
+`field_visibility`; the exact ray is cast only inside the `key_refine_band`
+(0.05), the boundary-only silhouette refinement. In the controlled 200-source
+gate room at 1920×1080 the exact key ray measures **17.12–17.40 ms** (fails);
+the refined path measures **15.61–16.66 ms** across runs (passes, marginal),
+with update **~3.8 ms** and render **~12.7 ms**. The shadow A/B is **4954 px
+>2, peak 46** (0.24%), so the **0 px shadow-edge parity / exact-ray retirement
+gate remains open**. The 2× emission pass count is unchanged (**13 = 13**); the
+field ratio is confounded by a constant field source (1.039 keyed) and needs a
+cleaner source isolation. Reducing `pixel_lights` 16→1 saves only ~0.4 ms, so
+the key loop is not the 1080p bottleneck; the fixed update and base render
+are.
 
 #### What Disappears Instantly in Dzog v2
 

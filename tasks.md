@@ -297,24 +297,23 @@ beat the simpler implementation on a measured metric.
    re-baselined (parity 0, base 0); the bot convergence A/B now warms 64
    frames after changing the pass count, because the surface flux makes the
    last pass visible.
-   **200-emitter split (landed; p95 gate blocked by the 1080p base):** the one
-   light buffer holds 256 sources. The per-pixel key loop reads
-   `light_split.x = min(scene.options.pixel_lights, active)` (default 16);
-   `gi_direct_at` reads every source, so further emitters are field-only with
-   no per-pixel loop. `--emitters` adds 200 field sources at 1920×1080.
-   Measured (update + render): 16 key + 200 field **18.36–18.48 ms**
-   (4.0 + 14.5); 16 key + 0 field **18.4–18.5**; field-only 0 key + 200
-   **15.1–16.2** (passes). The pixel loop is not the bottleneck: reducing
-   `pixel_lights` 16→1 changes the render by only **~0.4 ms**. The fixed
-   update is ~4 ms and the base render ~14 ms; the 16-light/1080p base is
-   already over 16.7. The 2× pass count is invariant (**13 = 13**); the field
-   ratio is confounded by a constant field source (1.04 keyed, 1.19
-   field-only) and is not yet a clean linearity read. Measured ordering
-   dependency: **the keyed 200-emitter gate needs the V2.4 base reduction, not
-   a smaller pixel light loop.** Open: the grade-1/2 direction moment, the true
-   2× field ratio, and shadow-edge parity.
+   **200-emitter split + key-ray boundary refinement (landed; edge parity
+   open):** the one light buffer holds 256 sources. The per-pixel key loop
+   reads `light_split.x = min(options.pixel_lights, active)` (default 16);
+   `gi_direct_at` reads every source. The key light's interior now uses
+   `field_visibility`; the exact ray is cast only inside the
+   `key_refine_band` (0.05). In the controlled gate room (no charts/scatter/
+   fog) at 1920×1080: exact key ray **17.12–17.40 ms** (fails); refined
+   **15.61–16.66 ms** across runs (passes, marginal). Update ~3.8 ms, render
+   ~12.7 ms. The shadow A/B is **4954 px >2, peak 46** (0.24%), so the
+   **0 px shadow-edge parity / exact-ray retirement gate remains open**. The
+   2× pass count is invariant (**13 = 13**); the field ratio 1.039 is
+   key-diluted and still not a clean linearity read. The controlled room's
+   full-demo variant (charts/fog) is 17.5–18.4 ms; the gate isolates the 200
+   sources and the base resolve. Open: the grade-1/2 direction moment, 0 px
+   edge parity, the clean 2× ratio, and the 3.8 ms update.
 
-5. **V2.4 — Retire the 16-light loop and exact key ray — open, gated by V2.3.**
+5. **V2.4 — Retire the 16-light loop and exact key ray — key-ray refinement perf slice landed; edge parity open.**
    **Requires:** only after V2.3's edge-parity and 200-emitter gates; per-pixel
    O(1) cascade lookup; boundary-only silhouette refinement; keep the mirror and
    glass refinement rays; no new light registry or MAX_LIGHTS branch.
