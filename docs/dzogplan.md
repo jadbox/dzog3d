@@ -48,7 +48,9 @@ weight in **[0.5, 1.0]**; that bug is a hygiene gate. Surface relief is the one
 height relation projected to normal and cavity; true displacement is the open
 slice (tessellated observed section). Performance is the open gate: close glass
 **41.17 ms**, room **35.27 ms**; §5.1 and §15.7 hold the partition and the
-E1/E2 path. See [`tasks.md`](../tasks.md).
+E1/E2 path. Game mechanics — heat, wetness, fuel, fire, agentic response — are
+a later layer; the current work is demo3d rendering and destructible/cloth
+physics. See [`tasks.md`](../tasks.md).
 
 **Design lineage.** The architecture was settled through the reviews below;
 their decisions are folded into §3, §13, §14, and §15, and the transcripts remain in
@@ -596,7 +598,9 @@ it persists across eviction with the memory store. Settled debris is promoted
 to static support (or a compact residual), so a revisited world is not reset.
 A living world adds one relation too: residuals spread and persist on the same
 support, and a transition ignites or wets a cell because of those residuals,
-not because a script says so.
+not because a script says so. The support mutation/load/debris path is core
+physics; the living channels are the later game-mechanics layer, not a
+prerequisite for destruction.
 
 Acoustics and GI share the same complex/portal graph. A wall change invalidates both, and the rebuild event carries both. This is the structure-process reading in code: one boundary change, one whole-field consequence. One graph, two transfer operators: a portal's acoustic aperture and optical aperture are separate material relations (a glass window transmits light and reflects sound). The topology is shared; the coefficients are not.
 
@@ -2353,9 +2357,9 @@ FieldProcess
 |---|---|---|---|
 | F0 | Idempotent projection audit | active set, residency, chart weights, support projection, provenance join | `select(select(S)) = select(S)`; overlap order/priority independent; weights sum to one |
 | F1 | One form law | degree-0 amplitude invariance; native operator per stratum | amplitude x2 leaves form and `form_gain` unchanged; null controls lose the gain; no new pass; a Jacobian is not forced through `form::sample` |
-| F2 | Enfolded relaxation memory | **heat first + conduction + persistence**, then wetness/fuel/stress/damage; material relaxation spectra | a hot cell warms a neighbor; leave/return preserves the residual; heat A/B first; p95 inside active budget |
-| F3 | Coherence regimes | one `kappa` blends wave/rigid/shell/plume; load/connectivity collapses a component to debris | three impacts + a cut/collapse on one material record; no new type or per-game branch |
-| F4 | Transition ledger | `EventGroupoid` + support mutation + ignite/wet/dry/consume | associative composition; no cross-source transition; cut -> collapse -> debris and fire -> wet -> light reported |
+| F2 | Enfolded relaxation memory — **on hold** | heat + conduction + persistence, then wetness/fuel/stress/damage; channels are data | reopen in *Game Mechanics Backlog*; a hot cell warms a neighbor; leave/return preserves the residual |
+| F3 | Coherence regimes | one `kappa` blends wave/rigid/shell/plume; load/connectivity collapses a component to debris | demo3d three impacts + a cut/collapse on one material record; fire/water regimes on hold |
+| F4 | Transition ledger | `EventGroupoid` + support mutation; ignite/wet/dry/consume on hold | associative composition; no cross-source transition; shoot -> impact -> light -> fracture and cut -> collapse -> debris reported |
 | F5 | Space-time harmony audit | one frame/clock/support/active set; views as projections; page/chart/portal overlaps | camera fly-through and transitions with no second frame/clock; `Stale`/`Unknown` honest |
 
 **F1 status (2026-11-19).** The form law is degree-0 amplitude invariance;
@@ -2373,10 +2377,12 @@ its weight in **[0.5, 1.0]** (`1.0 / (1.0 + |curvature|).clamp(...)`), so higher
 curvature always dims. The signed weight and its A/B are the first correctness-hygiene gate. F1 is
 otherwise closed for the memory-free relations; wetness is F2, not a new pass.
 
-Order: measure and freeze, then E1/E2 (the 1080p60 foundation), then F0. The
-magical core lands F2.1/F2.2 memory, then F3.2 + F4.2 as one support pair, then
-F2.3 + F4.1 living transitions, then F3.3 debris. F5 is the standing audit.
-The canonical order and gates are in [`tasks.md`](../tasks.md).
+Order: measure and freeze, then E1/E2 (the 1080p60 foundation), then F0.
+Active demo3d work is core rendering (E4 caustics, displacement), then core
+physics (material ladder, F3.2 + F4.2 support pair, F3.3 debris, F4.1 ledger).
+F2 heat/wetness/fuel and the living transitions are on hold in the *Game
+Mechanics Backlog*. F5 is the standing audit. The canonical order and gates are
+in [`tasks.md`](../tasks.md).
 
 ### 15.3 What this buys visually
 
@@ -2394,6 +2400,10 @@ The canonical order and gates are in [`tasks.md`](../tasks.md).
   one support, not an object timer, and it survives streaming.
 - A room answers a door or a breach through one transition ledger; GI, optics,
   and acoustics see the same boundary change.
+
+The living-world visuals (wet stone, fire spread, remembered crease) are the
+later game-mechanics layer; demo3d proves the rendering and destructible/cloth
+physics first.
 
 ### 15.4 Falsifiers
 
@@ -2435,6 +2445,10 @@ is **landed**, counterfactual branching is **design-only**. Do not write
 "holomovement made executable"; that is a metaphysical claim, not an engine
 claim.
 
+The field makes the world **conditioned**; the game law makes it **agentive**.
+Heat, wetness, fuel, and fire are channels on the support, not engine types.
+NPC response, schedules, and quests stay in `field_law`/program.
+
 ### 15.6 The milestone sentence
 
 The field is one process: its sections compose by relation, its materials
@@ -2454,18 +2468,22 @@ Removing all shadow cost still leaves **22.77/28.67 ms**, so the path is:
 2. **E1 + E2.** Deferred visibility/field resolve, and `FieldSupport` +
    `Aperture(f32)` as the shadow authority. The combined gate is native 1080p
    **≤16.7 ms**; E2 alone cannot close it.
-3. **The magical core.** F2.1 heat + conduction and F2.2 persistence first;
-   then F3.2 load/collapse + F4.2 support mutation as one pair; then F2.3
-   wetness/fuel and F4.1 living transitions; then F3.3 debris. They are
-   separate gates, not one "E3".
-4. **Transport and geometry.** E4 is one boundary-transport operator with the
+3. **demo3d core rendering.** E4 is one boundary-transport operator with the
    inverse Jacobian and dispersion; the per-fragment `caustic_transport` is
    retired only after receiver parity. True displacement follows the budget.
-5. **Three showcases.** A 2D `d_z = 0` observed slice (generality, provenance
+4. **demo3d core physics.** The material ladder (arrow/cloth/wood/brick), then
+   F3.2 load/collapse + F4.2 support mutation as one pair, then F3.3 debris,
+   with the F4.1 ledger. These are the demo3d physics gates.
+5. **Observed bundles.** A 2D `d_z = 0` observed slice (generality, provenance
    honesty; dormant GI, no 3D shafts) first; a 3D destructible world (cut ->
-   load -> collapse -> debris) second; a 3D living world (fire/water/heat
-   persistence) third. Each on the frozen 3D scene, then Q2 BSP. `demo3d` is
+   load -> collapse -> debris) second; a second game family third. `demo3d` is
    the testbed, not the generality proof.
+
+**On hold: game mechanics.** F2 heat/conduction/persistence, F2.3
+wetness/fuel, the F4.1 `Ignite`/`Wet`/`Dry`/`Consume` transitions, the 3D
+living world, and agentic response. The field makes the world conditioned; the
+game law makes it agentive. Reopen after the demo3d rendering and physics
+gates.
 
 The magic claim is cost-gated and evidence-gated: one support change must
 reorganize shadows, GI, shafts, matter, memory, and provenance without a second
