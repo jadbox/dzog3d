@@ -754,6 +754,66 @@ mechanism is cheap, the content is not.
    load/collapse, debris, and support-mutation gates. First heat, then
    wetness/fuel, then the living showcase.
 
+## Visual realism — engine projections
+
+Visual review of `demo3d_bot`, `living` 5 s, `cannon_close`, `cloth_hole`,
+`stress_08`, `fixture_cut`: light transport and composition read, but surfaces
+are CAD-flat. Every item below is an engine projection of the existing
+`MaterialSection`, support, and field; **no bitmap textures and no imported
+models**. Land order: V1, V2, V3, then V4–V8.
+
+1. **V1 — surface relief v2 — blocked by the NVIDIA cold compiler.** The
+   analytic and 4-sample wall relief both produced the intended look
+   (`out/demo3d_cannon_close.png`: a real 2 cm chamfer, per-brick height, mortar
+   cavity), but cost **+1.4–1.7 ms** in `--stress 8` (16.98–17.59 ms) and then
+   wedged `libnvidia-gpucomp` for >30 min even on the committed shader.
+   Reverted to the committed relief; the gain is now a `RoomOptions` uniform.
+   Reopen after the driver/cache is healthy and the pipeline split below has
+   reduced the cold set.
+2. **V2 — edge and contact AO — open.** A boundary-distance bevel/AO for panels
+   and a support-contact term at wall/floor and under props. One relation, not a
+   decal. Gate: contact darkening measured, no halos, p95 inside budget.
+3. **V3 — display response — open.** Engine-wide bloom on emissives/lights plus
+   an exposure/contrast check on the existing filmic curve. Presentation only;
+   no transport change. Gate: bulb/fire halo A/B, no clipped highlights,
+   fixture repeat parity 0.
+4. **V4 — cloth presence — open.** Weave normal, anisotropic sheen, two-sided
+   translucency, rest sag, and a frayed tear edge; all from the strain form and
+   material record. Gate: banner A/B, tear reads as fabric, p95 inside budget.
+5. **V5 — glass — open.** Smooth refraction from the chart field, dispersion,
+   a floor/wall caustic, and a sharp lamp highlight. Gate: green-ball A/B,
+   caustic measured, no blocky interior facets.
+6. **V6 — fire as a volume — open.** Emissive participating medium with
+   procedural noise, heat shimmer, and smoke absorption; wire the existing burn
+   lights. Gate: living MP4, spread/wet-block/extinguish unchanged.
+7. **V7 — atmosphere — open.** Doorway sun shaft, procedural dust, exterior sky
+   gradient, haze, and terrain color variation from the existing heightfield.
+   Gate: terrace A/B, p95 inside budget.
+8. **V8 — simple props and wear — open.** Beveled primitive props, chipped
+   bricks, soot, a baseboard, and a worn floor path. Composition by relation;
+   no complex model. Gate: scale/occlusion review, no per-game branch.
+9. **V9 — temporal AA / supersampling — open.** FXAA leaves mortar stair-steps
+   at 720p; temporal jitter or still-frame supersampling. Gate: edge A/B, p95
+   inside budget.
+
+## Pipeline cache — implemented, verification blocked
+
+1. **Relief gain is a uniform.** `RoomOptions::surface_relief_gain`; no shader
+   edit to tune the strength.
+2. **Debug pipelines are opt-in.** `RoomRenderer::new_sparse_debug` builds the
+   G-buffer debug pipeline; product renderers skip that cold compile.
+3. **The observed-shell visibility is its own module** (`room_observed.wgsl`).
+   A material change no longer invalidates the visibility pipeline.
+   `DZOG_PIPELINE_TIME=1` logs pipeline creation.
+
+**Verification blocked:** on this machine `libnvidia-gpucomp` now exceeds
+**30 min** for the previously committed room shader (gdb: main thread in the
+NVIDIA compiler, GPU idle). The 1.5 GB driver cache was moved to
+`/mnt/storage/opencode/nvidia-glcache-backup-20261120`; a fresh cache still
+exceeded 600 s. A reboot or NVIDIA driver/cache reset is required before these
+changes can be gated. The working tree is otherwise the verified `56a3b55`
+renderer plus the three cache changes above.
+
 ## Rules
 
 A task is done only when its gate is measured and its evidence is recorded. No
