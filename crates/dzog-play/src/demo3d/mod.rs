@@ -2050,6 +2050,9 @@ fn run_partition() -> Result<(), String> {
     let mut no_glass = room.clone();
     no_glass.options.observed_glass = false;
     variants.push(("no_glass", no_glass));
+    let mut no_texture = room.clone();
+    no_texture.options.textures = false;
+    variants.push(("no_texture", no_texture));
     let mut sphere_optics = room.clone();
     sphere_optics.spheres.clear();
     variants.push(("sphere_optics", sphere_optics));

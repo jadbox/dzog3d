@@ -2695,7 +2695,10 @@ fn surface_split_mode(hit: Hit, rd: vec3<f32>, cheap: bool) -> Shade {
     } else if (hit.kind == 9u) {
         light = observed_lightmap(hit);
         let synth_slot = material_slot(hit.synth);
-        if (hit.synth < 4096u && synth_slot < 256u) {
+        if (camera.sky_zenith.w < 0.5) {
+            // Diagnostic: mean colour, no texture/lightmap atlas sample.
+            albedo = hit.color * light;
+        } else if (hit.synth < 4096u && synth_slot < 256u) {
             // Procedural synthetic materials carry their own albedo; no
             // baked-lightmap fallback applies. An evicted record uses the
             // mean colour below.

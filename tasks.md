@@ -67,11 +67,12 @@ partition is measured.
    yet measured.
 4. **E1 — deferred visibility + field resolve — open.** After E1.2 the split
    is merged **29.99 ms**, base **25.94 ms**, trace **8.29 ms**, base-shade
-   **17.65 ms**, glass **1.15 ms**, field **4.05 ms**. The top is now surface
-   **~10.15 ms**, then the primary trace **8.29 ms**, then shadow **6.35 ms**.
-   The combined E1+E2 native 1080p p95 is **29.99 ms**, still over **≤16.7 ms**.
-   Gate: combined E1+E2 **≤16.7 ms**; `prov mismatch 0`; frozen-reference
-   parity; the trace/base-shade split is reported. Report
+   **17.65 ms**, glass **1.15 ms**, field **4.05 ms**. E1.3 puts the primary
+   trace **8.29 ms** first, the surface direct-light/specular remainder
+   **~6.5 ms** next, then shadow **5.89 ms**, field **4.05 ms**, glass
+   **1.15 ms**. The combined E1+E2 native 1080p p95 is **29.99 ms**, still over
+   **≤16.7 ms**. Gate: combined E1+E2 **≤16.7 ms**; `prov mismatch 0`;
+   frozen-reference parity; the trace/base-shade split is reported. Report
    `out/demo3d_e1.txt`.
 5. **E1.1 — base-shade partition — landed (before E1.2).** Base-shade
    **20.64 ms** = observed-glass **6.83 ms** (top) + direct shadow **6.35 ms**
@@ -88,11 +89,18 @@ partition is measured.
    **10.36**, caustic **81,576 px**; `--bot` **prov mismatch 0**; fixture p95
    **12.23/10.80**, parity 0. The remaining base shade is surface **~10.15**
    (top), shadow **6.35**, glass **1.15**.
-7. **E1.3 — surface + primary partition — open.** Split the remaining
-   **29.99 ms**: trace 8.29, surface 10.15, shadow 6.35, field 4.05, glass
-   1.15. The top is surface; decide raster visibility vs surface work. Gate:
-   the top stage is named; combined ≤16.7.
-8. **Sustained fire — open.** Per-piece validity, stable slots and the
+7. **E1.3 — surface + primary partition — landed (instrumentation).** At
+   total **29.99–30.35 ms**: trace **8.29** (top single), surface
+   direct-light/specular remainder **~6.5**, shadow **5.89**, field **4.05**,
+   glass **1.15**. Surface sub-deltas: caustic **1.05**, relief **0.40**,
+   no_texture **0.23**; the texture atlas is not the cost. The partition's top
+   row is shadow 5.89; the `--e1` trace 8.29 is the largest single item.
+   Report `out/demo3d_e1.txt` + `out/demo3d_partition.txt`.
+8. **E1.4 — primary trace / direct-light target — open.** Target trace
+   **8.29** with a raster/compact visibility, or the surface direct-light loop
+   **~6.5** with a top-N importance cap. Gate: combined **≤16.7**; no image
+   regression; p95.
+9. **Sustained fire — open.** Per-piece validity, stable slots and the
    content-addressed generation landed. Gate: 1080p over 1/2/4/8 shots with no
    monotonic p95 growth and **≤16.7 ms** without resolution downscaling.
 

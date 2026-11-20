@@ -1179,6 +1179,9 @@ pub struct RoomOptions {
     /// Diagnostic: shade the observed glass (refraction/absorption). Off for
     /// the base-shade partition; not a product switch.
     pub observed_glass: bool,
+    /// Diagnostic: sample the observed texture/lightmap atlas. Off uses the
+    /// material mean colour; not a product switch.
+    pub textures: bool,
 }
 
 impl Default for RoomOptions {
@@ -1204,6 +1207,7 @@ impl Default for RoomOptions {
             exposure: 0.75,
             surface_relief: true,
             observed_glass: true,
+            textures: true,
         }
     }
 }
@@ -8810,7 +8814,7 @@ impl RoomRenderer {
                 sky.zenith_color[0],
                 sky.zenith_color[1],
                 sky.zenith_color[2],
-                0.0,
+                if scene.options.textures { 1.0 } else { 0.0 },
             ],
         );
         write_vec4(
