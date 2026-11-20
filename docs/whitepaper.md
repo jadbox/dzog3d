@@ -273,6 +273,17 @@ Therefore, the total number of `(region, direction)` phase-space elements at **e
 3. **Coarse-to-Fine Merging (Implicate $\to$ Explicate Unfolding):** Level $\ell$ merges its short-interval radiance with the bilinearly/partition-of-unity-interpolated far-field radiance from level $\ell + 1$ weighted by residual transmittance $T_\ell$.
 4. **Degree-0 Convergence Law (Form, Not Magnitude):** Temporal/iterative multi-bounce convergence retains v1's exact **relative spectral contraction** rule ($a_{\max}^n < \varepsilon_{\text{rel}}$), completely invariant under uniform scaling of emission intensity!
 
+**Color bleeding is a projection, not a feature.** The grade-0 RGB fluence is
+the full spectrum of the boundary exchange; every diffuse bounce re-emits the
+boundary's albedo-tinted radiance, so a red wall tints the floor and green
+glass tints the wall behind it. There is no separate "color bleeding" pass, no
+bleed radius, and no per-material switch: it is ordinary multi-bounce transport
+of the same `CliffordRadiance` element. The grade-1/2 terms make the bleed
+directional (the floor is tinted from the wall's side, not uniformly), and the
+two-sided boundary transmission carries it through apertures and glass. The
+current probe cascade already produces RGB bleed; V2.3 preserves it and adds
+direction/coherence — it does not add a new phenomenon.
+
 #### What Disappears Instantly in Dzog v2
 
 | Legacy v1 Subsystem | Status in Dzog v2 |
@@ -333,6 +344,33 @@ Dzog v2 factors rendering strictly along Hiley's algebraic boundaries into **fou
    - **Data-Driven Micro-Form:** Brick chamfer/mortar, cloth weave anisotropy, wood grain, and wear are evaluated as compact **Material Form Descriptors** (uniform data, zero per-material uber-branches) on un-tessellated regions, while displaced/tessellated observed regions disable redundant shader relief (one consumer of the height relation!).
    - **Single-Pass Volumetric Integration:** Marches the view ray through free-space `HolonRegion`s reading the exact same `CliffordRadiance` $\hat{\mathcal{L}}$ (automatic sun shafts, bulb halos, smoke absorption, and fire emission — no billboards, no separate scatter pass!).
    - **Provenance Output:** Writes the `Rgba8Uint` provenance channel strictly obeying the join lattice (`Observed` never upgraded; zero-contribution field never taints an observed pixel).
+
+#### Measured cold-compile law: call-site multiplicity, not line count
+
+The 2026-11-20 cold-cache profile changes the V2.0 shader law. The 4,469-line
+module's deferred pipeline was **299.1 s of a 300.4 s cold compile (99.6%)**,
+while every compute pipeline in the same module compiled in **9–226 ms**. The
+cause is not line count or the 16-light loop: NVIDIA OCG statically inlines the
+whole non-recursive call graph, and every duplicated call site duplicates the
+observed-BVH stack loop. At `1897bf1`, `fs_deferred` expanded to **39× `shade`,
+74× `trace`, and 458 BVH `stack[32]` loops**. Isolation probes measured the
+decomposition: BVH and lights dead **3.85 s**; BVH dead, lights on **7.50 s**
+(the entire 16-light loop is **3.65 s**); full **299.1 s**. Collapsing the
+deferred to one `shade_hit`, one `surface_split`, one primary `trace`, one
+`trace_observed`, and one traversal loop per BVH copy cut it to **35.9 s
+(8.3×)** with **0 px** parity. The design law is therefore:
+
+1. The resolve keeps **one static call site per heavy kernel** (`trace`,
+   `shade`, `trace_observed`); never duplicate it per material branch.
+2. Secondary rays go through **one dynamic-count queue** or a stencil-gated
+   secondary pass, not per-material copies.
+3. Each BVH has **one traversal loop** with a dynamic slot count, not a paged
+   and a single-root copy.
+
+Moving `fs_deferred` to another file does nothing (Naga already dead-code
+eliminates per entry point). The remaining 35.9 s → ≤28 s is the secondary
+glass/observed-glass/metal/sky copies. `gi_update_sparse` compiles in **0.226 s**
+with six BVH loops; that is the target size for the resolve.
 
 ---
 
@@ -436,15 +474,31 @@ Every phase maps directly onto the existing workspace (`crates/rheo-algebra`, `c
 
 | Phase | Milestone | Concrete Changes | Hard Falsifier / Gate |
 |---|---|---|---|
-| **V2.0** | **Modular Shader Split & `HolonRegion` Schema** | Add `HolonRegion` (64 B) & `CliffordRadiance` (32 B) POD types in `rheo-algebra` / `rheo-dzog`. Split `room.wgsl` into visibility, transport, and resolve modules without changing behavior. | Fixture parity **0 px**, `prov mismatch 0`, cold pipeline compile drops >10×, p95 ≤ v1 baseline (**≤15.6 ms**). |
-| **V2.1** | **Two-Sided Distinction & Dirty-Brick `HolonComplex`** | Unify `support_tex`, `gi_aperture_tex`, `optics_tex`, `scatter_support`, and `portals` into the hierarchical `HolonComplex` with a dominant PGA plane $P_i$, a **2–4 plane set at coarse levels**, and a two-sided `[A, B]` split. | **Zero light leak** across a 0-thickness opaque wall in a synthetic thin-wall test; cutting the brick wall updates shadows/GI/apertures in **one** dirty-brick mip pass (≤0.6 ms); `demo3d --wall` / `--support` / `--debris` pass. |
-| **V2.2** | **Clifford Radiance Cascade (Hybrid Prototype)** | Replace the isotropic `gi_cascade.wgsl` + `scatter_tex` + `FieldChart` atlas with the directional `CliffordRadiance` cascade; **keep the exact key-light ray** and the 16-light loop until the edge-parity gate. Retire them only after the next row. | **200 burning fire cells** render at **≤16.7 ms** (1080p) with O(1) resolve cost; directional color bleed & portal shafts beat v1 reference; scale-invariance test (`2×` emission leaves coherence/pass-count unchanged). |
-| **V2.2b** | **Retire the 16-Light Loop and Exact Key Ray** | Only after V2.2: remove the per-pixel light loop and the exact `shadow0` ray; keep glass/mirror refinement. | Per-pixel resolve flat as emitters go **8 → 128**; shadow-edge parity **0 px** on the fixture; 200 emitters ≤16.7 ms; p95 ≤15.6; no second world. |
-| **V2.3** | **Unified Refractive & Specular Versors (Retiring `caustic_chart`)** | Implement Clifford reflection sandwich ($-P\hat{\mathcal{L}}P$) and Snell refraction versor + curvature Jacobian $|\det D\Phi|^{-1}$ with optical form regularization $Q_{\text{opt}}$ inside the cascade + adaptive fine receiver chart. | Delete `caustic_transport` and `if lens_radius > 0`; glass ball (`--look`), water pool (`--water-close`), and prism dispersion pass forward-splat reference gate within declared error. |
-| **V2.4** | **Micro-Form & Contact-Bevel Explication** | Compute edge bevels and contact AO directly from adjacent plane wedges $|P_i \wedge P_j|$ in `HolonComplex`; wire data-driven micro-form (cloth weave, brick mortar, wear, volumetric fire) into `explicate_resolve.wgsl`. | Visual realism gates (V1–V8 in `tasks.md`) pass with zero bitmap assets, zero double-relief on tessellated meshes, and p95 ≤14 ms at 1080p. |
-| **V2.5** | **Full World Simulator Proof (2D + 3D)** | Wire `EventGroupoid` ledger, `ResidualStore` persistence, copy-on-write `ActiveSet` counterfactual branching, and multi-view `FieldView` across: (1) 2D observed bundle (`rheo-breakout` / Pac-Man / Raptor), (2) 3D observed Quake 2 BSP with live destruction + fire + flooding, (3) 2-observer split-view parity test. | All three showcases pass with zero per-game branches, `prov mismatch 0`, leave/return persistence exact, 2-observer simulation digest bit-identical, and MP4 proof clips recorded in `out/`. |
+| **V2.0** | **Modular Shader Split & `HolonRegion` Schema** | Add `HolonRegion` (64 B) & `CliffordRadiance` (32 B) POD types in `rheo-algebra` / `rheo-dzog`. Split `room.wgsl` into visibility, transport, and resolve modules without changing behavior; enforce one static call site per heavy resolve kernel and one traversal loop per BVH. | Fixture parity **0 px**, `prov mismatch 0`, cold pipeline compile drops >10×, p95 ≤ v1 baseline (**≤15.6 ms**). |
+| **V2.1** | **Two-Sided Distinction & Dirty-Brick `HolonComplex`** | Unify `support_tex`, `gi_aperture_tex`, `optics_tex`, `scatter_support`, and `portals` into the hierarchical `HolonComplex` with a dominant PGA plane $P_i$, a **2–4 plane set at coarse levels**, and a two-sided `[A, B]` split. The coarse GI support is a projection of the same complex (`HolonPack::project_support`), reprojected on every holon upload. | **Zero light leak** across a 0-thickness opaque wall in a synthetic thin-wall test; cutting the brick wall updates shadows/GI/apertures in **one** dirty-brick mip pass (≤0.6 ms); `demo3d --wall` / `--support` / `--debris` pass. |
+| **V2.2** | **Coarse Plane Set, Corners, and Contact AO** | Store a dominant plane plus a **2–4 plane set** with per-plane aperture/transmission at levels ≥1, or a directional visibility function; derive contact bevel/AO from adjacent plane wedges $|P_i \wedge P_j|$, never from a decal or screen-space halo; cover corner, wall/floor, and thin-wall-in-one-brick. | Corner + wall/floor + thin wall in one coarse region leak/smear **≤1 LSB**; bevel/AO A/B reads as geometry; no per-material shading branch; p95 ≤15.6 ms; fixture parity 0. The current **0.083 m binary-support stair-step** is the failing case. |
+| **V2.3** | **Clifford Radiance Cascade (Hybrid Prototype)** | Replace the isotropic `gi_cascade.wgsl` + `scatter_tex` + `FieldChart` atlas with the directional `CliffordRadiance` cascade; **keep the exact key-light ray** and the 16-light loop until the edge-parity gate. Retire them only after the next row. | **200 burning fire cells** render at **≤16.7 ms** (1080p) with O(1) resolve cost; **directional color bleed** (a white receiver beside a red wall carries the red-tinted bounce in the wall's direction, decreasing with distance; no isotropic gray, no per-material bleed branch) and portal shafts beat the v1 reference; scale-invariance test (`2×` emission leaves coherence/pass-count unchanged). |
+| **V2.4** | **Retire the 16-Light Loop and Exact Key Ray** | Only after V2.3: remove the per-pixel light loop and the exact `shadow0` ray; keep glass/mirror refinement. | Per-pixel resolve flat as emitters go **8 → 128**; shadow-edge parity **0 px** on the fixture; 200 emitters ≤16.7 ms; p95 ≤15.6; no second world. |
+| **V2.5** | **Unified Refractive & Specular Versors (Retiring `caustic_chart`)** | Implement Clifford reflection sandwich ($-P\hat{\mathcal{L}}P$) and Snell refraction versor + curvature Jacobian $|\det D\Phi|^{-1}$ with optical form regularization $Q_{\text{opt}}$ inside the cascade + adaptive fine receiver chart. | Delete `caustic_transport` and `if lens_radius > 0`; glass ball (`--look`), water pool (`--water-close`), and prism dispersion pass forward-splat reference gate within declared error. |
+| **V2.6** | **Micro-Form & Contact-Bevel Explication** | Compute edge bevels and contact AO directly from adjacent plane wedges $|P_i \wedge P_j|$ in `HolonComplex`; wire data-driven micro-form (cloth weave, brick mortar, wear, volumetric fire) into `explicate_resolve.wgsl`. | Visual realism gates (V1–V8 in `tasks.md`) pass with zero bitmap assets, zero double-relief on tessellated meshes, and p95 ≤14 ms at 1080p. |
+| **V2.7** | **Full World Simulator Proof (2D + 3D)** | Wire `EventGroupoid` ledger, `ResidualStore` persistence, copy-on-write `ActiveSet` counterfactual branching, and multi-view `FieldView` across: (1) 2D observed bundle (`rheo-breakout` / Pac-Man / Raptor), (2) 3D observed Quake 2 BSP with live destruction + fire + flooding, (3) 2-observer split-view parity test. | All three showcases pass with zero per-game branches, `prov mismatch 0`, leave/return persistence exact, 2-observer simulation digest bit-identical, and MP4 proof clips recorded in `out/`. |
 
----
+**V2.1 measured refinement (2026-11-20).** The coarse GI support is a
+projection of the one complex, not a parallel cache: `HolonPack::project_support`
+maps every boundary region's fine cell into the GI grid (`1` free, `0` closed,
+`2` transmissive, aperture = least plane transmission), and
+`RoomRenderer::upload_holons` reprojects the stored base and rewrites the
+support mask/aperture immediately; a generation change dirties the GI bricks
+once. A 0-thickness synthetic wall leaks **0 LSB** over 341,432 receiver pixels,
+cuts to open in **one frame**, and moves **4,232 → 0** support cells. With GI on,
+the holon wall matches the observed-BVH wall exactly (open 222.95, observed/holon
+24.59, leak 0, cut 222.95). The base support is still built from the scene before
+projection; deriving that base from the complex alone remains V2.1 work.
+
+**V2.2 stair-step cause.** The visible 0.083 m stair-step in the GI clip is the
+binary coarse support cell, not a leak. The directional visibility/contact
+term from adjacent plane wedges (`|P_i ∧ P_j|`) is the V2.2 fix; it must replace
+the binary cell, not shadow it with a screen-space decal.
 
 **Scope note.** Counterfactual copy-on-write branching is a gameplay/AI track; it does not gate the renderer phases. The renderer v2 is the modular split, the region complex, the directional cascade, the refractive/form projections, and the observed provenance boundary.
 
@@ -462,7 +516,12 @@ Dzog v2 is rejected or must be revised if **any** of the following falsifiers tr
 8. **Empty Metaphor:** Any Clifford or groupoid abstraction fails to beat the simpler v1 implementation on a concrete metric (frame time, memory, leak error, visual reference residual, or code/binding simplicity).
 9. **Corner Failure:** A coarse region containing a corner, a wall/floor junction, or a thin wall plus free space cannot represent the dominant planes; the corner/thin-wall test leaks or smears.
 10. **One-Solver Overreach:** A stratum forced into another stratum's numerical kernel loses quality or performance. The generative pair is shared; the kernels need not be.
-11. **Compile Regression:** A module split fails to cut the measured cold compile by at least 10×, or a product run recompiles diagnostic pipelines.
+11. **Compile Regression:** A product change adds a static call site of
+    `shade`, `trace`, or `trace_observed` in the resolve; or fails to cut the
+    measured cold compile by at least 10×; or a product run recompiles
+    diagnostic pipelines. The measured law: cold cost scales with flattened
+    call-site/BVH-loop multiplicity, not shader line count. The resolve keeps
+    one site per heavy kernel.
 12. **Shadow-Edge Regression:** The cascade's silhouette refinement differs from the exact key-light ray on the fixture edge before the ray is retired.
 
 ---

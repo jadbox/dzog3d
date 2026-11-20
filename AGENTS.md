@@ -114,6 +114,16 @@ it stays up to date on pure system design.
 > Now continue onwards, using your best judgement toward the dream engine. See
 > `docs/brainstorming.md` for design planning tips.
 
+## Documentation: the whitepaper is the source of truth
+
+`docs/whitepaper.md` is the single authoritative statement of the final engine
+design. Any high-level system change — a new field/region law, pass split,
+support projection, cascade, provenance rule, or measured design constraint —
+must land in the whitepaper in the same work. `tasks.md` carries status and
+measured evidence; dated brainstorming notes are historical. If code and the
+whitepaper disagree, fix the whitepaper first (or label the code an unconfirmed
+experiment). Never let the whitepaper lag the code.
+
 ## Visual milestones
 
 When a result is good enough to show — a scanned renderer, a free-walk view, a
