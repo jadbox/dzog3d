@@ -649,13 +649,17 @@ mechanism is cheap, the content is not.
    `demo3d --living` renders 240 frames at 1280×720: heat and fuel seeded on the
    floor with a soaked blockade, burn and spread, a water douse at frame 96, and
    an AV1 Main + AAC stereo encode to **`out/304_demo3d_living.mp4`** (438 KB).
-   Measured: **burning_peak 25**, **wet_ignitions 0**, **extinguished_at
-   Some(97)**, **heat_max 0.779**, and frames 60 vs 150 differ by **10 610 px**
-   (the doused centre goes dark while the ring still burns). Render **p95
-   24.02 ms**, so the **≤16.7 ms gate is open** for this mode: it clones the scene
-   and rebuilds the residual projection every frame. Still open: seeding from the
-   **cloth/wood sections** instead of a floor cell, the **arrow as carrier**
-   wiring, and the **leave/return camera path**.
+   **World seeding and the real impact (landed).** The fuel is now the scene's own
+   sections: every `DynamicPiece` whose minted key is cloth (`0x1…`) or wood
+   (`0x2…`) contributes fuel — **5418 cells** — and the ignition cell is the
+   combustible cell nearest the camera (`[11,7,23]`). `--arrows` shoots a **real
+   arrow** at the range's wood target and takes the **impact cell from the
+   projectile** (`[8,3,29]`), not the aim point. Measured: **fuel_cells 5418,
+   burning_peak 29, wet_ignitions 0, extinguished_at Some(121), heat_max 0.859,
+   wetness_at_wet 0.520, render p95 23.20 ms**; frame 110 shows the cloth burning
+   with a warm halo and frame 150 is nearly dark after the douse. The **≤16.7 ms
+   gate remains open** (the mode clones the scene and rebuilds the projection each
+   frame). Still open: the **leave/return camera path**.
 6. **Agentic response — open.** NPC trip/slip, schedules, quests. The field
    supplies wet/solid/weak conditions; `field_law`/program supplies the
    response. Gate: no `Trip`/`Flame`/`Water` engine type; the same conditions
