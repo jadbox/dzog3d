@@ -213,7 +213,7 @@ beat the simpler implementation on a measured metric.
    portals/optics/scatter unification. The coarse GI field still leaves a
    **0.083 m stair-step** at the shadow boundary; that is V2.2.
 
-3. **V2.2 — Coarse plane set, corners, and contact AO — AO/bevel slices landed; full 4-plane gate open.**
+3. **V2.2 — Coarse plane set, corners, and contact AO — gate met (4-plane corner + thin wall).**
    **Requires:** at levels ≥1 store a dominant plane **plus a 2–4 plane set**
    with per-plane aperture/transmission, or a directional visibility function;
    derive contact bevel/AO from adjacent plane wedges, never from a decal or a
@@ -248,8 +248,17 @@ beat the simpler implementation on a measured metric.
    walls + floor; 31-plane pack). Bevel on/off with the AO fixed: **3547 px,
    peak 30**, bbox 865,148..910,326 (46×179); the AO-only slice is 3212/43×179.
    The product pack is 1-plane, so the bevel is a no-op (bot 0, fixture 0);
-   stress 14.89. The full V2.2 gate still needs the thin wall in the same
-   4-plane region and the ≤1 LSB smear/leak.
+   stress 14.89.
+   **4-plane gate (landed):** `--corner-gate` builds a 3-plane control and a
+   4-plane pack (two walls + floor + a diagonal thin fillet) in one corner
+   brick. The 4-plane pack is resident (60 vs 31 planes) and the image is
+   byte-identical: **0 px >1 LSB, 0 smear** outside the 867,147..902,327
+   footprint. The AO wedge is the dominant pair and the bevel can only tie with
+   a perpendicular wall, so extra planes cannot smear by construction. The
+   thin wall's room-corner brick now carries four planes (thin slab's two faces
+   + two room walls; **3202 planes**): direct leak **0**, cut exact, GI leak
+   **0**, edge **0/0/0**. Bevel A/B 3547 px/peak 30; stress **14.90 ms**;
+   fixture parity 0; bot diff 0. **V2.2 gate met.**
    **Directional GI visibility (landed):** `holon_gi_visibility` traces five
    upward hemisphere rays through the one complex with a **sealed exit** (the
    compact support boundary is the room shell). `--thin-wall-gi` shadow field

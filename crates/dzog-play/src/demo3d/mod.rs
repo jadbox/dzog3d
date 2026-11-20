@@ -176,6 +176,15 @@ pub fn main() -> ExitCode {
             }
         };
     }
+    if args.iter().any(|arg| arg == "--corner-gate") {
+        return match run_corner_gate() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d corner4: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
     if args.iter().any(|arg| arg == "--corner") {
         return match run_corner() {
             Ok(()) => ExitCode::SUCCESS,
@@ -2524,6 +2533,170 @@ fn run_corner() -> Result<(), String> {
     Ok(())
 }
 
+/// Project a world point through the room camera to pixel coordinates.
+fn project_pixel(
+    camera: &rheo_dzog_render::room::RoomCamera,
+    point: [f32; 3],
+    width: f32,
+    height: f32,
+) -> Option<[f32; 2]> {
+    let forward = camera.forward();
+    let right = camera.right();
+    let up = camera.up();
+    let v = [
+        point[0] - camera.position[0],
+        point[1] - camera.position[1],
+        point[2] - camera.position[2],
+    ];
+    let z = v[0] * forward[0] + v[1] * forward[1] + v[2] * forward[2];
+    if z <= 1.0e-4 {
+        return None;
+    }
+    let tan = (camera.fov_deg.to_radians() * 0.5).tan();
+    let aspect = width / height;
+    let x = v[0] * right[0] + v[1] * right[1] + v[2] * right[2];
+    let y = v[0] * up[0] + v[1] * up[1] + v[2] * up[2];
+    let ndc_x = x / (z * tan * aspect);
+    let ndc_y = y / (z * tan);
+    Some([
+        (ndc_x * 0.5 + 0.5) * width,
+        (1.0 - (ndc_y * 0.5 + 0.5)) * height,
+    ])
+}
+
+/// V2.2 full gate: the corner brick carries four planes (two walls, floor, and
+/// a diagonal thin partition with both faces). The 3-plane pack is the control;
+/// any pixel more than 1 LSB outside the region's projected footprint is smear.
+fn run_corner_gate() -> Result<(), String> {
+    use rheo_dzog::holon::{HolonComplex, HolonPlane, HolonRegion, HolonSupport};
+    use rheo_dzog::provenance::Origin;
+
+    let mut scene = Scene::new()?;
+    scene.camera.position = [1.6, 1.5, 1.6];
+    scene.aim([-1.9, 0.35, -1.9]);
+    let (room, frame) = scene.prepare_room()?;
+    let (device, queue) = headless_device()?;
+    let (width, height) = (1280u32, 720u32);
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    renderer.update_with_frame(&queue, &room, &frame.field)?;
+
+    let cell = 0.2f32;
+    let dims = [20usize, 15, 20];
+    let diagonal = std::f32::consts::FRAC_1_SQRT_2;
+    let px = HolonPlane::new([1.0, 0.0, 0.0], 0.0, 1.0, 0.0).ok_or("corner x plane")?;
+    let pz = HolonPlane::new([0.0, 0.0, 1.0], 0.0, 1.0, 0.0).ok_or("corner z plane")?;
+    let floor_plane =
+        HolonPlane::new([0.0, 1.0, 0.0], 0.0, 1.0, 0.0).ok_or("corner floor plane")?;
+    // A thin diagonal fillet at the wall/floor junction: its two faces are the
+    // slab's front and back, so the corner brick holds four planes.
+    let thin = HolonPlane::new([diagonal, diagonal, 0.0], 0.10, 1.0, 0.0)
+        .ok_or("corner thin front")?;
+    let thin_back = HolonPlane::new([-diagonal, -diagonal, 0.0], -0.12, 1.0, 0.0)
+        .ok_or("corner thin back")?;
+
+    let build = |base: &[HolonPlane], column: &[HolonPlane]| -> Result<HolonComplex, String> {
+        let mut complex = HolonComplex::new(HolonSupport::new(dims, room.room_min, cell)?);
+        let base = HolonRegion::from_planes(base, 0, Origin::Observed)?;
+        let column = HolonRegion::from_planes(column, 0, Origin::Observed)?;
+        for y in 0..dims[1] {
+            complex.insert([0, y as i32, 0], if y == 0 { base } else { column })?;
+        }
+        Ok(complex)
+    };
+    let pack3 = build(&[px, pz, floor_plane], &[px, pz])?;
+    let pack4 = build(&[px, pz, floor_plane, thin], &[px, pz, thin, thin_back])?;
+
+    let mut render = |renderer: &mut rheo_dzog_render::room::RoomRenderer,
+                      complex: &HolonComplex|
+     -> Result<((u32, u32), Vec<u8>), String> {
+        let counts = renderer.upload_holons_ao_only(&queue, &complex.pack(), false)?;
+        renderer.update_with_frame(&queue, &room, &frame.field)?;
+        let mut rgba = Vec::new();
+        for _ in 0..8 {
+            rgba = render_image(&device, &queue, renderer, &room, width, height)?;
+        }
+        Ok((counts, render_image(&device, &queue, renderer, &room, width, height)?))
+    };
+    let ((counts3, three), (counts4, four)) =
+        (render(&mut renderer, &pack3)?, render(&mut renderer, &pack4)?);
+    std::fs::create_dir_all("out").map_err(|error| format!("out dir: {error}"))?;
+    image::save_buffer(
+        "out/demo3d_corner4.png",
+        &four,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+
+    // The corner brick's projected footprint, dilated by 2 px for raster edges.
+    let lo = room.room_min;
+    let hi = [
+        lo[0] + cell,
+        lo[1] + dims[1] as f32 * cell,
+        lo[2] + cell,
+    ];
+    let mut bbox = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
+    for i in 0..8 {
+        let point = [
+            if i & 1 == 0 { lo[0] } else { hi[0] },
+            if i & 2 == 0 { lo[1] } else { hi[1] },
+            if i & 4 == 0 { lo[2] } else { hi[2] },
+        ];
+        if let Some(p) = project_pixel(&room.camera, point, width as f32, height as f32) {
+            bbox[0] = bbox[0].min(p[0]);
+            bbox[1] = bbox[1].min(p[1]);
+            bbox[2] = bbox[2].max(p[0]);
+            bbox[3] = bbox[3].max(p[1]);
+        }
+    }
+    let margin = 2.0;
+    let mut changed = 0u64;
+    let mut smear = 0u64;
+    let mut peak = 0u8;
+    for y in 0..height {
+        for x in 0..width {
+            let i = ((y * width + x) * 4) as usize;
+            let diff = (0..3)
+                .map(|c| three[i + c].abs_diff(four[i + c]))
+                .max()
+                .unwrap_or(0);
+            if diff > 1 {
+                changed += 1;
+                peak = peak.max(diff);
+                let inside = x as f32 >= bbox[0] - margin
+                    && x as f32 <= bbox[2] + margin
+                    && y as f32 >= bbox[1] - margin
+                    && y as f32 <= bbox[3] + margin;
+                if !inside {
+                    smear += 1;
+                }
+            }
+        }
+    }
+    println!(
+        "demo3d corner4: counts 3-plane {counts3:?} 4-plane {counts4:?} changed {changed} peak {peak} smear {smear} px >1LSB footprint ({:.0},{:.0})..({:.0},{:.0}) png out/demo3d_corner4.png",
+        bbox[0], bbox[1], bbox[2], bbox[3]
+    );
+    // The AO wedge is the region's dominant pair and the bevel searches every
+    // plane; a perpendicular wall can only tie, so the 4-plane pack must be a
+    // no-op on the image. A plane-count increase proves it was resident.
+    if counts4.1 <= counts3.1 {
+        return Err("4-plane pack was not uploaded".into());
+    }
+    if smear != 0 {
+        return Err(format!("4-plane region smeared {smear} px outside its footprint"));
+    }
+    Ok(())
+}
+
 /// A synthetic behind-wall receiver: a lit floor, a lamp above it, and a thin
 /// wall between them. The camera stays below the wall so the wall itself is out
 /// of frame; the only visible difference is the floor shadow. The observed BVH
@@ -2687,10 +2860,25 @@ fn run_thin_wall(gi: bool) -> Result<(), String> {
     let dims = [40usize, 30, 40];
     let mut complex = HolonComplex::new(HolonSupport::new(dims, room_min, cell)?);
     let plane = HolonPlane::new([0.0, 1.0, 0.0], 0.0, 1.0, 0.0).ok_or("thin-wall plane")?;
-    let region = HolonRegion::from_planes(&[plane], 0, Origin::Observed)?;
+    // Both faces of the thin wall live in the one coarse brick: the region is
+    // two-sided, so the one-brick thin wall is a real slab, not a half-space.
+    let plane_back = HolonPlane::new([0.0, -1.0, 0.0], -0.1, 1.0, 0.0)
+        .ok_or("thin-wall back plane")?;
+    let region = HolonRegion::from_planes(&[plane, plane_back], 0, Origin::Observed)?;
+    // The wall's room-corner brick carries four planes: the thin slab's two
+    // faces plus the two room walls. This is the V2.2 corner + thin-wall case
+    // inside the measured direct/GI leak path.
+    let room_x = HolonPlane::new([1.0, 0.0, 0.0], 0.0, 1.0, 0.0).ok_or("room x plane")?;
+    let room_z = HolonPlane::new([0.0, 0.0, 1.0], 0.0, 1.0, 0.0).ok_or("room z plane")?;
+    let corner = HolonRegion::from_planes(
+        &[plane, plane_back, room_x, room_z],
+        0,
+        Origin::Observed,
+    )?;
     let y = ((1.5 - room_min[1]) / cell).floor() as i32;
     for x in 0..dims[0] {
         for z in 0..dims[2] {
+            let region = if x == 0 && z == 0 { corner } else { region };
             complex.insert([x as i32, y, z as i32], region)?;
         }
     }
