@@ -1213,11 +1213,12 @@ room / **28.67 ms** close glass; at the E2 target of 4 ms the room is still
 **~26.8 ms**. E2 cannot close the gate alone. The E2 scatter field-shadow slice
 cuts shadow **11.2–11.5 → 6.35 ms** and total **38.2 → 33.5 ms**; the exact
 direct ray remains and its 4 ms gate is open. After E2 the first E1 slice reads
-merged **33.81 ms**, base **30.13 ms**, split **3.67 ms**: the primary/base path
-dominates, so the deferred field resolve is not the missing 22 ms. E1 must
-replace or rasterize the primary visibility, not just move the field block. The
-measured partition is in [`tasks.md`](../tasks.md). This table is the production
-target, not the current reading.
+merged **33.77 ms**, base **30.60 ms**, trace **9.87 ms**, base-shade
+**20.73 ms**, field split **3.17 ms**. The primary trace is only 9.87 ms; the
+base shading/glass/shadow is the blocker. Rasterizing the primary can save at
+most ~10 ms and cannot close 16.7; E1 must attack the base shade. The measured
+partition is in [`tasks.md`](../tasks.md). This table is the production target,
+not the current reading.
 
 Portal reverb is not automatically 0.5 ms: a long per-source IR convolution is a budget item. Use a low-rank/parameterized sector reverb or a partitioned convolution with a measured tap cap; the row is a target, not a claim. The reduce→modes sync is part of the coupling/reduce row; its stall is measured, not hidden behind “zero readback.”
 
@@ -1918,10 +1919,11 @@ buffer and runs field resolve in a deferred pass; **E2** makes `FieldSupport` +
 occupied boundary cells. The order is set by the partition, not by preference.
 The combined gate is native 1080p **≤16.7 ms**; E1 alone is not promised to
 close it. The first E1 slice was merged **38.75 ms**, base **34.98 ms**, split **3.77
-ms**; after the E2 scatter slice it is merged **33.81 ms**, base **30.13 ms**,
-split **3.67 ms**. The base path dominates, so E1's visibility replacement is
-the structural change; E2's exact direct-shadow 4 ms gate is still open. A
-split that does not pay is recorded and reverted.
+ms**; after the E2 scatter slice it is merged **33.77 ms**, base **30.60 ms**,
+trace **9.87 ms**, base-shade **20.73 ms**, field split **3.17 ms**. The base
+shade dominates, so E1's next slice is a base-shade partition, not just primary
+rasterization; E2's exact direct-shadow 4 ms gate is still open. A split that
+does not pay is recorded and reverted.
 
 The harness and the production path share the field contract, not the scene
 containers. If the production adapter cannot share the contract, the split is
@@ -2384,8 +2386,8 @@ its weight in **[0.5, 1.0]** (`1.0 / (1.0 + |curvature|).clamp(...)`), so higher
 curvature always dims. The signed weight and its A/B are the first correctness-hygiene gate. F1 is
 otherwise closed for the memory-free relations; wetness is F2, not a new pass.
 
-Order: measure and freeze, then E2 shadow first, then E1 visibility + field
-resolve, then F0.
+Order: measure and freeze, then E2 shadow first, then E1 base-shade partition +
+visibility + field resolve, then F0.
 Active demo3d work is core rendering (E4 caustics, displacement), then core
 physics (material ladder, F3.2 + F4.2 support pair, F3.3 debris, F4.1 ledger).
 F2 heat/wetness/fuel and the living transitions are on hold in the *Game

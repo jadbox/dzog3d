@@ -65,18 +65,21 @@ partition is measured.
    fixture p95 **12.02/10.64**, parity 0. The **≤4 ms gate is open**; the
    remaining 6.35 ms is the exact direct ray, and the support-grid skip is not
    yet measured.
-4. **E1 — deferred visibility + field resolve — open.** The first slice is a
-   separate `fs_base` entry (`demo3d --e1`): before E2, merged **38.75 ms**,
-   base **34.98 ms**, split **3.77 ms**; after the E2 scatter slice, merged
-   **33.81 ms**, base **30.13 ms**, split **3.67 ms**. The deferred field
-   resolve is small; the primary/base path is the blocker. A deferred split of
-   the same primary trace cannot close the gate; E1 must replace or rasterize
-   the primary visibility, not just move the field block. The combined E1+E2
-   native 1080p p95 is **33.81 ms**, still over **≤16.7 ms**. Gate: combined
-   E1+E2 **≤16.7 ms**; `prov mismatch 0`; frozen-reference parity; the
-   base-only split is reported; if the split does not pay, record the loser and
-   keep one pass. Report `out/demo3d_e1.txt`.
-5. **Sustained fire — open.** Per-piece validity, stable slots and the
+4. **E1 — deferred visibility + field resolve — open (rescoped by the trace
+   split).** `demo3d --e1` now isolates the primary trace: after E2, merged
+   **33.77 ms**, base **30.60 ms**, trace **9.87 ms**, base-shade **20.73 ms**,
+   field split **3.17 ms**. The primary visibility replacement can save at most
+   ~**9.9 ms**; the base shading/glass/shadow is **20.73 ms** and is the
+   blocker. E1 must attack the base shade, not just rasterize the primary. The
+   combined E1+E2 native 1080p p95 is **33.77 ms**, still over **≤16.7 ms**.
+   Gate: combined E1+E2 **≤16.7 ms**; `prov mismatch 0`; frozen-reference
+   parity; the trace/base-shade split is reported. Report
+   `out/demo3d_e1.txt`.
+5. **E1.1 — base-shade partition — open.** Split the **20.73 ms** base shade
+   into observed-glass refraction, surface/texture shading, and the direct
+   shadow. Gate: the three sum within **10%**; the top base-shade stage is
+   named; then target it. Report `out/demo3d_base_partition.txt`.
+6. **Sustained fire — open.** Per-piece validity, stable slots and the
    content-addressed generation landed. Gate: 1080p over 1/2/4/8 shots with no
    monotonic p95 growth and **≤16.7 ms** without resolution downscaling.
 

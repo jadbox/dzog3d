@@ -3803,3 +3803,17 @@ fn fs_base(@builtin(position) frag: vec4<f32>) -> FsOut {
     let color = tonemap(base_color * camera.up_pad.w);
     return FsOut(vec4<f32>(color, 1.0), vec4<u32>(0u));
 }
+
+@fragment
+fn fs_trace(@builtin(position) frag: vec4<f32>) -> FsOut {
+    let res = camera.resolution.xy;
+    let ndc = vec2<f32>(frag.x / res.x * 2.0 - 1.0, 1.0 - frag.y / res.y * 2.0);
+    let dir = normalize(
+        camera.forward_tan.xyz
+            + camera.right_aspect.xyz * (ndc.x * camera.right_aspect.w * camera.forward_tan.w)
+            + camera.up_pad.xyz * (ndc.y * camera.forward_tan.w),
+    );
+    let hit = trace(camera.position_time.xyz, dir);
+    let color = select(vec3<f32>(0.0), hit.p, hit.valid);
+    return FsOut(vec4<f32>(color, 1.0), vec4<u32>(0u));
+}

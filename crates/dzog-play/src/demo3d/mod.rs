@@ -1893,6 +1893,7 @@ fn run_e1() -> Result<(), String> {
         width,
         height,
         false,
+        false,
     )?;
     let base = partition_measure(
         &device,
@@ -1902,6 +1903,18 @@ fn run_e1() -> Result<(), String> {
         optics_dims,
         width,
         height,
+        true,
+        false,
+    )?;
+    let trace = partition_measure(
+        &device,
+        &queue,
+        &room,
+        &frame.field,
+        optics_dims,
+        width,
+        height,
+        false,
         true,
     )?;
 
@@ -1945,16 +1958,17 @@ fn run_e1() -> Result<(), String> {
     .map_err(|error| format!("base png: {error}"))?;
 
     let split = merged - base;
+    let base_shade = base - trace;
     std::fs::create_dir_all("out").map_err(|error| format!("out dir: {error}"))?;
     std::fs::write(
         "out/demo3d_e1.txt",
         format!(
-            "width={width}\nheight={height}\nmerged_p95_ms={merged:.4}\nbase_p95_ms={base:.4}\nsplit_ms={split:.4}\nnote=base/visibility entry only; deferred field resolve open; combined E1+E2 gate open\n"
+            "width={width}\nheight={height}\nmerged_p95_ms={merged:.4}\nbase_p95_ms={base:.4}\ntrace_p95_ms={trace:.4}\nsplit_ms={split:.4}\nbase_shade_ms={base_shade:.4}\nnote=trace-only is primary observed trace plus the same compute; base_shade is base minus trace; deferred field resolve open; combined E1+E2 gate open\n"
         ),
     )
     .map_err(|error| format!("e1 report: {error}"))?;
     println!(
-        "demo3d e1: {width}x{height} merged {merged:.2} ms base {base:.2} ms split {split:.2} ms; deferred field resolve open; png out/demo3d_e1_base.png report out/demo3d_e1.txt"
+        "demo3d e1: {width}x{height} merged {merged:.2} ms base {base:.2} ms trace {trace:.2} ms split {split:.2} ms base-shade {base_shade:.2} ms; deferred field resolve open; png out/demo3d_e1_base.png report out/demo3d_e1.txt"
     );
     Ok(())
 }
@@ -1993,6 +2007,7 @@ fn run_partition() -> Result<(), String> {
         optics_dims,
         width,
         height,
+        false,
         false,
     )?;
 
@@ -2036,6 +2051,7 @@ fn run_partition() -> Result<(), String> {
             optics_dims,
             width,
             height,
+            false,
             false,
         )?;
         rows.push((name, p95, total - p95));
@@ -2116,6 +2132,7 @@ fn partition_measure(
     width: u32,
     height: u32,
     base_only: bool,
+    trace_only: bool,
 ) -> Result<f64, String> {
     let mut renderer = new_renderer(
         device,
@@ -2126,6 +2143,7 @@ fn partition_measure(
         LOCAL_SCATTER_DIMS,
     )?;
     renderer.set_base_only(base_only);
+    renderer.set_trace_only(trace_only);
     renderer.update_with_frame(queue, room, field)?;
     for _ in 0..10 {
         render_image(device, queue, &mut renderer, room, width, height)?;
