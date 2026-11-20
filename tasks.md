@@ -199,9 +199,11 @@ beat the simpler implementation on a measured metric.
    0.2 m two-plane holon column, published through `upload_holons_ao_only`
    (DDA count 0; the observed BVH stays the direct authority). A/B: **2168 px
    changed, peak 30**, in a 35×178 px corner strip (bbox 867,149..901,326);
-   the flat floor is unchanged, and the one-plane thin wall is a no-op. The
-   wedge is uniform along the corner column; the distance falloff/bevel and the
-   full corner + wall/floor + thin-wall gate remain.
+   the flat floor is unchanged, and the one-plane thin wall is a no-op.
+   **Distance falloff (landed):** the wedge is searched over the 3×3×3
+   neighborhood and weighted by `1 - d/(1.5 cell)`. A/B: **3212 px, peak 30**,
+   bbox 865,148..908,327 (43×179) — a graded contact ring instead of the uniform
+   column. The bevel and the full corner + wall/floor + thin-wall gate remain.
    **Directional GI visibility (landed):** `holon_gi_visibility` traces five
    upward hemisphere rays through the one complex with a **sealed exit** (the
    compact support boundary is the room shell). `--thin-wall-gi` shadow field

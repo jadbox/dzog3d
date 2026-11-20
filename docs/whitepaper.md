@@ -517,8 +517,10 @@ is the V2.2 fix; it must add the missing direction, not merely smooth the cell.
 Its first slice has landed: `holon_wedge_ao` reads the region's 2–4 plane set,
 returns `1 - |dot(n0, n1)|`, and attenuates only the field term. The `--corner`
 A/B (two-plane column, 0.2 m) changes **2168 px with peak 30** in a 35×178 px
-corner strip; the flat floor is unchanged and a one-plane wall is a no-op. The
-sealed 5-ray GI visibility then removes the 0.083 m stair-step: the thin-wall GI
+corner strip; the flat floor is unchanged and a one-plane wall is a no-op. A
+3×3×3 neighborhood with a `1 - d/(1.5 cell)` weight grades it into a **3212 px,
+43×179** contact ring at the same peak. The sealed 5-ray GI visibility then
+removes the 0.083 m stair-step: the thin-wall GI
 shadow becomes the exact base (**24.59 → 11.00**), the edge profile goes
 **170/5/13.75 → 0/0/0**, and the leak is 0. The cut's GI field keeps a 5 LSB
 temporal residual while the direct cut is exact. The product/corner paths keep

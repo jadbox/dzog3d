@@ -1861,19 +1861,38 @@ fn holon_wedge_ao(p: vec3<f32>) -> f32 {
     if (any(q < vec3<f32>(0.0)) || any(q >= vec3<f32>(dims))) {
         return 0.0;
     }
-    let v = vec3<i32>(q);
-    let linear = u32(v.z) * dims.x * dims.y + u32(v.y) * dims.x + u32(v.x);
-    let id = holon_index[linear];
-    if (id == 0u) {
-        return 0.0;
+    let center = vec3<i32>(q);
+    var ao = 0.0;
+    // A corner's wedge is strongest at the shared cell and falls off into the
+    // neighboring contact ring. The planes are the exact region set; this is
+    // a distance projection, not a screen-space halo.
+    for (var dz = -1; dz <= 1; dz = dz + 1) {
+        for (var dy = -1; dy <= 1; dy = dy + 1) {
+            for (var dx = -1; dx <= 1; dx = dx + 1) {
+                let v = center + vec3<i32>(dx, dy, dz);
+                if (any(v < vec3<i32>(0)) || any(v >= vec3<i32>(dims))) {
+                    continue;
+                }
+                let linear = u32(v.z) * dims.x * dims.y + u32(v.y) * dims.x + u32(v.x);
+                let id = holon_index[linear];
+                if (id == 0u) {
+                    continue;
+                }
+                let header = holon_headers[id - 1u];
+                if (header.counts.x < 2u) {
+                    continue;
+                }
+                let a = holon_planes[header.aux.y];
+                let b = holon_planes[header.aux.y + 1u];
+                let wedge = clamp(1.0 - abs(dot(a.plane.xyz, b.plane.xyz)), 0.0, 1.0);
+                let cell_center = base + (vec3<f32>(v) + vec3<f32>(0.5)) * cell;
+                let distance = length(p - cell_center);
+                let falloff = clamp(1.0 - distance / (cell * 1.5), 0.0, 1.0);
+                ao = max(ao, wedge * falloff);
+            }
+        }
     }
-    let header = holon_headers[id - 1u];
-    if (header.counts.x < 2u) {
-        return 0.0;
-    }
-    let a = holon_planes[header.aux.y];
-    let b = holon_planes[header.aux.y + 1u];
-    return clamp(1.0 - abs(dot(a.plane.xyz, b.plane.xyz)), 0.0, 1.0);
+    return ao;
 }
 
 /// V2.2 directional GI visibility: five upward hemisphere rays through the
