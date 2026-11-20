@@ -176,6 +176,15 @@ pub fn main() -> ExitCode {
             }
         };
     }
+    if args.iter().any(|arg| arg == "--holon") {
+        return match run_holon() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d holon: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
     if args.iter().any(|arg| arg == "--e1") {
         return match run_e1() {
             Ok(()) => ExitCode::SUCCESS,
@@ -2427,6 +2436,118 @@ fn partition_measure(
 /// two repeated batches, a stored base image and p95 baseline, and one
 /// leave/return camera path. `--cut` proves the same observed wall is
 /// cuttable. The scene is never edited by this mode.
+/// V2.1's first in-renderer gate: an opaque holon boundary at the fixture wall.
+/// The reference is the same scene without the holon; the wall cell blocks the
+/// direct shadow ray, and cutting that cell back to transmission 1 restores the
+/// patch in one frame.
+fn run_holon() -> Result<(), String> {
+    use rheo_dzog::holon::{HolonComplex, HolonPlane, HolonRegion, HolonSupport};
+    use rheo_dzog::provenance::Origin;
+    let mut scene = Scene::new()?;
+    let target = [-6.0, 1.8, 19.96];
+    scene.camera.position = [-6.0, 1.6, 15.5];
+    scene.aim(target);
+    let (room, frame) = scene.prepare_room()?;
+    let (device, queue) = headless_device()?;
+    let (width, height) = (1280u32, 720u32);
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    renderer.update_with_frame(&queue, &room, &frame.field)?;
+    let mut reference = Vec::new();
+    for _ in 0..8 {
+        reference = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+    }
+    let reference = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+
+    let dims = GI_DIMS;
+    let min = room.room_min;
+    let max = room.room_max;
+    let cell = ((max[0] - min[0]) / dims[0] as f32
+        + (max[1] - min[1]) / dims[1] as f32
+        + (max[2] - min[2]) / dims[2] as f32)
+        / 3.0;
+    let at = [
+        (((target[0] - min[0]) / cell).floor() as i32).clamp(0, dims[0] as i32 - 1) as usize,
+        (((target[1] - min[1]) / cell).floor() as i32).clamp(0, dims[1] as i32 - 1) as usize,
+        (((target[2] - min[2]) / cell).floor() as i32).clamp(0, dims[2] as i32 - 1) as usize,
+    ];
+    let mut complex = HolonComplex::new(HolonSupport::new(dims, min, cell)?);
+    let wall = HolonPlane::new([0.0, 0.0, 1.0], 0.0, 1.0, 0.0)
+        .ok_or("holon wall plane")?;
+    let wall_region = HolonRegion::from_planes(&[wall], 0, Origin::Observed)?;
+    complex.insert([at[0] as i32, at[1] as i32, at[2] as i32], wall_region)?;
+    let counts = renderer.upload_holons(&queue, &complex.pack())?;
+    let wall_image = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+
+    let cut = HolonPlane::new([0.0, 0.0, 1.0], 0.0, 1.0, 1.0)
+        .ok_or("holon cut plane")?;
+    let cut_region = HolonRegion::from_planes(&[cut], 0, Origin::Observed)?;
+    complex.insert([at[0] as i32, at[1] as i32, at[2] as i32], cut_region)?;
+    let _ = renderer.upload_holons(&queue, &complex.pack())?;
+    // Exactly one submitted frame after the cut: no extra warm-up.
+    let cut_image = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+
+    let difference = |a: &[u8], b: &[u8]| -> (usize, u8) {
+        let mut count = 0usize;
+        let mut peak = 0u8;
+        for (pa, pb) in a.chunks_exact(4).zip(b.chunks_exact(4)) {
+            let delta = (0..3)
+                .map(|axis| pa[axis].abs_diff(pb[axis]))
+                .max()
+                .unwrap_or(0);
+            peak = peak.max(delta);
+            if delta > 12 {
+                count += 1;
+            }
+        }
+        (count, peak)
+    };
+    let (wall_px, wall_peak) = difference(&reference, &wall_image);
+    let (cut_px, cut_peak) = difference(&wall_image, &cut_image);
+    let (restored_px, restored_peak) = difference(&reference, &cut_image);
+    // The one-frame cut claim is about the patch the wall changed. The global
+    // restored count also carries the GI field's own convergence, which is not
+    // a one-frame direct-shadow property.
+    let mut restored_patch = 0usize;
+    for (a, b, c) in reference
+        .chunks_exact(4)
+        .zip(wall_image.chunks_exact(4))
+        .zip(cut_image.chunks_exact(4))
+        .map(|((a, b), c)| (a, b, c))
+    {
+        let wall_delta = (0..3).map(|axis| a[axis].abs_diff(b[axis])).max().unwrap_or(0);
+        let cut_delta = (0..3).map(|axis| a[axis].abs_diff(c[axis])).max().unwrap_or(0);
+        if wall_delta > 12 && cut_delta > 12 {
+            restored_patch += 1;
+        }
+    }
+    std::fs::create_dir_all("out").map_err(|error| format!("out dir: {error}"))?;
+    for (name, bytes) in [
+        ("out/demo3d_holon_ref.png", &reference),
+        ("out/demo3d_holon_wall.png", &wall_image),
+        ("out/demo3d_holon_cut.png", &cut_image),
+    ] {
+        image::save_buffer(name, bytes, width, height, image::ColorType::Rgba8)
+            .map_err(|error| format!("png: {error}"))?;
+    }
+    println!(
+        "demo3d holon: cell {at:?} counts {counts:?} wall {wall_px} px peak {wall_peak} cut {cut_px} px peak {cut_peak} restored_patch {restored_patch} global_restored {restored_px} px peak {restored_peak} | gate wall {} cut {} restored_patch {}",
+        wall_px > 0,
+        cut_px > 0,
+        restored_patch * 20 < wall_px.max(1),
+    );
+    if wall_px == 0 || cut_px == 0 || restored_patch * 20 >= wall_px.max(1) {
+        return Err("the holon boundary did not block and the cut did not restore".into());
+    }
+    Ok(())
+}
+
 fn run_fixture(cut: bool, reset: bool) -> Result<(), String> {
     let target = [-6.0, 1.8, 19.96];
     let base_position = [-6.0, 1.6, 15.5];

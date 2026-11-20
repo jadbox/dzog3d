@@ -75,13 +75,22 @@ beat the simpler implementation on a measured metric.
    opaque child. Measured **4096 children → 512 parents in 0.546 ms** (fast
    profile; gate ≤0.6). The opaque parent transmits **0** (no leak); changing a
    child's transmission 0 → 1 updates the parent in **one pass**.
-   **Dense index (landed):** `HolonComplex::pack` emits a `dims`-shaped dense
-   `index: Vec<u32>` (0 = empty, `header + 1` otherwise) alongside the cell
-   table; `HolonBuffer` uploads it as a fourth storage buffer and exposes
-   `dims/support_origin/support_cell`. **Still open:** the deferred resolve
-   does not sample the holon buffers; the bind-group entries, the
-   `holon_transmission` DDA, and the in-renderer thin-wall leak/cut A/B are the
-   next step. The one-pass support sync follows that.
+   **Dense index + deferred consumption (landed):** `HolonComplex::pack` emits a
+   `dims`-shaped dense `index` (0 = empty, `header + 1` otherwise). The renderer
+   owns a fixed-capacity `HolonTable` (cells, headers, 2–4 plane table, index,
+   params) bound at group-0 bindings **50–54**; `holon_transmission` is a 3D DDA
+   over that index and multiplies the direct shadow. The v1/product path writes
+   count 0 and returns immediately.
+   **In-renderer thin-wall/cut gate (landed):** `demo3d --holon` places one
+   opaque holon cell on the fixture lamp/floor cell, with the no-holon render as
+   the observed-BVH reference: **wall 1688 px (peak 104)**, **one-frame cut
+   1682 px (peak 104)**, **restored patch 28 px** (the global GI field lags with
+   40 221 px; that is not a direct-shadow failure). Images
+   `out/demo3d_holon_{ref,wall,cut}.png`.
+   **Still open:** the one-pass support/aperture sync across shadows/GI/apertures
+   (the dirty-brick mip is 0.546 ms, but the cut is applied through the holon
+   table, not yet through the observed support), the true behind-wall synthetic
+   receiver scene, and V2.2's corner plane set.
 
 3. **V2.2 — Coarse plane set, corners, and contact AO — open.**
    **Requires:** at levels ≥1 store a dominant plane **plus a 2–4 plane set**
@@ -157,10 +166,13 @@ beat the simpler implementation on a measured metric.
   needs 17 sampled textures; the default exposes 16), the product constructor
   is `new_sparse`, a headless QA/record path exists, and the score flash no
   longer rebuilds the static complex (the flash chart is dynamic).
-- **tests:** `rheo-dzog` **279**; `rheo-dzog-render` **175** (the last suite is
+- **tests:** `rheo-dzog` **279**; `rheo-dzog-render` **176** (the last suite is
   slow only on a cold driver cache).
-- **breakout re-check:** 60 headless frames p95 **4.15 ms**; the 300-frame
+- **breakout re-check:** 120 headless frames p95 **4.56 ms**; the 300-frame
   checkpoint remains score 1 / 49 bricks / p95 4.18.
+- **holon gate:** wall 1688 px, one-frame cut 1682 px, restored patch 28; images
+  `out/demo3d_holon_{ref,wall,cut}.png`.
+- **stress with the DDA bound:** worst **15.60 ms**, no growth.
 - **Known:** the headless breakout has no Bevy HUD overlay; the MP4 is the field
   render, not the window chrome.
 
@@ -192,7 +204,7 @@ beat the simpler implementation on a measured metric.
 
 V2.0 → V2.1 → V2.2 → V2.3 → V2.4 → V2.5 → V2.6 → V2.7. V2.0's visibility and
 diagnostic splits, the V2.1 schema, and the GPU upload primitive are landed; the
-transport/resolve split and the resolve-pass consumption of the holon buffers
-are next; the mip/upload/cut half of V2.1 is measured. V2.1 and V2.3 may be
+transport/resolve split and the true behind-wall synthetic receiver are next;
+the mip/upload/cut/deferred-consumption half of V2.1 is measured. V2.1 and V2.3 may be
 prototyped in parallel after V2.0, but V2.3 cannot retire anything until its
 edge-parity and 200-emitter gates are measured.

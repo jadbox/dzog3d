@@ -292,6 +292,31 @@ fn material_tile(index: u32) -> u32 {
 @group(0) @binding(34) var<storage, read> material_tiles: array<u32>;
 @group(0) @binding(36) var<storage, read> observed_tris: array<ObservedTri>;
 @group(0) @binding(37) var<storage, read> observed_nodes: array<ObservedNode>;
+
+// The v2 Field–Region Complex. Cell 0 is empty; otherwise the header is
+// `index - 1`. The plane side table is addressed by the header's aux.y.
+struct HolonParams {
+    origin_cell: vec4<f32>,   // xyz origin, w cell size
+    dims_counts: vec4<u32>,   // xyz dims, w region count
+};
+
+struct HolonHeader {
+    dominant: vec4<f32>,
+    distinction: vec4<f32>,
+    counts: vec4<u32>,        // plane_count, material, provenance, memory
+    aux: vec4<u32>,           // leaf, plane_offset, residency, pad
+};
+
+struct HolonPlaneGpu {
+    plane: vec4<f32>,         // xyz normal, w offset
+    ap: vec4<f32>,            // aperture, transmission, pad, pad
+};
+
+@group(0) @binding(50) var<storage, read> holon_cells: array<vec4<u32>>;
+@group(0) @binding(51) var<storage, read> holon_headers: array<HolonHeader>;
+@group(0) @binding(52) var<storage, read> holon_planes: array<HolonPlaneGpu>;
+@group(0) @binding(53) var<storage, read> holon_index: array<u32>;
+@group(0) @binding(54) var<uniform> holon_params: HolonParams;
 @group(0) @binding(38) var observed_lightmaps: texture_2d_array<f32>;
 @group(0) @binding(39) var caustic_chart: texture_2d_array<f32>;
 
@@ -1820,6 +1845,57 @@ fn aperture_fraction_at(p: vec3<f32>) -> f32 {
     return textureLoad(gi_aperture_tex, cell, 0).r;
 }
 
+/// The one Field–Region Complex's boundary transmission along a shadow ray.
+/// It is a read-only stratum: a 3D DDA over the dense cell index, multiplying
+/// the transmission of every plane the ray crosses. Count 0 is the v1 product
+/// path and returns immediately.
+fn holon_transmission(origin: vec3<f32>, dir: vec3<f32>) -> f32 {
+    let count = holon_params.dims_counts.w;
+    if (count == 0u) {
+        return 1.0;
+    }
+    let dims = holon_params.dims_counts.xyz;
+    let base = holon_params.origin_cell.xyz;
+    let cell = max(holon_params.origin_cell.w, 1.0e-4);
+    let rd = normalize(dir);
+    let p0 = (origin - base) / cell;
+    if (any(p0 < vec3<f32>(0.0)) || any(p0 >= vec3<f32>(dims))) {
+        return 1.0;
+    }
+    var t = 0.0;
+    var last = vec3<i32>(-1);
+    var transmission = 1.0;
+    for (var i = 0u; i < 96u; i = i + 1u) {
+        let q = (origin + rd * t - base) / cell;
+        if (any(q < vec3<f32>(0.0)) || any(q >= vec3<f32>(dims))) {
+            break;
+        }
+        let v = vec3<i32>(floor(q));
+        if (any(v != last)) {
+            last = v;
+            let linear = u32(v.z) * dims.x * dims.y + u32(v.y) * dims.x + u32(v.x);
+            let id = holon_index[linear];
+            if (id != 0u) {
+                let header = holon_headers[id - 1u];
+                let offset = header.aux.y;
+                let plane_count = header.counts.x;
+                for (var k = 0u; k < plane_count; k = k + 1u) {
+                    let plane = holon_planes[offset + k];
+                    let facing = dot(plane.plane.xyz, rd);
+                    if (abs(facing) > 1.0e-6) {
+                        transmission *= plane.ap.y;
+                    }
+                }
+                if (transmission <= 0.0) {
+                    return 0.0;
+                }
+            }
+        }
+        t += cell * 0.5;
+    }
+    return transmission;
+}
+
 fn opaque_occlusion_dir(
     origin: vec3<f32>,
     dir: vec3<f32>,
@@ -1829,6 +1905,11 @@ fn opaque_occlusion_dir(
     use_field: bool,
 ) -> f32 {
     if (use_field && field_visibility(origin, light_index) == 0u) {
+        return 0.0;
+    }
+    // The one region complex's boundary transmission, read along the same ray.
+    let holon = holon_transmission(origin + dir * SHADOW_EPSILON, dir);
+    if (holon <= 0.0) {
         return 0.0;
     }
     // Structural shadows are their own stratum; the field above still answers
@@ -1846,11 +1927,11 @@ fn opaque_occlusion_dir(
                 // cell (1) with an observed blocker is still observed geometry;
                 // 1 is not an open hole. A blocked cell (0) stays blocked.
                 let fraction = aperture_fraction_at(blocked.p);
-                return select(0.0, fraction, fraction > 0.0 && fraction < 1.0);
+                return select(0.0, fraction, fraction > 0.0 && fraction < 1.0) * holon;
             }
         }
     }
-    return 1.0;
+    return holon;
 }
 
 // Dynamic capsules are a boundary section, not a second shadow world. The

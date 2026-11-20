@@ -65,6 +65,141 @@ impl HolonBuffer {
     }
 }
 
+/// Fixed-capacity GPU table used by the product renderer. The bind group is
+/// created once; an upload rewrites the arrays and the params. A region is
+/// addressed by the dense cell index: 0 empty, `header + 1` otherwise.
+pub const MAX_HOLON_REGIONS: usize = 4096;
+pub const MAX_HOLON_PLANES: usize = 16384;
+pub const MAX_HOLON_DIMS: usize = 64;
+
+pub struct HolonTable {
+    pub cells: wgpu::Buffer,
+    pub headers: wgpu::Buffer,
+    pub planes: wgpu::Buffer,
+    pub index: wgpu::Buffer,
+    pub params: wgpu::Buffer,
+    pub region_count: u32,
+    pub plane_count: u32,
+    pub used_bytes: u64,
+}
+
+impl HolonTable {
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
+        let storage = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST;
+        let make = |label: &str, size: u64, usage: wgpu::BufferUsages| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size,
+                usage,
+                mapped_at_creation: false,
+            })
+        };
+        let cells = make(
+            "dzog holon cells",
+            (MAX_HOLON_REGIONS * HOLON_CELL_BYTES) as u64,
+            storage,
+        );
+        let headers = make(
+            "dzog holon headers",
+            (MAX_HOLON_REGIONS * HOLON_HEADER_BYTES) as u64,
+            storage,
+        );
+        let planes = make(
+            "dzog holon planes",
+            (MAX_HOLON_PLANES * HOLON_PLANE_BYTES) as u64,
+            storage,
+        );
+        let index = make(
+            "dzog holon index",
+            (MAX_HOLON_DIMS * MAX_HOLON_DIMS * MAX_HOLON_DIMS * 4) as u64,
+            storage,
+        );
+        let params = make(
+            "dzog holon params",
+            32,
+            wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        );
+        // Empty complex: zero index, zero region count.
+        queue.write_buffer(&index, 0, &vec![0u8; MAX_HOLON_DIMS * MAX_HOLON_DIMS * MAX_HOLON_DIMS * 4]);
+        queue.write_buffer(&params, 0, &[0u8; 32]);
+        Self {
+            cells,
+            headers,
+            planes,
+            index,
+            params,
+            region_count: 0,
+            plane_count: 0,
+            used_bytes: 0,
+        }
+    }
+
+    pub fn upload(
+        &mut self,
+        queue: &wgpu::Queue,
+        pack: &rheo_dzog::holon::HolonPack,
+    ) -> Result<(), String> {
+        if pack.region_count as usize > MAX_HOLON_REGIONS {
+            return Err(format!(
+                "holon regions {} exceed {MAX_HOLON_REGIONS}",
+                pack.region_count
+            ));
+        }
+        if pack.plane_count as usize > MAX_HOLON_PLANES {
+            return Err(format!(
+                "holon planes {} exceed {MAX_HOLON_PLANES}",
+                pack.plane_count
+            ));
+        }
+        if pack.dims.iter().any(|dim| *dim as usize > MAX_HOLON_DIMS) {
+            return Err(format!("holon dims {:?} exceed {MAX_HOLON_DIMS}", pack.dims));
+        }
+        if !pack.cells.is_empty() {
+            queue.write_buffer(&self.cells, 0, &pack.cells);
+        }
+        if !pack.headers.is_empty() {
+            queue.write_buffer(&self.headers, 0, &pack.headers);
+        }
+        if !pack.planes.is_empty() {
+            queue.write_buffer(&self.planes, 0, &pack.planes);
+        }
+        let index_bytes: Vec<u8> = pack
+            .index
+            .iter()
+            .flat_map(|value| value.to_le_bytes())
+            .collect();
+        if !index_bytes.is_empty() {
+            queue.write_buffer(&self.index, 0, &index_bytes);
+        }
+        let mut params = [0u8; 32];
+        for (axis, value) in pack.support_origin.iter().enumerate() {
+            params[axis * 4..axis * 4 + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        params[12..16].copy_from_slice(&pack.support_cell.to_le_bytes());
+        for (axis, value) in pack.dims.iter().enumerate() {
+            params[16 + axis * 4..16 + axis * 4 + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        params[28..32].copy_from_slice(&pack.region_count.to_le_bytes());
+        queue.write_buffer(&self.params, 0, &params);
+        self.region_count = pack.region_count;
+        self.plane_count = pack.plane_count;
+        self.used_bytes = pack.cells.len() as u64
+            + pack.headers.len() as u64
+            + pack.planes.len() as u64
+            + index_bytes.len() as u64
+            + 32;
+        Ok(())
+    }
+
+    pub fn counts(&self) -> (u32, u32) {
+        (self.region_count, self.plane_count)
+    }
+
+    pub fn bytes(&self) -> u64 {
+        self.used_bytes
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -92,6 +227,26 @@ mod tests {
             trace: wgpu::Trace::Off,
         }))
         .expect("device")
+    }
+
+    #[test]
+    fn a_fixed_holon_table_uploads_one_region() {
+        let support = HolonSupport::new([8, 8, 8], [0.0; 3], 0.25).expect("support");
+        let mut complex = HolonComplex::new(support);
+        let wall = HolonPlane::new([0.0, 0.0, 1.0], 0.0, 1.0, 0.0).expect("plane");
+        complex
+            .insert(
+                [1, 1, 1],
+                HolonRegion::from_planes(&[wall], 0, Origin::Observed).expect("region"),
+            )
+            .expect("insert");
+        let pack = complex.pack();
+        let (device, queue) = device();
+        let mut table = HolonTable::new(&device, &queue);
+        assert_eq!(table.counts(), (0, 0));
+        table.upload(&queue, &pack).expect("upload");
+        assert_eq!(table.counts(), (1, 1));
+        assert!(table.bytes() > 0);
     }
 
     #[test]

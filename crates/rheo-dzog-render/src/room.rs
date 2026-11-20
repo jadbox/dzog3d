@@ -19,7 +19,7 @@ use crate::field_scene::{
     SectionKind, SectionProvenance, SectionStability, SectionTable, SectionTemplate,
 };
 use crate::pages::PageLod;
-use crate::holon_upload::HolonBuffer;
+use crate::holon_upload::HolonTable;
 use rheo_dzog::optics::OpticalField;
 pub use rheo_dzog::optics::SurfaceDetail;
 use rheo_dzog::volumetric::ParticipatingMedium;
@@ -3588,7 +3588,7 @@ pub struct RoomRenderer {
     shadow_hash: u64,
     shadow_dispatched: u64,
     /// The v2 sparse Field–Region Complex, when a caller uploads one.
-    holons: Option<HolonBuffer>,
+    holons: HolonTable,
     capsules_uploaded_count: usize,
     capsule_uploads: u64,
     camera: wgpu::Buffer,
@@ -4212,6 +4212,48 @@ impl RoomRenderer {
                         min_binding_size: None,
                     },
                 ),
+                // The v2 Field–Region Complex: cells, headers, plane side table,
+                // dense cell index, and the support params.
+                entry(
+                    50,
+                    wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                ),
+                entry(
+                    51,
+                    wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                ),
+                entry(
+                    52,
+                    wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                ),
+                entry(
+                    53,
+                    wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                ),
+                entry(
+                    54,
+                    wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                ),
             ],
         });
         let extra_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -4589,6 +4631,56 @@ impl RoomRenderer {
                         sample_type: wgpu::TextureSampleType::Float { filterable: false },
                         view_dimension: wgpu::TextureViewDimension::D3,
                         multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 50,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 51,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 52,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 53,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 54,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
                     },
                     count: None,
                 },
@@ -5863,6 +5955,7 @@ impl RoomRenderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let holons = HolonTable::new(&device, &queue);
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("dzog room bind"),
             layout: &layout,
@@ -5878,6 +5971,26 @@ impl RoomRenderer {
                 wgpu::BindGroupEntry {
                     binding: 49,
                     resource: light_params.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 50,
+                    resource: holons.cells.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 51,
+                    resource: holons.headers.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 52,
+                    resource: holons.planes.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 53,
+                    resource: holons.index.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 54,
+                    resource: holons.params.as_entire_binding(),
                 },
                 wgpu::BindGroupEntry {
                     binding: 0,
@@ -6109,6 +6222,56 @@ impl RoomRenderer {
                     },
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 50,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 51,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 52,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 53,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 54,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
             ],
         });
         let gi_coarse_pipeline_layout =
@@ -6129,6 +6292,26 @@ impl RoomRenderer {
             label: Some("dzog room gi coarse bind"),
             layout: &gi_coarse_layout,
             entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 50,
+                    resource: holons.cells.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 51,
+                    resource: holons.headers.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 52,
+                    resource: holons.planes.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 53,
+                    resource: holons.index.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 54,
+                    resource: holons.params.as_entire_binding(),
+                },
                 wgpu::BindGroupEntry {
                     binding: 0,
                     resource: camera.as_entire_binding(),
@@ -6272,6 +6455,26 @@ impl RoomRenderer {
             label: Some("dzog room field gi bind"),
             layout: &field_gi_layout,
             entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 50,
+                    resource: holons.cells.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 51,
+                    resource: holons.headers.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 52,
+                    resource: holons.planes.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 53,
+                    resource: holons.index.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 54,
+                    resource: holons.params.as_entire_binding(),
+                },
                 wgpu::BindGroupEntry {
                     binding: 0,
                     resource: camera.as_entire_binding(),
@@ -6510,7 +6713,7 @@ impl RoomRenderer {
             shadow_params_base: [0u8; 80],
             shadow_hash: 0,
             shadow_dispatched: 0,
-            holons: None,
+            holons,
             capsules_uploaded_count: 0,
             capsule_uploads: 0,
             camera,
@@ -9251,22 +9454,19 @@ impl RoomRenderer {
     /// owning handle and residency accounting.
     pub fn upload_holons(
         &mut self,
-        device: &wgpu::Device,
         queue: &wgpu::Queue,
         pack: &rheo_dzog::holon::HolonPack,
-    ) -> (u32, u32) {
-        let buffer = HolonBuffer::new(device, queue, pack);
-        let counts = buffer.counts();
-        self.holons = Some(buffer);
-        counts
+    ) -> Result<(u32, u32), String> {
+        self.holons.upload(queue, pack)?;
+        Ok(self.holons.counts())
     }
 
-    pub fn holon_counts(&self) -> Option<(u32, u32)> {
-        self.holons.as_ref().map(HolonBuffer::counts)
+    pub fn holon_counts(&self) -> (u32, u32) {
+        self.holons.counts()
     }
 
-    pub fn holon_bytes(&self) -> Option<u64> {
-        self.holons.as_ref().map(HolonBuffer::bytes)
+    pub fn holon_bytes(&self) -> u64 {
+        self.holons.bytes()
     }
 
     pub fn set_debug_gbuffer(&mut self, debug: bool) {
