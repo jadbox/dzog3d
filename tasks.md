@@ -524,9 +524,22 @@ mechanism is cheap, the content is not.
    included). Harness `demo3d --heat` over the renderer's own support
    (24×10×30, cell 0.678 m): 240 steps at 1/60 s, tau 30, alpha 5e-3 m²/s →
    source **0.8380**, neighbour **0.0061** (warmed from 0), two cells away
-   0.000022, total 0.8765, **step p95 0.106 ms**. Still open: the **heat A/B**,
-   which needs the residual projected into appearance (no projection exists yet),
-   so the gate is three-quarters measured. Fixture parity 0 px, `prov mismatch 0`.
+   0.000022, total 0.8765, **step p95 0.106 ms**.
+   **Appearance projection landed (one relation, every channel).**
+   `rheo_dzog::appearance` maps a normalized residual to an emission addition and
+   an albedo multiplier through an `AppearanceLaw` that is *data*: heat, wetness
+   and damage differ only in the law, so no channel adds a shading branch. Five
+   tests: zero residual is the identity, monotone and saturating, one law serving
+   two channels, the hidden law, and `apply` staying inside albedo/emission.
+   **Heat A/B measured** by projecting the residual onto the observed surfaces
+   and rendering with and without it: **153 254 px** changed >12/255, chroma
+   **13.88**, peak **116** at 1280×720 (`out/demo3d_heat.png`).
+   **Limitation, stated plainly:** the sampling is *per-triangle centroid*, so
+   the largest surface takes the whole patch — one projected surface produced
+   those 153 k pixels. The relation is right; the sampling is coarse. A per-pixel
+   projection needs the residual in a texture the shader samples at the hit
+   point, which is the F2.3/F4.1 legibility step, not a heat branch.
+   Fixture parity 0 px, `prov mismatch 0`, `rheo-dzog` **244 tests**.
 2. **F2.2 — persistence across eviction — open.** Compact section store, not a
    second active set; the one clock decays evicted residuals; `Stale` on
    eviction; leave/return does not reset. Gate: leave/return; memory budget;
