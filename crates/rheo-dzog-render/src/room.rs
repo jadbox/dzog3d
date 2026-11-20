@@ -9535,6 +9535,35 @@ impl RoomRenderer {
     /// Upload the v2 Field–Region Complex as three read-only storage buffers.
     /// The deferred resolve consumption is the next step; this is the renderer's
     /// owning handle and residency accounting.
+    /// Project the one complex into the coarse GI support. This is one of the
+    /// complex's lawful projections; it does not enable the direct DDA.
+    fn project_holon_support(&mut self, queue: &wgpu::Queue) -> Result<(), String> {
+        if self.base_support.is_empty() {
+            return Ok(());
+        }
+        let Some(pack) = self.holons.pack.clone() else {
+            return Ok(());
+        };
+        let mut support = self.base_support.clone();
+        let mut aperture = self.base_aperture.clone();
+        if aperture.len() != support.len() {
+            aperture = support
+                .iter()
+                .map(|value| if *value == 0 { 0.0 } else { 1.0 })
+                .collect();
+        }
+        let (min, max) = self.base_room;
+        self.holon_support_cells = pack.project_support(
+            self.gi_dims,
+            min,
+            max,
+            &mut support,
+            &mut aperture,
+        )?;
+        self.upload_gi_support(queue, &support, &aperture);
+        Ok(())
+    }
+
     pub fn upload_holons(
         &mut self,
         queue: &wgpu::Queue,
@@ -9544,29 +9573,21 @@ impl RoomRenderer {
         // The coarse GI support is a projection of the same complex. Applying
         // it here means the next submitted frame already reads the cut; there
         // is no separate support/shadow/aperture sync.
-        if !self.base_support.is_empty() {
-            let support_pack = self.holons.pack.clone();
-            if let Some(pack) = support_pack {
-                let mut support = self.base_support.clone();
-                let mut aperture = self.base_aperture.clone();
-                if aperture.len() != support.len() {
-                    aperture = support
-                        .iter()
-                        .map(|value| if *value == 0 { 0.0 } else { 1.0 })
-                        .collect();
-                }
-                let (min, max) = self.base_room;
-                self.holon_support_cells = pack.project_support(
-                    self.gi_dims,
-                    min,
-                    max,
-                    &mut support,
-                    &mut aperture,
-                )?;
-                self.upload_gi_support(queue, &support, &aperture);
-            }
-        }
+        self.project_holon_support(queue)?;
         Ok(self.holons.counts())
+    }
+
+    /// Publish only the support projection of the complex. The observed-BVH
+    /// reference then reads the same coarse support as the holon stratum while
+    /// its direct shadow remains the observed leaf authority (DDA count 0).
+    pub fn upload_holons_support_only(
+        &mut self,
+        queue: &wgpu::Queue,
+        pack: &rheo_dzog::holon::HolonPack,
+    ) -> Result<(), String> {
+        self.holons.pack = Some(pack.clone());
+        self.holons.generation = self.holons.generation.wrapping_add(1);
+        self.project_holon_support(queue)
     }
 
     pub fn holon_counts(&self) -> (u32, u32) {

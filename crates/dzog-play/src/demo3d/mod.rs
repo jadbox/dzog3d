@@ -2572,6 +2572,12 @@ fn run_thin_wall(gi: bool) -> Result<(), String> {
         level_frame
             .field
             .set_lights(&authored.lights, camera.position);
+        // The base support is the room domain; the HolonComplex owns every
+        // boundary. The scene's support AABBs are not the GI authority.
+        let base_cells = wall_dims[0] * wall_dims[1] * wall_dims[2];
+        level_frame.field.support = vec![1u8; base_cells];
+        level_frame.field.support_counts = wall_dims;
+        level_frame.field.support_section = None;
         let observed = complex.observed_geometry_pages(&level_frame);
         let mut scene = authored;
         scene.observed = Some(observed);
@@ -2603,13 +2609,10 @@ fn run_thin_wall(gi: bool) -> Result<(), String> {
         render_image(&device, &queue, renderer, scene, width, height)
     };
 
-    let (open_scene, open_frame) = build(false)?;
-    let open = render(&mut renderer, &open_scene, &open_frame)?;
-    let (obs_scene, obs_frame) = build(true)?;
-    let observed = render(&mut renderer, &obs_scene, &obs_frame)?;
-
-    // The holon wall is the exact observed slab's cell layer: y = 15, x/z in
-    // [-0.7, 0.7], on a 0.1 support.
+    // The wall complex is the one boundary authority for both the observed
+    // reference's coarse support and the holon direct stratum. The observed
+    // reference keeps the exact BVH direct shadow; only its support is the
+    // same complex projection (no DDA count).
     let cell = 0.1f32;
     let dims = [40usize, 30, 40];
     let mut complex = HolonComplex::new(HolonSupport::new(dims, room_min, cell)?);
@@ -2621,7 +2624,15 @@ fn run_thin_wall(gi: bool) -> Result<(), String> {
             complex.insert([x as i32, y, z as i32], region)?;
         }
     }
-    let holon_counts = renderer.upload_holons(&queue, &complex.pack())?;
+    let wall_pack = complex.pack();
+
+    let (open_scene, open_frame) = build(false)?;
+    let open = render(&mut renderer, &open_scene, &open_frame)?;
+    let (obs_scene, obs_frame) = build(true)?;
+    renderer.upload_holons_support_only(&queue, &wall_pack)?;
+    let observed = render(&mut renderer, &obs_scene, &obs_frame)?;
+    let obs_support = renderer.holon_support_cells();
+    let holon_counts = renderer.upload_holons(&queue, &wall_pack)?;
     let holon = render(&mut renderer, &open_scene, &open_frame)?;
     let holon_support = renderer.holon_support_cells();
     // One frame after the cut: empty complex, no extra warm-up. The first
@@ -2759,7 +2770,7 @@ fn run_thin_wall(gi: bool) -> Result<(), String> {
             .map_err(|error| format!("png: {error}"))?;
     }
     println!(
-        "demo3d thin-wall: gi {gi} holon {holon_counts:?} support {holon_support} (cut {cut_support}) receiver {count} px | mean open {open_c:.2} obs {obs_c:.2} holon {holon_c:.2} cut1 {:.2} cut {cut_c:.2} | blocked obs {:.2} holon {:.2} | leak peak {leak_peak} mean {mean_leak:.3} over1 {leak_over1} | cut1 changed {first_changed} peak {first_peak} | cut converged peak {cut_peak} over1 {cut_over1} changed {cut_changed} | gate obs {} holon {} leak {} cut1 {} cut {}",
+        "demo3d thin-wall: gi {gi} holon {holon_counts:?} support obs {obs_support} holon {holon_support} (cut {cut_support}) receiver {count} px | mean open {open_c:.2} obs {obs_c:.2} holon {holon_c:.2} cut1 {:.2} cut {cut_c:.2} | blocked obs {:.2} holon {:.2} | leak peak {leak_peak} mean {mean_leak:.3} over1 {leak_over1} | cut1 changed {first_changed} peak {first_peak} | cut converged peak {cut_peak} over1 {cut_over1} changed {cut_changed} | gate obs {} holon {} leak {} cut1 {} cut {}",
         first_c,
         open_c - obs_c,
         open_c - holon_c,

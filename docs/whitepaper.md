@@ -493,11 +493,16 @@ maps every boundary region's fine cell into the GI grid (`1` free, `0` closed,
 `2` transmissive, aperture = least plane transmission), and
 `RoomRenderer::upload_holons` reprojects the stored base and rewrites the
 support mask/aperture immediately; a generation change dirties the GI bricks
-once. A 0-thickness synthetic wall leaks **0 LSB** over 341,432 receiver pixels,
-cuts to open in **one frame**, and moves **4,232 → 0** support cells. With GI on,
-the holon wall matches the observed-BVH wall exactly (open 222.95, observed/holon
-24.59, leak 0, cut 222.95). The base support is still built from the scene before
-projection; deriving that base from the complex alone remains V2.1 work.
+once. `upload_holons_support_only` separates the support projection from the
+direct DDA, so the observed-BVH reference reads the same complex-derived
+support while its direct shadow stays the observed leaf authority. A
+0-thickness synthetic wall leaks **0 LSB** over 341,432 receiver pixels, cuts
+to open in **one frame**, and moves **4,608 → 0** support cells for both the
+observed and holon strata. With GI on, the two strata match (observed/holon
+24.59, leak 0); the 32-frame cut converges to 225.77 vs open 225.52 (peak 5,
+temporal field). The product `Scene` path still builds its base support from
+scene AABBs; deriving that base from the scene's complex alone remains V2.1
+work.
 
 **V2.2 stair-step cause.** The visible 0.083 m stair-step in the GI clip is the
 binary coarse support cell, not a leak. The directional visibility/contact

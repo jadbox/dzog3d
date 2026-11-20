@@ -156,17 +156,19 @@ beat the simpler implementation on a measured metric.
    keeps the scene's base support and, on `upload_holons`, reprojects it and
    rewrites `gi_support_mask`/`gi_aperture` immediately; a holon generation
    change dirties every GI brick once. The thin-wall diagnostic uses a
-   **48×36×48** grid (0.083 m cells), not the room's anisotropic `[24, 10, 30]`;
-   the wall projects **4232** coarse cells and the cut returns to **0**. With GI
-   on (`--thin-wall-gi`) the holon wall matches the observed-BVH wall exactly:
-   open **222.95**, observed/holon **24.59**, leak peak **0**, and the cut
-   restores **222.95** with **peak 0** in one frame. The support, not only the
-   direct ray, sees the wall.
-   **Still open:** the coarse GI field still leaves a **0.083 m stair-step** at
-   the shadow boundary and a thin lit strip at the wall/floor junction (visible
-   in `out/308`); that is the V2.2 directional-visibility/contact problem, not a
-   leak. Also open: replacing the scene-built base support with a pure complex
-   projection, and V2.2's corner plane set.
+   **48×36×48** grid (0.083 m cells), not the room's anisotropic `[24, 10, 30]`.
+   **Support-only projection (landed):** `upload_holons_support_only` publishes
+   the pack's coarse support without enabling the direct DDA. `--thin-wall` now
+   sets the base support to the **room domain** and projects the one wall pack
+   for both the observed and holon strata: support **obs 4608 / holon 4608 /
+   cut 0**; the observed direct shadow stays the exact BVH, so the base gate
+   remains **0 leak, one-frame cut**. The GI-on cut converges to **225.77** vs
+   open **225.52**, peak **5** (temporal field, not a leak).
+   **Still open:** the product `Scene` path still builds its base from scene
+   AABBs; replacing that with the scene's complex is the remaining V2.1 work.
+   The coarse GI field also leaves a **0.083 m stair-step** at the shadow
+   boundary (visible in `out/308`); that is the V2.2 directional-visibility/
+   contact problem, not a leak.
 
 3. **V2.2 — Coarse plane set, corners, and contact AO — open.**
    **Requires:** at levels ≥1 store a dominant plane **plus a 2–4 plane set**
