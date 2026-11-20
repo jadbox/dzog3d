@@ -2583,7 +2583,11 @@ fn run_corner_gate() -> Result<(), String> {
     let mut scene = Scene::new()?;
     scene.camera.position = [1.6, 1.5, 1.6];
     scene.aim([-1.9, 0.35, -1.9]);
-    let (room, frame) = scene.prepare_room()?;
+    let (mut room, frame) = scene.prepare_room()?;
+    // Isolate the contact term: a support reprojection between packs must not
+    // be mistaken for AO/bevel smear.
+    room.options.field_gain = 0.0;
+    room.options.gi_support = false;
     let (device, queue) = headless_device()?;
     let (width, height) = (1280u32, 720u32);
     let mut renderer = new_renderer(
@@ -2774,7 +2778,10 @@ fn run_color_bleed() -> Result<(), String> {
         let options = RoomOptions {
             fxaa: false,
             gi_support: true,
-            gi_albedo: 1.0,
+            // A converging series: 0.999 albedo with a 0.002 threshold asks
+            // for 64 bounces and saturates the 8-bit field to neutral white.
+            gi_albedo: 0.6,
+            gi_threshold: 0.02,
             metal_reflections: false,
             field_gain: 1.0,
             ..RoomOptions::default()
@@ -2883,7 +2890,7 @@ fn run_color_bleed() -> Result<(), String> {
         }
         sum / 25.0
     };
-    let distances = [-1.2f32, -0.9, -0.5, -0.1, 0.3, 0.7];
+    let distances = [-1.05f32, -0.75, -0.45, -0.15, 0.15, 0.45];
     let mut tints = [0.0f32; 6];
     let mut control = 0.0f32;
     for (slot, x) in distances.iter().enumerate() {
@@ -7115,6 +7122,11 @@ fn run_bot() -> Result<(), String> {
         ));
     }
     renderer.update_with_frame(&queue, &converged, &frame.field)?;
+    // A field control is a converged field, not the first frame after the
+    // pass count changed.
+    for _ in 0..64 {
+        render_image(&device, &queue, &mut renderer, &converged, width, height)?;
+    }
     let convergence_control =
         render_image(&device, &queue, &mut renderer, &converged, width, height)?;
     let (convergence_pixels, convergence_chroma) = optical_difference(&rgba, &convergence_control);

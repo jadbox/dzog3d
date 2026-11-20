@@ -1403,6 +1403,15 @@ fn gi_global_at(p: vec3<f32>) -> vec3<f32> {
     return mix(mix(x00, x10, f.y), mix(x01, x11, f.y), f.z);
 }
 
+/// The field on the free side of a boundary. A surface cell is solid, so the
+/// field there is zero by construction; the incident flux is the first free
+/// cell along the surface normal. This is the boundary condition, not a bias.
+fn gi_at_surface(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    let cell = (camera.room_max.xyz - camera.room_min.xyz)
+        / max(camera.gi_dims.xyz, vec3<f32>(1.0));
+    return gi_at(p + n * cell * 1.5);
+}
+
 fn gi_at(p: vec3<f32>) -> vec3<f32> {
     var global = gi_global_at(p);
     if (camera.gi_dims.w > 0.5 && camera.field_params.y > 0.5) {
@@ -2367,7 +2376,7 @@ fn shade(
     specular_weight: f32,
 ) -> Shade {
     var base = vec3<f32>(0.025, 0.025, 0.03);
-    var field = gi_at(p) * GI_DISPLAY_GAIN;
+    var field = gi_at_surface(p, n) * GI_DISPLAY_GAIN;
     var specular = vec3<f32>(0.0);
     var specular_field = vec3<f32>(0.0);
     let v = -rd;

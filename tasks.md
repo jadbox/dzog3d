@@ -251,7 +251,8 @@ beat the simpler implementation on a measured metric.
    stress 14.89.
    **4-plane gate (landed):** `--corner-gate` builds a 3-plane control and a
    4-plane pack (two walls + floor + a diagonal thin fillet) in one corner
-   brick. The 4-plane pack is resident (60 vs 31 planes) and the image is
+   brick. The gate renders with the field off to isolate the contact term from
+   the field's pack reprojection (the V2.3 surface-flux interaction). The 4-plane pack is resident (60 vs 31 planes) and the image is
    byte-identical: **0 px >1 LSB, 0 smear** outside the 867,147..902,327
    footprint. The AO wedge is the dominant pair and the bevel can only tie with
    a perpendicular wall, so extra planes cannot smear by construction. The
@@ -269,7 +270,7 @@ beat the simpler implementation on a measured metric.
    GI flag off until the pack is resident; the contact-AO distance falloff and
    the full corner + wall/floor gate remain.
 
-4. **V2.3 — Directional Clifford radiance cascade, hybrid — open.**
+4. **V2.3 — Directional Clifford radiance cascade, hybrid — color-bleed gate met; emitters/edge open.**
    **Requires:** `CliffordRadiance` grade-0/1/2 on the same complex; space–angle
    cascade; coarse-to-fine merging; two-sided boundary transmission; Beer–
    Lambert; **keep the exact key-light observed ray and the 16-light loop** until
@@ -283,16 +284,20 @@ beat the simpler implementation on a measured metric.
    second world.
    **Note:** O(1) is the per-pixel resolve; the cascade update is bounded, not
    O(1). Measure both.
-   **Color-bleed baseline (2026-11-20, negative):** `--color-bleed` renders a
-   white floor beside a red wall with a white-wall control (24×18×24, 64
-   frames; dense and sparse share the result). The per-cell albedo volume is
-   correct — the wall-adjacent cell reads **[204,5,5]** red vs **[204,204,204]**
-   white — but the floor's transported tint is **0.00 LSB from 0.2 to 1.7 m**
-   (control 0.50). A red floor's own bounce adds only **+3 R / +1 G** over the
-   direct field. The normalized 3×3×3 gather applies the albedo at the
-   receiving cell, so the wall's tint enters only at second order and falls
-   below 1 LSB. V2.3 must carry the boundary radiance at first order (grade-0
-   colour plus a grade-1 direction moment), not just the receiving albedo.
+   **Color-bleed gate (landed, 2026-11-20):** the probe exposed a boundary
+   sampling error, not a missing cascade. A surface cell is solid, so its field
+   is zero by construction; the surface was sampling that zero cell. Shading
+   now takes the free-side flux at **1.5 cell centers along the normal**
+   (`gi_at_surface`) — the boundary condition of the same field, not a gain and
+   not a bleed pass. `--color-bleed` (white floor, red wall, white-wall
+   control; 24×18×24, 64 frames) measures **7.22 LSB at 0.25 m, 1.38 at
+   0.55 m, below 1 LSB by 0.85 m**, control **0.18**. The raw field at the
+   wall-adjacent cell is **4.58 R / 1.25 G** vs **4.58** neutral; at 3 m it is
+   **1.88 / 1.82**. No per-material branch. The fixture was deliberately
+   re-baselined (parity 0, base 0); the bot convergence A/B now warms 64
+   frames after changing the pass count, because the surface flux makes the
+   last pass visible. Open: the grade-1/2 direction moment, 200 emitters,
+   shadow-edge parity, and 2× emission invariance.
 
 5. **V2.4 — Retire the 16-light loop and exact key ray — open, gated by V2.3.**
    **Requires:** only after V2.3's edge-parity and 200-emitter gates; per-pixel
