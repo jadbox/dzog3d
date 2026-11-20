@@ -1,0 +1,26 @@
+#!/usr/bin/env zsh
+# Warm product QA loop. Rebuilds every binary that embeds room.wgsl, then runs
+# the visual/provenance gates without the cold-renderer or full diagnostic
+# suites. Use before a commit; reserve cargo test --lib and cold probes for the
+# gate.
+set -eu
+cd "$(dirname "$0")/.."
+
+echo "== build =="
+cargo build -q -p dzog-play --profile fast --bin demo3d --bin rheo-breakout
+
+echo "== fixture =="
+target/fast/demo3d --fixture 2>&1 | grep -E "^demo3d fixture" | head -1
+
+echo "== bot =="
+target/fast/demo3d --bot 2>&1 | grep -oE "prov mismatch [0-9]+" | tail -1
+
+echo "== thin wall =="
+target/fast/demo3d --thin-wall 2>&1 | tail -1
+
+echo "== thin wall GI =="
+target/fast/demo3d --thin-wall-gi 2>&1 | tail -1
+
+echo "== breakout =="
+target/fast/rheo-breakout --headless --bot --frames 300 2>&1 \
+  | grep -E "breakout headless" | tail -1

@@ -178,6 +178,13 @@ beat the simpler implementation on a measured metric.
    ≤15.6 ms; fixture parity 0.
    **Why separate:** one plane per region is insufficient at coarse scale; this
    is the standing corner falsifier (whitepaper §7.9).
+   **Negative result (2026-11-20):** a fractional coarse aperture (the volume
+   fraction of the fine boundary cells, 0.875 for a one-eighth-covered cell)
+   was implemented and unit-tested. At the thin-wall's 48×36×48 grid the wall
+   fully covers its coarse cells, so the support count (4232), edge profile
+   (170 adjacent steps, 5 direction switches, std 13.75), leak, and image were
+   byte-identical. It was reverted. The stair-step needs the directional
+   plane-wedge term, not sub-cell averaging.
 
 4. **V2.3 — Directional Clifford radiance cascade, hybrid — open.**
    **Requires:** `CliffordRadiance` grade-0/1/2 on the same complex; space–angle

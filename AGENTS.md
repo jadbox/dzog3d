@@ -111,6 +111,13 @@ it stays up to date on pure system design.
 > genuine attempt — not as a first reflex. It is advisory; verify its answer
 > against the source or a measured gate.
 
+> **Iteration hygiene.** Commit a green baseline before a risky refactor, so
+> one `git checkout -- <paths>` restores a known state. After editing the
+> shader, rebuild **every** binary that embeds it (`demo3d`, `rheo-breakout`);
+> a stale binary silently recompiles the old shader and wastes a cold run. Use
+> `scripts/qa-fast.sh` for the warm gate loop; reserve the full test suite,
+> `--e1`, and cold probes for a gate.
+
 > Now continue onwards, using your best judgement toward the dream engine. See
 > `docs/brainstorming.md` for design planning tips.
 
