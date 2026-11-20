@@ -191,6 +191,11 @@ pub struct Scene {
     pub pyramid_edges: Vec<Capsule>,
     pub arrows: Vec<Capsule>,
     pub flying: Option<Flying>,
+    /// Where the last projectile came to rest: the impact cell a charge is
+    /// deposited into. The arrow carries a payload; the field receives it.
+    pub last_impact: Option<[f32; 3]>,
+    /// The charge the current arrow carries.
+    pub arrow_charge: rheo_dzog::transition::ArrowCharge,
     pub wood_hits: u32,
     pub cannon_hits: u32,
     wood: Shell,
@@ -722,6 +727,8 @@ impl Scene {
             pyramid_edges,
             arrows: Vec::new(),
             flying: None,
+            last_impact: None,
+            arrow_charge: rheo_dzog::transition::ArrowCharge::REGULAR,
             wood_hits: 0,
             cannon_hits: 0,
             wood,
@@ -1479,6 +1486,11 @@ impl Scene {
                 }
                 stopped = true;
             }
+        }
+        if stopped {
+            // The impact point is the arrow's own position when it stops, not
+            // the aim point the harness chose.
+            self.last_impact = Some(flying.position);
         }
         self.flying = if stopped { None } else { Some(flying) };
         self.step_wood(dt);
@@ -2817,7 +2829,7 @@ pub fn move_camera(camera: &mut RoomCamera, forward: f32, strafe: f32, speed: f3
     }
 }
 
-fn look_at(camera: &mut RoomCamera, target: [f32; 3]) {
+pub fn look_at(camera: &mut RoomCamera, target: [f32; 3]) {
     let offset = [
         target[0] - camera.position[0],
         target[1] - camera.position[1],

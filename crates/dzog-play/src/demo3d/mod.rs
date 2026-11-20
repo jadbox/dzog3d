@@ -3347,13 +3347,25 @@ fn run_arrows() -> Result<(), String> {
         / 3.0;
     let laws = ChannelLaws::default();
     let transitions = TransitionLaw::default();
-    // The archery range's target: the wood the bot already shoots at.
-    let target = self::scene::WOOD_CENTER;
-    let impact = [
-        (((target[0] - min[0]) / cell).floor() as isize).clamp(0, dims[0] as isize - 1) as usize,
-        (((target[1] - min[1]) / cell).floor() as isize).clamp(0, dims[1] as isize - 1) as usize,
-        (((target[2] - min[2]) / cell).floor() as isize).clamp(0, dims[2] as isize - 1) as usize,
-    ];
+    // The impact cell is where the arrow *lands*, not where it was aimed.
+    let mut shoot_and_wait = |scene: &mut Scene| -> Result<[f32; 3], String> {
+        self::scene::look_at(&mut scene.camera, self::scene::WOOD_CENTER);
+        scene.shoot();
+        for _ in 0..600 {
+            scene.step(1.0 / 120.0)?;
+            if let Some(impact) = scene.last_impact {
+                return Ok(impact);
+            }
+        }
+        Err("the arrow never landed".into())
+    };
+    let cell_of = |point: [f32; 3]| {
+        [
+            (((point[0] - min[0]) / cell).floor() as isize).clamp(0, dims[0] as isize - 1) as usize,
+            (((point[1] - min[1]) / cell).floor() as isize).clamp(0, dims[1] as isize - 1) as usize,
+            (((point[2] - min[2]) / cell).floor() as isize).clamp(0, dims[2] as isize - 1) as usize,
+        ]
+    };
     let reset = || ChannelField::new(dims, min, cell).expect("field");
     let mut advance = |field: &mut ChannelField, steps: usize| {
         let mut peak = 0usize;
@@ -3365,6 +3377,7 @@ fn run_arrows() -> Result<(), String> {
     };
 
     // 1. A fire arrow ignites the target.
+    let impact = cell_of(shoot_and_wait(&mut scene)?);
     let mut field = reset();
     transitions.apply_charge(&mut field, impact, ArrowCharge::FIRE, ArrowCharge::SPLASH_RADIUS);
     let fire_peak = advance(&mut field, 180);
@@ -3372,20 +3385,22 @@ fn run_arrows() -> Result<(), String> {
     let heat_after_fire = field.max(Channel::Heat);
 
     // 2. Water first, then fire: the same shot cannot take.
+    let second = cell_of(shoot_and_wait(&mut scene)?);
     let mut field = reset();
-    transitions.apply_charge(&mut field, impact, ArrowCharge::WATER, ArrowCharge::SPLASH_RADIUS);
-    transitions.apply_charge(&mut field, impact, ArrowCharge::FIRE, ArrowCharge::SPLASH_RADIUS);
+    transitions.apply_charge(&mut field, second, ArrowCharge::WATER, ArrowCharge::SPLASH_RADIUS);
+    transitions.apply_charge(&mut field, second, ArrowCharge::FIRE, ArrowCharge::SPLASH_RADIUS);
     let blocked_peak = advance(&mut field, 180);
-    let blocked_burning = transitions.is_burning(&field, impact);
+    let blocked_burning = transitions.is_burning(&field, second);
 
     // 3. Fire first, then water: it burns, then goes out.
+    let third = cell_of(shoot_and_wait(&mut scene)?);
     let mut field = reset();
-    transitions.apply_charge(&mut field, impact, ArrowCharge::FIRE, ArrowCharge::SPLASH_RADIUS);
+    transitions.apply_charge(&mut field, third, ArrowCharge::FIRE, ArrowCharge::SPLASH_RADIUS);
     let burn_peak = advance(&mut field, 60);
-    let burning_before_water = transitions.is_burning(&field, impact);
-    transitions.apply_charge(&mut field, impact, ArrowCharge::WATER, ArrowCharge::SPLASH_RADIUS);
+    let burning_before_water = transitions.is_burning(&field, third);
+    transitions.apply_charge(&mut field, third, ArrowCharge::WATER, ArrowCharge::SPLASH_RADIUS);
     let _ = advance(&mut field, 60);
-    let burning_after_water = transitions.is_burning(&field, impact);
+    let burning_after_water = transitions.is_burning(&field, third);
     let heat_after_water = field.max(Channel::Heat);
 
     // 4. A regular arrow deposits nothing.
@@ -3401,8 +3416,8 @@ fn run_arrows() -> Result<(), String> {
     let extinguished = burning_before_water && !burning_after_water;
     let noop = regular_heat == 0.0;
     println!(
-        "demo3d arrows: target {:?} cell {:?} fire peak {fire_peak} burning {fire_burning} heat {heat_after_fire:.3} | water-then-fire peak {blocked_peak} burning {blocked_burning} | fire-then-water burn {burn_peak} before {burning_before_water} after {burning_after_water} heat {heat_after_water:.3} | regular heat {regular_heat:.3} | gate spread {spread} blocked {blocked} extinguished {extinguished} noop {noop}",
-        target, impact,
+        "demo3d arrows: impact cells {:?}/{:?}/{:?} fire peak {fire_peak} burning {fire_burning} heat {heat_after_fire:.3} | water-then-fire peak {blocked_peak} burning {blocked_burning} | fire-then-water burn {burn_peak} before {burning_before_water} after {burning_after_water} heat {heat_after_water:.3} | regular heat {regular_heat:.3} | gate spread {spread} blocked {blocked} extinguished {extinguished} noop {noop}",
+        impact, second, third,
     );
     if !(spread && blocked && extinguished && noop) {
         return Err("arrow matrix gate failed".into());
@@ -3429,21 +3444,75 @@ fn run_living() -> Result<(), String> {
     let laws = ChannelLaws::default();
     let transitions = rheo_dzog::transition::TransitionLaw::default();
 
-    // Seed a burn on the floor with a fuel patch around it, and a soaked cell
-    // three cells away: the fire must reach the wet cell and stop.
-    let hot = [dims[0] / 2, 0, dims[2] / 2];
-    let wet = [hot[0] + 4, 0, hot[2]];
-    let blockade = [hot[0] + 3, 0, hot[2]];
-    field.set(Channel::Heat, hot, 1.0);
-    for dx in -2i32..=2 {
-        for dz in -2i32..=2 {
-            let x = (hot[0] as i32 + dx).clamp(0, dims[0] as i32 - 1) as usize;
-            let z = (hot[2] as i32 + dz).clamp(0, dims[2] as i32 - 1) as usize;
-            field.set(Channel::Fuel, [x, 0, z], 1.0);
+    // The fuel is the world's own: every cloth and wood section cell is
+    // flammable. No synthetic patch decides where the fire can go.
+    let cell_of = |point: [f32; 3]| {
+        [
+            (((point[0] - min[0]) / cell).floor() as isize).clamp(0, dims[0] as isize - 1) as usize,
+            (((point[1] - min[1]) / cell).floor() as isize).clamp(0, dims[1] as isize - 1) as usize,
+            (((point[2] - min[2]) / cell).floor() as isize).clamp(0, dims[2] as isize - 1) as usize,
+        ]
+    };
+    let mut fuel_cells = 0usize;
+    let mut first_combustible: Option<[usize; 3]> = None;
+    let mut best_distance: Option<f32> = None;
+    if let Some(mesh) = frame.field.dynamic_mesh.as_ref() {
+        for piece in &mesh.pieces {
+            // The section mints its own identity: cloth is 0x1…, wood 0x2….
+            let tag = piece.key >> 60;
+            if tag != 0x1 && tag != 0x2 {
+                continue;
+            }
+            for triangle in &piece.triangles {
+                let centroid = [
+                    (triangle.p0[0] + triangle.p1[0] + triangle.p2[0]) / 3.0,
+                    (triangle.p0[1] + triangle.p1[1] + triangle.p2[1]) / 3.0,
+                    (triangle.p0[2] + triangle.p1[2] + triangle.p2[2]) / 3.0,
+                ];
+                let at = cell_of(centroid);
+                field.set(Channel::Fuel, at, 1.0);
+                fuel_cells += 1;
+                // Ignite the combustible cell nearest the camera: the showcase
+                // has to be visible, and the nearest fuel is the one the viewer
+                // can see burn.
+                let centre = [
+                    min[0] + (at[0] as f32 + 0.5) * cell,
+                    min[1] + (at[1] as f32 + 0.5) * cell,
+                    min[2] + (at[2] as f32 + 0.5) * cell,
+                ];
+                let distance = {
+                    let d = [
+                        centre[0] - room.camera.position[0],
+                        centre[1] - room.camera.position[1],
+                        centre[2] - room.camera.position[2],
+                    ];
+                    d[0] * d[0] + d[1] * d[1] + d[2] * d[2]
+                };
+                if first_combustible.is_none() {
+                    first_combustible = Some(at);
+                }
+                if let Some(best) = best_distance {
+                    if distance < best {
+                        best_distance = Some(distance);
+                        first_combustible = Some(at);
+                    }
+                } else {
+                    best_distance = Some(distance);
+                    first_combustible = Some(at);
+                }
+            }
         }
     }
+    // Ignite the first combustible cell the world offers; the soaked cell sits
+    // two cells along that material so the fire must reach water to continue.
+    let hot = first_combustible.unwrap_or([dims[0] / 2, 0, dims[2] / 2]);
+    field.set(Channel::Heat, hot, 1.0);
+    let wet = [
+        (hot[0] + 2).min(dims[0] - 1),
+        hot[1],
+        hot[2],
+    ];
     field.set(Channel::Wetness, wet, 1.0);
-    field.set(Channel::Wetness, blockade, 0.9);
     field.set(Channel::Fuel, wet, 1.0);
 
     let appearance = rheo_dzog::appearance::AppearanceLaw::heat([3.2, 1.15, 0.35], [0.95, 0.9, 0.85]);
@@ -3502,7 +3571,7 @@ fn run_living() -> Result<(), String> {
             wet_ignitions += 1;
         }
         // At four seconds the surface is doused: water is the extinguish.
-        if index == 96 {
+        if index == 120 {
             // The douse is the water arrow's charge: it wets and absorbs heat,
             // so the burn goes dark instead of leaving a glowing patch.
             transitions.apply_charge(
@@ -3511,9 +3580,9 @@ fn run_living() -> Result<(), String> {
                 rheo_dzog::transition::ArrowCharge::WATER,
                 2,
             );
-            transitions.wet(&mut field, blockade, 1.0);
+            transitions.wet(&mut field, wet, 1.0);
         }
-        if index > 96 && extinguished_at.is_none() && !transitions.is_burning(&field, hot) {
+        if index > 120 && extinguished_at.is_none() && !transitions.is_burning(&field, hot) {
             extinguished_at = Some(index);
         }
         let mut scene_now = room.clone();
@@ -3568,7 +3637,7 @@ fn run_living() -> Result<(), String> {
         return Err(format!("ffmpeg exited with {status}"));
     }
     println!(
-        "demo3d living: {frames} frames {}x{} burning_peak {burning_peak} wet_ignitions {wet_ignitions} extinguished_at {:?} render p95 {p95:.2} ms heat_max {:.3} wetness_at_wet {:.3} png {output}",
+        "demo3d living: {frames} frames {}x{} fuel_cells {fuel_cells} ignite {hot:?} burning_peak {burning_peak} wet_ignitions {wet_ignitions} extinguished_at {:?} render p95 {p95:.2} ms heat_max {:.3} wetness_at_wet {:.3} png {output}",
         width,
         height,
         extinguished_at,
