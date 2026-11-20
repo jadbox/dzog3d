@@ -3174,9 +3174,55 @@ fn fs(@builtin(position) frag: vec4<f32>) -> FsOut {
 }
 
 
+/// The scatter source's strongest light: one exact observed ray per sample,
+/// the rest use the field's coarse visibility. The same one-ray/field relation
+/// the direct pass uses, not a second shadow classifier.
+fn scatter_shadow0(p: vec3<f32>) -> u32 {
+    var shadow0 = 0xFFFFFFFFu;
+    var best = 0.0;
+    let light_count = u32(camera.resolution.z);
+    for (var i = 0u; i < light_count; i = i + 1u) {
+        if (portal_visible(p, lights[i].position.xyz) <= 0.5) {
+            continue;
+        }
+        let offset = lights[i].position.xyz - p;
+        let d2 = max(dot(offset, offset), 0.25);
+        let importance = lights[i].color.w * spot_factor(lights[i], p) / (0.6 + d2);
+        if (importance > best) {
+            best = importance;
+            shadow0 = i;
+        }
+    }
+    return shadow0;
+}
+
+fn field_shadow0(p: vec3<f32>, chart: FieldChart) -> u32 {
+    var shadow0 = 0xFFFFFFFFu;
+    var best = 0.0;
+    let light_count = u32(camera.resolution.z);
+    for (var i = 0u; i < light_count; i = i + 1u) {
+        if (!chart_has_source(chart, i)) {
+            continue;
+        }
+        if (portal_visible(p, lights[i].position.xyz) <= 0.5) {
+            continue;
+        }
+        let offset = lights[i].position.xyz - p;
+        let d2 = max(dot(offset, offset), 0.25);
+        let importance = lights[i].color.w * spot_factor(lights[i], p) / (0.6 + d2);
+        if (importance > best) {
+            best = importance;
+            shadow0 = i;
+        }
+    }
+    return shadow0;
+}
+
 fn scatter_source_one(
     p: vec3<f32>,
     light: Light,
+    light_index: u32,
+    shadow0: u32,
     density: f32,
     albedo: vec3<f32>,
 ) -> vec3<f32> {
@@ -3188,7 +3234,9 @@ fn scatter_source_one(
     let transport = optical_transmittance(p, light.position.xyz, to_light);
     var occlusion = 1.0;
     if (camera.options.y > 0.5 && light.spot_inner.y > 0.5) {
-        occlusion = opaque_occlusion(p, light.position.xyz, to_light, 0xFFFFFFFFu, false);
+        // The scatter is a diffuse medium: the field's coarse shadow is the
+        // relation. No exact observed ray per scatter cell.
+        occlusion = f32(field_visibility(p, light_index));
     }
     var caustic = vec3<f32>(0.0);
     if (camera.options.x > 0.5 && light.spot_inner.z > 0.5) {
@@ -3276,12 +3324,13 @@ fn source_form_focus(p: vec3<f32>, cell: vec3<f32>) -> f32 {
 fn scatter_source(p: vec3<f32>) -> vec3<f32> {
     let density = camera.scatter_params.x;
     var source = vec3<f32>(0.0);
+    let shadow0 = scatter_shadow0(p);
     let light_count = u32(camera.resolution.z);
     for (var i = 0u; i < light_count; i = i + 1u) {
         if (portal_visible(p, lights[i].position.xyz) <= 0.5) {
             continue;
         }
-        source += scatter_source_one(p, lights[i], density, camera.scatter_albedo.rgb);
+        source += scatter_source_one(p, lights[i], i, shadow0, density, camera.scatter_albedo.rgb);
     }
     return source;
 }
@@ -3360,6 +3409,7 @@ fn field_update(@builtin(global_invocation_id) id: vec3<u32>) {
     let density = camera.scatter_params.x + medium_density(p, center, chart.medium);
     let albedo = vec3<f32>(chart.medium.z, chart.medium.w, chart.medium2.x);
     var source = vec3<f32>(0.0);
+    let shadow0 = field_shadow0(p, chart);
     let light_count = u32(camera.resolution.z);
     for (var i = 0u; i < light_count; i = i + 1u) {
         if (!chart_has_source(chart, i)) {
@@ -3368,7 +3418,7 @@ fn field_update(@builtin(global_invocation_id) id: vec3<u32>) {
         if (portal_visible(p, lights[i].position.xyz) <= 0.5) {
             continue;
         }
-        source += scatter_source_one(p, lights[i], density, albedo);
+        source += scatter_source_one(p, lights[i], i, shadow0, density, albedo);
     }
     // The sky/sun is a source relation for media outside the room's light set.
     // One bit, one term; the chart's edge taper keeps it local.

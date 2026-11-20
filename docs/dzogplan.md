@@ -1210,13 +1210,14 @@ glass reads p95 **41.17 ms**; the room baseline is **35.27 ms**; `--look
 at scale **0.781** (1125×703 presented to 2560×1600). Two structural shadow BVH
 rays cost **12.5 ms**, but removing them entirely still leaves **22.77 ms**
 room / **28.67 ms** close glass; at the E2 target of 4 ms the room is still
-**~26.8 ms**. E2 cannot close the gate alone. The first E1 slice reads merged
-**38.75 ms**, base **34.98 ms**, field split **3.77 ms**: the primary/base path
-dominates, so the deferred field resolve is not the missing 22 ms. E2's shadow
-reduction is the first lever; E1 must replace or rasterize the primary
-visibility, not just move the field block. The measured partition is in
-[`tasks.md`](../tasks.md). This table is the production target, not the current
-reading.
+**~26.8 ms**. E2 cannot close the gate alone. The E2 scatter field-shadow slice
+cuts shadow **11.2–11.5 → 6.35 ms** and total **38.2 → 33.5 ms**; the exact
+direct ray remains and its 4 ms gate is open. After E2 the first E1 slice reads
+merged **33.81 ms**, base **30.13 ms**, split **3.67 ms**: the primary/base path
+dominates, so the deferred field resolve is not the missing 22 ms. E1 must
+replace or rasterize the primary visibility, not just move the field block. The
+measured partition is in [`tasks.md`](../tasks.md). This table is the production
+target, not the current reading.
 
 Portal reverb is not automatically 0.5 ms: a long per-source IR convolution is a budget item. Use a low-rank/parameterized sector reverb or a partitioned convolution with a measured tap cap; the row is a target, not a claim. The reduce→modes sync is part of the coupling/reduce row; its stall is measured, not hidden behind “zero readback.”
 
@@ -1916,10 +1917,11 @@ buffer and runs field resolve in a deferred pass; **E2** makes `FieldSupport` +
 `Aperture(f32)` the shadow authority and refines to the observed BVH only in
 occupied boundary cells. The order is set by the partition, not by preference.
 The combined gate is native 1080p **≤16.7 ms**; E1 alone is not promised to
-close it. The first E1 slice is merged **38.75 ms**, base **34.98 ms**, split
-**3.77 ms**; the base path dominates, so E2's shadow reduction comes first and
-E1's visibility replacement is the structural change. A split that does not pay
-is recorded and reverted.
+close it. The first E1 slice was merged **38.75 ms**, base **34.98 ms**, split **3.77
+ms**; after the E2 scatter slice it is merged **33.81 ms**, base **30.13 ms**,
+split **3.67 ms**. The base path dominates, so E1's visibility replacement is
+the structural change; E2's exact direct-shadow 4 ms gate is still open. A
+split that does not pay is recorded and reverted.
 
 The harness and the production path share the field contract, not the scene
 containers. If the production adapter cannot share the contract, the split is
