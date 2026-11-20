@@ -397,12 +397,18 @@ response are on hold in *Game Mechanics Backlog*.
 Land order: the material ladder first; then F3.2 + F4.2 as one support pair;
 then F3.3 debris; F3.1/F4.1 ledger alongside.
 
-1. **Material ladder — open.** The arrow pulls and tears the cloth, sinks into
-   wood, the cannonball fractures brick; one material record, one active set,
-   one provenance. This is the arrow/cloth physics baseline, not a new solver.
-   Gate: `--bot` (18 spheres, `prov mismatch 0`, settle), `--cloth`
-   tear/strain, `--cannon`, `--breach` ceiling **51**; no scripted
-   hole/dent/tear; p95 inside budget.
+1. **Material ladder — landed.** The arrow pulls and tears the cloth, sinks
+   into wood, the cannonball fractures brick; one `MaterialSection`, one active
+   set, one provenance. No new solver and no scripted hole/dent/tear: every
+   failure below is a contact or support consequence. Measured:
+   `--bot` **18 spheres, `prov mismatch 0`, settle peak 0.0598 → tail
+   0.0346 m/s** (cloth hits 1, holes 8; wood hits 2, cannon hits 1, tear 10,
+   debris 10); `--cloth` **tear 9 failed links, hole 0.151 m, 2 fragments,
+   |z| 0.5998, p95 15.02 ms at 1920×1080**; `--cannon` **cloth failed 106,
+   brick failed 23, hole faces 6, p95 10.15 ms at 1280×720**; `--breach`
+   **ceiling 51, release y 0.20/0.82**. The product p95 is 7.47 ms
+   (`--fixture`); the worst measured ladder p95 is the cloth's **15.02 ms**,
+   inside 16.7. Fixture parity 0 px, `prov mismatch 0`, **267 tests**.
 2. **F3.1 — one kappa (demo3d materials) — landed.** `Shell::coherence` is one
    relation over states the engine already owns: `kappa = (1 − damage) ×
    supported`, where damage is the maximum accumulated damage of the sample's
