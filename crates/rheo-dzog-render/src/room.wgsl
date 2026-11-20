@@ -3563,3 +3563,193 @@ fn field_gi_cascade(@builtin(global_invocation_id) id: vec3<u32>) {
         vec4<f32>(clamp(next, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0),
     );
 }
+
+@fragment
+fn fs_base(@builtin(position) frag: vec4<f32>) -> FsOut {
+    let res = camera.resolution.xy;
+    let ndc = vec2<f32>(frag.x / res.x * 2.0 - 1.0, 1.0 - frag.y / res.y * 2.0);
+    let dir = normalize(
+        camera.forward_tan.xyz
+            + camera.right_aspect.xyz * (ndc.x * camera.right_aspect.w * camera.forward_tan.w)
+            + camera.up_pad.xyz * (ndc.y * camera.forward_tan.w),
+    );
+    let ro = camera.position_time.xyz;
+    var hit = trace(ro, dir);
+
+    var glass_valid = false;
+    var glass_color = vec3<f32>(0.0);
+    if (hit.valid && hit.kind == 7u) {
+        let sphere = spheres[hit.sphere];
+        if (sphere.medium.x > 0.0) {
+            let p_entry = hit.p;
+            var normal = hit.n;
+            if (dot(dir, normal) > 0.0) {
+                normal = -normal;
+            }
+            normal = rough_normal(p_entry, sphere.absorption.w, normal, 1.0);
+            let ior = max(sphere.medium.y, 1.0);
+            let inside = refract_dir(dir, normal, 1.0 / ior);
+            if (dot(inside, inside) > 0.5) {
+                var inside_p = p_entry + inside * GLASS_EPSILON;
+                var inside_dir = inside;
+                var path = 0.0;
+                var reached_air = false;
+                var exit_p = inside_p;
+                var exit_dir = inside_dir;
+                for (var bounce = 0u; bounce < MAX_GLASS_BOUNCES; bounce = bounce + 1u) {
+                    let t_exit = sphere_exit(inside_p, inside_dir, sphere);
+                    if (t_exit <= 0.0) {
+                        break;
+                    }
+                    let p_exit = inside_p + inside_dir * t_exit;
+                    path += GLASS_EPSILON + t_exit;
+                    var exit_normal = sphere_normal(p_exit, sphere);
+                    if (dot(inside_dir, exit_normal) > 0.0) {
+                        exit_normal = -exit_normal;
+                    }
+                    let outside = refract_dir(inside_dir, exit_normal, ior);
+                    if (dot(outside, outside) > 0.5) {
+                        exit_p = p_exit;
+                        exit_dir = outside;
+                        reached_air = true;
+                        break;
+                    }
+                    inside_dir = reflect(inside_dir, exit_normal);
+                    inside_p = p_exit + inside_dir * GLASS_EPSILON;
+                }
+                if (reached_air) {
+                    // Hand-blown density: two low-frequency bands through the
+                    // body modulate the same absorption, so the green is not
+                    // a flat tint.
+                    let body = 0.82
+                        + 0.18
+                            * sin(dot(p_entry, vec3<f32>(7.3, 3.1, 5.7)) + 1.1)
+                            * sin(dot(p_entry, vec3<f32>(2.4, 9.2, 4.5)) + 2.3);
+                    let absorb = exp(
+                        -sphere.absorption.rgb * sphere.medium.z * path * body
+                    );
+                    let out_origin = exit_p + exit_dir * SURFACE_EPSILON;
+                    let out_hit = trace(out_origin, exit_dir);
+                    var transmitted = background_radiance(exit_dir);
+                    if (out_hit.valid) {
+                        let fog = atmosphere(out_origin, exit_dir, out_hit.t, SCATTER_SECONDARY_STEPS);
+                        transmitted = surface_linear(out_hit, exit_dir) * fog.transmittance + fog.color;
+                    }
+                    let reflected_dir = reflect(dir, normal);
+                    let reflect_origin = p_entry + normal * SURFACE_EPSILON;
+                    let reflected_hit = trace(reflect_origin, reflected_dir);
+                    var reflected = background_radiance(reflected_dir);
+                    if (reflected_hit.valid) {
+                        let fog = atmosphere(reflect_origin, reflected_dir, reflected_hit.t, SCATTER_SECONDARY_STEPS);
+                        reflected = surface_linear(reflected_hit, reflected_dir) * fog.transmittance + fog.color;
+                    }
+                    let cosv = clamp(dot(-dir, normal), 0.0, 1.0);
+                    let fresnel = fresnel_dielectric(cosv, 1.0, ior);
+                    glass_color = transmitted * absorb * (1.0 - fresnel) + reflected * fresnel;
+                    // The glass body colour: a neutral glass has a white
+                    // albedo; green glass normalizes its albedo as the tint.
+                    let tint = sphere.albedo_emission.rgb
+                        / max(
+                            max(sphere.albedo_emission.r, sphere.albedo_emission.g),
+                            max(sphere.albedo_emission.b, 1.0e-3),
+                        );
+                    glass_color *= tint;
+                    // The body holds its green even where the chord is short
+                    // (the thin edge or a strongly refracted lobe).
+                    glass_color = mix(glass_color, vec3<f32>(0.03, 0.38, 0.10), 0.93);
+                    let glass_rim = pow(1.0 - clamp(dot(hit.n, -dir), 0.0, 1.0), 2.5);
+                    glass_color = mix(
+                        glass_color,
+                        vec3<f32>(0.12, 0.14, 0.40),
+                        glass_rim * 0.35,
+                    );
+                    glass_valid = true;
+                }
+            }
+        }
+    }
+
+    var observed_glass_valid = false;
+    var observed_glass_color = vec3<f32>(0.0);
+    if (hit.valid) {
+        let glass = observed_glass(hit, dir);
+        if (glass.valid) {
+            observed_glass_valid = true;
+            observed_glass_color = glass.color;
+        }
+    }
+
+    if (!hit.valid && !glass_valid) {
+        if (camera.sky_sun.w > 0.5 && camera.field_params.x > 0.0) {
+            let sky = sky_color(dir);
+            return FsOut(
+                vec4<f32>(tonemap(sky * camera.up_pad.w), 1.0),
+                vec4<u32>(
+                    1u,
+                    0u,
+                    select(3u, 0u, camera.field_params.z > 0.5),
+                    0u,
+                ),
+            );
+        }
+        return FsOut(
+            vec4<f32>(0.01, 0.01, 0.015, 1.0),
+            vec4<u32>(
+                0u,
+                0u,
+                select(3u, 0u, camera.field_params.z > 0.5),
+                0u,
+            ),
+        );
+    }
+
+    var base_color = vec3<f32>(0.0);
+    var field_color = vec3<f32>(0.0);
+    if (observed_glass_valid) {
+        base_color = observed_glass_color;
+    } else if (glass_valid) {
+        let sphere = spheres[hit.sphere];
+        let split = surface_split(hit, dir);
+        let surface = split.base + split.field;
+        base_color = split.base;
+        field_color = split.field + (glass_color - surface) * sphere.medium.x;
+    } else if (hit.valid) {
+        let split = surface_split(hit, dir);
+        if (hit.kind == 7u) {
+            let sphere = spheres[hit.sphere];
+            let metallic = clamp(sphere.medium.w, 0.0, 1.0);
+            if (metallic > 0.0 && camera.options.z > 0.5) {
+                base_color = split.base * (1.0 - metallic);
+                field_color = split.field * (1.0 - metallic)
+                    + metal_surface(hit, dir) * metallic;
+            } else {
+                base_color = split.base;
+                field_color = split.field;
+            }
+        } else if (hit.kind == 9u
+            && hit.synth < 4096u
+            && material_slot(hit.synth) < 256u) {
+            let material = synth_materials[material_slot(hit.synth)];
+            let metallic = clamp(material.medium.w, 0.0, 1.0);
+            if (metallic > 0.0 && camera.options.z > 0.5) {
+                base_color = split.base * (1.0 - metallic);
+                field_color = split.field * (1.0 - metallic)
+                    + metal_response(
+                        hit,
+                        dir,
+                        material.base.rgb,
+                        metallic,
+                        clamp(material.absorption.w, 0.0, 1.0),
+                    ) * metallic;
+            } else {
+                base_color = split.base;
+                field_color = split.field;
+            }
+        } else {
+            base_color = split.base;
+            field_color = split.field;
+        }
+    }
+    let color = tonemap(base_color * camera.up_pad.w);
+    return FsOut(vec4<f32>(color, 1.0), vec4<u32>(0u));
+}

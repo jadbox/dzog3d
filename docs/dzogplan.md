@@ -1210,9 +1210,11 @@ glass reads p95 **41.17 ms**; the room baseline is **35.27 ms**; `--look
 at scale **0.781** (1125×703 presented to 2560×1600). Two structural shadow BVH
 rays cost **12.5 ms**, but removing them entirely still leaves **22.77 ms**
 room / **28.67 ms** close glass; at the E2 target of 4 ms the room is still
-**~26.8 ms**. E2 cannot close the gate alone: E1 must recover the occupancy tax
-of the 3,565-line merged kernel. The pass partition and split-vs-merged
-occupancy measurement order E1/E2; the measured partition is in
+**~26.8 ms**. E2 cannot close the gate alone. The first E1 slice reads merged
+**38.75 ms**, base **34.98 ms**, field split **3.77 ms**: the primary/base path
+dominates, so the deferred field resolve is not the missing 22 ms. E2's shadow
+reduction is the first lever; E1 must replace or rasterize the primary
+visibility, not just move the field block. The measured partition is in
 [`tasks.md`](../tasks.md). This table is the production target, not the current
 reading.
 
@@ -1914,7 +1916,10 @@ buffer and runs field resolve in a deferred pass; **E2** makes `FieldSupport` +
 `Aperture(f32)` the shadow authority and refines to the observed BVH only in
 occupied boundary cells. The order is set by the partition, not by preference.
 The combined gate is native 1080p **≤16.7 ms**; E1 alone is not promised to
-close it. A split that does not pay is recorded and reverted.
+close it. The first E1 slice is merged **38.75 ms**, base **34.98 ms**, split
+**3.77 ms**; the base path dominates, so E2's shadow reduction comes first and
+E1's visibility replacement is the structural change. A split that does not pay
+is recorded and reverted.
 
 The harness and the production path share the field contract, not the scene
 containers. If the production adapter cannot share the contract, the split is
@@ -2377,7 +2382,8 @@ its weight in **[0.5, 1.0]** (`1.0 / (1.0 + |curvature|).clamp(...)`), so higher
 curvature always dims. The signed weight and its A/B are the first correctness-hygiene gate. F1 is
 otherwise closed for the memory-free relations; wetness is F2, not a new pass.
 
-Order: measure and freeze, then E1/E2 (the 1080p60 foundation), then F0.
+Order: measure and freeze, then E2 shadow first, then E1 visibility + field
+resolve, then F0.
 Active demo3d work is core rendering (E4 caustics, displacement), then core
 physics (material ladder, F3.2 + F4.2 support pair, F3.3 debris, F4.1 ledger).
 F2 heat/wetness/fuel and the living transitions are on hold in the *Game

@@ -51,31 +51,28 @@ partition is measured.
    in both runs, matching the 22.77/28.67 non-shadow arithmetic. Coverage is
    **91.25/69.61%**; the 5% sum gate is not met by ablation because the merged
    shader overlaps features and primary/observed-glass refraction are not
-   separable. E1's split is the gate that closes it. Report
-   `out/demo3d_partition.txt`.
-3. **E1 — deferred visibility + field resolve — open.** Write the observed
-   section once into a slim visibility/surface buffer (position/depth, normal,
-   material id, provenance, uv), then run field shading, GI, scatter, caustic,
-   reflection, refraction and future memory unfolding in a deferred pass. No
-   second BVH, support, or active set. The arithmetic is explicit: even with
-   shadows at **0 ms**, the room is **22.77 ms** and the close glass view
-   **28.67 ms**, so E2 cannot close the gate alone; E1 must recover the
-   occupancy tax of the 3,565-line merged kernel; at the E2 target of **≤4 ms**
-   the room is still **~26.8 ms**. Gate: the **combined E1+E2** native
-   1920×1080 p95 is **≤16.7 ms**; `prov mismatch 0`; frozen-reference
-   parity (mean |d| and px > 3 reported); the split-vs-merged occupancy delta
-   is reported. The partition orders E1 first; its split is also the
-   partition's 5% gate. If the profile says the split does not pay, record
-   the loser and keep one pass.
-4. **E2 — field-accelerated shadows + `Aperture(f32)` — open.** Use the
+   separable. The ablation order said E1-first; the direct base-only split
+   corrected it: **E2-first**. Report `out/demo3d_partition.txt`.
+3. **E2 — field-accelerated shadows + `Aperture(f32)` — open.** Use the
    hierarchical `FieldSupport` occupancy/aperture grid to skip empty space and
    attenuate fractional apertures in the structural shadow ray; refine to the
    observed BVH only in occupied boundary cells or thin dynamic sections. This
    is the candidate fix for Fold 3 and the Fold 6 gust margin. Shadow is the
-   top single stage in the partition, but the field sum is larger; E2 follows
-   E1. Gate: shadow pass **≤4 ms**; a 50% cell transmits **0.5 ± tol**;
-   `--wall` A/B clean; no 1 m rectangle; one support/one BVH. Fallback: one
-   structural ray (water **0.11/255**, gust **1.6/255** mean).
+   top single stage in both the partition (**11.52/11.15 ms**) and the direct
+   base entry; it is the first lever. Gate: shadow pass **≤4 ms**; a 50% cell
+   transmits **0.5 ± tol**; `--wall` A/B clean; no 1 m rectangle; one
+   support/one BVH. Fallback: one structural ray (water **0.11/255**, gust
+   **1.6/255** mean).
+4. **E1 — deferred visibility + field resolve — open.** The first slice is a
+   separate `fs_base` entry (`demo3d --e1`): merged **38.75 ms**, base
+   **34.98 ms**, field split **3.77 ms**. The deferred field resolve is small;
+   the primary/base path is **34.98 ms**. A deferred split of the same primary
+   trace cannot close the gate; E1 must replace or rasterize the primary
+   visibility, not just move the field block. The 22.77/28.67 arithmetic still
+   says E2 alone cannot close it. Gate: the **combined E1+E2** native
+   1920×1080 p95 is **≤16.7 ms**; `prov mismatch 0`; frozen-reference parity;
+   the base-only split is reported; if the split does not pay, record the
+   loser and keep one pass. Report `out/demo3d_e1.txt`.
 5. **Sustained fire — open.** Per-piece validity, stable slots and the
    content-addressed generation landed. Gate: 1080p over 1/2/4/8 shots with no
    monotonic p95 growth and **≤16.7 ms** without resolution downscaling.

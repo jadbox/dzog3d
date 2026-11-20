@@ -3359,6 +3359,8 @@ impl RoomScene {
 
 pub struct RoomRenderer {
     pipeline: wgpu::RenderPipeline,
+    base_pipeline: wgpu::RenderPipeline,
+    base_only: bool,
     bind_group: wgpu::BindGroup,
     extra_bind: wgpu::BindGroup,
     extra_buffer: wgpu::Buffer,
@@ -4309,6 +4311,39 @@ impl RoomRenderer {
             fragment: Some(wgpu::FragmentState {
                 module: &module,
                 entry_point: Some("fs"),
+                compilation_options: Default::default(),
+                targets: &[
+                    Some(wgpu::ColorTargetState {
+                        format: wgpu::TextureFormat::Rgba16Float,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    }),
+                    Some(wgpu::ColorTargetState {
+                        format: wgpu::TextureFormat::Rgba8Uint,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    }),
+                ],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+
+        let base_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("dzog room base pipeline"),
+            layout: Some(&room_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some("vs"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("fs_base"),
                 compilation_options: Default::default(),
                 targets: &[
                     Some(wgpu::ColorTargetState {
@@ -5824,6 +5859,8 @@ impl RoomRenderer {
         });
         let mut renderer = Self {
             pipeline,
+            base_pipeline,
+            base_only: false,
             bind_group,
             extra_bind,
             extra_buffer,
@@ -8374,6 +8411,13 @@ impl RoomRenderer {
         Ok(())
     }
 
+    /// Diagnostic E1 path: use the base/visibility fragment entry, which
+    /// traces the observed section and shades the base appearance without the
+    /// field resolve. The product path remains `fs`.
+    pub fn set_base_only(&mut self, base_only: bool) {
+        self.base_only = base_only;
+    }
+
     pub fn render(
         &mut self,
         device: &wgpu::Device,
@@ -9505,7 +9549,11 @@ impl RoomRenderer {
                 timestamp_writes: None,
                 occlusion_query_set: None,
             });
-            pass.set_pipeline(&self.pipeline);
+            pass.set_pipeline(if self.base_only {
+                &self.base_pipeline
+            } else {
+                &self.pipeline
+            });
             pass.set_bind_group(0, &self.bind_group, &[]);
             pass.set_bind_group(1, &self.extra_bind, &[]);
             pass.draw(0..3, 0..1);

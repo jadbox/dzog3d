@@ -175,6 +175,15 @@ pub fn main() -> ExitCode {
             }
         };
     }
+    if args.iter().any(|arg| arg == "--e1") {
+        return match run_e1() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d e1: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
     if args.iter().any(|arg| arg == "--partition") {
         return match run_partition() {
             Ok(()) => ExitCode::SUCCESS,
@@ -1850,6 +1859,106 @@ fn run_cannon() -> Result<(), String> {
 }
 
 /// A clean room still at the production camera: the product look, no bot.
+/// E1 slice: measure the merged 1080p frame against the separate base/
+/// visibility fragment entry. The base entry traces the observed section and
+/// shades the base appearance without the field resolve. The deferred field
+/// resolve is still open; this measures the occupancy/split payoff first.
+fn run_e1() -> Result<(), String> {
+    let mut scene = Scene::new()?;
+    scene.camera.position = [3.5, 2.3, 14.0];
+    scene.camera.yaw = -0.63;
+    scene.camera.pitch = 0.0;
+    if let Ok(value) = std::env::var("DEMO3D_CAM") {
+        let values: Vec<f32> = value
+            .split(',')
+            .filter_map(|part| part.trim().parse().ok())
+            .collect();
+        if values.len() == 5 {
+            scene.camera.position = [values[0], values[1], values[2]];
+            scene.camera.yaw = values[3];
+            scene.camera.pitch = values[4];
+        }
+    }
+    let (device, queue) = headless_device()?;
+    let (width, height) = (1920u32, 1080u32);
+    let (room, frame) = scene.prepare_room()?;
+    let optics_dims = scene.optics.dims;
+
+    let merged = partition_measure(
+        &device,
+        &queue,
+        &room,
+        &frame.field,
+        optics_dims,
+        width,
+        height,
+        false,
+    )?;
+    let base = partition_measure(
+        &device,
+        &queue,
+        &room,
+        &frame.field,
+        optics_dims,
+        width,
+        height,
+        true,
+    )?;
+
+    // Save the base/visibility image once for inspection; it is not a product
+    // frame (no field resolve), only the split diagnostic.
+    let mut base_renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        optics_dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    base_renderer.set_base_only(true);
+    base_renderer.update_with_frame(&queue, &room, &frame.field)?;
+    for _ in 0..10 {
+        render_image(
+            &device,
+            &queue,
+            &mut base_renderer,
+            &room,
+            width,
+            height,
+        )?;
+    }
+    let base_rgba = render_image(
+        &device,
+        &queue,
+        &mut base_renderer,
+        &room,
+        width,
+        height,
+    )?;
+    image::save_buffer(
+        "out/demo3d_e1_base.png",
+        &base_rgba,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("base png: {error}"))?;
+
+    let split = merged - base;
+    std::fs::create_dir_all("out").map_err(|error| format!("out dir: {error}"))?;
+    std::fs::write(
+        "out/demo3d_e1.txt",
+        format!(
+            "width={width}\nheight={height}\nmerged_p95_ms={merged:.4}\nbase_p95_ms={base:.4}\nsplit_ms={split:.4}\nnote=base/visibility entry only; deferred field resolve open; combined E1+E2 gate open\n"
+        ),
+    )
+    .map_err(|error| format!("e1 report: {error}"))?;
+    println!(
+        "demo3d e1: {width}x{height} merged {merged:.2} ms base {base:.2} ms split {split:.2} ms; deferred field resolve open; png out/demo3d_e1_base.png report out/demo3d_e1.txt"
+    );
+    Ok(())
+}
+
 /// Ablation partition of the merged 1080p frame. It reports the total and the
 /// marginal p95 of one feature off at a time, names the top stage, and
 /// recommends E1 vs E2. The merged fragment shader cannot separate primary or
@@ -1884,6 +1993,7 @@ fn run_partition() -> Result<(), String> {
         optics_dims,
         width,
         height,
+        false,
     )?;
 
     let mut variants: Vec<(&str, RoomScene)> = Vec::new();
@@ -1926,6 +2036,7 @@ fn run_partition() -> Result<(), String> {
             optics_dims,
             width,
             height,
+            false,
         )?;
         rows.push((name, p95, total - p95));
     }
@@ -2004,6 +2115,7 @@ fn partition_measure(
     optics_dims: [usize; 3],
     width: u32,
     height: u32,
+    base_only: bool,
 ) -> Result<f64, String> {
     let mut renderer = new_renderer(
         device,
@@ -2013,6 +2125,7 @@ fn partition_measure(
         SCATTER_DIMS,
         LOCAL_SCATTER_DIMS,
     )?;
+    renderer.set_base_only(base_only);
     renderer.update_with_frame(queue, room, field)?;
     for _ in 0..10 {
         render_image(device, queue, &mut renderer, room, width, height)?;
