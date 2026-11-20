@@ -358,7 +358,10 @@ decomposition: BVH and lights dead **3.85 s**; BVH dead, lights on **7.50 s**
 (the entire 16-light loop is **3.65 s**); full **299.1 s**. Collapsing the
 deferred to one `shade_hit`, one `surface_split`, one primary `trace`, one
 `trace_observed`, and one traversal loop per BVH copy cut it to **35.9 s
-(8.3×)** with **0 px** parity. The design law is therefore:
+(8.3×)**. A single data-dependent `observed_glass` thin/volume ray queue then
+cut it to **22.34 s** (**13.4×** from 299.1; total cold **23.2 s**, **12.2×**
+below 283.6; warm **188.5 ms**), with **0 px** fixture/bot image difference.
+The design law is therefore:
 
 1. The resolve keeps **one static call site per heavy kernel** (`trace`,
    `shade`, `trace_observed`); never duplicate it per material branch.
@@ -368,9 +371,10 @@ deferred to one `shade_hit`, one `surface_split`, one primary `trace`, one
    and a single-root copy.
 
 Moving `fs_deferred` to another file does nothing (Naga already dead-code
-eliminates per entry point). The remaining 35.9 s → ≤28 s is the secondary
-glass/observed-glass/metal/sky copies. `gi_update_sparse` compiles in **0.226 s**
-with six BVH loops; that is the target size for the resolve.
+eliminates per entry point). The remaining glass/metal/sky copies belong to the
+stencil-gated secondary pass (Stage B); the cold gate itself is met.
+`gi_update_sparse` compiles in **0.226 s** with six BVH loops; that is the
+target size for the final resolve.
 
 ---
 

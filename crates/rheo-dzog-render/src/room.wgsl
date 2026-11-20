@@ -2610,106 +2610,103 @@ fn observed_glass(hit: Hit, dir: vec3<f32>) -> GlassResult {
         }
         return GlassResult(true, reflected);
     }
-    // A thin section has parallel faces: the exit is the entry point plus the
-    // refracted path through the section's thickness. One trace fewer than the
-    // volume exit search, and no back-face triangles.
-    if (hit.thin > 1.0e-5) {
-        let cos_inside = clamp(dot(inside, -normal), 1.0e-4, 1.0);
-        let path = hit.thin / cos_inside;
-        let exit_p = hit.p + inside * path;
-        let exit_normal = rough_normal(exit_p, roughness, normal, 3.7);
-        let exit_dir = refract_dir(inside, exit_normal, ior);
-        if (dot(exit_dir, exit_dir) > 0.5) {
-            let absorb = exp(-absorption * density * path);
-            let cosv = clamp(dot(-dir, normal), 0.0, 1.0);
-            let fresnel = fresnel_dielectric(cosv, 1.0, ior);
-            let transmitted_lobe = 1.0 - fresnel;
-            if (fresnel <= GLASS_LOBE_CUTOFF) {
-                return GlassResult(
-                    true,
-                    glass_body(
-                        thin_transmitted(exit_p, exit_dir, cheap_glass) * absorb,
-                        material,
-                        dir,
-                        normal,
-                    ),
-                );
-            }
-            if (transmitted_lobe <= GLASS_GRAZING_CUTOFF) {
-                return GlassResult(
-                    true,
-                    glass_body(dielectric_reflected(hit.p, normal, dir, cheap_glass), material, dir, normal),
-                );
-            }
-            return GlassResult(
-                true,
-                glass_body(
-                    thin_transmitted(exit_p, exit_dir, cheap_glass) * absorb * transmitted_lobe
-                        + dielectric_reflected(hit.p, normal, dir, cheap_glass) * fresnel,
-                    material,
-                    dir,
-                    normal,
-                ),
-            );
-        }
-        return result;
-    }
-    var inside_p = hit.p + inside * GLASS_EPSILON;
-    var inside_dir = inside;
+    // Thin and volume paths share one secondary-ray queue. The exit geometry
+    // differs, but both need the same transmitted/reflected pair; one trace
+    // site with a data-dependent count keeps the queue from unrolling.
+    let thick = hit.thin <= 1.0e-5;
+    var exit_p = hit.p;
+    var exit_dir = inside;
     var path = 0.0;
-    var exit_p = inside_p;
-    var exit_dir = inside_dir;
-    var reached_air = false;
-    for (var bounce = 0u; bounce < MAX_GLASS_BOUNCES; bounce = bounce + 1u) {
-        let exit_hit = trace_observed(inside_p, inside_dir, 1.0e4);
-        if (!exit_hit.valid) {
-            break;
+    var valid = false;
+    var absorb = vec3<f32>(1.0);
+    var fresnel = 0.0;
+    if (!thick) {
+        let cos_inside = clamp(dot(inside, -normal), 1.0e-4, 1.0);
+        path = hit.thin / cos_inside;
+        exit_p = hit.p + inside * path;
+        let exit_normal = rough_normal(exit_p, roughness, normal, 3.7);
+        exit_dir = refract_dir(inside, exit_normal, ior);
+        valid = dot(exit_dir, exit_dir) > 0.5;
+    } else {
+        var inside_p = hit.p + inside * GLASS_EPSILON;
+        var inside_dir = inside;
+        for (var bounce = 0u; bounce < MAX_GLASS_BOUNCES; bounce = bounce + 1u) {
+            let exit_hit = trace_observed(inside_p, inside_dir, 1.0e4);
+            if (!exit_hit.valid) {
+                break;
+            }
+            path += GLASS_EPSILON + exit_hit.t;
+            let exit_normal = rough_normal(exit_hit.p, roughness, exit_hit.n, 3.7);
+            let outside = refract_dir(inside_dir, exit_normal, ior);
+            if (dot(outside, outside) > 0.5) {
+                exit_p = exit_hit.p;
+                exit_dir = outside;
+                valid = true;
+                break;
+            }
+            inside_dir = reflect(inside_dir, exit_normal);
+            inside_p = exit_hit.p + inside_dir * GLASS_EPSILON;
         }
-        path += GLASS_EPSILON + exit_hit.t;
-        let exit_normal = rough_normal(exit_hit.p, roughness, exit_hit.n, 3.7);
-        let outside = refract_dir(inside_dir, exit_normal, ior);
-        if (dot(outside, outside) > 0.5) {
-            exit_p = exit_hit.p;
-            exit_dir = outside;
-            reached_air = true;
-            break;
-        }
-        inside_dir = reflect(inside_dir, exit_normal);
-        inside_p = exit_hit.p + inside_dir * GLASS_EPSILON;
     }
-    if (!reached_air) {
+    if (!valid) {
         return result;
     }
-    let absorb = exp(-absorption * density * path);
+    absorb = exp(-absorption * density * path);
+    let cosv = clamp(dot(-dir, normal), 0.0, 1.0);
+    fresnel = fresnel_dielectric(cosv, 1.0, ior);
+    let transmitted_lobe = 1.0 - fresnel;
+
+    let reflected_dir = reflect(dir, normal);
     let out_origin = exit_p + exit_dir * SURFACE_EPSILON;
-    let out_hit = trace(out_origin, exit_dir);
+    let reflect_origin = hit.p + normal * SURFACE_EPSILON;
+    // Thin cheap glass takes the ambient exit; volume cheap glass still
+    // traces the exit. Everything else needs both rays.
+    var ray_count = select(1u, 2u, !cheap_glass);
+    if (!thick && cheap_glass) {
+        ray_count = 0u;
+    }
+    var out_hit = empty_hit(1.0e4);
+    var reflected_hit = empty_hit(1.0e4);
+    for (var k = 0u; k < ray_count; k = k + 1u) {
+        let ray_origin = select(reflect_origin, out_origin, k == 0u);
+        let ray_dir = select(reflected_dir, exit_dir, k == 0u);
+        let sampled = trace(ray_origin, ray_dir);
+        if (k == 0u) {
+            out_hit = sampled;
+        } else {
+            reflected_hit = sampled;
+        }
+    }
+
     var transmitted = background_radiance(exit_dir);
-    if (out_hit.valid) {
-        if (cheap_glass) {
+    if (!thick && cheap_glass) {
+        transmitted = gi_at(exit_p) * GI_DISPLAY_GAIN
+            + background_radiance(exit_dir) * 0.15;
+    } else if (out_hit.valid) {
+        if (thick && cheap_glass) {
             transmitted = surface_linear_cheap(out_hit, exit_dir);
         } else {
             transmitted = surface_linear(out_hit, exit_dir);
         }
     }
-    let reflected_dir = reflect(dir, normal);
     var reflected = background_radiance(reflected_dir);
-    if (!cheap_glass) {
-        let reflected_hit = trace(hit.p + normal * SURFACE_EPSILON, reflected_dir);
-        if (reflected_hit.valid) {
-            reflected = surface_linear(reflected_hit, reflected_dir);
-        }
+    if (!cheap_glass && reflected_hit.valid) {
+        reflected = surface_linear(reflected_hit, reflected_dir);
     }
-    let cosv = clamp(dot(-dir, normal), 0.0, 1.0);
-    let fresnel = fresnel_dielectric(cosv, 1.0, ior);
-    return GlassResult(
-        true,
-        glass_body(
-            transmitted * absorb * (1.0 - fresnel) + reflected * fresnel,
-            material,
-            dir,
-            normal,
-        ),
-    );
+
+    var color = vec3<f32>(0.0);
+    if (!thick) {
+        if (fresnel <= GLASS_LOBE_CUTOFF) {
+            color = transmitted * absorb;
+        } else if (transmitted_lobe <= GLASS_GRAZING_CUTOFF) {
+            color = reflected;
+        } else {
+            color = transmitted * absorb * transmitted_lobe + reflected * fresnel;
+        }
+    } else {
+        color = transmitted * absorb * (1.0 - fresnel) + reflected * fresnel;
+    }
+    return GlassResult(true, glass_body(color, material, dir, normal));
 }
 
 /// The room surface's own relief relation: stone grout, brick mortar, ceiling

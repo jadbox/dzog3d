@@ -32,7 +32,7 @@ no bitmap textures or imported models; fixture parity 0 px; `prov mismatch 0`;
 p95 inside 16.7 ms unless a task states tighter. Every Clifford abstraction must
 beat the simpler implementation on a measured metric.
 
-1. **V2.0 — Modular shader and pipeline split — partial.**
+1. **V2.0 — Modular shader and pipeline split — cold gate met; module split open.**
    **Requires:** split the room shader along visibility / transport / resolve;
    a shared common source without duplicating the shading core; product
    constructors that build only the deferred set; diagnostics (merged/base/trace/
@@ -42,6 +42,13 @@ beat the simpler implementation on a measured metric.
    ≤250 ms; `--e1` residual 0 px.
    **Evidence:** visibility and diagnostic splits landed (`32ad75b`,
    `f95edcc`); product cold **283.6 s**, full **412.7 s**, warm **194–212 ms**.
+   **Cold gate met (2026-11-20):** deferred **22.34 s**, total **23.2 s**
+   (**12.2×** below 283.6; ≤28 s target), warm product creation **188.5 ms**
+   (≤250 ms); fixture parity 0; bot image diff **0 px / peak 0**; thin-wall and
+   GI thin-wall images unchanged. The product constructor still compiles the
+   single deferred module; the visibility/transport/resolve file split and the
+   stencil-gated secondary pass remain open as architecture, not as the cold
+   gate.
    Per-pipeline warm timing now logs under `DZOG_PIPELINE_TIME=1`: deferred
    **91 ms**, field-GI direct **18 ms**, field scatter **18 ms**, sparse GI
    **18 ms**, GI **17 ms**, scatter **16 ms**, local **14 ms**, field-GI
@@ -65,17 +72,18 @@ beat the simpler implementation on a measured metric.
    one primary `trace` **54.3 s**; one traversal loop per
    `trace_observed`/`trace_observed_shadow` **42.9 s**; one `trace_observed`
    site in `trace()` (the synthetic shell is the non-observed fallback)
-   **35.9 s** (**8.3×** from 299.1). The image is unchanged at every step:
-   thin-wall **222.51 / 11.00**, leak 0, cut exact, support 4232 → 0; fixture
-   parity 0; bot prov mismatch 0. Two glass-queue attempts were measured and
-   reverted: `array<Hit>` dynamic indexing **95.9 s** (worse), scalar-result
-   queue **36.7 s** (neutral). The remaining ~6 secondary `trace` copies
-   (glass 2, observed-glass 3, metal 1, sky 1) are the 35.9 → 28 gap; the next
-   cut is the unified dynamic-count queue (Neon Stage A) or the stencil-gated
-   secondary pass (Stage B), not another micro-loop.
-   Bot re-check after the refactor: **prov mismatch 0**, glass hits 1, metal px
-   1834, all section counts unchanged; GI differs by one pixel (55 338 vs
-   55 339, run noise). Open: the queue/pass and the cold ≥10× cut.
+   **35.9 s** (**8.3×** from 299.1). Then a targeted `observed_glass` queue
+   (the thin/volume four trace sites become one data-dependent two-ray queue;
+   grazing and the `trace_observed` exit remain) cut it to **22.34 s**
+   (**13.4×** from 299.1; total **23.2 s**). The image is unchanged at every
+   step: thin-wall **222.51 / 11.00**, leak 0, cut exact, support 4232 → 0;
+   fixture parity 0; bot prov mismatch 0 and bot image diff **0 px / peak 0**;
+   glass hits 1, metal px 1834. Two constant-count variants were rejected:
+   `array<Hit>` dynamic indexing **95.9 s** (worse), scalar-result constant-2
+   queue **36.7 s** (neutral). The data-dependent queue is the one that works.
+   The remaining glass/metal/sky copies belong to the stencil-gated secondary
+   pass (Stage B); the cold gate itself is met. Open: the modular file split
+   and the secondary pass.
 
 2. **V2.1 — Two-sided Field–Region Complex — flat-wall gate measured; support sync open.**
    **Requires:** add `HolonRegion`/`HolonComplex` as the one sparse hierarchy
@@ -255,7 +263,8 @@ beat the simpler implementation on a measured metric.
   cut 2 components, 1 inferred release, collapse 2.41 m, 10.09→8.30 ms;
   `--debris` 4+8 releases, 8 promoted, 0 dynamic, 8.64 ms. All pass.
 - **fixture/bot/breakout:** parity 0 px, prov mismatch 0, 300 frames score 1
-  p95 5.55 ms.
+  p95 4.48 ms (warm; cold compile 36.4 s before the queue, then 22.3 s shader).
+- **cold gate:** deferred **22.34 s**, total **23.2 s**, warm **188.5 ms**.
 - **stress with the DDA bound:** worst **16.12 ms**, no growth.
 - **Known:** the headless breakout has no Bevy HUD overlay; the MP4 is the field
   render, not the window chrome.
