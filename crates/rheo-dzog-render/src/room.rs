@@ -5633,7 +5633,7 @@ impl RoomRenderer {
         });
         let camera = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("dzog room camera"),
-            size: 736,
+            size: 752,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -10049,7 +10049,7 @@ impl RoomRenderer {
         let up = camera.up();
         let tan = (camera.fov_deg.to_radians() * 0.5).tan();
         let aspect = width as f32 / height as f32;
-        let mut bytes = [0u8; 736];
+        let mut bytes = [0u8; 752];
         write_vec4(
             &mut bytes[0..16],
             [
@@ -10247,6 +10247,17 @@ impl RoomRenderer {
                 medium_max[1],
                 medium_max[2],
                 if has_medium { 1.0 } else { 0.0 },
+            ],
+        );
+        // The per-pixel key loop keeps the 16-light bound; the field's direct
+        // term reads every source in the one buffer.
+        write_vec4(
+            &mut bytes[736..752],
+            [
+                self.active_light_count.min(16) as f32,
+                self.active_light_count as f32,
+                0.0,
+                0.0,
             ],
         );
         let (local_min, local_max, local_dims) = match &scene.local_scatter {

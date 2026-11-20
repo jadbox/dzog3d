@@ -176,6 +176,15 @@ pub fn main() -> ExitCode {
             }
         };
     }
+    if args.iter().any(|arg| arg == "--emitters") {
+        return match run_emitters() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d emitters: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
     if args.iter().any(|arg| arg == "--color-bleed") {
         return match run_color_bleed() {
             Ok(()) => ExitCode::SUCCESS,
@@ -2914,6 +2923,170 @@ fn run_color_bleed() -> Result<(), String> {
     );
     if !(tint_ok && decay && control_ok) {
         return Err("color bleed failed its tint/decay/control gate".into());
+    }
+    Ok(())
+}
+
+/// V2.3 emitter gate: the pixel loop keeps the 16 key lights; 200 further
+/// sources live in the same one light buffer and reach the image only through
+/// the field. Measures 1080p p95, 2x emission invariance, and the pass count.
+fn run_emitters() -> Result<(), String> {
+    use rheo_dzog_render::room::RoomLight;
+
+    let (width, height) = (1920u32, 1080u32);
+    let mut scene = Scene::new()?;
+    // The emitter gate measures the field sources alone, not the sky's sun.
+    scene.sky.sun_intensity = 0.0;
+    scene.aim([ROOM_MIN[0] * 0.55, 0.8, ROOM_MIN[2] * 0.55]);
+    let (mut room, mut frame) = scene.prepare_room()?;
+    // The caller's light section is the authored key set; append the field
+    // sources to the same one buffer. The pixel loop reads the first 16.
+    frame.field.lights_active = false;
+    let keys: usize = std::env::var("KEY_LIGHTS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(16);
+    room.lights.truncate(keys);
+    let authored = room.lights.len();
+    let (min, max) = (room.room_min, room.room_max);
+    let want: usize = std::env::var("EMITTER_COUNT")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(200);
+    let mut made = 0usize;
+    'grid: for ix in 0..20 {
+        for iz in 0..10 {
+            if made >= want {
+                break 'grid;
+            }
+            made += 1;
+            let x = min[0] + (ix as f32 + 0.5) / 20.0 * (max[0] - min[0]);
+            let z = min[2] + (iz as f32 + 0.5) / 10.0 * (max[2] - min[2]);
+            room.lights.push(RoomLight {
+                position: [x, max[1] - 0.15, z],
+                color: [1.0, 0.55, 0.20],
+                intensity: 0.03,
+                radius: 0.05,
+                direction: [0.0; 3],
+                outer_cos: -1.0,
+                inner_cos: -1.0,
+                shadows: false,
+                caustics: false,
+                room: 0,
+            });
+        }
+    }
+    let emitters = room.lights.len() - authored;
+    if emitters != want {
+        return Err(format!("expected {want} field emitters, got {emitters}"));
+    }
+
+    let (device, queue) = headless_device()?;
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    for _ in 0..20 {
+        renderer.update_with_frame(&queue, &room, &frame.field)?;
+        render_image(&device, &queue, &mut renderer, &room, width, height)?;
+    }
+    let mut times = Vec::new();
+    let mut rgba = Vec::new();
+    for _ in 0..40 {
+        let started = std::time::Instant::now();
+        renderer.update_with_frame(&queue, &room, &frame.field)?;
+        rgba = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+        times.push(started.elapsed().as_secs_f64() * 1000.0);
+    }
+    times.sort_by(f64::total_cmp);
+    let p95 = times[((times.len() - 1) as f64 * 0.95).round() as usize];
+    std::fs::create_dir_all("out").map_err(|error| format!("out dir: {error}"))?;
+    image::save_buffer(
+        "out/demo3d_emitters.png",
+        &rgba,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+
+    // 2x emission: the pass count is the coherence invariant; the field's
+    // mean ratio is the linearity evidence.
+    let bounces = renderer.gi_bounces();
+    // A sparse field needs full atlas cycles; read it converged, not transient.
+    for _ in 0..160 {
+        rgba = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+    }
+    image::save_buffer(
+        "out/demo3d_emitters.png",
+        &rgba,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+    let field_one = renderer.read_gi(&device, &queue, min, max)?;
+    // Sample active cells with a non-zero field, not solid cells.
+    let dims = field_one.dims;
+    let mut cells: Vec<[i32; 3]> = Vec::new();
+    'scan: for z in (0..dims[2]).step_by(2) {
+        for y in (0..dims[1]).step_by(2) {
+            for x in (0..dims[0]).step_by(2) {
+                let cell = [x as i32, y as i32, z as i32];
+                if let Some(value) = field_one.probe(cell) {
+                    if value.iter().sum::<f32>() > 0.01 {
+                        cells.push(cell);
+                        if cells.len() >= 8 {
+                            break 'scan;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let mut bright = room.clone();
+    for light in bright.lights[authored..].iter_mut() {
+        light.intensity *= 2.0;
+    }
+    let mut rgba_two = Vec::new();
+    for _ in 0..200 {
+        renderer.update_with_frame(&queue, &bright, &frame.field)?;
+        rgba_two = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+    }
+    image::save_buffer(
+        "out/demo3d_emitters_2x.png",
+        &rgba_two,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+    let field_two = renderer.read_gi(&device, &queue, min, max)?;
+    let bounces_two = renderer.gi_bounces();
+    let mut sum_one = 0.0f64;
+    let mut sum_two = 0.0f64;
+    for cell in cells {
+        if let (Some(a), Some(b)) = (field_one.probe(cell), field_two.probe(cell)) {
+            sum_one += a.iter().map(|v| *v as f64).sum::<f64>();
+            sum_two += b.iter().map(|v| *v as f64).sum::<f64>();
+        }
+    }
+    let ratio = if sum_one > 0.0 { sum_two / sum_one } else { 0.0 };
+    println!(
+        "demo3d emitters: {} key + {emitters} field {width}x{height} p95 {p95:.2} ms | gi {bounces} passes, 2x {bounces_two} passes | field 2x ratio {ratio:.3} | gate p95 {} passes {}",
+        authored,
+        if p95 <= 16.7 { "true" } else { "false" },
+        if bounces == bounces_two { "true" } else { "false" }
+    );
+    if p95 > 16.7 {
+        return Err(format!("200 emitters p95 {p95:.2} ms > 16.7 ms at {width}x{height}"));
+    }
+    if bounces != bounces_two {
+        return Err(format!("2x emission changed the pass count: {bounces} -> {bounces_two}"));
     }
     Ok(())
 }

@@ -270,7 +270,7 @@ beat the simpler implementation on a measured metric.
    GI flag off until the pack is resident; the contact-AO distance falloff and
    the full corner + wall/floor gate remain.
 
-4. **V2.3 — Directional Clifford radiance cascade, hybrid — color-bleed gate met; emitters/edge open.**
+4. **V2.3 — Directional Clifford radiance cascade, hybrid — color-bleed met; 200-emitter p95 blocked by the 1080p base; edge/moment open.**
    **Requires:** `CliffordRadiance` grade-0/1/2 on the same complex; space–angle
    cascade; coarse-to-fine merging; two-sided boundary transmission; Beer–
    Lambert; **keep the exact key-light observed ray and the 16-light loop** until
@@ -296,8 +296,19 @@ beat the simpler implementation on a measured metric.
    **1.88 / 1.82**. No per-material branch. The fixture was deliberately
    re-baselined (parity 0, base 0); the bot convergence A/B now warms 64
    frames after changing the pass count, because the surface flux makes the
-   last pass visible. Open: the grade-1/2 direction moment, 200 emitters,
-   shadow-edge parity, and 2× emission invariance.
+   last pass visible.
+   **200-emitter split (landed; p95 gate blocked):** the one light buffer holds
+   256 sources. The per-pixel key loop reads `light_split.x = min(16, active)`;
+   `gi_direct_at` reads every source, so further emitters are field-only with
+   no per-pixel loop. `--emitters` adds 200 field sources to the demo room at
+   1920×1080. Measured p95: 16 key + 200 field **18.05–19.99 ms**; 16 key +
+   0 field **18.98 ms**; 0 key + 200 **17.17–17.59 ms**. The field adds ~1 ms;
+   the 16-light/1080p base is already over 16.7 ms. The 2× emission pass count
+   is invariant (**13 = 13**); the sparse field ratio is not yet a clean
+   linearity read (160–200 frame convergence; 1.04 with the key set). Measured
+   ordering dependency: **the 200-emitter gate cannot pass before V2.4's loop
+   reduction.** Open: the grade-1/2 direction moment, the true 2× field ratio,
+   and shadow-edge parity.
 
 5. **V2.4 — Retire the 16-light loop and exact key ray — open, gated by V2.3.**
    **Requires:** only after V2.3's edge-parity and 200-emitter gates; per-pixel

@@ -45,6 +45,7 @@ struct Camera {
     field_page: vec4<f32>,    // z extension, w enabled
     medium_min: vec4<f32>,    // xyz, step cell
     medium_max: vec4<f32>,    // xyz, present
+    light_split: vec4<f32>,   // x, per-pixel key light limit; y, total
 };
 
 struct ObservedTri {
@@ -2381,7 +2382,7 @@ fn shade(
     var specular_field = vec3<f32>(0.0);
     let v = -rd;
     field += albedo * receiver_caustic(p);
-    let count = u32(camera.resolution.z);
+    let count = u32(camera.light_split.x);
     // Two shadow rays per pixel, chosen by attenuated ndotl. Remaining
     // lights are unshadowed and rely on the field; this is a light-importance
     // relation, not a fixed light index.
@@ -2923,7 +2924,7 @@ fn boundary_specular_weight(hit: Hit) -> f32 {
 /// the room behind stays visible without a second full shade.
 fn shade_cheap(albedo: vec3<f32>, p: vec3<f32>, n: vec3<f32>) -> Shade {
     var base = vec3<f32>(0.025, 0.025, 0.03);
-    let count = u32(camera.resolution.z);
+    let count = u32(camera.light_split.x);
     for (var i = 0u; i < count; i = i + 1u) {
         let li = lights[i];
         if (portal_visible(p, li.position.xyz) <= 0.5) {
@@ -3568,7 +3569,7 @@ fn shade_hit(ro: vec3<f32>, dir: vec3<f32>, hit_in: Hit) -> FsOut {
 fn scatter_shadow0(p: vec3<f32>) -> u32 {
     var shadow0 = 0xFFFFFFFFu;
     var best = 0.0;
-    let light_count = u32(camera.resolution.z);
+    let light_count = min(u32(camera.resolution.z), u32(camera.light_split.x));
     for (var i = 0u; i < light_count; i = i + 1u) {
         if (portal_visible(p, lights[i].position.xyz) <= 0.5) {
             continue;
@@ -3587,7 +3588,7 @@ fn scatter_shadow0(p: vec3<f32>) -> u32 {
 fn field_shadow0(p: vec3<f32>, chart: FieldChart) -> u32 {
     var shadow0 = 0xFFFFFFFFu;
     var best = 0.0;
-    let light_count = u32(camera.resolution.z);
+    let light_count = min(u32(camera.resolution.z), u32(camera.light_split.x));
     for (var i = 0u; i < light_count; i = i + 1u) {
         if (!chart_has_source(chart, i)) {
             continue;
@@ -3713,7 +3714,7 @@ fn scatter_source(p: vec3<f32>) -> vec3<f32> {
     let density = camera.scatter_params.x;
     var source = vec3<f32>(0.0);
     let shadow0 = scatter_shadow0(p);
-    let light_count = u32(camera.resolution.z);
+    let light_count = min(u32(camera.resolution.z), u32(camera.light_split.x));
     for (var i = 0u; i < light_count; i = i + 1u) {
         if (portal_visible(p, lights[i].position.xyz) <= 0.5) {
             continue;
@@ -3798,7 +3799,7 @@ fn field_update(@builtin(global_invocation_id) id: vec3<u32>) {
     let albedo = vec3<f32>(chart.medium.z, chart.medium.w, chart.medium2.x);
     var source = vec3<f32>(0.0);
     let shadow0 = field_shadow0(p, chart);
-    let light_count = u32(camera.resolution.z);
+    let light_count = min(u32(camera.resolution.z), u32(camera.light_split.x));
     for (var i = 0u; i < light_count; i = i + 1u) {
         if (!chart_has_source(chart, i)) {
             continue;

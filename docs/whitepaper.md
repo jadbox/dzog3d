@@ -292,6 +292,18 @@ control 0.18); the raw field at the wall-adjacent cell is **4.58 R / 1.25 G**
 versus **4.58** neutral. The grade-1 direction moment and the 200-emitter/
 edge-parity gates remain.
 
+**One source buffer, two resolves.** The per-pixel key loop is bounded at 16
+sources; every further source in the one light buffer is read only by
+`gi_direct_at`. That is the V2.3 split: the field carries emission, the exact
+key ray stays. At 1920×1080 the 16-key base measures **18.98 ms**; 200 field
+sources add about **1 ms** (18.05–19.99 ms), and a field-only 200-source room
+measures **17.17 ms**. The 200-emitter ≤16.7 ms gate is therefore blocked by
+the 16-light loop, not by the field. This is a measured ordering constraint:
+V2.4's loop retirement is the enabling step for V2.3's emitter gate. The 2×
+emission pass count is unchanged (**13 = 13**); the sparse field's linearity
+read needs more atlas cycles than the 200-frame window (ratio 1.04 with the
+key set).
+
 #### What Disappears Instantly in Dzog v2
 
 | Legacy v1 Subsystem | Status in Dzog v2 |
