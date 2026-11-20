@@ -349,7 +349,13 @@ V2.5 therefore waits on V2.4.5: one grade-0/1 element (with a documented grade-2
 reduction), the moment in the product paths, an f16 radiance/caustic channel,
 two-sided boundary radiance, resident mips, and the V2.1 optics/scatter/portal
 unification. Starting V2.5 on the current split would add the seventh lighting
-path the standing falsifiers reject.
+path the standing falsifiers reject. A sparse-atlas audit then found that the
+active batch was written at table indices while shaders indexed compact
+`wg.x`, and the cascade used `wg.x+1` rather than the entry's slot: correcting
+both raises the keyed 2× ratio (4.442 → 2.083), cuts the thin-wall GI residual
+(47 584 → 8 646 px), and exposes the pass bound (N/N−1 60 187 px, fixture shift
+515 828 px) as the F3 albedo/HDR constraint. The WIP is parked on
+`v2.4.5-slotfix-wip`; the `v2` baseline stays green until F3 lands.
 
 #### What Disappears Instantly in Dzog v2
 
