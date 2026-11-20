@@ -38,9 +38,10 @@ impl FormSample {
         }
     }
 
-    /// A scale-free focus weight in `[0.25, 2.0]`. A flat relation is 1.
+    /// A scale-free focus weight in `[0.25, 2.0]`. A flat relation is 1;
+    /// concentrating curvature brightens, diverging curvature dims.
     pub fn focus(self) -> f32 {
-        1.0 / (1.0 + self.curvature.abs()).clamp(0.25, 2.0)
+        (1.0 + self.curvature).clamp(0.25, 2.0)
     }
 }
 
@@ -162,5 +163,35 @@ mod tests {
         assert!((form.gradient[0] - 1.0).abs() < 1.0e-6);
         assert_eq!(form.gradient[1], 0.0);
         assert_eq!(form.gradient[2], 0.0);
+    }
+
+    #[test]
+    fn concentrating_curvature_brightens_focus() {
+        let flat = FormSample {
+            value: 1.0,
+            gradient: [0.0; 3],
+            laplacian: 0.0,
+            curvature: 0.0,
+        };
+        let peak = FormSample {
+            curvature: 1.0,
+            laplacian: -1.0,
+            ..flat
+        };
+        assert_eq!(flat.focus(), 1.0);
+        assert!(peak.focus() > flat.focus());
+        assert!(peak.focus() <= 2.0);
+    }
+
+    #[test]
+    fn diverging_curvature_dims_focus() {
+        let valley = FormSample {
+            value: 1.0,
+            gradient: [0.0; 3],
+            laplacian: 1.0,
+            curvature: -1.0,
+        };
+        assert!(valley.focus() < 1.0);
+        assert!(valley.focus() >= 0.25);
     }
 }

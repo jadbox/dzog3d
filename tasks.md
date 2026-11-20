@@ -11,8 +11,8 @@ channel, one clock. 231 engine / 169 renderer / 7 dzog-play tests green.
 `--bot` exit 0, 18 spheres, `prov mismatch 0`, medium t **0.06/0.97/0.35**;
 `--breach` ceiling
 **51**; `--wall` **7.986**; `--mist` form A/B **134,815 px**, p95 **16.33 ms**;
-`--water-close` p95 **9.28 ms**, caustic **106,763 px**, A/B **21.31**;
-breakout p95 **13.15 ms**. `--look` close glass p95 **41.17 ms** at 1920×1080
+`--water-close` p95 **10.11 ms**, caustic **81,576 px**, A/B **10.36**;
+breakout p95 **13.15 ms**. `--look` close glass p95 **39.55 ms** at 1920×1080
 (room baseline **35.27 ms**); `--look --performance` **20.52 ms** at 1440×810;
 `FrameBudget` holds **16.7 ms** at scale **0.781**. Two structural shadow BVH
 rays cost **12.5 ms** of the room frame. Renderer surface: `room.rs` **11,290**
@@ -75,14 +75,13 @@ partition is measured.
 
 ## Correctness hygiene — form bug, F0, and the remaining folds
 
-1. **Form focus bug — open.** `form.rs:43` computes
-   `1.0 / (1.0 + curvature.abs()).clamp(0.25, 2.0)`, so the weight is trapped
-   in **[0.5, 1.0]**, the `0.25` bound is unreachable, and higher curvature
-   always dims. Replace it with a signed, scale-free weight
-   `(1.0 + curvature).clamp(0.25, 2.0)`; add tests that a concentrating
-   relation gives **>1** and a diverging relation **<1**; re-run the caustic
-   focus and water-normal A/Bs. The unit test gates the helper; the renderer
-   A/B gates the image.
+1. **Form focus bug — landed.** `form.rs:43` now uses the signed weight
+   `(1.0 + curvature).clamp(0.25, 2.0)`: concentrating curvature brightens,
+   diverging dims. Tests `concentrating_curvature_brightens_focus` and
+   `diverging_curvature_dims_focus` pass; 6/6 form tests. Evidence:
+   `--water-close` p95 **10.11 ms**, caustic **81,576 px**, A/B **10.36**;
+   `--look` glass caustic **5,658 px**, p95 **39.55 ms**; `--bot` exit 0,
+   `prov mismatch 0`. The old weight was trapped in [0.5, 1.0].
 2. **F0 — idempotent projection audit — open.** Make every selector explicitly
    a projection: active set, residency, chart weights, support projection,
    provenance join. Tests: `select(select(S)) = select(S)`; chart overlap is
