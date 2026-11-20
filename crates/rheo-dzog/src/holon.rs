@@ -277,6 +277,92 @@ impl HolonComplex {
         Ok(self.regions.len())
     }
 
+    /// Stamp a shell's surface triangles into the complex at the support
+    /// cell. The support projection then derives the occupancy from these
+    /// regions; the shell geometry is the source, not a second support.
+    pub fn stamp_shell(
+        &mut self,
+        shell: &crate::shell::Shell,
+        material: u32,
+        provenance: Origin,
+    ) -> Result<usize, String> {
+        let radius = (shell.thickness * 0.5).max(self.support.cell * 0.55);
+        let cell = self.support.cell.max(1.0e-4);
+        let origin = self.support.origin;
+        let dims = self.support.dims;
+        let mut added = 0usize;
+        for (_, triangles, _) in shell.piece_tris_keyed() {
+            for triangle in triangles {
+                let e1 = [
+                    triangle[1][0] - triangle[0][0],
+                    triangle[1][1] - triangle[0][1],
+                    triangle[1][2] - triangle[0][2],
+                ];
+                let e2 = [
+                    triangle[2][0] - triangle[0][0],
+                    triangle[2][1] - triangle[0][1],
+                    triangle[2][2] - triangle[0][2],
+                ];
+                let normal = [
+                    e1[1] * e2[2] - e1[2] * e2[1],
+                    e1[2] * e2[0] - e1[0] * e2[2],
+                    e1[0] * e2[1] - e1[1] * e2[0],
+                ];
+                let length = (normal[0] * normal[0]
+                    + normal[1] * normal[1]
+                    + normal[2] * normal[2])
+                    .sqrt();
+                let normal = if length > 1.0e-6 {
+                    [normal[0] / length, normal[1] / length, normal[2] / length]
+                } else {
+                    [0.0, 1.0, 0.0]
+                };
+                let Some(plane) = HolonPlane::new(normal, 0.0, 1.0, 0.0) else {
+                    continue;
+                };
+                let region = HolonRegion::from_planes(&[plane], material, provenance)?;
+                let mut low = [0usize; 3];
+                let mut high = [0usize; 3];
+                for axis in 0..3 {
+                    let min = triangle
+                        .iter()
+                        .map(|point| point[axis])
+                        .fold(f32::INFINITY, f32::min);
+                    let max = triangle
+                        .iter()
+                        .map(|point| point[axis])
+                        .fold(f32::NEG_INFINITY, f32::max);
+                    let first = ((min - radius - origin[axis]) / cell).floor().max(0.0) as usize;
+                    let last = ((max + radius - origin[axis]) / cell)
+                        .ceil()
+                        .min(dims[axis] as f32 - 1.0) as usize;
+                    low[axis] = first.min(dims[axis] - 1);
+                    high[axis] = last.max(low[axis]).min(dims[axis] - 1);
+                }
+                for z in low[2]..=high[2] {
+                    for y in low[1]..=high[1] {
+                        for x in low[0]..=high[0] {
+                            let center = [
+                                origin[0] + (x as f32 + 0.5) * cell,
+                                origin[1] + (y as f32 + 0.5) * cell,
+                                origin[2] + (z as f32 + 0.5) * cell,
+                            ];
+                            if crate::projection::point_triangle_distance(center, triangle) <= radius
+                            {
+                                let cell_key = [x as i32, y as i32, z as i32];
+                                if self.get(cell_key).is_none() {
+                                    added += 1;
+                                }
+                                self.insert(cell_key, region)?;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Ok(added)
+    }
+
     pub fn get(&self, cell: [i32; 3]) -> Option<&HolonRegion> {
         self.regions.get(&cell)
     }

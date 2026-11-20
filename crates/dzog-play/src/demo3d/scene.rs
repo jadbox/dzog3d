@@ -4,10 +4,12 @@ use std::sync::Arc;
 
 use rheo_dzog::FieldFrame;
 use rheo_dzog::gi::flicker;
+use rheo_dzog::holon::{HolonComplex, HolonPlane, HolonRegion, HolonSupport};
 use rheo_dzog::material::{MaterialDamage, MaterialSection};
 use rheo_dzog::optics::{OpticalField, WAVE_AXIS};
 use rheo_dzog::projectile::{CoherentMode, ContactTarget, ProjectileSection};
 use rheo_dzog::projection::{FieldProjections, FieldSupport, Occupancy, Projection, SimClock};
+use rheo_dzog::provenance::Origin;
 use rheo_dzog::shell::Shell;
 use rheo_dzog::volumetric::ParticipatingMedium;
 use rheo_dzog_render::caustic::{
@@ -647,7 +649,7 @@ impl Scene {
             (ROOM_MIN, [ROOM_MAX[0], ROOM_MAX[1], SIDE_MIN[2]]),
             (SIDE_MIN, SIDE_MAX),
         ];
-        let (cells, _, aperture) =
+        let (mut cells, _, mut aperture) =
             rheo_dzog_render::room::build_gi_support(rheo_dzog_render::room::SupportSpec {
                 room_min: ROOM_MIN,
                 room_max: ROOM_MAX,
@@ -663,25 +665,29 @@ impl Scene {
         let wood = wood_shell();
         let ceiling = ceiling_shell();
         let brick = brick_shell();
+        // The base support is a projection of the one HolonComplex. The shell
+        // triangles and the floor are stamped into the complex; the support
+        // bytes are not a second geometry cache.
+        let mut complex =
+            HolonComplex::new(HolonSupport::new(physics_dims, ROOM_MIN, 0.2)?);
+        complex.stamp_shell(&wood, 0, Origin::Observed)?;
+        complex.stamp_shell(&brick, 0, Origin::Observed)?;
+        let floor_plane =
+            HolonPlane::new([0.0, 1.0, 0.0], 0.0, 1.0, 0.0).ok_or("floor plane")?;
+        let floor_region = HolonRegion::from_planes(&[floor_plane], 0, Origin::Observed)?;
+        for z in 0..physics_dims[2] {
+            for x in 0..physics_dims[0] {
+                complex.insert([x as i32, 0, z as i32], floor_region)?;
+            }
+        }
+        let pack = complex.pack();
+        pack.project_support(physics_dims, ROOM_MIN, ROOM_MAX, &mut cells, &mut aperture)?;
         let mut support = FieldSupport::new(physics_dims, ROOM_MIN, 0.2)?;
         support.cells = cells
             .iter()
             .zip(&aperture)
             .map(|(open, fraction)| Occupancy::from_projection(*open, *fraction))
             .collect();
-        // The room floor is a boundary of the one support, not a private
-        // fragment rule: every floor cell blocks, and the same cells answer
-        // the projectile and the GI mask.
-        for z in 0..physics_dims[2] {
-            for x in 0..physics_dims[0] {
-                support.set_blocked([x, 0, z], true);
-            }
-        }
-        // The section stamps its own rest boundary into the one support. The
-        // wood, ceiling and brick are not hand-authored AABBs; the same shell
-        // that renders is the one that blocks.
-        support.stamp_shell(&wood);
-        support.stamp_shell(&brick);
         let clock = SimClock::new(FieldFrame::identity(3)?, 1.0 / 120.0)?;
         let mut projections = FieldProjections::new(support, clock, [0.0, -9.81, 0.0]);
         projections.add_shell(cloth);

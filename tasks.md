@@ -164,11 +164,16 @@ beat the simpler implementation on a measured metric.
    cut 0**; the observed direct shadow stays the exact BVH, so the base gate
    remains **0 leak, one-frame cut**. The GI-on cut converges to **225.77** vs
    open **225.52**, peak **5** (temporal field, not a leak).
-   **Still open:** the product `Scene` path still builds its base from scene
-   AABBs; replacing that with the scene's complex is the remaining V2.1 work.
-   The coarse GI field also leaves a **0.083 m stair-step** at the shadow
-   boundary (visible in `out/308`); that is the V2.2 directional-visibility/
-   contact problem, not a leak.
+   **Product base support (landed):** `HolonComplex::stamp_shell` stamps the
+   wood and brick shell triangles into the one complex at the support cell; the
+   floor is a boundary region; `project_support` writes the product
+   `FieldSupport`. The bot image is **0 px / peak 0** against the old
+   scene-built support, `prov mismatch 0`, and `--support`/`--debris` pass all
+   gates. Dynamic fracture deltas still update the `FieldSupport` directly;
+   feeding them through the complex and keeping the pack resident for the
+   renderer remain V2.1 work. The coarse GI field still leaves a **0.083 m
+   stair-step** at the shadow boundary (visible in `out/308`); that is the V2.2
+   directional-visibility/contact problem, not a leak.
 
 3. **V2.2 — Coarse plane set, corners, and contact AO — open.**
    **Requires:** at levels ≥1 store a dominant plane **plus a 2–4 plane set**

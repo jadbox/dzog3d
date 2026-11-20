@@ -500,9 +500,13 @@ support while its direct shadow stays the observed leaf authority. A
 to open in **one frame**, and moves **4,608 → 0** support cells for both the
 observed and holon strata. With GI on, the two strata match (observed/holon
 24.59, leak 0); the 32-frame cut converges to 225.77 vs open 225.52 (peak 5,
-temporal field). The product `Scene` path still builds its base support from
-scene AABBs; deriving that base from the scene's complex alone remains V2.1
-work.
+temporal field). The product `Scene` base support is now derived from the one complex:
+`HolonComplex::stamp_shell` stamps the wood and brick shell triangles and the
+floor into the complex, and `project_support` writes the `FieldSupport`. The
+bot image is **0 px / peak 0** against the old scene-built support, `prov
+mismatch 0`, and `--support`/`--debris` pass. Dynamic fracture deltas still
+update the `FieldSupport` directly; feeding them through the complex and
+keeping the pack resident for the renderer remain V2.1 work.
 
 **V2.2 stair-step cause and the contact-AO slice.** The visible 0.083 m
 stair-step in the GI clip is the binary coarse support cell, not a leak. A

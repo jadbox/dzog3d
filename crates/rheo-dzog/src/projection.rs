@@ -686,7 +686,7 @@ fn length_squared(a: [f32; 3]) -> f32 {
 
 /// Closest distance from a point to a triangle (Ericson, Real-Time
 /// Collision Detection). Used by the section's support stamp, not per frame.
-fn point_triangle_distance(p: [f32; 3], triangle: [[f32; 3]; 3]) -> f32 {
+pub(crate) fn point_triangle_distance(p: [f32; 3], triangle: [[f32; 3]; 3]) -> f32 {
     let [a, b, c] = triangle;
     let ab = sub(b, a);
     let ac = sub(c, a);
