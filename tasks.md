@@ -310,10 +310,22 @@ partition is measured.
    bump leave the intact body's identity unchanged). Suite **174 passed,
    0 failed** in 1.84 s; product gates unchanged — fixture parity **0 px**,
    `prov mismatch 0`, deferred **15.62 ms**, residual **83 px**.
-4. **Fold 5 — ground — open.** The terrace floor is a plane and the terrain is a
-   heightfield; the relief starts at z=24 and rises under the pool. Make the
-   terrace a flattening patch of the one heightfield. Gate: `--outdoor` relief;
-   the pool is not lifted; water A/B holds.
+4. **Fold 5 — ground — landed.** The terrace was a hard step: `terrain_height_at`
+   returned `-0.2` for `z < 24` and a different function above it, so the door
+   joined two definitions. The cold path is gone. The field is now defined for
+   all `z` (the rise starts at the door via `max(d, 0)`), and the terrace is the
+   **flattening patch** where the field meets `TERRACE_LEVEL` — flat up to the
+   door, then eight metres of smoothstep blend into the hills. The pool basin is
+   cut *after* the blend, so the basin floor is exactly the receiver.
+   Gate, measured: `--outdoor` door A/B **920 624 → 920 623 px** (sky A/B
+   unchanged at 901 490, p95 9.71 → 9.47 ms); `--water-close` A/B mean |d|
+   **20.57 → 18.98** over 691 200 px (p95 4.38 → 4.47 ms), caustic 94 692 →
+   94 789 px, form 124 882 → 130 092, normal 121 505 → 126 661 — the approach to
+   the pool moved, the pool itself did not; `--look` relief **332 105 → 332 107
+   px**. Two unit tests hold the invariants: `terrace_is_flat_inside_and_the_pool_
+   is_not_lifted` (flat at z=18 and z=22, pool centre exactly 0) and
+   `the_door_is_a_blend_not_a_step` (|h(23.9) − h(24.1)| < 0.05 and the field
+   still rises with distance). Fixture parity **0 px**, `prov mismatch 0`.
 
 Fold 3 (aperture) and Fold 6 (gust margin) are folded into E2; their gates are
 measured there, not duplicated here.

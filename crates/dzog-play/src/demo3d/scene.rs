@@ -2701,24 +2701,34 @@ fn outdoor_sky() -> Sky {
     }
 }
 
+/// The one ground. The terrace is not a plane beside this field: it is the
+/// patch where the field flattens to the floor level at the door and then
+/// rises with distance, so the door is a blend of one function rather than a
+/// step between two.
+const TERRACE_LEVEL: f32 = -0.2;
+
 fn terrain_height_at(x: f32, z: f32) -> f32 {
-    if z < 24.0 {
-        return -0.2;
-    }
     let d = z - 24.0;
-    // The terrace lifts into rolling hills that read through the door, then
-    // into one far ridge. Two spatial octaves, not a texture: the same height
-    // function the support, the optics and the renderer sample.
-    let near = (d / 90.0).min(1.0);
-    let rise = 0.045 * d;
+    // The rise starts at the door and grows with distance. Below the door the
+    // same field is the terrace, so it needs no separate definition.
+    let rise_from = d.max(0.0);
+    let near = (rise_from / 90.0).min(1.0);
+    let rise = 0.045 * rise_from;
     let hills = near
         * (6.5 * (x * 0.013 + 0.4).sin() * (z * 0.010 + 0.7).cos()
             + 3.0 * (x * 0.034 - 0.8).sin() * (z * 0.025).sin());
-    let far = 34.0 * (d / 1200.0).powi(2);
+    let far = 34.0 * (rise_from / 1200.0).powi(2);
     let terrace = 0.015 * (x * 0.8).sin() * (z * 0.8).cos();
-    let height = rise + hills + far + terrace;
-    // The pool is a basin, not a plane floating over the heightfield. Flatten
-    // the terrace under the water section so the receiver is the one ground.
+    let field = rise + hills + far + terrace;
+    // The flattening patch: inside the door the field is the terrace level,
+    // outside it is the field. Continuous by construction.
+    // Flat up to the door, then eight metres of blend: the room floor never
+    // sees a lifted field, and the door is still a patch of one function.
+    let t = ((d + 2.0) / 10.0).clamp(0.0, 1.0);
+    let blend = t * t * (3.0 - 2.0 * t);
+    let height = TERRACE_LEVEL + (field - TERRACE_LEVEL) * blend;
+    // The pool is a basin, not a plane floating over the heightfield, and it is
+    // cut after the blend so the basin floor is exactly the receiver.
     let dx = ((x - 5.65) / 2.6).abs();
     let dz = ((z - 31.0) / 3.0).abs();
     let basin = (1.0 - dx.max(dz)).clamp(0.0, 1.0);
@@ -3056,5 +3066,34 @@ mod matter_tests {
             !ceiling.piece_tris().is_empty(),
             "the ceiling published no face"
         );
+    }
+}
+
+#[cfg(test)]
+mod terrain_tests {
+    use super::*;
+
+    /// Fold 5: the terrace is the flattening patch of the one heightfield.
+    #[test]
+    fn terrace_is_flat_inside_and_the_pool_is_not_lifted() {
+        // Inside the door the field is the terrace level exactly.
+        assert!((terrain_height_at(0.0, 18.0) - TERRACE_LEVEL).abs() < 1.0e-6);
+        assert!((terrain_height_at(5.65, 22.0) - TERRACE_LEVEL).abs() < 1.0e-6);
+        // The pool basin is the receiver: zero, not lifted by the hills.
+        assert!(terrain_height_at(5.65, 31.0).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn the_door_is_a_blend_not_a_step() {
+        let inside = terrain_height_at(2.0, 23.9);
+        let outside = terrain_height_at(2.0, 24.1);
+        assert!(
+            (inside - outside).abs() < 0.05,
+            "door step {} -> {}",
+            inside,
+            outside
+        );
+        // And it still rises with distance, so the outdoor relief survives.
+        assert!(terrain_height_at(2.0, 80.0) > terrain_height_at(2.0, 30.0));
     }
 }
