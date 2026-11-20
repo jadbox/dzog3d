@@ -1878,6 +1878,38 @@ fn transport_shader_source(source: &str) -> String {
     )
 }
 
+/// The visibility module: shared declarations/helpers plus the capsule and
+/// sphere depth entry points. The observed gbuffer already lives in
+/// `room_observed.wgsl`.
+fn visibility_shader_source(source: &str) -> String {
+    shader_source_with(
+        source,
+        &[
+            "vs_capsule_gbuffer",
+            "fs_capsule_depth",
+            "vs_sphere_gbuffer",
+            "fs_sphere_depth",
+        ],
+    )
+}
+
+/// The diagnostic module: the merged/base/trace/raster and debug entry points.
+/// It is created only when a diagnostic or debug constructor asks for it.
+fn diagnostic_shader_source(source: &str) -> String {
+    shader_source_with(
+        source,
+        &[
+            "vs",
+            "fs",
+            "fs_base",
+            "fs_trace",
+            "vs_observed",
+            "fs_probe",
+            "fs_gbuffer_debug",
+        ],
+    )
+}
+
 /// Time one pipeline creation when `DZOG_PIPELINE_TIME` is set. The label is
 /// the stratum, so a cold run names the expensive part instead of a total.
 fn timed_compute(
@@ -4070,10 +4102,26 @@ impl RoomRenderer {
         if local_dims.contains(&0) || local_dims.iter().any(|size| *size > 64) {
             return Err("local scatter dims must be in 1..=64".into());
         }
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("dzog room shader"),
-            source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(SHADER)),
+        let visibility_source = visibility_shader_source(SHADER);
+        if std::env::var("DZOG_PIPELINE_TIME").is_ok() {
+            eprintln!("visibility shader {} bytes", visibility_source.len());
+        }
+        let visibility_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("dzog room visibility shader"),
+            source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Owned(visibility_source)),
         });
+        let diagnostic_module = if diagnostic_pipelines || debug_pipelines {
+            let diagnostic_source = diagnostic_shader_source(SHADER);
+            if std::env::var("DZOG_PIPELINE_TIME").is_ok() {
+                eprintln!("diagnostic shader {} bytes", diagnostic_source.len());
+            }
+            Some(device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("dzog room diagnostic shader"),
+                source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Owned(diagnostic_source)),
+            }))
+        } else {
+            None
+        };
         let resolve_source = resolve_shader_source(SHADER);
         if std::env::var("DZOG_PIPELINE_TIME").is_ok() {
             eprintln!(
@@ -4906,7 +4954,7 @@ impl RoomRenderer {
             label: Some("dzog room pipeline"),
             layout: Some(&room_pipeline_layout),
             vertex: wgpu::VertexState {
-                module: &module,
+                module: diagnostic_module.as_ref().unwrap(),
                 entry_point: Some("vs"),
                 compilation_options: Default::default(),
                 buffers: &[],
@@ -4915,7 +4963,7 @@ impl RoomRenderer {
             depth_stencil: None,
             multisample: wgpu::MultisampleState::default(),
             fragment: Some(wgpu::FragmentState {
-                module: &module,
+                module: diagnostic_module.as_ref().unwrap(),
                 entry_point: Some("fs"),
                 compilation_options: Default::default(),
                 targets: &[
@@ -4943,7 +4991,7 @@ impl RoomRenderer {
             label: Some("dzog room base pipeline"),
             layout: Some(&room_pipeline_layout),
             vertex: wgpu::VertexState {
-                module: &module,
+                module: diagnostic_module.as_ref().unwrap(),
                 entry_point: Some("vs"),
                 compilation_options: Default::default(),
                 buffers: &[],
@@ -4952,7 +5000,7 @@ impl RoomRenderer {
             depth_stencil: None,
             multisample: wgpu::MultisampleState::default(),
             fragment: Some(wgpu::FragmentState {
-                module: &module,
+                module: diagnostic_module.as_ref().unwrap(),
                 entry_point: Some("fs_base"),
                 compilation_options: Default::default(),
                 targets: &[
@@ -4980,7 +5028,7 @@ impl RoomRenderer {
             label: Some("dzog room trace pipeline"),
             layout: Some(&room_pipeline_layout),
             vertex: wgpu::VertexState {
-                module: &module,
+                module: diagnostic_module.as_ref().unwrap(),
                 entry_point: Some("vs"),
                 compilation_options: Default::default(),
                 buffers: &[],
@@ -4989,7 +5037,7 @@ impl RoomRenderer {
             depth_stencil: None,
             multisample: wgpu::MultisampleState::default(),
             fragment: Some(wgpu::FragmentState {
-                module: &module,
+                module: diagnostic_module.as_ref().unwrap(),
                 entry_point: Some("fs_trace"),
                 compilation_options: Default::default(),
                 targets: &[
@@ -5017,7 +5065,7 @@ impl RoomRenderer {
             label: Some("dzog room raster probe pipeline"),
             layout: Some(&room_pipeline_layout),
             vertex: wgpu::VertexState {
-                module: &module,
+                module: diagnostic_module.as_ref().unwrap(),
                 entry_point: Some("vs_observed"),
                 compilation_options: Default::default(),
                 buffers: &[],
@@ -5032,7 +5080,7 @@ impl RoomRenderer {
             }),
             multisample: wgpu::MultisampleState::default(),
             fragment: Some(wgpu::FragmentState {
-                module: &module,
+                module: diagnostic_module.as_ref().unwrap(),
                 entry_point: Some("fs_probe"),
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
@@ -5093,7 +5141,7 @@ impl RoomRenderer {
             label: Some("dzog room capsule visibility pipeline"),
             layout: Some(&room_pipeline_layout),
             vertex: wgpu::VertexState {
-                module: &module,
+                module: &visibility_module,
                 entry_point: Some("vs_capsule_gbuffer"),
                 compilation_options: Default::default(),
                 buffers: &[],
@@ -5102,7 +5150,7 @@ impl RoomRenderer {
             depth_stencil: Some(depth_state.clone()),
             multisample: wgpu::MultisampleState::default(),
             fragment: Some(wgpu::FragmentState {
-                module: &module,
+                module: &visibility_module,
                 entry_point: Some("fs_capsule_depth"),
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
@@ -5118,7 +5166,7 @@ impl RoomRenderer {
             label: Some("dzog room sphere visibility pipeline"),
             layout: Some(&room_pipeline_layout),
             vertex: wgpu::VertexState {
-                module: &module,
+                module: &visibility_module,
                 entry_point: Some("vs_sphere_gbuffer"),
                 compilation_options: Default::default(),
                 buffers: &[],
@@ -5127,7 +5175,7 @@ impl RoomRenderer {
             depth_stencil: Some(depth_state),
             multisample: wgpu::MultisampleState::default(),
             fragment: Some(wgpu::FragmentState {
-                module: &module,
+                module: &visibility_module,
                 entry_point: Some("fs_sphere_depth"),
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
@@ -5147,7 +5195,7 @@ impl RoomRenderer {
             label: Some("dzog room gbuffer debug pipeline"),
             layout: Some(&deferred_layout),
             vertex: wgpu::VertexState {
-                module: &module,
+                module: diagnostic_module.as_ref().unwrap(),
                 entry_point: Some("vs"),
                 compilation_options: Default::default(),
                 buffers: &[],
@@ -5156,7 +5204,7 @@ impl RoomRenderer {
             depth_stencil: None,
             multisample: wgpu::MultisampleState::default(),
             fragment: Some(wgpu::FragmentState {
-                module: &module,
+                module: diagnostic_module.as_ref().unwrap(),
                 entry_point: Some("fs_gbuffer_debug"),
                 compilation_options: Default::default(),
                 targets: &[

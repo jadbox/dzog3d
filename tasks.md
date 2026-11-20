@@ -32,7 +32,7 @@ no bitmap textures or imported models; fixture parity 0 px; `prov mismatch 0`;
 p95 inside 16.7 ms unless a task states tighter. Every Clifford abstraction must
 beat the simpler implementation on a measured metric.
 
-1. **V2.0 — Modular shader and pipeline split — cold gate met; module split open.**
+1. **V2.0 — Modular shader and pipeline split — cold and module gates met; stencil pass open.**
    **Requires:** split the room shader along visibility / transport / resolve;
    a shared common source without duplicating the shading core; product
    constructors that build only the deferred set; diagnostics (merged/base/trace/
@@ -58,10 +58,15 @@ beat the simpler implementation on a measured metric.
    **Transport split (landed):** the nine compute pipelines compile a generated
    transport module (declarations + helpers + the compute entries):
    **137,843** vs **166,811** bytes (**−17.4%**). Visibility
-   (`room_observed.wgsl`), transport, and resolve are split; the diagnostic
-   entry points remain in the full module. Combined cold **24.75 s** total
-   (≤28), warm **242 ms** (≤250), fixture parity 0.
-   Open: the diagnostic module split and the stencil-gated secondary pass.
+   (`room_observed.wgsl`), transport, and resolve are split. **Diagnostic and
+   visibility split (landed):** the observed gbuffer already uses
+   `room_observed.wgsl`; the capsule/sphere depth pipelines use a generated
+   visibility module (**131,553 B**); the merged/base/trace/raster/debug entry
+   points use an **opt-in diagnostic module** (**138,823 B**), created only by
+   the diagnostic or debug constructors. The product no longer creates the
+   **166,811 B** full module; warm total drops to **220.8 ms**, `--e1` runs
+   from the diagnostic module, fixture parity 0.
+   Open: the stencil-gated primary/secondary deferred pass.
    Per-pipeline warm timing now logs under `DZOG_PIPELINE_TIME=1`: deferred
    **91 ms**, field-GI direct **18 ms**, field scatter **18 ms**, sparse GI
    **18 ms**, GI **17 ms**, scatter **16 ms**, local **14 ms**, field-GI

@@ -380,11 +380,15 @@ diagnostics. Source **129,247 vs 166,811 bytes (−22.5%)**, deferred warm
 **72–77 ms**, total warm **214–218 ms**, cold **24.46 s** (≤28 s), fixture
 parity 0. The transport leg has landed too: the nine compute pipelines compile
 a generated transport module (same declarations/helpers + the compute entries),
-**137,843 vs 166,811 bytes (−17.4%)**. Combined cold is **24.75 s** (≤28 s) and
-warm creation **242 ms** (≤250 ms). The diagnostic entry points still share the
-full module; the stencil-gated secondary pass remains. `gi_update_sparse`
-compiles in **0.226 s** with six BVH loops; that is the target size for the
-final transport resolve.
+**137,843 vs 166,811 bytes (−17.4%)**. The observed gbuffer uses
+`room_observed.wgsl`; the capsule/sphere depth pipelines use a generated
+visibility module (**131,553 B**), and the merged/base/trace/raster/debug
+entries use an **opt-in diagnostic module** (**138,823 B**) created only by the
+diagnostic/debug constructors. The product no longer creates the full module;
+warm creation drops to **220.8 ms** (≤250 ms), combined cold remains **24.75 s**
+(≤28 s), and `--e1` runs from the diagnostic module. The stencil-gated
+secondary pass remains. `gi_update_sparse` compiles in **0.226 s** with six BVH
+loops; that is the target size for the final transport resolve.
 
 ---
 
