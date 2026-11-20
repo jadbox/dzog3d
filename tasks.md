@@ -102,14 +102,16 @@ partition is measured.
    G-buffer/deferred shading and excludes dynamic sections. A free trace would
    leave ~**22 ms** because the base shade is **16.94–17.40 ms**; the base shade
    is the blocker. Report `out/demo3d_e1.txt`.
-9. **E1.5 — deferred base shading / surface target — open.** Base shade
-   **16.94–17.40 ms** = surface **~10.15**, shadow **5.89**, glass
-   **1.15–2.09**. Both the per-pixel top-8 and the camera-importance top-8 light
-   caps are recorded losers; the camera cap cut merged to **29.08** but dropped
-   relief A/B **227,262 → 155,333** and visibly darkened the wall/floor. The
-   light field is not a free variable. Next: deferred G-buffer/base shading
-   that keeps the light field. Gate: combined **≤16.7**; no image regression;
-   p95.
+9. **E1.5 — deferred base shading / surface target — open (shade split
+   landed).** The merged fragment is split into
+   `shade_hit(ro, dir, hit)`; the `fs` entry traces and calls it. This is the
+   enabling half of the deferred path: fixture **parity 0 px**, `--bot`
+   **prov mismatch 0**, `--look` relief **227,262 px**, caustic **5,654 px**;
+   `--e1` merged **29.56 ms**, base **26.23 ms**, trace **7.91 ms**, raster
+   **0.38 ms**, base-shade **18.32 ms**, glass **1.71 ms**. The G-buffer raster
+   + deferred `shade_hit` pass is **not wired**; the base shade remains
+   **18.32 ms**, so the combined gate is still open. Gate: combined **≤16.7**;
+   no image regression; p95.
 10. **Sustained fire — open.** Per-piece validity, stable slots and the
    content-addressed generation landed. Gate: 1080p over 1/2/4/8 shots with no
    monotonic p95 growth and **≤16.7 ms** without resolution downscaling.

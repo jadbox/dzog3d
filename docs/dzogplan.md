@@ -1213,15 +1213,15 @@ shadow rays cost **12.5 ms**; the E2 scatter field-shadow slice cuts shadow
 E1.2, `demo3d --e1` reads merged **29.99 ms**, base **25.94 ms**, trace
 **8.29 ms**, base-shade **17.65 ms**, glass **1.15 ms**, field split
 **4.05 ms**. The E1.4 raster probe is **0.31–0.49 ms** for the full-res
-static observed section; the trace is **7.94–9.45 ms**. The primary replacement
-is viable, but the base shade **16.94–17.40 ms** is the new top blocker: even a
-free trace leaves ~**22 ms**. The base shade is surface **~10.15**, shadow
-**5.89**, glass **1.15–2.09**. Both top-8 light caps regressed and are
-reverted; the camera cap cut merged to **29.08** but dropped relief A/B
-**227,262 → 155,333** and darkened the wall/floor. The next lever is deferred
-base shading/surface work that keeps the light field, not a light cap. The
-measured partition is in [`tasks.md`](../tasks.md). This table is the production
-target, not the current reading.
+static observed section; the trace is **7.94–9.45 ms**. The merged fragment is
+now split into `shade_hit(ro, dir, hit)`; the `fs` entry traces and calls it.
+The base shade **18.32 ms** remains the top blocker: even a free trace leaves
+~**22 ms**. Both top-8 light caps regressed and are reverted; the camera cap cut
+merged to **29.08** but dropped relief A/B **227,262 → 155,333** and darkened
+the wall/floor. The next lever is the deferred G-buffer pass calling
+`shade_hit`, not a light cap. The measured partition is in
+[`tasks.md`](../tasks.md). This table is the production target, not the current
+reading.
 
 Portal reverb is not automatically 0.5 ms: a long per-source IR convolution is a budget item. Use a low-rank/parameterized sector reverb or a partitioned convolution with a measured tap cap; the row is a target, not a claim. The reduce→modes sync is part of the coupling/reduce row; its stall is measured, not hidden behind “zero readback.”
 
@@ -1925,12 +1925,12 @@ close it. The first E1 slice was merged **38.75 ms**, base **34.98 ms**, split *
 ms**; after E2 and E1.2 it is merged **29.99 ms**, base **25.94 ms**, trace
 **8.29 ms**, base-shade **17.65 ms**, glass **1.15 ms**, field split
 **4.05 ms**. The E1.4 raster probe is **0.31–0.49 ms** for the static observed section
-(trace **7.94–9.45 ms**); the base shade **16.94–17.40 ms** is the top blocker,
-so a free trace still leaves ~**22 ms**. The base shade is surface **~10.15**,
-shadow **5.89**, glass **1.15–2.09**. Both top-8 light caps regressed; the
-camera cap dropped relief A/B **227,262 → 155,333**, so the light field stays.
-E1's next slice is deferred base shading/surface work. E2's exact direct-shadow
-4 ms gate is still open. A split that does not pay is recorded and reverted.
+(trace **7.94–9.45 ms**); the merged fragment is split into
+`shade_hit(ro, dir, hit)`, and the base shade **18.32 ms** is the top blocker.
+Both top-8 light caps regressed; the camera cap dropped relief A/B
+**227,262 → 155,333**, so the light field stays. E1's next slice is the
+G-buffer raster + deferred `shade_hit` pass. E2's exact direct-shadow 4 ms gate
+is still open. A split that does not pay is recorded and reverted.
 
 The harness and the production path share the field contract, not the scene
 containers. If the production adapter cannot share the contract, the split is
@@ -2480,9 +2480,9 @@ and the room baseline **35.27 ms**. E2's scatter field shadow cuts the shadow
 delta **11.2–11.5 → 6.35 ms**; E1.2 cuts glass **6.83 → 1.15 ms**. The exact
 direct 4 ms gate is open. `demo3d --e1` reads trace **8.29 ms**, base-shade
 **17.65 ms**, glass **1.15 ms**, field **4.05 ms**. The E1.4 raster probe is **0.31–0.49 ms** for the static observed section, so
-the trace **7.94–9.45 ms** is replaceable; but the base shade **16.94–17.40 ms**
-is the top blocker (surface ~10.15, shadow 5.89, glass 1.15–2.09); the path
-is:
+the trace **7.94–9.45 ms** is replaceable; the merged fragment is now split
+into `shade_hit(ro, dir, hit)`, but the base shade **18.32 ms** is the top
+blocker and the deferred G-buffer pass is not wired; the path is:
 
 1. **Measure and freeze.** One observed reference scene; a pass partition
    (primary, shadow, GI, scatter, caustic, reflection, refraction, relief) with

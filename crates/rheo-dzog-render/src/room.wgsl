@@ -3001,17 +3001,8 @@ struct FsOut {
     @location(1) provenance: vec4<u32>,
 }
 
-@fragment
-fn fs(@builtin(position) frag: vec4<f32>) -> FsOut {
-    let res = camera.resolution.xy;
-    let ndc = vec2<f32>(frag.x / res.x * 2.0 - 1.0, 1.0 - frag.y / res.y * 2.0);
-    let dir = normalize(
-        camera.forward_tan.xyz
-            + camera.right_aspect.xyz * (ndc.x * camera.right_aspect.w * camera.forward_tan.w)
-            + camera.up_pad.xyz * (ndc.y * camera.forward_tan.w),
-    );
-    let ro = camera.position_time.xyz;
-    var hit = trace(ro, dir);
+fn shade_hit(ro: vec3<f32>, dir: vec3<f32>, hit_in: Hit) -> FsOut {
+    var hit = hit_in;
 
     var glass_valid = false;
     var glass_color = vec3<f32>(0.0);
@@ -3682,6 +3673,20 @@ fn field_gi_cascade(@builtin(global_invocation_id) id: vec3<u32>) {
         id,
         vec4<f32>(clamp(next, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0),
     );
+}
+
+@fragment
+fn fs(@builtin(position) frag: vec4<f32>) -> FsOut {
+    let res = camera.resolution.xy;
+    let ndc = vec2<f32>(frag.x / res.x * 2.0 - 1.0, 1.0 - frag.y / res.y * 2.0);
+    let dir = normalize(
+        camera.forward_tan.xyz
+            + camera.right_aspect.xyz * (ndc.x * camera.right_aspect.w * camera.forward_tan.w)
+            + camera.up_pad.xyz * (ndc.y * camera.forward_tan.w),
+    );
+    let ro = camera.position_time.xyz;
+    var hit = trace(ro, dir);
+    return shade_hit(ro, dir, hit);
 }
 
 @fragment
