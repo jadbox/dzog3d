@@ -403,12 +403,19 @@ then F3.3 debris; F3.1/F4.1 ledger alongside.
    Gate: `--bot` (18 spheres, `prov mismatch 0`, settle), `--cloth`
    tear/strain, `--cannon`, `--breach` ceiling **51**; no scripted
    hole/dent/tear; p95 inside budget.
-2. **F3.1 — one kappa (demo3d materials) — open.** One measured `kappa` blends
-   the representations of the same pattern for the demo3d materials: projectile
-   wave to rigid, cloth held to shard, brick solid to debris. The burning-volume
-   and water-sheet regimes are on hold in *Game Mechanics Backlog*. Gate: the
-   three impacts (cannon/brick, arrow/wood, arrow/cloth) stay on one material
-   record; no new type or per-game branch.
+2. **F3.1 — one kappa (demo3d materials) — landed.** `Shell::coherence` is one
+   relation over states the engine already owns: `kappa = (1 − damage) ×
+   supported`, where damage is the maximum accumulated damage of the sample's
+   structural links and `supported` is the F3.2 load path (0 for a released
+   component). The same function answers all three impacts; only the anchors and
+   the measurement patch differ. Gate `demo3d --kappa` (patch 0.8 m, centred on
+   the most damaged sample): **cannon/brick patch 0.839 (section 0.995, maximum
+   link damage 1.000); arrow/wood 1.000 (1.000, 0.000 — elastic); arrow/cloth
+   0.982 (0.997, 1.000)**. The order **brick < cloth < wood** is the blend from
+   debris through shard to the held continuum, and every value is in [0,1]. The
+   three sections read their existing `MaterialSection` records (yield
+   0.006/0.020/0.050, fracture 4e4/6e5/1e6); the path adds no type and no
+   per-material branch. Fixture parity 0 px, `prov mismatch 0`, **267 tests**.
 3. **F3.2 — load and collapse — landed; debris residency is F3.3.**
    `shell::Support` is one sparse load/connectivity relation over the section's
    own structural graph: intact links carry load, a component is supported when

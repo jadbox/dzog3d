@@ -266,6 +266,15 @@ pub fn main() -> ExitCode {
             }
         };
     }
+    if args.iter().any(|arg| arg == "--kappa") {
+        return match run_kappa() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d kappa: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
     if args.iter().any(|arg| arg == "--debris") {
         return match run_debris() {
             Ok(()) => ExitCode::SUCCESS,
@@ -3638,6 +3647,124 @@ fn run_support() -> Result<(), String> {
     );
     if !(one_before && cut_two && released_ok && held_ok && collapse && budget) {
         return Err("the cut did not release the span as the support relation requires".into());
+    }
+    Ok(())
+}
+
+/// F3.1: one coherence fraction, measured on the three real impacts. The
+/// cannon on brick, the arrow on wood, and the arrow on cloth all read the
+/// same `(1 - damage) * support` relation over their own `MaterialSection`;
+/// only the anchors and the impact point differ.
+fn run_kappa() -> Result<(), String> {
+    fn fire(
+        scene: &mut Scene,
+        heavy: bool,
+        target: Option<[f32; 3]>,
+        cloth: bool,
+    ) -> Result<[f32; 3], String> {
+        if cloth {
+            scene.cloth_shot();
+        } else {
+            if let Some(target) = target {
+                scene.aim(target);
+            }
+            if heavy {
+                scene.shoot_heavy();
+            } else {
+                scene.shoot();
+            }
+        }
+        for _ in 0..600 {
+            scene.step(1.0 / 120.0)?;
+            if let Some(impact) = scene.last_impact {
+                return Ok(impact);
+            }
+        }
+        Err("the impact never landed".into())
+    }
+    let radius = 0.8f32;
+    // The patch centers on the section's most damaged sample; a perfectly
+    // elastic impact has none, so the projectile's contact point stands in.
+    let damaged_center = |shell: &rheo_dzog::shell::Shell| -> Option<[f32; 3]> {
+        let mut best = 0.0f32;
+        let mut at = None;
+        for link in &shell.links {
+            let damage = link.state.damage;
+            if damage > best {
+                best = damage;
+                at = Some(shell.positions[link.a]);
+            }
+        }
+        at
+    };
+
+    let mut brick = Scene::new()?;
+    brick.camera.position = [2.75, 2.2, 15.2];
+    let brick_impact = fire(&mut brick, true, Some([2.75, 2.6, 19.2]), false)?;
+    let brick_anchors = brick.brick().ground_anchors();
+    let brick_center = damaged_center(brick.brick()).unwrap_or(brick_impact);
+    let brick_patch = brick
+        .brick()
+        .coherence_patch(&brick_anchors, brick_center, radius);
+    let brick_section = brick.brick().coherence_mean(&brick_anchors);
+    let brick_record = brick.brick().material.damage;
+    let brick_damage = brick
+        .brick()
+        .links
+        .iter()
+        .map(|link| link.state.damage)
+        .fold(0.0f32, f32::max);
+
+    let mut wood = Scene::new()?;
+    let wood_impact = fire(&mut wood, false, Some(self::scene::WOOD_CENTER), false)?;
+    let wood_anchors = wood.wood().clamped_anchors();
+    let wood_center = damaged_center(wood.wood()).unwrap_or(wood_impact);
+    let wood_patch = wood
+        .wood()
+        .coherence_patch(&wood_anchors, wood_center, radius);
+    let wood_section = wood.wood().coherence_mean(&wood_anchors);
+    let wood_record = wood.wood().material.damage;
+    let wood_damage = wood
+        .wood()
+        .links
+        .iter()
+        .map(|link| link.state.damage)
+        .fold(0.0f32, f32::max);
+
+    let mut cloth = Scene::new()?;
+    let cloth_impact = fire(&mut cloth, false, None, true)?;
+    let cloth_anchors = cloth.cloth().clamped_anchors();
+    let cloth_center = damaged_center(cloth.cloth()).unwrap_or(cloth_impact);
+    let cloth_patch = cloth
+        .cloth()
+        .coherence_patch(&cloth_anchors, cloth_center, radius);
+    let cloth_section = cloth.cloth().coherence_mean(&cloth_anchors);
+    let cloth_record = cloth.cloth().material.damage;
+    let cloth_damage = cloth
+        .cloth()
+        .links
+        .iter()
+        .map(|link| link.state.damage)
+        .fold(0.0f32, f32::max);
+
+    let in_unit = [brick_patch, wood_patch, cloth_patch, brick_section, wood_section, cloth_section]
+        .iter()
+        .all(|value| (0.0..=1.0).contains(value));
+    // The blend runs from the failed/dispersed end (brick) through the torn
+    // shell (cloth) to the held continuum (wood). One relation orders them.
+    let blend = brick_patch + 0.02 < cloth_patch && cloth_patch + 0.005 < wood_patch;
+    let ends = brick_patch < 0.9 && wood_patch > 0.99;
+    println!(
+        "demo3d kappa: one relation (1 - damage) * support, patch {radius:.1} m | cannon/brick center {brick_center:?} patch {brick_patch:.3} section {brick_section:.3} yield {:.4} fracture {:.0e} | arrow/wood center {wood_center:?} patch {wood_patch:.3} section {wood_section:.3} yield {:.4} fracture {:.0e} | arrow/cloth center {cloth_center:?} patch {cloth_patch:.3} section {cloth_section:.3} yield {:.4} fracture {:.0e} | max_link_damage {brick_damage:.3}/{wood_damage:.3}/{cloth_damage:.3} | gate in_unit {in_unit} blend {blend} ends {ends}",
+        brick_record.yield_strain,
+        brick_record.fracture_energy,
+        wood_record.yield_strain,
+        wood_record.fracture_energy,
+        cloth_record.yield_strain,
+        cloth_record.fracture_energy,
+    );
+    if !(in_unit && blend && ends) {
+        return Err("the three impacts did not order on one coherence fraction".into());
     }
     Ok(())
 }

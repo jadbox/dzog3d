@@ -1131,6 +1131,71 @@ impl Shell {
             .collect()
     }
 
+    /// The samples the boundary holds: the clamped row of a membrane, or the
+    /// clamped frame of a rigid slab. The support relation's anchors.
+    pub fn clamped_anchors(&self) -> Vec<usize> {
+        self.clamped
+            .iter()
+            .enumerate()
+            .filter(|(_, clamped)| **clamped)
+            .map(|(index, _)| index)
+            .collect()
+    }
+
+    /// The one coherence fraction per sample: `(1 - damage)` while the
+    /// component reaches an anchor, zero once it is debris. The same relation
+    /// answers the cannon on brick, the arrow on wood, and the arrow on cloth;
+    /// no representation is chosen by a material type.
+    pub fn coherence(&self, anchors: &[usize]) -> Vec<f32> {
+        let support = self.support(anchors);
+        let mut damage = vec![0.0f32; self.positions.len()];
+        for link in &self.links {
+            if link.kind != LinkKind::Structural {
+                continue;
+            }
+            let value = link.state.damage.clamp(0.0, 1.0);
+            damage[link.a] = damage[link.a].max(value);
+            damage[link.b] = damage[link.b].max(value);
+        }
+        (0..self.positions.len())
+            .map(|index| {
+                let label = support.labels[index];
+                let held = label != usize::MAX && support.anchored[label];
+                if held { 1.0 - damage[index] } else { 0.0 }
+            })
+            .collect()
+    }
+
+    pub fn coherence_mean(&self, anchors: &[usize]) -> f32 {
+        let values = self.coherence(anchors);
+        if values.is_empty() {
+            return 0.0;
+        }
+        values.iter().sum::<f32>() / values.len() as f32
+    }
+
+    /// The coherence of the impacted patch: the same field, read in a window
+    /// around the impact point. The window is a measurement, not a material.
+    pub fn coherence_patch(&self, anchors: &[usize], point: [f32; 3], radius: f32) -> f32 {
+        let values = self.coherence(anchors);
+        let mut sum = 0.0f32;
+        let mut count = 0usize;
+        for (index, sample) in self.positions.iter().enumerate() {
+            let dx = sample[0] - point[0];
+            let dy = sample[1] - point[1];
+            let dz = sample[2] - point[2];
+            if dx * dx + dy * dy + dz * dz <= radius * radius {
+                sum += values[index];
+                count += 1;
+            }
+        }
+        if count == 0 {
+            0.0
+        } else {
+            sum / count as f32
+        }
+    }
+
     /// One sparse load/connectivity relation: intact structural links carry
     /// load, a component is supported when it reaches an anchor, and `kappa`
     /// measures how much of its structure survived. Gravity is not a second
@@ -1921,6 +1986,31 @@ mod tests {
             "empty field changed the clocks"
         );
         assert_eq!(flowed_report, still_report, "empty field changed the solve");
+    }
+
+    #[test]
+    fn coherence_is_one_minus_damage_until_the_component_is_debris() {
+        let mut shell = Shell::slab(cloth(), [6, 6], [5.0, 5.0], 0.1);
+        let anchors = shell.ground_anchors();
+        assert!((shell.coherence_mean(&anchors) - 1.0).abs() < 1.0e-6);
+        let link = shell
+            .links
+            .iter_mut()
+            .find(|link| link.kind == LinkKind::Structural)
+            .expect("structural link");
+        link.state.damage = 0.5;
+        let damaged = shell.coherence_mean(&anchors);
+        assert!(damaged < 1.0 && damaged > 0.9, "damaged kappa {damaged}");
+
+        // A cut makes the top half debris: its coherence is zero, the held
+        // half keeps its damage-weighted value.
+        shell.sever([0.0, 2.5, 0.0], [0.0, 1.0, 0.0]);
+        let support = shell.support(&anchors);
+        let released = support.released();
+        assert_eq!(released.len(), 1);
+        let values = shell.coherence(&anchors);
+        assert_eq!(values[released[0][0]], 0.0);
+        assert!(values[anchors[0]] > 0.0);
     }
 
     #[test]
