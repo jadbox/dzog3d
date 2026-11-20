@@ -6,6 +6,7 @@
 //! Doorway film: `cargo run -p dzog-play --bin demo3d -- --film`.
 //! 4 km horizon reference: `cargo run -p dzog-play --bin demo3d -- --horizon`.
 //! Frozen fixture: `-- --fixture`; cuttable wall: `--fixture --cut`.
+//! Pass partition: `-- --partition`.
 
 mod scene;
 mod window;
@@ -170,6 +171,15 @@ pub fn main() -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("demo3d fixture: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
+    if args.iter().any(|arg| arg == "--partition") {
+        return match run_partition() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d partition: {error}");
                 ExitCode::from(1)
             }
         };
@@ -1840,6 +1850,183 @@ fn run_cannon() -> Result<(), String> {
 }
 
 /// A clean room still at the production camera: the product look, no bot.
+/// Ablation partition of the merged 1080p frame. It reports the total and the
+/// marginal p95 of one feature off at a time, names the top stage, and
+/// recommends E1 vs E2. The merged fragment shader cannot separate primary or
+/// observed-glass refraction; those are recorded as non-separable and belong
+/// to E1's split.
+fn run_partition() -> Result<(), String> {
+    let mut scene = Scene::new()?;
+    scene.camera.position = [3.5, 2.3, 14.0];
+    scene.camera.yaw = -0.63;
+    scene.camera.pitch = 0.0;
+    if let Ok(value) = std::env::var("DEMO3D_CAM") {
+        let values: Vec<f32> = value
+            .split(',')
+            .filter_map(|part| part.trim().parse().ok())
+            .collect();
+        if values.len() == 5 {
+            scene.camera.position = [values[0], values[1], values[2]];
+            scene.camera.yaw = values[3];
+            scene.camera.pitch = values[4];
+        }
+    }
+    let (device, queue) = headless_device()?;
+    let (width, height) = (1920u32, 1080u32);
+    let (room, frame) = scene.prepare_room()?;
+    let optics_dims = scene.optics.dims;
+
+    let total = partition_measure(
+        &device,
+        &queue,
+        &room,
+        &frame.field,
+        optics_dims,
+        width,
+        height,
+    )?;
+
+    let mut variants: Vec<(&str, RoomScene)> = Vec::new();
+    let mut shadow = room.clone();
+    shadow.options.structural_shadows = false;
+    variants.push(("shadow", shadow));
+    let mut gi = room.clone();
+    gi.options.gi_albedo = 0.0;
+    variants.push(("gi", gi));
+    let mut chart_gi = room.clone();
+    chart_gi.options.chart_gi = false;
+    variants.push(("chart_gi", chart_gi));
+    let mut scatter = room.clone();
+    scatter.options.volumetric = false;
+    variants.push(("scatter", scatter));
+    let mut caustic = room.clone();
+    caustic.options.caustics = false;
+    variants.push(("caustic", caustic));
+    let mut reflection = room.clone();
+    reflection.options.metal_reflections = false;
+    variants.push(("reflection", reflection));
+    let mut relief = room.clone();
+    relief.options.surface_relief = false;
+    variants.push(("relief", relief));
+    let mut sphere_optics = room.clone();
+    sphere_optics.spheres.clear();
+    variants.push(("sphere_optics", sphere_optics));
+    let mut gain0 = room.clone();
+    gain0.options.field_gain = 0.0;
+    variants.push(("gain0", gain0));
+
+    let mut rows: Vec<(&str, f64, f64)> = Vec::with_capacity(variants.len() + 1);
+    rows.push(("total", total, 0.0));
+    for (name, variant) in &variants {
+        let p95 = partition_measure(
+            &device,
+            &queue,
+            variant,
+            &frame.field,
+            optics_dims,
+            width,
+            height,
+        )?;
+        rows.push((name, p95, total - p95));
+    }
+
+    let field_names = [
+        "gi",
+        "chart_gi",
+        "scatter",
+        "caustic",
+        "reflection",
+        "relief",
+        "sphere_optics",
+    ];
+    let field_sum: f64 = rows
+        .iter()
+        .filter(|(name, _, _)| field_names.contains(name))
+        .map(|(_, _, delta)| delta.max(0.0))
+        .sum();
+    let shadow_delta = rows
+        .iter()
+        .find(|(name, _, _)| *name == "shadow")
+        .map(|(_, _, delta)| *delta)
+        .unwrap_or(0.0);
+    let (top_name, top_delta) = rows
+        .iter()
+        .skip(1)
+        .max_by(|a, b| a.2.total_cmp(&b.2))
+        .map(|(name, _, delta)| (*name, *delta))
+        .unwrap_or(("none", 0.0));
+    let order = if shadow_delta >= field_sum {
+        "E2-first"
+    } else {
+        "E1-first"
+    };
+    let sum_positive: f64 = rows
+        .iter()
+        .skip(1)
+        .map(|(_, _, delta)| delta.max(0.0))
+        .sum();
+
+    std::fs::create_dir_all("out").map_err(|error| format!("out dir: {error}"))?;
+    let mut text = format!(
+        "width={width}\nheight={height}\ncamera={:?},{},{}\ntotal_p95_ms={total:.4}\nstage\tp95_ms\tdelta_ms\n",
+        scene.camera.position, scene.camera.yaw, scene.camera.pitch
+    );
+    for (name, p95, delta) in &rows {
+        text.push_str(&format!("{name}\t{p95:.4}\t{delta:.4}\n"));
+    }
+    text.push_str(&format!(
+        "top_stage={top_name}\ntop_delta_ms={top_delta:.4}\nshadow_delta_ms={shadow_delta:.4}\nfield_sum_ms={field_sum:.4}\nsum_positive_delta_ms={sum_positive:.4}\nsum_over_total={:.4}\norder={order}\n",
+        sum_positive / total.max(1.0e-9)
+    ));
+    text.push_str(
+        "primary=merged (not separable; E1 split)\nrefraction=observed_glass merged (not separable; sphere_optics is the optics primitive)\nsplit_vs_merged_occupancy=not measured (E1 gate)\n",
+    );
+    std::fs::write("out/demo3d_partition.txt", text)
+        .map_err(|error| format!("partition report: {error}"))?;
+
+    let table: Vec<String> = rows
+        .iter()
+        .skip(1)
+        .map(|(name, _, delta)| format!("{name} {delta:.2}"))
+        .collect();
+    println!(
+        "demo3d partition: {width}x{height} total {total:.2} ms, top {top_name} {top_delta:.2} ms, shadow {shadow_delta:.2} vs field {field_sum:.2}, order {order}; {}; png report out/demo3d_partition.txt",
+        table.join(", ")
+    );
+    Ok(())
+}
+
+fn partition_measure(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    room: &RoomScene,
+    field: &rheo_dzog_render::field_scene::PreparedFrame,
+    optics_dims: [usize; 3],
+    width: u32,
+    height: u32,
+) -> Result<f64, String> {
+    let mut renderer = new_renderer(
+        device,
+        queue,
+        GI_DIMS,
+        optics_dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    renderer.update_with_frame(queue, room, field)?;
+    for _ in 0..10 {
+        render_image(device, queue, &mut renderer, room, width, height)?;
+    }
+    let mut samples = Vec::with_capacity(30);
+    for _ in 0..30 {
+        let started = Instant::now();
+        render_image(device, queue, &mut renderer, room, width, height)?;
+        samples.push(started.elapsed().as_secs_f64() * 1000.0);
+    }
+    samples.sort_by(f64::total_cmp);
+    Ok(samples[((samples.len() - 1) as f64 * 0.95).round() as usize])
+}
+
 /// A frozen observed-only fixture: one fixed camera on the intact brick wall,
 /// two repeated batches, a stored base image and p95 baseline, and one
 /// leave/return camera path. `--cut` proves the same observed wall is

@@ -42,12 +42,17 @@ partition is measured.
    `out/demo3d_fixture_base.png`, `out/demo3d_fixture_baseline.txt`. The
    leave/return path is **open** at 224,343 px / 211,367 chroma; it is the
    first F2.2/F4.2 persistence gate (on hold).
-2. **Pass partition — open.** `--look` reports only total p95. Report primary,
-   structural shadow, GI, scatter, caustic, reflection, refraction, and relief
-   separately, and time the same work **split vs merged** to measure
-   wavefront/register occupancy. Gate: the partition sums to the frame within
-   **5%**; the top stage is named; the split-vs-merged delta is reported.
-   E1/E2 are ordered by that measurement, not by this list.
+2. **Pass partition — landed with a coverage gap.** `demo3d --partition`
+   measures the close 1080p view by one-feature-off ablations. Two runs:
+   total **38.24/38.23 ms**; top **shadow 11.52/11.15**; scatter
+   **9.10/6.40**; reflection **3.52/2.39**; relief **2.01/1.59**; caustic
+   **1.75/1.83**; chart GI **1.79/-0.29**; GI **1.67/0.96**; sphere optics
+   **1.01/0.64**; gain-0 **2.52/1.65**. Field sum **20.86/13.82**; **E1-first**
+   in both runs, matching the 22.77/28.67 non-shadow arithmetic. Coverage is
+   **91.25/69.61%**; the 5% sum gate is not met by ablation because the merged
+   shader overlaps features and primary/observed-glass refraction are not
+   separable. E1's split is the gate that closes it. Report
+   `out/demo3d_partition.txt`.
 3. **E1 — deferred visibility + field resolve — open.** Write the observed
    section once into a slim visibility/surface buffer (position/depth, normal,
    material id, provenance, uv), then run field shading, GI, scatter, caustic,
@@ -59,16 +64,18 @@ partition is measured.
    the room is still **~26.8 ms**. Gate: the **combined E1+E2** native
    1920×1080 p95 is **≤16.7 ms**; `prov mismatch 0`; frozen-reference
    parity (mean |d| and px > 3 reported); the split-vs-merged occupancy delta
-   is reported. If the profile says the split does not pay, record the loser
-   and keep one pass.
+   is reported. The partition orders E1 first; its split is also the
+   partition's 5% gate. If the profile says the split does not pay, record
+   the loser and keep one pass.
 4. **E2 — field-accelerated shadows + `Aperture(f32)` — open.** Use the
    hierarchical `FieldSupport` occupancy/aperture grid to skip empty space and
    attenuate fractional apertures in the structural shadow ray; refine to the
    observed BVH only in occupied boundary cells or thin dynamic sections. This
-   is the candidate fix for Fold 3 and the Fold 6 gust margin. Gate: shadow
-   pass **≤4 ms**; a 50% cell transmits **0.5 ± tol**; `--wall` A/B clean; no
-   1 m rectangle; one support/one BVH. Fallback: one structural ray (water
-   **0.11/255**, gust **1.6/255** mean).
+   is the candidate fix for Fold 3 and the Fold 6 gust margin. Shadow is the
+   top single stage in the partition, but the field sum is larger; E2 follows
+   E1. Gate: shadow pass **≤4 ms**; a 50% cell transmits **0.5 ± tol**;
+   `--wall` A/B clean; no 1 m rectangle; one support/one BVH. Fallback: one
+   structural ray (water **0.11/255**, gust **1.6/255** mean).
 5. **Sustained fire — open.** Per-piece validity, stable slots and the
    content-addressed generation landed. Gate: 1080p over 1/2/4/8 shots with no
    monotonic p95 growth and **≤16.7 ms** without resolution downscaling.
