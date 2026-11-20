@@ -511,9 +511,22 @@ schedules, quests, and day/night stay in `field_law`/program. Channels are data
 record declares which exist and how they transport. Content budget is real: the
 mechanism is cheap, the content is not.
 
-1. **F2.1 — heat + conduction — open.** Surface thermal residual, analytic
-   decay by material `tau`, one sparse neighbor exchange in the one step. Gate:
-   a hot cell warms a neighbor; heat A/B; p95.
+1. **F2.1 — heat + conduction — law and harness landed; appearance A/B open.**
+   `rheo_dzog::heat` adds the channel: a residual per support cell, analytic
+   decay `exp(-dt/tau)`, and one sparse six-neighbour exchange per step. The
+   exchange is the **Fourier number from the material rate**,
+   `alpha·dt/cell²`, not a per-step fraction — the harness caught the difference
+   immediately (a per-step 0.15 drained a 30 s cell to 0.2 % in 4 s at 60 Hz),
+   and `the_same_time_carries_the_same_heat_at_any_rate` holds 60 Hz and 30 Hz to
+   within 1 %. Five tests: a hot cell warms a neighbour, decay follows `tau`,
+   one step reaches only the six neighbours, the same time carries the same heat
+   at any rate, and the field cannot grow (convex exchange, stability limit
+   included). Harness `demo3d --heat` over the renderer's own support
+   (24×10×30, cell 0.678 m): 240 steps at 1/60 s, tau 30, alpha 5e-3 m²/s →
+   source **0.8380**, neighbour **0.0061** (warmed from 0), two cells away
+   0.000022, total 0.8765, **step p95 0.106 ms**. Still open: the **heat A/B**,
+   which needs the residual projected into appearance (no projection exists yet),
+   so the gate is three-quarters measured. Fixture parity 0 px, `prov mismatch 0`.
 2. **F2.2 — persistence across eviction — open.** Compact section store, not a
    second active set; the one clock decays evicted residuals; `Stale` on
    eviction; leave/return does not reset. Gate: leave/return; memory budget;

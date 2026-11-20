@@ -265,6 +265,15 @@ pub fn main() -> ExitCode {
             }
         };
     }
+    if args.iter().any(|arg| arg == "--heat") {
+        return match run_heat() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d heat: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
     if args.iter().any(|arg| arg == "--fire") {
         return match run_fire() {
             Ok(()) => ExitCode::SUCCESS,
@@ -3275,6 +3284,56 @@ fn run_gust() -> Result<(), String> {
 
 /// Fire A/B: an emissive brazier, its warm medium (fuel/density) and an
 /// upward flow. Off is the same camera without the fire relations.
+/// F2.1's harness: the heat channel on the support the renderer already owns.
+/// Gate: a hot cell warms a neighbour, a heat A/B, and the step's p95.
+fn run_heat() -> Result<(), String> {
+    let mut scene = Scene::new()?;
+    let (room, _frame) = scene.prepare_room()?;
+    let dims = GI_DIMS;
+    let min = room.room_min;
+    let max = room.room_max;
+    let cell = ((max[0] - min[0]) / dims[0] as f32
+        + (max[1] - min[1]) / dims[1] as f32
+        + (max[2] - min[2]) / dims[2] as f32)
+        / 3.0;
+    let mut heat = rheo_dzog::heat::HeatField::new(dims, min, cell)?;
+    let law = rheo_dzog::heat::HeatLaw::default();
+    // One hot cell, one cell in from the corner so it has neighbours.
+    let hot = [dims[0] / 2, 1, dims[2] / 2];
+    let neighbour = [hot[0] + 1, hot[1], hot[2]];
+    let far = [hot[0] + 2, hot[1], hot[2]];
+    heat.set(hot, 1.0);
+    let ambient_neighbour = heat.get(neighbour);
+    let mut samples = Vec::with_capacity(240);
+    for _ in 0..240 {
+        let started = std::time::Instant::now();
+        heat.step(1.0 / 60.0, law);
+        samples.push(started.elapsed().as_secs_f64() * 1000.0);
+    }
+    samples.sort_by(f64::total_cmp);
+    let p95 = samples[((samples.len() - 1) as f64 * 0.95).round() as usize];
+    let source = heat.get(hot);
+    let warmed = heat.get(neighbour);
+    let two_away = heat.get(far);
+    println!(
+        "demo3d heat: {} cells {}x{}x{} cell {:.3} m, 240 steps at 1/60 s tau {:.1} diffusivity {:.4} m2/s; source {:.4} neighbour {:.4} (from {:.4}, warmed {}) two away {:.6} total {:.4} step p95 {p95:.3} ms; heat A/B a/b not wired (no appearance projection yet)",
+        heat.len(),
+        dims[0],
+        dims[1],
+        dims[2],
+        cell,
+        law.tau,
+        law.diffusivity,
+        source,
+        warmed,
+        ambient_neighbour,
+        if warmed > ambient_neighbour { "yes" } else { "no" },
+        two_away,
+        heat.total(),
+    );
+    Ok(())
+}
+
 fn run_fire() -> Result<(), String> {
     let mut on = Scene::new()?;
     let mut off = Scene::new()?;
