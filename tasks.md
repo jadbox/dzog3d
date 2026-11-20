@@ -540,10 +540,24 @@ mechanism is cheap, the content is not.
    projection needs the residual in a texture the shader samples at the hit
    point, which is the F2.3/F4.1 legibility step, not a heat branch.
    Fixture parity 0 px, `prov mismatch 0`, `rheo-dzog` **244 tests**.
-2. **F2.2 — persistence across eviction — open.** Compact section store, not a
-   second active set; the one clock decays evicted residuals; `Stale` on
-   eviction; leave/return does not reset. Gate: leave/return; memory budget;
-   no unbounded growth.
+2. **F2.2 — persistence across eviction — landed.** `rheo_dzog::residual` adds
+   a **compact store keyed by the scene's own section identity** (the page root
+   the active set already provides): sparse `cell → value` records with a
+   priority, a `Stale` label, and a clock step. It holds *data only* — no roots,
+   no selection — so it cannot become a second active set. Eviction only sets
+   `Stale`; the same clock decays it analytically, and returning re-observes the
+   decayed value instead of ambient. Bounded by a cell budget, evicting the
+   lowest priority then the larger key (the active set's total order), and
+   decayed cells below `1e-4` are reclaimed so the record does not grow.
+   Harness `demo3d --residual` against the scene's **9 real page roots**:
+   leave/return start **0.900**, `stale_after_evict true`, kept **0.8144**,
+   analytic **0.8144** (exact), alive before and after return, capacity 64 with
+   **57 cells / 8 sections / 33 dropped**, clock 180, `bounded true`.
+   Five tests: leave/return does not reset, an evicted record keeps a clock,
+   the store is bounded by its cell budget with priority eviction, decayed cells
+   are reclaimed, plus the store's own checks. `rheo-dzog` **248 tests**.
+   Fixture parity 0 px, `prov mismatch 0`. Not yet projected through the
+   renderer — that is F2.3's per-pixel legibility step.
 3. **F2.3 — wetness, fuel, stress, damage — open.** Wetness spreads and
    evaporates; fuel is consumed; stress feeds F3; damage is the existing
    material state. Gate: water blocks ignition; fuel burns down; a wet cell

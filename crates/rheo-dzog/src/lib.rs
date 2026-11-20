@@ -14,6 +14,7 @@ pub mod calibrate;
 pub mod appearance;
 pub mod damage;
 pub mod heat;
+pub mod residual;
 pub mod brick3;
 #[cfg(feature = "gpu")]
 pub mod brick3_gpu;

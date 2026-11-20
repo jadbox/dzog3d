@@ -265,6 +265,15 @@ pub fn main() -> ExitCode {
             }
         };
     }
+    if args.iter().any(|arg| arg == "--residual") {
+        return match run_residual() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d residual: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
     if args.iter().any(|arg| arg == "--heat") {
         return match run_heat() {
             Ok(()) => ExitCode::SUCCESS,
@@ -3284,6 +3293,67 @@ fn run_gust() -> Result<(), String> {
 
 /// Fire A/B: an emissive brazier, its warm medium (fuel/density) and an
 /// upward flow. Off is the same camera without the fire relations.
+/// F2.2's harness: a residual keyed by the scene's own page identities, evicted
+/// with the active set and decayed on the one clock. Gate: leave/return does not
+/// reset; the store stays inside its cell budget.
+fn run_residual() -> Result<(), String> {
+    let mut scene = Scene::new()?;
+    let (room, _frame) = scene.prepare_room()?;
+    let pages: Vec<u64> = room
+        .observed
+        .as_ref()
+        .map(|observed| observed.page_roots.iter().map(|root| u64::from(*root)).collect())
+        .unwrap_or_default();
+    if pages.is_empty() {
+        return Err("no active pages to key a residual on".into());
+    }
+    let law = rheo_dzog::heat::HeatLaw::default();
+    let capacity = 64usize;
+    let mut store = rheo_dzog::residual::ResidualStore::new(capacity);
+    let page = pages[0];
+    let cell = 17u32;
+    let start = 0.9f32;
+    store.deposit(page, 1.0, cell, start);
+    let observed_alive = !store.is_stale(page);
+
+    // The section leaves the active set and three seconds pass.
+    store.evict(page);
+    let stale_after_evict = store.is_stale(page);
+    for _ in 0..180 {
+        store.step(1.0 / 60.0, law);
+    }
+    let kept = store.sample(page, cell);
+    let analytic = start * (-(3.0f32) / law.tau).exp();
+
+    // Returning re-observes it rather than resetting to ambient.
+    store.deposit(page, 1.0, cell, kept);
+    let alive_again = !store.is_stale(page);
+    let after_return = store.sample(page, cell);
+
+    // Memory: many cells across many sections, still bounded by the budget.
+    for section in 0..40u64 {
+        for index in 0..8u32 {
+            store.deposit(section, (section as f32) / 40.0, index, 1.0);
+        }
+        if store.cells() > capacity {
+            return Err(format!(
+                "store grew past its budget: {} > {capacity}",
+                store.cells()
+            ));
+        }
+    }
+    println!(
+        "demo3d residual: pages {} capacity {capacity} cells {} sections {} dropped {} clock {}; leave/return start {start:.3} stale_after_evict {stale_after_evict} kept {kept:.4} analytic {analytic:.4} alive_before {observed_alive} alive_after {alive_again} after_return {after_return:.4} bounded {}",
+        pages.len(),
+        store.cells(),
+        store.sections(),
+        store.dropped(),
+        store.clock(),
+        store.cells() <= capacity,
+    );
+    Ok(())
+}
+
 /// F2.1's harness: the heat channel on the support the renderer already owns.
 /// Gate: a hot cell warms a neighbour, a heat A/B, and the step's p95.
 fn run_heat() -> Result<(), String> {
