@@ -5549,6 +5549,7 @@ name = "rheo-dzog"
 version = "0.2.0"
 dependencies = [
  "bytemuck",
+ "half",
  "pollster",
  "rheo-algebra",
  "serde",

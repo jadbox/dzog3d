@@ -45,6 +45,7 @@ pub mod portal;
 pub mod projectile;
 pub mod projection;
 pub mod provenance;
+pub mod radiance;
 pub mod ref_kernel;
 pub mod rom;
 pub mod rrt_fit;
@@ -114,6 +115,7 @@ pub use projection::{
     FieldProjections, FieldSupport, Projection, ProjectionKind, ProjectionReport, SimClock,
 };
 pub use provenance::{Authority, Origin, Role, authority_for};
+pub use radiance::{CliffordRadiance, RadianceError};
 pub use rom::{
     AssemblyCertificate, BalancedCertificate, BalancedMode, BalancedPack, BalancedRom,
     BalancedTraining, BundleBudget, BundleLoad, CoefficientDomain, FrequencyOutcome, PodRom,
