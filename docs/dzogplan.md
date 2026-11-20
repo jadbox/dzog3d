@@ -2500,8 +2500,11 @@ predicate. It was reverted. The loop's expensive work already runs only for the
 0.8 ms for 9.8 % of pixels moved by >12/255, so that route is closed too. The
 gate's measurement was also fixed: the GPU idles downclocked, so a 10-frame
 warmup gave ±1.0–1.5 ms p95; 40 frames give ±0.06 ms on the merged split. The
-E2 shadow delta is **5.18 ms** (≤4 gate) and **4.5 ms of it is one closest-hit
-BVH shadow ray per pixel**. The path is:
+E2 shadow delta is now **4.37 ms** (≤4 gate) and **4.5 ms of the pre-fix 5.18
+was one closest-hit BVH shadow ray per pixel**. Passing the `Hit` to
+`observed_intersect` by pointer instead of by value removed ~0.8 ms from the
+merged frame and the same from the shadow term, with a bit-identical image. The
+path is:
 
 1. **Measure and freeze.** One observed reference scene; a pass partition
    (primary, shadow, GI, scatter, caustic, reflection, refraction, relief) with

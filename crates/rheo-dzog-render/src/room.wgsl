@@ -406,37 +406,39 @@ fn observed_aabb(min_p: vec3<f32>, max_p: vec3<f32>, ro: vec3<f32>, inv: vec3<f3
 }
 
 
-fn observed_intersect(hit_in: Hit, tri: ObservedTri, ro: vec3<f32>, rd: vec3<f32>) -> Hit {
-    var hit = hit_in;
+/// The nearest observed hit within `(*hit).t`. The Hit is updated in place: a
+/// triangle test runs tens of times per ray, and copying the whole record in
+/// and out for every test is pure overhead.
+fn observed_intersect(hit: ptr<function, Hit>, tri: ObservedTri, ro: vec3<f32>, rd: vec3<f32>) {
     // A sky surface is a boundary to the sky, not a black wall.
     if (tri.p1.w > 0.5) {
-        return hit;
+        return;
     }
     let e1 = tri.p1.xyz - tri.p0.xyz;
     let e2 = tri.p2.xyz - tri.p0.xyz;
     let pvec = cross(rd, e2);
     let det = dot(e1, pvec);
     if (abs(det) < 1.0e-7) {
-        return hit;
+        return;
     }
     let inv_det = 1.0 / det;
     let tvec = ro - tri.p0.xyz;
     let u = dot(tvec, pvec) * inv_det;
     if (u < -1.0e-5 || u > 1.00001) {
-        return hit;
+        return;
     }
     let qvec = cross(tvec, e1);
     let v = dot(rd, qvec) * inv_det;
     if (v < -1.0e-5 || u + v > 1.00001) {
-        return hit;
+        return;
     }
     let t = dot(e2, qvec) * inv_det;
-    if (t <= 1.0e-4 || t >= hit.t) {
-        return hit;
+    if (t <= 1.0e-4 || t >= (*hit).t) {
+        return;
     }
-    hit.valid = true;
-    hit.t = t;
-    hit.p = ro + rd * t;
+    (*hit).valid = true;
+    (*hit).t = t;
+    (*hit).p = ro + rd * t;
     let w = 1.0 - u - v;
     var normal = tri.normal.xyz;
     if (tri.corner0.w != 0.0) {
@@ -450,44 +452,43 @@ fn observed_intersect(hit_in: Hit, tri: ObservedTri, ro: vec3<f32>, rd: vec3<f32
     if (dot(rd, normal) > 0.0) {
         normal = -normal;
     }
-    hit.n = normal;
-    hit.kind = 9u;
-    hit.color = tri.albedo.rgb;
-    hit.water = tri.p0.w;
-    hit.page = 0xFFFFFFFFu;
+    (*hit).n = normal;
+    (*hit).kind = 9u;
+    (*hit).color = tri.albedo.rgb;
+    (*hit).water = tri.p0.w;
+    (*hit).page = 0xFFFFFFFFu;
     if (tri.p2.w >= 0.0) {
-        hit.page = u32(tri.p2.w);
+        (*hit).page = u32(tri.p2.w);
     }
     // `tex` carries the observed material index; `material_tiles` resolves it
     // to a resident atlas tile, so eviction rewrites only that map.
-    hit.tex = 0xFFFFFFFFu;
-    hit.synth = 0xFFFFFFFFu;
+    (*hit).tex = 0xFFFFFFFFu;
+    (*hit).synth = 0xFFFFFFFFu;
     if (tri.normal.w >= 0.0) {
-        hit.tex = u32(tri.normal.w);
+        (*hit).tex = u32(tri.normal.w);
     } else if (tri.normal.w <= -2.0) {
-        hit.synth = u32(-tri.normal.w - 2.0);
+        (*hit).synth = u32(-tri.normal.w - 2.0);
     }
-    hit.emission = tri.albedo.w;
-    hit.glass = select(0u, 1u, tri.p2.w <= -1.5);
-    hit.thin = select(0.0, -tri.p2.w - 2.0, tri.p2.w <= -1.5);
-    hit.lm_uv = vec2<f32>(
+    (*hit).emission = tri.albedo.w;
+    (*hit).glass = select(0u, 1u, tri.p2.w <= -1.5);
+    (*hit).thin = select(0.0, -tri.p2.w - 2.0, tri.p2.w <= -1.5);
+    (*hit).lm_uv = vec2<f32>(
         w * tri.uv0.x + u * tri.uv1.x + v * tri.uv2.x,
         w * tri.uv0.y + u * tri.uv1.y + v * tri.uv2.y,
     );
-    hit.tex_uv = vec2<f32>(
+    (*hit).tex_uv = vec2<f32>(
         w * tri.uv0.z + u * tri.uv1.z + v * tri.uv2.z,
         w * tri.uv0.w + u * tri.uv1.w + v * tri.uv2.w,
     );
     // The dynamic section carries the one form's crease direction in its
     // first uv pair. Static geometry keeps that pair as its lightmap uv.
     if (tri.p2.w < 0.0) {
-        hit.crease = vec3<f32>(
+        (*hit).crease = vec3<f32>(
             w * tri.uv0.x + u * tri.uv1.x + v * tri.uv2.x,
             w * tri.uv0.y + u * tri.uv1.y + v * tri.uv2.y,
             0.0,
         );
     }
-    return hit;
 }
 
 fn empty_hit(tmax: f32) -> Hit {
@@ -660,7 +661,7 @@ fn trace_observed(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
                             break;
                         }
                         let before = hit.t;
-                        hit = observed_intersect(hit, observed_tris[index], ro, rd);
+                        observed_intersect(&hit, observed_tris[index], ro, rd);
                         if (hit.t < before) {
                             hit.base = select(0u, 1u, slot == 0u && page_bvh.base > 0u);
                         }
@@ -692,7 +693,7 @@ fn trace_observed(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
                 if (index >= triangle_count) {
                     break;
                 }
-                hit = observed_intersect(hit, observed_tris[index], ro, rd);
+                observed_intersect(&hit, observed_tris[index], ro, rd);
             }
         } else {
             if (top + 2u > 63u) {

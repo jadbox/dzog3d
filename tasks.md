@@ -162,12 +162,19 @@ partition is measured.
    (5.08–5.41) and `--e1` merged went **±0.06 ms** (29.53/29.62/29.64). Earlier
    sub-millisecond claims (the 0.3 ms bake) were inside the old noise; they were
    rejected on the image, not the time.
-   **E2 shadow located.** With warmup 40 the shadow delta is **5.18 ms** vs the
+   **E2 shadow located.** With warmup 40 the shadow delta was **5.18 ms** vs the
    **≤4 ms** gate. Turning off the `shadow0` occlusion ray drops it to
    **0.68 ms**, so **4.5 ms of the 5.18 is the one closest-hit BVH ray per
-   pixel**; `capsule_shadow` is ~0.2 ms. E2 needs that traversal ~25 % cheaper
-   or a lawful any-hit reduction that keeps the nearest-blocker aperture
-   fraction.
+   pixel**; `capsule_shadow` is ~0.2 ms.
+   **Hit passed by pointer (landed).** `observed_intersect` copied the ~100-byte
+   `Hit` in and out for every triangle test; it now mutates a
+   `ptr<function, Hit>`. Image is **bit-identical** (0 differing pixels vs the
+   previous frame), and it pays in both paths: `--e1` merged **29.6 → 28.8 ms**,
+   partition total **29.6 → 28.8 ms**, and the E2 shadow delta
+   **5.18 → 4.37 ms** (runs 4.05/4.37/4.66) — within 0.4 ms of the ≤4 gate.
+   Near-child-first traversal ordering was also tried and is neutral
+   (5.11 vs 5.18), because the builder's split axis is not recoverable from the
+   node AABB; reverted.
 10. **Sustained fire — open.** Per-piece validity, stable slots and the
    content-addressed generation landed. Gate: 1080p over 1/2/4/8 shots with no
    monotonic p95 growth and **≤16.7 ms** without resolution downscaling.
