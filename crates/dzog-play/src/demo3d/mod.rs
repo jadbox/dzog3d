@@ -3278,15 +3278,19 @@ fn run_moment() -> Result<(), String> {
     room.capsules.clear();
 
     let (device, queue) = headless_device()?;
-    let mut renderer = rheo_dzog_render::room::RoomRenderer::new(
-        &device,
-        &queue,
-        wgpu::TextureFormat::Rgba8UnormSrgb,
-        wall_dims,
-        [8, 8, 8],
-        [8, 8, 8],
-        [8, 8, 8],
-    )?;
+    let mut renderer = if std::env::var("SPARSE").is_ok() {
+        new_renderer(&device, &queue, wall_dims, [8, 8, 8], [8, 8, 8], [8, 8, 8])?
+    } else {
+        rheo_dzog_render::room::RoomRenderer::new(
+            &device,
+            &queue,
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+            wall_dims,
+            [8, 8, 8],
+            [8, 8, 8],
+            [8, 8, 8],
+        )?
+    };
     let mut render = |renderer: &mut rheo_dzog_render::room::RoomRenderer,
                       moment: bool|
      -> Result<Vec<u8>, String> {
@@ -3299,6 +3303,7 @@ fn run_moment() -> Result<(), String> {
         Ok(rgba)
     };
     let off = render(&mut renderer, false)?;
+
     let on = render(&mut renderer, true)?;
     std::fs::create_dir_all("out").map_err(|error| format!("out dir: {error}"))?;
     image::save_buffer(
@@ -7575,7 +7580,7 @@ fn run_bot() -> Result<(), String> {
     renderer.update_with_frame(&queue, &converged, &frame.field)?;
     // A field control is a converged field, not the first frame after the
     // pass count changed.
-    for _ in 0..64 {
+    for _ in 0..512 {
         render_image(&device, &queue, &mut renderer, &converged, width, height)?;
     }
     let convergence_control =

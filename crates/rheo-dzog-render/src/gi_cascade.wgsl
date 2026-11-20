@@ -119,21 +119,25 @@ fn gi_cascade_sparse(
     @builtin(workgroup_id) wg: vec3<u32>,
     @builtin(local_invocation_id) local: vec3<u32>,
 ) {
-    let brick = sparse_active[wg.x].xyz;
+    let entry = sparse_active[wg.x];
+    let brick = entry.xyz;
+    let slot = entry.w;
     let cell = brick * vec3<u32>(4u) + local;
     let dims = vec3<u32>(params.dims.xyz);
-    if (any(cell >= dims)) {
+    if (slot == 0u || any(cell >= dims)) {
         return;
     }
     if (textureLoad(support_tex, cell, 0).r == 0u) {
-        textureStore(output, sparse_atlas_coord(wg.x + 1u, local), vec4<f32>(0.0));
+        let atlas = sparse_atlas_coord(slot, local);
+        textureStore(output, atlas, vec4<f32>(0.0));
+        textureStore(moment_storage, atlas, vec4<f32>(0.5, 0.5, 0.5, 0.0));
         return;
     }
-    let slot = wg.x + 1u;
     let scale = max(params.scale, 1.0e-6);
     let center = textureLoad(previous, sparse_atlas_coord(slot, local), 0).rgb * scale;
     let direct_rgb = textureLoad(direct, sparse_atlas_coord(slot, local), 0).rgb * scale;
     var sum = vec3<f32>(0.0);
+    var moment = vec3<f32>(0.0);
     var weight = 0.0;
     for (var dz = -1; dz <= 1; dz = dz + 1) {
         for (var dy = -1; dy <= 1; dy = dy + 1) {
@@ -154,14 +158,34 @@ fn gi_cascade_sparse(
                     continue;
                 }
                 let nlocal = nc % vec3<u32>(4u);
-                sum += textureLoad(previous, sparse_atlas_coord(nslot, nlocal), 0).rgb
-                    * scale
-                    * transmission;
+                let radiance =
+                    textureLoad(previous, sparse_atlas_coord(nslot, nlocal), 0).rgb
+                        * scale
+                        * transmission;
+                sum += radiance;
+                let offset = vec3<f32>(f32(dx), f32(dy), f32(dz));
+                let length_sq = dot(offset, offset);
+                if (length_sq > 0.0) {
+                    let chroma = radiance
+                        - vec3<f32>(dot(radiance, vec3<f32>(0.2126, 0.7152, 0.0722)));
+                    moment += (offset * inverseSqrt(length_sq)) * length(chroma);
+                }
                 weight += 1.0;
             }
         }
     }
     let gather = center * 0.55 + (sum / max(weight, 1.0)) * 0.45;
+    let m = moment / max(weight, 1.0);
+    let m_len = length(m);
+    let dir = select(vec3<f32>(0.0), m / max(m_len, 1.0e-5), m_len > 1.0e-5);
+    let chroma_gather =
+        gather - vec3<f32>(dot(gather, vec3<f32>(0.2126, 0.7152, 0.0722)));
+    let mag = clamp(m_len / max(length(chroma_gather), 1.0e-5), 0.0, 1.0);
+    textureStore(
+        moment_storage,
+        sparse_atlas_coord(slot, local),
+        vec4<f32>(clamp(dir * 0.5 + 0.5, vec3<f32>(0.0), vec3<f32>(1.0)), mag),
+    );
     let albedo = clamp(
         textureLoad(albedo_tex, sparse_atlas_coord(slot, local), 0).rgb,
         vec3<f32>(0.0),

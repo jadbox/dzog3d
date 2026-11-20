@@ -1409,6 +1409,23 @@ fn gi_global_at(p: vec3<f32>) -> vec3<f32> {
 /// The field on the free side of a boundary. A surface cell is solid, so the
 /// field there is zero by construction; the incident flux is the first free
 /// cell along the surface normal. This is the boundary condition, not a bias.
+/// The moment at a cell: dense by cell, sparse by brick atlas slot.
+fn gi_moment_cell(cell: vec3<i32>) -> vec4<f32> {
+    let dims = vec3<i32>(camera.gi_dims.xyz);
+    let c = clamp(cell, vec3<i32>(0), dims - vec3<i32>(1));
+    if (camera.gi_flags.x < 0.5) {
+        return textureLoad(gi_moment_tex, vec3<u32>(c), 0);
+    }
+    let ci = vec3<u32>(c);
+    let brick = ci / vec3<u32>(4u);
+    let slot = textureLoad(brick_index, brick, 0).r;
+    if (slot == 0u) {
+        return vec4<f32>(0.5, 0.5, 0.5, 0.0);
+    }
+    let local = ci % vec3<u32>(4u);
+    return textureLoad(gi_moment_tex, atlas_coord(slot, local), 0);
+}
+
 fn gi_at_surface(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     let cell = (camera.room_max.xyz - camera.room_min.xyz)
         / max(camera.gi_dims.xyz, vec3<f32>(1.0));
@@ -1427,8 +1444,8 @@ fn gi_at_surface(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
             vec3<f32>(0.0),
             vec3<f32>(1.0),
         );
-        let c = min(vec3<u32>(uv * dims), vec3<u32>(dims) - vec3<u32>(1u));
-        let m = textureLoad(gi_moment_tex, c, 0);
+        let c = clamp(vec3<i32>(uv * dims), vec3<i32>(0), vec3<i32>(dims) - vec3<i32>(1));
+        let m = gi_moment_cell(c);
         let dir = m.rgb * 2.0 - 1.0;
         let facing = clamp(dot(n, dir), -1.0, 1.0);
         // Only the chromatic part is directional; the white base flux is

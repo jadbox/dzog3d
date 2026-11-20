@@ -5548,6 +5548,16 @@ impl RoomRenderer {
                         },
                         count: None,
                     },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 9,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::StorageTexture {
+                            access: wgpu::StorageTextureAccess::WriteOnly,
+                            format: wgpu::TextureFormat::Rgba8Unorm,
+                            view_dimension: wgpu::TextureViewDimension::D3,
+                        },
+                        count: None,
+                    },
                 ],
             });
         let gi_sparse_cascade_pipeline_layout =
@@ -5752,7 +5762,9 @@ impl RoomRenderer {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D3,
             format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_DST
+                | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
         let gi_params = device.create_buffer(&wgpu::BufferDescriptor {
@@ -6970,6 +6982,10 @@ impl RoomRenderer {
                     resource: wgpu::BindingResource::TextureView(&gi_aperture_view),
                 },
                 wgpu::BindGroupEntry {
+                    binding: 9,
+                    resource: wgpu::BindingResource::TextureView(&gi_moment_storage_view),
+                },
+                wgpu::BindGroupEntry {
                     binding: 6,
                     resource: wgpu::BindingResource::TextureView(&gi_brick_index_view),
                 },
@@ -7400,20 +7416,50 @@ impl RoomRenderer {
         room_min: [f32; 3],
         room_max: [f32; 3],
     ) -> Result<GiReadback, String> {
+        self.read_field(device, queue, room_min, room_max, &self.gi_storage, "gi")
+    }
+
+    /// Read back the stored grade-1 moment sample (same dense/atlas mapping).
+    pub fn read_moment(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        room_min: [f32; 3],
+        room_max: [f32; 3],
+    ) -> Result<GiReadback, String> {
+        self.read_field(
+            device,
+            queue,
+            room_min,
+            room_max,
+            &self.gi_moment_sample,
+            "moment",
+        )
+    }
+
+    fn read_field(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        room_min: [f32; 3],
+        room_max: [f32; 3],
+        texture: &wgpu::Texture,
+        label: &str,
+    ) -> Result<GiReadback, String> {
         let dims = self.gi_copy_dims;
         let stride = (dims[0] * 4).div_ceil(256) * 256;
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("dzog room gi readback"),
+            label: Some("dzog room field readback"),
             size: (stride * dims[1] * dims[2]) as u64,
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("dzog room gi readback copy"),
+            label: Some("dzog room field readback copy"),
         });
         encoder.copy_texture_to_buffer(
             wgpu::TexelCopyTextureInfo {
-                texture: &self.gi_storage,
+                texture,
                 mip_level: 0,
                 origin: wgpu::Origin3d::ZERO,
                 aspect: wgpu::TextureAspect::All,
@@ -7437,10 +7483,10 @@ impl RoomRenderer {
         slice.map_async(wgpu::MapMode::Read, |_| {});
         device
             .poll(wgpu::PollType::wait_indefinitely())
-            .map_err(|error| format!("GI poll failed: {error}"))?;
+            .map_err(|error| format!("{label} poll failed: {error}"))?;
         let mapped = slice
             .get_mapped_range()
-            .map_err(|error| format!("GI map failed: {error}"))?;
+            .map_err(|error| format!("{label} map failed: {error}"))?;
         let atlas = mapped.to_vec();
         drop(mapped);
         buffer.unmap();
@@ -7885,7 +7931,14 @@ impl RoomRenderer {
         let static_key = Self::scene_static_key(scene, frame);
         if static_key == self.static_key {
             self.static_run = self.static_run.saturating_add(1);
-            if self.static_run > 256 {
+            // A sparse brick receives one cascade pass per 16 frames; wait
+            // until every brick has the full pass count before freezing.
+            let solve_frames = if self.gi_sparse {
+                (self.gi_bounces.max(13)).saturating_mul(16).max(256)
+            } else {
+                256
+            };
+            if self.static_run > solve_frames {
                 return Ok(());
             }
         } else {
@@ -10736,7 +10789,17 @@ impl RoomRenderer {
             .iter()
             .flat_map(|&index| scene.field_charts[index].gi_albedo)
             .fold(albedo, f32::max);
-        self.gi_bounces = gi_bounce_count(max_chart_albedo, threshold);
+        // The bound is the field's own maximum albedo, not the option's
+        // nominal value: a white boundary reflects more than 0.6, so the
+        // nominal count leaves the last pass visible. Cap at 0.9 so a
+        // normalized white cell cannot demand an unbounded series.
+        let cell_albedo = self
+            .gi_albedo_uploaded
+            .chunks_exact(4)
+            .map(|cell| cell[0].max(cell[1]).max(cell[2]) as f32 / 255.0)
+            .fold(0.0f32, f32::max)
+            .min(0.9);
+        self.gi_bounces = gi_bounce_count(max_chart_albedo.max(cell_albedo), threshold);
         let mut gi_bytes = [0u8; 64];
         write_vec4(
             &mut gi_bytes[0..16],
@@ -11040,6 +11103,7 @@ impl RoomRenderer {
             table_len
         };
         let mut active: Vec<u8> = vec![0u8; MAX_GI_BRICKS * 16];
+        let mut compact = 0usize;
         for (index, brick) in self.gi_brick_table.iter().enumerate() {
             if index < batch_start || index >= batch_end {
                 continue;
@@ -11049,7 +11113,10 @@ impl RoomRenderer {
             } else {
                 dirty.get(index).copied().unwrap_or(0)
             };
-            let offset = index * 16;
+            // The shader reads active[wg.x] from zero; the batch is compact,
+            // while `w` carries the table's atlas slot (index + 1).
+            let offset = compact * 16;
+            compact += 1;
             for (axis, value) in [brick[0], brick[1], brick[2], flag].into_iter().enumerate() {
                 active[offset + axis * 4..offset + axis * 4 + 4]
                     .copy_from_slice(&value.to_le_bytes());
