@@ -85,6 +85,34 @@ impl FieldSupport {
         })
     }
 
+    /// A released component is no longer support: clear the cells its rest
+    /// surface occupied, so the one support does not hold the debris it lost.
+    pub fn clear_shell_component(&mut self, shell: &Shell, component: &[usize]) {
+        let radius = (shell.thickness * 0.5).max(self.cell * 0.55);
+        for &sample in component {
+            let point = shell.positions[sample];
+            let low = [
+                ((point[0] - radius - self.origin[0]) / self.cell).floor() as i32,
+                ((point[1] - radius - self.origin[1]) / self.cell).floor() as i32,
+                ((point[2] - radius - self.origin[2]) / self.cell).floor() as i32,
+            ];
+            let high = [
+                ((point[0] + radius - self.origin[0]) / self.cell).floor() as i32,
+                ((point[1] + radius - self.origin[1]) / self.cell).floor() as i32,
+                ((point[2] + radius - self.origin[2]) / self.cell).floor() as i32,
+            ];
+            for z in low[2]..=high[2] {
+                for y in low[1]..=high[1] {
+                    for x in low[0]..=high[0] {
+                        if x >= 0 && y >= 0 && z >= 0 {
+                            self.set_blocked([x as usize, y as usize, z as usize], false);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     pub fn set_blocked(&mut self, cell: [usize; 3], blocked: bool) {
         if cell[0] < self.dims[0] && cell[1] < self.dims[1] && cell[2] < self.dims[2] {
             let index = (cell[2] * self.dims[1] + cell[1]) * self.dims[0] + cell[0];
@@ -938,6 +966,24 @@ mod tests {
         support.stamp_shell(&shell);
         assert!(support.blocked([2, 2, 0]), "the shell plane is support");
         assert!(!support.blocked([2, 2, 4]), "free air stays free");
+    }
+
+    #[test]
+    fn a_released_component_frees_its_support_cells() {
+        let mut support = FieldSupport::new([8, 8, 8], [0.0; 3], 0.5).expect("support");
+        support.set_blocked([4, 4, 4], true);
+        let mut shell = Shell::slab(
+            crate::material::MaterialSection::default(),
+            [2, 2],
+            [0.5, 0.5],
+            0.1,
+        );
+        shell.positions[0] = [2.25, 2.25, 2.25];
+        support.clear_shell_component(&shell, &[0]);
+        assert!(
+            !support.blocked([4, 4, 4]),
+            "the released component still occupied its cells"
+        );
     }
 
     #[test]

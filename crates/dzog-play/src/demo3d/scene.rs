@@ -205,6 +205,7 @@ pub struct Scene {
     ceiling: Shell,
     wood_falls: Vec<ComponentFall>,
     brick_falls: Vec<ComponentFall>,
+    settled_brick: Vec<SettledSpan>,
     brick: Shell,
     ceiling_material: usize,
     ceiling_hits: u32,
@@ -740,6 +741,7 @@ impl Scene {
             ceiling,
             wood_falls: Vec::new(),
             brick_falls: Vec::new(),
+            settled_brick: Vec::new(),
             brick,
             ceiling_material: usize::MAX,
             ceiling_hits: 0,
@@ -824,6 +826,67 @@ impl Scene {
         &mut self.brick
     }
 
+    /// Promote every brick span that has come to rest: its triangles become
+    /// authored static panels, and its dynamic fall body is freed. Returns how
+    /// many slots moved to static support.
+    pub fn promote_settled_brick(&mut self) -> usize {
+        let mut promoted = 0usize;
+        let mut index = 0usize;
+        while index < self.brick_falls.len() {
+            let fall = &self.brick_falls[index];
+            // A promoted span has actually fallen; a piece that never moved is
+            // still the section's dynamic body. The caller waits for position
+            // stability before promoting.
+            if fall.offset[1] < -0.5 {
+                let fall = self.brick_falls.remove(index);
+                self.settled_brick.push(SettledSpan {
+                    key: fall.key,
+                    min: [
+                        fall.min[0],
+                        fall.min[1] + fall.offset[1],
+                        fall.min[2],
+                    ],
+                    max: [
+                        fall.max[0],
+                        fall.max[1] + fall.offset[1],
+                        fall.max[2],
+                    ],
+                });
+                promoted += 1;
+            } else {
+                index += 1;
+            }
+        }
+        promoted
+    }
+
+    pub fn settled_brick(&self) -> usize {
+        self.settled_brick.len()
+    }
+
+    /// The authored static set size: settled debris is in it.
+    pub fn authored_panels(&self) -> usize {
+        self.authored_panels
+    }
+
+    /// The dynamic fall slots: `(key, current lowest y, speed)`.
+    pub fn brick_falls_state(&self) -> Vec<(usize, f32, f32)> {
+        self.brick_falls
+            .iter()
+            .map(|fall| {
+                let speed = (fall.velocity[0] * fall.velocity[0]
+                    + fall.velocity[1] * fall.velocity[1]
+                    + fall.velocity[2] * fall.velocity[2])
+                    .sqrt();
+                (fall.key, fall.min[1] + fall.offset[1], speed)
+            })
+            .collect()
+    }
+
+    fn promoted_brick(&self) -> Vec<usize> {
+        self.settled_brick.iter().map(|span| span.key).collect()
+    }
+
     /// The released brick spans: how many, and their lowest point at release
     /// and now. One number for the collapse claim.
     pub fn brick_collapse(&self) -> (usize, f32, f32) {
@@ -881,12 +944,29 @@ impl Scene {
     /// support relation, not a script, decides which component falls.
     fn step_brick(&mut self, dt: f32) {
         let anchors = self.brick.ground_anchors();
-        let released = self.brick.support(&anchors).released();
+        let promoted = self.promoted_brick();
+        let released: Vec<_> = self
+            .brick
+            .support(&anchors)
+            .released()
+            .into_iter()
+            .filter(|component| {
+                let key = component.iter().copied().min().unwrap_or(usize::MAX);
+                !promoted.contains(&key)
+            })
+            .collect();
+        // The cut span leaves the support: its former wall cells are free, and
+        // it falls into the room, not through its own plane.
+        for component in &released {
+            self.projections
+                .support
+                .clear_shell_component(&self.brick, component);
+        }
         Self::step_falls(
             &self.brick,
             &mut self.brick_falls,
             &released,
-            [0.0; 3],
+            [0.0, 0.0, -0.35],
             self.projections.gravity,
             &self.flow,
             &self.projections.support,
@@ -963,6 +1043,13 @@ impl Scene {
             // the contact is the one support.
             let mut lift = 0.0f32;
             let mut push = [0.0f32; 3];
+            // Only the piece's bottom band resolves vertically: a prop at
+            // mid-height must not lift a falling slab.
+            let piece_low = component
+                .iter()
+                .map(|&index| shell.positions[index][1])
+                .fold(f32::INFINITY, f32::min)
+                + fall.offset[1];
             for &index in component {
                 let point = shell.positions[index];
                 let world = [
@@ -985,8 +1072,11 @@ impl Scene {
                 if !support.blocked(cell_index) {
                     continue;
                 }
-                let top = support.origin[1] + (cell_index[1] as f32 + 1.0) * cell + cell * 1.0e-3;
-                lift = lift.max(top - world[1]);
+                if world[1] <= piece_low + cell {
+                    let top =
+                        support.origin[1] + (cell_index[1] as f32 + 1.0) * cell + cell * 1.0e-3;
+                    lift = lift.max(top - world[1]);
+                }
                 // Horizontal escape along the shallowest x/z face, so a wall
                 // hit pushes the sample out instead of lifting it.
                 let min = [
@@ -1059,7 +1149,7 @@ impl Scene {
         if self.brick_material == usize::MAX || !self.brick_is_boundary() {
             return 0;
         }
-        self.matter_mesh(&self.brick, self.brick_material, &BRICK_FRAME, &self.brick_falls)
+        self.matter_mesh(&self.brick, self.brick_material, &BRICK_FRAME, &self.brick_falls, &self.promoted_brick())
             .iter()
             .map(|piece| piece.triangles.len())
             .sum()
@@ -1766,7 +1856,7 @@ impl Scene {
         let brick_mesh = if self.brick_material == usize::MAX || !self.brick_is_boundary() {
             Vec::new()
         } else {
-            self.matter_mesh(&self.brick, self.brick_material, &BRICK_FRAME, &self.brick_falls)
+            self.matter_mesh(&self.brick, self.brick_material, &BRICK_FRAME, &self.brick_falls, &self.promoted_brick())
         };
         let mut water_pieces = Vec::new();
         if let Some(water) = &self.water {
@@ -1776,11 +1866,13 @@ impl Scene {
                     water.material,
                     &water.fall_frame,
                     &[],
+                    &[],
                 ));
                 water_pieces.extend(self.matter_mesh(
                     &water.pool,
                     water.material,
                     &water.pool_frame,
+                    &[],
                     &[],
                 ));
             }
@@ -2055,6 +2147,17 @@ impl Scene {
                 panels.remove(0);
                 if self.brick_is_boundary() {
                     panels.remove(0);
+                }
+                // Settled spans are authored support, not dynamic bodies.
+                for span in &self.settled_brick {
+                    panels.push(Panel::new(
+                        [span.min[0], span.min[1], 19.96],
+                        [span.max[0], span.max[1], 20.04],
+                        PanelKind::Brick,
+                        [0.42, 0.24, 0.16],
+                        [0.42, 0.24, 0.16],
+                        0.0,
+                    ));
                 }
                 panels
             },
@@ -2344,6 +2447,15 @@ fn wood_section() -> MaterialSection {
 /// A released wood component's rigid translation: one offset and velocity for
 /// the whole component, stepped by the one clock. The shell keeps the samples
 /// at rest (clamped), and the offset is applied when the piece is published.
+/// A span that settled: its triangles leave the dynamic mesh and join the
+/// authored panel set, so the body's dynamic slot is free and the debris is
+/// static support that eviction cannot drop.
+struct SettledSpan {
+    key: usize,
+    min: [f32; 3],
+    max: [f32; 3],
+}
+
 struct ComponentFall {
     key: usize,
     min: [f32; 3],
@@ -2588,6 +2700,7 @@ impl Scene {
         material_index: usize,
         frame: &MatterFrame,
         falls: &[ComponentFall],
+        skip: &[usize],
     ) -> Vec<rheo_dzog_render::field_scene::DynamicPiece> {
         let extent = [
             frame.uv_extent[0].max(1.0e-6),
@@ -2628,6 +2741,9 @@ impl Scene {
             .piece_tris_keyed()
             .into_iter()
             .filter_map(|(key, triangles, (bounds_min, bounds_max))| {
+                if skip.contains(&key) {
+                    return None;
+                }
                 let mut triangles = triangles;
                 if let Some(rim) = rims.remove(&key) {
                     triangles.extend(rim);
@@ -2735,14 +2851,14 @@ impl Scene {
             .collect()
     }
     fn wood_mesh(&self, material_index: usize) -> Vec<rheo_dzog_render::field_scene::DynamicPiece> {
-        self.matter_mesh(&self.wood, material_index, &WOOD_FRAME, &self.wood_falls)
+        self.matter_mesh(&self.wood, material_index, &WOOD_FRAME, &self.wood_falls, &[])
     }
 
     fn ceiling_mesh(
         &self,
         material_index: usize,
     ) -> Vec<rheo_dzog_render::field_scene::DynamicPiece> {
-        self.matter_mesh(&self.ceiling, material_index, &CEIL_FRAME, &[])
+        self.matter_mesh(&self.ceiling, material_index, &CEIL_FRAME, &[], &[])
     }
 }
 

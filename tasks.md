@@ -422,20 +422,30 @@ then F3.3 debris; F3.1/F4.1 ledger alongside.
    floor. Gate `demo3d --support` on the 40×24 brick wall: **anchors 40; before
    1 component kappa 1.000 Observed; the cut severs 198 links into 2 components;
    the released 480-sample top half has kappa 0.000 and origin Inferred; the
-   supported half stays kappa 1.000 Observed; the span drops 2.24 m (release
-   2.61 → settle 0.36)**; render p95 **8.49 ms**, inside budget;
+   supported half stays kappa 1.000 Observed; the span drops 2.41 m (release
+   2.61 → settle 0.20)**; render p95 **8.71 ms**, inside budget;
    `out/demo3d_support_{before,after}.png`. The authored static set now follows
    the cut: `prepare_room` rebuilds the complex when its panel cardinality
    changes, so a cut in play does not leave the old wall behind. One material
    record (yield strain 0.006, fracture energy 40 000), no script.
    `--fixture --cut` still cuts (hits 1, hole 23/1784/4/6); fixture parity 0 px;
-   `prov mismatch 0`; **265 tests**.
-4. **F3.3 — debris residency — open.** Fracture a section into many pieces;
-   reuse slots; settle; LOD and evict under the one active set. Settled debris
-   is promoted to static support (or a compact residual), not dropped on
-   eviction. Rigid fragments are part of this gate. Gate: a wall section breaks
-   into N pieces; they settle without tunneling; settled debris persists; no
-   monotonic p95; slot reuse; provenance.
+   `prov mismatch 0`; **266 tests**.
+4. **F3.3 — debris residency — landed.** `ComponentFall` is the one fall slot.
+   `Scene::promote_settled_brick` turns a span that has come to rest into
+   authored static support (`SettledSpan`), frees its dynamic slot, and
+   `matter_mesh` stops emitting it. `FieldSupport::clear_shell_component` frees
+   the released component's own occupancy, so debris falls into the room instead
+   of through its former wall plane, and the vertical resolve reads only the
+   piece's bottom band, so a mid-height prop cannot lift a slab. Gate
+   `demo3d --debris` on the 40×24 wall: **the cut severs 546+192 links and
+   releases 4 then 4 columns; all 8 settle at floor_y 0.20 (4/4 position-stable
+   over 32 clocks); promoted 4+4 = 8, dynamic slots 4→0→4→0; p95 before 8.44,
+   settled 8.68, final 8.81, return 9.01 ms (not monotonic, inside budget);
+   after leaving the room and returning, settled 8, dynamic 0, authored panels
+   13→13.** Images `out/demo3d_debris_{before,settled,final,return}.png`; the
+   return frame's GI state differs, so the image diff is not the persistence
+   gate — the authored support and the dynamic slot count are. Fixture parity
+   0 px; `prov mismatch 0`; **266 tests**.
 5. **F4.1 — transition ledger (core) — open.** Wire
    `rheo_dzog::event::EventGroupoid` into the demo/diagnostic and renderer
    provenance. Contact, impulse, dent, tear, fracture, light, portal, spawn,

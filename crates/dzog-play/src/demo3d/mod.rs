@@ -266,6 +266,15 @@ pub fn main() -> ExitCode {
             }
         };
     }
+    if args.iter().any(|arg| arg == "--debris") {
+        return match run_debris() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d debris: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
     if args.iter().any(|arg| arg == "--support") {
         return match run_support() {
             Ok(()) => ExitCode::SUCCESS,
@@ -3561,7 +3570,7 @@ fn run_support() -> Result<(), String> {
         renderer.update_with_frame(&queue, &room, &frame.field)?;
         let mut samples = Vec::with_capacity(24);
         let mut rgba = Vec::new();
-        for _ in 0..24 {
+        for _ in 0..64 {
             let started = Instant::now();
             rgba = render_image(&device, &queue, &mut renderer, &room, width, height)?;
             samples.push(started.elapsed().as_secs_f64() * 1000.0);
@@ -3629,6 +3638,151 @@ fn run_support() -> Result<(), String> {
     );
     if !(one_before && cut_two && released_ok && held_ok && collapse && budget) {
         return Err("the cut did not release the span as the support relation requires".into());
+    }
+    Ok(())
+}
+
+/// F3.3: the wall fractures into many pieces, they settle without tunneling,
+/// and each settled span is promoted to authored static support, freeing its
+/// dynamic slot. Promotion is what makes the debris survive eviction.
+fn run_debris() -> Result<(), String> {
+    let mut scene = Scene::new()?;
+    let (device, queue) = headless_device()?;
+    let (width, height) = (1280u32, 720u32);
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    let mut render = |scene: &mut Scene, path: &str| -> Result<f64, String> {
+        let (room, frame) = scene.prepare_room()?;
+        renderer.update_with_frame(&queue, &room, &frame.field)?;
+        let mut samples = Vec::with_capacity(24);
+        let mut rgba = Vec::new();
+        for _ in 0..64 {
+            let started = Instant::now();
+            rgba = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+            samples.push(started.elapsed().as_secs_f64() * 1000.0);
+        }
+        samples.sort_by(f64::total_cmp);
+        image::save_buffer(path, &rgba, width, height, image::ColorType::Rgba8)
+            .map_err(|error| format!("png: {error}"))?;
+        Ok(samples[((samples.len() - 1) as f64 * 0.95).round() as usize])
+    };
+    // Settle is measured as position stability over 32 clocks, not an
+    // instantaneous velocity: a resting body's contact sawtooth can bank a
+    // velocity without moving.
+    let mut settle = |scene: &mut Scene| -> Result<(usize, f32), String> {
+        let first = scene.brick_falls_state();
+        for _ in 0..32 {
+            scene.step(1.0 / 120.0)?;
+        }
+        let second = scene.brick_falls_state();
+        let settled = first
+            .iter()
+            .zip(&second)
+            .filter(|(a, b)| a.0 == b.0 && (a.1 - b.1).abs() < 0.05)
+            .count();
+        let floor = second
+            .iter()
+            .map(|(_, y, _)| *y)
+            .fold(f32::INFINITY, f32::min);
+        Ok((settled, floor))
+    };
+
+    let before_p95 = render(&mut scene, "out/demo3d_debris_before.png")?;
+    let anchors = scene.brick().ground_anchors();
+
+    // A horizontal cut plus three vertical cuts fracture the top half into
+    // four columns; the held half is split too but stays anchored.
+    let mut severed = scene.brick_mut().sever([0.0, 2.5, 0.0], [0.0, 1.0, 0.0]);
+    for x in [-4.7f32, -1.5, 1.7] {
+        severed += scene.brick_mut().sever([x, 0.0, 0.0], [1.0, 0.0, 0.0]);
+    }
+    let released_first = scene.brick().support(&anchors).released().len();
+    for _ in 0..360 {
+        scene.step(1.0 / 120.0)?;
+    }
+    let first = scene.brick_falls_state();
+    let (first_settled, first_floor) = settle(&mut scene)?;
+    let promoted_first = scene.promote_settled_brick();
+    let after_first = scene.brick_falls_state().len();
+    let settled_p95 = render(&mut scene, "out/demo3d_debris_settled.png")?;
+
+    let severed_second = scene.brick_mut().sever([0.0, 1.0, 0.0], [0.0, 1.0, 0.0]);
+    let released_second = scene.brick().support(&anchors).released().len();
+    for _ in 0..360 {
+        scene.step(1.0 / 120.0)?;
+    }
+    let second = scene.brick_falls_state();
+    let (second_settled, second_floor) = settle(&mut scene)?;
+    let promoted_second = scene.promote_settled_brick();
+    let settled = scene.settled_brick();
+    let falls_final = scene.brick_falls_state().len();
+    let final_p95 = render(&mut scene, "out/demo3d_debris_final.png")?;
+    let panels_final = scene.authored_panels();
+
+    // Leave the room so the active set evicts, then return. The settled spans
+    // are authored support now; they must still be there.
+    let home = (scene.camera.position, scene.camera.yaw);
+    scene.camera.position = [6.0, 1.7, 27.5];
+    scene.camera.yaw = 0.0;
+    for _ in 0..8 {
+        let _ = scene.prepare_room()?;
+    }
+    scene.camera.position = home.0;
+    scene.camera.yaw = home.1;
+    let return_p95 = render(&mut scene, "out/demo3d_debris_return.png")?;
+    let persisted = scene.settled_brick();
+    let falls_return = scene.brick_falls_state().len();
+    let panels_return = scene.authored_panels();
+    let a = image::open("out/demo3d_debris_final.png")
+        .map_err(|error| format!("png: {error}"))?
+        .to_rgb8();
+    let b = image::open("out/demo3d_debris_return.png")
+        .map_err(|error| format!("png: {error}"))?
+        .to_rgb8();
+    let diff = a
+        .pixels()
+        .zip(b.pixels())
+        .filter(|(x, y)| {
+            x.0[0].abs_diff(y.0[0]) > 12
+                || x.0[1].abs_diff(y.0[1]) > 12
+                || x.0[2].abs_diff(y.0[2]) > 12
+        })
+        .count();
+
+    // The second support read still counts the four promoted (unanchored)
+    // components; four more are new.
+    let fractured =
+        released_first == 4 && released_second == 8 && severed > 0 && severed_second > 0;
+    let settled_ok = first_settled == 4 && second_settled == 4;
+    let no_tunnel = first_floor >= ROOM_MIN[1] + 0.1 && second_floor >= ROOM_MIN[1] + 0.1;
+    let promoted_ok =
+        promoted_first == 4 && promoted_second == 4 && settled == 8 && falls_final == 0;
+    // The first round emptied the slot list; the second refilled it, and it is
+    // empty again after promotion.
+    let slot_reuse = after_first == 0 && second.len() == 4 && falls_final == 0;
+    let budget = before_p95 <= 16.7
+        && settled_p95 <= 16.7
+        && final_p95 <= 16.7
+        && return_p95 <= 16.7
+        && final_p95 <= before_p95 + 1.0
+        && return_p95 <= before_p95 + 1.0;
+    // Lighting evolves on the clock, so the image is evidence, not the gate:
+    // the promoted spans are in the authored set before and after eviction.
+    let persistence =
+        persisted == 8 && falls_return == 0 && panels_return == panels_final;
+    println!(
+        "demo3d debris: cut severed {severed}+{severed_second} released {released_first}+{released_second} | first falls {} settled {first_settled} floor_y {first_floor:.2} promoted {promoted_first} slots left {after_first} | second falls {} settled {second_settled} floor_y {second_floor:.2} promoted {promoted_second} | settled {settled} dynamic {falls_final} | p95 before {before_p95:.2} settled {settled_p95:.2} final {final_p95:.2} return {return_p95:.2} ms | eviction settled {persisted} dynamic {falls_return} panels {panels_final}->{panels_return} image_diff {diff} px | gate fracture {fractured} settle {settled_ok} no_tunnel {no_tunnel} promoted {promoted_ok} slot_reuse {slot_reuse} p95 {budget} persistence {persistence}",
+        first.len(),
+        second.len(),
+    );
+    if !(fractured && settled_ok && no_tunnel && promoted_ok && slot_reuse && budget && persistence) {
+        return Err("debris did not settle, reuse slots, or persist".into());
     }
     Ok(())
 }
