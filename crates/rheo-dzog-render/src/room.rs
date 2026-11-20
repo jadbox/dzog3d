@@ -2309,6 +2309,48 @@ pub fn derived_emissive_lights(capsules: &[Capsule], existing: &[RoomLight]) -> 
     lights
 }
 
+/// A burning residual becomes a source by the same law an emissive boundary
+/// uses: emitted radiance over one cell's area, no shadow stratum and no caustic
+/// lens. It is a `RoomLight` like any other, not a new light type.
+pub fn burn_lights(
+    sources: &[rheo_dzog::burn::BurnSource],
+    existing: &[RoomLight],
+) -> Vec<RoomLight> {
+    let mut lights = Vec::new();
+    for source in sources {
+        let power = source.emission * source.area;
+        if power < EMISSIVE_LIGHT_FLOOR {
+            continue;
+        }
+        let radius = (source.area / std::f32::consts::PI).sqrt();
+        let paired = existing.iter().any(|light| {
+            let offset = [
+                light.position[0] - source.position[0],
+                light.position[1] - source.position[1],
+                light.position[2] - source.position[2],
+            ];
+            (offset[0] * offset[0] + offset[1] * offset[1] + offset[2] * offset[2]).sqrt()
+                <= radius + light.radius + 0.25
+        });
+        if paired {
+            continue;
+        }
+        lights.push(RoomLight {
+            position: source.position,
+            color: source.color,
+            intensity: power * EMISSIVE_LIGHT_GAIN,
+            radius,
+            direction: [0.0; 3],
+            outer_cos: -1.0,
+            inner_cos: -1.0,
+            shadows: false,
+            caustics: false,
+            room: 0,
+        });
+    }
+    lights
+}
+
 /// Derive lights from authored emissive sections before their geometry is
 /// projected. A static lamp and a dynamic capsule follow the same rule.
 pub fn derived_scene_lights(

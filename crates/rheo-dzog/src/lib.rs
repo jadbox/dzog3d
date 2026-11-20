@@ -12,6 +12,7 @@ pub mod brick;
 pub mod bulk;
 pub mod calibrate;
 pub mod appearance;
+pub mod burn;
 pub mod damage;
 pub mod heat;
 pub mod residual;

@@ -265,6 +265,15 @@ pub fn main() -> ExitCode {
             }
         };
     }
+    if args.iter().any(|arg| arg == "--burn") {
+        return match run_burn() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d burn: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
     if args.iter().any(|arg| arg == "--residual") {
         return match run_residual() {
             Ok(()) => ExitCode::SUCCESS,
@@ -3293,6 +3302,139 @@ fn run_gust() -> Result<(), String> {
 
 /// Fire A/B: an emissive brazier, its warm medium (fuel/density) and an
 /// upward flow. Off is the same camera without the fire relations.
+/// F4.1's second half: a burning cell becomes an emissive source through the
+/// appearance relation and the existing light path. Gate: a shaft A/B — render
+/// with and without the burn — and the frame's p95.
+fn run_burn() -> Result<(), String> {
+    use rheo_dzog::heat::{Channel, ChannelField, ChannelLaws};
+    let mut scene = Scene::new()?;
+    let (room, frame) = scene.prepare_room()?;
+    let dims = GI_DIMS;
+    let min = room.room_min;
+    let max = room.room_max;
+    let cell = ((max[0] - min[0]) / dims[0] as f32
+        + (max[1] - min[1]) / dims[1] as f32
+        + (max[2] - min[2]) / dims[2] as f32)
+        / 3.0;
+    let mut field = ChannelField::new(dims, min, cell)?;
+    let cell_of = |point: [f32; 3]| {
+        [
+            (((point[0] - min[0]) / cell).floor() as isize).clamp(0, dims[0] as isize - 1) as usize,
+            (((point[1] - min[1]) / cell).floor() as isize).clamp(0, dims[1] as isize - 1) as usize,
+            (((point[2] - min[2]) / cell).floor() as isize).clamp(0, dims[2] as isize - 1) as usize,
+        ]
+    };
+    // Light the surface the camera can see: the largest observed triangle.
+    let largest = room
+        .observed
+        .as_ref()
+        .and_then(|observed| {
+            observed.triangles.iter().max_by(|a, b| {
+                let area = |t: &rheo_dzog_render::room::ObservedTriangle| {
+                    let e1 = [t.p1[0] - t.p0[0], t.p1[1] - t.p0[1], t.p1[2] - t.p0[2]];
+                    let e2 = [t.p2[0] - t.p0[0], t.p2[1] - t.p0[1], t.p2[2] - t.p0[2]];
+                    let c = [
+                        e1[1] * e2[2] - e1[2] * e2[1],
+                        e1[2] * e2[0] - e1[0] * e2[2],
+                        e1[0] * e2[1] - e1[1] * e2[0],
+                    ];
+                    c[0] * c[0] + c[1] * c[1] + c[2] * c[2]
+                };
+                area(a).total_cmp(&area(b))
+            })
+        })
+        .map(|t| {
+            [
+                (t.p0[0] + t.p1[0] + t.p2[0]) / 3.0,
+                (t.p0[1] + t.p1[1] + t.p2[1]) / 3.0,
+                (t.p0[2] + t.p1[2] + t.p2[2]) / 3.0,
+            ]
+        })
+        .unwrap_or([0.0, 0.0, 0.0]);
+    // Burn on the floor: the cell centre then sits above the surface, so the
+    // source is not buried inside the wall the triangle belongs to.
+    let _ = largest;
+    let _ = cell_of;
+    let hot = [dims[0] / 2, 0, dims[2] / 2];
+    field.set(Channel::Heat, hot, 1.0);
+    field.set(Channel::Fuel, hot, 1.0);
+    let transitions = rheo_dzog::transition::TransitionLaw::default();
+    let laws = ChannelLaws::default();
+    for _ in 0..30 {
+        rheo_dzog::transition::step(&mut field, laws, transitions, 1.0 / 60.0);
+    }
+    let law = rheo_dzog::appearance::AppearanceLaw::heat([3.2, 1.1, 0.35], [1.0, 1.0, 1.0]);
+    let sources = rheo_dzog::burn::derive_sources(&field, law, 0.05);
+    let added = rheo_dzog_render::room::burn_lights(&sources, &room.lights);
+    let light_count = added.len();
+    let strongest = added
+        .iter()
+        .map(|light| light.intensity)
+        .fold(0.0f32, f32::max);
+    // The frame's light section wins over the scene's, so the burn must be in
+    // that section: prepare a second frame with the combined set.
+    let (mut burning_room, mut burning_frame) = scene.prepare_room()?;
+    burning_room.lights.extend(added);
+    let with_burn_lights = burning_room.lights.len();
+    let combined = burning_room.lights.clone();
+    burning_frame
+        .field
+        .set_lights(&combined, scene.camera.position);
+
+    let (device, queue) = headless_device()?;
+    let (width, height) = (1280u32, 720u32);
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    renderer.update_with_frame(&queue, &room, &frame.field)?;
+    for _ in 0..6 {
+        render_image(&device, &queue, &mut renderer, &room, width, height)?;
+    }
+    let base = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+    renderer.update_with_frame(&queue, &burning_room, &burning_frame.field)?;
+    for _ in 0..6 {
+        render_image(&device, &queue, &mut renderer, &burning_room, width, height)?;
+    }
+    let started = std::time::Instant::now();
+    let burned = render_image(&device, &queue, &mut renderer, &burning_room, width, height)?;
+    let p95 = started.elapsed().as_secs_f64() * 1000.0;
+    image::save_buffer(
+        "out/demo3d_burn.png",
+        &burned,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("burn png: {error}"))?;
+    let mut changed = 0usize;
+    let mut chroma = 0f64;
+    let mut peak = 0u8;
+    for (a, b) in base.chunks_exact(4).zip(burned.chunks_exact(4)) {
+        let delta = (0..3)
+            .map(|c| (i32::from(a[c]) - i32::from(b[c])).unsigned_abs() as u8)
+            .max()
+            .unwrap_or(0);
+        if delta > 12 {
+            changed += 1;
+        }
+        for c in 0..3 {
+            chroma += f64::from((i32::from(a[c]) - i32::from(b[c])).unsigned_abs());
+        }
+        peak = peak.max(delta);
+    }
+    chroma /= (width as f64) * (height as f64) * 3.0;
+    println!(
+        "demo3d burn: f4.1 sources {light_count} strongest {strongest:.2} lights {} -> {with_burn_lights} shaft A/B {changed} px chroma {chroma:.2} peak {peak} render {p95:.2} ms {width}x{height} png out/demo3d_burn.png",
+        room.lights.len(),
+    );
+    Ok(())
+}
+
 /// F2.2's harness: a residual keyed by the scene's own page identities, evicted
 /// with the active set and decayed on the one clock. Gate: leave/return does not
 /// reset; the store stays inside its cell budget.

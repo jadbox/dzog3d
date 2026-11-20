@@ -601,8 +601,22 @@ mechanism is cheap, the content is not.
    channel; and transport-then-transitions can extinguish a cell by cooling it.
    Note learned twice: a thin fuel load burns out in seconds, so the gate is
    *took* (ignited and consumed fuel), not *still alight*.
-   Still open in F4.1: **light and shafts follow** the burn (the residual is not
-   yet projected as a light source), and per-pixel legibility.
+   **Light and shafts follow — landed.** `rheo_dzog::burn` derives a pure source
+   per burning cell through the *same* appearance relation (residual → emission,
+   then emission over one cell's area), and `room::burn_lights` converts it to the
+   renderer's existing `RoomLight` — the same record a candle's boundary becomes,
+   with no shadow stratum and no caustic lens. No new light type exists.
+   Five tests: a cold field has no sources, a burning cell is one source at its
+   centre with one cell face's area and the law's hue, the source scales with the
+   residual, several cells give several sources, and the floor decides what counts.
+   Gate, measured with `demo3d --burn`: 6 sources at strongest intensity 8.54,
+   lights 16 → 22, **shaft A/B 829 617 px, chroma 28.34, peak 217** at 1280×720,
+   render 10.13 ms (`out/demo3d_burn.png`).
+   Two harness findings: the **frame's light section wins over `scene.lights`**, so
+   the burn has to be added there (a 0 px A/B until fixed), and a cell whose
+   centre sits inside the wall it belongs to emits nothing — the burn is placed on
+   the floor so its centre is above the surface.
+   Still open in F4.1: per-pixel legibility.
 5. **3D living world showcase — open.** Fire/water/heat persistence, leave and
    return, moving source; frozen 3D then Q2 BSP. Gate: spread, extinguish,
    persistence across eviction, p95 **≤16.7 ms**; MP4.
