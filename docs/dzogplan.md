@@ -2490,8 +2490,13 @@ deferred visibility prepass + G-buffer + `shade_hit` path runs at **19.4–20.4 
 vs merged **29.4–30.0 ms** and differs from the merged frame in **0.18 %** of
 pixels. The base shade remains the blocker, and inside it the **16-light loop**:
 `count = 2` measures merged 25.06 and deferred **15.25** (under the gate). A
-per-pixel source floor measured net zero, so the light set must be baked per
-support cell. The path is:
+per-pixel source floor measured net zero. A per-cell source-set bake was built
+(`light_mask_update`, one fetch per shaded pixel) and measured: **0.3 ms**, and
+the image regressed (22.7 % of pixels at the cell centre, 0.71 % with a 9-sample
+union) because the portal relation is a segment/portal crossing, not a per-point
+predicate. It was reverted. The loop's expensive work already runs only for the
+~4.5 lights that pass, so no exact per-cell relation reaches the magnitude cut's
+4.6 ms. The path is:
 
 1. **Measure and freeze.** One observed reference scene; a pass partition
    (primary, shadow, GI, scatter, caustic, reflection, refraction, relief) with

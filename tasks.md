@@ -136,6 +136,21 @@ partition is measured.
    **per-medium (one bit each)**, so it cannot prune surface lights without
    darkening; it is not the relation. Landed: an exact spot-cone early-out
    (direct and fill both carry the spot), image unchanged (**0.182 %**).
+   **Per-cell source-set bake — built, measured, reverted.** `light_mask_update`
+   (4×4×4 over the GI grid) baked a 32-bit source mask per support cell from the
+   same portal + cone law into a storage buffer, read once per shaded pixel in
+   the shadow-selection, caustic and main loops. Three runs each: merged
+   **28.99** with the mask vs **29.33** without (**0.3 ms**, not the 4.6 ms the
+   2-light diagnostic suggested). The image moved on **22.7 %** of pixels at the
+   cell centre and **0.71 %** (max 40) with a 9-sample corner union: the portal
+   relation is a **segment/portal crossing**, not a per-point predicate, so no
+   finite per-cell sample set is a superset. Reverted — a regression for 0.3 ms
+   is not a trade. The bake cannot pay because the per-pixel `portal_visible`
+   test is cheap and the expensive per-light work already runs only for the
+   **~4.5 lights that pass** (measured: 1 light 11 %, 2 lights 19 %, 3 lights
+   13 %, 4 lights 10 %, 5–6 lights 19 %, ≥7 lights 29 %). The 4.6 ms belongs to
+   the **magnitude** cut to 2 lights. Also negative: disabling the glass
+   secondary fog marches is **≤0.8 ms**, inside noise.
 10. **Sustained fire — open.** Per-piece validity, stable slots and the
    content-addressed generation landed. Gate: 1080p over 1/2/4/8 shots with no
    monotonic p95 growth and **≤16.7 ms** without resolution downscaling.
