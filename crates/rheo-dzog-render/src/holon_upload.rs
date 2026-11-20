@@ -81,6 +81,11 @@ pub struct HolonTable {
     pub region_count: u32,
     pub plane_count: u32,
     pub used_bytes: u64,
+    /// The CPU-side pack is retained so the one complex also projects into the
+    /// coarse GI support. It is not a second upload path.
+    pub pack: Option<rheo_dzog::holon::HolonPack>,
+    /// Bumped on every upload; the resolve pass uses it to dirty the GI bricks.
+    pub generation: u64,
 }
 
 impl HolonTable {
@@ -131,6 +136,8 @@ impl HolonTable {
             region_count: 0,
             plane_count: 0,
             used_bytes: 0,
+            pack: None,
+            generation: 0,
         }
     }
 
@@ -183,6 +190,8 @@ impl HolonTable {
         queue.write_buffer(&self.params, 0, &params);
         self.region_count = pack.region_count;
         self.plane_count = pack.plane_count;
+        self.pack = Some(pack.clone());
+        self.generation = self.generation.wrapping_add(1);
         self.used_bytes = pack.cells.len() as u64
             + pack.headers.len() as u64
             + pack.planes.len() as u64

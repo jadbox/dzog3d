@@ -87,21 +87,41 @@ beat the simpler implementation on a measured metric.
    1682 px (peak 104)**, **restored patch 28 px**. Images
    `out/demo3d_holon_{ref,wall,cut}.png`.
    **Synthetic behind-wall receiver (landed):** `demo3d --thin-wall` builds a
-   4×4 m room with a Lambertian floor and a lamp at y=2.8; a 0.1 m slab at
-   y=1.5 spans the full cross-section. The camera stays below the wall, so the
-   wall is out of frame and the only visible difference is the floor receiver.
-   The base layer alone is compared (`field_gain 0`, no GI, no metal
-   reflection): **341 432 receiver px**, mean open **187.72**, observed BVH
-   **5.22**, holon **5.22**; **leak peak 0 LSB, mean 0.000, 0 px above 1 LSB**.
+   4×4 m room with the full Lambertian floor as the receiver and a lamp at
+   y=2.8; a 0.1 m slab at y=1.5 spans the full cross-section. The camera stays
+   below the wall, so the wall is out of frame and the only visible difference
+   is the floor receiver; the whole room floor is the receiver (no raised patch
+   or second surface). The base layer alone is compared (`field_gain 0`, no GI,
+   no metal reflection): **341 432 receiver px**, mean open **222.51**, observed
+   BVH **11.00**, holon **11.00**; **leak peak 0 LSB, mean 0.000, 0 px above
+   1 LSB**.
    Cutting all 1600 wall cells and rendering exactly one submitted frame:
    **341 432/341 432 px change, peak 223**; the frame converges to the open
    image with **peak 0**. Images
    `out/demo3d_thinwall_{open,obs,holon,cut_first,cut,leak}.png`; the leak
    heatmap is uniformly black.
-   **Still open:** the one-pass support/aperture sync across shadows/GI/apertures
-   (the dirty-brick mip is 0.546 ms, but the cut is applied through the holon
-   table, not yet through the observed support), the `--wall`/`--support`/
-   `--debris` re-run, and V2.2's corner plane set.
+   **Support/aperture modes (landed):** `--wall` opens the brick wall on the
+   first cannonball and lets the second pass (`apertures 9`, `portals 3`, A/B
+   mean |d| **7.969** over 921 600 px). `--support` keeps one observed component
+   before the cut, severs it into **2** components, releases **1** inferred
+   component (480 samples) while the anchored bottom stays observed with
+   kappa 1, and collapses 2.41 m; render **10.09 → 8.30 ms**. `--debris` cuts
+   546+192 samples, releases 4+8, settles and promotes 8 pieces with **0**
+   dynamic left, image diff 511 475 px, p95 **8.64 ms**. All three gates true.
+   **GI support projection (landed):** `HolonPack::project_support` maps every
+   boundary region's fine cell into the coarse GI grid (`1` free, `0` closed,
+   `2` transmissive; aperture is the minimum plane transmission). A unit test
+   covers an opaque layer (64 cells) and a 0.4 glass region. `RoomRenderer`
+   keeps the scene's base support and, on `upload_holons`, reprojects it and
+   rewrites `gi_support_mask`/`gi_aperture` immediately; a holon generation
+   change dirties every GI brick once. In `--thin-wall` the wall projects **616**
+   coarse cells and the cut returns to **0**. With GI on (`--thin-wall-gi`) the
+   holon wall matches the observed-BVH wall exactly (leak peak **0**), so the
+   support, not only the direct ray, sees the wall.
+   **Still open:** the GI field's temporal convergence after the cut (after 32
+   frames the receiver mean is **234.73** vs open **234.03**, peak 5; the direct
+   cut is already one frame), replacing the scene-built base support with a pure
+   complex projection, and V2.2's corner plane set.
 
 3. **V2.2 — Coarse plane set, corners, and contact AO — open.**
    **Requires:** at levels ≥1 store a dominant plane **plus a 2–4 plane set**
@@ -177,16 +197,25 @@ beat the simpler implementation on a measured metric.
   needs 17 sampled textures; the default exposes 16), the product constructor
   is `new_sparse`, a headless QA/record path exists, and the score flash no
   longer rebuilds the static complex (the flash chart is dynamic).
-- **tests:** `rheo-dzog` **279**; `rheo-dzog-render` **176** (the last suite is
+- **tests:** `rheo-dzog` **280**; `rheo-dzog-render` **176** (the last suite is
   slow only on a cold driver cache).
-- **breakout re-check:** 120 headless frames p95 **4.56 ms**; the 300-frame
-  checkpoint remains score 1 / 49 bricks / p95 4.18.
+- **breakout re-check:** 300 headless frames p95 **5.55 ms** (the earlier
+  7.31 ms run overlapped the MP4 encode); score 1 / 49 bricks.
 - **holon gate:** wall 1688 px, one-frame cut 1682 px, restored patch 28; images
   `out/demo3d_holon_{ref,wall,cut}.png`.
 - **synthetic thin wall:** 0 LSB leak over 341 432 receiver px; one-frame cut
-  restores all 341 432 px, converged peak 0; images
-  `out/demo3d_thinwall_{open,obs,holon,cut_first,cut,leak}.png`.
-- **stress with the DDA bound:** worst **15.60 ms**, no growth.
+  restores all 341 432 px, converged peak 0; support projection **616 → 0**
+  cells; GI-on holon/observed leak 0; images
+  `out/demo3d_thinwall_{open,obs,holon,cut_first,cut,leak}.png` and
+  `..._gi.png`; MP4s `out/307_demo3d_thinwall_gate.mp4` and
+  `out/308_demo3d_thinwall_gi_support.mp4` (240 frames, 10 s each, AV1 Main
+  yuv420p + AAC).
+- **gate modes:** `--wall` A/B mean 7.969, 9 apertures/3 portals; `--support`
+  cut 2 components, 1 inferred release, collapse 2.41 m, 10.09→8.30 ms;
+  `--debris` 4+8 releases, 8 promoted, 0 dynamic, 8.64 ms. All pass.
+- **fixture/bot/breakout:** parity 0 px, prov mismatch 0, 300 frames score 1
+  p95 5.55 ms.
+- **stress with the DDA bound:** worst **16.12 ms**, no growth.
 - **Known:** the headless breakout has no Bevy HUD overlay; the MP4 is the field
   render, not the window chrome.
 

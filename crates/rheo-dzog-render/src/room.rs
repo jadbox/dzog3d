@@ -3589,6 +3589,13 @@ pub struct RoomRenderer {
     shadow_dispatched: u64,
     /// The v2 sparse Field–Region Complex, when a caller uploads one.
     holons: HolonTable,
+    /// The scene's coarse support before the holon projection. A holon upload
+    /// reprojects this base; it never accumulates a second support.
+    base_support: Vec<u8>,
+    base_aperture: Vec<f32>,
+    base_room: ([f32; 3], [f32; 3]),
+    holon_support_cells: usize,
+    holon_generation_seen: u64,
     capsules_uploaded_count: usize,
     capsule_uploads: u64,
     camera: wgpu::Buffer,
@@ -6714,6 +6721,11 @@ impl RoomRenderer {
             shadow_hash: 0,
             shadow_dispatched: 0,
             holons,
+            base_support: Vec::new(),
+            base_aperture: Vec::new(),
+            base_room: ([0.0; 3], [0.0; 3]),
+            holon_support_cells: 0,
+            holon_generation_seen: 0,
             capsules_uploaded_count: 0,
             capsule_uploads: 0,
             camera,
@@ -7349,6 +7361,84 @@ impl RoomRenderer {
         // The packed map is written once after slots are assigned; this keeps
         // the tile relation for the packer.
         self.material_tile_base = map;
+    }
+
+    /// Upload the GI support mask and aperture as one relation. The scene's
+    /// coarse support and the holon projection share this one path; a cut is a
+    /// single rewrite of the same two textures, never a per-object sync.
+    fn upload_gi_support(
+        &mut self,
+        queue: &wgpu::Queue,
+        support_bytes: &[u8],
+        support_aperture: &[f32],
+    ) {
+        let mut support_hash = 1469598103934665603u64;
+        for value in support_bytes {
+            support_hash ^= u64::from(*value);
+            support_hash = support_hash.wrapping_mul(1099511628211);
+        }
+        let aperture: Vec<f32> = if support_aperture.len() == support_bytes.len() {
+            support_aperture.to_vec()
+        } else {
+            support_bytes
+                .iter()
+                .map(|value| if *value == 0 { 0.0 } else { 1.0 })
+                .collect()
+        };
+        for value in &aperture {
+            hash_f32(&mut support_hash, *value);
+        }
+        for value in self.gi_dims {
+            support_hash ^= value as u64;
+            support_hash = support_hash.wrapping_mul(1099511628211);
+        }
+        if support_hash == self.support_mask_hash {
+            return;
+        }
+        let support_mask = build_gi_support_mask(support_bytes, self.gi_dims);
+        let mask_bytes: Vec<u8> = support_mask
+            .iter()
+            .flat_map(|value| value.to_le_bytes())
+            .collect();
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.gi_support_mask,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &mask_bytes,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(self.gi_dims[0] as u32 * 4),
+                rows_per_image: Some(self.gi_dims[1] as u32),
+            },
+            wgpu::Extent3d {
+                width: self.gi_dims[0] as u32,
+                height: self.gi_dims[1] as u32,
+                depth_or_array_layers: self.gi_dims[2] as u32,
+            },
+        );
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.gi_aperture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            bytemuck::cast_slice(&aperture),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(self.gi_dims[0] as u32 * 4),
+                rows_per_image: Some(self.gi_dims[1] as u32),
+            },
+            wgpu::Extent3d {
+                width: self.gi_dims[0] as u32,
+                height: self.gi_dims[1] as u32,
+                depth_or_array_layers: self.gi_dims[2] as u32,
+            },
+        );
+        self.support_mask_hash = support_hash;
     }
 
     pub fn update_with_frame(
@@ -8034,7 +8124,8 @@ impl RoomRenderer {
                 self.gi_dims,
             );
         }
-        let (support_bytes, support_counts, support_aperture) = if let Some(frame) = frame {
+        let (mut support_bytes, support_counts, mut support_aperture) = if let Some(frame) = frame
+        {
             (
                 frame.support.clone(),
                 frame.support_counts,
@@ -8055,7 +8146,28 @@ impl RoomRenderer {
             });
             (cells, counts, aperture)
         };
-        self.gi_support_counts = support_counts;
+        // An observed frame carries no aperture plane; its binary support is
+        // the whole record. Normalize once so the projection has both faces.
+        if support_aperture.len() != support_bytes.len() {
+            support_aperture = support_bytes
+                .iter()
+                .map(|value| if *value == 0 { 0.0 } else { 1.0 })
+                .collect();
+        }
+        // The coarse support is a projection of the one complex. Keep the
+        // scene's base so an upload can reproject without rebuilding it.
+        self.base_support = support_bytes.clone();
+        self.base_aperture = support_aperture.clone();
+        self.base_room = (scene.room_min, scene.room_max);
+        if let Some(pack) = self.holons.pack.as_ref() {
+            self.holon_support_cells = pack.project_support(
+                self.gi_dims,
+                scene.room_min,
+                scene.room_max,
+                &mut support_bytes,
+                &mut support_aperture,
+            )?;
+        }
         self.gi_support_counts = support_counts;
         let (brick_table, brick_stats) = if let Some(frame) = frame {
             (frame.active.bricks.clone(), frame.brick_stats)
@@ -8173,74 +8285,7 @@ impl RoomRenderer {
             active.resize(MAX_GI_BRICKS * 16, 0);
             queue.write_buffer(&self.gi_active, 0, &active);
         }
-        let mut support_hash = 1469598103934665603u64;
-        for value in &support_bytes {
-            support_hash ^= u64::from(*value);
-            support_hash = support_hash.wrapping_mul(1099511628211);
-        }
-        let aperture: Vec<f32> = if support_aperture.len() == support_bytes.len() {
-            support_aperture.clone()
-        } else {
-            // An observed frame carries no aperture plane; its binary support
-            // is still the whole record.
-            support_bytes
-                .iter()
-                .map(|value| if *value == 0 { 0.0 } else { 1.0 })
-                .collect()
-        };
-        for value in &aperture {
-            hash_f32(&mut support_hash, *value);
-        }
-        for value in self.gi_dims {
-            support_hash ^= value as u64;
-            support_hash = support_hash.wrapping_mul(1099511628211);
-        }
-        if support_hash != self.support_mask_hash {
-            let support_mask = build_gi_support_mask(&support_bytes, self.gi_dims);
-            let mask_bytes: Vec<u8> = support_mask
-                .iter()
-                .flat_map(|value| value.to_le_bytes())
-                .collect();
-            queue.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture: &self.gi_support_mask,
-                    mip_level: 0,
-                    origin: wgpu::Origin3d::ZERO,
-                    aspect: wgpu::TextureAspect::All,
-                },
-                &mask_bytes,
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(self.gi_dims[0] as u32 * 4),
-                    rows_per_image: Some(self.gi_dims[1] as u32),
-                },
-                wgpu::Extent3d {
-                    width: self.gi_dims[0] as u32,
-                    height: self.gi_dims[1] as u32,
-                    depth_or_array_layers: self.gi_dims[2] as u32,
-                },
-            );
-            queue.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture: &self.gi_aperture,
-                    mip_level: 0,
-                    origin: wgpu::Origin3d::ZERO,
-                    aspect: wgpu::TextureAspect::All,
-                },
-                bytemuck::cast_slice(&aperture),
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(self.gi_dims[0] as u32 * 4),
-                    rows_per_image: Some(self.gi_dims[1] as u32),
-                },
-                wgpu::Extent3d {
-                    width: self.gi_dims[0] as u32,
-                    height: self.gi_dims[1] as u32,
-                    depth_or_array_layers: self.gi_dims[2] as u32,
-                },
-            );
-            self.support_mask_hash = support_hash;
-        }
+        self.upload_gi_support(queue, &support_bytes, &support_aperture);
         // The support texture is a static relation of the room and the portal
         // state; rebuild and upload only when that relation changes.
         let mut support_upload_hash = 1469598103934665603u64;
@@ -9458,6 +9503,31 @@ impl RoomRenderer {
         pack: &rheo_dzog::holon::HolonPack,
     ) -> Result<(u32, u32), String> {
         self.holons.upload(queue, pack)?;
+        // The coarse GI support is a projection of the same complex. Applying
+        // it here means the next submitted frame already reads the cut; there
+        // is no separate support/shadow/aperture sync.
+        if !self.base_support.is_empty() {
+            let support_pack = self.holons.pack.clone();
+            if let Some(pack) = support_pack {
+                let mut support = self.base_support.clone();
+                let mut aperture = self.base_aperture.clone();
+                if aperture.len() != support.len() {
+                    aperture = support
+                        .iter()
+                        .map(|value| if *value == 0 { 0.0 } else { 1.0 })
+                        .collect();
+                }
+                let (min, max) = self.base_room;
+                self.holon_support_cells = pack.project_support(
+                    self.gi_dims,
+                    min,
+                    max,
+                    &mut support,
+                    &mut aperture,
+                )?;
+                self.upload_gi_support(queue, &support, &aperture);
+            }
+        }
         Ok(self.holons.counts())
     }
 
@@ -9467,6 +9537,15 @@ impl RoomRenderer {
 
     pub fn holon_bytes(&self) -> u64 {
         self.holons.bytes()
+    }
+
+    /// Coarse GI support cells written by the last holon projection.
+    pub fn holon_support_cells(&self) -> usize {
+        self.holon_support_cells
+    }
+
+    pub fn holon_generation(&self) -> u64 {
+        self.holons.generation
     }
 
     pub fn set_debug_gbuffer(&mut self, debug: bool) {
@@ -10365,9 +10444,20 @@ impl RoomRenderer {
         // A moving emitter is scoped to its influence radius below. Only a
         // changed light count is a structural GI change that dirties all bricks.
         let light_count_changed = self.gi_last_lights.len() != scene.lights.len();
+        // A holon upload reprojects the coarse support; every brick reads the
+        // one relation, so this is a single dirty generation, not a second
+        // shadow/GI/aperture sync.
+        let holon_changed = self.holons.generation != self.holon_generation_seen;
+        if holon_changed {
+            self.holon_generation_seen = self.holons.generation;
+        }
         let mut dirty = vec![0u32; MAX_GI_BRICKS];
         if self.gi_sparse {
-            if !self.gi_initialized || table_len != self.gi_last_bricks || light_count_changed {
+            if !self.gi_initialized
+                || table_len != self.gi_last_bricks
+                || light_count_changed
+                || holon_changed
+            {
                 for value in dirty.iter_mut().take(table_len) {
                     *value = 1;
                 }

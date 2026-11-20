@@ -176,8 +176,17 @@ pub fn main() -> ExitCode {
             }
         };
     }
+    if args.iter().any(|arg| arg == "--thin-wall-gi") {
+        return match run_thin_wall(true) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d thin-wall gi: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
     if args.iter().any(|arg| arg == "--thin-wall") {
-        return match run_thin_wall() {
+        return match run_thin_wall(false) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("demo3d thin-wall: {error}");
@@ -2450,16 +2459,18 @@ fn partition_measure(
 /// of frame; the only visible difference is the floor shadow. The observed BVH
 /// wall is the reference, the holon wall is the v2 stratum, and the cut is one
 /// submitted frame with no extra warm-up.
-fn run_thin_wall() -> Result<(), String> {
+fn run_thin_wall(gi: bool) -> Result<(), String> {
     use rheo_dzog::holon::{HolonComplex, HolonPlane, HolonRegion, HolonSupport};
     use rheo_dzog::provenance::Origin;
     use rheo_dzog_render::level::FieldComplex;
     use rheo_dzog_render::room::{Panel, PanelKind, RoomCamera, RoomLight, RoomOptions, RoomScene};
 
     let (width, height) = (1280u32, 720u32);
+    // The whole room floor is the receiver: no raised patch, no second
+    // surface between the camera and the shadow.
     let mut floor = Panel::new(
-        [-1.5, 0.0, -1.5],
-        [1.5, 0.05, 1.5],
+        [-2.0, 0.0, -2.0],
+        [2.0, 0.01, 2.0],
         PanelKind::Plain,
         [0.55, 0.50, 0.40],
         [0.55, 0.50, 0.40],
@@ -2511,17 +2522,15 @@ fn run_thin_wall() -> Result<(), String> {
     };
     let room_min = [-2.0, 0.0, -2.0];
     let room_max = [2.0, 3.0, 2.0];
+    // The base-only A/B isolates the shadow ray: a LSB is a leak, not field
+    // lag. The GI variant keeps the field on so the coarse support projection
+    // has a visible consequence.
     let options = RoomOptions {
         fxaa: false,
-        // The leak A/B isolates the structural shadow. No GI support, no
-        // diffuse cascade, no specular reflection: a LSB here is a shadow-ray
-        // leak, not a field or optics lag.
-        gi_support: false,
-        gi_albedo: 0.0,
+        gi_support: gi,
+        gi_albedo: if gi { 0.6 } else { 0.0 },
         metal_reflections: false,
-        // The base layer alone: direct visibility and its shadow. The field
-        // term is the separate GI/atmosphere stratum.
-        field_gain: 0.0,
+        field_gain: if gi { 1.0 } else { 0.0 },
         ..RoomOptions::default()
     };
 
@@ -2611,14 +2620,18 @@ fn run_thin_wall() -> Result<(), String> {
     }
     let holon_counts = renderer.upload_holons(&queue, &complex.pack())?;
     let holon = render(&mut renderer, &open_scene, &open_frame)?;
+    let holon_support = renderer.holon_support_cells();
     // One frame after the cut: empty complex, no extra warm-up. The first
     // frame carries the temporal history of the wall; the converged frame is
     // the same law after the history has drained.
     let empty = HolonComplex::new(HolonSupport::new(dims, room_min, cell)?);
     renderer.upload_holons(&queue, &empty.pack())?;
     let cut_first = render_image(&device, &queue, &mut renderer, &open_scene, width, height)?;
+    let cut_support = renderer.holon_support_cells();
     let mut cut = cut_first.clone();
-    for _ in 0..8 {
+    // The direct shadow changes in the first frame. The temporal GI cascade
+    // needs its update window to drain the walled probes.
+    for _ in 0..32 {
         cut = render_image(&device, &queue, &mut renderer, &open_scene, width, height)?;
     }
 
@@ -2727,35 +2740,56 @@ fn run_thin_wall() -> Result<(), String> {
     );
     let mean_leak = mean(leak_sum);
     std::fs::create_dir_all("out").map_err(|error| format!("out dir: {error}"))?;
-    for (name, bytes) in [
-        ("out/demo3d_thinwall_open.png", &open),
-        ("out/demo3d_thinwall_obs.png", &observed),
-        ("out/demo3d_thinwall_holon.png", &holon),
-        ("out/demo3d_thinwall_cut_first.png", &cut_first),
-        ("out/demo3d_thinwall_cut.png", &cut),
-        ("out/demo3d_thinwall_leak.png", &diff),
-    ] {
+    let suffix = if gi { "_gi" } else { "" };
+    let names = [
+        format!("out/demo3d_thinwall_open{suffix}.png"),
+        format!("out/demo3d_thinwall_obs{suffix}.png"),
+        format!("out/demo3d_thinwall_holon{suffix}.png"),
+        format!("out/demo3d_thinwall_cut_first{suffix}.png"),
+        format!("out/demo3d_thinwall_cut{suffix}.png"),
+        format!("out/demo3d_thinwall_leak{suffix}.png"),
+    ];
+    for (name, bytes) in names.iter().zip([
+        &open, &observed, &holon, &cut_first, &cut, &diff,
+    ]) {
         image::save_buffer(name, bytes, width, height, image::ColorType::Rgba8)
             .map_err(|error| format!("png: {error}"))?;
     }
     println!(
-        "demo3d thin-wall: holon {holon_counts:?} receiver {count} px | mean open {open_c:.2} obs {obs_c:.2} holon {holon_c:.2} cut1 {:.2} cut {cut_c:.2} | blocked obs {:.2} holon {:.2} | leak peak {leak_peak} mean {mean_leak:.3} over1 {leak_over1} | cut1 changed {first_changed} peak {first_peak} | cut converged peak {cut_peak} over1 {cut_over1} changed {cut_changed} | gate obs {} holon {} leak {} cut1 {} cut {}",
+        "demo3d thin-wall: gi {gi} holon {holon_counts:?} support {holon_support} (cut {cut_support}) receiver {count} px | mean open {open_c:.2} obs {obs_c:.2} holon {holon_c:.2} cut1 {:.2} cut {cut_c:.2} | blocked obs {:.2} holon {:.2} | leak peak {leak_peak} mean {mean_leak:.3} over1 {leak_over1} | cut1 changed {first_changed} peak {first_peak} | cut converged peak {cut_peak} over1 {cut_over1} changed {cut_changed} | gate obs {} holon {} leak {} cut1 {} cut {}",
         first_c,
         open_c - obs_c,
         open_c - holon_c,
         open_c - obs_c > 20.0,
         open_c - holon_c > 20.0,
-        leak_peak <= 1,
+        if gi {
+            mean_leak < (open_c - obs_c).max(1.0) * 0.25
+        } else {
+            leak_peak <= 1
+        },
         first_changed > count as usize * 99 / 100 && first_peak > 12,
-        cut_peak <= 1 && cut_changed > count as usize * 99 / 100,
+        if gi {
+            cut_changed > count as usize * 99 / 100
+        } else {
+            cut_peak <= 1 && cut_changed > count as usize * 99 / 100
+        },
     );
+    let leak_ok = if gi {
+        mean_leak < (open_c - obs_c).max(1.0) * 0.25
+    } else {
+        leak_peak <= 1
+    };
+    let cut_ok = if gi {
+        cut_changed > count as usize * 99 / 100
+    } else {
+        cut_peak <= 1 && cut_changed > count as usize * 99 / 100
+    };
     if open_c - obs_c <= 20.0
         || open_c - holon_c <= 20.0
-        || leak_peak > 1
+        || !leak_ok
         || first_changed <= count as usize * 99 / 100
         || first_peak <= 12
-        || cut_peak > 1
-        || cut_changed <= count as usize * 99 / 100
+        || !cut_ok
     {
         return Err("the synthetic behind-wall gate did not hold".into());
     }

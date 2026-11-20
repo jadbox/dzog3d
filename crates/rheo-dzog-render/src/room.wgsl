@@ -1908,9 +1908,13 @@ fn opaque_occlusion_dir(
         return 0.0;
     }
     // The one region complex's boundary transmission, read along the same ray.
-    let holon = holon_transmission(origin + dir * SHADOW_EPSILON, dir);
-    if (holon <= 0.0) {
-        return 0.0;
+    // With no complex uploaded the product path does not enter the DDA.
+    var holon = 1.0;
+    if (holon_params.dims_counts.w > 0u) {
+        holon = holon_transmission(origin + dir * SHADOW_EPSILON, dir);
+        if (holon <= 0.0) {
+            return 0.0;
+        }
     }
     // Structural shadows are their own stratum; the field above still answers
     // when the structural ray is off. The ray starts just off the surface and

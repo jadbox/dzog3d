@@ -396,6 +396,119 @@ impl HolonComplex {
     }
 }
 
+impl HolonPack {
+    /// Project every boundary region into a coarse support grid. The grid is
+    /// the complex at another resolution, not a second structure: a region's
+    /// distinction blocks the GI cells its fine cell overlaps. A transmissive
+    /// boundary writes the aperture fraction instead of a hard wall.
+    ///
+    /// `support`: 1 free, 0 closed boundary, 2 transmissive boundary.
+    /// `aperture`: 1 free, 0 wall, `(0, 1)` partial transmission.
+    /// Returns the number of cells touched, for evidence.
+    pub fn project_support(
+        &self,
+        dims: [usize; 3],
+        room_min: [f32; 3],
+        room_max: [f32; 3],
+        support: &mut [u8],
+        aperture: &mut [f32],
+    ) -> Result<usize, String> {
+        let cells = dims[0] * dims[1] * dims[2];
+        if dims.contains(&0) || support.len() != cells || aperture.len() != cells {
+            return Err("holon support projection grid is invalid".into());
+        }
+        if (0..3).any(|axis| !(room_max[axis] > room_min[axis])) {
+            return Err("holon support projection bounds are invalid".into());
+        }
+        let regions = self.region_count as usize;
+        if self.cells.len() < regions * HOLON_CELL_BYTES
+            || self.headers.len() < regions * HOLON_HEADER_BYTES
+        {
+            return Err("holon pack tables are shorter than the region count".into());
+        }
+        let u32_at = |bytes: &[u8], offset: usize| -> u32 {
+            u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
+        };
+        let f32_at = |bytes: &[u8], offset: usize| -> f32 {
+            f32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
+        };
+        let grid = [
+            (room_max[0] - room_min[0]) / dims[0] as f32,
+            (room_max[1] - room_min[1]) / dims[1] as f32,
+            (room_max[2] - room_min[2]) / dims[2] as f32,
+        ];
+        let fine = self.support_cell.max(1.0e-4);
+        let mut touched = 0usize;
+        for region in 0..regions {
+            let header = region * HOLON_HEADER_BYTES;
+            let plane_count = u32_at(&self.headers, header + 32) as usize;
+            if plane_count == 0 {
+                continue;
+            }
+            let plane_offset = u32_at(&self.headers, header + 52) as usize;
+            if self.planes.len() < (plane_offset + plane_count) * HOLON_PLANE_BYTES {
+                return Err("holon pack plane table is short".into());
+            }
+            // The strongest attenuation in the 2-4 plane set is the projection.
+            let mut transmission = 1.0f32;
+            for plane in 0..plane_count {
+                let offset = (plane_offset + plane) * HOLON_PLANE_BYTES;
+                transmission = transmission.min(f32_at(&self.planes, offset + 20));
+            }
+            if transmission >= 1.0 - 1.0e-6 {
+                continue;
+            }
+            let cell = region * HOLON_CELL_BYTES;
+            let mut low = [0usize; 3];
+            let mut high = [0usize; 3];
+            let mut inside = true;
+            for axis in 0..3 {
+                let index = i32::from_le_bytes(
+                    self.cells[cell + axis * 4..cell + axis * 4 + 4]
+                        .try_into()
+                        .unwrap(),
+                ) as f32;
+                let min = self.support_origin[axis] + index * fine;
+                let max = min + fine;
+                let lo = ((min - room_min[axis]) / grid[axis]).floor();
+                let hi = (((max - room_min[axis]) / grid[axis]).ceil() - 1.0).floor();
+                let lo = lo.max(0.0);
+                let hi = hi.min(dims[axis] as f32 - 1.0);
+                if hi < lo {
+                    inside = false;
+                    break;
+                }
+                low[axis] = lo as usize;
+                high[axis] = hi as usize;
+            }
+            if !inside {
+                continue;
+            }
+            for z in low[2]..=high[2] {
+                for y in low[1]..=high[1] {
+                    for x in low[0]..=high[0] {
+                        let index = (z * dims[1] + y) * dims[0] + x;
+                        if transmission <= 1.0e-4 {
+                            if support[index] != 0 {
+                                touched += 1;
+                            }
+                            support[index] = 0;
+                            aperture[index] = 0.0;
+                        } else if support[index] != 0 {
+                            if support[index] == 1 {
+                                touched += 1;
+                            }
+                            support[index] = 2;
+                            aperture[index] = aperture[index].min(transmission);
+                        }
+                    }
+                }
+            }
+        }
+        Ok(touched)
+    }
+}
+
 /// The conservative provenance join for a parent aggregate: an observed child
 /// keeps the parent observed; eviction is residency, not provenance.
 fn provenance_rank(origin: Origin) -> u8 {
@@ -646,6 +759,50 @@ mod tests {
         let region = HolonRegion::free_space(0, Origin::Observed);
         assert!(complex.insert([0, 0, 0], region).is_ok());
         assert!(complex.insert([0, 0, 1], region).is_err());
+    }
+
+    #[test]
+    fn a_packed_wall_projects_into_the_coarse_support() {
+        let support = HolonSupport::new([8, 8, 8], [0.0; 3], 0.5).expect("support");
+        let mut complex = HolonComplex::new(support);
+        let opaque = HolonPlane::new([0.0, 1.0, 0.0], 0.0, 1.0, 0.0).expect("opaque");
+        let region = HolonRegion::from_planes(&[opaque], 0, Origin::Observed).expect("region");
+        for x in 0..8 {
+            for z in 0..8 {
+                complex.insert([x, 3, z], region).expect("insert");
+            }
+        }
+        let pack = complex.pack();
+        let dims = [8, 8, 8];
+        let mut cells = vec![1u8; 512];
+        let mut aperture = vec![1.0f32; 512];
+        let touched = pack
+            .project_support(dims, [0.0; 3], [4.0; 3], &mut cells, &mut aperture)
+            .expect("project");
+        assert_eq!(touched, 64, "one GI layer of 8x8 cells");
+        for x in 0..8 {
+            for z in 0..8 {
+                let index = (z * 8 + 3) * 8 + x;
+                assert_eq!(cells[index], 0, "wall layer {x},{z}");
+                assert_eq!(aperture[index], 0.0);
+            }
+        }
+        assert_eq!(cells[0], 1, "open cell");
+        assert_eq!(aperture[0], 1.0);
+
+        // A transmissive boundary writes its fraction, not a wall.
+        let glass = HolonPlane::new([0.0, 1.0, 0.0], 0.0, 1.0, 0.4).expect("glass");
+        let glass_region =
+            HolonRegion::from_planes(&[glass], 0, Origin::Observed).expect("region");
+        complex.insert([0, 5, 0], glass_region).expect("insert");
+        let pack = complex.pack();
+        let mut cells = vec![1u8; 512];
+        let mut aperture = vec![1.0f32; 512];
+        pack.project_support(dims, [0.0; 3], [4.0; 3], &mut cells, &mut aperture)
+            .expect("project");
+        let index = (0 * 8 + 5) * 8 + 0;
+        assert_eq!(cells[index], 2);
+        assert!((aperture[index] - 0.4).abs() < 1.0e-6);
     }
 
     #[test]
