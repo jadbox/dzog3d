@@ -121,10 +121,21 @@ partition is measured.
    used their boundary normals, so the raster normal blended the wrong field.
    Using `corner0.xyz` (face normal only when `corner0.w == 0`) took the diff to
    **0.18 %** (mean 0.12), the ball box to **0.65 %** and the mirror ball to
-   **0.00 %**. Deferred **20–22 ms** vs merged **30 ms**. Residual: a thin apex
-   sliver where a synthetic-material surface shades differently (**3.58 %** of
-   the strut box). Fixture parity **0 px**, `--bot` **prov mismatch 0**.
-   Gate: image parity + combined **≤16.7**; no regression.
+   **0.00 %**. Deferred **19.4–20.4 ms** vs merged **29.4–30.0 ms**. Residual: a
+   thin apex sliver where a synthetic-material surface shades differently
+   (**3.58 %** of the strut box). Fixture parity **0 px**, `--bot`
+   **prov mismatch 0**. Gate: image parity + combined **≤16.7**; no regression.
+   **Base-shade attack (measured).** The partition deltas are mostly compute
+   passes, not fragment terms: disabling `capsule_shadow` is **0 ms**, and
+   `SCATTER_STEPS` 24→12 is **0 ms**. The fragment cost is the **16-light loop**:
+   forcing `count = 2` gives merged **25.06 ms**, base-shade **13.15 ms** and
+   deferred **15.25 ms — under the gate**. A per-pixel source floor
+   (`strongest × 1e-3`, direct and fill both counted) measured **net 0**: the
+   pre-pass costs what it saves at 16 lights, so the set must be **baked per
+   support cell**, not derived per pixel. The chart `sources` mask is
+   **per-medium (one bit each)**, so it cannot prune surface lights without
+   darkening; it is not the relation. Landed: an exact spot-cone early-out
+   (direct and fill both carry the spot), image unchanged (**0.182 %**).
 10. **Sustained fire — open.** Per-piece validity, stable slots and the
    content-addressed generation landed. Gate: 1080p over 1/2/4/8 shots with no
    monotonic p95 growth and **≤16.7 ms** without resolution downscaling.

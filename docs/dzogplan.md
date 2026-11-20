@@ -2486,9 +2486,12 @@ and the room baseline **35.27 ms**. E2's scatter field shadow cuts the shadow
 delta **11.2–11.5 → 6.35 ms**; E1.2 cuts glass **6.83 → 1.15 ms**. The exact
 direct 4 ms gate is open. `demo3d --e1` reads trace **8.29 ms**, base-shade
 **17.65 ms**, glass **1.15 ms**, field **4.05 ms**. The E1.4 raster probe is **0.31–0.49 ms** for the static observed section; the
-deferred visibility prepass + G-buffer + `shade_hit` path runs at **20–22 ms**
-vs merged **30 ms** and differs from the merged frame in **0.18 %** of pixels.
-The base shade remains the blocker; the path is:
+deferred visibility prepass + G-buffer + `shade_hit` path runs at **19.4–20.4 ms**
+vs merged **29.4–30.0 ms** and differs from the merged frame in **0.18 %** of
+pixels. The base shade remains the blocker, and inside it the **16-light loop**:
+`count = 2` measures merged 25.06 and deferred **15.25** (under the gate). A
+per-pixel source floor measured net zero, so the light set must be baked per
+support cell. The path is:
 
 1. **Measure and freeze.** One observed reference scene; a pass partition
    (primary, shadow, GI, scatter, caustic, reflection, refraction, relief) with

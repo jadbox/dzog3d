@@ -2128,6 +2128,12 @@ fn shade(
         let l = offset * inverseSqrt(d2);
         let ndotl = max(dot(n, l), 0.0);
         let spot = spot_factor(light_i, p);
+        // Both the direct and the fill term carry the spot relation, so a zero
+        // cone is exactly zero light: skip the shadow ray, the transmission
+        // chord and the caustic lens for it.
+        if (spot <= 0.0) {
+            continue;
+        }
         var light_color = light_i.color.rgb;
         if (i != shadow0) {
             light_color *= glass_transmission(p, light_i.position.xyz);
