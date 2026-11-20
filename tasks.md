@@ -65,15 +65,14 @@ partition is measured.
    fixture p95 **12.02/10.64**, parity 0. The **≤4 ms gate is open**; the
    remaining 6.35 ms is the exact direct ray, and the support-grid skip is not
    yet measured.
-4. **E1 — deferred visibility + field resolve — open.** E1.4's raster probe is
-   **0.31–0.49 ms** for the full-res static observed section (trace
-   **7.94–9.45 ms**); the primary replacement is viable. The base shade
-   **16.94–17.40 ms** is now the top blocker: even a free trace leaves
-   ~**22 ms**. The base shade is surface **~10.15**, shadow **5.89**, glass
-   **1.15–2.09**. The combined E1+E2 native 1080p p95 is **29.78–31.29 ms**,
-   still over **≤16.7 ms**. Gate: combined **≤16.7 ms**; `prov mismatch 0`;
-   fixture parity; the raster/trace/base-shade split is reported. Report
-   `out/demo3d_e1.txt`.
+4. **E1 — deferred visibility + field resolve — open (G-buffer wired, image
+   incomplete).** The G-buffer raster + `fs_deferred` → `shade_hit` path runs at
+   **20.61 ms** vs merged **30.05 ms**; the 9.4 ms win is real. But the deferred
+   image covers only static observed triangles and the material decode loses the
+   glass ball/tripod and banner patterns. The product stays merged. Fixture
+   parity 0, `prov mismatch 0`. The merged combined p95 is **30.05 ms**, still
+   over **≤16.7 ms**; the deferred 20.61 is not accepted until image parity.
+   Report `out/demo3d_e1.txt` + `out/demo3d_e1_deferred.png`.
 5. **E1.1 — base-shade partition — landed (before E1.2).** Base-shade
    **20.64 ms** = observed-glass **6.83 ms** (top) + direct shadow **6.35 ms**
    + surface remainder **~7.46 ms**. The partition's no-glass row read
@@ -102,16 +101,16 @@ partition is measured.
    G-buffer/deferred shading and excludes dynamic sections. A free trace would
    leave ~**22 ms** because the base shade is **16.94–17.40 ms**; the base shade
    is the blocker. Report `out/demo3d_e1.txt`.
-9. **E1.5 — deferred base shading / surface target — open (shade split
-   landed).** The merged fragment is split into
-   `shade_hit(ro, dir, hit)`; the `fs` entry traces and calls it. This is the
-   enabling half of the deferred path: fixture **parity 0 px**, `--bot`
-   **prov mismatch 0**, `--look` relief **227,262 px**, caustic **5,654 px**;
-   `--e1` merged **29.56 ms**, base **26.23 ms**, trace **7.91 ms**, raster
-   **0.38 ms**, base-shade **18.32 ms**, glass **1.71 ms**. The G-buffer raster
-   + deferred `shade_hit` pass is **not wired**; the base shade remains
-   **18.32 ms**, so the combined gate is still open. Gate: combined **≤16.7**;
-   no image regression; p95.
+9. **E1.5 — deferred G-buffer / surface target — open (wired, image
+   incomplete).** The 16-sampled-texture limit forced one packed 64-byte/pixel
+   storage G-buffer (not six textures). `vs_observed_gbuffer` + `fs_gbuffer` +
+   `fs_deferred` → `shade_hit` are wired. Deferred p95 **20.61 ms** vs merged
+   **30.05 ms**; the 9.4 ms win is real, but the deferred image is incomplete:
+   static observed only, and the material decode loses the glass ball/tripod
+   and banner patterns. The product stays merged; fixture parity **0 px**,
+   `--bot` **prov mismatch 0**. Next: implicit sphere/panel/capsule coverage +
+   material decode, then image parity. Gate: image parity + combined **≤16.7**;
+   no regression.
 10. **Sustained fire — open.** Per-piece validity, stable slots and the
    content-addressed generation landed. Gate: 1080p over 1/2/4/8 shots with no
    monotonic p95 growth and **≤16.7 ms** without resolution downscaling.

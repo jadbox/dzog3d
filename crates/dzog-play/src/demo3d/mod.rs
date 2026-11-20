@@ -1894,6 +1894,7 @@ fn run_e1() -> Result<(), String> {
         height,
         false,
         false,
+        false,
     )?;
     let base = partition_measure(
         &device,
@@ -1904,6 +1905,7 @@ fn run_e1() -> Result<(), String> {
         width,
         height,
         true,
+        false,
         false,
     )?;
     let trace = partition_measure(
@@ -1916,6 +1918,7 @@ fn run_e1() -> Result<(), String> {
         height,
         false,
         true,
+        false,
     )?;
     let mut no_glass = room.clone();
     no_glass.options.observed_glass = false;
@@ -1929,6 +1932,7 @@ fn run_e1() -> Result<(), String> {
         height,
         true,
         false,
+        false,
     )?;
     let mut raster_renderer = new_renderer(
         &device,
@@ -1940,6 +1944,18 @@ fn run_e1() -> Result<(), String> {
     )?;
     raster_renderer.update_with_frame(&queue, &room, &frame.field)?;
     let raster = raster_renderer.raster_probe(&device, &queue, width, height)?;
+    let deferred = partition_measure(
+        &device,
+        &queue,
+        &room,
+        &frame.field,
+        optics_dims,
+        width,
+        height,
+        false,
+        false,
+        true,
+    )?;
 
     // Save the base/visibility image once for inspection; it is not a product
     // frame (no field resolve), only the split diagnostic.
@@ -1980,6 +1996,42 @@ fn run_e1() -> Result<(), String> {
     )
     .map_err(|error| format!("base png: {error}"))?;
 
+    let mut deferred_renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        optics_dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    deferred_renderer.set_deferred(true);
+    deferred_renderer.update_with_frame(&queue, &room, &frame.field)?;
+    for _ in 0..10 {
+        render_image(
+            &device,
+            &queue,
+            &mut deferred_renderer,
+            &room,
+            width,
+            height,
+        )?;
+    }
+    let deferred_rgba = render_image(
+        &device,
+        &queue,
+        &mut deferred_renderer,
+        &room,
+        width,
+        height,
+    )?;
+    image::save_buffer(
+        "out/demo3d_e1_deferred.png",
+        &deferred_rgba,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("deferred png: {error}"))?;
     let split = merged - base;
     let base_shade = base - trace;
     let glass = base - glass_base;
@@ -1987,12 +2039,12 @@ fn run_e1() -> Result<(), String> {
     std::fs::write(
         "out/demo3d_e1.txt",
         format!(
-            "width={width}\nheight={height}\nmerged_p95_ms={merged:.4}\nbase_p95_ms={base:.4}\ntrace_p95_ms={trace:.4}\nraster_p95_ms={raster:.4}\nsplit_ms={split:.4}\nbase_shade_ms={base_shade:.4}\nglass_ms={glass:.4}\nnote=trace-only is primary observed trace plus the same compute; raster is a full-res static observed color/depth pass with 1-pixel readback; base_shade is base minus trace; glass_ms is base minus base with observed_glass off; deferred field resolve open; combined E1+E2 gate open\n"
+            "width={width}\nheight={height}\nmerged_p95_ms={merged:.4}\nbase_p95_ms={base:.4}\ntrace_p95_ms={trace:.4}\nraster_p95_ms={raster:.4}\ndeferred_p95_ms={deferred:.4}\nsplit_ms={split:.4}\nbase_shade_ms={base_shade:.4}\nglass_ms={glass:.4}\nnote=trace-only is primary observed trace plus the same compute; raster is a full-res static observed color/depth pass with 1-pixel readback; deferred is the G-buffer raster + fs_deferred shade_hit pass (static observed only); base_shade is base minus trace; glass_ms is base minus base with observed_glass off; combined E1+E2 gate open\n"
         ),
     )
     .map_err(|error| format!("e1 report: {error}"))?;
     println!(
-        "demo3d e1: {width}x{height} merged {merged:.2} ms base {base:.2} ms trace {trace:.2} ms raster {raster:.2} ms split {split:.2} ms base-shade {base_shade:.2} ms glass {glass:.2} ms; deferred field resolve open; png out/demo3d_e1_base.png report out/demo3d_e1.txt"
+        "demo3d e1: {width}x{height} merged {merged:.2} ms base {base:.2} ms trace {trace:.2} ms raster {raster:.2} ms deferred {deferred:.2} ms split {split:.2} ms base-shade {base_shade:.2} ms glass {glass:.2} ms; png out/demo3d_e1_base.png + out/demo3d_e1_deferred.png report out/demo3d_e1.txt"
     );
     Ok(())
 }
@@ -2031,6 +2083,7 @@ fn run_partition() -> Result<(), String> {
         optics_dims,
         width,
         height,
+        false,
         false,
         false,
     )?;
@@ -2081,6 +2134,7 @@ fn run_partition() -> Result<(), String> {
             optics_dims,
             width,
             height,
+            false,
             false,
             false,
         )?;
@@ -2163,6 +2217,7 @@ fn partition_measure(
     height: u32,
     base_only: bool,
     trace_only: bool,
+    deferred: bool,
 ) -> Result<f64, String> {
     let mut renderer = new_renderer(
         device,
@@ -2174,6 +2229,7 @@ fn partition_measure(
     )?;
     renderer.set_base_only(base_only);
     renderer.set_trace_only(trace_only);
+    renderer.set_deferred(deferred);
     renderer.update_with_frame(queue, room, field)?;
     for _ in 0..10 {
         render_image(device, queue, &mut renderer, room, width, height)?;

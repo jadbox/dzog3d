@@ -1214,12 +1214,13 @@ E1.2, `demo3d --e1` reads merged **29.99 ms**, base **25.94 ms**, trace
 **8.29 ms**, base-shade **17.65 ms**, glass **1.15 ms**, field split
 **4.05 ms**. The E1.4 raster probe is **0.31–0.49 ms** for the full-res
 static observed section; the trace is **7.94–9.45 ms**. The merged fragment is
-now split into `shade_hit(ro, dir, hit)`; the `fs` entry traces and calls it.
-The base shade **18.32 ms** remains the top blocker: even a free trace leaves
-~**22 ms**. Both top-8 light caps regressed and are reverted; the camera cap cut
-merged to **29.08** but dropped relief A/B **227,262 → 155,333** and darkened
-the wall/floor. The next lever is the deferred G-buffer pass calling
-`shade_hit`, not a light cap. The measured partition is in
+split into `shade_hit(ro, dir, hit)`, and the G-buffer raster + `fs_deferred` →
+`shade_hit` path is wired through one packed 64-byte/pixel storage buffer. It
+runs at **20.61 ms** vs merged **30.05 ms**, but the deferred image is
+incomplete: static observed only, and the material decode loses the glass
+ball/tripod and banner patterns. The product stays merged. Both top-8 light
+caps regressed and are reverted. The next lever is implicit section coverage +
+material decode, then image parity. The measured partition is in
 [`tasks.md`](../tasks.md). This table is the production target, not the current
 reading.
 
@@ -1924,13 +1925,13 @@ The combined gate is native 1080p **≤16.7 ms**; E1 alone is not promised to
 close it. The first E1 slice was merged **38.75 ms**, base **34.98 ms**, split **3.77
 ms**; after E2 and E1.2 it is merged **29.99 ms**, base **25.94 ms**, trace
 **8.29 ms**, base-shade **17.65 ms**, glass **1.15 ms**, field split
-**4.05 ms**. The E1.4 raster probe is **0.31–0.49 ms** for the static observed section
-(trace **7.94–9.45 ms**); the merged fragment is split into
-`shade_hit(ro, dir, hit)`, and the base shade **18.32 ms** is the top blocker.
-Both top-8 light caps regressed; the camera cap dropped relief A/B
-**227,262 → 155,333**, so the light field stays. E1's next slice is the
-G-buffer raster + deferred `shade_hit` pass. E2's exact direct-shadow 4 ms gate
-is still open. A split that does not pay is recorded and reverted.
+**4.05 ms**. The E1.4 raster probe is **0.31–0.49 ms** for the static observed section; the
+deferred G-buffer + `shade_hit` path is wired and runs at **20.61 ms** vs
+merged **30.05 ms**, but the deferred image is incomplete (static observed
+only; material decode loses the glass ball/tripod and banner patterns). The
+product stays merged; fixture parity 0 and `prov mismatch 0` hold. Both top-8
+light caps regressed. E1's next slice is implicit section coverage + material
+decode. E2's exact direct-shadow 4 ms gate is still open.
 
 The harness and the production path share the field contract, not the scene
 containers. If the production adapter cannot share the contract, the split is
@@ -2479,10 +2480,11 @@ The 1080p60 gate is the first constraint. The close glass view is **31.09 ms**
 and the room baseline **35.27 ms**. E2's scatter field shadow cuts the shadow
 delta **11.2–11.5 → 6.35 ms**; E1.2 cuts glass **6.83 → 1.15 ms**. The exact
 direct 4 ms gate is open. `demo3d --e1` reads trace **8.29 ms**, base-shade
-**17.65 ms**, glass **1.15 ms**, field **4.05 ms**. The E1.4 raster probe is **0.31–0.49 ms** for the static observed section, so
-the trace **7.94–9.45 ms** is replaceable; the merged fragment is now split
-into `shade_hit(ro, dir, hit)`, but the base shade **18.32 ms** is the top
-blocker and the deferred G-buffer pass is not wired; the path is:
+**17.65 ms**, glass **1.15 ms**, field **4.05 ms**. The E1.4 raster probe is **0.31–0.49 ms** for the static observed section; the
+deferred G-buffer + `shade_hit` path is wired and runs at **20.61 ms** vs
+merged **30.05 ms**, but its image is incomplete (static observed only; material
+decode loses the glass ball/tripod and banner patterns). The base shade remains
+the blocker; the path is:
 
 1. **Measure and freeze.** One observed reference scene; a pass partition
    (primary, shadow, GI, scatter, caustic, reflection, refraction, relief) with

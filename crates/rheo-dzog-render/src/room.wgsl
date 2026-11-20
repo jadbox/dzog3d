@@ -3923,3 +3923,158 @@ fn vs_observed(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32
 fn fs_probe() -> @location(0) vec4<f32> {
     return vec4<f32>(1.0);
 }
+
+struct ObservedVaryings {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) world: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) albedo: vec4<f32>,
+    @location(3) lm_tex: vec4<f32>,
+    @location(4) @interpolate(flat) p2w: f32,
+    @location(5) @interpolate(flat) material: f32,
+    @location(6) @interpolate(flat) water: f32,
+}
+
+@vertex
+fn vs_observed_gbuffer(@builtin(vertex_index) index: u32) -> ObservedVaryings {
+    let tri = observed_tris[index / 3u];
+    let corner = index % 3u;
+    var p = tri.p0.xyz;
+    var n = tri.normal.xyz;
+    var lm_tex = tri.uv0;
+    if (corner == 1u) {
+        p = tri.p1.xyz;
+        n = tri.corner1.xyz;
+        lm_tex = tri.uv1;
+    } else if (corner == 2u) {
+        p = tri.p2.xyz;
+        n = tri.corner2.xyz;
+        lm_tex = tri.uv2;
+    }
+    if (tri.corner0.w == 0.0) {
+        n = tri.normal.xyz;
+    }
+    let rel = p - camera.position_time.xyz;
+    let view = vec3<f32>(
+        dot(rel, camera.right_aspect.xyz),
+        dot(rel, camera.up_pad.xyz),
+        dot(rel, camera.forward_tan.xyz),
+    );
+    let near = 0.05;
+    let far = 100.0;
+    return ObservedVaryings(
+        vec4<f32>(
+            view.x / (camera.forward_tan.w * camera.right_aspect.w),
+            view.y / camera.forward_tan.w,
+            (far + near) / (far - near) * view.z - 2.0 * far * near / (far - near),
+            view.z,
+        ),
+        p,
+        n,
+        tri.albedo,
+        lm_tex,
+        tri.p2.w,
+        tri.normal.w,
+        tri.p0.w,
+    );
+}
+
+// One 64-byte G-buffer cell per pixel. The packed `p.w` word carries the page,
+// material/synth index, glass flag, quantized thin thickness, and valid bit.
+struct GBufferPixel {
+    p: vec4<f32>,
+    n: vec4<f32>,
+    albedo: vec4<f32>,
+    uv: vec4<f32>,
+};
+
+@group(2) @binding(0) var<storage, read_write> gbuffer: array<GBufferPixel>;
+
+@fragment
+fn fs_gbuffer(in: ObservedVaryings) -> @location(0) vec4<f32> {
+    var page = 0xFFu;
+    if (in.p2w >= 0.0) {
+        page = min(u32(in.p2w), 0xFFu);
+    }
+    var material = 0x1FFu;
+    if (in.material >= 0.0) {
+        material = min(u32(in.material), 0xFFu);
+    } else if (in.material <= -2.0) {
+        material = 256u + min(u32(-in.material - 2.0), 0xFFu);
+    }
+    let glass = select(0u, 1u, in.p2w <= -1.5);
+    let thin = select(0.0, -in.p2w - 2.0, in.p2w <= -1.5);
+    let thin_q = u32(clamp(thin * 1024.0, 0.0, 255.0) + 0.5);
+    let packed = page
+        | (material << 8u)
+        | (glass << 17u)
+        | (thin_q << 18u)
+        | (1u << 26u);
+    let coord = vec2<u32>(in.clip.xy);
+    let index = coord.x + coord.y * u32(camera.resolution.x);
+    gbuffer[index] = GBufferPixel(
+        vec4<f32>(in.world, bitcast<f32>(packed)),
+        vec4<f32>(in.normal, in.water),
+        in.albedo,
+        in.lm_tex,
+    );
+    return vec4<f32>(0.0);
+}
+
+@fragment
+fn fs_deferred(@builtin(position) frag: vec4<f32>) -> FsOut {
+    let res = camera.resolution.xy;
+    let ndc = vec2<f32>(frag.x / res.x * 2.0 - 1.0, 1.0 - frag.y / res.y * 2.0);
+    let dir = normalize(
+        camera.forward_tan.xyz
+            + camera.right_aspect.xyz * (ndc.x * camera.right_aspect.w * camera.forward_tan.w)
+            + camera.up_pad.xyz * (ndc.y * camera.forward_tan.w),
+    );
+    let ro = camera.position_time.xyz;
+    let coord = vec2<u32>(frag.xy);
+    let index = coord.x + coord.y * u32(camera.resolution.x);
+    let cell = gbuffer[index];
+    let packed = bitcast<u32>(cell.p.w);
+    let valid = (packed >> 26u) & 1u;
+    var hit = empty_hit(1.0e4);
+    if (valid != 0u) {
+        let page = packed & 0xFFu;
+        let material = (packed >> 8u) & 0x1FFu;
+        let glass = (packed >> 17u) & 1u;
+        let thin = f32((packed >> 18u) & 0xFFu) / 1024.0;
+        hit.valid = true;
+        hit.p = cell.p.xyz;
+        hit.n = cell.n.xyz;
+        if (dot(dir, hit.n) > 0.0) {
+            hit.n = -hit.n;
+        }
+        hit.t = length(hit.p - ro);
+        hit.kind = 9u;
+        hit.color = cell.albedo.xyz;
+        hit.water = cell.n.w;
+        hit.page = page;
+        if (page == 0xFFu) {
+            hit.page = 0xFFFFFFFFu;
+        }
+        hit.tex = 0xFFFFFFFFu;
+        hit.synth = 0xFFFFFFFFu;
+        if (material != 0x1FFu) {
+            if (material < 256u) {
+                hit.tex = material;
+            } else {
+                hit.synth = material - 256u;
+            }
+        }
+        hit.glass = glass;
+        hit.thin = thin;
+        hit.emission = cell.albedo.w;
+        hit.lm_uv = cell.uv.xy;
+        hit.tex_uv = cell.uv.zw;
+        hit.base = 0u;
+        hit.sphere = 0xFFFFFFFFu;
+        if (hit.page == 0xFFFFFFFFu) {
+            hit.crease = vec3<f32>(cell.uv.x, cell.uv.y, 0.0);
+        }
+    }
+    return shade_hit(ro, dir, hit);
+}
