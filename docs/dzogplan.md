@@ -2503,8 +2503,11 @@ warmup gave ±1.0–1.5 ms p95; 40 frames give ±0.06 ms on the merged split. Th
 E2 shadow delta is now **4.37 ms** (≤4 gate) and **4.5 ms of the pre-fix 5.18
 was one closest-hit BVH shadow ray per pixel**. Passing the `Hit` to
 `observed_intersect` by pointer instead of by value removed ~0.8 ms from the
-merged frame and the same from the shadow term, with a bit-identical image. The
-path is:
+merged frame, and shrinking the traversal stack from 64 to its bounded 32
+removed another 3.5 ms (it had spilled to local memory), both bit-identical.
+The merged frame is **25.3 ms**, the deferred path **16.0 ms** — under the
+≤16.7 gate — and the E2 shadow delta **3.30 ms** — under its ≤4 gate. The
+deferred image still differs from merged on **0.182 %** of pixels. The path is:
 
 1. **Measure and freeze.** One observed reference scene; a pass partition
    (primary, shadow, GI, scatter, caustic, reflection, refraction, relief) with

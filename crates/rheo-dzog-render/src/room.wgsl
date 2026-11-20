@@ -640,7 +640,10 @@ fn trace_observed(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
         return hit;
     }
     let inv = 1.0 / (rd + vec3<f32>(1.0e-9));
-    var stack: array<u32, 64>;
+    // The frontier of a median-split tree. MAX_OBSERVED_TRIS / BVH_LEAF_SIZE is
+    // 175k leaves, so the deepest tree is 19 levels and 32 entries always hold
+    // it. 64 entries spilled to local memory and cost ~3 ms per frame.
+    var stack: array<u32, 32>;
     var top = 0u;
     if (page_bvh.count > 0u) {
         for (var slot = 0u; slot < page_bvh.count; slot = slot + 1u) {
@@ -667,7 +670,7 @@ fn trace_observed(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
                         }
                     }
                 } else {
-                    if (top + 2u > 63u) {
+                    if (top + 2u > 31u) {
                         break;
                     }
                     stack[top] = node.first;
@@ -696,7 +699,7 @@ fn trace_observed(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
                 observed_intersect(&hit, observed_tris[index], ro, rd);
             }
         } else {
-            if (top + 2u > 63u) {
+            if (top + 2u > 31u) {
                 break;
             }
             stack[top] = node.first;

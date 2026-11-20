@@ -175,6 +175,16 @@ partition is measured.
    Near-child-first traversal ordering was also tried and is neutral
    (5.11 vs 5.18), because the builder's split axis is not recoverable from the
    node AABB; reverted.
+   **Traversal stack 64 → 32 (landed).** The 64-entry stack array spilled to
+   local memory. MAX_OBSERVED_TRIS / BVH_LEAF_SIZE is 175k leaves, so the
+   deepest median-split tree is 19 levels and 32 entries always hold the
+   frontier. Image **bit-identical**; `--e1` merged **28.8 → 25.3 ms**,
+   partition total **28.8 → 25.4**, and the E2 shadow delta
+   **4.37 → 3.30 ms (3.27/3.30/3.54) — E2's ≤4 ms gate is now met.**
+   With both fixes the deferred path measures **15.98–16.13 ms**, which is
+   **under the ≤16.7 ms E1 gate**; merged is 25.1–25.5. Deferred-vs-merged stays
+   **0.182 %**, so adopting it as the product default is now a decision about
+   that residual, not about time.
 10. **Sustained fire — open.** Per-piece validity, stable slots and the
    content-addressed generation landed. Gate: 1080p over 1/2/4/8 shots with no
    monotonic p95 growth and **≤16.7 ms** without resolution downscaling.
