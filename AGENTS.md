@@ -106,6 +106,11 @@ it stays up to date on pure system design.
 > infallible. Give it the whitepaper and `docs/brainstorming.md` as reference
 > files. Be critical of its answers.
 
+> **Stuck on a hard bug or no ready solution?** Ask Neon (`skills.md`):
+> `agy -p "..." --model gemini-4-neon --mode plan`. Only when stuck or after a
+> genuine attempt — not as a first reflex. It is advisory; verify its answer
+> against the source or a measured gate.
+
 > Now continue onwards, using your best judgement toward the dream engine. See
 > `docs/brainstorming.md` for design planning tips.
 
