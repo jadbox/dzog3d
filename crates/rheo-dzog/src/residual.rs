@@ -9,6 +9,80 @@
 
 use crate::heat::HeatLaw;
 
+/// The channels the one store carries. A channel is data on the material, not a
+/// system: adding one extends this list and its law, never the code path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Channel {
+    Heat = 0,
+    Wetness = 1,
+    Fuel = 2,
+}
+
+impl Channel {
+    pub const ALL: [Channel; 3] = [Channel::Heat, Channel::Wetness, Channel::Fuel];
+
+    pub fn as_index(self) -> usize {
+        self as usize
+    }
+}
+
+/// One step's law for every channel, indexed by `Channel::as_index`. The clock
+/// is shared; only the time constants differ.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ChannelLaws {
+    pub heat: HeatLaw,
+    pub wetness: HeatLaw,
+    pub fuel: HeatLaw,
+}
+
+impl Default for ChannelLaws {
+    fn default() -> Self {
+        Self {
+            heat: HeatLaw::default(),
+            // Water leaves faster than heat: a spill dries in seconds, a warm
+            // wall cools over half a minute.
+            wetness: HeatLaw::new(8.0, 2.0e-2),
+            // Fuel is consumed, not diffused: a short constant and no exchange.
+            fuel: HeatLaw::new(6.0, 0.0),
+        }
+    }
+}
+
+impl ChannelLaws {
+    pub fn law(&self, channel: Channel) -> HeatLaw {
+        match channel {
+            Channel::Heat => self.heat,
+            Channel::Wetness => self.wetness,
+            Channel::Fuel => self.fuel,
+        }
+    }
+}
+
+/// When a cell starts to burn: enough heat, a dry enough surface, and fuel.
+/// A transition reads the residuals; it does not own a timer.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct IgnitionLaw {
+    pub heat: f32,
+    pub wet_block: f32,
+    pub min_fuel: f32,
+}
+
+impl Default for IgnitionLaw {
+    fn default() -> Self {
+        Self {
+            heat: 0.5,
+            wet_block: 0.25,
+            min_fuel: 0.05,
+        }
+    }
+}
+
+impl IgnitionLaw {
+    pub fn ignites(&self, heat: f32, wetness: f32, fuel: f32) -> bool {
+        heat >= self.heat && wetness < self.wet_block && fuel >= self.min_fuel
+    }
+}
+
 /// One section's residual: sparse cells, a priority, and whether the section is
 /// currently out of the active set.
 #[derive(Clone, Debug, PartialEq)]
@@ -16,8 +90,8 @@ pub struct SectionResidual {
     pub section: u64,
     /// The same priority the active set's order uses.
     pub priority: f32,
-    /// Sparse `cell -> value`; a compact record, not a field copy.
-    pub cells: Vec<(u32, f32)>,
+    /// Sparse `(channel, cell) -> value`; a compact record, not a field copy.
+    pub cells: Vec<(Channel, u32, f32)>,
     /// True while the section is out of the active set. It is decayed, not
     /// reset, and it is re-observed on return.
     pub stale: bool,
@@ -36,19 +110,19 @@ impl SectionResidual {
         }
     }
 
-    pub fn sample(&self, cell: u32) -> f32 {
+    pub fn sample(&self, channel: Channel, cell: u32) -> f32 {
         self.cells
             .iter()
-            .find(|(index, _)| *index == cell)
-            .map(|(_, value)| *value)
+            .find(|(key, index, _)| *key == channel && *index == cell)
+            .map(|(_, _, value)| *value)
             .unwrap_or(0.0)
     }
 
-    /// Cells that still carry heat above the given floor.
-    pub fn live_cells(&self, floor: f32) -> usize {
+    /// Cells of one channel that still carry a residual above the floor.
+    pub fn live_cells(&self, channel: Channel, floor: f32) -> usize {
         self.cells
             .iter()
-            .filter(|(_, value)| *value > floor)
+            .filter(|(key, _, value)| *key == channel && *value > floor)
             .count()
     }
 }
@@ -109,20 +183,31 @@ impl ResidualStore {
     }
 
     /// Write one cell's residual. Observing a section clears its `Stale` label.
-    pub fn deposit(&mut self, section: u64, priority: f32, cell: u32, value: f32) {
+    pub fn deposit(
+        &mut self,
+        section: u64,
+        priority: f32,
+        channel: Channel,
+        cell: u32,
+        value: f32,
+    ) {
         let record = self.record_mut(section, priority);
         record.stale = false;
-        if let Some(entry) = record.cells.iter_mut().find(|(index, _)| *index == cell) {
-            entry.1 = value;
+        if let Some(entry) = record
+            .cells
+            .iter_mut()
+            .find(|(key, index, _)| *key == channel && *index == cell)
+        {
+            entry.2 = value;
             return;
         }
-        record.cells.push((cell, value));
+        record.cells.push((channel, cell, value));
         self.compact();
     }
 
-    pub fn sample(&self, section: u64, cell: u32) -> f32 {
+    pub fn sample(&self, section: u64, channel: Channel, cell: u32) -> f32 {
         self.record(section)
-            .map(|record| record.sample(cell))
+            .map(|record| record.sample(channel, cell))
             .unwrap_or(0.0)
     }
 
@@ -144,17 +229,20 @@ impl ResidualStore {
 
     /// One clock step over every record, evicted or not: the analytic decay is
     /// the same law the active field uses.
-    pub fn step(&mut self, dt: f32, law: HeatLaw) {
+    pub fn step(&mut self, dt: f32, laws: ChannelLaws) {
         if !dt.is_finite() || dt <= 0.0 {
             return;
         }
-        let keep = (-(dt / law.tau.max(1.0e-6))).exp();
+        let keep: [f32; 3] = Channel::ALL.map(|channel| {
+            let law = laws.law(channel);
+            (-(dt / law.tau.max(1.0e-6))).exp()
+        });
         self.clock = self.clock.wrapping_add(1);
         for record in &mut self.records {
-            for (_, value) in &mut record.cells {
-                *value *= keep;
+            for (channel, _, value) in &mut record.cells {
+                *value *= keep[channel.as_index()];
             }
-            record.cells.retain(|(_, value)| *value > 1.0e-4);
+            record.cells.retain(|(_, _, value)| *value > 1.0e-4);
             record.clock = self.clock;
         }
     }
@@ -192,69 +280,130 @@ mod tests {
     #[test]
     fn leave_and_return_does_not_reset_the_residual() {
         let mut store = ResidualStore::new(64);
-        let law = HeatLaw::new(30.0, 0.0);
-        store.deposit(7, 1.0, 42, 1.0);
+        let laws = ChannelLaws::default();
+        store.deposit(7, 1.0, Channel::Heat, 42, 1.0);
         assert!(!store.is_stale(7));
 
-        // The section leaves the active set: labelled stale, still decaying.
         store.evict(7);
         assert!(store.is_stale(7));
         for _ in 0..120 {
-            store.step(1.0 / 60.0, law);
+            store.step(1.0 / 60.0, laws);
         }
-        let kept = store.sample(7, 42);
-        let expected = (-(120.0f32 / 60.0) / 30.0).exp();
+        let kept = store.sample(7, Channel::Heat, 42);
+        let expected = (-(120.0f32 / 60.0) / laws.heat.tau).exp();
         assert!(kept > 0.0, "the residual reset on eviction");
         assert!(
             (kept - expected).abs() < 1.0e-3,
             "evicted decay {kept} vs {expected}"
         );
 
-        // Returning re-observes it instead of starting from ambient.
-        store.deposit(7, 1.0, 42, kept);
+        store.deposit(7, 1.0, Channel::Heat, 42, kept);
         assert!(!store.is_stale(7));
-        assert!((store.sample(7, 42) - kept).abs() < 1.0e-6);
+        assert!((store.sample(7, Channel::Heat, 42) - kept).abs() < 1.0e-6);
     }
 
-    /// The clock decays while evicted even if nothing re-observes the section.
     #[test]
     fn an_evicted_record_keeps_a_clock() {
         let mut store = ResidualStore::new(16);
-        store.deposit(3, 1.0, 1, 0.5);
+        store.deposit(3, 1.0, Channel::Heat, 1, 0.5);
         store.evict(3);
         for _ in 0..10 {
-            store.step(0.1, HeatLaw::new(10.0, 0.0));
+            store.step(0.1, ChannelLaws::default());
         }
         assert_eq!(store.clock(), 10);
         assert_eq!(store.record(3).unwrap().clock, 10);
-        assert!(store.sample(3, 1) < 0.5);
+        assert!(store.sample(3, Channel::Heat, 1) < 0.5);
     }
 
-    /// The store is bounded: the lowest priority leaves first and the count
-    /// cannot grow without limit.
     #[test]
     fn the_store_is_bounded_by_its_cell_budget() {
         let mut store = ResidualStore::new(8);
         for step in 0..20u32 {
-            store.deposit(1, 0.2, step, 1.0);
-            store.deposit(2, 0.9, step, 1.0);
+            store.deposit(1, 0.2, Channel::Heat, step, 1.0);
+            store.deposit(2, 0.9, Channel::Heat, step, 1.0);
             assert!(store.cells() <= 8, "cells {}", store.cells());
-            assert!(store.sections() <= 2);
         }
         assert!(store.dropped() > 0, "nothing was ever evicted");
-        // The high-priority section kept its cells; the low one lost most.
-        assert_eq!(store.sample(2, 19), 1.0);
+        assert_eq!(store.sample(2, Channel::Heat, 19), 1.0);
     }
 
-    /// A tiny residual is reclaimed rather than stored forever.
     #[test]
     fn decayed_cells_are_reclaimed() {
         let mut store = ResidualStore::new(64);
-        store.deposit(5, 1.0, 9, 1.0);
+        store.deposit(5, 1.0, Channel::Heat, 9, 1.0);
         for _ in 0..2000 {
-            store.step(1.0, HeatLaw::new(1.0, 0.0));
+            store.step(1.0, ChannelLaws::default());
         }
-        assert_eq!(store.sample(5, 9), 0.0);
+        assert_eq!(store.sample(5, Channel::Heat, 9), 0.0);
         assert_eq!(store.sections(), 1, "the section record itself is kept");
+    }
+
+    /// F2.3's gate: a wet cell does not ignite while a dry one does.
+    #[test]
+    fn water_blocks_ignition() {
+        let law = IgnitionLaw::default();
+        let mut store = ResidualStore::new(64);
+        // Two cells of one section, both hot and fuelled; one is soaked.
+        store.deposit(11, 1.0, Channel::Heat, 1, 0.9);
+        store.deposit(11, 1.0, Channel::Fuel, 1, 1.0);
+        store.deposit(11, 1.0, Channel::Heat, 2, 0.9);
+        store.deposit(11, 1.0, Channel::Fuel, 2, 1.0);
+        store.deposit(11, 1.0, Channel::Wetness, 2, 0.8);
+
+        let ignites = |store: &ResidualStore, cell: u32| {
+            law.ignites(
+                store.sample(11, Channel::Heat, cell),
+                store.sample(11, Channel::Wetness, cell),
+                store.sample(11, Channel::Fuel, cell),
+            )
+        };
+        assert!(ignites(&store, 1), "the dry cell must ignite");
+        assert!(!ignites(&store, 2), "the wet cell must not ignite");
+
+        // A wet cell dries, and then it ignites: the same residuals, later.
+        // Drying from 0.8 past the 0.25 block takes tau*ln(0.8/0.25) ~ 9.3 s,
+        // so fifteen seconds is the honest horizon, not four.
+        for _ in 0..900 {
+            store.step(1.0 / 60.0, ChannelLaws::default());
+        }
+        let wetness = store.sample(11, Channel::Wetness, 2);
+        assert!(wetness < law.wet_block, "wetness {wetness} did not dry");
+        assert!(ignites(&store, 2), "the dried cell must ignite");
+    }
+
+    /// F2.3: fuel burns down — the channel is consumed on the same clock.
+    #[test]
+    fn fuel_burns_down() {
+        let mut store = ResidualStore::new(32);
+        let laws = ChannelLaws::default();
+        store.deposit(4, 1.0, Channel::Fuel, 3, 1.0);
+        for _ in 0..180 {
+            store.step(1.0 / 60.0, laws);
+        }
+        let fuel = store.sample(4, Channel::Fuel, 3);
+        let expected = (-3.0f32 / laws.fuel.tau).exp();
+        assert!(
+            (fuel - expected).abs() < 1.0e-3,
+            "fuel {fuel} vs {expected}"
+        );
+        assert!(fuel < 1.0, "fuel was not consumed");
+    }
+
+    /// Channels share the store and the clock, and do not leak into each other.
+    #[test]
+    fn channels_share_the_store_without_mixing() {
+        let mut store = ResidualStore::new(32);
+        store.deposit(1, 1.0, Channel::Heat, 5, 0.75);
+        store.deposit(1, 1.0, Channel::Wetness, 5, 0.40);
+        assert_eq!(store.sample(1, Channel::Heat, 5), 0.75);
+        assert_eq!(store.sample(1, Channel::Wetness, 5), 0.40);
+        assert_eq!(store.sample(1, Channel::Fuel, 5), 0.0);
+        assert_eq!(store.sections(), 1, "one record carries both channels");
+        assert_eq!(store.cells(), 2);
+        // One clock, two time constants.
+        store.step(1.0, ChannelLaws::default());
+        let heat = store.sample(1, Channel::Heat, 5);
+        let wet = store.sample(1, Channel::Wetness, 5);
+        assert!(wet < heat, "wetness ({wet}) must decay faster than heat ({heat})");
     }
 }

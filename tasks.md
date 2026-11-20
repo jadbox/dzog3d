@@ -558,10 +558,24 @@ mechanism is cheap, the content is not.
    are reclaimed, plus the store's own checks. `rheo-dzog` **248 tests**.
    Fixture parity 0 px, `prov mismatch 0`. Not yet projected through the
    renderer — that is F2.3's per-pixel legibility step.
-3. **F2.3 — wetness, fuel, stress, damage — open.** Wetness spreads and
-   evaporates; fuel is consumed; stress feeds F3; damage is the existing
-   material state. Gate: water blocks ignition; fuel burns down; a wet cell
-   dries.
+3. **F2.3 — wetness, fuel, stress, damage — channels and ignition gate landed.**
+   The residual store now carries **three channels on one record and one clock**:
+   the key is `(channel, cell)`, and `ChannelLaws` gives each channel its own
+   `tau` (heat 30 s, wetness 8 s, fuel 6 s) applied by the same step — a new
+   channel extends a list and a law, not a code path. `IgnitionLaw` is the
+   transition predicate over the residuals (`heat ≥ 0.5`, `wetness < 0.25`,
+   `fuel ≥ 0.05`): a transition reads residuals and owns no timer.
+   Gate, measured with `demo3d --residual` against the scene's 9 page roots:
+   `channels 3 dry_ignites true wet_ignites false wetness_after_15s 0.1227
+   dried_ignites true` — **water blocks ignition, and the same cell ignites once
+   it dries**. Fuel burns down analytically (`fuel_burns_down`:
+   `1 → exp(−3/6) = 0.606`). Eight residual tests including
+   `channels_share_the_store_without_mixing` (one record, two channels, wetness
+   decays faster than heat on the same clock). `rheo-dzog` **251 tests**.
+   Fixture parity 0 px, `prov mismatch 0`.
+   Still open in F2.3: wetness **spreading** (the store decays only; the
+   neighbour exchange lives in `HeatField` and is not yet generalized), `stress`
+   feeding F3, and per-pixel wetness legibility.
 4. **F4.1 — living transitions — open.** `Ignite`, `Wet`, `Dry`, `Consume`; a
    burning cell is a source on the existing medium/flow, not a `Flame` type.
    Gate: fire spreads along fuel, stops at a wet cell, light/shafts follow.
