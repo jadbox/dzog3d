@@ -2942,6 +2942,19 @@ fn run_emitters() -> Result<(), String> {
     // The caller's light section is the authored key set; append the field
     // sources to the same one buffer. The pixel loop reads the first 16.
     frame.field.lights_active = false;
+    // The emitter gate measures the field sources and the key ray, not the
+    // demo's chart/scatter stack.
+    if std::env::var("SIMPLE_EMITTERS").is_ok() {
+        room.field_charts.clear();
+        room.optics = None;
+        room.scatter = None;
+        room.local_scatter = None;
+        frame.field.active.charts.clear();
+    }
+    room.options.pixel_lights = std::env::var("PIXEL_LIGHTS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(16);
     let keys: usize = std::env::var("KEY_LIGHTS")
         .ok()
         .and_then(|v| v.parse().ok())
@@ -2965,7 +2978,10 @@ fn run_emitters() -> Result<(), String> {
             room.lights.push(RoomLight {
                 position: [x, max[1] - 0.15, z],
                 color: [1.0, 0.55, 0.20],
-                intensity: 0.03,
+                intensity: std::env::var("EMITTER_GAIN")
+                    .ok()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(0.03),
                 radius: 0.05,
                 direction: [0.0; 3],
                 outer_cos: -1.0,
@@ -2995,15 +3011,26 @@ fn run_emitters() -> Result<(), String> {
         render_image(&device, &queue, &mut renderer, &room, width, height)?;
     }
     let mut times = Vec::new();
+    let mut updates = Vec::new();
+    let mut renders = Vec::new();
     let mut rgba = Vec::new();
-    for _ in 0..40 {
+    for _ in 0..100 {
         let started = std::time::Instant::now();
         renderer.update_with_frame(&queue, &room, &frame.field)?;
+        let after_update = std::time::Instant::now();
         rgba = render_image(&device, &queue, &mut renderer, &room, width, height)?;
-        times.push(started.elapsed().as_secs_f64() * 1000.0);
+        let done = std::time::Instant::now();
+        updates.push(after_update.duration_since(started).as_secs_f64() * 1000.0);
+        renders.push(done.duration_since(after_update).as_secs_f64() * 1000.0);
+        times.push(done.duration_since(started).as_secs_f64() * 1000.0);
     }
     times.sort_by(f64::total_cmp);
-    let p95 = times[((times.len() - 1) as f64 * 0.95).round() as usize];
+    updates.sort_by(f64::total_cmp);
+    renders.sort_by(f64::total_cmp);
+    let p95_at = |v: &Vec<f64>| v[((v.len() - 1) as f64 * 0.95).round() as usize];
+    let p95 = p95_at(&times);
+    let p95_update = p95_at(&updates);
+    let p95_render = p95_at(&renders);
     std::fs::create_dir_all("out").map_err(|error| format!("out dir: {error}"))?;
     image::save_buffer(
         "out/demo3d_emitters.png",
@@ -3018,7 +3045,7 @@ fn run_emitters() -> Result<(), String> {
     // mean ratio is the linearity evidence.
     let bounces = renderer.gi_bounces();
     // A sparse field needs full atlas cycles; read it converged, not transient.
-    for _ in 0..160 {
+    for _ in 0..600 {
         rgba = render_image(&device, &queue, &mut renderer, &room, width, height)?;
     }
     image::save_buffer(
@@ -3053,7 +3080,7 @@ fn run_emitters() -> Result<(), String> {
         light.intensity *= 2.0;
     }
     let mut rgba_two = Vec::new();
-    for _ in 0..200 {
+    for _ in 0..600 {
         renderer.update_with_frame(&queue, &bright, &frame.field)?;
         rgba_two = render_image(&device, &queue, &mut renderer, &room, width, height)?;
     }
@@ -3077,7 +3104,7 @@ fn run_emitters() -> Result<(), String> {
     }
     let ratio = if sum_one > 0.0 { sum_two / sum_one } else { 0.0 };
     println!(
-        "demo3d emitters: {} key + {emitters} field {width}x{height} p95 {p95:.2} ms | gi {bounces} passes, 2x {bounces_two} passes | field 2x ratio {ratio:.3} | gate p95 {} passes {}",
+        "demo3d emitters: {} key + {emitters} field {width}x{height} p95 {p95:.2} ms (update {p95_update:.2} + render {p95_render:.2}) | gi {bounces} passes, 2x {bounces_two} passes | field 2x ratio {ratio:.3} | gate p95 {} passes {}",
         authored,
         if p95 <= 16.7 { "true" } else { "false" },
         if bounces == bounces_two { "true" } else { "false" }

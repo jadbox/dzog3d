@@ -1170,6 +1170,9 @@ pub struct RoomOptions {
     /// support; this is its cell-resolution projection for the GI probes. It
     /// is not a sector portal and does not change the observed room.
     pub apertures: Vec<([f32; 3], [f32; 3])>,
+    /// Per-pixel direct key lights. Sources beyond this bound remain in the
+    /// field's direct term only; the resolve is O(1) in the total set.
+    pub pixel_lights: u32,
     /// The product's resident Field–Region Complex pack. The scene publishes
     /// the same pack it projected its support from; the renderer keeps the
     /// tables for the plane/AO queries without enabling the direct DDA.
@@ -1212,6 +1215,7 @@ impl Default for RoomOptions {
             chart_bounces: 0,
             chart_gi_page_only: false,
             apertures: Vec::new(),
+            pixel_lights: 16,
             holon_pack: None,
             terrain_dust: true,
             exposure: 0.75,
@@ -10254,7 +10258,8 @@ impl RoomRenderer {
         write_vec4(
             &mut bytes[736..752],
             [
-                self.active_light_count.min(16) as f32,
+                self.active_light_count
+                    .min(scene.options.pixel_lights.max(1) as usize) as f32,
                 self.active_light_count as f32,
                 0.0,
                 0.0,

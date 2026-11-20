@@ -295,14 +295,17 @@ edge-parity gates remain.
 **One source buffer, two resolves.** The per-pixel key loop is bounded at 16
 sources; every further source in the one light buffer is read only by
 `gi_direct_at`. That is the V2.3 split: the field carries emission, the exact
-key ray stays. At 1920×1080 the 16-key base measures **18.98 ms**; 200 field
-sources add about **1 ms** (18.05–19.99 ms), and a field-only 200-source room
-measures **17.17 ms**. The 200-emitter ≤16.7 ms gate is therefore blocked by
-the 16-light loop, not by the field. This is a measured ordering constraint:
-V2.4's loop retirement is the enabling step for V2.3's emitter gate. The 2×
-emission pass count is unchanged (**13 = 13**); the sparse field's linearity
-read needs more atlas cycles than the 200-frame window (ratio 1.04 with the
-key set).
+key ray stays. The per-pixel bound is a scene relation
+(`options.pixel_lights`, default 16); every source beyond it reaches the image
+only through the field. At 1920×1080 the 16-key base measures **18.4–18.5 ms**
+(update **4.0** + render **14.5**); 200 field sources add about **1 ms**, and a
+field-only 200-source room measures **15.1–16.2 ms** (passes). Reducing
+`pixel_lights` from 16 to 1 saves only **~0.4 ms**, so the key loop is not the
+1080p bottleneck: the fixed update and base render are. The 200-emitter ≤16.7
+gate therefore needs the V2.4 base reduction, not a smaller pixel light loop.
+The 2× emission pass count is unchanged (**13 = 13**); the field ratio is
+confounded by a constant field source (1.04 keyed, 1.19 field-only) and needs a
+cleaner source isolation.
 
 #### What Disappears Instantly in Dzog v2
 

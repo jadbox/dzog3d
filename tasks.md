@@ -297,18 +297,22 @@ beat the simpler implementation on a measured metric.
    re-baselined (parity 0, base 0); the bot convergence A/B now warms 64
    frames after changing the pass count, because the surface flux makes the
    last pass visible.
-   **200-emitter split (landed; p95 gate blocked):** the one light buffer holds
-   256 sources. The per-pixel key loop reads `light_split.x = min(16, active)`;
+   **200-emitter split (landed; p95 gate blocked by the 1080p base):** the one
+   light buffer holds 256 sources. The per-pixel key loop reads
+   `light_split.x = min(scene.options.pixel_lights, active)` (default 16);
    `gi_direct_at` reads every source, so further emitters are field-only with
-   no per-pixel loop. `--emitters` adds 200 field sources to the demo room at
-   1920×1080. Measured p95: 16 key + 200 field **18.05–19.99 ms**; 16 key +
-   0 field **18.98 ms**; 0 key + 200 **17.17–17.59 ms**. The field adds ~1 ms;
-   the 16-light/1080p base is already over 16.7 ms. The 2× emission pass count
-   is invariant (**13 = 13**); the sparse field ratio is not yet a clean
-   linearity read (160–200 frame convergence; 1.04 with the key set). Measured
-   ordering dependency: **the 200-emitter gate cannot pass before V2.4's loop
-   reduction.** Open: the grade-1/2 direction moment, the true 2× field ratio,
-   and shadow-edge parity.
+   no per-pixel loop. `--emitters` adds 200 field sources at 1920×1080.
+   Measured (update + render): 16 key + 200 field **18.36–18.48 ms**
+   (4.0 + 14.5); 16 key + 0 field **18.4–18.5**; field-only 0 key + 200
+   **15.1–16.2** (passes). The pixel loop is not the bottleneck: reducing
+   `pixel_lights` 16→1 changes the render by only **~0.4 ms**. The fixed
+   update is ~4 ms and the base render ~14 ms; the 16-light/1080p base is
+   already over 16.7. The 2× pass count is invariant (**13 = 13**); the field
+   ratio is confounded by a constant field source (1.04 keyed, 1.19
+   field-only) and is not yet a clean linearity read. Measured ordering
+   dependency: **the keyed 200-emitter gate needs the V2.4 base reduction, not
+   a smaller pixel light loop.** Open: the grade-1/2 direction moment, the true
+   2× field ratio, and shadow-edge parity.
 
 5. **V2.4 — Retire the 16-light loop and exact key ray — open, gated by V2.3.**
    **Requires:** only after V2.3's edge-parity and 200-emitter gates; per-pixel
