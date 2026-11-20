@@ -2972,7 +2972,7 @@ fn run_emitters() -> Result<(), String> {
     if off("NO_RELIEF") {
         room.options.surface_relief = false;
     }
-    room.options.key_ray_refine = !std::env::var("NO_REFINE").is_ok();
+    room.options.key_ray_refine = std::env::var("KEY_REFINE").is_ok();
     room.options.key_refine_band = std::env::var("REFINE_BAND")
         .ok()
         .and_then(|v| v.parse().ok())
@@ -3032,7 +3032,9 @@ fn run_emitters() -> Result<(), String> {
         SCATTER_DIMS,
         LOCAL_SCATTER_DIMS,
     )?;
-    for _ in 0..20 {
+    // Warm past the static-skip threshold so the 100-frame window measures
+    // the converged resolve, not the one-time solve.
+    for _ in 0..320 {
         renderer.update_with_frame(&queue, &room, &frame.field)?;
         render_image(&device, &queue, &mut renderer, &room, width, height)?;
     }
@@ -3130,8 +3132,9 @@ fn run_emitters() -> Result<(), String> {
     }
     let ratio = if sum_one > 0.0 { sum_two / sum_one } else { 0.0 };
     println!(
-        "demo3d emitters: {} key + {emitters} field {width}x{height} p95 {p95:.2} ms (update {p95_update:.2} + render {p95_render:.2}) | gi {bounces} passes, 2x {bounces_two} passes | field 2x ratio {ratio:.3} | gate p95 {} passes {}",
+        "demo3d emitters: {} key + {emitters} field, key {} {width}x{height} p95 {p95:.2} ms (update {p95_update:.2} + render {p95_render:.2}) | gi {bounces} passes, 2x {bounces_two} passes | field 2x ratio {ratio:.3} | gate p95 {} passes {}",
         authored,
+        if room.options.key_ray_refine { "refined" } else { "exact" },
         if p95 <= 16.7 { "true" } else { "false" },
         if bounces == bounces_two { "true" } else { "false" }
     );

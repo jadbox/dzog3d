@@ -292,6 +292,15 @@ control 0.18); the raw field at the wall-adjacent cell is **4.58 R / 1.25 G**
 versus **4.58** neutral. The grade-1 direction moment and the 200-emitter/
 edge-parity gates remain.
 
+**A converged static frame is not re-solved.** When the camera, lights,
+geometry, textures, options, and dynamic frame are unchanged for 256 updates,
+the renderer skips the uploads and the GI/shadow solve; the resolve continues.
+The exact key ray is retained, so the key-light shadow parity is 0 px by
+construction. In the keyed 200-field-source gate room at 1920×1080 the steady
+p95 is **11.80–12.34 ms** (update 0.06 + render 12.3); the one-time solve is
+~16.5 ms for 256 frames. The refined path's 4954 px and exact-ray retirement
+remain V2.4 work.
+
 **One source buffer, two resolves.** The per-pixel key loop is bounded at 16
 sources; every further source in the one light buffer is read only by
 `gi_direct_at`. That is the V2.3 split: the field carries emission, the exact

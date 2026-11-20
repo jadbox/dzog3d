@@ -3959,6 +3959,9 @@ pub struct RoomRenderer {
     gi_update_cursor: usize,
     gi_update_batch: usize,
     gi_last_lights: Vec<([f32; 3], f32)>,
+    /// A converged static scene does not re-upload or re-solve.
+    static_key: u64,
+    static_run: u32,
     gi_last_bricks: usize,
     field_chart_count: usize,
     /// Chart-GI solve mask for the selected chart slots. The page scene solves
@@ -7102,6 +7105,8 @@ impl RoomRenderer {
             gi_update_cursor: 0,
             gi_update_batch: 0,
             gi_last_lights: Vec::new(),
+            static_key: 0,
+            static_run: 0,
             gi_last_bricks: 0,
             field_chart_count: 0,
             chart_gi_mask: 0,
@@ -7709,6 +7714,85 @@ impl RoomRenderer {
         self.update_inner(queue, scene, Some(frame))
     }
 
+    fn scene_static_key(scene: &RoomScene, frame: Option<&PreparedFrame>) -> u64 {
+        let mut hash = 1469598103934665603u64;
+        let mut mix = |value: u64| {
+            hash ^= value;
+            hash = hash.wrapping_mul(1099511628211);
+        };
+        for value in [
+            scene.camera.position[0],
+            scene.camera.position[1],
+            scene.camera.position[2],
+            scene.camera.yaw,
+            scene.camera.pitch,
+            scene.camera.fov_deg,
+            scene.room_min[0],
+            scene.room_min[1],
+            scene.room_min[2],
+            scene.room_max[0],
+            scene.room_max[1],
+            scene.room_max[2],
+            scene.options.gi_albedo,
+            scene.options.gi_threshold,
+            scene.options.field_gain,
+            scene.options.key_refine_band,
+            scene.options.exposure,
+        ] {
+            mix(u64::from(value.to_bits()));
+        }
+        mix(scene.options.pixel_lights as u64);
+        mix(scene.options.key_ray_refine as u64);
+        mix(scene.options.gi_support as u64);
+        mix(scene.options.structural_shadows as u64);
+        mix(scene.options.volumetric as u64);
+        mix(scene.options.caustics as u64);
+        mix(scene.options.metal_reflections as u64);
+        mix(scene.options.textures as u64);
+        mix(scene.options.surface_relief as u64);
+        mix(scene.options.observed_glass as u64);
+        mix(scene.options.outdoor_page as u64);
+        mix(scene.panels.len() as u64);
+        mix(scene.spheres.len() as u64);
+        mix(scene.capsules.len() as u64);
+        mix(scene.field_charts.len() as u64);
+        for chart in &scene.field_charts {
+            for value in chart.gi_albedo {
+                mix(u64::from(value.to_bits()));
+            }
+        }
+        if let Some(observed) = &scene.observed {
+            mix(observed.generation);
+            mix(observed.geometry_generation);
+            mix(observed.texture_hash);
+            mix(observed.page_roots.len() as u64);
+            for root in &observed.page_roots {
+                mix(u64::from(*root));
+            }
+        }
+        let lights: &[RoomLight] = match frame {
+            Some(frame) if frame.lights_active => &frame.lights,
+            _ => &scene.lights,
+        };
+        mix(lights.len() as u64);
+        for light in lights {
+            for value in light.position.iter().chain(light.color.iter()) {
+                mix(u64::from(value.to_bits()));
+            }
+            mix(u64::from(light.intensity.to_bits()));
+            mix(u64::from(light.radius.to_bits()));
+            mix(light.shadows as u64);
+            mix(light.caustics as u64);
+            mix(light.room as u64);
+            mix(u64::from(light.outer_cos.to_bits()));
+            mix(u64::from(light.inner_cos.to_bits()));
+        }
+        if let Some(dynamic) = frame.and_then(|frame| frame.dynamic.as_ref()) {
+            mix(u64::from(dynamic.frame));
+        }
+        hash
+    }
+
     fn update_inner(
         &mut self,
         queue: &wgpu::Queue,
@@ -7730,6 +7814,19 @@ impl RoomRenderer {
             }
             _ => scene,
         };
+        // A static, converged scene keeps the one field; it does not re-upload
+        // or re-solve. The key covers camera, lights, geometry, and the options
+        // that change the passes; 256 frames is more than the 13-bounce solve.
+        let static_key = Self::scene_static_key(scene, frame);
+        if static_key == self.static_key {
+            self.static_run = self.static_run.saturating_add(1);
+            if self.static_run > 256 {
+                return Ok(());
+            }
+        } else {
+            self.static_key = static_key;
+            self.static_run = 0;
+        }
         if let Some(pack) = scene.options.holon_pack.as_ref() {
             let changed = match self.holons_source.as_ref() {
                 Some(previous) => !std::sync::Arc::ptr_eq(previous, pack),

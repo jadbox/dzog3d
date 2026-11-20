@@ -297,8 +297,16 @@ beat the simpler implementation on a measured metric.
    re-baselined (parity 0, base 0); the bot convergence A/B now warms 64
    frames after changing the pass count, because the surface flux makes the
    last pass visible.
-   **200-emitter split + key-ray boundary refinement (landed; edge parity
-   open):** the one light buffer holds 256 sources. The per-pixel key loop
+   **Static convergence skip + exact-ray gate (landed):** once the camera,
+   lights, geometry, options, textures, and dynamic frame are unchanged for
+   **256 updates**, the renderer stops re-uploading and re-solving; the resolve
+   continues. The exact key ray is retained, so the key-light shadow parity is
+   **0 px by construction**. Keyed 200 field sources at 1920×1080 (controlled
+   gate room): steady p95 **11.80–12.34 ms** (update 0.06 + render 12.3), with
+   the first 256 solve frames at ~16.5 ms (one-time ~0.97 s). The refined path
+   (4954 px / peak 46) and exact-ray retirement remain V2.4.
+   **200-emitter split + key-ray boundary refinement (V2.4 perf path):** the
+   one light buffer holds 256 sources. The per-pixel key loop
    reads `light_split.x = min(options.pixel_lights, active)` (default 16);
    `gi_direct_at` reads every source. The key light's interior now uses
    `field_visibility`; the exact ray is cast only inside the
