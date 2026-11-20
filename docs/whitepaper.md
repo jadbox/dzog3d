@@ -387,8 +387,16 @@ entries use an **opt-in diagnostic module** (**138,823 B**) created only by the
 diagnostic/debug constructors. The product no longer creates the full module;
 warm creation drops to **220.8 ms** (≤250 ms), combined cold remains **24.75 s**
 (≤28 s), and `--e1` runs from the diagnostic module. The stencil-gated
-secondary pass remains. `gi_update_sparse` compiles in **0.226 s** with six BVH
-loops; that is the target size for the final transport resolve.
+secondary pass remains, with a measured constraint: a same-entry `fs_deferred`
+primary using a fragment `discard` plus a stencil `Replace` writes the stencil
+for discarded fragments on this driver, so the secondary sees stencil 1 and the
+glass/metal pixels stay at the primary clear (bot diff 3764 px, GI control
+3676 px). WGSL cannot write stencil from a fragment; the lawful gate is a mask
+prepass that writes a per-pixel depth (or stencil) value, then a primary and
+secondary that test it. The secondary must also stay lazy: the warm constructor
+without it is 206–220 ms, with it 278–286 ms. `gi_update_sparse` compiles in
+**0.226 s** with six BVH loops; that is the target size for the final
+transport resolve.
 
 ---
 

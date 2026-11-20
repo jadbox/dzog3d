@@ -67,6 +67,16 @@ beat the simpler implementation on a measured metric.
    **166,811 B** full module; warm total drops to **220.8 ms**, `--e1` runs
    from the diagnostic module, fixture parity 0.
    Open: the stencil-gated primary/secondary deferred pass.
+   **Stencil primary/secondary negative result (2026-11-20):** a same-entry
+   `fs_deferred` with a fragment `discard` and a stencil `Replace` primary does
+   not gate on this driver: the fixed-function stencil write executes for
+   discarded fragments, so the secondary sees stencil 1 and the glass/metal
+   pixels keep the primary clear (bot image diff **3764 px / peak 182**; GI
+   convergence control **3676 px** vs the 2000 limit). Reverted. WGSL cannot
+   write stencil from a fragment; the lawful gate is a **mask prepass** that
+   writes a per-pixel depth (or stencil) value, with the primary and secondary
+   testing it. A warm constructor without the secondary is **206–220 ms**;
+   with it **278–286 ms**, so the secondary must stay lazy or masked.
    Per-pipeline warm timing now logs under `DZOG_PIPELINE_TIME=1`: deferred
    **91 ms**, field-GI direct **18 ms**, field scatter **18 ms**, sparse GI
    **18 ms**, GI **17 ms**, scatter **16 ms**, local **14 ms**, field-GI
