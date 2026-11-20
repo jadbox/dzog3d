@@ -585,62 +585,37 @@ fn trace_observed_shadow(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> ShadowHit {
     let inv = 1.0 / (rd + vec3<f32>(1.0e-9));
     var stack: array<u32, 32>;
     var top = 0u;
-    if (page_bvh.count > 0u) {
-        for (var slot = 0u; slot < page_bvh.count; slot = slot + 1u) {
-            let tri_base = page_bvh.tri_base[slot];
-            stack[0] = page_bvh.roots[slot];
-            top = 1u;
-            while (top > 0u) {
-                top = top - 1u;
-                let node = observed_nodes[stack[top]];
-                if (!observed_aabb(node.min.xyz, node.max.xyz, ro, inv, hit.t)) {
-                    continue;
-                }
-                if (node.count > 0u) {
-                    let start = node.first;
-                    for (var i = 0u; i < node.count; i = i + 1u) {
-                        let index = tri_base + start + i;
-                        if (index >= triangle_count) {
-                            break;
-                        }
-                        observed_intersect_shadow(&hit, index, ro, rd);
-                    }
-                } else {
-                    if (top + 2u > 31u) {
+    // One traversal loop for both the paged and the single-root frontier.
+    // The dynamic slot count keeps the same order without a second copy.
+    let paged = page_bvh.count > 0u;
+    let slot_count = select(1u, page_bvh.count, paged);
+    for (var slot = 0u; slot < slot_count; slot = slot + 1u) {
+        let tri_base = select(0u, page_bvh.tri_base[slot], paged);
+        stack[0] = select(0u, page_bvh.roots[slot], paged);
+        top = 1u;
+        while (top > 0u) {
+            top = top - 1u;
+            let node = observed_nodes[stack[top]];
+            if (!observed_aabb(node.min.xyz, node.max.xyz, ro, inv, hit.t)) {
+                continue;
+            }
+            if (node.count > 0u) {
+                let start = node.first;
+                for (var i = 0u; i < node.count; i = i + 1u) {
+                    let index = tri_base + start + i;
+                    if (index >= triangle_count) {
                         break;
                     }
-                    stack[top] = node.right;
-                    stack[top + 1u] = node.first;
-                    top = top + 2u;
+                    observed_intersect_shadow(&hit, index, ro, rd);
                 }
-            }
-        }
-        return hit;
-    }
-    stack[0] = 0u;
-    top = 1u;
-    while (top > 0u) {
-        top = top - 1u;
-        let node = observed_nodes[stack[top]];
-        if (!observed_aabb(node.min.xyz, node.max.xyz, ro, inv, hit.t)) {
-            continue;
-        }
-        if (node.count > 0u) {
-            let start = node.first;
-            for (var i = 0u; i < node.count; i = i + 1u) {
-                let index = start + i;
-                if (index >= triangle_count) {
+            } else {
+                if (top + 2u > 31u) {
                     break;
                 }
-                observed_intersect_shadow(&hit, index, ro, rd);
+                stack[top] = node.right;
+                stack[top + 1u] = node.first;
+                top = top + 2u;
             }
-        } else {
-            if (top + 2u > 31u) {
-                break;
-            }
-            stack[top] = node.right;
-            stack[top + 1u] = node.first;
-            top = top + 2u;
         }
     }
     return hit;
@@ -800,66 +775,40 @@ fn trace_observed(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
     // it. 64 entries spilled to local memory and cost ~3 ms per frame.
     var stack: array<u32, 32>;
     var top = 0u;
-    if (page_bvh.count > 0u) {
-        for (var slot = 0u; slot < page_bvh.count; slot = slot + 1u) {
-            let tri_base = page_bvh.tri_base[slot];
-            stack[0] = page_bvh.roots[slot];
-            top = 1u;
-            while (top > 0u) {
-                top = top - 1u;
-                let node = observed_nodes[stack[top]];
-                if (!observed_aabb(node.min.xyz, node.max.xyz, ro, inv, hit.t)) {
-                    continue;
-                }
-                if (node.count > 0u) {
-                    let start = node.first;
-                    for (var i = 0u; i < node.count; i = i + 1u) {
-                        let index = tri_base + start + i;
-                        if (index >= triangle_count) {
-                            break;
-                        }
-                        let before = hit.t;
-                        observed_intersect(&hit, observed_tris[index], ro, rd);
-                        if (hit.t < before) {
-                            hit.base = select(0u, 1u, slot == 0u && page_bvh.base > 0u);
-                        }
-                    }
-                } else {
-                    if (top + 2u > 31u) {
+    // One traversal loop for both the paged and the single-root frontier.
+    let paged = page_bvh.count > 0u;
+    let slot_count = select(1u, page_bvh.count, paged);
+    for (var slot = 0u; slot < slot_count; slot = slot + 1u) {
+        let tri_base = select(0u, page_bvh.tri_base[slot], paged);
+        stack[0] = select(0u, page_bvh.roots[slot], paged);
+        top = 1u;
+        while (top > 0u) {
+            top = top - 1u;
+            let node = observed_nodes[stack[top]];
+            if (!observed_aabb(node.min.xyz, node.max.xyz, ro, inv, hit.t)) {
+                continue;
+            }
+            if (node.count > 0u) {
+                let start = node.first;
+                for (var i = 0u; i < node.count; i = i + 1u) {
+                    let index = tri_base + start + i;
+                    if (index >= triangle_count) {
                         break;
                     }
-                    stack[top] = node.right;
-                    stack[top + 1u] = node.first;
-                    top = top + 2u;
+                    let before = hit.t;
+                    observed_intersect(&hit, observed_tris[index], ro, rd);
+                    if (hit.t < before) {
+                        hit.base = select(0u, 1u, paged && slot == 0u && page_bvh.base > 0u);
+                    }
                 }
-            }
-        }
-        return hit;
-    }
-    stack[0] = 0u;
-    top = 1u;
-    while (top > 0u) {
-        top = top - 1u;
-        let node = observed_nodes[stack[top]];
-        if (!observed_aabb(node.min.xyz, node.max.xyz, ro, inv, hit.t)) {
-            continue;
-        }
-        if (node.count > 0u) {
-            let start = node.first;
-            for (var i = 0u; i < node.count; i = i + 1u) {
-                let index = start + i;
-                if (index >= triangle_count) {
+            } else {
+                if (top + 2u > 31u) {
                     break;
                 }
-                observed_intersect(&hit, observed_tris[index], ro, rd);
+                stack[top] = node.right;
+                stack[top + 1u] = node.first;
+                top = top + 2u;
             }
-        } else {
-            if (top + 2u > 31u) {
-                break;
-            }
-            stack[top] = node.right;
-            stack[top + 1u] = node.first;
-            top = top + 2u;
         }
     }
     return hit;
@@ -938,11 +887,8 @@ fn intersected_room(ro: vec3<f32>, rd: vec3<f32>) -> Hit {
 }
 
 fn intersect_room(ro: vec3<f32>, rd: vec3<f32>) -> Hit {
-    if (camera.level_params.x > 0.5) {
-        // The synthetic shell is an observed section too; there is no hidden
-        // room fallback once a complex is present.
-        return trace_observed(ro, rd, 1.0e6);
-    }
+    // The synthetic shell is the fallback when no observed complex is
+    // resident. With a complex, the one observed trace in `trace` owns it.
     return intersected_room(ro, rd);
 }
 
@@ -1619,15 +1565,20 @@ fn trace_glass(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
 }
 
 fn trace(ro: vec3<f32>, rd: vec3<f32>) -> Hit {
-    var hit = intersect_room(ro, rd);
+    // One observed-BVH site for every renderer mode. Mesh instances share the
+    // same page traversal; a per-instance kind 0 is not a second ray query.
+    var hit = trace_observed(ro, rd, 1.0e6);
+    if (camera.level_params.x <= 0.5) {
+        let shell = intersect_room(ro, rd);
+        if (shell.valid && shell.t < hit.t) {
+            hit = shell;
+        }
+    }
     let glass = trace_glass(ro, rd, hit.t);
     if (glass.valid && glass.t < hit.t) {
         hit = glass;
     }
     let instance_count = min(section_table.count, 32u);
-    // Mesh instances share one page-BVH traversal: the per-piece records are
-    // residency/labels, not N copies of the same ray query.
-    var traced_mesh = false;
     for (var i = 0u; i < instance_count; i = i + 1u) {
         let instance = section_table.instances[i];
         if (instance.template_index >= section_table.template_count) {
@@ -1635,13 +1586,7 @@ fn trace(ro: vec3<f32>, rd: vec3<f32>) -> Hit {
         }
         let section = section_table.templates[instance.template_index];
         var candidate = empty_hit(hit.t);
-        if (section.kind == 0u) {
-            if (traced_mesh) {
-                continue;
-            }
-            traced_mesh = true;
-            candidate = trace_observed(ro, rd, hit.t);
-        } else if (section.kind == 1u) {
+        if (section.kind == 1u) {
             if ((section.flags & SECTION_PRIMITIVE_MASK) == SECTION_PRIMITIVE_SPHERE) {
                 candidate = trace_sphere(ro, rd, hit.t, instance.base, instance.count);
             } else {
