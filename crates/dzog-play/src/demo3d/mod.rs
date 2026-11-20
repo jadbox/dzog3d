@@ -3299,7 +3299,42 @@ fn run_heat() -> Result<(), String> {
     let mut heat = rheo_dzog::heat::HeatField::new(dims, min, cell)?;
     let law = rheo_dzog::heat::HeatLaw::default();
     // One hot cell, one cell in from the corner so it has neighbours.
-    let hot = [dims[0] / 2, 1, dims[2] / 2];
+    // A cell that actually holds a surface: take the largest observed triangle
+    // and light the cell its centroid falls in, so the A/B has a patch to show.
+    let cell_of = |point: [f32; 3]| {
+        [
+            (((point[0] - min[0]) / cell).floor() as isize).clamp(0, dims[0] as isize - 1) as usize,
+            (((point[1] - min[1]) / cell).floor() as isize).clamp(0, dims[1] as isize - 1) as usize,
+            (((point[2] - min[2]) / cell).floor() as isize).clamp(0, dims[2] as isize - 1) as usize,
+        ]
+    };
+    let largest = room
+        .observed
+        .as_ref()
+        .and_then(|observed| {
+            observed.triangles.iter().max_by(|a, b| {
+                let area = |t: &rheo_dzog_render::room::ObservedTriangle| {
+                    let e1 = [t.p1[0] - t.p0[0], t.p1[1] - t.p0[1], t.p1[2] - t.p0[2]];
+                    let e2 = [t.p2[0] - t.p0[0], t.p2[1] - t.p0[1], t.p2[2] - t.p0[2]];
+                    let c = [
+                        e1[1] * e2[2] - e1[2] * e2[1],
+                        e1[2] * e2[0] - e1[0] * e2[2],
+                        e1[0] * e2[1] - e1[1] * e2[0],
+                    ];
+                    c[0] * c[0] + c[1] * c[1] + c[2] * c[2]
+                };
+                area(a).total_cmp(&area(b))
+            })
+        })
+        .map(|t| {
+            [
+                (t.p0[0] + t.p1[0] + t.p2[0]) / 3.0,
+                (t.p0[1] + t.p1[1] + t.p2[1]) / 3.0,
+                (t.p0[2] + t.p1[2] + t.p2[2]) / 3.0,
+            ]
+        })
+        .unwrap_or([0.0, 0.0, 0.0]);
+    let hot = cell_of(largest);
     let neighbour = [hot[0] + 1, hot[1], hot[2]];
     let far = [hot[0] + 2, hot[1], hot[2]];
     heat.set(hot, 1.0);
@@ -3315,8 +3350,93 @@ fn run_heat() -> Result<(), String> {
     let source = heat.get(hot);
     let warmed = heat.get(neighbour);
     let two_away = heat.get(far);
+
+    // The appearance projection: one relation from a residual to the albedo and
+    // emission the renderer already reads. No channel branch anywhere below.
+    let appearance = rheo_dzog::appearance::AppearanceLaw::heat([2.6, 0.9, 0.25], [0.85, 0.8, 0.75]);
+    let mut observed_hits = 0usize;
+    let mut hot_room = room.clone();
+    if let Some(observed) = hot_room.observed.as_mut() {
+        let triangles = std::sync::Arc::make_mut(&mut observed.triangles);
+        for triangle in triangles.iter_mut() {
+            let centroid = [
+                (triangle.p0[0] + triangle.p1[0] + triangle.p2[0]) / 3.0,
+                (triangle.p0[1] + triangle.p1[1] + triangle.p2[1]) / 3.0,
+                (triangle.p0[2] + triangle.p1[2] + triangle.p2[2]) / 3.0,
+            ];
+            let index = [
+                (((centroid[0] - min[0]) / cell).floor() as isize).clamp(0, dims[0] as isize - 1)
+                    as usize,
+                (((centroid[1] - min[1]) / cell).floor() as isize).clamp(0, dims[1] as isize - 1)
+                    as usize,
+                (((centroid[2] - min[2]) / cell).floor() as isize).clamp(0, dims[2] as isize - 1)
+                    as usize,
+            ];
+            let residual = heat.get(index);
+            let projected = rheo_dzog::appearance::project(residual, appearance);
+            if projected == rheo_dzog::appearance::Appearance::NEUTRAL {
+                continue;
+            }
+            let (albedo, emission) = rheo_dzog::appearance::apply(
+                projected,
+                [triangle.albedo[0], triangle.albedo[1], triangle.albedo[2]],
+                triangle.albedo[3],
+            );
+            triangle.albedo = [albedo[0], albedo[1], albedo[2], emission];
+            observed_hits += 1;
+        }
+        // A new generation so the renderer uploads the projected geometry.
+        observed.geometry_generation = observed.geometry_generation.wrapping_add(1);
+    }
+
+    let (device, queue) = headless_device()?;
+    let (width, height) = (1280u32, 720u32);
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    renderer.update_with_frame(&queue, &room, &_frame.field)?;
+    for _ in 0..6 {
+        render_image(&device, &queue, &mut renderer, &room, width, height)?;
+    }
+    let base = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+    renderer.update_with_frame(&queue, &hot_room, &_frame.field)?;
+    for _ in 0..6 {
+        render_image(&device, &queue, &mut renderer, &hot_room, width, height)?;
+    }
+    let hot_px_image =
+        render_image(&device, &queue, &mut renderer, &hot_room, width, height)?;
+    image::save_buffer(
+        "out/demo3d_heat.png",
+        &hot_px_image,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("heat png: {error}"))?;
+    let mut changed = 0usize;
+    let mut chroma = 0f64;
+    let mut peak = 0u8;
+    for (a, b) in base.chunks_exact(4).zip(hot_px_image.chunks_exact(4)) {
+        let delta = (0..3)
+            .map(|channel| (i32::from(a[channel]) - i32::from(b[channel])).unsigned_abs() as u8)
+            .max()
+            .unwrap_or(0);
+        if delta > 12 {
+            changed += 1;
+        }
+        for channel in 0..3 {
+            chroma += f64::from((i32::from(a[channel]) - i32::from(b[channel])).unsigned_abs());
+        }
+        peak = peak.max(delta);
+    }
+    chroma /= (width as f64) * (height as f64) * 3.0;
     println!(
-        "demo3d heat: {} cells {}x{}x{} cell {:.3} m, 240 steps at 1/60 s tau {:.1} diffusivity {:.4} m2/s; source {:.4} neighbour {:.4} (from {:.4}, warmed {}) two away {:.6} total {:.4} step p95 {p95:.3} ms; heat A/B a/b not wired (no appearance projection yet)",
+        "demo3d heat: {} cells {}x{}x{} cell {:.3} m, 240 steps at 1/60 s tau {:.1} diffusivity {:.4} m2/s; source {:.4} neighbour {:.4} (from {:.4}, warmed {}) two away {:.6} total {:.4} step p95 {p95:.3} ms; heat A/B {changed} px chroma {chroma:.2} peak {peak} over {} projected surfaces {}x{} png out/demo3d_heat.png",
         heat.len(),
         dims[0],
         dims[1],
@@ -3330,6 +3450,9 @@ fn run_heat() -> Result<(), String> {
         if warmed > ambient_neighbour { "yes" } else { "no" },
         two_away,
         heat.total(),
+        observed_hits,
+        width,
+        height,
     );
     Ok(())
 }

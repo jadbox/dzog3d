@@ -11,6 +11,7 @@ pub mod breakout;
 pub mod brick;
 pub mod bulk;
 pub mod calibrate;
+pub mod appearance;
 pub mod damage;
 pub mod heat;
 pub mod brick3;
