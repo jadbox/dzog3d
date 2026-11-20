@@ -2496,7 +2496,12 @@ the image regressed (22.7 % of pixels at the cell centre, 0.71 % with a 9-sample
 union) because the portal relation is a segment/portal crossing, not a per-point
 predicate. It was reverted. The loop's expensive work already runs only for the
 ~4.5 lights that pass, so no exact per-cell relation reaches the magnitude cut's
-4.6 ms. The path is:
+4.6 ms. A magnitude floor was then measured: 1e-2 costs nothing and 1e-1 saves
+0.8 ms for 9.8 % of pixels moved by >12/255, so that route is closed too. The
+gate's measurement was also fixed: the GPU idles downclocked, so a 10-frame
+warmup gave ±1.0–1.5 ms p95; 40 frames give ±0.06 ms on the merged split. The
+E2 shadow delta is **5.18 ms** (≤4 gate) and **4.5 ms of it is one closest-hit
+BVH shadow ray per pixel**. The path is:
 
 1. **Measure and freeze.** One observed reference scene; a pass partition
    (primary, shadow, GI, scatter, caustic, reflection, refraction, relief) with

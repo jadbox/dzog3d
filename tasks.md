@@ -151,6 +151,23 @@ partition is measured.
    13 %, 4 lights 10 %, 5–6 lights 19 %, ≥7 lights 29 %). The 4.6 ms belongs to
    the **magnitude** cut to 2 lights. Also negative: disabling the glass
    secondary fog marches is **≤0.8 ms**, inside noise.
+   **Magnitude light set — measured, reverted.** With the one-pass `strongest`
+   weight and a source floor: **1e-2** keeps 99.955 % of pixels within 4/255
+   (max 27) and saves nothing measurable; **1e-1** saves ~0.8 ms and moves
+   **9.8 %** of pixels by >12/255. Reverted: the 2-light diagnostic's 4.6 ms
+   costs ~10 % of the image, so it is not a gate route.
+   **Measurement fix (landed).** The GPU idles downclocked between runs, so p95
+   over a 10-frame warmup varied ±1.0–1.5 ms — larger than every A/B above.
+   Warmup raised to 40 frames: the shadow delta spread went **1.87 ms → 0.33 ms**
+   (5.08–5.41) and `--e1` merged went **±0.06 ms** (29.53/29.62/29.64). Earlier
+   sub-millisecond claims (the 0.3 ms bake) were inside the old noise; they were
+   rejected on the image, not the time.
+   **E2 shadow located.** With warmup 40 the shadow delta is **5.18 ms** vs the
+   **≤4 ms** gate. Turning off the `shadow0` occlusion ray drops it to
+   **0.68 ms**, so **4.5 ms of the 5.18 is the one closest-hit BVH ray per
+   pixel**; `capsule_shadow` is ~0.2 ms. E2 needs that traversal ~25 % cheaper
+   or a lawful any-hit reduction that keeps the nearest-blocker aperture
+   fraction.
 10. **Sustained fire — open.** Per-piece validity, stable slots and the
    content-addressed generation landed. Gate: 1080p over 1/2/4/8 shots with no
    monotonic p95 growth and **≤16.7 ms** without resolution downscaling.

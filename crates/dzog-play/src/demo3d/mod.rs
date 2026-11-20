@@ -2279,7 +2279,9 @@ fn partition_measure(
     renderer.set_trace_only(trace_only);
     renderer.set_deferred(deferred);
     renderer.update_with_frame(queue, room, field)?;
-    for _ in 0..10 {
+    // The GPU idles downclocked between runs; a longer warmup lets the clock
+    // settle so p95 measures the frame, not the power state.
+    for _ in 0..40 {
         render_image(device, queue, &mut renderer, room, width, height)?;
     }
     let mut samples = Vec::with_capacity(30);
