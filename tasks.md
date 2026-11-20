@@ -181,10 +181,18 @@ partition is measured.
    frontier. Image **bit-identical**; `--e1` merged **28.8 → 25.3 ms**,
    partition total **28.8 → 25.4**, and the E2 shadow delta
    **4.37 → 3.30 ms (3.27/3.30/3.54) — E2's ≤4 ms gate is now met.**
-   With both fixes the deferred path measures **15.98–16.13 ms**, which is
-   **under the ≤16.7 ms E1 gate**; merged is 25.1–25.5. Deferred-vs-merged stays
-   **0.182 %**, so adopting it as the product default is now a decision about
-   that residual, not about time.
+   With both fixes the deferred path measures **15.87–16.01 ms**, which is
+   **under the ≤16.7 ms E1 gate**; merged is 25.3–26.1.
+   **Residual resolved as a price, not a bug.** Making synth-material cells take
+   the one trace (the implicit-section rule) makes the deferred frame
+   **bit-exact against merged — 0.000 % of pixels, mean 0.000** — but the
+   deferred path then measures **25.5–26.0 ms**, i.e. it loses the entire win.
+   So the 0.182 % *is* the cell path's coverage of synthetic matter, where the
+   static and dynamic copies of the same surface cross: the raster picks one,
+   the trace the other. Three measured points, same scene:
+   deferred + cells **15.9 ms / 0.182 %**; deferred + trace for synth
+   **25.8 ms / 0.000 %**; merged **25.3 ms / reference**. The gate (≤16.7) is
+   met only by the first, so adopting it trades 0.182 % of pixels for 9.4 ms.
 10. **Sustained fire — open.** Per-piece validity, stable slots and the
    content-addressed generation landed. Gate: 1080p over 1/2/4/8 shots with no
    monotonic p95 growth and **≤16.7 ms** without resolution downscaling.

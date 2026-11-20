@@ -2505,9 +2505,12 @@ was one closest-hit BVH shadow ray per pixel**. Passing the `Hit` to
 `observed_intersect` by pointer instead of by value removed ~0.8 ms from the
 merged frame, and shrinking the traversal stack from 64 to its bounded 32
 removed another 3.5 ms (it had spilled to local memory), both bit-identical.
-The merged frame is **25.3 ms**, the deferred path **16.0 ms** — under the
-≤16.7 gate — and the E2 shadow delta **3.30 ms** — under its ≤4 gate. The
-deferred image still differs from merged on **0.182 %** of pixels. The path is:
+The merged frame is **25.3 ms**, the deferred path **15.9 ms** — under the
+≤16.7 gate — and the E2 shadow delta **3.30 ms** — under its ≤4 gate. Making
+synth-material cells take the one trace instead of the cell makes the deferred
+frame bit-exact (0.000 %) but costs the whole win (25.8 ms), so the 0.182 %
+residual is the price of covering synthetic matter from cells, where the static
+and dynamic copies of a surface cross. The path is:
 
 1. **Measure and freeze.** One observed reference scene; a pass partition
    (primary, shadow, GI, scatter, caustic, reflection, refraction, relief) with
