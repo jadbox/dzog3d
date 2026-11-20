@@ -1176,6 +1176,9 @@ pub struct RoomOptions {
     /// Project the surface's own relief relation into the normal and crevice
     /// weight. Off for the A/B; no tessellation pass.
     pub surface_relief: bool,
+    /// Diagnostic: shade the observed glass (refraction/absorption). Off for
+    /// the base-shade partition; not a product switch.
+    pub observed_glass: bool,
 }
 
 impl Default for RoomOptions {
@@ -1200,6 +1203,7 @@ impl Default for RoomOptions {
             terrain_dust: true,
             exposure: 0.75,
             surface_relief: true,
+            observed_glass: true,
         }
     }
 }
@@ -8897,7 +8901,7 @@ impl RoomRenderer {
                 scene.options.gi_albedo.clamp(0.0, 0.999),
                 scene.options.gi_threshold.clamp(0.0, 1.0),
                 self.gi_bounces.min(8) as f32,
-                0.0,
+                if scene.options.observed_glass { 1.0 } else { 0.0 },
             ],
         );
         let triangle_limit = if self.dynamic_mesh_triangles > 0 {

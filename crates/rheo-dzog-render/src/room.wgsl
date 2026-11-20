@@ -2945,7 +2945,7 @@ fn fs(@builtin(position) frag: vec4<f32>) -> FsOut {
 
     var glass_valid = false;
     var glass_color = vec3<f32>(0.0);
-    if (hit.valid && hit.kind == 7u) {
+    if (hit.valid && hit.kind == 7u && camera.coarse_params.w > 0.5) {
         let sphere = spheres[hit.sphere];
         if (sphere.medium.x > 0.0) {
             let p_entry = hit.p;
@@ -3038,7 +3038,7 @@ fn fs(@builtin(position) frag: vec4<f32>) -> FsOut {
 
     var observed_glass_valid = false;
     var observed_glass_color = vec3<f32>(0.0);
-    if (hit.valid) {
+    if (hit.valid && camera.coarse_params.w > 0.5) {
         let glass = observed_glass(hit, dir);
         if (glass.valid) {
             observed_glass_valid = true;
@@ -3628,7 +3628,7 @@ fn fs_base(@builtin(position) frag: vec4<f32>) -> FsOut {
 
     var glass_valid = false;
     var glass_color = vec3<f32>(0.0);
-    if (hit.valid && hit.kind == 7u) {
+    if (hit.valid && hit.kind == 7u && camera.coarse_params.w > 0.5) {
         let sphere = spheres[hit.sphere];
         if (sphere.medium.x > 0.0) {
             let p_entry = hit.p;
@@ -3721,7 +3721,7 @@ fn fs_base(@builtin(position) frag: vec4<f32>) -> FsOut {
 
     var observed_glass_valid = false;
     var observed_glass_color = vec3<f32>(0.0);
-    if (hit.valid) {
+    if (hit.valid && camera.coarse_params.w > 0.5) {
         let glass = observed_glass(hit, dir);
         if (glass.valid) {
             observed_glass_valid = true;

@@ -47,7 +47,7 @@ caustic path is not the authority. `FormSample::focus` currently traps its
 weight in **[0.5, 1.0]**; that bug is a hygiene gate. Surface relief is the one
 height relation projected to normal and cavity; true displacement is the open
 slice (tessellated observed section). Performance is the open gate: close glass
-**41.17 ms**, room **35.27 ms**; §5.1 and §15.7 hold the partition and the
+**34.97 ms**, room **35.27 ms**; §5.1 and §15.7 hold the partition and the
 E1/E2 path. Game mechanics — heat, wetness, fuel, fire, agentic response — are
 a later layer; the current work is demo3d rendering and destructible/cloth
 physics. See [`tasks.md`](../tasks.md).
@@ -1205,20 +1205,19 @@ The coupling is data; no mode type branch in the kernel. The provenance rule dec
 These are planning estimates. P1/P3 measure p95 on the target GPU and record the partition. If a stage misses, reduce active cells/resolution/substeps or fall back; do not raise the budget silently.
 
 **Current harness (2026-11-19).** The 1080p60 gate is not met. `--look` close
-glass reads p95 **41.17 ms**; the room baseline is **35.27 ms**; `--look
+glass reads p95 **34.97 ms**; the room baseline is **35.27 ms**; `--look
 --performance` reads **20.52 ms** at 1440×810; `FrameBudget` holds **16.7 ms**
-at scale **0.781** (1125×703 presented to 2560×1600). Two structural shadow BVH
-rays cost **12.5 ms**, but removing them entirely still leaves **22.77 ms**
-room / **28.67 ms** close glass; at the E2 target of 4 ms the room is still
-**~26.8 ms**. E2 cannot close the gate alone. The E2 scatter field-shadow slice
-cuts shadow **11.2–11.5 → 6.35 ms** and total **38.2 → 33.5 ms**; the exact
-direct ray remains and its 4 ms gate is open. After E2 the first E1 slice reads
-merged **33.77 ms**, base **30.60 ms**, trace **9.87 ms**, base-shade
-**20.73 ms**, field split **3.17 ms**. The primary trace is only 9.87 ms; the
-base shading/glass/shadow is the blocker. Rasterizing the primary can save at
-most ~10 ms and cannot close 16.7; E1 must attack the base shade. The measured
-partition is in [`tasks.md`](../tasks.md). This table is the production target,
-not the current reading.
+at scale **0.781** (1125×703 presented to 2560×1600). Before E2, two structural
+shadow rays cost **12.5 ms**; the E2 scatter field-shadow slice cuts shadow
+**11.2–11.5 → 6.35 ms** and total **38.2 → 33.5 ms**. The exact direct ray
+remains and its 4 ms gate is open. After E2, `demo3d --e1` reads merged
+**33.41 ms**, base **30.34 ms**, trace **9.70 ms**, base-shade **20.64 ms**,
+glass **6.83 ms**, field split **3.07 ms**. The primary trace is only 9.70 ms;
+the base shade dominates, with glass as its top stage, then the exact direct
+shadow, then surface. Rasterizing the primary can save at most ~10 ms and cannot
+close 16.7; E1 must attack the base shade. The measured partition is in
+[`tasks.md`](../tasks.md). This table is the production target, not the current
+reading.
 
 Portal reverb is not automatically 0.5 ms: a long per-source IR convolution is a budget item. Use a low-rank/parameterized sector reverb or a partitioned convolution with a measured tap cap; the row is a target, not a claim. The reduce→modes sync is part of the coupling/reduce row; its stall is measured, not hidden behind “zero readback.”
 
@@ -2468,16 +2467,19 @@ is the harmony of space and time the next milestone is for.
 
 ### 15.7 Operational direction (2026-11-19)
 
-The 1080p60 gate is the first constraint. The close glass view is **41.17 ms**
-and the room baseline **35.27 ms**; two structural shadow rays are **12.5 ms**.
-Removing all shadow cost still leaves **22.77/28.67 ms**, so the path is:
+The 1080p60 gate is the first constraint. The close glass view is **34.97 ms**
+and the room baseline **35.27 ms**. E2's scatter field shadow cuts the shadow
+delta **11.2–11.5 → 6.35 ms**; the exact direct 4 ms gate is open. `demo3d
+--e1` reads trace **9.70 ms**, base-shade **20.64 ms**, glass **6.83 ms**, field
+**3.07 ms**. The base shade dominates; the path is:
 
 1. **Measure and freeze.** One observed reference scene; a pass partition
    (primary, shadow, GI, scatter, caustic, reflection, refraction, relief) with
    split-vs-merged occupancy.
-2. **E1 + E2.** Deferred visibility/field resolve, and `FieldSupport` +
-   `Aperture(f32)` as the shadow authority. The combined gate is native 1080p
-   **≤16.7 ms**; E2 alone cannot close it.
+2. **E1 + E2.** E2's scatter field shadow is **6.35 ms**; the exact direct 4 ms
+   gate is open. E1's base-shade partition puts observed glass first
+   (**6.83 ms**), then the exact shadow, then surface; attack that before
+   rasterizing the primary. The combined gate is native 1080p **≤16.7 ms**.
 3. **demo3d core rendering.** E4 is one boundary-transport operator with the
    inverse Jacobian and dispersion; the per-fragment `caustic_transport` is
    retired only after receiver parity. True displacement follows the budget.

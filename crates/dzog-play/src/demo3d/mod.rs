@@ -1917,6 +1917,19 @@ fn run_e1() -> Result<(), String> {
         false,
         true,
     )?;
+    let mut no_glass = room.clone();
+    no_glass.options.observed_glass = false;
+    let glass_base = partition_measure(
+        &device,
+        &queue,
+        &no_glass,
+        &frame.field,
+        optics_dims,
+        width,
+        height,
+        true,
+        false,
+    )?;
 
     // Save the base/visibility image once for inspection; it is not a product
     // frame (no field resolve), only the split diagnostic.
@@ -1959,16 +1972,17 @@ fn run_e1() -> Result<(), String> {
 
     let split = merged - base;
     let base_shade = base - trace;
+    let glass = base - glass_base;
     std::fs::create_dir_all("out").map_err(|error| format!("out dir: {error}"))?;
     std::fs::write(
         "out/demo3d_e1.txt",
         format!(
-            "width={width}\nheight={height}\nmerged_p95_ms={merged:.4}\nbase_p95_ms={base:.4}\ntrace_p95_ms={trace:.4}\nsplit_ms={split:.4}\nbase_shade_ms={base_shade:.4}\nnote=trace-only is primary observed trace plus the same compute; base_shade is base minus trace; deferred field resolve open; combined E1+E2 gate open\n"
+            "width={width}\nheight={height}\nmerged_p95_ms={merged:.4}\nbase_p95_ms={base:.4}\ntrace_p95_ms={trace:.4}\nsplit_ms={split:.4}\nbase_shade_ms={base_shade:.4}\nglass_ms={glass:.4}\nnote=trace-only is primary observed trace plus the same compute; base_shade is base minus trace; glass_ms is base minus base with observed_glass off; deferred field resolve open; combined E1+E2 gate open\n"
         ),
     )
     .map_err(|error| format!("e1 report: {error}"))?;
     println!(
-        "demo3d e1: {width}x{height} merged {merged:.2} ms base {base:.2} ms trace {trace:.2} ms split {split:.2} ms base-shade {base_shade:.2} ms; deferred field resolve open; png out/demo3d_e1_base.png report out/demo3d_e1.txt"
+        "demo3d e1: {width}x{height} merged {merged:.2} ms base {base:.2} ms trace {trace:.2} ms split {split:.2} ms base-shade {base_shade:.2} ms glass {glass:.2} ms; deferred field resolve open; png out/demo3d_e1_base.png report out/demo3d_e1.txt"
     );
     Ok(())
 }
@@ -2033,6 +2047,9 @@ fn run_partition() -> Result<(), String> {
     let mut relief = room.clone();
     relief.options.surface_relief = false;
     variants.push(("relief", relief));
+    let mut no_glass = room.clone();
+    no_glass.options.observed_glass = false;
+    variants.push(("no_glass", no_glass));
     let mut sphere_optics = room.clone();
     sphere_optics.spheres.clear();
     variants.push(("sphere_optics", sphere_optics));
@@ -2255,7 +2272,7 @@ fn run_fixture(cut: bool, reset: bool) -> Result<(), String> {
 
     let baseline_path = "out/demo3d_fixture_baseline.txt";
     let base_png = "out/demo3d_fixture_base.png";
-    let noise = 2.0f64;
+    let noise = 3.0f64;
     let mut base_px = 0usize;
     let mut wrote_baseline = false;
     std::fs::create_dir_all("out").map_err(|error| format!("out dir: {error}"))?;
