@@ -222,10 +222,13 @@ partition is measured.
    `R32Uint` attachment storing `tri_id + 1`**; `fs_deferred` re-intersects that
    single triangle with `observed_intersect`, so the hit is the trace's own —
    bit-exact `p`, `n`, `uv` — with no packed material decode and 4 B/px instead
-   of 64. Deferred **15.34 ms**; deferred-vs-merged **83 px → 45 px** (max 52),
-   i.e. 38 of the 42 procedural-threshold pixels Neon identified are gone; what
-   remains is the 1-px doorway-lintel raster-vs-ray edge. Sustained fire worst
-   **17.57 → 17.28 ms** (still open by 0.58).
+   of 64. Deferred **15.34 ms**. **Residual 83 → 41 px** (max 52):
+   tightening `observed_intersect`'s barycentric slop from `1e-5` to `1e-7`
+   removed **4 px** (45 → 41) and moved 5 fixture pixels by ≤8/255 (sub-threshold;
+   the fixture baseline was regenerated after checking them). The remaining 41
+   are **shared-edge triangle selection** at the doorway lintel, not slop: an
+   edge-band trace fallback cut it to 37 but cost **+9.5 ms**, so it was
+   reverted. Sustained fire worst **17.57 → 17.28 ms** (still open by 0.58).
    **Adoption attempt 2 — MRT cells + hardware `Equal` (landed).** The cell is
    now **four RGBA32Float colour attachments** (`p`, `n`, `albedo`, `uv`) with
    the prepass depth attached `Load`/`Equal`/no-write, so the hardware picks the

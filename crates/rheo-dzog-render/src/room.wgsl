@@ -424,12 +424,12 @@ fn observed_intersect(hit: ptr<function, Hit>, tri: ObservedTri, ro: vec3<f32>, 
     let inv_det = 1.0 / det;
     let tvec = ro - tri.p0.xyz;
     let u = dot(tvec, pvec) * inv_det;
-    if (u < -1.0e-5 || u > 1.00001) {
+    if (u < -1.0e-7 || u > 1.000001) {
         return;
     }
     let qvec = cross(tvec, e1);
     let v = dot(rd, qvec) * inv_det;
-    if (v < -1.0e-5 || u + v > 1.00001) {
+    if (v < -1.0e-7 || u + v > 1.000001) {
         return;
     }
     let t = dot(e2, qvec) * inv_det;
