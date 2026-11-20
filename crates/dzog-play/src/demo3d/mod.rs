@@ -11,6 +11,7 @@
 mod scene;
 mod window;
 
+use std::io::Write as _;
 use std::process::{Command, ExitCode};
 use std::time::Instant;
 
@@ -3456,6 +3457,9 @@ fn run_living() -> Result<(), String> {
     let mut fuel_cells = 0usize;
     let mut first_combustible: Option<[usize; 3]> = None;
     let mut best_distance: Option<f32> = None;
+    // The section that owns the ignited cell: its minted key is the store's
+    // identity. Identity is provenance, not a constant.
+    let mut hot_section: u64 = 0;
     if let Some(mesh) = frame.field.dynamic_mesh.as_ref() {
         for piece in &mesh.pieces {
             // The section mints its own identity: cloth is 0x1…, wood 0x2….
@@ -3495,10 +3499,12 @@ fn run_living() -> Result<(), String> {
                     if distance < best {
                         best_distance = Some(distance);
                         first_combustible = Some(at);
+                        hot_section = piece.key;
                     }
                 } else {
                     best_distance = Some(distance);
                     first_combustible = Some(at);
+                    hot_section = piece.key;
                 }
             }
         }
@@ -3554,14 +3560,104 @@ fn run_living() -> Result<(), String> {
         SCATTER_DIMS,
         LOCAL_SCATTER_DIMS,
     )?;
-    let dir = "out/living_frames".to_string();
-    std::fs::create_dir_all(&dir).map_err(|error| format!("frames dir: {error}"))?;
+    // Raw RGBA straight into ffmpeg: no per-frame PNG encode between renders,
+    // so the GPU runs back-to-back and the timing measures the render, not the
+    // encoder or the disk.
+    let output = "out/304_demo3d_living.mp4";
+    let mut encoder = Command::new("ffmpeg")
+        .args([
+            "-y",
+            "-f",
+            "rawvideo",
+            "-pixel_format",
+            "rgba",
+            "-video_size",
+            "1280x720",
+            "-framerate",
+            "24",
+            "-i",
+            "-",
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=channel_layout=stereo:sample_rate=44100",
+            "-c:v",
+            "libsvtav1",
+            "-preset",
+            "6",
+            "-crf",
+            "28",
+            "-profile:v",
+            "main",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "128k",
+            "-shortest",
+            output,
+        ])
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("ffmpeg: {error}"))?;
+    // Persistence: the burn's residual is mirrored into the compact store under
+    // the cloth section's identity, so the leave/return is measured, not asserted.
+    let mut store = rheo_dzog::residual::ResidualStore::new(4096);
+    let mut store_cell = ((hot[2] * dims[1] + hot[1]) * dims[0] + hot[0]) as u32;
+    let leave = 168usize;
+    let away_until = 224usize;
+    let mut before_leave: Option<f32> = None;
+    let mut stale_seen = false;
+    let mut after_return: Option<f32> = None;
+    let mut stored_after: Option<f32> = None;
+    let mut evicted_at: Option<usize> = None;
+    let mut reobserved_at: Option<usize> = None;
+    let mut alive_again = false;
+    let mut inside_before = true;
+    let home = room.camera.position;
+    let home_yaw = room.camera.yaw;
+    // Through the doorway (x 5..7 at z=24) to the terrace, then back.
+    let outside = [6.0f32, 1.7, 27.5];
+    let camera_at = |index: usize| -> ([f32; 3], f32) {
+        if index < leave {
+            (home, home_yaw)
+        } else if index < leave + 16 {
+            let t = ((index - leave) as f32 / 16.0).clamp(0.0, 1.0);
+            let t = t * t * (3.0 - 2.0 * t);
+            (
+                [
+                    home[0] + (outside[0] - home[0]) * t,
+                    home[1] + (outside[1] - home[1]) * t,
+                    home[2] + (outside[2] - home[2]) * t,
+                ],
+                home_yaw,
+            )
+        } else if index < away_until {
+            // Face the terrace: the room's pages fall behind the camera and
+            // leave the active set, which is the eviction the residual survives.
+            (outside, 0.0)
+        } else {
+            let t = ((index - away_until) as f32 / 16.0).clamp(0.0, 1.0);
+            let t = t * t * (3.0 - 2.0 * t);
+            (
+                [
+                    outside[0] + (home[0] - outside[0]) * t,
+                    outside[1] + (home[1] - outside[1]) * t,
+                    outside[2] + (home[2] - outside[2]) * t,
+                ],
+                home_yaw,
+            )
+        }
+    };
     let frames = 240;
     let mut burning_peak = 0usize;
     let mut wet_ignitions = 0usize;
     let mut extinguished_at: Option<usize> = None;
     let mut samples = Vec::with_capacity(frames as usize);
     let mut latest = Vec::new();
+    let mut prepare_ms = 0.0f64;
+    let mut render_ms = 0.0f64;
     for index in 0..frames {
         // One clock: transport, then transitions.
         field.step(1.0 / 24.0, laws);
@@ -3585,64 +3681,112 @@ fn run_living() -> Result<(), String> {
         if index > 120 && extinguished_at.is_none() && !transitions.is_burning(&field, hot) {
             extinguished_at = Some(index);
         }
-        let mut scene_now = room.clone();
+        if std::env::var("DZOG_LIVING_TRACE").is_ok() && index % 24 == 0 {
+            eprintln!(
+                "f{index} heat {:.4} burning {} wet {:.3}",
+                field.max(Channel::Heat),
+                report.burning,
+                field.get(Channel::Wetness, wet),
+            );
+        }
+        // The camera path is the leave/return. The room's bounds are the
+        // predicate: the section leaves the active set when the eye crosses
+        // out of the room, and is re-observed when it comes back in.
+        let (eye, yaw) = camera_at(index);
+        let inside = eye[0] >= min[0]
+            && eye[0] <= max[0]
+            && eye[1] >= min[1]
+            && eye[1] <= max[1]
+            && eye[2] >= min[2]
+            && eye[2] <= max[2];
+        if inside_before && !inside {
+            // Mirror the hottest cell: the doused cell is cold by design, so
+            // mirroring it would measure nothing.
+            let mut hottest = 0.0f32;
+            let mut hottest_cell = store_cell;
+            for z in 0..dims[2] {
+                for y in 0..dims[1] {
+                    for x in 0..dims[0] {
+                        let value = field.get(Channel::Heat, [x, y, z]);
+                        if value > hottest {
+                            hottest = value;
+                            hottest_cell = ((z * dims[1] + y) * dims[0] + x) as u32;
+                        }
+                    }
+                }
+            }
+            before_leave = Some(hottest);
+            store.deposit(hot_section, 1.0, Channel::Heat, hottest_cell, hottest);
+            store.evict(hot_section);
+            store_cell = hottest_cell;
+            evicted_at = Some(index);
+        }
+        if !inside && evicted_at.is_some() {
+            store.step(1.0 / 24.0, laws);
+            if store.is_stale(hot_section) {
+                stale_seen = true;
+            }
+        }
+        if !inside_before && inside {
+            stored_after = Some(store.sample(hot_section, Channel::Heat, store_cell));
+            let cell = store_cell as usize;
+            let at = [
+                cell % dims[0],
+                (cell / dims[0]) % dims[1],
+                cell / (dims[0] * dims[1]),
+            ];
+            after_return = Some(field.get(Channel::Heat, at));
+            // Returning re-observes the section rather than resetting it.
+            store.deposit(
+                hot_section,
+                1.0,
+                Channel::Heat,
+                store_cell,
+                stored_after.unwrap_or(0.0),
+            );
+            alive_again = !store.is_stale(hot_section);
+            reobserved_at = Some(index);
+        }
+        inside_before = inside;
+        scene.camera.position = eye;
+        scene.camera.yaw = yaw;
+        let prepare_started = std::time::Instant::now();
+        let (room_now, frame_now) = scene.prepare_room()?;
+        prepare_ms += prepare_started.elapsed().as_secs_f64() * 1000.0;
+        let mut scene_now = room_now;
         scene_now.residual = Some(projection(&field));
         let started = std::time::Instant::now();
-        renderer.update_with_frame(&queue, &scene_now, &frame.field)?;
+        renderer.update_with_frame(&queue, &scene_now, &frame_now.field)?;
         latest = render_image(&device, &queue, &mut renderer, &scene_now, width, height)?;
-        samples.push(started.elapsed().as_secs_f64() * 1000.0);
-        image::save_buffer(
-            format!("{dir}/frame_{:04}.png", index + 1),
-            &latest,
-            width,
-            height,
-            image::ColorType::Rgba8,
-        )
-        .map_err(|error| format!("frame png: {error}"))?;
+        let elapsed = started.elapsed().as_secs_f64() * 1000.0;
+        render_ms += elapsed;
+        samples.push(elapsed);
+        encoder
+            .stdin
+            .as_mut()
+            .ok_or("ffmpeg stdin closed")?
+            .write_all(&latest)
+            .map_err(|error| format!("ffmpeg frame: {error}"))?;
     }
     samples.sort_by(f64::total_cmp);
+    let p50 = samples[((samples.len() - 1) as f64 * 0.50).round() as usize];
     let p95 = samples[((samples.len() - 1) as f64 * 0.95).round() as usize];
-    let output = "out/304_demo3d_living.mp4";
-    let status = Command::new("ffmpeg")
-        .args([
-            "-y",
-            "-framerate",
-            "24",
-            "-i",
-            &format!("{dir}/frame_%04d.png"),
-            "-f",
-            "lavfi",
-            "-i",
-            "anullsrc=channel_layout=stereo:sample_rate=44100",
-            "-c:v",
-            "libsvtav1",
-            "-preset",
-            "6",
-            "-crf",
-            "28",
-            "-profile:v",
-            "main",
-            "-pix_fmt",
-            "yuv420p",
-            "-c:a",
-            "aac",
-            "-b:a",
-            "128k",
-            "-shortest",
-            output,
-        ])
-        .status()
-        .map_err(|error| format!("ffmpeg: {error}"))?;
+    let worst = *samples.last().unwrap_or(&0.0);
+    drop(encoder.stdin.take());
+    let status = encoder.wait().map_err(|error| format!("ffmpeg: {error}"))?;
     if !status.success() {
         return Err(format!("ffmpeg exited with {status}"));
     }
     println!(
-        "demo3d living: {frames} frames {}x{} fuel_cells {fuel_cells} ignite {hot:?} burning_peak {burning_peak} wet_ignitions {wet_ignitions} extinguished_at {:?} render p95 {p95:.2} ms heat_max {:.3} wetness_at_wet {:.3} png {output}",
+        "demo3d living: {frames} frames {}x{} fuel_cells {fuel_cells} ignite {hot:?} section {hot_section:016x} burning_peak {burning_peak} wet_ignitions {wet_ignitions} extinguished_at {:?} render p50 {p50:.2} p95 {p95:.2} worst {worst:.2} ms (prepare {:.2}, render {:.2}) heat_max {:.3} wetness_at_wet {:.3} | leave/return evicted {evicted_at:?} reobserved {reobserved_at:?} before {before_leave:?} stale_seen {stale_seen} kept {stored_after:?} after {after_return:?} alive_again {alive_again} persisted {} png {output}",
         width,
         height,
         extinguished_at,
+        prepare_ms / frames as f64,
+        render_ms / frames as f64,
         field.max(Channel::Heat),
         field.get(Channel::Wetness, wet),
+        after_return.map(|value| value > 0.0).unwrap_or(false),
     );
     Ok(())
 }

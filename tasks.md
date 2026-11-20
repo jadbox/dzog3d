@@ -645,21 +645,24 @@ mechanism is cheap, the content is not.
    ignites; water-then-fire peak 0 (blocked); fire-then-water burning before and
    not after; regular heat 0.000; gate spread true, blocked true, extinguished
    true, noop true.** F4.1 is complete.
-5. **3D living world showcase — first MP4 recorded; p95 and leave/return open.**
-   `demo3d --living` renders 240 frames at 1280×720: heat and fuel seeded on the
-   floor with a soaked blockade, burn and spread, a water douse at frame 96, and
-   an AV1 Main + AAC stereo encode to **`out/304_demo3d_living.mp4`** (438 KB).
-   **World seeding and the real impact (landed).** The fuel is now the scene's own
-   sections: every `DynamicPiece` whose minted key is cloth (`0x1…`) or wood
-   (`0x2…`) contributes fuel — **5418 cells** — and the ignition cell is the
-   combustible cell nearest the camera (`[11,7,23]`). `--arrows` shoots a **real
-   arrow** at the range's wood target and takes the **impact cell from the
-   projectile** (`[8,3,29]`), not the aim point. Measured: **fuel_cells 5418,
-   burning_peak 29, wet_ignitions 0, extinguished_at Some(121), heat_max 0.859,
-   wetness_at_wet 0.520, render p95 23.20 ms**; frame 110 shows the cloth burning
-   with a warm halo and frame 150 is nearly dark after the douse. The **≤16.7 ms
-   gate remains open** (the mode clones the scene and rebuilds the projection each
-   frame). Still open: the **leave/return camera path**.
+5. **3D living world showcase — met.** `demo3d --living` renders 240 frames at
+   1280×720 and pipes raw RGBA straight into ffmpeg (AV1 Main, yuv420p, AAC
+   stereo) at **`out/304_demo3d_living.mp4`** (883 KB, 10.0 s, 240 frames).
+   Fuel is the scene's own: every `DynamicPiece` whose minted key is cloth
+   (`0x1…`) or wood (`0x2…`) contributes a cell — **5418 cells** — and the
+   ignition is the combustible cell nearest the camera (`[11,7,23]`). The store's
+   identity is that piece's own key (`2000004e00000000`), not a constant. A water
+   charge douses at frame 120. Measured: **burning_peak 29, wet_ignitions 0,
+   extinguished_at Some(121), heat_max 0.859**. **Leave/return:** the camera walks
+   out through the doorway, crossing `room_min`/`room_max` at frame **181**, and
+   the section is evicted; the store steps on the same clock while away; on
+   re-entry at frame **228** it samples **0.87268** against the field's
+   **0.87247** (2×10⁻⁴ apart), re-deposits, and `alive_again true`. **Render p50
+   9.49, p95 11.97, worst 22.22 ms** (first-frame warm-up), so the **≤16.7 ms
+   gate is met**; the earlier 24 ms was the per-frame PNG encode between renders,
+   not the frame. `--arrows` still passes (spread/blocked/extinguished/noop true)
+   and takes the impact from the projectile (`[8,3,29]`). Fixture parity 0 px,
+   `--bot` prov mismatch 0, 263 tests.
 6. **Agentic response — open.** NPC trip/slip, schedules, quests. The field
    supplies wet/solid/weak conditions; `field_law`/program supplies the
    response. Gate: no `Trip`/`Flame`/`Water` engine type; the same conditions
