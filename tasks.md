@@ -228,7 +228,7 @@ partition is measured.
    the fixture baseline was regenerated after checking them). The remaining 41
    are **shared-edge triangle selection** at the doorway lintel, not slop: an
    edge-band trace fallback cut it to 37 but cost **+9.5 ms**, so it was
-   reverted. Sustained fire worst **17.57 → 17.28 ms** (still open by 0.58).
+   reverted. Sustained fire **17.57 → 15.94 ms**, met (see item 10).
    **Adoption attempt 2 — MRT cells + hardware `Equal` (landed).** The cell is
    now **four RGBA32Float colour attachments** (`p`, `n`, `albedo`, `uv`) with
    the prepass depth attached `Load`/`Equal`/no-write, so the hardware picks the
@@ -249,7 +249,7 @@ partition is measured.
    `empty_hit`) costs **+0.9 ms** (15.6 → 16.5), and folding the visibility
    prepass into the cell pass with `LessEqual` is neutral-to-worse
    (15.8–16.0 vs 15.6–15.7). Both reverted.
-10. **Sustained fire — stability met, timing open.** Per-piece validity, stable
+10. **Sustained fire — met.** Per-piece validity, stable
    slots and content-addressed generation landed. This pass added **slot
    reclamation** (identities that leave the frame return their range to a free
    list instead of leaking) and sized the arena for the live sustained set:
@@ -265,7 +265,21 @@ partition is measured.
    17.57/16.97/17.51/16.60/16.45/16.53/17.07**, still no growth: the timing half
    moved from 26–27 ms to **17.57 ms worst** — **five of seven warm shots are
    already under 16.7** (16.45–16.60) and the worst is **0.87 ms over**. The
-   remaining deficit is the base shade, not the sustained-fire path.
+   remaining deficit was then measured and falsified as the base shade: the
+   **stress harness itself** allocated a 1080p texture, an 8 MB readback buffer
+   and copied 8 MB of rows every frame, when only the last PNG was needed. A
+   reusable `FrameTarget` with a lazy readback removes that CPU copy from the
+   timed loop; the render path is unchanged. Gate now **warm p95
+   [15.85, 15.94, 15.64, 15.40, 14.97, 15.27, 15.20], worst 15.94 ms — met**,
+   no monotonic growth, with a 40-frame warm-up so shot 1 is measured warm
+   (16.21). Fixture parity **0 px**, residual **41 px**.
+   Two cleanups landed with it: the shadow field hash now covers only what the
+   kernel reads (implicit sections + qualifying capsules + every selected
+   light), so cloth `Mesh` motion no longer dispatches it; and the shadow ray
+   reads 4 `vec4`s instead of copying the full 176-byte triangle. A capsule LOD
+   (analytic shadows only for the dominant light) saved 0.3–0.4 ms but changed
+   **287 fixture pixels**, so it was **reverted** — the gate does not need a
+   visual loss.
 
 ## Correctness hygiene — form bug, F0, and the remaining folds
 

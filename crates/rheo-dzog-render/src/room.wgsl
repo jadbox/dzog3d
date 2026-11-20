@@ -491,6 +491,136 @@ fn observed_intersect(hit: ptr<function, Hit>, tri: ObservedTri, ro: vec3<f32>, 
     }
 }
 
+struct ShadowHit {
+    valid: bool,
+    t: f32,
+    p: vec3<f32>,
+    glass: u32,
+    emission: f32,
+};
+
+/// The shadow ray's intersection: the same triangle test and the same t/p as
+/// `observed_intersect`, but only the four fields occlusion reads. The whole
+/// 176-byte `ObservedTri` is never copied through the call.
+fn observed_intersect_shadow(
+    hit: ptr<function, ShadowHit>,
+    index: u32,
+    ro: vec3<f32>,
+    rd: vec3<f32>,
+) {
+    let p0 = observed_tris[index].p0;
+    let p1 = observed_tris[index].p1;
+    let p2 = observed_tris[index].p2;
+    if (p1.w > 0.5) {
+        return;
+    }
+    let e1 = p1.xyz - p0.xyz;
+    let e2 = p2.xyz - p0.xyz;
+    let pvec = cross(rd, e2);
+    let det = dot(e1, pvec);
+    if (abs(det) < 1.0e-7) {
+        return;
+    }
+    let inv_det = 1.0 / det;
+    let tvec = ro - p0.xyz;
+    let u = dot(tvec, pvec) * inv_det;
+    if (u < -1.0e-7 || u > 1.000001) {
+        return;
+    }
+    let qvec = cross(tvec, e1);
+    let v = dot(rd, qvec) * inv_det;
+    if (v < -1.0e-7 || u + v > 1.000001) {
+        return;
+    }
+    let t = dot(e2, qvec) * inv_det;
+    if (t <= 1.0e-4 || t >= (*hit).t) {
+        return;
+    }
+    (*hit).valid = true;
+    (*hit).t = t;
+    (*hit).p = ro + rd * t;
+    (*hit).glass = select(0u, 1u, p2.w <= -1.5);
+    (*hit).emission = observed_tris[index].albedo.w;
+}
+
+/// The observed BVH's closest hit for a shadow ray. The traversal is the one
+/// `trace_observed` walks; only the per-triangle work is lean.
+fn trace_observed_shadow(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> ShadowHit {
+    var hit: ShadowHit;
+    hit.valid = false;
+    hit.t = tmax;
+    hit.p = ro;
+    hit.glass = 0u;
+    hit.emission = 0.0;
+    let triangle_count = u32(camera.level_params.y);
+    let node_count = u32(camera.level_params.z);
+    if (triangle_count == 0u || node_count == 0u) {
+        return hit;
+    }
+    let inv = 1.0 / (rd + vec3<f32>(1.0e-9));
+    var stack: array<u32, 32>;
+    var top = 0u;
+    if (page_bvh.count > 0u) {
+        for (var slot = 0u; slot < page_bvh.count; slot = slot + 1u) {
+            let tri_base = page_bvh.tri_base[slot];
+            stack[0] = page_bvh.roots[slot];
+            top = 1u;
+            while (top > 0u) {
+                top = top - 1u;
+                let node = observed_nodes[stack[top]];
+                if (!observed_aabb(node.min.xyz, node.max.xyz, ro, inv, hit.t)) {
+                    continue;
+                }
+                if (node.count > 0u) {
+                    let start = node.first;
+                    for (var i = 0u; i < node.count; i = i + 1u) {
+                        let index = tri_base + start + i;
+                        if (index >= triangle_count) {
+                            break;
+                        }
+                        observed_intersect_shadow(&hit, index, ro, rd);
+                    }
+                } else {
+                    if (top + 2u > 31u) {
+                        break;
+                    }
+                    stack[top] = node.first;
+                    stack[top + 1u] = node.right;
+                    top = top + 2u;
+                }
+            }
+        }
+        return hit;
+    }
+    stack[0] = 0u;
+    top = 1u;
+    while (top > 0u) {
+        top = top - 1u;
+        let node = observed_nodes[stack[top]];
+        if (!observed_aabb(node.min.xyz, node.max.xyz, ro, inv, hit.t)) {
+            continue;
+        }
+        if (node.count > 0u) {
+            let start = node.first;
+            for (var i = 0u; i < node.count; i = i + 1u) {
+                let index = start + i;
+                if (index >= triangle_count) {
+                    break;
+                }
+                observed_intersect_shadow(&hit, index, ro, rd);
+            }
+        } else {
+            if (top + 2u > 31u) {
+                break;
+            }
+            stack[top] = node.first;
+            stack[top + 1u] = node.right;
+            top = top + 2u;
+        }
+    }
+    return hit;
+}
+
 fn empty_hit(tmax: f32) -> Hit {
     var hit: Hit;
     hit.valid = false;
@@ -1707,7 +1837,7 @@ fn opaque_occlusion_dir(
     if (camera.level_params.x > 0.5 && camera.options.y > 0.5) {
         let reach = distance;
         if (reach > 0.0) {
-            let blocked = trace_observed(origin + dir * SHADOW_EPSILON, dir, reach);
+            let blocked = trace_observed_shadow(origin + dir * SHADOW_EPSILON, dir, reach);
             // An emissive boundary is a source, not an occluder. The same rule
             // that keeps a bulb from shadowing its own light keeps an observed
             // glowing surface from casting an opaque shadow.

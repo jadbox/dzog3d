@@ -8754,34 +8754,59 @@ impl RoomRenderer {
         }
         self.shadow_params_base = shadow_bytes;
         queue.write_buffer(&self.shadow_params, 0, &shadow_bytes);
-        // The visibility field depends on the section table, the active
-        // capsules, and the shadow light's geometry (not its intensity). Key
-        // the dispatch on that relation; a flicker alone does not dirty it.
+        // The visibility field depends on exactly what the kernel reads: the
+        // implicit sections, the capsules that pass its radius/emission
+        // filter, and every selected light's identity and position. Mesh
+        // sections and thin arrows cannot dirty it.
+        let cell = (scene.room_max[0] - scene.room_min[0])
+            / (SHADOW_DIMS[0].max(1) as f32);
+        let caster_min_radius = cell * 1.5;
         let mut shadow_hash = 1469598103934665603u64;
-        // Only the fields the shadow kernel reads: template kind/flags/bounds
-        // and instance ranges. The frame/activity keys are not occluders.
+        for value in [scene.room_min[0], scene.room_min[1], scene.room_min[2],
+                      scene.room_max[0], scene.room_max[1], scene.room_max[2]] {
+            hash_f32(&mut shadow_hash, value);
+        }
+        for dim in SHADOW_DIMS {
+            hash_mix(&mut shadow_hash, u64::from(dim));
+        }
         for template in &sections.templates {
+            if template.kind as u32 != 1 {
+                continue;
+            }
             hash_mix(&mut shadow_hash, template.kind as u32 as u64);
             hash_mix(&mut shadow_hash, u64::from(template.flags));
-            for value in template.min.iter().chain(template.max.iter()) {
-                hash_f32(&mut shadow_hash, *value);
-            }
         }
         for instance in &sections.instances {
+            let implicit = sections
+                .templates
+                .get(instance.template as usize)
+                .map(|template| template.kind as u32 == 1)
+                .unwrap_or(false);
+            if !implicit {
+                continue;
+            }
             hash_mix(&mut shadow_hash, u64::from(instance.template));
             hash_mix(&mut shadow_hash, u64::from(instance.base));
             hash_mix(&mut shadow_hash, u64::from(instance.count));
         }
-        for value in &shadow_bytes {
-            hash_mix(&mut shadow_hash, u64::from(*value));
-        }
         for capsule in active_capsules {
+            // The kernel skips emissive and sub-cell capsules; a moving thin
+            // arrow is not a field occluder.
+            if capsule.material.emission > 0.0 || capsule.radius < caster_min_radius {
+                continue;
+            }
             for point in [capsule.a, capsule.b] {
                 for axis in 0..3 {
                     hash_f32(&mut shadow_hash, point[axis]);
                 }
             }
             hash_f32(&mut shadow_hash, capsule.radius);
+        }
+        for slot in 0..4 {
+            hash_mix(&mut shadow_hash, u64::from(shadow_ids[slot]));
+            for axis in 0..3 {
+                hash_f32(&mut shadow_hash, self.shadow_positions[slot][axis]);
+            }
         }
         self.shadow_hash = shadow_hash;
         queue.write_buffer(&self.page_table, 0, &page_bytes);

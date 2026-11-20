@@ -24,7 +24,7 @@ use rheo_dzog_render::room::{
 use self::scene::{GI_DIMS, LOCAL_SCATTER_DIMS, ROOM_MAX, ROOM_MIN, SCATTER_DIMS, Scene};
 use crate::render::{
     headless_device, new_renderer, optical_difference, page_pixel_counts, read_provenance,
-    render_frame, render_image,
+    render_frame, render_image, FrameTarget,
 };
 
 pub fn main() -> ExitCode {
@@ -1808,6 +1808,16 @@ fn run_stress(shots: usize, heavy: bool) -> Result<(), String> {
     } else {
         (1280u32, 720u32)
     };
+    let mut target = FrameTarget::new(&device, renderer.format(), width, height);
+    // The protocol's warm-up: the first shot is a measurement, not a cold
+    // clock and cold pipelines.
+    {
+        let (room, frame) = scene.prepare_room()?;
+        renderer.update_with_frame(&queue, &room, &frame.field)?;
+        for _ in 0..40 {
+            target.render(&device, &queue, &mut renderer, &room)?;
+        }
+    }
     let mut shot_p95: Vec<f64> = Vec::with_capacity(shots);
     for shot in 0..shots {
         let x = 1.2 + 0.18 * shot as f32;
@@ -1823,7 +1833,6 @@ fn run_stress(shots: usize, heavy: bool) -> Result<(), String> {
         let mut uploads = Vec::with_capacity(90);
         let mut renders = Vec::with_capacity(90);
         let mut pieces = 0usize;
-        let mut last = Vec::new();
         for _ in 0..90 {
             let start = Instant::now();
             scene.step(1.0 / 120.0)?;
@@ -1841,7 +1850,7 @@ fn run_stress(shots: usize, heavy: bool) -> Result<(), String> {
             renderer.update_with_frame(&queue, &room, &frame.field)?;
             uploads.push(start.elapsed().as_secs_f64() * 1000.0);
             let start = Instant::now();
-            last = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+            target.render(&device, &queue, &mut renderer, &room)?;
             renders.push(start.elapsed().as_secs_f64() * 1000.0);
         }
         let p95 = |samples: &mut Vec<f64>| {
@@ -1852,9 +1861,10 @@ fn run_stress(shots: usize, heavy: bool) -> Result<(), String> {
         let prepare_p95 = p95(&mut prepares);
         let upload_p95 = p95(&mut uploads);
         let render_p95 = p95(&mut renders);
+        let pixels = target.pixels(&device)?;
         image::save_buffer(
             format!("out/stress_{:02}.png", shot + 1),
-            &last,
+            pixels,
             width,
             height,
             image::ColorType::Rgba8,

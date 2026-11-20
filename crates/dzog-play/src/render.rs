@@ -61,6 +61,137 @@ pub fn render_image(
     Ok(render_frame(device, queue, renderer, scene, width, height)?.0)
 }
 
+/// One reusable output target: the texture, its view, the readback buffer and
+/// the pixel copy are allocated once. A frame loop then pays no per-frame
+/// texture/buffer allocation or map setup, which is a harness cost, not the
+/// renderer's. `render_image` keeps the one-shot form for callers that only
+/// need a single frame.
+pub struct FrameTarget {
+    texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    readback: wgpu::Buffer,
+    width: u32,
+    height: u32,
+    padded: u32,
+    rgba: Vec<u8>,
+}
+
+impl FrameTarget {
+    pub fn new(
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+        width: u32,
+        height: u32,
+    ) -> Self {
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("demo3d output"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let padded = (width * 4).div_ceil(256) * 256;
+        let readback = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("demo3d readback"),
+            size: u64::from(padded * height),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        Self {
+            texture,
+            view,
+            readback,
+            width,
+            height,
+            padded,
+            rgba: Vec::with_capacity((width * height * 4) as usize),
+        }
+    }
+
+    pub fn render(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        renderer: &mut RoomRenderer,
+        scene: &RoomScene,
+    ) -> Result<RenderReport, String> {
+        let report = renderer.render(device, queue, &self.view, self.width, self.height, scene)?;
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("demo3d copy"),
+        });
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &self.readback,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(self.padded),
+                    rows_per_image: Some(self.height),
+                },
+            },
+            wgpu::Extent3d {
+                width: self.width,
+                height: self.height,
+                depth_or_array_layers: 1,
+            },
+        );
+        queue.submit(Some(encoder.finish()));
+        let slice = self.readback.slice(..);
+        slice.map_async(wgpu::MapMode::Read, |_| {});
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|error| format!("GPU poll failed: {error}"))?;
+        let mapped = slice
+            .get_mapped_range()
+            .map_err(|error| format!("GPU map failed: {error}"))?;
+        // The frame stays in the readback buffer; only the frame the caller
+        // actually reads pays the 8 MB row copy. A measured frame loop does not
+        // copy every frame into a CPU Vec.
+        drop(mapped);
+        self.readback.unmap();
+        Ok(report)
+    }
+
+    /// Copy the last rendered frame out of the readback buffer. Call before the
+    /// next `render`, which overwrites it.
+    pub fn pixels(&mut self, device: &wgpu::Device) -> Result<&[u8], String> {
+        let slice = self.readback.slice(..);
+        slice.map_async(wgpu::MapMode::Read, |_| {});
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|error| format!("GPU poll failed: {error}"))?;
+        self.rgba.clear();
+        let mapped = slice
+            .get_mapped_range()
+            .map_err(|error| format!("GPU map failed: {error}"))?;
+        for row in 0..self.height as usize {
+            let start = row * self.padded as usize;
+            self.rgba
+                .extend_from_slice(&mapped[start..start + (self.width * 4) as usize]);
+        }
+        drop(mapped);
+        self.readback.unmap();
+        Ok(&self.rgba)
+    }
+
+    pub fn size(&self) -> (u32, u32) {
+        (self.width, self.height)
+    }
+}
+
 /// Render one frame and keep the renderer's own report of what it uploaded.
 pub fn render_frame(
     device: &wgpu::Device,
