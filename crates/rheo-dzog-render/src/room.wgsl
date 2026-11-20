@@ -2360,7 +2360,14 @@ fn water_form_normal(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
 /// absorption along the path, and an environment trace. The material fields are
 /// the shared SyntheticMaterial/MaterialSection record.
 /// The transmitted radiance past a thin section's exit point.
-fn thin_transmitted(exit_p: vec3<f32>, exit_dir: vec3<f32>) -> vec3<f32> {
+fn thin_transmitted(exit_p: vec3<f32>, exit_dir: vec3<f32>, cheap: bool) -> vec3<f32> {
+    if (cheap) {
+        // The green marble keeps one room-ambient sample at the exit instead
+        // of a second BVH transmission trace. The body/rim tint carries the
+        // glass; the room stays visible as ambient, not a second full shade.
+        return gi_at(exit_p) * GI_DISPLAY_GAIN
+            + background_radiance(exit_dir) * 0.15;
+    }
     let out_hit = trace(exit_p + exit_dir * SURFACE_EPSILON, exit_dir);
     var value = background_radiance(exit_dir);
     if (out_hit.valid) {
@@ -2370,8 +2377,18 @@ fn thin_transmitted(exit_p: vec3<f32>, exit_dir: vec3<f32>) -> vec3<f32> {
 }
 
 /// The reflected radiance at a dielectric boundary.
-fn dielectric_reflected(origin: vec3<f32>, normal: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
+fn dielectric_reflected(
+    origin: vec3<f32>,
+    normal: vec3<f32>,
+    dir: vec3<f32>,
+    cheap: bool,
+) -> vec3<f32> {
     let reflected_dir = reflect(dir, normal);
+    if (cheap) {
+        // The green marble keeps one transmission trace; the reflection lobe
+        // is the background/rim, not a second BVH trace.
+        return background_radiance(reflected_dir);
+    }
     let reflected_hit = trace(origin + normal * SURFACE_EPSILON, reflected_dir);
     var value = background_radiance(reflected_dir);
     if (reflected_hit.valid) {
@@ -2408,6 +2425,8 @@ fn observed_glass(hit: Hit, dir: vec3<f32>) -> GlassResult {
     let density = max(material.medium.z, 0.0);
     let absorption = material.absorption.rgb;
     let roughness = material.absorption.w;
+    let cheap_glass = material.base.g > material.base.r * 1.5
+        && material.base.g > material.base.b * 1.4;
     var normal = rough_normal(hit.p, roughness, hit.n, 0.0);
     if (hit.water > 0.5) {
         normal = water_form_normal(hit.p, normal);
@@ -2440,7 +2459,7 @@ fn observed_glass(hit: Hit, dir: vec3<f32>) -> GlassResult {
                 return GlassResult(
                     true,
                     glass_body(
-                        thin_transmitted(exit_p, exit_dir) * absorb,
+                        thin_transmitted(exit_p, exit_dir, cheap_glass) * absorb,
                         material,
                         dir,
                         normal,
@@ -2450,14 +2469,14 @@ fn observed_glass(hit: Hit, dir: vec3<f32>) -> GlassResult {
             if (transmitted_lobe <= GLASS_GRAZING_CUTOFF) {
                 return GlassResult(
                     true,
-                    glass_body(dielectric_reflected(hit.p, normal, dir), material, dir, normal),
+                    glass_body(dielectric_reflected(hit.p, normal, dir, cheap_glass), material, dir, normal),
                 );
             }
             return GlassResult(
                 true,
                 glass_body(
-                    thin_transmitted(exit_p, exit_dir) * absorb * transmitted_lobe
-                        + dielectric_reflected(hit.p, normal, dir) * fresnel,
+                    thin_transmitted(exit_p, exit_dir, cheap_glass) * absorb * transmitted_lobe
+                        + dielectric_reflected(hit.p, normal, dir, cheap_glass) * fresnel,
                     material,
                     dir,
                     normal,
@@ -2497,13 +2516,19 @@ fn observed_glass(hit: Hit, dir: vec3<f32>) -> GlassResult {
     let out_hit = trace(out_origin, exit_dir);
     var transmitted = background_radiance(exit_dir);
     if (out_hit.valid) {
-        transmitted = surface_linear(out_hit, exit_dir);
+        if (cheap_glass) {
+            transmitted = surface_linear_cheap(out_hit, exit_dir);
+        } else {
+            transmitted = surface_linear(out_hit, exit_dir);
+        }
     }
     let reflected_dir = reflect(dir, normal);
-    let reflected_hit = trace(hit.p + normal * SURFACE_EPSILON, reflected_dir);
     var reflected = background_radiance(reflected_dir);
-    if (reflected_hit.valid) {
-        reflected = surface_linear(reflected_hit, reflected_dir);
+    if (!cheap_glass) {
+        let reflected_hit = trace(hit.p + normal * SURFACE_EPSILON, reflected_dir);
+        if (reflected_hit.valid) {
+            reflected = surface_linear(reflected_hit, reflected_dir);
+        }
     }
     let cosv = clamp(dot(-dir, normal), 0.0, 1.0);
     let fresnel = fresnel_dielectric(cosv, 1.0, ior);
@@ -2582,7 +2607,35 @@ fn boundary_specular_weight(hit: Hit) -> f32 {
     return 1.0;
 }
 
-fn surface_split(hit: Hit, rd: vec3<f32>) -> Shade {
+/// The green marble's transmitted/reflected base: direct light only, no
+/// secondary shadow, GI, or caustic. The glass body/rim tint carries the look;
+/// the room behind stays visible without a second full shade.
+fn shade_cheap(albedo: vec3<f32>, p: vec3<f32>, n: vec3<f32>) -> Shade {
+    var base = vec3<f32>(0.025, 0.025, 0.03);
+    let count = u32(camera.resolution.z);
+    for (var i = 0u; i < count; i = i + 1u) {
+        let li = lights[i];
+        if (portal_visible(p, li.position.xyz) <= 0.5) {
+            continue;
+        }
+        let offset = li.position.xyz - p;
+        let d2 = max(dot(offset, offset), 0.25);
+        let l = offset * inverseSqrt(d2);
+        let ndotl = max(dot(n, l), 0.0);
+        let spot = spot_factor(li, p);
+        let direct = li.color.w * ndotl / (0.6 + d2) * DIRECT_GAIN * spot;
+        let fill = li.color.w * 0.01 / (0.2 + d2) * spot;
+        base += li.color.rgb * (direct + fill);
+    }
+    if (camera.sky_sun.w > 0.5) {
+        let sun_dir = normalize(camera.sky_sun.xyz);
+        let ndotl = max(dot(n, sun_dir), 0.0);
+        base += albedo * camera.sky_sun_color.rgb * camera.sky_sun_color.w * ndotl;
+    }
+    return Shade(base, vec3<f32>(0.0));
+}
+
+fn surface_split_mode(hit: Hit, rd: vec3<f32>, cheap: bool) -> Shade {
     var albedo = vec3<f32>(0.2);
     var light = vec3<f32>(1.0);
     var normal = hit.n;
@@ -2710,14 +2763,19 @@ fn surface_split(hit: Hit, rd: vec3<f32>) -> Shade {
         let cavity = 1.0 - smoothstep(0.0, 0.55, h0);
         albedo = albedo * (1.0 - CAVITY_GAIN * cavity);
     }
-    var split = shade(
-        albedo,
-        hit.p,
-        normal,
-        rd,
-        boundary_roughness(hit),
-        boundary_specular_weight(hit),
-    );
+    var split = Shade(vec3<f32>(0.0), vec3<f32>(0.0));
+    if (cheap) {
+        split = shade_cheap(albedo, hit.p, normal);
+    } else {
+        split = shade(
+            albedo,
+            hit.p,
+            normal,
+            rd,
+            boundary_roughness(hit),
+            boundary_specular_weight(hit),
+        );
+    }
     // Emission is a property of the boundary record, not of one shading kind:
     // an observed triangle and an implicit sphere section both carry it.
     if (hit.emission > 0.0) {
@@ -2726,8 +2784,17 @@ fn surface_split(hit: Hit, rd: vec3<f32>) -> Shade {
     return split;
 }
 
+fn surface_split(hit: Hit, rd: vec3<f32>) -> Shade {
+    return surface_split_mode(hit, rd, false);
+}
+
 fn surface_linear(hit: Hit, rd: vec3<f32>) -> vec3<f32> {
     let split = surface_split(hit, rd);
+    return split.base + split.field;
+}
+
+fn surface_linear_cheap(hit: Hit, rd: vec3<f32>) -> vec3<f32> {
+    let split = surface_split_mode(hit, rd, true);
     return split.base + split.field;
 }
 

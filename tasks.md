@@ -12,7 +12,7 @@ channel, one clock. 231 engine / 169 renderer / 7 dzog-play tests green.
 `--breach` ceiling
 **51**; `--wall` **7.986**; `--mist` form A/B **134,815 px**, p95 **16.33 ms**;
 `--water-close` p95 **10.11 ms**, caustic **81,576 px**, A/B **10.36**;
-breakout p95 **13.15 ms**. `--look` close glass p95 **34.97 ms** at 1920×1080
+breakout p95 **13.15 ms**. `--look` close glass p95 **31.09 ms** at 1920×1080
 (room baseline **35.27 ms**); `--look --performance` **20.52 ms** at 1440×810;
 `FrameBudget` holds **16.7 ms** at scale **0.781**. Two structural shadow BVH
 rays cost **12.5 ms** of the room frame. Renderer surface: `room.rs` **11,290**
@@ -31,7 +31,7 @@ fuel, agentic response, living worlds — are on hold in the backlog.
 
 ## P0 — 1080p60 foundation (measure, freeze, split, shadows)
 
-The close view is **2.1×** over the 16.7 ms gate. Surface work waits until the
+The close view is **1.9×** over the 16.7 ms gate. Surface work waits until the
 partition is measured.
 
 1. **Frozen reference scene — landed.** `demo3d --fixture` fixes the camera on
@@ -65,28 +65,34 @@ partition is measured.
    fixture p95 **12.02/10.64**, parity 0. The **≤4 ms gate is open**; the
    remaining 6.35 ms is the exact direct ray, and the support-grid skip is not
    yet measured.
-4. **E1 — deferred visibility + field resolve — open (rescoped by the trace
-   split).** `demo3d --e1` now isolates the primary trace: merged **33.41 ms**,
-   base **30.34 ms**, trace **9.70 ms**, base-shade **20.64 ms**, glass
-   **6.83 ms**, field split **3.07 ms**. The primary visibility replacement can
-   save at most ~**9.7 ms**; the base shade is the blocker, and glass is its top
-   stage. E1 must attack base shade, not just rasterize the primary. The
-   combined E1+E2 native 1080p p95 is **33.41 ms**, still over **≤16.7 ms**.
+4. **E1 — deferred visibility + field resolve — open.** After E1.2 the split
+   is merged **29.99 ms**, base **25.94 ms**, trace **8.29 ms**, base-shade
+   **17.65 ms**, glass **1.15 ms**, field **4.05 ms**. The top is now surface
+   **~10.15 ms**, then the primary trace **8.29 ms**, then shadow **6.35 ms**.
+   The combined E1+E2 native 1080p p95 is **29.99 ms**, still over **≤16.7 ms**.
    Gate: combined E1+E2 **≤16.7 ms**; `prov mismatch 0`; frozen-reference
    parity; the trace/base-shade split is reported. Report
    `out/demo3d_e1.txt`.
-5. **E1.1 — base-shade partition — landed.** Base-shade **20.64 ms** =
-   observed-glass **6.83 ms** (top) + direct shadow **6.35 ms** + surface
-   remainder **~7.46 ms**. The partition's no-glass row reads **8.75 ms**,
-   shadow **7.60 ms**; the top is glass/refraction in both. `--look` p95
-   **34.97 ms**, caustic **5,654 px**; fixture p95 **12.81/11.13**, declared
-   noise **3.00**, parity 0; `--bot` **prov mismatch 0**. Report
-   `out/demo3d_e1.txt` + `out/demo3d_partition.txt`.
-6. **E1.2 — glass/refraction budget — open.** Glass is **6.83 ms** of the base
-   shade. Reduce the secondary-ray budget without losing the see-through green
-   body and blue-violet rim. Gate: glass **≤3.5 ms**; `--look` caustic > 0 and
-   glass A/B; fixture parity reset; p95 inside budget.
-7. **Sustained fire — open.** Per-piece validity, stable slots and the
+5. **E1.1 — base-shade partition — landed (before E1.2).** Base-shade
+   **20.64 ms** = observed-glass **6.83 ms** (top) + direct shadow **6.35 ms**
+   + surface remainder **~7.46 ms**. The partition's no-glass row read
+   **8.75 ms**, shadow **7.60 ms**. E1.2 then cut glass to **1.15 ms**; the
+   current base shade is 17.65 ms. Report `out/demo3d_e1.txt` +
+   `out/demo3d_partition.txt`.
+6. **E1.2 — glass/refraction budget — landed.** The green marble's thick
+   transmission/reflection now uses one room-ambient transmission and no second
+   BVH reflection trace. Glass **6.83 → 1.15 ms** (gate ≤3.5); merged
+   **33.41 → 29.99 ms**, base **25.94 ms**, base-shade **17.65 ms**, trace
+   **8.29 ms**, field **4.05 ms**. `--look` p95 **31.09 ms**, caustic
+   **5,654 px**; see-through green body/rim preserved; `--water-close` A/B
+   **10.36**, caustic **81,576 px**; `--bot` **prov mismatch 0**; fixture p95
+   **12.23/10.80**, parity 0. The remaining base shade is surface **~10.15**
+   (top), shadow **6.35**, glass **1.15**.
+7. **E1.3 — surface + primary partition — open.** Split the remaining
+   **29.99 ms**: trace 8.29, surface 10.15, shadow 6.35, field 4.05, glass
+   1.15. The top is surface; decide raster visibility vs surface work. Gate:
+   the top stage is named; combined ≤16.7.
+8. **Sustained fire — open.** Per-piece validity, stable slots and the
    content-addressed generation landed. Gate: 1080p over 1/2/4/8 shots with no
    monotonic p95 growth and **≤16.7 ms** without resolution downscaling.
 
