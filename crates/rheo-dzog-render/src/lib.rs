@@ -14,6 +14,7 @@ pub mod caustic;
 pub mod deferred;
 pub mod doom3;
 pub mod field_scene;
+pub mod holon_upload;
 pub mod geometry;
 pub mod gpu;
 pub mod level;

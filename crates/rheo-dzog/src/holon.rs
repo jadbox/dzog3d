@@ -14,6 +14,8 @@
 //! complex is the one index and the one aggregate, not a second geometry store.
 //! The support is the same in 2D (`d_z = 0`, one cell in z) and 3D.
 
+use std::collections::BTreeMap;
+
 use crate::provenance::Origin;
 
 /// The maximum plane set a coarse region may carry. One plane is the leaf
@@ -192,15 +194,55 @@ impl HolonSupport {
     }
 }
 
-/// The one complex. The sparse hierarchy, residency, and GPU upload are later
-/// V2.1 steps; this type is the schema and the shared clock they will use.
+/// Residency is separate from provenance: eviction marks a region stale, but an
+/// observed region remains observed. This is the v1 `Stale` rule on the one
+/// complex.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HolonResidency {
+    Active,
+    Stale,
+}
+
+/// One packed upload record set. The cell table says where; the header says what;
+/// the plane table carries the 2–4 plane set. The renderer uploads the three
+/// arrays into one buffer group; the future resolve pass indexes them.
+#[derive(Clone, Debug, Default)]
+pub struct HolonPack {
+    pub cells: Vec<u8>,
+    pub headers: Vec<u8>,
+    pub planes: Vec<u8>,
+    pub region_count: u32,
+    pub plane_count: u32,
+}
+
+pub const HOLON_CELL_BYTES: usize = 16;
+pub const HOLON_HEADER_BYTES: usize = 64;
+pub const HOLON_PLANE_BYTES: usize = 32;
+
+fn provenance_code(origin: Origin) -> u32 {
+    match origin {
+        Origin::Observed => 0,
+        Origin::Mirrored => 1,
+        Origin::Inferred => 2,
+        Origin::Hypothesized => 3,
+        Origin::Relit => 4,
+        Origin::Hybrid => 5,
+        Origin::Imported => 6,
+        Origin::NewInstance => 7,
+        Origin::Unsupported => 8,
+        Origin::Unknown => 9,
+    }
+}
+
+/// The one complex: a sparse cell-keyed store, one clock, one residency map.
 #[derive(Clone, Debug)]
 pub struct HolonComplex {
     pub support: HolonSupport,
     /// One clock for every stratum on the complex.
     pub clock: u64,
     pub time: f32,
-    regions: Vec<HolonRegion>,
+    regions: BTreeMap<[i32; 3], HolonRegion>,
+    residency: BTreeMap<[i32; 3], HolonResidency>,
 }
 
 impl HolonComplex {
@@ -209,21 +251,63 @@ impl HolonComplex {
             support,
             clock: 0,
             time: 0.0,
-            regions: Vec::new(),
+            regions: BTreeMap::new(),
+            residency: BTreeMap::new(),
         }
     }
 
-    pub fn push(&mut self, region: HolonRegion) -> usize {
-        self.regions.push(region);
-        self.regions.len() - 1
+    /// Insert or replace one active region. A 2D complex accepts only `z = 0`.
+    pub fn insert(&mut self, cell: [i32; 3], region: HolonRegion) -> Result<usize, String> {
+        if self.support.is_2d() && cell[2] != 0 {
+            return Err("a 2D complex uses z = 0".into());
+        }
+        let dims = self.support.dims;
+        if (0..3).any(|axis| {
+            cell[axis] < 0 || cell[axis] as usize >= dims[axis]
+        }) {
+            return Err(format!("cell {cell:?} is outside the support"));
+        }
+        self.regions.insert(cell, region);
+        self.residency.insert(cell, HolonResidency::Active);
+        Ok(self.regions.len())
     }
 
-    pub fn regions(&self) -> &[HolonRegion] {
-        &self.regions
+    pub fn get(&self, cell: [i32; 3]) -> Option<&HolonRegion> {
+        self.regions.get(&cell)
     }
 
-    pub fn region(&self, index: usize) -> Option<&HolonRegion> {
-        self.regions.get(index)
+    pub fn len(&self) -> usize {
+        self.regions.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.regions.is_empty()
+    }
+
+    pub fn cells(&self) -> impl Iterator<Item = &[i32; 3]> {
+        self.regions.keys()
+    }
+
+    /// A region leaving the active set keeps its state; only the residency label
+    /// changes. The provenance is untouched.
+    pub fn evict(&mut self, cell: [i32; 3]) {
+        if self.regions.contains_key(&cell) {
+            self.residency.insert(cell, HolonResidency::Stale);
+        }
+    }
+
+    pub fn activate(&mut self, cell: [i32; 3]) {
+        if self.regions.contains_key(&cell) {
+            self.residency.insert(cell, HolonResidency::Active);
+        }
+    }
+
+    pub fn residency(&self, cell: [i32; 3]) -> Option<HolonResidency> {
+        self.residency.get(&cell).copied()
+    }
+
+    pub fn is_stale(&self, cell: [i32; 3]) -> bool {
+        self.residency.get(&cell) == Some(&HolonResidency::Stale)
     }
 
     /// Advance the one clock. Every stratum reads this same time; no stratum
@@ -233,6 +317,62 @@ impl HolonComplex {
             self.time += dt;
             self.clock = self.clock.wrapping_add(1);
         }
+    }
+
+    /// Pack the sparse store for the renderer. The layout is deterministic by
+    /// cell: cells, 64-byte headers, then the 32-byte plane side table.
+    pub fn pack(&self) -> HolonPack {
+        let mut pack = HolonPack {
+            cells: Vec::with_capacity(self.regions.len() * HOLON_CELL_BYTES),
+            headers: Vec::with_capacity(self.regions.len() * HOLON_HEADER_BYTES),
+            planes: Vec::new(),
+            region_count: self.regions.len() as u32,
+            plane_count: 0,
+        };
+        for (cell, region) in &self.regions {
+            let plane_offset = (pack.planes.len() / HOLON_PLANE_BYTES) as u32;
+            let dominant = region.planes().first().map(|plane| plane.plane).unwrap_or([0.0; 4]);
+            let residency = self
+                .residency
+                .get(cell)
+                .copied()
+                .unwrap_or(HolonResidency::Active);
+
+            for value in cell.iter().copied().chain([0]) {
+                pack.cells.extend_from_slice(&value.to_le_bytes());
+            }
+            for value in dominant {
+                pack.headers.extend_from_slice(&value.to_le_bytes());
+            }
+            for value in region.distinction {
+                pack.headers.extend_from_slice(&value.to_le_bytes());
+            }
+            for value in [
+                u32::from(region.plane_count),
+                region.material,
+                provenance_code(region.provenance),
+                region.memory_slot,
+                region.leaf,
+                plane_offset,
+                match residency {
+                    HolonResidency::Active => 0,
+                    HolonResidency::Stale => 1,
+                },
+                0,
+            ] {
+                pack.headers.extend_from_slice(&value.to_le_bytes());
+            }
+            for plane in region.planes() {
+                for value in plane.plane {
+                    pack.planes.extend_from_slice(&value.to_le_bytes());
+                }
+                pack.planes.extend_from_slice(&plane.aperture.to_le_bytes());
+                pack.planes.extend_from_slice(&plane.transmission.to_le_bytes());
+                pack.planes.extend_from_slice(&[0u8; 8]);
+                pack.plane_count += 1;
+            }
+        }
+        pack
     }
 }
 
@@ -304,6 +444,81 @@ mod tests {
         assert!(support.is_2d());
         let complex = HolonComplex::new(support);
         assert_eq!(complex.support.dims[2], 1);
+    }
+
+    #[test]
+    fn the_complex_is_sparse_and_cell_keyed() {
+        let mut complex = HolonComplex::new(support());
+        let region = HolonRegion::free_space(3, Origin::Observed);
+        assert_eq!(complex.insert([1, 2, 3], region).expect("insert"), 1);
+        assert_eq!(complex.insert([4, 5, 6], region).expect("insert"), 2);
+        assert_eq!(complex.len(), 2);
+        assert_eq!(complex.get([1, 2, 3]).map(|r| r.material), Some(3));
+        assert!(complex.get([0, 0, 0]).is_none());
+    }
+
+    #[test]
+    fn eviction_marks_stale_without_changing_provenance() {
+        let mut complex = HolonComplex::new(support());
+        complex
+            .insert([2, 2, 2], HolonRegion::free_space(0, Origin::Observed))
+            .expect("insert");
+        complex.evict([2, 2, 2]);
+        assert!(complex.is_stale([2, 2, 2]));
+        assert_eq!(
+            complex.get([2, 2, 2]).map(|region| region.provenance),
+            Some(Origin::Observed),
+            "eviction must not upgrade or downgrade observed provenance"
+        );
+        complex.activate([2, 2, 2]);
+        assert!(!complex.is_stale([2, 2, 2]));
+    }
+
+    #[test]
+    fn a_two_dimensional_complex_rejects_z() {
+        let support = HolonSupport::new([8, 8, 1], [0.0; 3], 0.25).expect("support");
+        let mut complex = HolonComplex::new(support);
+        let region = HolonRegion::free_space(0, Origin::Observed);
+        assert!(complex.insert([0, 0, 0], region).is_ok());
+        assert!(complex.insert([0, 0, 1], region).is_err());
+    }
+
+    #[test]
+    fn the_pack_is_cell_addressed_with_a_plane_side_table() {
+        let mut complex = HolonComplex::new(support());
+        complex
+            .insert(
+                [1, 1, 1],
+                HolonRegion::from_planes(&[wall([0.0, 0.0, 1.0], 0.0)], 1, Origin::Observed)
+                    .expect("wall"),
+            )
+            .expect("insert wall");
+        complex
+            .insert(
+                [2, 2, 2],
+                HolonRegion::from_planes(
+                    &[wall([1.0, 0.0, 0.0], 0.0), wall([0.0, 0.0, 1.0], 0.0)],
+                    2,
+                    Origin::Inferred,
+                )
+                .expect("corner"),
+            )
+            .expect("insert corner");
+        complex.evict([2, 2, 2]);
+        let pack = complex.pack();
+        assert_eq!(pack.region_count, 2);
+        assert_eq!(pack.plane_count, 3);
+        assert_eq!(pack.cells.len(), 2 * HOLON_CELL_BYTES);
+        assert_eq!(pack.headers.len(), 2 * HOLON_HEADER_BYTES);
+        assert_eq!(pack.planes.len(), 3 * HOLON_PLANE_BYTES);
+        let first = &pack.headers[..HOLON_HEADER_BYTES];
+        let plane_count = u32::from_le_bytes(first[32..36].try_into().expect("plane count"));
+        let provenance = u32::from_le_bytes(first[40..44].try_into().expect("provenance"));
+        assert_eq!(plane_count, 1);
+        assert_eq!(provenance, 0, "Observed code");
+        let second = &pack.headers[HOLON_HEADER_BYTES..];
+        let stale = u32::from_le_bytes(second[56..60].try_into().expect("stale"));
+        assert_eq!(stale, 1, "evicted region packs as stale");
     }
 
     /// One clock, two very different effective laws: a radiative decay and a

@@ -56,13 +56,19 @@ beat the simpler implementation on a measured metric.
    the leaf authority; do not replace it for parity.
    **Falsifier:** any manual geometry/lighting sync hook, second acceleration
    structure, or room-id transport branch.
-   **Schema foundation (landed):** `rheo-dzog/src/holon.rs` defines the bounded
-   `HolonPlane` set (2–4), `HolonRegion` with two-sided transmission, the 2D
-   `d_z = 0` `HolonSupport`, one `HolonComplex` clock, and the `Stratum`
-   transport/form/provenance contract. Five tests: opaque thin wall blocks both
-   sides, a corner keeps two independent planes, the plane set is not silently
-   truncated, a 2D world is the z-section, and two very different effective laws
-   share one clock. Renderer upload and the sparse hierarchy are the open half.
+   **Schema + upload primitive (landed):** `rheo-dzog/src/holon.rs` defines the
+   bounded `HolonPlane` set (2–4), `HolonRegion` with two-sided transmission, the
+   2D `d_z = 0` `HolonSupport`, the sparse cell-keyed `HolonComplex`, and the
+   `Stratum` transport/form/provenance contract. Residency (`Active`/`Stale`) is
+   separate from provenance: eviction marks a region stale and an observed
+   region stays observed. `HolonComplex::pack` emits a deterministic cell table
+   (16 B), 64 B headers, and a 32 B plane side table; `rheo-dzog-render`'s
+   `HolonBuffer` uploads those three storage buffers. Tests: **9 holon** (thin
+   wall both sides, corner plane independence, the plane bound, 2D z-section,
+   sparse insert/get, stale-with-observed provenance, two effective laws on one
+   clock, pack sizes/addressing) and **1 GPU upload**. Renderer consumption (the
+   resolve pass indexing the arrays), the dirty-brick mip, and the one-pass
+   support/aperture sync are the open half.
 
 3. **V2.2 — Coarse plane set, corners, and contact AO — open.**
    **Requires:** at levels ≥1 store a dominant plane **plus a 2–4 plane set**
@@ -138,8 +144,10 @@ beat the simpler implementation on a measured metric.
   needs 17 sampled textures; the default exposes 16), the product constructor
   is `new_sparse`, a headless QA/record path exists, and the score flash no
   longer rebuilds the static complex (the flash chart is dynamic).
-- **tests:** `rheo-dzog` **272**; `rheo-dzog-render` **174** (the last suite is
+- **tests:** `rheo-dzog` **276**; `rheo-dzog-render` **175** (the last suite is
   slow only on a cold driver cache).
+- **breakout re-check:** 60 headless frames p95 **4.15 ms**; the 300-frame
+  checkpoint remains score 1 / 49 bricks / p95 4.18.
 - **Known:** the headless breakout has no Bevy HUD overlay; the MP4 is the field
   render, not the window chrome.
 
@@ -170,7 +178,8 @@ beat the simpler implementation on a measured metric.
 ## Land order
 
 V2.0 → V2.1 → V2.2 → V2.3 → V2.4 → V2.5 → V2.6 → V2.7. V2.0's visibility and
-diagnostic splits plus the V2.1 schema are landed; the transport/resolve split
-and the region-complex renderer upload are next. V2.1 and V2.3 may be
+diagnostic splits, the V2.1 schema, and the GPU upload primitive are landed; the
+transport/resolve split and the resolve-pass consumption of the holon buffers
+are next. V2.1 and V2.3 may be
 prototyped in parallel after V2.0, but V2.3 cannot retire anything until its
 edge-parity and 200-emitter gates are measured.
