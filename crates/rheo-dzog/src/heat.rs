@@ -49,10 +49,15 @@ pub enum Channel {
     Heat = 0,
     Wetness = 1,
     Fuel = 2,
+    /// Load on the support, in strain: the same residual the material's
+    /// damage law reads. It is local and relaxes slowly.
+    Stress = 3,
 }
 
 impl Channel {
-    pub const ALL: [Channel; 3] = [Channel::Heat, Channel::Wetness, Channel::Fuel];
+    pub const COUNT: usize = 4;
+    pub const ALL: [Channel; Channel::COUNT] =
+        [Channel::Heat, Channel::Wetness, Channel::Fuel, Channel::Stress];
 
     pub fn as_index(self) -> usize {
         self as usize
@@ -66,6 +71,9 @@ pub struct ChannelLaws {
     pub heat: HeatLaw,
     pub wetness: HeatLaw,
     pub fuel: HeatLaw,
+    /// Load relaxes slowly and barely spreads: a hit cell stays loaded while
+    /// the material's own damage law consumes it.
+    pub stress: HeatLaw,
 }
 
 impl Default for ChannelLaws {
@@ -77,6 +85,7 @@ impl Default for ChannelLaws {
             wetness: HeatLaw::new(8.0, 2.0e-2),
             // Fuel is consumed, not transported: short constant, no exchange.
             fuel: HeatLaw::new(6.0, 0.0),
+            stress: HeatLaw::new(12.0, 1.0e-3),
         }
     }
 }
@@ -87,6 +96,7 @@ impl ChannelLaws {
             Channel::Heat => self.heat,
             Channel::Wetness => self.wetness,
             Channel::Fuel => self.fuel,
+            Channel::Stress => self.stress,
         }
     }
 }
@@ -98,8 +108,8 @@ pub struct ChannelField {
     pub dims: [usize; 3],
     pub origin: [f32; 3],
     pub cell: f32,
-    values: [Vec<f32>; 3],
-    scratch: [Vec<f32>; 3],
+    values: [Vec<f32>; Channel::COUNT],
+    scratch: [Vec<f32>; Channel::COUNT],
 }
 
 impl ChannelField {
@@ -115,8 +125,8 @@ impl ChannelField {
             dims,
             origin,
             cell,
-            values: [vec![0.0; cells], vec![0.0; cells], vec![0.0; cells]],
-            scratch: [vec![0.0; cells], vec![0.0; cells], vec![0.0; cells]],
+            values: std::array::from_fn(|_| vec![0.0; cells]),
+            scratch: std::array::from_fn(|_| vec![0.0; cells]),
         })
     }
 

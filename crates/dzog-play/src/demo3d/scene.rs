@@ -1022,6 +1022,11 @@ impl Scene {
     }
 
     /// The one shell projection.
+    /// The wood is a matter section with the same damage record as the cloth.
+    pub fn wood(&self) -> &Shell {
+        &self.wood
+    }
+
     pub fn cloth(&self) -> &Shell {
         self.projections
             .projections

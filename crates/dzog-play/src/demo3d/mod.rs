@@ -266,6 +266,15 @@ pub fn main() -> ExitCode {
             }
         };
     }
+    if args.iter().any(|arg| arg == "--load") {
+        return match run_load() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d load: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
     if args.iter().any(|arg| arg == "--arrows") {
         return match run_arrows() {
             Ok(()) => ExitCode::SUCCESS,
@@ -3422,6 +3431,92 @@ fn run_arrows() -> Result<(), String> {
     );
     if !(spread && blocked && extinguished && noop) {
         return Err("arrow matrix gate failed".into());
+    }
+    Ok(())
+}
+
+/// F2.3's last link: the stress channel feeds the section's own damage record.
+/// Load above the material's yield strain does plastic work; work over its
+/// fracture energy is damage. Below yield nothing happens. Both runs aim at the
+/// cell a real arrow lands in and read the wood's own material record.
+fn run_load() -> Result<(), String> {
+    use rheo_dzog::damage::UniaxialState;
+    use rheo_dzog::heat::{Channel, ChannelField, ChannelLaws};
+    let mut scene = Scene::new()?;
+    let (room, _frame) = scene.prepare_room()?;
+    let dims = GI_DIMS;
+    let min = room.room_min;
+    let max = room.room_max;
+    let cell = ((max[0] - min[0]) / dims[0] as f32
+        + (max[1] - min[1]) / dims[1] as f32
+        + (max[2] - min[2]) / dims[2] as f32)
+        / 3.0;
+    let material = scene.wood().material;
+    let yield_strain = material.damage.yield_strain;
+
+    // The load lands where the arrow landed, not at the aim point.
+    self::scene::look_at(&mut scene.camera, self::scene::WOOD_CENTER);
+    scene.shoot();
+    let mut impact = None;
+    for _ in 0..600 {
+        scene.step(1.0 / 120.0)?;
+        if let Some(point) = scene.last_impact {
+            impact = Some(point);
+            break;
+        }
+    }
+    let impact = impact.ok_or("the arrow never landed")?;
+    let at = [
+        (((impact[0] - min[0]) / cell).floor() as isize).clamp(0, dims[0] as isize - 1) as usize,
+        (((impact[1] - min[1]) / cell).floor() as isize).clamp(0, dims[1] as isize - 1) as usize,
+        (((impact[2] - min[2]) / cell).floor() as isize).clamp(0, dims[2] as isize - 1) as usize,
+    ];
+
+    let laws = ChannelLaws::default();
+    let mut drive = |strain: f32| -> Result<(f32, bool, f32, f32, Option<usize>), String> {
+        let mut field = ChannelField::new(dims, min, cell)?;
+        field.set(Channel::Stress, at, strain);
+        let mut state = UniaxialState::default();
+        let mut failed_at = None;
+        for step in 0..240 {
+            field.step(1.0 / 60.0, laws);
+            state.load(
+                &material,
+                field.get(Channel::Stress, at),
+                1.0 / 60.0,
+            );
+            if state.failed && failed_at.is_none() {
+                failed_at = Some(step);
+            }
+        }
+        Ok((
+            state.damage,
+            state.failed,
+            state.plastic_strain,
+            field.get(Channel::Stress, at),
+            failed_at,
+        ))
+    };
+
+    let below = drive(0.5 * yield_strain)?;
+    let above = drive(2.0 * yield_strain)?;
+    let elastic_below = below.0 == 0.0 && !below.1 && below.2 == 0.0;
+    let crosses = above.1 && above.0 >= 1.0;
+    println!(
+        "demo3d load: impact {impact:?} cell {at:?} yield_strain {yield_strain:.5} fracture_energy {:.0} | below 0.5x damage {:.3} failed {} plastic {:.6} residual {:.5} | above 2.0x damage {:.3} failed {} plastic {:.6} residual {:.5} failed_at {:?} | gate elastic_below {elastic_below} crosses_into_damage {crosses}",
+        material.damage.fracture_energy,
+        below.0,
+        below.1,
+        below.2,
+        below.3,
+        above.0,
+        above.1,
+        above.2,
+        above.3,
+        above.4,
+    );
+    if !(elastic_below && crosses) {
+        return Err("stress did not feed damage as the record requires".into());
     }
     Ok(())
 }

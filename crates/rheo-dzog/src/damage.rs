@@ -24,6 +24,36 @@ pub struct UniaxialState {
 }
 
 impl UniaxialState {
+    /// A support cell's stress residual feeds this same damage record. The
+    /// residual is a strain: load above the material's yield strain does
+    /// plastic work, and work over the fracture energy is damage. One relation
+    /// for bulk, shell, and contact; the material owns threshold and toughness.
+    pub fn load(&mut self, material: &MaterialSection, strain: f32, dt: f32) -> f32 {
+        if !strain.is_finite() || strain <= 0.0 || !dt.is_finite() || dt <= 0.0 || self.failed {
+            return 0.0;
+        }
+        let youngs = material.youngs_modulus().max(0.0);
+        let flow = material.yield_stress().max(0.0);
+        let yield_strain = material.damage.yield_strain.max(0.0);
+        self.strain = strain;
+        self.stress = (youngs * strain).min(flow);
+        let over = (strain - yield_strain).max(0.0);
+        if over <= 0.0 {
+            return 0.0;
+        }
+        let work = flow * over * dt;
+        self.plastic_strain += over * dt;
+        self.dissipation += work;
+        if material.damage.fracture_energy > 0.0 {
+            self.damage = (self.dissipation / material.damage.fracture_energy).clamp(0.0, 1.0);
+        }
+        if self.damage >= 1.0 {
+            self.failed = true;
+            self.stress = 0.0;
+        }
+        work
+    }
+
     pub fn step(&mut self, material: &MaterialSection, strain: f32) {
         self.strain = strain;
         let youngs = material.youngs_modulus().max(1.0e-6);
@@ -87,6 +117,44 @@ mod tests {
         let plastic = uniaxial(&material, 5.0 * 5.0e-4);
         assert!(plastic.plastic_strain > 0.0);
         assert!((plastic.stress - material.yield_stress()).abs() < 1.0e-3 * youngs);
+    }
+
+    #[test]
+    fn stress_below_yield_is_elastic_and_above_it_crosses_into_damage() {
+        let material = solid(10.0e9, 8.0e9, 5.0e-4, 0.0, 1.0e4);
+        let yield_strain = material.damage.yield_strain;
+
+        // Below yield: load, but no plastic work, so no damage.
+        let mut below = UniaxialState::default();
+        for _ in 0..240 {
+            below.load(&material, 0.5 * yield_strain, 1.0 / 60.0);
+        }
+        assert_eq!(below.damage, 0.0);
+        assert_eq!(below.plastic_strain, 0.0);
+        assert!(!below.failed);
+
+        // Above yield: the same support drives damage to failure.
+        let mut above = UniaxialState::default();
+        let mut failed_at = None;
+        for step in 0..240 {
+            above.load(&material, 2.0 * yield_strain, 1.0 / 60.0);
+            if above.failed && failed_at.is_none() {
+                failed_at = Some(step);
+            }
+        }
+        assert!(failed_at.is_some(), "stress did not cross into damage");
+        assert_eq!(above.damage, 1.0);
+        assert_eq!(above.stress, 0.0);
+
+        // The same load on a tougher record stays intact: the record, not the
+        // channel, sets the threshold.
+        let tough = solid(10.0e9, 8.0e9, 5.0e-4, 0.0, 1.0e5);
+        let mut state = UniaxialState::default();
+        for _ in 0..240 {
+            state.load(&tough, 2.0 * yield_strain, 1.0 / 60.0);
+        }
+        assert!(!state.failed);
+        assert!(state.damage > 0.0 && state.damage < 1.0);
     }
 
     #[test]

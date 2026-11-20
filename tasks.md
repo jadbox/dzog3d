@@ -566,15 +566,15 @@ mechanism is cheap, the content is not.
    are reclaimed, plus the store's own checks. `rheo-dzog` **248 tests**.
    Fixture parity 0 px, `prov mismatch 0`. Not yet projected through the
    renderer — that is F2.3's per-pixel legibility step.
-3. **F2.3 — wetness, fuel, stress, damage — channels and ignition gate landed.**
-   The residual store now carries **three channels on one record and one clock**:
+3. **F2.3 — wetness, fuel, stress, damage — all four channels landed.**
+   The residual store now carries **four channels on one record and one clock**:
    the key is `(channel, cell)`, and `ChannelLaws` gives each channel its own
-   `tau` (heat 30 s, wetness 8 s, fuel 6 s) applied by the same step — a new
-   channel extends a list and a law, not a code path. `IgnitionLaw` is the
+   `tau` (heat 30 s, wetness 8 s, fuel 6 s, stress 12 s) applied by the same
+   step — a new channel extends a list and a law, not a code path. `IgnitionLaw` is the
    transition predicate over the residuals (`heat ≥ 0.5`, `wetness < 0.25`,
    `fuel ≥ 0.05`): a transition reads residuals and owns no timer.
    Gate, measured with `demo3d --residual` against the scene's 9 page roots:
-   `channels 3 dry_ignites true wet_ignites false wetness_after_15s 0.1227
+   `channels 4 dry_ignites true wet_ignites false wetness_after_15s 0.1227
    dried_ignites true` — **water blocks ignition, and the same cell ignites once
    it dries**. Fuel burns down analytically (`fuel_burns_down`:
    `1 → exp(−3/6) = 0.606`). Eight residual tests including
@@ -582,7 +582,8 @@ mechanism is cheap, the content is not.
    decays faster than heat on the same clock). `rheo-dzog` **251 tests**.
    Fixture parity 0 px, `prov mismatch 0`.
    **Wetness spreading landed.** The transport is now a **per-channel field**
-   (`heat::ChannelField`): `[Vec<f32>; 3]` on one support, one step, and each
+   (`heat::ChannelField`): `[Vec<f32>; Channel::COUNT]` on one support, one
+   step, and each
    channel's own `tau` and Fourier number `alpha·dt/cell²`. `Channel`,
    `ChannelLaws` and `HeatLaw` moved into the transport module; the store imports
    them, so there is one vocabulary and no second exchange. Gate
@@ -602,7 +603,18 @@ mechanism is cheap, the content is not.
    heat/wetness A/B of **2331 px** (>12/255), chroma 0.09, peak **191**, render
    14.48 ms (`out/demo3d_legible.png`) — the patch is smooth and round, not the
    blocky per-triangle bake.
-   Still open in F2.3: `stress` feeding F3.
+   **Stress feeds the material's damage (landed).** `Channel::Stress` is the
+   fourth residual on the same support (`tau` 12 s, diffusivity 1e-3).
+   `UniaxialState::load` is the one relation from a cell's load to the material
+   record it already shares: strain above `MaterialDamage::yield_strain` does
+   plastic work, `dissipation / fracture_energy` is damage, and a failed support
+   stops carrying load. Gate `demo3d --load`, at the cell a real arrow lands in
+   (`[8,3,29]`) and on the wood's own record (`yield_strain 0.02000`,
+   `fracture_energy 600000`): **0.5× yield → damage 0.000, failed false, plastic
+   0.000000; 2.0× yield → damage 1.000, failed true, failed_at step 8**. The
+   same load on a 10× tougher record stays below 1.0, so the record owns the
+   threshold. F2.3 is complete; `rheo-dzog` **264 tests**. Fixture parity 0 px,
+   `prov mismatch 0`, showcase numbers unchanged.
 4. **F4.1 — living transitions — transitions landed; light/shafts open.**
    `rheo_dzog::transition` is the transition set over the three residuals:
    `is_burning` is the F2.3 `IgnitionLaw` applied to a cell (the predicate *is*

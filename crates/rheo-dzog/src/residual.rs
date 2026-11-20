@@ -184,7 +184,7 @@ impl ResidualStore {
         if !dt.is_finite() || dt <= 0.0 {
             return;
         }
-        let keep: [f32; 3] = Channel::ALL.map(|channel| {
+        let keep: [f32; Channel::COUNT] = Channel::ALL.map(|channel| {
             let law = laws.law(channel);
             (-(dt / law.tau.max(1.0e-6))).exp()
         });
