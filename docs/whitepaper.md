@@ -301,6 +301,13 @@ p95 is **11.80–12.34 ms** (update 0.06 + render 12.3); the one-time solve is
 ~16.5 ms for 256 frames. The refined path's 4954 px and exact-ray retirement
 remain V2.4 work.
 
+**2× emission invariance.** With the scene's own sky, lamps, and cloth
+emitters cleared, the field-only 200-source room scales **2.000** under 2×
+emission at the converged low-gain setting, with the pass count unchanged
+(**13 = 13**). At the high gain the 256-frame static stop leaves the 1× field
+under-converged (4.442); the keyed scene's 1.039 is key-diluted, not an
+emission failure. The ratio is a whole-field mean, not a sampled subset.
+
 **Stored grade-1 chromatic moment.** The dense cascade stores the direction of
 the chromatic flux — each supported neighbour's direction weighted by the
 length of its chromatic radiance, normalized by the chromatic gather — with its

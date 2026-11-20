@@ -2953,6 +2953,16 @@ fn run_emitters() -> Result<(), String> {
     frame.field.lights_active = false;
     // The emitter gate measures the field sources and the key ray, not the
     // demo's chart/scatter stack.
+    // No sky sun and no scene-owned emitters: the 2x ratio must scale only
+    // the 200 field sources, not lamps or cloth emission.
+    room.sky = None;
+    frame.field.dynamic = None;
+    if let Some(observed) = room.observed.as_mut() {
+        let triangles = std::sync::Arc::make_mut(&mut observed.triangles);
+        for triangle in triangles.iter_mut() {
+            triangle.albedo[3] = 0.0;
+        }
+    }
     // The emitter gate is a controlled field-source benchmark: no local
     // charts, scatter, or fog. The product scene keeps them; the gate isolates
     // the 200 sources, the key ray, and the base resolve.
@@ -3094,24 +3104,6 @@ fn run_emitters() -> Result<(), String> {
     )
     .map_err(|error| format!("png: {error}"))?;
     let field_one = renderer.read_gi(&device, &queue, min, max)?;
-    // Sample active cells with a non-zero field, not solid cells.
-    let dims = field_one.dims;
-    let mut cells: Vec<[i32; 3]> = Vec::new();
-    'scan: for z in (0..dims[2]).step_by(2) {
-        for y in (0..dims[1]).step_by(2) {
-            for x in (0..dims[0]).step_by(2) {
-                let cell = [x as i32, y as i32, z as i32];
-                if let Some(value) = field_one.probe(cell) {
-                    if value.iter().sum::<f32>() > 0.01 {
-                        cells.push(cell);
-                        if cells.len() >= 8 {
-                            break 'scan;
-                        }
-                    }
-                }
-            }
-        }
-    }
     let mut bright = room.clone();
     for light in bright.lights[authored..].iter_mut() {
         light.intensity *= 2.0;
@@ -3131,15 +3123,26 @@ fn run_emitters() -> Result<(), String> {
     .map_err(|error| format!("png: {error}"))?;
     let field_two = renderer.read_gi(&device, &queue, min, max)?;
     let bounces_two = renderer.gi_bounces();
+    // The 2x ratio is a whole-field mean over every active cell, not a
+    // hand-picked subset that can be biased by one constant source.
+    let dims = field_two.dims;
     let mut sum_one = 0.0f64;
     let mut sum_two = 0.0f64;
-    for cell in cells {
-        if let (Some(a), Some(b)) = (field_one.probe(cell), field_two.probe(cell)) {
-            sum_one += a.iter().map(|v| *v as f64).sum::<f64>();
-            sum_two += b.iter().map(|v| *v as f64).sum::<f64>();
+    for z in 0..dims[2] {
+        for y in 0..dims[1] {
+            for x in 0..dims[0] {
+                let cell = [x as i32, y as i32, z as i32];
+                if let (Some(a), Some(b)) = (field_one.probe(cell), field_two.probe(cell)) {
+                    if a.iter().sum::<f32>() > 0.0 {
+                        sum_one += a.iter().map(|v| *v as f64).sum::<f64>();
+                        sum_two += b.iter().map(|v| *v as f64).sum::<f64>();
+                    }
+                }
+            }
         }
     }
     let ratio = if sum_one > 0.0 { sum_two / sum_one } else { 0.0 };
+
     println!(
         "demo3d emitters: {} key + {emitters} field, key {} {width}x{height} p95 {p95:.2} ms (update {p95_update:.2} + render {p95_render:.2}) | gi {bounces} passes, 2x {bounces_two} passes | field 2x ratio {ratio:.3} | gate p95 {} passes {}",
         authored,

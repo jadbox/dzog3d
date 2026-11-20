@@ -297,6 +297,13 @@ beat the simpler implementation on a measured metric.
    re-baselined (parity 0, base 0); the bot convergence A/B now warms 64
    frames after changing the pass count, because the surface flux makes the
    last pass visible.
+   **2× emission invariance (landed, field-only):** the emitter probe clears
+   the scene's own sky, lamps, and cloth emitters; the ratio is the whole-field
+   mean over every active cell, not a hand-picked subset. With 200 field
+   sources and no other emitters: **2.000** at gain 0.005 (converged linear
+   regime), pass count **13 = 13**. At gain 0.03 the 256-frame static stop
+   leaves the 1× field under-converged (**4.442**, labelled); the keyed
+   scene's 1.039 is key-diluted, not an emission failure. p95 5.33–5.40 ms.
    **Grade-1 chromatic moment (dense, landed):** the dense cascade stores the
    direction of the chromatic flux (RGB minus luminance) and its relative
    magnitude per cell; `gi_at_surface` adds the chromatic part along that
