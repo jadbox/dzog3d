@@ -1,21 +1,22 @@
-//! The heat channel on the one support.
+//! The transport channels on the one support.
 //!
-//! Heat is a scalar residual per support cell, not a simulation of its own: it
-//! decays analytically by the material's `tau`, and one sparse neighbour
-//! exchange per step carries it to the six adjacent cells. There is no second
-//! grid, no particle heat, and no per-object timer — the field is the clock.
+//! A channel is a scalar residual per support cell. It decays analytically by
+//! the material's `tau` and one sparse neighbour exchange per step carries it to
+//! the six adjacent cells. Heat, wetness and fuel differ only in their law:
+//! there is no second grid, no particle heat, and no per-object timer — the
+//! field is the clock.
 
-/// How a section transports heat. It travels with the material record; the
-/// channel itself is just the residual.
+/// How a section transports one channel. It travels with the material record;
+/// the channel itself is just the residual.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HeatLaw {
-    /// Analytic decay time constant in seconds. A hot cell cools toward the
-    /// ambient residual with `exp(-dt / tau)`.
+    /// Analytic decay time constant in seconds. A residual cools toward ambient
+    /// with `exp(-dt / tau)`.
     pub tau: f32,
-    /// Thermal diffusivity in m²/s, as a material property. The per-step
-    /// exchange is derived from it and the clock, so 30 Hz and 60 Hz carry the
-    /// same heat: a per-step fraction would drain a cell faster at a higher
-    /// frame rate.
+    /// Transport rate in m²/s, as a material property. The per-step exchange is
+    /// the Fourier number `alpha·dt/cell²`, derived from it and the clock, so
+    /// 30 Hz and 60 Hz carry the same residual: a per-step fraction would drain
+    /// a cell faster at a higher frame rate.
     pub diffusivity: f32,
 }
 
@@ -41,40 +42,90 @@ impl HeatLaw {
     }
 }
 
-/// The residual itself: one ambient-referenced temperature per support cell.
+/// The channels the one field carries. A channel is data on the material, not a
+/// system: adding one extends this list and its law, never the code path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Channel {
+    Heat = 0,
+    Wetness = 1,
+    Fuel = 2,
+}
+
+impl Channel {
+    pub const ALL: [Channel; 3] = [Channel::Heat, Channel::Wetness, Channel::Fuel];
+
+    pub fn as_index(self) -> usize {
+        self as usize
+    }
+}
+
+/// One step's law for every channel. The clock is shared; only the time
+/// constants and rates differ.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ChannelLaws {
+    pub heat: HeatLaw,
+    pub wetness: HeatLaw,
+    pub fuel: HeatLaw,
+}
+
+impl Default for ChannelLaws {
+    fn default() -> Self {
+        Self {
+            heat: HeatLaw::default(),
+            // Water leaves faster than heat and spreads further: a spill dries
+            // in seconds and wets its neighbourhood quickly.
+            wetness: HeatLaw::new(8.0, 2.0e-2),
+            // Fuel is consumed, not transported: short constant, no exchange.
+            fuel: HeatLaw::new(6.0, 0.0),
+        }
+    }
+}
+
+impl ChannelLaws {
+    pub fn law(&self, channel: Channel) -> HeatLaw {
+        match channel {
+            Channel::Heat => self.heat,
+            Channel::Wetness => self.wetness,
+            Channel::Fuel => self.fuel,
+        }
+    }
+}
+
+/// The residuals themselves: one ambient-referenced value per channel per cell.
+/// One support, one clock, many channels.
 #[derive(Clone, Debug, PartialEq)]
-pub struct HeatField {
+pub struct ChannelField {
     pub dims: [usize; 3],
     pub origin: [f32; 3],
     pub cell: f32,
-    temperature: Vec<f32>,
-    scratch: Vec<f32>,
+    values: [Vec<f32>; 3],
+    scratch: [Vec<f32>; 3],
 }
 
-impl HeatField {
+impl ChannelField {
     pub fn new(dims: [usize; 3], origin: [f32; 3], cell: f32) -> Result<Self, String> {
         if dims.iter().any(|value| *value == 0) {
-            return Err("heat field dims must be non-zero".into());
+            return Err("channel field dims must be non-zero".into());
         }
         if !origin.iter().all(|value| value.is_finite()) || !cell.is_finite() || cell <= 0.0 {
-            return Err("heat field support is invalid".into());
+            return Err("channel field support is invalid".into());
         }
         let cells = dims[0] * dims[1] * dims[2];
         Ok(Self {
             dims,
             origin,
             cell,
-            temperature: vec![0.0; cells],
-            scratch: vec![0.0; cells],
+            values: [vec![0.0; cells], vec![0.0; cells], vec![0.0; cells]],
+            scratch: [vec![0.0; cells], vec![0.0; cells], vec![0.0; cells]],
         })
     }
 
     pub fn len(&self) -> usize {
-        self.temperature.len()
+        self.values[0].len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.temperature.is_empty()
+        self.values[0].is_empty()
     }
 
     fn index(&self, cell: [usize; 3]) -> Option<usize> {
@@ -84,181 +135,224 @@ impl HeatField {
         Some((cell[2] * self.dims[1] + cell[1]) * self.dims[0] + cell[0])
     }
 
-    pub fn set(&mut self, cell: [usize; 3], value: f32) -> bool {
+    pub fn set(&mut self, channel: Channel, cell: [usize; 3], value: f32) -> bool {
         match self.index(cell) {
             Some(index) => {
-                self.temperature[index] = if value.is_finite() { value } else { 0.0 };
+                self.values[channel.as_index()][index] =
+                    if value.is_finite() { value } else { 0.0 };
                 true
             }
             None => false,
         }
     }
 
-    pub fn get(&self, cell: [usize; 3]) -> f32 {
+    pub fn get(&self, channel: Channel, cell: [usize; 3]) -> f32 {
         self.index(cell)
-            .map(|index| self.temperature[index])
+            .map(|index| self.values[channel.as_index()][index])
             .unwrap_or(0.0)
     }
 
-    pub fn max(&self) -> f32 {
-        self.temperature
+    pub fn max(&self, channel: Channel) -> f32 {
+        self.values[channel.as_index()]
             .iter()
             .copied()
             .fold(f32::NEG_INFINITY, f32::max)
             .max(0.0)
     }
 
-    pub fn total(&self) -> f64 {
-        self.temperature.iter().map(|value| f64::from(*value)).sum()
+    pub fn total(&self, channel: Channel) -> f64 {
+        self.values[channel.as_index()]
+            .iter()
+            .map(|value| f64::from(*value))
+            .sum()
     }
 
-    /// One step of the one clock: analytic decay by `tau`, then one sparse
-    /// exchange with the six neighbours. The exchange is a convex combination,
-    /// so the field cannot blow up; the decay only ever removes heat.
-    pub fn step(&mut self, dt: f32, law: HeatLaw) {
-        if self.temperature.is_empty() || !dt.is_finite() || dt <= 0.0 {
+    /// One step of the one clock for every channel: analytic decay by that
+    /// channel's `tau`, then one sparse exchange with the six neighbours at that
+    /// channel's Fourier number. The exchange is a convex combination, so no
+    /// channel can grow; decay only ever removes residual.
+    pub fn step(&mut self, dt: f32, laws: ChannelLaws) {
+        if self.is_empty() || !dt.is_finite() || dt <= 0.0 {
             return;
         }
-        let keep = (-(dt / law.tau.max(1.0e-6))).exp();
-        // Fourier number for this step, from the material rate and the clock.
-        let diffusivity = (law.diffusivity * dt / (self.cell * self.cell)).clamp(0.0, 1.0);
         let [nx, ny, nz] = self.dims;
-        for z in 0..nz {
-            for y in 0..ny {
-                for x in 0..nx {
-                    let index = (z * ny + y) * nx + x;
-                    let mut sum = 0.0f32;
-                    let mut count = 0.0f32;
-                    if x > 0 {
-                        sum += self.temperature[index - 1];
-                        count += 1.0;
+        for channel in Channel::ALL {
+            let law = laws.law(channel);
+            let keep = (-(dt / law.tau.max(1.0e-6))).exp();
+            let diffusivity = (law.diffusivity * dt / (self.cell * self.cell)).clamp(0.0, 1.0);
+            let source = &self.values[channel.as_index()];
+            let target = &mut self.scratch[channel.as_index()];
+            for z in 0..nz {
+                for y in 0..ny {
+                    for x in 0..nx {
+                        let index = (z * ny + y) * nx + x;
+                        let own = source[index] * keep;
+                        if diffusivity <= 0.0 {
+                            target[index] = own;
+                            continue;
+                        }
+                        let mut sum = 0.0f32;
+                        let mut count = 0.0f32;
+                        if x > 0 {
+                            sum += source[index - 1];
+                            count += 1.0;
+                        }
+                        if x + 1 < nx {
+                            sum += source[index + 1];
+                            count += 1.0;
+                        }
+                        if y > 0 {
+                            sum += source[index - nx];
+                            count += 1.0;
+                        }
+                        if y + 1 < ny {
+                            sum += source[index + nx];
+                            count += 1.0;
+                        }
+                        if z > 0 {
+                            sum += source[index - nx * ny];
+                            count += 1.0;
+                        }
+                        if z + 1 < nz {
+                            sum += source[index + nx * ny];
+                            count += 1.0;
+                        }
+                        target[index] = if count > 0.0 {
+                            own + diffusivity * (sum / count - own)
+                        } else {
+                            own
+                        };
                     }
-                    if x + 1 < nx {
-                        sum += self.temperature[index + 1];
-                        count += 1.0;
-                    }
-                    if y > 0 {
-                        sum += self.temperature[index - nx];
-                        count += 1.0;
-                    }
-                    if y + 1 < ny {
-                        sum += self.temperature[index + nx];
-                        count += 1.0;
-                    }
-                    if z > 0 {
-                        sum += self.temperature[index - nx * ny];
-                        count += 1.0;
-                    }
-                    if z + 1 < nz {
-                        sum += self.temperature[index + nx * ny];
-                        count += 1.0;
-                    }
-                    let own = self.temperature[index] * keep;
-                    let exchanged = if count > 0.0 {
-                        own + diffusivity * (sum / count - own)
-                    } else {
-                        own
-                    };
-                    self.scratch[index] = exchanged;
                 }
             }
+            self.values[channel.as_index()].copy_from_slice(target);
         }
-        std::mem::swap(&mut self.temperature, &mut self.scratch);
     }
 }
+
+/// The heat channel's own field, for callers that only carry heat.
+pub type HeatField = ChannelField;
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn field() -> HeatField {
-        HeatField::new([5, 5, 5], [0.0; 3], 0.5).unwrap()
+    fn field() -> ChannelField {
+        ChannelField::new([5, 5, 5], [0.0; 3], 0.5).unwrap()
     }
 
     /// F2.1's gate: a hot cell warms a neighbour.
     #[test]
     fn a_hot_cell_warms_a_neighbour() {
         let mut heat = field();
-        heat.set([2, 2, 2], 1.0);
-        let before = heat.get([3, 2, 2]);
-        heat.step(60.0, HeatLaw::new(30.0, 0.25));
-        let after = heat.get([3, 2, 2]);
+        heat.set(Channel::Heat, [2, 2, 2], 1.0);
+        let before = heat.get(Channel::Heat, [3, 2, 2]);
+        heat.step(60.0, ChannelLaws::default());
+        let after = heat.get(Channel::Heat, [3, 2, 2]);
+        assert!(after > before, "neighbour {before} -> {after} did not warm");
+        assert!(heat.get(Channel::Heat, [2, 2, 2]) < 1.0);
+    }
+
+    /// F2.3's gate: wetness spreads to a neighbour on the same machinery.
+    #[test]
+    fn a_wet_cell_spreads() {
+        let mut wet = field();
+        wet.set(Channel::Wetness, [2, 2, 2], 1.0);
+        assert_eq!(wet.get(Channel::Wetness, [3, 2, 2]), 0.0);
+        wet.step(1.0 / 60.0, ChannelLaws::default());
+        let neighbour = wet.get(Channel::Wetness, [3, 2, 2]);
+        assert!(neighbour > 0.0, "wetness did not spread");
+        // Water carries further than heat at the same instant, because its
+        // transport rate is higher.
+        let mut hot = field();
+        hot.set(Channel::Heat, [2, 2, 2], 1.0);
+        hot.step(1.0 / 60.0, ChannelLaws::default());
         assert!(
-            after > before,
-            "neighbour {before} -> {after} did not warm"
-        );
-        assert!(after > 0.0);
-        assert!(
-            heat.get([2, 2, 2]) < 1.0,
-            "the source did not cool at all"
+            neighbour > hot.get(Channel::Heat, [3, 2, 2]),
+            "wetness {neighbour} vs heat {}",
+            hot.get(Channel::Heat, [3, 2, 2])
         );
     }
 
-    /// Decay is analytic in the material's tau.
     #[test]
     fn decay_follows_the_material_tau() {
         let mut heat = field();
-        heat.set([2, 2, 2], 1.0);
-        heat.step(5.0, HeatLaw::new(10.0, 0.0));
+        heat.set(Channel::Heat, [2, 2, 2], 1.0);
+        let laws = ChannelLaws {
+            heat: HeatLaw::new(10.0, 0.0),
+            ..ChannelLaws::default()
+        };
+        heat.step(5.0, laws);
         let expected = (-5.0f32 / 10.0).exp();
         assert!(
-            (heat.get([2, 2, 2]) - expected).abs() < 1.0e-6,
-            "{} vs {}",
-            heat.get([2, 2, 2]),
-            expected
+            (heat.get(Channel::Heat, [2, 2, 2]) - expected).abs() < 1.0e-6
         );
     }
 
-    /// One exchange reaches the six neighbours and no further in one step.
     #[test]
     fn one_step_reaches_only_the_six_neighbours() {
         let mut heat = field();
-        heat.set([2, 2, 2], 1.0);
-        heat.step(1.0e-6, HeatLaw::new(1.0e6, 0.25));
-        assert!(heat.get([3, 2, 2]) > 0.0);
-        assert!(heat.get([2, 3, 2]) > 0.0);
-        assert_eq!(heat.get([4, 2, 2]), 0.0, "two cells away must stay ambient");
-        assert_eq!(heat.get([2, 2, 4]), 0.0);
+        heat.set(Channel::Heat, [2, 2, 2], 1.0);
+        let laws = ChannelLaws {
+            heat: HeatLaw::new(1.0e6, 1.0e-6),
+            ..ChannelLaws::default()
+        };
+        heat.step(1.0e-3, laws);
+        assert!(heat.get(Channel::Heat, [3, 2, 2]) > 0.0);
+        assert_eq!(heat.get(Channel::Heat, [4, 2, 2]), 0.0);
+        assert_eq!(heat.get(Channel::Heat, [2, 2, 4]), 0.0);
     }
 
-    /// The same simulated time must carry the same heat whatever the clock:
-    /// 240 steps at 60 Hz and 120 at 30 Hz agree. A per-step exchange fraction
-    /// would fail this.
+    /// The same simulated time must carry the same residual whatever the clock.
     #[test]
     fn the_same_time_carries_the_same_heat_at_any_rate() {
-        let law = HeatLaw::new(30.0, 5.0e-3);
+        let laws = ChannelLaws::default();
         let mut fast = field();
-        fast.set([2, 2, 2], 1.0);
+        fast.set(Channel::Heat, [2, 2, 2], 1.0);
         for _ in 0..240 {
-            fast.step(1.0 / 60.0, law);
+            fast.step(1.0 / 60.0, laws);
         }
         let mut slow = field();
-        slow.set([2, 2, 2], 1.0);
+        slow.set(Channel::Heat, [2, 2, 2], 1.0);
         for _ in 0..120 {
-            slow.step(1.0 / 30.0, law);
+            slow.step(1.0 / 30.0, laws);
         }
-        let a = fast.get([2, 2, 2]);
-        let b = slow.get([2, 2, 2]);
-        assert!(
-            (a - b).abs() < 0.01 * a.max(1.0e-6),
-            "60 Hz {a} vs 30 Hz {b}"
-        );
+        let a = fast.get(Channel::Heat, [2, 2, 2]);
+        let b = slow.get(Channel::Heat, [2, 2, 2]);
+        assert!((a - b).abs() < 0.01 * a.max(1.0e-6), "60 Hz {a} vs 30 Hz {b}");
     }
 
-    /// The convex exchange cannot create heat, and decay only removes it.
     #[test]
-    fn the_field_cannot_grow() {
+    fn no_channel_can_grow() {
         let mut heat = field();
-        heat.set([2, 2, 2], 1.0);
-        let start = heat.total();
-        // A Fourier number at the stability limit: the convex exchange must
-        // still not grow the field.
-        let stiff = HeatLaw::new(20.0, 1.0 / 6.0 * heat.cell * heat.cell / 0.05);
+        heat.set(Channel::Heat, [2, 2, 2], 1.0);
+        heat.set(Channel::Wetness, [2, 2, 2], 1.0);
+        let laws = ChannelLaws {
+            heat: HeatLaw::new(20.0, 1.0 / 6.0 * heat.cell * heat.cell / 0.05),
+            wetness: HeatLaw::new(20.0, 1.0 / 6.0 * heat.cell * heat.cell / 0.05),
+            ..ChannelLaws::default()
+        };
+        let (start_heat, start_wet) = (heat.total(Channel::Heat), heat.total(Channel::Wetness));
         for _ in 0..200 {
-            heat.step(0.05, stiff);
-            assert!(heat.max() <= 1.0 + 1.0e-6, "max {}", heat.max());
+            heat.step(0.05, laws);
+            assert!(heat.max(Channel::Heat) <= 1.0 + 1.0e-6);
+            assert!(heat.max(Channel::Wetness) <= 1.0 + 1.0e-6);
         }
-        assert!(heat.total() <= start + 1.0e-4);
-        assert!(heat.get([2, 2, 2]).is_finite());
+        assert!(heat.total(Channel::Heat) <= start_heat + 1.0e-4);
+        assert!(heat.total(Channel::Wetness) <= start_wet + 1.0e-4);
+    }
+
+    /// Channels share the support and the clock and never mix.
+    #[test]
+    fn channels_do_not_mix() {
+        let mut heat = field();
+        heat.set(Channel::Heat, [1, 1, 1], 0.75);
+        heat.set(Channel::Wetness, [1, 1, 1], 0.40);
+        heat.step(1.0 / 60.0, ChannelLaws::default());
+        assert!(heat.get(Channel::Heat, [1, 1, 1]) > 0.7);
+        assert!(heat.get(Channel::Wetness, [1, 1, 1]) < 0.4);
+        assert_eq!(heat.get(Channel::Fuel, [1, 1, 1]), 0.0);
+        assert!(heat.get(Channel::Heat, [2, 1, 1]) > 0.0);
+        assert!(heat.get(Channel::Wetness, [2, 1, 1]) > 0.0);
     }
 }

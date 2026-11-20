@@ -573,9 +573,18 @@ mechanism is cheap, the content is not.
    `channels_share_the_store_without_mixing` (one record, two channels, wetness
    decays faster than heat on the same clock). `rheo-dzog` **251 tests**.
    Fixture parity 0 px, `prov mismatch 0`.
-   Still open in F2.3: wetness **spreading** (the store decays only; the
-   neighbour exchange lives in `HeatField` and is not yet generalized), `stress`
-   feeding F3, and per-pixel wetness legibility.
+   **Wetness spreading landed.** The transport is now a **per-channel field**
+   (`heat::ChannelField`): `[Vec<f32>; 3]` on one support, one step, and each
+   channel's own `tau` and Fourier number `alpha·dt/cell²`. `Channel`,
+   `ChannelLaws` and `HeatLaw` moved into the transport module; the store imports
+   them, so there is one vocabulary and no second exchange. Gate
+   `a_wet_cell_spreads`: a wet cell raises its neighbour from 0, and it carries
+   **further than heat at the same instant** (alpha_wetness 2e-2 vs alpha_heat
+   5e-3). Measured in `--heat`: wetness spread **0.014864** at the same neighbour
+   where heat spread **0.0061**; wetness total 0.6101; step p95 0.222 ms for
+   three channels (0.106 ms for one). `channels_do_not_mix` and
+   `no_channel_can_grow` cover the pair on one clock.
+   Still open in F2.3: `stress` feeding F3, and per-pixel wetness legibility.
 4. **F4.1 — living transitions — open.** `Ignite`, `Wet`, `Dry`, `Consume`; a
    burning cell is a source on the existing medium/flow, not a `Flame` type.
    Gate: fire spreads along fuel, stops at a wet cell, light/shafts follow.

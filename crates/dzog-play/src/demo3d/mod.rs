@@ -3307,14 +3307,14 @@ fn run_residual() -> Result<(), String> {
     if pages.is_empty() {
         return Err("no active pages to key a residual on".into());
     }
-    let laws = rheo_dzog::residual::ChannelLaws::default();
+    let laws = rheo_dzog::heat::ChannelLaws::default();
     let law = laws.heat;
     let capacity = 64usize;
     let mut store = rheo_dzog::residual::ResidualStore::new(capacity);
     let page = pages[0];
     let cell = 17u32;
     let start = 0.9f32;
-    store.deposit(page, 1.0, rheo_dzog::residual::Channel::Heat, cell, start);
+    store.deposit(page, 1.0, rheo_dzog::heat::Channel::Heat, cell, start);
     let observed_alive = !store.is_stale(page);
 
     // The section leaves the active set and three seconds pass.
@@ -3323,13 +3323,13 @@ fn run_residual() -> Result<(), String> {
     for _ in 0..180 {
         store.step(1.0 / 60.0, laws);
     }
-    let kept = store.sample(page, rheo_dzog::residual::Channel::Heat, cell);
+    let kept = store.sample(page, rheo_dzog::heat::Channel::Heat, cell);
     let analytic = start * (-(3.0f32) / law.tau).exp();
 
     // Returning re-observes it rather than resetting to ambient.
-    store.deposit(page, 1.0, rheo_dzog::residual::Channel::Heat, cell, kept);
+    store.deposit(page, 1.0, rheo_dzog::heat::Channel::Heat, cell, kept);
     let alive_again = !store.is_stale(page);
-    let after_return = store.sample(page, rheo_dzog::residual::Channel::Heat, cell);
+    let after_return = store.sample(page, rheo_dzog::heat::Channel::Heat, cell);
 
     // Memory: many cells across many sections, still bounded by the budget.
     for section in 0..40u64 {
@@ -3337,7 +3337,7 @@ fn run_residual() -> Result<(), String> {
             store.deposit(
                 section,
                 (section as f32) / 40.0,
-                rheo_dzog::residual::Channel::Heat,
+                rheo_dzog::heat::Channel::Heat,
                 index,
                 1.0,
             );
@@ -3350,7 +3350,8 @@ fn run_residual() -> Result<(), String> {
         }
     }
     // F2.3: the same store carries a second channel, and water blocks ignition.
-    use rheo_dzog::residual::{Channel, IgnitionLaw};
+    use rheo_dzog::heat::Channel;
+    use rheo_dzog::residual::IgnitionLaw;
     let ignition = IgnitionLaw::default();
     let dry = 1000u32;
     let wet = 1001u32;
@@ -3398,8 +3399,10 @@ fn run_heat() -> Result<(), String> {
         + (max[1] - min[1]) / dims[1] as f32
         + (max[2] - min[2]) / dims[2] as f32)
         / 3.0;
-    let mut heat = rheo_dzog::heat::HeatField::new(dims, min, cell)?;
-    let law = rheo_dzog::heat::HeatLaw::default();
+    let mut heat = rheo_dzog::heat::ChannelField::new(dims, min, cell)?;
+    let laws = rheo_dzog::heat::ChannelLaws::default();
+    let law = laws.heat;
+    use rheo_dzog::heat::Channel;
     // One hot cell, one cell in from the corner so it has neighbours.
     // A cell that actually holds a surface: take the largest observed triangle
     // and light the cell its centroid falls in, so the A/B has a patch to show.
@@ -3439,19 +3442,26 @@ fn run_heat() -> Result<(), String> {
     let hot = cell_of(largest);
     let neighbour = [hot[0] + 1, hot[1], hot[2]];
     let far = [hot[0] + 2, hot[1], hot[2]];
-    heat.set(hot, 1.0);
-    let ambient_neighbour = heat.get(neighbour);
+    heat.set(Channel::Heat, hot, 1.0);
+    // A wet cell beside it, to show the second channel on the same support.
+    heat.set(Channel::Wetness, [hot[0], hot[1] + 1.min(dims[1] - 1), hot[2]], 1.0);
+    let wet_hot = [hot[0], (hot[1] + 1).min(dims[1] - 1), hot[2]];
+    let wet_neighbour = [wet_hot[0] + 1, wet_hot[1], wet_hot[2]];
+    let dry_wet_before = heat.get(Channel::Wetness, wet_neighbour);
+    let ambient_neighbour = heat.get(Channel::Heat, neighbour);
     let mut samples = Vec::with_capacity(240);
     for _ in 0..240 {
         let started = std::time::Instant::now();
-        heat.step(1.0 / 60.0, law);
+        heat.step(1.0 / 60.0, laws);
         samples.push(started.elapsed().as_secs_f64() * 1000.0);
     }
     samples.sort_by(f64::total_cmp);
     let p95 = samples[((samples.len() - 1) as f64 * 0.95).round() as usize];
-    let source = heat.get(hot);
-    let warmed = heat.get(neighbour);
-    let two_away = heat.get(far);
+    let source = heat.get(Channel::Heat, hot);
+    let warmed = heat.get(Channel::Heat, neighbour);
+    let two_away = heat.get(Channel::Heat, far);
+    let wet_spread = heat.get(Channel::Wetness, wet_neighbour);
+    let wetness_total = heat.total(Channel::Wetness);
 
     // The appearance projection: one relation from a residual to the albedo and
     // emission the renderer already reads. No channel branch anywhere below.
@@ -3474,7 +3484,7 @@ fn run_heat() -> Result<(), String> {
                 (((centroid[2] - min[2]) / cell).floor() as isize).clamp(0, dims[2] as isize - 1)
                     as usize,
             ];
-            let residual = heat.get(index);
+            let residual = heat.get(Channel::Heat, index);
             let projected = rheo_dzog::appearance::project(residual, appearance);
             if projected == rheo_dzog::appearance::Appearance::NEUTRAL {
                 continue;
@@ -3538,7 +3548,7 @@ fn run_heat() -> Result<(), String> {
     }
     chroma /= (width as f64) * (height as f64) * 3.0;
     println!(
-        "demo3d heat: {} cells {}x{}x{} cell {:.3} m, 240 steps at 1/60 s tau {:.1} diffusivity {:.4} m2/s; source {:.4} neighbour {:.4} (from {:.4}, warmed {}) two away {:.6} total {:.4} step p95 {p95:.3} ms; heat A/B {changed} px chroma {chroma:.2} peak {peak} over {} projected surfaces {}x{} png out/demo3d_heat.png",
+        "demo3d heat: {} cells {}x{}x{} cell {:.3} m, 240 steps at 1/60 s tau {:.1} alpha {:.4} m2/s; source {:.4} neighbour {:.4} (from {:.4}, warmed {}) two away {:.6} total {:.4} step p95 {p95:.3} ms; wetness spread {:.6} (from {:.4}) wetness total {:.4}; heat A/B {changed} px chroma {chroma:.2} peak {peak} over {} projected surfaces {}x{} png out/demo3d_heat.png",
         heat.len(),
         dims[0],
         dims[1],
@@ -3551,7 +3561,10 @@ fn run_heat() -> Result<(), String> {
         ambient_neighbour,
         if warmed > ambient_neighbour { "yes" } else { "no" },
         two_away,
-        heat.total(),
+        heat.total(Channel::Heat),
+        wet_spread,
+        dry_wet_before,
+        wetness_total,
         observed_hits,
         width,
         height,

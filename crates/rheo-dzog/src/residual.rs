@@ -7,56 +7,7 @@
 //! only — no roots, no selection, no second active set — and it is bounded by a
 //! cell budget, evicting the lowest priority first.
 
-use crate::heat::HeatLaw;
-
-/// The channels the one store carries. A channel is data on the material, not a
-/// system: adding one extends this list and its law, never the code path.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Channel {
-    Heat = 0,
-    Wetness = 1,
-    Fuel = 2,
-}
-
-impl Channel {
-    pub const ALL: [Channel; 3] = [Channel::Heat, Channel::Wetness, Channel::Fuel];
-
-    pub fn as_index(self) -> usize {
-        self as usize
-    }
-}
-
-/// One step's law for every channel, indexed by `Channel::as_index`. The clock
-/// is shared; only the time constants differ.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ChannelLaws {
-    pub heat: HeatLaw,
-    pub wetness: HeatLaw,
-    pub fuel: HeatLaw,
-}
-
-impl Default for ChannelLaws {
-    fn default() -> Self {
-        Self {
-            heat: HeatLaw::default(),
-            // Water leaves faster than heat: a spill dries in seconds, a warm
-            // wall cools over half a minute.
-            wetness: HeatLaw::new(8.0, 2.0e-2),
-            // Fuel is consumed, not diffused: a short constant and no exchange.
-            fuel: HeatLaw::new(6.0, 0.0),
-        }
-    }
-}
-
-impl ChannelLaws {
-    pub fn law(&self, channel: Channel) -> HeatLaw {
-        match channel {
-            Channel::Heat => self.heat,
-            Channel::Wetness => self.wetness,
-            Channel::Fuel => self.fuel,
-        }
-    }
-}
+use crate::heat::{Channel, ChannelLaws};
 
 /// When a cell starts to burn: enough heat, a dry enough surface, and fuel.
 /// A transition reads the residuals; it does not own a timer.
