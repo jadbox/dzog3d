@@ -265,12 +265,29 @@ partition is measured.
    `--water-close` p95 **10.11 ms**, caustic **81,576 px**, A/B **10.36**;
    `--look` glass caustic **5,654 px**, p95 **39.55 ms**; `--bot` exit 0,
    `prov mismatch 0`. The old weight was trapped in [0.5, 1.0].
-2. **F0 — idempotent projection audit — open.** Make every selector explicitly
-   a projection: active set, residency, chart weights, support projection,
-   provenance join. Tests: `select(select(S)) = select(S)`; chart overlap is
-   order/priority independent and weights sum to one; `project_to` twice at the
-   same resolution is unchanged. Gate: synthetic three-section overlap; a
-   priority permutation cannot move the composed field.
+2. **F0 — idempotent projection audit — partially landed.** Make every selector
+   explicitly a projection: active set, residency, chart weights, support
+   projection, provenance join. Tests: `select(select(S)) = select(S)`; chart
+   overlap is order/priority independent and weights sum to one; `project_to`
+   twice at the same resolution is unchanged. Gate: synthetic three-section
+   overlap; a priority permutation cannot move the composed field.
+   **Residency selection was not a projection (fixed).** `Residency::select`
+   sorted *and truncated* its candidate vector, so the labelled fallback was
+   destroyed and a later, larger budget could only ever see the survivors. It
+   now sorts, dedups and records an `active` count, exposing `active()` and
+   `fallback()`; the eviction sites read the full candidate set and are
+   unchanged. Two audit tests land with it:
+   `selection_is_idempotent_and_reprojectable` (`select(select(S)) = select(S)`
+   and `select(4)` after `select(2)` equals a direct `select(4)`) and
+   `one_order_is_total_so_a_permutation_cannot_move_the_set` (the order is total
+   in `priority, stamp, kind, key`, so a permutation cannot change the selected
+   set). Still open: chart-weight normalisation (weights sum to one) and
+   `project_to` idempotence at the same resolution.
+   **Test suite unblocked.** `caustic.rs`'s own fixture had been missing nine
+   `RefractiveChart` fields and failed to compile, which blocked the whole
+   `rheo-dzog-render --lib` target, not just its own tests. Completed with the
+   neutral values (no glass lens). The suite now runs: **171 passed, 0 failed,
+   280 s** — the cost is the run, not the compile.
 3. **Fold 4 — body identity — open.** Slots key on `(key, occurrence)`; the
    occurrence is an array ordinal. The section should mint the body key (fall vs
    pool); the occurrence stays a safety net. Gate: duplicate-key uniqueness
