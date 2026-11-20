@@ -3360,15 +3360,14 @@ fn shade_hit(ro: vec3<f32>, dir: vec3<f32>, hit_in: Hit) -> FsOut {
     var field_color = vec3<f32>(0.0);
     if (observed_glass_valid) {
         base_color = observed_glass_color;
-    } else if (glass_valid) {
-        let sphere = spheres[hit.sphere];
-        let split = surface_split(hit, dir);
-        let surface = split.base + split.field;
-        base_color = split.base;
-        field_color = split.field + (glass_color - surface) * sphere.medium.x;
     } else if (hit.valid) {
         let split = surface_split(hit, dir);
-        if (hit.kind == 7u) {
+        if (glass_valid) {
+            let sphere = spheres[hit.sphere];
+            let surface = split.base + split.field;
+            base_color = split.base;
+            field_color = split.field + (glass_color - surface) * sphere.medium.x;
+        } else if (hit.kind == 7u) {
             let sphere = spheres[hit.sphere];
             let metallic = clamp(sphere.medium.w, 0.0, 1.0);
             if (metallic > 0.0 && camera.options.z > 0.5) {
@@ -4395,18 +4394,19 @@ fn fs_deferred(@builtin(position) frag: vec4<f32>) -> FsOut {
     );
     let ro = camera.position_time.xyz;
     let id = read_visibility(vec2<u32>(frag.xy));
-    if (id == 0u) {
+    // One primary trace site and one shading site. The compiler no longer
+    // inlines the whole material/light/BVH core once per early return.
+    var hit = empty_hit(1.0e4);
+    if (id != 0u) {
+        // Re-intersect the one triangle the prepass resolved. The hit is
+        // therefore the trace's own, bit for bit: no interpolated world
+        // position, no packed material decode, no epsilon.
+        observed_intersect(&hit, observed_tris[id - 1u], ro, dir);
+    }
+    if (!hit.valid) {
         // No observed surface owns this pixel: implicit sections, the
         // background and anything outside the shell keep the one trace.
-        return shade_hit(ro, dir, trace(ro, dir));
-    }
-    // Re-intersect the one triangle the prepass resolved. The hit is therefore
-    // the trace's own, bit for bit: no interpolated world position, no packed
-    // material decode, no epsilon.
-    var hit = empty_hit(1.0e4);
-    observed_intersect(&hit, observed_tris[id - 1u], ro, dir);
-    if (!hit.valid) {
-        return shade_hit(ro, dir, trace(ro, dir));
+        hit = trace(ro, dir);
     }
     return shade_hit(ro, dir, hit);
 }

@@ -53,10 +53,22 @@ beat the simpler implementation on a measured metric.
    total (**99.6%**); every other pipeline is **9–226 ms** (scatter 146, local
    138, field scatter 151, field GI direct 210, GI 216, sparse GI 226, cascade
    9–34; visibility 7–19). Warm deferred **89–91 ms**, warm total **225 ms**.
-   The transport compute stages are not the cold cost. The ≤28 s gate therefore
-   requires a **deferred-fragment split** (visibility/transport/resolve) or the
-   V2.3 loop retirement; moving or deduping compute pipelines cannot reach it.
-   Open: that split and the cold ≥10× cut.
+   The transport compute stages are not the cold cost.
+   **Compile-time isolation (landed):** temporary constants made the primary
+   observed `trace` and/or the direct-light loop dead in the deferred entry
+   point. Results: BVH dead + lights dead **3.85 s**; BVH dead + lights on
+   **7.50 s** (the whole 16-light loop costs **3.65 s** of compile); full
+   **299.1 s**. The **291.6 s is the observed-BVH `trace` inlined ~10× across
+   the primary, glass, metal, and sky paths**, not the light loop. The first
+   behavior-identical refactor collapses `fs_deferred` to one `shade_hit` call
+   and `shade_hit` to one `surface_split` call, then `fs_deferred` to one
+   primary `trace` site: deferred cold **54.3 s**, down from **299.1 s**
+   (**5.5×**) with the image unchanged (thin-wall **222.51 / 11.00**, leak 0,
+   support 4232 → 0). The remaining ~7 secondary `trace` copies (glass 2,
+   observed-glass 3, metal 1, sky 1, primary 1) are the cold cost; the ≤28 s
+   gate needs one **secondary-ray queue** (one `trace` call site for all
+   lawful secondary rays) or a noinline barrier, not another module move.
+   Open: that queue/split and the cold ≥10× cut.
 
 2. **V2.1 — Two-sided Field–Region Complex — flat-wall gate measured; support sync open.**
    **Requires:** add `HolonRegion`/`HolonComplex` as the one sparse hierarchy
