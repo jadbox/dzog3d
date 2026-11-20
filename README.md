@@ -3,6 +3,12 @@
 A GPU continuum field renderer built on the Rheo evidence model, with a small
 archery range and a playable Breakout as its demos.
 
+> One evolving field, many lawful projections: one `FieldFrame`, one
+> `FieldSupport`, one active set, one provenance channel, one clock. Form, not
+> magnitude. Memory on the one support, not per-object timers. Composition by
+> relation, not per-game branches. Identity is provenance, not type. Observed
+> never upgrades; inference is labelled.
+
 Dzog3d is not a second game runtime. It is one field over the observed bundle:
 one `FieldFrame`, one `FieldSupport`, one `MaterialSection`, one active set, one
 provenance channel, one clock. The base appearance always comes from the
