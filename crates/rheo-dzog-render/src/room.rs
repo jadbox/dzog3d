@@ -19,6 +19,7 @@ use crate::field_scene::{
     SectionKind, SectionProvenance, SectionStability, SectionTable, SectionTemplate,
 };
 use crate::pages::PageLod;
+use crate::holon_upload::HolonBuffer;
 use rheo_dzog::optics::OpticalField;
 pub use rheo_dzog::optics::SurfaceDetail;
 use rheo_dzog::volumetric::ParticipatingMedium;
@@ -3586,6 +3587,8 @@ pub struct RoomRenderer {
     /// Key of the last dispatched shadow visibility relation.
     shadow_hash: u64,
     shadow_dispatched: u64,
+    /// The v2 sparse Field–Region Complex, when a caller uploads one.
+    holons: Option<HolonBuffer>,
     capsules_uploaded_count: usize,
     capsule_uploads: u64,
     camera: wgpu::Buffer,
@@ -6507,6 +6510,7 @@ impl RoomRenderer {
             shadow_params_base: [0u8; 80],
             shadow_hash: 0,
             shadow_dispatched: 0,
+            holons: None,
             capsules_uploaded_count: 0,
             capsule_uploads: 0,
             camera,
@@ -9240,6 +9244,29 @@ impl RoomRenderer {
     /// stays merged until the deferred image and p95 are verified.
     pub fn set_deferred(&mut self, deferred: bool) {
         self.deferred = deferred;
+    }
+
+    /// Upload the v2 Field–Region Complex as three read-only storage buffers.
+    /// The deferred resolve consumption is the next step; this is the renderer's
+    /// owning handle and residency accounting.
+    pub fn upload_holons(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        pack: &rheo_dzog::holon::HolonPack,
+    ) -> (u32, u32) {
+        let buffer = HolonBuffer::new(device, queue, pack);
+        let counts = buffer.counts();
+        self.holons = Some(buffer);
+        counts
+    }
+
+    pub fn holon_counts(&self) -> Option<(u32, u32)> {
+        self.holons.as_ref().map(HolonBuffer::counts)
+    }
+
+    pub fn holon_bytes(&self) -> Option<u64> {
+        self.holons.as_ref().map(HolonBuffer::bytes)
     }
 
     pub fn set_debug_gbuffer(&mut self, debug: bool) {

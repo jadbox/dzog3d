@@ -376,6 +376,151 @@ impl HolonComplex {
     }
 }
 
+/// The conservative provenance join for a parent aggregate: an observed child
+/// keeps the parent observed; eviction is residency, not provenance.
+fn provenance_rank(origin: Origin) -> u8 {
+    match origin {
+        Origin::Observed => 9,
+        Origin::Mirrored => 8,
+        Origin::Inferred => 7,
+        Origin::Hypothesized => 6,
+        Origin::Relit => 5,
+        Origin::Hybrid => 4,
+        Origin::Imported => 3,
+        Origin::NewInstance => 2,
+        Origin::Unsupported => 1,
+        Origin::Unknown => 0,
+    }
+}
+
+fn join_origin(a: Origin, b: Origin) -> Origin {
+    if provenance_rank(a) >= provenance_rank(b) {
+        a
+    } else {
+        b
+    }
+}
+
+/// One dirty-brick parent level: a 2x2x2 aggregate of child regions. The plane
+/// set is the union of the children's distinct planes (bounded at four); the
+/// provenance is the conservative join; the material/leaf/memory come from the
+/// most opaque child.
+#[derive(Clone, Debug, Default)]
+pub struct HolonMip {
+    pub level: u32,
+    pub regions: BTreeMap<[i32; 3], HolonRegion>,
+}
+
+impl HolonMip {
+    pub fn len(&self) -> usize {
+        self.regions.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.regions.is_empty()
+    }
+
+    pub fn get(&self, cell: [i32; 3]) -> Option<&HolonRegion> {
+        self.regions.get(&cell)
+    }
+
+    pub fn regions(&self) -> impl Iterator<Item = (&[i32; 3], &HolonRegion)> {
+        self.regions.iter()
+    }
+}
+
+impl HolonComplex {
+    /// One bottom-up parent pass. Every 2x2x2 child block becomes one parent
+    /// region. The pass is idempotent: rebuilding from the same children yields
+    /// the same parents.
+    pub fn build_mip(&self) -> HolonMip {
+        // A dense parent index, not a map of vectors: the support dimensions are
+        // known, and the 2x2x2 grouping is an integer division. The output stays
+        // cell-keyed (sparse) for the caller.
+        let pdims = [
+            self.support.dims[0].div_ceil(2),
+            self.support.dims[1].div_ceil(2),
+            self.support.dims[2].div_ceil(2),
+        ];
+        let mut groups: Vec<Vec<&HolonRegion>> =
+            (0..pdims[0] * pdims[1] * pdims[2]).map(|_| Vec::new()).collect();
+        for (cell, region) in &self.regions {
+            let px = cell[0].max(0) as usize / 2;
+            let py = cell[1].max(0) as usize / 2;
+            let pz = cell[2].max(0) as usize / 2;
+            groups[(pz * pdims[1] + py) * pdims[0] + px].push(region);
+        }
+        let mut mip = HolonMip {
+            level: 1,
+            regions: BTreeMap::new(),
+        };
+        for (index, children) in groups.iter().enumerate() {
+            if children.is_empty() {
+                continue;
+            }
+            let px = index % pdims[0];
+            let py = (index / pdims[0]) % pdims[1];
+            let pz = index / (pdims[0] * pdims[1]);
+            let cell = [(px * 2) as i32, (py * 2) as i32, (pz * 2) as i32];
+            let mut planes: Vec<HolonPlane> = Vec::with_capacity(MAX_HOLON_PLANES);
+            for child in children {
+                for plane in child.planes() {
+                    let normal = plane.normal();
+                    let duplicate = planes.iter().any(|kept| {
+                        let other = kept.normal();
+                        normal[0] * other[0] + normal[1] * other[1] + normal[2] * other[2]
+                            > 0.999
+                    });
+                    if !duplicate && planes.len() < MAX_HOLON_PLANES {
+                        planes.push(*plane);
+                    }
+                }
+            }
+            let representative = children
+                .iter()
+                .max_by(|a, b| {
+                    let a_opacity = a
+                        .planes()
+                        .iter()
+                        .map(|plane| plane.aperture * (1.0 - plane.transmission))
+                        .fold(0.0f32, f32::max);
+                    let b_opacity = b
+                        .planes()
+                        .iter()
+                        .map(|plane| plane.aperture * (1.0 - plane.transmission))
+                        .fold(0.0f32, f32::max);
+                    a_opacity.total_cmp(&b_opacity)
+                })
+                .map(|region| **region)
+                .unwrap_or_else(|| HolonRegion::free_space(0, Origin::Unknown));
+            let provenance = children
+                .iter()
+                .map(|child| child.provenance)
+                .fold(Origin::Unknown, join_origin);
+            let mut region = HolonRegion::from_planes(&planes, representative.material, provenance)
+                .unwrap_or_else(|_| HolonRegion::free_space(representative.material, provenance));
+            region.distinction = [
+                representative.distinction[0].max(
+                    children
+                        .iter()
+                        .map(|child| child.distinction[0])
+                        .fold(0.0f32, f32::max),
+                ),
+                representative.distinction[1],
+                representative.distinction[2],
+                planes
+                    .iter()
+                    .map(|plane| plane.aperture)
+                    .fold(0.0f32, f32::max),
+            ];
+            region.memory_slot = representative.memory_slot;
+            region.leaf = representative.leaf;
+            mip.regions.insert(cell, region);
+        }
+        mip
+    }
+}
+
 /// The one generative pair as a contract: transport (conservation) and form
 /// (eikonal/degree-0) over the same complex. The numerical kernel is the
 /// stratum's own — one pair, many effective laws.
@@ -519,6 +664,98 @@ mod tests {
         let second = &pack.headers[HOLON_HEADER_BYTES..];
         let stale = u32::from_le_bytes(second[56..60].try_into().expect("stale"));
         assert_eq!(stale, 1, "evicted region packs as stale");
+    }
+
+    #[test]
+    fn a_parent_mip_unions_the_plane_set_and_joins_provenance() {
+        let mut complex = HolonComplex::new(support());
+        let opaque = HolonRegion::from_planes(
+            &[wall([0.0, 0.0, 1.0], 0.0)],
+            2,
+            Origin::Observed,
+        )
+        .expect("wall");
+        let open = HolonRegion::free_space(3, Origin::Inferred);
+        for x in 0..2 {
+            for y in 0..2 {
+                for z in 0..2 {
+                    let region = if (x, y, z) == (0, 0, 0) { opaque } else { open };
+                    complex.insert([x, y, z], region).expect("insert");
+                }
+            }
+        }
+        let mip = complex.build_mip();
+        assert_eq!(mip.len(), 1);
+        let parent = mip.get([0, 0, 0]).expect("parent");
+        assert_eq!(parent.planes().len(), 1);
+        assert_eq!(parent.provenance, Origin::Observed);
+        assert_eq!(parent.transmission_along([0.0, 0.0, 1.0]), 0.0);
+    }
+
+    #[test]
+    fn a_cut_updates_the_parent_in_one_pass() {
+        let mut complex = HolonComplex::new(support());
+        let walled = HolonRegion::from_planes(
+            &[wall([0.0, 0.0, 1.0], 0.0)],
+            0,
+            Origin::Observed,
+        )
+        .expect("wall");
+        complex.insert([0, 0, 0], walled).expect("insert");
+        let before = complex.build_mip();
+        assert_eq!(
+            before
+                .get([0, 0, 0])
+                .expect("parent")
+                .transmission_along([0.0, 0.0, 1.0]),
+            0.0
+        );
+        let cut = HolonRegion::from_planes(
+            &[wall([0.0, 0.0, 1.0], 1.0)],
+            0,
+            Origin::Observed,
+        )
+        .expect("cut");
+        complex.insert([0, 0, 0], cut).expect("cut insert");
+        let after = complex.build_mip();
+        assert_eq!(
+            after
+                .get([0, 0, 0])
+                .expect("parent")
+                .transmission_along([0.0, 0.0, 1.0]),
+            1.0,
+            "the parent did not observe the cut in one pass"
+        );
+    }
+
+    #[test]
+    fn a_dirty_brick_mip_pass_is_bounded() {
+        use std::time::Instant;
+        let support = HolonSupport::new([16, 16, 16], [0.0; 3], 0.25).expect("support");
+        let mut complex = HolonComplex::new(support);
+        let region = HolonRegion::from_planes(
+            &[wall([0.0, 0.0, 1.0], 0.0)],
+            0,
+            Origin::Observed,
+        )
+        .expect("region");
+        for x in 0..16 {
+            for y in 0..16 {
+                for z in 0..16 {
+                    complex.insert([x, y, z], region).expect("insert");
+                }
+            }
+        }
+        let started = Instant::now();
+        let mip = complex.build_mip();
+        let elapsed = started.elapsed().as_secs_f64() * 1000.0;
+        println!(
+            "holon mip: {} children -> {} parents in {elapsed:.3} ms",
+            complex.len(),
+            mip.len()
+        );
+        assert_eq!(mip.len(), 8 * 8 * 8);
+        assert!(elapsed < 50.0, "one mip pass took {elapsed:.3} ms");
     }
 
     /// One clock, two very different effective laws: a radiative decay and a

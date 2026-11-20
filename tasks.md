@@ -63,12 +63,21 @@ beat the simpler implementation on a measured metric.
    separate from provenance: eviction marks a region stale and an observed
    region stays observed. `HolonComplex::pack` emits a deterministic cell table
    (16 B), 64 B headers, and a 32 B plane side table; `rheo-dzog-render`'s
-   `HolonBuffer` uploads those three storage buffers. Tests: **9 holon** (thin
-   wall both sides, corner plane independence, the plane bound, 2D z-section,
-   sparse insert/get, stale-with-observed provenance, two effective laws on one
-   clock, pack sizes/addressing) and **1 GPU upload**. Renderer consumption (the
-   resolve pass indexing the arrays), the dirty-brick mip, and the one-pass
-   support/aperture sync are the open half.
+   `HolonBuffer` uploads those three storage buffers; `RoomRenderer` owns the
+   upload via `upload_holons`/`holon_counts`/`holon_bytes`. Tests: **12 holon**
+   (thin wall both sides, corner plane independence, the plane bound, 2D
+   z-section, sparse insert/get, stale-with-observed provenance, two effective
+   laws on one clock, pack sizes/addressing, parent plane/provenance union, cut,
+   mip timing) and **1 GPU upload**.
+   **Dirty-brick mip + cut (landed):** `HolonComplex::build_mip` groups 2×2×2
+   children through a dense parent index, unions the 2–4 plane set, joins
+   provenance conservatively, and takes material/leaf/memory from the most
+   opaque child. Measured **4096 children → 512 parents in 0.546 ms** (fast
+   profile; gate ≤0.6). The opaque parent transmits **0** (no leak); changing a
+   child's transmission 0 → 1 updates the parent in **one pass**.
+   **Still open:** the deferred resolve does not sample the holon buffers, so
+   the in-renderer thin-wall leak/cut A/B and the one-pass support sync are
+   not yet measured. Renderer consumption is the next step.
 
 3. **V2.2 — Coarse plane set, corners, and contact AO — open.**
    **Requires:** at levels ≥1 store a dominant plane **plus a 2–4 plane set**
@@ -144,7 +153,7 @@ beat the simpler implementation on a measured metric.
   needs 17 sampled textures; the default exposes 16), the product constructor
   is `new_sparse`, a headless QA/record path exists, and the score flash no
   longer rebuilds the static complex (the flash chart is dynamic).
-- **tests:** `rheo-dzog` **276**; `rheo-dzog-render` **175** (the last suite is
+- **tests:** `rheo-dzog` **279**; `rheo-dzog-render` **175** (the last suite is
   slow only on a cold driver cache).
 - **breakout re-check:** 60 headless frames p95 **4.15 ms**; the 300-frame
   checkpoint remains score 1 / 49 bricks / p95 4.18.
@@ -180,6 +189,6 @@ beat the simpler implementation on a measured metric.
 V2.0 → V2.1 → V2.2 → V2.3 → V2.4 → V2.5 → V2.6 → V2.7. V2.0's visibility and
 diagnostic splits, the V2.1 schema, and the GPU upload primitive are landed; the
 transport/resolve split and the resolve-pass consumption of the holon buffers
-are next. V2.1 and V2.3 may be
+are next; the mip/upload/cut half of V2.1 is measured. V2.1 and V2.3 may be
 prototyped in parallel after V2.0, but V2.3 cannot retire anything until its
 edge-parity and 200-emitter gates are measured.
