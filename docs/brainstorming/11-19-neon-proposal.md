@@ -166,3 +166,120 @@ This proposal is wrong — and we should revert to the current `tasks.md` order 
   4. **Pulled generality proof (Q2 BSP / second game family)** forward so the production path is proven on observed game worlds, not just the archery-range harness.
 - **What was learned:** Performance and implicate-order purity are not in tension here. Tracing brute-force triangle BVHs across empty air is both slow (41 ms) *and* Cartesian; using `FieldSupport` + `Aperture(f32)` + deferred field resolution is both faster *and* truer to the mission.
 - **Recommended order of work:** Hygiene & F0/Folds 4–5 → **E1/E2** (1080p60 deferred + field-aperture shadows) → **E3/F3** (F2 memory + F4 EventGroupoid + F3 coherence) → **E4** (clean general refractive transport + displacement) → **Generality proof** (Q2 BSP / second game family + F5 audit).
+
+
+---
+
+## Addendum: Critical Response to Review Feedback (2026-11-19)
+
+Two reviews critiqued the proposal above — one on philosophical honesty, status conflation, and showcase scope; the second on verified numbers, the form-operator diagnosis, E1/E2 ordering, E3 bundling, and `caustic_transport` retirement (landing a modified order in `tasks.md` at `d65415a`). Below is what we accept outright, and where we push back with code and mathematical proof.
+
+---
+
+### 1. Counterpoints that are right (accepted)
+
+1. **Drop *"holomovement made executable"* from engineering docs.**
+   The first reviewer is right: it breaches the honesty boundary (`dzogplan.md` §3.7, §15.5; `philosophy.md` §2, §6) and blends three different statuses under one present-tense phrase.
+   - **Defensible engineering sentence:** *One support change, many lawful projections, with history and provenance.*
+   - **Honest status split:** support coupling is **partial** (shadows/GI/scatter; acoustics is offline probe only, not wired to breaches); F2 memory is **not started**; provenance is **landed**, counterfactual branching is **design-only**.
+2. **Unbundle E3 and land F2 one channel at a time.**
+   Both reviewers are right that bundling F2 (memory), F4 (transition ledger), and F3 (coherence) into one "E3 (3–4 days)" row hides separate state, separate gates, and ungrounded time estimates. And landing five F2 channels at once cannot fail cleanly: F2 must start with **one** channel (decay, wake, A/B, p95 gate) before scaling to the set.
+3. **Distinguish close-glass `41.17 ms` from room baseline `35.27 ms`, and gate `caustic_transport` deletion.**
+   Verified: `room.wgsl:2157` (direct shading) and `room.wgsl:3195` (volumetric scatter) both still call `caustic_transport` across `spheres[i]` for arbitrary receiver surfaces, while `RefractiveChart` currently covers only the floor receiver plane (`receiver_y`). Deletion must wait for close-view receiver parity (**5,658 px**), not be treated as zero-cost hygiene.
+4. **Instrument the pass partition before committing to E1 vs E2 order.**
+   Consistent with `docs/brainstorming.md` lesson #3 (*"Instrument before theorising"*). Keeping the *"record the loser and keep one pass"* escape hatch on E1 is the right engineering discipline.
+5. **Prove observed-bundle generality on the 2D `d_z = 0` slice before Q2 BSP.**
+   Jumping straight from `demo3d` to Q2 skips the cheapest observed-bundle gate (`Breakout` / `Pac-Man`) and contradicts `dzogplan.md` §0 (*"2D first"*).
+
+---
+
+### 2. Where we push back — with code and math proof
+
+#### Pushback A: The form-operator diagnosis is *not* inverted — `tasks.md` still conflates a scalar Laplacian with an exterior Jacobian
+
+The second review argued:
+> *"The form-operator diagnosis is inverted. A sphere's constant mean curvature is the wrong relation for a lens; the right one is the ray-bundle Jacobian/focus... the fix is to feed the operator the transport relation — not to demote the operator."*
+
+And updated `tasks.md` Rules (lines 215–218) to say:
+> *"The one form operator is the normalized curvature/gradient of the relation the consumer already holds... support concavity, boundary curvature, strain, damage, medium density, and a lens's ray-bundle Jacobian are different relations projected through one normalized operator."*
+
+**Proof that this is a mathematical category error — and is already causing bugs in code:**
+
+1. **Different mathematical operators, same invariance law.**
+   Look at `crates/rheo-dzog/src/form.rs:68-95`: `form::sample` is a second-order scalar finite-difference stencil computing $\nabla f$ and $-\nabla^2 f / |f|$.
+   - For a refractive lens, caustic focusing is the **inverse Jacobian determinant** of the ray map $\Phi: \Sigma_{\text{lens}} \to \Sigma_{\text{receiver}}$, i.e., $I_{\text{focus}} \propto |\det(D\Phi)|^{-1} = dA_{\text{entry}} / dA_{\text{receiver}}$ (regularized by the finite emitter solid angle). In Grassmann/Clifford algebra, $\det(D\Phi)$ is the **outermorphism** on the 2-blade area element, **not** $-\nabla^2 J / |J|$. Feeding a Jacobian into `form::sample` computes the *spatial curvature of the Jacobian*, which does not measure focusing intensity at all — and near a caustic fold where $J \to 0$, $-\nabla^2 J / |J|$ blows up with the wrong sign and order.
+   - The same holds for the GI cascade (`dzogplan.md` §12.2): its scale-invariant form law is the relative spectral contraction $a_{\max}^n < \varepsilon_{\text{rel}}$, not a Laplacian of $L_0$.
+2. **Code proof of the forced fit (`caustic.rs:221` and `form.rs:43`).**
+   - `crates/rheo-dzog-render/src/caustic.rs:221-228` had to fabricate a fake `FormSample` for the sphere (`gradient: [0.0; 3]`, `laplacian: -2.0 / r`, `curvature: 1.0 / r`) because a sphere lens does not naturally enter `form::sample`.
+   - Worse, inspect `crates/rheo-dzog/src/form.rs:41-44`:
+     ```rust
+     /// A scale-free focus weight in `[0.25, 2.0]`. A flat relation is 1.
+     pub fn focus(self) -> f32 {
+         1.0 / (1.0 + self.curvature.abs()).clamp(0.25, 2.0)
+     }
+     ```
+     Because `1.0 + curvature.abs() >= 1.0` unconditionally and `.clamp(0.25, 2.0)` binds tighter than `/`, the denominator is always in `[1.0, 2.0]`. That means `focus()` is trapped in **`[0.5, 1.0]`**: it can **never** brighten a focus above `1.0`, `0.25` is unreachable dead code, and higher curvature always *dims* the weight. Forcing focusing physics into a one-size-fits-all scalar curvature helper already broke the semantics silently.
+
+**The clean resolution (preserving anti-glow without forcing the wrong operator):**
+- The second reviewer is 100% right that we must **never** weaken the anti-glow discipline (uniform amplitude scaling leaves the structural response invariant; display gain stays presentation-only).
+- What is invariant across *every* consumer is the **Active Form Law**: the response operator $\mathcal{F}$ is **homogeneous of degree 0 in amplitude** ($\mathcal{F}(c \cdot A) = \mathcal{F}(A)$). Its concrete projection matches the mathematics of the stratum:
+  - scalar fields (GPE envelope, strain, damage, density, height) → `form::sample` ($-\nabla^2 f / |f|$, $\nabla f / |\nabla f|$);
+  - refractive transport → inverse ray-bundle Jacobian ($|\det D\Phi|^{-1}$, invariant under emitter intensity);
+  - GI cascade → relative contraction ($a_{\max}^n < \varepsilon_{\text{rel}}$, invariant under $L_0$).
+- Notably, the second reviewer's own synthesis motto — ***"One evolving field, many projections: one FieldFrame, one FieldSupport, one active set, one provenance, one clock. Form guides response; memory enfolds history; sections compose by relation."*** — expresses this exact law cleanly without misnaming a Jacobian as a normalized Laplacian. We should adopt that wording and update `tasks.md` Rules (lines 215–218) + fix `form.rs:43`.
+
+---
+
+#### Pushback B: E2 alone mathematically cannot close 1080p60 — E1 is a GPU occupancy lever, not just "pass isolation"
+
+The second review wrote:
+> *"E1 is not proven to be the first or biggest lever. The measured 12.5 ms is shadows. A deferred split attacks architecture and pass isolation, not necessarily total work."*
+
+**Arithmetic proof that shadows are less than half the problem:**
+- Room baseline: **35.27 ms**. Measured two-ray structural shadows: **12.5 ms**. Remaining non-shadow work: **$35.27 - 12.5 = 22.77\text{ ms}$**.
+- Close glass view: **41.17 ms**. Remaining non-shadow work: **$41.17 - 12.5 = 28.67\text{ ms}$**.
+- Even if E2 reduced shadow rays to **0.0 ms** (target is ≤4 ms, realistic savings ~8.5 ms), the room baseline would still be **~26.8 ms** and close glass **~32.7 ms** — still **10–16 ms over the 16.7 ms budget**.
+
+**Why E1 attacks total GPU time, not just code cleanliness:**
+In a 3,565-line monolithic shader (`room.wgsl`) that bundles primary BVH traversal, shadow BVH traversal, volumetric scatter marching, GI probes/charts, glass multi-bounce refraction (`MAX_GLASS_BOUNCES`), and `caustic_transport` in one kernel:
+- Hardware VGPR/register allocation is determined by the **worst-case live register footprint of the whole entry point**, not the branch a pixel actually takes. Opaque wall and floor pixels pay the occupancy penalty of glass refraction and caustic loops even when they branch around them.
+- Splitting **Primary Visibility** from **Deferred Field Resolve** (and keeping refractive/volumetric work out of the opaque shading wave) directly recovers hardware wavefront occupancy and eliminates shading divergence across material classes.
+
+We agree 100% that the **pass partition** must run first and order E1 vs E2 by measurement — and that E1 must be kept or discarded by its measured delta. But the pass partition should explicitly test **wavefront/register isolation** (timing the same work split vs merged), not assume E1 is neutral on total work.
+
+---
+
+#### Pushback C: Do not replace the 3D coupled showcase with *only* the 2D observed slice
+
+The first review suggested:
+> *"Move the showcase onto the 2D observed slice, not `demo3d`."*
+
+**Why both proofs are needed (orthogonal falsifiers):**
+- A 2D `d_z = 0` observed slice (`Breakout` or `Pac-Man`) has a dormant global GI stratum (`dzogplan.md` §3.5), no 3D volumetric scatter shafts, and no 3D fractional `Occupancy::Aperture(f32)` wall breach. It **cannot** prove 3D cross-domain optical/material coupling at 1080p60.
+- Conversely, `demo3d` alone **cannot** prove observed-bundle generality across games.
+- **Correct contract:** Keep **two** distinct showcase gates, in order:
+  1. **2D `d_z = 0` observed-slice proof** (`Breakout` or `Pac-Man` with F2 first channel + F4 ledger): proves generality and provenance honesty on observed game law with zero per-game branches.
+  2. **3D coupled-breach showcase** (verified first on the frozen 3D reference scene at 1080p60, then repeated on the observed **Q2 BSP** level): proves one unscripted breach/impact reorganizes support, fractional aperture, shadows, GI, volumetric shafts, F2 memory, and provenance inside 16.7 ms.
+
+---
+
+#### Pushback D: Two concrete tightenings still needed in `tasks.md` (`d65415a`)
+
+Even after the `d65415a` reorder, two small gaps remain in `tasks.md`:
+
+1. **Name the first F2 memory channel explicitly.** `tasks.md` lines 89–94 still specify all five channels (`damage, heat, wetness, fuel, stress`) together.
+   - **Recommended first channel: `heat` (thermal residual, surface-only v1).**
+   - *Why `heat` over `wetness` or `fuel`?* Every target game family — `Breakout` (`d_z = 0` ball/brick impact), `demo3d` (arrow/cannonball impact & torch proximity), and `Q2 BSP` (projectiles/explosions) — produces kinetic/thermal impact energy without requiring a water pool or combustible volume to exist. Unfolding v1 `heat` as a surface thermal residual (emissive cooling / albedo modulation on the one support, analytic exponential decay by `MaterialSection` thermal $\tau$, zero extra raymarch cost; optical heat-shimmer deferred until budget headroom is confirmed) lets the **exact same F2 channel** pass both the 2D observed slice and the 3D showcase.
+2. **Fix the two form-operator artifacts:**
+   - Update `tasks.md` lines 215–218 so the rule states **degree-0 scale-invariant form** (scalar curvature/gradient via `form::sample`, inverse Jacobian for refractive transport, relative spectral contraction for GI) rather than claiming a Jacobian passes through a curvature/gradient stencil.
+   - Fix the unreachable-clamp / inverted-focus bug in `crates/rheo-dzog/src/form.rs:43` (`1.0 / (1.0 + self.curvature.abs()).clamp(0.25, 2.0)`) and add a unit test that concentrating curvature produces weight `> 1.0` while diverging curvature produces `< 1.0`.
+
+---
+
+### 3. Converged position
+
+- **Adopted motto (converged with Reviewer 2's synthesis):**
+  > **"One evolving field, many projections: one FieldFrame, one FieldSupport, one active set, one provenance, one clock. Form guides response; memory enfolds history; sections compose by relation."**
+- **Engineering claim (converged with Reviewer 1):**
+  > *"One support change, many lawful projections, with history and provenance."*
+- **Section title for the differentiator:** *"What no Cartesian engine can do"* — explicitly tagged by landing status (support coupling partial; F2 starting with **one** channel: `heat`; provenance landed, branching design-only; acoustics probe-only) and explicitly gated by both the **≤16.7 ms 1080p cost gate** and **observed-bundle proofs** (2D `d_z = 0` slice first, then Q2 BSP).

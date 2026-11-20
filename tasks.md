@@ -19,11 +19,12 @@ lines, `room.wgsl` **3,565** lines.
 
 **Order.** Measure and freeze first; split the 41 ms pass; make the support the
 shadow authority; then the implicate core (memory, transitions, coherence);
-then transport and geometry; then an observed-bundle proof. The one form
-operator remains the law of response, but it is the relation each consumer
-holds: for a lens that is the ray-bundle Jacobian/focus, not the sphere's
-constant surface curvature. A degenerate form means the wrong relation was
-chosen, not that the operator is wrong.
+then transport and geometry; then two observed-bundle proofs. The form law is
+**degree-0 amplitude invariance**: each stratum projects its own normalized
+operator (scalar curvature/gradient, inverse ray-bundle Jacobian, relative
+spectral contraction). The shared law is invariance, not one stencil. A display
+gain is not a form; forcing a Jacobian through `form::sample` is the category
+error.
 
 ## P0 — 1080p60 foundation (measure, freeze, split, shadows)
 
@@ -36,17 +37,23 @@ partition is measured.
    comparisons use the fixture, not the evolving `demo3d` art.
 2. **Pass partition — open.** `--look` reports only total p95. Report primary,
    structural shadow, GI, scatter, caustic, reflection, refraction, and relief
-   separately. Gate: the partition sums to the frame within **5%** and the top
-   stage is named. E1/E2 are ordered by that measurement, not by this list.
+   separately, and time the same work **split vs merged** to measure
+   wavefront/register occupancy. Gate: the partition sums to the frame within
+   **5%**; the top stage is named; the split-vs-merged delta is reported.
+   E1/E2 are ordered by that measurement, not by this list.
 3. **E1 — deferred visibility + field resolve — open.** Write the observed
    section once into a slim visibility/surface buffer (position/depth, normal,
    material id, provenance, uv), then run field shading, GI, scatter, caustic,
    reflection, refraction and future memory unfolding in a deferred pass. No
-   second BVH, support, or active set. Gate: native 1920×1080 `--look` p95
-   **<20 ms** with a clear path to **≤16.7 ms**; `prov mismatch 0`;
-   frozen-reference parity (mean |d| and px > 3 reported). If the profile says
-   the split does not pay, record the loser and keep one pass. E1 alone is not
-   promised to close the gate.
+   second BVH, support, or active set. The arithmetic is explicit: even with
+   shadows at **0 ms**, the room is **22.77 ms** and the close glass view
+   **28.67 ms**, so E2 cannot close the gate alone; E1 must recover the
+   occupancy tax of the 3,565-line merged kernel; at the E2 target of **≤4 ms**
+   the room is still **~26.8 ms**. Gate: the **combined E1+E2** native
+   1920×1080 p95 is **≤16.7 ms**; `prov mismatch 0`; frozen-reference
+   parity (mean |d| and px > 3 reported); the split-vs-merged occupancy delta
+   is reported. If the profile says the split does not pay, record the loser
+   and keep one pass.
 4. **E2 — field-accelerated shadows + `Aperture(f32)` — open.** Use the
    hierarchical `FieldSupport` occupancy/aperture grid to skip empty space and
    attenuate fractional apertures in the structural shadow ray; refine to the
@@ -59,19 +66,27 @@ partition is measured.
    content-addressed generation landed. Gate: 1080p over 1/2/4/8 shots with no
    monotonic p95 growth and **≤16.7 ms** without resolution downscaling.
 
-## Correctness hygiene — F0 and the remaining folds
+## Correctness hygiene — form bug, F0, and the remaining folds
 
-1. **F0 — idempotent projection audit — open.** Make every selector explicitly
+1. **Form focus bug — open.** `form.rs:43` computes
+   `1.0 / (1.0 + curvature.abs()).clamp(0.25, 2.0)`, so the weight is trapped
+   in **[0.5, 1.0]**, the `0.25` bound is unreachable, and higher curvature
+   always dims. Replace it with a signed, scale-free weight
+   `(1.0 + curvature).clamp(0.25, 2.0)`; add tests that a concentrating
+   relation gives **>1** and a diverging relation **<1**; re-run the caustic
+   focus and water-normal A/Bs. The unit test gates the helper; the renderer
+   A/B gates the image.
+2. **F0 — idempotent projection audit — open.** Make every selector explicitly
    a projection: active set, residency, chart weights, support projection,
    provenance join. Tests: `select(select(S)) = select(S)`; chart overlap is
    order/priority independent and weights sum to one; `project_to` twice at the
    same resolution is unchanged. Gate: synthetic three-section overlap; a
    priority permutation cannot move the composed field.
-2. **Fold 4 — body identity — open.** Slots key on `(key, occurrence)`; the
+3. **Fold 4 — body identity — open.** Slots key on `(key, occurrence)`; the
    occurrence is an array ordinal. The section should mint the body key (fall vs
    pool); the occurrence stays a safety net. Gate: duplicate-key uniqueness
    test; a tear does not move the other body.
-3. **Fold 5 — ground — open.** The terrace floor is a plane and the terrain is a
+4. **Fold 5 — ground — open.** The terrace floor is a plane and the terrain is a
    heightfield; the relief starts at z=24 and rises under the pool. Make the
    terrace a flattening patch of the one heightfield. Gate: `--outdoor` relief;
    the pool is not lifted; water A/B holds.
@@ -86,12 +101,14 @@ material stress, and memory without a second world or a script. The proposal
 bundles this as one `E3`; keep the three relations separate with their own
 gates. The prices in the proposal are not gates.
 
-1. **F2 — enfolded relaxation memory — open.** Sparse `SectionMemory` on the one
-   support: damage, heat, wetness, fuel, stress; relaxation spectra come from
-   the material record; one clock; quiet cells decay analytically. The renderer
-   unfolds the residual (wet stone, heat shimmer, remembered crease, fuel).
-   Gate: rest decays to tolerance; wake starts from the decayed state; a
-   wet/heat/fuel A/B moves the image; p95 inside the active-set budget.
+1. **F2 — enfolded relaxation memory — open.** v1 is **heat only**: a surface
+   thermal residual on the one support, analytic decay by the material's
+   thermal `tau`, albedo/emissive modulation, no extra raymarch. Heat is the
+   first channel because Breakout, demo3d and Q2 all produce impact energy
+   without needing a pool or a combustible volume. The write is one
+   `SectionMemory` field; wetness, fuel, stress and damage follow after the heat
+   gate. Gate: rest decays to tolerance; wake starts from the decayed state; a
+   heat A/B moves the image; p95 inside the active-set budget.
 2. **F4 — transition ledger — open.** Wire `rheo_dzog::event::EventGroupoid`
    into the demo/diagnostic and renderer provenance. Contact, impulse, dent,
    tear, fracture, light, portal, spawn, phase are partial relations; the
@@ -105,20 +122,21 @@ gates. The prices in the proposal are not gates.
    labelled transition, not a new entity. After F2/F4 consumers exist. Gate: the
    three impacts stay on one material record; a new `ProjectileBecameDebris`
    type or per-game branch fails.
-4. **Coupled showcase — open.** One unscripted chain (impact -> heat/stress
-   memory -> breach -> simultaneous shadow/GI/shaft/aperture change) at
-   1080p60; MP4 in `out/`. Gate: one composed sequence, no per-game branch, no
-   null-control gain.
+
+The two showcase gates are in *Generality proof*: the 2D observed slice first,
+then the 3D coupled breach. Neither replaces the other.
 
 ## Transport and geometry — after the budget
 
 1. **E4 — one boundary-transport operator — open.** Replace the nine `lens_*`
    fields and the `if lens_radius > 0` shape branch with one chart relation:
    entry/exit normal, IOR, `n(λ)` dispersion, Beer–Lambert, finite emitter,
-   receiver section, and Jacobian focus. The form is the ray-bundle
-   Jacobian/compression, not the sphere's constant surface curvature. Gate: no
-   shape-specific branch; one chart array; zero dispersion within **1 LSB** of
-   the RGB path.
+   receiver section, and inverse-Jacobian focus. Replace the fabricated
+   `lens_form()` `FormSample` (`caustic.rs:221`) with
+   `|det DΦ|^-1 = dA_entry / dA_receiver`, regularized by the finite emitter;
+   do not feed a Jacobian through `form::sample`. Gate: no shape-specific
+   branch; one chart array; zero dispersion within **1 LSB** of the RGB path;
+   the focus brightens at a concentrating emitter and dims when diverging.
 2. **Forward-splat reference gate — open.** Bake the sphere-lens forward splat
    (light -> entry -> exit -> receiver) and gate the chart against it, the way
    `reference` gates the water `build`. The bake is the gate, not a second
@@ -159,13 +177,19 @@ gates. The prices in the proposal are not gates.
 Every milestone is validated on at least one observed bundle, not only the
 synthetic room.
 
-1. **2D `d_z = 0` observed slice — open.** Run F2/F4 on Breakout or Pac-Man
-   first; it is the cheap observed-bundle proof. Gate: one field, one support,
-   no per-game branch; p95 inside budget.
-2. **q2 BSP demo — open.** After E1/E2 and the 2D slice. Scanned-level
-   coherency: ids, charts, GI, provenance, p95.
+1. **2D observed showcase — open.** Breakout or Pac-Man with F2 heat + F4;
+   proves generality and provenance honesty on observed game law with no
+   per-game branch. A 2D slice has a dormant global GI stratum and no 3D
+   shafts/apertures, so it is the first gate, not the 3D proof. Gate: one
+   field, one support, no per-game branch; p95 inside budget; MP4 in `out/`.
+2. **3D coupled breach — open.** First on the frozen 3D reference scene at
+   1080p60, then on the observed **Q2 BSP** level. One unscripted chain
+   (impact -> heat residual -> breach -> simultaneous support/aperture/shadow/
+   GI/shaft/provenance change). Gate: one composed sequence, no per-game
+   branch, no null-control gain, p95 **≤16.7 ms** on the frozen scene; MP4 in
+   `out/`.
 3. **Second game family — open.** Doom corridor or Pac-Man slice, no per-game
-   branch, after q2.
+   branch, after the Q2 proof.
 4. **F5 — space-time harmony audit — open.** One frame, one clock, one support,
    one active set; views are projections; pages/charts/portals are sections and
    overlaps. Gate: camera fly-through and page/chart/portal transitions with no
@@ -212,8 +236,11 @@ A task is done only when its gate is measured and its evidence is recorded. No
 per-game branches; every mesh follows the one section policy. Accepted limits
 are not silent failures: they carry a price and a reopen trigger.
 
-The one form operator is the normalized curvature/gradient of the relation the
-consumer already holds. It is not a scalar stencil forced onto every phenomenon:
-support concavity, boundary curvature, strain, damage, medium density, and a
-lens's ray-bundle Jacobian are different relations projected through one
-normalized operator. A display gain is not a form; a new pass is not a form.
+The form law is **degree-0 amplitude invariance**: a response operator is
+unchanged by a uniform scaling of its relation's amplitude. Each stratum
+projects its native normalized operator: scalar fields use `form::sample`
+(curvature/gradient); refractive transport uses the inverse ray-bundle Jacobian
+`|det DΦ|^-1`; the GI cascade uses relative spectral contraction. Do not force a
+Jacobian or a spectral contraction through `form::sample`; that is a category
+error, not a stronger unification. A display gain is not a form; a new pass is
+not a form.
