@@ -183,16 +183,24 @@ partition is measured.
    **4.37 → 3.30 ms (3.27/3.30/3.54) — E2's ≤4 ms gate is now met.**
    With both fixes the deferred path measures **15.87–16.01 ms**, which is
    **under the ≤16.7 ms E1 gate**; merged is 25.3–26.1.
-   **Residual resolved as a price, not a bug.** Making synth-material cells take
-   the one trace (the implicit-section rule) makes the deferred frame
-   **bit-exact against merged — 0.000 % of pixels, mean 0.000** — but the
-   deferred path then measures **25.5–26.0 ms**, i.e. it loses the entire win.
-   So the 0.182 % *is* the cell path's coverage of synthetic matter, where the
-   static and dynamic copies of the same surface cross: the raster picks one,
-   the trace the other. Three measured points, same scene:
-   deferred + cells **15.9 ms / 0.182 %**; deferred + trace for synth
-   **25.8 ms / 0.000 %**; merged **25.3 ms / reference**. The gate (≤16.7) is
-   met only by the first, so adopting it trades 0.182 % of pixels for 9.4 ms.
+   **Residual: diagnosis narrowed, two hypotheses disproven.** Making
+   synth-material cells take the one trace makes the deferred frame
+   **bit-exact — 0.000 %** — but that is *trivial* (it evaluates the same
+   expression as merged) and it costs the whole win: deferred **25.5–26.0 ms**
+   vs **15.6–15.9 ms** with cells. So the residual is *inside the cell path*,
+   not a trace error. Two candidate causes are ruled out:
+   (a) **duplicate dynamic matter** — dropping the dynamic triangle range from
+   the cell pass changes the diff by nothing (still 0.182 %) and costs
+   **15.9 → 21.2 ms** because the cells become invalid and fall back to the
+   trace; (b) **trace coverage** — `page_tri_base`/`page_tri_count` cover
+   **8140 / 8140 triangles, 0 uncovered, 9 pages, 9 roots**. The residual is
+   now localised to **one object**: 64-px cluster blocks (896–1024 × 640–1024),
+   the tripod apex, where the merged frame is white and the deferred cell is
+   dark — the cell holds a synth-material observed triangle the trace does not
+   pick at that pixel. Three measured points, same scene: deferred + cells
+   **15.6–15.9 ms / 0.182 %**; deferred + trace for synth **25.8 ms / 0.000 %**;
+   merged **25.1–25.4 ms / reference**. The remaining diagnostic is a
+   shader-side field dump at that one pixel, which needs a probe pipeline.
 10. **Sustained fire — open.** Per-piece validity, stable slots and the
    content-addressed generation landed. Gate: 1080p over 1/2/4/8 shots with no
    monotonic p95 growth and **≤16.7 ms** without resolution downscaling.

@@ -2507,10 +2507,13 @@ merged frame, and shrinking the traversal stack from 64 to its bounded 32
 removed another 3.5 ms (it had spilled to local memory), both bit-identical.
 The merged frame is **25.3 ms**, the deferred path **15.9 ms** — under the
 ≤16.7 gate — and the E2 shadow delta **3.30 ms** — under its ≤4 gate. Making
-synth-material cells take the one trace instead of the cell makes the deferred
-frame bit-exact (0.000 %) but costs the whole win (25.8 ms), so the 0.182 %
-residual is the price of covering synthetic matter from cells, where the static
-and dynamic copies of a surface cross. The path is:
+synth-material cells take the one trace makes the deferred frame bit-exact
+(0.000 %) but that is trivially the merged expression, and it costs the whole
+win (25.8 ms). Two causes are ruled out: dropping the dynamic triangle range
+from the cell pass changes nothing (0.182 %) and costs 5 ms in fallbacks, and
+the page BVH covers all 8140 triangles. The residual is one object — the tripod
+apex — where a synth-material observed cell disagrees with the trace's choice.
+The path is:
 
 1. **Measure and freeze.** One observed reference scene; a pass partition
    (primary, shadow, GI, scatter, caustic, reflection, refraction, relief) with
