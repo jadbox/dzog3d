@@ -9,6 +9,7 @@ use crate::damage::UniaxialState;
 use crate::flow::VelocityField;
 use crate::form::{self, FormAxis};
 use crate::material::MaterialSection;
+use crate::provenance::Origin;
 
 /// The crack path's projection of the damage form: a link inside the form's
 /// process zone loses up to this fraction of its fracture energy.
@@ -71,6 +72,31 @@ pub struct Shell {
     /// Solver sweep cap; the loop exits earlier when the membrane residual is
     /// below its elastic resolution.
     pub iterations: usize,
+}
+
+/// One load-path read over the section's own structural graph. A component is
+/// supported when it reaches an anchor sample; `kappa` is the fraction of its
+/// structural links that are intact, and an unanchored component is debris
+/// whose provenance is inferred, never observed.
+pub struct Support {
+    pub components: Vec<Vec<usize>>,
+    pub labels: Vec<usize>,
+    pub anchored: Vec<bool>,
+    /// 1 for a fully intact supported component, 0 for a released one.
+    pub kappa: Vec<f32>,
+    pub origin: Vec<Origin>,
+}
+
+impl Support {
+    /// The components with no load path to an anchor: they are debris.
+    pub fn released(&self) -> Vec<Vec<usize>> {
+        self.components
+            .iter()
+            .zip(&self.anchored)
+            .filter(|(_, anchored)| !**anchored)
+            .map(|(component, _)| component.clone())
+            .collect()
+    }
 }
 
 /// One read of a shell's structural connectivity. Labels are per sample;
@@ -531,6 +557,40 @@ impl Shell {
             }
         }
         cleared
+    }
+
+    /// Sever every structural link that crosses a plane. A cut divides the
+    /// section; it does not erase the cut line. The plane is the cut's
+    /// geometry, not a material or a game event.
+    pub fn sever(&mut self, point: [f32; 3], normal: [f32; 3]) -> usize {
+        let length = (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2])
+            .sqrt()
+            .max(1.0e-9);
+        let normal = [
+            normal[0] / length,
+            normal[1] / length,
+            normal[2] / length,
+        ];
+        let offset = point[0] * normal[0] + point[1] * normal[1] + point[2] * normal[2];
+        let side = |index: usize| {
+            self.positions[index][0] * normal[0]
+                + self.positions[index][1] * normal[1]
+                + self.positions[index][2] * normal[2]
+                - offset
+        };
+        let mut severed = 0usize;
+        for link in &mut self.links {
+            if link.failed {
+                continue;
+            }
+            // A cut severs every relation that crosses it, not just the
+            // structural set; connectivity still reads the structural links.
+            if side(link.a) * side(link.b) < 0.0 {
+                link.failed = true;
+                severed += 1;
+            }
+        }
+        severed
     }
 
     /// The components a tear has detached from the section's frame. Tenure is
@@ -1051,6 +1111,90 @@ impl Shell {
             components,
             labels,
             held,
+        }
+    }
+
+    /// The samples resting on the section's own lowest row: the floor is the
+    /// anchor, not an index constant. A section raised above the floor passes
+    /// its own anchor set to `support` instead.
+    pub fn ground_anchors(&self) -> Vec<usize> {
+        let floor = self
+            .positions
+            .iter()
+            .map(|point| point[1])
+            .fold(f32::INFINITY, f32::min);
+        self.positions
+            .iter()
+            .enumerate()
+            .filter(|(_, point)| point[1] <= floor + 1.0e-4)
+            .map(|(index, _)| index)
+            .collect()
+    }
+
+    /// One sparse load/connectivity relation: intact structural links carry
+    /// load, a component is supported when it reaches an anchor, and `kappa`
+    /// measures how much of its structure survived. Gravity is not a second
+    /// graph; the anchor is where the load leaves the section.
+    pub fn support(&self, anchors: &[usize]) -> Support {
+        let components = self.components();
+        let mut is_anchor = vec![false; self.positions.len()];
+        for &index in anchors {
+            if index < is_anchor.len() {
+                is_anchor[index] = true;
+            }
+        }
+        let mut labels = vec![usize::MAX; self.positions.len()];
+        let mut anchored = vec![false; components.len()];
+        for (index, component) in components.iter().enumerate() {
+            anchored[index] = component.iter().any(|&sample| is_anchor[sample]);
+            for &sample in component {
+                labels[sample] = index;
+            }
+        }
+        let mut intact = vec![0usize; components.len()];
+        let mut total = vec![0usize; components.len()];
+        for link in &self.links {
+            if link.kind != LinkKind::Structural {
+                continue;
+            }
+            let label = labels[link.a];
+            if label == usize::MAX || labels[link.b] != label {
+                continue;
+            }
+            total[label] += 1;
+            if !link.failed {
+                intact[label] += 1;
+            }
+        }
+        let kappa = components
+            .iter()
+            .enumerate()
+            .map(|(index, _)| {
+                if !anchored[index] {
+                    return 0.0;
+                }
+                if total[index] == 0 {
+                    return 1.0;
+                }
+                intact[index] as f32 / total[index] as f32
+            })
+            .collect();
+        let origin = anchored
+            .iter()
+            .map(|anchored| {
+                if *anchored {
+                    Origin::Observed
+                } else {
+                    Origin::Inferred
+                }
+            })
+            .collect();
+        Support {
+            components,
+            labels,
+            anchored,
+            kappa,
+            origin,
         }
     }
 
@@ -1777,6 +1921,35 @@ mod tests {
             "empty field changed the clocks"
         );
         assert_eq!(flowed_report, still_report, "empty field changed the solve");
+    }
+
+    #[test]
+    fn a_cut_span_loses_its_load_path_and_becomes_inferred_debris() {
+        let mut shell = Shell::slab(cloth(), [6, 6], [5.0, 5.0], 0.1);
+        let anchors = shell.ground_anchors();
+        assert_eq!(anchors.len(), 6);
+        let before = shell.support(&anchors);
+        assert_eq!(before.components.len(), 1);
+        assert!(before.anchored[0]);
+        assert!((before.kappa[0] - 1.0).abs() < 1.0e-6);
+        assert_eq!(before.origin[0], Origin::Observed);
+
+        let severed = shell.sever([0.0, 2.5, 0.0], [0.0, 1.0, 0.0]);
+        assert!(severed >= 6, "the cut must cross every link on the plane");
+        let after = shell.support(&anchors);
+        assert_eq!(after.components.len(), 2);
+        let released = after.released();
+        assert_eq!(released.len(), 1);
+        let label = after.labels[released[0][0]];
+        assert!(!after.anchored[label]);
+        assert_eq!(after.kappa[label], 0.0);
+        assert_eq!(after.origin[label], Origin::Inferred);
+
+        // The supported half keeps its load path and its measured coherence.
+        let held = after.labels[anchors[0]];
+        assert!(after.anchored[held]);
+        assert_eq!(after.origin[held], Origin::Observed);
+        assert!((after.kappa[held] - 1.0).abs() < 1.0e-6);
     }
 
     #[test]

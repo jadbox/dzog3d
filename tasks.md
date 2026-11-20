@@ -409,12 +409,27 @@ then F3.3 debris; F3.1/F4.1 ledger alongside.
    and water-sheet regimes are on hold in *Game Mechanics Backlog*. Gate: the
    three impacts (cannon/brick, arrow/wood, arrow/cloth) stay on one material
    record; no new type or per-game branch.
-3. **F3.2 — load and collapse — open.** Build one sparse load/connectivity
-   relation on the observed support from material strength and gravity. When a
-   cut disconnects a component, `kappa` drops and the component becomes debris
-   with `Inferred` provenance. Gate: cut a wall span in the frozen fixture; the
-   unsupported span collapses; no script; one material record; p95 inside
-   budget.
+3. **F3.2 — load and collapse — landed; debris residency is F3.3.**
+   `shell::Support` is one sparse load/connectivity relation over the section's
+   own structural graph: intact links carry load, a component is supported when
+   it reaches an anchor (`Shell::ground_anchors` is the section's own lowest
+   row), `kappa` is the intact fraction of its structural links (0 when
+   unanchored), and the consequence is labelled — `Observed` when held,
+   `Inferred` when released. `Shell::sever` cuts every link that crosses a
+   plane; it divides the section, it does not erase the cut line. The fall
+   reuses the wood's `step_falls` law: an unanchored component accelerates
+   under the one gravity, resolves against the one support, and settles on the
+   floor. Gate `demo3d --support` on the 40×24 brick wall: **anchors 40; before
+   1 component kappa 1.000 Observed; the cut severs 198 links into 2 components;
+   the released 480-sample top half has kappa 0.000 and origin Inferred; the
+   supported half stays kappa 1.000 Observed; the span drops 2.24 m (release
+   2.61 → settle 0.36)**; render p95 **8.49 ms**, inside budget;
+   `out/demo3d_support_{before,after}.png`. The authored static set now follows
+   the cut: `prepare_room` rebuilds the complex when its panel cardinality
+   changes, so a cut in play does not leave the old wall behind. One material
+   record (yield strain 0.006, fracture energy 40 000), no script.
+   `--fixture --cut` still cuts (hits 1, hole 23/1784/4/6); fixture parity 0 px;
+   `prov mismatch 0`; **265 tests**.
 4. **F3.3 — debris residency — open.** Fracture a section into many pieces;
    reuse slots; settle; LOD and evict under the one active set. Settled debris
    is promoted to static support (or a compact residual), not dropped on

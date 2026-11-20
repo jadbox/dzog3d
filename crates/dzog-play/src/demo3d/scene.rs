@@ -177,6 +177,9 @@ pub struct Scene {
     /// The observed BVH slots this section's intact and debris materials
     /// occupy.
     cloth_material: usize,
+    /// Cardinality of the authored static set the complex was built from. A
+    /// cut removes a panel, and the observed support must follow it.
+    authored_panels: usize,
     pub optics: OpticalField,
     pub scatter: ParticipatingMedium,
     pub local_scatter: LocalScatter,
@@ -200,7 +203,8 @@ pub struct Scene {
     pub cannon_hits: u32,
     wood: Shell,
     ceiling: Shell,
-    wood_falls: Vec<WoodFall>,
+    wood_falls: Vec<ComponentFall>,
+    brick_falls: Vec<ComponentFall>,
     brick: Shell,
     ceiling_material: usize,
     ceiling_hits: u32,
@@ -713,6 +717,7 @@ impl Scene {
             stale_door: false,
             projections,
             cloth_material: usize::MAX,
+            authored_panels: 0,
             optics,
             scatter,
             local_scatter,
@@ -734,6 +739,7 @@ impl Scene {
             wood,
             ceiling,
             wood_falls: Vec::new(),
+            brick_falls: Vec::new(),
             brick,
             ceiling_material: usize::MAX,
             ceiling_hits: 0,
@@ -803,6 +809,37 @@ impl Scene {
         self.projections.support.apertures()
     }
 
+    /// The section is the visible boundary once a structural link is cut. A
+    /// projectile hit is one way to cut; the condition is the section's own.
+    pub fn brick_is_boundary(&self) -> bool {
+        self.brick.failed_links() > 0
+    }
+
+    /// The brick wall section: the same record the support relation reads.
+    pub fn brick(&self) -> &Shell {
+        &self.brick
+    }
+
+    pub fn brick_mut(&mut self) -> &mut Shell {
+        &mut self.brick
+    }
+
+    /// The released brick spans: how many, and their lowest point at release
+    /// and now. One number for the collapse claim.
+    pub fn brick_collapse(&self) -> (usize, f32, f32) {
+        let release = self
+            .brick_falls
+            .iter()
+            .map(|fall| fall.min[1])
+            .fold(f32::INFINITY, f32::min);
+        let current = self
+            .brick_falls
+            .iter()
+            .map(|fall| fall.min[1] + fall.offset[1])
+            .fold(f32::INFINITY, f32::min);
+        (self.brick_falls.len(), release, current)
+    }
+
     pub fn brick_hole(&self) -> (usize, usize, usize, usize) {
         let (intact, fragments) = self.brick.surface_and_fragments();
         let full = (self.brick.cols - 1) * (self.brick.rows - 1) * 2;
@@ -827,43 +864,82 @@ impl Scene {
     /// still clamped (the wall is the boundary); the piece's motion is its
     /// component offset, not free-vertex integration, which diverged.
     fn step_wood(&mut self, dt: f32) {
+        let released = self.wood.released_components();
+        Self::step_falls(
+            &self.wood,
+            &mut self.wood_falls,
+            &released,
+            [0.0, -0.05, -0.25],
+            self.projections.gravity,
+            &self.flow,
+            &self.projections.support,
+            dt,
+        );
+    }
+
+    /// A brick span leaves its load path when a cut divides the wall: the
+    /// support relation, not a script, decides which component falls.
+    fn step_brick(&mut self, dt: f32) {
+        let anchors = self.brick.ground_anchors();
+        let released = self.brick.support(&anchors).released();
+        Self::step_falls(
+            &self.brick,
+            &mut self.brick_falls,
+            &released,
+            [0.0; 3],
+            self.projections.gravity,
+            &self.flow,
+            &self.projections.support,
+            dt,
+        );
+    }
+
+    /// One fall law for every section: an unanchored component accelerates by
+    /// gravity, resolves against the one support, and settles on the floor.
+    fn step_falls(
+        shell: &Shell,
+        falls: &mut Vec<ComponentFall>,
+        released: &[Vec<usize>],
+        initial: [f32; 3],
+        gravity: [f32; 3],
+        flow: &rheo_dzog::flow::VelocityField,
+        support: &rheo_dzog::projection::FieldSupport,
+        dt: f32,
+    ) {
         if dt <= 0.0 {
             return;
         }
-        let released = self.wood.released_components();
-        for component in &released {
+        for component in released {
             let key = component.iter().copied().min().unwrap_or(usize::MAX);
-            if self.wood_falls.iter().any(|fall| fall.key == key) {
+            if falls.iter().any(|fall| fall.key == key) {
                 continue;
             }
-            let (min, max) = self.wood.piece_bounds(component);
+            let (min, max) = shell.piece_bounds(component);
             let mut center = [0.0f32; 3];
             for &index in component {
                 for axis in 0..3 {
                     center[axis] +=
-                        self.wood.positions[index][axis] / component.len().max(1) as f32;
+                        shell.positions[index][axis] / component.len().max(1) as f32;
                 }
             }
-            // The spall leaves the wall toward the room.
-            self.wood_falls.push(WoodFall {
+            falls.push(ComponentFall {
                 key,
                 min,
                 max,
                 center,
-                offset: [0.0, -0.05, -0.25],
+                offset: initial,
                 velocity: [0.0; 3],
             });
         }
-        let support = &self.projections.support;
         let cell = support.cell;
-        for fall in &mut self.wood_falls {
-            fall.velocity[1] += self.projections.gravity[1] * dt;
+        for fall in falls.iter_mut() {
+            fall.velocity[1] += gravity[1] * dt;
             let center = [
                 fall.center[0] + fall.offset[0],
                 fall.center[1] + fall.offset[1],
                 fall.center[2] + fall.offset[2],
             ];
-            fall.velocity = self.flow.advect(center, fall.velocity, dt);
+            fall.velocity = flow.advect(center, fall.velocity, dt);
             // The component's fall is CFL-bounded to half a support cell per
             // frame, so a fast piece cannot tunnel through the floor cell the
             // support query would catch.
@@ -888,7 +964,7 @@ impl Scene {
             let mut lift = 0.0f32;
             let mut push = [0.0f32; 3];
             for &index in component {
-                let point = self.wood.positions[index];
+                let point = shell.positions[index];
                 let world = [
                     point[0] + fall.offset[0],
                     point[1] + fall.offset[1],
@@ -941,7 +1017,7 @@ impl Scene {
             // shard on the room plane.
             let low = component
                 .iter()
-                .map(|&index| self.wood.positions[index][1])
+                .map(|&index| shell.positions[index][1])
                 .fold(f32::INFINITY, f32::min)
                 + fall.offset[1];
             let room_floor = ROOM_MIN[1] + 0.15;
@@ -980,10 +1056,10 @@ impl Scene {
 
     /// Triangles the brick wall contributes after its first breach.
     pub fn brick_triangles(&self) -> usize {
-        if self.brick_material == usize::MAX || self.brick_hits == 0 {
+        if self.brick_material == usize::MAX || !self.brick_is_boundary() {
             return 0;
         }
-        self.matter_mesh(&self.brick, self.brick_material, &BRICK_FRAME, &[])
+        self.matter_mesh(&self.brick, self.brick_material, &BRICK_FRAME, &self.brick_falls)
             .iter()
             .map(|piece| piece.triangles.len())
             .sum()
@@ -1286,6 +1362,7 @@ impl Scene {
                 Some(&self.projections.support),
             );
             self.step_wood(dt);
+            self.step_brick(dt);
             return Ok(());
         };
         let previous = flying.position;
@@ -1499,6 +1576,7 @@ impl Scene {
         }
         self.flying = if stopped { None } else { Some(flying) };
         self.step_wood(dt);
+        self.step_brick(dt);
         Ok(())
     }
 
@@ -1632,6 +1710,13 @@ impl Scene {
     ) -> Result<(RoomScene, rheo_dzog_render::level::LevelFrame), String> {
         let authored = self.room_scene();
         let dynamic_capsules = self.dynamic_capsules();
+        // A cut removes an authored panel; the observed support is a projection
+        // of that set, so the one complex is rebuilt when its cardinality
+        // changes. A panel is not a permanent registry entry.
+        if authored.panels.len() != self.authored_panels {
+            self.authored_panels = authored.panels.len();
+            self.complex = None;
+        }
         let freshly_built = self.complex.is_none();
         if freshly_built {
             let mut complex = FieldComplex::from_scene_sections_with_support(
@@ -1678,10 +1763,10 @@ impl Scene {
         } else {
             self.ceiling_mesh(self.ceiling_material)
         };
-        let brick_mesh = if self.brick_material == usize::MAX || self.brick_hits == 0 {
+        let brick_mesh = if self.brick_material == usize::MAX || !self.brick_is_boundary() {
             Vec::new()
         } else {
-            self.matter_mesh(&self.brick, self.brick_material, &BRICK_FRAME, &[])
+            self.matter_mesh(&self.brick, self.brick_material, &BRICK_FRAME, &self.brick_falls)
         };
         let mut water_pieces = Vec::new();
         if let Some(water) = &self.water {
@@ -1968,7 +2053,7 @@ impl Scene {
                 // The wood is the dynamic section; the back brick wall becomes
                 // the dynamic section only after its first breach.
                 panels.remove(0);
-                if self.brick_hits > 0 {
+                if self.brick_is_boundary() {
                     panels.remove(0);
                 }
                 panels
@@ -2259,7 +2344,7 @@ fn wood_section() -> MaterialSection {
 /// A released wood component's rigid translation: one offset and velocity for
 /// the whole component, stepped by the one clock. The shell keeps the samples
 /// at rest (clamped), and the offset is applied when the piece is published.
-struct WoodFall {
+struct ComponentFall {
     key: usize,
     min: [f32; 3],
     max: [f32; 3],
@@ -2502,7 +2587,7 @@ impl Scene {
         shell: &Shell,
         material_index: usize,
         frame: &MatterFrame,
-        falls: &[WoodFall],
+        falls: &[ComponentFall],
     ) -> Vec<rheo_dzog_render::field_scene::DynamicPiece> {
         let extent = [
             frame.uv_extent[0].max(1.0e-6),

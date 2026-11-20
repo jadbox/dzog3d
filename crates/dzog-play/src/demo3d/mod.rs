@@ -266,6 +266,15 @@ pub fn main() -> ExitCode {
             }
         };
     }
+    if args.iter().any(|arg| arg == "--support") {
+        return match run_support() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d support: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
     if args.iter().any(|arg| arg == "--load") {
         return match run_load() {
             Ok(()) => ExitCode::SUCCESS,
@@ -3517,6 +3526,109 @@ fn run_load() -> Result<(), String> {
     );
     if !(elastic_below && crosses) {
         return Err("stress did not feed damage as the record requires".into());
+    }
+    Ok(())
+}
+
+/// F3.2: one sparse load/connectivity relation over the brick wall. A cut
+/// divides the structural graph; the component that no longer reaches the
+/// floor loses its load path, drops `kappa` to zero, is labelled `Inferred`
+/// debris, and falls by the same gravity law the wood uses.
+fn run_support() -> Result<(), String> {
+    use rheo_dzog::provenance::Origin;
+    let mut scene = Scene::new()?;
+    let (cols, rows) = (scene.brick().cols, scene.brick().rows);
+    let anchors = scene.brick().ground_anchors();
+    let material = scene.brick().material;
+    let before = scene.brick().support(&anchors);
+    let before_parts = before.components.len();
+    let before_kappa = before.kappa.first().copied().unwrap_or(0.0);
+    let before_origin = before.origin.first().copied().unwrap_or(Origin::Unknown);
+    let before_supported = before.anchored.first().copied().unwrap_or(false);
+
+    let (device, queue) = headless_device()?;
+    let (width, height) = (1280u32, 720u32);
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    let mut render = |scene: &mut Scene, path: &str| -> Result<f64, String> {
+        let (room, frame) = scene.prepare_room()?;
+        renderer.update_with_frame(&queue, &room, &frame.field)?;
+        let mut samples = Vec::with_capacity(24);
+        let mut rgba = Vec::new();
+        for _ in 0..24 {
+            let started = Instant::now();
+            rgba = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+            samples.push(started.elapsed().as_secs_f64() * 1000.0);
+        }
+        samples.sort_by(f64::total_cmp);
+        image::save_buffer(path, &rgba, width, height, image::ColorType::Rgba8)
+            .map_err(|error| format!("png: {error}"))?;
+        Ok(samples[((samples.len() - 1) as f64 * 0.95).round() as usize])
+    };
+    let before_p95 = render(&mut scene, "out/demo3d_support_before.png")?;
+
+    // Cut a horizontal span across the wall at 2.5 m.
+    let severed = scene
+        .brick_mut()
+        .sever([0.0, 2.5, 0.0], [0.0, 1.0, 0.0]);
+    let after = scene.brick().support(&anchors);
+    let released = after.released();
+    let top_label = released
+        .first()
+        .and_then(|component| component.first())
+        .map(|&sample| after.labels[sample])
+        .unwrap_or(usize::MAX);
+    let (top_kappa, top_origin, top_samples) = if top_label == usize::MAX {
+        (0.0, Origin::Unknown, 0)
+    } else {
+        (
+            after.kappa[top_label],
+            after.origin[top_label],
+            released.first().map(|component| component.len()).unwrap_or(0),
+        )
+    };
+    let bottom_label = after.labels[anchors[0]];
+
+    for _ in 0..360 {
+        scene.step(1.0 / 120.0)?;
+    }
+    let (pieces, release_y, current_y) = scene.brick_collapse();
+    let after_p95 = render(&mut scene, "out/demo3d_support_after.png")?;
+
+    let one_before = before_parts == 1
+        && before_supported
+        && (before_kappa - 1.0).abs() < 1.0e-4
+        && before_origin == Origin::Observed;
+    let cut_two = severed > 0 && after.components.len() == 2;
+    let released_ok = released.len() == 1 && top_kappa == 0.0 && top_origin == Origin::Inferred;
+    let held_ok = bottom_label != usize::MAX
+        && after.anchored[bottom_label]
+        && after.origin[bottom_label] == Origin::Observed
+        && (after.kappa[bottom_label] - 1.0).abs() < 1.0e-4;
+    let collapse = pieces == 1
+        && release_y.is_finite()
+        && current_y <= release_y - 1.0
+        && current_y < 0.5;
+    let budget = after_p95 <= 16.7;
+    let anchor_count = anchors.len();
+    let yield_strain = material.damage.yield_strain;
+    let fracture_energy = material.damage.fracture_energy;
+    let after_parts = after.components.len();
+    let released_count = released.len();
+    let bottom_kappa = after.kappa[bottom_label];
+    let bottom_origin = after.origin[bottom_label];
+    let drop = release_y - current_y;
+    println!(
+        "demo3d support: wall {cols}x{rows} anchors {anchor_count} material yield_strain {yield_strain:.5} fracture_energy {fracture_energy:.0} | before parts {before_parts} kappa {before_kappa:.3} origin {before_origin:?} | cut severed {severed} parts {after_parts} | released {released_count} samples {top_samples} top_kappa {top_kappa:.3} top_origin {top_origin:?} bottom_kappa {bottom_kappa:.3} bottom_origin {bottom_origin:?} | collapse pieces {pieces} release_y {release_y:.2} current_y {current_y:.2} dropped {drop:.2} | render before {before_p95:.2} after {after_p95:.2} ms | gate one_before {one_before} cut_two {cut_two} released {released_ok} held {held_ok} collapse {collapse} p95_budget {budget}"
+    );
+    if !(one_before && cut_two && released_ok && held_ok && collapse && budget) {
+        return Err("the cut did not release the span as the support relation requires".into());
     }
     Ok(())
 }
