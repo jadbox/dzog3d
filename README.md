@@ -15,6 +15,12 @@ production gate remains open.
 
 ## The renderer
 
+**Dzog is a deferred, hybrid visibility/ray-cast field renderer.** Visibility
+is resolved once over the one observed geometry — a raster probe for static
+observed pages and BVH traces for implicit and dynamic sections — then a
+per-pixel field resolve shades the frame. It is not a path tracer, a Gaussian
+point-splat renderer, or a raster-only pipeline.
+
 - **Observed geometry is the authority.** Cards, surfels, sectors, and terrain
   are projected into one structural complex. The same complex emits support
   samples and the ray geometry the renderer traces. A dynamic section (cloth,
@@ -23,7 +29,10 @@ production gate remains open.
 - **Light is a field relation.** Direct light traces structural shadows; the
   diffuse response is a Neumann/radiosity cascade on the same support. Local
   `FieldChart` sections refine emitters and thin geometry and compose by a
-  normalized partition of unity. The frame loop has no path tracer.
+  normalized partition of unity. Colored media are Beer–Lambert, volumetrics
+  are single-scattering, caustics are the inverse ray-bundle Jacobian of the
+  refractive boundary, and metals take one mirror ray. The frame loop has no
+  path tracer and no shadow-map atlas.
 - **Material is one record.** Density, elastic tensor, plastic state, yield,
   hardening, fracture energy, dissipation, damage, and the optical boundary
   live in one `MaterialSection`. Bulk solids, thin shells, and coherent
@@ -33,6 +42,44 @@ production gate remains open.
   `Stale`, or `Unknown`. The field never writes `Observed` and never invents
   base colour. A zero-contribution field sample does not taint an observed
   pixel.
+
+### What makes it unusual
+
+- **One field contract, many projections.** Light, matter, GI, optics,
+  scatter, material response, and acoustics probes share one `FieldFrame`, one
+  `FieldSupport`, one active set, one provenance channel, and one clock. The
+  equations differ; the world does not.
+- **No conventional global-illumination machinery.** There is no path tracer
+  in the frame loop, no per-room GI solve, and no shadow-map atlas. Shadows
+  trace the same observed geometry the camera sees; a breach or an open door
+  changes the field's support, not a renderer mode.
+- **Apertures are support relations.** Portals, doors, and holes are one
+  `Aperture(f32)` occupancy record read by GI, optics, scatter, and the
+  structural shadow ray. A room id is a label, not a transport partition.
+- **Form, not magnitude.** Response is degree-0 in amplitude: a caustic is the
+  inverse ray-bundle Jacobian, a crease follows strain, a crack follows stress.
+  A display gain is not a form.
+- **Active, deterministic, labelled.** Sparse pages, bricks, and charts are
+  selected by one residency manager at a fixed step. Evicted regions are
+  `Stale`; unloaded regions are `Unknown`; a field failure falls back to the
+  base frame instead of a black one.
+
+### A talk description
+
+> Dzog is a GPU ray-cast field renderer. Visibility is resolved once against
+> the one observed geometry — raster for the static pages, traced for implicit
+> and dynamic sections — and the effects that normally push a renderer toward
+> path tracing are projected from one sparse field instead: a Neumann GI
+> cascade on active probes, Beer–Lambert colored media, single-scattering
+> volumetrics, and refractive caustics from the inverse ray-bundle Jacobian.
+> Shadows are structural rays, not maps; GI is a cascade, not a path trace; and
+> one provenance channel keeps observed pixels observed while every inferred
+> response is labelled. The discipline is *one evolving field, many lawful
+> projections*: one `FieldFrame`, one `FieldSupport`, one active set, one
+> clock. A breach, a tear, a lamp, or a viewpoint is a boundary or source
+> change on that field, not a new renderer path. That is the unusual part:
+> physically coupled light and matter without a second world, and performance
+> held as a measured budget rather than a fixed look.
 
 ## Demos
 

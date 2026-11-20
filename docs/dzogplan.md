@@ -1,7 +1,7 @@
 # DzogPlan: the Rheo continuum field renderer
 
 **Status:** point of truth for project direction and system design,
-2026-11-19. Measured status and evidence live in [`tasks.md`](../tasks.md).
+2026-11-20. Measured status and evidence live in [`tasks.md`](../tasks.md).
 **Read with:** [`tasks.md`](../tasks.md), [`docs/implicate_model_whitepaper.md`](../../implicatemodel/docs/implicate_model_whitepaper.md), [`docs/brainstorming.md`](../../implicatemodel/docs/brainstorming.md), [`docs/implicate_model_philosophy.md`](./philosophy.md), [`docs/testingtips.md`](../../implicatemodel/docs/testingtips.md), [`docs/brainstorming/2026-11-15-pre-space-field-mechanics.md`](../../implicatemodel/docs/brainstorming/2026-11-15-pre-space-field-mechanics.md), and the dzoglang handbook [`../dzoglang/docs/field_first_whitepaper.md`](../../dzoglang2d/docs/field_first_whitepaper.md).
 
 **Motto.** One evolving field, many lawful projections: one `FieldFrame`, one
@@ -51,6 +51,47 @@ slice (tessellated observed section). Performance is the open gate: close glass
 E1/E2 path. Game mechanics — heat, wetness, fuel, fire, agentic response — are
 a later layer; the current work is demo3d rendering and destructible/cloth
 physics. See [`tasks.md`](../tasks.md).
+
+**What kind of renderer (2026-11-20).** Dzog is a deferred, hybrid
+visibility/ray-cast field renderer: visibility resolves once over the one
+observed geometry (a raster probe for the static observed section, BVH traces
+for implicit and dynamic sections), then a per-pixel field resolve shades the
+frame. It is not a path tracer, a Gaussian point-splat renderer, or a
+raster-only pipeline. Structural shadows trace the same geometry (no
+shadow-map atlas); diffuse GI is a Neumann/radiosity cascade on the one
+support (no path-traced GI); colored media are Beer–Lambert; volumetrics are
+single-scattering; caustics are the inverse ray-bundle Jacobian of the
+refractive boundary; metals take one mirror ray; one deferred composite and
+FXAA finish the frame.
+
+What makes it unusual is the contract behind those projections: one evolving
+field, one `FieldFrame`, one `FieldSupport`, one active set, one provenance
+channel, one clock. Observed pixels are never upgraded by inference; a breach,
+a tear, a lamp, or a viewpoint is a boundary or source change on the same
+field, not a new renderer path. One `MaterialSection` projects into bulk,
+thin-shell, and coherent-projectile response; response is degree-0 in
+amplitude (form, not magnitude). There is no per-room GI solve, no second
+cloth renderer, no shadow-map atlas, and no path tracer in the frame loop.
+
+> Dzog is a GPU ray-cast field renderer. Visibility is resolved once against
+> the one observed geometry — raster for the static pages, traced for implicit
+> and dynamic sections — and the effects that normally push a renderer toward
+> path tracing are projected from one sparse field instead: a Neumann GI
+> cascade on active probes, Beer–Lambert colored media, single-scattering
+> volumetrics, and refractive caustics from the inverse ray-bundle Jacobian.
+> Shadows are structural rays, not maps; GI is a cascade, not a path trace; and
+> one provenance channel keeps observed pixels observed while every inferred
+> response is labelled. The discipline is *one evolving field, many lawful
+> projections*: one `FieldFrame`, one `FieldSupport`, one active set, one
+> clock. A breach, a tear, a lamp, or a viewpoint is a boundary or source
+> change on that field, not a new renderer path. That is the unusual part:
+> physically coupled light and matter without a second world, and performance
+> held as a measured budget rather than a fixed look.
+
+The current demo is the field-rendering harness (fixed panel/sphere/light/chart
+caps); the observed BVH path is the production direction. The measured
+partition, including the current deferred product path, is in §5.1 and §15.7,
+and the authoritative status is [`tasks.md`](../tasks.md).
 
 **Design lineage.** The architecture was settled through the reviews below;
 their decisions are folded into §3, §13, §14, and §15, and the transcripts remain in
