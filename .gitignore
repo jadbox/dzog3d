@@ -4,6 +4,8 @@
 
 # Video, audio, and PDF files
 *.pdf
+# Research papers are local references, never committed
+docs/papers/
 *.mp4
 *.mkv
 *.avi
