@@ -59,8 +59,10 @@ pub const MAX_OBSERVED_NODES: usize = 2_097_152;
 /// A dynamic section refits a fixed range at the top of the observed buffers.
 /// The section's page root is a shallow median-split tree over that range; the
 /// range never moves and the static generation is untouched.
-pub const MAX_DYNAMIC_TRIS: usize = 12288;
-pub const MAX_DYNAMIC_NODES: usize = 512;
+pub const MAX_DYNAMIC_TRIS: usize = 65536;
+/// One kd-tree per piece, at most `2 * leaves - 1` nodes. Sized for the whole
+/// dynamic triangle arena so a sustained fire cannot exhaust it.
+pub const MAX_DYNAMIC_NODES: usize = 2 * MAX_DYNAMIC_TRIS / 2 + 4096;
 pub const DYNAMIC_TRI_BASE: usize = MAX_OBSERVED_TRIS - MAX_DYNAMIC_TRIS;
 pub const DYNAMIC_NODE_BASE: usize = MAX_OBSERVED_NODES - MAX_DYNAMIC_NODES;
 pub const MAX_OBSERVED_LIGHTMAPS: usize = 32;
@@ -3455,6 +3457,10 @@ pub struct RoomRenderer {
     observed_emitters_generation: u64,
     dynamic_mesh_refits: u64,
     dynamic_slots: std::collections::HashMap<(u64, u32), DynamicSlot>,
+    /// Slots whose identity left the frame. A sustained fire changes piece
+    /// identities as bodies tear; without reuse the arena grows until it
+    /// overflows after a few shots.
+    dynamic_free: Vec<DynamicSlot>,
     dynamic_next_tri: usize,
     dynamic_next_node: usize,
     dynamic_piece_refits: u64,
@@ -6277,6 +6283,7 @@ impl RoomRenderer {
             observed_emitters_generation: 0,
             dynamic_mesh_refits: 0,
             dynamic_slots: std::collections::HashMap::new(),
+            dynamic_free: Vec::new(),
             dynamic_next_tri: 0,
             dynamic_next_node: 0,
             dynamic_piece_refits: 0,
@@ -6971,9 +6978,22 @@ impl RoomRenderer {
                             _ => {
                                 let capacity = piece.triangles.len().max(1);
                                 let node_capacity = piece_node_capacity(capacity);
+                                if let Some(index) = self.dynamic_free.iter().position(
+                                    |slot| {
+                                        slot.tri_capacity >= capacity
+                                            && slot.node_capacity >= node_capacity
+                                    },
+                                ) {
+                                    let mut slot = self.dynamic_free.swap_remove(index);
+                                    slot.generation = u64::MAX;
+                                    slot
+                                } else {
                                 if self.dynamic_next_tri + capacity > MAX_DYNAMIC_TRIS {
                                     return Err(format!(
-                                        "dynamic slots exceed {MAX_DYNAMIC_TRIS} triangles"
+                                        "dynamic slots exceed {MAX_DYNAMIC_TRIS} triangles (next {next} capacity {capacity} slots {slots} free {free})",
+                                        next = self.dynamic_next_tri,
+                                        slots = self.dynamic_slots.len(),
+                                        free = self.dynamic_free.len(),
                                     ));
                                 }
                                 if self.dynamic_next_node + node_capacity > MAX_DYNAMIC_NODES {
@@ -6992,6 +7012,7 @@ impl RoomRenderer {
                                 self.dynamic_next_tri += capacity;
                                 self.dynamic_next_node += node_capacity;
                                 slot
+                                }
                             }
                         };
                         let (ordered, nodes, mut root) =
@@ -7050,6 +7071,38 @@ impl RoomRenderer {
                         self.dynamic_slots.insert(identity, slot);
                         roots.push(root);
                         piece_refits += 1;
+                    }
+                    // Reclaim slots whose identity is no longer present. A
+                    // sustained fire retires bodies as they tear, and those
+                    // ranges return to the arena instead of leaking.
+                    let live = self.dynamic_slots.len();
+                    if live > roots.len() {
+                        let used: std::collections::HashSet<(u64, u32)> =
+                            self.dynamic_slots.keys().copied().collect();
+                        let _ = used;
+                        let mut present: std::collections::HashMap<(u64, u32), ()> =
+                            std::collections::HashMap::new();
+                        let mut occurrences_live: std::collections::HashMap<u64, u32> =
+                            std::collections::HashMap::new();
+                        for piece in &mesh.pieces {
+                            if piece.triangles.is_empty() {
+                                continue;
+                            }
+                            let ordinal = occurrences_live.entry(piece.key).or_insert(0);
+                            present.insert((piece.key, *ordinal), ());
+                            *ordinal += 1;
+                        }
+                        let retired: Vec<(u64, u32)> = self
+                            .dynamic_slots
+                            .keys()
+                            .filter(|key| !present.contains_key(key))
+                            .copied()
+                            .collect();
+                        for key in retired {
+                            if let Some(slot) = self.dynamic_slots.remove(&key) {
+                                self.dynamic_free.push(slot);
+                            }
+                        }
                     }
                     self.dynamic_piece_refits += piece_refits;
                     self.dynamic_piece_reused += piece_reused;

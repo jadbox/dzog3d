@@ -214,9 +214,29 @@ partition is measured.
    **3.18–3.70 ms**. A bounding-volume claim was also tried and reached only
    0.047 % at 16.6 ms; it is structurally rejected (it puts a phantom volume
    into the one visibility support).
-10. **Sustained fire — open.** Per-piece validity, stable slots and the
-   content-addressed generation landed. Gate: 1080p over 1/2/4/8 shots with no
-   monotonic p95 growth and **≤16.7 ms** without resolution downscaling.
+   **Adoption attempt (measured, reverted).** With the engine default flipped to
+   deferred, the product gates fail: `--fixture` reports **repeat parity 8 px /
+   8 chroma** — two identical renders differ — and a **7 px** base-image
+   mismatch against the stored baseline. So the deferred path is
+   **nondeterministic at ~8 px**, which is the storage-write race the
+   depth-equality admission cannot remove (fragment storage effects are not
+   depth-gated). Reverted; product stays merged, fixture parity 0 px. The
+   structural fix is Neon's: write the cell to **MRT colour attachments** and
+   admit pass two with hardware `depth_compare: Equal` (plus a section stencil
+   bit), so the hardware, not an epsilon, decides the single writer.
+10. **Sustained fire — stability met, timing open.** Per-piece validity, stable
+   slots and content-addressed generation landed. This pass added **slot
+   reclamation** (identities that leave the frame return their range to a free
+   list instead of leaking) and sized the arena for the live sustained set:
+   `MAX_DYNAMIC_TRIS` 12288 → **65536**, `MAX_DYNAMIC_NODES` 512 → **69632**
+   (2·leaves−1 for the whole arena). Before that, `--stress 2` failed with
+   "dynamic slots exceed 12288 triangles", then "exceed 512 nodes"; 8 shots could
+   not run at all. Gate measured with `STRESS_HD=1 --stress 1|2|4|8` at
+   1920×1080 and asserted in the harness (no monotonic p95 growth):
+   4 shots 25.80/26.62/25.91, 8 shots 26.22/27.05/25.81/26.23/25.87/25.80/25.99
+   — **no monotonic growth**; cloth 3845→3794 intact, 65 failed links, 3→4
+   pieces. The **≤16.7 ms** half is **open** (26–27 ms) and is the same
+   base-shade wall as E1, not a sustained-fire defect.
 
 ## Correctness hygiene — form bug, F0, and the remaining folds
 

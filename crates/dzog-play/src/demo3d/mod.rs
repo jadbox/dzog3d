@@ -1717,6 +1717,7 @@ fn run_stress(shots: usize, heavy: bool) -> Result<(), String> {
     } else {
         (1280u32, 720u32)
     };
+    let mut shot_p95: Vec<f64> = Vec::with_capacity(shots);
     for shot in 0..shots {
         let x = 1.2 + 0.18 * shot as f32;
         scene.camera.position = [0.5, 2.0, 10.5];
@@ -1775,12 +1776,35 @@ fn run_stress(shots: usize, heavy: bool) -> Result<(), String> {
             if heavy { "ball" } else { "arrow" },
             scene.cloth().failed_links(),
         );
+        shot_p95.push(render_p95);
         if step_p95 > 200.0 || prepare_p95 > 200.0 || upload_p95 > 200.0 || render_p95 > 200.0 {
             return Err(format!(
                 "a frame over 200 ms after {} shots",
                 shot + 1
             ));
         }
+    }
+    // Item 10's gate: p95 must not grow monotonically with sustained fire, and
+    // must stay inside the combined 16.7 ms budget. The first shot is cold.
+    let warm: Vec<f64> = shot_p95.iter().skip(1).copied().collect();
+    let growth = warm.len() > 1 && warm.windows(2).all(|pair| pair[1] > pair[0] + 1.5);
+    let worst = warm.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    println!(
+        "stress sustained: shots {} warm p95 {:?} worst {worst:.2} ms monotonic_growth {growth} budget_16_7 {}",
+        shots,
+        warm.iter().map(|v| (v * 100.0).round() / 100.0).collect::<Vec<_>>(),
+        if warm.is_empty() {
+            "n/a"
+        } else if worst <= 16.7 {
+            "met"
+        } else {
+            "open"
+        },
+    );
+    if shots > 1 && growth {
+        return Err(format!(
+            "sustained fire: render p95 grows monotonically across shots ({warm:?})"
+        ));
     }
     // A reading-distance view of the last tear: the same field, a closer
     // selection, so the hole can be judged as a hole.
