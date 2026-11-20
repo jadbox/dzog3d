@@ -44,7 +44,7 @@ beat the simpler implementation on a measured metric.
    `f95edcc`); product cold **283.6 s**, full **412.7 s**, warm **194–212 ms**.
    Open: transport/resolve split.
 
-2. **V2.1 — Two-sided Field–Region Complex — schema landed; renderer integration open.**
+2. **V2.1 — Two-sided Field–Region Complex — flat-wall gate measured; support sync open.**
    **Requires:** add `HolonRegion`/`HolonComplex` as the one sparse hierarchy
    (leaf clusters reference the existing exact observed/dynamic geometry; 2D is
    `d_z = 0`); a two-sided `[A, B]` aperture/transmission record; unify the
@@ -81,16 +81,27 @@ beat the simpler implementation on a measured metric.
    params) bound at group-0 bindings **50–54**; `holon_transmission` is a 3D DDA
    over that index and multiplies the direct shadow. The v1/product path writes
    count 0 and returns immediately.
-   **In-renderer thin-wall/cut gate (landed):** `demo3d --holon` places one
-   opaque holon cell on the fixture lamp/floor cell, with the no-holon render as
-   the observed-BVH reference: **wall 1688 px (peak 104)**, **one-frame cut
-   1682 px (peak 104)**, **restored patch 28 px** (the global GI field lags with
-   40 221 px; that is not a direct-shadow failure). Images
+   **Fixture thin-wall/cut (landed):** `demo3d --holon` places one opaque holon
+   cell on the fixture lamp/floor cell, with the no-holon render as the
+   observed-BVH reference: **wall 1688 px (peak 104)**, **one-frame cut
+   1682 px (peak 104)**, **restored patch 28 px**. Images
    `out/demo3d_holon_{ref,wall,cut}.png`.
+   **Synthetic behind-wall receiver (landed):** `demo3d --thin-wall` builds a
+   4×4 m room with a Lambertian floor and a lamp at y=2.8; a 0.1 m slab at
+   y=1.5 spans the full cross-section. The camera stays below the wall, so the
+   wall is out of frame and the only visible difference is the floor receiver.
+   The base layer alone is compared (`field_gain 0`, no GI, no metal
+   reflection): **341 432 receiver px**, mean open **187.72**, observed BVH
+   **5.22**, holon **5.22**; **leak peak 0 LSB, mean 0.000, 0 px above 1 LSB**.
+   Cutting all 1600 wall cells and rendering exactly one submitted frame:
+   **341 432/341 432 px change, peak 223**; the frame converges to the open
+   image with **peak 0**. Images
+   `out/demo3d_thinwall_{open,obs,holon,cut_first,cut,leak}.png`; the leak
+   heatmap is uniformly black.
    **Still open:** the one-pass support/aperture sync across shadows/GI/apertures
    (the dirty-brick mip is 0.546 ms, but the cut is applied through the holon
-   table, not yet through the observed support), the true behind-wall synthetic
-   receiver scene, and V2.2's corner plane set.
+   table, not yet through the observed support), the `--wall`/`--support`/
+   `--debris` re-run, and V2.2's corner plane set.
 
 3. **V2.2 — Coarse plane set, corners, and contact AO — open.**
    **Requires:** at levels ≥1 store a dominant plane **plus a 2–4 plane set**
@@ -172,6 +183,9 @@ beat the simpler implementation on a measured metric.
   checkpoint remains score 1 / 49 bricks / p95 4.18.
 - **holon gate:** wall 1688 px, one-frame cut 1682 px, restored patch 28; images
   `out/demo3d_holon_{ref,wall,cut}.png`.
+- **synthetic thin wall:** 0 LSB leak over 341 432 receiver px; one-frame cut
+  restores all 341 432 px, converged peak 0; images
+  `out/demo3d_thinwall_{open,obs,holon,cut_first,cut,leak}.png`.
 - **stress with the DDA bound:** worst **15.60 ms**, no growth.
 - **Known:** the headless breakout has no Bevy HUD overlay; the MP4 is the field
   render, not the window chrome.

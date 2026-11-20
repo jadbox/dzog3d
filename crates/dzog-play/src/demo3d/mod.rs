@@ -176,6 +176,15 @@ pub fn main() -> ExitCode {
             }
         };
     }
+    if args.iter().any(|arg| arg == "--thin-wall") {
+        return match run_thin_wall() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d thin-wall: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
     if args.iter().any(|arg| arg == "--holon") {
         return match run_holon() {
             Ok(()) => ExitCode::SUCCESS,
@@ -2436,6 +2445,323 @@ fn partition_measure(
 /// two repeated batches, a stored base image and p95 baseline, and one
 /// leave/return camera path. `--cut` proves the same observed wall is
 /// cuttable. The scene is never edited by this mode.
+/// A synthetic behind-wall receiver: a lit floor, a lamp above it, and a thin
+/// wall between them. The camera stays below the wall so the wall itself is out
+/// of frame; the only visible difference is the floor shadow. The observed BVH
+/// wall is the reference, the holon wall is the v2 stratum, and the cut is one
+/// submitted frame with no extra warm-up.
+fn run_thin_wall() -> Result<(), String> {
+    use rheo_dzog::holon::{HolonComplex, HolonPlane, HolonRegion, HolonSupport};
+    use rheo_dzog::provenance::Origin;
+    use rheo_dzog_render::level::FieldComplex;
+    use rheo_dzog_render::room::{Panel, PanelKind, RoomCamera, RoomLight, RoomOptions, RoomScene};
+
+    let (width, height) = (1280u32, 720u32);
+    let mut floor = Panel::new(
+        [-1.5, 0.0, -1.5],
+        [1.5, 0.05, 1.5],
+        PanelKind::Plain,
+        [0.55, 0.50, 0.40],
+        [0.55, 0.50, 0.40],
+        0.0,
+    );
+    // A Lambertian receiver: no specular reflection of the slab.
+    floor.material.roughness = 1.0;
+    floor.material.metallic = 0.0;
+    // A full-cross-section slab at the holon layer y in [1.5, 1.6]. It sits
+    // above the camera and below the light, so the wall is out of frame and
+    // the floor is its receiver.
+    let mut wall = Panel::new(
+        [-2.0, 1.5, -2.0],
+        [2.0, 1.6, 2.0],
+        PanelKind::Plain,
+        [0.18, 0.16, 0.14],
+        [0.18, 0.16, 0.14],
+        0.0,
+    );
+    wall.material.roughness = 1.0;
+    wall.material.metallic = 0.0;
+    let light = RoomLight {
+        position: [0.0, 2.8, 0.0],
+        color: [1.0, 0.92, 0.80],
+        intensity: 30.0,
+        radius: 0.08,
+        direction: [0.0; 3],
+        outer_cos: -1.0,
+        inner_cos: -1.0,
+        shadows: true,
+        caustics: false,
+        room: 0,
+    };
+    // Low camera: the wall at y=1.5 is above the top of the frame, so the
+    // observed wall and the holon wall are compared only on the floor shadow.
+    let position: [f32; 3] = [1.8, 0.30, 1.8];
+    let target: [f32; 3] = [0.0, 0.05, 0.0];
+    let delta = [
+        target[0] - position[0],
+        target[1] - position[1],
+        target[2] - position[2],
+    ];
+    let length = (delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2]).sqrt();
+    let camera = RoomCamera {
+        position,
+        yaw: delta[0].atan2(delta[2]),
+        pitch: (delta[1] / length.max(1.0e-6)).asin(),
+        fov_deg: 55.0,
+    };
+    let room_min = [-2.0, 0.0, -2.0];
+    let room_max = [2.0, 3.0, 2.0];
+    let options = RoomOptions {
+        fxaa: false,
+        // The leak A/B isolates the structural shadow. No GI support, no
+        // diffuse cascade, no specular reflection: a LSB here is a shadow-ray
+        // leak, not a field or optics lag.
+        gi_support: false,
+        gi_albedo: 0.0,
+        metal_reflections: false,
+        // The base layer alone: direct visibility and its shadow. The field
+        // term is the separate GI/atmosphere stratum.
+        field_gain: 0.0,
+        ..RoomOptions::default()
+    };
+
+    let build = |include_wall: bool| -> Result<(RoomScene, rheo_dzog_render::level::LevelFrame), String> {
+        let mut panels = vec![floor];
+        if include_wall {
+            panels.push(wall);
+        }
+        let authored = RoomScene {
+            residual: None,
+            observed: None,
+            camera,
+            room_min,
+            room_max,
+            lights: vec![light],
+            panels,
+            optics: None,
+            scatter: None,
+            local_scatter: None,
+            field_charts: Vec::new(),
+            options: options.clone(),
+            spheres: Vec::new(),
+            capsules: Vec::new(),
+            side_room: None,
+            portal: None,
+            sectors: vec![(room_min, room_max)],
+            portals: Vec::new(),
+            sky: None,
+            terrain: None,
+            page_snapshot: None,
+        };
+        let mut complex = FieldComplex::from_scene_sections(&authored, 16.0, 24, GI_DIMS)?;
+        complex.update(camera.position, camera.forward(), 64.0);
+        complex.flush();
+        let mut level_frame = complex.prepare(camera.position);
+        level_frame
+            .field
+            .set_lights(&authored.lights, camera.position);
+        let observed = complex.observed_geometry_pages(&level_frame);
+        let mut scene = authored;
+        scene.observed = Some(observed);
+        scene.field_charts = complex.field_charts.clone();
+        scene.panels.clear();
+        scene.spheres.clear();
+        scene.capsules.clear();
+        Ok((scene, level_frame))
+    };
+
+    let (device, queue) = headless_device()?;
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        [8, 8, 8],
+        [8, 8, 8],
+        [8, 8, 8],
+    )?;
+    let mut render = |renderer: &mut rheo_dzog_render::room::RoomRenderer,
+                      scene: &RoomScene,
+                      frame: &rheo_dzog_render::level::LevelFrame|
+     -> Result<Vec<u8>, String> {
+        renderer.update_with_frame(&queue, scene, &frame.field)?;
+        let mut rgba = Vec::new();
+        for _ in 0..8 {
+            rgba = render_image(&device, &queue, renderer, scene, width, height)?;
+        }
+        render_image(&device, &queue, renderer, scene, width, height)
+    };
+
+    let (open_scene, open_frame) = build(false)?;
+    let open = render(&mut renderer, &open_scene, &open_frame)?;
+    let (obs_scene, obs_frame) = build(true)?;
+    let observed = render(&mut renderer, &obs_scene, &obs_frame)?;
+
+    // The holon wall is the exact observed slab's cell layer: y = 15, x/z in
+    // [-0.7, 0.7], on a 0.1 support.
+    let cell = 0.1f32;
+    let dims = [40usize, 30, 40];
+    let mut complex = HolonComplex::new(HolonSupport::new(dims, room_min, cell)?);
+    let plane = HolonPlane::new([0.0, 1.0, 0.0], 0.0, 1.0, 0.0).ok_or("thin-wall plane")?;
+    let region = HolonRegion::from_planes(&[plane], 0, Origin::Observed)?;
+    let y = ((1.5 - room_min[1]) / cell).floor() as i32;
+    for x in 0..dims[0] {
+        for z in 0..dims[2] {
+            complex.insert([x as i32, y, z as i32], region)?;
+        }
+    }
+    let holon_counts = renderer.upload_holons(&queue, &complex.pack())?;
+    let holon = render(&mut renderer, &open_scene, &open_frame)?;
+    // One frame after the cut: empty complex, no extra warm-up. The first
+    // frame carries the temporal history of the wall; the converged frame is
+    // the same law after the history has drained.
+    let empty = HolonComplex::new(HolonSupport::new(dims, room_min, cell)?);
+    renderer.upload_holons(&queue, &empty.pack())?;
+    let cut_first = render_image(&device, &queue, &mut renderer, &open_scene, width, height)?;
+    let mut cut = cut_first.clone();
+    for _ in 0..8 {
+        cut = render_image(&device, &queue, &mut renderer, &open_scene, width, height)?;
+    }
+
+    let luma = |rgba: &[u8], i: usize| -> i32 {
+        (i32::from(rgba[i]) + i32::from(rgba[i + 1]) + i32::from(rgba[i + 2])) / 3
+    };
+    let max_channel = |a: &[u8], b: &[u8], i: usize| -> i32 {
+        (0..3)
+            .map(|axis| i32::from(a[i + axis]) - i32::from(b[i + axis]))
+            .map(i32::abs)
+            .max()
+            .unwrap_or(0)
+    };
+    // The observed shadow mask, eroded by 3 px so penumbra edges do not carry
+    // the measurement.
+    let w = width as usize;
+    let h = height as usize;
+    let mut shadow = vec![false; w * h];
+    let floor_top = (h as f32 * 0.62) as usize;
+    for y in floor_top..h {
+        for x in 0..w {
+            let i = (y * w + x) * 4;
+            shadow[y * w + x] = luma(&open, i) - luma(&observed, i) > 12;
+        }
+    }
+    let mut interior = vec![false; w * h];
+    let radius = 3isize;
+    for y in radius..(h as isize - radius) {
+        for x in radius..(w as isize - radius) {
+            let mut inside = true;
+            'probe: for dy in -radius..=radius {
+                for dx in -radius..=radius {
+                    if !shadow[((y + dy) as usize) * w + (x + dx) as usize] {
+                        inside = false;
+                        break 'probe;
+                    }
+                }
+            }
+            if inside {
+                interior[y as usize * w + x as usize] = true;
+            }
+        }
+    }
+    let mut leak_peak = 0i32;
+    let mut leak_over1 = 0usize;
+    let mut leak_sum = 0i64;
+    let mut first_peak = 0i32;
+    let mut first_changed = 0usize;
+    let mut cut_peak = 0i32;
+    let mut cut_over1 = 0usize;
+    let mut cut_changed = 0usize;
+    let mut open_sum = 0i64;
+    let mut obs_sum = 0i64;
+    let mut holon_sum = 0i64;
+    let mut cut_sum = 0i64;
+    let mut first_sum = 0i64;
+    let mut count = 0i64;
+    let mut diff = vec![0u8; w * h * 4];
+    for y in 0..h {
+        for x in 0..w {
+            if !interior[y * w + x] {
+                continue;
+            }
+            let i = (y * w + x) * 4;
+            let leak = max_channel(&observed, &holon, i);
+            leak_peak = leak_peak.max(leak);
+            leak_sum += i64::from(leak);
+            if leak > 1 {
+                leak_over1 += 1;
+            }
+            let cut_delta = max_channel(&open, &cut, i);
+            cut_peak = cut_peak.max(cut_delta);
+            if cut_delta > 1 {
+                cut_over1 += 1;
+            }
+            if max_channel(&holon, &cut, i) > 12 {
+                cut_changed += 1;
+            }
+            // The one-frame response: how much the cut changed the receiver.
+            let first_delta = max_channel(&holon, &cut_first, i);
+            first_peak = first_peak.max(first_delta);
+            if max_channel(&holon, &cut_first, i) > 12 {
+                first_changed += 1;
+            }
+            open_sum += i64::from(luma(&open, i));
+            obs_sum += i64::from(luma(&observed, i));
+            holon_sum += i64::from(luma(&holon, i));
+            cut_sum += i64::from(luma(&cut, i));
+            first_sum += i64::from(luma(&cut_first, i));
+            count += 1;
+            // A x16 heatmap of the leak: black is exact agreement.
+            let value = (leak as u32 * 16).min(255) as u8;
+            diff[i] = value;
+            diff[i + 1] = value / 3;
+            diff[i + 2] = value / 3;
+            diff[i + 3] = 255;
+        }
+    }
+    let mean = |sum: i64| if count == 0 { 0.0 } else { sum as f32 / count as f32 };
+    let (open_c, obs_c, holon_c, cut_c, first_c) = (
+        mean(open_sum),
+        mean(obs_sum),
+        mean(holon_sum),
+        mean(cut_sum),
+        mean(first_sum),
+    );
+    let mean_leak = mean(leak_sum);
+    std::fs::create_dir_all("out").map_err(|error| format!("out dir: {error}"))?;
+    for (name, bytes) in [
+        ("out/demo3d_thinwall_open.png", &open),
+        ("out/demo3d_thinwall_obs.png", &observed),
+        ("out/demo3d_thinwall_holon.png", &holon),
+        ("out/demo3d_thinwall_cut_first.png", &cut_first),
+        ("out/demo3d_thinwall_cut.png", &cut),
+        ("out/demo3d_thinwall_leak.png", &diff),
+    ] {
+        image::save_buffer(name, bytes, width, height, image::ColorType::Rgba8)
+            .map_err(|error| format!("png: {error}"))?;
+    }
+    println!(
+        "demo3d thin-wall: holon {holon_counts:?} receiver {count} px | mean open {open_c:.2} obs {obs_c:.2} holon {holon_c:.2} cut1 {:.2} cut {cut_c:.2} | blocked obs {:.2} holon {:.2} | leak peak {leak_peak} mean {mean_leak:.3} over1 {leak_over1} | cut1 changed {first_changed} peak {first_peak} | cut converged peak {cut_peak} over1 {cut_over1} changed {cut_changed} | gate obs {} holon {} leak {} cut1 {} cut {}",
+        first_c,
+        open_c - obs_c,
+        open_c - holon_c,
+        open_c - obs_c > 20.0,
+        open_c - holon_c > 20.0,
+        leak_peak <= 1,
+        first_changed > count as usize * 99 / 100 && first_peak > 12,
+        cut_peak <= 1 && cut_changed > count as usize * 99 / 100,
+    );
+    if open_c - obs_c <= 20.0
+        || open_c - holon_c <= 20.0
+        || leak_peak > 1
+        || first_changed <= count as usize * 99 / 100
+        || first_peak <= 12
+        || cut_peak > 1
+        || cut_changed <= count as usize * 99 / 100
+    {
+        return Err("the synthetic behind-wall gate did not hold".into());
+    }
+    Ok(())
+}
+
 /// V2.1's first in-renderer gate: an opaque holon boundary at the fixture wall.
 /// The reference is the same scene without the holon; the wall cell blocks the
 /// direct shadow ray, and cutting that cell back to transmission 1 restores the
