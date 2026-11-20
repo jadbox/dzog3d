@@ -54,9 +54,14 @@ beat the simpler implementation on a measured metric.
    then `vs` + `fs_deferred`); the full module remains for compute and
    diagnostics. Source **129,247** vs **166,811** bytes (**−22.5%**); deferred
    warm **72–77 ms**, total warm **214–218 ms**; cold **24.46 s** total
-   (≤28 s), fixture parity 0. The visibility module (`room_observed.wgsl`) and
-   the resolve module are split; the generated transport module and the
-   stencil-gated secondary pass remain.
+   (≤28 s), fixture parity 0.
+   **Transport split (landed):** the nine compute pipelines compile a generated
+   transport module (declarations + helpers + the compute entries):
+   **137,843** vs **166,811** bytes (**−17.4%**). Visibility
+   (`room_observed.wgsl`), transport, and resolve are split; the diagnostic
+   entry points remain in the full module. Combined cold **24.75 s** total
+   (≤28), warm **242 ms** (≤250), fixture parity 0.
+   Open: the diagnostic module split and the stencil-gated secondary pass.
    Per-pipeline warm timing now logs under `DZOG_PIPELINE_TIME=1`: deferred
    **91 ms**, field-GI direct **18 ms**, field scatter **18 ms**, sparse GI
    **18 ms**, GI **17 ms**, scatter **16 ms**, local **14 ms**, field-GI

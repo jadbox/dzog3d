@@ -1763,7 +1763,7 @@ impl PageSnapshot {
 /// fragment are selected. The transport compute entries and diagnostics stay
 /// in the full module. The split is a projection of one source, not a copied
 /// shading core.
-fn resolve_shader_source(source: &str) -> String {
+fn shader_source_with(source: &str, entries: &[&str]) -> String {
     const DECL: u8 = 0;
     const HELPER: u8 = 1;
     const ENTRY: u8 = 2;
@@ -1843,13 +1843,39 @@ fn resolve_shader_source(source: &str) -> String {
         out.push_str(&block.lines.join("\n"));
         out.push('\n');
     }
-    for block in blocks.iter().filter(|block| {
-        block.kind == ENTRY && (block.name == "vs" || block.name == "fs_deferred")
-    }) {
+    for block in blocks
+        .iter()
+        .filter(|block| block.kind == ENTRY && entries.contains(&block.name.as_str()))
+    {
         out.push_str(&block.lines.join("\n"));
         out.push('\n');
     }
     out
+}
+
+/// The resolve module: the shared declarations/helpers plus the deferred
+/// vertex and fragment.
+fn resolve_shader_source(source: &str) -> String {
+    shader_source_with(source, &["vs", "fs_deferred"])
+}
+
+/// The transport module: the same shared declarations/helpers plus the compute
+/// entry points. The diagnostics, visibility and deferred resolve stay out.
+fn transport_shader_source(source: &str) -> String {
+    shader_source_with(
+        source,
+        &[
+            "scatter_update",
+            "scatter_update_local",
+            "field_update",
+            "field_gi_direct",
+            "field_gi_cascade",
+            "gi_update",
+            "gi_update_sparse",
+            "gi_coarse_update",
+            "gi_coarse_cascade",
+        ],
+    )
 }
 
 /// Time one pipeline creation when `DZOG_PIPELINE_TIME` is set. The label is
@@ -4060,6 +4086,14 @@ impl RoomRenderer {
             label: Some("dzog room resolve shader"),
             source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Owned(resolve_source)),
         });
+        let transport_source = transport_shader_source(SHADER);
+        if std::env::var("DZOG_PIPELINE_TIME").is_ok() {
+            eprintln!("transport shader {} bytes", transport_source.len());
+        }
+        let transport_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("dzog room transport shader"),
+            source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Owned(transport_source)),
+        });
         let entry = |binding: u32, ty: wgpu::BindingType| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
@@ -5179,7 +5213,7 @@ impl RoomRenderer {
         let scatter_pipeline = timed_compute(&device, &wgpu::ComputePipelineDescriptor {
             label: Some("dzog room scatter pipeline"),
             layout: Some(&pipeline_layout),
-            module: &module,
+            module: &transport_module,
             entry_point: Some("scatter_update"),
             compilation_options: Default::default(),
             cache: None,
@@ -5187,7 +5221,7 @@ impl RoomRenderer {
         let local_pipeline = timed_compute(&device, &wgpu::ComputePipelineDescriptor {
             label: Some("dzog room local scatter pipeline"),
             layout: Some(&pipeline_layout),
-            module: &module,
+            module: &transport_module,
             entry_point: Some("scatter_update_local"),
             compilation_options: Default::default(),
             cache: None,
@@ -5195,7 +5229,7 @@ impl RoomRenderer {
         let field_pipeline = timed_compute(&device, &wgpu::ComputePipelineDescriptor {
             label: Some("dzog room field scatter pipeline"),
             layout: Some(&pipeline_layout),
-            module: &module,
+            module: &transport_module,
             entry_point: Some("field_update"),
             compilation_options: Default::default(),
             cache: None,
@@ -5204,7 +5238,7 @@ impl RoomRenderer {
             timed_compute(&device, &wgpu::ComputePipelineDescriptor {
                 label: Some("dzog room field gi direct pipeline"),
                 layout: Some(&field_gi_pipeline_layout),
-                module: &module,
+                module: &transport_module,
                 entry_point: Some("field_gi_direct"),
                 compilation_options: Default::default(),
                 cache: None,
@@ -5213,7 +5247,7 @@ impl RoomRenderer {
             timed_compute(&device, &wgpu::ComputePipelineDescriptor {
                 label: Some("dzog room field gi cascade pipeline"),
                 layout: Some(&field_gi_pipeline_layout),
-                module: &module,
+                module: &transport_module,
                 entry_point: Some("field_gi_cascade"),
                 compilation_options: Default::default(),
                 cache: None,
@@ -5227,7 +5261,7 @@ impl RoomRenderer {
                 "dzog room gi pipeline"
             }),
             layout: Some(&pipeline_layout),
-            module: &module,
+            module: &transport_module,
             entry_point: Some(if sparse { "gi_update_sparse" } else { "gi_update" }),
             compilation_options: Default::default(),
             cache: None,
@@ -6434,7 +6468,7 @@ impl RoomRenderer {
         let gi_coarse_pipeline = timed_compute(&device, &wgpu::ComputePipelineDescriptor {
             label: Some("dzog room gi coarse pipeline"),
             layout: Some(&gi_coarse_pipeline_layout),
-            module: &module,
+            module: &transport_module,
             entry_point: Some("gi_coarse_update"),
             compilation_options: Default::default(),
             cache: None,
@@ -6553,7 +6587,7 @@ impl RoomRenderer {
             timed_compute(&device, &wgpu::ComputePipelineDescriptor {
                 label: Some("dzog room gi coarse cascade pipeline"),
                 layout: Some(&gi_coarse_cascade_pipeline_layout),
-                module: &module,
+                module: &transport_module,
                 entry_point: Some("gi_coarse_cascade"),
                 compilation_options: Default::default(),
                 cache: None,

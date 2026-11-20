@@ -378,8 +378,13 @@ generated **resolve-only** module from the one `room.wgsl` (declarations +
 helpers + `vs` + `fs_deferred`), while the full module remains for compute and
 diagnostics. Source **129,247 vs 166,811 bytes (−22.5%)**, deferred warm
 **72–77 ms**, total warm **214–218 ms**, cold **24.46 s** (≤28 s), fixture
-parity 0. `gi_update_sparse` compiles in **0.226 s** with six BVH loops; that
-is the target size for the final transport module.
+parity 0. The transport leg has landed too: the nine compute pipelines compile
+a generated transport module (same declarations/helpers + the compute entries),
+**137,843 vs 166,811 bytes (−17.4%)**. Combined cold is **24.75 s** (≤28 s) and
+warm creation **242 ms** (≤250 ms). The diagnostic entry points still share the
+full module; the stencil-gated secondary pass remains. `gi_update_sparse`
+compiles in **0.226 s** with six BVH loops; that is the target size for the
+final transport resolve.
 
 ---
 
