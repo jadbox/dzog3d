@@ -117,6 +117,14 @@ it stays up to date on pure system design.
 > a stale binary silently recompiles the old shader and wastes a cold run. Use
 > `scripts/qa-fast.sh` for the warm gate loop; reserve the full test suite,
 > `--e1`, and cold probes for a gate.
+>
+> **Test warm-up.** The render suite's ~66 s cold run is one test
+> (`shadow_slot_tests::two_shadow_lights_write_distinct_visibility_slots`)
+> constructing a `RoomRenderer`, which compiles all 19 pipelines through the
+> NVIDIA JIT. Run any engine binary after a shader edit (e.g.
+> `target/fast/demo3d --fixture`, which is needed for QA anyway); the suite then
+> runs in **~2 s**. Shared devices and `nextest` do not help; the cost is driver
+> shader compilation, not test logic or device creation.
 
 > Now continue onwards, using your best judgement toward the dream engine. See
 > `docs/brainstorming.md` for design planning tips.
