@@ -8629,7 +8629,7 @@ impl RoomRenderer {
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("dzog room gbuffer storage"),
             size,
-            usage: wgpu::BufferUsages::STORAGE,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
         let depth = device.create_texture(&wgpu::TextureDescriptor {
@@ -9882,6 +9882,9 @@ impl RoomRenderer {
                 .gbuffer_bind
                 .as_ref()
                 .ok_or_else(|| "gbuffer bind missing".to_string())?;
+            if let Some(buffer) = &self.gbuffer_buffer {
+                encoder.clear_buffer(buffer, 0, None);
+            }
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("dzog room gbuffer pass"),
                 multiview_mask: None,

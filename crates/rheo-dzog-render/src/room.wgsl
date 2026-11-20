@@ -3996,20 +3996,23 @@ fn fs_gbuffer(in: ObservedVaryings) -> @location(0) vec4<f32> {
     if (in.p2w >= 0.0) {
         page = min(u32(in.p2w), 0xFFu);
     }
-    var material = 0x1FFu;
+    var material = 0xFFFu;
+    var is_synth = 0u;
     if (in.material >= 0.0) {
-        material = min(u32(in.material), 0xFFu);
+        material = min(u32(in.material), 0xFFFu);
     } else if (in.material <= -2.0) {
-        material = 256u + min(u32(-in.material - 2.0), 0xFFu);
+        material = min(u32(-in.material - 2.0), 0xFFFu);
+        is_synth = 1u;
     }
     let glass = select(0u, 1u, in.p2w <= -1.5);
     let thin = select(0.0, -in.p2w - 2.0, in.p2w <= -1.5);
     let thin_q = u32(clamp(thin * 1024.0, 0.0, 255.0) + 0.5);
     let packed = page
         | (material << 8u)
-        | (glass << 17u)
-        | (thin_q << 18u)
-        | (1u << 26u);
+        | (is_synth << 20u)
+        | (glass << 21u)
+        | (thin_q << 22u)
+        | (1u << 30u);
     let coord = vec2<u32>(in.clip.xy);
     let index = coord.x + coord.y * u32(camera.resolution.x);
     gbuffer[index] = GBufferPixel(
@@ -4035,46 +4038,49 @@ fn fs_deferred(@builtin(position) frag: vec4<f32>) -> FsOut {
     let index = coord.x + coord.y * u32(camera.resolution.x);
     let cell = gbuffer[index];
     let packed = bitcast<u32>(cell.p.w);
-    let valid = (packed >> 26u) & 1u;
+    let valid = (packed >> 30u) & 1u;
+    if (valid == 0u) {
+        // The G-buffer covers the observed static section; implicit spheres,
+        // panels, capsules, dynamic sections, and the background keep the one
+        // observed trace.
+        return shade_hit(ro, dir, trace(ro, dir));
+    }
+    let page = packed & 0xFFu;
+    let material = (packed >> 8u) & 0xFFFu;
+    let is_synth = (packed >> 20u) & 1u;
+    let glass = (packed >> 21u) & 1u;
+    let thin = f32((packed >> 22u) & 0xFFu) / 1024.0;
     var hit = empty_hit(1.0e4);
-    if (valid != 0u) {
-        let page = packed & 0xFFu;
-        let material = (packed >> 8u) & 0x1FFu;
-        let glass = (packed >> 17u) & 1u;
-        let thin = f32((packed >> 18u) & 0xFFu) / 1024.0;
-        hit.valid = true;
-        hit.p = cell.p.xyz;
-        hit.n = cell.n.xyz;
-        if (dot(dir, hit.n) > 0.0) {
-            hit.n = -hit.n;
-        }
-        hit.t = length(hit.p - ro);
-        hit.kind = 9u;
-        hit.color = cell.albedo.xyz;
-        hit.water = cell.n.w;
-        hit.page = page;
-        if (page == 0xFFu) {
-            hit.page = 0xFFFFFFFFu;
-        }
-        hit.tex = 0xFFFFFFFFu;
-        hit.synth = 0xFFFFFFFFu;
-        if (material != 0x1FFu) {
-            if (material < 256u) {
-                hit.tex = material;
-            } else {
-                hit.synth = material - 256u;
-            }
-        }
-        hit.glass = glass;
-        hit.thin = thin;
-        hit.emission = cell.albedo.w;
-        hit.lm_uv = cell.uv.xy;
-        hit.tex_uv = cell.uv.zw;
-        hit.base = 0u;
-        hit.sphere = 0xFFFFFFFFu;
-        if (hit.page == 0xFFFFFFFFu) {
-            hit.crease = vec3<f32>(cell.uv.x, cell.uv.y, 0.0);
-        }
+    hit.valid = true;
+    hit.p = cell.p.xyz;
+    hit.n = cell.n.xyz;
+    if (dot(dir, hit.n) > 0.0) {
+        hit.n = -hit.n;
+    }
+    hit.t = length(hit.p - ro);
+    hit.kind = 9u;
+    hit.color = cell.albedo.xyz;
+    hit.water = cell.n.w;
+    hit.page = page;
+    if (page == 0xFFu) {
+        hit.page = 0xFFFFFFFFu;
+    }
+    hit.tex = 0xFFFFFFFFu;
+    hit.synth = 0xFFFFFFFFu;
+    if (is_synth != 0u) {
+        hit.synth = material;
+    } else if (material != 0xFFFu) {
+        hit.tex = material;
+    }
+    hit.glass = glass;
+    hit.thin = thin;
+    hit.emission = cell.albedo.w;
+    hit.lm_uv = cell.uv.xy;
+    hit.tex_uv = cell.uv.zw;
+    hit.base = 0u;
+    hit.sphere = 0xFFFFFFFFu;
+    if (hit.page == 0xFFFFFFFFu) {
+        hit.crease = vec3<f32>(cell.uv.x, cell.uv.y, 0.0);
     }
     return shade_hit(ro, dir, hit);
 }
