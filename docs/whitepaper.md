@@ -386,17 +386,17 @@ visibility module (**131,553 B**), and the merged/base/trace/raster/debug
 entries use an **opt-in diagnostic module** (**138,823 B**) created only by the
 diagnostic/debug constructors. The product no longer creates the full module;
 warm creation drops to **220.8 ms** (≤250 ms), combined cold remains **24.75 s**
-(≤28 s), and `--e1` runs from the diagnostic module. The stencil-gated
-secondary pass remains, with a measured constraint: a same-entry `fs_deferred`
-primary using a fragment `discard` plus a stencil `Replace` writes the stencil
-for discarded fragments on this driver, so the secondary sees stencil 1 and the
-glass/metal pixels stay at the primary clear (bot diff 3764 px, GI control
-3676 px). WGSL cannot write stencil from a fragment; the lawful gate is a mask
-prepass that writes a per-pixel depth (or stencil) value, then a primary and
-secondary that test it. The secondary must also stay lazy: the warm constructor
-without it is 206–220 ms, with it 278–286 ms. `gi_update_sparse` compiles in
-**0.226 s** with six BVH loops; that is the target size for the final
-transport resolve.
+(≤28 s), and `--e1` runs from the diagnostic module. The primary/secondary pass is now a **depth-mask gate**. A same-entry
+`fs_deferred` primary with a fragment `discard` plus a stencil `Replace` fails
+on this driver: the stencil write executes for discarded fragments (measured
+bot diff 3764 px, GI control 3676 px). WGSL cannot write stencil from a
+fragment, so a lazy `fs_secondary_mask` prepass writes **1.0** for opaque and
+**0.5** for glass/metal; the full-screen vertex depth is **0.75**; the lazy
+primary tests `Less`, the lazy secondary `Greater`. Bot image diff **0 px**,
+`prov mismatch 0`; fixture parity 0; thin-wall/GI exact; stress **15.49 ms**;
+breakout 1/49 p95 6.50; cold **23.85 s** (≤28); warm constructor **211–213 ms**
+(≤250). `gi_update_sparse` compiles in **0.226 s** with six BVH loops; that is
+the target size for the final transport resolve.
 
 ---
 

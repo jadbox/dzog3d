@@ -1856,7 +1856,7 @@ fn shader_source_with(source: &str, entries: &[&str]) -> String {
 /// The resolve module: the shared declarations/helpers plus the deferred
 /// vertex and fragment.
 fn resolve_shader_source(source: &str) -> String {
-    shader_source_with(source, &["vs", "fs_deferred"])
+    shader_source_with(source, &["vs", "fs_deferred", "fs_secondary_mask"])
 }
 
 /// The transport module: the same shared declarations/helpers plus the compute
@@ -1909,6 +1909,7 @@ fn diagnostic_shader_source(source: &str) -> String {
         ],
     )
 }
+
 
 /// Time one pipeline creation when `DZOG_PIPELINE_TIME` is set. The label is
 /// the stratum, so a cold run names the expensive part instead of a total.
@@ -3742,6 +3743,10 @@ pub struct RoomRenderer {
     capsule_depth_pipeline: wgpu::RenderPipeline,
     sphere_depth_pipeline: wgpu::RenderPipeline,
     deferred_pipeline: wgpu::RenderPipeline,
+    deferred_secondary_pipeline: Option<wgpu::RenderPipeline>,
+    mask_pipeline: Option<wgpu::RenderPipeline>,
+    resolve_module: wgpu::ShaderModule,
+    deferred_layout: wgpu::PipelineLayout,
     gbuffer_debug_pipeline: Option<wgpu::RenderPipeline>,
     gbuffer_layout: wgpu::BindGroupLayout,
     gbuffer_bind: Option<wgpu::BindGroup>,
@@ -5235,7 +5240,13 @@ impl RoomRenderer {
                 buffers: &[],
             },
             primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::Less),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
             multisample: wgpu::MultisampleState::default(),
             fragment: Some(wgpu::FragmentState {
                 module: &resolve_module,
@@ -6917,6 +6928,10 @@ impl RoomRenderer {
             capsule_depth_pipeline,
             sphere_depth_pipeline,
             deferred_pipeline,
+            deferred_secondary_pipeline: None,
+            mask_pipeline: None,
+            resolve_module: resolve_module.clone(),
+            deferred_layout: deferred_layout.clone(),
             gbuffer_debug_pipeline,
             gbuffer_layout,
             gbuffer_bind: None,
@@ -11186,62 +11201,262 @@ impl RoomRenderer {
                 ]
                 .concat(),
             );
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("dzog room pass"),
-                multiview_mask: None,
-                color_attachments: &[
-                    Some(wgpu::RenderPassColorAttachment {
-                        view: scene_view,
-                        resolve_target: None,
-                        depth_slice: None,
-                        ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                            store: wgpu::StoreOp::Store,
+            if self.deferred && !self.debug_gbuffer {
+                if self.mask_pipeline.is_none() {
+                    self.mask_pipeline = Some(timed_render(&device, &wgpu::RenderPipelineDescriptor {
+                        label: Some("dzog room secondary mask"),
+                        layout: Some(&self.deferred_layout),
+                        vertex: wgpu::VertexState {
+                            module: &self.resolve_module,
+                            entry_point: Some("vs"),
+                            compilation_options: Default::default(),
+                            buffers: &[],
                         },
-                    }),
-                    Some(wgpu::RenderPassColorAttachment {
-                        view: provenance_view,
-                        resolve_target: None,
-                        depth_slice: None,
-                        ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                            store: wgpu::StoreOp::Store,
-                        },
-                    }),
-                ],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-            });
-            pass.set_pipeline(if self.deferred && self.debug_gbuffer {
-                self.gbuffer_debug_pipeline
-                    .as_ref()
-                    .expect("debug renderer built without the debug pipeline")
-            } else if self.deferred {
-                &self.deferred_pipeline
-            } else if self.trace_only {
-                self.trace_pipeline
-                    .as_ref()
-                    .expect("trace pipeline not built by this renderer")
-            } else if self.base_only {
-                self.base_pipeline
-                    .as_ref()
-                    .expect("base pipeline not built by this renderer")
-            } else {
-                self.pipeline
-                    .as_ref()
-                    .expect("merged pipeline not built by this renderer")
-            });
-            pass.set_bind_group(0, &self.bind_group, &[]);
-            pass.set_bind_group(1, &self.extra_bind, &[]);
-            if self.deferred {
+                        primitive: wgpu::PrimitiveState::default(),
+                        depth_stencil: Some(wgpu::DepthStencilState {
+                            format: wgpu::TextureFormat::Depth32Float,
+                            depth_write_enabled: Some(true),
+                            depth_compare: Some(wgpu::CompareFunction::Always),
+                            stencil: wgpu::StencilState::default(),
+                            bias: wgpu::DepthBiasState::default(),
+                        }),
+                        multisample: wgpu::MultisampleState::default(),
+                        fragment: Some(wgpu::FragmentState {
+                            module: &self.resolve_module,
+                            entry_point: Some("fs_secondary_mask"),
+                            compilation_options: Default::default(),
+                            targets: &[],
+                        }),
+                        multiview_mask: None,
+                        cache: None,
+                    }));
+                }
+                if self.deferred_secondary_pipeline.is_none() {
+                    self.deferred_secondary_pipeline =
+                        Some(timed_render(&device, &wgpu::RenderPipelineDescriptor {
+                            label: Some("dzog room deferred secondary pipeline"),
+                            layout: Some(&self.deferred_layout),
+                            vertex: wgpu::VertexState {
+                                module: &self.resolve_module,
+                                entry_point: Some("vs"),
+                                compilation_options: Default::default(),
+                                buffers: &[],
+                            },
+                            primitive: wgpu::PrimitiveState::default(),
+                            depth_stencil: Some(wgpu::DepthStencilState {
+                                format: wgpu::TextureFormat::Depth32Float,
+                                depth_write_enabled: Some(false),
+                                depth_compare: Some(wgpu::CompareFunction::Greater),
+                                stencil: wgpu::StencilState::default(),
+                                bias: wgpu::DepthBiasState::default(),
+                            }),
+                            multisample: wgpu::MultisampleState::default(),
+                            fragment: Some(wgpu::FragmentState {
+                                module: &self.resolve_module,
+                                entry_point: Some("fs_deferred"),
+                                compilation_options: Default::default(),
+                                targets: &[
+                                    Some(wgpu::ColorTargetState {
+                                        format: wgpu::TextureFormat::Rgba16Float,
+                                        blend: None,
+                                        write_mask: wgpu::ColorWrites::ALL,
+                                    }),
+                                    Some(wgpu::ColorTargetState {
+                                        format: wgpu::TextureFormat::Rgba8Uint,
+                                        blend: None,
+                                        write_mask: wgpu::ColorWrites::ALL,
+                                    }),
+                                ],
+                            }),
+                            multiview_mask: None,
+                            cache: None,
+                        }));
+                }
+                let depth = device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some("dzog room secondary mask depth"),
+                    size: wgpu::Extent3d {
+                        width,
+                        height,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::Depth32Float,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                    view_formats: &[],
+                });
+                let depth_view = depth.create_view(&wgpu::TextureViewDescriptor::default());
                 let bind = self
                     .gbuffer_bind
                     .as_ref()
                     .ok_or_else(|| "gbuffer bind missing".to_string())?;
-                pass.set_bind_group(2, bind, &[]);
+                {
+                    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                        label: Some("dzog room secondary mask pass"),
+                        multiview_mask: None,
+                        color_attachments: &[],
+                        depth_stencil_attachment: Some(
+                            wgpu::RenderPassDepthStencilAttachment {
+                                view: &depth_view,
+                                depth_ops: Some(wgpu::Operations {
+                                    load: wgpu::LoadOp::Clear(1.0),
+                                    store: wgpu::StoreOp::Store,
+                                }),
+                                stencil_ops: None,
+                            },
+                        ),
+                        timestamp_writes: None,
+                        occlusion_query_set: None,
+                    });
+                    pass.set_pipeline(self.mask_pipeline.as_ref().expect("mask pipeline"));
+                    pass.set_bind_group(0, &self.bind_group, &[]);
+                    pass.set_bind_group(1, &self.extra_bind, &[]);
+                    pass.set_bind_group(2, bind, &[]);
+                    pass.draw(0..3, 0..1);
+                }
+                {
+                    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                        label: Some("dzog room deferred primary"),
+                        multiview_mask: None,
+                        color_attachments: &[
+                            Some(wgpu::RenderPassColorAttachment {
+                                view: scene_view,
+                                resolve_target: None,
+                                depth_slice: None,
+                                ops: wgpu::Operations {
+                                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                                    store: wgpu::StoreOp::Store,
+                                },
+                            }),
+                            Some(wgpu::RenderPassColorAttachment {
+                                view: provenance_view,
+                                resolve_target: None,
+                                depth_slice: None,
+                                ops: wgpu::Operations {
+                                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                                    store: wgpu::StoreOp::Store,
+                                },
+                            }),
+                        ],
+                        depth_stencil_attachment: Some(
+                            wgpu::RenderPassDepthStencilAttachment {
+                                view: &depth_view,
+                                depth_ops: Some(wgpu::Operations {
+                                    load: wgpu::LoadOp::Load,
+                                    store: wgpu::StoreOp::Store,
+                                }),
+                                stencil_ops: None,
+                            },
+                        ),
+                        timestamp_writes: None,
+                        occlusion_query_set: None,
+                    });
+                    pass.set_pipeline(&self.deferred_pipeline);
+                    pass.set_bind_group(0, &self.bind_group, &[]);
+                    pass.set_bind_group(1, &self.extra_bind, &[]);
+                    pass.set_bind_group(2, bind, &[]);
+                    pass.draw(0..3, 0..1);
+                }
+                if let Some(secondary) = &self.deferred_secondary_pipeline {
+                    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                        label: Some("dzog room deferred secondary"),
+                        multiview_mask: None,
+                        color_attachments: &[
+                            Some(wgpu::RenderPassColorAttachment {
+                                view: scene_view,
+                                resolve_target: None,
+                                depth_slice: None,
+                                ops: wgpu::Operations {
+                                    load: wgpu::LoadOp::Load,
+                                    store: wgpu::StoreOp::Store,
+                                },
+                            }),
+                            Some(wgpu::RenderPassColorAttachment {
+                                view: provenance_view,
+                                resolve_target: None,
+                                depth_slice: None,
+                                ops: wgpu::Operations {
+                                    load: wgpu::LoadOp::Load,
+                                    store: wgpu::StoreOp::Store,
+                                },
+                            }),
+                        ],
+                        depth_stencil_attachment: Some(
+                            wgpu::RenderPassDepthStencilAttachment {
+                                view: &depth_view,
+                                depth_ops: Some(wgpu::Operations {
+                                    load: wgpu::LoadOp::Load,
+                                    store: wgpu::StoreOp::Store,
+                                }),
+                                stencil_ops: None,
+                            },
+                        ),
+                        timestamp_writes: None,
+                        occlusion_query_set: None,
+                    });
+                    pass.set_pipeline(secondary);
+                    pass.set_bind_group(0, &self.bind_group, &[]);
+                    pass.set_bind_group(1, &self.extra_bind, &[]);
+                    pass.set_bind_group(2, bind, &[]);
+                    pass.draw(0..3, 0..1);
+                }
+            } else {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("dzog room pass"),
+                    multiview_mask: None,
+                    color_attachments: &[
+                        Some(wgpu::RenderPassColorAttachment {
+                            view: scene_view,
+                            resolve_target: None,
+                            depth_slice: None,
+                            ops: wgpu::Operations {
+                                load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                                store: wgpu::StoreOp::Store,
+                            },
+                        }),
+                        Some(wgpu::RenderPassColorAttachment {
+                            view: provenance_view,
+                            resolve_target: None,
+                            depth_slice: None,
+                            ops: wgpu::Operations {
+                                load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                                store: wgpu::StoreOp::Store,
+                            },
+                        }),
+                    ],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                });
+                pass.set_pipeline(if self.debug_gbuffer {
+                    self.gbuffer_debug_pipeline
+                        .as_ref()
+                        .expect("debug renderer built without the debug pipeline")
+                } else if self.trace_only {
+                    self.trace_pipeline
+                        .as_ref()
+                        .expect("trace pipeline not built by this renderer")
+                } else if self.base_only {
+                    self.base_pipeline
+                        .as_ref()
+                        .expect("base pipeline not built by this renderer")
+                } else {
+                    self.pipeline
+                        .as_ref()
+                        .expect("merged pipeline not built by this renderer")
+                });
+                pass.set_bind_group(0, &self.bind_group, &[]);
+                pass.set_bind_group(1, &self.extra_bind, &[]);
+                if self.deferred {
+                    let bind = self
+                        .gbuffer_bind
+                        .as_ref()
+                        .ok_or_else(|| "gbuffer bind missing".to_string())?;
+                    pass.set_bind_group(2, bind, &[]);
+                }
+                pass.draw(0..3, 0..1);
             }
-            pass.draw(0..3, 0..1);
         }
         {
             let bind = self.fxaa_bind.as_ref();

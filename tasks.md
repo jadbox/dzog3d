@@ -32,7 +32,7 @@ no bitmap textures or imported models; fixture parity 0 px; `prov mismatch 0`;
 p95 inside 16.7 ms unless a task states tighter. Every Clifford abstraction must
 beat the simpler implementation on a measured metric.
 
-1. **V2.0 — Modular shader and pipeline split — cold and module gates met; stencil pass open.**
+1. **V2.0 — Modular shader and pipeline split — gates met.**
    **Requires:** split the room shader along visibility / transport / resolve;
    a shared common source without duplicating the shading core; product
    constructors that build only the deferred set; diagnostics (merged/base/trace/
@@ -66,17 +66,18 @@ beat the simpler implementation on a measured metric.
    the diagnostic or debug constructors. The product no longer creates the
    **166,811 B** full module; warm total drops to **220.8 ms**, `--e1` runs
    from the diagnostic module, fixture parity 0.
-   Open: the stencil-gated primary/secondary deferred pass.
-   **Stencil primary/secondary negative result (2026-11-20):** a same-entry
-   `fs_deferred` with a fragment `discard` and a stencil `Replace` primary does
-   not gate on this driver: the fixed-function stencil write executes for
-   discarded fragments, so the secondary sees stencil 1 and the glass/metal
-   pixels keep the primary clear (bot image diff **3764 px / peak 182**; GI
-   convergence control **3676 px** vs the 2000 limit). Reverted. WGSL cannot
-   write stencil from a fragment; the lawful gate is a **mask prepass** that
-   writes a per-pixel depth (or stencil) value, with the primary and secondary
-   testing it. A warm constructor without the secondary is **206–220 ms**;
-   with it **278–286 ms**, so the secondary must stay lazy or masked.
+   **The primary/secondary pass is closed by the lazy depth-mask gate.**
+   **Depth-mask primary/secondary pass (landed):** a same-entry `fs_deferred`
+   with a fragment `discard` and a stencil `Replace` does not gate on this
+   driver — the stencil write executes for discarded fragments (measured bot
+   diff **3764 px / peak 182**, GI control **3676 px**; reverted). WGSL cannot
+   write stencil from a fragment, so the gate is a **depth mask**: a lazy
+   `fs_secondary_mask` prepass writes **1.0** for opaque and **0.5** for
+   glass/metal; the full-screen vertex depth is **0.75**; the lazy primary
+   tests `Less`, the lazy secondary `Greater`. Bot image diff **0 px / peak 0**,
+   `prov mismatch 0`; fixture parity 0; thin-wall/GI exact; stress **15.49 ms**;
+   breakout 1/49 p95 6.50; cold **23.85 s** total (≤28); warm constructor
+   **211–213 ms** (≤250).
    Per-pipeline warm timing now logs under `DZOG_PIPELINE_TIME=1`: deferred
    **91 ms**, field-GI direct **18 ms**, field scatter **18 ms**, sparse GI
    **18 ms**, GI **17 ms**, scatter **16 ms**, local **14 ms**, field-GI

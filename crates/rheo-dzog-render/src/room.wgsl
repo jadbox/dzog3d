@@ -3210,7 +3210,7 @@ fn metal_surface(hit: Hit, rd: vec3<f32>) -> vec3<f32> {
 @vertex
 fn vs(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
     let uv = vec2<f32>(f32((index << 1u) & 2u), f32(index & 2u));
-    return vec4<f32>(uv * 2.0 - 1.0, 0.0, 1.0);
+    return vec4<f32>(uv * 2.0 - 1.0, 0.75, 1.0);
 }
 
 /// The field bit is the field's presence in linear light: if the full value
@@ -4409,8 +4409,15 @@ fn fs_gbuffer_debug(@builtin(position) frag: vec4<f32>) -> FsOut {
     );
 }
 
-@fragment
-fn fs_deferred(@builtin(position) frag: vec4<f32>) -> FsOut {
+/// The primary hit shared by the mask and the deferred shade. One site for
+/// the visibility re-intersection and the fallback trace.
+struct PrimaryRay {
+    origin: vec3<f32>,
+    direction: vec3<f32>,
+    hit: Hit,
+};
+
+fn primary_ray(frag: vec4<f32>) -> PrimaryRay {
     let res = camera.resolution.xy;
     let ndc = vec2<f32>(frag.x / res.x * 2.0 - 1.0, 1.0 - frag.y / res.y * 2.0);
     let dir = normalize(
@@ -4420,21 +4427,54 @@ fn fs_deferred(@builtin(position) frag: vec4<f32>) -> FsOut {
     );
     let ro = camera.position_time.xyz;
     let id = read_visibility(vec2<u32>(frag.xy));
-    // One primary trace site and one shading site. The compiler no longer
-    // inlines the whole material/light/BVH core once per early return.
     var hit = empty_hit(1.0e4);
     if (id != 0u) {
-        // Re-intersect the one triangle the prepass resolved. The hit is
-        // therefore the trace's own, bit for bit: no interpolated world
-        // position, no packed material decode, no epsilon.
         observed_intersect(&hit, observed_tris[id - 1u], ro, dir);
     }
     if (!hit.valid) {
-        // No observed surface owns this pixel: implicit sections, the
-        // background and anything outside the shell keep the one trace.
         hit = trace(ro, dir);
     }
-    return shade_hit(ro, dir, hit);
+    return PrimaryRay(ro, dir, hit);
+}
+
+/// A pixel whose boundary needs the secondary bounce (glass or metal). The
+/// mask prepass writes the depth gate; the primary and secondary test it.
+fn needs_secondary(hit: Hit) -> bool {
+    if (!hit.valid) {
+        return false;
+    }
+    if (hit.kind == 7u) {
+        let sphere = spheres[hit.sphere];
+        if (camera.coarse_params.w > 0.5 && sphere.medium.x > 0.0) {
+            return true;
+        }
+        if (camera.options.z > 0.5 && clamp(sphere.medium.w, 0.0, 1.0) > 0.0) {
+            return true;
+        }
+    }
+    if (hit.kind == 9u && hit.synth < 4096u) {
+        let slot = material_slot(hit.synth);
+        if (slot < 256u) {
+            let material = synth_materials[slot];
+            if (camera.coarse_params.w > 0.5 && material.medium.x > 0.0) {
+                return true;
+            }
+            if (camera.options.z > 0.5 && clamp(material.medium.w, 0.0, 1.0) > 0.0) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+struct MaskOut {
+    @builtin(frag_depth) depth: f32,
+};
+
+@fragment
+fn fs_deferred(@builtin(position) frag: vec4<f32>) -> FsOut {
+    let ray = primary_ray(frag);
+    return shade_hit(ray.origin, ray.direction, ray.hit);
 }
 
 
@@ -4451,6 +4491,13 @@ fn fs_deferred(@builtin(position) frag: vec4<f32>) -> FsOut {
 
 
 
+@fragment
+fn fs_secondary_mask(@builtin(position) frag: vec4<f32>) -> MaskOut {
+    let ray = primary_ray(frag);
+    var out: MaskOut;
+    out.depth = select(1.0, 0.5, needs_secondary(ray.hit));
+    return out;
+}
 
 struct SphereVaryings {
     @builtin(position) clip: vec4<f32>,
