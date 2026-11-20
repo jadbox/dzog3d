@@ -68,7 +68,9 @@ beat the simpler implementation on a measured metric.
    observed-glass 3, metal 1, sky 1, primary 1) are the cold cost; the ≤28 s
    gate needs one **secondary-ray queue** (one `trace` call site for all
    lawful secondary rays) or a noinline barrier, not another module move.
-   Open: that queue/split and the cold ≥10× cut.
+   Bot re-check after the refactor: **prov mismatch 0**, glass hits 1, metal px
+   1834, all section counts unchanged; GI differs by one pixel (55 338 vs
+   55 339, run noise). Open: that queue/split and the cold ≥10× cut.
 
 2. **V2.1 — Two-sided Field–Region Complex — flat-wall gate measured; support sync open.**
    **Requires:** add `HolonRegion`/`HolonComplex` as the one sparse hierarchy
