@@ -27,8 +27,35 @@ use crate::render::{
     page_pixel_counts, read_provenance, render_frame, render_image, FrameTarget,
 };
 
+fn print_usage() {
+    println!(
+        "\
+demo3d - field-first archery range and probes
+
+Usage: demo3d [FLAG]...
+
+No flag opens the windowed demo.
+
+Visual:  --film, --outdoor, --horizon, --look [--performance] [--native],
+         --charts, --living, --legible
+Physics: --wood, --cloth [--heavy], --banner, --cannon, --wall, --breach,
+         --wind, --gust, --water-close, --waterfall
+Field:   --fixture [--cut] [--fixture-reset], --emitters, --moment,
+         --color-bleed, --corner[-gate], --thin-wall[-gi], --support,
+         --debris, --holon, --partition, --sequence, --arrows, --load,
+         --stress N
+QA:      --bench, --budget, --profile, --audit, --qa-fabric, --e1
+
+-h, --help  print this help and exit"
+    );
+}
+
 pub fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|arg| arg == "--help" || arg == "-h") {
+        print_usage();
+        return ExitCode::SUCCESS;
+    }
     if args.iter().any(|arg| arg == "--bench") {
         return match run_bench() {
             Ok(()) => ExitCode::SUCCESS,
