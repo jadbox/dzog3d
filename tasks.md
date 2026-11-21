@@ -381,15 +381,15 @@ beat the simpler implementation on a measured metric.
    magnitude (the one element, F1/F4); the 8-bit field is the measured
    product.
    **F4 — two-sided boundary:** side A/B boundary radiance in the field.
-   **F4 falsified (open):** the `--two-sided` probe puts a red face on one side
-   of a one-cell slab and a blue face on the other, with a white receiver on
-   each side. The left receiver reads red **0.40** / blue **-0.20**, but the
-   right receiver reads blue **0.50** / red **0.50**: the red face's albedo
-   leaks through the opposing solid to the far free cell. `free_gi_cell`
-   steps up to three cells along a face normal and places the triangle's
-   albedo at the first free cell, so a face that abuts another solid tunnels
-   through it. The fix needs per-side boundary provenance (which solid owns
-   the intervening cell), not a gain or a step-limit magic number.
+   **F4 falsified (open, corrected):** the `--two-sided` probe puts a red
+   panel on one side of a slab and a blue panel on the other. The left
+   receiver reads red **0.40** / blue **-0.20**; the right reads blue **0.50**
+   / red **0.50**. The right red is the red panel's own external +x face: a
+   `Panel` carries one albedo for every face, so the authored slab cannot
+   express red on one side and blue on the other. A back-to-back 0.06 m
+   variant is sub-cell (left blue 0.70, right 0.00) and inconclusive. F4 needs
+   per-face material/boundary identity; the one-albedo panel is the blocking
+   assumption, not a gain or a step-limit.
    **F5 — hierarchy:** resident `build_mip` mips and coarse plane sets.
    **F6 — V2.1 optics/scatter/portal unification** before V2.5.
    **Gate:** dense/sparse/chart moment parity (receiver Δ >0.5 LSB, floor ≤1),
