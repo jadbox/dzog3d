@@ -39,7 +39,7 @@ Usage: demo3d [FLAG]...
 No flag opens the windowed demo.
 
 Visual:  --film, --outdoor, --horizon, --look [--performance] [--native],
-         --charts, --display, --taa, --living, --legible
+         --charts, --display, --taa, --material, --cannon-brick, --living, --legible
 Physics: --wood, --cloth [--heavy], --banner, --cannon, --wall, --breach,
          --wind, --gust, --water-close, --waterfall
 Field:   --fixture [--cut] [--fixture-reset], --emitters, --moment,
@@ -340,6 +340,15 @@ pub fn main() -> ExitCode {
             }
         };
     }
+    if args.iter().any(|arg| arg == "--cannon-brick") {
+        return match run_cannon_brick() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d cannon brick: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
     if args.iter().any(|arg| arg == "--cannon") {
         return match run_cannon() {
             Ok(()) => ExitCode::SUCCESS,
@@ -462,6 +471,15 @@ pub fn main() -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("demo3d display: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
+    if args.iter().any(|arg| arg == "--material") {
+        return match run_material() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d material: {error}");
                 ExitCode::from(1)
             }
         };
@@ -2161,6 +2179,64 @@ fn run_stress(shots: usize, heavy: bool) -> Result<(), String> {
 
 /// A reading-distance cannonball close-up: the cloth hole, its shards and the
 /// wall rim, at the camera's resolution. This is the artifact inspection view.
+/// Alt-fire on an exposed brick bay, clear of the cloth: one heavy shot, the
+/// hole and debris from 1 m. The cloth probe is the same ball on fabric.
+fn run_cannon_brick() -> Result<(), String> {
+    let mut scene = Scene::new()?;
+    scene.camera.position = [-6.0, 1.6, 15.5];
+    scene.aim([-6.0, 1.8, 19.96]);
+    scene.shoot_heavy();
+    for _ in 0..240 {
+        scene.step(1.0 / 120.0)?;
+    }
+    let (device, queue) = headless_device()?;
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    let (width, height) = (1280u32, 720u32);
+    let (room, frame) = scene.prepare_room()?;
+    renderer.update_with_frame(&queue, &room, &frame.field)?;
+    for _ in 0..6 {
+        render_image(&device, &queue, &mut renderer, &room, width, height)?;
+    }
+    let rgba = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+    image::save_buffer(
+        "out/demo3d_cannon_brick_wide.png",
+        &rgba,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+    scene.camera.position = [-6.0, 1.76, 18.95];
+    scene.aim([-6.0, 1.82, 19.96]);
+    let (room, frame) = scene.prepare_room()?;
+    renderer.update_with_frame(&queue, &room, &frame.field)?;
+    let mut close = Vec::new();
+    for _ in 0..4 {
+        close = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+    }
+    image::save_buffer(
+        "out/demo3d_cannon_brick.png",
+        &close,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+    let brick = scene.brick_hole();
+    println!(
+        "demo3d cannon brick: failed {} intact {} fragments {} hole faces {} hits {} cannon {} flying {} png out/demo3d_cannon_brick.png",
+        brick.0, brick.1, brick.2, brick.3, scene.brick_hits, scene.cannon_hits, scene.flying.is_some()
+    );
+    Ok(())
+}
+
 fn run_cannon() -> Result<(), String> {
     let mut scene = Scene::new()?;
     scene.camera.position = [2.75, 2.2, 15.2];
@@ -2196,6 +2272,24 @@ fn run_cannon() -> Result<(), String> {
     image::save_buffer(
         "out/demo3d_cannon_close.png",
         &rgba,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+    // The wall behind the torn panel: the same shot's brick damage, seen
+    // past the cloth. One canvas, two projections of the same destruction.
+    scene.camera.position = [2.75, 2.58, 19.28];
+    scene.aim([2.75, 2.64, 19.98]);
+    let (room, frame) = scene.prepare_room()?;
+    renderer.update_with_frame(&queue, &room, &frame.field)?;
+    let mut brick_rgba = Vec::new();
+    for _ in 0..6 {
+        brick_rgba = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+    }
+    image::save_buffer(
+        "out/demo3d_cannon_brick.png",
+        &brick_rgba,
         width,
         height,
         image::ColorType::Rgba8,
@@ -5814,6 +5908,164 @@ fn run_debris() -> Result<(), String> {
     );
     if !(fractured && settled_ok && no_tunnel && promoted_ok && slot_reuse && budget && persistence) {
         return Err("debris did not settle, reuse slots, or persist".into());
+    }
+    Ok(())
+}
+
+/// V4/V5 material-form A/B on one prepared room: the same cloth at two sheen
+/// weights, and one neutral glass sphere at two dispersion values. Only the
+/// material record changes; the field and camera stay fixed.
+fn run_material() -> Result<(), String> {
+    use rheo_dzog_render::room::{PhysicalMaterial, Sphere};
+
+    let (device, queue) = headless_device()?;
+    let (width, height) = (960u32, 720u32);
+    let mut scene = Scene::new()?;
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    let mut render = |renderer: &mut rheo_dzog_render::room::RoomRenderer,
+                      room: &rheo_dzog_render::room::RoomScene,
+                      frame: &rheo_dzog_render::level::LevelFrame,
+                      name: &str|
+     -> Result<Vec<u8>, String> {
+        renderer.update_with_frame(&queue, room, &frame.field)?;
+        for _ in 0..6 {
+            render_image(&device, &queue, renderer, room, width, height)?;
+        }
+        let pixels = render_image(&device, &queue, renderer, room, width, height)?;
+        let path = format!("out/demo3d_material_{name}.png");
+        image::save_buffer(&path, &pixels, width, height, image::ColorType::Rgba8)
+            .map_err(|error| format!("png {path}: {error}"))?;
+        Ok(pixels)
+    };
+
+    // Cloth: two incidences, one field each, only the form's anisotropy
+    // changes. The head-on pose is the control; the grazing pose is where a
+    // strand lobe should read.
+    let sheen_pair = |target: &mut rheo_dzog_render::room::RoomRenderer,
+                      room: &mut rheo_dzog_render::room::RoomScene,
+                      frame: &rheo_dzog_render::level::LevelFrame,
+                      name: &str|
+     -> Result<(f64, usize), String> {
+        let observed = room
+            .observed
+            .as_mut()
+            .ok_or_else(|| "cloth observed section missing".to_string())?;
+        let slot = observed
+            .synthetic
+            .iter()
+            .position(|material| material.form[0] == 2.0)
+            .ok_or_else(|| "cloth weave slot missing".to_string())?;
+        std::sync::Arc::make_mut(&mut observed.synthetic)[slot].form[3] = 0.0;
+        let off = render(target, room, frame, &format!("{name}_off"))?;
+        let observed = room.observed.as_mut().expect("observed section");
+        std::sync::Arc::make_mut(&mut observed.synthetic)[slot].form[3] = 0.65;
+        let on = render(target, room, frame, &format!("{name}_on"))?;
+        let mut delta = 0.0f64;
+        let mut count = 0usize;
+        for (left, right) in on.chunks_exact(4).zip(off.chunks_exact(4)) {
+            let d = 0.2126 * (left[0] as f64 - right[0] as f64)
+                + 0.7152 * (left[1] as f64 - right[1] as f64)
+                + 0.0722 * (left[2] as f64 - right[2] as f64);
+            delta += d.abs();
+            count += usize::from(d.abs() > 1.0);
+        }
+        Ok((delta / (width * height) as f64, count))
+    };
+    scene.camera.position = [2.75, 2.7, 17.2];
+    scene.aim([2.75, 2.7, 19.2]);
+    let (mut head_room, head_frame) = scene.prepare_room()?;
+    let (head_delta, head_px) =
+        sheen_pair(&mut renderer, &mut head_room, &head_frame, "cloth_head")?;
+    scene.camera.position = [4.6, 2.6, 16.6];
+    scene.aim([2.2, 2.6, 19.0]);
+    let (mut graze_room, graze_frame) = scene.prepare_room()?;
+    let (graze_delta, graze_px) =
+        sheen_pair(&mut renderer, &mut graze_room, &graze_frame, "cloth_graze")?;
+    println!(
+        "demo3d material cloth: head-on delta {head_delta:.3} ({head_px} px), grazing delta {graze_delta:.3} ({graze_px} px)"
+    );
+    let sheen_delta = graze_delta;
+    let sheen_px = graze_px;
+    let cloth_room = graze_room;
+
+    // Glass: one room, one sphere, only its dispersion changes.
+    let mut glass_scene = Scene::new()?;
+    glass_scene.spheres.push(Sphere {
+        center: [0.0, 1.8, 18.8],
+        radius: 0.5,
+        material: PhysicalMaterial {
+            albedo: [0.9, 0.9, 0.9],
+            transmission: 1.0,
+            ior: 1.5,
+            dispersion: 0.0,
+            optical_density: 0.0,
+            absorption: [0.0; 3],
+            roughness: 0.02,
+            ..Default::default()
+        },
+        surface: None,
+    });
+    glass_scene.camera.position = [0.0, 1.7, 15.5];
+    glass_scene.aim([0.0, 1.8, 18.8]);
+    let (mut glass_room, glass_frame) = glass_scene.prepare_room()?;
+    let observed = glass_room
+        .observed
+        .as_mut()
+        .ok_or_else(|| "glass observed section missing".to_string())?;
+    let glass_slot = observed
+        .synthetic
+        .iter()
+        .rposition(|material| {
+            material.transmission > 0.99 && (material.base[0] - 0.9).abs() < 0.01
+        })
+        .ok_or_else(|| "probe glass slot missing".to_string())?;
+    std::sync::Arc::make_mut(&mut observed.synthetic)[glass_slot].dispersion = 0.0;
+    let glass_off = render(&mut renderer, &glass_room, &glass_frame, "glass_0.00")?;
+    let observed = glass_room.observed.as_mut().expect("observed section");
+    std::sync::Arc::make_mut(&mut observed.synthetic)[glass_slot].dispersion = 0.04;
+    let glass_on = render(&mut renderer, &glass_room, &glass_frame, "glass_0.04")?;
+    let mut dispersion_px = 0usize;
+    let mut dispersion_peak = 0i32;
+    let mut dispersion_sum = 0i64;
+    for (left, right) in glass_on.chunks_exact(4).zip(glass_off.chunks_exact(4)) {
+        let delta = (left[0] as i32 - left[2] as i32)
+            - (right[0] as i32 - right[2] as i32);
+        dispersion_sum += delta.unsigned_abs() as i64;
+        dispersion_peak = dispersion_peak.max(delta.abs());
+        dispersion_px += usize::from(delta.abs() > 1);
+    }
+    let dispersion_mean = dispersion_sum as f64 / (width * height) as f64;
+    println!(
+        "demo3d material glass: dispersion mean |dR-dB| {dispersion_mean:.4}, peak {dispersion_peak}, {dispersion_px} px > 1"
+    );
+    if sheen_delta <= 0.0 || sheen_px < 64 {
+        return Err(format!(
+            "cloth sheen added no measurable lobe: {sheen_delta:.3}, {sheen_px} px"
+        ));
+    }
+    if dispersion_px < 64 {
+        return Err(format!(
+            "glass dispersion separated no channels: {dispersion_px} px, peak {dispersion_peak}"
+        ));
+    }
+    let mut samples = Vec::with_capacity(10);
+    for _ in 0..10 {
+        let started = Instant::now();
+        render_image(&device, &queue, &mut renderer, &cloth_room, width, height)?;
+        samples.push(started.elapsed().as_secs_f64() * 1000.0);
+    }
+    samples.sort_by(f64::total_cmp);
+    let p95 = samples[((samples.len() - 1) as f64 * 0.95).round() as usize];
+    println!("demo3d material: p95 {p95:.2} ms {width}x{height}");
+    if p95 > 16.7 {
+        return Err(format!("material probe p95 {p95:.2} ms over budget"));
     }
     Ok(())
 }

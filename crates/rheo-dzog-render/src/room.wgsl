@@ -268,6 +268,7 @@ struct SynthMaterial {
     absorption: vec4<f32>,// rgb extinction, roughness
     back: vec4<f32>,      // rgb reverse albedo, two_sided
     form: vec4<f32>,      // micro-form kind, depth, scale, anisotropy
+    extra: vec4<f32>,     // dispersion, reserved
 };
 @group(0) @binding(45) var<storage, read> synth_materials: array<SynthMaterial, 256>;
 @group(0) @binding(46) var gi_aperture_tex: texture_3d<f32>;
@@ -2554,6 +2555,8 @@ fn shade(
     rd: vec3<f32>,
     roughness: f32,
     specular_weight: f32,
+    sheen_weight: f32,
+    sheen_tangent: vec3<f32>,
 ) -> Shade {
     var base = vec3<f32>(0.025, 0.025, 0.03);
     var field = gi_at_surface(p, n) * GI_DISPLAY_GAIN;
@@ -2672,6 +2675,17 @@ fn shade(
             let spec = specular_ggx(n, v, l, roughness, 0.04) * specular_weight;
             specular += light_i.color.rgb * spec * radiance * occlusion;
             specular_field += light_i.color.rgb * spec * radiance * (transport - occlusion);
+        }
+        // Strand sheen: one anisotropic lobe on the form's own tangent. It is
+        // the weave's relation, not a cloth branch; a zero anisotropy is a
+        // no-op on every other boundary.
+        if (sheen_weight > 0.0) {
+            let h = normalize(v + l);
+            let tdh = dot(sheen_tangent, h);
+            let strand = pow(max(1.0 - tdh * tdh, 0.0), 8.0) * sheen_weight;
+            let sheen_color = mix(vec3<f32>(1.0), albedo, 0.5);
+            let radiance = light_i.color.w / (0.6 + d2) * DIRECT_GAIN * spot;
+            base += light_color * sheen_color * strand * 0.25 * radiance * occlusion;
         }
         field += light_color * (
             direct * (transport - occlusion) + fill * (transport - occlusion)
@@ -2936,6 +2950,7 @@ fn observed_glass(hit: Hit, dir: vec3<f32>) -> GlassResult {
         return result;
     }
     let ior = max(material.medium.y, 1.0);
+    let dispersion = max(material.extra.x, 0.0);
     let density = max(material.medium.z, 0.0);
     let absorption = material.absorption.rgb;
     let roughness = material.absorption.w;
@@ -2961,6 +2976,7 @@ fn observed_glass(hit: Hit, dir: vec3<f32>) -> GlassResult {
     let thick = hit.thin <= 1.0e-5;
     var exit_p = hit.p;
     var exit_dir = inside;
+    var exit_normal_out = normal;
     var path = 0.0;
     var valid = false;
     var absorb = vec3<f32>(1.0);
@@ -2970,6 +2986,7 @@ fn observed_glass(hit: Hit, dir: vec3<f32>) -> GlassResult {
         path = hit.thin / cos_inside;
         exit_p = hit.p + inside * path;
         let exit_normal = rough_normal(exit_p, roughness, normal, 3.7);
+        exit_normal_out = exit_normal;
         exit_dir = refract_dir(inside, exit_normal, ior);
         valid = dot(exit_dir, exit_dir) > 0.5;
     } else {
@@ -2986,6 +3003,7 @@ fn observed_glass(hit: Hit, dir: vec3<f32>) -> GlassResult {
             if (dot(outside, outside) > 0.5) {
                 exit_p = exit_hit.p;
                 exit_dir = outside;
+                exit_normal_out = exit_normal;
                 valid = true;
                 break;
             }
@@ -3034,6 +3052,14 @@ fn observed_glass(hit: Hit, dir: vec3<f32>) -> GlassResult {
             transmitted = surface_linear(out_hit, exit_dir);
         }
     }
+    transmitted = disperse_transmit(
+        inside,
+        exit_p,
+        exit_normal_out,
+        ior,
+        dispersion,
+        transmitted,
+    );
     var reflected = background_radiance(reflected_dir);
     if (!cheap_glass && reflected_hit.valid) {
         reflected = surface_linear(reflected_hit, reflected_dir);
@@ -3372,6 +3398,22 @@ fn surface_split_mode(hit: Hit, rd: vec3<f32>, cheap: bool) -> Shade {
         let cavity = 1.0 - smoothstep(0.0, 0.55, h0);
         albedo = albedo * (1.0 - CAVITY_GAIN * relief_gain * cavity * depth);
     }
+    // The form's anisotropy is the strand tangent's weight. The tangent is
+    // the UV-u direction projected on the boundary, shared with the relief.
+    var sheen_weight = 0.0;
+    var sheen_tangent = vec3<f32>(1.0, 0.0, 0.0);
+    if (relief_surface && relief_form.w > 0.0) {
+        sheen_weight = clamp(relief_form.w, 0.0, 1.0);
+        let dpx = dpdx(hit.p);
+        let dpy = dpdy(hit.p);
+        let duvx = dpdx(hit.tex_uv);
+        let duvy = dpdy(hit.tex_uv);
+        let det = duvx.x * duvy.y - duvx.y * duvy.x;
+        if (abs(det) > 1.0e-8) {
+            let tangent = (dpx * duvy.y - dpy * duvx.y) / det;
+            sheen_tangent = normalize(tangent - normal * dot(tangent, normal));
+        }
+    }
     var split = Shade(vec3<f32>(0.0), vec3<f32>(0.0));
     if (cheap) {
         split = shade_cheap(albedo, hit.p, normal);
@@ -3383,6 +3425,8 @@ fn surface_split_mode(hit: Hit, rd: vec3<f32>, cheap: bool) -> Shade {
             rd,
             boundary_roughness(hit),
             boundary_specular_weight(hit),
+            sheen_weight,
+            sheen_tangent,
         );
     }
     // Emission is a property of the boundary record, not of one shading kind:
@@ -3607,6 +3651,45 @@ struct FsOut {
     @location(1) provenance: vec4<u32>,
 }
 
+/// Spectral glass: the same exit law sampled at three IORs. The mean path
+/// supplies the exit point and normal; only the transmitted lobe and the exit
+/// direction disperse. One trace site for both resolve copies.
+fn disperse_transmit(
+    inside: vec3<f32>,
+    exit_p: vec3<f32>,
+    exit_normal: vec3<f32>,
+    ior: f32,
+    dispersion: f32,
+    mean: vec3<f32>,
+) -> vec3<f32> {
+    if (dispersion <= 0.0) {
+        return mean;
+    }
+    let ior_rgb = vec3<f32>(max(ior - dispersion, 1.0), ior, ior + dispersion);
+    var rgb = mean;
+    for (var channel = 0u; channel < 3u; channel = channel + 1u) {
+        let channel_dir = refract_dir(inside, exit_normal, ior_rgb[channel]);
+        if (dot(channel_dir, channel_dir) < 0.5) {
+            continue;
+        }
+        let channel_origin = exit_p + exit_normal * SURFACE_EPSILON;
+        let channel_hit = trace(channel_origin, channel_dir);
+        var channel_value = background_radiance(channel_dir);
+        if (channel_hit.valid) {
+            let fog = atmosphere(
+                channel_origin,
+                channel_dir,
+                channel_hit.t,
+                SCATTER_SECONDARY_STEPS,
+            );
+            channel_value = surface_linear(channel_hit, channel_dir)
+                * fog.transmittance + fog.color;
+        }
+        rgb[channel] = channel_value[channel];
+    }
+    return rgb;
+}
+
 fn shade_hit(ro: vec3<f32>, dir: vec3<f32>, hit_in: Hit) -> FsOut {
     var hit = hit_in;
     if (CONTACT_BEVEL == 1u && hit.valid && hit.kind != 7u && hit.kind != 3u) {
@@ -3625,6 +3708,7 @@ fn shade_hit(ro: vec3<f32>, dir: vec3<f32>, hit_in: Hit) -> FsOut {
             }
             normal = rough_normal(p_entry, sphere.absorption.w, normal, 1.0);
             let ior = max(sphere.medium.y, 1.0);
+            let dispersion = max(sphere.surface_axis.w, 0.0);
             let inside = refract_dir(dir, normal, 1.0 / ior);
             if (dot(inside, inside) > 0.5) {
                 var inside_p = p_entry + inside * GLASS_EPSILON;
@@ -3633,6 +3717,7 @@ fn shade_hit(ro: vec3<f32>, dir: vec3<f32>, hit_in: Hit) -> FsOut {
                 var reached_air = false;
                 var exit_p = inside_p;
                 var exit_dir = inside_dir;
+                var exit_normal_out = normal;
                 for (var bounce = 0u; bounce < MAX_GLASS_BOUNCES; bounce = bounce + 1u) {
                     let t_exit = sphere_exit(inside_p, inside_dir, sphere);
                     if (t_exit <= 0.0) {
@@ -3648,6 +3733,7 @@ fn shade_hit(ro: vec3<f32>, dir: vec3<f32>, hit_in: Hit) -> FsOut {
                     if (dot(outside, outside) > 0.5) {
                         exit_p = p_exit;
                         exit_dir = outside;
+                        exit_normal_out = exit_normal;
                         reached_air = true;
                         break;
                     }
@@ -3672,6 +3758,14 @@ fn shade_hit(ro: vec3<f32>, dir: vec3<f32>, hit_in: Hit) -> FsOut {
                         let fog = atmosphere(out_origin, exit_dir, out_hit.t, SCATTER_SECONDARY_STEPS);
                         transmitted = surface_linear(out_hit, exit_dir) * fog.transmittance + fog.color;
                     }
+                    transmitted = disperse_transmit(
+                        inside,
+                        exit_p,
+                        exit_normal_out,
+                        ior,
+                        dispersion,
+                        transmitted,
+                    );
                     let reflected_dir = clifford_reflect(dir, normal);
                     let reflect_origin = p_entry + normal * SURFACE_EPSILON;
                     let reflected_hit = trace(reflect_origin, reflected_dir);
@@ -3691,9 +3785,6 @@ fn shade_hit(ro: vec3<f32>, dir: vec3<f32>, hit_in: Hit) -> FsOut {
                             max(sphere.albedo_emission.b, 1.0e-3),
                         );
                     glass_color *= tint;
-                    // The body holds its green even where the chord is short
-                    // (the thin edge or a strongly refracted lobe).
-                    glass_color = mix(glass_color, vec3<f32>(0.03, 0.38, 0.10), 0.93);
                     let glass_rim = pow(1.0 - clamp(dot(hit.n, -dir), 0.0, 1.0), 2.5);
                     glass_color = mix(
                         glass_color,
@@ -4357,6 +4448,7 @@ fn fs_base(@builtin(position) frag: vec4<f32>) -> FsOut {
             }
             normal = rough_normal(p_entry, sphere.absorption.w, normal, 1.0);
             let ior = max(sphere.medium.y, 1.0);
+            let dispersion = max(sphere.surface_axis.w, 0.0);
             let inside = refract_dir(dir, normal, 1.0 / ior);
             if (dot(inside, inside) > 0.5) {
                 var inside_p = p_entry + inside * GLASS_EPSILON;
@@ -4365,6 +4457,7 @@ fn fs_base(@builtin(position) frag: vec4<f32>) -> FsOut {
                 var reached_air = false;
                 var exit_p = inside_p;
                 var exit_dir = inside_dir;
+                var exit_normal_out = normal;
                 for (var bounce = 0u; bounce < MAX_GLASS_BOUNCES; bounce = bounce + 1u) {
                     let t_exit = sphere_exit(inside_p, inside_dir, sphere);
                     if (t_exit <= 0.0) {
@@ -4380,6 +4473,7 @@ fn fs_base(@builtin(position) frag: vec4<f32>) -> FsOut {
                     if (dot(outside, outside) > 0.5) {
                         exit_p = p_exit;
                         exit_dir = outside;
+                        exit_normal_out = exit_normal;
                         reached_air = true;
                         break;
                     }
@@ -4404,6 +4498,14 @@ fn fs_base(@builtin(position) frag: vec4<f32>) -> FsOut {
                         let fog = atmosphere(out_origin, exit_dir, out_hit.t, SCATTER_SECONDARY_STEPS);
                         transmitted = surface_linear(out_hit, exit_dir) * fog.transmittance + fog.color;
                     }
+                    transmitted = disperse_transmit(
+                        inside,
+                        exit_p,
+                        exit_normal_out,
+                        ior,
+                        dispersion,
+                        transmitted,
+                    );
                     let reflected_dir = clifford_reflect(dir, normal);
                     let reflect_origin = p_entry + normal * SURFACE_EPSILON;
                     let reflected_hit = trace(reflect_origin, reflected_dir);
@@ -4423,9 +4525,6 @@ fn fs_base(@builtin(position) frag: vec4<f32>) -> FsOut {
                             max(sphere.albedo_emission.b, 1.0e-3),
                         );
                     glass_color *= tint;
-                    // The body holds its green even where the chord is short
-                    // (the thin edge or a strongly refracted lobe).
-                    glass_color = mix(glass_color, vec3<f32>(0.03, 0.38, 0.10), 0.93);
                     let glass_rim = pow(1.0 - clamp(dot(hit.n, -dir), 0.0, 1.0), 2.5);
                     glass_color = mix(
                         glass_color,

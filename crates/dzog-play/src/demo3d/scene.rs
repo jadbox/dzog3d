@@ -245,7 +245,9 @@ fn cloth_material() -> MaterialSection {
             kind: MaterialForm::WEAVE,
             depth: 0.45,
             scale: 48.0,
-            anisotropy: 0.0,
+            // A woven cloth's strand tangent is anisotropic; the shader uses
+            // it as the sheen weight, not a cloth type.
+            anisotropy: 0.65,
         },
         two_sided: true,
         back_albedo: [0.33, 0.36, 0.39],
@@ -1253,6 +1255,12 @@ impl Scene {
     /// The wood is a matter section with the same damage record as the cloth.
     pub fn wood(&self) -> &Shell {
         &self.wood
+    }
+
+    /// The cloth's one material record, mutable for a measured A/B. The
+    /// renderer never learns the word cloth.
+    pub fn set_cloth_anisotropy(&mut self, value: f32) {
+        self.cloth_mut().material.form.anisotropy = value;
     }
 
     pub fn cloth(&self) -> &Shell {

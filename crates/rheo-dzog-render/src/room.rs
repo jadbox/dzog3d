@@ -2647,7 +2647,7 @@ pub const EMISSIVE_LIGHT_FLOOR: f32 = 0.10;
 pub const EMISSIVE_LIGHT_GAIN: f32 = 12.0;
 
 /// One material record and the resident pool that shares its packing.
-pub const MATERIAL_SLOT_BYTES: usize = 96;
+pub const MATERIAL_SLOT_BYTES: usize = 112;
 pub const MATERIAL_SLOTS: usize = 256;
 
 /// One material's slot record. The same packing feeds the storage pool for
@@ -2686,6 +2686,7 @@ pub fn material_record_bytes(
     for (axis, value) in material.form.iter().enumerate() {
         bytes[80 + axis * 4..80 + axis * 4 + 4].copy_from_slice(&value.to_le_bytes());
     }
+    bytes[96..100].copy_from_slice(&material.dispersion.to_le_bytes());
     bytes
 }
 
@@ -10032,7 +10033,7 @@ impl RoomRenderer {
             );
             write_vec4(
                 &mut sphere_bytes[offset + 80..offset + 96],
-                [axis[0], axis[1], axis[2], 0.0],
+                [axis[0], axis[1], axis[2], sphere.material.dispersion],
             );
         }
         queue.write_buffer(&self.spheres, 0, &sphere_bytes);
@@ -13393,17 +13394,21 @@ mod tests {
                 scale: 6.0,
                 anisotropy: 0.8,
             },
+            dispersion: 0.05,
             ..Default::default()
         };
         let packed = crate::level::SyntheticMaterial::from_section(&section);
         assert_eq!(packed.form, [1.0, 0.6, 6.0, 0.8]);
+        assert_eq!(packed.dispersion, 0.05);
         let bytes = material_record_bytes(&packed);
-        assert_eq!(bytes.len(), 96);
+        assert_eq!(bytes.len(), 112);
         for (axis, expected) in packed.form.iter().enumerate() {
             let offset = 80 + axis * 4;
             let value = f32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap());
             assert_eq!(value, *expected);
         }
+        let dispersion = f32::from_le_bytes(bytes[96..100].try_into().unwrap());
+        assert_eq!(dispersion, 0.05);
     }
 
     #[test]
@@ -14190,6 +14195,7 @@ mod gi_tests {
             two_sided: true,
             back_albedo: [0.05, 0.1, 0.9],
             form: [0.0; 4],
+            dispersion: 0.0,
         }];
         let dims = [3, 3, 3];
         let mut support = vec![1u8; 27];

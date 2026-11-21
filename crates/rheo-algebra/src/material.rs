@@ -113,6 +113,9 @@ pub struct MaterialSection {
     pub transmission: f32,
     /// Dielectric index of refraction. Metal F0 uses `albedo`.
     pub ior: f32,
+    /// Spectral spread of the dielectric IOR (red to blue). Zero is a neutral
+    /// glass; the same boundary law is sampled at three wavelengths.
+    pub dispersion: f32,
     /// 0 = dielectric, 1 = metal.
     pub metallic: f32,
     /// 0 = mirror, 1 = dull.
@@ -161,6 +164,7 @@ impl Default for MaterialSection {
             emission: 0.0,
             transmission: 0.0,
             ior: 1.5,
+            dispersion: 0.0,
             metallic: 0.0,
             roughness: 0.5,
             absorption: [0.0; 3],

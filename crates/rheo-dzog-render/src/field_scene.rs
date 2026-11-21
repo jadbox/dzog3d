@@ -1531,6 +1531,7 @@ mod tests {
             two_sided: true,
             back_albedo: [0.5; 3],
             form: [0.0; 4],
+            dispersion: 0.0,
         };
         // One table: the cloth's two materials (intact + debris).
         frame.materials.push(debris_material);
@@ -1960,6 +1961,7 @@ mod tests {
                 two_sided: false,
                 back_albedo: [0.0; 3],
                 form: [0.0; 4],
+                dispersion: 0.0,
             })
             .collect();
         frame.set_materials(materials);

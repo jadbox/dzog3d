@@ -132,6 +132,8 @@ pub struct SyntheticMaterial {
     pub back_albedo: [f32; 3],
     /// Analytic micro-form: kind, depth, scale, anisotropy.
     pub form: [f32; 4],
+    /// Spectral spread of the dielectric IOR.
+    pub dispersion: f32,
 }
 
 impl SyntheticMaterial {
@@ -153,6 +155,7 @@ impl SyntheticMaterial {
             two_sided: section.two_sided,
             back_albedo: section.back_albedo,
             form: section.form.packed(),
+            dispersion: section.dispersion,
         }
     }
 }

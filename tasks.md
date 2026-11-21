@@ -639,10 +639,20 @@ beat the simpler implementation on a measured metric.
    recorded, not silently passed. Order: **V4/V5** as one material-form A/B on
    demo3d and Q2 → **V8** (residual wear); V9 was attempted and falsified. See
    `docs/brainstorming/2026-11-21-carmack-hiley-gate-and-next-fold.md`.
-   V4 cloth presence — **partial**: weave/tear/two-sided landed; anisotropic
-   sheen and frayed edge not separately measured. V5 glass — **partial**:
-   caustic 718 px and no blocky facets; glass dispersion is only in the prism
-   chart, not the product glass. V6 fire as a volume — **landed**: `--living`,
+   V4 cloth presence — **landed**: the form's `anisotropy` drives a
+   Kajiya–Kay strand lobe on the weave tangent, no cloth branch. Same close-up:
+   head-on **0.013** mean luma (1493 px), grazing **0.800** (74,300 px);
+   `out/demo3d_material_cloth_{head,graze}_{off,on}.png`. The tear rim is the
+   shell's own torn triangles plus the rim band; the alt-fire close-up is a
+   ragged multi-flap hole, not a decal. Thread-scale fibre serration is not
+   claimed; the fray is at the mesh/weave scale. V5 glass — **landed**:
+   `MaterialSection.dispersion` packs into the observed material's `extra.x`
+   (112-byte record); the observed glass samples the exit law at three IORs.
+   Neutral-glass A/B: **0.942** mean |ΔR−ΔB|, peak **75**, 93,170 px > 1;
+   p95 **11.38 ms**. The hard-coded green body mix is gone; tint comes from
+   albedo/absorption. Q2 demo1 has no dielectric glass (water only), so the
+   same build is **0 px / MAE 0.0** against its pre-change frame — the
+   observed Q2 projection is unchanged. V6 fire as a volume — **landed**: `--living`,
    scatter, residual fire/water. V7 atmosphere — **landed/partial**:
    outdoor/terrace/horizon, haze/dust/terrain. V8 simple props and wear —
    **open**: beveled props exist; soot/chips/baseboard/worn path missing.
@@ -653,11 +663,13 @@ beat the simpler implementation on a measured metric.
    the gate is weak, but the fold does not beat FXAA. `taa` defaults **off**;
    `--taa` is retained as the falsifier. Zero texture assets;
    fixture parity 0; material/room p95 8.66/8.62 and 7.01 under 15.6 ms.
-   **QA (2026-11-21, V3 + V9 attempt):** fixture **8.20/8.44 ms**, repeat
-   parity **0 px / 0 chroma**, base **0 px** in **6.4 s** (leave/return stream
-   open, 373885/245850); `--display` **4/4**; breakout **7.78 ms**, score
-   **1/49**; tests **293 + 189**. Checkpoint `out/342`.
-   V2.6 is **not met** until V4 sheen, V5 dispersion, and V8 land.
+   **QA (2026-11-21, V4/V5 + cannon):** fixture **8.41/8.53 ms**, repeat
+   parity **0 px / 0 chroma**, base **0 px** (leave/return stream open,
+   368390/240814); Q2 demo1 **0 px / MAE 0.0** against the pre-change frame;
+   `--material` p95 **11.38 ms**; `--cannon` p95 **16.09–16.61 ms**; breakout
+   **7.50 ms**, score **1/49**; tests **293 + 189**. Checkpoints `out/342`
+   (V3 display) and `out/343` (V4/V5 + destruction).
+   V2.6 is **not met** until V8 lands.
    **Requires:** analytic brick chamfer/mortar, tile grout, wood grain, cloth
    weave/sheen, contact bevel/AO from the plane set; material form descriptors as
    data, not per-material shader branches; no bitmap and no duplicate relief on
@@ -700,6 +712,13 @@ beat the simpler implementation on a measured metric.
    spheres; combined with the residual fire and the 4 water charts, the
    production renderer is `out/340`. The earlier page-level removal remains
    `out/338` as the historical coarse form.
+   **Alt-fire destruction (2026-11-21):** `--cannon` sends the heavy ball
+   through the cloth into the brick behind it: cloth **106** failed links,
+   brick **23** failed cells, **6** hole faces (`out/demo3d_cannon_close.png`).
+   `--cannon-brick` at the fixture bay (x=-6): **23** failed, **4** fragments,
+   **6** hole faces; `out/demo3d_cannon_brick.png` is a ragged hole with the
+   lit room beyond, `..._wide.png` the wall context. p95 **16.09–16.61 ms** at
+   1280×720 (marginal under 16.7; watch under load). No material-name branch.
    **Bound vs agentive (design, 2026-11-21):** a wall torch is an emission
    residual bound to a fixed support with a steady or periodic transition; an
    enemy is a process whose support moves and whose transitions are selected by

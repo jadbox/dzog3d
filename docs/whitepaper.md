@@ -475,9 +475,21 @@ branch. The fixture is re-certified for the form change (stream **98753**).
 The micro-form probe also renders a floor grout/mortar close-up, the intact
 cloth, and a heavy-section tear: the opened weave is the shell's damage state,
 not a decal. The original V1–V9 list is recovered: V1 relief, V2
-edge/contact AO, and V3 display response landed; V8 props/wear and V9
-TAA/supersampling are open; V4 cloth sheen/edge and V5 glass dispersion are
-partial. V2.6 is not met until those land. The material/room p95 and fixture
+edge/contact AO, V3 display response, V4 cloth sheen, and V5 glass dispersion
+landed; V8 props/wear and V9 TAA/supersampling are open. V2.6 is not met until
+V8 lands.
+
+**One material relation (V4/V5).** The form's anisotropy is the strand
+tangent's weight: the same close-up measures **0.013** mean luma change head-on
+and **0.800** at grazing incidence, so the sheen is an incidence relation, not
+a cloth switch. Glass dispersion rides the material's own `dispersion` field:
+the observed record carries it in `extra.x` (112-byte slot), and the exit law
+is sampled at three IORs. A neutral glass measures **0.942** mean |ΔR−ΔB|,
+peak **75**, 93,170 px > 1. The tear rim is the shell's torn triangles and rim
+band, so the fray is at the mesh/weave scale; thread-scale serration is not
+claimed. The alt-fire cannonball fails **106** cloth links and **23** brick
+cells with **6** hole faces, and the brick close-up shows a ragged hole with
+four fragments. The material/room p95 and fixture
 parity remain green.
 
 **One display response (V3).** Transport writes exposed linear radiance into
