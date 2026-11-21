@@ -507,6 +507,15 @@ join. The right-wall stack is now one base plane `x = x1` with a single
 code reads the stack; no `panels.push` was added and the observed count stays
 **219**. Photo 0.2449 -> 0.2446; second image 0.3261 -> 0.3190. This is a
 measured refactor, not a new object system.
+**V2.8 geometry boundary (2026-11-21).** The table now uses the shared plank
+section (pattern 0, `MaterialForm::WOOD` grain, joints, edge wear), not a
+table-only shader. Brick chips are emitted triangle geometry on the outer
+boundary (`chip_boundary`) and the cut rim (`chip_cut`), seeded per 0.12 m and
+0.075 m cell. The fixed-pose table crop moves hf 41.67 -> 44.80 LSB/px; the
+cannon-hole crop moves 19.11 -> 27.52 LSB/px with mean |Δ| 14.57 LSB. The
+silhouette now breaks geometrically. The 1920x1080 bench measures 19.55 ms,
+**p95 22.81 ms**, so the V2.8 15.6 ms gate remains open. No texture and no
+material-name branch.
 The micro-form probe also renders a floor grout/mortar close-up, the intact
 cloth, and a heavy-section tear: the opened weave is the shell's damage state,
 not a decal. The original V1–V9 list is recovered: V1 relief, V2

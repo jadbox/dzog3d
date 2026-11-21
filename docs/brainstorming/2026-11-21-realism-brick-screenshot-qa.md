@@ -169,3 +169,19 @@ refactor, not a realism item.
 The first experiment should produce a current/candidate pair at the same pose
 and a delta metric before any of it lands in the product. Checkpoints
 `out/346+`.
+
+
+## V2.8 implementation update (2026-11-21)
+
+- **Table wood:** the tabletop now uses the shared eight-board plank section
+  with `MaterialForm::WOOD` grain, joints, and edge wear; the leg uses the same
+  form in a darker plain section. Fixed-pose table crop: hf **41.67 -> 44.80
+  LSB/px**, std **0.207 -> 0.191**. It reads as boards at 0.5 m, not slate.
+- **Brick silhouette:** seeded geometry chips are emitted on the outer
+  boundary (`chip_boundary`, 0.12 m cells) and on the cut rim (`chip_cut`,
+  0.075 m cells). The cannon-hole crop: hf **19.11 -> 27.52 LSB/px**, std
+  **0.134 -> 0.169**, mean |Δ| **14.57 LSB**. The outline breaks; this is not a
+  material-form normal.
+- **Performance:** `demo3d --bench` 1920×1080 streamed 19.55 ms/frame,
+  **p95 22.81 ms**, so the 15.6 ms V2.8 gate remains open.
+- **Cold test:** measured with a fresh GL shader cache; see `tasks.md`.

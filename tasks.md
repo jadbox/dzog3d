@@ -123,25 +123,35 @@ checkpoints in `out/`.
    (DZOG-R1) only if a rotated-surface fixture fails; the cold-JIT budget comes
    first.
 
-3. **V2.8 — Realism follow-ups — open.**
-   **Requires:** (a) a clean table-wood material — the table pose reads a plain
-   dark slate slab; extend the shared per-board shade, grain, joint cavity, and
-   wear relations to boards; (b) true silhouette chips via brick-section
-   geometry — a seeded chip field on the brick section, not a material-form
-   normal, so the outline breaks at grazing incidence.
-   **Gate:** fixed-pose A/B through `--realism` with an objective
-   edge/contrast/noise metric plus human review; chips change the silhouette;
-   wood reads as boards at 0.5 m; p95 ≤15.6 ms; zero texture assets; no
-   material-name branch.
-   **Evidence:** brick high-pass std **2.85 LSB**, mortar outer **13.2 LSB/px**,
-   floor grout **6.4 LSB/px**. The brick and floor silhouettes are still straight
-   shell edges; the cannon hole is the only real break.
+3. **V2.8 — Realism follow-ups — materials/chips landed; p95 open.**
+   **Table wood (landed 2026-11-21):** the table uses the shared plank section:
+   pattern 0 (eight boards), `MaterialForm::WOOD` grain, joints, edge wear,
+   warm albedo. The leg uses the same wood form in a darker plain section. No
+   table-only shader, no texture.
+   **Brick chips (landed 2026-11-21):** seeded geometry chips are emitted on
+   both the outer brick outline and the cut rim (`chip_boundary`, `chip_cut`),
+   not a material-form normal. The cannon hole silhouette breaks visibly.
+   **Measured fixed-pose A/B (`--realism`, 1280×720):**
+   table crop hf **41.67 → 44.80 LSB/px**, std **0.207 → 0.191**;
+   hole crop hf **19.11 → 27.52 LSB/px**, std **0.134 → 0.169**, mean |Δ|
+   **14.57 LSB**. Tests `v28_tests` **2/2**.
+   **Performance:** `demo3d --bench` 1920×1080 streamed **19.55 ms/frame,
+   p95 22.81 ms**, above the **15.6 ms** gate. Pass breakdown at 1080p
+   (`--cloth`): room 17.55 ms, section 1.14 ms; **no shadows 13.65 ms** (the
+   dominant pass, saves 3.9 ms), without fog 16.74, without charts 16.74,
+   4 lights 16.86, base 16.46, one bounce 17.05. The V2.8 performance gate is
+   **open**, not a pass.
+   **Surface hf re-check (generator, unchanged):** gray 13.0/19.1, red+cage
+   61.1/126.3, floor 35.9/45.2, ceiling 36.2/111.3. V2.8 is a demo3d scene
+   change, so it does not close the generator surface gap.
 
 4. **Test budget — cold render suite vs the 5-minute gate — open.**
-   **Added load (2026-11-21):** the surface forms raised the generator's cold
-   shader JIT to roughly **10 min** on this stack; the pipeline cache is warm
-   afterward. Measure the current cold test suite before adding any material
-   layout field.
+   **Measured 2026-11-21:** the shadow test with a fresh GL cache
+   (`__GL_SHADER_DISK_CACHE_PATH`) takes **501.82 s**; wall-clock **506 s**.
+   The 300 s gate fails by **206 s**. The cost is the full pipeline set compiled
+   by `shadow_slot_tests::two_shadow_lights_write_distinct_visibility_slots`.
+   The surface forms raised the generator's cold JIT to roughly **10 min**;
+   the pipeline cache is warm afterward.
    **Requires:** the cold render suite is **388 s**, dominated by
    `shadow_slot_tests::two_shadow_lights_write_distinct_visibility_slots`
    constructing a `RoomRenderer` and compiling the pipelines through the NVIDIA

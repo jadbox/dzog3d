@@ -58,6 +58,9 @@ struct MatterFrame {
     push: [f32; 3],
     /// Handedness of the second UV axis (ceiling maps local +y to world -z).
     v_sign: f32,
+    /// Seeded geometric bites on the section outline; zero disables them.
+    chip_depth: f32,
+    chip_seed: u32,
 }
 
 const WOOD_FRAME: MatterFrame = MatterFrame {
@@ -68,6 +71,8 @@ const WOOD_FRAME: MatterFrame = MatterFrame {
     plane: WOOD_MIN[2],
     push: [0.0, 0.0, 0.6],
     v_sign: 1.0,
+    chip_depth: 0.0,
+    chip_seed: 0,
 };
 
 /// The back brick wall, the same slab policy as the wood and ceiling. The
@@ -84,6 +89,8 @@ const CEIL_FRAME: MatterFrame = MatterFrame {
     plane: CEIL_MIN[1],
     push: [0.0, 0.6, 0.0],
     v_sign: -1.0,
+    chip_depth: 0.0,
+    chip_seed: 0,
 };
 
 const BRICK_FRAME: MatterFrame = MatterFrame {
@@ -94,6 +101,8 @@ const BRICK_FRAME: MatterFrame = MatterFrame {
     plane: BRICK_MIN[2],
     push: [0.0, 0.0, 0.6],
     v_sign: 1.0,
+    chip_depth: 0.045,
+    chip_seed: 0x51A7_2026,
 };
 pub const ARROW_SPEED: f32 = 26.0;
 /// The heavy alt-fire section: more coherent mass, lower speed.
@@ -154,7 +163,13 @@ impl Pyramid {
         let color = [0.20, 0.21, 0.23];
         let mut edges = Vec::with_capacity(8);
         for index in 0..4 {
-            edges.push(Capsule::new(base[index], base[(index + 1) % 4], 0.03, color, 0.0));
+            edges.push(Capsule::new(
+                base[index],
+                base[(index + 1) % 4],
+                0.03,
+                color,
+                0.0,
+            ));
             edges.push(Capsule::new(base[index], apex, 0.03, color, 0.0));
         }
         edges
@@ -443,20 +458,80 @@ impl Scene {
         let mut posts: Vec<Capsule> = Vec::with_capacity(lamps.len() * 3 + candles.len() * 2 + 4);
         for lamp in &lamps {
             let [x, z] = lamp.post;
-            posts.push(Capsule::new([x, 0.0, z], [x, 0.12, z], 0.24, [0.08, 0.075, 0.07], 0.0));
-            posts.push(Capsule::new([x, 0.12, z], [x, 2.58, z], 0.055, [0.10, 0.095, 0.09], 0.0));
-            posts.push(Capsule::new([x, 2.58, z], [x, 2.72, z], 0.10, [0.22, 0.18, 0.12], 0.0));
+            posts.push(Capsule::new(
+                [x, 0.0, z],
+                [x, 0.12, z],
+                0.24,
+                [0.08, 0.075, 0.07],
+                0.0,
+            ));
+            posts.push(Capsule::new(
+                [x, 0.12, z],
+                [x, 2.58, z],
+                0.055,
+                [0.10, 0.095, 0.09],
+                0.0,
+            ));
+            posts.push(Capsule::new(
+                [x, 2.58, z],
+                [x, 2.72, z],
+                0.10,
+                [0.22, 0.18, 0.12],
+                0.0,
+            ));
         }
         for candle in &candles {
             let [x, z] = candle.post;
-            posts.push(Capsule::new([x, 0.0, z], [x, 0.10, z], 0.12, [0.12, 0.10, 0.08], 0.0));
-            posts.push(Capsule::new([x, 0.10, z], [x, 0.34, z], 0.035, [0.22, 0.18, 0.12], 0.0));
+            posts.push(Capsule::new(
+                [x, 0.0, z],
+                [x, 0.10, z],
+                0.12,
+                [0.12, 0.10, 0.08],
+                0.0,
+            ));
+            posts.push(Capsule::new(
+                [x, 0.10, z],
+                [x, 0.34, z],
+                0.035,
+                [0.22, 0.18, 0.12],
+                0.0,
+            ));
         }
-        posts.push(Capsule::new([SPHERE_CENTER[0], 0.0, SPHERE_CENTER[2]], [SPHERE_CENTER[0], 1.6, SPHERE_CENTER[2]], 0.09, [0.16, 0.14, 0.12], 0.0));
-        posts.push(Capsule::new([-2.6, 0.0, 14.0], [-2.6, 0.12, 14.0], 0.24, [0.10, 0.10, 0.11], 0.0));
-        posts.push(Capsule::new([-2.6, 0.12, 14.0], [-2.6, 1.30, 14.0], 0.06, [0.18, 0.19, 0.21], 0.0));
-        posts.push(Capsule::new([0.0, 0.0, 12.8], [0.0, 0.12, 12.8], 0.20, [0.10, 0.10, 0.11], 0.0));
-        posts.push(Capsule::new([0.0, 0.12, 12.8], [0.0, 1.50, 12.8], 0.055, [0.18, 0.19, 0.21], 0.0));
+        posts.push(Capsule::new(
+            [SPHERE_CENTER[0], 0.0, SPHERE_CENTER[2]],
+            [SPHERE_CENTER[0], 1.6, SPHERE_CENTER[2]],
+            0.09,
+            [0.16, 0.14, 0.12],
+            0.0,
+        ));
+        posts.push(Capsule::new(
+            [-2.6, 0.0, 14.0],
+            [-2.6, 0.12, 14.0],
+            0.24,
+            [0.10, 0.10, 0.11],
+            0.0,
+        ));
+        posts.push(Capsule::new(
+            [-2.6, 0.12, 14.0],
+            [-2.6, 1.30, 14.0],
+            0.06,
+            [0.18, 0.19, 0.21],
+            0.0,
+        ));
+        posts.push(Capsule::new(
+            [0.0, 0.0, 12.8],
+            [0.0, 0.12, 12.8],
+            0.20,
+            [0.10, 0.10, 0.11],
+            0.0,
+        ));
+        posts.push(Capsule::new(
+            [0.0, 0.12, 12.8],
+            [0.0, 1.50, 12.8],
+            0.055,
+            [0.18, 0.19, 0.21],
+            0.0,
+        ));
         let pyramid = Pyramid {
             center: [2.2, 1.25, 15.8],
             base_radius: 0.36,
@@ -464,9 +539,27 @@ impl Scene {
             phase: 0.0,
         };
         let pyramid_edges = pyramid.edges();
-        posts.push(Capsule::new([2.2, 0.0, 15.8], [2.2, 0.12, 15.8], 0.16, [0.10, 0.10, 0.11], 0.0));
-        posts.push(Capsule::new([2.2, 0.12, 15.8], [2.2, 1.25, 15.8], 0.045, [0.18, 0.19, 0.21], 0.0));
-        posts.push(Capsule::new([0.0, 4.77, 11.5], [0.0, 4.97, 11.5], 0.12, [0.08, 0.08, 0.09], 0.0));
+        posts.push(Capsule::new(
+            [2.2, 0.0, 15.8],
+            [2.2, 0.12, 15.8],
+            0.16,
+            [0.10, 0.10, 0.11],
+            0.0,
+        ));
+        posts.push(Capsule::new(
+            [2.2, 0.12, 15.8],
+            [2.2, 1.25, 15.8],
+            0.045,
+            [0.18, 0.19, 0.21],
+            0.0,
+        ));
+        posts.push(Capsule::new(
+            [0.0, 4.77, 11.5],
+            [0.0, 4.97, 11.5],
+            0.12,
+            [0.08, 0.08, 0.09],
+            0.0,
+        ));
         let spot_target = [2.2, 1.5, 15.8];
         let spot_offset: [f32; 3] = [
             spot_target[0] - 0.0,
@@ -690,12 +783,10 @@ impl Scene {
         // The base support is a projection of the one HolonComplex. The shell
         // triangles and the floor are stamped into the complex; the support
         // bytes are not a second geometry cache.
-        let mut complex =
-            HolonComplex::new(HolonSupport::new(physics_dims, ROOM_MIN, 0.2)?);
+        let mut complex = HolonComplex::new(HolonSupport::new(physics_dims, ROOM_MIN, 0.2)?);
         complex.stamp_shell(&wood, 0, Origin::Observed)?;
         complex.stamp_shell(&brick, 0, Origin::Observed)?;
-        let floor_plane =
-            HolonPlane::new([0.0, 1.0, 0.0], 0.0, 1.0, 0.0).ok_or("floor plane")?;
+        let floor_plane = HolonPlane::new([0.0, 1.0, 0.0], 0.0, 1.0, 0.0).ok_or("floor plane")?;
         let floor_region = HolonRegion::from_planes(&[floor_plane], 0, Origin::Observed)?;
         for z in 0..physics_dims[2] {
             for x in 0..physics_dims[0] {
@@ -871,16 +962,8 @@ impl Scene {
                 let fall = self.brick_falls.remove(index);
                 self.settled_brick.push(SettledSpan {
                     key: fall.key,
-                    min: [
-                        fall.min[0],
-                        fall.min[1] + fall.offset[1],
-                        fall.min[2],
-                    ],
-                    max: [
-                        fall.max[0],
-                        fall.max[1] + fall.offset[1],
-                        fall.max[2],
-                    ],
+                    min: [fall.min[0], fall.min[1] + fall.offset[1], fall.min[2]],
+                    max: [fall.max[0], fall.max[1] + fall.offset[1], fall.max[2]],
                 });
                 promoted += 1;
             } else {
@@ -1066,8 +1149,7 @@ impl Scene {
             let mut center = [0.0f32; 3];
             for &index in component {
                 for axis in 0..3 {
-                    center[axis] +=
-                        shell.positions[index][axis] / component.len().max(1) as f32;
+                    center[axis] += shell.positions[index][axis] / component.len().max(1) as f32;
                 }
             }
             falls.push(ComponentFall {
@@ -1217,10 +1299,16 @@ impl Scene {
         if self.brick_material == usize::MAX || !self.brick_is_boundary() {
             return 0;
         }
-        self.matter_mesh(&self.brick, self.brick_material, &BRICK_FRAME, &self.brick_falls, &self.promoted_brick())
-            .iter()
-            .map(|piece| piece.triangles.len())
-            .sum()
+        self.matter_mesh(
+            &self.brick,
+            self.brick_material,
+            &BRICK_FRAME,
+            &self.brick_falls,
+            &self.promoted_brick(),
+        )
+        .iter()
+        .map(|piece| piece.triangles.len())
+        .sum()
     }
 
     /// Triangles the ceiling contributes to the one dynamic section.
@@ -1620,7 +1708,13 @@ impl Scene {
                 if flying.speed < 2.0 {
                     if flying.heavy {
                         let radius = self.projectile_at(true).cross_section;
-                        self.arrows.push(Capsule::new(position, position, radius, [0.32, 0.30, 0.27], 0.0));
+                        self.arrows.push(Capsule::new(
+                            position,
+                            position,
+                            radius,
+                            [0.32, 0.30, 0.27],
+                            0.0,
+                        ));
                     } else {
                         self.push_arrow_at(position, flying.direction);
                     }
@@ -1733,7 +1827,13 @@ impl Scene {
             } else {
                 if heavy {
                     let radius = self.projectile_at(true).cross_section;
-                    self.arrows.push(Capsule::new(position, position, radius, [0.32, 0.30, 0.27], 0.0));
+                    self.arrows.push(Capsule::new(
+                        position,
+                        position,
+                        radius,
+                        [0.32, 0.30, 0.27],
+                        0.0,
+                    ));
                 } else {
                     self.push_arrow_at(position, flying.direction);
                 }
@@ -1811,9 +1911,17 @@ impl Scene {
             back[1] + unit[1] * 0.16,
             back[2] + unit[2] * 0.16,
         ];
-        self.arrows.push(Capsule::new(back, tip, 0.035, [0.82, 0.68, 0.42], 0.0));
-        self.arrows.push(Capsule::new(head_start, tip, 0.09, [0.03, 0.03, 0.03], 0.0));
-        self.arrows.push(Capsule::new(fletch_back, fletch_tip, 0.08, [0.85, 0.12, 0.08], 0.0));
+        self.arrows
+            .push(Capsule::new(back, tip, 0.035, [0.82, 0.68, 0.42], 0.0));
+        self.arrows
+            .push(Capsule::new(head_start, tip, 0.09, [0.03, 0.03, 0.03], 0.0));
+        self.arrows.push(Capsule::new(
+            fletch_back,
+            fletch_tip,
+            0.08,
+            [0.85, 0.12, 0.08],
+            0.0,
+        ));
         self.stuck_arrows += 1;
     }
 
@@ -1905,22 +2013,17 @@ impl Scene {
             // The cloth, wood, ceiling, brick, and water join the same
             // synthetic table. Each is one packed projection of its section's
             // material, not a separately authored record.
-            self.cloth_material = complex.push_synthetic_material(
-                SyntheticMaterial::from_section(&self.cloth().material),
-            );
-            self.wood_material = complex.push_synthetic_material(
-                SyntheticMaterial::from_section(&self.wood.material),
-            );
-            self.ceiling_material = complex.push_synthetic_material(
-                SyntheticMaterial::from_section(&self.ceiling.material),
-            );
-            self.brick_material = complex.push_synthetic_material(
-                SyntheticMaterial::from_section(&self.brick.material),
-            );
+            self.cloth_material = complex
+                .push_synthetic_material(SyntheticMaterial::from_section(&self.cloth().material));
+            self.wood_material = complex
+                .push_synthetic_material(SyntheticMaterial::from_section(&self.wood.material));
+            self.ceiling_material = complex
+                .push_synthetic_material(SyntheticMaterial::from_section(&self.ceiling.material));
+            self.brick_material = complex
+                .push_synthetic_material(SyntheticMaterial::from_section(&self.brick.material));
             if let Some(water) = &mut self.water {
-                water.material = complex.push_synthetic_material(
-                    SyntheticMaterial::from_section(&water.fall.material),
-                );
+                water.material = complex
+                    .push_synthetic_material(SyntheticMaterial::from_section(&water.fall.material));
             }
             self.complex = Some(complex);
         }
@@ -1941,7 +2044,13 @@ impl Scene {
         let brick_mesh = if self.brick_material == usize::MAX || !self.brick_is_boundary() {
             Vec::new()
         } else {
-            self.matter_mesh(&self.brick, self.brick_material, &BRICK_FRAME, &self.brick_falls, &self.promoted_brick())
+            self.matter_mesh(
+                &self.brick,
+                self.brick_material,
+                &BRICK_FRAME,
+                &self.brick_falls,
+                &self.promoted_brick(),
+            )
         };
         let mut water_pieces = Vec::new();
         if let Some(water) = &self.water {
@@ -2212,7 +2321,13 @@ impl Scene {
     pub fn room_scene(&self) -> RoomScene {
         let mut capsules = self.posts.clone();
         // The pendant bulb hangs from the ceiling on its cord, not in mid-air.
-        capsules.push(Capsule::new([0.0, 5.0, 11.5], [0.0, 4.71, 11.5], 0.012, [0.05, 0.05, 0.05], 0.0));
+        capsules.push(Capsule::new(
+            [0.0, 5.0, 11.5],
+            [0.0, 4.71, 11.5],
+            0.012,
+            [0.05, 0.05, 0.05],
+            0.0,
+        ));
         RoomScene {
             residual: None,
             observed: None,
@@ -2509,7 +2624,13 @@ impl Scene {
                 // The heavy section is a ball, not a shaft: its presentation
                 // radius is the section's own equal-mass sphere.
                 let radius = self.projectile_at(true).cross_section;
-                return Capsule::new(flying.position, flying.position, radius, [0.32, 0.30, 0.27], 0.0);
+                return Capsule::new(
+                    flying.position,
+                    flying.position,
+                    radius,
+                    [0.32, 0.30, 0.27],
+                    0.0,
+                );
             }
             let back = [
                 flying.position[0] - flying.direction[0] * 0.45,
@@ -2632,6 +2753,8 @@ impl WaterSection {
                 plane: WATER_MIN[2],
                 push: [0.0, 0.0, 0.2],
                 v_sign: 1.0,
+                chip_depth: 0.0,
+                chip_seed: 0,
             },
             pool_frame: MatterFrame {
                 uv_axes: [0, 2],
@@ -2641,6 +2764,8 @@ impl WaterSection {
                 plane: 0.12,
                 push: [0.0, 0.2, 0.0],
                 v_sign: 1.0,
+                chip_depth: 0.0,
+                chip_seed: 0,
             },
         }
     }
@@ -2772,6 +2897,39 @@ fn wood_shell() -> Shell {
     )
 }
 
+/// The table is a wood section too: the existing eight-board shade, grain,
+/// joint, and edge-wear relations, not a second table-only shader.
+fn table_wood_section() -> MaterialSection {
+    let mut section = wood_section();
+    section.albedo = [0.46, 0.29, 0.15];
+    section.accent = [0.62, 0.09, 0.05];
+    section.pattern = 0;
+    section.pattern_scale = 0.0;
+    section.form = MaterialForm {
+        kind: MaterialForm::WOOD,
+        depth: 0.70,
+        scale: 5.0,
+        anisotropy: 0.85,
+    };
+    section.two_sided = false;
+    section
+}
+
+fn table_leg_section() -> MaterialSection {
+    let mut section = wood_section();
+    section.albedo = [0.16, 0.10, 0.06];
+    section.pattern = 2;
+    section.pattern_scale = 0.0;
+    section.form = MaterialForm {
+        kind: MaterialForm::WOOD,
+        depth: 0.40,
+        scale: 8.0,
+        anisotropy: 0.80,
+    };
+    section.two_sided = false;
+    section
+}
+
 fn ceiling_section() -> MaterialSection {
     let mut section = wood_section();
     section.albedo = [0.62, 0.60, 0.56];
@@ -2802,6 +2960,99 @@ fn ceiling_shell() -> Shell {
         CEIL_FRAME.uv_extent,
         0.12,
     )
+}
+
+/// A seeded notch on the slab's outer edge, in the wall plane. This changes
+/// the emitted geometry, so the silhouette breaks; it is not a normal-map chip.
+fn chip_boundary(point: [f32; 3], frame: &MatterFrame) -> [f32; 3] {
+    if frame.chip_depth <= 0.0 {
+        return point;
+    }
+    let ua = frame.uv_axes[0];
+    let va = frame.uv_axes[1];
+    let u = point[ua] - frame.uv_origin[ua];
+    let v = point[va] - frame.uv_origin[va];
+    let du = u.min(frame.uv_extent[0] - u);
+    let dv = v.min(frame.uv_extent[1] - v);
+    if du > 0.13 && dv > 0.13 {
+        return point;
+    }
+    // Keep the floor contact: chips belong to the exposed top and side edges.
+    if v < 0.10 {
+        return point;
+    }
+    let (axis, inward) = if du < dv {
+        (
+            ua,
+            if u < frame.uv_extent[0] * 0.5 {
+                1.0
+            } else {
+                -1.0
+            },
+        )
+    } else {
+        (
+            va,
+            if v < frame.uv_extent[1] * 0.5 {
+                1.0
+            } else {
+                -1.0
+            },
+        )
+    };
+    let cell = 0.12f32;
+    let cu = (u / cell).floor() as i32;
+    let cv = (v / cell).floor() as i32;
+    let mut hash = (cu as u32)
+        .wrapping_mul(0x9E37_79B1)
+        .wrapping_add((cv as u32).wrapping_mul(0x85EB_CA77))
+        .wrapping_add(frame.chip_seed);
+    hash ^= hash >> 16;
+    hash = hash.wrapping_mul(0x7FEB_352D);
+    hash ^= hash >> 15;
+    let value = (hash & 0xFFFF) as f32 / 65535.0;
+    if value < 0.42 {
+        return point;
+    }
+    let depth = frame.chip_depth * (0.35 + 0.65 * value);
+    let mut out = point;
+    out[axis] += inward * depth;
+    out
+}
+
+/// A seeded in-plane chip for a cut rim (the cannon hole). Outer-boundary
+/// chips use `chip_boundary`; both alter emitted geometry, not a normal map.
+fn chip_cut(point: [f32; 3], frame: &MatterFrame) -> [f32; 3] {
+    if frame.chip_depth <= 0.0 {
+        return point;
+    }
+    let ua = frame.uv_axes[0];
+    let va = frame.uv_axes[1];
+    let u = point[ua] - frame.uv_origin[ua];
+    let v = point[va] - frame.uv_origin[va];
+    let cell = 0.075f32;
+    let cu = (u / cell).floor() as i32;
+    let cv = (v / cell).floor() as i32;
+    let mut hash = (cu as u32)
+        .wrapping_mul(0x9E37_79B1)
+        .wrapping_add((cv as u32).wrapping_mul(0x85EB_CA77))
+        .wrapping_add(frame.chip_seed.rotate_left(9));
+    hash ^= hash >> 16;
+    hash = hash.wrapping_mul(0x7FEB_352D);
+    hash ^= hash >> 15;
+    let value = (hash & 0xFFFF) as f32 / 65535.0;
+    if value < 0.55 {
+        return point;
+    }
+    let depth = frame.chip_depth * 0.55 * (0.25 + 0.75 * value);
+    let mut out = point;
+    out[ua] += if value > 0.78 { depth } else { -depth };
+    out[va] += if value < 0.67 {
+        depth * 0.6
+    } else {
+        -depth * 0.6
+    };
+    out
 }
 
 impl Scene {
@@ -2859,7 +3110,10 @@ impl Scene {
                 }
                 let mut triangles = triangles;
                 if let Some(rim) = rims.remove(&key) {
-                    triangles.extend(rim);
+                    triangles.extend(
+                        rim.into_iter()
+                            .map(|triangle| triangle.map(|point| chip_cut(point, frame))),
+                    );
                 }
                 if triangles.is_empty() {
                     return None;
@@ -2872,23 +3126,14 @@ impl Scene {
                 let mut emitted = Vec::with_capacity(triangles.len());
                 for raw in triangles {
                     let corner_form = raw.map(form_for);
-                    let p = [
+                    let p = raw.map(|point| {
+                        let chipped = chip_boundary(point, frame);
                         [
-                            raw[0][0] + offset[0],
-                            raw[0][1] + offset[1],
-                            raw[0][2] + offset[2],
-                        ],
-                        [
-                            raw[1][0] + offset[0],
-                            raw[1][1] + offset[1],
-                            raw[1][2] + offset[2],
-                        ],
-                        [
-                            raw[2][0] + offset[0],
-                            raw[2][1] + offset[1],
-                            raw[2][2] + offset[2],
-                        ],
-                    ];
+                            chipped[0] + offset[0],
+                            chipped[1] + offset[1],
+                            chipped[2] + offset[2],
+                        ]
+                    });
                     let e1 = [p[1][0] - p[0][0], p[1][1] - p[0][1], p[1][2] - p[0][2]];
                     let e2 = [p[2][0] - p[0][0], p[2][1] - p[0][1], p[2][2] - p[0][2]];
                     let n = [
@@ -2910,7 +3155,11 @@ impl Scene {
                             p[0][0],
                             p[0][1],
                             p[0][2],
-                            if shell.material.transmission > 0.0 { 1.0 } else { 0.0 },
+                            if shell.material.transmission > 0.0 {
+                                1.0
+                            } else {
+                                0.0
+                            },
                         ],
                         p1: [p[1][0], p[1][1], p[1][2], 0.0],
                         p2: [
@@ -2964,7 +3213,13 @@ impl Scene {
             .collect()
     }
     fn wood_mesh(&self, material_index: usize) -> Vec<rheo_dzog_render::field_scene::DynamicPiece> {
-        self.matter_mesh(&self.wood, material_index, &WOOD_FRAME, &self.wood_falls, &[])
+        self.matter_mesh(
+            &self.wood,
+            material_index,
+            &WOOD_FRAME,
+            &self.wood_falls,
+            &[],
+        )
     }
 
     fn ceiling_mesh(
@@ -3010,20 +3265,77 @@ fn panels() -> Vec<Panel> {
         // The cloth target is the SheetField section, not a flat panel: a
         // panel at the same plane would hide the deforming fabric and its
         // holes.
-        Panel::new(WOOD_MIN, WOOD_MAX, PanelKind::Wood, [0.36, 0.21, 0.10], [0.68, 0.08, 0.06], 3.0),
-        Panel::new([-8.0, 0.0, 19.96], [4.8, 5.0, 20.04], PanelKind::Brick, brick, brick, 0.0),
-        Panel::new([4.8, 2.8, 19.96], [7.2, 5.0, 20.04], PanelKind::Brick, brick, brick, 0.0),
-        Panel::new([7.2, 0.0, 19.96], [8.0, 5.0, 20.04], PanelKind::Brick, brick, brick, 0.0),
+        Panel::new(
+            WOOD_MIN,
+            WOOD_MAX,
+            PanelKind::Wood,
+            [0.36, 0.21, 0.10],
+            [0.68, 0.08, 0.06],
+            3.0,
+        ),
+        Panel::new(
+            [-8.0, 0.0, 19.96],
+            [4.8, 5.0, 20.04],
+            PanelKind::Brick,
+            brick,
+            brick,
+            0.0,
+        ),
+        Panel::new(
+            [4.8, 2.8, 19.96],
+            [7.2, 5.0, 20.04],
+            PanelKind::Brick,
+            brick,
+            brick,
+            0.0,
+        ),
+        Panel::new(
+            [7.2, 0.0, 19.96],
+            [8.0, 5.0, 20.04],
+            PanelKind::Brick,
+            brick,
+            brick,
+            0.0,
+        ),
         // The side room's far wall is a different material: a hole or the
         // door shows a darker room, not the same brick at a smaller scale.
         // The outdoor portal at x 5..7, y 0..2.6 is the terrace aperture.
-        Panel::new([-8.0, 0.0, 23.9], [5.0, 5.0, 24.0], PanelKind::Plain, [0.18, 0.16, 0.14], [0.18, 0.16, 0.14], 0.0),
-        Panel::new([5.0, 2.6, 23.9], [7.0, 5.0, 24.0], PanelKind::Plain, [0.18, 0.16, 0.14], [0.18, 0.16, 0.14], 0.0),
-        Panel::new([7.0, 0.0, 23.9], [8.0, 5.0, 24.0], PanelKind::Plain, [0.18, 0.16, 0.14], [0.18, 0.16, 0.14], 0.0),
+        Panel::new(
+            [-8.0, 0.0, 23.9],
+            [5.0, 5.0, 24.0],
+            PanelKind::Plain,
+            [0.18, 0.16, 0.14],
+            [0.18, 0.16, 0.14],
+            0.0,
+        ),
+        Panel::new(
+            [5.0, 2.6, 23.9],
+            [7.0, 5.0, 24.0],
+            PanelKind::Plain,
+            [0.18, 0.16, 0.14],
+            [0.18, 0.16, 0.14],
+            0.0,
+        ),
+        Panel::new(
+            [7.0, 0.0, 23.9],
+            [8.0, 5.0, 24.0],
+            PanelKind::Plain,
+            [0.18, 0.16, 0.14],
+            [0.18, 0.16, 0.14],
+            0.0,
+        ),
         // The glass sphere's focus lands 6 cm above this table top. The
         // receiver is the section's own surface, not a second chart plane.
-        Panel::new([0.0, 1.64, 17.8], [2.6, 1.70, 20.0], PanelKind::Plain, [0.12, 0.11, 0.10], [0.12, 0.11, 0.10], 0.0),
-        Panel::new([1.15, 0.0, 18.7], [1.35, 1.64, 18.95], PanelKind::Plain, [0.10, 0.09, 0.08], [0.10, 0.09, 0.08], 0.0),
+        Panel {
+            min: [0.0, 1.64, 17.8],
+            max: [2.6, 1.70, 20.0],
+            material: table_wood_section(),
+        },
+        Panel {
+            min: [1.15, 0.0, 18.7],
+            max: [1.35, 1.64, 18.95],
+            material: table_leg_section(),
+        },
     ]
 }
 
@@ -3430,5 +3742,62 @@ mod terrain_tests {
         );
         // And it still rises with distance, so the outdoor relief survives.
         assert!(terrain_height_at(2.0, 80.0) > terrain_height_at(2.0, 30.0));
+    }
+}
+
+#[cfg(test)]
+mod v28_tests {
+    use super::*;
+
+    #[test]
+    fn table_is_a_wood_board_section() {
+        let table = panels()
+            .into_iter()
+            .find(|panel| panel.min == [0.0, 1.64, 17.8])
+            .expect("table panel");
+        assert_eq!(table.material.pattern, 0, "table planks");
+        assert_eq!(table.material.form.kind, MaterialForm::WOOD);
+        assert!(table.material.form.depth > 0.5);
+    }
+
+    #[test]
+    fn brick_chips_move_the_outline_but_not_the_floor() {
+        let frame = &BRICK_FRAME;
+        let mut side_moved = 0;
+        for index in 0..40 {
+            let v = 0.2 + index as f32 * 0.11;
+            let p = [BRICK_MIN[0], BRICK_MIN[1] + v, BRICK_MIN[2]];
+            let chipped = chip_boundary(p, frame);
+            assert!(chipped[0] >= p[0] - 1.0e-6, "chip must move inward");
+            if chipped[0] > p[0] + 1.0e-5 {
+                side_moved += 1;
+            }
+        }
+        assert!(side_moved >= 4, "side chips {side_moved}");
+        let mut top_moved = 0;
+        for index in 0..30 {
+            let x = -7.8 + index as f32 * 0.4;
+            let p = [x, BRICK_MAX[1] - 0.03, BRICK_MIN[2]];
+            let chipped = chip_boundary(p, frame);
+            if chipped[1] < p[1] - 1.0e-5 {
+                top_moved += 1;
+            }
+        }
+        assert!(top_moved >= 3, "top chips {top_moved}");
+        let floor = [BRICK_MIN[0], BRICK_MIN[1] + 0.05, BRICK_MIN[2]];
+        assert_eq!(chip_boundary(floor, frame), floor);
+        let a = chip_boundary([BRICK_MIN[0], 2.4, BRICK_MIN[2]], frame);
+        let b = chip_boundary([BRICK_MIN[0], 2.4, BRICK_MIN[2]], frame);
+        assert_eq!(a, b, "chip field is deterministic");
+
+        let mut cut_moved = 0;
+        for index in 0..30 {
+            let p = [-6.0 + index as f32 * 0.12, 1.7, BRICK_MIN[2]];
+            let chipped = chip_cut(p, frame);
+            if chipped != p {
+                cut_moved += 1;
+            }
+        }
+        assert!(cut_moved >= 3, "cut-rim chips {cut_moved}");
     }
 }
