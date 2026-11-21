@@ -534,6 +534,14 @@ checkpoints in `out/`.
    (>0.02) 49.7% vs 60.8%. The fixed-rectangle red gap is **composition/
    dilution**, not cage contrast; more cage geometry would be overfit. A
    region-aware metric is required to judge the row, not another section.
+   **`fs_deferred` split A/B (2026-11-21, rejected).** Distinct
+   `fs_deferred_primary` / `fs_deferred_secondary` entries specialize the
+   primary glass/metal path out. The cold compile still exceeded **2:41**
+   (target ≤28 s) before the 200 s timeout; no image. The cliff is the
+   secondary/full resolve IR, not the duplicated primary entry. Reverted;
+   committed state re-verified at **0.2367 / 19.8-111.0-53.6-78.7**. A
+   dedicated micro-form pass (separate small shader) is required for a fast
+   shader loop; entry-point splitting is not enough.
    **Ceiling fine-sheet A/B (rejected):** a 0.08 m corrugation slab gave
    ceiling hf **53.7** vs **54.2** and total **0.2386** vs **0.2388**; no
    gain, reverted.
