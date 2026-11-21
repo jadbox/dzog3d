@@ -412,11 +412,16 @@ checkpoints in `out/`.
    +0.03/+0.06/+0.09: red 95.4/**98.3**/95.1, total
    0.2378/**0.2384**/0.2391; a trade, not landed. Dark wide bars + bright
    edge: red 86.8; rejected.
-   **Current rows:** walkway **0.2362**, hf **17.6 / 94.7 / 50.9 / 74.5** at
+   **Cage gap sections (landed 2026-11-21).** A **0.032 m** dark enamel gap at
+   0.002–0.006 m in front of the sign face, between the 0.068 m bright bars.
+   Fixed pose: total **0.2362→0.2355**, red **94.7→100.6** (p5 0.218→0.193,
+   |dx| 43.6), gray 17.6, floor 50.9, ceiling **74.5→69.4** (the added dark
+   area lowers the red-wall bounce). The stated gate (red rises, total
+   ≤0.2367) passes; the ceiling trade is recorded.
+   **Current rows:** walkway **0.2355**, hf **17.6 / 100.6 / 50.9 / 69.4** at
    the relief refit pose; product **15.32 ms** at 0.75; full internal
    **22.60 ms**. The ceiling remains open: target **111.3**, the 0.164 m fold
-   gains 9.2 but the page projection merges 0.082 m. GEN-H remains blocked on
-   the home photo.
+   gains 9.2 but the page projection merges 0.082 m.
    **Ceiling fine-sheet A/B (rejected):** a 0.08 m corrugation slab gave
    ceiling hf **53.7** vs **54.2** and total **0.2386** vs **0.2388**; no
    gain, reverted.
@@ -513,40 +518,8 @@ the flat-edge gate (MAE **1.718** vs FXAA **1.419**) and ties real micro-form
 edges (**1.802** / **1.802**). `taa` stays off; `--taa` is the falsifier.
 Revisit only with a 4× reference.
 
-**Order:** generator surface detail → GEN-H home interior → V2.7 watch.
+**Order:** generator surface detail → V2.7 watch.
 V2.8 quality-scale p95 and the cold-test gate are met; full-internal p95 is a
 diagnostic. GEN-C1, C2, and C3 are landed with measured caveats.
 
-## Queued reference — home interior
-
-**GEN-H — Home interior grammar — queued (photo attached 2026-11-21).**
-The new reference is an indoor living room, not a corridor: white painted brick
-fireplace wall, dark wood mantel, black stove, tile hearth, wood floor, large
-patterned rug, brown curtains, a garden window, a fig plant, white wire chairs,
-a wooden console, cat trees, and a sofa. This is a **new generator family**, not
-a corridor seed extension.
-- **GEN-H first pass (2026-11-21):** `home.rs` builds the living room from
-  the visible reference: white plaster and painted brick, dark beams, garden
-  window and brown curtains, painted-brick fireplace with recessed firebox,
-  mantel and TV, patterned rug, sofa, white wire chairs, wood bench, coffee
-  table, cat trees, fig, and floor lamp. Preview `out/home/home.png`;
-  checkpoint **`out/378_home_preview.png`**. **No target score yet:** the
-  inline photo is not exposed to the shell/session store. H0 is still the
-  blocker; save it to `~/Pictures/home_interior.jpg` to fit and score.
-- **H0 — ingest (blocked):** save the attached image to a path under
-  `~/Pictures`, apply EXIF orientation, and add a 16:9 target crop. The source
-  is currently only in the conversation; no filesystem path is available to the
-  shell. Until the path exists, GEN-H cannot be fitted or walked.
-- **H1 — room grammar:** one room shell with fireplace and window apertures;
-  camera/observer and sun from the window; no imported models.
-- **H2 — home materials:** painted brick, wood floorboards, patterned textile
-  rug, curtains, painted plaster; procedural forms, not bitmaps.
-- **H3 — furniture/foliage relations:** wood bench with X-legs, dark coffee
-  table, white wire chairs, cat-tree towers, fig, sofa, fireplace screen, TV
-  and mantel; general section relations, identity stays provenance, not type.
-- **H4 — ceiling/light:** dark beam ceiling, window key light, warm interior
-  bounce; no imported HDRI.
-- **Gate:** fitted metric improves over the neutral room; no bitmap/imported
-  model; walkable/free camera; fixed-pose visual review. Do not start until the
-  current performance/test gates are closed or explicitly reprioritized. The GEN demo gate is complete;
-surface/Clifford depth is now the active generator track.
+The GEN demo gate is complete; surface/Clifford depth is now the active generator track.
