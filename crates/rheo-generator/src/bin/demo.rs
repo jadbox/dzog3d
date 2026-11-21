@@ -98,7 +98,10 @@ fn main() -> Result<(), String> {
             HEIGHT,
             image::imageops::FilterType::Lanczos3,
         );
-        save(out.join("target.png"), &resized)?;
+        // A diagnostic run must not clobber the canonical target crop.
+        if !args.iter().any(|arg| arg == "--regions") {
+            save(out.join("target.png"), &resized)?;
+        }
         (resized.into_raw(), None)
     } else {
         let reference = CorridorSeed::reference();
