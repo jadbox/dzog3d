@@ -475,6 +475,13 @@ deriving the UV tangent basis from screen derivatives. The wood target is one
 board with grain, the cloth crosshatch is visible, and the brick background
 keeps its chamfer/mortar. There is no texture asset and no material-identity
 branch. The fixture is re-certified for the form change (stream **98753**).
+The same record now carries two world-space forms: **`CORRUGATED`** evaluates a
+trapezoidal sheet-metal profile with seam lines, paint scuffs, and a rust accent
+at the base; **`CONCRETE`** evaluates aggregate, broad mottle, stains, sparse
+pits, and a wandering hairline crack. Their frequency is metres, so the shader
+uses a world-space height gradient rather than the UV tangent basis. The
+generator binds them to the container steel and floor; the surface remains
+editable geometry and light, not a baked texture.
 The micro-form probe also renders a floor grout/mortar close-up, the intact
 cloth, and a heavy-section tear: the opened weave is the shell's damage state,
 not a decal. The original V1–V9 list is recovered: V1 relief, V2

@@ -153,6 +153,11 @@ appearance=Observed(region proposal) style+light=Inferred(fit)\n",
         report.push_str(&format!("accept {name} total {total:.4}\n"));
     }
     fs::write(out.join("metrics.txt"), &report).map_err(|error| format!("metrics: {error}"))?;
+    fs::write(
+        out.join("fitted_seed.txt"),
+        format!("{}\n", result.seed.encode()),
+    )
+    .map_err(|error| format!("fitted seed: {error}"))?;
 
     println!(
         "generator initial: rgb {:.4} edge {:.4} chroma {:.4} total {:.4}",

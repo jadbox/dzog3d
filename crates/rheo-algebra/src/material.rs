@@ -69,7 +69,8 @@ impl MaterialDamage {
 /// identity or a game branch.
 #[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct MaterialForm {
-    /// 0 none, 1 wood grain, 2 cloth weave, 3 brick chamfer, 4 tile grout.
+    /// 0 none, 1 wood grain, 2 cloth weave, 3 brick chamfer, 4 tile grout,
+    /// 5 sheet-metal corrugation, 6 troweled concrete.
     pub kind: u32,
     /// Relief weight, 0..1.
     pub depth: f32,
@@ -85,6 +86,10 @@ impl MaterialForm {
     pub const WEAVE: u32 = 2;
     pub const BRICK: u32 = 3;
     pub const TILE: u32 = 4;
+    /// Trapezoidal sheet-metal ribs, paint wear, seams, and base grime.
+    pub const CORRUGATED: u32 = 5;
+    /// Troweled concrete: aggregate, mottle, stains, pits, hairline cracks.
+    pub const CONCRETE: u32 = 6;
 
     pub fn packed(self) -> [f32; 4] {
         [self.kind as f32, self.depth, self.scale, self.anisotropy]

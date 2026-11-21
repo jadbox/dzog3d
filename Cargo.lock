@@ -5578,10 +5578,12 @@ name = "rheo-generator"
 version = "0.2.0"
 dependencies = [
  "image",
+ "libc",
  "pollster",
  "rheo-dzog",
  "rheo-dzog-render",
  "wgpu",
+ "winit",
 ]
 
 [[package]]

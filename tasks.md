@@ -49,26 +49,53 @@ checkpoints in `out/`.
    **Status (2026-11-21): demo gate met.** Command:
    `target/fast/rheo-generator-demo --target
    /home/jdunlap/Pictures/PXL_20261121_134809284.jpg --passes 2`.
-   Initial total **0.2940** -> fitted **0.2530** (**+13.92%**, 17 accepted
-   moves); rgb **0.2020 -> 0.1681**, edge **0.1175 -> 0.1062**, chroma
-   **0.0325 -> 0.0354**. Self-consistency (hidden reference):
-   **0.1794 -> 0.1417** (**+21.01%**, 7 moves) in `out/generator_self/`.
-   Crate tests **6/6**. Images/metrics in `out/generator/`; checkpoint
-   **`out/355_rheo_generator_measured.mp4`** (AV1 Main 1280×720 yuv420p,
-   AAC-LC 44.1 kHz stereo).
-   **Assembly fixed:** the base room shell is opened by a left `Portal`; the
-   corridor is the measured **2.8 × 2.6 m** walkway with camera offset
-   `+0.34 m`; the right wall is a gray corrugated near segment, then the
-   full-height red enamel segment proposed at z **3.90..17.17**; near-bay
-   muntins stripe the sunlight; bloom and mirror metal are off; sky and
-   material bindings are measured from the photo.
-   **Honest gap:** the render remains a procedural family, not a copy. Street
-   depth, window detail, and the red wall's dense caging are coarser than the
-   photograph; the metric certifies the reconstruction, not scene identity.
-   **Follow-ups (not gating):** region-mask material proposal for floor/ceiling,
-   measured FOV, and denser near-field street/window nodes.
+   Initial total **0.2852** -> fitted **0.2492** (**+12.63%**, 17 accepted
+   moves); rgb **0.1944 -> 0.1640**, edge **0.1155 -> 0.1062**, chroma
+   **0.0335 -> 0.0363**. Self-consistency (hidden reference):
+   **0.1710 -> 0.1358** (**+20.60%**, 6 moves) in `out/generator_self/`.
+   Crate tests **7/7**. Images/metrics in `out/generator/`; checkpoint
+   **`out/356_rheo_generator_surfaces.mp4`**; walk still
+   `out/357_rheo_generator_walk.png`.
+   **Surface pass (2026-11-21):** `MaterialForm::{CORRUGATED, CONCRETE}` are
+   world-space height/tone forms (trapezoidal ribs, paint wear, seams, rust,
+   aggregate, stains, pits, hairline cracks); the generator binds them to
+   steel, enamel, floor, road, and the grate. The red wall now carries a dense
+   security cage, and the entrance carries a tactile band and drain. Bloom and
+   mirror metal stay off. Surface hf (target/fitted): gray steel 19.1/14.3,
+   red+cage 126.3/63.5, concrete 45.2/34.3, ceiling 111.3/35.0. The dense-rib
+   pass trades a little total (0.2474 -> 0.2492) for visible cage/ceiling
+   detail; the surface proxy improves.
+   **Walk:** `./demo-gen1.sh [--fit]` fits if needed, writes
+   `out/generator/fitted_seed.txt` (complete seed), and opens
+   `rheo-generator-walk` on the one complex; WASD/mouse/R/Esc. The walker
+   projects once with `observe_scene`, no per-frame re-observe.
+   **Honest gap:** the ceiling and cage remain lower-frequency than the
+   photograph; the render is a lawful family, not a copy. The metric certifies
+   the reconstruction, not scene identity.
 
-2. **V2.8 — Realism follow-ups — open.**
+2. **GEN-C — Clifford surface evidence — open.**
+   **Note:** [`docs/brainstorming/2026-11-21-generator-clifford-realism.md`](./docs/brainstorming/2026-11-21-generator-clifford-realism.md).
+   **Goal:** replace the generator's remaining hand-set surface numbers with
+   measured Clifford relations, without adding a second object system.
+   **C2 (first):** an oriented structure tensor / Clifford Fourier probe in
+   `rheo-algebra` returns scalar energy, bivector orientation, coherence, and
+   peak pitch for each surface mask; bind them to `MaterialForm.scale` and the
+   generator's corrugation pitch. **Gate:** surface hf/orientation error
+   improves on two photographs; fewer hand-set form constants; no shader-layout
+   change.
+   **C1 (second):** PGA line meets recover camera yaw/pitch/fov from the
+   corridor's vanishing geometry; the fixed 70° and independent camera descent
+   shrink. **Gate:** synthetic fov recovered within **2°**; structural edge
+   error falls; second-photo stability.
+   **C3 (measured refactor):** `Plane3`/meet/join expresses the wall layer
+   stack (steel, enamel, ribs, cage, rails) as one normal stack. **Gate:**
+   derived seams, zero coplanar ties, no panel-count increase, visual A/B
+   non-regression.
+   **Deferred:** oriented material record / rotor in the 96-byte shader slot
+   (DZOG-R1) only if a rotated-surface fixture fails; the cold-JIT budget comes
+   first.
+
+3. **V2.8 — Realism follow-ups — open.**
    **Requires:** (a) a clean table-wood material — the table pose reads a plain
    dark slate slab; extend the shared per-board shade, grain, joint cavity, and
    wear relations to boards; (b) true silhouette chips via brick-section
@@ -82,7 +109,11 @@ checkpoints in `out/`.
    floor grout **6.4 LSB/px**. The brick and floor silhouettes are still straight
    shell edges; the cannon hole is the only real break.
 
-3. **Test budget — cold render suite vs the 5-minute gate — open.**
+4. **Test budget — cold render suite vs the 5-minute gate — open.**
+   **Added load (2026-11-21):** the surface forms raised the generator's cold
+   shader JIT to roughly **10 min** on this stack; the pipeline cache is warm
+   afterward. Measure the current cold test suite before adding any material
+   layout field.
    **Requires:** the cold render suite is **388 s**, dominated by
    `shadow_slot_tests::two_shadow_lights_write_distinct_visibility_slots`
    constructing a `RoomRenderer` and compiling the pipelines through the NVIDIA
@@ -91,7 +122,7 @@ checkpoints in `out/`.
    **Gate:** default `cargo test` completes under **300 s** cold with no killed
    suite; warm render suite unchanged; no test logic weakened.
 
-4. **V2.7 — Remaining watch items — no open engine gate.**
+5. **V2.7 — Remaining watch items — no open engine gate.**
    **Watch:** `--cannon` p95 **16.09–16.61 ms** at 1280×720, marginal under
    load. The bound-vs-agentive `EventGroupoid` relation is designed and waits for
    a scene that needs it.
@@ -105,5 +136,6 @@ the flat-edge gate (MAE **1.718** vs FXAA **1.419**) and ties real micro-form
 edges (**1.802** / **1.802**). `taa` stays off; `--taa` is the falsifier.
 Revisit only with a 4× reference.
 
-**Order:** V2.8 wood/chips → test cap → V2.7 watch. GEN demo is complete;
-its listed follow-ups are optional depth, not an open gate.
+**Order:** GEN-C2 spectral form → GEN-C1 vanishing camera → V2.8 wood/chips →
+test cap → GEN-C3 plane stack → V2.7 watch. The GEN demo gate is complete;
+surface/Clifford depth is now the active generator track.

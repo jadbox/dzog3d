@@ -16,6 +16,7 @@ use crate::seed::CorridorSeed;
 const MAX_RIBS: usize = 32;
 const MAX_BAYS: usize = 10;
 const MAX_SIGN_RIBS: usize = 18;
+const MAX_CAGE_BARS: usize = 96;
 
 fn section(albedo: [f32; 3], roughness: f32, metallic: f32, form: MaterialForm) -> MaterialSection {
     MaterialSection {
@@ -29,6 +30,18 @@ fn section(albedo: [f32; 3], roughness: f32, metallic: f32, form: MaterialForm) 
         form,
         ..Default::default()
     }
+}
+
+fn section_with_accent(
+    albedo: [f32; 3],
+    roughness: f32,
+    metallic: f32,
+    form: MaterialForm,
+    accent: [f32; 3],
+) -> MaterialSection {
+    let mut material = section(albedo, roughness, metallic, form);
+    material.accent = accent;
+    material
 }
 
 fn panel(min: [f32; 3], max: [f32; 3], material: MaterialSection) -> Panel {
@@ -47,24 +60,40 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
     let z1 = l;
 
     let concrete = || {
-        section(
+        section_with_accent(
             // Observed neutral concrete, biased slightly cool so the warm sun
             // lands on the photograph's neutral floor.
             [0.33, 0.34, 0.38],
             0.92,
             0.0,
             MaterialForm {
-                kind: MaterialForm::TILE,
-                depth: 0.35,
+                kind: MaterialForm::CONCRETE,
+                depth: 0.55,
                 scale: 1.0,
-                anisotropy: 0.0,
+                anisotropy: 0.45,
             },
+            [0.115, 0.110, 0.105],
         )
     };
-    // Painted container steel: matte, low metallic. A mirror wall is not in
-    // the reference; the photo's metal is weathered and mostly diffuse.
-    let dark_metal = || section([0.135, 0.135, 0.15], 0.62, 0.22, MaterialForm::default());
-    let rib_metal = || section([0.23, 0.23, 0.24], 0.58, 0.18, MaterialForm::default());
+    // One painted-steel relation for every container surface: trapezoidal
+    // ribs, paint wear, seams, and rust at the base. The albedo selects the
+    // paint; the accent is its weathered tone.
+    let steel = |albedo: [f32; 3], roughness: f32, metallic: f32, pitch: f32, wear: f32| {
+        section_with_accent(
+            albedo,
+            roughness,
+            metallic,
+            MaterialForm {
+                kind: MaterialForm::CORRUGATED,
+                depth: 0.55,
+                scale: pitch,
+                anisotropy: wear,
+            },
+            [0.20, 0.115, 0.075],
+        )
+    };
+    let dark_metal = || steel([0.18, 0.18, 0.195], 0.62, 0.22, 0.18, 0.55);
+    let rib_metal = || steel([0.26, 0.26, 0.27], 0.58, 0.18, 0.17, 0.45);
     let enamel = || {
         let mut color = seed.sign_red;
         for channel in &mut color {
@@ -73,18 +102,96 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
         color
     };
     let sign = || {
-        // Smooth enamel, not a tile form: the wall's relief is its ribs.
-        section(enamel(), 0.22, 0.08, MaterialForm::default())
+        section_with_accent(
+            enamel(),
+            0.38,
+            0.10,
+            MaterialForm {
+                kind: MaterialForm::CORRUGATED,
+                depth: 0.50,
+                scale: 0.15,
+                anisotropy: 0.75,
+            },
+            [0.13, 0.05, 0.04],
+        )
     };
     let sign_rib = || {
         let mut color = enamel();
         for channel in &mut color {
             *channel *= 0.72;
         }
-        section(color, 0.16, 0.12, MaterialForm::default())
+        section_with_accent(
+            color,
+            0.30,
+            0.12,
+            MaterialForm {
+                kind: MaterialForm::CORRUGATED,
+                depth: 0.45,
+                scale: 0.15,
+                anisotropy: 0.65,
+            },
+            [0.11, 0.045, 0.035],
+        )
     };
-    let mullion = || section([0.11, 0.11, 0.12], 0.58, 0.25, MaterialForm::default());
-    let road = || section([0.27, 0.27, 0.275], 0.9, 0.0, MaterialForm::default());
+    let mullion = || {
+        section_with_accent(
+            [0.11, 0.11, 0.12],
+            0.58,
+            0.25,
+            MaterialForm {
+                kind: MaterialForm::CORRUGATED,
+                depth: 0.25,
+                scale: 0.12,
+                anisotropy: 0.40,
+            },
+            [0.18, 0.10, 0.06],
+        )
+    };
+    // Metallic cage bars: the red wall's own ribs are behind them, and the
+    // bars must catch the window light as highlights.
+    let cage = || section([0.16, 0.16, 0.17], 0.28, 0.65, MaterialForm::default());
+    let tactile = || {
+        section_with_accent(
+            [0.18, 0.15, 0.07],
+            0.86,
+            0.0,
+            MaterialForm {
+                kind: MaterialForm::WEAVE,
+                depth: 0.45,
+                scale: 52.0,
+                anisotropy: 0.0,
+            },
+            [0.10, 0.08, 0.04],
+        )
+    };
+    let grate = || {
+        section_with_accent(
+            [0.045, 0.045, 0.05],
+            0.50,
+            0.40,
+            MaterialForm {
+                kind: MaterialForm::CORRUGATED,
+                depth: 0.60,
+                scale: 0.055,
+                anisotropy: 0.20,
+            },
+            [0.20, 0.12, 0.07],
+        )
+    };
+    let road = || {
+        section_with_accent(
+            [0.27, 0.27, 0.275],
+            0.9,
+            0.0,
+            MaterialForm {
+                kind: MaterialForm::CONCRETE,
+                depth: 0.40,
+                scale: 1.0,
+                anisotropy: 0.25,
+            },
+            [0.10, 0.095, 0.09],
+        )
+    };
     let house = |tint: [f32; 3]| section(tint, 0.85, 0.0, MaterialForm::default());
     let exit = || MaterialSection {
         albedo: [0.72, 0.70, 0.63],
@@ -97,6 +204,37 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
     let mut panels = Vec::with_capacity(64);
     // Floor, ceiling, and the far end.
     panels.push(panel([x0, 0.0, z0], [x1, 0.04, z1], concrete()));
+    // Threshold: a tactile band and a drainage grate. They are sections of the
+    // entrance, not decals; the band's weave is the same bump form as cloth.
+    panels.push(panel(
+        [x0 + 0.05, 0.041, 1.95],
+        [x1 - 0.05, 0.055, 2.25],
+        tactile(),
+    ));
+    panels.push(panel(
+        [x0 + 0.05, 0.041, 2.40],
+        [x0 + 0.95, 0.047, 2.85],
+        grate(),
+    ));
+    // A grate needs a rim and real slats; one dark sheet reads as a hole.
+    for slot in 0..8 {
+        let z = 2.44 + slot as f32 * 0.052;
+        panels.push(panel(
+            [x0 + 0.05, 0.048, z],
+            [x0 + 0.95, 0.058, z + 0.022],
+            rib_metal(),
+        ));
+    }
+    panels.push(panel(
+        [x0 + 0.05, 0.041, 2.40],
+        [x0 + 0.10, 0.060, 2.85],
+        rib_metal(),
+    ));
+    panels.push(panel(
+        [x0 + 0.90, 0.041, 2.40],
+        [x0 + 0.95, 0.060, 2.85],
+        rib_metal(),
+    ));
     panels.push(panel([x0, h - 0.04, z0], [x1, h, z1], dark_metal()));
     // The far wall sits just inside the shell so no shell brick shows around
     // the exit.
@@ -114,7 +252,7 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
         [x1, h, z1],
         // Observed near-wall blue-gray. The warm sun is compensated here,
         // not by a global tint that would also cool the red enamel.
-        section([0.33, 0.36, 0.43], 0.66, 0.18, MaterialForm::default()),
+        steel([0.33, 0.36, 0.43], 0.66, 0.18, 0.22, 0.70),
     ));
     let sign_start = seed.sign_start.clamp(0.0, (l - 1.0).max(0.0));
     let sign_end = (sign_start + seed.sign_length).min(l);
@@ -137,6 +275,29 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
                 sign_rib(),
             ));
         }
+        // Security grille: a dense vertical cage in front of the enamel. The
+        // bars are a wall section, so they occlude and cast the photograph's
+        // fine stripes; the rails are the same relation.
+        let cage_pitch = (seed.rib_pitch * 0.25).max(0.14);
+        let cage_bars = ((sign_end - sign_start - 0.3) / cage_pitch).floor() as usize;
+        for index in 0..cage_bars.min(MAX_CAGE_BARS) {
+            let z = sign_start + 0.15 + index as f32 * cage_pitch;
+            panels.push(panel(
+                [x1 - 0.175, sign_low + 0.04, z],
+                [x1 - 0.145, sign_high - 0.04, z + 0.035],
+                cage(),
+            ));
+        }
+        panels.push(panel(
+            [x1 - 0.19, sign_high - 0.10, sign_start + 0.05],
+            [x1 - 0.135, sign_high - 0.04, sign_end - 0.05],
+            cage(),
+        ));
+        panels.push(panel(
+            [x1 - 0.19, sign_low + 0.02, sign_start + 0.05],
+            [x1 - 0.135, sign_low + 0.08, sign_end - 0.05],
+            cage(),
+        ));
     }
 
     // Near steel segment: vertical corrugation before the enamel starts. The
@@ -159,7 +320,7 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
 
     // Left wall: a low sill and a high header; the openings between the
     // mullions are the sky boundary.
-    panels.push(panel([x0, 0.0, z0], [x0 + 0.07, 0.9, z1], concrete()));
+    panels.push(panel([x0, 0.0, z0], [x0 + 0.07, 0.9, z1], dark_metal()));
     panels.push(panel([x0, 2.4, z0], [x0 + 0.07, h, z1], dark_metal()));
     let bay_pitch = seed.bay_pitch.max(1.2);
     let bays = ((l - 1.0) / bay_pitch).floor() as usize;
@@ -230,7 +391,7 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
         let z = 0.3 + index as f32 * rib_pitch;
         panels.push(panel(
             [x0, h - seed.rib_depth, z],
-            [x1, h - 0.04, z + 0.08],
+            [x1, h - 0.04, z + 0.12],
             rib_metal(),
         ));
     }
@@ -368,10 +529,28 @@ mod tests {
         assert!(!scene.panels.is_empty());
         assert!(!scene.lights.is_empty());
         assert!(
-            scene.panels.len() < 96,
+            scene.panels.len() < 200,
             "a corridor stays a short section list"
         );
         assert_eq!(scene.sectors.len(), 1);
+        assert!(
+            scene
+                .panels
+                .iter()
+                .any(|panel| panel.material.form.kind == MaterialForm::CORRUGATED)
+        );
+        assert!(
+            scene
+                .panels
+                .iter()
+                .any(|panel| panel.material.form.kind == MaterialForm::CONCRETE)
+        );
+        assert!(
+            scene
+                .panels
+                .iter()
+                .any(|panel| panel.material.form.kind == MaterialForm::WEAVE)
+        );
     }
 
     #[test]

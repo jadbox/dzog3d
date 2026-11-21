@@ -50,14 +50,14 @@ impl CorridorSeed {
             // the room extent is the frame's structural evidence.
             width: 2.8,
             height: 2.6,
-            rib_pitch: 0.9,
-            rib_depth: 0.06,
+            rib_pitch: 0.55,
+            rib_depth: 0.12,
             bay_pitch: 3.0,
             bay_width: 1.9,
             sign_red: [0.32, 0.30, 0.30],
             sign_start: 0.0,
             sign_length: 20.0,
-            sign_gain: 1.0,
+            sign_gain: 0.95,
             // A daylight corridor prior: low side sun, not a noon box.
             sun_azimuth: -0.80,
             sun_elevation: 0.35,
@@ -77,14 +77,14 @@ impl CorridorSeed {
             length: 20.0,
             width: 2.8,
             height: 2.6,
-            rib_pitch: 0.9,
-            rib_depth: 0.16,
+            rib_pitch: 0.55,
+            rib_depth: 0.12,
             bay_pitch: 2.6,
             bay_width: 1.9,
             sign_red: [0.55, 0.035, 0.04],
             sign_start: 3.5,
             sign_length: 8.5,
-            sign_gain: 1.0,
+            sign_gain: 0.95,
             sun_azimuth: -1.15,
             sun_elevation: 0.32,
             sun_intensity: 6.0,
@@ -150,6 +150,45 @@ impl CorridorSeed {
             Param::Lamps => self.lamps = value.round() as u32,
         }
     }
+
+    /// One-line seed record for the walk viewer. Unlike the fit report this
+    /// includes the measured room extent and the observed sign segment.
+    pub fn encode(&self) -> String {
+        let params = ALL_PARAMS
+            .iter()
+            .map(|param| format!("{}={:.4}", param.name(), self.get(*param)))
+            .collect::<Vec<_>>()
+            .join(" ");
+        format!(
+            "length={:.4} width={:.4} height={:.4} {params}",
+            self.length, self.width, self.height
+        )
+    }
+
+    /// Parse `encode`. Structure and appearance round-trip without a renderer,
+    /// so a saved level can be walked without repeating the fit.
+    pub fn from_encoded(text: &str) -> Result<Self, String> {
+        let mut seed = Self::neutral();
+        for token in text.split_whitespace() {
+            let (name, value) = token
+                .split_once('=')
+                .ok_or_else(|| format!("seed token is not key=value: {token}"))?;
+            let value = value
+                .parse::<f32>()
+                .map_err(|error| format!("seed {name}: {error}"))?;
+            match name {
+                "length" => seed.length = value.max(1.0),
+                "width" => seed.width = value.max(0.5),
+                "height" => seed.height = value.max(0.5),
+                _ => {
+                    let param = Param::from_name(name)
+                        .ok_or_else(|| format!("unknown seed key: {name}"))?;
+                    seed.set(param, value);
+                }
+            }
+        }
+        Ok(seed)
+    }
 }
 
 impl Default for CorridorSeed {
@@ -203,7 +242,54 @@ pub const FIT_PARAMS: [Param; 13] = [
     Param::Lamps,
 ];
 
+/// Every seed quantity, including the observed segment that the fit does not
+/// touch. `encode`/`from_encoded` use this order.
+pub const ALL_PARAMS: [Param; 18] = [
+    Param::RibPitch,
+    Param::RibDepth,
+    Param::BayPitch,
+    Param::BayWidth,
+    Param::SignR,
+    Param::SignG,
+    Param::SignB,
+    Param::SignStart,
+    Param::SignLength,
+    Param::SignGain,
+    Param::SunAzimuth,
+    Param::SunElevation,
+    Param::SunIntensity,
+    Param::CameraHeight,
+    Param::CameraX,
+    Param::CameraYaw,
+    Param::Exposure,
+    Param::Lamps,
+];
+
 impl Param {
+    pub fn from_name(name: &str) -> Option<Self> {
+        Some(match name {
+            "rib_pitch" => Param::RibPitch,
+            "rib_depth" => Param::RibDepth,
+            "bay_pitch" => Param::BayPitch,
+            "bay_width" => Param::BayWidth,
+            "sign_r" => Param::SignR,
+            "sign_g" => Param::SignG,
+            "sign_b" => Param::SignB,
+            "sign_start" => Param::SignStart,
+            "sign_length" => Param::SignLength,
+            "sign_gain" => Param::SignGain,
+            "sun_azimuth" => Param::SunAzimuth,
+            "sun_elevation" => Param::SunElevation,
+            "sun_intensity" => Param::SunIntensity,
+            "camera_height" => Param::CameraHeight,
+            "camera_x" => Param::CameraX,
+            "camera_yaw" => Param::CameraYaw,
+            "exposure" => Param::Exposure,
+            "lamps" => Param::Lamps,
+            _ => return None,
+        })
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Param::RibPitch => "rib_pitch",
@@ -261,7 +347,7 @@ impl Param {
             Param::SignB => 0.5,
             Param::SignStart => 16.0,
             Param::SignLength => 20.0,
-            Param::SignGain => 1.4,
+            Param::SignGain => 0.95,
             Param::SunAzimuth => 2.6,
             Param::SunElevation => 1.2,
             Param::SunIntensity => 10.0,
@@ -313,6 +399,13 @@ mod tests {
             seed.set(param, 1.0e9);
             assert!(seed.get(param) <= param.max());
         }
+    }
+
+    #[test]
+    fn encoded_seed_roundtrips() {
+        let seed = CorridorSeed::reference();
+        let decoded = CorridorSeed::from_encoded(&seed.encode()).expect("decoded seed");
+        assert_eq!(seed, decoded);
     }
 
     #[test]

@@ -2863,6 +2863,48 @@ fn pattern(
     return mix(base, bullseye(uv, scale, accent), select(0.0, amount, scale > 0.0));
 }
 
+/// Painted sheet metal: rib crowns catch the light, grooves hold grime, seams
+/// and the base rust. `accent` is the weathered secondary tone.
+fn corrugated_surface(material: SynthMaterial, p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    let pitch = max(material.form.z, 0.02);
+    let axis = corrugation_axis(n);
+    let u = dot(p.xz, axis);
+    let q = u / pitch;
+    let ridge = smoothstep(-0.6, 0.6, sin(q * 6.2831853));
+    let streak = value_noise2(vec2<f32>(q * 4.0, p.y * 0.7)) - 0.5;
+    let grime = (1.0 - smoothstep(0.05, 0.75, p.y))
+        * (0.35 + 0.65 * value_noise2(vec2<f32>(q * 1.7, p.y * 1.3)));
+    let seam_d = min(fract(u / 2.4), 1.0 - fract(u / 2.4));
+    let seam = 1.0 - smoothstep(0.0, 0.007, seam_d);
+    let wear = clamp(material.form.w, 0.0, 1.0);
+    let scuff = smoothstep(0.74, 0.92, value_noise2(vec2<f32>(q * 2.2, p.y * 0.8)));
+    var color = material.base.rgb * (0.84 + 0.18 * ridge + 0.06 * streak);
+    color = mix(
+        color,
+        material.accent.rgb,
+        (0.06 + 0.28 * grime + 0.08 * seam) * wear,
+    );
+    color = mix(color, color * 1.22 + vec3<f32>(0.02), scuff * wear * 0.20);
+    return color;
+}
+
+/// Troweled concrete: broad mottle, aggregate speckle, stains, sparse pits,
+/// and a wandering hairline crack. `accent` is the stain tone.
+fn concrete_surface(material: SynthMaterial, p: vec3<f32>) -> vec3<f32> {
+    let mottle = value_noise2(p.xz * 2.6) - 0.5;
+    let fine = value_noise2(p.xz * 33.0) - 0.5;
+    let stain = smoothstep(0.55, 0.82, value_noise2(p.xz * 0.85 + vec2<f32>(3.1, 7.7)));
+    let pit = step(0.94, hash21(floor(p.xz * 42.0)));
+    let warp = 0.10 * (value_noise2(p.xz * 1.1) - 0.5);
+    let line = abs(fract(p.z * 0.37 + warp) - 0.5);
+    let crack = 1.0 - smoothstep(0.0, 0.012, line);
+    var color = material.base.rgb * (1.0 + 0.14 * mottle + 0.08 * fine);
+    color = mix(color, material.accent.rgb, stain * 0.32);
+    color = color * (1.0 - 0.18 * pit);
+    color = color * (1.0 - 0.28 * crack);
+    return color;
+}
+
 fn synth_material_color(
     material: SynthMaterial,
     uv: vec2<f32>,
@@ -2870,7 +2912,14 @@ fn synth_material_color(
     n: vec3<f32>,
 ) -> vec3<f32> {
     let kind = u32(material.base.w);
-    let base = material.base.rgb;
+    let form_kind = u32(material.form.x + 0.5);
+    var base = material.base.rgb;
+    if (form_kind == 5u) {
+        base = corrugated_surface(material, p, n);
+    }
+    if (form_kind == 6u) {
+        base = concrete_surface(material, p);
+    }
     let accent = material.accent.rgb;
     let scale = material.accent.w;
     if (kind == 3u) {
@@ -3294,11 +3343,44 @@ fn room_relief(p: vec3<f32>, n: vec3<f32>) -> f32 {
     return clamp(face - brick_chip(p, n), 0.0, 1.0);
 }
 
+/// Sheet-metal corrugation: ribs run with the surface's vertical tangent, and
+/// repeat along the horizontal tangent. Horizontal surfaces repeat along the
+/// corridor instead, which is also the ceiling-rib direction.
+fn corrugation_axis(n: vec3<f32>) -> vec2<f32> {
+    let planar = vec2<f32>(n.z, -n.x);
+    let horizontal = planar / max(length(planar), 1.0e-4);
+    return select(horizontal, vec2<f32>(0.0, 1.0), abs(n.y) > 0.5);
+}
+
+fn corrugation_height(form: vec4<f32>, p: vec3<f32>, n: vec3<f32>) -> f32 {
+    let pitch = max(form.z, 0.02);
+    let q = dot(p.xz, corrugation_axis(n)) / pitch;
+    let ridge = smoothstep(-0.6, 0.6, sin(q * 6.2831853));
+    return clamp(0.55 + 0.45 * ridge, 0.0, 1.0);
+}
+
+/// Troweled concrete: broad mottle and fine aggregate, no tile identity.
+fn concrete_height(p: vec3<f32>) -> f32 {
+    let grain = value_noise2(p.xz * 28.0);
+    let mottle = value_noise2(p.xz * 5.0);
+    return clamp(
+        0.48 + 0.24 * (grain - 0.5) + 0.16 * (mottle - 0.5),
+        0.0,
+        1.0,
+    );
+}
+
 /// Analytic micro-form height. The material's form record selects the profile;
 /// there is no material-identity branch here.
 fn material_form_height(form: vec4<f32>, uv: vec2<f32>, p: vec3<f32>, n: vec3<f32>) -> f32 {
     let kind = u32(form.x + 0.5);
     let scale = max(form.z, 0.001);
+    if (kind == 5u) {
+        return corrugation_height(form, p, n);
+    }
+    if (kind == 6u) {
+        return concrete_height(p);
+    }
     if (kind == 1u) {
         // Wood grain: a slow wander across the board, then fine lines.
         let across = uv.y * scale;
@@ -3345,6 +3427,20 @@ fn material_form_gradient(
         let bitangent = (dpy * duvx.x - dpx * duvy.x) / det;
         gradient = du * tangent + dv * bitangent;
     }
+    return gradient - n * dot(gradient, n);
+}
+
+/// World-space gradient for forms whose frequency is measured in metres. The
+/// UV gradient is wrong for these: their scale is not the panel's texture span.
+fn material_world_gradient(form: vec4<f32>, p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    let e = 0.012;
+    let hx = material_form_height(form, vec2<f32>(0.0), p + vec3<f32>(e, 0.0, 0.0), n)
+        - material_form_height(form, vec2<f32>(0.0), p - vec3<f32>(e, 0.0, 0.0), n);
+    let hy = material_form_height(form, vec2<f32>(0.0), p + vec3<f32>(0.0, e, 0.0), n)
+        - material_form_height(form, vec2<f32>(0.0), p - vec3<f32>(0.0, e, 0.0), n);
+    let hz = material_form_height(form, vec2<f32>(0.0), p + vec3<f32>(0.0, 0.0, e), n)
+        - material_form_height(form, vec2<f32>(0.0), p - vec3<f32>(0.0, 0.0, e), n);
+    let gradient = vec3<f32>(hx, hy, hz) / (2.0 * e);
     return gradient - n * dot(gradient, n);
 }
 
@@ -3557,11 +3653,15 @@ fn surface_split_mode(hit: Hit, rd: vec3<f32>, cheap: bool) -> Shade {
         let base_n = normal;
         let form_kind = u32(relief_form.x + 0.5);
         let uv_form = form_kind == 1u || form_kind == 2u;
+        let world_form = form_kind == 5u || form_kind == 6u;
         var h0 = 0.0;
         var gradient = vec3<f32>(0.0);
         if (uv_form) {
             h0 = material_form_height(relief_form, hit.tex_uv, hit.p, base_n);
             gradient = material_form_gradient(relief_form, hit.tex_uv, hit.p, base_n);
+        } else if (world_form) {
+            h0 = material_form_height(relief_form, hit.tex_uv, hit.p, base_n);
+            gradient = material_world_gradient(relief_form, hit.p, base_n);
         } else {
             let e = 0.01;
             h0 = room_relief(hit.p, base_n);
@@ -3574,7 +3674,7 @@ fn surface_split_mode(hit: Hit, rd: vec3<f32>, cheap: bool) -> Shade {
             gradient = vec3<f32>(hx, hy, hz) / (2.0 * e);
             gradient = gradient - base_n * dot(gradient, base_n);
         }
-        let depth = select(1.0, relief_form.y, uv_form);
+        let depth = select(1.0, relief_form.y, uv_form || world_form);
         let tilt = gradient * inverseSqrt(dot(gradient, gradient) + 1.0);
         normal = normalize(base_n - tilt * RELIEF_GAIN * relief_gain * depth);
         let cavity = 1.0 - smoothstep(0.0, 0.55, h0);

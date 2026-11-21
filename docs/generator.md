@@ -35,14 +35,20 @@ Split and bind are the one generative pair. A generator is a *section function*
 seed is a short vector of field quantities — dimensions, pitches, depths,
 roughness, reflectance, emitter intensity, sun angles — not vertices.
 
+Surface quality repeats the pair at micro scale. A material form is a height
+relation plus a secondary tone (`base` paint, `accent` weather): trapezoidal
+steel ribs, concrete aggregate, paint wear, seams, rust, and cracks are all
+evaluated from world position and the boundary normal. The record carries
+`kind, depth, scale, anisotropy`; it never carries a bitmap or an identity.
+
 The grammar is small and compositional:
 
 ```text
 World     := Corridor | Hall | Street | ...
 Corridor  := Room × Ceiling × Floor × Wall × Wall × Sources
 Ceiling   := Slab [Rib]*
-Wall      := Bay [Window | Sign | Panel]*
-Floor     := Slab [Joint]*
+Wall      := Bay [Window | Sign | Cage | Panel]*
+Floor     := Slab [Joint | Threshold]*
 Sources   := Sky [Lamp]*
 ```
 
@@ -120,13 +126,14 @@ The reference image decomposes into a short graph:
 |---|---|---|
 | narrow receding walkway | `Corridor` | length, width, height (vanishing geometry) |
 | observer nearer the right wall | `RoomCamera` | `camera_x` |
-| ribbed metal ceiling | `Ceiling::Ribs` | rib pitch, depth, metal roughness |
+| ribbed metal ceiling | `Ceiling::Ribs` + `CORRUGATED` | rib pitch, depth, paint wear |
 | bright stripes on the floor | `Sky` sun + ribs/mullions | sun azimuth, elevation, intensity |
 | window bays on the left | `Wall::Windows` | bay pitch, opening width, mullion depth |
 | outdoor houses/street | `Sky` + outdoor ground/houses | horizon, ground albedo |
-| gray container segment near the camera | `Wall::Panel` | near-wall length, steel albedo |
-| red enamel segment behind it | `Wall::Sign` + vertical ribs | proposed sign start/length/colour, rib pitch |
-| concrete floor slabs | `Floor::Slabs` | slab size, joint depth |
+| gray corrugated container near the camera | `Wall::Panel` + `CORRUGATED` | steel albedo, rib pitch, rust accent |
+| red enamel segment behind it | `Wall::Sign` + `Wall::Cage` | proposed enamel colour, bar pitch, rails |
+| troweled concrete floor | `Floor::Slabs` + `CONCRETE` | aggregate, mottle, stains, hairline cracks |
+| tactile threshold and drain | `Floor::Threshold` | band width, bump pitch, grate pitch |
 | caged lamps on the right | `Lamp` | spacing, intensity, colour |
 
 The target is underdetermined: many worlds project to similar pixels. The
@@ -141,6 +148,10 @@ the search proposes, the human composes.
 - **Relighting by construction.** Because the output is a section/material/
   source scene, moving the sun, opening a window, or changing the wall colour
   is a parameter edit, not a re-bake.
+- **Surface as form, not paint.** Steel ribs, paint wear, concrete aggregate,
+  stains, cracks, and the cage's occlusion are world-space height/tone
+  relations on the same material record. They respond to light and survive a
+  new camera without a bitmap.
 - **Reuse across games.** Corridors, halls, streets, and facades are relations,
   not genres. The same `Corridor` generator serves Quake, a supermarket, or a
   container walkway.
@@ -164,7 +175,20 @@ renders a hidden reference seed through the same generator and recovers it,
 which is a self-consistency gate for the plumbing. A real photograph is the
 intended input.
 
-## 8. Acceptance
+## 8. Walking the level
+
+```sh
+./demo-gen1.sh          # walk the last fitted seed (fits first if absent)
+./demo-gen1.sh --fit    # re-fit the photograph, then walk
+```
+
+The demo writes `out/generator/fitted_seed.txt`, a complete seed record: room
+extent, observed sign segment, colour proposal, and fitted style/light. The
+walker parses that record, calls `observe_scene` once, and moves only the
+camera over the resulting Field–Region Complex. It does not refit, re-observe
+per frame, or author a second scene. Controls: WASD, mouse look, R reset, Esc.
+
+## 9. Acceptance
 
 - The fitted image improves the structural + photometric metric over the
   initial seed by a measured margin.

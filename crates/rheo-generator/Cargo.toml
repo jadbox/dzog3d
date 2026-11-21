@@ -13,7 +13,13 @@ rheo-dzog-render = { path = "../rheo-dzog-render" }
 image = { workspace = true, features = ["jpeg"] }
 wgpu.workspace = true
 pollster.workspace = true
+winit.workspace = true
+libc = "0.2"
 
 [[bin]]
 name = "rheo-generator-demo"
 path = "src/bin/demo.rs"
+
+[[bin]]
+name = "rheo-generator-walk"
+path = "src/bin/walk.rs"
