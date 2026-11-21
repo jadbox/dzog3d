@@ -41,6 +41,13 @@ fn main() -> Result<(), String> {
         .position(|arg| arg == "--seed")
         .and_then(|index| args.get(index + 1))
         .cloned();
+    let pursue = args.iter().any(|arg| arg == "--pursue");
+    let sections = args
+        .iter()
+        .position(|arg| arg == "--sections")
+        .and_then(|index| args.get(index + 1))
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(24);
     let out = args
         .iter()
         .position(|arg| arg == "--out")
@@ -250,6 +257,62 @@ fn main() -> Result<(), String> {
     };
     let fitted_pixels = oracle.render(&fitted_seed, WIDTH, HEIGHT)?;
     save_rgba(out.join("fitted.png"), &fitted_pixels)?;
+    if pursue {
+        let report = rheo_generator::pursuit::pursue(
+            &mut oracle,
+            &target,
+            &target_rgba,
+            WIDTH,
+            HEIGHT,
+            &fitted_seed,
+            sections,
+        )?;
+        let scene = rheo_generator::build_with_patches(&fitted_seed, &report.patches);
+        let pursuit_pixels = oracle.render_scene(&scene, WIDTH, HEIGHT)?;
+        save_rgba(out.join("pursuit_final.png"), &pursuit_pixels)?;
+        let mut compare = image::RgbaImage::new(WIDTH * 3, HEIGHT);
+        for (index, pixels) in [&target_rgba, &fitted_pixels, &pursuit_pixels]
+            .into_iter()
+            .enumerate()
+        {
+            let panel = image::RgbaImage::from_raw(WIDTH, HEIGHT, pixels.clone())
+                .ok_or_else(|| "panel buffer".to_string())?;
+            image::imageops::replace(&mut compare, &panel, (index as i64) * WIDTH as i64, 0);
+        }
+        compare
+            .save(out.join("pursuit_compare.png"))
+            .map_err(|error| format!("pursuit compare png: {error}"))?;
+        let mut metrics = String::new();
+        metrics.push_str(&format!("initial_total {:.4}\n", report.initial_total));
+        metrics.push_str(&format!("final_total {:.4}\n", report.final_total));
+        metrics.push_str(&format!("holdout_before {:.4}\n", report.holdout_before));
+        metrics.push_str(&format!("holdout_after {:.4}\n", report.holdout_after));
+        metrics.push_str(&format!(
+            "accepted {} attempted {}\n",
+            report.accepted, report.attempted
+        ));
+        for (index, patch) in report.patches.iter().enumerate() {
+            metrics.push_str(&format!(
+                "patch {index} min [{:.3}, {:.3}, {:.3}] max [{:.3}, {:.3}, {:.3}] albedo [{:.3}, {:.3}, {:.3}]\n",
+                patch.min[0], patch.min[1], patch.min[2],
+                patch.max[0], patch.max[1], patch.max[2],
+                patch.albedo[0], patch.albedo[1], patch.albedo[2]
+            ));
+        }
+        fs::write(out.join("pursuit_metrics.txt"), &metrics)
+            .map_err(|error| format!("pursuit metrics: {error}"))?;
+        println!(
+            "generator pursuit: {:.4} -> {:.4}, holdout {:.4} -> {:.4}, {} sections accepted of {} attempted",
+            report.initial_total,
+            report.final_total,
+            report.holdout_before,
+            report.holdout_after,
+            report.accepted,
+            report.attempted
+        );
+        println!("generator pursuit images {}/pursuit_final.png pursuit_compare.png", out.display());
+        return Ok(());
+    }
     let fitted_score = target.score(&fitted_pixels, WIDTH, HEIGHT);
 
     let mut compare = image::RgbaImage::new(WIDTH * 3, HEIGHT);

@@ -8,10 +8,13 @@ pub mod camera;
 pub mod corridor;
 pub mod fit;
 pub mod image;
+pub mod pursuit;
 pub mod render;
+pub mod section;
 pub mod seed;
 
-pub use corridor::build as build_corridor;
+pub use corridor::{build as build_corridor, build_with_patches};
+pub use section::{Patch, SectionSet};
 pub use fit::{FitResult, fit};
 pub use image::{Score, Target};
 pub use render::Oracle;

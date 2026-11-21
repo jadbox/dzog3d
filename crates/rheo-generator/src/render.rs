@@ -64,7 +64,18 @@ impl Oracle {
         height: u32,
     ) -> Result<Vec<u8>, String> {
         let authored = crate::corridor::build(seed);
-        let (scene, frame) = observe_scene(&authored, 4.0, 64, GI_DIMS)?;
+        self.render_scene(&authored, width, height)
+    }
+
+    /// Render an authored section set. The pursuit adds sections to the set
+    /// without changing the seed, so the oracle must accept the scene itself.
+    pub fn render_scene(
+        &mut self,
+        authored: &RoomScene,
+        width: u32,
+        height: u32,
+    ) -> Result<Vec<u8>, String> {
+        let (scene, frame) = observe_scene(authored, 4.0, 64, GI_DIMS)?;
         if std::env::var("RHEO_GENERATOR_TRACE").is_ok() {
             eprintln!(
                 "generator scene: {} authored panels, {} observed tris, {} materials",

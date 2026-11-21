@@ -12,6 +12,7 @@ use rheo_dzog_render::room::{
     RoomScene, Sky, Sphere,
 };
 
+use crate::section::{Patch, SectionSet, panel};
 use crate::seed::CorridorSeed;
 
 const MAX_RIBS: usize = 32;
@@ -120,37 +121,23 @@ fn section_with_accent(
     material
 }
 
-fn panel(min: [f32; 3], max: [f32; 3], material: MaterialSection) -> Panel {
-    Panel { min, max, material }
-}
-
-/// The authored sections of one seed, before they become a `RoomScene`.
-/// Compilation is one place: section lists, shell bounds, and the observed
-/// side sign meet here. A future pursuit adds sections to this set without
-/// touching the renderer or the fit.
-struct SectionSet {
-    panels: Vec<Panel>,
-    capsules: Vec<Capsule>,
-    spheres: Vec<Sphere>,
-    lights: Vec<RoomLight>,
-    portals: Vec<Portal>,
-    sectors: Vec<([f32; 3], [f32; 3])>,
-    side: f32,
-}
-
-impl SectionSet {
-    fn compile(self, mut scene: RoomScene) -> RoomScene {
-        scene.panels = self.panels;
-        scene.capsules = self.capsules;
-        scene.spheres = self.spheres;
-        scene.lights = self.lights;
-        scene.portals = self.portals;
-        scene.sectors = self.sectors;
-        if self.side < 0.0 {
-            mirror_scene(&mut scene);
-        }
-        scene
+/// Build the seed's sections plus the pursuit's patches. Patches are real
+/// boundary sections, not decals: they occlude and cast shadows like any
+/// other panel, and carry their inferred provenance in the report.
+pub fn build_with_patches(seed: &CorridorSeed, patches: &[Patch]) -> RoomScene {
+    let mut scene = build(seed);
+    for patch in patches {
+        scene.panels.push(Panel {
+            min: patch.min,
+            max: patch.max,
+            material: MaterialSection {
+                albedo: patch.albedo,
+                roughness: 0.90,
+                ..MaterialSection::default()
+            },
+        });
     }
+    scene
 }
 
 /// The one authored scene for a seed. Every branch is a section relation, not
@@ -163,11 +150,8 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
     let x1 = w * 0.5;
     let z0 = -1.0;
     let z1 = l;
-    // One support, two projections. The stronger field is the explicate
-    // family; the level set is where discrete sections meet a continuous
-    // aperture, not a genre flag.
-    let open = seed.open_side > seed.roof;
-    let roofed = !open;
+    // One support, two projections. Per-section activity is the level set;
+    // there is no genre flag.
 
     let concrete = || {
         section_with_accent(
@@ -361,20 +345,17 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
         ..Default::default()
     };
 
-    let mut panels = Vec::with_capacity(96);
-    let mut capsules = Vec::new();
-    let mut lights = Vec::with_capacity(seed.lamps as usize + 3);
-    let mut spheres = Vec::new();
+    let mut sections = SectionSet::new(seed.side);
     // Floor, ceiling, and the far end.
-    panels.push(panel([x0, 0.0, z0], [x1, 0.04, z1], concrete()));
+    sections.panel(panel([x0, 0.0, z0], [x1, 0.04, z1], concrete()));
     // Threshold: a tactile band and a drainage grate. They are sections of the
     // entrance, not decals; the band's weave is the same bump form as cloth.
-    panels.push(panel(
+    sections.panel(panel(
         [x0 + 0.05, 0.041, 1.95],
         [x1 - 0.05, 0.055, 2.25],
         tactile(),
     ));
-    panels.push(panel(
+    sections.panel(panel(
         [x0 + 0.05, 0.041, 2.40],
         [x0 + 0.95, 0.047, 2.85],
         grate(),
@@ -382,29 +363,29 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
     // A grate needs a rim and real slats; one dark sheet reads as a hole.
     for slot in 0..8 {
         let z = 2.44 + slot as f32 * 0.052;
-        panels.push(panel(
+        sections.panel(panel(
             [x0 + 0.05, 0.048, z],
             [x0 + 0.95, 0.058, z + 0.022],
             rib_metal(),
         ));
     }
-    panels.push(panel(
+    sections.panel(panel(
         [x0 + 0.05, 0.041, 2.40],
         [x0 + 0.10, 0.060, 2.85],
         rib_metal(),
     ));
-    panels.push(panel(
+    sections.panel(panel(
         [x0 + 0.90, 0.041, 2.40],
         [x0 + 0.95, 0.060, 2.85],
         rib_metal(),
     ));
-    if roofed {
-        panels.push(panel([x0, h - 0.04, z0], [x1, h, z1], dark_metal()));
-    }
+    sections.set_activity(seed.roof);
+    sections.panel(panel([x0, h - 0.04, z0], [x1, h, z1], dark_metal()));
+    sections.set_activity(1.0);
     // The far wall sits just inside the shell so no shell brick shows around
     // the exit.
-    panels.push(panel([x0, 0.0, z1 - 0.06], [x1, h, z1], dark_metal()));
-    panels.push(panel(
+    sections.panel(panel([x0, 0.0, z1 - 0.06], [x1, h, z1], dark_metal()));
+    sections.panel(panel(
         [-0.75, 0.0, z1 - 0.08],
         [0.75, 2.45, z1 - 0.02],
         exit(),
@@ -413,7 +394,7 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
     // Right wall: gray container steel along the whole length; the enamel
     // sign is a bounded segment, not the whole surface.
     let wall = WallStack::new(x1);
-    panels.push(panel(
+    sections.panel(panel(
         [wall.x(wall.steel.front), 0.0, z0],
         [wall.x(wall.steel.back), h, z1],
         // Observed near-wall blue-gray. The warm sun is compensated here,
@@ -426,7 +407,7 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
     let sign_low = 0.02;
     let sign_high = h - 0.16;
     if sign_end > sign_start + 0.2 {
-        panels.push(panel(
+        sections.panel(panel(
             [wall.x(wall.enamel.front), sign_low, sign_start],
             [wall.x(wall.enamel.back), sign_high, sign_end],
             sign(),
@@ -435,7 +416,7 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
         let sign_ribs = ((sign_end - sign_start - 0.2) / sign_pitch).floor() as usize;
         for index in 0..sign_ribs.min(MAX_SIGN_RIBS) {
             let z = sign_start + 0.1 + index as f32 * sign_pitch;
-            panels.push(panel(
+            sections.panel(panel(
                 [wall.x(wall.rib.front), sign_low, z],
                 [wall.x(wall.rib.back), sign_high, z + 0.055],
                 sign_rib(),
@@ -447,7 +428,7 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
         let joints = ((sign_end - sign_start - 0.2) / joint_pitch).floor() as usize;
         for index in 0..joints.min(MAX_SIGN_RIBS * 3) {
             let z = sign_start + 0.10 + index as f32 * joint_pitch;
-            panels.push(panel(
+            sections.panel(panel(
                 [wall.x(wall.enamel.front + 0.010), sign_low + 0.02, z],
                 [wall.x(wall.enamel.front), sign_high - 0.02, z + 0.012],
                 sign_joint(),
@@ -460,25 +441,25 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
         let cage_bars = ((sign_end - sign_start - 0.3) / cage_pitch).floor() as usize;
         for index in 0..cage_bars.min(MAX_CAGE_BARS) {
             let z = sign_start + 0.15 + index as f32 * cage_pitch;
-            panels.push(panel(
+            sections.panel(panel(
                 [wall.x(wall.cage.front), sign_low + 0.04, z],
                 [wall.x(wall.cage.back), sign_high - 0.04, z + 0.032],
                 cage(),
             ));
         }
-        panels.push(panel(
+        sections.panel(panel(
             [wall.x(wall.rail.front), sign_high - 0.10, sign_start + 0.05],
             [wall.x(wall.rail.back), sign_high - 0.04, sign_end - 0.05],
             cage(),
         ));
-        panels.push(panel(
+        sections.panel(panel(
             [wall.x(wall.rail.front), sign_low + 0.02, sign_start + 0.05],
             [wall.x(wall.rail.back), sign_low + 0.08, sign_end - 0.05],
             cage(),
         ));
         // Mid-height cage rails: structural horizontals beyond the frame.
         for y in [sign_low + 0.85, sign_low + 1.55] {
-            panels.push(panel(
+            sections.panel(panel(
                 [wall.x(wall.cage.front), y, sign_start + 0.05],
                 [wall.x(wall.cage.back), y + 0.05, sign_end - 0.05],
                 cage(),
@@ -497,7 +478,7 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
         if z + 0.05 > near_end {
             break;
         }
-        panels.push(panel(
+        sections.panel(panel(
             [wall.x(wall.near_rib.front), 0.0, z],
             [wall.x(wall.near_rib.back), h, z + 0.05],
             rib_metal(),
@@ -506,14 +487,14 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
 
     // Left wall: a low sill and a high header; the openings between the
     // mullions are the sky boundary. Open air replaces it with a hedge.
-    if roofed {
-    panels.push(panel([x0, 0.0, z0], [x0 + 0.07, 0.9, z1], dark_metal()));
-    panels.push(panel([x0, 2.4, z0], [x0 + 0.07, h, z1], dark_metal()));
+    sections.set_activity(seed.roof);
+    sections.panel(panel([x0, 0.0, z0], [x0 + 0.07, 0.9, z1], dark_metal()));
+    sections.panel(panel([x0, 2.4, z0], [x0 + 0.07, h, z1], dark_metal()));
     let bay_pitch = seed.bay_pitch.max(1.2);
     let bays = ((l - 1.0) / bay_pitch).floor() as usize;
     for index in 0..=bays.min(MAX_BAYS) {
         let z = (index as f32 * bay_pitch).min(l - 0.10);
-        panels.push(panel([x0, 0.0, z], [x0 + 0.09, h, z + 0.09], mullion()));
+        sections.panel(panel([x0, 0.0, z], [x0 + 0.09, h, z + 0.09], mullion()));
     }
     // Metal infill between the windows: the bay carries a bounded opening,
     // not a full-height gap.
@@ -529,7 +510,7 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
         let opening_end = center + half;
         for (from, to) in [(bay_start + 0.09, opening_start), (opening_end, bay_end)] {
             if to - from > 0.05 {
-                panels.push(panel([x0, 0.9, from], [x0 + 0.07, 2.4, to], mullion()));
+                sections.panel(panel([x0, 0.9, from], [x0 + 0.07, 2.4, to], mullion()));
             }
         }
     }
@@ -552,7 +533,7 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
         for slot in 1..4 {
             let t = slot as f32 / 4.0;
             let z = opening_start + (opening_end - opening_start) * t;
-            panels.push(panel(
+            sections.panel(panel(
                 [x0 + 0.02, 0.9, z - 0.025],
                 [x0 + 0.06, 2.4, z + 0.025],
                 mullion(),
@@ -563,30 +544,30 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
     for index in 0..bays.min(MAX_BAYS) {
         let z = index as f32 * bay_pitch + bay_pitch * 0.5;
         if z < l {
-            panels.push(panel(
+            sections.panel(panel(
                 [x0, 1.62, z - 0.04],
                 [x0 + 0.08, 1.70, z + 0.04],
                 mullion(),
             ));
         }
     }
-    }
+    sections.set_activity(1.0);
 
     // Ceiling ribs: the strip shadows on the floor come from these.
-    if roofed {
+    sections.set_activity(seed.roof);
     let rib_pitch = seed.rib_pitch.max(0.55);
     let ribs = ((l - 0.8) / rib_pitch).floor() as usize;
     for index in 0..ribs.min(MAX_RIBS) {
         let z = 0.3 + index as f32 * rib_pitch;
         let rib_width = (rib_pitch * 0.42).clamp(0.16, 0.26);
-        panels.push(panel(
+        sections.panel(panel(
             [x0, h - seed.rib_depth, z],
             [x1, h - 0.04, z + rib_width],
             rib_metal(),
         ));
         // The measured broad rib carries a bright lower lip: a real
         // silhouette edge, not a brighter whole fin.
-        panels.push(panel(
+        sections.panel(panel(
             [x0, h - seed.rib_depth, z],
             [x1, h - seed.rib_depth + 0.018, z + rib_width],
             ceiling_lip(),
@@ -595,7 +576,7 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
         // underside adds repeated silhouette edges and a finer shadow train.
         for step in 0..4 {
             let inset = rib_width * (0.16 + 0.21 * step as f32);
-            panels.push(panel(
+            sections.panel(panel(
                 [x0, h - seed.rib_depth - 0.022, z + inset],
                 [x1, h - seed.rib_depth + 0.004, z + inset + 0.020],
                 ceiling_lip(),
@@ -604,7 +585,7 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
         // Secondary rib between the measured broad ribs.
         let z2 = z + rib_pitch * 0.5;
         if z2 < l - 0.2 {
-            panels.push(panel(
+            sections.panel(panel(
                 [x0, h - seed.rib_depth * 0.55, z2],
                 [x1, h - 0.04, z2 + rib_width * 0.55],
                 rib_metal(),
@@ -614,18 +595,18 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
     // Longitudinal purlins: the ceiling is a grid, not a single rib train.
     for fraction in [0.22f32, 0.50, 0.78] {
         let x = x0 + w * fraction;
-        panels.push(panel(
+        sections.panel(panel(
             [x - 0.05, h - seed.rib_depth * 0.8, z0],
             [x + 0.05, h - 0.04, z1],
             ceiling_purlin(),
         ));
     }
-    }
+    sections.set_activity(1.0);
 
     // Slab joints on the floor (a section line, not a texture).
     let mut z = 2.4;
     while z < l - 0.5 {
-        panels.push(panel(
+        sections.panel(panel(
             [x0, 0.041, z - 0.015],
             [x1, 0.046, z + 0.015],
             dark_metal(),
@@ -633,7 +614,7 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
         z += 2.4;
     }
 
-    if open {
+    sections.set_activity(seed.open_side);
         // Hedge: the open edge's low boundary, sectioned along z.
         let hedge_pitch = 1.35f32;
         let hedge_count = ((l - 0.4) / hedge_pitch).floor() as usize;
@@ -641,7 +622,7 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
             let z = 0.4 + index as f32 * hedge_pitch;
             let top = 0.72 + 0.09 * (index % 3) as f32;
             let scale = 0.72 + 0.07 * (index % 4) as f32;
-            panels.push(panel(
+            sections.panel(panel(
                 [x0 - 0.42, 0.0, z],
                 [x0 + 0.06, top, z + hedge_pitch - 0.08],
                 section(
@@ -661,7 +642,7 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
                 ),
             ));
             if index % 2 == 0 {
-                panels.push(panel(
+                sections.panel(panel(
                     [x0 - 0.90, 0.0, z + 0.2],
                     [x0 - 0.35, top * 0.82, z + hedge_pitch - 0.2],
                     hedge_mat(),
@@ -671,7 +652,7 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
         // Trunks behind the hedge, leaning into the canopy.
         for (index, z) in [2.4f32, 6.6, 10.9, 15.1].into_iter().enumerate() {
             let x = x0 - 1.9 - 0.2 * (index % 2) as f32;
-            capsules.push(Capsule::new(
+            sections.capsule(Capsule::new(
                 [x, 0.0, z],
                 [x - 0.18, 4.8, z + 0.35],
                 0.14,
@@ -704,7 +685,7 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
             let z = 1.5 + index as f32 * 2.3;
             let x = x0 - 2.4;
             let y = 3.7 + 0.18 * (index % 3) as f32;
-            spheres.push(Sphere {
+            sections.sphere(Sphere {
                 center: [x, y, z],
                 radius: 1.15 + 0.10 * (index % 3) as f32,
                 material: PhysicalMaterial {
@@ -724,7 +705,7 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
                 let left = x + ox * 2.6;
                 let low = y + oy * 1.8;
                 let near = z + oz * 2.4;
-                panels.push(panel(
+                sections.panel(panel(
                     [left, low, near],
                     [left + sx, low + 0.03, near + sz],
                     leaf(at),
@@ -738,13 +719,13 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
             let y = 4.10 + ((index * 3) % 5) as f32 * 0.10;
             let sx = 0.34 + 0.12 * (index % 3) as f32;
             let sz = 0.38 + 0.14 * (index % 4) as f32;
-            panels.push(panel([x, y, z], [x + sx, y + 0.03, z + sz], leaf(index + 7)));
+            sections.panel(panel([x, y, z], [x + sx, y + 0.03, z + sz], leaf(index + 7)));
         }
         // Overhead clusters across the path: the top band is leaves.
         for index in 0..6 {
             let x = x0 + 0.40 + (index as f32 / 5.0) * (w - 0.80);
             let z = 0.6 + index as f32 * 3.0;
-            spheres.push(Sphere {
+            sections.sphere(Sphere {
                 center: [x, 4.35, z],
                 radius: 1.00 + 0.10 * (index % 3) as f32,
                 material: PhysicalMaterial {
@@ -755,34 +736,34 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
                 surface: None,
             });
         }
-    }
+    sections.set_activity(1.0);
 
     // The street outside the left windows: a ground plane and three simple
     // facades. They are outside the room, reached only by the openings.
-    panels.push(panel(
+    sections.panel(panel(
         [-28.0, -0.35, -20.0],
         [x0 - 0.2, 0.0, l + 20.0],
         road(),
     ));
+    sections.set_activity(seed.roof);
     for (index, z) in [3.0f32, 9.0, 15.0].into_iter().enumerate() {
-        if open {
-            break;
-        }
         let tint = match index % 3 {
             0 => [0.56, 0.55, 0.52],
             1 => [0.46, 0.50, 0.55],
             _ => [0.60, 0.56, 0.50],
         };
-        panels.push(panel([-16.0, 0.0, z], [-10.0, 3.8, z + 4.2], house(tint)));
+        sections.panel(panel([-16.0, 0.0, z], [-10.0, 3.8, z + 4.2], house(tint)));
     }
+    sections.set_activity(1.0);
 
     // One source family: the sun is the sky boundary; the lamps are local
     // emitters on the right wall.
-    for index in 0..if open { 0 } else { seed.lamps.min(5) } {
+    sections.set_activity(seed.roof);
+    for index in 0..seed.lamps.min(5) {
         let z = 2.0 + index as f32 * (l - 4.0) / seed.lamps.max(1) as f32;
         let position = [wall.x(0.18), h - 0.30, z];
         let color = [1.0, 0.82, 0.55];
-        lights.push(RoomLight {
+        sections.light(RoomLight {
             position,
             color,
             intensity: 1.8,
@@ -794,7 +775,7 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
             caustics: false,
             room: 0,
         });
-        spheres.push(Sphere {
+        sections.sphere(Sphere {
             center: position,
             radius: 0.052,
             material: PhysicalMaterial {
@@ -805,11 +786,11 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
             surface: None,
         });
     }
-    if open {
+    sections.set_activity(seed.open_side);
         // Path lamps: posts on the open edge, the photograph's street light.
         for z in [4.5f32, 11.5] {
             let x = x1 - 0.35;
-            capsules.push(Capsule::new(
+            sections.capsule(Capsule::new(
                 [x, 0.0, z],
                 [x, 3.05, z],
                 0.055,
@@ -817,7 +798,7 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
                 0.0,
             ));
             let color = [1.0, 0.86, 0.66];
-            lights.push(RoomLight {
+            sections.light(RoomLight {
                 position: [x, 3.0, z],
                 color,
                 intensity: 2.4,
@@ -829,7 +810,7 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
                 caustics: false,
                 room: 0,
             });
-            spheres.push(Sphere {
+            sections.sphere(Sphere {
                 center: [x, 3.05, z],
                 radius: 0.16,
                 material: PhysicalMaterial {
@@ -840,7 +821,7 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
                 surface: None,
             });
         }
-    }
+    sections.set_activity(1.0);
 
     let sun_direction = [
         seed.sun_elevation.cos() * seed.sun_azimuth.sin(),
@@ -857,34 +838,29 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
         haze: 0.0015,
     };
 
-    let shell_h = if open { 5.0 } else { h };
-    let portals = if open {
-        // Full-height side aperture and an open roof: the shell is the
-        // boundary, so an open path is a portal relation, not missing panels.
-        vec![
-            Portal {
-                min: [x0, 0.0, z0],
-                max: [x0, shell_h, z1],
-                axis: PortalAxis::X,
-                openness: 1.0,
-            },
-            Portal {
-                min: [x0, shell_h, z0],
-                max: [x1, shell_h, z1],
-                axis: PortalAxis::Y,
-                openness: 1.0,
-            },
-        ]
-    } else {
-        // One opening in the base shell: the whole window band on the left.
-        // Split/bind: the boundary is cut, then the mullions rebind it as bays.
-        vec![Portal {
+    let shell_h = h + (5.0 - h) * seed.open_side.clamp(0.0, 1.0);
+    let portals = vec![
+        // The window band: open only in the roofed projection.
+        Portal {
             min: [x0, 0.95, 0.0],
             max: [x0, 2.35, z1],
             axis: PortalAxis::X,
-            openness: 1.0,
-        }]
-    };
+            openness: seed.roof.clamp(0.0, 1.0),
+        },
+        // The open edge and roof: open only in the outdoor projection.
+        Portal {
+            min: [x0, 0.0, z0],
+            max: [x0, shell_h, z1],
+            axis: PortalAxis::X,
+            openness: seed.open_side.clamp(0.0, 1.0),
+        },
+        Portal {
+            min: [x0, shell_h, z0],
+            max: [x1, shell_h, z1],
+            axis: PortalAxis::Y,
+            openness: seed.open_side.clamp(0.0, 1.0),
+        },
+    ];
     let sectors = vec![([x0, 0.0, z0], [x1, shell_h, z1])];
     let scene = RoomScene {
         residual: None,
@@ -925,59 +901,8 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
         terrain: None,
         page_snapshot: None,
     };
-    SectionSet {
-        panels,
-        capsules,
-        spheres,
-        lights,
-        portals,
-        sectors,
-        side: seed.side,
-    }
-    .compile(scene)
-}
-
-/// Reflect the complex in x about the corridor centreline: an isometry, not a
-/// second grammar. The red region's wall is observed, so the same sections can
-/// sit on either side while identity stays provenance.
-fn mirror_scene(scene: &mut RoomScene) {
-    let centre = (scene.room_min[0] + scene.room_max[0]) * 0.5;
-    let flip = |x: f32| 2.0 * centre - x;
-    let bounds = |min: &mut [f32; 3], max: &mut [f32; 3]| {
-        let a = flip(min[0]);
-        let b = flip(max[0]);
-        min[0] = a.min(b);
-        max[0] = a.max(b);
-    };
-    for panel in &mut scene.panels {
-        bounds(&mut panel.min, &mut panel.max);
-    }
-    for light in &mut scene.lights {
-        light.position[0] = flip(light.position[0]);
-        light.direction[0] = -light.direction[0];
-    }
-    for sphere in &mut scene.spheres {
-        sphere.center[0] = flip(sphere.center[0]);
-    }
-    for capsule in &mut scene.capsules {
-        capsule.a[0] = flip(capsule.a[0]);
-        capsule.b[0] = flip(capsule.b[0]);
-    }
-    scene.camera.position[0] = flip(scene.camera.position[0]);
-    scene.camera.yaw = -scene.camera.yaw;
-    let (mut lo, mut hi) = (scene.room_min, scene.room_max);
-    bounds(&mut lo, &mut hi);
-    scene.room_min = lo;
-    scene.room_max = hi;
-    for (min, max) in &mut scene.sectors {
-        bounds(min, max);
-    }
-    for portal in &mut scene.portals {
-        bounds(&mut portal.min, &mut portal.max);
-    }
-    if let Some(sky) = &mut scene.sky {
-        sky.sun_direction[0] = -sky.sun_direction[0];
-    }
+    sections.relations(portals, sectors);
+    sections.compile(scene)
 }
 
 #[cfg(test)]

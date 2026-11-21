@@ -100,6 +100,20 @@ checkpoints in `out/`.
    the measured 2.8 m seed remains the better canonical state. The path is
    still narrower than the photograph; leaf panels are flat, not a full
    leaf-scale surface.
+   **Section module split (landed 2026-11-21):** `section.rs` owns
+   `SectionSet`, `Patch`, per-section activity, the panel helper, reflection
+   and compile; `corridor.rs` is the grammar. Walkway and autumn render
+   bit-identically through the split (diff 0).
+   **Bounded residual pursuit (2026-11-21, gated experiment):** `--pursue`
+   proposes up to 24 thin patches on the first authored panel each residual
+   cell's ray hits, with every fourth column held out. Autumn **0.3239 →
+   0.2952** (gate < 0.30), hold-out **0.2526 → 0.2419** (no regression),
+   **24 accepted / 61 attempted**. **Visual gate rejected:** the patches read
+   as coloured tiles on the wall/path/hedge
+   (`out/generator-pursuit/pursuit_compare.png`), not structure. The loop stays
+   behind the flag; the next proposal must carry the residual's orientation and
+   material form, not its mean colour. New binaries pay a cold full-pipeline
+   JIT (~5 min); the warm demo binary runs the pursuit via `--pursue`.
 
 2. **GEN-C — Clifford surface evidence — open.**
    **Note:** [`docs/brainstorming/2026-11-21-generator-clifford-realism.md`](./docs/brainstorming/2026-11-21-generator-clifford-realism.md).
