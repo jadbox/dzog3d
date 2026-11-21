@@ -45,7 +45,7 @@ impl Oracle {
             trace: wgpu::Trace::Off,
         }))
         .map_err(|error| format!("no GPU device: {error}"))?;
-        let renderer = RoomRenderer::new(
+        let renderer = RoomRenderer::new_reference(
             &device,
             &queue,
             wgpu::TextureFormat::Rgba8UnormSrgb,

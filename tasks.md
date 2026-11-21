@@ -510,6 +510,20 @@ checkpoints in `out/`.
    **67.6**; 0.5 / 128 the same. Finer pages *reduce* the ceiling hf; the 4 m
    page is the best of the measured set. Adaptive support pages are **not** the
    ceiling lever. The diagnostic env was reverted.
+   **Compile-safe reference + shader A/Bs (2026-11-21).** `RoomRenderer::new`
+   passed `diagnostic_pipelines: true`; the generator Oracle compiled the full
+   diagnostic module on every reference. `new_reference` skips it and the
+   Oracle now uses it: committed shader reference **1.22 s warm**, image
+   identical at **0.2367 / 19.8-111.0-53.6-78.7**. Shader variants with the
+   reference constructor are bounded, not hung: fine weight 0.30 **174 s**
+   cold (0.2365, ceiling 80.1, gray 22.2); analytic band-limited
+   `CORRUGATED` normal + `metal_response` 2→1 **147 s** cold (0.2352, red
+   112.2, ceiling 79.0, gray 21.3); sky-miss + collapse **138 s** (0.2368,
+   ceiling 78.7). The analytic normal fails the ceiling >85 gate (+0.3),
+   overshoots gray (21.3 vs 19.1), and its `demo3d` compile ran >10 min;
+   reverted. The sky fallback is null. Product `demo3d` restored: p95
+   **15.02 ms** at 0.75. The primary/secondary entry split remains for a ≤28 s
+   cold compile.
    **Ceiling fine-sheet A/B (rejected):** a 0.08 m corrugation slab gave
    ceiling hf **53.7** vs **54.2** and total **0.2386** vs **0.2388**; no
    gain, reverted.

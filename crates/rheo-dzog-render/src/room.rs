@@ -4501,6 +4501,33 @@ impl RoomRenderer {
         )
     }
 
+    /// The headless reference renderer: dense GI, no debug or diagnostic
+    /// pipelines. Diagnostic entries duplicate the heavy resolve call sites and
+    /// dominate a shader variant's cold compile; the generator does not use
+    /// them.
+    pub fn new_reference(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        format: wgpu::TextureFormat,
+        gi_dims: [usize; 3],
+        optics_dims: [usize; 3],
+        scatter_dims: [usize; 3],
+        local_dims: [usize; 3],
+    ) -> Result<Self, String> {
+        Self::new_with_gi(
+            device,
+            queue,
+            format,
+            gi_dims,
+            optics_dims,
+            scatter_dims,
+            local_dims,
+            false,
+            false,
+            false,
+        )
+    }
+
     pub fn new_sparse(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
