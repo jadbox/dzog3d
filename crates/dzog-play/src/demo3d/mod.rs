@@ -1384,6 +1384,11 @@ fn run_bench() -> Result<(), String> {
     if std::env::var("KEY_REFINE").is_ok() {
         room.options.key_ray_refine = true;
     }
+    if let Ok(value) = std::env::var("DEMO3D_PIXEL_LIGHTS")
+        && let Ok(lights) = value.parse::<u32>()
+    {
+        room.options.pixel_lights = lights.clamp(1, 8);
+    }
     if let Ok(value) = std::env::var("REFINE_BAND")
         && let Ok(band) = value.parse::<f32>()
     {

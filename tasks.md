@@ -190,6 +190,13 @@ checkpoints in `out/`.
    lights, so 4 is already 2. The 1080p bench is **22.41 (4) → 22.34 (2)**
    ms; one stratum is **21.77 ms**, saving only 0.57. The shadow budget is not
    the full-gate fix.
+   **Full-internal light-count A/B (2026-11-21):** per-pixel key lights
+   **4 → 22.10**, **3 → 21.93**, **2 → 20.38**, **1 → 19.12** p95. Real but
+   insufficient; the product keeps 4. Half-resolution structural shadows are
+   the only measured path to 15.6 and are a larger renderer change.
+   **Red enamel fine-pitch A/B (rejected):** `0.15 · surface_pitch` gave red
+   hf **69.3** vs **69.6**, total unchanged **0.2388**; reverted. Small
+   material-octave changes no longer move the fixed-pose hf.
    **Full-internal profile (2026-11-21):** base **22.5–22.8**; no shadows
    **16.27** (dominant, **−6.5**); no field **20.97**; no GI **22.04**; no
    caustic **22.25**; performance preset **21.88**. `KEY_REFINE` with a
