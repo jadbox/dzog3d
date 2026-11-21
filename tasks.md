@@ -197,6 +197,16 @@ checkpoints in `out/`.
    **0.2387→0.2391**. Ceiling is still far from 111.3; the deeper lamella is
    a measured silhouette/profile gain, and the small red/gray fit trade is
    recorded.
+   **Enamel joints + four-fin lamella (landed):** dark enamel panel seams at
+   half the measured rib pitch, and a fourth lamella fin. Fixed-pose A/B at
+   the canonical fitted seed: ceiling **52.2→54.2**, red+cage **68.9→69.6**,
+   floor 36.2→36.3, gray 13.7→13.6, total **0.2385→0.2388**. Tested and
+   rejected at the same pose: a second staggered cage depth layer (red
+   **−1.8**, total **+0.0009**) and a fifth lamella fin (ceiling
+   **−3.8**). A fresh refit from neutral reaches total **0.2388** but lands
+   on a different pose (rib depth 0.20, surface pitch 0.634, camera pitch
+   +0.015) with ceiling hf 41.5; the fixed-pose A/B is the geometry verdict,
+   the refit is not comparable across poses.
 
 4. **Test budget — cold render suite vs the 5-minute gate — MET (2026-11-21).**
    **T1 landed:** `shadow_slot_tests` now uses a shadow-only `ShadowProbe`

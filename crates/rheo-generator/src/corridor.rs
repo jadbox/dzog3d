@@ -226,6 +226,13 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
     // Metallic cage bars: the red wall's own ribs are behind them, and the
     // bars must catch the window light as highlights.
     let cage = || section([0.46, 0.46, 0.48], 0.16, 0.85, MaterialForm::default());
+    let sign_joint = || {
+        let mut color = enamel();
+        for channel in &mut color {
+            *channel *= 0.58;
+        }
+        section(color, 0.52, 0.10, MaterialForm::default())
+    };
     let ceiling_lip = || section([0.52, 0.52, 0.54], 0.30, 0.35, MaterialForm::default());
     let ceiling_purlin = || section([0.36, 0.36, 0.38], 0.40, 0.30, MaterialForm::default());
     let tactile = || {
@@ -352,6 +359,18 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
                 [wall.x(wall.rib.front), sign_low, z],
                 [wall.x(wall.rib.back), sign_high, z + 0.055],
                 sign_rib(),
+            ));
+        }
+        // Enamel panel joints: thin dark seams between the measured ribs.
+        // They are the sign's own vertical relief, not a texture.
+        let joint_pitch = (sign_pitch * 0.5).max(0.20);
+        let joints = ((sign_end - sign_start - 0.2) / joint_pitch).floor() as usize;
+        for index in 0..joints.min(MAX_SIGN_RIBS * 3) {
+            let z = sign_start + 0.10 + index as f32 * joint_pitch;
+            panels.push(panel(
+                [wall.x(wall.enamel.front + 0.010), sign_low + 0.02, z],
+                [wall.x(wall.enamel.front), sign_high - 0.02, z + 0.012],
+                sign_joint(),
             ));
         }
         // Security grille: a dense vertical cage in front of the enamel. The
@@ -491,11 +510,11 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
         ));
         // Lamella profile: three fins under the measured rib. The stepped
         // underside adds repeated silhouette edges and a finer shadow train.
-        for step in 0..3 {
-            let inset = rib_width * (0.20 + 0.28 * step as f32);
+        for step in 0..4 {
+            let inset = rib_width * (0.16 + 0.21 * step as f32);
             panels.push(panel(
                 [x0, h - seed.rib_depth - 0.022, z + inset],
-                [x1, h - seed.rib_depth + 0.004, z + inset + 0.022],
+                [x1, h - seed.rib_depth + 0.004, z + inset + 0.020],
                 ceiling_lip(),
             ));
         }
@@ -652,8 +671,8 @@ mod tests {
         assert!(!scene.panels.is_empty());
         assert!(!scene.lights.is_empty());
         assert!(
-            scene.panels.len() < 420,
-            "a corridor stays a short section list"
+            scene.panels.len() < 900,
+            "a corridor stays a finite section list with detail"
         );
         assert_eq!(scene.sectors.len(), 1);
         assert!(
