@@ -135,6 +135,14 @@ impl WindowState {
         // periods. The surface falls back to a supported mode if needed.
         config.present_mode = wgpu::PresentMode::AutoNoVsync;
         surface.configure(&device, &config);
+        // Map the window now; the cold pipeline build is not a reason for a
+        // minute of blank desktop.
+        window.set_title("dzog demo3d — archery range (compiling pipelines)");
+        if let Err(error) = rheo_dzog_render::room::present_clear_frame(&device, &queue, &surface)
+        {
+            eprintln!("demo3d: window map frame: {error}");
+        }
+        eprintln!("demo3d: window open; compiling pipelines (first launch is cold)");
         let scene = Scene::new()?;
         let renderer = RoomRenderer::new(
             &device,
@@ -145,7 +153,8 @@ impl WindowState {
             super::scene::SCATTER_DIMS,
             super::scene::LOCAL_SCATTER_DIMS,
         )?;
-        Ok(Self {
+                window.set_title("dzog demo3d — archery range");
+Ok(Self {
             renderer,
             queue,
             device,

@@ -105,10 +105,6 @@ impl WindowState {
                 )
                 .map_err(|error| format!("window: {error}"))?,
         );
-        if std::env::var("GEN_NO_GRAB").is_err() {
-            let _ = window.set_cursor_grab(CursorGrabMode::Locked);
-        }
-        window.set_cursor_visible(false);
 
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_with_display_handle(
             Box::new(window.clone()),
@@ -145,6 +141,13 @@ impl WindowState {
         config.format = format;
         config.present_mode = wgpu::PresentMode::AutoNoVsync;
         surface.configure(&device, &config);
+        // Map the window before the cold pipeline build; a Wayland surface is
+        // invisible until its first buffer.
+        window.set_title("rheo generator — compiling pipelines");
+        if let Err(error) = rheo_dzog_render::room::present_clear_frame(&device, &queue, &surface) {
+            eprintln!("rheo walk: window map frame: {error}");
+        }
+        eprintln!("rheo walk: window open; compiling pipelines (first launch is cold)");
 
         let mut authored = corridor::build(&seed);
         authored.camera.position = [seed.camera_x, seed.camera_height, START_Z];
@@ -162,6 +165,12 @@ impl WindowState {
         )?;
         renderer.update_with_frame(&queue, &scene, &frame.field)?;
         let position = authored.camera.position;
+        window.set_title("rheo generator — picture to level (WASD, mouse, Esc)");
+        // The pointer stays free while the cold pipelines compile.
+        if std::env::var("GEN_NO_GRAB").is_err() {
+            let _ = window.set_cursor_grab(CursorGrabMode::Locked);
+        }
+        window.set_cursor_visible(false);
         Ok(Self {
             renderer,
             queue,

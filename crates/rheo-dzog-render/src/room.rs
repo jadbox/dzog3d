@@ -2973,6 +2973,56 @@ pub fn derived_scene_lights(
     lights
 }
 
+/// Present one clear frame so the compositor maps the window before the first
+/// pipeline compile. A Wayland surface stays invisible until its first buffer;
+/// the cold NVIDIA pipeline build can take a minute, so without this the user
+/// sees no window at all.
+pub fn present_clear_frame(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    surface: &wgpu::Surface<'_>,
+) -> Result<(), String> {
+    let frame = match surface.get_current_texture() {
+        wgpu::CurrentSurfaceTexture::Success(frame)
+        | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => frame,
+        other => return Err(format!("map frame: {other:?}")),
+    };
+    {
+        let view = frame
+            .texture
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("dzog window map clear"),
+        });
+        {
+            let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("dzog window map clear pass"),
+                multiview_mask: None,
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    resolve_target: None,
+                    depth_slice: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color {
+                            r: 0.02,
+                            g: 0.025,
+                            b: 0.03,
+                            a: 1.0,
+                        }),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+            });
+        }
+        queue.submit(Some(encoder.finish()));
+    }
+    queue.present(frame);
+    Ok(())
+}
+
 /// Derive lights from emissive **mesh** sections. Emission is a per-sample
 /// boundary field on observed triangles; the light is the material's total
 /// emitted power at the area centroid, with the same floor, gain, and owner
