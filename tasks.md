@@ -265,6 +265,13 @@ checkpoints in `out/`.
    is unchanged at **0.3239**; the walkway is untouched. Counts: 16/256
    capsules, 26/32 spheres. This is the first person section for the living
    world; the agent record and clock are the next step.
+   **Half-res deferred seam (2026-11-21):** `resolve_shader_source` exposes
+   `fs_deferred`, which is `primary_ray(frag)` + `shade_hit`; `primary_ray`
+   reads the full G-buffer at `frag.xy`. A half-res `fs_half_shadow` can reuse
+   it at `frag * 2 + 0.5` and write an R8 visibility target. The missing
+   plumbing is: the R8 target, a group-3 visibility sample in `fs_deferred`,
+   and the deferred pass binding. This is the exact renderer extension; it is
+   **not implemented** in this session.
    **Deferred path measured (2026-11-21):** the product bench is the deferred
    G-buffer path, p95 **22.11 ms**; toggling merged panics
    (`merged pipeline not built by this renderer`). The direct `fs` monolith is
