@@ -168,8 +168,13 @@ checkpoints in `out/`.
    (96→160) and ceiling ribs (32→96) raised the scene to 265–309 panels, but
    fitted hf **regressed** (gray 10.3, red 55.5, floor 39.8, ceiling 38.8)
    even after brighter cage/rib contrast; the geometry experiment was reverted.
-   The material dedup is kept. The 18-slot table is the enabler for a future
-   detail pass with thicker/high-contrast bars, not the current density.
+   The material dedup is kept.
+   **High-contrast cage (landed):** keep the bar count, thicken each bar
+   **0.035→0.060 m** and make it bright metal (`[0.46,0.46,0.48]`, metallic
+   0.85). Fixed-pose hf: gray **13.6→15.4**, red+cage **61.7→66.1**,
+   floor **36.3→34.1**, ceiling **36.2→35.6**; fit **0.2445→0.2444**.
+   Red and gray improve; the floor/ceiling trade is small but real. Ceiling
+   geometry remains the next surface task.
 
 4. **Test budget — cold render suite vs the 5-minute gate — MET (2026-11-21).**
    **T1 landed:** `shadow_slot_tests` now uses a shadow-only `ShadowProbe`

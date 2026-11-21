@@ -225,7 +225,7 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
     };
     // Metallic cage bars: the red wall's own ribs are behind them, and the
     // bars must catch the window light as highlights.
-    let cage = || section([0.16, 0.16, 0.17], 0.28, 0.65, MaterialForm::default());
+    let cage = || section([0.46, 0.46, 0.48], 0.16, 0.85, MaterialForm::default());
     let tactile = || {
         section_with_accent(
             [0.18, 0.15, 0.07],
@@ -361,7 +361,7 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
             let z = sign_start + 0.15 + index as f32 * cage_pitch;
             panels.push(panel(
                 [wall.x(wall.cage.front), sign_low + 0.04, z],
-                [wall.x(wall.cage.back), sign_high - 0.04, z + 0.035],
+                [wall.x(wall.cage.back), sign_high - 0.04, z + 0.060],
                 cage(),
             ));
         }
