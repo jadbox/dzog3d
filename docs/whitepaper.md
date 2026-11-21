@@ -317,6 +317,14 @@ perpendicular boundary is unchanged. The white-receiver/red-wall probe measures
 **0.95 → 1.64 LSB (Δ +0.69)** with the floor control at **0.00**. Dense path
 only; the sparse/chart moment and the 2× ratio remain.
 
+**Sparse temporal cascade.** The sparse update had copied the direct into the
+previous-field sample, discarding the Neumann history each 16-frame refresh.
+The sparse path now preserves the previous field and adds one Neumann term per
+frame (the dense path runs all passes in one update), with the full 256-brick
+window resident and a 1.0 first-order moment gain. The sparse moment rises
+0.01 → 0.33 (dense 0.67); the residual is the sparse field's energy (0.72 vs
+1.20 red excess), not the moment path. F2 parity remains open.
+
 **Chart-cascade moment.** The local `FieldChart` cascade now writes a
 chart-atlas moment channel with the same chromatic direction/magnitude; the
 shading blends it by chart coverage. A red-chart probe gives a floor Δ +0.50

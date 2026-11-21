@@ -377,6 +377,14 @@ beat the simpler implementation on a measured metric.
    **Gate:** dense/sparse/chart moment parity (receiver Δ >0.5 LSB, floor ≤1),
    field-only 2× = 2.000, 200-source 1080p gate green, one cascade (no second
    transport), qa-fast and tests. **Order:** F1/F2, F3/F4, F5, F6, then V2.5.
+   **Sparse temporal cascade (landed):** the sparse update was copying the
+   direct into the previous-field sample, discarding the Neumann history each
+   refresh. The sparse cascade now keeps the previous field and adds one
+   Neumann term per frame (dense runs all passes per update); the full
+   **256-brick** window is resident and the moment gain is the first-order 1.0.
+   Sparse computed Δ rises **0.01 → 0.33** (dense 0.67); the residual is the
+   sparse field's energy (**0.72 vs 1.20** red excess), not the moment path.
+   Emitters **11.07 ms**. F2 parity remains open.
    **Sparse atlas + pass bound (landed):** the sparse active buffer wrote batch
    entries at their table index while the shaders read compact `wg.x`; the
    cascade also wrote `wg.x+1` instead of the entry slot. Correcting both

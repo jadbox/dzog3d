@@ -83,7 +83,7 @@ pub const MAX_GI_BRICKS: usize = 256;
 /// View-priority cap on active GI bricks. The support may reveal more bricks
 /// as the camera moves; the frame budget bounds the solve, and the dropped set
 /// is reported rather than hidden.
-const GI_BRICK_BUDGET: usize = 96;
+const GI_BRICK_BUDGET: usize = 256;
 /// Fixed heightfield texture size. The terrain is a boundary section, not a
 /// room; its bounds and samples are data.
 pub const TERRAIN_DIMS: [usize; 2] = [256, 256];
@@ -8003,8 +8003,8 @@ impl RoomRenderer {
         let static_key = Self::scene_static_key(scene, frame);
         if static_key == self.static_key {
             self.static_run = self.static_run.saturating_add(1);
-            // A sparse brick receives one cascade pass per 16 frames; wait
-            // until every brick has the full pass count before freezing.
+            // Sparse receives one pass per 16 frames; wait for the full
+            // Neumann depth before freezing.
             let solve_frames = if self.gi_sparse {
                 (self.gi_bounces.max(13)).saturating_mul(16).max(256)
             } else {
@@ -11302,12 +11302,14 @@ impl RoomRenderer {
                 &self.gi_direct_sample,
                 gi_dims,
             );
-            copy_texture_3d(
-                &mut encoder,
-                &self.gi_direct_sample,
-                &self.gi_sample,
-                gi_dims,
-            );
+            if !self.gi_sparse {
+                copy_texture_3d(
+                    &mut encoder,
+                    &self.gi_direct_sample,
+                    &self.gi_sample,
+                    gi_dims,
+                );
+            }
             // Sparse GI amortizes the Neumann series: one cascade pass per
             // frame instead of all passes inside one update. Dense keeps the
             // one-shot cascade.

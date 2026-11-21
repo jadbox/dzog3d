@@ -1512,7 +1512,7 @@ fn gi_at_surface(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
         // already isotropic in the scalar field.
         let lum = dot(field, vec3<f32>(0.2126, 0.7152, 0.0722));
         let chroma = field - vec3<f32>(lum);
-        field += chroma * (0.5 * facing * m.a);
+        field += chroma * (facing * m.a);
     }
     return field;
 }

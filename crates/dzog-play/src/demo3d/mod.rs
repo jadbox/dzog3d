@@ -3056,7 +3056,7 @@ fn run_emitters() -> Result<(), String> {
     )?;
     // Warm past the static-skip threshold so the 100-frame window measures
     // the converged resolve, not the one-time solve.
-    for _ in 0..320 {
+    for _ in 0..1024 {
         renderer.update_with_frame(&queue, &room, &frame.field)?;
         render_image(&device, &queue, &mut renderer, &room, width, height)?;
     }
@@ -3112,7 +3112,7 @@ fn run_emitters() -> Result<(), String> {
         light.intensity *= 2.0;
     }
     let mut rgba_two = Vec::new();
-    for _ in 0..600 {
+    for _ in 0..1024 {
         renderer.update_with_frame(&queue, &bright, &frame.field)?;
         rgba_two = render_image(&device, &queue, &mut renderer, &room, width, height)?;
     }
@@ -3306,12 +3306,14 @@ fn run_moment() -> Result<(), String> {
             [8, 8, 8],
         )?
     };
+    let sparse_moment = std::env::var("SPARSE").is_ok();
     let mut render = |renderer: &mut rheo_dzog_render::room::RoomRenderer,
                       moment: bool|
      -> Result<Vec<u8>, String> {
         room.options.gi_moment = moment;
+        let frames = if sparse_moment { 1024 } else { 320 };
         let mut rgba = Vec::new();
-        for _ in 0..320 {
+        for _ in 0..frames {
             renderer.update_with_frame(&queue, &room, &frame.field)?;
             rgba = render_image(&device, &queue, renderer, &room, width, height)?;
         }
