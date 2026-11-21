@@ -11,6 +11,7 @@ pub mod fit;
 pub mod image;
 pub mod pursuit;
 pub mod render;
+pub mod room;
 pub mod section;
 pub mod seed;
 

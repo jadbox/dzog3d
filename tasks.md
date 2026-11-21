@@ -317,6 +317,17 @@ checkpoints in `out/`.
    laws) and one hostile policy follow; then heat memory and one EventGroupoid
    chain. A captured 3D game frame/video path is required to start. Design:
    [`docs/brainstorming/2026-11-21-observed-slice-next-fold.md`](./docs/brainstorming/2026-11-21-observed-slice-next-fold.md).
+   **Room grammar (landed 2026-11-21):** `room.rs` builds the Freedoom room as
+   sections — floor/ceiling/four walls, left pillar with blue screen, two framed
+   windows, right stone doorway, pad, and one hypothesized hostile body. Colours
+   and proportions are observed from the crop; style/light are a hand-fit.
+   Score **0.2095** at 960×540 (corridor was 0.2185 and structurally wrong).
+   Room bot orbit: 60 s / 120 frames, **p95 5.63 ms** at 1440×810 with the 0.75
+   quality scale (1920×1080 output). **Page provenance: 1,166,400 resident,
+   0 stale, 0 unknown, 0 base, 0 outside** — gate met after closing the fourth
+   wall. Hostile policy (Hypothesized, no motion evidence in the still):
+   distance-triggered attack, min distance **0.99 m**, first attack **15.9 s**,
+   576 ticks in range; the body is static, not animated.
    **First run (2026-11-21):** a BSD-licensed Freedoom room frame
    (`~/Pictures/freedoom_room.png`, HUD/weapon cropped) fits the corridor
    grammar at **0.2185** (**36.5%** over neutral) and the bot walks **180 m**,

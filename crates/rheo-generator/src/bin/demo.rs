@@ -55,6 +55,16 @@ fn main() -> Result<(), String> {
         .unwrap_or_else(|| PathBuf::from("out/generator"));
     let out = out.as_path();
     fs::create_dir_all(out).map_err(|error| format!("out dir: {error}"))?;
+    if args.iter().any(|arg| arg == "--room") {
+        let path = target_arg.as_deref().ok_or("--room requires --target <image>")?;
+        return rheo_generator::room::run_demo(path, out);
+    }
+    if args.iter().any(|arg| arg == "--room-botwalk") {
+        let path = target_arg
+            .as_deref()
+            .ok_or("--room-botwalk requires --target <image>")?;
+        return rheo_generator::room::run_botwalk(path, out);
+    }
     if args.iter().any(|arg| arg == "--botwalk") {
         let path = seed_arg
             .as_deref()

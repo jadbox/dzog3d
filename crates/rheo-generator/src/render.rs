@@ -4,7 +4,7 @@
 //! Field–Region Complex; the renderer then sees ordinary observed sections.
 
 use rheo_dzog_render::level::observe_scene;
-use rheo_dzog_render::room::{RoomCamera, RoomRenderer, RoomScene};
+use rheo_dzog_render::room::{PagePixel, RoomCamera, RoomRenderer, RoomScene, decode_provenance};
 
 use crate::seed::CorridorSeed;
 
@@ -92,6 +92,70 @@ impl Oracle {
         let mut scene = prepared.scene.clone();
         scene.camera = camera;
         self.read_frame(&scene, width, height)
+    }
+
+    /// Count the page provenance of the last rendered frame: resident, stale,
+    /// unknown, base, outside. The 3D slice gate requires no unknown/stale
+    /// pixels in the authored room.
+    pub fn page_counts(&self, width: u32, height: u32) -> Result<[usize; 5], String> {
+        let texture = self
+            .renderer
+            .provenance_texture()
+            .ok_or_else(|| "provenance target missing".to_string())?;
+        let padded = (width * 4).div_ceil(256) * 256;
+        let readback = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("generator provenance readback"),
+            size: (padded * height) as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("generator provenance copy"),
+            });
+        encoder.copy_texture_to_buffer(
+            texture.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &readback,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded),
+                    rows_per_image: Some(height),
+                },
+            },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+        self.queue.submit(Some(encoder.finish()));
+        let slice = readback.slice(..);
+        slice.map_async(wgpu::MapMode::Read, |_| {});
+        self.device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|error| format!("GPU poll failed: {error}"))?;
+        let mapped = slice
+            .get_mapped_range()
+            .map_err(|error| format!("GPU map failed: {error}"))?;
+        let mut counts = [0usize; 5];
+        for row in 0..height as usize {
+            let start = row * padded as usize;
+            for pixel in mapped[start..start + (width * 4) as usize].as_chunks::<4>().0 {
+                let index = match decode_provenance([pixel[0], pixel[1], pixel[2], pixel[3]], false).page {
+                    Some(PagePixel::Resident) => 0,
+                    Some(PagePixel::Stale) => 1,
+                    Some(PagePixel::Unknown) => 2,
+                    Some(PagePixel::Base) => 3,
+                    Some(PagePixel::Outside) | None => 4,
+                };
+                counts[index] += 1;
+            }
+        }
+        drop(mapped);
+        readback.unmap();
+        Ok(counts)
     }
 
     /// Render an authored section set. The pursuit adds sections to the set
