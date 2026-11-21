@@ -338,6 +338,13 @@ normal signs. The missing form is a one-sided sheet boundary (front red, back
 blue) plus the anti-normal albedo choice in the observed rasterizer. The probe
 is opt-in and records the failing gate.
 
+**Anti-normal albedo.** The observed rasterizer chooses `back_albedo` for a
+free cell on the anti-normal side of a `two_sided` boundary, with the cell's
+side from `dot(cell_center - p0, n)`; the front side keeps `albedo`. A CPU
+sheet test (front red, back blue) passes. The GPU box probe remains the
+falsifier because a box's outer faces are both front-facing; the next probe
+needs a one-sided sheet.
+
 **Coarse fallback.** A non-resident sparse brick used to lose both its moment
 and its chromatic radiance: `gi_moment_cell` returned neutral and the coarse
 volume was an analytic direct with one uniform albedo. The field now carries a

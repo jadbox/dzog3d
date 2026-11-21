@@ -392,6 +392,15 @@ beat the simpler implementation on a measured metric.
    boundary (front red, back blue) plus the anti-normal albedo choice in the
    observed rasterizer; it is not a gain or a step-limit. A back-to-back
    0.06 m box variant is sub-cell and inconclusive.
+   **F4 anti-normal albedo (landed):** the observed rasterizer now chooses
+   the material's `back_albedo` for a free cell on the anti-normal side of a
+   `two_sided` boundary; the front side keeps `albedo`. The cell's own side
+   (`dot(cell_center - p0, normal)`) decides, so a sheet with front red / back
+   blue writes red to the + side and blue to the - side. CPU test
+   `two_sided_sheet_uses_the_back_albedo` passes. The GPU `--two-sided` probe
+   still fails on the box form: both outer faces are front-facing, so the box
+   remains the falsifier; the next probe needs a one-sided sheet (dynamic
+   cloth or a sheet primitive).
    **F5 — hierarchy:** resident `build_mip` mips and coarse plane sets.
    **F6 — V2.1 optics/scatter/portal unification** before V2.5.
    **Gate:** dense/sparse/chart moment parity (receiver Δ >0.5 LSB, floor ≤1),

@@ -288,6 +288,7 @@ fn chart_edge_weight(uv: [f32; 3]) -> f32 {
 fn free_gi_cell(
     p: [f32; 3],
     normal: [f32; 3],
+    sign: Option<f32>,
     support: Option<&[u8]>,
     room_min: [f32; 3],
     room_max: [f32; 3],
@@ -320,22 +321,41 @@ fn free_gi_cell(
     };
     let index = |cell: [usize; 3]| (cell[2] * dims[1] + cell[1]) * dims[0] + cell[0];
     if free(base) {
-        return Some(index(base));
+        // A free centroid is the front side; the anti-normal side must not
+        // duplicate the sample.
+        return if sign.map_or(true, |value| value > 0.0) {
+            Some(index(base))
+        } else {
+            None
+        };
     }
     if normal.iter().all(|value| *value == 0.0) {
         return None;
     }
-    for step in 1..=3 {
-        for sign in [1.0f32, -1.0] {
-            let offset = [
-                normal[0] * sign * step as f32 / scale[0],
-                normal[1] * sign * step as f32 / scale[1],
-                normal[2] * sign * step as f32 / scale[2],
-            ];
-            if let Some(cell) = cell_of([p[0] + offset[0], p[1] + offset[1], p[2] + offset[2]])
-                && free(cell)
-            {
-                return Some(index(cell));
+    let step_to = |step: usize, value: f32| -> Option<usize> {
+        let offset = [
+            normal[0] * value * step as f32 / scale[0],
+            normal[1] * value * step as f32 / scale[1],
+            normal[2] * value * step as f32 / scale[2],
+        ];
+        let cell = cell_of([p[0] + offset[0], p[1] + offset[1], p[2] + offset[2]])?;
+        free(cell).then_some(index(cell))
+    };
+    match sign {
+        Some(value) => {
+            for step in 1..=3 {
+                if let Some(cell) = step_to(step, value) {
+                    return Some(cell);
+                }
+            }
+        }
+        None => {
+            for step in 1..=3 {
+                for value in [1.0f32, -1.0] {
+                    if let Some(cell) = step_to(step, value) {
+                        return Some(cell);
+                    }
+                }
             }
         }
     }
@@ -355,6 +375,7 @@ fn build_gi_albedo(
     charts: &[FieldChart],
     selected: &[usize],
     observed: Option<&ObservedGeometry>,
+    materials: Option<&[SyntheticMaterial]>,
     support: Option<&[u8]>,
     room_min: [f32; 3],
     room_max: [f32; 3],
@@ -424,7 +445,29 @@ fn build_gi_albedo(
                 p0[1].max(p1[1]).max(p2[1]),
                 p0[2].max(p1[2]).max(p2[2]),
             ]);
-            let mut targets: Vec<usize> = Vec::new();
+            let material = materials
+                .and_then(|materials| materials.get(triangle.normal[3] as usize));
+            let back = material.filter(|material| material.two_sided);
+            let cell_side = |index: usize| -> f32 {
+                let x = index % dims[0];
+                let y = (index / dims[0]) % dims[1];
+                let z = index / (dims[0] * dims[1]);
+                let center = [
+                    room_min[0]
+                        + (x as f32 + 0.5) / dims[0] as f32
+                            * (room_max[0] - room_min[0]),
+                    room_min[1]
+                        + (y as f32 + 0.5) / dims[1] as f32
+                            * (room_max[1] - room_min[1]),
+                    room_min[2]
+                        + (z as f32 + 0.5) / dims[2] as f32
+                            * (room_max[2] - room_min[2]),
+                ];
+                (center[0] - p0[0]) * normal[0]
+                    + (center[1] - p0[1]) * normal[1]
+                    + (center[2] - p0[2]) * normal[2]
+            };
+            let mut targets: Vec<(usize, bool)> = Vec::new();
             for z in (lo[2] - 1)..=(hi[2] + 1) {
                 for y in (lo[1] - 1)..=(hi[1] + 1) {
                     for x in (lo[0] - 1)..=(hi[0] + 1) {
@@ -461,20 +504,33 @@ fn build_gi_albedo(
                             continue;
                         }
                         if let Some(index) =
-                            free_gi_cell(p, normal, support, room_min, room_max, dims)
+                            free_gi_cell(p, normal, None, support, room_min, room_max, dims)
                         {
-                            targets.push(index);
+                            let is_back = back.is_some() && cell_side(index) < 0.0;
+                            targets.push((index, is_back));
+                        }
+                        if back.is_some()
+                            && let Some(index) =
+                                free_gi_cell(p, normal, Some(-1.0), support, room_min, room_max, dims)
+                        {
+                            targets.push((index, true));
                         }
                     }
                 }
             }
-            targets.sort_unstable();
+            targets.sort_unstable_by_key(|(index, _)| *index);
             targets.dedup();
             let weight = area / targets.len().max(1) as f32;
-            for index in targets {
+            for (index, is_back) in targets {
+                let color = if is_back {
+                    back.map(|material| material.back_albedo)
+                        .unwrap_or([triangle.albedo[0], triangle.albedo[1], triangle.albedo[2]])
+                } else {
+                    [triangle.albedo[0], triangle.albedo[1], triangle.albedo[2]]
+                };
                 let slot = &mut observed_sum[index];
                 for axis in 0..3 {
-                    slot[axis] += triangle.albedo[axis].clamp(0.0, 1.0) * weight;
+                    slot[axis] += color[axis].clamp(0.0, 1.0) * weight;
                 }
                 slot[3] += weight;
             }
@@ -8836,6 +8892,7 @@ impl RoomRenderer {
                 &scene.field_charts,
                 &selected,
                 scene.observed.as_ref(),
+                frame.map(|frame| frame.materials.as_slice()),
                 frame.map(|frame| frame.support.as_slice()),
                 scene.room_min,
                 scene.room_max,
@@ -12940,6 +12997,78 @@ mod gi_tests {
     }
 
     #[test]
+    fn two_sided_sheet_uses_the_back_albedo() {
+        // One vertical sheet at x = 1.5 in a 3^3 cell room. The centre cell is
+        // solid; the +x free cell must take the front red and the -x free cell
+        // the back blue, from the one material record.
+        let triangle = ObservedTriangle {
+            p0: [1.5, 0.0, 0.0, 0.0],
+            p1: [1.5, 3.0, 0.0, 0.0],
+            p2: [1.5, 0.0, 3.0, 0.0],
+            normal: [1.0, 0.0, 0.0, 0.0],
+            albedo: [0.9, 0.05, 0.05, 0.0],
+            uv0: [0.0; 4],
+            uv1: [0.0; 4],
+            uv2: [0.0; 4],
+            corner_normals: [[0.0; 4]; 3],
+        };
+        let observed = ObservedGeometry {
+            triangles: std::sync::Arc::new(vec![triangle]),
+            vertex_indices: std::sync::Arc::new(Vec::new()),
+            nodes: std::sync::Arc::new(Vec::new()),
+            lightmaps: std::sync::Arc::new(Vec::new()),
+            caustic: std::sync::Arc::new(Vec::new()),
+            page_roots: Vec::new(),
+            page_tri_base: Vec::new(),
+            page_tri_count: Vec::new(),
+            page_resident: Vec::new(),
+            base_page: false,
+            generation: 0,
+            geometry_generation: 1,
+            textures: std::sync::Arc::new(Vec::new()),
+            texture_hash: 0,
+            material_textures: std::sync::Arc::new(Vec::new()),
+            synthetic: std::sync::Arc::new(Vec::new()),
+        };
+        let materials = vec![SyntheticMaterial {
+            base: [0.9, 0.05, 0.05],
+            accent: [0.9, 0.05, 0.05],
+            kind: 2,
+            bullseye: 0.0,
+            transmission: 0.0,
+            ior: 1.0,
+            density: 0.0,
+            absorption: [0.0; 3],
+            metallic: 0.0,
+            roughness: 1.0,
+            two_sided: true,
+            back_albedo: [0.05, 0.1, 0.9],
+        }];
+        let dims = [3, 3, 3];
+        let mut support = vec![1u8; 27];
+        support[(1 * dims[1] + 1) * dims[0] + 1] = 0;
+        let volume = build_gi_albedo(
+            &[],
+            &[],
+            Some(&observed),
+            Some(&materials),
+            Some(&support),
+            [0.0; 3],
+            [3.0; 3],
+            dims,
+            0.5,
+        );
+        let cell = |x: usize, y: usize, z: usize| {
+            let i = ((z * dims[1] + y) * dims[0] + x) * 4;
+            [volume[i], volume[i + 1], volume[i + 2]]
+        };
+        let front = cell(2, 1, 1);
+        let back = cell(0, 1, 1);
+        assert!(front[0] > front[2], "front {front:?}");
+        assert!(back[2] > back[0], "back {back:?}");
+    }
+
+    #[test]
     fn gi_albedo_is_a_chart_local_form_field() {
         let chart = |min: [f32; 3], max: [f32; 3], albedo: f32| FieldChart {
             min,
@@ -12957,6 +13086,7 @@ mod gi_tests {
         let bytes = build_gi_albedo(
             &charts,
             &[0],
+            None,
             None,
             None,
             [-2.0, 0.0, -2.0],
@@ -12989,6 +13119,7 @@ mod gi_tests {
         let bytes = build_gi_albedo(
             &[chart],
             &[0],
+            None,
             None,
             None,
             [-2.0, 0.0, -2.0],
@@ -13170,6 +13301,7 @@ mod gi_readback_tests {
             &[],
             &[],
             Some(&observed),
+            None,
             None,
             [-2.0, -1.0, -2.0],
             [2.0, 1.0, 2.0],
