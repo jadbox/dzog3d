@@ -59,11 +59,7 @@ pub fn fit(
     })
 }
 
-fn evaluate(
-    oracle: &mut Oracle,
-    target: &Target,
-    seed: &CorridorSeed,
-) -> Result<Score, String> {
+fn evaluate(oracle: &mut Oracle, target: &Target, seed: &CorridorSeed) -> Result<Score, String> {
     let pixels = oracle.render(seed, FIT_W, FIT_H)?;
     Ok(target.score(&pixels, FIT_W, FIT_H))
 }

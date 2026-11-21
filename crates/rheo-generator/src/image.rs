@@ -92,6 +92,95 @@ impl Target {
     }
 }
 
+/// The red sign proposal: find saturated-red pixels on the right of the
+/// image, project them onto the right wall plane, and return the corridor
+/// segment they occupy plus their mean colour. This is the image proposing a
+/// generator node before any fitting.
+pub fn red_segment(
+    target: &Target,
+    seed: &crate::seed::CorridorSeed,
+) -> Option<(f32, f32, [f32; 3])> {
+    if target.rgb.len() != (GRID_W * GRID_H) as usize {
+        return None;
+    }
+    let aspect = GRID_W as f32 / GRID_H as f32;
+    let tan = (70.0f32.to_radians() * 0.5).tan();
+    let (sy, cy) = seed.camera_yaw.sin_cos();
+    let (sp, cp) = 0.015f32.sin_cos();
+    let forward = [sy * cp, sp, cy * cp];
+    let right = [cy, 0.0, -sy];
+    let up = [
+        forward[1] * right[2] - forward[2] * right[1],
+        forward[2] * right[0] - forward[0] * right[2],
+        forward[0] * right[1] - forward[1] * right[0],
+    ];
+    let camera = [seed.camera_x, seed.camera_height, 0.2];
+    let wall = seed.width * 0.5;
+    let wall_distance = wall - camera[0];
+    if wall_distance <= 0.05 {
+        return None;
+    }
+    let mut zs = Vec::new();
+    let mut reds: Vec<(f32, [f32; 3])> = Vec::new();
+    for y in 0..GRID_H {
+        for x in 0..GRID_W {
+            let u = (x as f32 + 0.5) / GRID_W as f32;
+            if u < 0.45 {
+                continue;
+            }
+            let pixel = target.rgb[(y * GRID_W + x) as usize];
+            if pixel[0] < 0.28 || pixel[0] < pixel[1] * 1.35 || pixel[0] < pixel[2] * 1.35 {
+                continue;
+            }
+            let ndc_x = u * 2.0 - 1.0;
+            let ndc_y = 1.0 - 2.0 * (y as f32 + 0.5) / GRID_H as f32;
+            let dir = [
+                forward[0] + right[0] * ndc_x * tan * aspect + up[0] * ndc_y * tan,
+                forward[1] + right[1] * ndc_x * tan * aspect + up[1] * ndc_y * tan,
+                forward[2] + right[2] * ndc_x * tan * aspect + up[2] * ndc_y * tan,
+            ];
+            if dir[0].abs() < 1.0e-4 {
+                continue;
+            }
+            let t = wall_distance / dir[0];
+            if t <= 0.0 {
+                continue;
+            }
+            let z = camera[2] + dir[2] * t;
+            if !(0.0..=seed.length).contains(&z) {
+                continue;
+            }
+            zs.push(z);
+            let redness = pixel[0] - 0.5 * (pixel[1] + pixel[2]);
+            reds.push((redness, pixel));
+        }
+    }
+    if zs.len() < 12 {
+        return None;
+    }
+    // The sign's own enamel, not the gray frame/reflections around it: keep the
+    // most saturated quartile before averaging the colour.
+    reds.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let keep = (reds.len() / 4).max(1);
+    let mut color = [0.0f32; 3];
+    for (_, pixel) in &reds[..keep] {
+        for channel in 0..3 {
+            color[channel] += pixel[channel];
+        }
+    }
+    let color = [
+        (color[0] / keep as f32).min(0.8),
+        (color[1] / keep as f32).min(0.25),
+        (color[2] / keep as f32).min(0.25),
+    ];
+    zs.sort_by(f32::total_cmp);
+    let lo = zs[((zs.len() as f32 * 0.05) as usize).min(zs.len() - 1)];
+    let hi = zs[((zs.len() as f32 * 0.95) as usize).min(zs.len() - 1)];
+    let start = lo.max(0.0);
+    let length = (hi - start).max(1.0).min(seed.length - start);
+    Some((start, length, color))
+}
+
 fn sobel(rgb: &[[f32; 3]]) -> Vec<f32> {
     let luma: Vec<f32> = rgb
         .iter()

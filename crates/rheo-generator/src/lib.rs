@@ -11,7 +11,7 @@ pub mod render;
 pub mod seed;
 
 pub use corridor::build as build_corridor;
-pub use fit::{fit, FitResult};
+pub use fit::{FitResult, fit};
 pub use image::{Score, Target};
 pub use render::Oracle;
-pub use seed::{CorridorSeed, Param, FIT_PARAMS};
+pub use seed::{CorridorSeed, FIT_PARAMS, Param};

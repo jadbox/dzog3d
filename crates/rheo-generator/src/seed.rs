@@ -19,12 +19,23 @@ pub struct CorridorSeed {
     pub bay_width: f32,
     /// Enamel red of the right-hand sign wall.
     pub sign_red: [f32; 3],
+    /// Where the sign segment starts along the corridor and how long it is.
+    pub sign_start: f32,
+    pub sign_length: f32,
+    /// Reflectance gain on the proposed enamel colour. The proposal supplies
+    /// hue and segment; the fit supplies how strongly that hue reflects under
+    /// the reconstructed light. A scalar cannot collapse it to gray.
+    pub sign_gain: f32,
     /// Unit vector azimuth/elevation toward the sun.
     pub sun_azimuth: f32,
     pub sun_elevation: f32,
     pub sun_intensity: f32,
     pub camera_height: f32,
+    /// Lateral camera offset: the observer stands nearer one wall. This is a
+    /// view relation, not a second room.
+    pub camera_x: f32,
     pub camera_yaw: f32,
+    pub exposure: f32,
     pub lamps: u32,
 }
 
@@ -34,19 +45,28 @@ impl CorridorSeed {
     pub fn neutral() -> Self {
         Self {
             length: 20.0,
-            width: 4.4,
-            height: 3.2,
-            rib_pitch: 1.8,
-            rib_depth: 0.04,
-            bay_pitch: 4.0,
-            bay_width: 2.8,
+            // Measured from the photograph's vanishing geometry: a narrow
+            // service walkway, not a hall. The fit changes style and light;
+            // the room extent is the frame's structural evidence.
+            width: 2.8,
+            height: 2.6,
+            rib_pitch: 0.9,
+            rib_depth: 0.06,
+            bay_pitch: 3.0,
+            bay_width: 1.9,
             sign_red: [0.32, 0.30, 0.30],
-            sun_azimuth: 0.35,
-            sun_elevation: 0.80,
-            sun_intensity: 1.6,
+            sign_start: 0.0,
+            sign_length: 20.0,
+            sign_gain: 1.0,
+            // A daylight corridor prior: low side sun, not a noon box.
+            sun_azimuth: -0.80,
+            sun_elevation: 0.35,
+            sun_intensity: 3.0,
             camera_height: 1.35,
-            camera_yaw: 0.02,
-            lamps: 1,
+            camera_x: 0.30,
+            camera_yaw: 0.0,
+            exposure: 0.90,
+            lamps: 2,
         }
     }
 
@@ -55,18 +75,23 @@ impl CorridorSeed {
     pub fn reference() -> Self {
         Self {
             length: 20.0,
-            width: 4.4,
-            height: 3.2,
+            width: 2.8,
+            height: 2.6,
             rib_pitch: 0.9,
             rib_depth: 0.16,
             bay_pitch: 2.6,
             bay_width: 1.9,
             sign_red: [0.55, 0.035, 0.04],
+            sign_start: 3.5,
+            sign_length: 8.5,
+            sign_gain: 1.0,
             sun_azimuth: -1.15,
             sun_elevation: 0.32,
             sun_intensity: 6.0,
-            camera_height: 1.55,
+            camera_height: 1.45,
+            camera_x: 0.26,
             camera_yaw: -0.02,
+            exposure: 0.95,
             lamps: 3,
         }
     }
@@ -80,11 +105,16 @@ impl CorridorSeed {
             Param::SignR => self.sign_red[0],
             Param::SignG => self.sign_red[1],
             Param::SignB => self.sign_red[2],
+            Param::SignStart => self.sign_start,
+            Param::SignLength => self.sign_length,
+            Param::SignGain => self.sign_gain,
             Param::SunAzimuth => self.sun_azimuth,
             Param::SunElevation => self.sun_elevation,
             Param::SunIntensity => self.sun_intensity,
             Param::CameraHeight => self.camera_height,
+            Param::CameraX => self.camera_x,
             Param::CameraYaw => self.camera_yaw,
+            Param::Exposure => self.exposure,
             Param::Lamps => self.lamps as f32,
         }
     }
@@ -99,11 +129,24 @@ impl CorridorSeed {
             Param::SignR => self.sign_red[0] = value,
             Param::SignG => self.sign_red[1] = value,
             Param::SignB => self.sign_red[2] = value,
+            Param::SignStart => {
+                self.sign_start = value.clamp(0.0, (self.length - 2.0).max(0.0));
+                self.sign_length = self.sign_length.min(self.length - self.sign_start);
+            }
+            Param::SignLength => {
+                // Independent bound: `build` clips the segment to the room.
+                // Clamping by the current start would make the parameter's
+                // round-trip depend on visit order.
+                self.sign_length = value.clamp(0.0, self.length);
+            }
+            Param::SignGain => self.sign_gain = value,
             Param::SunAzimuth => self.sun_azimuth = value,
             Param::SunElevation => self.sun_elevation = value,
             Param::SunIntensity => self.sun_intensity = value,
             Param::CameraHeight => self.camera_height = value,
+            Param::CameraX => self.camera_x = value,
             Param::CameraYaw => self.camera_yaw = value,
+            Param::Exposure => self.exposure = value,
             Param::Lamps => self.lamps = value.round() as u32,
         }
     }
@@ -126,29 +169,37 @@ pub enum Param {
     SignR,
     SignG,
     SignB,
+    SignStart,
+    SignLength,
+    SignGain,
     SunAzimuth,
     SunElevation,
     SunIntensity,
     CameraHeight,
+    CameraX,
     CameraYaw,
+    Exposure,
     Lamps,
 }
 
 /// Parameters the demo fits. Room dimensions are structure, measured first;
 /// the fit changes the style and light inside them.
+/// Appearance is proposed from the image (the enamel colour); the fit tunes
+/// structure, view, and light. Keeping colour out of the descent stops a
+/// misaligned region from collapsing a saturated proposal to gray.
 pub const FIT_PARAMS: [Param; 13] = [
     Param::RibPitch,
     Param::RibDepth,
     Param::BayPitch,
     Param::BayWidth,
-    Param::SignR,
-    Param::SignG,
-    Param::SignB,
+    Param::SignGain,
     Param::SunAzimuth,
     Param::SunElevation,
     Param::SunIntensity,
     Param::CameraHeight,
+    Param::CameraX,
     Param::CameraYaw,
+    Param::Exposure,
     Param::Lamps,
 ];
 
@@ -162,11 +213,16 @@ impl Param {
             Param::SignR => "sign_r",
             Param::SignG => "sign_g",
             Param::SignB => "sign_b",
+            Param::SignStart => "sign_start",
+            Param::SignLength => "sign_length",
+            Param::SignGain => "sign_gain",
             Param::SunAzimuth => "sun_azimuth",
             Param::SunElevation => "sun_elevation",
             Param::SunIntensity => "sun_intensity",
             Param::CameraHeight => "camera_height",
+            Param::CameraX => "camera_x",
             Param::CameraYaw => "camera_yaw",
+            Param::Exposure => "exposure",
             Param::Lamps => "lamps",
         }
     }
@@ -180,11 +236,16 @@ impl Param {
             Param::SignR => 0.0,
             Param::SignG => 0.0,
             Param::SignB => 0.0,
+            Param::SignStart => 0.0,
+            Param::SignLength => 0.0,
+            Param::SignGain => 0.35,
             Param::SunAzimuth => -2.6,
             Param::SunElevation => 0.05,
             Param::SunIntensity => 0.2,
             Param::CameraHeight => 0.9,
+            Param::CameraX => -0.8,
             Param::CameraYaw => -0.3,
+            Param::Exposure => 0.55,
             Param::Lamps => 0.0,
         }
     }
@@ -198,11 +259,16 @@ impl Param {
             Param::SignR => 0.8,
             Param::SignG => 0.5,
             Param::SignB => 0.5,
+            Param::SignStart => 16.0,
+            Param::SignLength => 20.0,
+            Param::SignGain => 1.4,
             Param::SunAzimuth => 2.6,
             Param::SunElevation => 1.2,
             Param::SunIntensity => 10.0,
             Param::CameraHeight => 2.1,
+            Param::CameraX => 1.05,
             Param::CameraYaw => 0.3,
+            Param::Exposure => 1.25,
             Param::Lamps => 5.0,
         }
     }
@@ -217,11 +283,16 @@ impl Param {
             Param::SignR => 0.12,
             Param::SignG => 0.08,
             Param::SignB => 0.08,
+            Param::SignStart => 0.8,
+            Param::SignLength => 1.2,
+            Param::SignGain => 0.08,
             Param::SunAzimuth => 0.30,
             Param::SunElevation => 0.18,
             Param::SunIntensity => 1.2,
             Param::CameraHeight => 0.12,
+            Param::CameraX => 0.08,
             Param::CameraYaw => 0.04,
+            Param::Exposure => 0.08,
             Param::Lamps => 1.0,
         }
     }

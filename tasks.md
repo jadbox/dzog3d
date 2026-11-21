@@ -22,7 +22,7 @@ checkpoints in `out/`.
 
 ## Active ladder
 
-1. **GEN — Image-constrained procedural worlds — in progress.**
+1. **GEN — Image-constrained procedural worlds — demo gate met (2026-11-21).**
    **Crate:** `crates/rheo-generator`; paper
    [`docs/generator.md`](./docs/generator.md).
    **Goal:** a reference screenshot constrains a procedural generator graph.
@@ -38,25 +38,35 @@ checkpoints in `out/`.
    self-consistency); `--target <photo>` fits a real image.
    **Metric:** `MAE(rgb) + MAE(sobel) + chroma distance` at 320×180; the final
    frame at production size.
-   **Fit:** derivative-free coordinate descent with shrinking steps, then a
-   local random pass. Every parameter is labelled `Observed`, `Inferred`, or
-   `User`; the fit never upgrades an inference.
+   **Fit:** derivative-free coordinate descent with shrinking steps. Structure
+   and appearance are `Observed` (vanishing geometry, proposed segment/hue);
+   style and light are `Inferred`. The fit never upgrades an inference, and a
+   scalar `sign_gain` cannot rotate the proposed enamel hue to gray.
    **Gate:** fitted metric improves over the neutral seed; deterministic seed
    round-trip (same seed → same scene → same pixels); `target`, `initial`,
    `fitted`, and `compare` images plus an MP4 in `out/`; `cargo test -p
    rheo-generator` green; no texture asset and no second renderer.
-   **Status (2026-11-21):** first real-photo fit landed.
-   `rheo-generator-demo --target
-   /home/jdunlap/Pictures/PXL_20261121_134809284.jpg --passes 1`:
-   initial total **0.3416** -> fitted **0.3224** (**+5.64%**, 6 accepted moves:
-   rib_pitch, sign_r, sign_g, camera_height, camera_yaw, lamps). Fit at
-   320×180; final 960×540; `out/generator/{target,initial,fitted,compare}.png`
-   and `metrics.txt`; checkpoint `out/353`. Cold renderer compile **6:52**;
-   warm fit about a minute.
-   **Visual gap:** the corridor still exposes a default brick room shell and a
-   panel-material binding mismatch at the left openings. Next: remove or
-   override the base shell and bind the panel materials, then re-fit. The fit
-   metric is real; the scene assembly is not yet the photograph.
+   **Status (2026-11-21): demo gate met.** Command:
+   `target/fast/rheo-generator-demo --target
+   /home/jdunlap/Pictures/PXL_20261121_134809284.jpg --passes 2`.
+   Initial total **0.2940** -> fitted **0.2530** (**+13.92%**, 17 accepted
+   moves); rgb **0.2020 -> 0.1681**, edge **0.1175 -> 0.1062**, chroma
+   **0.0325 -> 0.0354**. Self-consistency (hidden reference):
+   **0.1794 -> 0.1417** (**+21.01%**, 7 moves) in `out/generator_self/`.
+   Crate tests **6/6**. Images/metrics in `out/generator/`; checkpoint
+   **`out/355_rheo_generator_measured.mp4`** (AV1 Main 1280×720 yuv420p,
+   AAC-LC 44.1 kHz stereo).
+   **Assembly fixed:** the base room shell is opened by a left `Portal`; the
+   corridor is the measured **2.8 × 2.6 m** walkway with camera offset
+   `+0.34 m`; the right wall is a gray corrugated near segment, then the
+   full-height red enamel segment proposed at z **3.90..17.17**; near-bay
+   muntins stripe the sunlight; bloom and mirror metal are off; sky and
+   material bindings are measured from the photo.
+   **Honest gap:** the render remains a procedural family, not a copy. Street
+   depth, window detail, and the red wall's dense caging are coarser than the
+   photograph; the metric certifies the reconstruction, not scene identity.
+   **Follow-ups (not gating):** region-mask material proposal for floor/ceiling,
+   measured FOV, and denser near-field street/window nodes.
 
 2. **V2.8 — Realism follow-ups — open.**
    **Requires:** (a) a clean table-wood material — the table pose reads a plain
@@ -95,4 +105,5 @@ the flat-edge gate (MAE **1.718** vs FXAA **1.419**) and ties real micro-form
 edges (**1.802** / **1.802**). `taa` stays off; `--taa` is the falsifier.
 Revisit only with a 4× reference.
 
-**Order:** GEN → V2.8 wood/chips → test cap → V2.7 watch.
+**Order:** V2.8 wood/chips → test cap → V2.7 watch. GEN demo is complete;
+its listed follow-ups are optional depth, not an open gate.

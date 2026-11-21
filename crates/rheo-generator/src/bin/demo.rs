@@ -10,7 +10,7 @@
 //! A real photograph is the intended input.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use rheo_generator::corridor;
 use rheo_generator::fit::{describe, fit};
@@ -34,7 +34,13 @@ fn main() -> Result<(), String> {
         .and_then(|index| args.get(index + 1))
         .and_then(|value| value.parse::<u32>().ok())
         .unwrap_or(2);
-    let out = Path::new("out/generator");
+    let out = args
+        .iter()
+        .position(|arg| arg == "--out")
+        .and_then(|index| args.get(index + 1))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("out/generator"));
+    let out = out.as_path();
     fs::create_dir_all(out).map_err(|error| format!("out dir: {error}"))?;
 
     let mut oracle = Oracle::new()?;
@@ -52,8 +58,12 @@ fn main() -> Result<(), String> {
         let x = (width - crop_w) / 2;
         let y = (height - crop_h) / 2;
         let cropped = image::imageops::crop_imm(&rgba, x, y, crop_w, crop_h).to_image();
-        let resized =
-            image::imageops::resize(&cropped, WIDTH, HEIGHT, image::imageops::FilterType::Lanczos3);
+        let resized = image::imageops::resize(
+            &cropped,
+            WIDTH,
+            HEIGHT,
+            image::imageops::FilterType::Lanczos3,
+        );
         save(out.join("target.png"), &resized)?;
         (resized.into_raw(), None)
     } else {
@@ -64,7 +74,21 @@ fn main() -> Result<(), String> {
     };
     let target = Target::from_rgba(&target_rgba, WIDTH, HEIGHT);
 
-    let initial = CorridorSeed::neutral();
+    let mut initial = CorridorSeed::neutral();
+    let mut proposal = String::new();
+    if let Some((start, length, color)) = rheo_generator::image::red_segment(&target, &initial) {
+        initial.sign_start = start;
+        initial.sign_length = length;
+        initial.sign_red = color;
+        proposal = format!(
+            "proposal red sign z {start:.2}..{:.2} colour [{:.4}, {:.4}, {:.4}]\n",
+            start + length,
+            color[0],
+            color[1],
+            color[2]
+        );
+        print!("generator {proposal}");
+    }
     let initial_pixels = oracle.render(&initial, WIDTH, HEIGHT)?;
     save_rgba(out.join("initial.png"), &initial_pixels)?;
     let initial_score = target.score(&initial_pixels, WIDTH, HEIGHT);
@@ -99,6 +123,11 @@ fn main() -> Result<(), String> {
         0.0
     };
     let mut report = String::new();
+    report.push_str(
+        "provenance structure=Observed(vanishing geometry) \
+appearance=Observed(region proposal) style+light=Inferred(fit)\n",
+    );
+    report.push_str(&proposal);
     if let Some(reference) = reference {
         report.push_str(&format!("reference_seed {}\n", describe(&reference)));
     }
@@ -137,23 +166,18 @@ fn main() -> Result<(), String> {
         "generator improvement {improvement:.2}% over {} accepted moves",
         result.history.len()
     );
-    println!("generator images {}/target.png initial.png fitted.png compare.png", out.display());
+    println!(
+        "generator images {}/target.png initial.png fitted.png compare.png",
+        out.display()
+    );
     Ok(())
 }
 
 fn save(path: impl AsRef<Path>, image: &image::RgbaImage) -> Result<(), String> {
-    image
-        .save(path)
-        .map_err(|error| format!("png: {error}"))
+    image.save(path).map_err(|error| format!("png: {error}"))
 }
 
 fn save_rgba(path: impl AsRef<Path>, rgba: &[u8]) -> Result<(), String> {
-    image::save_buffer(
-        path,
-        rgba,
-        WIDTH,
-        HEIGHT,
-        image::ColorType::Rgba8,
-    )
-    .map_err(|error| format!("png: {error}"))
+    image::save_buffer(path, rgba, WIDTH, HEIGHT, image::ColorType::Rgba8)
+        .map_err(|error| format!("png: {error}"))
 }

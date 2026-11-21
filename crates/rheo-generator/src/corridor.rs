@@ -7,21 +7,17 @@
 
 use rheo_dzog_render::material::{MaterialForm, MaterialSection};
 use rheo_dzog_render::room::{
-    Panel, PhysicalMaterial, RoomCamera, RoomLight, RoomOptions, RoomScene, Sky, Sphere,
+    Panel, PhysicalMaterial, Portal, PortalAxis, RoomCamera, RoomLight, RoomOptions, RoomScene,
+    Sky, Sphere,
 };
 
 use crate::seed::CorridorSeed;
 
-const MAX_RIBS: usize = 24;
+const MAX_RIBS: usize = 32;
 const MAX_BAYS: usize = 10;
 const MAX_SIGN_RIBS: usize = 18;
 
-fn section(
-    albedo: [f32; 3],
-    roughness: f32,
-    metallic: f32,
-    form: MaterialForm,
-) -> MaterialSection {
+fn section(albedo: [f32; 3], roughness: f32, metallic: f32, form: MaterialForm) -> MaterialSection {
     MaterialSection {
         albedo,
         // Plain appearance: a section's colour is its albedo, not a room
@@ -52,7 +48,9 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
 
     let concrete = || {
         section(
-            [0.33, 0.31, 0.285],
+            // Observed neutral concrete, biased slightly cool so the warm sun
+            // lands on the photograph's neutral floor.
+            [0.33, 0.34, 0.38],
             0.92,
             0.0,
             MaterialForm {
@@ -63,21 +61,30 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
             },
         )
     };
-    let dark_metal = || section([0.075, 0.075, 0.070], 0.38, 0.75, MaterialForm::default());
-    let rib_metal = || section([0.14, 0.135, 0.125], 0.30, 0.65, MaterialForm::default());
+    // Painted container steel: matte, low metallic. A mirror wall is not in
+    // the reference; the photo's metal is weathered and mostly diffuse.
+    let dark_metal = || section([0.135, 0.135, 0.15], 0.62, 0.22, MaterialForm::default());
+    let rib_metal = || section([0.23, 0.23, 0.24], 0.58, 0.18, MaterialForm::default());
+    let enamel = || {
+        let mut color = seed.sign_red;
+        for channel in &mut color {
+            *channel *= seed.sign_gain;
+        }
+        color
+    };
     let sign = || {
         // Smooth enamel, not a tile form: the wall's relief is its ribs.
-        section(seed.sign_red, 0.22, 0.08, MaterialForm::default())
+        section(enamel(), 0.22, 0.08, MaterialForm::default())
     };
     let sign_rib = || {
-        let mut color = seed.sign_red;
+        let mut color = enamel();
         for channel in &mut color {
             *channel *= 0.72;
         }
         section(color, 0.16, 0.12, MaterialForm::default())
     };
-    let mullion = || section([0.10, 0.10, 0.095], 0.48, 0.45, MaterialForm::default());
-    let road = || section([0.26, 0.255, 0.24], 0.9, 0.0, MaterialForm::default());
+    let mullion = || section([0.11, 0.11, 0.12], 0.58, 0.25, MaterialForm::default());
+    let road = || section([0.27, 0.27, 0.275], 0.9, 0.0, MaterialForm::default());
     let house = |tint: [f32; 3]| section(tint, 0.85, 0.0, MaterialForm::default());
     let exit = || MaterialSection {
         albedo: [0.72, 0.70, 0.63],
@@ -90,72 +97,119 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
     let mut panels = Vec::with_capacity(64);
     // Floor, ceiling, and the far end.
     panels.push(panel([x0, 0.0, z0], [x1, 0.04, z1], concrete()));
+    panels.push(panel([x0, h - 0.04, z0], [x1, h, z1], dark_metal()));
+    // The far wall sits just inside the shell so no shell brick shows around
+    // the exit.
+    panels.push(panel([x0, 0.0, z1 - 0.06], [x1, h, z1], dark_metal()));
     panels.push(panel(
-        [x0, h - 0.04, z0],
-        [x1, h, z1],
-        dark_metal(),
-    ));
-    panels.push(panel(
-        [x0, 0.0, z1],
-        [x1, h, z1 + 0.10],
-        dark_metal(),
-    ));
-    panels.push(panel(
-        [-0.75, 0.0, z1 - 0.03],
-        [0.75, 2.45, z1],
+        [-0.75, 0.0, z1 - 0.08],
+        [0.75, 2.45, z1 - 0.02],
         exit(),
     ));
 
-    // Right wall: a dark base, the enamel sign band, a dark header.
+    // Right wall: gray container steel along the whole length; the enamel
+    // sign is a bounded segment, not the whole surface.
     panels.push(panel(
         [x1 - 0.07, 0.0, z0],
-        [x1, 0.9, z1],
-        concrete(),
-    ));
-    panels.push(panel(
-        [x1 - 0.07, 0.9, z0],
-        [x1, 2.6, z1],
-        sign(),
-    ));
-    panels.push(panel(
-        [x1 - 0.07, 2.6, z0],
         [x1, h, z1],
-        dark_metal(),
+        // Observed near-wall blue-gray. The warm sun is compensated here,
+        // not by a global tint that would also cool the red enamel.
+        section([0.33, 0.36, 0.43], 0.66, 0.18, MaterialForm::default()),
     ));
-    // Vertical ribs proud of the sign band. The count follows the seed's
-    // rib/spacing relation but is bounded by the material budget.
-    let sign_pitch = (seed.rib_pitch * 1.35).max(0.55);
-    let sign_ribs = ((l - 0.6) / sign_pitch).floor() as usize;
-    for index in 0..sign_ribs.min(MAX_SIGN_RIBS) {
-        let z = 0.4 + index as f32 * sign_pitch;
+    let sign_start = seed.sign_start.clamp(0.0, (l - 1.0).max(0.0));
+    let sign_end = (sign_start + seed.sign_length).min(l);
+    // The enamel is the wall's full height: a container skin, not a banner.
+    let sign_low = 0.02;
+    let sign_high = h - 0.16;
+    if sign_end > sign_start + 0.2 {
         panels.push(panel(
-            [x1 - 0.13, 0.9, z],
-            [x1 - 0.07, 2.6, z + 0.055],
-            sign_rib(),
+            [x1 - 0.09, sign_low, sign_start],
+            [x1 - 0.07, sign_high, sign_end],
+            sign(),
+        ));
+        let sign_pitch = (seed.rib_pitch * 1.35).max(0.55);
+        let sign_ribs = ((sign_end - sign_start - 0.2) / sign_pitch).floor() as usize;
+        for index in 0..sign_ribs.min(MAX_SIGN_RIBS) {
+            let z = sign_start + 0.1 + index as f32 * sign_pitch;
+            panels.push(panel(
+                [x1 - 0.13, sign_low, z],
+                [x1 - 0.09, sign_high, z + 0.055],
+                sign_rib(),
+            ));
+        }
+    }
+
+    // Near steel segment: vertical corrugation before the enamel starts. The
+    // ribs are the wall's own section pitch, and they break window light into
+    // stripes instead of one flat patch.
+    let near_end = sign_start.max(0.2);
+    let steel_pitch = (seed.rib_pitch * 0.9).max(0.35);
+    let near_ribs = ((near_end - 0.1) / steel_pitch).floor() as usize;
+    for index in 0..near_ribs.min(MAX_SIGN_RIBS) {
+        let z = 0.15 + index as f32 * steel_pitch;
+        if z + 0.05 > near_end {
+            break;
+        }
+        panels.push(panel(
+            [x1 - 0.105, 0.0, z],
+            [x1 - 0.07, h, z + 0.05],
+            rib_metal(),
         ));
     }
 
     // Left wall: a low sill and a high header; the openings between the
     // mullions are the sky boundary.
-    panels.push(panel(
-        [x0, 0.0, z0],
-        [x0 + 0.07, 0.9, z1],
-        concrete(),
-    ));
-    panels.push(panel(
-        [x0, 2.4, z0],
-        [x0 + 0.07, h, z1],
-        dark_metal(),
-    ));
+    panels.push(panel([x0, 0.0, z0], [x0 + 0.07, 0.9, z1], concrete()));
+    panels.push(panel([x0, 2.4, z0], [x0 + 0.07, h, z1], dark_metal()));
     let bay_pitch = seed.bay_pitch.max(1.2);
     let bays = ((l - 1.0) / bay_pitch).floor() as usize;
     for index in 0..=bays.min(MAX_BAYS) {
         let z = (index as f32 * bay_pitch).min(l - 0.10);
-        panels.push(panel(
-            [x0, 0.0, z],
-            [x0 + 0.09, h, z + 0.09],
-            mullion(),
-        ));
+        panels.push(panel([x0, 0.0, z], [x0 + 0.09, h, z + 0.09], mullion()));
+    }
+    // Metal infill between the windows: the bay carries a bounded opening,
+    // not a full-height gap.
+    for index in 0..bays.min(MAX_BAYS) {
+        let bay_start = index as f32 * bay_pitch;
+        let bay_end = (bay_start + bay_pitch).min(l);
+        let center = (bay_start + bay_end) * 0.5;
+        let half = (seed.bay_width * 0.5).min((bay_end - bay_start) * 0.5 - 0.06);
+        if half <= 0.05 {
+            continue;
+        }
+        let opening_start = center - half;
+        let opening_end = center + half;
+        for (from, to) in [(bay_start + 0.09, opening_start), (opening_end, bay_end)] {
+            if to - from > 0.05 {
+                panels.push(panel([x0, 0.9, from], [x0 + 0.07, 2.4, to], mullion()));
+            }
+        }
+    }
+    // Near-bay muntins: thin vertical bars inside each opening. They break
+    // the sun into stripes on the right wall and floor. Far bays keep the
+    // coarse mullion rhythm only; detail follows the observer, not a genre.
+    for index in 0..bays.min(MAX_BAYS) {
+        let bay_start = index as f32 * bay_pitch;
+        if bay_start > 10.0 {
+            continue;
+        }
+        let bay_end = (bay_start + bay_pitch).min(l);
+        let center = (bay_start + bay_end) * 0.5;
+        let half = (seed.bay_width * 0.5).min((bay_end - bay_start) * 0.5 - 0.06);
+        if half <= 0.1 {
+            continue;
+        }
+        let opening_start = center - half;
+        let opening_end = center + half;
+        for slot in 1..4 {
+            let t = slot as f32 / 4.0;
+            let z = opening_start + (opening_end - opening_start) * t;
+            panels.push(panel(
+                [x0 + 0.02, 0.9, z - 0.025],
+                [x0 + 0.06, 2.4, z + 0.025],
+                mullion(),
+            ));
+        }
     }
     // A mid rail in each opening.
     for index in 0..bays.min(MAX_BAYS) {
@@ -205,11 +259,7 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
             1 => [0.46, 0.50, 0.55],
             _ => [0.60, 0.56, 0.50],
         };
-        panels.push(panel(
-            [-16.0, 0.0, z],
-            [-10.0, 3.8, z + 4.2],
-            house(tint),
-        ));
+        panels.push(panel([-16.0, 0.0, z], [-10.0, 3.8, z + 4.2], house(tint)));
     }
 
     // One source family: the sun is the sky boundary; the lamps are local
@@ -218,7 +268,7 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
     let mut spheres = Vec::with_capacity(seed.lamps as usize);
     for index in 0..seed.lamps.min(5) {
         let z = 2.0 + index as f32 * (l - 4.0) / seed.lamps.max(1) as f32;
-        let position = [x1 - 0.22, 2.18, z];
+        let position = [x1 - 0.18, h - 0.30, z];
         let color = [1.0, 0.82, 0.55];
         lights.push(RoomLight {
             position,
@@ -234,10 +284,10 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
         });
         spheres.push(Sphere {
             center: position,
-            radius: 0.075,
+            radius: 0.052,
             material: PhysicalMaterial {
                 albedo: color,
-                emission: 3.5,
+                emission: 3.0,
                 ..Default::default()
             },
             surface: None,
@@ -251,10 +301,10 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
     ];
     let sky = Sky {
         sun_direction,
-        sun_color: [1.0, 0.86, 0.68],
+        sun_color: [1.0, 0.92, 0.84],
         sun_intensity: seed.sun_intensity,
-        horizon_color: [0.58, 0.64, 0.73],
-        zenith_color: [0.26, 0.40, 0.64],
+        horizon_color: [0.72, 0.76, 0.82],
+        zenith_color: [0.32, 0.45, 0.68],
         ground_color: [0.20, 0.18, 0.16],
         haze: 0.0015,
     };
@@ -263,7 +313,7 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
         residual: None,
         observed: None,
         camera: RoomCamera {
-            position: [0.0, seed.camera_height, 0.2],
+            position: [seed.camera_x, seed.camera_height, 0.2],
             yaw: seed.camera_yaw,
             pitch: 0.015,
             fov_deg: 70.0,
@@ -278,14 +328,14 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
         field_charts: Vec::new(),
         options: RoomOptions {
             fxaa: true,
-            bloom: true,
+            bloom: false,
             taa: false,
             caustics: false,
             volumetric: false,
             metal_reflections: true,
             surface_relief: true,
             pixel_lights: 4,
-            exposure: 0.78,
+            exposure: seed.exposure,
             ..RoomOptions::default()
         },
         spheres,
@@ -293,7 +343,14 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
         side_room: None,
         portal: None,
         sectors: vec![([x0, 0.0, z0], [x1, h, z1])],
-        portals: Vec::new(),
+        // One opening in the base shell: the whole window band on the left.
+        // Split/bind: the boundary is cut, then the mullions rebind it as bays.
+        portals: vec![Portal {
+            min: [x0, 0.95, 0.0],
+            max: [x0, 2.35, z1],
+            axis: PortalAxis::X,
+            openness: 1.0,
+        }],
         sky: Some(sky),
         terrain: None,
         page_snapshot: None,
@@ -310,7 +367,10 @@ mod tests {
         assert!(scene.sky.is_some());
         assert!(!scene.panels.is_empty());
         assert!(!scene.lights.is_empty());
-        assert!(scene.panels.len() < 80, "a corridor stays a short section list");
+        assert!(
+            scene.panels.len() < 96,
+            "a corridor stays a short section list"
+        );
         assert_eq!(scene.sectors.len(), 1);
     }
 

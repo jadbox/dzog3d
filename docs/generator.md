@@ -74,14 +74,27 @@ image ──analyse──▶ constraints ──propose──▶ generator graph 
 
 The renderer is the oracle. The fit is coarse-to-fine:
 
-1. **Structure.** Fit the camera, room aspect, and vanishing point from lines.
+1. **Structure.** Measure the room extent and observer offset from the frame's
+   vanishing geometry. Structure is evidence, not a free parameter: the fit
+   changes style and light inside the measured room, and moves the observer
+   laterally within it (`camera_x`) to match the near-wall weight.
 2. **Repetition.** Fit rib/slab/window pitches by autocorrelation along the
    image's projective axes.
-3. **Materials.** Fit region albedo and roughness from masked colour statistics.
+3. **Appearance proposal.** Project saturated region pixels onto their wall
+   plane to propose a material segment: the red enamel's start, length, and
+   colour. The proposal is observed evidence: its start, length, and hue are
+   pinned, and the fit may only scale its reflectance (`sign_gain`). If the
+   segment is slightly misaligned, an unconstrained colour fit would collapse
+   the enamel to gray rather than correct the boundary.
 4. **Light.** Fit the sun azimuth/elevation/intensity and the lamp set from the
    stripe direction, shadow length, and highlight placement.
 5. **Detail.** Add or remove generator nodes (a sign band, a plant, a chipped
    edge) only when the structural metric asks for them.
+
+The base room shell is the support, not a competing surface: `Portal` apertures
+cut its faces, and authored panels bind material sections over it. Bloom and
+mirror metal are evidence-gated too; the reference walkway is matte and has no
+halation, so the generator leaves both off until an image asks for them.
 
 The scoring function is deliberately simple and inspectable:
 
@@ -91,8 +104,8 @@ E = w_rgb · MAE(rgb) + w_edge · MAE(sobel) + w_chroma · chroma distance
 
 A low-resolution render (320×180) drives the search; the final frame is
 rendered at production size. The search is black-box and derivative-free
-(coordinate descent with shrinking steps, then a local random pass). A
-differentiable renderer is a later refinement, not a requirement.
+(coordinate descent with shrinking steps). A differentiable renderer is a later
+refinement, not a requirement.
 
 **Provenance is part of the result.** Every fitted parameter carries
 `Observed` (measured from the image), `Inferred` (a prior chosen to close an
@@ -105,12 +118,14 @@ The reference image decomposes into a short graph:
 
 | Evidence | Generator | Seed relation |
 |---|---|---|
-| long receding corridor | `Corridor` | length, width, height |
+| narrow receding walkway | `Corridor` | length, width, height (vanishing geometry) |
+| observer nearer the right wall | `RoomCamera` | `camera_x` |
 | ribbed metal ceiling | `Ceiling::Ribs` | rib pitch, depth, metal roughness |
 | bright stripes on the floor | `Sky` sun + ribs/mullions | sun azimuth, elevation, intensity |
 | window bays on the left | `Wall::Windows` | bay pitch, opening width, mullion depth |
 | outdoor houses/street | `Sky` + outdoor ground/houses | horizon, ground albedo |
-| red enamel sign wall on the right | `Wall::Sign` + vertical ribs | sign red, roughness, rib pitch |
+| gray container segment near the camera | `Wall::Panel` | near-wall length, steel albedo |
+| red enamel segment behind it | `Wall::Sign` + vertical ribs | proposed sign start/length/colour, rib pitch |
 | concrete floor slabs | `Floor::Slabs` | slab size, joint depth |
 | caged lamps on the right | `Lamp` | spacing, intensity, colour |
 
@@ -144,9 +159,10 @@ rheo-generator
   src/bin/demo.rs  image -> fit -> target/initial/fitted checkpoints
 ```
 
-The demo accepts `--target <image>`; without one it renders a hidden reference
-seed through the same generator and recovers it, which is a self-consistency
-gate for the plumbing. A real photograph is the intended input.
+The demo accepts `--target <image>` and `--out <dir>`; without a target it
+renders a hidden reference seed through the same generator and recovers it,
+which is a self-consistency gate for the plumbing. A real photograph is the
+intended input.
 
 ## 8. Acceptance
 

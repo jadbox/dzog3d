@@ -115,14 +115,8 @@ impl Oracle {
             view_formats: &[],
         });
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        self.renderer.render(
-            &self.device,
-            &self.queue,
-            &view,
-            width,
-            height,
-            scene,
-        )?;
+        self.renderer
+            .render(&self.device, &self.queue, &view, width, height, scene)?;
         let padded = (width * 4).div_ceil(256) * 256;
         let readback = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("rheo-generator readback"),
