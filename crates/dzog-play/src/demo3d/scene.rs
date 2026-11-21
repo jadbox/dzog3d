@@ -2645,6 +2645,7 @@ fn water_caustic_chart(water: &WaterSection, sky: Sky, lights: &[RoomLight]) -> 
         phase: 0.0,
         ior_rgb: [water.pool.material.ior; 3],
         prism: None,
+        boundary: rheo_dzog_render::caustic::ChartBoundary::Surface,
         jacobian_span: 1.0,
         lens_center: [0.0; 3],
         lens_radius: 0.0,

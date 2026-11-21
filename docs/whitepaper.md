@@ -452,8 +452,12 @@ triangular `PrismSection`; the prism bakes each channel with the forward splat,
 because a Jacobian at the same xz is translation-invariant and cannot encode a
 uniform slope's displacement. Red and blue support centroids separate by **6.3
 texels**; the 512² forward reference peak agrees within **1.5 texels**. The
-`lens_radius` chart-type collapse remains. The water chart shares the same
-receiver selection and plane rule.
+`lens_radius` implicit type test is collapsed: `ChartBoundary::{Surface, Lens}`
+is explicit provenance and `build` dispatches on it; the lens geometry remains
+a chart section. The probes are image-neutral after the collapse. The adaptive
+fine receiver chart and the prism's point-light splat are the remaining V2.5
+refinements. The water chart shares the same receiver selection and plane
+rule.
 
 **One source buffer, two resolves.** The per-pixel key loop is bounded at 16
 sources; every further source in the one light buffer is read only by

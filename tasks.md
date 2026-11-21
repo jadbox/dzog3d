@@ -563,8 +563,13 @@ beat the simpler implementation on a measured metric.
    is translation-invariant and cannot encode a uniform slope's displacement.
    Dispersion: red support centroid (9.7, 24.1) vs blue (16.0, 26.0), **6.3
    texels**; the 512² forward reference peak agrees within **1.5 texels**.
-   Tests **292+185+9**. The `lens_radius` chart type remains; the boundary
-   record collapse is next.
+   **V2.5 boundary collapse (landed):** the implicit `lens_radius > 0` type
+   test is gone; `ChartBoundary::{Surface, Lens}` is explicit provenance and
+   `build` dispatches on it. The lens geometry remains a chart section. The
+   probes are image-neutral after the collapse: fixture 98753/base 0, water
+   caustic 191951, glass 819. Tests **292+185+9**. The remaining V2.5
+   refinements are the adaptive fine receiver chart and the prism's
+   point-light splat.
    QA: fixture re-certified for the table section, stream **98753**, base 0,
    parity 0, p95 7.94/6.68; water close A/B **17.44**, caustic **191951** px,
    form 200381, normal 197988 (the plane check correctly restricts the water

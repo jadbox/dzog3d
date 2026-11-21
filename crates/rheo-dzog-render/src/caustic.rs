@@ -25,6 +25,14 @@ pub const MAX_CAUSTIC_CHARTS: usize = 8;
 /// Presentation gain of the sun's caustic (the previous shader constant).
 pub const SUN_CAUSTIC_GAIN: f32 = 2.2;
 
+/// What the chart's boundary is, carried as provenance rather than inferred
+/// from a magic radius: a heightfield surface or a glass lens volume.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChartBoundary {
+    Surface,
+    Lens,
+}
+
 /// A triangular heightfield prism: a ridge with two planar slopes. It is a
 /// profile record, not a second chart type; the same surface refraction and
 /// receiver mapping carry the water wave.
@@ -68,6 +76,9 @@ pub struct RefractiveChart {
     pub ior_rgb: [f32; 3],
     /// A triangular heightfield prism; `None` uses the wave profile.
     pub prism: Option<PrismSection>,
+    /// The boundary relation. The old `lens_radius > 0` test was a type flag;
+    /// the chart now states whether it is a surface or a lens volume.
+    pub boundary: ChartBoundary,
     /// Finite-difference span for the receiver Jacobian, in metres. It must be
     /// small against the boundary's own form scale (a prism slope, a wave).
     pub jacobian_span: f32,
@@ -225,6 +236,7 @@ impl RefractiveChart {
             phase: 0.0,
             ior_rgb: [1.333; 3],
             prism: None,
+            boundary: ChartBoundary::Surface,
             jacobian_span: 1.0,
             lens_center: [0.0; 3],
             lens_radius: 0.0,
@@ -332,6 +344,7 @@ impl RefractiveChart {
             phase: 0.0,
             ior_rgb: [lens_ior; 3],
             prism: None,
+            boundary: ChartBoundary::Lens,
             jacobian_span: 1.0,
             lens_center,
             lens_radius,
@@ -384,6 +397,7 @@ impl RefractiveChart {
             phase: 0.0,
             ior_rgb,
             prism: Some(prism),
+            boundary: ChartBoundary::Surface,
             jacobian_span: 0.05,
             lens_center: [0.0; 3],
             lens_radius: 0.0,
@@ -539,12 +553,12 @@ impl RefractiveChart {
     }
 
     pub fn build(&mut self) {
-        if self.prism.is_some() {
-            self.build_prism();
+        if self.boundary == ChartBoundary::Lens {
+            self.build_lens();
             return;
         }
-        if self.lens_radius > 0.0 {
-            self.build_lens();
+        if self.prism.is_some() {
+            self.build_prism();
             return;
         }
         let sx = (self.max[0] - self.min[0]).max(1.0);
@@ -1026,6 +1040,7 @@ mod tests {
             phase: 0.0,
             ior_rgb: [1.333; 3],
             prism: None,
+            boundary: ChartBoundary::Surface,
             jacobian_span: 1.0,
             lens_center: [0.0; 3],
             lens_radius: 0.0,
