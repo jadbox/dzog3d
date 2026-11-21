@@ -107,7 +107,9 @@ fn main() -> Result<(), String> {
         }
     }
     top_luma /= (top_rows * WIDTH as usize) as f32;
-    initial.outdoor = top_luma > 0.40;
+    let openness = if top_luma > 0.40 { 1.0f32 } else { 0.0 };
+    initial.roof = 1.0 - openness;
+    initial.open_side = openness;
     if foliage_n > 64 {
         for channel in 0..3 {
             initial.foliage[channel] = foliage[channel] / foliage_n as f32;
@@ -139,7 +141,11 @@ fn main() -> Result<(), String> {
     }
     println!(
         "generator proposal support: {} (top luma {top_luma:.3}, foliage [{:.3}, {:.3}, {:.3}], hedge [{:.3}, {:.3}, {:.3}])",
-        if initial.outdoor { "outdoor" } else { "roofed" },
+        if initial.open_side > initial.roof {
+            "outdoor"
+        } else {
+            "roofed"
+        },
         initial.foliage[0],
         initial.foliage[1],
         initial.foliage[2],
@@ -182,7 +188,7 @@ fn main() -> Result<(), String> {
         initial.sign_start = start;
         initial.sign_length = length;
         initial.sign_red = color;
-        initial.mirror = side < 0.0;
+        initial.side = if side < 0.0 { -1.0 } else { 1.0 };
         proposal = format!(
             "proposal red sign z {start:.2}..{:.2} colour [{:.4}, {:.4}, {:.4}]\n",
             start + length,
@@ -190,7 +196,7 @@ fn main() -> Result<(), String> {
             color[1],
             color[2]
         );
-        let side_name = if initial.mirror { "left" } else { "right" };
+        let side_name = if initial.side < 0.0 { "left" } else { "right" };
         proposal.push_str(&format!("proposal red wall: {side_name}\n"));
         print!("generator proposal red wall: {side_name}\n");
     }

@@ -124,6 +124,35 @@ fn panel(min: [f32; 3], max: [f32; 3], material: MaterialSection) -> Panel {
     Panel { min, max, material }
 }
 
+/// The authored sections of one seed, before they become a `RoomScene`.
+/// Compilation is one place: section lists, shell bounds, and the observed
+/// side sign meet here. A future pursuit adds sections to this set without
+/// touching the renderer or the fit.
+struct SectionSet {
+    panels: Vec<Panel>,
+    capsules: Vec<Capsule>,
+    spheres: Vec<Sphere>,
+    lights: Vec<RoomLight>,
+    portals: Vec<Portal>,
+    sectors: Vec<([f32; 3], [f32; 3])>,
+    side: f32,
+}
+
+impl SectionSet {
+    fn compile(self, mut scene: RoomScene) -> RoomScene {
+        scene.panels = self.panels;
+        scene.capsules = self.capsules;
+        scene.spheres = self.spheres;
+        scene.lights = self.lights;
+        scene.portals = self.portals;
+        scene.sectors = self.sectors;
+        if self.side < 0.0 {
+            mirror_scene(&mut scene);
+        }
+        scene
+    }
+}
+
 /// The one authored scene for a seed. Every branch is a section relation, not
 /// a game object: a bay, a rib, a slab, a sign band, a source.
 pub fn build(seed: &CorridorSeed) -> RoomScene {
@@ -134,6 +163,11 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
     let x1 = w * 0.5;
     let z0 = -1.0;
     let z1 = l;
+    // One support, two projections. The stronger field is the explicate
+    // family; the level set is where discrete sections meet a continuous
+    // aperture, not a genre flag.
+    let open = seed.open_side > seed.roof;
+    let roofed = !open;
 
     let concrete = || {
         section_with_accent(
@@ -364,7 +398,7 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
         [x0 + 0.95, 0.060, 2.85],
         rib_metal(),
     ));
-    if !seed.outdoor {
+    if roofed {
         panels.push(panel([x0, h - 0.04, z0], [x1, h, z1], dark_metal()));
     }
     // The far wall sits just inside the shell so no shell brick shows around
@@ -472,7 +506,7 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
 
     // Left wall: a low sill and a high header; the openings between the
     // mullions are the sky boundary. Open air replaces it with a hedge.
-    if !seed.outdoor {
+    if roofed {
     panels.push(panel([x0, 0.0, z0], [x0 + 0.07, 0.9, z1], dark_metal()));
     panels.push(panel([x0, 2.4, z0], [x0 + 0.07, h, z1], dark_metal()));
     let bay_pitch = seed.bay_pitch.max(1.2);
@@ -539,7 +573,7 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
     }
 
     // Ceiling ribs: the strip shadows on the floor come from these.
-    if !seed.outdoor {
+    if roofed {
     let rib_pitch = seed.rib_pitch.max(0.55);
     let ribs = ((l - 0.8) / rib_pitch).floor() as usize;
     for index in 0..ribs.min(MAX_RIBS) {
@@ -599,7 +633,7 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
         z += 2.4;
     }
 
-    if seed.outdoor {
+    if open {
         // Hedge: the open edge's low boundary, sectioned along z.
         let hedge_pitch = 1.35f32;
         let hedge_count = ((l - 0.4) / hedge_pitch).floor() as usize;
@@ -731,7 +765,7 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
         road(),
     ));
     for (index, z) in [3.0f32, 9.0, 15.0].into_iter().enumerate() {
-        if seed.outdoor {
+        if open {
             break;
         }
         let tint = match index % 3 {
@@ -744,7 +778,7 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
 
     // One source family: the sun is the sky boundary; the lamps are local
     // emitters on the right wall.
-    for index in 0..if seed.outdoor { 0 } else { seed.lamps.min(5) } {
+    for index in 0..if open { 0 } else { seed.lamps.min(5) } {
         let z = 2.0 + index as f32 * (l - 4.0) / seed.lamps.max(1) as f32;
         let position = [wall.x(0.18), h - 0.30, z];
         let color = [1.0, 0.82, 0.55];
@@ -771,7 +805,7 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
             surface: None,
         });
     }
-    if seed.outdoor {
+    if open {
         // Path lamps: posts on the open edge, the photograph's street light.
         for z in [4.5f32, 11.5] {
             let x = x1 - 0.35;
@@ -823,8 +857,36 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
         haze: 0.0015,
     };
 
-    let shell_h = if seed.outdoor { 5.0 } else { h };
-    let mut scene = RoomScene {
+    let shell_h = if open { 5.0 } else { h };
+    let portals = if open {
+        // Full-height side aperture and an open roof: the shell is the
+        // boundary, so an open path is a portal relation, not missing panels.
+        vec![
+            Portal {
+                min: [x0, 0.0, z0],
+                max: [x0, shell_h, z1],
+                axis: PortalAxis::X,
+                openness: 1.0,
+            },
+            Portal {
+                min: [x0, shell_h, z0],
+                max: [x1, shell_h, z1],
+                axis: PortalAxis::Y,
+                openness: 1.0,
+            },
+        ]
+    } else {
+        // One opening in the base shell: the whole window band on the left.
+        // Split/bind: the boundary is cut, then the mullions rebind it as bays.
+        vec![Portal {
+            min: [x0, 0.95, 0.0],
+            max: [x0, 2.35, z1],
+            axis: PortalAxis::X,
+            openness: 1.0,
+        }]
+    };
+    let sectors = vec![([x0, 0.0, z0], [x1, shell_h, z1])];
+    let scene = RoomScene {
         residual: None,
         observed: None,
         camera: RoomCamera {
@@ -835,8 +897,8 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
         },
         room_min: [x0, 0.0, z0],
         room_max: [x1, shell_h, z1],
-        lights,
-        panels,
+        lights: Vec::new(),
+        panels: Vec::new(),
         optics: None,
         scatter: None,
         local_scatter: None,
@@ -853,48 +915,26 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
             exposure: seed.exposure,
             ..RoomOptions::default()
         },
-        spheres,
-        capsules,
+        spheres: Vec::new(),
+        capsules: Vec::new(),
         side_room: None,
         portal: None,
-        sectors: vec![([x0, 0.0, z0], [x1, shell_h, z1])],
-        // One opening in the base shell: the whole window band on the left.
-        // Split/bind: the boundary is cut, then the mullions rebind it as bays.
-        // Open air has no window wall, so there is no aperture to bind.
-        portals: if seed.outdoor {
-            // Full-height side aperture and an open roof: the shell is the
-            // boundary, so an open path is a portal relation, not missing
-            // panels.
-            vec![
-                Portal {
-                    min: [x0, 0.0, z0],
-                    max: [x0, shell_h, z1],
-                    axis: PortalAxis::X,
-                    openness: 1.0,
-                },
-                Portal {
-                    min: [x0, shell_h, z0],
-                    max: [x1, shell_h, z1],
-                    axis: PortalAxis::Y,
-                    openness: 1.0,
-                },
-            ]
-        } else {
-            vec![Portal {
-                min: [x0, 0.95, 0.0],
-                max: [x0, 2.35, z1],
-                axis: PortalAxis::X,
-                openness: 1.0,
-            }]
-        },
+        sectors: Vec::new(),
+        portals: Vec::new(),
         sky: Some(sky),
         terrain: None,
         page_snapshot: None,
     };
-    if seed.mirror {
-        mirror_scene(&mut scene);
+    SectionSet {
+        panels,
+        capsules,
+        spheres,
+        lights,
+        portals,
+        sectors,
+        side: seed.side,
     }
-    scene
+    .compile(scene)
 }
 
 /// Reflect the complex in x about the corridor centreline: an isometry, not a

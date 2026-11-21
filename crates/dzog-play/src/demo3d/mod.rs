@@ -1381,6 +1381,14 @@ fn run_bench() -> Result<(), String> {
     if std::env::var("NO_CAUSTIC").is_ok() {
         room.options.caustics = false;
     }
+    if std::env::var("KEY_REFINE").is_ok() {
+        room.options.key_ray_refine = true;
+    }
+    if let Ok(value) = std::env::var("REFINE_BAND")
+        && let Ok(band) = value.parse::<f32>()
+    {
+        room.options.key_refine_band = band.clamp(0.0, 0.5);
+    }
     renderer.update_with_frame(&queue, &room, &frame.field)?;
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("demo3d bench output"),

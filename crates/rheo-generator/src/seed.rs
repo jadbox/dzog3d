@@ -42,12 +42,15 @@ pub struct CorridorSeed {
     pub camera_fov: f32,
     pub exposure: f32,
     pub lamps: u32,
-    /// Observed chirality: which wall carries the red region. The scene is a
-    /// reflection of the canonical walkway, not a second grammar.
-    pub mirror: bool,
-    /// Observed open-air support: no roof or window wall; hedge, trunks,
-    /// canopy and lamp posts replace them.
-    pub outdoor: bool,
+    /// Observed chirality as a sign: +1 keeps the canonical red wall on the
+    /// right, -1 reflects the complex. A field, not a scene flag.
+    pub side: f32,
+    /// Support openness in [0, 1]: 1 is a roofed section, 0 is open air.
+    /// The roof/window family is the projection of the stronger field.
+    pub roof: f32,
+    /// Open-edge aperture in [0, 1]: 0 is a closed window wall, 1 is the
+    /// hedge/trunk/canopy/lamp family.
+    pub open_side: f32,
     /// Observed canopy colour from the bright top band.
     pub foliage: [f32; 3],
     /// Observed hedge colour from the green lower band.
@@ -85,8 +88,9 @@ impl CorridorSeed {
             camera_fov: 70.0,
             exposure: 0.90,
             lamps: 2,
-            mirror: false,
-            outdoor: false,
+            side: 1.0,
+            roof: 1.0,
+            open_side: 0.0,
             foliage: [0.62, 0.34, 0.12],
             hedge: [0.16, 0.28, 0.11],
         }
@@ -118,8 +122,9 @@ impl CorridorSeed {
             camera_fov: 70.0,
             exposure: 0.95,
             lamps: 3,
-            mirror: false,
-            outdoor: false,
+            side: 1.0,
+            roof: 1.0,
+            open_side: 0.0,
             foliage: [0.62, 0.34, 0.12],
             hedge: [0.16, 0.28, 0.11],
         }
@@ -197,12 +202,13 @@ impl CorridorSeed {
             .collect::<Vec<_>>()
             .join(" ");
         format!(
-            "length={:.4} width={:.4} height={:.4} mirror={} outdoor={} foliage={:.4},{:.4},{:.4} hedge={:.4},{:.4},{:.4} {params}",
+            "length={:.4} width={:.4} height={:.4} side={:.1} roof={:.3} open={:.3} foliage={:.4},{:.4},{:.4} hedge={:.4},{:.4},{:.4} {params}",
             self.length,
             self.width,
             self.height,
-            if self.mirror { 1 } else { 0 },
-            if self.outdoor { 1 } else { 0 },
+            self.side.signum(),
+            self.roof.clamp(0.0, 1.0),
+            self.open_side.clamp(0.0, 1.0),
             self.foliage[0],
             self.foliage[1],
             self.foliage[2],
@@ -241,8 +247,15 @@ impl CorridorSeed {
                 "length" => seed.length = value.max(1.0),
                 "width" => seed.width = value.max(0.5),
                 "height" => seed.height = value.max(0.5),
-                "mirror" => seed.mirror = value > 0.5,
-                "outdoor" => seed.outdoor = value > 0.5,
+                // Legacy keys from the two-family experiments.
+                "mirror" => seed.side = if value > 0.5 { -1.0 } else { 1.0 },
+                "outdoor" => {
+                    seed.roof = 1.0 - value.clamp(0.0, 1.0);
+                    seed.open_side = value.clamp(0.0, 1.0);
+                }
+                "side" => seed.side = if value < 0.0 { -1.0 } else { 1.0 },
+                "roof" => seed.roof = value.clamp(0.0, 1.0),
+                "open" => seed.open_side = value.clamp(0.0, 1.0),
                 _ => {
                     let param = Param::from_name(name)
                         .ok_or_else(|| format!("unknown seed key: {name}"))?;

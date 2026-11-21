@@ -173,6 +173,19 @@ checkpoints in `out/`.
    lights, so 4 is already 2. The 1080p bench is **22.41 (4) → 22.34 (2)**
    ms; one stratum is **21.77 ms**, saving only 0.57. The shadow budget is not
    the full-gate fix.
+   **Full-internal profile (2026-11-21):** base **22.5–22.8**; no shadows
+   **16.27** (dominant, **−6.5**); no field **20.97**; no GI **22.04**; no
+   caustic **22.25**; performance preset **21.88**. `KEY_REFINE` with a
+   0.010 m silhouette threshold reaches **20.57** against **21.25** base in
+   the same pair; the threshold was reverted because it does not reach the
+   gate and its visual effect is ungated. The bench hook stays. Full internal
+   remains open; scale 0.75 (15.39) remains the product path.
+   **Section IR + continuous support (landed 2026-11-21):** `build` compiles a
+   `SectionSet`; `mirror` → `side`, `outdoor` → `roof`/`open_side` fields, and
+   legacy keys still parse. Old vs new binary on the autumn seed: **pixel diff
+   0**; walkway **diff 0**, **0.2388**, hf **13.6/69.6/36.3/54.2**. The
+   level-set comparison remains where discrete sections meet a continuous
+   aperture; per-section activity is the next IR step.
    **Quality scaling (decision 2026-11-21):** `DEMO3D_BENCH_SCALE` renders a
    smaller internal support and presents at 1920×1080. Full internal 1920×1080:
    **22.41 ms**; scale **0.75** → internal 1440×810, **p95 15.39 ms** (passes

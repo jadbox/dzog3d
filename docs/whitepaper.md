@@ -522,6 +522,17 @@ fresh refit lands at **0.2391 / 2.65 m**, so width freedom buys it nothing.
 The path remains narrower than the photograph and the leaf panels are flat,
 not a full leaf-scale surface; that is the remaining gap, not a renderer
 split.
+**Section IR and continuous support (GEN-C6).** `build` now compiles a
+`SectionSet` — panels, capsules, spheres, lights, portals, sectors and one side
+sign — into the `RoomScene`; assembly is one seam. Observed chirality is the
+field `side ∈ {−1,+1}`; support openness is the pair `roof`, `open_side` in
+[0, 1], and the stronger projection selects the roofed or open family. Legacy
+`mirror`/`outdoor` keys parse into these fields. The port is bit-identical:
+old and new binaries render the autumn seed with **zero pixel difference**, and
+the walkway is unchanged at **0.2388** with hf **13.6 / 69.6 / 36.3 / 54.2**.
+The level set remains where discrete section presence meets a continuous
+aperture; replacing those two comparisons with per-section activity is the next
+IR step, not a new renderer.
 **Layered wall planes (GEN-C3).** `rheo_algebra::pga::Plane3` adds a normalized
 plane, two-plane meet to a `Line3`, three-plane meet to a point, and three-point
 join. The right-wall stack is now one base plane `x = x1` with a single
