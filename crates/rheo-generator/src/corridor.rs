@@ -628,6 +628,56 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
                 ));
             }
         }
+        // People: a capsule chain, not a mesh. Two figures at the path's far
+        // end, where the photograph carries walkers. The gait is a phase; the
+        // pose is static at t = 0.
+        let person = |sections: &mut SectionSet, base: [f32; 3], phase: f32, coat: [f32; 3]| {
+            let (sx, _cx) = phase.sin_cos();
+            let hip = [base[0], 0.92, base[2]];
+            let shoulder = [base[0], 1.48, base[2]];
+            sections.capsule(Capsule::new(hip, shoulder, 0.13, coat, 0.0));
+            sections.sphere(Sphere {
+                center: [base[0], 1.62, base[2]],
+                radius: 0.11,
+                material: PhysicalMaterial {
+                    albedo: [0.32, 0.22, 0.16],
+                    roughness: 0.9,
+                    ..Default::default()
+                },
+                surface: None,
+            });
+            // Legs and arms are the same chain relation, out of phase.
+            for side in [-1.0f32, 1.0] {
+                let swing = sx * 0.12 * side;
+                sections.capsule(Capsule::new(
+                    [base[0] + side * 0.07, 0.90, base[2]],
+                    [base[0] + side * 0.07 + swing, 0.02, base[2] + swing],
+                    0.055,
+                    [0.10, 0.10, 0.12],
+                    0.0,
+                ));
+                sections.capsule(Capsule::new(
+                    [base[0] + side * 0.16, 1.42, base[2]],
+                    [base[0] + side * 0.20 - swing * 0.6, 1.03, base[2] + swing * 0.6],
+                    0.045,
+                    coat,
+                    0.0,
+                ));
+            }
+        };
+        person(
+            &mut sections,
+            [-0.25, 0.0, 16.8],
+            0.4,
+            [0.10, 0.11, 0.14],
+        );
+        person(
+            &mut sections,
+            [0.30, 0.0, 17.3],
+            2.1,
+            [0.55, 0.16, 0.12],
+        );
+
         // Trunks behind the hedge, leaning into the canopy.
         for (index, z) in [2.4f32, 6.6, 10.9, 15.1].into_iter().enumerate() {
             let x = x0 - 1.9 - 0.2 * (index % 2) as f32;

@@ -235,6 +235,12 @@ checkpoints in `out/`.
    **15.4→13.6**; fit **0.2444→0.2390**. The ceiling is still far from
    111.3; the geometry is thicker and the lip is a real silhouette edge, not
    just brightness. A deeper 0.40 m cap did not move the fitted optimum.
+   **People section (landed 2026-11-21):** two walkers at the observed path
+   end are capsule chains (torso, legs, arms) plus a head sphere; the gait is
+   a phase field, static at `t = 0`. No mesh, no per-person timer. Autumn total
+   is unchanged at **0.3239**; the walkway is untouched. Counts: 16/256
+   capsules, 26/32 spheres. This is the first person section for the living
+   world; the agent record and clock are the next step.
    **Ceiling fine-sheet A/B (rejected):** a 0.08 m corrugation slab gave
    ceiling hf **53.7** vs **54.2** and total **0.2386** vs **0.2388**; no
    gain, reverted.
