@@ -148,6 +148,7 @@ impl CorridorSeed {
             Param::CameraFov => self.camera_fov,
             Param::Exposure => self.exposure,
             Param::Lamps => self.lamps as f32,
+            Param::Width => self.width,
         }
     }
 
@@ -183,6 +184,7 @@ impl CorridorSeed {
             Param::CameraFov => self.camera_fov = value,
             Param::Exposure => self.exposure = value,
             Param::Lamps => self.lamps = value.round() as u32,
+            Param::Width => self.width = value.clamp(2.2, 6.5),
         }
     }
 
@@ -283,14 +285,18 @@ pub enum Param {
     CameraFov,
     Exposure,
     Lamps,
+    /// Path width. Length and height are measured structure; width is refined
+    /// by the fit within the frame's plausible span.
+    Width,
 }
 
-/// Parameters the demo fits. Room dimensions are structure, measured first;
-/// the fit changes the style and light inside them.
+/// Parameters the demo fits. Length and height are measured structure; the
+/// path width starts there and refines within [2.2, 6.5] m because one frame
+/// underdetermines the lateral span.
 /// Appearance is proposed from the image (the enamel colour); the fit tunes
 /// structure, view, and light. Keeping colour out of the descent stops a
 /// misaligned region from collapsing a saturated proposal to gray.
-pub const FIT_PARAMS: [Param; 14] = [
+pub const FIT_PARAMS: [Param; 15] = [
     Param::RibPitch,
     Param::RibDepth,
     Param::BayPitch,
@@ -305,6 +311,7 @@ pub const FIT_PARAMS: [Param; 14] = [
     Param::CameraPitch,
     Param::Exposure,
     Param::Lamps,
+    Param::Width,
 ];
 
 /// Every seed quantity, including the observed segment that the fit does not
@@ -357,6 +364,7 @@ impl Param {
             "camera_fov" => Param::CameraFov,
             "exposure" => Param::Exposure,
             "lamps" => Param::Lamps,
+            "path_width" => Param::Width,
             _ => return None,
         })
     }
@@ -384,6 +392,7 @@ impl Param {
             Param::CameraFov => "camera_fov",
             Param::Exposure => "exposure",
             Param::Lamps => "lamps",
+            Param::Width => "path_width",
         }
     }
 
@@ -410,6 +419,7 @@ impl Param {
             Param::CameraFov => 40.0,
             Param::Exposure => 0.55,
             Param::Lamps => 0.0,
+            Param::Width => 2.2,
         }
     }
 
@@ -436,6 +446,7 @@ impl Param {
             Param::CameraFov => 110.0,
             Param::Exposure => 1.25,
             Param::Lamps => 5.0,
+            Param::Width => 6.5,
         }
     }
 
@@ -463,6 +474,7 @@ impl Param {
             Param::CameraFov => 2.0,
             Param::Exposure => 0.08,
             Param::Lamps => 1.0,
+            Param::Width => 0.30,
         }
     }
 }

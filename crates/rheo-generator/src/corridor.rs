@@ -645,62 +645,81 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
                 0.0,
             ));
         }
-        // Overhead canopy: large clusters across the path, so the top band
-        // is leaves rather than an empty sky.
-        for index in 0..10 {
-            let z = -0.8 + index as f32 * 2.2;
-            let x = x0 + 0.25 + 0.45 * (index % 3) as f32;
-            let y = 4.25 + 0.14 * (index % 2) as f32;
-            let radius = 1.05 + 0.10 * (index % 3) as f32;
+        // Canopy mass: a few large spheres under the 32-sphere cap, then
+        // leaf-scale panels around them. The leaves carry the silhouette;
+        // the spheres carry the volume.
+        let leaf = |index: usize| {
+            let shade = 0.88 + 0.05 * (index % 5) as f32;
+            section(
+                [
+                    seed.foliage[0] * shade,
+                    seed.foliage[1] * shade,
+                    seed.foliage[2] * shade,
+                ],
+                0.92,
+                0.0,
+                MaterialForm {
+                    kind: MaterialForm::WEAVE,
+                    depth: 0.45,
+                    scale: 6.0,
+                    anisotropy: 0.0,
+                },
+            )
+        };
+        for index in 0..8 {
+            let z = 1.5 + index as f32 * 2.3;
+            let x = x0 - 2.4;
+            let y = 3.7 + 0.18 * (index % 3) as f32;
             spheres.push(Sphere {
                 center: [x, y, z],
-                radius,
+                radius: 1.15 + 0.10 * (index % 3) as f32,
                 material: PhysicalMaterial {
-                    albedo: [
-                        (seed.foliage[0] * 1.05).min(1.0),
-                        (seed.foliage[1] * 1.05).min(1.0),
-                        (seed.foliage[2] * 1.05).min(1.0),
-                    ],
+                    albedo: seed.foliage,
                     roughness: 0.92,
                     ..Default::default()
                 },
                 surface: None,
             });
-        }
-        // Canopy: clustered foliage spheres with sky gaps. A sphere cluster
-        // breaks the silhouette; one slab would read as a ceiling.
-        let cluster = [
-            [0.0f32, 0.0, 0.0],
-            [0.9, 0.35, 0.45],
-            [-0.8, 0.25, -0.35],
-            [0.25, 0.70, -0.65],
-            [-0.35, 0.55, 0.70],
-            [0.60, -0.20, 0.95],
-        ];
-        for index in 0..6 {
-            let z = 1.2 + index as f32 * 2.9;
-            for (slot, offset) in cluster.iter().enumerate() {
-                let scale = 0.85 + 0.08 * ((index + slot) % 3) as f32;
-                let center = [
-                    x0 - 2.5 + offset[0] * 1.3,
-                    3.45 + offset[1] * 1.2,
-                    z + offset[2] * 1.1,
-                ];
-                spheres.push(Sphere {
-                    center,
-                    radius: 0.62 * scale,
-                    material: PhysicalMaterial {
-                        albedo: [
-                            seed.foliage[0] * scale,
-                            seed.foliage[1] * scale,
-                            seed.foliage[2] * scale,
-                        ],
-                        roughness: 0.92,
-                        ..Default::default()
-                    },
-                    surface: None,
-                });
+            for slot in 0..20 {
+                let at = index * 20 + slot;
+                let ox = ((at * 7) % 13) as f32 / 13.0 - 0.5;
+                let oy = ((at * 5) % 9) as f32 / 9.0 - 0.5;
+                let oz = ((at * 3) % 11) as f32 / 11.0 - 0.5;
+                let sx = 0.30 + 0.14 * (at % 3) as f32;
+                let sz = 0.34 + 0.16 * (at % 4) as f32;
+                let left = x + ox * 2.6;
+                let low = y + oy * 1.8;
+                let near = z + oz * 2.4;
+                panels.push(panel(
+                    [left, low, near],
+                    [left + sx, low + 0.03, near + sz],
+                    leaf(at),
+                ));
             }
+        }
+        // Leaf band across the path, above the walker.
+        for index in 0..60 {
+            let x = x0 + 0.2 + ((index * 7) % 23) as f32 / 23.0 * (w - 0.4);
+            let z = ((index * 11) % 47) as f32 / 47.0 * (l - 2.0) + 0.5;
+            let y = 4.10 + ((index * 3) % 5) as f32 * 0.10;
+            let sx = 0.34 + 0.12 * (index % 3) as f32;
+            let sz = 0.38 + 0.14 * (index % 4) as f32;
+            panels.push(panel([x, y, z], [x + sx, y + 0.03, z + sz], leaf(index + 7)));
+        }
+        // Overhead clusters across the path: the top band is leaves.
+        for index in 0..6 {
+            let x = x0 + 0.40 + (index as f32 / 5.0) * (w - 0.80);
+            let z = 0.6 + index as f32 * 3.0;
+            spheres.push(Sphere {
+                center: [x, 4.35, z],
+                radius: 1.00 + 0.10 * (index % 3) as f32,
+                material: PhysicalMaterial {
+                    albedo: seed.foliage,
+                    roughness: 0.92,
+                    ..Default::default()
+                },
+                surface: None,
+            });
         }
     }
 

@@ -92,8 +92,14 @@ checkpoints in `out/`.
    hedge albedos are observed from the top and lower bands. Autumn fitted
    **0.3705 → 0.3340** (mirrored corridor was **0.3514**); the walkway stays
    pixel-identical at **0.2388**. Rejected: flat leaf slabs (**0.3758**) and
-   saturated-quartile foliage (**0.3424**). The path is still 2.8 m wide and
-   the canopy spherical, not leaf-scale — the remaining gap.
+   saturated-quartile foliage (**0.3424**). **Leaf-scale + fitted width
+   (landed):** 14 mass spheres (32-sphere upload cap) plus 220 leaf panels;
+   path width joins `FIT_PARAMS` at **[2.2, 6.5] m**. Autumn **0.3718 →
+   0.3239**, fitted width **3.10 m**. Walkway fixed pose is bit-identical
+   (13.6/69.6/36.3/54.2); a fresh walkway fit lands at **0.2391 / 2.65 m**, so
+   the measured 2.8 m seed remains the better canonical state. The path is
+   still narrower than the photograph; leaf panels are flat, not a full
+   leaf-scale surface.
 
 2. **GEN-C — Clifford surface evidence — open.**
    **Note:** [`docs/brainstorming/2026-11-21-generator-clifford-realism.md`](./docs/brainstorming/2026-11-21-generator-clifford-realism.md).
