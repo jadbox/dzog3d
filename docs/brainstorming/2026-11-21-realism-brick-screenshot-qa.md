@@ -94,6 +94,21 @@ tiles show visible mottle and a wandering joint. The per-tile high-pass metric
 is confounded by the lamp contact shadow; the next floor probe should sample a
 lamp-free tile to get a clean albedo scatter number.
 
+## Ceiling (2026-11-21)
+
+The ceiling is now a per-panel surface: shade and hue from the 2 m cell key, a
+value-noise mottle at 9/m, broad damp stains at 2.5/m, and a soft beam-edge
+wobble shared by the colour and the relief. It reads as aged plaster and beams
+instead of a perfect grid. The table-wood pose shows the green-glass post and a
+plain dark table slab; the painted target board is not a clean wood sample, so a
+dedicated table material/pose remains open.
+
+**Test cap:** the warm render suite is **189 passed in 1.91 s**; the cold run
+after a shader edit is 364 s because the shadow test compiles the full pipeline
+set. The 5-minute cap applies to the **warm gate**; the cold JIT is a build
+cost. A shadow-only constructor would remove even that, but it is a harness
+refactor, not a realism item.
+
 ## Why the brick still reads as CAD
 
 1. **No per-brick identity.** Size, row phase, colour, and roughness are

@@ -2213,7 +2213,7 @@ fn run_realism() -> Result<(), String> {
         SCATTER_DIMS,
         LOCAL_SCATTER_DIMS,
     )?;
-    let poses: [(&str, [f32; 3], [f32; 3]); 7] = [
+    let poses: [(&str, [f32; 3], [f32; 3]); 9] = [
         ("brick_front", [-6.0, 1.6, 15.5], [-6.0, 1.8, 19.96]),
         ("brick_grazing", [-7.6, 1.55, 18.4], [-1.0, 1.7, 19.96]),
         ("brick_close", [-6.0, 1.45, 19.45], [-6.0, 1.5, 19.96]),
@@ -2225,6 +2225,8 @@ fn run_realism() -> Result<(), String> {
         ("corner", [-6.0, 1.1, 17.8], [-7.9, 0.35, 19.7]),
         ("floor_close", [-6.0, 0.9, 17.0], [-6.0, 0.0, 18.6]),
         ("floor_grazing", [-8.0, 0.35, 16.0], [-4.0, 0.05, 19.0]),
+        ("table_wood", [2.7, 2.2, 15.8], [1.2, 1.68, 17.4]),
+        ("ceiling", [0.0, 2.2, 16.0], [0.0, 4.9, 17.0]),
     ];
     for (name, position, target) in poses {
         scene.camera.position = position;

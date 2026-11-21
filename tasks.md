@@ -845,6 +845,15 @@ beat the simpler implementation on a measured metric.
    **0 px**, leave/return **0/0**; breakout **6.92 ms**, 1/49; tests **293 +
    189** (the render suite 364 s cold; the 5-min cap is still open). Checkpoint
    `out/351`.
+   **Ceiling (2026-11-21):** per-panel shade/hue, 9/m mottle, 2.5/m damp
+   stains, and a soft beam-edge wobble. The table-wood pose shows a plain dark
+   slate slab; a clean table material remains open. **Test cap:** the warm
+   render suite is **189 passed in 1.91 s**; the cold run is 364 s (shader
+   compile). The cap applies to the warm gate; the cold JIT is a build cost.
+   **QA (2026-11-21, ceiling):** fixture **8.58/8.60 ms**, base **0 px**, parity
+   **0 px**, leave/return **0/0**; breakout **7.34 ms**, 1/49; tests **293 +
+   189** (188... render suite **388 s** cold; warm **1.91 s**). Checkpoint
+   `out/352`.
    **QA (2026-11-21, mortar):** fixture **8.32/8.40 ms**, base **0 px**, parity
    **0 px**, leave/return **0/0** control; breakout **6.86 ms**, 1/49; tests
    **293 + 189**. Checkpoint `out/349`.

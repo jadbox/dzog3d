@@ -1196,10 +1196,28 @@ fn checker_color(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     // The ceiling is dark plaster with a 2 m beam grid: a different material
     // from the floor, not the floor's checker flipped.
     if (n.y < -0.5) {
-        let beam_x = min(fract(p.x / 2.0), 1.0 - fract(p.x / 2.0));
-        let beam_z = min(fract(p.z / 2.0), 1.0 - fract(p.z / 2.0));
+        let fine = 0.004 * (value_noise2(p.xz * 18.0) - 0.5);
+        let beam_x = min(fract(p.x / 2.0 + fine), 1.0 - fract(p.x / 2.0 + fine));
+        let beam_z = min(fract(p.z / 2.0 + fine), 1.0 - fract(p.z / 2.0 + fine));
         let beam = smoothstep(0.0, 0.025, min(beam_x, beam_z));
-        let plaster = vec3<f32>(0.115, 0.105, 0.095);
+        let cell = floor(p.xz / 2.0);
+        let shade = 0.88 + 0.24 * hash21(cell + vec2<f32>(7.1, 2.3));
+        let warm = hash21(cell + vec2<f32>(23.7, 13.1));
+        let tint = mix(
+            vec3<f32>(0.95, 1.00, 1.03),
+            vec3<f32>(1.05, 0.99, 0.94),
+            warm,
+        );
+        var plaster = vec3<f32>(0.115, 0.105, 0.095) * shade * tint;
+        // Plaster is mottled and holds a few broad damp stains; the beam edge
+        // is not a ruler.
+        let mottle = (value_noise2(p.xz * 9.0) - 0.5)
+            * 0.22
+            * (1.0 - smoothstep(0.35, 1.0, footprint * 9.0));
+        let stain = smoothstep(0.62, 0.92, value_noise2(p.xz * 2.5 + vec2<f32>(3.0, 7.0)))
+            * 0.18
+            * (1.0 - smoothstep(0.35, 1.0, footprint * 2.5));
+        plaster = plaster * (1.0 + mottle) * (1.0 - stain);
         let color = mix(plaster * 1.35, plaster, beam);
         return mix(color, plaster, smoothstep(0.6, 1.4, footprint));
     }
@@ -3251,8 +3269,9 @@ fn room_relief(p: vec3<f32>, n: vec3<f32>) -> f32 {
         return smoothstep(0.010, 0.032, grout);
     }
     if (n.y < -0.5) {
-        let bx = min(fract(p.x / 2.0), 1.0 - fract(p.x / 2.0));
-        let bz = min(fract(p.z / 2.0), 1.0 - fract(p.z / 2.0));
+        let fine = 0.004 * (value_noise2(p.xz * 18.0) - 0.5);
+        let bx = min(fract(p.x / 2.0 + fine), 1.0 - fract(p.x / 2.0 + fine));
+        let bz = min(fract(p.z / 2.0 + fine), 1.0 - fract(p.z / 2.0 + fine));
         return smoothstep(0.0, 0.025, min(bx, bz));
     }
     let c = brick_local(p, n);
