@@ -82,6 +82,71 @@ fn main() -> Result<(), String> {
     let target = Target::from_rgba(&target_rgba, WIDTH, HEIGHT);
 
     let mut initial = CorridorSeed::neutral();
+    // Observed support: the top band decides roofed vs open air, and the
+    // canopy/hedge colours come from the same photograph.
+    let top_rows = (HEIGHT as usize / 8).max(1);
+    let mut top_luma = 0.0f32;
+    let mut foliage = [0.0f32; 3];
+    let mut foliage_n = 0u32;
+    for y in 0..top_rows {
+        for x in 0..WIDTH as usize {
+            let at = (y * WIDTH as usize + x) * 4;
+            let pixel = [
+                target_rgba[at] as f32 / 255.0,
+                target_rgba[at + 1] as f32 / 255.0,
+                target_rgba[at + 2] as f32 / 255.0,
+            ];
+            let luma = 0.2126 * pixel[0] + 0.7152 * pixel[1] + 0.0722 * pixel[2];
+            top_luma += luma;
+            if luma > 0.32 && pixel[0] > pixel[2] * 1.25 && pixel[0] > pixel[1] * 1.02 {
+                for channel in 0..3 {
+                    foliage[channel] += pixel[channel];
+                }
+                foliage_n += 1;
+            }
+        }
+    }
+    top_luma /= (top_rows * WIDTH as usize) as f32;
+    initial.outdoor = top_luma > 0.40;
+    if foliage_n > 64 {
+        for channel in 0..3 {
+            initial.foliage[channel] = foliage[channel] / foliage_n as f32;
+        }
+    }
+    let mut hedge = [0.0f32; 3];
+    let mut hedge_n = 0u32;
+    for y in (HEIGHT as usize * 9 / 20)..(HEIGHT as usize * 17 / 20) {
+        for x in (WIDTH as usize * 11 / 20)..(WIDTH as usize * 19 / 20) {
+            let at = (y * WIDTH as usize + x) * 4;
+            let pixel = [
+                target_rgba[at] as f32 / 255.0,
+                target_rgba[at + 1] as f32 / 255.0,
+                target_rgba[at + 2] as f32 / 255.0,
+            ];
+            let luma = 0.2126 * pixel[0] + 0.7152 * pixel[1] + 0.0722 * pixel[2];
+            if luma > 0.10 && pixel[1] > pixel[0] * 1.04 && pixel[1] > pixel[2] * 1.10 {
+                for channel in 0..3 {
+                    hedge[channel] += pixel[channel];
+                }
+                hedge_n += 1;
+            }
+        }
+    }
+    if hedge_n > 64 {
+        for channel in 0..3 {
+            initial.hedge[channel] = hedge[channel] / hedge_n as f32;
+        }
+    }
+    println!(
+        "generator proposal support: {} (top luma {top_luma:.3}, foliage [{:.3}, {:.3}, {:.3}], hedge [{:.3}, {:.3}, {:.3}])",
+        if initial.outdoor { "outdoor" } else { "roofed" },
+        initial.foliage[0],
+        initial.foliage[1],
+        initial.foliage[2],
+        initial.hedge[0],
+        initial.hedge[1],
+        initial.hedge[2]
+    );
     let probes = rheo_generator::image::surface_probes(&target_rgba, WIDTH, HEIGHT, initial.height);
     let mut probe_report = String::new();
     for probe in &probes {

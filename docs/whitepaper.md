@@ -505,9 +505,17 @@ when the mass is left. A reflection is an isometry, so panels stay boxes,
 lights and the sun direction mirror, and camera yaw negates; no section type or
 material branch is added. The walkway seed is unchanged and pixel-identical
 (right wall); the autumn path target, whose red brick/ivy mass is 59% left,
-improves **0.3681 → 0.3514**. The same corridor still reads as a tunnel for
-that photograph: an open path needs canopy and hedge sections, which are a
-future section family on the one support, not a second renderer.
+improves **0.3681 → 0.3514**.
+**Outdoor section family (GEN-C5).** A bright top band (observed luma > 0.40)
+opens the same support instead of adding a second grammar: the shell is
+apertured by a full-height X portal and a Y roof portal, the ceiling ribs and
+window wall are omitted, and a hedge, leaning trunk capsules, clustered foliage
+spheres and path lamp posts are authored as sections. Canopy and hedge albedos
+come from the photograph's top and lower bands. The roofed walkway seed is
+pixel-identical; the autumn path fits **0.3514 → 0.3340**, with the canopy
+clusters rather than a leaf slab (a flat slab scored **0.3758**). The path is
+still corridor-scaled at 2.8 m and the canopy is spherical, not leaf-scale;
+that is the remaining gap, not a renderer split.
 **Layered wall planes (GEN-C3).** `rheo_algebra::pga::Plane3` adds a normalized
 plane, two-plane meet to a `Line3`, three-plane meet to a point, and three-point
 join. The right-wall stack is now one base plane `x = x1` with a single

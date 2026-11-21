@@ -85,10 +85,15 @@ checkpoints in `out/`.
    (**+8.69%**, 14 moves); the walkway seed is **pixel-identical** and still
    picks the right wall. An observed open-roof experiment (top-band luma
    **0.50**) regressed to **0.4282**: the target's top band is autumn foliage,
-   not empty sky; it was reverted. The remaining gap is the outdoor section
-   family — open right side, hedge, tree trunks/canopy, lamp posts. The
-   corridor still frames the path as a tunnel; canopy/hedge sections are the
-   next generator task.
+   not empty sky; it was reverted. **Outdoor section family (landed):** the
+   observed open support apertures the shell with a full-height X portal and a
+   Y roof portal, drops the ceiling/window wall, and adds a hedge, leaning
+   trunk capsules, clustered foliage spheres and path lamp posts. Canopy and
+   hedge albedos are observed from the top and lower bands. Autumn fitted
+   **0.3705 → 0.3340** (mirrored corridor was **0.3514**); the walkway stays
+   pixel-identical at **0.2388**. Rejected: flat leaf slabs (**0.3758**) and
+   saturated-quartile foliage (**0.3424**). The path is still 2.8 m wide and
+   the canopy spherical, not leaf-scale — the remaining gap.
 
 2. **GEN-C — Clifford surface evidence — open.**
    **Note:** [`docs/brainstorming/2026-11-21-generator-clifford-realism.md`](./docs/brainstorming/2026-11-21-generator-clifford-realism.md).

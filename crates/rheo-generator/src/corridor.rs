@@ -8,8 +8,8 @@
 use rheo_algebra::pga::Plane3;
 use rheo_dzog_render::material::{MaterialForm, MaterialSection};
 use rheo_dzog_render::room::{
-    Panel, PhysicalMaterial, Portal, PortalAxis, RoomCamera, RoomLight, RoomOptions, RoomScene,
-    Sky, Sphere,
+    Capsule, Panel, PhysicalMaterial, Portal, PortalAxis, RoomCamera, RoomLight, RoomOptions,
+    RoomScene, Sky, Sphere,
 };
 
 use crate::seed::CorridorSeed;
@@ -235,6 +235,47 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
     };
     let ceiling_lip = || section([0.52, 0.52, 0.54], 0.30, 0.35, MaterialForm::default());
     let ceiling_purlin = || section([0.36, 0.36, 0.38], 0.40, 0.30, MaterialForm::default());
+    let foliage = || {
+        section_with_accent(
+            seed.foliage,
+            0.90,
+            0.0,
+            MaterialForm {
+                kind: MaterialForm::WEAVE,
+                depth: 0.45,
+                scale: 2.6,
+                anisotropy: 0.0,
+            },
+            [seed.foliage[0] * 0.38, seed.foliage[1] * 0.42, seed.foliage[2] * 0.40],
+        )
+    };
+    let hedge_mat = || {
+        section_with_accent(
+            seed.hedge,
+            0.94,
+            0.0,
+            MaterialForm {
+                kind: MaterialForm::WEAVE,
+                depth: 0.30,
+                scale: 5.0,
+                anisotropy: 0.0,
+            },
+            [seed.hedge[0] * 0.40, seed.hedge[1] * 0.45, seed.hedge[2] * 0.40],
+        )
+    };
+    let bark = || {
+        section(
+            [0.17, 0.12, 0.09],
+            0.92,
+            0.0,
+            MaterialForm {
+                kind: MaterialForm::WOOD,
+                depth: 0.30,
+                scale: 0.4,
+                anisotropy: 0.60,
+            },
+        )
+    };
     let tactile = || {
         section_with_accent(
             [0.18, 0.15, 0.07],
@@ -286,7 +327,10 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
         ..Default::default()
     };
 
-    let mut panels = Vec::with_capacity(64);
+    let mut panels = Vec::with_capacity(96);
+    let mut capsules = Vec::new();
+    let mut lights = Vec::with_capacity(seed.lamps as usize + 3);
+    let mut spheres = Vec::new();
     // Floor, ceiling, and the far end.
     panels.push(panel([x0, 0.0, z0], [x1, 0.04, z1], concrete()));
     // Threshold: a tactile band and a drainage grate. They are sections of the
@@ -320,7 +364,9 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
         [x0 + 0.95, 0.060, 2.85],
         rib_metal(),
     ));
-    panels.push(panel([x0, h - 0.04, z0], [x1, h, z1], dark_metal()));
+    if !seed.outdoor {
+        panels.push(panel([x0, h - 0.04, z0], [x1, h, z1], dark_metal()));
+    }
     // The far wall sits just inside the shell so no shell brick shows around
     // the exit.
     panels.push(panel([x0, 0.0, z1 - 0.06], [x1, h, z1], dark_metal()));
@@ -425,7 +471,8 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
     }
 
     // Left wall: a low sill and a high header; the openings between the
-    // mullions are the sky boundary.
+    // mullions are the sky boundary. Open air replaces it with a hedge.
+    if !seed.outdoor {
     panels.push(panel([x0, 0.0, z0], [x0 + 0.07, 0.9, z1], dark_metal()));
     panels.push(panel([x0, 2.4, z0], [x0 + 0.07, h, z1], dark_metal()));
     let bay_pitch = seed.bay_pitch.max(1.2);
@@ -489,8 +536,10 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
             ));
         }
     }
+    }
 
     // Ceiling ribs: the strip shadows on the floor come from these.
+    if !seed.outdoor {
     let rib_pitch = seed.rib_pitch.max(0.55);
     let ribs = ((l - 0.8) / rib_pitch).floor() as usize;
     for index in 0..ribs.min(MAX_RIBS) {
@@ -537,6 +586,7 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
             ceiling_purlin(),
         ));
     }
+    }
 
     // Slab joints on the floor (a section line, not a texture).
     let mut z = 2.4;
@@ -549,6 +599,111 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
         z += 2.4;
     }
 
+    if seed.outdoor {
+        // Hedge: the open edge's low boundary, sectioned along z.
+        let hedge_pitch = 1.35f32;
+        let hedge_count = ((l - 0.4) / hedge_pitch).floor() as usize;
+        for index in 0..hedge_count.min(24) {
+            let z = 0.4 + index as f32 * hedge_pitch;
+            let top = 0.72 + 0.09 * (index % 3) as f32;
+            let scale = 0.72 + 0.07 * (index % 4) as f32;
+            panels.push(panel(
+                [x0 - 0.42, 0.0, z],
+                [x0 + 0.06, top, z + hedge_pitch - 0.08],
+                section(
+                    [
+                        seed.hedge[0] * scale,
+                        seed.hedge[1] * scale,
+                        seed.hedge[2] * scale,
+                    ],
+                    0.94,
+                    0.0,
+                    MaterialForm {
+                        kind: MaterialForm::WEAVE,
+                        depth: 0.30,
+                        scale: 5.0,
+                        anisotropy: 0.0,
+                    },
+                ),
+            ));
+            if index % 2 == 0 {
+                panels.push(panel(
+                    [x0 - 0.90, 0.0, z + 0.2],
+                    [x0 - 0.35, top * 0.82, z + hedge_pitch - 0.2],
+                    hedge_mat(),
+                ));
+            }
+        }
+        // Trunks behind the hedge, leaning into the canopy.
+        for (index, z) in [2.4f32, 6.6, 10.9, 15.1].into_iter().enumerate() {
+            let x = x0 - 1.9 - 0.2 * (index % 2) as f32;
+            capsules.push(Capsule::new(
+                [x, 0.0, z],
+                [x - 0.18, 4.8, z + 0.35],
+                0.14,
+                [0.17, 0.12, 0.09],
+                0.0,
+            ));
+        }
+        // Overhead canopy: large clusters across the path, so the top band
+        // is leaves rather than an empty sky.
+        for index in 0..10 {
+            let z = -0.8 + index as f32 * 2.2;
+            let x = x0 + 0.25 + 0.45 * (index % 3) as f32;
+            let y = 4.25 + 0.14 * (index % 2) as f32;
+            let radius = 1.05 + 0.10 * (index % 3) as f32;
+            spheres.push(Sphere {
+                center: [x, y, z],
+                radius,
+                material: PhysicalMaterial {
+                    albedo: [
+                        (seed.foliage[0] * 1.05).min(1.0),
+                        (seed.foliage[1] * 1.05).min(1.0),
+                        (seed.foliage[2] * 1.05).min(1.0),
+                    ],
+                    roughness: 0.92,
+                    ..Default::default()
+                },
+                surface: None,
+            });
+        }
+        // Canopy: clustered foliage spheres with sky gaps. A sphere cluster
+        // breaks the silhouette; one slab would read as a ceiling.
+        let cluster = [
+            [0.0f32, 0.0, 0.0],
+            [0.9, 0.35, 0.45],
+            [-0.8, 0.25, -0.35],
+            [0.25, 0.70, -0.65],
+            [-0.35, 0.55, 0.70],
+            [0.60, -0.20, 0.95],
+        ];
+        for index in 0..6 {
+            let z = 1.2 + index as f32 * 2.9;
+            for (slot, offset) in cluster.iter().enumerate() {
+                let scale = 0.85 + 0.08 * ((index + slot) % 3) as f32;
+                let center = [
+                    x0 - 2.5 + offset[0] * 1.3,
+                    3.45 + offset[1] * 1.2,
+                    z + offset[2] * 1.1,
+                ];
+                spheres.push(Sphere {
+                    center,
+                    radius: 0.62 * scale,
+                    material: PhysicalMaterial {
+                        albedo: [
+                            seed.foliage[0] * scale,
+                            seed.foliage[1] * scale,
+                            seed.foliage[2] * scale,
+                        ],
+                        roughness: 0.92,
+                        ..Default::default()
+                    },
+                    surface: None,
+                });
+            }
+        }
+    }
+
     // The street outside the left windows: a ground plane and three simple
     // facades. They are outside the room, reached only by the openings.
     panels.push(panel(
@@ -557,6 +712,9 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
         road(),
     ));
     for (index, z) in [3.0f32, 9.0, 15.0].into_iter().enumerate() {
+        if seed.outdoor {
+            break;
+        }
         let tint = match index % 3 {
             0 => [0.56, 0.55, 0.52],
             1 => [0.46, 0.50, 0.55],
@@ -567,9 +725,7 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
 
     // One source family: the sun is the sky boundary; the lamps are local
     // emitters on the right wall.
-    let mut lights = Vec::with_capacity(seed.lamps as usize + 1);
-    let mut spheres = Vec::with_capacity(seed.lamps as usize);
-    for index in 0..seed.lamps.min(5) {
+    for index in 0..if seed.outdoor { 0 } else { seed.lamps.min(5) } {
         let z = 2.0 + index as f32 * (l - 4.0) / seed.lamps.max(1) as f32;
         let position = [wall.x(0.18), h - 0.30, z];
         let color = [1.0, 0.82, 0.55];
@@ -596,6 +752,42 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
             surface: None,
         });
     }
+    if seed.outdoor {
+        // Path lamps: posts on the open edge, the photograph's street light.
+        for z in [4.5f32, 11.5] {
+            let x = x1 - 0.35;
+            capsules.push(Capsule::new(
+                [x, 0.0, z],
+                [x, 3.05, z],
+                0.055,
+                [0.05, 0.05, 0.06],
+                0.0,
+            ));
+            let color = [1.0, 0.86, 0.66];
+            lights.push(RoomLight {
+                position: [x, 3.0, z],
+                color,
+                intensity: 2.4,
+                radius: 0.12,
+                direction: [0.0; 3],
+                outer_cos: -1.0,
+                inner_cos: -1.0,
+                shadows: true,
+                caustics: false,
+                room: 0,
+            });
+            spheres.push(Sphere {
+                center: [x, 3.05, z],
+                radius: 0.16,
+                material: PhysicalMaterial {
+                    albedo: color,
+                    emission: 4.0,
+                    ..Default::default()
+                },
+                surface: None,
+            });
+        }
+    }
 
     let sun_direction = [
         seed.sun_elevation.cos() * seed.sun_azimuth.sin(),
@@ -612,6 +804,7 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
         haze: 0.0015,
     };
 
+    let shell_h = if seed.outdoor { 5.0 } else { h };
     let mut scene = RoomScene {
         residual: None,
         observed: None,
@@ -622,7 +815,7 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
             fov_deg: seed.camera_fov,
         },
         room_min: [x0, 0.0, z0],
-        room_max: [x1, h, z1],
+        room_max: [x1, shell_h, z1],
         lights,
         panels,
         optics: None,
@@ -642,18 +835,39 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
             ..RoomOptions::default()
         },
         spheres,
-        capsules: Vec::new(),
+        capsules,
         side_room: None,
         portal: None,
-        sectors: vec![([x0, 0.0, z0], [x1, h, z1])],
+        sectors: vec![([x0, 0.0, z0], [x1, shell_h, z1])],
         // One opening in the base shell: the whole window band on the left.
         // Split/bind: the boundary is cut, then the mullions rebind it as bays.
-        portals: vec![Portal {
-            min: [x0, 0.95, 0.0],
-            max: [x0, 2.35, z1],
-            axis: PortalAxis::X,
-            openness: 1.0,
-        }],
+        // Open air has no window wall, so there is no aperture to bind.
+        portals: if seed.outdoor {
+            // Full-height side aperture and an open roof: the shell is the
+            // boundary, so an open path is a portal relation, not missing
+            // panels.
+            vec![
+                Portal {
+                    min: [x0, 0.0, z0],
+                    max: [x0, shell_h, z1],
+                    axis: PortalAxis::X,
+                    openness: 1.0,
+                },
+                Portal {
+                    min: [x0, shell_h, z0],
+                    max: [x1, shell_h, z1],
+                    axis: PortalAxis::Y,
+                    openness: 1.0,
+                },
+            ]
+        } else {
+            vec![Portal {
+                min: [x0, 0.95, 0.0],
+                max: [x0, 2.35, z1],
+                axis: PortalAxis::X,
+                openness: 1.0,
+            }]
+        },
         sky: Some(sky),
         terrain: None,
         page_snapshot: None,

@@ -45,6 +45,13 @@ pub struct CorridorSeed {
     /// Observed chirality: which wall carries the red region. The scene is a
     /// reflection of the canonical walkway, not a second grammar.
     pub mirror: bool,
+    /// Observed open-air support: no roof or window wall; hedge, trunks,
+    /// canopy and lamp posts replace them.
+    pub outdoor: bool,
+    /// Observed canopy colour from the bright top band.
+    pub foliage: [f32; 3],
+    /// Observed hedge colour from the green lower band.
+    pub hedge: [f32; 3],
 }
 
 impl CorridorSeed {
@@ -79,6 +86,9 @@ impl CorridorSeed {
             exposure: 0.90,
             lamps: 2,
             mirror: false,
+            outdoor: false,
+            foliage: [0.62, 0.34, 0.12],
+            hedge: [0.16, 0.28, 0.11],
         }
     }
 
@@ -109,6 +119,9 @@ impl CorridorSeed {
             exposure: 0.95,
             lamps: 3,
             mirror: false,
+            outdoor: false,
+            foliage: [0.62, 0.34, 0.12],
+            hedge: [0.16, 0.28, 0.11],
         }
     }
 
@@ -182,11 +195,18 @@ impl CorridorSeed {
             .collect::<Vec<_>>()
             .join(" ");
         format!(
-            "length={:.4} width={:.4} height={:.4} mirror={} {params}",
+            "length={:.4} width={:.4} height={:.4} mirror={} outdoor={} foliage={:.4},{:.4},{:.4} hedge={:.4},{:.4},{:.4} {params}",
             self.length,
             self.width,
             self.height,
-            if self.mirror { 1 } else { 0 }
+            if self.mirror { 1 } else { 0 },
+            if self.outdoor { 1 } else { 0 },
+            self.foliage[0],
+            self.foliage[1],
+            self.foliage[2],
+            self.hedge[0],
+            self.hedge[1],
+            self.hedge[2]
         )
     }
 
@@ -195,10 +215,24 @@ impl CorridorSeed {
     pub fn from_encoded(text: &str) -> Result<Self, String> {
         let mut seed = Self::neutral();
         for token in text.split_whitespace() {
-            let (name, value) = token
+            let (name, raw) = token
                 .split_once('=')
                 .ok_or_else(|| format!("seed token is not key=value: {token}"))?;
-            let value = value
+            if name == "foliage" || name == "hedge" {
+                let mut channels = [0.0f32; 3];
+                for (slot, part) in channels.iter_mut().zip(raw.split(',')) {
+                    *slot = part
+                        .parse::<f32>()
+                        .map_err(|error| format!("seed {name}: {error}"))?;
+                }
+                if name == "foliage" {
+                    seed.foliage = channels;
+                } else {
+                    seed.hedge = channels;
+                }
+                continue;
+            }
+            let value = raw
                 .parse::<f32>()
                 .map_err(|error| format!("seed {name}: {error}"))?;
             match name {
@@ -206,6 +240,7 @@ impl CorridorSeed {
                 "width" => seed.width = value.max(0.5),
                 "height" => seed.height = value.max(0.5),
                 "mirror" => seed.mirror = value > 0.5,
+                "outdoor" => seed.outdoor = value > 0.5,
                 _ => {
                     let param = Param::from_name(name)
                         .ok_or_else(|| format!("unknown seed key: {name}"))?;
