@@ -474,11 +474,30 @@ keeps its chamfer/mortar. There is no texture asset and no material-identity
 branch. The fixture is re-certified for the form change (stream **98753**).
 The micro-form probe also renders a floor grout/mortar close-up, the intact
 cloth, and a heavy-section tear: the opened weave is the shell's damage state,
-not a decal. The original V1–V9 list is recovered: V1 relief and V2
-edge/contact AO landed; V3 display response, V8 props/wear, and V9
+not a decal. The original V1–V9 list is recovered: V1 relief, V2
+edge/contact AO, and V3 display response landed; V8 props/wear and V9
 TAA/supersampling are open; V4 cloth sheen/edge and V5 glass dispersion are
 partial. V2.6 is not met until those land. The material/room p95 and fixture
 parity remain green.
+
+**One display response (V3).** Transport writes exposed linear radiance into
+the `Rgba16Float` scene target; the display pass owns glare, the single filmic
+curve, and FXAA. Glare is a quarter-resolution soft-knee bright pass and two
+separable blurs, composited before the curve, so a highlight blooms without
+hazing lit surfaces and cannot clip beyond the curve's own saturation. The
+`--display` A/B on the lamp and the fire at exposures 0.40/0.75 adds 55k–290k
+glow pixels with clipped pixels unchanged at 0.000–0.013%, and only +0.008 pt
+at fire e0.75. The fixture base image is re-certified because presentation
+changed (repeat parity 0 px, base 0 px). The leave/return stream is a separate
+open F2.2/F4.2 gate at 373885 px (pre-V3 98753); the display can amplify a
+small field delta, so transport and presentation are reported apart.
+
+Still-frame temporal supersampling was attempted as V9: 32 jittered samples
+accumulated on one history, with FXAA after the accumulation. It measures edge
+MAE **2.233** versus FXAA-only **1.804** against a 2x linear-downsampled
+reference, so it does not land. `RoomOptions.taa` is opt-in and defaults off;
+`--taa` is the falsifier. The reference is confounded by
+resolution-dependent micro-form, so a better edge metric remains open.
 
 **Two observers, one field (V2.7 first slice).** `--split` sets a `ViewSet` of
 two cameras over one `FieldComplex`; one prepared frame feeds both 960×1080
@@ -697,6 +716,16 @@ Transition  { source: ProcessId, target: ProcessId,
 ```
 
 - **Partial & Associative:** `[A -> B] · [B -> C] = [A -> C]` iff target matches source.
+**Bound pattern vs agentive process.** A wall torch and an enemy are not two
+engine types. A torch is an emission residual bound to a fixed region support
+with a steady or periodic transition. An enemy is a process whose support moves
+and whose transitions are selected by a policy over its observations. The
+difference is support ownership and agency, both carried by the `EventGroupoid`;
+a torch knocked loose changes support ownership, not class. The renderer never
+sees either name: it resolves geometry, appearance, and provenance. No
+`AnimatedAsset`/`Actor` branch is permitted, and no policy layer lands until a
+scene needs one.
+
 - **Emergent Chains Without Per-Game Scripts:**
   - *Fire arrow hits wet cloth over a dry wooden bridge:* `Impulse` → `Tear` (opens aperture in `HolonComplex`, light/wind stream through) → `Heat/Fuel` deposit (blocked on wet cells, ignites dry wood once `heat >= 0.5 && wetness < 0.25 && fuel >= 0.05`) → burning wood cells emit into `CliffordRadiance` (casting dynamic flickering shadows & shafts!) → `Consume` erodes structural links → `Collapse` severs load path ($\kappa \to 0$) → bridge falls and promotes to static settled debris!
   - Zero `FireArrow`, `WetCloth`, `BurnableBridge`, or `Flame` engine types! Every transition is a lawful relation over `HolonRegion`, `MaterialSection`, and `EnfoldedMemory`.

@@ -26,6 +26,9 @@ use rheo_dzog::volumetric::ParticipatingMedium;
 
 pub const SHADER: &str = include_str!("room.wgsl");
 pub const FXAA_SHADER: &str = include_str!("fxaa.wgsl");
+pub const BLOOM_SHADER: &str = include_str!("bloom.wgsl");
+pub const TAA_SHADER: &str = include_str!("taa.wgsl");
+pub const FXAA_LDR_SHADER: &str = include_str!("fxaa_ldr.wgsl");
 pub const GI_CASCADE_SHADER: &str = include_str!("gi_cascade.wgsl");
 // One active-set light pool. Scenes may declare more; the frame selects the
 // most important lights and labels the remainder `Stale`. This is streaming
@@ -1450,6 +1453,16 @@ pub struct RoomOptions {
     /// Camera exposure before the one filmic display curve. A presentation
     /// parameter, like fov; the field remains linear.
     pub exposure: f32,
+    /// Display glare over exposed radiance. The scene target stays linear;
+    /// this is a presentation response, not a light or a transport pass.
+    pub bloom: bool,
+    pub bloom_threshold: f32,
+    pub bloom_strength: f32,
+    /// Still-frame supersampling: jitter the primary ray and accumulate while
+    /// the camera and scene hold. A camera move resets the run. Presentation,
+    /// not transport.
+    pub taa: bool,
+    pub taa_samples: u32,
     /// Project the surface's own relief relation into the normal and crevice
     /// weight. Off for the A/B; no tessellation pass.
     pub surface_relief: bool,
@@ -1489,6 +1502,13 @@ impl Default for RoomOptions {
             holon_pack: None,
             terrain_dust: true,
             exposure: 0.75,
+            bloom: true,
+            bloom_threshold: 1.0,
+            bloom_strength: 0.35,
+            // Still-frame supersampling is falsified on the edge gate
+            // (2.233 vs FXAA 1.804); opt-in experiment only.
+            taa: false,
+            taa_samples: 8,
             surface_relief: true,
             surface_relief_gain: 1.0,
             observed_glass: true,
@@ -4281,6 +4301,38 @@ pub struct RoomRenderer {
     provenance_view: Option<wgpu::TextureView>,
     fxaa_uniform: wgpu::Buffer,
     fxaa_bind: Option<wgpu::BindGroup>,
+    bloom_bright_pipeline: wgpu::RenderPipeline,
+    bloom_blur_pipeline: wgpu::RenderPipeline,
+    bloom_layout: wgpu::BindGroupLayout,
+    bloom_sampler: wgpu::Sampler,
+    bloom_bright_uniform: wgpu::Buffer,
+    bloom_blur_h_uniform: wgpu::Buffer,
+    bloom_blur_v_uniform: wgpu::Buffer,
+    bloom_a: Option<wgpu::Texture>,
+    bloom_a_view: Option<wgpu::TextureView>,
+    bloom_b: Option<wgpu::Texture>,
+    bloom_b_view: Option<wgpu::TextureView>,
+    bloom_bright_bind: Option<wgpu::BindGroup>,
+    bloom_ab_bind: Option<wgpu::BindGroup>,
+    bloom_ba_bind: Option<wgpu::BindGroup>,
+    taa_pipeline: wgpu::RenderPipeline,
+    taa_layout: wgpu::BindGroupLayout,
+    taa_sampler: wgpu::Sampler,
+    taa_uniform: wgpu::Buffer,
+    resolved: Option<wgpu::Texture>,
+    resolved_view: Option<wgpu::TextureView>,
+    taa_a: Option<wgpu::Texture>,
+    taa_a_view: Option<wgpu::TextureView>,
+    taa_b: Option<wgpu::Texture>,
+    taa_b_view: Option<wgpu::TextureView>,
+    taa_binds: [Option<wgpu::BindGroup>; 2],
+    ldr_fxaa_pipeline: wgpu::RenderPipeline,
+    ldr_fxaa_layout: wgpu::BindGroupLayout,
+    ldr_fxaa_uniform: wgpu::Buffer,
+    ldr_fxaa_binds: [Option<wgpu::BindGroup>; 2],
+    taa_key: u64,
+    taa_run: u32,
+    taa_index: usize,
     scene_size: [u32; 2],
     /// Dynamic page tree reused while the triangle count holds.
     /// Hash of the static optics/scatter support relation.
@@ -4288,6 +4340,40 @@ pub struct RoomRenderer {
     /// Hash of the chart-index relation.
     field_index_hash: u64,
     format: wgpu::TextureFormat,
+}
+
+fn halton(mut index: u32, base: u32) -> f32 {
+    let mut f = 1.0f32;
+    let mut value = 0.0f32;
+    while index > 0 {
+        f /= base as f32;
+        value += f * (index % base) as f32;
+        index /= base;
+    }
+    value
+}
+
+fn taa_camera_key(scene: &RoomScene, width: u32, height: u32) -> u64 {
+    let mut hash = 1469598103934665603u64;
+    let mut put = |bits: u64| {
+        hash ^= bits;
+        hash = hash.wrapping_mul(1099511628211);
+    };
+    for value in scene.camera.position {
+        put(value.to_bits() as u64);
+    }
+    put(scene.camera.yaw.to_bits() as u64);
+    put(scene.camera.pitch.to_bits() as u64);
+    put(scene.camera.fov_deg.to_bits() as u64);
+    put(scene.options.exposure.to_bits() as u64);
+    put(scene.options.bloom as u64);
+    put(scene.options.bloom_threshold.to_bits() as u64);
+    put(scene.options.bloom_strength.to_bits() as u64);
+    put(scene.options.taa as u64);
+    put(scene.options.fxaa as u64);
+    put(scene.options.taa_samples as u64);
+    put(((width as u64) << 32) | height as u64);
+    hash
 }
 
 impl RoomRenderer {
@@ -5959,6 +6045,16 @@ impl RoomRenderer {
                     },
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
             ],
         });
         let fxaa_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -6007,6 +6103,289 @@ impl RoomRenderer {
         });
         let fxaa_uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("dzog room fxaa uniform"),
+            size: 16,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let bloom_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("dzog room bloom layout"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let bloom_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("dzog room bloom shader"),
+            source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(BLOOM_SHADER)),
+        });
+        let bloom_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("dzog room bloom pipeline layout"),
+                bind_group_layouts: &[Some(&bloom_layout)],
+                immediate_size: 0,
+            });
+        let bloom_bright_pipeline = timed_render(&device, &wgpu::RenderPipelineDescriptor {
+            label: Some("dzog room bloom bright pipeline"),
+            layout: Some(&bloom_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &bloom_module,
+                entry_point: Some("vs"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &bloom_module,
+                entry_point: Some("fs_bright"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: wgpu::TextureFormat::Rgba16Float,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        let bloom_blur_pipeline = timed_render(&device, &wgpu::RenderPipelineDescriptor {
+            label: Some("dzog room bloom blur pipeline"),
+            layout: Some(&bloom_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &bloom_module,
+                entry_point: Some("vs"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &bloom_module,
+                entry_point: Some("fs_blur"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: wgpu::TextureFormat::Rgba16Float,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        let bloom_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("dzog room bloom sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+            ..Default::default()
+        });
+        let bloom_bright_uniform = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("dzog room bloom bright uniform"),
+            size: 16,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let bloom_blur_h_uniform = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("dzog room bloom horizontal uniform"),
+            size: 16,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let bloom_blur_v_uniform = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("dzog room bloom vertical uniform"),
+            size: 16,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let taa_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("dzog room taa layout"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let taa_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("dzog room taa shader"),
+            source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(TAA_SHADER)),
+        });
+        let taa_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("dzog room taa pipeline layout"),
+                bind_group_layouts: &[Some(&taa_layout)],
+                immediate_size: 0,
+            });
+        let taa_pipeline = timed_render(&device, &wgpu::RenderPipelineDescriptor {
+            label: Some("dzog room taa pipeline"),
+            layout: Some(&taa_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &taa_module,
+                entry_point: Some("vs"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &taa_module,
+                entry_point: Some("fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: wgpu::TextureFormat::Rgba16Float,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        let taa_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("dzog room taa sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+            ..Default::default()
+        });
+        let taa_uniform = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("dzog room taa uniform"),
+            size: 16,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let ldr_fxaa_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("dzog room ldr fxaa layout"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let ldr_fxaa_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("dzog room ldr fxaa shader"),
+            source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(FXAA_LDR_SHADER)),
+        });
+        let ldr_fxaa_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("dzog room ldr fxaa pipeline layout"),
+                bind_group_layouts: &[Some(&ldr_fxaa_layout)],
+                immediate_size: 0,
+            });
+        let ldr_fxaa_pipeline = timed_render(&device, &wgpu::RenderPipelineDescriptor {
+            label: Some("dzog room ldr fxaa pipeline"),
+            layout: Some(&ldr_fxaa_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &ldr_fxaa_module,
+                entry_point: Some("vs"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &ldr_fxaa_module,
+                entry_point: Some("fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        let ldr_fxaa_uniform = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("dzog room ldr fxaa uniform"),
             size: 16,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
@@ -7748,6 +8127,38 @@ impl RoomRenderer {
             provenance_view: None,
             fxaa_uniform,
             fxaa_bind: None,
+            bloom_bright_pipeline,
+            bloom_blur_pipeline,
+            bloom_layout,
+            bloom_sampler,
+            bloom_bright_uniform,
+            bloom_blur_h_uniform,
+            bloom_blur_v_uniform,
+            bloom_a: None,
+            bloom_a_view: None,
+            bloom_b: None,
+            bloom_b_view: None,
+            bloom_bright_bind: None,
+            bloom_ab_bind: None,
+            bloom_ba_bind: None,
+            taa_pipeline,
+            taa_layout,
+            taa_sampler,
+            taa_uniform,
+            resolved: None,
+            resolved_view: None,
+            taa_a: None,
+            taa_a_view: None,
+            taa_b: None,
+            taa_b_view: None,
+            taa_binds: [None, None],
+            ldr_fxaa_pipeline,
+            ldr_fxaa_layout,
+            ldr_fxaa_uniform,
+            ldr_fxaa_binds: [None, None],
+            taa_key: u64::MAX,
+            taa_run: 0,
+            taa_index: 0,
             scene_size: [0, 0],
             support_upload_hash: 0,
             field_index_hash: 0,
@@ -10820,6 +11231,27 @@ impl RoomRenderer {
         let up = camera.up();
         let tan = (camera.fov_deg.to_radians() * 0.5).tan();
         let aspect = width as f32 / height as f32;
+        let taa_enabled = scene.options.taa;
+        let taa_key = taa_camera_key(scene, width, height) ^ self.static_key;
+        if taa_enabled {
+            if self.taa_key == taa_key {
+                self.taa_run = self.taa_run.saturating_add(1);
+            } else {
+                self.taa_key = taa_key;
+                self.taa_run = 0;
+            }
+        } else {
+            self.taa_run = 0;
+        }
+        let taa_samples = scene.options.taa_samples.max(1);
+        let jitter = if taa_enabled && self.taa_run > 0 {
+            [
+                halton(self.taa_run, 2) - 0.5,
+                halton(self.taa_run, 3) - 0.5,
+            ]
+        } else {
+            [0.0, 0.0]
+        };
         let mut bytes = [0u8; 768];
         write_vec4(
             &mut bytes[0..16],
@@ -10827,7 +11259,7 @@ impl RoomRenderer {
                 camera.position[0],
                 camera.position[1],
                 camera.position[2],
-                0.0,
+                jitter[0],
             ],
         );
         write_vec4(
@@ -10894,7 +11326,7 @@ impl RoomRenderer {
         };
         write_vec4(
             &mut bytes[128..144],
-            [optics_min[0], optics_min[1], optics_min[2], 0.0],
+            [optics_min[0], optics_min[1], optics_min[2], jitter[1]],
         );
         write_vec4(
             &mut bytes[144..160],
@@ -11382,6 +11814,153 @@ impl RoomRenderer {
                 view_formats: &[],
             });
             let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            // Glare is a quarter-resolution pyramid: the bright pass and the
+            // two blur axes cost four screen pixels per texel.
+            let bloom_size = wgpu::Extent3d {
+                width: width.div_ceil(4).max(1),
+                height: height.div_ceil(4).max(1),
+                depth_or_array_layers: 1,
+            };
+            let bloom_texture = |label: &str| {
+                device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some(label),
+                    size: bloom_size,
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::Rgba16Float,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                        | wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                })
+            };
+            let bloom_a = bloom_texture("dzog room glare a");
+            let bloom_a_view = bloom_a.create_view(&wgpu::TextureViewDescriptor::default());
+            let bloom_b = bloom_texture("dzog room glare b");
+            let bloom_b_view = bloom_b.create_view(&wgpu::TextureViewDescriptor::default());
+            let bloom_bind = |label: &str, source: &wgpu::TextureView, uniform: &wgpu::Buffer| {
+                device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some(label),
+                    layout: &self.bloom_layout,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: wgpu::BindingResource::TextureView(source),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: wgpu::BindingResource::Sampler(&self.bloom_sampler),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: uniform.as_entire_binding(),
+                        },
+                    ],
+                })
+            };
+            let bloom_bright_bind = bloom_bind("dzog room glare bright bind", &view, &self.bloom_bright_uniform);
+            let bloom_ab_bind = bloom_bind("dzog room glare horizontal bind", &bloom_a_view, &self.bloom_blur_h_uniform);
+            let bloom_ba_bind = bloom_bind("dzog room glare vertical bind", &bloom_b_view, &self.bloom_blur_v_uniform);
+            let resolved = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("dzog room resolved"),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: self.format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            });
+            let resolved_view = resolved.create_view(&wgpu::TextureViewDescriptor::default());
+            let taa_texture = |label: &str| {
+                device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some(label),
+                    size: wgpu::Extent3d {
+                        width,
+                        height,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::Rgba16Float,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                        | wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                })
+            };
+            let taa_a = taa_texture("dzog room taa a");
+            let taa_a_view = taa_a.create_view(&wgpu::TextureViewDescriptor::default());
+            let taa_b = taa_texture("dzog room taa b");
+            let taa_b_view = taa_b.create_view(&wgpu::TextureViewDescriptor::default());
+            let taa_bind = |label: &str, history: &wgpu::TextureView| {
+                device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some(label),
+                    layout: &self.taa_layout,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: wgpu::BindingResource::TextureView(&resolved_view),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: wgpu::BindingResource::TextureView(history),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: wgpu::BindingResource::Sampler(&self.taa_sampler),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 3,
+                            resource: self.taa_uniform.as_entire_binding(),
+                        },
+                    ],
+                })
+            };
+            let taa_binds = [
+                Some(taa_bind("dzog room taa bind a", &taa_a_view)),
+                Some(taa_bind("dzog room taa bind b", &taa_b_view)),
+            ];
+            let ldr_bind = |label: &str, source: &wgpu::TextureView| {
+                device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some(label),
+                    layout: &self.ldr_fxaa_layout,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: wgpu::BindingResource::TextureView(source),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: wgpu::BindingResource::Sampler(&self.taa_sampler),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: self.ldr_fxaa_uniform.as_entire_binding(),
+                        },
+                    ],
+                })
+            };
+            let ldr_binds = [
+                Some(ldr_bind("dzog room ldr fxaa bind a", &taa_a_view)),
+                Some(ldr_bind("dzog room ldr fxaa bind b", &taa_b_view)),
+            ];
+            queue.write_buffer(
+                &self.ldr_fxaa_uniform,
+                0,
+                &[
+                    (width as f32).to_le_bytes(),
+                    (height as f32).to_le_bytes(),
+                    0.0f32.to_le_bytes(),
+                    0.0f32.to_le_bytes(),
+                ]
+                .concat(),
+            );
             let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("dzog room fxaa bind"),
                 layout: &self.fxaa_layout,
@@ -11397,6 +11976,10 @@ impl RoomRenderer {
                     wgpu::BindGroupEntry {
                         binding: 2,
                         resource: self.fxaa_uniform.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::TextureView(&bloom_a_view),
                     },
                 ],
             });
@@ -11431,6 +12014,22 @@ impl RoomRenderer {
             self.provenance = Some(provenance);
             self.provenance_view = Some(provenance_view);
             self.fxaa_bind = Some(bind);
+            self.bloom_a = Some(bloom_a);
+            self.bloom_a_view = Some(bloom_a_view);
+            self.bloom_b = Some(bloom_b);
+            self.bloom_b_view = Some(bloom_b_view);
+            self.bloom_bright_bind = Some(bloom_bright_bind);
+            self.bloom_ab_bind = Some(bloom_ab_bind);
+            self.bloom_ba_bind = Some(bloom_ba_bind);
+            self.resolved = Some(resolved);
+            self.resolved_view = Some(resolved_view);
+            self.taa_a = Some(taa_a);
+            self.taa_a_view = Some(taa_a_view);
+            self.taa_b = Some(taa_b);
+            self.taa_b_view = Some(taa_b_view);
+            self.taa_binds = taa_binds;
+            self.ldr_fxaa_binds = ldr_binds;
+            self.taa_index = 0;
             self.scene_size = [width, height];
         }
         if self.deferred {
@@ -12036,8 +12635,19 @@ impl RoomRenderer {
                 }
             }
         }
+        let bloom_strength = if scene.options.bloom {
+            scene.options.bloom_strength.max(0.0)
+        } else {
+            0.0
+        };
         {
-            let fxaa_flag: f32 = if scene.options.fxaa { 1.0 } else { 0.0 };
+            let fxaa_flag: f32 = if taa_enabled {
+                0.0
+            } else if scene.options.fxaa {
+                1.0
+            } else {
+                0.0
+            };
             queue.write_buffer(
                 &self.fxaa_uniform,
                 0,
@@ -12045,7 +12655,7 @@ impl RoomRenderer {
                     (width as f32).to_le_bytes(),
                     (height as f32).to_le_bytes(),
                     fxaa_flag.to_le_bytes(),
-                    0.0f32.to_le_bytes(),
+                    bloom_strength.to_le_bytes(),
                 ]
                 .concat(),
             );
@@ -12306,11 +12916,210 @@ impl RoomRenderer {
                 pass.draw(0..3, 0..1);
             }
         }
+        if bloom_strength > 0.0 {
+            if let (
+                Some(bright_bind),
+                Some(ab_bind),
+                Some(ba_bind),
+                Some(a_view),
+                Some(b_view),
+            ) = (
+                self.bloom_bright_bind.as_ref(),
+                self.bloom_ab_bind.as_ref(),
+                self.bloom_ba_bind.as_ref(),
+                self.bloom_a_view.as_ref(),
+                self.bloom_b_view.as_ref(),
+            ) {
+                let bw = width.div_ceil(4).max(1) as f32;
+                let bh = height.div_ceil(4).max(1) as f32;
+                queue.write_buffer(
+                    &self.bloom_bright_uniform,
+                    0,
+                    &[
+                        (1.0f32 / width as f32).to_le_bytes(),
+                        (1.0f32 / height as f32).to_le_bytes(),
+                        scene.options.bloom_threshold.max(0.0).to_le_bytes(),
+                        0.0f32.to_le_bytes(),
+                    ]
+                    .concat(),
+                );
+                queue.write_buffer(
+                    &self.bloom_blur_h_uniform,
+                    0,
+                    &[
+                        (1.0f32 / bw).to_le_bytes(),
+                        (1.0f32 / bh).to_le_bytes(),
+                        1.0f32.to_le_bytes(),
+                        0.0f32.to_le_bytes(),
+                    ]
+                    .concat(),
+                );
+                queue.write_buffer(
+                    &self.bloom_blur_v_uniform,
+                    0,
+                    &[
+                        (1.0f32 / bw).to_le_bytes(),
+                        (1.0f32 / bh).to_le_bytes(),
+                        0.0f32.to_le_bytes(),
+                        1.0f32.to_le_bytes(),
+                    ]
+                    .concat(),
+                );
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("dzog room glare bright pass"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: a_view,
+                        resolve_target: None,
+                        depth_slice: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                pass.set_pipeline(&self.bloom_bright_pipeline);
+                pass.set_bind_group(0, bright_bind, &[]);
+                pass.draw(0..3, 0..1);
+                drop(pass);
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("dzog room glare horizontal pass"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: b_view,
+                        resolve_target: None,
+                        depth_slice: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                pass.set_pipeline(&self.bloom_blur_pipeline);
+                pass.set_bind_group(0, ab_bind, &[]);
+                pass.draw(0..3, 0..1);
+                drop(pass);
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("dzog room glare vertical pass"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: a_view,
+                        resolve_target: None,
+                        depth_slice: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                pass.set_pipeline(&self.bloom_blur_pipeline);
+                pass.set_bind_group(0, ba_bind, &[]);
+                pass.draw(0..3, 0..1);
+            }
+        }
+        let display_view = if taa_enabled {
+            self.resolved_view
+                .as_ref()
+                .ok_or_else(|| "resolved target not initialized".to_string())?
+        } else {
+            view
+        };
         {
             let bind = self.fxaa_bind.as_ref();
             if let Some(bind) = bind {
                 let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("dzog room fxaa pass"),
+                    multiview_mask: None,
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: display_view,
+                        resolve_target: None,
+                        depth_slice: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                });
+                pass.set_pipeline(&self.fxaa_pipeline);
+                pass.set_bind_group(0, bind, &[]);
+                pass.draw(0..3, 0..1);
+            }
+        }
+        if taa_enabled {
+            let weight = if self.taa_run == 0 {
+                1.0
+            } else {
+                1.0 / ((self.taa_run.min(taa_samples) + 1) as f32)
+            };
+            queue.write_buffer(
+                &self.taa_uniform,
+                0,
+                &[
+                    weight.to_le_bytes(),
+                    (self.taa_run as f32).to_le_bytes(),
+                    0.0f32.to_le_bytes(),
+                    0.0f32.to_le_bytes(),
+                ]
+                .concat(),
+            );
+            let read = self.taa_index;
+            let write = 1 - read;
+            let target = if write == 0 {
+                self.taa_a_view.as_ref()
+            } else {
+                self.taa_b_view.as_ref()
+            };
+            if let (Some(bind), Some(target)) = (self.taa_binds[read].as_ref(), target) {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("dzog room taa pass"),
+                    multiview_mask: None,
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: target,
+                        resolve_target: None,
+                        depth_slice: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                });
+                pass.set_pipeline(&self.taa_pipeline);
+                pass.set_bind_group(0, bind, &[]);
+                pass.draw(0..3, 0..1);
+                self.taa_index = write;
+            }
+            // Edge reconstruction belongs after the accumulation: FXAA on the
+            // supersampled result, not on each sample.
+            let ldr_fxaa_flag: f32 = if scene.options.fxaa { 1.0 } else { 0.0 };
+            queue.write_buffer(
+                &self.ldr_fxaa_uniform,
+                0,
+                &[
+                    (width as f32).to_le_bytes(),
+                    (height as f32).to_le_bytes(),
+                    ldr_fxaa_flag.to_le_bytes(),
+                    0.0f32.to_le_bytes(),
+                ]
+                .concat(),
+            );
+            if let Some(bind) = self.ldr_fxaa_binds[write].as_ref() {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("dzog room ldr fxaa pass"),
                     multiview_mask: None,
                     color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                         view,
@@ -12325,7 +13134,7 @@ impl RoomRenderer {
                     timestamp_writes: None,
                     occlusion_query_set: None,
                 });
-                pass.set_pipeline(&self.fxaa_pipeline);
+                pass.set_pipeline(&self.ldr_fxaa_pipeline);
                 pass.set_bind_group(0, bind, &[]);
                 pass.draw(0..3, 0..1);
             }
@@ -12509,6 +13318,14 @@ mod tests {
         );
         let sun = page_chart([0.0; 3], [1.0; 3], 0x8000_0000);
         assert_eq!(chart_source_words(&sun, &[]), [0; 8]);
+    }
+
+    #[test]
+    fn display_shaders_parse() {
+        for (name, source) in [("bloom", BLOOM_SHADER), ("fxaa", FXAA_SHADER)] {
+            naga::front::wgsl::parse_str(source)
+                .unwrap_or_else(|error| panic!("{name} shader: {error}"));
+        }
     }
 
     #[test]

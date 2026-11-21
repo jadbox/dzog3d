@@ -620,7 +620,25 @@ beat the simpler implementation on a measured metric.
    V1 surface relief v2 — **landed** via the analytic `MaterialForm`/room
    relief; wall/floor close-up `out/332`, p95 8.66, no compiler wedge.
    V2 edge/contact AO — **landed**; `--corner-gate` smear 0, contact bevel
-   `out/333`. V3 display response — **open**: exposure exists, no bloom pass.
+   `out/333`. V3 display response — **landed**: transport writes exposed
+   linear radiance into the Rgba16Float target; one display pass owns a
+   quarter-res soft-knee glare, the filmic curve, and FXAA. `--display` on the
+   lamp and fire at e0.40/0.75: 4/4 halo checks, 55k–290k glow px, clipped
+   0.000%→0.000% (lamp), 0.013%→0.013% (fire e0.40), 0.251%→0.259% (fire
+   e0.75); the fire A/B renders at p95 7.57 ms with the display stage.
+   Checkpoint `out/342`.
+   **Gate cost and order (2026-11-21):** the 40–60 min "fixture" runs were
+   **not the fixture**: `--fixture-reset` alone did not match the dispatch
+   (`arg == "--fixture"`), fell through to the windowed demo, and ran until
+   killed. Fixed: `--fixture` **or** `--fixture-reset` dispatch the fixture.
+   The real fixture is **6.4 s** (`p95 8.20/8.44 ms`, repeat parity **0 px /
+   0 chroma**, base **0 px**); `--fixture-step 60` is the **0.8 s** cost probe.
+   Presentation-only changes re-certify the base image and the `--display`
+   A/B. The leave/return stream is **373885 px / 245850 chroma**, an open
+   presentation-amplified F2.2/F4.2 gate (pre-V3 recorded 98753/34935); it is
+   recorded, not silently passed. Order: **V4/V5** as one material-form A/B on
+   demo3d and Q2 → **V8** (residual wear); V9 was attempted and falsified. See
+   `docs/brainstorming/2026-11-21-carmack-hiley-gate-and-next-fold.md`.
    V4 cloth presence — **partial**: weave/tear/two-sided landed; anisotropic
    sheen and frayed edge not separately measured. V5 glass — **partial**:
    caustic 718 px and no blocky facets; glass dispersion is only in the prism
@@ -628,9 +646,18 @@ beat the simpler implementation on a measured metric.
    scatter, residual fire/water. V7 atmosphere — **landed/partial**:
    outdoor/terrace/horizon, haze/dust/terrain. V8 simple props and wear —
    **open**: beveled props exist; soot/chips/baseboard/worn path missing.
-   V9 temporal AA/supersampling — **open**: FXAA only. Zero texture assets;
+   V9 temporal AA/supersampling — **falsified, not landed**: still-frame
+   supersampling (32 jittered samples, FXAA after accumulation) measures edge
+   MAE **2.233** vs FXAA-only **1.804** on the 2× linear-downsampled reference;
+   the reference is itself confounded by resolution-dependent micro-form, so
+   the gate is weak, but the fold does not beat FXAA. `taa` defaults **off**;
+   `--taa` is retained as the falsifier. Zero texture assets;
    fixture parity 0; material/room p95 8.66/8.62 and 7.01 under 15.6 ms.
-   V2.6 is **not met** until V3, V4 sheen, V5 dispersion, V8, and V9 land.
+   **QA (2026-11-21, V3 + V9 attempt):** fixture **8.20/8.44 ms**, repeat
+   parity **0 px / 0 chroma**, base **0 px** in **6.4 s** (leave/return stream
+   open, 373885/245850); `--display` **4/4**; breakout **7.78 ms**, score
+   **1/49**; tests **293 + 189**. Checkpoint `out/342`.
+   V2.6 is **not met** until V4 sheen, V5 dispersion, and V8 land.
    **Requires:** analytic brick chamfer/mortar, tile grout, wood grain, cloth
    weave/sheen, contact bevel/AO from the plane set; material form descriptors as
    data, not per-material shader branches; no bitmap and no duplicate relief on
@@ -673,6 +700,12 @@ beat the simpler implementation on a measured metric.
    spheres; combined with the residual fire and the 4 water charts, the
    production renderer is `out/340`. The earlier page-level removal remains
    `out/338` as the historical coarse form.
+   **Bound vs agentive (design, 2026-11-21):** a wall torch is an emission
+   residual bound to a fixed support with a steady or periodic transition; an
+   enemy is a process whose support moves and whose transitions are selected by
+   a policy over observations. The `EventGroupoid` carries that relation; the
+   renderer still branches only on geometry, appearance, and provenance, never
+   on an asset/agent name. No code lands until a scene needs it.
    **V2.7 CoW counterfactual branch (landed):** `ResidualStore` records are
    `Arc<SectionResidual>`; `branch()` shares them, and a write clones only the
    touched section. Test `cow_branch_shares_until_a_section_is_touched`; probe

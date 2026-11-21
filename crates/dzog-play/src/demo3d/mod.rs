@@ -39,7 +39,7 @@ Usage: demo3d [FLAG]...
 No flag opens the windowed demo.
 
 Visual:  --film, --outdoor, --horizon, --look [--performance] [--native],
-         --charts, --living, --legible
+         --charts, --display, --taa, --living, --legible
 Physics: --wood, --cloth [--heavy], --banner, --cannon, --wall, --breach,
          --wind, --gust, --water-close, --waterfall
 Field:   --fixture [--cut] [--fixture-reset], --emitters, --moment,
@@ -202,7 +202,25 @@ pub fn main() -> ExitCode {
             }
         };
     }
-    if args.iter().any(|arg| arg == "--fixture") {
+    if let Some(index) = args.iter().position(|arg| arg == "--fixture-step") {
+        let frames = args
+            .get(index + 1)
+            .and_then(|value| value.parse::<usize>().ok())
+            .unwrap_or(4);
+        return match run_fixture_step(frames) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d fixture step: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
+    // `--fixture-reset` is a fixture mode, not a synonym for "open the demo":
+    // an unrecognised mode must never fall through to the window.
+    if args
+        .iter()
+        .any(|arg| arg == "--fixture" || arg == "--fixture-reset")
+    {
         return match run_fixture(
             args.iter().any(|arg| arg == "--cut"),
             args.iter().any(|arg| arg == "--fixture-reset"),
@@ -435,6 +453,24 @@ pub fn main() -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("demo3d arrows: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
+    if args.iter().any(|arg| arg == "--display") {
+        return match run_display() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d display: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
+    if args.iter().any(|arg| arg == "--taa") {
+        return match run_taa() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d taa: {error}");
                 ExitCode::from(1)
             }
         };
@@ -4228,6 +4264,50 @@ fn run_holon() -> Result<(), String> {
     Ok(())
 }
 
+/// Fast fixture cost probe: the same pose, scene, and per-frame field
+/// preparation as the certification run, timed per phase. It certifies nothing;
+/// it makes the gate's cold cost measurable without a 60-minute run.
+fn run_fixture_step(frames: usize) -> Result<(), String> {
+    let target = [-6.0, 1.8, 19.96];
+    let base_position = [-6.0, 1.6, 15.5];
+    let mut scene = Scene::new()?;
+    scene.camera.position = base_position;
+    scene.aim(target);
+    let (device, queue) = headless_device()?;
+    let (width, height) = (1280u32, 720u32);
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    let (mut prepare_ms, mut update_ms, mut render_ms) = (0.0f64, 0.0f64, 0.0f64);
+    for index in 0..frames {
+        let started = Instant::now();
+        let (room, frame) = scene.prepare_room()?;
+        let prepare = started.elapsed().as_secs_f64() * 1000.0;
+        let started = Instant::now();
+        renderer.update_with_frame(&queue, &room, &frame.field)?;
+        let update = started.elapsed().as_secs_f64() * 1000.0;
+        let started = Instant::now();
+        render_image(&device, &queue, &mut renderer, &room, width, height)?;
+        let render = started.elapsed().as_secs_f64() * 1000.0;
+        prepare_ms += prepare;
+        update_ms += update;
+        render_ms += render;
+        println!(
+            "demo3d fixture step {index}: prepare {prepare:.0} update {update:.0} render {render:.0} ms"
+        );
+    }
+    println!(
+        "demo3d fixture step: {frames} frames prepare {prepare_ms:.0} update {update_ms:.0} render {render_ms:.0} ms total {:.1} s",
+        (prepare_ms + update_ms + render_ms) / 1000.0
+    );
+    Ok(())
+}
+
 fn run_fixture(cut: bool, reset: bool) -> Result<(), String> {
     let target = [-6.0, 1.8, 19.96];
     let base_position = [-6.0, 1.6, 15.5];
@@ -4279,10 +4359,14 @@ fn run_fixture(cut: bool, reset: bool) -> Result<(), String> {
     let (width, height) = (1280u32, 720u32);
 
     let mut runs: Vec<(f64, Vec<u8>)> = Vec::with_capacity(3);
-    for _ in 0..3 {
+    let trace = std::env::var("RHEO_FIXTURE_TRACE").is_ok();
+    for batch in 0..3 {
         // A fresh renderer per batch: the fixture compares like with like.
         // The renderer's temporal GI state is not allowed to carry between
         // the repeated runs.
+        if trace {
+            eprintln!("fixture trace: batch {batch} renderer start");
+        }
         let mut renderer = new_renderer(
             &device,
             &queue,
@@ -4295,12 +4379,21 @@ fn run_fixture(cut: bool, reset: bool) -> Result<(), String> {
         // per-frame relation. The measured samples then use the resident
         // snapshot, as the return path does.
         let (mut room, mut frame) = scene.prepare_room()?;
-        for _ in 0..60 {
+        if trace {
+            eprintln!("fixture trace: batch {batch} renderer ready");
+        }
+        for frame_index in 0..60 {
             renderer.update_with_frame(&queue, &room, &frame.field)?;
             render_image(&device, &queue, &mut renderer, &room, width, height)?;
             let next = scene.prepare_room()?;
             room = next.0;
             frame = next.1;
+            if trace && frame_index % 20 == 0 {
+                eprintln!("fixture trace: batch {batch} warm {frame_index}");
+            }
+        }
+        if trace {
+            eprintln!("fixture trace: batch {batch} measured");
         }
         renderer.update_with_frame(&queue, &room, &frame.field)?;
         let mut samples = Vec::with_capacity(30);
@@ -5722,6 +5815,332 @@ fn run_debris() -> Result<(), String> {
     if !(fractured && settled_ok && no_tunnel && promoted_ok && slot_reuse && budget && persistence) {
         return Err("debris did not settle, reuse slots, or persist".into());
     }
+    Ok(())
+}
+
+/// V9 still-frame supersampling: one still view, FXAA only vs 12 jittered
+/// frames accumulated on one history, both against a 2x supersampled
+/// reference. The gate is edge MAE and the frame budget, not a profile.
+fn run_taa() -> Result<(), String> {
+    let mut scene = Scene::new()?;
+    scene.camera.position = [-6.0, 1.6, 15.5];
+    scene.aim([-6.0, 1.8, 19.96]);
+    let (device, queue) = headless_device()?;
+    let (width, height) = (960u32, 720u32);
+    let (room, frame) = scene.prepare_room()?;
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    let mut off_room = room.clone();
+    off_room.options.taa = false;
+    off_room.options.fxaa = true;
+    renderer.update_with_frame(&queue, &off_room, &frame.field)?;
+    for _ in 0..6 {
+        render_image(&device, &queue, &mut renderer, &off_room, width, height)?;
+    }
+    let off = render_image(&device, &queue, &mut renderer, &off_room, width, height)?;
+    // The reference is the same field at 2x with no FXAA, box-downsampled.
+    let (ref_width, ref_height) = (width * 2, height * 2);
+    let mut ref_room = room.clone();
+    ref_room.options.taa = false;
+    ref_room.options.fxaa = false;
+    renderer.update_with_frame(&queue, &ref_room, &frame.field)?;
+    for _ in 0..2 {
+        render_image(
+            &device,
+            &queue,
+            &mut renderer,
+            &ref_room,
+            ref_width,
+            ref_height,
+        )?;
+    }
+    let reference_big = render_image(
+        &device,
+        &queue,
+        &mut renderer,
+        &ref_room,
+        ref_width,
+        ref_height,
+    )?;
+    let reference = box_downsample(&reference_big, ref_width, ref_height);
+    // Twelve jittered samples on the native view; the last frame is the
+    // accumulated result.
+    let mut on_room = room.clone();
+    on_room.options.taa = true;
+    on_room.options.fxaa = true;
+    on_room.options.taa_samples = 32;
+    renderer.update_with_frame(&queue, &on_room, &frame.field)?;
+    for _ in 0..40 {
+        render_image(&device, &queue, &mut renderer, &on_room, width, height)?;
+    }
+    let on = render_image(&device, &queue, &mut renderer, &on_room, width, height)?;
+    let mask = edge_mask(&reference, width, height, 24);
+    let edge = |pixels: &[u8]| -> (f64, usize) {
+        let mut sum = 0.0f64;
+        let mut count = 0usize;
+        for (index, is_edge) in mask.iter().enumerate() {
+            if !is_edge {
+                continue;
+            }
+            let base = index * 4;
+            for channel in 0..3 {
+                sum += (pixels[base + channel] as f64 - reference[base + channel] as f64).abs();
+            }
+            count += 1;
+        }
+        (sum / (count.max(1) * 3) as f64, count)
+    };
+    let (off_edge, edge_px) = edge(&off);
+    let (on_edge, _) = edge(&on);
+    let (off_all, _) = whole_mae(&off, &reference);
+    let (on_all, _) = whole_mae(&on, &reference);
+    image::save_buffer(
+        "out/demo3d_taa_off.png",
+        &off,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png off: {error}"))?;
+    image::save_buffer(
+        "out/demo3d_taa_on.png",
+        &on,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png on: {error}"))?;
+    image::save_buffer(
+        "out/demo3d_taa_reference.png",
+        &reference,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png reference: {error}"))?;
+    let mut samples = Vec::with_capacity(10);
+    for _ in 0..10 {
+        let started = Instant::now();
+        render_image(&device, &queue, &mut renderer, &on_room, width, height)?;
+        samples.push(started.elapsed().as_secs_f64() * 1000.0);
+    }
+    samples.sort_by(f64::total_cmp);
+    let p95 = samples[((samples.len() - 1) as f64 * 0.95).round() as usize];
+    println!(
+        "demo3d taa: edge MAE off {off_edge:.3} on {on_edge:.3} ({} px), whole off {off_all:.3} on {on_all:.3}, p95 {p95:.2} ms {width}x{height} pngs out/demo3d_taa_*.png",
+        edge_px
+    );
+    if on_edge >= off_edge {
+        return Err(format!(
+            "still supersampling did not cut edge error: off {off_edge:.3} on {on_edge:.3}"
+        ));
+    }
+    if p95 > 16.7 {
+        return Err(format!("taa p95 {p95:.2} ms over budget"));
+    }
+    Ok(())
+}
+
+fn srgb_to_linear(value: u8) -> f32 {
+    let c = value as f32 / 255.0;
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn linear_to_srgb(value: f32) -> u8 {
+    let c = value.clamp(0.0, 1.0);
+    let encoded = if c <= 0.003_130_8 {
+        12.92 * c
+    } else {
+        1.055 * c.powf(1.0 / 2.4) - 0.055
+    };
+    (encoded * 255.0 + 0.5) as u8
+}
+
+/// Box downsample in linear light: the display target is sRGB, and averaging
+/// its bytes would darken exactly the high-contrast edges the TAA gate reads.
+fn box_downsample(pixels: &[u8], width: u32, height: u32) -> Vec<u8> {
+    let (out_width, out_height) = (width / 2, height / 2);
+    let mut out = Vec::with_capacity((out_width * out_height * 4) as usize);
+    for y in 0..out_height {
+        for x in 0..out_width {
+            let mut sum = [0.0f32; 3];
+            for dy in 0..2 {
+                for dx in 0..2 {
+                    let index = (((y * 2 + dy) * width + (x * 2 + dx)) * 4) as usize;
+                    for channel in 0..3 {
+                        sum[channel] += srgb_to_linear(pixels[index + channel]);
+                    }
+                }
+            }
+            for value in sum {
+                out.push(linear_to_srgb(value / 4.0));
+            }
+            out.push(255);
+        }
+    }
+    out
+}
+
+fn edge_mask(pixels: &[u8], width: u32, height: u32, threshold: u32) -> Vec<bool> {
+    let luma = |x: u32, y: u32| -> i32 {
+        let index = ((y * width + x) * 4) as usize;
+        3 * pixels[index] as i32 + 5 * pixels[index + 1] as i32 + 2 * pixels[index + 2] as i32
+    };
+    let mut mask = vec![false; (width * height) as usize];
+    for y in 1..height - 1 {
+        for x in 1..width - 1 {
+            let gx = (luma(x + 1, y - 1) + 2 * luma(x + 1, y) + luma(x + 1, y + 1))
+                - (luma(x - 1, y - 1) + 2 * luma(x - 1, y) + luma(x - 1, y + 1));
+            let gy = (luma(x - 1, y + 1) + 2 * luma(x, y + 1) + luma(x + 1, y + 1))
+                - (luma(x - 1, y - 1) + 2 * luma(x, y - 1) + luma(x + 1, y - 1));
+            mask[(y * width + x) as usize] = gx.abs() + gy.abs() > threshold as i32;
+        }
+    }
+    mask
+}
+
+fn whole_mae(pixels: &[u8], reference: &[u8]) -> (f64, usize) {
+    let mut sum = 0.0f64;
+    for (left, right) in pixels.chunks_exact(4).zip(reference.chunks_exact(4)) {
+        for channel in 0..3 {
+            sum += (left[channel] as f64 - right[channel] as f64).abs();
+        }
+    }
+    (sum / (pixels.len() / 4 * 3).max(1) as f64, pixels.len() / 4)
+}
+
+/// V3 display response: one field, glare off/on at two exposures, on the two
+/// HDR sources (a lamp and the fire). A halo must appear without growing the
+/// clipped-highlight area; the curve stays in the display pass.
+fn run_display() -> Result<(), String> {
+    let (device, queue) = headless_device()?;
+    let (width, height) = (960u32, 720u32);
+    let mut bulb = Scene::new()?;
+    bulb.sky.sun_intensity = 0.0;
+    bulb.camera.position = [4.0, 1.7, 9.0];
+    bulb.aim([6.8, 2.88, 12.0]);
+    let mut fire = Scene::new()?;
+    fire.sky.sun_intensity = 0.0;
+    fire.add_fire();
+    fire.camera.position = [4.0, 1.7, 11.0];
+    fire.aim([6.0, 1.4, 14.0]);
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        bulb.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    // Mean display luminance and the fraction of pixels with a clipped channel.
+    let stats = |pixels: &[u8]| -> (f64, f64) {
+        let mut luma = 0.0f64;
+        let mut clipped = 0usize;
+        for pixel in pixels.chunks_exact(4) {
+            luma += 0.2126 * pixel[0] as f64
+                + 0.7152 * pixel[1] as f64
+                + 0.0722 * pixel[2] as f64;
+            clipped += usize::from(pixel[0] >= 254 || pixel[1] >= 254 || pixel[2] >= 254);
+        }
+        let count = pixels.len() / 4;
+        (luma / count.max(1) as f64, clipped as f64 / count.max(1) as f64)
+    };
+    let mut gate = Vec::new();
+    let mut probe = |name: &str, scene: &mut Scene| -> Result<(), String> {
+        let (mut room, frame) = scene.prepare_room()?;
+        renderer.update_with_frame(&queue, &room, &frame.field)?;
+        for _ in 0..8 {
+            render_image(&device, &queue, &mut renderer, &room, width, height)?;
+        }
+        let mut frames: Vec<((f32, bool), Vec<u8>)> = Vec::new();
+        for exposure in [0.4f32, 0.75] {
+            for bloom in [false, true] {
+                room.options.exposure = exposure;
+                room.options.bloom = bloom;
+                for _ in 0..3 {
+                    render_image(&device, &queue, &mut renderer, &room, width, height)?;
+                }
+                let pixels = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+                let suffix = if bloom { "on" } else { "off" };
+                let path = if exposure < 0.5 {
+                    format!("out/demo3d_display_{name}_{suffix}.png")
+                } else {
+                    format!("out/demo3d_display_{name}_bright_{suffix}.png")
+                };
+                image::save_buffer(
+                    &path,
+                    &pixels,
+                    width,
+                    height,
+                    image::ColorType::Rgba8,
+                )
+                .map_err(|error| format!("png {path}: {error}"))?;
+                frames.push(((exposure, bloom), pixels));
+            }
+        }
+        for exposure in [0.4f32, 0.75] {
+            let off = frames
+                .iter()
+                .find(|((e, bloom), _)| *e == exposure && !*bloom)
+                .map(|(_, pixels)| pixels)
+                .ok_or_else(|| "missing glare-off frame".to_string())?;
+            let on = frames
+                .iter()
+                .find(|((e, bloom), _)| *e == exposure && *bloom)
+                .map(|(_, pixels)| pixels)
+                .ok_or_else(|| "missing glare-on frame".to_string())?;
+            let (off_luma, off_clip) = stats(off);
+            let (on_luma, on_clip) = stats(on);
+            let mut glow = 0usize;
+            let mut peak = 0.0f64;
+            for (left, right) in on.chunks_exact(4).zip(off.chunks_exact(4)) {
+                let luma_on = 0.2126 * left[0] as f64
+                    + 0.7152 * left[1] as f64
+                    + 0.0722 * left[2] as f64;
+                let luma_off = 0.2126 * right[0] as f64
+                    + 0.7152 * right[1] as f64
+                    + 0.0722 * right[2] as f64;
+                let delta = luma_on - luma_off;
+                glow += usize::from(delta > 1.0);
+                peak = peak.max(delta);
+            }
+            println!(
+                "demo3d display {name} e{exposure:.2}: mean {off_luma:.2}->{on_luma:.2}                  ({:+.2}), glow {glow} px, peak {peak:.1}, clipped {:.3}%->{:.3}%",
+                on_luma - off_luma,
+                off_clip * 100.0,
+                on_clip * 100.0
+            );
+            if on_luma <= off_luma || glow < 64 {
+                return Err(format!("{name} e{exposure:.2}: glare added no halo"));
+            }
+            if on_clip > off_clip + 0.003 {
+                return Err(format!(
+                    "{name} e{exposure:.2}: glare grew clipped highlights {:.3}%->{:.3}%",
+                    off_clip * 100.0,
+                    on_clip * 100.0
+                ));
+            }
+            gate.push(format!(
+                "{name} e{exposure:.2}: {glow} glow px, clip {:.3}%->{:.3}%",
+                off_clip * 100.0,
+                on_clip * 100.0
+            ));
+        }
+        Ok(())
+    };
+    probe("bulb", &mut bulb)?;
+    probe("fire", &mut fire)?;
+    println!("demo3d display: {} checks pass", gate.len());
     Ok(())
 }
 

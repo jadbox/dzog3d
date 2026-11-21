@@ -99,10 +99,17 @@ fn vs_observed_gbuffer(@builtin(vertex_index) index: u32) -> ObservedVaryings {
     );
     let near = 0.05;
     let far = 100.0;
+    // The raster and the primary ray share one subpixel jitter, so a still-frame
+    // sample never binds a triangle its ray did not cross.
+    let res = camera.resolution.xy;
+    let jitter = vec2<f32>(
+        -2.0 * camera.position_time.w / res.x,
+        2.0 * camera.optics_min.w / res.y,
+    );
     return ObservedVaryings(
         vec4<f32>(
-            view.x / (camera.forward_tan.w * camera.right_aspect.w),
-            view.y / camera.forward_tan.w,
+            view.x / (camera.forward_tan.w * camera.right_aspect.w) + jitter.x,
+            view.y / camera.forward_tan.w + jitter.y,
             (far + near) / (far - near) * view.z - 2.0 * far * near / (far - near),
             view.z,
         ),

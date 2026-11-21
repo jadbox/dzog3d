@@ -1,14 +1,32 @@
-// Compact FXAA on the linear HDR scene target. One fullscreen pass, no history.
+// The display pass: glare composite, one filmic curve, and compact FXAA. The
+// scene target is exposed linear radiance; nothing in transport is clamped.
 struct Resolution {
+    // xy: target size; z: FXAA on/off; w: glare strength.
     size: vec4<f32>,
 };
 
 @group(0) @binding(0) var src: texture_2d<f32>;
 @group(0) @binding(1) var samp: sampler;
 @group(0) @binding(2) var<uniform> res: Resolution;
+@group(0) @binding(3) var glare: texture_2d<f32>;
 
 fn luma(c: vec3<f32>) -> f32 {
     return dot(c, vec3<f32>(0.299, 0.587, 0.114));
+}
+
+/// One filmic display curve for every boundary and every field term.
+fn tonemap(x: vec3<f32>) -> vec3<f32> {
+    let a = 2.51;
+    let b = 0.03;
+    let c = 2.43;
+    let d = 0.59;
+    let e = 0.14;
+    let v = max(x, vec3<f32>(0.0));
+    return clamp((v * (a * v + b)) / (v * (c * v + d) + e), vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
+fn display(rgb: vec3<f32>, glow: vec3<f32>) -> vec4<f32> {
+    return vec4<f32>(tonemap(rgb + glow), 1.0);
 }
 
 @vertex
@@ -22,8 +40,9 @@ fn fs(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     let uv = frag.xy / res.size.xy;
     let texel = 1.0 / res.size.xy;
     let rgbM = textureSample(src, samp, uv).rgb;
+    let glow = textureSample(glare, samp, uv).rgb * res.size.w;
     if (res.size.z < 0.5) {
-        return vec4<f32>(rgbM, 1.0);
+        return display(rgbM, glow);
     }
     let lumaM = luma(rgbM);
     let lumaNW = luma(textureSample(src, samp, uv + vec2<f32>(-1.0, -1.0) * texel).rgb);
@@ -33,7 +52,7 @@ fn fs(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     let lumaMin = min(lumaM, min(min(lumaNW, lumaNE), min(lumaSW, lumaSE)));
     let lumaMax = max(lumaM, max(max(lumaNW, lumaNE), max(lumaSW, lumaSE)));
     if (lumaMax - lumaMin < max(0.0312, lumaMax * 0.125)) {
-        return vec4<f32>(rgbM, 1.0);
+        return display(rgbM, glow);
     }
     let dir = vec2<f32>(
         -((lumaNW + lumaNE) - (lumaSW + lumaSE)),
@@ -52,7 +71,7 @@ fn fs(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     );
     let lumaB = luma(rgbB);
     if (lumaB < lumaMin || lumaB > lumaMax) {
-        return vec4<f32>(rgbA, 1.0);
+        return display(rgbA, glow);
     }
-    return vec4<f32>(rgbB, 1.0);
+    return display(rgbB, glow);
 }

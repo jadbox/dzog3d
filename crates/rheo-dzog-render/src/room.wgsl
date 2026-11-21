@@ -2485,15 +2485,8 @@ struct Shade {
     field: vec3<f32>,
 };
 
-/// One filmic display curve for every boundary and every field term.
-fn tonemap(x: vec3<f32>) -> vec3<f32> {
-    let a = 2.51;
-    let b = 0.03;
-    let c = 2.43;
-    let d = 0.59;
-    let e = 0.14;
-    return clamp((x * (a * x + b)) / (x * (c * x + d) + e), vec3<f32>(0.0), vec3<f32>(1.0));
-}
+/// The display pass owns the one filmic curve. Transport writes exposed linear
+/// radiance so the glare kernel can sample it before the curve.
 
 fn receiver_caustic(p: vec3<f32>) -> vec3<f32> {
     var value = vec3<f32>(0.0);
@@ -3727,7 +3720,7 @@ fn shade_hit(ro: vec3<f32>, dir: vec3<f32>, hit_in: Hit) -> FsOut {
         if (camera.sky_sun.w > 0.5 && camera.field_params.x > 0.0) {
             let sky = sky_color(dir);
             return FsOut(
-                vec4<f32>(tonemap(sky * camera.up_pad.w), 1.0),
+                vec4<f32>(sky * camera.up_pad.w, 1.0),
                 vec4<u32>(
                     1u,
                     0u,
@@ -3822,7 +3815,7 @@ fn shade_hit(ro: vec3<f32>, dir: vec3<f32>, hit_in: Hit) -> FsOut {
         let haze = clamp(1.0 - exp(-hit.t * camera.sky_horizon.w), 0.0, 0.85);
         full = mix(full, camera.sky_horizon.rgb, haze);
     }
-    let color = tonemap(full * camera.up_pad.w);
+    let color = full * camera.up_pad.w;
     var page_state = select(3u, page_state_at(hit.p), hit.valid);
     if (hit.valid && hit.base > 0u) {
         page_state = 4u;
@@ -4323,7 +4316,10 @@ fn field_gi_cascade(@builtin(global_invocation_id) id: vec3<u32>) {
 @fragment
 fn fs(@builtin(position) frag: vec4<f32>) -> FsOut {
     let res = camera.resolution.xy;
-    let ndc = vec2<f32>(frag.x / res.x * 2.0 - 1.0, 1.0 - frag.y / res.y * 2.0);
+    let ndc = vec2<f32>(
+        (frag.x + camera.position_time.w) / res.x * 2.0 - 1.0,
+        1.0 - (frag.y + camera.optics_min.w) / res.y * 2.0,
+    );
     let dir = normalize(
         camera.forward_tan.xyz
             + camera.right_aspect.xyz * (ndc.x * camera.right_aspect.w * camera.forward_tan.w)
@@ -4337,7 +4333,10 @@ fn fs(@builtin(position) frag: vec4<f32>) -> FsOut {
 @fragment
 fn fs_base(@builtin(position) frag: vec4<f32>) -> FsOut {
     let res = camera.resolution.xy;
-    let ndc = vec2<f32>(frag.x / res.x * 2.0 - 1.0, 1.0 - frag.y / res.y * 2.0);
+    let ndc = vec2<f32>(
+        (frag.x + camera.position_time.w) / res.x * 2.0 - 1.0,
+        1.0 - (frag.y + camera.optics_min.w) / res.y * 2.0,
+    );
     let dir = normalize(
         camera.forward_tan.xyz
             + camera.right_aspect.xyz * (ndc.x * camera.right_aspect.w * camera.forward_tan.w)
@@ -4453,7 +4452,7 @@ fn fs_base(@builtin(position) frag: vec4<f32>) -> FsOut {
         if (camera.sky_sun.w > 0.5 && camera.field_params.x > 0.0) {
             let sky = sky_color(dir);
             return FsOut(
-                vec4<f32>(tonemap(sky * camera.up_pad.w), 1.0),
+                vec4<f32>(sky * camera.up_pad.w, 1.0),
                 vec4<u32>(
                     1u,
                     0u,
@@ -4520,14 +4519,17 @@ fn fs_base(@builtin(position) frag: vec4<f32>) -> FsOut {
             field_color = split.field;
         }
     }
-    let color = tonemap(base_color * camera.up_pad.w);
+    let color = base_color * camera.up_pad.w;
     return FsOut(vec4<f32>(color, 1.0), vec4<u32>(0u));
 }
 
 @fragment
 fn fs_trace(@builtin(position) frag: vec4<f32>) -> FsOut {
     let res = camera.resolution.xy;
-    let ndc = vec2<f32>(frag.x / res.x * 2.0 - 1.0, 1.0 - frag.y / res.y * 2.0);
+    let ndc = vec2<f32>(
+        (frag.x + camera.position_time.w) / res.x * 2.0 - 1.0,
+        1.0 - (frag.y + camera.optics_min.w) / res.y * 2.0,
+    );
     let dir = normalize(
         camera.forward_tan.xyz
             + camera.right_aspect.xyz * (ndc.x * camera.right_aspect.w * camera.forward_tan.w)
@@ -4598,10 +4600,17 @@ fn vs_observed_gbuffer(@builtin(vertex_index) index: u32) -> ObservedVaryings {
     );
     let near = 0.05;
     let far = 100.0;
+    // The raster and the primary ray share one subpixel jitter, so a still-frame
+    // sample never binds a triangle its ray did not cross.
+    let res = camera.resolution.xy;
+    let jitter = vec2<f32>(
+        -2.0 * camera.position_time.w / res.x,
+        2.0 * camera.optics_min.w / res.y,
+    );
     return ObservedVaryings(
         vec4<f32>(
-            view.x / (camera.forward_tan.w * camera.right_aspect.w),
-            view.y / camera.forward_tan.w,
+            view.x / (camera.forward_tan.w * camera.right_aspect.w) + jitter.x,
+            view.y / camera.forward_tan.w + jitter.y,
             (far + near) / (far - near) * view.z - 2.0 * far * near / (far - near),
             view.z,
         ),
@@ -4809,7 +4818,10 @@ struct PrimaryRay {
 
 fn primary_ray(frag: vec4<f32>) -> PrimaryRay {
     let res = camera.resolution.xy;
-    let ndc = vec2<f32>(frag.x / res.x * 2.0 - 1.0, 1.0 - frag.y / res.y * 2.0);
+    let ndc = vec2<f32>(
+        (frag.x + camera.position_time.w) / res.x * 2.0 - 1.0,
+        1.0 - (frag.y + camera.optics_min.w) / res.y * 2.0,
+    );
     let dir = normalize(
         camera.forward_tan.xyz
             + camera.right_aspect.xyz * (ndc.x * camera.right_aspect.w * camera.forward_tan.w)
@@ -4832,7 +4844,10 @@ fn primary_ray(frag: vec4<f32>) -> PrimaryRay {
 /// mask duplicates the deferred hit for every dynamic fragment.
 fn mask_ray(frag: vec4<f32>) -> Hit {
     let res = camera.resolution.xy;
-    let ndc = vec2<f32>(frag.x / res.x * 2.0 - 1.0, 1.0 - frag.y / res.y * 2.0);
+    let ndc = vec2<f32>(
+        (frag.x + camera.position_time.w) / res.x * 2.0 - 1.0,
+        1.0 - (frag.y + camera.optics_min.w) / res.y * 2.0,
+    );
     let dir = normalize(
         camera.forward_tan.xyz
             + camera.right_aspect.xyz * (ndc.x * camera.right_aspect.w * camera.forward_tan.w)
