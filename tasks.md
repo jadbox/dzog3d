@@ -141,12 +141,17 @@ checkpoints in `out/`.
    dominant pass, saves 3.9 ms), without fog 16.74, without charts 16.74,
    4 lights 16.86, base 16.46, one bounce 17.05. The V2.8 performance gate is
    **open**, not a pass.
-   **Shadow budget (in progress 2026-11-21):** `RoomOptions.shadow_light_budget`
+   **Shadow budget (measured 2026-11-21):** `RoomOptions.shadow_light_budget`
    (1..4, default 4) and `select_shadow_lights_budgeted` are in the renderer;
-   the call site reads the scene option. `Scene` field/preset wiring and the
-   4-vs-2 fixed-pose A/B are still unverified. `demo3d --budget` already passes
-   **15.86 ms** at internal 1395×872 / output 2560×1600; that is quality
-   scaling, not the full 1080p gate.
+   `Scene` carries the budget and the performance preset selects 2. The
+   4-vs-2 fixed-pose A/B is **pixel-identical** (mean |Δ| **0.0**, max **0.0**
+   on table/brick/corner/glass): this scene has only two shadow-casting
+   lights, so 4 is already 2. The 1080p bench is **22.41 (4) → 22.34 (2)**
+   ms; one stratum is **21.77 ms**, saving only 0.57. The shadow budget is not
+   the full-gate fix. The performance `--budget` path measures **15.67 ms** at
+   scale 1.000, internal 1440×900, output 2560×1600; still just over 15.6 and
+   not the full 1080p gate. CPU profile per frame: step 2.52, prepare 1.81,
+   upload 2.71 ms.
    **Surface hf re-check (generator, unchanged):** gray 13.0/19.1, red+cage
    61.1/126.3, floor 35.9/45.2, ceiling 36.2/111.3. V2.8 is a demo3d scene
    change, so it does not close the generator surface gap.
