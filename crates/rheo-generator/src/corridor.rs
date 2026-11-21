@@ -292,7 +292,12 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
     let dark_metal = || steel([0.18, 0.18, 0.195], 0.62, 0.22, seed.surface_pitch, 0.55);
     // The roof is bright galvanised sheet: metallic and glossy enough to carry
     // the window sheen, unlike the matte wall paint.
-    let ceiling_skin = || steel([0.52, 0.51, 0.48], 0.30, 0.85, seed.surface_pitch, 0.30);
+    let ceiling_sheet = if seed.ceiling_pitch > 0.0 {
+        seed.ceiling_pitch
+    } else {
+        seed.surface_pitch
+    };
+    let ceiling_skin = || steel([0.52, 0.51, 0.48], 0.30, 0.85, ceiling_sheet, 0.30);
     // The structural ribs are dark steel, not painted panel faces. Only the
     // lower lip is bright.
     let ceiling_rib = || section([0.095, 0.095, 0.105], 0.62, 0.20, MaterialForm::default());

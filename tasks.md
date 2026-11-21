@@ -365,13 +365,26 @@ checkpoints in `out/`.
    **0.2368→0.2375**, ceiling hf **52.9→59.5**, center band **72.4→76.4**.
    A fresh neutral refit with the dark ribs lands **0.2391 / ceiling 69.2**;
    the trade is recorded, the fixed seed keeps the better total.
-   **Current rows:** walkway **0.2375**, hf **16.5 / 72.2 / 42.4 / 59.5** at
+   **Horizontal pitch calibration + Sheen binding (landed 2026-11-21).**
+   `horizontal_metres_per_pixel` uses the one-point projection, camera height,
+   pitch, fov, and plane height; a unit test checks the analytic scale against
+   the depth derivative. The walkway ceiling measures **58 px → 0.657 m**
+   (fitted rib pitch **0.55–0.675**, right wall **0.536**). A `Sheen` ceiling
+   binds the fine sheet form to a quarter of that structural pitch:
+   **0.164 m**, carried by `CorridorSeed.ceiling_pitch` (measured, not a fit
+   knob). Fixed pose: total **0.2374**, ceiling hf **59.8**. A neutral refit
+   with the binding lands **0.2390**, hf 15.9/73.8/42.4/69.2. Material base
+   0.164/0.263/0.329 changes ceiling hf by only ±0.4: the fine form is below
+   the structural silhouette.
+   **Relief-gain A/B (rejected):** gain 1.6 → gray **20.2** (target 19.1),
+   floor **47.8** (45.2), red 74.1, ceiling 61.8, total **0.2435**; gain 2.4 →
+   24.0/52.9/63.6, total **0.2511**. It matches two hf rows by magnitude but
+   costs 0.6–1.4% total and does not reach red/ceiling. Gain stays **1.0**.
+   **Current rows:** walkway **0.2374**, hf **16.5 / 72.3 / 42.4 / 59.8** at
    the relief refit pose; product **15.32 ms** at 0.75; full internal
    **22.60 ms**. The ceiling remains open: target **111.3** is fine glossy
-   ribbing. The horizontal-surface pitch is still uncalibrated (`0.000 m`);
-   the next analysis step is the horizon/depth calibration and per-tile
-   orientation voting under perspective. GEN-H remains blocked on the home
-   photo.
+   ribbing, our structural silhouette dominates. GEN-H remains blocked on the
+   home photo.
    **Ceiling fine-sheet A/B (rejected):** a 0.08 m corrugation slab gave
    ceiling hf **53.7** vs **54.2** and total **0.2386** vs **0.2388**; no
    gain, reverted.

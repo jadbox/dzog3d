@@ -102,11 +102,57 @@ pub struct SurfaceProbe {
     pub pitch_m: f32,
 }
 
+impl SurfaceProbe {
+    /// A glossy sheet: fine relief on sparse structure. The ceiling grammar
+    /// binds the fine form, not a panel train, for this class.
+    pub fn is_sheen(&self) -> bool {
+        self.stats.relief_class() == rheo_algebra::oriented::ReliefClass::Sheen
+    }
+}
+
+/// Metres per vertical image pixel for a horizontal plane. `plane_height` is
+/// the plane's world height (room height for the ceiling, zero for the floor).
+/// The projection is the one-point model the camera proposal already uses:
+/// vertical fov, no roll.
+fn horizontal_metres_per_pixel(
+    row: f32,
+    height: f32,
+    camera_height: f32,
+    camera_pitch: f32,
+    fov_deg: f32,
+    plane_height: f32,
+) -> f32 {
+    let focal = (height * 0.5) / (fov_deg.to_radians() * 0.5).tan();
+    let u = (height * 0.5 - row) / focal;
+    let elevation = camera_pitch + u.atan();
+    let rise = plane_height - camera_height;
+    if rise.abs() < 0.05 {
+        return 0.0;
+    }
+    // The ray must actually meet the plane in front of the camera.
+    if (rise > 0.0 && elevation <= 0.02) || (rise < 0.0 && elevation >= -0.02) {
+        return 0.0;
+    }
+    let sin = elevation.sin();
+    if sin.abs() < 1.0e-4 {
+        return 0.0;
+    }
+    rise.abs() / (sin * sin) / (focal * (1.0 + u * u))
+}
+
 /// Probe the photograph's wall/floor/ceiling masks. The structure tensor is
 /// Clifford-valued (scalar energy plus a bivector orientation); the pitch is a
 /// projected autocorrelation in pixels, then calibrated by the visible surface
 /// height. This is a proposal, not a fitted parameter.
-pub fn surface_probes(rgba: &[u8], width: u32, height: u32, room_height: f32) -> Vec<SurfaceProbe> {
+pub fn surface_probes(
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+    room_height: f32,
+    camera_height: f32,
+    camera_pitch: f32,
+    fov_deg: f32,
+) -> Vec<SurfaceProbe> {
     let width = width as usize;
     let height = height as usize;
     if rgba.len() != width * height * 4 || width < 8 || height < 8 {
@@ -187,14 +233,25 @@ pub fn surface_probes(rgba: &[u8], width: u32, height: u32, room_height: f32) ->
             continue;
         };
         // The wall mask's vertical pixel span is the visible room height; the
-        // ceiling/floor use the same local scale as a first-order calibration.
+        // ceiling/floor use the horizon and the camera height.
         let pixels_per_metre = (py1 - py0) as f32 / room_height.max(0.5);
-        // Only the vertical wall masks have a defensible world scale here;
-        // floor/ceiling report pitch in pixels and leave metres at zero.
-        let pitch_m = if name.ends_with("wall") && stats.pitch_px > 0.0 {
+        let pitch_m = if stats.pitch_px <= 0.0 {
+            0.0
+        } else if name.ends_with("wall") {
             stats.pitch_px / pixels_per_metre
         } else {
-            0.0
+            let plane_height = if name == "ceiling" { room_height } else { 0.0 };
+            let row = 0.5 * (py0 + py1) as f32;
+            let scale = horizontal_metres_per_pixel(
+                row,
+                height as f32,
+                camera_height,
+                camera_pitch,
+                fov_deg,
+                plane_height,
+            );
+            let pitch = stats.pitch_px * scale;
+            if (0.02..=2.5).contains(&pitch) { pitch } else { 0.0 }
         };
         probes.push(SurfaceProbe {
             name,
@@ -346,6 +403,35 @@ fn sobel(rgb: &[[f32; 3]]) -> Vec<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn plane_depth(
+        row: f32,
+        height: f32,
+        camera_height: f32,
+        camera_pitch: f32,
+        fov_deg: f32,
+        plane_height: f32,
+    ) -> f32 {
+        let focal = (height * 0.5) / (fov_deg.to_radians() * 0.5).tan();
+        let u = (height * 0.5 - row) / focal;
+        let elevation = camera_pitch + u.atan();
+        (plane_height - camera_height).abs() / elevation.tan().abs()
+    }
+
+    #[test]
+    fn horizontal_scale_matches_the_depth_derivative() {
+        let params = (540.0f32, 1.17f32, -0.045f32, 70.0f32, 2.6f32);
+        for row in [40.0f32, 120.0, 200.0] {
+            let analytic = horizontal_metres_per_pixel(row, params.0, params.1, params.2, params.3, params.4);
+            let near = plane_depth(row - 0.5, params.0, params.1, params.2, params.3, params.4);
+            let far = plane_depth(row + 0.5, params.0, params.1, params.2, params.3, params.4);
+            let numeric = (far - near).abs();
+            assert!(
+                (analytic - numeric).abs() < analytic * 0.02,
+                "row {row}: analytic {analytic} numeric {numeric}"
+            );
+        }
+    }
 
     #[test]
     fn identical_images_score_zero() {

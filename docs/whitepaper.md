@@ -494,7 +494,13 @@ projected profile's **duty** (continuous bump vs sparse seam), its rise/fall
 `Flat / Corrugation / Sheen / Seams / Grain`; coherent sub-tiles keep a
 surface's own relief rather than averaging it with windows or a grille. The
 walkway ceiling classifies **Sheen**: fine glossy ribbing on sparse structure,
-not a panel train. **Relief is one support-wide gain.** `terrain_near_albedo.w`
+not a panel train. Horizontal surfaces are calibrated through the same
+one-point projection: `z = rise / tan(pitch + atan((h/2 - y)/f))`, and the
+local `dz/dy` converts the measured pixel pitch to metres. The walkway ceiling
+measures **0.657 m**; a `Sheen` class binds the fine sheet form at a quarter of
+that structural pitch (**0.164 m**), while the structural ribs remain
+sections. The fine form is a material relation; it never becomes extra
+panels. **Relief is one support-wide gain.** `terrain_near_albedo.w`
 is that gain; it must be written even when no terrain layer exists, otherwise
 every `MaterialForm` is invisible. It is a material relation, not a terrain
 child. No shader layout changed.

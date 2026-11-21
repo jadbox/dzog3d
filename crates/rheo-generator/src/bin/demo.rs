@@ -180,7 +180,15 @@ fn main() -> Result<(), String> {
         initial.hedge[1],
         initial.hedge[2]
     );
-    let probes = rheo_generator::image::surface_probes(&target_rgba, WIDTH, HEIGHT, initial.height);
+    let probes = rheo_generator::image::surface_probes(
+        &target_rgba,
+        WIDTH,
+        HEIGHT,
+        initial.height,
+        initial.camera_height,
+        initial.camera_pitch,
+        initial.camera_fov,
+    );
     let mut probe_report = String::new();
     for probe in &probes {
         let line = format!(
@@ -210,6 +218,18 @@ fn main() -> Result<(), String> {
         println!(
             "generator surface proposal: corrugation pitch {:.3} m from {:.1} px",
             initial.surface_pitch, wall.stats.pitch_px
+        );
+    }
+    if let Some(ceiling) = probes.iter().find(|probe| probe.name == "ceiling")
+        && ceiling.is_sheen()
+        && (0.10..=2.5).contains(&ceiling.pitch_m)
+    {
+        // The material form's broad ridge sits a quarter of the structural
+        // pitch; its 4x fine secondary is then the observed sheet bump.
+        initial.ceiling_pitch = (ceiling.pitch_m * 0.25).clamp(0.03, 0.80);
+        println!(
+            "generator ceiling proposal: sheen sheet {:.3} m from {:.1} px / {:.3} m structural",
+            initial.ceiling_pitch, ceiling.stats.pitch_px, ceiling.pitch_m
         );
     }
     let mut proposal = String::new();
