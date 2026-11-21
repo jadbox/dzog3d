@@ -129,3 +129,13 @@ land on the slice, not in a test room. Freeze the surface proxies, ship the
 slice, then resume renderer aperture/deferred work where the slice measures a
 need. The magical claim — one support change, many lawful projections, with
 history and provenance — needs a player before it needs another octave.
+
+## Addendum (2026-11-21): 2D capture rejected as the first gate
+
+User feedback: masking 2D sprites/characters from video is nearly impossible.
+That is a **capture** limit, not a representation limit: `d_z = 0` is still a
+lawful section of the same support. The first observed gate therefore moves to
+**3D**: a character-free frame or level-only crop, reconstructed as walls/floor/
+ceiling/aperture sections, free movement, one action, a bot, 1080p60, provenance
+labels, no per-game branch. Agents and memory follow on that slice. 2D remains a
+valid projection, not the first capture target.

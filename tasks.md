@@ -306,15 +306,16 @@ checkpoints in `out/`.
    `SyntheticMaterial`/`RefractiveChart` were repaired so default `cargo test`
    compiles. No test logic was weakened.
 
-6. **Observed playable slice — queued (next fold, 2026-11-21).**
-   **Decision:** the mission's play loop is unproven; surface proxies stop until
-   an observed game is playable. First gate: one 2D level at `d_z = 0` from a
-   captured frame, using the same sections, camera, provenance, and clock as the
-   3D demos; free movement, one action, one hostile agent; a bot clears or
-   survives 60 s at 1080p60, `prov mismatch 0`, no per-game or `is_2d` branch.
-   Then one 3D observed level on the same machinery. Heat memory and one
-   EventGroupoid chain land on the slice, not a test room. Walkway/autumn hf
-   are frozen fixtures until this gate. Design:
+6. **Observed playable 3D slice — queued (next fold, 2026-11-21).**
+   **2D-first is rejected:** the hard part of a 2D game is **capture** — masking
+   sprites/characters (Mario, Pac-Man, ghosts) from a video — not the `d_z = 0`
+   representation, which is a lawful section of the same support. **First gate:**
+   one 3D level (a character-free frame or a level-only crop) reconstructed as
+   sections (walls/floor/ceiling/apertures) with the same camera, provenance,
+   and clock as the current 3D demos; free movement, one action, a bot navigates
+   at 1080p60, provenance labels hold, no per-game branch. Agents (capsule/field
+   laws) and one hostile policy follow; then heat memory and one EventGroupoid
+   chain. A captured 3D game frame/video path is required to start. Design:
    [`docs/brainstorming/2026-11-21-observed-slice-next-fold.md`](./docs/brainstorming/2026-11-21-observed-slice-next-fold.md).
 
 7. **V2.7 — Remaining watch items — no open engine gate.**
