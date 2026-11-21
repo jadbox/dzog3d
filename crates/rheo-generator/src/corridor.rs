@@ -290,6 +290,9 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
         )
     };
     let dark_metal = || steel([0.18, 0.18, 0.195], 0.62, 0.22, seed.surface_pitch, 0.55);
+    // The roof is bright galvanised sheet: metallic and glossy enough to carry
+    // the window sheen, unlike the matte wall paint.
+    let ceiling_skin = || steel([0.52, 0.51, 0.48], 0.30, 0.85, seed.surface_pitch, 0.30);
     let rib_metal = || steel([0.26, 0.26, 0.27], 0.58, 0.18, seed.surface_pitch, 0.45);
     let enamel = || {
         let mut color = seed.sign_red;
@@ -456,7 +459,7 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
         rib_metal(),
     ));
     sections.set_activity(seed.roof);
-    sections.panel(panel([x0, h - 0.04, z0], [x1, h, z1], dark_metal()));
+    sections.panel(panel([x0, h - 0.04, z0], [x1, h, z1], ceiling_skin()));
     sections.set_activity(1.0);
     // The far wall sits just inside the shell so no shell brick shows around
     // the exit.

@@ -27,8 +27,60 @@ pub struct OrientedStats {
     pub coherence: f32,
     /// Dominant repeat distance along the gradient direction, in pixels.
     pub pitch_px: f32,
+    /// Fraction of the projected profile whose slope exceeds a quarter of the
+    /// profile's peak slope. A continuous bump fills the profile; a sparse
+    /// panel seam leaves long flat runs.
+    pub duty: f32,
+    /// Rise/fall imbalance of the projected profile in `[0, 1]`: a sinusoid is
+    /// balanced, a one-sided step train is not.
+    pub asymmetry: f32,
+    /// High-pass variance over total variance. Fine sheen or micro-relief has
+    /// a high ratio even when the profile has no clean periodic peak.
+    pub fine_ratio: f32,
     /// Number of sampled pixels.
     pub samples: usize,
+}
+
+/// The relief relation a surface carries. This is form, not material identity:
+/// a bump field and a panel train may share albedo and pitch and still bind to
+/// different geometry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReliefClass {
+    /// No measurable relief.
+    Flat,
+    /// Continuous periodic relief: corrugation, weave, brushed metal.
+    Corrugation,
+    /// Fine micro-relief on a sparse structure: glossy sheet, brushed metal.
+    Sheen,
+    /// Sparse one-sided edges: panel seams, ribs, grille bars.
+    Seams,
+    /// Isotropic or incoherent texture: aggregate, grain, paint wear.
+    Grain,
+}
+
+impl OrientedStats {
+    pub fn relief_class(&self) -> ReliefClass {
+        if self.energy < 1.0e-5 || self.samples < 16 {
+            return ReliefClass::Flat;
+        }
+        // Two axes: how continuous the structural profile is (`duty`) and how
+        // much fine relief rides on it (`fine_ratio`). A glossy sheet is fine
+        // relief on sparse structure; a panel train is sparse edges; a bump
+        // field fills the profile.
+        if self.coherence > 0.55 && self.duty > 0.35 && self.asymmetry < 0.50 {
+            ReliefClass::Corrugation
+        } else if self.coherence > 0.45 && self.duty < 0.15 {
+            ReliefClass::Seams
+        } else if self.coherence > 0.40
+            && self.fine_ratio > 0.12
+            && self.fine_ratio < 0.70
+            && self.asymmetry < 0.75
+        {
+            ReliefClass::Sheen
+        } else {
+            ReliefClass::Grain
+        }
+    }
 }
 
 /// Measure one masked region. `image` is a normalized grayscale buffer; `mask`
@@ -71,7 +123,47 @@ pub fn oriented_stats(
     let coherence = (bivector / trace) as f32;
     let gradient_angle = 0.5 * (2.0 * sxy).atan2(sxx - syy) as f32;
     let ridge_angle = gradient_angle + PI * 0.5;
-    let pitch_px = projected_pitch(image, width, height, mask, gradient_angle);
+    let (pitch_px, duty, asymmetry) =
+        projected_pitch(image, width, height, mask, gradient_angle);
+    // High-pass variance: the 3x3 residual keeps micro-relief that the
+    // projected profile may average away. Fine sheen lives here.
+    let mut mean = 0.0f64;
+    for y in 1..height - 1 {
+        for x in 1..width - 1 {
+            let index = y * width + x;
+            if mask[index] {
+                mean += image[index] as f64;
+            }
+        }
+    }
+    mean /= samples as f64;
+    let mut total = 0.0f64;
+    let mut high = 0.0f64;
+    for y in 1..height - 1 {
+        for x in 1..width - 1 {
+            let index = y * width + x;
+            if !mask[index] {
+                continue;
+            }
+            let mut local = 0.0f64;
+            for dy in 0..3isize {
+                for dx in 0..3isize {
+                    let offset = (dy - 1) * width as isize + (dx - 1);
+                    local += image[(index as isize + offset) as usize] as f64;
+                }
+            }
+            local /= 9.0;
+            let deviation = image[index] as f64 - mean;
+            total += deviation * deviation;
+            let residual = image[index] as f64 - local;
+            high += residual * residual;
+        }
+    }
+    let fine_ratio = if total > 1.0e-12 {
+        (high / total) as f32
+    } else {
+        0.0
+    };
     Some(OrientedStats {
         energy: (trace / samples as f64) as f32,
         bivector: [((sxx - syy) / trace) as f32, (2.0 * sxy / trace) as f32],
@@ -79,13 +171,22 @@ pub fn oriented_stats(
         ridge_angle,
         coherence,
         pitch_px,
+        duty,
+        asymmetry,
+        fine_ratio,
         samples,
     })
 }
 
 /// Autocorrelation of the masked luminance projected along `angle`. The first
 /// strong local maximum is the fundamental repeat, not its harmonics.
-fn projected_pitch(image: &[f32], width: usize, height: usize, mask: &[bool], angle: f32) -> f32 {
+fn projected_pitch(
+    image: &[f32],
+    width: usize,
+    height: usize,
+    mask: &[bool],
+    angle: f32,
+) -> (f32, f32, f32) {
     let (sin, cos) = angle.sin_cos();
     let mut t_min = f32::MAX;
     let mut t_max = f32::MIN;
@@ -100,11 +201,11 @@ fn projected_pitch(image: &[f32], width: usize, height: usize, mask: &[bool], an
         }
     }
     if !t_min.is_finite() || t_max - t_min < 3.0 {
-        return 0.0;
+        return (0.0, 0.0, 0.0);
     }
     let bins = (t_max - t_min).ceil() as usize + 1;
     if bins < 6 || bins > 4096 {
-        return 0.0;
+        return (0.0, 0.0, 0.0);
     }
     let mut sums = vec![0.0f32; bins];
     let mut counts = vec![0u32; bins];
@@ -163,9 +264,42 @@ fn projected_pitch(image: &[f32], width: usize, height: usize, mask: &[bool], an
         }
         profile = smoothed;
     }
+    // Profile shape: a continuous bump spreads slope across the period; a
+    // panel seam concentrates it in one direction. Both are measured on the
+    // same projected profile that gives the pitch.
+    let mut peak_slope = 0.0f32;
+    let mut slopes = vec![0.0f32; bins];
+    for index in 1..bins - 1 {
+        let slope = profile[index + 1] - profile[index - 1];
+        slopes[index] = slope;
+        peak_slope = peak_slope.max(slope.abs());
+    }
+    let mut duty = 0.0f32;
+    let mut rise = 0.0f32;
+    let mut fall = 0.0f32;
+    if peak_slope > 1.0e-8 {
+        let threshold = peak_slope * 0.25;
+        let mut above = 0usize;
+        for slope in &slopes {
+            if slope.abs() > threshold {
+                above += 1;
+                if *slope > 0.0 {
+                    rise += slope * slope;
+                } else {
+                    fall += slope * slope;
+                }
+            }
+        }
+        duty = above as f32 / bins as f32;
+    }
+    let asymmetry = if rise + fall > 1.0e-8 {
+        (rise - fall).abs() / (rise + fall)
+    } else {
+        0.0
+    };
     let zero = profile.iter().map(|v| v * v).sum::<f32>();
     if zero <= 1.0e-8 {
-        return 0.0;
+        return (0.0, duty, asymmetry);
     }
     let max_lag = (bins / 3).min(96).max(5);
     let mut correlation = vec![0.0f32; max_lag + 2];
@@ -191,16 +325,17 @@ fn projected_pitch(image: &[f32], width: usize, height: usize, mask: &[bool], an
     }
     let best = peaks.iter().map(|(_, value)| *value).fold(0.0, f32::max);
     if best < 0.08 {
-        return 0.0;
+        return (0.0, duty, asymmetry);
     }
     // Prefer the fundamental: the smallest lag within 85% of the strongest
     // peak. A second harmonic is a peak too, but it is not the form pitch.
-    peaks
+    let pitch = peaks
         .iter()
         .filter(|(_, value)| *value >= 0.85 * best)
         .map(|(lag, _)| *lag as f32)
         .next()
-        .unwrap_or(0.0)
+        .unwrap_or(0.0);
+    (pitch, duty, asymmetry)
 }
 
 #[cfg(test)]
@@ -229,6 +364,85 @@ mod tests {
             }
         }
         mask
+    }
+
+    fn seam_train(
+        width: usize,
+        height: usize,
+        pitch: usize,
+        duty: usize,
+        angle: f32,
+    ) -> Vec<f32> {
+        let (sin, cos) = angle.sin_cos();
+        let mut image = vec![0.12; width * height];
+        for y in 0..height {
+            for x in 0..width {
+                let t = x as f32 * cos + y as f32 * sin;
+                if (t as usize) % pitch < duty {
+                    image[y * width + x] = 0.88;
+                }
+            }
+        }
+        image
+    }
+
+    fn noise(width: usize, height: usize) -> Vec<f32> {
+        let mut state = 0x9e37_79b9u32;
+        let mut image = vec![0.0; width * height];
+        for value in &mut image {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            *value = state as f32 / u32::MAX as f32;
+        }
+        image
+    }
+
+    #[test]
+    fn continuous_bump_is_corrugation_not_panels() {
+        let image = stripes(128, 128, 8.0, 0.0);
+        let mask = full_mask(128, 128);
+        let stats = oriented_stats(&image, 128, 128, &mask).expect("stats");
+        assert!(stats.duty > 0.35, "duty {}", stats.duty);
+        assert!(stats.asymmetry < 0.35, "asymmetry {}", stats.asymmetry);
+        assert_eq!(stats.relief_class(), ReliefClass::Corrugation);
+    }
+
+    #[test]
+    fn sparse_seam_train_is_seams_not_a_bump_field() {
+        let image = seam_train(192, 128, 24, 2, 0.0);
+        let mask = full_mask(192, 128);
+        let stats = oriented_stats(&image, 192, 128, &mask).expect("stats");
+        assert!(stats.duty < 0.15, "duty {}", stats.duty);
+        assert_eq!(stats.relief_class(), ReliefClass::Seams);
+    }
+
+    #[test]
+    fn incoherent_paint_is_grain() {
+        let image = noise(128, 128);
+        let mask = full_mask(128, 128);
+        let stats = oriented_stats(&image, 128, 128, &mask).expect("stats");
+        assert_eq!(stats.relief_class(), ReliefClass::Grain);
+    }
+
+    #[test]
+    fn fine_relief_on_sparse_bands_is_sheen() {
+        let mut image = noise(160, 128);
+        for value in &mut image {
+            *value = 0.16 * *value + 0.4;
+        }
+        for y in 0..128 {
+            for x in 0..160 {
+                if x % 40 < 6 {
+                    image[y * 160 + x] -= 0.32;
+                }
+            }
+        }
+        let mask = full_mask(160, 128);
+        let stats = oriented_stats(&image, 160, 128, &mask).expect("stats");
+        assert!(stats.coherence > 0.45, "coherence {}", stats.coherence);
+        assert!(stats.duty < 0.30, "duty {}", stats.duty);
+        assert_eq!(stats.relief_class(), ReliefClass::Sheen);
     }
 
     #[test]

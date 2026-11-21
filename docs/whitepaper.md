@@ -488,7 +488,16 @@ whose angle is the gradient orientation, coherence as the bivector/scalar ratio,
 and a projected-autocorrelation pitch. The generator binds the right wall's
 measured pitch to `MaterialForm.scale` and `CorridorSeed::surface_pitch`; the
 value is observed, not a fit parameter. A low-coherence mask returns no pitch,
-so a smooth wall is not given invented corrugation. No shader layout changed.
+so a smooth wall is not given invented corrugation. The probe also reports the
+projected profile's **duty** (continuous bump vs sparse seam), its rise/fall
+**asymmetry**, and a high-pass **fine_ratio**, and classifies
+`Flat / Corrugation / Sheen / Seams / Grain`; coherent sub-tiles keep a
+surface's own relief rather than averaging it with windows or a grille. The
+walkway ceiling classifies **Sheen**: fine glossy ribbing on sparse structure,
+not a panel train. **Relief is one support-wide gain.** `terrain_near_albedo.w`
+is that gain; it must be written even when no terrain layer exists, otherwise
+every `MaterialForm` is invisible. It is a material relation, not a terrain
+child. No shader layout changed.
 **Projective camera evidence (GEN-C1).** `rheo_algebra::pga::{Line2, Point2}`
 provides homogeneous joins and meets. A Hough transform yields long image
 lines; pair meets become vanishing points. The corridor z VP and an orthogonal

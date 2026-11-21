@@ -184,7 +184,7 @@ fn main() -> Result<(), String> {
     let mut probe_report = String::new();
     for probe in &probes {
         let line = format!(
-            "surface {}: energy {:.5} bivector [{:.3}, {:.3}] gradient {:.3} ridge {:.3} coherence {:.3} pitch {:.1}px / {:.3}m\n",
+            "surface {}: energy {:.5} bivector [{:.3}, {:.3}] gradient {:.3} ridge {:.3} coherence {:.3} pitch {:.1}px duty {:.2} rise {:.2} fine_ratio {:.2} class {:?} / {:.3}m\n",
             probe.name,
             probe.stats.energy,
             probe.stats.bivector[0],
@@ -193,6 +193,10 @@ fn main() -> Result<(), String> {
             probe.stats.ridge_angle,
             probe.stats.coherence,
             probe.stats.pitch_px,
+            probe.stats.duty,
+            probe.stats.asymmetry,
+            probe.stats.fine_ratio,
+            probe.stats.relief_class(),
             probe.pitch_m
         );
         print!("{line}");

@@ -11725,9 +11725,24 @@ impl RoomRenderer {
                 );
             }
         } else {
-            for offset in (512..640).step_by(16) {
+            for offset in (512..624).step_by(16) {
                 write_vec4(&mut bytes[offset..offset + 16], [0.0; 4]);
             }
+            // The relief gain is a material option, not a terrain field. It
+            // must reach the shader even when no terrain layer exists.
+            write_vec4(
+                &mut bytes[624..640],
+                [
+                    0.0,
+                    0.0,
+                    0.0,
+                    if scene.options.surface_relief {
+                        scene.options.surface_relief_gain
+                    } else {
+                        0.0
+                    },
+                ],
+            );
         }
         write_vec4(
             &mut bytes[640..656],

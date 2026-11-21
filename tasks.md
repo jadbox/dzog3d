@@ -339,9 +339,31 @@ checkpoints in `out/`.
    **0.2388→0.2386**, hf gray **13.6→13.9**, ceiling **54.2→54.3**, red
    **69.6** and floor **36.3** flat. Reverted: the extra shader cost buys
    **0.2–0.3 hf**, and the target gap is structural, not color noise.
-   **Current rows:** walkway **0.2388**, hf **13.6 / 69.6 / 36.3 / 54.2**;
-   full-internal p95 **22.54 ms**; product scale 0.75 **15.39 ms**. GEN-H
-   remains blocked on the home photo.
+   **Surface analysis + relief gain (landed 2026-11-21).** The probe now
+   reports profile **duty**, rise/fall **asymmetry**, and high-pass
+   **fine_ratio**, and classifies `Flat / Corrugation / Sheen / Seams / Grain`;
+   coherent sub-tiles keep the surface's own relief instead of averaging
+   windows and grille. Walkway classes: ceiling **Sheen** (duty 0.23, fine
+   0.16, coherence 0.53), right wall **Seams**, left wall **Grain**, floor
+   **Grain**. Tests **45 algebra** (7 oriented, incl. bump/seam/sheen/grain).
+   **Root cause found:** `terrain_near_albedo.w` is the one relief gain, and
+   the no-terrain branch zeroed it, so every `MaterialForm` (corrugation,
+   concrete, weave) was invisible in the corridor. All earlier fine-surface
+   A/Bs measured nothing for this reason. The gain now writes independently of
+   terrain. Fixed-pose A/B: gray **13.5→16.0**, red **69.6→76.2**, floor
+   **36.3→41.2**, ceiling **55.8→49.2** (fine sheet visible; broad beams still
+   dominate); fixed-pose total **0.2471**, the refit recovers it.
+   **Galvanised roof sheet:** ceiling albedo/roughness/metallic to bright
+   galvanised steel; fixed-pose total **0.2388→0.2380**, ceiling hf
+   **54.2→55.8**, center band **65.9→70.4**. **Refit with relief active:**
+   **0.2368** (18 moves), no rib-depth clamp. Product p95 **15.32 ms** at 0.75 (gate 15.6); full
+   internal **22.60 ms** diagnostic (+0.49). Tests **191 render + 12
+   generator**.
+   **Current rows:** walkway **0.2368**, hf **16.5 / 71.4 / 42.4 / 52.9** at
+   the relief refit pose; product **15.32 ms** at 0.75; full internal
+   **22.60 ms**. The ceiling remains open: target **111.3** is fine glossy
+   ribbing, and our broad structural beams still dominate. GEN-H remains
+   blocked on the home photo.
    **Ceiling fine-sheet A/B (rejected):** a 0.08 m corrugation slab gave
    ceiling hf **53.7** vs **54.2** and total **0.2386** vs **0.2388**; no
    gain, reverted.

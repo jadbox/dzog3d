@@ -140,6 +140,49 @@ pub fn surface_probes(rgba: &[u8], width: u32, height: u32, room_height: f32) ->
                 mask[y * width + x] = true;
             }
         }
+        // A rectangular band can mix a surface with windows, sky, or a grille.
+        // Keep the coherent tiles: the probe reports the surface's own relief,
+        // not the average of everything the rectangle happens to cover.
+        let cols = 4usize;
+        let rows = 3usize;
+        let mut tiles = Vec::new();
+        let mut tiles_mask = Vec::new();
+        for row in 0..rows {
+            for col in 0..cols {
+                let tx0 = px0 + (px1 - px0) * col / cols;
+                let tx1 = px0 + (px1 - px0) * (col + 1) / cols;
+                let ty0 = py0 + (py1 - py0) * row / rows;
+                let ty1 = py0 + (py1 - py0) * (row + 1) / rows;
+                let mut tile_mask = vec![false; width * height];
+                for y in ty0..ty1 {
+                    for x in tx0..tx1 {
+                        tile_mask[y * width + x] = true;
+                    }
+                }
+                let coherence = oriented_stats(&gray, width, height, &tile_mask)
+                    .map(|stats| stats.coherence)
+                    .unwrap_or(0.0);
+                tiles.push(coherence);
+                tiles_mask.push(tile_mask);
+            }
+        }
+        let best_tile = tiles.iter().copied().fold(0.0f32, f32::max);
+        if best_tile > 0.30 {
+            let threshold = (best_tile * 0.55).max(0.30);
+            let mut coherent = vec![false; width * height];
+            let mut kept = 0usize;
+            for (tile, tile_mask) in tiles.iter().zip(&tiles_mask) {
+                if *tile >= threshold {
+                    for (index, value) in tile_mask.iter().enumerate() {
+                        coherent[index] |= *value;
+                    }
+                    kept += 1;
+                }
+            }
+            if kept > 0 {
+                mask = coherent;
+            }
+        }
         let Some(stats) = oriented_stats(&gray, width, height, &mask) else {
             continue;
         };
