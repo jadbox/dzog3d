@@ -451,8 +451,18 @@ beat the simpler implementation on a measured metric.
    compatibility fallback. Unit test `medium_section_carries_the_scatter`.
    QA: fixture 9.24/8.66 (stream 98587), emitters 11.18 (2× 1.831), moments
    0.77/0.83/0.68, bot 0, thin-wall/corner gates, breakout 8.64, tests
-   286+180+9. The 2D `caustic_chart` remains; the optical grid's texture is
-   the medium's volumetric extinction, not a second medium state.
+   286+180+9.
+   **F6 caustic chart relation (landed):** the selected field chart carries
+   its caustic layer in a `chart_caustic` uniform (chart slot → layer, written
+   in `update_inner` where the selected charts and observed caustic charts are
+   both known); `receiver_caustic` selects the layer via the chart containing
+   p, with the 2D caustic map/params as the layer storage. No global caustic
+   scan. QA: fixture 9.16/8.97 (stream 98587, image unchanged), emitters 9.43
+   (2× 1.831), partition caustic 2.25 ms, moments 0.77/0.83/0.68, bot 0,
+   thin-wall/corner gates, breakout 7.10, tests 286+180+9. F6 is now one
+   support (portal state/support projections), one medium section (optical
+   grid + scatter), and the chart-selected caustic; the optical grid's texture
+   is the medium's volumetric extinction.
    **Gate:** dense/sparse/chart moment parity (receiver Δ >0.5 LSB, floor ≤1),
    field-only 2× = 2.000, 200-source 1080p gate green, one cascade (no second
    transport), qa-fast and tests. **Order:** F1/F2, F3/F4, F5, F6, then V2.5.

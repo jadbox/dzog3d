@@ -319,6 +319,7 @@ struct HolonPlaneGpu {
 @group(0) @binding(56) var field_gi_moment_storage: texture_storage_3d<rgba8unorm, write>;
 @group(0) @binding(57) var field_gi_moment_tex: texture_3d<f32>;
 @group(0) @binding(58) var gi_albedo_tex: texture_3d<f32>;
+@group(0) @binding(60) var<uniform> chart_caustic: array<vec4<f32>, 4>;
 @group(0) @binding(59) var gi_coarse_moment_tex: texture_3d<f32>;
 @group(0) @binding(50) var<storage, read> holon_cells: array<vec4<u32>>;
 @group(0) @binding(51) var<storage, read> holon_headers: array<HolonHeader>;
@@ -2551,8 +2552,6 @@ fn tonemap(x: vec3<f32>) -> vec3<f32> {
 }
 
 fn receiver_caustic(p: vec3<f32>) -> vec3<f32> {
-    // One chart per refractive receiver section. Disjoint charts sum; the
-    // bounds test is the same relation the chart was built from.
     var value = vec3<f32>(0.0);
     if (camera.options.x < 0.5) {
         return value;
@@ -2563,20 +2562,40 @@ fn receiver_caustic(p: vec3<f32>) -> vec3<f32> {
     if (count == 0u) {
         return value;
     }
-    for (var layer = 0u; layer < count; layer = layer + 1u) {
-        let chart = caustics[layer];
-        if (chart.min.w < 0.5 || p.y >= chart.plane.x) {
-            continue;
-        }
-        if (any(p.xz < chart.min.xz) || any(p.xz > chart.max.xz)) {
-            continue;
-        }
-        let extent = max(chart.max.xz - chart.min.xz, vec2<f32>(1.0e-6));
-        let uv = clamp((p.xz - chart.min.xz) / extent, vec2<f32>(0.0), vec2<f32>(1.0));
-        let depth = max(chart.plane.x - p.y, 0.0);
-        value += textureSampleLevel(caustic_chart, samp, uv, i32(layer), 0.0).rgb
-            * exp(-chart.absorption.rgb * depth);
+    // The field chart containing p selects its caustic layer. No global scan
+    // of every caustic; the chart is the one relation.
+    let chart_count = min(u32(camera.gi_dims.w), 16u);
+    if (chart_count == 0u) {
+        return value;
     }
+    var layer = 0xFFFFFFFFu;
+    for (var i = 0u; i < chart_count; i = i + 1u) {
+        let code = u32(chart_caustic[i / 4u][i % 4u] + 0.5);
+        if (code == 0u || code > count) {
+            continue;
+        }
+        let field_chart = field_charts[i];
+        if (any(p < field_chart.min.xyz) || any(p > field_chart.max.xyz)) {
+            continue;
+        }
+        layer = code - 1u;
+        break;
+    }
+    if (layer >= count) {
+        return value;
+    }
+    let chart = caustics[layer];
+    if (chart.min.w < 0.5 || p.y >= chart.plane.x) {
+        return value;
+    }
+    if (any(p.xz < chart.min.xz) || any(p.xz > chart.max.xz)) {
+        return value;
+    }
+    let extent = max(chart.max.xz - chart.min.xz, vec2<f32>(1.0e-6));
+    let uv = clamp((p.xz - chart.min.xz) / extent, vec2<f32>(0.0), vec2<f32>(1.0));
+    let depth = max(chart.plane.x - p.y, 0.0);
+    value += textureSampleLevel(caustic_chart, samp, uv, i32(layer), 0.0).rgb
+        * exp(-chart.absorption.rgb * depth);
     return value;
 }
 

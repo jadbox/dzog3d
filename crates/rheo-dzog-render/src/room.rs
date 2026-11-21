@@ -1188,6 +1188,19 @@ pub fn mark_panel_distinctions(
     }
 }
 
+fn chart_hits_caustic(
+    chart: &FieldChart,
+    caustic: &crate::caustic::RefractiveChart,
+) -> bool {
+    let xz = caustic.min[0] <= chart.max[0]
+        && caustic.max[0] >= chart.min[0]
+        && caustic.min[2] <= chart.max[2]
+        && caustic.max[2] >= chart.min[2];
+    let y = (caustic.plane_y >= chart.min[1] && caustic.plane_y <= chart.max[1])
+        || (caustic.receiver_y >= chart.min[1] && caustic.receiver_y <= chart.max[1]);
+    xz && y
+}
+
 fn scene_portals(scene: &RoomScene) -> Vec<Portal> {
     let mut portals = scene.portals.clone();
     if portals.is_empty()
@@ -4228,6 +4241,7 @@ pub struct RoomRenderer {
     local_sample: wgpu::Texture,
     local_pipeline: wgpu::ComputePipeline,
     field_charts: wgpu::Buffer,
+    chart_caustic: wgpu::Buffer,
     field_storage: wgpu::Texture,
     field_sample: wgpu::Texture,
     field_index: wgpu::Texture,
@@ -4825,6 +4839,14 @@ impl RoomRenderer {
                         sample_type: wgpu::TextureSampleType::Float { filterable: true },
                         view_dimension: wgpu::TextureViewDimension::D3,
                         multisampled: false,
+                    },
+                ),
+                entry(
+                    60,
+                    wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
                     },
                 ),
             ],
@@ -6600,6 +6622,12 @@ impl RoomRenderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let chart_caustic = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("dzog room chart caustic layers"),
+            size: (MAX_FIELD_CHARTS * 4) as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let gi_view = gi_sample.create_view(&wgpu::TextureViewDescriptor::default());
         let gi_storage_view = gi_storage.create_view(&wgpu::TextureViewDescriptor::default());
         let gi_direct_view = gi_direct_sample.create_view(&wgpu::TextureViewDescriptor::default());
@@ -6866,6 +6894,10 @@ impl RoomRenderer {
                 wgpu::BindGroupEntry {
                     binding: 46,
                     resource: wgpu::BindingResource::TextureView(&gi_aperture_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 60,
+                    resource: chart_caustic.as_entire_binding(),
                 },
             ],
         });
@@ -7723,6 +7755,7 @@ impl RoomRenderer {
             local_sample,
             local_pipeline,
             field_charts,
+            chart_caustic,
             field_storage,
             field_sample,
             field_index,
@@ -10500,6 +10533,23 @@ impl RoomRenderer {
             );
             queue.write_buffer(&self.caustic_params, 0, &caustic_bytes);
         }
+        // The caustic layer is a field-chart relation: the chart containing the
+        // receiver selects its caustic, not a global scan of every caustic.
+        let selected_charts = frame
+            .map(|frame| frame.active.charts.clone())
+            .unwrap_or_else(|| field_chart_order(&scene.field_charts));
+        let mut chart_layers = [0.0f32; MAX_FIELD_CHARTS];
+        for (slot, &index) in selected_charts.iter().enumerate().take(MAX_FIELD_CHARTS) {
+            let chart = &scene.field_charts[index];
+            let layer = self
+                .caustic_charts
+                .iter()
+                .position(|caustic| chart_hits_caustic(chart, caustic))
+                .map(|layer| layer + 1)
+                .unwrap_or(0);
+            chart_layers[slot] = layer as f32;
+        }
+        queue.write_buffer(&self.chart_caustic, 0, bytemuck::cast_slice(&chart_layers));
         Ok(())
     }
 

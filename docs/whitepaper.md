@@ -406,7 +406,11 @@ projection into the fine scatter/optics supports regressed them to **10.94 /
 14.30**. Both remain rejected. The
 scatter now rides the one `MediumSection` with the optical grid: `set_scatter`
 publishes it, the renderer reads the section's scatter, and the scene uniform
-is the compatibility fallback. The 2D `caustic_chart` remains.
+is the compatibility fallback. The selected field chart also carries its caustic layer: a `chart_caustic`
+uniform maps the chart slot to the layer, and `receiver_caustic` selects via
+the chart containing the point; the 2D caustic map is the layer storage, not
+a global scene scan. F6 is now one support, one medium section, and the
+chart-selected caustic.
 
 **One source buffer, two resolves.** The per-pixel key loop is bounded at 16
 sources; every further source in the one light buffer is read only by
