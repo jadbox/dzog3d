@@ -227,8 +227,11 @@ a corridor seed extension.
   camera/observer and sun from the window; no imported models.
 - **H2 — home materials:** painted brick, wood floorboards, patterned textile
   rug, curtains, painted plaster; procedural forms, not bitmaps.
-- **H3 — furniture/foliage relations:** console, chairs, cat trees, plant, sofa
-  and stove as general section relations; identity stays provenance, not type.
+- **H3 — furniture/foliage relations:** wood bench with X-legs, dark coffee
+  table, white wire chairs, cat-tree towers, fig, sofa, fireplace screen, TV
+  and mantel; general section relations, identity stays provenance, not type.
+- **H4 — ceiling/light:** dark beam ceiling, window key light, warm interior
+  bounce; no imported HDRI.
 - **Gate:** fitted metric improves over the neutral room; no bitmap/imported
   model; walkable/free camera; fixed-pose visual review. Do not start until the
   current performance/test gates are closed or explicitly reprioritized. The GEN demo gate is complete;
