@@ -1093,7 +1093,14 @@ fn brick_color(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     let offset = fract(row * 0.5);
     let bu = uv.x / 0.44 + offset;
     let bv = uv.y / 0.22;
-    let mortar = clamp(step(0.94, fract(bu)) + step(0.88, fract(bv)), 0.0, 1.0);
+    // The same smooth joint as the relief, not a hard step: the recess has a
+    // graded floor and the brick's own dust in the transition.
+    let joint = clamp(
+        smoothstep(0.90, 0.96, fract(bu)) + smoothstep(0.84, 0.90, fract(bv)),
+        0.0,
+        1.0,
+    );
+    let deep = joint * joint;
     let id = brick_cell(p, n);
     let shade = 0.40 + 0.55 * hash21(id);
     // A few bricks are overfired and read much darker. The same cell key seeds
@@ -1106,8 +1113,13 @@ fn brick_color(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
         vec3<f32>(1.16, 0.97, 0.84),
         warm,
     );
-    let brick = vec3<f32>(0.34, 0.17, 0.115) * shade * overfired * tint;
-    let color = mix(brick, vec3<f32>(0.12, 0.10, 0.085), mortar);
+    var brick = vec3<f32>(0.34, 0.17, 0.115) * shade * overfired * tint;
+    // Dust settles on the lower courses; it is strongest at the wall base and
+    // fades out above 2.2 m. The joint keeps its own deeper, darker floor.
+    let lower = 1.0 - smoothstep(0.2, 2.2, p.y);
+    brick = brick * (1.0 - 0.16 * lower);
+    let mortar_tone = mix(brick * 0.66, brick * 0.30, deep);
+    let color = mix(brick, mortar_tone, joint);
     // One brick per pixel or less carries no resolvable pattern. Sample the
     // area mean instead of aliasing the hash; the pattern fades with distance
     // and grazing angle, the material does not change.

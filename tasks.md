@@ -819,6 +819,13 @@ beat the simpler implementation on a measured metric.
    key moved the high-pass std **0.66 → 0.87 LSB**, but the wall still reads
    uniform: albedo scatter is not the binding cue at this exposure. The next
    A/B is the mortar cavity (graded AO + dust/soot) and a chipped rim.
+   **Mortar candidate (2026-11-21):** the joint uses the relief's smooth mask;
+   outer edge **40.3 → 12.8 LSB/px**, recess floor **55 → 17 LSB**, with a
+   lower-course grime fading to 2.2 m. The joint reads as a recess; the inner
+   bevel-to-floor edge stays sharp by design. Next: seeded chips + face bow.
+   **QA (2026-11-21, mortar):** fixture **8.32/8.40 ms**, base **0 px**, parity
+   **0 px**, leave/return **0/0** control; breakout **6.86 ms**, 1/49; tests
+   **293 + 189**. Checkpoint `out/349`.
    **QA (2026-11-21, brick candidate):** fixture **10.12/8.43 ms**, base
    **0 px**, parity **0 px**, leave/return **0/0** control; breakout **6.93
    ms**, 1/49; tests **293 + 189**. Checkpoint `out/348`.

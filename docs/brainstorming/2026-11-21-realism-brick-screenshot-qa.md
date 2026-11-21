@@ -44,6 +44,16 @@ binding cue at this exposure; the eye is reading the perfect mortar and the
 perfect silhouette. The next experiment is the cavity and the rim, not more
 tint.
 
+## Mortar candidate (2026-11-21)
+
+The joint now uses the relief's smooth mask instead of a hard `step`:
+the outer edge grades over ~4 px (**40.3 → 12.8 LSB/px**), the recess floor
+drops to **17 LSB** (was 55), and a lower-course grime fades from the base to
+2.2 m. The close-up now reads the mortar as a recess rather than a painted
+line. The inner bevel-to-floor edge remains sharp; that is a shading normal
+edge, not the color mask. Next: a seeded chipped rim and low-frequency face
+bow, measured at the same poses.
+
 ## Why the brick still reads as CAD
 
 1. **No per-brick identity.** Size, row phase, colour, and roughness are
