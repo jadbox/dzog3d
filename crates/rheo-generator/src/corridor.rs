@@ -127,15 +127,21 @@ fn section_with_accent(
 pub fn build_with_patches(seed: &CorridorSeed, patches: &[Patch]) -> RoomScene {
     let mut scene = build(seed);
     for patch in patches {
-        scene.panels.push(Panel {
-            min: patch.min,
-            max: patch.max,
-            material: MaterialSection {
-                albedo: patch.albedo,
-                roughness: 0.90,
-                ..MaterialSection::default()
-            },
-        });
+        if let Some((a, b, radius)) = patch.stroke {
+            scene
+                .capsules
+                .push(Capsule::new(a, b, radius, patch.albedo, 0.0));
+        } else {
+            scene.panels.push(Panel {
+                min: patch.min,
+                max: patch.max,
+                material: patch.material.unwrap_or(MaterialSection {
+                    albedo: patch.albedo,
+                    roughness: 0.90,
+                    ..MaterialSection::default()
+                }),
+            });
+        }
     }
     scene
 }
@@ -253,20 +259,6 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
     };
     let ceiling_lip = || section([0.52, 0.52, 0.54], 0.30, 0.35, MaterialForm::default());
     let ceiling_purlin = || section([0.36, 0.36, 0.38], 0.40, 0.30, MaterialForm::default());
-    let foliage = || {
-        section_with_accent(
-            seed.foliage,
-            0.90,
-            0.0,
-            MaterialForm {
-                kind: MaterialForm::WEAVE,
-                depth: 0.45,
-                scale: 2.6,
-                anisotropy: 0.0,
-            },
-            [seed.foliage[0] * 0.38, seed.foliage[1] * 0.42, seed.foliage[2] * 0.40],
-        )
-    };
     let hedge_mat = || {
         section_with_accent(
             seed.hedge,
@@ -279,19 +271,6 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
                 anisotropy: 0.0,
             },
             [seed.hedge[0] * 0.40, seed.hedge[1] * 0.45, seed.hedge[2] * 0.40],
-        )
-    };
-    let bark = || {
-        section(
-            [0.17, 0.12, 0.09],
-            0.92,
-            0.0,
-            MaterialForm {
-                kind: MaterialForm::WOOD,
-                depth: 0.30,
-                scale: 0.4,
-                anisotropy: 0.60,
-            },
         )
     };
     let tactile = || {

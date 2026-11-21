@@ -69,11 +69,11 @@ pub fn pursue(
             break;
         };
         attempted[cell] = true;
-        let Some(patch) = propose(&base_scene, cell, target_rgba, width, height) else {
+        let Some(proposal) = propose(&base_scene, cell, target_rgba, width, height) else {
             continue;
         };
         let mut trial = patches.clone();
-        trial.push(patch);
+        trial.extend(proposal);
         let trial_scene = build_with_patches(seed, &trial);
         let trial_pixels = oracle.render_scene(&trial_scene, width, height)?;
         let trial_total = target.score(&trial_pixels, width, height).total;
@@ -163,7 +163,7 @@ fn propose(
     target: &[u8],
     width: u32,
     height: u32,
-) -> Option<Patch> {
+) -> Option<Vec<Patch>> {
     let col = cell % COLS;
     let row = cell / COLS;
     let x0 = width as usize * col / COLS;
@@ -172,6 +172,7 @@ fn propose(
     let y1 = height as usize * (row + 1) / ROWS;
     let mut color = [0.0f32; 3];
     let mut count = 0u32;
+    let mut gradient = [0.0f32; 2];
     for y in y0..y1 {
         for x in x0..x1 {
             let at = (y * width as usize + x) * 4;
@@ -179,6 +180,15 @@ fn propose(
                 color[channel] += target[at + channel] as f32 / 255.0;
             }
             count += 1;
+            let left = ((y * width as usize + x.saturating_sub(1)) * 4) as usize;
+            let right = ((y * width as usize + (x + 1).min(width as usize - 1)) * 4) as usize;
+            let up = (((y.saturating_sub(1)) * width as usize + x) * 4) as usize;
+            let down = (((y + 1).min(height as usize - 1)) * width as usize + x) * 4;
+            let luma = |at: usize| {
+                0.2126 * target[at] as f32 + 0.7152 * target[at + 1] as f32 + 0.0722 * target[at + 2] as f32
+            };
+            gradient[0] += luma(right) - luma(left);
+            gradient[1] += luma(down) - luma(up);
         }
     }
     if count == 0 {
@@ -187,13 +197,16 @@ fn propose(
     for channel in &mut color {
         *channel = (*channel / count as f32).clamp(0.0, 1.0);
     }
+    gradient[0] /= count as f32 * 255.0;
+    gradient[1] /= count as f32 * 255.0;
+    let edge = (gradient[0] * gradient[0] + gradient[1] * gradient[1]).sqrt();
     let camera = scene.camera;
     let centre = [
         (x0 as f32 + x1 as f32) * 0.5,
         (y0 as f32 + y1 as f32) * 0.5,
     ];
-    let ray = camera_ray(&camera, centre, width, height);
-    let (distance, axis, normal) = hit_scene(scene, camera.position, ray)?;
+    let (ray, right, up) = camera_ray(&camera, centre, width, height);
+    let (distance, axis, normal, panel_index) = hit_scene(scene, camera.position, ray)?;
     let point = [
         camera.position[0] + ray[0] * distance,
         camera.position[1] + ray[1] * distance,
@@ -204,23 +217,105 @@ fn propose(
     let cell_w = 2.0 * tan * aspect * distance / COLS as f32;
     let cell_h = 2.0 * tan * distance / ROWS as f32;
     let size = cell_w.max(cell_h) * 1.6;
-    let mut min = point;
-    let mut max = point;
-    for index in 0..3 {
-        if index == axis {
-            let a = point[index] + normal * 0.004;
-            let b = point[index] + normal * 0.016;
-            min[index] = a.min(b);
-            max[index] = a.max(b);
-        } else {
-            min[index] = point[index] - size * 0.5;
-            max[index] = point[index] + size * 0.5;
+    if edge <= 0.012 {
+        let mut material = scene.panels[panel_index].material;
+        material.albedo = color;
+        let mut min = point;
+        let mut max = point;
+        for index in 0..3 {
+            if index == axis {
+                let a = point[index] + normal * 0.004;
+                let b = point[index] + normal * 0.016;
+                min[index] = a.min(b);
+                max[index] = a.max(b);
+            } else {
+                min[index] = point[index] - size * 0.5;
+                max[index] = point[index] + size * 0.5;
+            }
+        }
+        return Some(vec![Patch {
+            min,
+            max,
+            albedo: color,
+            stroke: None,
+            material: Some(material),
+        }]);
+    }
+    {
+        // Oriented strokes: the residual's edge direction, on the hit surface.
+        let mut along = [0.0f32; 3];
+        for index in 0..3 {
+            along[index] = right[index] * gradient[0] + up[index] * gradient[1];
+        }
+        along[axis] = 0.0;
+        let length = (along[0] * along[0] + along[1] * along[1] + along[2] * along[2]).sqrt();
+        if length > 1.0e-5 {
+            for index in 0..3 {
+                along[index] /= length;
+            }
+            let mut across = [0.0f32; 3];
+            across[axis] = normal;
+            let mut perp = [
+                across[1] * along[2] - across[2] * along[1],
+                across[2] * along[0] - across[0] * along[2],
+                across[0] * along[1] - across[1] * along[0],
+            ];
+            let perp_len =
+                (perp[0] * perp[0] + perp[1] * perp[1] + perp[2] * perp[2]).sqrt();
+            if perp_len > 1.0e-5 {
+                for value in &mut perp {
+                    *value /= perp_len;
+                }
+                let mut outward = [0.0f32; 3];
+                outward[axis] = normal;
+                let half = size * 0.5;
+                let mut strokes = Vec::with_capacity(5);
+                for slot in 0..5 {
+                    let offset = (slot as f32 - 2.0) * size * 0.16;
+                    let centre = [
+                        point[0] + perp[0] * offset + outward[0] * 0.010,
+                        point[1] + perp[1] * offset + outward[1] * 0.010,
+                        point[2] + perp[2] * offset + outward[2] * 0.010,
+                    ];
+                    let shade = 0.92 + 0.04 * slot as f32;
+                    strokes.push(Patch {
+                        min: [0.0; 3],
+                        max: [0.0; 3],
+                        albedo: [
+                            (color[0] * shade).min(1.0),
+                            (color[1] * shade).min(1.0),
+                            (color[2] * shade).min(1.0),
+                        ],
+                        material: None,
+                        stroke: Some((
+                            [
+                                centre[0] - along[0] * half,
+                                centre[1] - along[1] * half,
+                                centre[2] - along[2] * half,
+                            ],
+                            [
+                                centre[0] + along[0] * half,
+                                centre[1] + along[1] * half,
+                                centre[2] + along[2] * half,
+                            ],
+                            (size * 0.025).clamp(0.004, 0.030),
+                        )),
+                    });
+                }
+                return Some(strokes);
+            }
         }
     }
-    Some(Patch { min, max, albedo: color })
+    None
 }
 
-fn camera_ray(camera: &RoomCamera, pixel: [f32; 2], width: u32, height: u32) -> [f32; 3] {
+
+fn camera_ray(
+    camera: &RoomCamera,
+    pixel: [f32; 2],
+    width: u32,
+    height: u32,
+) -> ([f32; 3], [f32; 3], [f32; 3]) {
     let (sy, cy) = camera.yaw.sin_cos();
     let (sp, cp) = camera.pitch.sin_cos();
     let forward = [sy * cp, sp, cy * cp];
@@ -244,28 +339,34 @@ fn camera_ray(camera: &RoomCamera, pixel: [f32; 2], width: u32, height: u32) -> 
         + direction[2] * direction[2])
         .sqrt()
         .max(1.0e-6);
-    [direction[0] / length, direction[1] / length, direction[2] / length]
+    (
+        [direction[0] / length, direction[1] / length, direction[2] / length],
+        right,
+        up,
+    )
 }
 
 fn hit_scene(
     scene: &RoomScene,
     origin: [f32; 3],
     direction: [f32; 3],
-) -> Option<(f32, usize, f32)> {
+) -> Option<(f32, usize, f32, usize)> {
     let mut best = f32::INFINITY;
     let mut axis = 0;
     let mut normal = 1.0;
-    for panel in &scene.panels {
+    let mut index = 0;
+    for (panel_index, panel) in scene.panels.iter().enumerate() {
         if let Some((distance, hit_axis, hit_normal)) = hit_panel(panel, origin, direction)
             && distance < best
         {
             best = distance;
             axis = hit_axis;
             normal = hit_normal;
+            index = panel_index;
         }
     }
     if best.is_finite() {
-        Some((best, axis, normal))
+        Some((best, axis, normal, index))
     } else {
         None
     }

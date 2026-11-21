@@ -117,6 +117,11 @@ pub struct Patch {
     pub min: [f32; 3],
     pub max: [f32; 3],
     pub albedo: [f32; 3],
+    /// An oriented stroke (ivy, branch, slat) instead of a flat slab.
+    pub stroke: Option<([f32; 3], [f32; 3], f32)>,
+    /// The hit surface's material form, so a patch continues the surface
+    /// instead of reading as a flat tile.
+    pub material: Option<MaterialSection>,
 }
 
 /// Reflect the complex in x about the corridor centreline: an isometry, not a

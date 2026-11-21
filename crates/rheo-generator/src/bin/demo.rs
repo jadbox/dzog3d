@@ -14,7 +14,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use rheo_generator::corridor;
 use rheo_generator::fit::{describe, fit};
 use rheo_generator::image::Target;
 use rheo_generator::render::Oracle;

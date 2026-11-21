@@ -105,15 +105,18 @@ checkpoints in `out/`.
    and compile; `corridor.rs` is the grammar. Walkway and autumn render
    bit-identically through the split (diff 0).
    **Bounded residual pursuit (2026-11-21, gated experiment):** `--pursue`
-   proposes up to 24 thin patches on the first authored panel each residual
-   cell's ray hits, with every fourth column held out. Autumn **0.3239 →
-   0.2952** (gate < 0.30), hold-out **0.2526 → 0.2419** (no regression),
-   **24 accepted / 61 attempted**. **Visual gate rejected:** the patches read
-   as coloured tiles on the wall/path/hedge
-   (`out/generator-pursuit/pursuit_compare.png`), not structure. The loop stays
-   behind the flag; the next proposal must carry the residual's orientation and
-   material form, not its mean colour. New binaries pay a cold full-pipeline
-   JIT (~5 min); the warm demo binary runs the pursuit via `--pursue`.
+   proposes up to 24 section groups on the first authored panel each residual
+   cell's ray hits, with every fourth column held out. Variants measured:
+   flat tiles **0.3239 → 0.2952**, hold-out **0.2526 → 0.2419**; mixed
+   strokes **0.2991 / 0.2438**; strokes-only **0.3238 / 0.2523** (metric gate
+   missed); material-matched patches **0.2983 / 0.2422**. **All visual gates
+   rejected:** the accepted proposals read as coloured or textured cards on the
+   path/wall/hedge (`out/generator-pursuit*/pursuit_compare.png`), not
+   structure. The loop stays behind `--pursue` as a diagnostic and does not
+   count toward the quality gate. The residual signal is real, but a proposal
+   must change the support's form or geometry, not just its colour. New
+   binaries pay a cold full-pipeline JIT (~5 min); the warm demo binary runs
+   the pursuit via `--pursue`.
 
 2. **GEN-C — Clifford surface evidence — open.**
    **Note:** [`docs/brainstorming/2026-11-21-generator-clifford-realism.md`](./docs/brainstorming/2026-11-21-generator-clifford-realism.md).
@@ -232,6 +235,9 @@ checkpoints in `out/`.
    **15.4→13.6**; fit **0.2444→0.2390**. The ceiling is still far from
    111.3; the geometry is thicker and the lip is a real silhouette edge, not
    just brightness. A deeper 0.40 m cap did not move the fitted optimum.
+   **Ceiling fine-sheet A/B (rejected):** a 0.08 m corrugation slab gave
+   ceiling hf **53.7** vs **54.2** and total **0.2386** vs **0.2388**; no
+   gain, reverted.
    **Structural ceiling/red grid (landed):** add three longitudinal ceiling
    purlins, secondary transverse ribs at half pitch, and two mid-height cage
    rails. Fixed-pose hf: gray **13.6→15.4**, red+cage **69.4→70.9**, ceiling
