@@ -190,6 +190,13 @@ checkpoints in `out/`.
    lights, so 4 is already 2. The 1080p bench is **22.41 (4) → 22.34 (2)**
    ms; one stratum is **21.77 ms**, saving only 0.57. The shadow budget is not
    the full-gate fix.
+   **Half-rate structural shadow A/B (rejected 2026-11-21):** a 2×2
+   checkerboard between the exact ray and the 16³ field, behind `KEY_REFINE`,
+   measured **22.22 ms** p95 vs **20.57** for `KEY_REFINE` and **22.1–22.7**
+   baseline. The coarse field lookup is not cheaper than the exact ray at this
+   resolution; reverted. A true half-resolution pass needs a deferred surface
+   buffer (position/normal) and a separate visibility target, a larger renderer
+   change than the current fragment path supports.
    **Full-internal light-count A/B (2026-11-21):** per-pixel key lights
    **4 → 22.10**, **3 → 21.93**, **2 → 20.38**, **1 → 19.12** p95. Real but
    insufficient; the product keeps 4. Half-resolution structural shadows are
