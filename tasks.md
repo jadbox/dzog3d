@@ -270,6 +270,12 @@ checkpoints in `out/`.
    unconditionally in `fs_deferred`, measured **half-on p95 27.25 ms** and
    **half-off 30.70 ms** vs **22.11 ms** baseline. The unconditional sample and
    the extra pass cost more than the exact ray; reverted.
+   **True half-res G-buffer A/B (rejected 2026-11-21):** half-on **27.82 ms**
+   and half-off **30.64 ms** vs **22.11 ms** baseline. The off path regressed
+   without running the pass: the extra half entries and bindings in the shared
+   shader module cost occupancy. Reverted. A dedicated session would need a
+   separate half shader module and pipeline, not a branch. The one-support
+   fractional aperture remains the aligned path.
    **Fractional aperture (landed 2026-11-21):** `FieldSupport::set_aperture_fraction`
    stores `Occupancy::Aperture(f32)`; `aperture_fraction_at` is the one record
    read by direct shadows and GI, so a 0.5 cell transmits 0.5 in both. The
