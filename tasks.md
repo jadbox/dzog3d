@@ -489,6 +489,12 @@ checkpoints in `out/`.
    Cage pitch 0.085 m at 0.68 duty: total **0.2364**, red 111.7, |dx| 49.7,
    p5 0.095, ceiling **78.0**. Red/total pass; ceiling fails 78.7 and |dx| is
    flat. Reverted. CAL-WALK stands at total 0.2367, hf 19.8/111.0/53.6/78.7.
+   **Sheet fold A/B (2026-11-21, rejected).** Width 0.024 m: total 0.2369,
+   ceiling 78.7 (no gain). Depth 0.060 m: total **0.2393**, ceiling 79.5, red
+   113.3; total gate fails. Near-field 0.082 m folds: ceiling **72.5**. The
+   shader fine-fold (0.30) and sky-miss A/Bs both hung the pipeline compile
+   (99% CPU, no image), reverted. Shader micro-form A/Bs are blocked by the
+   compile cliff; geometry-only A/Bs stand.
    **Ceiling fine-sheet A/B (rejected):** a 0.08 m corrugation slab gave
    ceiling hf **53.7** vs **54.2** and total **0.2386** vs **0.2388**; no
    gain, reverted.
