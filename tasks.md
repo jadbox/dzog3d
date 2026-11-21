@@ -482,6 +482,13 @@ checkpoints in `out/`.
    improves the bridge girder label and the walkway ceiling without per-image
    constants; otherwise the family tuning is the product. See
    `docs/brainstorming/2026-11-21-system-design-review.md`.
+   **Sky-miss and cage-pitch A/B (2026-11-21, both rejected).** The sky
+   reflection-miss fallback (`metal_response` → `sky_color`) hung the NVIDIA
+   pipeline compile: two demo processes spun at 99% CPU for 5–7 min with no
+   image. Killed and reverted; do not retry without a compile-cost guard.
+   Cage pitch 0.085 m at 0.68 duty: total **0.2364**, red 111.7, |dx| 49.7,
+   p5 0.095, ceiling **78.0**. Red/total pass; ceiling fails 78.7 and |dx| is
+   flat. Reverted. CAL-WALK stands at total 0.2367, hf 19.8/111.0/53.6/78.7.
    **Ceiling fine-sheet A/B (rejected):** a 0.08 m corrugation slab gave
    ceiling hf **53.7** vs **54.2** and total **0.2386** vs **0.2388**; no
    gain, reverted.
