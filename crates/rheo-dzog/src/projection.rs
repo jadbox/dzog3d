@@ -127,13 +127,25 @@ impl FieldSupport {
     /// Open a cell as a breach aperture. The projectile sees it as free; the
     /// renderer projects it as a portal. An already-aperture cell stays so.
     pub fn set_aperture(&mut self, cell: [usize; 3], open: bool) {
-        if cell[0] < self.dims[0] && cell[1] < self.dims[1] && cell[2] < self.dims[2] {
+        if open {
+            self.set_aperture_fraction(cell, 1.0);
+        } else if cell[0] < self.dims[0]
+            && cell[1] < self.dims[1]
+            && cell[2] < self.dims[2]
+        {
             let index = (cell[2] * self.dims[1] + cell[1]) * self.dims[0] + cell[0];
-            if open {
-                self.cells[index] = Occupancy::Aperture(1.0);
-            } else if self.cells[index].is_aperture() {
+            if self.cells[index].is_aperture() {
                 self.cells[index] = Occupancy::Free;
             }
+        }
+    }
+
+    /// A fractional breach aperture. Direct shadows and GI read this same
+    /// record, so a 0.5 cell transmits 0.5 in both.
+    pub fn set_aperture_fraction(&mut self, cell: [usize; 3], fraction: f32) {
+        if cell[0] < self.dims[0] && cell[1] < self.dims[1] && cell[2] < self.dims[2] {
+            let index = (cell[2] * self.dims[1] + cell[1]) * self.dims[0] + cell[0];
+            self.cells[index] = Occupancy::Aperture(fraction.clamp(0.0, 1.0));
         }
     }
 
@@ -793,6 +805,15 @@ mod tests {
 
     fn support() -> FieldSupport {
         FieldSupport::new([32, 32, 32], [0.0; 3], 0.02).unwrap()
+    }
+
+    #[test]
+    fn fractional_aperture_is_one_transmission_record() {
+        let mut support = support();
+        support.set_aperture_fraction([4, 5, 6], 0.5);
+        let index = (6 * 32 + 5) * 32 + 4;
+        assert!(support.cells[index].is_aperture());
+        assert!((support.cells[index].transmission() - 0.5).abs() < 1.0e-6);
     }
 
     fn projectile() -> crate::projectile::ProjectileSection {

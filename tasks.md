@@ -270,6 +270,15 @@ checkpoints in `out/`.
    unconditionally in `fs_deferred`, measured **half-on p95 27.25 ms** and
    **half-off 30.70 ms** vs **22.11 ms** baseline. The unconditional sample and
    the extra pass cost more than the exact ray; reverted.
+   **Fractional aperture (landed 2026-11-21):** `FieldSupport::set_aperture_fraction`
+   stores `Occupancy::Aperture(f32)`; `aperture_fraction_at` is the one record
+   read by direct shadows and GI, so a 0.5 cell transmits 0.5 in both. The
+   generator's continuous `roof`/`open_side` fields reach portal openness
+   (0.5 seed test). **294 dzog + 11 generator tests pass.** Per-section
+   activity stamping for a half-present panel remains the next link; the
+   product scene is 0/1, so p95 and fixed-pose parity are unchanged:
+   **15.39 ms** at 0.75, **22.11 ms** full internal, walkway **0.2388** with hf
+   **13.6 / 69.6 / 36.3 / 54.2**.
    **Half-res shadow verdict (2026-11-21, motto check):** a second
    resolution stratum (half G-buffer + half-deferred pipeline) violates
    *form, not magnitude* and *composition by relation*: it splits the

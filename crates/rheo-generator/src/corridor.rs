@@ -992,6 +992,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn fractional_support_fields_reach_the_portals() {
+        let mut seed = CorridorSeed::reference();
+        seed.roof = 0.5;
+        seed.open_side = 0.5;
+        let scene = build(&seed);
+        assert!(
+            scene
+                .portals
+                .iter()
+                .any(|portal| (portal.openness - 0.5).abs() < 1.0e-5),
+            "a 0.5 support field must reach the aperture relation"
+        );
+    }
+
+    #[test]
     fn corridor_is_one_scene_with_a_sky_and_sources() {
         let scene = build(&CorridorSeed::reference());
         assert!(scene.sky.is_some());
