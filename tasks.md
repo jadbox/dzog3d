@@ -454,7 +454,14 @@ checkpoints in `out/`.
    gate (0.2368/0.2372). **Page-size test:** 2.5/2.0 m pages with 0.082 m
    folds give ceiling **65.9** vs 69.1 at 4.0 m; rejected. The 0.164 m folds
    remain the resolved pitch.
-   **Current rows:** walkway **0.2366**, hf **17.6 / 107.3 / 52.3 / 75.2** at
+   **Matte bar edge (landed 2026-11-21).** Bar body 0.46→**0.62** and a
+   **0.012 m** matte bright edge (0.95, roughness 0.40, metallic 0.20) on the
+   leading edge. A/B: specular edge (0.85/0.05/0.95) red 108.5, |dx| 47.5;
+   wide specular 0.020 → 109.1/47.4; matte 0.012 → **111.5 / 49.9**, total
+   0.2362, ceiling 75.5, p5 0.086, floor 53.4; matte 0.016 → 110.9/49.4.
+   Land 0.012. The target |dx| 76.8 remains: screen area/composition, not
+   edge material.
+   **Current rows:** walkway **0.2362**, hf **17.6 / 111.5 / 53.4 / 75.5** at
    the relief refit pose; product **15.32 ms** at 0.75; full internal
    **22.60 ms**. The ceiling remains open: target **111.3**, the 0.164 m fold
    gains 9.2 but the page projection merges 0.082 m.
