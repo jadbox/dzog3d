@@ -554,6 +554,15 @@ checkpoints in `out/`.
    for a full resolve variant. The architecture is validated; the remaining
    work is the target + bind group and the one-time resolve sampling change.
    Probe: `crates/rheo-dzog-render/examples/micro_form.rs`.
+   **Micro-form pass (worktree, 2026-11-21; negative for ceiling).** The tile
+   target (terrain layer 1), resolve sampling and fast loop are integrated in
+   the `microform` worktree (commit **439f469**). Tile live: the upload latch
+   was fixed; zero vs derivative changes the image. Warm render **1.2 s**;
+   one-time resolve compile **3:06**. Weight sweep: 0.40/0.10 → total 0.2351,
+   ceiling 79.0; 0.40/0.30 → 0.2348/79.5; 0.40/0.50 → 0.2348/**79.6**;
+   0.60/0.50 → 0.2351/79.4; gray 23.3–23.6 vs target 19.1. Ceiling plateaus
+   at **79.6 < 85**: bounded by geometry/shadowing, not micro-normal weight.
+   Not merged; main tree remains **0.2367 / 78.7**.
    **Ceiling fine-sheet A/B (rejected):** a 0.08 m corrugation slab gave
    ceiling hf **53.7** vs **54.2** and total **0.2386** vs **0.2388**; no
    gain, reverted.
