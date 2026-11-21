@@ -505,6 +505,11 @@ checkpoints in `out/`.
    (**0.2367 / 19.8-111.0-53.6-78.7**) because this is the analysis layer.
    Binding regions to adaptive support pages remains; shader variants are
    still blocked by the compile cliff.
+   **Support page A/B (2026-11-21, negative).** Page 4.0 m / 64 pages =
+   4.0 / 128 = **0.2367**, ceiling 78.7. Page 1.0 / 128 = 0.2365 but ceiling
+   **67.6**; 0.5 / 128 the same. Finer pages *reduce* the ceiling hf; the 4 m
+   page is the best of the measured set. Adaptive support pages are **not** the
+   ceiling lever. The diagnostic env was reverted.
    **Ceiling fine-sheet A/B (rejected):** a 0.08 m corrugation slab gave
    ceiling hf **53.7** vs **54.2** and total **0.2386** vs **0.2388**; no
    gain, reverted.
