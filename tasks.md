@@ -265,6 +265,14 @@ checkpoints in `out/`.
    is unchanged at **0.3239**; the walkway is untouched. Counts: 16/256
    capsules, 26/32 spheres. This is the first person section for the living
    world; the agent record and clock are the next step.
+   **Fine-surface relief A/B (rejected 2026-11-21):** an ultra-fine concrete
+   octave, stronger corrugated fine grain, and a deeper fine normal gave total
+   **0.2388→0.2386**, hf gray **13.6→13.9**, ceiling **54.2→54.3**, red
+   **69.6** and floor **36.3** flat. Reverted: the extra shader cost buys
+   **0.2–0.3 hf**, and the target gap is structural, not color noise.
+   **Current rows:** walkway **0.2388**, hf **13.6 / 69.6 / 36.3 / 54.2**;
+   full-internal p95 **22.54 ms**; product scale 0.75 **15.39 ms**. GEN-H
+   remains blocked on the home photo.
    **Ceiling fine-sheet A/B (rejected):** a 0.08 m corrugation slab gave
    ceiling hf **53.7** vs **54.2** and total **0.2386** vs **0.2388**; no
    gain, reverted.
