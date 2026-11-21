@@ -395,6 +395,13 @@ parity is **0 px by construction**; the refined mask's 1087 px is unused. The
 16-source per-pixel loop and exact ray remain the implementation; retiring
 them into the one element is F6/V2.5.
 
+**Portal state is the field.** `portal_visible` reads each crossing's open
+fraction from the one support's `gi_aperture_tex`; the portal uniform carries
+only the plane and bounds geometry, not a duplicated openness branch. The
+field is the one state for portals. The volumetric `optics_tex`, the
+`scatter_support` mask, and the 2D `caustic_chart` remain separate for the
+next F6 steps.
+
 **One source buffer, two resolves.** The per-pixel key loop is bounded at 16
 sources; every further source in the one light buffer is read only by
 `gi_direct_at`. That is the V2.3 split: the field carries emission, the exact

@@ -1574,6 +1574,9 @@ fn portal_visible(a: vec3<f32>, b: vec3<f32>) -> f32 {
     if (n == 0u) {
         return 0.0;
     }
+    // The portal state is the one support's aperture field; the portal uniform
+    // carries only the plane and bounds. No duplicate openness branch.
+    var visible = 1.0;
     for (var i = 0u; i < n; i = i + 1u) {
         let portal = portals[i];
         let axis = u32(portal.max.w);
@@ -1601,27 +1604,23 @@ fn portal_visible(a: vec3<f32>, b: vec3<f32>) -> f32 {
         let p = a + (b - a) * t;
         let ta = select(0u, 2u, axis == 0u);
         let tb = select(1u, 2u, axis == 1u);
-        var admitted = false;
+        var admitted = 0.0;
         for (var j = 0u; j < n; j = j + 1u) {
             let other = portals[j];
             if (u32(other.max.w) != axis || abs(other.min[axis] - plane) > 1.0e-4) {
                 continue;
             }
-            let open_min = other.min[ta]
-                + (1.0 - clamp(other.min.w, 0.0, 1.0))
-                    * (other.max[ta] - other.min[ta]);
-            if (other.min.w > 0.0
-                && p[ta] >= open_min && p[ta] <= other.max[ta]
+            if (p[ta] >= other.min[ta] && p[ta] <= other.max[ta]
                 && p[tb] >= other.min[tb] && p[tb] <= other.max[tb]) {
-                admitted = true;
-                break;
+                admitted = max(admitted, aperture_fraction_at(p));
             }
         }
-        if (!admitted) {
+        if (admitted <= 0.0) {
             return 0.0;
         }
+        visible *= admitted;
     }
-    return 1.0;
+    return visible;
 }
 
 fn optical_transmittance(a: vec3<f32>, b: vec3<f32>, n: vec3<f32>) -> vec3<f32> {

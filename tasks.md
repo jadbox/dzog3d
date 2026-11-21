@@ -427,6 +427,14 @@ beat the simpler implementation on a measured metric.
    (2× **2.050**); tests **286 + 178 + 9**.
    **F5 — hierarchy:** resident `build_mip` mips and coarse plane sets.
    **F6 — V2.1 optics/scatter/portal unification** before V2.5.
+   **F6 portal state (landed, first unification):** `portal_visible` now reads
+   each crossing's open fraction from the one support's `gi_aperture_tex`; the
+   portals uniform carries only the plane/bounds geometry, no duplicated
+   `openness` branch. `--support` and `--partition` pass; fixture 0/0, bot 0,
+   thin-wall gate, corner 0, breakout **8.80**, emitters **8.95 ms** (2×
+   **1.830**), tests **286 + 178 + 9**. `optics_tex` (volumetric
+   transmittance), `scatter_support` (scatter mask), and `caustic_chart` (2D
+   caustic atlas) remain separate — the next F6 steps.
    **Gate:** dense/sparse/chart moment parity (receiver Δ >0.5 LSB, floor ≤1),
    field-only 2× = 2.000, 200-source 1080p gate green, one cascade (no second
    transport), qa-fast and tests. **Order:** F1/F2, F3/F4, F5, F6, then V2.5.
