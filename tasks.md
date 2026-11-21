@@ -325,9 +325,14 @@ checkpoints in `out/`.
    Room bot orbit: 60 s / 120 frames, **p95 5.63 ms** at 1440×810 with the 0.75
    quality scale (1920×1080 output). **Page provenance: 1,166,400 resident,
    0 stale, 0 unknown, 0 base, 0 outside** — gate met after closing the fourth
-   wall. Hostile policy (Hypothesized, no motion evidence in the still):
-   distance-triggered attack, min distance **0.99 m**, first attack **15.9 s**,
-   576 ticks in range; the body is static, not animated.
+   wall. **Animated hostile agent (2026-11-21):** the body is `Hypothesized`
+   (no motion evidence in the still); its motion is `Simulated(policy)`. It
+   chases the observer at **1.2 m/s** with pillar slide and attacks inside
+   **1.15 m**. The 60 s orbit travels **21.3 m**; min distance **1.13 m**;
+   first attack **0.6 s**; **2,536** attack ticks. Dynamic prepared-scene
+   updates every 30 ticks keep **p95 5.40 ms** at 1440×810 (1920×1080 at
+   0.75); page provenance remains **all resident, 0 unknown/stale**. Clip:
+   **`out/377_rheo_agent_chase.mp4`**.
    **First run (2026-11-21):** a BSD-licensed Freedoom room frame
    (`~/Pictures/freedoom_room.png`, HUD/weapon cropped) fits the corridor
    grammar at **0.2185** (**36.5%** over neutral) and the bot walks **180 m**,
@@ -337,7 +342,8 @@ checkpoints in `out/`.
    `Simulated(policy)`. `cargo test -p rheo-generator` **10/10**. **Honest
    gap:** the corridor wins the metric on a room frame but reconstructs a
    corridor, not the room; a room grammar is the next required feature. No
-   hostile agent or page-bit provenance audit is wired yet. Command:
+   room grammar, page audit, and animated hostile agent are recorded above.
+   Command:
    `rheo-generator-demo --botwalk --seed out/generator-freedoom/fitted_seed.txt
    --out out/generator-freedoom`.
 
