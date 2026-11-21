@@ -3438,7 +3438,7 @@ fn run_moment() -> Result<(), String> {
 /// F4 two-sided boundary probe: a one-cell slab, red on the -x face and blue
 /// on the +x face, with a white receiver on each side. Two observers measure
 /// whether the field carries the two boundary colors independently. The gate
-/// is the cross-channel contrast, not a global gain.
+/// requires the correct sign on each side, not a global gain.
 fn run_two_sided() -> Result<(), String> {
     use rheo_dzog_render::level::{FieldComplex, LevelFrame};
     use rheo_dzog_render::room::{
@@ -3509,26 +3509,20 @@ fn run_two_sided() -> Result<(), String> {
     );
     right.material.roughness = 1.0;
     right.material.metallic = 0.0;
-    let mut red = Panel::new(
-        [-0.25, 0.0, -1.5],
-        [-0.15, 2.0, 1.5],
+    // One zero-thickness sheet: red on the -x face, blue on the +x face.
+    // A sheet, not a box, so each side is a single boundary.
+    let mut sheet = Panel::new(
+        [0.0, 0.0, -1.5],
+        [0.0, 2.0, 1.5],
         PanelKind::Plain,
         [0.8, 0.02, 0.02],
         [0.8, 0.02, 0.02],
         0.0,
     );
-    red.material.roughness = 1.0;
-    red.material.metallic = 0.0;
-    let mut blue = Panel::new(
-        [0.15, 0.0, -1.5],
-        [0.25, 2.0, 1.5],
-        PanelKind::Plain,
-        [0.02, 0.05, 0.8],
-        [0.02, 0.05, 0.8],
-        0.0,
-    );
-    blue.material.roughness = 1.0;
-    blue.material.metallic = 0.0;
+    sheet.material.roughness = 1.0;
+    sheet.material.metallic = 0.0;
+    sheet.material.two_sided = true;
+    sheet.material.back_albedo = [0.02, 0.05, 0.8];
     let options = RoomOptions {
         fxaa: false,
         gi_support: true,
@@ -3545,7 +3539,7 @@ fn run_two_sided() -> Result<(), String> {
         room_min,
         room_max,
         lights: vec![light],
-        panels: vec![floor, red, blue, left, right],
+        panels: vec![floor, sheet, left, right],
         optics: None,
         scatter: None,
         local_scatter: None,
@@ -3641,7 +3635,12 @@ fn run_two_sided() -> Result<(), String> {
     let left_blue = excess(&left_image, left_point, 2);
     let right_blue = excess(&right_image, right_point, 2);
     let right_red = excess(&right_image, right_point, 0);
-    let gate = left_red > right_red + 0.2 && right_blue > left_blue + 0.2;
+    // Each side must read its own colour, not merely a cross-channel
+    // contrast: a red-dominant right side is still a one-sided field.
+    let gate = left_red > 0.2
+        && left_red > left_blue + 0.2
+        && right_blue > 0.2
+        && right_blue > right_red + 0.2;
     println!(
         "demo3d two-sided: left red {left_red:.2} blue {left_blue:.2} | right blue {right_blue:.2} red {right_red:.2} | gate {gate} png out/demo3d_two_sided_left.png out/demo3d_two_sided_right.png"
     );

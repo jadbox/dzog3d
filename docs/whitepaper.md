@@ -342,8 +342,10 @@ is opt-in and records the failing gate.
 free cell on the anti-normal side of a `two_sided` boundary, with the cell's
 side from `dot(cell_center - p0, n)`; the front side keeps `albedo`. A CPU
 sheet test (front red, back blue) passes. The GPU box probe remains the
-falsifier because a box's outer faces are both front-facing; the next probe
-needs a one-sided sheet.
+falsifier because a box's outer faces are both front-facing; the
+zero-thickness box variant still reads red-dominant on the blue side (right
+red 0.40 / blue -0.20) because its two coincident faces mix. The next probe
+needs a single-triangle sheet (dynamic cloth).
 
 **Coarse fallback.** A non-resident sparse brick used to lose both its moment
 and its chromatic radiance: `gi_moment_cell` returned neutral and the coarse
