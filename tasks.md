@@ -418,7 +418,13 @@ checkpoints in `out/`.
    |dx| 43.6), gray 17.6, floor 50.9, ceiling **74.5→69.4** (the added dark
    area lowers the red-wall bounce). The stated gate (red rises, total
    ≤0.2367) passes; the ceiling trade is recorded.
-   **Current rows:** walkway **0.2355**, hf **17.6 / 100.6 / 50.9 / 69.4** at
+   **Partial gaps restore the ceiling (landed 2026-11-21).** The gap section
+   stops at **80%** of the cage height; the upper red wall keeps bouncing to
+   the ceiling. Fixed pose: total **0.2362→0.2360**, red **94.7→100.6**,
+   ceiling **74.5** (restored from 69.4 with the full-height gap), p5 0.197,
+   |dx| 43.4. Fractions 0.66 and 0.80 both give ceiling 74.5; 0.80 keeps red
+   100.6. Full-height gaps are reverted.
+   **Current rows:** walkway **0.2360**, hf **17.6 / 100.6 / 50.9 / 74.5** at
    the relief refit pose; product **15.32 ms** at 0.75; full internal
    **22.60 ms**. The ceiling remains open: target **111.3**, the 0.164 m fold
    gains 9.2 but the page projection merges 0.082 m.

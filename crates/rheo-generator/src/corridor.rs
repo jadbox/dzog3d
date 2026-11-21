@@ -552,9 +552,13 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
                 [wall.x(wall.cage.back), sign_high - 0.04, z + 0.068],
                 cage(),
             ));
+            // The gap stops below the cage's upper fifth: the top of the
+            // red wall keeps bouncing light to the ceiling.
+            let gap_high =
+                sign_low + 0.04 + (sign_high - sign_low - 0.08) * 0.80f32;
             sections.panel(panel(
                 [wall.x(wall.enamel.front + 0.002), sign_low + 0.04, z + 0.068],
-                [wall.x(wall.enamel.front + 0.006), sign_high - 0.04, z + 0.100],
+                [wall.x(wall.enamel.front + 0.006), gap_high, z + 0.100],
                 cage_gap(),
             ));
         }
