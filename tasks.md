@@ -265,6 +265,11 @@ checkpoints in `out/`.
    is unchanged at **0.3239**; the walkway is untouched. Counts: 16/256
    capsules, 26/32 spheres. This is the first person section for the living
    world; the agent record and clock are the next step.
+   **Naive half-res pass A/B (rejected 2026-11-21):** reusing the full-res
+   G-buffer at 2×2 sample points, with a group-3 half texture sampled
+   unconditionally in `fs_deferred`, measured **half-on p95 27.25 ms** and
+   **half-off 30.70 ms** vs **22.11 ms** baseline. The unconditional sample and
+   the extra pass cost more than the exact ray; reverted.
    **Half-res deferred seam (2026-11-21):** `resolve_shader_source` exposes
    `fs_deferred`, which is `primary_ray(frag)` + `shade_hit`; `primary_ray`
    reads the full G-buffer at `frag.xy`. A half-res `fs_half_shadow` can reuse
