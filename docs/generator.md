@@ -186,10 +186,15 @@ rheo-generator
   src/bin/walk.rs  one observed complex + free camera
 ```
 
-The demo accepts `--target <image>` and `--out <dir>`; without a target it
-renders a hidden reference seed through the same generator and recovers it,
-which is a self-consistency gate for the plumbing. A real photograph is the
-intended input.
+The demo accepts `--target <image>`, `--out <dir>`, and `--seed <file>`;
+without a target it renders a hidden reference seed through the same generator
+and recovers it, which is a self-consistency gate for the plumbing. A real
+photograph is the intended input.
+
+`--seed` renders a saved `fitted_seed.txt` without fitting. Geometry A/Bs use
+one saved seed, so a change in section structure is measured against a fixed
+pose instead of a fresh optimizer trajectory; fit scores from separate runs
+are not comparable.
 
 ## 8. Walking the level
 

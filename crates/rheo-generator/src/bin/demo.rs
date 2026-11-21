@@ -4,10 +4,12 @@
 //! Usage:
 //!   cargo run -p rheo-generator --profile fast --bin rheo-generator-demo
 //!   cargo run -p rheo-generator --profile fast --bin rheo-generator-demo -- --target photo.jpg
+//!   cargo run -p rheo-generator --profile fast --bin rheo-generator-demo -- --target photo.jpg --seed fitted_seed.txt
 //!
 //! Without `--target`, the demo renders a hidden reference seed through the
 //! same generator and recovers it: a self-consistency gate for the plumbing.
-//! A real photograph is the intended input.
+//! A real photograph is the intended input. `--seed` renders a saved seed
+//! without fitting, so two geometry variants can be compared at one pose.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -34,6 +36,11 @@ fn main() -> Result<(), String> {
         .and_then(|index| args.get(index + 1))
         .and_then(|value| value.parse::<u32>().ok())
         .unwrap_or(2);
+    let seed_arg = args
+        .iter()
+        .position(|arg| arg == "--seed")
+        .and_then(|index| args.get(index + 1))
+        .cloned();
     let out = args
         .iter()
         .position(|arg| arg == "--out")
@@ -150,14 +157,22 @@ fn main() -> Result<(), String> {
     save_rgba(out.join("initial.png"), &initial_pixels)?;
     let initial_score = target.score(&initial_pixels, WIDTH, HEIGHT);
 
-    println!(
-        "generator: fitting {} -> {}x{} for {passes} passes",
-        target_arg.as_deref().unwrap_or("hidden reference"),
-        WIDTH,
-        HEIGHT
-    );
-    let result = fit(&mut oracle, &target, &initial, passes)?;
-    let fitted_pixels = oracle.render(&result.seed, WIDTH, HEIGHT)?;
+    let (fitted_seed, history) = if let Some(path) = &seed_arg {
+        let text = fs::read_to_string(path).map_err(|error| format!("seed file: {error}"))?;
+        let seed = CorridorSeed::from_encoded(text.trim())?;
+        println!("generator: rendering saved seed {path}");
+        (seed, Vec::new())
+    } else {
+        println!(
+            "generator: fitting {} -> {}x{} for {passes} passes",
+            target_arg.as_deref().unwrap_or("hidden reference"),
+            WIDTH,
+            HEIGHT
+        );
+        let result = fit(&mut oracle, &target, &initial, passes)?;
+        (result.seed, result.history)
+    };
+    let fitted_pixels = oracle.render(&fitted_seed, WIDTH, HEIGHT)?;
     save_rgba(out.join("fitted.png"), &fitted_pixels)?;
     let fitted_score = target.score(&fitted_pixels, WIDTH, HEIGHT);
 
@@ -199,7 +214,7 @@ style+light=Inferred(fit)\n",
         initial_score.chroma,
         initial_score.total
     ));
-    report.push_str(&format!("fitted_seed {}\n", describe(&result.seed)));
+    report.push_str(&format!("fitted_seed {}\n", describe(&fitted_seed)));
     report.push_str(&format!(
         "fitted rgb {:.4} edge {:.4} chroma {:.4} total {:.4}\nimprovement {:.2}%\naccepted_moves {}\n",
         fitted_score.rgb,
@@ -207,15 +222,15 @@ style+light=Inferred(fit)\n",
         fitted_score.chroma,
         fitted_score.total,
         improvement,
-        result.history.len()
+        history.len()
     ));
-    for (name, total) in &result.history {
+    for (name, total) in &history {
         report.push_str(&format!("accept {name} total {total:.4}\n"));
     }
     fs::write(out.join("metrics.txt"), &report).map_err(|error| format!("metrics: {error}"))?;
     fs::write(
         out.join("fitted_seed.txt"),
-        format!("{}\n", result.seed.encode()),
+        format!("{}\n", fitted_seed.encode()),
     )
     .map_err(|error| format!("fitted seed: {error}"))?;
 
@@ -229,7 +244,7 @@ style+light=Inferred(fit)\n",
     );
     println!(
         "generator improvement {improvement:.2}% over {} accepted moves",
-        result.history.len()
+        history.len()
     );
     println!(
         "generator images {}/target.png initial.png fitted.png compare.png",

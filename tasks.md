@@ -187,6 +187,16 @@ checkpoints in `out/`.
    **42.6→43.3**, floor **36.4→34.1**; fit **0.2390→0.2387**. The ceiling
    gain is small; the target 111.3 still needs a finer structural/finish
    relation. The floor trade is recorded.
+   **Lamella + dense bright cage (landed):** three 0.022 m stepped fins under
+   each measured rib, and cage bars thinned **0.060→0.032 m** at pitch
+   **0.14→0.10 m** while staying bright metal. A new `--seed` render mode
+   holds the pose fixed for geometry A/Bs. At one fixed seed: ceiling
+   **44.3→52.2**, red+cage **67.8→68.9**, floor 36.3→36.2, gray 13.6→13.7,
+   total 0.2379→0.2385. Full refit: ceiling **43.3→53.0**, floor
+   **34.1→36.2**, red **70.9→68.8**, gray **15.4→13.6**, fit
+   **0.2387→0.2391**. Ceiling is still far from 111.3; the deeper lamella is
+   a measured silhouette/profile gain, and the small red/gray fit trade is
+   recorded.
 
 4. **Test budget — cold render suite vs the 5-minute gate — MET (2026-11-21).**
    **T1 landed:** `shadow_slot_tests` now uses a shadow-only `ShadowProbe`

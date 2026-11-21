@@ -357,13 +357,13 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
         // Security grille: a dense vertical cage in front of the enamel. The
         // bars are a wall section, so they occlude and cast the photograph's
         // fine stripes; the rails are the same relation.
-        let cage_pitch = (seed.rib_pitch * 0.25).max(0.14);
+        let cage_pitch = (seed.rib_pitch * 0.18).max(0.10);
         let cage_bars = ((sign_end - sign_start - 0.3) / cage_pitch).floor() as usize;
         for index in 0..cage_bars.min(MAX_CAGE_BARS) {
             let z = sign_start + 0.15 + index as f32 * cage_pitch;
             panels.push(panel(
                 [wall.x(wall.cage.front), sign_low + 0.04, z],
-                [wall.x(wall.cage.back), sign_high - 0.04, z + 0.060],
+                [wall.x(wall.cage.back), sign_high - 0.04, z + 0.032],
                 cage(),
             ));
         }
@@ -489,6 +489,16 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
             [x1, h - seed.rib_depth + 0.018, z + rib_width],
             ceiling_lip(),
         ));
+        // Lamella profile: three fins under the measured rib. The stepped
+        // underside adds repeated silhouette edges and a finer shadow train.
+        for step in 0..3 {
+            let inset = rib_width * (0.20 + 0.28 * step as f32);
+            panels.push(panel(
+                [x0, h - seed.rib_depth - 0.022, z + inset],
+                [x1, h - seed.rib_depth + 0.004, z + inset + 0.022],
+                ceiling_lip(),
+            ));
+        }
         // Secondary rib between the measured broad ribs.
         let z2 = z + rib_pitch * 0.5;
         if z2 < l - 0.2 {
