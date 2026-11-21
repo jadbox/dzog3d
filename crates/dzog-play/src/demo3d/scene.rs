@@ -541,14 +541,18 @@ impl Scene {
                     // paint. Red and blue are absorbed; green passes, so both
                     // the refracted image and the light patch on the wall read
                     // as green.
-                    albedo: [0.10, 0.65, 0.20],
+                    albedo: [0.06, 0.55, 0.14],
                     emission: 0.0,
                     transmission: 0.60,
                     ior: 1.42,
                     metallic: 0.0,
                     roughness: 0.03,
                     absorption: [2.2, 0.02, 0.80],
+                    // The mass density is physical; the optical density is the
+                    // multiplier that makes the body a green filter. Zero here
+                    // left the ball surface-tinted but perfectly clear inside.
                     density: 1.0,
+                    optical_density: 0.55,
                     ..Default::default()
                 },
                 // The optics/caustic lens is the clean sphere; the observed
@@ -3098,7 +3102,7 @@ fn glass_caustic_chart(spot: &RoomLight) -> RefractiveChart {
         SPHERE_RADIUS,
         1.42,
         [2.2, 0.02, 0.80],
-        1.0,
+        1.4,
         spot.position,
         spot.radius.max(0.40),
         spot.color,

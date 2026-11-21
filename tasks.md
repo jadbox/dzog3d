@@ -578,6 +578,12 @@ beat the simpler implementation on a measured metric.
    requires the fine support >2× the coarse and the coarse peak inside the
    fine bounds. Glass probe: coarse **819 px**, fine **718 px**, the fine spot
    resolved; `DEMO3D_NO_FINE` is the diagnostic A/B.
+   **Green glass body (2026-11-21):** the scene's green sphere sets
+   `optical_density` **0.55** (the field was 0, so absorption never filtered the
+   body) and the observed-glass rim uses the body's own darker green instead of
+   a blue constant. The ball reads as a green volume filter rather than clear
+   glass; the lens caustic peak is R **0.32** / G **19.47** / B **3.23**,
+   caustic **703 px**. Same material record and caustic chart; no new pass.
    QA: fixture **98753 / 34935**, base 0, parity 0; water 191951; emitters 7.01
    (2× 1.831); bot 0; corner 0; breakout 1/49; tests **292+188+10**.
    Checkpoint `out/333`. The `lens_radius` branch and the separate caustic
@@ -686,6 +692,13 @@ beat the simpler implementation on a measured metric.
    parity **0 px**, leave/return **0/0** vs fresh control; breakout **7.24 ms**,
    1/49; tests **293 + 189**. The exact 2× lattice TAA is the best attempt:
    flat edge **1.718** vs FXAA **1.419**, real edge **1.802** vs **1.802**.
+   **QA (2026-11-21, green glass):** fixture **10.64/8.34 ms**, base **0 px**,
+   parity **0 px**, leave/return **0/0** control; breakout **6.84 ms**, 1/49;
+   tests **293 + 189**. Glass probe p95 **16.19 ms** (one run, thermal
+   advisory), caustic **703 px**; the ball is a green volume filter
+   (`optical_density` 0.55, absorption [2.2, 0.02, 0.80]), rim from its own
+   body; caustic peak R **0.32** / G **19.47** / B **3.23**. Checkpoint
+   `out/347`.
    V2.6 is **met except V9**, which is an **accepted exclusion** (measured, not
    passed): V1–V8 landed, V9 off and documented.
    **Requires:** analytic brick chamfer/mortar, tile grout, wood grain, cloth

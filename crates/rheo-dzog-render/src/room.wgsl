@@ -2932,10 +2932,13 @@ fn glass_body(color: vec3<f32>, material: SynthMaterial, dir: vec3<f32>, n: vec3
         || material.base.g < material.base.b * 1.4) {
         return color;
     }
-    let body = material.base.rgb * 0.45;
-    var c = mix(color, body, 0.68);
+    let body = material.base.rgb * 0.50;
+    // The body tint is a filter, not a plastic surface: keep most of the
+    // transmitted image so the caustic and the room read through the glass.
+    var c = mix(color, body, 0.28);
     let rim = pow(1.0 - clamp(dot(n, -dir), 0.0, 1.0), 2.5);
-    c = mix(c, vec3<f32>(0.12, 0.14, 0.40), rim * 0.50);
+    // The rim is the body's own darker green, not a blue glass constant.
+    c = mix(c, material.base.rgb * 0.30, rim * 0.40);
     return c;
 }
 

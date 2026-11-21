@@ -447,8 +447,11 @@ table is now the certified receiver, and the fixture is re-certified for the
 section (stream **98753**). The glass forward-splat reference (512² rays from
 the light aperture through the sphere onto the receiver plane) matches the
 chart's support centroid within **2.5 texels**; the water forward reference
-remains green. The heightfield chart also carries per-channel `ior_rgb` and a
-triangular `PrismSection`; the prism bakes each channel with the forward splat,
+remains green. The green glass sphere is a real volume filter: its material
+sets `optical_density` 0.55 (not just a surface tint), so the transmitted room
+and the lens caustic are green (peak R 0.32 / G 19.47 / B 3.23; 703 px). The
+rim is the body's own darker green, not a blue constant. The heightfield chart
+also carries per-channel `ior_rgb` and a triangular `PrismSection`; the prism bakes each channel with the forward splat,
 because a Jacobian at the same xz is translation-invariant and cannot encode a
 uniform slope's displacement. Red and blue support centroids separate by **6.3
 texels**; the 512² forward reference peak agrees within **1.5 texels**. The
