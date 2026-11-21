@@ -306,7 +306,7 @@ checkpoints in `out/`.
    `SyntheticMaterial`/`RefractiveChart` were repaired so default `cargo test`
    compiles. No test logic was weakened.
 
-6. **Observed playable 3D slice — queued (next fold, 2026-11-21).**
+6. **Observed playable 3D slice — first run 2026-11-21.**
    **2D-first is rejected:** the hard part of a 2D game is **capture** — masking
    sprites/characters (Mario, Pac-Man, ghosts) from a video — not the `d_z = 0`
    representation, which is a lawful section of the same support. **First gate:**
@@ -317,6 +317,18 @@ checkpoints in `out/`.
    laws) and one hostile policy follow; then heat memory and one EventGroupoid
    chain. A captured 3D game frame/video path is required to start. Design:
    [`docs/brainstorming/2026-11-21-observed-slice-next-fold.md`](./docs/brainstorming/2026-11-21-observed-slice-next-fold.md).
+   **First run (2026-11-21):** a BSD-licensed Freedoom room frame
+   (`~/Pictures/freedoom_room.png`, HUD/weapon cropped) fits the corridor
+   grammar at **0.2185** (**36.5%** over neutral) and the bot walks **180 m**,
+   **9 turns**, 60 s at 60 Hz; render **p95 14.76 ms** at 1440×810 with the
+   0.75 quality scale (1920×1080 output), 120 frames. Provenance labels:
+   geometry/regions `Observed(frame)`, style/light `Inferred(fit)`, observer
+   `Simulated(policy)`. `cargo test -p rheo-generator` **10/10**. **Honest
+   gap:** the corridor wins the metric on a room frame but reconstructs a
+   corridor, not the room; a room grammar is the next required feature. No
+   hostile agent or page-bit provenance audit is wired yet. Command:
+   `rheo-generator-demo --botwalk --seed out/generator-freedoom/fitted_seed.txt
+   --out out/generator-freedoom`.
 
 7. **V2.7 — Remaining watch items — no open engine gate.**
    **Watch:** `--cannon` p95 **16.09–16.61 ms** at 1280×720, marginal under

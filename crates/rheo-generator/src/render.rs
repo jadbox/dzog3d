@@ -4,7 +4,7 @@
 //! Field–Region Complex; the renderer then sees ordinary observed sections.
 
 use rheo_dzog_render::level::observe_scene;
-use rheo_dzog_render::room::{RoomRenderer, RoomScene};
+use rheo_dzog_render::room::{RoomCamera, RoomRenderer, RoomScene};
 
 use crate::seed::CorridorSeed;
 
@@ -17,6 +17,11 @@ pub struct Oracle {
     device: wgpu::Device,
     queue: wgpu::Queue,
     renderer: RoomRenderer,
+}
+
+/// A static observed level, ready for many camera poses.
+pub struct Prepared {
+    scene: RoomScene,
 }
 
 impl Oracle {
@@ -65,6 +70,28 @@ impl Oracle {
     ) -> Result<Vec<u8>, String> {
         let authored = crate::corridor::build(seed);
         self.render_scene(&authored, width, height)
+    }
+
+    /// Prepare a static level once: observe, upload, and keep the authored
+    /// scene. Per-frame cameras then render without re-tessellating.
+    pub fn prepare(&mut self, authored: &RoomScene) -> Result<Prepared, String> {
+        let (scene, field) = observe_scene(authored, 4.0, 64, GI_DIMS)?;
+        self.renderer
+            .update_with_frame(&self.queue, &scene, &field.field)?;
+        Ok(Prepared { scene })
+    }
+
+    /// Render a prepared level from one camera pose.
+    pub fn render_prepared(
+        &mut self,
+        prepared: &Prepared,
+        camera: RoomCamera,
+        width: u32,
+        height: u32,
+    ) -> Result<Vec<u8>, String> {
+        let mut scene = prepared.scene.clone();
+        scene.camera = camera;
+        self.read_frame(&scene, width, height)
     }
 
     /// Render an authored section set. The pursuit adds sections to the set

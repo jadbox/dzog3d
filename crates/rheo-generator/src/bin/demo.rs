@@ -55,6 +55,14 @@ fn main() -> Result<(), String> {
         .unwrap_or_else(|| PathBuf::from("out/generator"));
     let out = out.as_path();
     fs::create_dir_all(out).map_err(|error| format!("out dir: {error}"))?;
+    if args.iter().any(|arg| arg == "--botwalk") {
+        let path = seed_arg
+            .as_deref()
+            .ok_or("--botwalk requires --seed <fitted_seed.txt>")?;
+        let text = fs::read_to_string(path).map_err(|error| format!("seed file: {error}"))?;
+        let seed = CorridorSeed::from_encoded(text.trim())?;
+        return rheo_generator::botwalk::run(&seed, out);
+    }
 
     let mut oracle = Oracle::new()?;
     let (target_rgba, reference) = if let Some(path) = &target_arg {
