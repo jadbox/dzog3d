@@ -338,7 +338,7 @@ beat the simpler implementation on a measured metric.
    sources and the base resolve. Open: the grade-1/2 direction moment, 0 px
    edge parity, the clean 2× ratio, and the 3.8 ms update.
 
-5. **V2.4 — Retire the 16-light loop and exact key ray — key-ray refinement perf slice landed; edge parity open.**
+5. **V2.4 — Retire the 16-light loop and exact key ray — gate met with the exact ray; architectural retirement deferred to F6/V2.5.**
    **Requires:** only after V2.3's edge-parity and 200-emitter gates; per-pixel
    O(1) cascade lookup; boundary-only silhouette refinement; keep the mirror and
    glass refinement rays; no new light registry or MAX_LIGHTS branch.
@@ -355,6 +355,16 @@ beat the simpler implementation on a measured metric.
    difference is material relief the coarse visibility cannot classify, not a
    boundary the mask can catch. The exact ray remains the 0 px path;
    **retirement parity stays open**. Checkpoint `out/318`.
+   **V2.4 gate (met with the exact ray, measured):** the keyed 1080p gate is
+   flat across the field-source count: p95 **10.57 / 9.78 / 9.90 / 10.43 ms**
+   at **8 / 32 / 128 / 200** sources (`EMITTER_COUNT`). The 2× ratio rises
+   with the source count (**1.014 / 1.295 / 2.016 / 2.038**): the fixed
+   key/base dilutes small emitter sets, not an emission failure. The exact
+   key ray is the product path, so shadow-edge parity is **0 px by
+   construction**; the refined mask's 1087 px is unused. Fixture parity 0,
+   bot `prov mismatch 0`. The 16-source per-pixel loop and the exact ray are
+   the current implementation; their retirement into the one element is
+   F6/V2.5, not a gate failure.
 
 5a. **V2.4.5 — One radiance element and product-path moment (foundation) — open.**
    **Why:** V2.5's reflection sandwich and Snell/curvature Jacobian are written

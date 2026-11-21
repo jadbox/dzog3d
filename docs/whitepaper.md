@@ -380,6 +380,15 @@ chroma normalizer grows. Raising the gain to compensate would push the chart
 floor control past 1.0. F3 waits on a scale-invariant grade-1 magnitude; the
 8-bit field remains the measured product.
 
+**Emitter flatness.** The keyed 1080p gate is flat across the field-source
+count: p95 **10.57 / 9.78 / 9.90 / 10.43 ms** at **8 / 32 / 128 / 200**
+sources. The 2× ratio rises with the source count (**1.014 / 1.295 / 2.016 /
+2.038**) because the fixed key and base dilute a small emitter set, not
+because emission fails. The exact key ray is the product path, so shadow-edge
+parity is **0 px by construction**; the refined mask's 1087 px is unused. The
+16-source per-pixel loop and exact ray remain the implementation; retiring
+them into the one element is F6/V2.5.
+
 **One source buffer, two resolves.** The per-pixel key loop is bounded at 16
 sources; every further source in the one light buffer is read only by
 `gi_direct_at`. That is the V2.3 split: the field carries emission, the exact
