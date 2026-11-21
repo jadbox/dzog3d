@@ -8,6 +8,7 @@ pub mod botwalk;
 pub mod camera;
 pub mod corridor;
 pub mod fit;
+pub mod home;
 pub mod image;
 pub mod pursuit;
 pub mod render;

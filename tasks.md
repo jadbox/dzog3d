@@ -450,6 +450,14 @@ fireplace wall, dark wood mantel, black stove, tile hearth, wood floor, large
 patterned rug, brown curtains, a garden window, a fig plant, white wire chairs,
 a wooden console, cat trees, and a sofa. This is a **new generator family**, not
 a corridor seed extension.
+- **GEN-H first pass (2026-11-21):** `home.rs` builds the living room from
+  the visible reference: white plaster and painted brick, dark beams, garden
+  window and brown curtains, painted-brick fireplace with recessed firebox,
+  mantel and TV, patterned rug, sofa, white wire chairs, wood bench, coffee
+  table, cat trees, fig, and floor lamp. Preview `out/home/home.png`;
+  checkpoint **`out/378_home_preview.png`**. **No target score yet:** the
+  inline photo is not exposed to the shell/session store. H0 is still the
+  blocker; save it to `~/Pictures/home_interior.jpg` to fit and score.
 - **H0 — ingest (blocked):** save the attached image to a path under
   `~/Pictures`, apply EXIF orientation, and add a 16:9 target crop. The source
   is currently only in the conversation; no filesystem path is available to the
