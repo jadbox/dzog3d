@@ -8,7 +8,8 @@ use rheo_dzog::transition::{self, TransitionLaw};
 use rheo_dzog_render::level::{LevelAdapter, parse_lights};
 use rheo_dzog_render::q2::Q2Level;
 use rheo_dzog_render::room::{
-    ResidualProjection, RoomCamera, RoomLight, RoomOptions, RoomRenderer, RoomScene,
+    PhysicalMaterial, ResidualProjection, RoomCamera, RoomLight, RoomOptions, RoomRenderer,
+    RoomScene, Sphere,
 };
 
 const WIDTH: u32 = 960;
@@ -82,11 +83,96 @@ fn main() -> Result<(), String> {
     }
     adapter.flush();
     let frame = adapter.prepare(camera);
-    let observed = if std::env::var("Q2_PAGES").is_ok() {
+    let mut observed = if std::env::var("Q2_PAGES").is_ok()
+        || std::env::var("Q2_DESTROY").is_ok()
+    {
         adapter.observed_geometry_pages(&frame)
     } else {
         adapter.observed_geometry(&frame)
     };
+    let mut debris = Vec::new();
+    if std::env::var("Q2_DESTROY").is_ok() {
+        let hit = adapter
+            .bvh
+            .hit(&adapter.level.triangles, camera, forward, 4096.0);
+        let point = hit
+            .map(|hit| {
+                [
+                    camera[0] + forward[0] * hit.t,
+                    camera[1] + forward[1] * hit.t,
+                    camera[2] + forward[2] * hit.t,
+                ]
+            })
+            .unwrap_or(camera);
+        let mut active = frame.field.active.pages.clone();
+        active.sort_unstable();
+        let page_size = adapter.page_size.max(1.0e-3);
+        let nearest = active
+            .iter()
+            .enumerate()
+            .min_by(|(_, a), (_, b)| {
+                let center = |key: &[i32; 3]| {
+                    [
+                        (key[0] as f32 + 0.5) * page_size,
+                        (key[1] as f32 + 0.5) * page_size,
+                        (key[2] as f32 + 0.5) * page_size,
+                    ]
+                };
+                let da = center(a);
+                let db = center(b);
+                let da = (da[0] - point[0]).powi(2)
+                    + (da[1] - point[1]).powi(2)
+                    + (da[2] - point[2]).powi(2);
+                let db = (db[0] - point[0]).powi(2)
+                    + (db[1] - point[1]).powi(2)
+                    + (db[2] - point[2]).powi(2);
+                da.total_cmp(&db)
+            })
+            .map(|(index, _)| index);
+        let base = usize::from(observed.base_page);
+        if let Some(position) = nearest {
+            let page = base + position;
+            if page < observed.page_roots.len() {
+                observed.page_roots.remove(page);
+                observed.page_tri_base.remove(page);
+                observed.page_tri_count.remove(page);
+                observed.page_resident.remove(page);
+                let key = active[position];
+                println!(
+                    "q2_destroy: removed page {:?} at hit {:?} (page index {page})",
+                    key, point
+                );
+                let material = PhysicalMaterial {
+                    albedo: [0.24, 0.20, 0.16],
+                    emission: 0.0,
+                    transmission: 0.0,
+                    ior: 1.5,
+                    metallic: 0.0,
+                    roughness: 0.85,
+                    absorption: [0.0; 3],
+                    density: 0.0,
+                    ..Default::default()
+                };
+                for offset in [
+                    [0.35, 0.0, 0.15],
+                    [-0.25, 0.2, 0.4],
+                    [0.1, -0.15, -0.35],
+                    [0.55, 0.35, 0.05],
+                ] {
+                    debris.push(Sphere {
+                        center: [
+                            point[0] + offset[0],
+                            point[1] + offset[1],
+                            point[2] + offset[2],
+                        ],
+                        radius: 0.22 + offset[1].abs() * 0.3,
+                        material,
+                        surface: None,
+                    });
+                }
+            }
+        }
+    }
     let lights: Vec<RoomLight> = parse_lights(&adapter.level.entities, 16)
         .into_iter()
         .map(|light| RoomLight {
@@ -125,7 +211,7 @@ fn main() -> Result<(), String> {
             gi_threshold: 0.004,
             ..RoomOptions::default()
         },
-        spheres: Vec::new(),
+        spheres: debris,
         capsules: Vec::new(),
         side_room: None,
         portal: None,

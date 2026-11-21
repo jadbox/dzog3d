@@ -656,8 +656,11 @@ beat the simpler implementation on a measured metric.
    residual on the Q2 GI grid; after 240 steps cell [36,7,36] has heat 0.963
    and fuel 0.041. The production room renderer shows 20027 observed triangles,
    259376 surfels, 28 pages and the **4** Q2 water charts; `out/337`.
-   Q2 dynamic destruction (removing observed geometry with debris) and the
-   source-art 2D parity remain open.
+   **V2.7 Q2 dynamic destruction (landed):** `Q2_DESTROY=1` removes the
+   nearest observed page from the page traversal (page **[-1,0,0]** at hit
+   **[-128,32,64]**, index 17) and adds **4** debris spheres; combined with
+   the residual fire and water charts, the production renderer is `out/338`.
+   The source-art 2D parity and CoW remain open.
    **Requires:** the `EventGroupoid` ledger, `ResidualStore` persistence, and
    `FieldView` multi-observer on the one complex; a 2D observed bundle
    (`rheo-breakout`/Pac-Man/Raptor) and a 3D Q2 BSP with live destruction, fire,

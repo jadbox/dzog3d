@@ -495,9 +495,11 @@ frame; `out/336` is the engine Q2 BSP frame and the proof card. The
 production `q2_render` path carries a heat/fuel residual on the Q2 GI grid:
 after 240 steps cell [36,7,36] is heat 0.963 / fuel 0.041, rendered with
 20027 observed triangles, 259376 surfels, 28 pages and 4 Q2 water charts
-(`out/337`). Source-art 2D pixel parity is blocked (the `.rheob` tooling lives
-in the sibling `implicatemodel` project), and Q2 dynamic destruction plus CoW
-remain open.
+(`out/337`). `Q2_DESTROY` removes the nearest observed page from the page
+traversal (page **[-1,0,0]** at hit **[-128,32,64]**, index 17) and adds four
+debris spheres; the production renderer is `out/338`. Source-art 2D pixel
+parity is blocked (the `.rheob` tooling lives in the sibling `implicatemodel`
+project), and CoW remains open.
 
 **One source buffer, two resolves.** The per-pixel key loop is bounded at 16
 sources; every further source in the one light buffer is read only by
