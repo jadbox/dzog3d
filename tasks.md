@@ -482,6 +482,13 @@ beat the simpler implementation on a measured metric.
 
 ## QA checkpoints — 2026-11-20 (v2 branch)
 
+- **final v2.4.5 gate (f68d0a0):** demo3d fixture parity **0** / base **0**
+  p95 9.04 ms, bot `prov mismatch 0`, thin-wall leak/cut gate true, corner
+  4-plane smear **0**, breakout 300 frames score 1 / 49 bricks p95 **8.45 ms**,
+  emitters 1080p p95 **10.73 ms** (2× **2.038**), tests **286 + 176 + 9**.
+  Product checkpoint `out/325_demo3d_v2_final.mp4`: living scene, 240 frames
+  1280×720, p95 **13.87 ms**, extinguished at 121, leave/return kept
+  **0.87268** vs **0.87247**, persisted; AV1 Main yuv420p + AAC, 10 s.
 - **coarse-fallback checkpoint (v2.4.5):** 48×36×48 sparse probe (1296
   bricks, 256 resident), receiver **0.33 → 0.55** LSB with the coarse moment,
   chromatic 4³ reduction, and sparse coarse fill. MP4
