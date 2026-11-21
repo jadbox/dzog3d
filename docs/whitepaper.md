@@ -507,7 +507,13 @@ relation; the folds are real silhouette sections. **The reference is measured
 without FXAA.** A photograph is sharp, and a post-AA pass removes the edges the
 fit is judging; the reference Oracle therefore renders the authored scene
 straight, while the interactive walk keeps its own FXAA. The two are different
-observers of the same support, not different scenes. **Relief is one support-wide gain.** `terrain_near_albedo.w`
+observers of the same support, not different scenes. **A traced metal
+reflection uses the same relief normal as the shading.** The sheen of a
+corrugated sheet is the reflection of the room and windows under the fine
+folds, not a material constant; with the geometric normal alone the folds
+never enter the reflection. The quality switch is explicit
+(`relief_reflections`), so the product can keep its measured p95 while the
+reference carries the full sheet. **Relief is one support-wide gain.** `terrain_near_albedo.w`
 is that gain; it must be written even when no terrain layer exists, otherwise
 every `MaterialForm` is invisible. It is a material relation, not a terrain
 child. No shader layout changed.

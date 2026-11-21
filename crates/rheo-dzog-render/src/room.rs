@@ -1425,6 +1425,10 @@ pub struct RoomOptions {
     /// the selected lights are the strongest shadow casters.
     pub shadow_light_budget: u32,
     pub metal_reflections: bool,
+    /// Perturb traced metal reflections by the material relief. Off by
+    /// default: the product path keeps its measured p95; the reference
+    /// enables it for the ceiling sheen.
+    pub relief_reflections: bool,
     pub volumetric: bool,
     /// Diffuse albedo for the GI energy cascade. `0` leaves the direct field.
     pub gi_albedo: f32,
@@ -1516,6 +1520,7 @@ impl Default for RoomOptions {
             structural_shadows: true,
             shadow_light_budget: 4,
             metal_reflections: true,
+            relief_reflections: false,
             volumetric: true,
             gi_albedo: 0.6,
             gi_threshold: 0.002,
@@ -11572,7 +11577,7 @@ impl RoomRenderer {
             [
                 if scene.options.gi_moment { 1.0 } else { 0.0 },
                 0.0,
-                0.0,
+                if scene.options.relief_reflections { 1.0 } else { 0.0 },
                 0.0,
             ],
         );

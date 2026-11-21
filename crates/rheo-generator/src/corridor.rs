@@ -297,7 +297,7 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
     } else {
         seed.surface_pitch
     };
-    let ceiling_skin = || steel([0.52, 0.51, 0.48], 0.25, 0.88, ceiling_sheet, 0.30);
+    let ceiling_skin = || steel([0.52, 0.51, 0.48], 0.20, 0.90, ceiling_sheet, 0.30);
     // The structural ribs are dark steel, not painted panel faces. Only the
     // lower lip is bright.
     let ceiling_rib = || section([0.095, 0.095, 0.105], 0.62, 0.20, MaterialForm::default());
@@ -1023,6 +1023,7 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
             caustics: false,
             volumetric: false,
             metal_reflections: true,
+            relief_reflections: true,
             surface_relief: true,
             pixel_lights: 4,
             exposure: seed.exposure,

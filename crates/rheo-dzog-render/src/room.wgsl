@@ -3874,6 +3874,40 @@ fn atmosphere(ro: vec3<f32>, rd: vec3<f32>, tmax: f32, steps: u32) -> Atmosphere
     return Atmosphere(color, exp(-extinction * distance));
 }
 
+/// The relief-perturbed normal for a boundary. The traced reflection must use
+/// the same normal as the shading, otherwise the fine sheet folds never enter
+/// the sheen.
+fn boundary_relief_normal(hit: Hit) -> vec3<f32> {
+    let base = hit.n;
+    let gain = camera.terrain_near_albedo.w;
+    if (gain <= 0.0
+        || camera.moment_params.z < 0.5
+        || hit.kind != 9u
+        || hit.synth >= 4096u)
+    {
+        return base;
+    }
+    let slot = material_slot(hit.synth);
+    if (slot >= 256u) {
+        return base;
+    }
+    let material = synth_materials[slot];
+    let kind = u32(material.base.w);
+    let form = material.form;
+    let relief = form.x > 0.5 || kind == 3u || kind == 4u;
+    if (!relief) {
+        return base;
+    }
+    let form_kind = u32(form.x + 0.5);
+    let world_form = form_kind == 5u || form_kind == 6u;
+    if (!world_form) {
+        return base;
+    }
+    let gradient = material_world_gradient(form, hit.p, base);
+    let tilt = gradient * inverseSqrt(dot(gradient, gradient) + 1.0);
+    return normalize(base - tilt * RELIEF_GAIN * gain * form.y);
+}
+
 /// One metal boundary law for every representation: a sphere section and an
 /// observed synthetic triangle read the same material record and the same
 /// reflection/fresnel relation.
@@ -3884,7 +3918,7 @@ fn metal_response(
     metallic: f32,
     roughness: f32,
 ) -> vec3<f32> {
-    let normal = hit.n;
+    let normal = boundary_relief_normal(hit);
     let reflected_dir = clifford_reflect(rd, normal);
     let reflect_origin = hit.p + normal * SURFACE_EPSILON;
     let reflected_hit = trace(reflect_origin, reflected_dir);

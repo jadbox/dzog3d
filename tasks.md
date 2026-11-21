@@ -461,7 +461,15 @@ checkpoints in `out/`.
    0.2362, ceiling 75.5, p5 0.086, floor 53.4; matte 0.016 → 110.9/49.4.
    Land 0.012. The target |dx| 76.8 remains: screen area/composition, not
    edge material.
-   **Current rows:** walkway **0.2362**, hf **17.6 / 111.5 / 53.4 / 75.5** at
+   **Relief-normal metal reflection (landed 2026-11-21).** `metal_response`
+   now perturbs the traced reflection with the same world-form relief as the
+   shading. Reference only: `RoomOptions.relief_reflections` defaults false;
+   the corridor enables it. Fixed pose: ceiling **75.5→78.7**, gray
+   **17.6→19.8** (target 19.1), red 111.5→111.0, total 0.2362→**0.2367**.
+   Sheet roughness 0.20/0.90. 0.15/0.95 gives ceiling 80.5 but total 0.2370;
+   rejected. Product p95 **15.47 ms** at 0.75 (gate 15.6); full internal
+   **22.80 ms** diagnostic. Tests 191 render + 45 algebra + 14 generator.
+   **Current rows:** walkway **0.2367**, hf **19.8 / 111.0 / 53.6 / 78.7** at
    the relief refit pose; product **15.32 ms** at 0.75; full internal
    **22.60 ms**. The ceiling remains open: target **111.3**, the 0.164 m fold
    gains 9.2 but the page projection merges 0.082 m.
