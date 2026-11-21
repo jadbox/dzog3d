@@ -390,7 +390,9 @@ beat the simpler implementation on a measured metric.
    **0.77 / 0.83 / 0.68** LSB (floors **0.24 / 0.24 / 0.96**), all gates
    true. Field-only 2× **2.006** (0 key + 200 field, gain 0.005); keyed p95
    **10.23 ms** (2× 1.826, key-diluted). Fixture 0/0, bot 0, corner 0,
-   breakout **7.86**, tests **286 + 178 + 9**.
+   breakout **7.86**, tests **286 + 178 + 9**. Checkpoint
+   `out/328_demo3d_f16_moment.mp4` (AV1 Main yuv420p + AAC, 6 s; chart
+   receiver +0.68, floor 0.96).
    **F4 — two-sided boundary:** side A/B boundary radiance in the field.
    **F4 falsified (open):** the `--two-sided` probe puts a red panel on one
    side of a slab and a blue panel on the other. The left receiver reads red
