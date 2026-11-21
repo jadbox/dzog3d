@@ -382,9 +382,12 @@ beat the simpler implementation on a measured metric.
    refresh. The sparse cascade now keeps the previous field and adds one
    Neumann term per frame (dense runs all passes per update); the full
    **256-brick** window is resident and the moment gain is the first-order 1.0.
-   Sparse computed Δ rises **0.01 → 0.33** (dense 0.67); the residual is the
-   sparse field's energy (**0.72 vs 1.20** red excess), not the moment path.
-   Emitters **11.07 ms**. F2 parity remains open.
+   At the production **24×10×30** dims (144 bricks ≤256) the dense/sparse
+   moment parity is **0.87 / 0.79 LSB** receiver (floor **0.20 / 0.24**, both
+   gates true). The earlier 0.33/0.67 was the probe's 48×36×48 grid: 1296
+   bricks, the receiver ranked **476**, and all eight trilinear taps fell to
+   the neutral coarse fallback. The chart moment remains open (uniform
+   `gi_albedo`). Emitters **11.39 ms**. Checkpoint `out/321`.
    **Sparse atlas + pass bound (landed):** the sparse active buffer wrote batch
    entries at their table index while the shaders read compact `wg.x`; the
    cascade also wrote `wg.x+1` instead of the entry slot. Correcting both

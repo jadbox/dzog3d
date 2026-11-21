@@ -3174,7 +3174,9 @@ fn run_moment() -> Result<(), String> {
     let (width, height) = (1280u32, 720u32);
     let room_min = [-2.0, 0.0, -2.0];
     let room_max = [2.0, 3.0, 2.0];
-    let wall_dims = [48usize, 36, 48];
+    // Production dims: 6x3x8 = 144 bricks, fully inside the 256-brick
+    // resident window, so the sparse field has no neutral coarse fallback.
+    let wall_dims = [24usize, 10, 30];
     let position: [f32; 3] = [-0.7, 1.3, 0.9];
     let target: [f32; 3] = [0.0, 0.9, 0.0];
     let delta = [

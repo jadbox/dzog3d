@@ -321,9 +321,12 @@ only; the sparse/chart moment and the 2× ratio remain.
 previous-field sample, discarding the Neumann history each 16-frame refresh.
 The sparse path now preserves the previous field and adds one Neumann term per
 frame (the dense path runs all passes in one update), with the full 256-brick
-window resident and a 1.0 first-order moment gain. The sparse moment rises
-0.01 → 0.33 (dense 0.67); the residual is the sparse field's energy (0.72 vs
-1.20 red excess), not the moment path. F2 parity remains open.
+window resident and a 1.0 first-order moment gain. At production dims
+(24×10×30, 144 bricks) the dense/sparse moment parity is **0.87 / 0.79 LSB**
+receiver with floor **0.20 / 0.24**. The earlier 0.33/0.67 was the probe's
+48×36×48 grid (1296 bricks; the receiver ranked 476 and all eight taps fell to
+the neutral coarse fallback). The chart moment remains open (uniform
+`gi_albedo`).
 
 **Chart-cascade moment.** The local `FieldChart` cascade now writes a
 chart-atlas moment channel with the same chromatic direction/magnitude; the
