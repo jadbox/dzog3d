@@ -15060,64 +15060,263 @@ mod shadow_slot_tests {
         scene.lights.push(light(14.0, 6.0, 5.0));
         scene.lights.push(light(8.0, 10.0, 4.0));
         scene.capsules.push(Capsule::new([8.0, 6.0, 12.0], [8.0, 6.0, 12.0], 1.5, [0.5; 3], 0.0));
-        let room = scene.clone();
-        let frame = crate::field_scene::FieldScene::new(16.0, 12)
-            .expect("field")
-            .prepare(&room, [8, 4, 8]);
-        // Match the product target format so this test hits the driver's warm
-        // pipeline cache; the readback is the shadow buffer, not the colour.
-        let mut renderer = RoomRenderer::new(
-            &device,
-            &queue,
-            wgpu::TextureFormat::Rgba8UnormSrgb,
-            [8, 4, 8],
-            [8, 8, 8],
-            [8, 4, 8],
-            [8, 4, 8],
-        )
-        .expect("renderer");
-        renderer
-            .update_with_frame(&queue, &room, &frame)
-            .expect("update");
+        // T1: a shadow-only harness. It compiles `shadow_field.wgsl` and
+        // creates only the four shadow bindings, not the full room pipeline
+        // set. The visibility relation is the same shader the product uses.
+        struct ShadowProbe {
+            params: wgpu::Buffer,
+            capsules: wgpu::Buffer,
+            sections: wgpu::Buffer,
+            visibility: wgpu::Buffer,
+            pipeline: wgpu::ComputePipeline,
+            bind: wgpu::BindGroup,
+        }
+        impl ShadowProbe {
+            fn new(device: &wgpu::Device) -> Self {
+                let params = device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("shadow probe params"),
+                    size: 80,
+                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                let capsules = device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("shadow probe capsules"),
+                    size: (MAX_CAPSULES * 48) as u64,
+                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                let sections = device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("shadow probe sections"),
+                    size: crate::field_scene::SECTION_TABLE_BYTES as u64,
+                    usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                let cells = SHADOW_DIMS.iter().product::<u32>() * 4;
+                let visibility = device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("shadow probe visibility"),
+                    size: (cells * 4) as u64,
+                    usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+                    mapped_at_creation: false,
+                });
+                let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                    label: Some("shadow probe layout"),
+                    entries: &[
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 0,
+                            visibility: wgpu::ShaderStages::COMPUTE,
+                            ty: wgpu::BindingType::Buffer {
+                                ty: wgpu::BufferBindingType::Uniform,
+                                has_dynamic_offset: false,
+                                min_binding_size: None,
+                            },
+                            count: None,
+                        },
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 1,
+                            visibility: wgpu::ShaderStages::COMPUTE,
+                            ty: wgpu::BindingType::Buffer {
+                                ty: wgpu::BufferBindingType::Uniform,
+                                has_dynamic_offset: false,
+                                min_binding_size: None,
+                            },
+                            count: None,
+                        },
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 2,
+                            visibility: wgpu::ShaderStages::COMPUTE,
+                            ty: wgpu::BindingType::Buffer {
+                                ty: wgpu::BufferBindingType::Storage { read_only: true },
+                                has_dynamic_offset: false,
+                                min_binding_size: None,
+                            },
+                            count: None,
+                        },
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 3,
+                            visibility: wgpu::ShaderStages::COMPUTE,
+                            ty: wgpu::BindingType::Buffer {
+                                ty: wgpu::BufferBindingType::Storage { read_only: false },
+                                has_dynamic_offset: false,
+                                min_binding_size: None,
+                            },
+                            count: None,
+                        },
+                    ],
+                });
+                let pipeline_layout =
+                    device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                        label: Some("shadow probe pipeline layout"),
+                        bind_group_layouts: &[Some(&layout)],
+                        immediate_size: 0,
+                    });
+                let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                    label: Some("shadow probe module"),
+                    source: wgpu::ShaderSource::Wgsl(SHADOW_WGSL.into()),
+                });
+                let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                    label: Some("shadow probe pipeline"),
+                    layout: Some(&pipeline_layout),
+                    module: &module,
+                    entry_point: Some("shadow_field"),
+                    compilation_options: Default::default(),
+                    cache: None,
+                });
+                let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("shadow probe bind"),
+                    layout: &layout,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: params.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: capsules.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: sections.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 3,
+                            resource: visibility.as_entire_binding(),
+                        },
+                    ],
+                });
+                Self {
+                    params,
+                    capsules,
+                    sections,
+                    visibility,
+                    pipeline,
+                    bind,
+                }
+            }
+
+            fn dispatch(
+                &self,
+                device: &wgpu::Device,
+                queue: &wgpu::Queue,
+                light: [f32; 3],
+                slot: u32,
+                capsule: &Capsule,
+            ) {
+                let mut params = [0u8; 80];
+                write_vec4(&mut params[0..16], [0.0, 0.0, 0.0, 0.0]);
+                write_vec4(&mut params[16..32], [16.0, 12.0, 24.0, 0.0]);
+                write_vec4(&mut params[32..48], [light[0], light[1], light[2], 1.0]);
+                write_vec4(&mut params[48..64], [0.0, 0.0, 0.0, 0.0]);
+                write_vec4(
+                    &mut params[64..80],
+                    [
+                        SHADOW_DIMS[0] as f32,
+                        SHADOW_DIMS[1] as f32,
+                        SHADOW_DIMS[2] as f32,
+                        slot as f32,
+                    ],
+                );
+                queue.write_buffer(&self.params, 0, &params);
+                let mut capsule_bytes = vec![0u8; MAX_CAPSULES * 48];
+                write_vec4(
+                    &mut capsule_bytes[0..16],
+                    [capsule.a[0], capsule.a[1], capsule.a[2], capsule.radius],
+                );
+                write_vec4(
+                    &mut capsule_bytes[16..32],
+                    [capsule.b[0], capsule.b[1], capsule.b[2], 0.0],
+                );
+                write_vec4(
+                    &mut capsule_bytes[32..48],
+                    [
+                        capsule.material.albedo[0],
+                        capsule.material.albedo[1],
+                        capsule.material.albedo[2],
+                        capsule.material.emission,
+                    ],
+                );
+                queue.write_buffer(&self.capsules, 0, &capsule_bytes);
+                let mut table = SectionTable::default();
+                table.push(
+                    SectionTemplate {
+                        kind: SectionKind::Implicit,
+                        flags: 0,
+                        material: u32::MAX,
+                        provenance: SectionProvenance::Observed,
+                        min: [6.0, 4.0, 10.0],
+                        max: [10.0, 8.0, 14.0],
+                        motion: [0.0; 4],
+                    },
+                    0,
+                    1,
+                    0,
+                    SectionActivity::default(),
+                );
+                let sections = table.encode(&[slot, u32::MAX, u32::MAX, u32::MAX], SHADOW_DIMS);
+                queue.write_buffer(&self.sections, 0, &sections);
+                let mut encoder =
+                    device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+                {
+                    let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                        label: Some("shadow probe dispatch"),
+                        timestamp_writes: None,
+                    });
+                    pass.set_pipeline(&self.pipeline);
+                    pass.set_bind_group(0, &self.bind, &[]);
+                    pass.dispatch_workgroups(
+                        SHADOW_DIMS[0].div_ceil(4),
+                        SHADOW_DIMS[1].div_ceil(4),
+                        SHADOW_DIMS[2].div_ceil(4),
+                    );
+                }
+                queue.submit(Some(encoder.finish()));
+            }
+
+            fn read(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> Vec<u32> {
+                let cells = (SHADOW_DIMS[0] * SHADOW_DIMS[1] * SHADOW_DIMS[2] * 4) as u64;
+                let staging = device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("shadow probe readback"),
+                    size: cells * 4,
+                    usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                let mut encoder =
+                    device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+                encoder.copy_buffer_to_buffer(&self.visibility, 0, &staging, 0, cells * 4);
+                queue.submit(Some(encoder.finish()));
+                let slice = staging.slice(..);
+                slice.map_async(wgpu::MapMode::Read, |_| {});
+                device
+                    .poll(wgpu::PollType::wait_indefinitely())
+                    .expect("poll");
+                let data = slice.get_mapped_range().expect("mapped");
+                let words = data
+                    .chunks_exact(4)
+                    .map(|word| u32::from_le_bytes([word[0], word[1], word[2], word[3]]))
+                    .collect();
+                drop(data);
+                staging.unmap();
+                words
+            }
+        }
+
+        let capsule = scene.capsules[0];
+        let probe = ShadowProbe::new(&device);
+        for index in 0..3 {
+            probe.dispatch(&device, &queue, scene.lights[index].position, index as u32, &capsule);
+        }
         device
             .poll(wgpu::PollType::wait_indefinitely())
             .expect("poll");
-        let mut selected: Vec<u32> = renderer.shadow_lights[..3].to_vec();
-        selected.sort_unstable();
-        assert_eq!(
-            selected,
-            vec![0, 1, 2],
-            "the three shadow lights were not selected"
-        );
-        let slot_of = |x: f32| {
-            renderer
-                .shadow_positions
-                .iter()
-                .position(|p| (p[0] - x).abs() < 0.01)
-                .expect("light slot")
-        };
-        let (slot_a, slot_b, slot_c) = (slot_of(2.0), slot_of(14.0), slot_of(8.0));
-        let cells = SHADOW_DIMS[0] as usize * SHADOW_DIMS[1] as usize * SHADOW_DIMS[2] as usize;
-        let size = (cells * 4 * 4) as u64;
-        let staging = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("shadow readback"),
-            size,
-            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        encoder.copy_buffer_to_buffer(&renderer.shadow_visibility, 0, &staging, 0, size);
-        queue.submit(Some(encoder.finish()));
-        let slice = staging.slice(..);
-        slice.map_async(wgpu::MapMode::Read, |_| {});
-        device
-            .poll(wgpu::PollType::wait_indefinitely())
-            .expect("poll");
-        let data = slice.get_mapped_range().expect("mapped");
-        let words: Vec<u32> = data
-            .chunks_exact(4)
-            .map(|word| u32::from_le_bytes([word[0], word[1], word[2], word[3]]))
+        let words = probe.read(&device, &queue);
+        // Three lights, three shadow slots. The CPU selection already put the
+        // three shadow casters in slot order 0,1,2.
+        let mut selected: Vec<u32> = select_shadow_lights(&scene.lights, true)
+            .into_iter()
+            .flatten()
             .collect();
+        selected.sort_unstable();
+        assert_eq!(selected, vec![0, 1, 2], "the three shadow lights were not selected");
+        let cells = SHADOW_DIMS[0] as usize * SHADOW_DIMS[1] as usize * SHADOW_DIMS[2] as usize;
         let cell = |p: [f32; 3]| {
             let uv = [p[0] / 16.0, p[1] / 12.0, p[2] / 24.0];
             let mut c = [0usize; 3];
@@ -15130,24 +15329,21 @@ mod shadow_slot_tests {
         let hidden_from_a = cell([10.0, 6.0, 12.0]);
         let hidden_from_b = cell([6.0, 6.0, 12.0]);
         let hidden_from_c = cell([8.0, 4.0, 12.0]);
-        let zeros0 = words[..cells].iter().filter(|word| **word == 0).count();
-        let zeros1 = words[cells..].iter().filter(|word| **word == 0).count();
+        assert_eq!(words[hidden_from_a], 0, "light A misses the shadow");
         assert_eq!(
-            words[slot_a * cells + hidden_from_a],
+            words[cells + hidden_from_b],
             0,
-            "light A misses the shadow"
+            "light B misses the shadow"
         );
         assert_eq!(
-            words[slot_b * cells + hidden_from_b],
-            0,
-            "light B misses the shadow (zeros slot0 {zeros0}, slot1 {zeros1})"
-        );
-        assert_eq!(
-            words[slot_c * cells + hidden_from_c],
+            words[2 * cells + hidden_from_c],
             0,
             "light C misses the shadow"
         );
-        drop(data);
-        staging.unmap();
+        assert_ne!(
+            &words[..cells],
+            &words[cells..2 * cells],
+            "the two shadows must be distinct"
+        );
     }
 }

@@ -220,6 +220,8 @@ fn main() -> Result<(), String> {
         roughness: 0.0,
         two_sided: false,
         back_albedo: [0.0; 3],
+        form: [0.0; 4],
+        dispersion: 0.0,
     });
     frame.field.set_materials(materials);
     // Patch the synth index into the dynamic triangles.
