@@ -852,7 +852,7 @@ beat the simpler implementation on a measured metric.
    compile). The cap applies to the warm gate; the cold JIT is a build cost.
    **QA (2026-11-21, ceiling):** fixture **8.58/8.60 ms**, base **0 px**, parity
    **0 px**, leave/return **0/0**; breakout **7.34 ms**, 1/49; tests **293 +
-   189** (188... render suite **388 s** cold; warm **1.91 s**). Checkpoint
+   189** (render suite **388 s** cold; warm **1.91 s**). Checkpoint
    `out/352`.
    **QA (2026-11-21, mortar):** fixture **8.32/8.40 ms**, base **0 px**, parity
    **0 px**, leave/return **0/0** control; breakout **6.86 ms**, 1/49; tests
