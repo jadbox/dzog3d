@@ -444,9 +444,11 @@ section at y=1.70 catches the glass focus; the chart bakes 74/4096 texels with
 peak **[1.095, 19.672, 5.049]**, and the glass probe's caustic A/B is **819 px**
 (695 ≥16 LSB). The old floor receiver was 6.3 m past the focus and sub-LSB; the
 table is now the certified receiver, and the fixture is re-certified for the
-section (stream **98753**). The `lens_radius` chart type remains; the next slice
-is the forward-splat glass/water/prism gate, then the chart-type collapse. The
-water chart shares the same receiver selection and plane rule.
+section (stream **98753**). The glass forward-splat reference (512² rays from
+the light aperture through the sphere onto the receiver plane) matches the
+chart's support centroid within **2.5 texels**; the water forward reference
+remains green. Prism dispersion and the `lens_radius` chart-type collapse
+remain. The water chart shares the same receiver selection and plane rule.
 
 **One source buffer, two resolves.** The per-pixel key loop is bounded at 16
 sources; every further source in the one light buffer is read only by

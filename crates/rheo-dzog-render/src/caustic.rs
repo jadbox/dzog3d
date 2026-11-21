@@ -697,6 +697,131 @@ impl RefractiveChart {
         }
         bins
     }
+
+    /// The glass chart's forward-splat reference: rays from the finite light
+    /// aperture through the sphere onto the receiver plane. It is the physical
+    /// path the backward bake approximates; only tests call it.
+    pub fn lens_reference(&self, samples: usize) -> Vec<f32> {
+        let mut bins = vec![0.0f32; CAUSTIC_DIMS[0] * CAUSTIC_DIMS[1]];
+        let sx = (self.max[0] - self.min[0]).max(1.0);
+        let sz = (self.max[2] - self.min[2]).max(1.0);
+        let center = self.lens_center;
+        let radius = self.lens_radius.max(1.0e-4);
+        let ior = self.lens_ior.max(1.0);
+        let light = self.lens_light;
+        let light_radius = self.lens_light_radius.max(1.0e-4);
+        let axis = normalize([
+            center[0] - light[0],
+            center[1] - light[1],
+            center[2] - light[2],
+        ]);
+        let helper = if axis[1].abs() < 0.9 {
+            [0.0, 1.0, 0.0]
+        } else {
+            [1.0, 0.0, 0.0]
+        };
+        let right = normalize(cross(axis, helper));
+        let up = cross(right, axis);
+        let n = (samples as f32).sqrt().ceil() as usize;
+        for j in 0..n {
+            for i in 0..n {
+                let u = (i as f32 + 0.5) / n as f32 * 2.0 - 1.0;
+                let v = (j as f32 + 0.5) / n as f32 * 2.0 - 1.0;
+                if u * u + v * v > 1.0 {
+                    continue;
+                }
+                let origin = [
+                    light[0] + (right[0] * u + up[0] * v) * light_radius,
+                    light[1] + (right[1] * u + up[1] * v) * light_radius,
+                    light[2] + (right[2] * u + up[2] * v) * light_radius,
+                ];
+                let dir = normalize([
+                    center[0] - origin[0],
+                    center[1] - origin[1],
+                    center[2] - origin[2],
+                ]);
+                let oc = [
+                    origin[0] - center[0],
+                    origin[1] - center[1],
+                    origin[2] - center[2],
+                ];
+                let b = dot(oc, dir);
+                let c = dot(oc, oc) - radius * radius;
+                let disc = b * b - c;
+                if disc <= 0.0 {
+                    continue;
+                }
+                let entry = -b - disc.sqrt();
+                if entry <= 0.0 {
+                    continue;
+                }
+                let pe = [
+                    origin[0] + dir[0] * entry,
+                    origin[1] + dir[1] * entry,
+                    origin[2] + dir[2] * entry,
+                ];
+                let ne = normalize([pe[0] - center[0], pe[1] - center[1], pe[2] - center[2]]);
+                let inside = refract(dir, ne, 1.0 / ior);
+                let oc2 = [pe[0] - center[0], pe[1] - center[1], pe[2] - center[2]];
+                let b2 = dot(oc2, inside);
+                let c2 = dot(oc2, oc2) - radius * radius;
+                let disc2 = b2 * b2 - c2;
+                if disc2 <= 0.0 {
+                    continue;
+                }
+                let exit = -b2 + disc2.sqrt();
+                if exit <= 0.0 {
+                    continue;
+                }
+                let px = [
+                    pe[0] + inside[0] * exit,
+                    pe[1] + inside[1] * exit,
+                    pe[2] + inside[2] * exit,
+                ];
+                let nx = normalize([px[0] - center[0], px[1] - center[1], px[2] - center[2]]);
+                let outside = refract(inside, nx, ior);
+                if outside[1].abs() <= 1.0e-6 {
+                    continue;
+                }
+                let t = (self.receiver_y - px[1]) / outside[1];
+                if t <= 0.0 {
+                    continue;
+                }
+                let landing = [px[0] + outside[0] * t, self.receiver_y, px[2] + outside[2] * t];
+                if landing[0] < self.min[0]
+                    || landing[0] > self.max[0]
+                    || landing[2] < self.min[2]
+                    || landing[2] > self.max[2]
+                {
+                    continue;
+                }
+                let u_bin = ((landing[0] - self.min[0]) / sx * (CAUSTIC_DIMS[0] - 1) as f32)
+                    .clamp(0.0, (CAUSTIC_DIMS[0] - 1) as f32);
+                let v_bin = ((landing[2] - self.min[2]) / sz * (CAUSTIC_DIMS[1] - 1) as f32)
+                    .clamp(0.0, (CAUSTIC_DIMS[1] - 1) as f32);
+                let index = v_bin.round() as usize * CAUSTIC_DIMS[0] + u_bin.round() as usize;
+                bins[index] += 1.0;
+            }
+        }
+        let sum: f32 = bins.iter().sum();
+        let norm = if sum > 0.0 {
+            bins.len() as f32 / sum
+        } else {
+            0.0
+        };
+        for value in &mut bins {
+            *value *= norm;
+        }
+        bins
+    }
+}
+
+fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
 }
 
 fn refract(incident: [f32; 3], normal: [f32; 3], eta: f32) -> [f32; 3] {
@@ -969,10 +1094,9 @@ mod tests {
         );
     }
 
-    #[test]
-    fn lens_caustic_footprint_is_inside_its_chart() {
-        let chart = RefractiveChart::from_lens(
-            1.70,
+    fn lens_chart(receiver_y: f32) -> RefractiveChart {
+        RefractiveChart::from_lens(
+            receiver_y,
             [1.0, 2.3, 17.4],
             0.7,
             1.42,
@@ -982,7 +1106,30 @@ mod tests {
             0.40,
             [1.0, 0.85, 0.65],
             24.0,
-        );
+        )
+    }
+
+    fn support_centroid(bins: &[f32], threshold: f32) -> Option<(f32, f32)> {
+        let peak = bins.iter().copied().fold(0.0f32, f32::max);
+        if peak <= 0.0 {
+            return None;
+        }
+        let mut sx = 0.0;
+        let mut sz = 0.0;
+        let mut count = 0.0;
+        for (index, value) in bins.iter().enumerate() {
+            if *value >= peak * threshold {
+                sx += (index % CAUSTIC_DIMS[0]) as f32;
+                sz += (index / CAUSTIC_DIMS[0]) as f32;
+                count += 1.0;
+            }
+        }
+        (count > 0.0).then_some((sx / count, sz / count))
+    }
+
+    #[test]
+    fn lens_caustic_footprint_is_inside_its_chart() {
+        let chart = lens_chart(1.70);
         let mut lit = 0usize;
         let mut centroid = [0.0f64; 2];
         let mut total = 0.0f64;
@@ -1023,6 +1170,33 @@ mod tests {
             (0.1..0.9).contains(&(centroid[1] / CAUSTIC_DIMS[1] as f64)),
             "caustic centroid z {} is not in the chart",
             centroid[1]
+        );
+    }
+
+    #[test]
+    fn lens_caustic_matches_the_forward_splat() {
+        let chart = lens_chart(1.70);
+        let reference = chart.lens_reference(512 * 512);
+        let lit = reference.iter().filter(|value| **value > 0.0).count();
+        assert!(lit > 10, "forward splat lit {lit} bins");
+        let radiance: Vec<f32> = chart
+            .caustic
+            .iter()
+            .map(|value| value[0] + value[1] + value[2])
+            .collect();
+        let chart_centre = support_centroid(&radiance, 0.01).expect("chart support");
+        let reference_centre = support_centroid(&reference, 0.0).expect("reference support");
+        assert!(
+            (chart_centre.0 - reference_centre.0).abs() < 2.5,
+            "x centroid chart {:?} reference {:?}",
+            chart_centre,
+            reference_centre
+        );
+        assert!(
+            (chart_centre.1 - reference_centre.1).abs() < 2.5,
+            "z centroid chart {:?} reference {:?}",
+            chart_centre,
+            reference_centre
         );
     }
 

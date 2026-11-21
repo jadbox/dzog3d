@@ -554,14 +554,17 @@ beat the simpler implementation on a measured metric.
    rejects `|p.y - receiver_y| > 0.08`, so the table is a receiver surface,
    not a volume and not its own leg. The glass probe A/B is **819 px** (695
    ≥16 LSB); the product image shows the green focus on the table.
+   **V2.5 forward splat (landed):** the glass chart's support centroid matches
+   an independent 512² light-aperture -> sphere -> receiver trace within **2.5
+   texels**; the water forward reference remains green.
    QA: fixture re-certified for the table section, stream **98753**, base 0,
    parity 0, p95 7.94/6.68; water close A/B **17.44**, caustic **191951** px,
    form 200381, normal 197988 (the plane check correctly restricts the water
    caustic to the pool floor); emitters 10.01 (2× 1.831), breakout 7.50,
-   corner 0 smear, bot mismatch 0, tests **292+182+9**. Checkpoint `out/330`
+   corner 0 smear, bot mismatch 0, tests **292+183+9**. Checkpoint `out/330`
    (glass focus table); `out/329` remains the water chart selection. The
-   `lens_radius` chart type remains; the next slice is the forward-splat
-   glass/water/prism gate, then the chart-type collapse.
+   `lens_radius` chart type and prism dispersion remain; the next slice is the
+   prism forward gate, then the chart-type collapse.
    **Requires:** only after V2.4.5's one radiance element and product-path
    moment (F1/F2) and the f16/two-sided slice (F3/F4); Clifford reflection
    sandwich, Snell versor, curvature
