@@ -173,8 +173,14 @@ checkpoints in `out/`.
    **0.035→0.060 m** and make it bright metal (`[0.46,0.46,0.48]`, metallic
    0.85). Fixed-pose hf: gray **13.6→15.4**, red+cage **61.7→66.1**,
    floor **36.3→34.1**, ceiling **36.2→35.6**; fit **0.2445→0.2444**.
-   Red and gray improve; the floor/ceiling trade is small but real. Ceiling
-   geometry remains the next surface task.
+   Red and gray improve; the floor/ceiling trade is small but real.
+   **Thick measured-pitch ceiling rib (landed):** keep pitch 0.55 m; rib depth
+   **0.12→0.20 m**, width **0.42·pitch** (0.16–0.26 m), plus a thin bright
+   lower lip. The fit selects 0.24 m depth. Fixed-pose hf: ceiling
+   **35.6→42.6**, red+cage **66.1→69.4**, floor **34.1→36.4**, gray
+   **15.4→13.6**; fit **0.2444→0.2390**. The ceiling is still far from
+   111.3; the geometry is thicker and the lip is a real silhouette edge, not
+   just brightness. A deeper 0.40 m cap did not move the fitted optimum.
 
 4. **Test budget — cold render suite vs the 5-minute gate — MET (2026-11-21).**
    **T1 landed:** `shadow_slot_tests` now uses a shadow-only `ShadowProbe`

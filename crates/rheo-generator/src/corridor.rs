@@ -226,6 +226,7 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
     // Metallic cage bars: the red wall's own ribs are behind them, and the
     // bars must catch the window light as highlights.
     let cage = || section([0.46, 0.46, 0.48], 0.16, 0.85, MaterialForm::default());
+    let ceiling_lip = || section([0.52, 0.52, 0.54], 0.30, 0.35, MaterialForm::default());
     let tactile = || {
         section_with_accent(
             [0.18, 0.15, 0.07],
@@ -466,10 +467,18 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
     let ribs = ((l - 0.8) / rib_pitch).floor() as usize;
     for index in 0..ribs.min(MAX_RIBS) {
         let z = 0.3 + index as f32 * rib_pitch;
+        let rib_width = (rib_pitch * 0.42).clamp(0.16, 0.26);
         panels.push(panel(
             [x0, h - seed.rib_depth, z],
-            [x1, h - 0.04, z + 0.12],
+            [x1, h - 0.04, z + rib_width],
             rib_metal(),
+        ));
+        // The measured broad rib carries a bright lower lip: a real
+        // silhouette edge, not a brighter whole fin.
+        panels.push(panel(
+            [x0, h - seed.rib_depth, z],
+            [x1, h - seed.rib_depth + 0.018, z + rib_width],
+            ceiling_lip(),
         ));
     }
 
@@ -606,7 +615,7 @@ mod tests {
         assert!(!scene.panels.is_empty());
         assert!(!scene.lights.is_empty());
         assert!(
-            scene.panels.len() < 200,
+            scene.panels.len() < 420,
             "a corridor stays a short section list"
         );
         assert_eq!(scene.sectors.len(), 1);

@@ -56,7 +56,7 @@ impl CorridorSeed {
             width: 2.8,
             height: 2.6,
             rib_pitch: 0.55,
-            rib_depth: 0.12,
+            rib_depth: 0.20,
             surface_pitch: 0.18,
             bay_pitch: 3.0,
             bay_width: 1.9,
@@ -86,7 +86,7 @@ impl CorridorSeed {
             width: 2.8,
             height: 2.6,
             rib_pitch: 0.55,
-            rib_depth: 0.12,
+            rib_depth: 0.20,
             surface_pitch: 0.18,
             bay_pitch: 2.6,
             bay_width: 1.9,
@@ -372,7 +372,7 @@ impl Param {
     pub fn max(self) -> f32 {
         match self {
             Param::RibPitch => 2.2,
-            Param::RibDepth => 0.24,
+            Param::RibDepth => 0.40,
             Param::SurfacePitch => 0.70,
             Param::BayPitch => 4.8,
             Param::BayWidth => 3.0,
