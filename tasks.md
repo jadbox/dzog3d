@@ -381,15 +381,17 @@ beat the simpler implementation on a measured metric.
    magnitude (the one element, F1/F4); the 8-bit field is the measured
    product.
    **F4 — two-sided boundary:** side A/B boundary radiance in the field.
-   **F4 falsified (open, corrected):** the `--two-sided` probe puts a red
-   panel on one side of a slab and a blue panel on the other. The left
-   receiver reads red **0.40** / blue **-0.20**; the right reads blue **0.50**
-   / red **0.50**. The right red is the red panel's own external +x face: a
-   `Panel` carries one albedo for every face, so the authored slab cannot
-   express red on one side and blue on the other. A back-to-back 0.06 m
-   variant is sub-cell (left blue 0.70, right 0.00) and inconclusive. F4 needs
-   per-face material/boundary identity; the one-albedo panel is the blocking
-   assumption, not a gain or a step-limit.
+   **F4 falsified (open):** the `--two-sided` probe puts a red panel on one
+   side of a slab and a blue panel on the other. The left receiver reads red
+   **0.40** / blue **-0.20**; the right reads blue **0.50** / red **0.50**.
+   The right red is the red panel's own external +x face: a box `Panel`
+   exposes both outer faces with the same front albedo. `MaterialSection`
+   already carries `back_albedo` and `two_sided` (room.rs:2391, level.rs:132),
+   but a box has no single front/back sheet, and `build_gi_albedo` uses one
+   color for both normal signs. The missing F4 form is a one-sided sheet
+   boundary (front red, back blue) plus the anti-normal albedo choice in the
+   observed rasterizer; it is not a gain or a step-limit. A back-to-back
+   0.06 m box variant is sub-cell and inconclusive.
    **F5 — hierarchy:** resident `build_mip` mips and coarse plane sets.
    **F6 — V2.1 optics/scatter/portal unification** before V2.5.
    **Gate:** dense/sparse/chart moment parity (receiver Δ >0.5 LSB, floor ≤1),

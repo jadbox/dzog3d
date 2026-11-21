@@ -328,15 +328,15 @@ receiver with floor **0.20 / 0.24**. The earlier 0.33/0.67 was the probe's
 neutral analytic coarse. That grid now recovers **0.55** through the coarse
 fallback below.
 
-**Two-sided boundary (falsified, corrected).** The red/blue slab probe has a
-white receiver on each side. The left observer reads red 0.40 / blue -0.20; the
-right reads blue 0.50 / red 0.50. The right red is the red panel's own external
-+x face: a `Panel` carries one albedo for every face, so the authored slab
-cannot express red on one side and blue on the other. A back-to-back 0.06 m
-variant is sub-cell (left blue 0.70, right 0.00) and inconclusive. The one
-element cannot keep two sides independent until the material carries per-face
-boundary identity; that, not a gain, is the missing law. The probe is opt-in
-and records the failing gate.
+**Two-sided boundary (falsified).** The red/blue slab probe has a white
+receiver on each side. The left observer reads red 0.40 / blue -0.20; the right
+reads blue 0.50 / red 0.50. The right red is the red panel's own external +x
+face: a box `Panel` exposes both outer faces with the same front albedo.
+`MaterialSection` already carries `back_albedo` and `two_sided`, but a box has
+no single front/back sheet, and `build_gi_albedo` uses one color for both
+normal signs. The missing form is a one-sided sheet boundary (front red, back
+blue) plus the anti-normal albedo choice in the observed rasterizer. The probe
+is opt-in and records the failing gate.
 
 **Coarse fallback.** A non-resident sparse brick used to lose both its moment
 and its chromatic radiance: `gi_moment_cell` returned neutral and the coarse
