@@ -270,6 +270,15 @@ checkpoints in `out/`.
    unconditionally in `fs_deferred`, measured **half-on p95 27.25 ms** and
    **half-off 30.70 ms** vs **22.11 ms** baseline. The unconditional sample and
    the extra pass cost more than the exact ray; reverted.
+   **Half-res shadow verdict (2026-11-21, motto check):** a second
+   resolution stratum (half G-buffer + half-deferred pipeline) violates
+   *form, not magnitude* and *composition by relation*: it splits the
+   geometry/light dual faces by resolution and adds a half/full pipeline
+   branch. Reverted. The motto-aligned performance path is **fractional
+   aperture on the one support** — direct shadows and GI read the same
+   `Aperture(f32)` from section activity; a 50% cell transmits 0.5 in both.
+   Product gate stays **15.39 ms** at 0.75; full internal **22.11 ms** is a
+   diagnostic until that path lands.
    **Half-res deferred seam (2026-11-21):** `resolve_shader_source` exposes
    `fs_deferred`, which is `primary_ray(frag)` + `shade_hit`; `primary_ray`
    reads the full G-buffer at `frag.xy`. A half-res `fs_half_shadow` can reuse
