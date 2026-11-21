@@ -1119,7 +1119,9 @@ fn brick_color(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     let lower = 1.0 - smoothstep(0.2, 2.2, p.y);
     brick = brick * (1.0 - 0.16 * lower);
     let mortar_tone = mix(brick * 0.66, brick * 0.30, deep);
-    let color = mix(brick, mortar_tone, joint);
+    var color = mix(brick, mortar_tone, joint);
+    let chip = brick_chip(p, n);
+    color = mix(color, color * 0.48, clamp(chip * 1.2, 0.0, 1.0));
     // One brick per pixel or less carries no resolvable pattern. Sample the
     // area mean instead of aliasing the hash; the pattern fades with distance
     // and grazing angle, the material does not change.
@@ -3146,6 +3148,29 @@ fn observed_glass(hit: Hit, dir: vec3<f32>) -> GlassResult {
 /// The room surface's own relief relation: stone grout, brick mortar, ceiling
 /// beam. It is a height in [0, 1] derived from the same coordinates as the
 /// albedo pattern, so there is no second texture and no tessellation pass.
+/// A seeded edge chip on a brick: a shallow pit along the face border for a
+/// subset of the cells. One key, so colour and height agree.
+fn brick_chip(p: vec3<f32>, n: vec3<f32>) -> f32 {
+    var uv = vec2<f32>(p.x, p.y);
+    if (abs(n.x) > 0.5) {
+        uv = vec2<f32>(p.z, p.y);
+    }
+    let row = floor(uv.y / 0.22);
+    let offset = fract(row * 0.5);
+    let bu = uv.x / 0.44 + offset;
+    let bv = uv.y / 0.22;
+    let cell = vec2<f32>(floor(bu), floor(bv));
+    if (hash21(cell + vec2<f32>(7.7, 3.1)) < 0.70) {
+        return 0.0;
+    }
+    let d = min(
+        min(fract(bu), 1.0 - fract(bu)),
+        min(fract(bv), 1.0 - fract(bv)),
+    );
+    let edge = 1.0 - smoothstep(0.0, 0.10, d);
+    return edge * 0.45;
+}
+
 fn room_relief(p: vec3<f32>, n: vec3<f32>) -> f32 {
     if (n.y > 0.5) {
         let local = fract(p.xz);
@@ -3170,7 +3195,16 @@ fn room_relief(p: vec3<f32>, n: vec3<f32>) -> f32 {
         0.0,
         1.0,
     );
-    return 1.0 - mortar;
+    // A low-frequency bow across the face: the brick is not a plane. The
+    // gradient of this height reaches the normal, no normal map.
+    let cell = vec2<f32>(floor(bu), floor(bv));
+    let phase = hash21(cell + vec2<f32>(9.1, 4.3)) * 6.2831853;
+    let local = vec2<f32>(fract(bu), fract(bv));
+    let bow = 0.015
+        * sin(local.x * 6.2831853 + phase)
+        * sin(local.y * 6.2831853 + phase * 1.7);
+    let face = (1.0 - mortar) * (1.0 + bow);
+    return clamp(face - brick_chip(p, n), 0.0, 1.0);
 }
 
 /// Analytic micro-form height. The material's form record selects the profile;

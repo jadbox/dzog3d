@@ -54,6 +54,16 @@ line. The inner bevel-to-floor edge remains sharp; that is a shading normal
 edge, not the color mask. Next: a seeded chipped rim and low-frequency face
 bow, measured at the same poses.
 
+## Chips and face bow candidate (2026-11-21)
+
+Seeded edge pits on ~30% of the bricks and a 1.5% low-frequency face bow. The
+close-up gains subtle edge wear and one specular glint; the **silhouette is
+still flat** because the wall is a flat shell. A material form can pit the face
+and tilt the normal, but it cannot break the outline. True chipped corners are
+a geometry relation on the brick section, not a shader pattern; the cannon hole
+is the only real silhouette break today. This is the boundary between the
+V2.8 material-form work and a future adaptive-brick geometry task.
+
 ## Why the brick still reads as CAD
 
 1. **No per-brick identity.** Size, row phase, colour, and roughness are

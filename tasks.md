@@ -822,7 +822,15 @@ beat the simpler implementation on a measured metric.
    **Mortar candidate (2026-11-21):** the joint uses the relief's smooth mask;
    outer edge **40.3 → 12.8 LSB/px**, recess floor **55 → 17 LSB**, with a
    lower-course grime fading to 2.2 m. The joint reads as a recess; the inner
-   bevel-to-floor edge stays sharp by design. Next: seeded chips + face bow.
+   bevel-to-floor edge stays sharp by design. **Chips/bow candidate
+   (2026-11-21):** seeded edge pits on ~30% of bricks plus a 1.5% face bow add
+   subtle wear and a glint, but the silhouette stays flat: a material form
+   cannot break the outline. True chipped corners are a geometry relation on
+   the brick section; the cannon hole remains the only real silhouette break.
+   The candidate is in the working tree; the render suite was killed at the
+   **5-min cap** after **174/189** passed (the shadow cold-JIT test), so it is
+   **not certified green** until the test budget is fixed and the suite
+   completes.
    **QA (2026-11-21, mortar):** fixture **8.32/8.40 ms**, base **0 px**, parity
    **0 px**, leave/return **0/0** control; breakout **6.86 ms**, 1/49; tests
    **293 + 189**. Checkpoint `out/349`.
@@ -833,6 +841,14 @@ beat the simpler implementation on a measured metric.
    edge/contrast/noise metric plus human review; p95 ≤15.6 ms; zero texture
    assets; no material-name branch. Findings in `docs/brainstorming/` and
    `tasks.md`; checkpoints `out/346+`.
+
+**Test budget (2026-11-21):** the cold render suite takes **5–6 min** because
+`shadow_slot_tests::two_shadow_lights_write_distinct_visibility_slots`
+constructs a `RoomRenderer` and compiles the pipelines through the NVIDIA JIT.
+Hard cap: **5 min**. Warm the shader cache in-process (or share one warmed
+renderer across GPU tests), shard the GPU tests, and keep the default
+`cargo test` under the cap. A killed suite is not green. The last run reached
+**174/189** before the kill; no test had failed.
 
 ## QA checkpoints — 2026-11-20 (v2 branch)
 
