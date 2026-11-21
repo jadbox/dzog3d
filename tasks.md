@@ -579,7 +579,7 @@ beat the simpler implementation on a measured metric.
    fine bounds. Glass probe: coarse **819 px**, fine **718 px**, the fine spot
    resolved; `DEMO3D_NO_FINE` is the diagnostic A/B.
    QA: fixture **98753 / 34935**, base 0, parity 0; water 191951; emitters 7.01
-   (2× 1.831); bot 0; corner 0; breakout 1/49; tests **292+188+9**.
+   (2× 1.831); bot 0; corner 0; breakout 1/49; tests **292+188+10**.
    Checkpoint `out/333`. The `lens_radius` branch and the separate caustic
    transport are gone; V2.5's forward-splat and receiver gates are met.
    QA: fixture re-certified for the table section, stream **98753**, base 0,
@@ -615,7 +615,7 @@ beat the simpler implementation on a measured metric.
    QA: fixture **98753 / 34935**, base 0, parity 0; glass 718 px (fine chart);
    water 191951 caustic px; emitters 7.01 (2× 1.831); bot 0; corner 0;
    breakout 1/49 (36.21 ms this run, load advisory; 6.48 earlier); tests
-   **292+188+9**. Checkpoints `out/331`–`out/333`.
+   **292+188+10**. Checkpoints `out/331`–`out/333`.
    The V1–V9 list is not enumerated in-tree; the recorded V2.6 criteria are
    the analytic forms, the close-ups (wood grain, floor grout/mortar, cloth
    weave, heavy-section tear, contact bevel), zero texture assets, fixture
@@ -636,6 +636,16 @@ beat the simpler implementation on a measured metric.
    lights **16**, charts **16**, sections **9/9**, dropped 0; p95 **19.39 ms**
    for the two-view render (two-view budget). Checkpoint `out/334` pairs the
    split with the 2D breakout (`1/49`) and the 3D fire/water frame.
+   **V2.7 EventGroupoid ledger (landed):** `observer_ledger` composes the
+   two-observer split with schema `rheo.event/1`: 4 processes, 3 transitions.
+   The observed A/B `Light` transitions leave the inferred fold **Inferred**;
+   the shared world stays **Observed**. Test
+   `observed_views_do_not_upgrade_the_inferred_fold`.
+   **V2.7 2D parity + persistence (landed):** two deterministic 300-frame
+   breakout headless runs are pixel-identical (**0 px**, score 1/49); the
+   residual leave/return is exact (start 0.9, kept **0.8144** = analytic
+   **0.8144**, after return **0.8144**, bounded); fire spreads and wet blocks.
+   Checkpoint `out/335`.
    **Requires:** the `EventGroupoid` ledger, `ResidualStore` persistence, and
    `FieldView` multi-observer on the one complex; a 2D observed bundle
    (`rheo-breakout`/Pac-Man/Raptor) and a 3D Q2 BSP with live destruction, fire,
@@ -643,8 +653,9 @@ beat the simpler implementation on a measured metric.
    **Gate:** 2D pixel-art parity and zero per-game branches; Q2 destruction/fire/
    water with observed parity and `prov mismatch 0`; two observers share one
    simulation digest; leave/return persistence exact; MP4 evidence in `out/`;
-   p95 inside budget. The multi-observer digest and the 2D/3D checkpoint are
-   landed; the EventGroupoid/Q2/parity/leave-return proofs remain open.
+   p95 inside budget. The multi-observer digest/ledger, the two-run 2D parity,
+   and the residual persistence are landed. The Q2 BSP, source-art pixel
+   parity, and exact field leave/return remain open.
 
 ## QA checkpoints — 2026-11-20 (v2 branch)
 

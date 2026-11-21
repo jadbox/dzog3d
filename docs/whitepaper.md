@@ -482,9 +482,14 @@ list is not enumerated in-tree. The remaining forms stay open as refinements.
 two cameras over one `FieldComplex`; one prepared frame feeds both 960×1080
 renders. The active-set digest is **0b27dfeb37cdf089** over 8 pages, residency
 8/8, 16 lights, 16 charts, 9/9 sections, dropped 0; p95 **19.39 ms** for the
-two-view render. `out/334` pairs the split with the 2D breakout (`1/49`) and
-the 3D fire/water frame. The EventGroupoid ledger/Q2 BSP, 2D pixel parity, and
-exact leave/return persistence remain open.
+two-view render. The `rheo.event/1` ledger has 4 processes and 3 transitions;
+the observed A/B light transitions leave the inferred fold **Inferred**, and
+the shared world stays **Observed**. Two deterministic 300-frame breakout runs
+are pixel-identical (**0 px**, score 1/49); the residual leave/return keeps
+**0.8144**, exactly its analytic value, and returns to **0.8144** after
+eviction. `out/334`/`out/335` pair the split, the 2D breakout, and the 3D
+fire/water frame. The Q2 BSP, source-art pixel parity, and exact field
+leave/return remain open.
 
 **One source buffer, two resolves.** The per-pixel key loop is bounded at 16
 sources; every further source in the one light buffer is read only by

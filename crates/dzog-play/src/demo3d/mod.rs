@@ -15,6 +15,8 @@ use std::io::Write as _;
 use std::process::{Command, ExitCode};
 use std::time::Instant;
 
+use rheo_dzog::event::{EventGroupoid, Process, Transition, TransitionRelation};
+use rheo_dzog::provenance::Origin;
 use rheo_dzog_render::budget::FrameBudget;
 use rheo_dzog_render::field_scene::{FieldView, ViewSet};
 use rheo_dzog_render::room::{
@@ -7277,6 +7279,70 @@ fn active_set_digest(active: &rheo_dzog_render::field_scene::ActiveSet) -> u64 {
     hash
 }
 
+fn observer_ledger(digest: u64) -> Result<(EventGroupoid, Origin, Origin), String> {
+    let observed = Origin::Observed;
+    let inferred = Origin::Inferred;
+    let processes = vec![
+        Process {
+            id: 0,
+            region: [0.0, 0.0, 0.0],
+            material: "observer:A".into(),
+            provenance: observed,
+        },
+        Process {
+            id: 1,
+            region: [1.0, 0.0, 0.0],
+            material: "observer:B".into(),
+            provenance: observed,
+        },
+        Process {
+            id: 2,
+            region: [0.5, 0.0, 0.0],
+            material: format!("world:{digest:016x}"),
+            provenance: observed,
+        },
+        Process {
+            id: 3,
+            region: [0.5, 0.0, 0.5],
+            material: "inferred:fold".into(),
+            provenance: inferred,
+        },
+    ];
+    let transitions = vec![
+        Transition {
+            id: 10,
+            source: 0,
+            target: 2,
+            relation: TransitionRelation::Light,
+            time: 0.0,
+            support: "observed:view_a".into(),
+            provenance: observed,
+        },
+        Transition {
+            id: 11,
+            source: 1,
+            target: 2,
+            relation: TransitionRelation::Light,
+            time: 0.0,
+            support: "observed:view_b".into(),
+            provenance: observed,
+        },
+        Transition {
+            id: 12,
+            source: 2,
+            target: 3,
+            relation: TransitionRelation::Phase,
+            time: 0.0,
+            support: "inferred:fold".into(),
+            provenance: inferred,
+        },
+    ];
+    let groupoid = EventGroupoid::new(processes, transitions)?;
+    let after_a = groupoid.outcome(3, &[10, 12])?;
+    let after_b = groupoid.outcome(3, &[11, 12])?;
+    Ok((groupoid, after_a, after_b))
+}
+
 fn run_split() -> Result<(), String> {
     let mut scene = Scene::new()?;
     scene.bot_shoot()?;
@@ -7397,10 +7463,25 @@ fn run_split() -> Result<(), String> {
         .iter()
         .map(|view| scene.view_pages(*view).len())
         .collect();
+    let digest = active_set_digest(&frame.field.active);
+    let (ledger, after_a, after_b) = observer_ledger(digest)?;
+    if after_a != Origin::Inferred || after_b != Origin::Inferred {
+        return Err(format!(
+            "observer ledger upgraded the inferred fold: A {after_a:?} B {after_b:?}"
+        ));
+    }
+    if ledger.outcome(2, &[10])? != Origin::Observed {
+        return Err("observer ledger did not keep the shared world observed".into());
+    }
     println!(
-        "demo3d split: views {} one active set digest {:016x} active pages {} residency {}/{} lights {} charts {} sections {}/{} dropped {} p95 {p95:.2} ms png {split_png}",
+        "demo3d split: views {} one active set digest {:016x} ledger {} processes {} transitions {} inferred_after A {:?} B {:?} active pages {} residency {}/{} lights {} charts {} sections {}/{} dropped {} p95 {p95:.2} ms png {split_png}",
         views.len(),
-        active_set_digest(&frame.field.active),
+        digest,
+        ledger.schema,
+        ledger.processes.len(),
+        ledger.transitions.len(),
+        after_a,
+        after_b,
         frame.field.active.pages.len(),
         residency.first().copied().unwrap_or(0),
         residency.get(1).copied().unwrap_or(0),
@@ -8162,3 +8243,19 @@ fn run_bot() -> Result<(), String> {
     Ok(())
 }
 
+
+
+#[cfg(test)]
+mod observer_ledger_tests {
+    use super::*;
+
+    #[test]
+    fn observed_views_do_not_upgrade_the_inferred_fold() {
+        let (ledger, after_a, after_b) = observer_ledger(0x0b27dfeb37cdf089).expect("ledger");
+        assert_eq!(after_a, Origin::Inferred);
+        assert_eq!(after_b, Origin::Inferred);
+        assert_eq!(ledger.outcome(2, &[10]).expect("world A"), Origin::Observed);
+        assert_eq!(ledger.outcome(2, &[11]).expect("world B"), Origin::Observed);
+        assert_eq!(ledger.schema, "rheo.event/1");
+    }
+}
