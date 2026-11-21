@@ -1316,6 +1316,14 @@ fn run_cloth(banner: bool, heavy: bool) -> Result<(), String> {
 
 fn run_bench() -> Result<(), String> {
     let mut scene = Scene::new()?;
+    if let Ok(value) = std::env::var("DEMO3D_SHADOW_BUDGET") {
+        if let Ok(budget) = value.parse::<u32>() {
+            scene.set_shadow_budget(budget);
+        }
+    }
+    if std::env::var("DEMO3D_PERFORMANCE").is_ok() {
+        scene.set_performance();
+    }
     if std::env::var("SHEET_PRODUCT").is_ok() {
         // Product path: no CPU oracle, no bot. Only the GPU section receives
         // the arrow source and the field-clock steps.
@@ -2205,6 +2213,11 @@ fn run_realism() -> Result<(), String> {
     let (device, queue) = headless_device()?;
     let (width, height) = (1280u32, 720u32);
     let mut scene = Scene::new()?;
+    if let Ok(value) = std::env::var("DEMO3D_SHADOW_BUDGET") {
+        if let Ok(budget) = value.parse::<u32>() {
+            scene.set_shadow_budget(budget);
+        }
+    }
     let mut renderer = new_renderer(
         &device,
         &queue,

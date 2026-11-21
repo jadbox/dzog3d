@@ -1397,6 +1397,9 @@ pub fn chart_source_words(chart: &FieldChart, lights: &[RoomLight]) -> [u32; 8] 
 pub struct RoomOptions {
     pub caustics: bool,
     pub structural_shadows: bool,
+    /// Shadow strata dispatched per frame (1..4). Scene quality/perf choice;
+    /// the selected lights are the strongest shadow casters.
+    pub shadow_light_budget: u32,
     pub metal_reflections: bool,
     pub volumetric: bool,
     /// Diffuse albedo for the GI energy cascade. `0` leaves the direct field.
@@ -1484,6 +1487,7 @@ impl Default for RoomOptions {
         Self {
             caustics: true,
             structural_shadows: true,
+            shadow_light_budget: 4,
             metal_reflections: true,
             volumetric: true,
             gi_albedo: 0.6,
@@ -3103,6 +3107,16 @@ pub fn derived_observed_lights(
 /// not cast shadows never takes a stratum; the caller's enable flag is the
 /// section-table switch, not a second selection.
 pub fn select_shadow_lights(lights: &[RoomLight], enabled: bool) -> [Option<u32>; 4] {
+    select_shadow_lights_budgeted(lights, enabled, 4)
+}
+
+/// Shadow-light selection with a scene quality budget. The strongest casters
+/// fill the first `budget` slots; unused slots are disabled, not reordered.
+pub fn select_shadow_lights_budgeted(
+    lights: &[RoomLight],
+    enabled: bool,
+    budget: u32,
+) -> [Option<u32>; 4] {
     if !enabled {
         return [None; 4];
     }
@@ -3117,7 +3131,7 @@ pub fn select_shadow_lights(lights: &[RoomLight], enabled: bool) -> [Option<u32>
             ));
         }
     }
-    let selected = residency.select(4);
+    let selected = residency.select(budget.clamp(1, 4) as usize);
     [0, 1, 2, 3].map(|slot| selected.get(slot).map(|resident| resident.key as u32))
 }
 
@@ -10339,7 +10353,11 @@ impl RoomRenderer {
         }
         // Two shadow strata: the two strongest shadow-casting lights. Every
         // other light keeps the observed ray.
-        let shadow_selection = select_shadow_lights(&active_lights, self.shadow_field_enabled);
+        let shadow_selection = select_shadow_lights_budgeted(
+            &active_lights,
+            self.shadow_field_enabled,
+            scene.options.shadow_light_budget,
+        );
         let frame_key = frame
             .map(|frame| frame.active.frame_epoch.min(u64::from(u32::MAX)) as u32)
             .unwrap_or(0);
@@ -14935,6 +14953,40 @@ mod gi_readback_tests {
             assert_eq!(
                 select_shadow_lights(&one, true),
                 [Some(0), None, None, None]
+            );
+        }
+
+        #[test]
+        fn shadow_budget_limits_dispatched_strata() {
+            let light = |intensity: f32, shadows: bool| RoomLight {
+                position: [0.0; 3],
+                color: [1.0; 3],
+                intensity,
+                radius: 0.1,
+                direction: [0.0; 3],
+                outer_cos: -1.0,
+                inner_cos: -1.0,
+                shadows,
+                caustics: false,
+                room: 0,
+            };
+            let lights = [
+                light(10.0, false),
+                light(5.0, true),
+                light(7.0, true),
+                light(9.0, true),
+            ];
+            assert_eq!(
+                select_shadow_lights_budgeted(&lights, true, 2),
+                [Some(3), Some(2), None, None]
+            );
+            assert_eq!(
+                select_shadow_lights_budgeted(&lights, true, 1),
+                [Some(3), None, None, None]
+            );
+            assert_eq!(
+                select_shadow_lights_budgeted(&lights, false, 2),
+                [None; 4]
             );
         }
     }

@@ -141,6 +141,12 @@ checkpoints in `out/`.
    dominant pass, saves 3.9 ms), without fog 16.74, without charts 16.74,
    4 lights 16.86, base 16.46, one bounce 17.05. The V2.8 performance gate is
    **open**, not a pass.
+   **Shadow budget (in progress 2026-11-21):** `RoomOptions.shadow_light_budget`
+   (1..4, default 4) and `select_shadow_lights_budgeted` are in the renderer;
+   the call site reads the scene option. `Scene` field/preset wiring and the
+   4-vs-2 fixed-pose A/B are still unverified. `demo3d --budget` already passes
+   **15.86 ms** at internal 1395×872 / output 2560×1600; that is quality
+   scaling, not the full 1080p gate.
    **Surface hf re-check (generator, unchanged):** gray 13.0/19.1, red+cage
    61.1/126.3, floor 35.9/45.2, ceiling 36.2/111.3. V2.8 is a demo3d scene
    change, so it does not close the generator surface gap.
@@ -155,10 +161,13 @@ checkpoints in `out/`.
    **Requires:** the cold render suite is **388 s**, dominated by
    `shadow_slot_tests::two_shadow_lights_write_distinct_visibility_slots`
    constructing a `RoomRenderer` and compiling the pipelines through the NVIDIA
-   JIT; warm is **1.91 s**. Add a shadow-only constructor/extraction harness so
-   GPU tests warm the shader cache once in-process, or shard the GPU tests.
-   **Gate:** default `cargo test` completes under **300 s** cold with no killed
-   suite; warm render suite unchanged; no test logic weakened.
+   JIT; warm is **1.91 s**.
+   **Subtasks:** (T1) a shadow-only constructor/extraction harness that builds
+   only the shadow pipeline set; (T2) one in-process warm shader compile shared
+   by GPU tests; (T3) shard the remaining GPU tests if T1/T2 do not reach 300 s.
+   Do not weaken assertions. **Gate:** default `cargo test` completes under
+   **300 s** cold with no killed suite; warm render suite unchanged; no test
+   logic weakened.
 
 5. **V2.7 — Remaining watch items — no open engine gate.**
    **Watch:** `--cannon` p95 **16.09–16.61 ms** at 1280×720, marginal under
@@ -174,7 +183,26 @@ the flat-edge gate (MAE **1.718** vs FXAA **1.419**) and ties real micro-form
 edges (**1.802** / **1.802**). `taa` stays off; `--taa` is the falsifier.
 Revisit only with a 4× reference.
 
-**Order:** V2.8 wood/chips → test cap → V2.7 watch. GEN-C1, C2, and C3 are
-landed with measured caveats; the next generator track is the remaining surface
-detail gap, after the test cap. The GEN demo gate is complete;
+**Order:** shadow-budget A/B → V2.8 p95 → test cap → generator surface detail
+→ V2.7 watch. GEN-C1, C2, and C3 are landed with measured caveats.
+
+## Queued reference — home interior
+
+**GEN-H — Home interior grammar — queued (photo attached 2026-11-21).**
+The new reference is an indoor living room, not a corridor: white painted brick
+fireplace wall, dark wood mantel, black stove, tile hearth, wood floor, large
+patterned rug, brown curtains, a garden window, a fig plant, white wire chairs,
+a wooden console, cat trees, and a sofa. This is a **new generator family**, not
+a corridor seed extension.
+- **H0 — ingest:** save the attached image, apply EXIF orientation, and add a
+  16:9 target crop; the source is currently only in the conversation.
+- **H1 — room grammar:** one room shell with fireplace and window apertures;
+  camera/observer and sun from the window; no imported models.
+- **H2 — home materials:** painted brick, wood floorboards, patterned textile
+  rug, curtains, painted plaster; procedural forms, not bitmaps.
+- **H3 — furniture/foliage relations:** console, chairs, cat trees, plant, sofa
+  and stove as general section relations; identity stays provenance, not type.
+- **Gate:** fitted metric improves over the neutral room; no bitmap/imported
+  model; walkable/free camera; fixed-pose visual review. Do not start until the
+  current performance/test gates are closed or explicitly reprioritized. The GEN demo gate is complete;
 surface/Clifford depth is now the active generator track.

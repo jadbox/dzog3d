@@ -246,6 +246,8 @@ pub struct Scene {
     pub stuck_arrows: u32,
     pub time: f32,
     performance: bool,
+    /// Shadow strata selected per frame; the performance preset lowers this.
+    shadow_light_budget: u32,
 }
 
 /// One clamped membrane record. Bulk, shell, and contact read the same fields;
@@ -878,6 +880,7 @@ impl Scene {
             stuck_arrows: 0,
             time: 0.0,
             performance: false,
+            shadow_light_budget: 4,
         })
     }
 
@@ -2308,6 +2311,12 @@ impl Scene {
     /// no candle shadow strata. The direct field and lamp halos stay.
     pub fn set_performance(&mut self) {
         self.performance = true;
+        self.shadow_light_budget = 2;
+    }
+
+    /// Scene quality/perf choice: one to four shadow strata.
+    pub fn set_shadow_budget(&mut self, budget: u32) {
+        self.shadow_light_budget = budget.clamp(1, 4);
     }
 
     /// A/B the chart medium without changing lights, geometry or materials.
@@ -2387,6 +2396,7 @@ impl Scene {
             local_scatter: Some(self.local_scatter),
             field_charts: self.field_charts.clone(),
             options: RoomOptions {
+                shadow_light_budget: self.shadow_light_budget,
                 // The chart GI is room-bounded; the water page's mist uses it
                 // until the page owns a GI boundary. Turning it off would pass
                 // p95 by deleting the mist, which is not a pass.
