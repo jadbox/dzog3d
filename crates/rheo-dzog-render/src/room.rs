@@ -1463,6 +1463,9 @@ pub struct RoomOptions {
     /// not transport.
     pub taa: bool,
     pub taa_samples: u32,
+    /// Baseboard trim at the wall/floor support boundary. A presentation
+    /// projection, off for observed-only levels that carry their own trim.
+    pub baseboard: bool,
     /// Project the surface's own relief relation into the normal and crevice
     /// weight. Off for the A/B; no tessellation pass.
     pub surface_relief: bool,
@@ -1509,6 +1512,7 @@ impl Default for RoomOptions {
             // (2.233 vs FXAA 1.804); opt-in experiment only.
             taa: false,
             taa_samples: 8,
+            baseboard: false,
             surface_relief: true,
             surface_relief_gain: 1.0,
             observed_glass: true,
@@ -11339,7 +11343,7 @@ impl RoomRenderer {
                 optics_dims[0] as f32,
                 optics_dims[1] as f32,
                 optics_dims[2] as f32,
-                0.0,
+                if scene.options.baseboard { 1.0 } else { 0.0 },
             ],
         );
         write_vec4(

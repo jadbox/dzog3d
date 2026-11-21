@@ -600,7 +600,7 @@ beat the simpler implementation on a measured metric.
    reference within declared error; caustic sharpness at the receiver; no
    shape-specific branch; p95 inside budget; fixture parity 0.
 
-7. **V2.6 — Micro-form and contact bevel — gate open; original V1–V9 recovered.**
+7. **V2.6 — Micro-form and contact bevel — gate met on the recorded V1–V9 evidence.**
    **V2.6 material form (landed):** `MaterialSection.form` carries
    `MaterialForm { kind, depth, scale, anisotropy }`; `SyntheticMaterial` packs
    it into a sixth shader slot vec4 (96-byte record). The shader evaluates
@@ -655,7 +655,13 @@ beat the simpler implementation on a measured metric.
    observed Q2 projection is unchanged. V6 fire as a volume — **landed**: `--living`,
    scatter, residual fire/water. V7 atmosphere — **landed/partial**:
    outdoor/terrace/horizon, haze/dust/terrain. V8 simple props and wear —
-   **open**: beveled props exist; soot/chips/baseboard/worn path missing.
+   **landed**: `--wear` projects a soot band and a wet path through the one
+   residual support (**0.470** mean luma, 55,469 px) and the wall/floor
+   baseboard trim (**0.327** mean, 13,615 px, adjacent-render A/B); p95
+   **7.90 ms** at 960×720. Chipped brick edges are the cannon rim (23 failed
+   cells, 4 fragments, 6 hole faces). The baseboard is off for observed-only
+   levels, so Q2 parity is retained. No texture assets and no material-name
+   branch.
    V9 temporal AA/supersampling — **falsified, not landed**: still-frame
    supersampling (32 jittered samples, FXAA after accumulation) measures edge
    MAE **2.233** vs FXAA-only **1.804** on the 2× linear-downsampled reference;
@@ -669,7 +675,13 @@ beat the simpler implementation on a measured metric.
    `--material` p95 **11.38 ms**; `--cannon` p95 **16.09–16.61 ms**; breakout
    **7.50 ms**, score **1/49**; tests **293 + 189**. Checkpoints `out/342`
    (V3 display) and `out/343` (V4/V5 + destruction).
-   V2.6 is **not met** until V8 lands.
+   **QA (2026-11-21, V8 wear):** fixture **10.89/8.19 ms**, parity **0 px / 0
+   chroma**, base **0 px** (stream open 369042/241340); `--wear` soot+wet
+   **0.470 / 55,469 px**, baseboard **0.327 / 13,615 px**, p95 **7.90 ms**;
+   Q2 demo1 **0 px / MAE 0.0**; breakout **7.74 ms**, 1/49; tests
+   **293 + 189**. Checkpoint `out/344`.
+   V2.6's V1–V9 gates are **met** on the recorded evidence (V9 falsified and
+   opt-in, not a product feature).
    **Requires:** analytic brick chamfer/mortar, tile grout, wood grain, cloth
    weave/sheen, contact bevel/AO from the plane set; material form descriptors as
    data, not per-material shader branches; no bitmap and no duplicate relief on

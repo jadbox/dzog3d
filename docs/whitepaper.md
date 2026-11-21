@@ -476,8 +476,17 @@ The micro-form probe also renders a floor grout/mortar close-up, the intact
 cloth, and a heavy-section tear: the opened weave is the shell's damage state,
 not a decal. The original V1–V9 list is recovered: V1 relief, V2
 edge/contact AO, V3 display response, V4 cloth sheen, and V5 glass dispersion
-landed; V8 props/wear and V9 TAA/supersampling are open. V2.6 is not met until
-V8 lands.
+landed; V8 props/wear landed; V9 TAA/supersampling is falsified and opt-in.
+V2.6's V1–V9 evidence is complete.
+
+**Wear as a residual projection (V8).** Soot and a wet floor path are the
+same heat/wetness channels of the one support, applied to the boundary albedo:
+the `--wear` band measures **0.470** mean luma over 55,469 px. The baseboard is
+a wall/floor support-boundary trim, not a prop registry: an adjacent-render
+A/B measures **0.327** over 13,615 px at p95 **7.90 ms**. Chipped brick edges
+are the cannon rim (23 failed cells, four fragments, six hole faces). The trim
+is off for observed-only levels, so the Q2 observed projection is unchanged.
+No texture asset and no material-name branch.
 
 **One material relation (V4/V5).** The form's anisotropy is the strand
 tangent's weight: the same close-up measures **0.013** mean luma change head-on

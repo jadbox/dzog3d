@@ -39,7 +39,7 @@ Usage: demo3d [FLAG]...
 No flag opens the windowed demo.
 
 Visual:  --film, --outdoor, --horizon, --look [--performance] [--native],
-         --charts, --display, --taa, --material, --cannon-brick, --living, --legible
+         --charts, --display, --taa, --material, --wear, --cannon-brick, --living, --legible
 Physics: --wood, --cloth [--heavy], --banner, --cannon, --wall, --breach,
          --wind, --gust, --water-close, --waterfall
 Field:   --fixture [--cut] [--fixture-reset], --emitters, --moment,
@@ -336,6 +336,15 @@ pub fn main() -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("demo3d sequence: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
+    if args.iter().any(|arg| arg == "--wear") {
+        return match run_wear() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d wear: {error}");
                 ExitCode::from(1)
             }
         };
@@ -2179,6 +2188,164 @@ fn run_stress(shots: usize, heavy: bool) -> Result<(), String> {
 
 /// A reading-distance cannonball close-up: the cloth hole, its shards and the
 /// wall rim, at the camera's resolution. This is the artifact inspection view.
+/// V8 wear as a residual projection: a heat/soot patch and a wet path on the
+/// one support, plus the wall/floor baseboard trim. The floor and wall are the
+/// same field; only the appearance law changes.
+fn run_wear() -> Result<(), String> {
+    use rheo_dzog::heat::{Channel, ChannelField};
+
+    let mut scene = Scene::new()?;
+    scene.camera.position = [-4.0, 1.35, 16.2];
+    scene.aim([-4.0, 0.75, 19.75]);
+    let (mut room, frame) = scene.prepare_room()?;
+    let dims = GI_DIMS;
+    let min = room.room_min;
+    let max = room.room_max;
+    let cell = ((max[0] - min[0]) / dims[0] as f32
+        + (max[1] - min[1]) / dims[1] as f32
+        + (max[2] - min[2]) / dims[2] as f32)
+        / 3.0;
+    let mut field = ChannelField::new(dims, min, cell)?;
+    let cell_of = |point: [f32; 3]| {
+        [
+            (((point[0] - min[0]) / cell).floor() as isize).clamp(0, dims[0] as isize - 1) as usize,
+            (((point[1] - min[1]) / cell).floor() as isize).clamp(0, dims[1] as isize - 1) as usize,
+            (((point[2] - min[2]) / cell).floor() as isize).clamp(0, dims[2] as isize - 1) as usize,
+        ]
+    };
+    // A soot band along the visible wall base and a wet path on the floor
+    // leading to it. Both are cells of the one support, not decals.
+    for ix in 0..dims[0] {
+        for iz in (dims[2] - 4)..dims[2] {
+            field.set(Channel::Heat, [ix, 0, iz], 1.0);
+        }
+    }
+    for ix in 4..8 {
+        for iz in 8..(dims[2] - 2) {
+            field.set(Channel::Wetness, [ix, 0, iz], 0.85);
+        }
+    }
+    let heat_cells = (0..dims[0])
+        .flat_map(|x| (0..dims[1]).flat_map(move |y| (0..dims[2]).map(move |z| [x, y, z])))
+        .filter(|cell| field.get(Channel::Heat, *cell) > 0.01)
+        .count();
+    let wet_cells = (0..dims[0])
+        .flat_map(|x| (0..dims[1]).flat_map(move |y| (0..dims[2]).map(move |z| [x, y, z])))
+        .filter(|cell| field.get(Channel::Wetness, *cell) > 0.01)
+        .count();
+    println!("demo3d wear: heat cells {heat_cells}, wet cells {wet_cells}");
+    let projection = |gain: f32| {
+        let mut values = Vec::with_capacity(dims[0] * dims[1] * dims[2]);
+        for iz in 0..dims[2] {
+            for iy in 0..dims[1] {
+                for ix in 0..dims[0] {
+                    values.push([
+                        field.get(Channel::Heat, [ix, iy, iz]),
+                        field.get(Channel::Wetness, [ix, iy, iz]),
+                    ]);
+                }
+            }
+        }
+        rheo_dzog_render::room::ResidualProjection {
+            dims,
+            min,
+            max,
+            values,
+            // Soot is the heat residue, not a fire glow: a dark warm tint with
+            // a small ember floor.
+            heat_emission: [0.45, 0.16, 0.05],
+            heat_floor: 0.02,
+            heat_tint: [0.52, 0.47, 0.42],
+            heat_gain: gain,
+            wet_emission: [0.0, 0.0, 0.04],
+            wet_floor: 0.05,
+            wet_tint: [0.66, 0.74, 0.92],
+            wet_gain: gain,
+        }
+    };
+    let (device, queue) = headless_device()?;
+    let (width, height) = (960u32, 720u32);
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    let mut shot = |renderer: &mut rheo_dzog_render::room::RoomRenderer,
+                    room: &rheo_dzog_render::room::RoomScene,
+                    name: &str|
+     -> Result<Vec<u8>, String> {
+        renderer.update_with_frame(&queue, room, &frame.field)?;
+        for _ in 0..6 {
+            render_image(&device, &queue, renderer, room, width, height)?;
+        }
+        let pixels = render_image(&device, &queue, renderer, room, width, height)?;
+        let path = format!("out/demo3d_wear_{name}.png");
+        image::save_buffer(&path, &pixels, width, height, image::ColorType::Rgba8)
+            .map_err(|error| format!("png {path}: {error}"))?;
+        Ok(pixels)
+    };
+    room.options.baseboard = false;
+    room.residual = Some(projection(0.0));
+    let off = shot(&mut renderer, &room, "off")?;
+    room.residual = Some(projection(1.0));
+    let on = shot(&mut renderer, &room, "on")?;
+    // The baseboard is a presentation uniform. Converge the field first, then
+    // toggle between adjacent renders so the A/B is the trim alone.
+    let mut off2 = Vec::new();
+    for _ in 0..32 {
+        off2 = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+    }
+    room.options.baseboard = true;
+    let base = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+    image::save_buffer(
+        "out/demo3d_wear_base.png",
+        &base,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png wear base: {error}"))?;
+    let diff = |left: &[u8], right: &[u8]| -> (f64, usize) {
+        let mut sum = 0.0f64;
+        let mut count = 0usize;
+        for (a, b) in left.chunks_exact(4).zip(right.chunks_exact(4)) {
+            let d = 0.2126 * (a[0] as f64 - b[0] as f64)
+                + 0.7152 * (a[1] as f64 - b[1] as f64)
+                + 0.0722 * (a[2] as f64 - b[2] as f64);
+            sum += d.abs();
+            count += usize::from(d.abs() > 1.0);
+        }
+        (sum / (width * height) as f64, count)
+    };
+    let (residual_delta, residual_px) = diff(&on, &off);
+    let (base_delta, base_px) = diff(&base, &off2);
+    println!(
+        "demo3d wear: soot+wet delta {residual_delta:.3} mean ({residual_px} px), baseboard delta {base_delta:.3} ({base_px} px)"
+    );
+    if residual_px < 512 {
+        return Err(format!("residual wear changed too few pixels: {residual_px}"));
+    }
+    if base_px < 512 {
+        return Err(format!("baseboard changed too few pixels: {base_px}"));
+    }
+    let mut samples = Vec::with_capacity(10);
+    for _ in 0..10 {
+        let started = Instant::now();
+        render_image(&device, &queue, &mut renderer, &room, width, height)?;
+        samples.push(started.elapsed().as_secs_f64() * 1000.0);
+    }
+    samples.sort_by(f64::total_cmp);
+    let p95 = samples[((samples.len() - 1) as f64 * 0.95).round() as usize];
+    println!("demo3d wear: p95 {p95:.2} ms {width}x{height}");
+    if p95 > 16.7 {
+        return Err(format!("wear p95 {p95:.2} ms over budget"));
+    }
+    Ok(())
+}
+
 /// Alt-fire on an exposed brick bay, clear of the cloth: one heavy shot, the
 /// hole and debris from 1 m. The cloth probe is the same ball on fabric.
 fn run_cannon_brick() -> Result<(), String> {

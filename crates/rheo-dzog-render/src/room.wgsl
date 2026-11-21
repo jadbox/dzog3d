@@ -3414,6 +3414,17 @@ fn surface_split_mode(hit: Hit, rd: vec3<f32>, cheap: bool) -> Shade {
             sheen_tangent = normalize(tangent - normal * dot(tangent, normal));
         }
     }
+    // Baseboard: the wall/floor support boundary is a section trim, a relation
+    // of the room plane, not a prop registry. The band height is architectural;
+    // the tint is the wall's own albedo darkened, so no authored colour table.
+    if (camera.optics_dims.w > 0.5 && hit.valid) {
+        let base = hit.p.y - camera.room_min.y;
+        let vertical = 1.0 - smoothstep(0.35, 0.65, abs(normal.y));
+        let band = 1.0 - smoothstep(0.115, 0.125, base);
+        let edge = smoothstep(0.095, 0.11, base) * band;
+        albedo = mix(albedo, albedo * 0.42, vertical * band);
+        albedo = albedo + vec3<f32>(0.045) * edge * vertical;
+    }
     var split = Shade(vec3<f32>(0.0), vec3<f32>(0.0));
     if (cheap) {
         split = shade_cheap(albedo, hit.p, normal);

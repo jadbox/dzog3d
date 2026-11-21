@@ -1870,6 +1870,9 @@ impl Scene {
     ) -> Result<(RoomScene, rheo_dzog_render::level::LevelFrame), String> {
         let mut authored = self.room_scene();
         authored.options.holon_pack = self.holon_pack.clone();
+        // The synthetic room authors its own baseboard; observed levels keep
+        // their own trim and leave it off.
+        authored.options.baseboard = true;
         let dynamic_capsules = self.dynamic_capsules();
         // A cut removes an authored panel; the observed support is a projection
         // of that set, so the one complex is rebuilt when its cardinality
