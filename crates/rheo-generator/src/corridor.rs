@@ -358,6 +358,9 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
     // Metallic cage bars: the red wall's own ribs are behind them, and the
     // bars must catch the window light as highlights.
     let cage = || section([0.46, 0.46, 0.48], 0.16, 0.85, MaterialForm::default());
+    // The gap between bars is the enamel in the bar's shadow. Model it as a
+    // dark recess section on the enamel face, not a brighter red gap.
+    let cage_gap = || section([0.025, 0.020, 0.020], 0.68, 0.12, MaterialForm::default());
     let sign_joint = || {
         let mut color = enamel();
         for channel in &mut color {
@@ -548,6 +551,11 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
                 [wall.x(wall.cage.front), sign_low + 0.04, z],
                 [wall.x(wall.cage.back), sign_high - 0.04, z + 0.068],
                 cage(),
+            ));
+            sections.panel(panel(
+                [wall.x(wall.enamel.front + 0.002), sign_low + 0.04, z + 0.068],
+                [wall.x(wall.enamel.front + 0.006), sign_high - 0.04, z + 0.100],
+                cage_gap(),
             ));
         }
         sections.panel(panel(
