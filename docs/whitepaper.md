@@ -474,9 +474,11 @@ keeps its chamfer/mortar. There is no texture asset and no material-identity
 branch. The fixture is re-certified for the form change (stream **98753**).
 The micro-form probe also renders a floor grout/mortar close-up, the intact
 cloth, and a heavy-section tear: the opened weave is the shell's damage state,
-not a decal. The recorded V2.6 criteria (analytic forms, close-ups, no texture
-asset, fixture parity 0, material/room p95 under 15.6 ms) are met; the V1–V9
-list is not enumerated in-tree. The remaining forms stay open as refinements.
+not a decal. The original V1–V9 list is recovered: V1 relief and V2
+edge/contact AO landed; V3 display response, V8 props/wear, and V9
+TAA/supersampling are open; V4 cloth sheen/edge and V5 glass dispersion are
+partial. V2.6 is not met until those land. The material/room p95 and fixture
+parity remain green.
 
 **Two observers, one field (V2.7 first slice).** `--split` sets a `ViewSet` of
 two cameras over one `FieldComplex`; one prepared frame feeds both 960×1080
@@ -506,9 +508,11 @@ only the touched section; the probe keeps the original at **0.8144** while the
 branch writes **0.2500**. Source-art 2D parity is measured with the sibling
 `rheo diagnose`: the promoted Pac-Man bundle against its real source gives
 camera PASS 2/2, world plate **IoU 0.9818 / MAE 1.317**, shifted control
-0.6450 at 8 px, and coherence **0.648** vs floor 7.773/11.0 PASS. The null
-render is skipped because `rheo-play` is not built; the world/camera/coherence
-phases are the gate.
+0.6450 at 8 px, and coherence **0.648** vs floor 7.773/11.0 PASS. The raw
+aligned start frame is **MAE 5.73 / PSNR 20.62** (45389/64512 px changed), so
+raw pixel parity is open; the bot is not a replay. The null render is skipped
+because `rheo-play` is not built; the world/camera/coherence phases are the
+structural gate.
 
 **One source buffer, two resolves.** The per-pixel key loop is bounded at 16
 sources; every further source in the one light buffer is read only by

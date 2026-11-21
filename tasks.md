@@ -600,7 +600,7 @@ beat the simpler implementation on a measured metric.
    reference within declared error; caustic sharpness at the receiver; no
    shape-specific branch; p95 inside budget; fixture parity 0.
 
-7. **V2.6 — Micro-form and contact bevel — gate met on the recorded criteria.**
+7. **V2.6 — Micro-form and contact bevel — gate open; original V1–V9 recovered.**
    **V2.6 material form (landed):** `MaterialSection.form` carries
    `MaterialForm { kind, depth, scale, anisotropy }`; `SyntheticMaterial` packs
    it into a sixth shader slot vec4 (96-byte record). The shader evaluates
@@ -616,14 +616,21 @@ beat the simpler implementation on a measured metric.
    water 191951 caustic px; emitters 7.01 (2× 1.831); bot 0; corner 0;
    breakout 1/49 (36.21 ms this run, load advisory; 6.48 earlier); tests
    **292+188+10**. Checkpoints `out/331`–`out/333`.
-   **V2.6 V1–V9 recorded mapping (the original list was not enumerated
-   in-tree):** V1 flat wall/floor base parity — fixture 98753/0; V2 brick
-   chamfer/mortar — `out/332` background; V3 tile grout — `out/332` floor;
-   V4 wood grain — `out/332` wood; V5 cloth weave — `out/332` cloth; V6
-   contact bevel/AO — `out/333` corner; V7 two-sided boundary — `out/327`;
-   V8 glass focus — `out/330`; V9 water/fire persistence — `out/329`,
-   `out/335`, `out/323`. Zero texture assets; fixture parity 0; material/room
-   p95 8.66/8.62 and 7.01 under 15.6 ms. V2.6 is met on this recorded list.
+   **V2.6 original V1–V9 (recovered from `tasks_backup_2026-11-20.md`):**
+   V1 surface relief v2 — **landed** via the analytic `MaterialForm`/room
+   relief; wall/floor close-up `out/332`, p95 8.66, no compiler wedge.
+   V2 edge/contact AO — **landed**; `--corner-gate` smear 0, contact bevel
+   `out/333`. V3 display response — **open**: exposure exists, no bloom pass.
+   V4 cloth presence — **partial**: weave/tear/two-sided landed; anisotropic
+   sheen and frayed edge not separately measured. V5 glass — **partial**:
+   caustic 718 px and no blocky facets; glass dispersion is only in the prism
+   chart, not the product glass. V6 fire as a volume — **landed**: `--living`,
+   scatter, residual fire/water. V7 atmosphere — **landed/partial**:
+   outdoor/terrace/horizon, haze/dust/terrain. V8 simple props and wear —
+   **open**: beveled props exist; soot/chips/baseboard/worn path missing.
+   V9 temporal AA/supersampling — **open**: FXAA only. Zero texture assets;
+   fixture parity 0; material/room p95 8.66/8.62 and 7.01 under 15.6 ms.
+   V2.6 is **not met** until V3, V4 sheen, V5 dispersion, V8, and V9 land.
    **Requires:** analytic brick chamfer/mortar, tile grout, wood grain, cloth
    weave/sheen, contact bevel/AO from the plane set; material form descriptors as
    data, not per-material shader branches; no bitmap and no duplicate relief on
@@ -632,7 +639,7 @@ beat the simpler implementation on a measured metric.
    (target ≤14); no texture asset; a wall/floor close-up and a cloth tear read as
    material, not a painted plane.
 
-8. **V2.7 — World proofs: 2D, 3D, multi-observer — gate met on recorded criteria.**
+8. **V2.7 — World proofs: 2D, 3D, multi-observer — world plate PASS; raw source parity open.**
    **V2.7 multi-observer proof (landed):** `--split` sets a `ViewSet` of two
    cameras over one `FieldComplex`; one prepared frame feeds both 960×1080
    renders. Digest **0b27dfeb37cdf089**, active pages **8**, residency **8/8**,
@@ -677,9 +684,11 @@ beat the simpler implementation on a measured metric.
    `sources/pacman_level1_cherry.mp4`. Camera PASS 2/2 with 0.00 px drift;
    world plate product **IoU 0.9818 / MAE 1.317**, shifted control 0.6450 at
    8 px; coherence product **0.648** p90 1.0 vs floor 7.773/11.0 PASS; start
-   MAE 5.73 (HUD/score differs; the bot is not a replay). The null-render
-   phase is skipped because `rheo-play` is not built; the world/camera/
-   coherence phases are the gate. Checkpoint `out/339`.
+   MAE 5.73 (HUD/score differs; the bot is not a replay). The raw aligned
+   start frame is **MAE 5.73 / PSNR 20.62**, 45389/64512 px changed; raw pixel
+   parity is **open**. The null-render phase is skipped because `rheo-play`
+   is not built; the world/camera/coherence phases are the structural gate.
+   Checkpoints `out/339` (world plate) and `out/341` (raw aligned start).
    **Requires:** the `EventGroupoid` ledger, `ResidualStore` persistence, and
    `FieldView` multi-observer on the one complex; a 2D observed bundle
    (`rheo-breakout`/Pac-Man/Raptor) and a 3D Q2 BSP with live destruction, fire,
