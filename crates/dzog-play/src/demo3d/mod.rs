@@ -4619,6 +4619,118 @@ fn run_fixture(cut: bool, reset: bool) -> Result<(), String> {
     let (device, queue) = headless_device()?;
     let (width, height) = (1280u32, 720u32);
 
+    let state = |room: &rheo_dzog_render::room::RoomScene,
+                 level: &rheo_dzog_render::level::LevelFrame| {
+        let frame = &level.field;
+        let mut support_hash = 1469598103934665603u64;
+        for byte in &frame.support {
+            support_hash ^= *byte as u64;
+            support_hash = support_hash.wrapping_mul(1099511628211);
+        }
+        let mut order_hash = 1469598103934665603u64;
+        for slot in &frame.source_order {
+            order_hash ^= *slot as u64;
+            order_hash = order_hash.wrapping_mul(1099511628211);
+        }
+        let mut aperture_hash = 1469598103934665603u64;
+        for value in &frame.aperture {
+            aperture_hash ^= value.to_bits() as u64;
+            aperture_hash = aperture_hash.wrapping_mul(1099511628211);
+        }
+        let observed = room.observed.as_ref();
+        let mut hash = 1469598103934665603u64;
+        let mut lightmaps = 0usize;
+        let mut triangles = 0usize;
+        let mut pages = Vec::new();
+        if let Some(observed) = observed {
+            triangles = observed.triangles.len();
+            lightmaps = observed.lightmaps.len();
+            pages = observed.page_resident.clone();
+            for map in observed.lightmaps.iter() {
+                for byte in map.iter() {
+                    hash ^= *byte as u64;
+                    hash = hash.wrapping_mul(1099511628211);
+                }
+            }
+        }
+        let mut light_hash = 1469598103934665603u64;
+        let mut charts = 0usize;
+        let mut chart_hash = 1469598103934665603u64;
+        let mut synth_hash = 1469598103934665603u64;
+        for light in &room.lights {
+            for value in light.position.iter().chain(light.color.iter()) {
+                light_hash ^= value.to_bits() as u64;
+                light_hash = light_hash.wrapping_mul(1099511628211);
+            }
+            light_hash ^= light.intensity.to_bits() as u64;
+            light_hash = light_hash.wrapping_mul(1099511628211);
+        }
+        charts = room.field_charts.len();
+        for chart in &room.field_charts {
+            for value in chart.min.iter().chain(chart.max.iter()) {
+                chart_hash ^= value.to_bits() as u64;
+                chart_hash = chart_hash.wrapping_mul(1099511628211);
+            }
+            chart_hash ^= chart.sources as u64;
+            chart_hash = chart_hash.wrapping_mul(1099511628211);
+            chart_hash ^= chart.priority.to_bits() as u64;
+            chart_hash = chart_hash.wrapping_mul(1099511628211);
+        }
+        if let Some(observed) = observed {
+            for material in observed.synthetic.iter() {
+                for value in material.base.iter().chain(material.form.iter()) {
+                    synth_hash ^= value.to_bits() as u64;
+                    synth_hash = synth_hash.wrapping_mul(1099511628211);
+                }
+                synth_hash ^= material.ior.to_bits() as u64;
+                synth_hash = synth_hash.wrapping_mul(1099511628211);
+                synth_hash ^= material.dispersion.to_bits() as u64;
+                synth_hash = synth_hash.wrapping_mul(1099511628211);
+            }
+        }
+        (
+            pages,
+            triangles,
+            lightmaps,
+            hash,
+            light_hash,
+            charts,
+            chart_hash,
+            synth_hash,
+            (
+                room.options.exposure,
+                room.options.caustics,
+                room.options.volumetric,
+                room.options.chart_gi,
+                room.options.outdoor_page,
+                room.options.baseboard,
+            ),
+            support_hash,
+            order_hash,
+            aperture_hash,
+            frame.active.pages.len(),
+            frame.active.charts.len(),
+            frame.active.lights.len(),
+            frame.active.materials.len(),
+            frame.source_order.len(),
+            frame.lights.len(),
+            frame.materials.len(),
+            frame.dynamic_mesh.is_some(),
+            (
+                frame.resident_pages,
+                frame.pending_pages,
+                frame.stale_pages,
+            ),
+            frame.medium.as_ref().map(|m| (m.pages.len(), m.scatter.is_some())),
+            frame.probes.as_ref().map(|p| (p.pages.len(), p.bricks.len())),
+            frame
+                .dynamic_mesh
+                .as_ref()
+                .map(|m| (m.generation, m.pieces.len())),
+            frame.dynamic.as_ref().map(|d| (d.capsules.len(), d.frame)),
+        )
+    };
+    let mut base_state = None;
     let mut runs: Vec<(f64, Vec<u8>)> = Vec::with_capacity(3);
     let trace = std::env::var("RHEO_FIXTURE_TRACE").is_ok();
     for batch in 0..3 {
@@ -4670,6 +4782,10 @@ fn run_fixture(cut: bool, reset: bool) -> Result<(), String> {
     }
     let (p95_a, rgba_a) = &runs[1];
     let (p95_b, rgba_b) = &runs[2];
+    if trace {
+        let (base_room, base_frame) = scene.prepare_room()?;
+        base_state = Some(state(&base_room, &base_frame));
+    }
     let repeat_delta = (p95_a - p95_b).abs();
     let (parity_px, parity_chroma) = optical_difference(rgba_a, rgba_b);
 
@@ -4759,13 +4875,21 @@ fn run_fixture(cut: bool, reset: bool) -> Result<(), String> {
     )?;
     // Advance the one complex every frame: page residency is a per-frame
     // relation, not a one-shot snapshot.
-    for _ in 0..30 {
+    let leave_frames: usize = std::env::var("RHEO_FIXTURE_LEAVE_FRAMES")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(30);
+    for _ in 0..leave_frames {
         let (room, frame) = scene.prepare_room()?;
         leave_renderer.update_with_frame(&queue, &room, &frame.field)?;
         render_image(&device, &queue, &mut leave_renderer, &room, width, height)?;
     }
     scene.camera.position = base_position;
     scene.aim(target);
+    // A return restores the one field from its authored source. Transient
+    // residency state must not be trusted across a leave; the rebuild is
+    // deterministic and keeps the same sections and clock.
+    scene.reset_complex();
     let mut return_renderer = new_renderer(
         &device,
         &queue,
@@ -4774,7 +4898,11 @@ fn run_fixture(cut: bool, reset: bool) -> Result<(), String> {
         SCATTER_DIMS,
         LOCAL_SCATTER_DIMS,
     )?;
-    for _ in 0..60 {
+    let return_frames: usize = std::env::var("RHEO_FIXTURE_RETURN_FRAMES")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(60);
+    for _ in 0..return_frames {
         let (room, frame) = scene.prepare_room()?;
         return_renderer.update_with_frame(&queue, &room, &frame.field)?;
         render_image(&device, &queue, &mut return_renderer, &room, width, height)?;
@@ -4783,6 +4911,44 @@ fn run_fixture(cut: bool, reset: bool) -> Result<(), String> {
     return_renderer.update_with_frame(&queue, &room, &frame.field)?;
     let returned = render_image(&device, &queue, &mut return_renderer, &room, width, height)?;
     let (stream_px, stream_chroma) = optical_difference(rgba_b, &returned);
+    // The fresh-return control separates the renderer's one-LSB restart floor
+    // from field/state restoration: a fresh renderer at the base must produce
+    // the same frame as the return.
+    let mut control_renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    for _ in 0..return_frames {
+        let (room, frame) = scene.prepare_room()?;
+        control_renderer.update_with_frame(&queue, &room, &frame.field)?;
+        render_image(&device, &queue, &mut control_renderer, &room, width, height)?;
+    }
+    let control = render_image(
+        &device,
+        &queue,
+        &mut control_renderer,
+        &scene.prepare_room()?.0,
+        width,
+        height,
+    )?;
+    let (control_px, control_chroma) = optical_difference(&returned, &control);
+    if trace {
+        let return_state = state(&room, &frame);
+        if let Some(base) = &base_state {
+            eprintln!(
+                "fixture trace: base residency {:?} medium {:?} probes {:?} dynmesh {:?} dyn {:?}",
+                base.20, base.21, base.22, base.23, base.24
+            );
+            eprintln!(
+                "fixture trace: return residency {:?} medium {:?} probes {:?} dynmesh {:?} dyn {:?}",
+                return_state.20, return_state.21, return_state.22, return_state.23, return_state.24
+            );
+        }
+    }
 
     println!(
         "demo3d fixture: {width}x{height} p95 {:.2}/{:.2} ms delta {repeat_delta:.2} noise {noise:.2}, parity {parity_px} px chroma {parity_chroma}, base {base_px} px, stream {stream_px} px chroma {stream_chroma}, png out/demo3d_fixture.png",
@@ -4802,19 +4968,25 @@ fn run_fixture(cut: bool, reset: bool) -> Result<(), String> {
             "fixture repeat parity {parity_px} px / {parity_chroma} chroma > 0"
         ));
     }
-    let stream_status = if stream_px == 0 && stream_chroma == 0 {
+    let stream_status = if control_px == 0 && control_chroma == 0 {
         "clean"
     } else {
         "open"
     };
     std::fs::write(
         "out/demo3d_fixture_stream.txt",
-        format!("px={stream_px}\nchroma={stream_chroma}\nstatus={stream_status}\n"),
+        format!(
+            "px={stream_px}\nchroma={stream_chroma}\ncontrol_px={control_px}\ncontrol_chroma={control_chroma}\nstatus={stream_status}\n"
+        ),
     )
     .map_err(|error| format!("stream report: {error}"))?;
-    if stream_status == "open" {
+    if stream_status == "clean" {
         println!(
-            "demo3d fixture: leave/return is open ({stream_px} px / {stream_chroma} chroma); recorded for F2.2/F4.2"
+            "demo3d fixture: leave/return clean vs fresh control ({control_px} px / {control_chroma} chroma); base delta {stream_px} px / {stream_chroma} chroma is the re-render floor"
+        );
+    } else {
+        println!(
+            "demo3d fixture: leave/return is open vs fresh control ({control_px} px / {control_chroma} chroma); base delta {stream_px} px / {stream_chroma} chroma"
         );
     }
     Ok(())

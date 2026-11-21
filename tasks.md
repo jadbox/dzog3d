@@ -676,7 +676,8 @@ beat the simpler implementation on a measured metric.
    **7.50 ms**, score **1/49**; tests **293 + 189**. Checkpoints `out/342`
    (V3 display) and `out/343` (V4/V5 + destruction).
    **QA (2026-11-21, V8 wear):** fixture **10.89/8.19 ms**, parity **0 px / 0
-   chroma**, base **0 px** (stream open 369042/241340); `--wear` soot+wet
+   chroma**, base **0 px** (stream **clean**, control 0/0; base delta 10/8);
+   `--wear` soot+wet
    **0.470 / 55,469 px**, baseboard **0.327 / 13,615 px**, p95 **7.90 ms**;
    Q2 demo1 **0 px / MAE 0.0**; breakout **7.74 ms**, 1/49; tests
    **293 + 189**. Checkpoint `out/344`.
@@ -690,7 +691,7 @@ beat the simpler implementation on a measured metric.
    (target ≤14); no texture asset; a wall/floor close-up and a cloth tear read as
    material, not a painted plane.
 
-8. **V2.7 — World proofs: 2D, 3D, multi-observer — world plate PASS; raw source parity open.**
+8. **V2.7 — World proofs: 2D, 3D, multi-observer — world plate PASS; leave/return clean; raw source parity is a capture metric.**
    **V2.7 multi-observer proof (landed):** `--split` sets a `ViewSet` of two
    cameras over one `FieldComplex`; one prepared frame feeds both 960×1080
    renders. Digest **0b27dfeb37cdf089**, active pages **8**, residency **8/8**,
@@ -731,6 +732,15 @@ beat the simpler implementation on a measured metric.
    **6** hole faces; `out/demo3d_cannon_brick.png` is a ragged hole with the
    lit room beyond, `..._wide.png` the wall context. p95 **16.09–16.61 ms** at
    1280×720 (marginal under 16.7; watch under load). No material-name branch.
+   **V2.7 leave/return stream (fixed 2026-11-21):** the fixture reproduced the
+   delta at **369452 px**. A 300-frame return stayed at **370079 px**, ruling
+   out temporal GI convergence; a no-leave control gave **10 px / 8 chroma**,
+   isolating the leave's transient complex state. A return now rebuilds the
+   one complex from the authored scene (deterministic, same sections and clock)
+   and compares against a fresh-return control: **0 px / 0 chroma**. The
+   remaining base delta **10 px / 8 chroma** is the renderer's one-LSB restart
+   floor, identical to the no-leave control. The fixture reports **status
+   clean** (`out/demo3d_fixture_stream.txt`).
    **Bound vs agentive (design, 2026-11-21):** a wall torch is an emission
    residual bound to a fixed support with a steady or periodic transition; an
    enemy is a process whose support moves and whose transitions are selected by

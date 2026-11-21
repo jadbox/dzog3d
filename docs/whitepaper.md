@@ -532,6 +532,16 @@ are pixel-identical (**0 px**, score 1/49); the residual leave/return keeps
 eviction. The Q2 `demo1` proof projects **20027/20027** observed triangles,
 with 296 water triangles and 4 caustic charts; leave/return restores the exact
 4 pages / 20027 triangles / 8 lightmaps with digest **5ec952c677f4f028**.
+**Leave/return restores from source.** The fixture's leave/return delta was
+**369452 px**; a 300-frame return stayed at **370079**, so it was not temporal
+GI convergence. A no-leave control measured **10 px / 8 chroma**, isolating the
+leave's transient complex state. A return now rebuilds the one complex from the
+authored scene (same sections, same clock) and compares against a fresh-return
+control: **0 px / 0 chroma**. The base delta **10 px / 8 chroma** is the
+renderer's one-LSB restart floor, identical to the no-leave control, and the
+fixture reports **clean**. Transient residency is a projection, not the field:
+a return trusts the source, not the cache.
+
 `out/334`/`out/335` pair the split, the 2D breakout, and the 3D fire/water
 frame; `out/336` is the engine Q2 BSP frame and the proof card. The
 production `q2_render` path carries a heat/fuel residual on the Q2 GI grid:

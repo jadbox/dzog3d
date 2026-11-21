@@ -1259,6 +1259,13 @@ impl Scene {
 
     /// The cloth's one material record, mutable for a measured A/B. The
     /// renderer never learns the word cloth.
+    /// Rebuild the one complex from the authored scene. A teleport/return
+    /// restores the field from its source instead of trusting transient
+    /// residency state; the rebuild is deterministic.
+    pub fn reset_complex(&mut self) {
+        self.complex = None;
+    }
+
     pub fn set_cloth_anisotropy(&mut self, value: f32) {
         self.cloth_mut().material.form.anisotropy = value;
     }
