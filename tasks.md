@@ -495,6 +495,16 @@ checkpoints in `out/`.
    shader fine-fold (0.30) and sky-miss A/Bs both hung the pipeline compile
    (99% CPU, no image), reverted. Shader micro-form A/Bs are blocked by the
    compile cliff; geometry-only A/Bs stand.
+   **Oriented region proposals (landed 2026-11-21).** `propose_regions` tiles
+   the image, votes by 15° ridge angle and `ReliefClass`, and merges adjacent
+   votes into regions; the synthetic horizontal/vertical seam test passes
+   (**15 generator tests**). Walkway: near ceiling Corrugation/Sheen (12–13 px,
+   fine 0.20), right wall Grain, left wall Corrugation (31 px). Bridge: the
+   girder is a **horizontal Grain region** (ridge 1.412, 40 px), not a ceiling;
+   water and trees are Grain. The fixed-pose gate is unchanged
+   (**0.2367 / 19.8-111.0-53.6-78.7**) because this is the analysis layer.
+   Binding regions to adaptive support pages remains; shader variants are
+   still blocked by the compile cliff.
    **Ceiling fine-sheet A/B (rejected):** a 0.08 m corrugation slab gave
    ceiling hf **53.7** vs **54.2** and total **0.2386** vs **0.2388**; no
    gain, reverted.

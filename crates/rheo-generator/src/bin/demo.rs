@@ -108,6 +108,19 @@ fn main() -> Result<(), String> {
     };
     let target = Target::from_rgba(&target_rgba, WIDTH, HEIGHT);
 
+    if args.iter().any(|arg| arg == "--regions") {
+        let proposals = rheo_generator::image::propose_regions(&target_rgba, WIDTH, HEIGHT);
+        for (index, region) in proposals.iter().enumerate() {
+            println!(
+                "region {index}: bbox [{}, {}, {}, {}] tiles {} class {:?} ridge {:.3} pitch {:.1}px coherence {:.3} fine {:.2} duty {:.2}",
+                region.bbox[0], region.bbox[1], region.bbox[2], region.bbox[3],
+                region.tiles, region.class, region.ridge_angle, region.pitch_px,
+                region.coherence, region.fine_ratio, region.duty
+            );
+        }
+        return Ok(());
+    }
+
     let mut initial = CorridorSeed::neutral();
     // Observed support: the top band decides roofed vs open air, and the
     // canopy/hedge colours come from the same photograph.

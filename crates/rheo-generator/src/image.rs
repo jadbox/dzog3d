@@ -5,7 +5,128 @@
 //! requirement.
 
 use image::imageops::FilterType;
-use rheo_algebra::oriented::{OrientedStats, oriented_stats};
+use rheo_algebra::oriented::{OrientedStats, ReliefClass, oriented_stats};
+
+/// One oriented region proposed by the analyzer. It carries the relation the
+/// grammar binds (class, ridge, pitch), not a hand-named mask.
+#[derive(Clone, Debug)]
+pub struct RegionProposal {
+    /// Pixel bounds `[x0, y0, x1, y1]`.
+    pub bbox: [usize; 4],
+    pub class: ReliefClass,
+    pub ridge_angle: f32,
+    pub pitch_px: f32,
+    pub coherence: f32,
+    pub fine_ratio: f32,
+    pub duty: f32,
+    pub tiles: usize,
+}
+
+/// Overlapping-tile oriented region proposals. The fixed rectangles are a
+/// diagnostic convenience; this is the general decomposition the grammar can
+/// bind. Tiles vote by ridge angle and class, then adjacent same-vote tiles
+/// merge into one region.
+pub fn propose_regions(rgba: &[u8], width: u32, height: u32) -> Vec<RegionProposal> {
+    let width = width as usize;
+    let height = height as usize;
+    if rgba.len() != width * height * 4 || width < 32 || height < 32 {
+        return Vec::new();
+    }
+    let mut gray = Vec::with_capacity(width * height);
+    for pixel in rgba.chunks_exact(4) {
+        gray.push(
+            (0.2126 * pixel[0] as f32 + 0.7152 * pixel[1] as f32 + 0.0722 * pixel[2] as f32)
+                / 255.0,
+        );
+    }
+    let cols = 8usize;
+    let rows = 6usize;
+    let mut tiles = Vec::new();
+    for row in 0..rows {
+        for col in 0..cols {
+            let x0 = width * col / cols;
+            let x1 = width * (col + 1) / cols;
+            let y0 = height * row / rows;
+            let y1 = height * (row + 1) / rows;
+            let mut mask = vec![false; width * height];
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    mask[y * width + x] = true;
+                }
+            }
+            let Some(stats) = oriented_stats(&gray, width, height, &mask) else {
+                continue;
+            };
+            if stats.samples < 64 || stats.energy < 2.0e-4 || stats.coherence < 0.25 {
+                continue;
+            }
+            tiles.push((row, col, x0, y0, x1, y1, stats));
+        }
+    }
+    // Vote bins: 15° ridge angle, plus the relief class.
+    let bin = |angle: f32| -> i32 {
+        (angle / (std::f32::consts::PI / 12.0)).round() as i32
+    };
+    let mut clusters: Vec<((ReliefClass, i32), Vec<usize>)> = Vec::new();
+    for (index, tile) in tiles.iter().enumerate() {
+        let key = (tile.6.relief_class(), bin(tile.6.ridge_angle));
+        if let Some((_, members)) = clusters.iter_mut().find(|(k, _)| *k == key) {
+            members.push(index);
+        } else {
+            clusters.push((key, vec![index]));
+        }
+    }
+    let mut proposals = Vec::new();
+    for ((class, _), members) in clusters {
+        let mut remaining: Vec<usize> = members;
+        while let Some(seed) = remaining.pop() {
+            let mut component = vec![seed];
+            let mut cursor = 0;
+            while cursor < component.len() {
+                let current = component[cursor];
+                let (r0, c0, ..) = (tiles[current].0, tiles[current].1);
+                let mut next = 0;
+                while next < remaining.len() {
+                    let (r1, c1, ..) = (tiles[remaining[next]].0, tiles[remaining[next]].1);
+                    if r0.abs_diff(r1) <= 1 && c0.abs_diff(c1) <= 1 {
+                        component.push(remaining.swap_remove(next));
+                    } else {
+                        next += 1;
+                    }
+                }
+                cursor += 1;
+            }
+            if component.len() < 2 {
+                continue;
+            }
+            let mut bbox = [usize::MAX, usize::MAX, 0usize, 0usize];
+            let mut best = component[0];
+            for index in &component {
+                let tile = &tiles[*index];
+                bbox[0] = bbox[0].min(tile.2);
+                bbox[1] = bbox[1].min(tile.3);
+                bbox[2] = bbox[2].max(tile.4);
+                bbox[3] = bbox[3].max(tile.5);
+                if tile.6.coherence * tile.6.energy > tiles[best].6.coherence * tiles[best].6.energy {
+                    best = *index;
+                }
+            }
+            let stats = tiles[best].6;
+            proposals.push(RegionProposal {
+                bbox,
+                class,
+                ridge_angle: stats.ridge_angle,
+                pitch_px: stats.pitch_px,
+                coherence: stats.coherence,
+                fine_ratio: stats.fine_ratio,
+                duty: stats.duty,
+                tiles: component.len(),
+            });
+        }
+    }
+    proposals.sort_by(|a, b| b.tiles.cmp(&a.tiles));
+    proposals
+}
 
 pub const GRID_W: u32 = 96;
 pub const GRID_H: u32 = 54;
@@ -431,6 +552,41 @@ mod tests {
                 "row {row}: analytic {analytic} numeric {numeric}"
             );
         }
+    }
+
+    #[test]
+    fn region_proposals_separate_horizontal_and_vertical_seams() {
+        let width = 192usize;
+        let height = 128usize;
+        let mut rgba = vec![0u8; width * height * 4];
+        for y in 0..height {
+            for x in 0..width {
+                let value = if y < height / 2 {
+                    if y % 12 < 2 { 230 } else { 30 }
+                } else if x % 12 < 2 {
+                    230
+                } else {
+                    30
+                };
+                let at = (y * width + x) * 4;
+                rgba[at] = value;
+                rgba[at + 1] = value;
+                rgba[at + 2] = value;
+                rgba[at + 3] = 255;
+            }
+        }
+        let regions = propose_regions(&rgba, width as u32, height as u32);
+        assert!(regions.len() >= 2, "regions {}", regions.len());
+        let top = regions
+            .iter()
+            .find(|region| region.bbox[1] < 64 && region.bbox[3] <= 70);
+        let bottom = regions
+            .iter()
+            .find(|region| region.bbox[1] >= 58 && region.bbox[3] > 70);
+        let top = top.expect("top region");
+        let bottom = bottom.expect("bottom region");
+        let difference = (top.ridge_angle - bottom.ridge_angle).abs();
+        assert!(difference > 0.6, "ridge difference {difference}");
     }
 
     #[test]
