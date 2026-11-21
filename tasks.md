@@ -163,6 +163,13 @@ checkpoints in `out/`.
    fitted hf moves only gray **13.0→13.6**, red **61.1→61.7**, floor
    **35.9→36.3**, ceiling **36.2→36.2**; fit **0.2446→0.2445**. This is not
    enough; the gap needs geometry/detail, not another color octave.
+   **Geometry detail A/B:** material dedup landed in observed projection
+   (**227→18** material slots; 190 tests pass). Denser cage bars
+   (96→160) and ceiling ribs (32→96) raised the scene to 265–309 panels, but
+   fitted hf **regressed** (gray 10.3, red 55.5, floor 39.8, ceiling 38.8)
+   even after brighter cage/rib contrast; the geometry experiment was reverted.
+   The material dedup is kept. The 18-slot table is the enabler for a future
+   detail pass with thicker/high-contrast bars, not the current density.
 
 4. **Test budget — cold render suite vs the 5-minute gate — MET (2026-11-21).**
    **T1 landed:** `shadow_slot_tests` now uses a shadow-only `ShadowProbe`

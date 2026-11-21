@@ -645,7 +645,14 @@ impl FieldComplex {
         let mut emissions = Vec::new();
         let mut synthetic = Vec::new();
         let glass = Vec::new();
+        // Shared sections share one material slot. A cage's dozens of bars are
+        // one material relation, not dozens of copies; the shader table stays
+        // bounded while the geometry gets finer.
+        let mut added_sections: Vec<crate::material::MaterialSection> = Vec::new();
         let mut add_material = |section: &crate::material::MaterialSection| {
+            if let Some(index) = added_sections.iter().position(|existing| existing == section) {
+                return index as u32;
+            }
             let index = materials.len() as u32;
             materials.push(LevelMaterial {
                 texture: "synthetic".into(),
@@ -656,6 +663,7 @@ impl FieldComplex {
             });
             emissions.push(section.emission);
             synthetic.push(SyntheticMaterial::from_section(section));
+            added_sections.push(*section);
             index
         };
         // The section publishes its own corner ids: a primitive's tessellation
@@ -2481,8 +2489,9 @@ mod tests {
         let complex =
             FieldComplex::from_scene_sections(&scene, 4.0, 8, [8, 6, 12]).expect("projection");
         assert_eq!(complex.transmissive_spheres().len(), 0);
-        // Six shell materials plus wood, cloth, brick, and the glass section.
-        assert_eq!(complex.synthetic_materials.len(), 10);
+        // Identical sections share one material slot. This scene has six
+        // unique synthetic records after dedup, including the glass section.
+        assert_eq!(complex.synthetic_materials.len(), 6);
         let glass = complex
             .synthetic_materials
             .iter()
@@ -2557,8 +2566,8 @@ mod tests {
         };
         let mut complex =
             FieldComplex::from_scene_sections(&scene, 4.0, 8, [8, 6, 12]).expect("projection");
-        // Six shell materials plus the panel, sphere, and capsule.
-        assert_eq!(complex.emission_slots.len(), 9);
+        // Identical sections share one material slot; five unique records.
+        assert_eq!(complex.emission_slots.len(), 5);
         assert!(complex.emission_slots.iter().any(|value| *value == 4.0));
         assert!(
             complex
