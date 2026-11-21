@@ -349,13 +349,18 @@ V2.5 therefore waits on V2.4.5: one grade-0/1 element (with a documented grade-2
 reduction), the moment in the product paths, an f16 radiance/caustic channel,
 two-sided boundary radiance, resident mips, and the V2.1 optics/scatter/portal
 unification. Starting V2.5 on the current split would add the seventh lighting
-path the standing falsifiers reject. A sparse-atlas audit then found that the
+path the standing falsifiers reject. A sparse-atlas audit found that the
 active batch was written at table indices while shaders indexed compact
 `wg.x`, and the cascade used `wg.x+1` rather than the entry's slot: correcting
-both raises the keyed 2× ratio (4.442 → 2.083), cuts the thin-wall GI residual
-(47 584 → 8 646 px), and exposes the pass bound (N/N−1 60 187 px, fixture shift
-515 828 px) as the F3 albedo/HDR constraint. The WIP is parked on
-`v2.4.5-slotfix-wip`; the `v2` baseline stays green until F3 lands.
+both raises the keyed 2× ratio (4.442 → 2.083) and cuts the thin-wall GI
+residual (47 584 → 8 646 px). The pass bound is now derived from the uploaded
+albedo field (max 0.851) with a 10× solve margin; the static stop waits
+`bounces × 16` frames. The bot convergence A/B had been reusing the previous
+A/B's field; re-establishing the main field gives **0 px** with `prov
+mismatch 0`. The fixture is deliberately re-baselined. Sparse moment
+write/sample is proven by readback; the computed sparse Δ is 0.01 because the
+field's chroma at the sampled receiver is neutral. The chart-cascade moment,
+f16/HDR, and F2 parity remain.
 
 #### What Disappears Instantly in Dzog v2
 

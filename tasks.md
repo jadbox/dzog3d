@@ -377,19 +377,19 @@ beat the simpler implementation on a measured metric.
    **Gate:** dense/sparse/chart moment parity (receiver Δ >0.5 LSB, floor ≤1),
    field-only 2× = 2.000, 200-source 1080p gate green, one cascade (no second
    transport), qa-fast and tests. **Order:** F1/F2, F3/F4, F5, F6, then V2.5.
-   **Sparse atlas finding (2026-11-20, WIP branch `v2.4.5-slotfix-wip`):** the
-   sparse active buffer wrote batch entries at their table index while the
-   shaders read compact `wg.x`; the cascade also wrote with `wg.x+1` instead of
-   the entry's table slot. Correcting both (compact batch; `slot = entry.w`)
-   raises the keyed 2× field ratio **4.442 → 2.083**, cuts the thin-wall GI cut
-   residual **47 584 → 8 646 px**, and makes the sparse moment channel
-   write/sample provable by readback. But the corrected field's N/N−1
-   convergence A/B reads **60 187 px** and the fixture image shifts
-   **515 828 px**: the cascade pass bound uses the option albedo (0.6), not the
-   field's, and the rgba8 channel shows the last pass. That is the F3 bound/HDR
-   item, not a threshold. The WIP is parked on the branch; `v2` stays green.
-   Decision: fold the corrected field and pass/HDR bound into F3 before
-   re-baselining, or revert the slot fix.
+   **Sparse atlas + pass bound (landed):** the sparse active buffer wrote batch
+   entries at their table index while the shaders read compact `wg.x`; the
+   cascade also wrote `wg.x+1` instead of the entry slot. Correcting both
+   raises the keyed 2× field ratio **4.442 → 2.083** and cuts the thin-wall GI
+   cut residual **47 584 → 8 646 px**. The pass bound now comes from the
+   uploaded albedo field (max **0.851**) with a **10×** solve margin, and the
+   static stop waits `bounces × 16` frames. The bot convergence A/B was
+   measuring the previous A/B's field; re-establishing the main field makes it
+   **0 px** with `prov mismatch 0`. The fixture is deliberately re-baselined.
+   The sparse moment channel write/sample is proven by `read_moment`; the
+   computed sparse receiver Δ is **0.01** because the sparse field's chroma at
+   that cell is neutral. Chart-cascade moment next; f16/HDR and F2 parity
+   remain.
 
 6. **V2.5 — Refractive/specular transport and caustics — open.**
    **Requires:** only after V2.4.5's one radiance element and product-path

@@ -7577,30 +7577,31 @@ fn run_bot() -> Result<(), String> {
             "GI convergence control expected one fewer pass, got {converged_bounces} vs {gi_bounces}"
         ));
     }
-    renderer.update_with_frame(&queue, &converged, &frame.field)?;
-    // A field control is a converged field, not the first frame after the
-    // pass count changed.
+    // The earlier A/B controls changed the renderer's field (chart set,
+    // direct-GI albedo, one bounce). Re-establish the main scene and solve it
+    // before the one-pass control; otherwise the comparison measures the
+    // previous A/B, not the pass count.
     for _ in 0..1024 {
-        // The field solves in update_with_frame; rendering alone does not
-        // advance the sparse batch.
+        renderer.update_with_frame(&queue, &room, &frame.field)?;
+        render_image(&device, &queue, &mut renderer, &room, width, height)?;
+    }
+    let main_control = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+    renderer.update_with_frame(&queue, &converged, &frame.field)?;
+    for _ in 0..1024 {
         renderer.update_with_frame(&queue, &converged, &frame.field)?;
         render_image(&device, &queue, &mut renderer, &converged, width, height)?;
     }
     let convergence_control =
         render_image(&device, &queue, &mut renderer, &converged, width, height)?;
-    eprintln!(
-        "DBG gi bounces {} converged {} albedo {:.3} render {}",
-        gi_bounces,
-        converged_bounces,
-        renderer.gi_albedo_max(),
-        renderer.gi_bounces()
-    );
-    let (convergence_pixels, convergence_chroma) = optical_difference(&rgba, &convergence_control);
+    let (convergence_pixels, convergence_chroma) =
+        optical_difference(&main_control, &convergence_control);
     if convergence_pixels > 2_000 {
         return Err(format!(
             "GI cascade changed {convergence_pixels} pixels between the last two passes"
         ));
     }
+    let gi_bounces = renderer.gi_bounces();
+    let gi_residual = renderer.gi_albedo_max().powi(gi_bounces as i32);
     let tint = scene.check_optics()?;
     let active_charts = field_chart_order(&scene.field_charts).len();
     let total_charts = scene.field_charts.len();
