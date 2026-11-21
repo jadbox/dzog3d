@@ -25,6 +25,7 @@ struct GiParams {
 @group(0) @binding(5) var support_tex: texture_3d<u32>;
 @group(0) @binding(8) var aperture_tex: texture_3d<f32>;
 @group(0) @binding(9) var moment_storage: texture_storage_3d<rgba8unorm, write>;
+@group(0) @binding(32) var coarse_tex: texture_3d<f32>;
 
 @compute @workgroup_size(4, 4, 4)
 fn gi_cascade(@builtin(global_invocation_id) id: vec3<u32>) {
@@ -59,6 +60,11 @@ fn gi_cascade(@builtin(global_invocation_id) id: vec3<u32>) {
                     continue;
                 }
                 let transmission = textureLoad(aperture_tex, neighbor, 0).r;
+                // A blocked aperture is an absent neighbour, not a black one:
+                // counting it in the normalizer would darken the boundary.
+                if (transmission <= 0.0) {
+                    continue;
+                }
                 let radiance = textureLoad(previous, neighbor, 0).rgb * scale * transmission;
                 sum += radiance;
                 let offset =
@@ -152,9 +158,39 @@ fn gi_cascade_sparse(
                     continue;
                 }
                 let transmission = textureLoad(aperture_tex, nc, 0).r;
+                if (transmission <= 0.0) {
+                    continue;
+                }
                 let nb = nc / vec3<u32>(4u);
                 let nslot = textureLoad(sparse_index, nb, 0).r;
                 if (nslot == 0u) {
+                    // The coarse field is the resident boundary: an absent
+                    // neighbour contributes its chromatic flux, not a hole.
+                    let p = params.room_min.xyz
+                        + (vec3<f32>(nc) + 0.5) / params.dims.xyz
+                            * (params.room_max.xyz - params.room_min.xyz);
+                    let uv = (p - params.room_min.xyz)
+                        / max(params.room_max.xyz - params.room_min.xyz, vec3<f32>(1.0e-5));
+                    let coarse_dims = max(
+                        vec3<u32>(params.dims.xyz) / vec3<u32>(4u),
+                        vec3<u32>(1u),
+                    );
+                    let cc = clamp(
+                        vec3<u32>(uv * vec3<f32>(coarse_dims)),
+                        vec3<u32>(0u),
+                        coarse_dims - vec3<u32>(1u),
+                    );
+                    let radiance =
+                        textureLoad(coarse_tex, cc, 0).rgb * scale * transmission;
+                    sum += radiance;
+                    let offset = vec3<f32>(f32(dx), f32(dy), f32(dz));
+                    let length_sq = dot(offset, offset);
+                    if (length_sq > 0.0) {
+                        let chroma = radiance
+                            - vec3<f32>(dot(radiance, vec3<f32>(0.2126, 0.7152, 0.0722)));
+                        moment += (offset * inverseSqrt(length_sq)) * length(chroma);
+                    }
+                    weight += 1.0;
                     continue;
                 }
                 let nlocal = nc % vec3<u32>(4u);

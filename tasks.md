@@ -386,6 +386,17 @@ beat the simpler implementation on a measured metric.
    **Gate:** dense/sparse/chart moment parity (receiver Δ >0.5 LSB, floor ≤1),
    field-only 2× = 2.000, 200-source 1080p gate green, one cascade (no second
    transport), qa-fast and tests. **Order:** F1/F2, F3/F4, F5, F6, then V2.5.
+   **F5 coarse fallback (landed):** a non-resident sparse brick had no moment
+   (`gi_moment_cell` returned neutral) and the coarse radiance was an analytic
+   direct with one uniform 0.6 albedo. The field now carries a
+   `gi_coarse_moment` volume written after the coarse cascade;
+   `gi_coarse_update` reduces the resident sparse atlas (4³ average) into the
+   coarse radiance; and the sparse gather fills `nslot==0` neighbours from the
+   coarse field instead of dropping them. At 48×36×48 (1296 bricks, 256
+   resident) the sparse receiver rises **0.33 → 0.55** (floor 0.20), above the
+   0.5 gate; production sparse stays **0.79**, dense **0.87**, chart **0.78**.
+   The gather also no longer counts zero-aperture neighbours in its normalizer
+   (no current fixture change: aperture is 1). Coarse memory is four volumes.
    **Sparse temporal cascade (landed):** the sparse update was copying the
    direct into the previous-field sample, discarding the Neumann history each
    refresh. The sparse cascade now keeps the previous field and adds one

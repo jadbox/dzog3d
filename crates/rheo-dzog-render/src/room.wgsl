@@ -319,6 +319,7 @@ struct HolonPlaneGpu {
 @group(0) @binding(56) var field_gi_moment_storage: texture_storage_3d<rgba8unorm, write>;
 @group(0) @binding(57) var field_gi_moment_tex: texture_3d<f32>;
 @group(0) @binding(58) var gi_albedo_tex: texture_3d<f32>;
+@group(0) @binding(59) var gi_coarse_moment_tex: texture_3d<f32>;
 @group(0) @binding(50) var<storage, read> holon_cells: array<vec4<u32>>;
 @group(0) @binding(51) var<storage, read> holon_headers: array<HolonHeader>;
 @group(0) @binding(52) var<storage, read> holon_planes: array<HolonPlaneGpu>;
@@ -1503,6 +1504,14 @@ fn gi_moment_cell(cell: vec3<i32>) -> vec4<f32> {
     let brick = ci / vec3<u32>(4u);
     let slot = textureLoad(brick_index, brick, 0).r;
     if (slot == 0u) {
+        if (camera.gi_coarse.w > 0.5) {
+            let p = camera.room_min.xyz
+                + (vec3<f32>(c) + 0.5) / camera.gi_dims.xyz
+                    * (camera.room_max.xyz - camera.room_min.xyz);
+            let uv = (p - camera.room_min.xyz)
+                / (camera.room_max.xyz - camera.room_min.xyz);
+            return textureSampleLevel(gi_coarse_moment_tex, samp, uv, 0.0);
+        }
         return vec4<f32>(0.5, 0.5, 0.5, 0.0);
     }
     let local = ci % vec3<u32>(4u);
@@ -2388,6 +2397,43 @@ fn gi_coarse_update(@builtin(global_invocation_id) id: vec3<u32>) {
         let spot = spot_factor(light, p);
         value += light.color.rgb * light.color.w / (0.6 + d2) * spot;
     }
+    // Resident reduction: where the sparse atlas holds this cell, the coarse
+    // field is the solved chromatic radiance, not a neutral analytic direct.
+    // The update reads the previous frame's sample; a coarse fallback tolerates
+    // one frame of lag.
+    if (camera.gi_flags.x > 0.5) {
+        let dims = camera.gi_dims.xyz;
+        let base = vec3<u32>(
+            clamp(
+                vec3<f32>(id) / camera.gi_coarse.xyz * dims,
+                vec3<f32>(0.0),
+                dims - vec3<f32>(1.0),
+            ),
+        );
+        var total = vec3<f32>(0.0);
+        var count = 0.0;
+        for (var z = 0u; z < 4u; z = z + 1u) {
+            for (var y = 0u; y < 4u; y = y + 1u) {
+                for (var x = 0u; x < 4u; x = x + 1u) {
+                    let cell = min(
+                        base + vec3<u32>(x, y, z),
+                        vec3<u32>(dims) - vec3<u32>(1u),
+                    );
+                    let brick = cell / vec3<u32>(4u);
+                    let slot = textureLoad(brick_index, brick, 0).r;
+                    if (slot == 0u) {
+                        continue;
+                    }
+                    let local = cell % vec3<u32>(4u);
+                    total += textureLoad(gi_tex, atlas_coord(slot, local), 0).rgb;
+                    count += 1.0;
+                }
+            }
+        }
+        if (count > 0.0) {
+            value = total / count * camera.misc.x;
+        }
+    }
     textureStore(
         gi_coarse_storage,
         id,
@@ -2400,6 +2446,7 @@ fn gi_coarse_update(@builtin(global_invocation_id) id: vec3<u32>) {
 
 @group(0) @binding(34) var gi_coarse_input: texture_3d<f32>;
 @group(0) @binding(35) var gi_coarse_output: texture_storage_3d<rgba8unorm, write>;
+@group(0) @binding(47) var gi_coarse_moment_storage: texture_storage_3d<rgba8unorm, write>;
 
 @compute @workgroup_size(4, 4, 4)
 fn gi_coarse_cascade(@builtin(global_invocation_id) id: vec3<u32>) {
@@ -2428,6 +2475,53 @@ fn gi_coarse_cascade(@builtin(global_invocation_id) id: vec3<u32>) {
         gi_coarse_output,
         id,
         vec4<f32>(clamp(next, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0),
+    );
+}
+
+/// The coarse field's grade-1 moment. The coarse radiance is the fallback for
+/// non-resident sparse bricks; without this channel `gi_moment_cell` returns
+/// neutral there and the directional term dies at the brick boundary.
+@compute @workgroup_size(4, 4, 4)
+fn gi_coarse_moment(@builtin(global_invocation_id) id: vec3<u32>) {
+    let dims = vec3<i32>(camera.gi_coarse.xyz);
+    if (camera.gi_coarse.w < 0.5 || any(vec3<i32>(id) >= dims)) {
+        return;
+    }
+    let center = textureLoad(gi_coarse_input, vec3<i32>(id), 0).rgb;
+    var sum = vec3<f32>(0.0);
+    var moment = vec3<f32>(0.0);
+    var weight = 0.0;
+    for (var dz = -1; dz <= 1; dz = dz + 1) {
+        for (var dy = -1; dy <= 1; dy = dy + 1) {
+            for (var dx = -1; dx <= 1; dx = dx + 1) {
+                let n = vec3<i32>(id) + vec3<i32>(dx, dy, dz);
+                if (any(n < vec3<i32>(0)) || any(n >= dims)) {
+                    continue;
+                }
+                let radiance = textureLoad(gi_coarse_input, n, 0).rgb;
+                sum += radiance;
+                let offset = vec3<f32>(f32(dx), f32(dy), f32(dz));
+                let length_sq = dot(offset, offset);
+                if (length_sq > 0.0) {
+                    let chroma = radiance
+                        - vec3<f32>(dot(radiance, vec3<f32>(0.2126, 0.7152, 0.0722)));
+                    moment += (offset * inverseSqrt(length_sq)) * length(chroma);
+                }
+                weight += 1.0;
+            }
+        }
+    }
+    let gather = center * 0.55 + sum / max(weight, 1.0) * 0.45;
+    let m = moment / max(weight, 1.0);
+    let m_len = length(m);
+    let dir = select(vec3<f32>(0.0), m / max(m_len, 1.0e-5), m_len > 1.0e-5);
+    let chroma_gather =
+        gather - vec3<f32>(dot(gather, vec3<f32>(0.2126, 0.7152, 0.0722)));
+    let mag = clamp(m_len / max(length(chroma_gather), 1.0e-5), 0.0, 1.0);
+    textureStore(
+        gi_coarse_moment_storage,
+        id,
+        vec4<f32>(clamp(dir * 0.5 + 0.5, vec3<f32>(0.0), vec3<f32>(1.0)), mag),
     );
 }
 

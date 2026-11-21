@@ -1903,6 +1903,7 @@ fn transport_shader_source(source: &str) -> String {
             "gi_update_sparse",
             "gi_coarse_update",
             "gi_coarse_cascade",
+            "gi_coarse_moment",
         ],
     )
 }
@@ -3841,11 +3842,14 @@ pub struct RoomRenderer {
     gi_coarse_tex: wgpu::Texture,
     gi_coarse_b: wgpu::Texture,
     gi_coarse_sample: wgpu::Texture,
+    gi_coarse_moment: wgpu::Texture,
     gi_coarse_pipeline: wgpu::ComputePipeline,
     gi_coarse_cascade_pipeline: wgpu::ComputePipeline,
+    gi_coarse_moment_pipeline: wgpu::ComputePipeline,
     gi_coarse_bind: wgpu::BindGroup,
     gi_coarse_cascade_bind_a: wgpu::BindGroup,
     gi_coarse_cascade_bind_b: wgpu::BindGroup,
+    gi_coarse_moment_bind: wgpu::BindGroup,
     gi_sparse_cascade_pipeline: wgpu::ComputePipeline,
     gi_sparse_cascade_bind: wgpu::BindGroup,
     gi_sparse_update_pipeline: wgpu::ComputePipeline,
@@ -4537,6 +4541,14 @@ impl RoomRenderer {
                     57,
                     wgpu::BindingType::Texture {
                         sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D3,
+                        multisampled: false,
+                    },
+                ),
+                entry(
+                    59,
+                    wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
                         view_dimension: wgpu::TextureViewDimension::D3,
                         multisampled: false,
                     },
@@ -5598,6 +5610,16 @@ impl RoomRenderer {
                         },
                         count: None,
                     },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 32,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                            view_dimension: wgpu::TextureViewDimension::D3,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
                 ],
             });
         let gi_sparse_cascade_pipeline_layout =
@@ -6004,6 +6026,24 @@ impl RoomRenderer {
         });
         let gi_coarse_sample_view =
             gi_coarse_sample.create_view(&wgpu::TextureViewDescriptor::default());
+        let gi_coarse_moment = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("dzog room gi coarse moment"),
+            size: wgpu::Extent3d {
+                width: gi_coarse_dims[0] as u32,
+                height: gi_coarse_dims[1] as u32,
+                depth_or_array_layers: gi_coarse_dims[2] as u32,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D3,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::STORAGE_BINDING
+                | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let gi_coarse_moment_view =
+            gi_coarse_moment.create_view(&wgpu::TextureViewDescriptor::default());
         let gi_support_mask = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("dzog room gi support mask"),
             size: wgpu::Extent3d {
@@ -6509,6 +6549,10 @@ impl RoomRenderer {
                     resource: wgpu::BindingResource::TextureView(&gi_coarse_sample_view),
                 },
                 wgpu::BindGroupEntry {
+                    binding: 59,
+                    resource: wgpu::BindingResource::TextureView(&gi_coarse_moment_view),
+                },
+                wgpu::BindGroupEntry {
                     binding: 36,
                     resource: observed_tris.as_entire_binding(),
                 },
@@ -6684,6 +6728,26 @@ impl RoomRenderer {
                     },
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D3,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 28,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Uint,
+                        view_dimension: wgpu::TextureViewDimension::D3,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
             ],
         });
         let gi_coarse_pipeline_layout =
@@ -6731,6 +6795,14 @@ impl RoomRenderer {
                 wgpu::BindGroupEntry {
                     binding: 1,
                     resource: lights.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(&gi_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 28,
+                    resource: wgpu::BindingResource::TextureView(&gi_brick_index_view),
                 },
                 wgpu::BindGroupEntry {
                     binding: 33,
@@ -6860,6 +6932,75 @@ impl RoomRenderer {
                 wgpu::BindGroupEntry {
                     binding: 46,
                     resource: wgpu::BindingResource::TextureView(&gi_aperture_view),
+                },
+            ],
+        });
+        let gi_coarse_moment_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("dzog room gi coarse moment layout"),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 34,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                            view_dimension: wgpu::TextureViewDimension::D3,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 47,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::StorageTexture {
+                            access: wgpu::StorageTextureAccess::WriteOnly,
+                            format: wgpu::TextureFormat::Rgba8Unorm,
+                            view_dimension: wgpu::TextureViewDimension::D3,
+                        },
+                        count: None,
+                    },
+                ],
+            });
+        let gi_coarse_moment_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("dzog room gi coarse moment pipeline layout"),
+                bind_group_layouts: &[Some(&gi_coarse_moment_layout)],
+                immediate_size: 0,
+            });
+        let gi_coarse_moment_pipeline =
+            timed_compute(&device, &wgpu::ComputePipelineDescriptor {
+                label: Some("dzog room gi coarse moment pipeline"),
+                layout: Some(&gi_coarse_moment_pipeline_layout),
+                module: &transport_module,
+                entry_point: Some("gi_coarse_moment"),
+                compilation_options: Default::default(),
+                cache: None,
+            });
+        let gi_coarse_moment_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("dzog room gi coarse moment bind"),
+            layout: &gi_coarse_moment_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: camera.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 34,
+                    resource: wgpu::BindingResource::TextureView(&gi_coarse_sample_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 47,
+                    resource: wgpu::BindingResource::TextureView(&gi_coarse_moment_view),
                 },
             ],
         });
@@ -7079,6 +7220,11 @@ impl RoomRenderer {
                     binding: 7,
                     resource: gi_active.as_entire_binding(),
                 },
+
+                wgpu::BindGroupEntry {
+                    binding: 32,
+                    resource: wgpu::BindingResource::TextureView(&gi_coarse_sample_view),
+                },
             ],
         });
         let shadow_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -7176,11 +7322,14 @@ impl RoomRenderer {
             gi_coarse_tex,
             gi_coarse_b,
             gi_coarse_sample,
+            gi_coarse_moment,
             gi_coarse_pipeline,
             gi_coarse_cascade_pipeline,
+            gi_coarse_moment_pipeline,
             gi_coarse_bind,
             gi_coarse_cascade_bind_a,
             gi_coarse_cascade_bind_b,
+            gi_coarse_moment_bind,
             gi_sparse_cascade_pipeline,
             gi_sparse_cascade_bind,
             gi_sparse_update_pipeline,
@@ -11047,7 +11196,7 @@ impl RoomRenderer {
             charts: self.field_chart_count,
             portals: scene.portals.len().min(MAX_PORTALS),
             gi_bytes: self.gi_memory_bytes(),
-            coarse_bytes: self.gi_coarse_dims.iter().product::<usize>() * 4 * 3,
+            coarse_bytes: self.gi_coarse_dims.iter().product::<usize>() * 4 * 4,
             terrain_bytes: self.terrain_memory_bytes(),
             page_bytes: PAGE_TABLE_BYTES,
             observed_triangles: self.observed_triangles,
@@ -11296,6 +11445,15 @@ impl RoomRenderer {
                     &self.gi_coarse_sample,
                     self.gi_coarse_dims,
                 );
+                {
+                    let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                        label: Some("dzog room gi coarse moment"),
+                        timestamp_writes: None,
+                    });
+                    pass.set_pipeline(&self.gi_coarse_moment_pipeline);
+                    pass.set_bind_group(0, &self.gi_coarse_moment_bind, &[]);
+                    pass.dispatch_workgroups(coarse_groups[0], coarse_groups[1], coarse_groups[2]);
+                }
             }
             let gi_groups = if self.gi_sparse {
                 [self.gi_update_batch as u32, 1, 1]

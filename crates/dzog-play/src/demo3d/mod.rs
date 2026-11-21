@@ -3202,8 +3202,12 @@ fn run_moment() -> Result<(), String> {
     let room_min = [-2.0, 0.0, -2.0];
     let room_max = [2.0, 3.0, 2.0];
     // Production dims: 6x3x8 = 144 bricks, fully inside the 256-brick
-    // resident window, so the sparse field has no neutral coarse fallback.
-    let wall_dims = [24usize, 10, 30];
+    // resident window. MOMENT_BIG exercises the 1296-brick fallback.
+    let wall_dims = if std::env::var("MOMENT_BIG").is_ok() {
+        [48usize, 36, 48]
+    } else {
+        [24usize, 10, 30]
+    };
     let position: [f32; 3] = [-0.7, 1.3, 0.9];
     let target: [f32; 3] = [0.0, 0.9, 0.0];
     let delta = [

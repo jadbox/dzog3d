@@ -324,9 +324,20 @@ frame (the dense path runs all passes in one update), with the full 256-brick
 window resident and a 1.0 first-order moment gain. At production dims
 (24×10×30, 144 bricks) the dense/sparse moment parity is **0.87 / 0.79 LSB**
 receiver with floor **0.20 / 0.24**. The earlier 0.33/0.67 was the probe's
-48×36×48 grid (1296 bricks; the receiver ranked 476 and all eight taps fell to
-the neutral coarse fallback). The chart moment remains open (uniform
-`gi_albedo`).
+48×36×48 grid (1296 bricks; the receiver ranked 476), where the fallback was a
+neutral analytic coarse. That grid now recovers **0.55** through the coarse
+fallback below.
+
+**Coarse fallback.** A non-resident sparse brick used to lose both its moment
+and its chromatic radiance: `gi_moment_cell` returned neutral and the coarse
+volume was an analytic direct with one uniform albedo. The field now carries a
+coarse moment volume written after the coarse cascade, `gi_coarse_update`
+reduces the resident sparse atlas (4³ average) into the coarse radiance, and
+the sparse gather fills non-resident neighbours from the coarse field instead
+of dropping them. At 48×36×48 (1296 bricks, 256 resident) the sparse moment
+recovers **0.33 → 0.55**, above the receiver gate; production sparse stays
+0.79. The gather normalizer also ignores zero-aperture neighbours, so a
+blocked side is absent rather than black.
 
 **Chart-cascade moment and per-cell boundary.** The local `FieldChart` cascade
 writes a chart-atlas moment channel with the same chromatic
