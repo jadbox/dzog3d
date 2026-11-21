@@ -402,7 +402,17 @@ checkpoints in `out/`.
    camera shift raises red (cx 0.12 → 79.4, cx 0.20 → 78.3) but regresses
    total to 0.2629 / 0.2516; rejected. A sharp refit lands **0.2388** / red
    95.6; the fixed seed keeps **0.2367**.
-   **Current rows:** walkway **0.2367**, hf **17.6 / 93.3 / 51.1 / 74.3** at
+   **Cage screen extent A/B (2026-11-21).** Bar width **0.032→0.068 m**:
+   total **0.2367→0.2362**, red **93.3→94.7**, |dx| 40.9, p5 0.218. Landed.
+   Cage start one/two bays before the sign: total **0.2300 / 0.2251**, red
+   98.8 / 97.0, gray 18.5 / 21.9 — but the photograph's near right wall is
+   bare corrugated steel (verified crop), so the gain puts bars where none
+   exist; **rejected as metric overfit**. Corridor width 2.15/2.05: total
+   **0.2619 / 0.2582**, red 90.1/88.9; rejected. Cage standoff
+   +0.03/+0.06/+0.09: red 95.4/**98.3**/95.1, total
+   0.2378/**0.2384**/0.2391; a trade, not landed. Dark wide bars + bright
+   edge: red 86.8; rejected.
+   **Current rows:** walkway **0.2362**, hf **17.6 / 94.7 / 50.9 / 74.5** at
    the relief refit pose; product **15.32 ms** at 0.75; full internal
    **22.60 ms**. The ceiling remains open: target **111.3**, the 0.164 m fold
    gains 9.2 but the page projection merges 0.082 m. GEN-H remains blocked on

@@ -546,7 +546,7 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
             let z = sign_start + 0.15 + index as f32 * cage_pitch;
             sections.panel(panel(
                 [wall.x(wall.cage.front), sign_low + 0.04, z],
-                [wall.x(wall.cage.back), sign_high - 0.04, z + 0.032],
+                [wall.x(wall.cage.back), sign_high - 0.04, z + 0.068],
                 cage(),
             ));
         }
