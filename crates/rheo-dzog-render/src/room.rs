@@ -10466,7 +10466,7 @@ impl RoomRenderer {
                         chart.material.absorption[0],
                         chart.material.absorption[1],
                         chart.material.absorption[2],
-                        0.0,
+                        chart.receiver_y,
                     ],
                 );
                 write_vec4(

@@ -2959,6 +2959,10 @@ fn panels() -> Vec<Panel> {
         Panel::new([-8.0, 0.0, 23.9], [5.0, 5.0, 24.0], PanelKind::Plain, [0.18, 0.16, 0.14], [0.18, 0.16, 0.14], 0.0),
         Panel::new([5.0, 2.6, 23.9], [7.0, 5.0, 24.0], PanelKind::Plain, [0.18, 0.16, 0.14], [0.18, 0.16, 0.14], 0.0),
         Panel::new([7.0, 0.0, 23.9], [8.0, 5.0, 24.0], PanelKind::Plain, [0.18, 0.16, 0.14], [0.18, 0.16, 0.14], 0.0),
+        // The glass sphere's focus lands 6 cm above this table top. The
+        // receiver is the section's own surface, not a second chart plane.
+        Panel::new([0.0, 1.64, 17.8], [2.6, 1.70, 20.0], PanelKind::Plain, [0.12, 0.11, 0.10], [0.12, 0.11, 0.10], 0.0),
+        Panel::new([1.15, 0.0, 18.7], [1.35, 1.64, 18.95], PanelKind::Plain, [0.10, 0.09, 0.08], [0.10, 0.09, 0.08], 0.0),
     ]
 }
 
@@ -3032,7 +3036,7 @@ fn terrain_layer(min: [f32; 3], max: [f32; 3]) -> TerrainLayer {
 /// it rather than on an authored floor rectangle.
 fn glass_caustic_chart(spot: &RoomLight) -> RefractiveChart {
     RefractiveChart::from_lens(
-        0.0,
+        1.70,
         SPHERE_CENTER,
         SPHERE_RADIUS,
         1.42,

@@ -972,7 +972,7 @@ mod tests {
     #[test]
     fn lens_caustic_footprint_is_inside_its_chart() {
         let chart = RefractiveChart::from_lens(
-            0.0,
+            1.70,
             [1.0, 2.3, 17.4],
             0.7,
             1.42,

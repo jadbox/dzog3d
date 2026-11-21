@@ -438,11 +438,15 @@ Caustics are receiver charts: `receiver_caustic` selects the first chart whose
 bounds contain the point, and the per-light `caustic_transport` trace is
 removed. The texture sample stays outside the selection loop; a sample inside
 divergent control flow measured breakout **35.5 ms** versus **7.9 ms** outside.
-The glass floor receiver is 6.3 m from the lens centre, far past its ~1.8 m
-focus, so the finite-conjugate gain clamps to 1 and the product contribution is
-sub-LSB. A receiver at the focus, or a fine chart derived from it, is the next
-slice, followed by the forward-splat glass/water/prism gate. The `lens_radius`
-chart type remains; the water chart shares the same receiver selection.
+The chart is a receiver surface, not a volume: `receiver_y` rides in
+`absorption.w`, and the shader rejects points more than 0.08 m from it. A table
+section at y=1.70 catches the glass focus; the chart bakes 74/4096 texels with
+peak **[1.095, 19.672, 5.049]**, and the glass probe's caustic A/B is **819 px**
+(695 ≥16 LSB). The old floor receiver was 6.3 m past the focus and sub-LSB; the
+table is now the certified receiver, and the fixture is re-certified for the
+section (stream **98753**). The `lens_radius` chart type remains; the next slice
+is the forward-splat glass/water/prism gate, then the chart-type collapse. The
+water chart shares the same receiver selection and plane rule.
 
 **One source buffer, two resolves.** The per-pixel key loop is bounded at 16
 sources; every further source in the one light buffer is read only by

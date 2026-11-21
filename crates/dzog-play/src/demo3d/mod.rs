@@ -6965,8 +6965,8 @@ fn run_water_close() -> Result<(), String> {
 
 fn run_glass() -> Result<(), String> {
     let mut scene = Scene::new()?;
-    scene.camera.position = [1.95, 2.2, 23.15];
-    scene.aim([1.95, 0.0, 23.15]);
+    scene.camera.position = [3.2, 3.2, 16.8];
+    scene.aim([1.3, 1.70, 18.9]);
     let (device, queue) = headless_device()?;
     let mut renderer = new_renderer(
         &device,

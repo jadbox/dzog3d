@@ -520,7 +520,7 @@ beat the simpler implementation on a measured metric.
    fixture 0/0 p95 9.43, bot 0, breakout 7.89, emitters 13.50 (2× 2.089).
    Checkpoint `out/320`.
 
-6. **V2.5 — Refractive/specular transport and caustics — one caustic path landed; receiver focus open.**
+6. **V2.5 — Refractive/specular transport and caustics — one caustic path and focus receiver landed; prism gate open.**
    **V2.5 refractive boundary element (landed):** the dielectric boundary builds
    the one `CliffordRadiance` element (f32 GPU mirror of the 32-byte CPU
    schema): the Snell versor rotates the incident direction, the reflection is
@@ -536,7 +536,9 @@ beat the simpler implementation on a measured metric.
    exit refraction: `refract` used the outward sphere normal at glass->air, so
    every reverse ray turned back and the chart baked **0 texels**. `refract`
    now orients the normal against the incident ray; the glass chart bakes
-   **74/4096** texels, centroid (31.5, 31.6), peak **[0.014, 0.249, 0.064]**.
+   **74/4096** texels, centroid (31.5, 31.2); at the focus table its peak is
+   **[1.095, 19.672, 5.049]**, at the old floor receiver **[0.014, 0.249,
+   0.064]** (sub-LSB).
    `lens_receiver_bounds` derives the receiver patch from the undeviated
    light->lens-centre axis and the projected source radius; the old authored
    patch was on the wrong side. `imaging_jacobian` replaces the peak gain
@@ -547,22 +549,25 @@ beat the simpler implementation on a measured metric.
    receiver), and the per-light `caustic_transport` trace is deleted. The
    texture sample stays outside the selection loop: a sample in divergent
    control flow measured breakout **35.5 ms**, outside the loop **7.93 ms**.
-   QA: fixture parity 0, stream **98587** unchanged; water close A/B mean
-   **17.91**, caustic **204143** px (was 198116), form 210840, normal 197121;
-   glass probe **8.65 ms**, product **0 px** because the floor receiver is
-   6.3 m from the lens centre, far past the **~1.8 m** focus, so the finite
-   conjugate gain clamps to 1 and the contribution is sub-LSB; emitters 9.36
-   (2× 1.831), breakout 7.93, corner 0 smear, bot mismatch 0, tests
-   **292+182+9**. Checkpoint `out/329` (water chart selection). The
-   `lens_radius` chart type remains; the next slice puts a receiver at the
-   focus (or derives a fine chart from it), then the forward-splat
-   glass/water/prism gate.
+   **V2.5 focus receiver (landed):** a table section at y=1.70 catches the
+   glass focus. The chart stores `receiver_y` in `absorption.w`; the shader
+   rejects `|p.y - receiver_y| > 0.08`, so the table is a receiver surface,
+   not a volume and not its own leg. The glass probe A/B is **819 px** (695
+   ≥16 LSB); the product image shows the green focus on the table.
+   QA: fixture re-certified for the table section, stream **98753**, base 0,
+   parity 0, p95 7.94/6.68; water close A/B **17.44**, caustic **191951** px,
+   form 200381, normal 197988 (the plane check correctly restricts the water
+   caustic to the pool floor); emitters 10.01 (2× 1.831), breakout 7.50,
+   corner 0 smear, bot mismatch 0, tests **292+182+9**. Checkpoint `out/330`
+   (glass focus table); `out/329` remains the water chart selection. The
+   `lens_radius` chart type remains; the next slice is the forward-splat
+   glass/water/prism gate, then the chart-type collapse.
    **Requires:** only after V2.4.5's one radiance element and product-path
    moment (F1/F2) and the f16/two-sided slice (F3/F4); Clifford reflection
    sandwich, Snell versor, curvature
    Jacobian `|det DΦ|^-1`, optical-form regularization, and an adaptive fine
    receiver chart only where the fold exceeds the coarse Nyquist limit; delete
-   the `lens_radius` branch and the separate caustic transport.
+   the `lens_radius` branch (the separate caustic transport is deleted).
    **Gate:** glass ball, water pool, and prism dispersion pass a forward-splat
    reference within declared error; caustic sharpness at the receiver; no
    shape-specific branch; p95 inside budget; fixture parity 0.

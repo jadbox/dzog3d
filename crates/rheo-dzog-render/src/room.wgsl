@@ -86,7 +86,7 @@ struct Caustic {
     max: vec4<f32>,         // xyz
     plane: vec4<f32>,       // plane y, ior, emitter radius, wave amplitude
     sun: vec4<f32>,         // rgb, intensity
-    absorption: vec4<f32>,  // rgb
+    absorption: vec4<f32>,  // rgb, receiver_y
     form: vec4<f32>,        // form_focus, wave frequency, phase, reserved
 };
 
@@ -2509,7 +2509,12 @@ fn receiver_caustic(p: vec3<f32>) -> vec3<f32> {
     var layer = 0xFFFFFFFFu;
     for (var i = 0u; i < count; i = i + 1u) {
         let chart = caustics[i];
+        // The chart is a receiver plane, not a volume: a surface far above or
+        // below the receiver is not this caustic (the table's leg is not).
         if (chart.min.w < 0.5 || p.y >= chart.plane.x) {
+            continue;
+        }
+        if (abs(p.y - chart.absorption.w) > 0.08) {
             continue;
         }
         if (any(p.xz < chart.min.xz) || any(p.xz > chart.max.xz)) {
