@@ -328,6 +328,16 @@ receiver with floor **0.20 / 0.24**. The earlier 0.33/0.67 was the probe's
 neutral analytic coarse. That grid now recovers **0.55** through the coarse
 fallback below.
 
+**Two-sided boundary (falsified).** A one-cell slab with a red face on one
+side and a blue face on the other has a white receiver on each side. The left
+observer reads red 0.40 / blue -0.20, but the right observer reads blue 0.50 /
+red 0.50: the red face's albedo tunnels through the opposing solid to the far
+free cell. `free_gi_cell` steps up to three cells along a face normal and
+places the triangle's albedo at the first free cell, so a face that abuts
+another solid leaks across it. The one element does not yet keep the two sides
+independent; per-side provenance (which boundary owns the intervening solid)
+is the missing law. The probe is opt-in and records the failing gate.
+
 **Coarse fallback.** A non-resident sparse brick used to lose both its moment
 and its chromatic radiance: `gi_moment_cell` returned neutral and the coarse
 volume was an analytic direct with one uniform albedo. The field now carries a

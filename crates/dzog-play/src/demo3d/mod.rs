@@ -41,9 +41,9 @@ Visual:  --film, --outdoor, --horizon, --look [--performance] [--native],
 Physics: --wood, --cloth [--heavy], --banner, --cannon, --wall, --breach,
          --wind, --gust, --water-close, --waterfall
 Field:   --fixture [--cut] [--fixture-reset], --emitters, --moment,
-         --color-bleed, --corner[-gate], --thin-wall[-gi], --support,
-         --debris, --holon, --partition, --sequence, --arrows, --load,
-         --stress N
+         --color-bleed, --corner[-gate], --thin-wall[-gi], --two-sided,
+         --support, --debris, --holon, --partition, --sequence, --arrows,
+         --load, --stress N
 QA:      --bench, --budget, --profile, --audit, --qa-fabric, --e1
 
 -h, --help  print this help and exit"
@@ -244,6 +244,15 @@ pub fn main() -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("demo3d corner: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
+    if args.iter().any(|arg| arg == "--two-sided") {
+        return match run_two_sided() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d two-sided: {error}");
                 ExitCode::from(1)
             }
         };
@@ -3421,6 +3430,224 @@ fn run_moment() -> Result<(), String> {
     if !gate {
         return Err(format!(
             "moment directional gate failed: receiver delta {delta:.2}, floor delta {floor_delta:.2}"
+        ));
+    }
+    Ok(())
+}
+
+/// F4 two-sided boundary probe: a one-cell slab, red on the -x face and blue
+/// on the +x face, with a white receiver on each side. Two observers measure
+/// whether the field carries the two boundary colors independently. The gate
+/// is the cross-channel contrast, not a global gain.
+fn run_two_sided() -> Result<(), String> {
+    use rheo_dzog_render::level::{FieldComplex, LevelFrame};
+    use rheo_dzog_render::room::{
+        Panel, PanelKind, RoomCamera, RoomLight, RoomOptions, RoomScene,
+    };
+
+    let (width, height) = (1280u32, 720u32);
+    let room_min = [-2.0, 0.0, -2.0];
+    let room_max = [2.0, 3.0, 2.0];
+    let wall_dims = [24usize, 10, 30];
+    let camera_at = |position: [f32; 3], target: [f32; 3]| {
+        let delta = [
+            target[0] - position[0],
+            target[1] - position[1],
+            target[2] - position[2],
+        ];
+        let length = (delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2])
+            .sqrt()
+            .max(1.0e-6);
+        RoomCamera {
+            position,
+            yaw: delta[0].atan2(delta[2]),
+            pitch: (delta[1] / length).asin(),
+            fov_deg: 55.0,
+        }
+    };
+    let left_camera = camera_at([-0.7, 1.5, 0.0], [-1.0, 1.0, 0.0]);
+    let right_camera = camera_at([0.7, 1.5, 0.0], [1.0, 1.0, 0.0]);
+    let light = RoomLight {
+        position: [0.0, 2.8, 0.0],
+        color: [1.0, 1.0, 1.0],
+        intensity: 12.0,
+        radius: 0.08,
+        direction: [0.0; 3],
+        outer_cos: -1.0,
+        inner_cos: -1.0,
+        shadows: true,
+        caustics: false,
+        room: 0,
+    };
+    let mut floor = Panel::new(
+        room_min,
+        [2.0, 0.01, 2.0],
+        PanelKind::Plain,
+        [0.8, 0.8, 0.8],
+        [0.8, 0.8, 0.8],
+        0.0,
+    );
+    floor.material.roughness = 1.0;
+    floor.material.metallic = 0.0;
+    let mut left = Panel::new(
+        [-1.05, 0.2, -1.0],
+        [-1.0, 2.0, 1.0],
+        PanelKind::Plain,
+        [0.8, 0.8, 0.8],
+        [0.8, 0.8, 0.8],
+        0.0,
+    );
+    left.material.roughness = 1.0;
+    left.material.metallic = 0.0;
+    let mut right = Panel::new(
+        [1.0, 0.2, -1.0],
+        [1.05, 2.0, 1.0],
+        PanelKind::Plain,
+        [0.8, 0.8, 0.8],
+        [0.8, 0.8, 0.8],
+        0.0,
+    );
+    right.material.roughness = 1.0;
+    right.material.metallic = 0.0;
+    let mut red = Panel::new(
+        [-0.25, 0.0, -1.5],
+        [-0.15, 2.0, 1.5],
+        PanelKind::Plain,
+        [0.8, 0.02, 0.02],
+        [0.8, 0.02, 0.02],
+        0.0,
+    );
+    red.material.roughness = 1.0;
+    red.material.metallic = 0.0;
+    let mut blue = Panel::new(
+        [0.15, 0.0, -1.5],
+        [0.25, 2.0, 1.5],
+        PanelKind::Plain,
+        [0.02, 0.05, 0.8],
+        [0.02, 0.05, 0.8],
+        0.0,
+    );
+    blue.material.roughness = 1.0;
+    blue.material.metallic = 0.0;
+    let options = RoomOptions {
+        fxaa: false,
+        gi_support: true,
+        gi_albedo: 0.6,
+        gi_threshold: 0.02,
+        metal_reflections: false,
+        field_gain: 1.0,
+        ..RoomOptions::default()
+    };
+    let authored = RoomScene {
+        residual: None,
+        observed: None,
+        camera: left_camera,
+        room_min,
+        room_max,
+        lights: vec![light],
+        panels: vec![floor, red, blue, left, right],
+        optics: None,
+        scatter: None,
+        local_scatter: None,
+        field_charts: Vec::new(),
+        options: options.clone(),
+        spheres: Vec::new(),
+        capsules: Vec::new(),
+        side_room: None,
+        portal: None,
+        sectors: vec![(room_min, room_max)],
+        portals: Vec::new(),
+        sky: None,
+        terrain: None,
+        page_snapshot: None,
+    };
+    let mut complex = FieldComplex::from_scene_sections(&authored, 16.0, 24, wall_dims)?;
+    complex.update(left_camera.position, left_camera.forward(), 64.0);
+    complex.flush();
+    let mut frame: LevelFrame = complex.prepare(left_camera.position);
+    frame.field.set_lights(&authored.lights, left_camera.position);
+    frame.field.support_section = None;
+    let observed = complex.observed_geometry_pages(&frame);
+    let mut room = authored;
+    room.observed = Some(observed);
+    room.field_charts = complex.field_charts.clone();
+    room.panels.clear();
+    room.spheres.clear();
+    room.capsules.clear();
+
+    let (device, queue) = headless_device()?;
+    let mut renderer = rheo_dzog_render::room::RoomRenderer::new(
+        &device,
+        &queue,
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        wall_dims,
+        [8, 8, 8],
+        [8, 8, 8],
+        [8, 8, 8],
+    )?;
+    let mut render = |renderer: &mut rheo_dzog_render::room::RoomRenderer,
+                      camera: RoomCamera|
+     -> Result<Vec<u8>, String> {
+        room.camera = camera;
+        for _ in 0..320 {
+            renderer.update_with_frame(&queue, &room, &frame.field)?;
+        }
+        render_image(&device, &queue, renderer, &room, width, height)
+    };
+    let left_image = render(&mut renderer, left_camera)?;
+    let right_image = render(&mut renderer, right_camera)?;
+    std::fs::create_dir_all("out").map_err(|error| format!("out dir: {error}"))?;
+    image::save_buffer(
+        "out/demo3d_two_sided_left.png",
+        &left_image,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+    image::save_buffer(
+        "out/demo3d_two_sided_right.png",
+        &right_image,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+
+    let excess = |rgba: &[u8], p: [f32; 2], channel: usize| -> f32 {
+        let cx = p[0].round().clamp(2.0, width as f32 - 3.0) as u32;
+        let cy = p[1].round().clamp(2.0, height as f32 - 3.0) as u32;
+        let mut sum = 0.0;
+        for y in cy - 2..=cy + 2 {
+            for x in cx - 2..=cx + 2 {
+                let i = ((y * width + x) * 4) as usize;
+                let r = rgba[i] as f32;
+                let g = rgba[i + 1] as f32;
+                let b = rgba[i + 2] as f32;
+                sum += match channel {
+                    0 => r - (g + b) * 0.5,
+                    2 => b - (r + g) * 0.5,
+                    _ => 0.0,
+                };
+            }
+        }
+        sum / 25.0
+    };
+    let left_point = project_pixel(&left_camera, [-1.0, 1.0, 0.0], width as f32, height as f32)
+        .ok_or_else(|| "left receiver is not visible".to_string())?;
+    let right_point = project_pixel(&right_camera, [1.0, 1.0, 0.0], width as f32, height as f32)
+        .ok_or_else(|| "right receiver is not visible".to_string())?;
+    let left_red = excess(&left_image, left_point, 0);
+    let left_blue = excess(&left_image, left_point, 2);
+    let right_blue = excess(&right_image, right_point, 2);
+    let right_red = excess(&right_image, right_point, 0);
+    let gate = left_red > right_red + 0.2 && right_blue > left_blue + 0.2;
+    println!(
+        "demo3d two-sided: left red {left_red:.2} blue {left_blue:.2} | right blue {right_blue:.2} red {right_red:.2} | gate {gate} png out/demo3d_two_sided_left.png out/demo3d_two_sided_right.png"
+    );
+    if !gate {
+        return Err(format!(
+            "two-sided gate failed: left red {left_red:.2} right red {right_red:.2}, right blue {right_blue:.2} left blue {left_blue:.2}"
         ));
     }
     Ok(())
