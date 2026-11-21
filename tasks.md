@@ -213,8 +213,10 @@ fireplace wall, dark wood mantel, black stove, tile hearth, wood floor, large
 patterned rug, brown curtains, a garden window, a fig plant, white wire chairs,
 a wooden console, cat trees, and a sofa. This is a **new generator family**, not
 a corridor seed extension.
-- **H0 — ingest:** save the attached image, apply EXIF orientation, and add a
-  16:9 target crop; the source is currently only in the conversation.
+- **H0 — ingest (blocked):** save the attached image to a path under
+  `~/Pictures`, apply EXIF orientation, and add a 16:9 target crop. The source
+  is currently only in the conversation; no filesystem path is available to the
+  shell. Until the path exists, GEN-H cannot be fitted or walked.
 - **H1 — room grammar:** one room shell with fireplace and window apertures;
   camera/observer and sun from the window; no imported models.
 - **H2 — home materials:** painted brick, wood floorboards, patterned textile
