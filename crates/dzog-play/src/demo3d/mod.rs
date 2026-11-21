@@ -1354,8 +1354,17 @@ fn run_bench() -> Result<(), String> {
         SCATTER_DIMS,
         LOCAL_SCATTER_DIMS,
     )?;
-    let width = 1920u32;
-    let height = 1080u32;
+    let output_width = 1920u32;
+    let output_height = 1080u32;
+    // Quality scaling: render a smaller internal support, present at 1080p.
+    // The fixed-pose realism A/B stays at full resolution.
+    let bench_scale = std::env::var("DEMO3D_BENCH_SCALE")
+        .ok()
+        .and_then(|value| value.parse::<f32>().ok())
+        .unwrap_or(1.0)
+        .clamp(0.35, 1.0);
+    let width = (output_width as f32 * bench_scale).round() as u32;
+    let height = (output_height as f32 * bench_scale).round() as u32;
     if std::env::var("NO_FIELD_SHADOW").is_ok() {
         renderer.set_shadow_field(false);
     }
@@ -1446,12 +1455,17 @@ fn run_bench() -> Result<(), String> {
         );
     }
     let bench_rgba = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+    let presented = if width == output_width && height == output_height {
+        bench_rgba
+    } else {
+        present_bilinear(&bench_rgba, width, height, output_width, output_height)
+    };
     std::fs::create_dir_all("out").map_err(|error| format!("out dir: {error}"))?;
     image::save_buffer(
         "out/demo3d_bench.png",
-        &bench_rgba,
-        width,
-        height,
+        &presented,
+        output_width,
+        output_height,
         image::ColorType::Rgba8,
     )
     .map_err(|error| format!("png: {error}"))?;
@@ -1476,7 +1490,7 @@ fn run_bench() -> Result<(), String> {
     samples.sort_by(f64::total_cmp);
     let p95 = samples[((samples.len() - 1) as f64 * 0.95).round() as usize];
     println!(
-        "demo3d bench: {} 1920x1080 {ms:.2} ms/frame ({frames} frames, scatter+fxaa) p95 {p95:.2} ms gi bytes {}",
+        "demo3d bench: {} 1920x1080 output, internal {width}x{height} scale {bench_scale:.3}, {ms:.2} ms/frame ({frames} frames, scatter+fxaa) p95 {p95:.2} ms gi bytes {}",
         "streamed",
         renderer.gi_memory_bytes()
     );

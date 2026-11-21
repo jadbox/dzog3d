@@ -148,10 +148,14 @@ checkpoints in `out/`.
    on table/brick/corner/glass): this scene has only two shadow-casting
    lights, so 4 is already 2. The 1080p bench is **22.41 (4) → 22.34 (2)**
    ms; one stratum is **21.77 ms**, saving only 0.57. The shadow budget is not
-   the full-gate fix. The performance `--budget` path measures **15.67 ms** at
-   scale 1.000, internal 1440×900, output 2560×1600; still just over 15.6 and
-   not the full 1080p gate. CPU profile per frame: step 2.52, prepare 1.81,
-   upload 2.71 ms.
+   the full-gate fix.
+   **Quality scaling (measured 2026-11-21):** `DEMO3D_BENCH_SCALE` renders a
+   smaller internal support and presents at 1920×1080. Full 1920×1080:
+   **22.41 ms**; scale 0.75 → internal 1440×810, **p95 15.39 ms** (passes
+   15.6); scale 0.70 → 1344×756, **p95 14.30 ms**. Fixed-pose `--realism`
+   stays full resolution and is unchanged. CPU profile per frame: step 2.52,
+   prepare 1.81, upload 2.71 ms. The p95 gate is met only with the explicit
+   quality-scale path; full-resolution remains open.
    **Surface hf re-check (generator, unchanged):** gray 13.0/19.1, red+cage
    61.1/126.3, floor 35.9/45.2, ceiling 36.2/111.3. V2.8 is a demo3d scene
    change, so it does not close the generator surface gap.
