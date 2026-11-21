@@ -549,6 +549,11 @@ checkpoints in `out/`.
    Reverted; committed state re-verified **0.2367 / 19.8-111.0-53.6-78.7**.
    The compile loop needs a dedicated micro-form shader/pass, not a pipeline
    removal.
+   **Micro-form compile probe (2026-11-21).** A standalone corrugated
+   normal/height compute shader compiles in **0.004 s**, against **138–174 s**
+   for a full resolve variant. The architecture is validated; the remaining
+   work is the target + bind group and the one-time resolve sampling change.
+   Probe: `crates/rheo-dzog-render/examples/micro_form.rs`.
    **Ceiling fine-sheet A/B (rejected):** a 0.08 m corrugation slab gave
    ceiling hf **53.7** vs **54.2** and total **0.2386** vs **0.2388**; no
    gain, reverted.
