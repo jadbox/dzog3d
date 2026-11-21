@@ -306,7 +306,18 @@ checkpoints in `out/`.
    `SyntheticMaterial`/`RefractiveChart` were repaired so default `cargo test`
    compiles. No test logic was weakened.
 
-5. **V2.7 — Remaining watch items — no open engine gate.**
+6. **Observed playable slice — queued (next fold, 2026-11-21).**
+   **Decision:** the mission's play loop is unproven; surface proxies stop until
+   an observed game is playable. First gate: one 2D level at `d_z = 0` from a
+   captured frame, using the same sections, camera, provenance, and clock as the
+   3D demos; free movement, one action, one hostile agent; a bot clears or
+   survives 60 s at 1080p60, `prov mismatch 0`, no per-game or `is_2d` branch.
+   Then one 3D observed level on the same machinery. Heat memory and one
+   EventGroupoid chain land on the slice, not a test room. Walkway/autumn hf
+   are frozen fixtures until this gate. Design:
+   [`docs/brainstorming/2026-11-21-observed-slice-next-fold.md`](./docs/brainstorming/2026-11-21-observed-slice-next-fold.md).
+
+7. **V2.7 — Remaining watch items — no open engine gate.**
    **Watch:** `--cannon` p95 **16.09–16.61 ms** at 1280×720, marginal under
    load. The bound-vs-agentive `EventGroupoid` relation is designed and waits for
    a scene that needs it.
