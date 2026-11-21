@@ -316,6 +316,8 @@ struct HolonPlaneGpu {
 };
 
 @group(0) @binding(55) var gi_moment_tex: texture_3d<f32>;
+@group(0) @binding(56) var field_gi_moment_storage: texture_storage_3d<rgba8unorm, write>;
+@group(0) @binding(57) var field_gi_moment_tex: texture_3d<f32>;
 @group(0) @binding(50) var<storage, read> holon_cells: array<vec4<u32>>;
 @group(0) @binding(51) var<storage, read> holon_headers: array<HolonHeader>;
 @group(0) @binding(52) var<storage, read> holon_planes: array<HolonPlaneGpu>;
@@ -1336,6 +1338,61 @@ fn field_gi_scatter(p: vec3<f32>) -> vec4<f32> {
     return vec4<f32>(sum / weight_sum, coverage);
 }
 
+fn field_gi_moment_chart(p: vec3<f32>, i: u32) -> vec4<f32> {
+    if (i >= u32(camera.gi_dims.w)) {
+        return vec4<f32>(0.5, 0.5, 0.5, 0.0);
+    }
+    let chart = field_charts[i];
+    let extent = chart.max.xyz - chart.min.xyz;
+    let section = abs(extent) <= vec3<f32>(1.0e-6);
+    let lo = chart.min.xyz - select(vec3<f32>(0.0), vec3<f32>(1.0e-4), section);
+    let hi = chart.max.xyz + select(vec3<f32>(0.0), vec3<f32>(1.0e-4), section);
+    if (any(p < lo) || any(p > hi)) {
+        return vec4<f32>(0.5, 0.5, 0.5, 0.0);
+    }
+    let uv = select(
+        (p - chart.min.xyz) / max(extent, vec3<f32>(1.0e-6)),
+        vec3<f32>(0.5),
+        section,
+    );
+    let slot = vec2<u32>(i % FIELD_SLOTS_X, i / FIELD_SLOTS_X);
+    let local = vec3<u32>(clamp(
+        uv * f32(FIELD_CHART),
+        vec3<f32>(0.0),
+        vec3<f32>(f32(FIELD_CHART) - 1.0),
+    ));
+    let atlas = vec3<u32>(
+        slot.x * FIELD_CHART + local.x,
+        slot.y * FIELD_CHART + local.y,
+        local.z,
+    );
+    return textureLoad(field_gi_moment_tex, atlas, 0);
+}
+
+fn field_gi_moment_scatter(p: vec3<f32>) -> vec4<f32> {
+    if (camera.gi_dims.w < 0.5) {
+        return vec4<f32>(0.5, 0.5, 0.5, 0.0);
+    }
+    let count = u32(camera.gi_dims.w);
+    var sum = vec3<f32>(0.0);
+    var mag = 0.0;
+    var weight_sum = 0.0;
+    for (var i = 0u; i < count; i = i + 1u) {
+        let weight = field_gi_chart(p, i).w;
+        if (weight <= 0.0) {
+            continue;
+        }
+        let m = field_gi_moment_chart(p, i);
+        sum += m.rgb * weight;
+        mag += m.a * weight;
+        weight_sum += weight;
+    }
+    if (weight_sum <= 0.0) {
+        return vec4<f32>(0.5, 0.5, 0.5, 0.0);
+    }
+    return vec4<f32>(sum / weight_sum, mag / weight_sum);
+}
+
 fn atlas_coord(slot: u32, local: vec3<u32>) -> vec3<u32> {
     let s = slot - 1u;
     let sx = s % 8u;
@@ -1445,7 +1502,10 @@ fn gi_at_surface(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
             vec3<f32>(1.0),
         );
         let c = clamp(vec3<i32>(uv * dims), vec3<i32>(0), vec3<i32>(dims) - vec3<i32>(1));
-        let m = gi_moment_cell(c);
+        let global_m = gi_moment_cell(c);
+        let coverage = field_gi_scatter(q).w;
+        let local_m = field_gi_moment_scatter(q);
+        let m = mix(global_m, local_m, clamp(coverage, 0.0, 1.0));
         let dir = m.rgb * 2.0 - 1.0;
         let facing = clamp(dot(n, dir), -1.0, 1.0);
         // Only the chromatic part is directional; the white base flux is
@@ -4035,11 +4095,13 @@ fn field_gi_cascade(@builtin(global_invocation_id) id: vec3<u32>) {
     if (chart_edge(uv) <= FIELD_EDGE) {
         let g = gi_global_at(p) / max(camera.misc.x, 1.0e-6);
         textureStore(field_gi_storage, id, vec4<f32>(clamp(g, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0));
+        textureStore(field_gi_moment_storage, id, vec4<f32>(0.5, 0.5, 0.5, 0.0));
         return;
     }
     let direct = textureLoad(field_gi_direct_tex, id, 0).rgb;
     let center = textureLoad(field_gi_previous, id, 0).rgb;
     var sum = vec3<f32>(0.0);
+    var moment = vec3<f32>(0.0);
     var weight = 0.0;
     for (var dz = -1; dz <= 1; dz = dz + 1) {
         for (var dy = -1; dy <= 1; dy = dy + 1) {
@@ -4053,7 +4115,15 @@ fn field_gi_cascade(@builtin(global_invocation_id) id: vec3<u32>) {
                     (id.y / FIELD_CHART) * FIELD_CHART + u32(n.y),
                     u32(n.z),
                 );
-                sum += textureLoad(field_gi_previous, nid, 0).rgb;
+                let radiance = textureLoad(field_gi_previous, nid, 0).rgb;
+                sum += radiance;
+                let offset = vec3<f32>(f32(dx), f32(dy), f32(dz));
+                let length_sq = dot(offset, offset);
+                if (length_sq > 0.0) {
+                    let chroma = radiance
+                        - vec3<f32>(dot(radiance, vec3<f32>(0.2126, 0.7152, 0.0722)));
+                    moment += (offset * inverseSqrt(length_sq)) * length(chroma);
+                }
                 weight += 1.0;
             }
         }
@@ -4065,6 +4135,17 @@ fn field_gi_cascade(@builtin(global_invocation_id) id: vec3<u32>) {
         field_gi_storage,
         id,
         vec4<f32>(clamp(next, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0),
+    );
+    let m = moment / max(weight, 1.0);
+    let m_len = length(m);
+    let dir = select(vec3<f32>(0.0), m / max(m_len, 1.0e-5), m_len > 1.0e-5);
+    let chroma_gather =
+        gather - vec3<f32>(dot(gather, vec3<f32>(0.2126, 0.7152, 0.0722)));
+    let mag = clamp(m_len / max(length(chroma_gather), 1.0e-5), 0.0, 1.0);
+    textureStore(
+        field_gi_moment_storage,
+        id,
+        vec4<f32>(clamp(dir * 0.5 + 0.5, vec3<f32>(0.0), vec3<f32>(1.0)), mag),
     );
 }
 

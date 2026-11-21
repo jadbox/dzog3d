@@ -3273,6 +3273,21 @@ fn run_moment() -> Result<(), String> {
     let mut room = authored;
     room.observed = Some(observed);
     room.field_charts = complex.field_charts.clone();
+    if std::env::var("CHART").is_ok() {
+        room.field_charts = vec![rheo_dzog_render::room::FieldChart {
+            min: room_min,
+            max: room_max,
+            sources: 1,
+            priority: 1.0,
+            medium_density: 0.0,
+            medium_radius: 1.0,
+            medium_albedo: [1.0; 3],
+            medium_extinction: 0.0,
+            medium_form: false,
+            gi_albedo: [0.8, 0.05, 0.05],
+        }];
+        frame.field.active.charts = vec![0];
+    }
     room.panels.clear();
     room.spheres.clear();
     room.capsules.clear();

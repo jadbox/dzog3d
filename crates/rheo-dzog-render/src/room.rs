@@ -3948,6 +3948,8 @@ pub struct RoomRenderer {
     field_gi_direct_sample: wgpu::Texture,
     field_gi_storage: wgpu::Texture,
     field_gi_sample: wgpu::Texture,
+    field_gi_moment_storage: wgpu::Texture,
+    field_gi_moment_sample: wgpu::Texture,
     field_gi_bind: wgpu::BindGroup,
     field_gi_direct_pipeline: wgpu::ComputePipeline,
     field_gi_cascade_pipeline: wgpu::ComputePipeline,
@@ -4521,6 +4523,14 @@ impl RoomRenderer {
                         multisampled: false,
                     },
                 ),
+                entry(
+                    57,
+                    wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D3,
+                        multisampled: false,
+                    },
+                ),
             ],
         });
         let extra_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -4948,6 +4958,16 @@ impl RoomRenderer {
                         ty: wgpu::BufferBindingType::Uniform,
                         has_dynamic_offset: false,
                         min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 56,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::StorageTexture {
+                        access: wgpu::StorageTextureAccess::WriteOnly,
+                        format: wgpu::TextureFormat::Rgba8Unorm,
+                        view_dimension: wgpu::TextureViewDimension::D3,
                     },
                     count: None,
                 },
@@ -6210,6 +6230,36 @@ impl RoomRenderer {
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
+        let field_gi_moment_storage = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("dzog room field gi moment storage"),
+            size: wgpu::Extent3d {
+                width: FIELD_ATLAS_DIMS[0] as u32,
+                height: FIELD_ATLAS_DIMS[1] as u32,
+                depth_or_array_layers: FIELD_ATLAS_DIMS[2] as u32,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D3,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let field_gi_moment_sample = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("dzog room field gi moment sample"),
+            size: wgpu::Extent3d {
+                width: FIELD_ATLAS_DIMS[0] as u32,
+                height: FIELD_ATLAS_DIMS[1] as u32,
+                depth_or_array_layers: FIELD_ATLAS_DIMS[2] as u32,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D3,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_DST
+                | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
         let field_charts = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("dzog room field charts"),
             size: (MAX_FIELD_CHARTS * 128) as u64,
@@ -6247,6 +6297,10 @@ impl RoomRenderer {
         let field_gi_storage_view =
             field_gi_storage.create_view(&wgpu::TextureViewDescriptor::default());
         let field_gi_view = field_gi_sample.create_view(&wgpu::TextureViewDescriptor::default());
+        let field_gi_moment_view =
+            field_gi_moment_sample.create_view(&wgpu::TextureViewDescriptor::default());
+        let field_gi_moment_storage_view =
+            field_gi_moment_storage.create_view(&wgpu::TextureViewDescriptor::default());
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("dzog room sampler"),
             address_mode_u: wgpu::AddressMode::ClampToEdge,
@@ -6325,6 +6379,10 @@ impl RoomRenderer {
                 wgpu::BindGroupEntry {
                     binding: 55,
                     resource: wgpu::BindingResource::TextureView(&gi_moment_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 57,
+                    resource: wgpu::BindingResource::TextureView(&field_gi_moment_view),
                 },
                 wgpu::BindGroupEntry {
                     binding: 0,
@@ -6862,6 +6920,10 @@ impl RoomRenderer {
                     resource: wgpu::BindingResource::TextureView(&field_gi_storage_view),
                 },
                 wgpu::BindGroupEntry {
+                    binding: 56,
+                    resource: wgpu::BindingResource::TextureView(&field_gi_moment_storage_view),
+                },
+                wgpu::BindGroupEntry {
                     binding: 23,
                     resource: wgpu::BindingResource::TextureView(&field_gi_direct_sample_view),
                 },
@@ -7220,6 +7282,8 @@ impl RoomRenderer {
             field_gi_direct_sample,
             field_gi_storage,
             field_gi_sample,
+            field_gi_moment_storage,
+            field_gi_moment_sample,
             field_gi_bind,
             field_gi_direct_pipeline,
             field_gi_cascade_pipeline,
@@ -11296,6 +11360,12 @@ impl RoomRenderer {
                     &mut encoder,
                     &self.field_gi_storage,
                     &self.field_gi_sample,
+                    FIELD_ATLAS_DIMS,
+                );
+                copy_texture_3d(
+                    &mut encoder,
+                    &self.field_gi_moment_storage,
+                    &self.field_gi_moment_sample,
                     FIELD_ATLAS_DIMS,
                 );
                 let chart_bounces = if scene.options.chart_bounces == 0 {

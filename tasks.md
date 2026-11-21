@@ -388,8 +388,16 @@ beat the simpler implementation on a measured metric.
    **0 px** with `prov mismatch 0`. The fixture is deliberately re-baselined.
    The sparse moment channel write/sample is proven by `read_moment`; the
    computed sparse receiver Δ is **0.01** because the sparse field's chroma at
-   that cell is neutral. Chart-cascade moment next; f16/HDR and F2 parity
-   remain.
+   that cell is neutral.
+   **Chart-cascade moment (landed, partial):** the local `FieldChart` cascade
+   now also writes a chart-atlas moment channel (same chromatic direction and
+   magnitude), copied with the chart field and blended into `gi_at_surface` by
+   chart coverage. Probe with one red chart (albedo 0.8/0.05/0.05): floor
+   **Δ +0.50 LSB**; receiver **Δ 0.00** because a chart's `gi_albedo` is one
+   uniform color, so its red chroma has no spatial gradient. The per-cell chart
+   boundary (F1) is the remaining prerequisite for receiver parity. QA:
+   fixture 0/0 p95 9.43, bot 0, breakout 7.89, emitters 13.50 (2× 2.089).
+   Checkpoint `out/320`.
 
 6. **V2.5 — Refractive/specular transport and caustics — open.**
    **Requires:** only after V2.4.5's one radiance element and product-path

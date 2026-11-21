@@ -317,6 +317,14 @@ perpendicular boundary is unchanged. The white-receiver/red-wall probe measures
 **0.95 → 1.64 LSB (Δ +0.69)** with the floor control at **0.00**. Dense path
 only; the sparse/chart moment and the 2× ratio remain.
 
+**Chart-cascade moment.** The local `FieldChart` cascade now writes a
+chart-atlas moment channel with the same chromatic direction/magnitude; the
+shading blends it by chart coverage. A red-chart probe gives a floor Δ +0.50
+LSB, but the receiver Δ is 0 because a chart's `gi_albedo` is one uniform
+color: its red chroma has no wall direction. A per-cell chart boundary is the
+remaining F1 prerequisite for receiver parity. Dense/global moment: 0.69;
+sparse computed: 0.01 (field chroma neutral).
+
 **One source buffer, two resolves.** The per-pixel key loop is bounded at 16
 sources; every further source in the one light buffer is read only by
 `gi_direct_at`. That is the V2.3 split: the field carries emission, the exact
