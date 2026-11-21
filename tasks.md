@@ -265,6 +265,12 @@ checkpoints in `out/`.
    is unchanged at **0.3239**; the walkway is untouched. Counts: 16/256
    capsules, 26/32 spheres. This is the first person section for the living
    world; the agent record and clock are the next step.
+   **Deferred path measured (2026-11-21):** the product bench is the deferred
+   G-buffer path, p95 **22.11 ms**; toggling merged panics
+   (`merged pipeline not built by this renderer`). The direct `fs` monolith is
+   diagnostic only. The true half-res pass must extend the deferred path:
+   a half-res gbuffer, a shadow compute reading triangle id/depth, and a
+   deferred-shade sample. Product gate remains **15.39 ms** at 0.75.
    **Half-res structural-shadow scope (2026-11-21):** the renderer has a
    deferred G-buffer visibility path (`RoomRenderer::set_deferred`,
    `new_sparse_debug`), but the product bench uses the direct `fs` path with no

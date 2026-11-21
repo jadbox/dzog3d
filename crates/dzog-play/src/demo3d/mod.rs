@@ -1365,6 +1365,9 @@ fn run_bench() -> Result<(), String> {
         .clamp(0.35, 1.0);
     let width = (output_width as f32 * bench_scale).round() as u32;
     let height = (output_height as f32 * bench_scale).round() as u32;
+    if let Ok(value) = std::env::var("DEMO3D_DEFERRED") {
+        renderer.set_deferred(value != "0");
+    }
     if std::env::var("NO_FIELD_SHADOW").is_ok() {
         renderer.set_shadow_field(false);
     }
