@@ -85,7 +85,9 @@ checkpoints in `out/`.
    **C2 (first) — landed 2026-11-21.** `rheo-algebra::oriented` returns
    scalar energy, the trace-free bivector, coherence, and projected pitch per
    mask. The walkway's right wall measures **bivector [0.943, 0.056]**,
-   coherence **0.944**, gradient **0.029**, pitch **60 px / 0.536 m**; the
+   coherence **0.944**, gradient **0.029**, ridge **1.600** (**1.7°** from the
+   image vertical), pitch **60 px / 0.536 m** (within **8%** of the 0.495 m
+   near-wall geometry); the
    generator binds it to `surface_pitch` and every container
    `MaterialForm.scale`, replacing the hand-set 0.18/0.17/0.15 values. It is
    **not** in `FIT_PARAMS`: observed pitch is pinned. On the synthetic reference
