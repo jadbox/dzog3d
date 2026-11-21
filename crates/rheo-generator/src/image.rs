@@ -170,7 +170,7 @@ pub fn surface_probes(rgba: &[u8], width: u32, height: u32, room_height: f32) ->
 pub fn red_segment(
     target: &Target,
     seed: &crate::seed::CorridorSeed,
-) -> Option<(f32, f32, [f32; 3])> {
+) -> Option<(f32, f32, [f32; 3], f32)> {
     if target.rgb.len() != (GRID_W * GRID_H) as usize {
         return None;
     }
@@ -187,8 +187,32 @@ pub fn red_segment(
     ];
     let camera = [seed.camera_x, seed.camera_height, 0.2];
     let wall = seed.width * 0.5;
-    let wall_distance = wall - camera[0];
-    if wall_distance <= 0.05 {
+    // Which wall owns the red region is observed, not assumed.
+    let mut left_hits = 0usize;
+    let mut right_hits = 0usize;
+    for y in 0..GRID_H {
+        for x in 0..GRID_W {
+            let pixel = target.rgb[(y * GRID_W + x) as usize];
+            if pixel[0] < 0.28 || pixel[0] < pixel[1] * 1.35 || pixel[0] < pixel[2] * 1.35 {
+                continue;
+            }
+            if x * 2 < GRID_W {
+                left_hits += 1;
+            } else {
+                right_hits += 1;
+            }
+        }
+    }
+    if left_hits + right_hits < 12 {
+        return None;
+    }
+    let side = if left_hits as f32 > right_hits as f32 * 1.05 {
+        -1.0
+    } else {
+        1.0
+    };
+    let wall_distance = side * wall - camera[0];
+    if wall_distance.abs() <= 0.05 {
         return None;
     }
     let mut zs = Vec::new();
@@ -196,7 +220,8 @@ pub fn red_segment(
     for y in 0..GRID_H {
         for x in 0..GRID_W {
             let u = (x as f32 + 0.5) / GRID_W as f32;
-            if u < 0.45 {
+            let on_side = if side > 0.0 { u >= 0.45 } else { u <= 0.55 };
+            if !on_side {
                 continue;
             }
             let pixel = target.rgb[(y * GRID_W + x) as usize];
@@ -249,7 +274,7 @@ pub fn red_segment(
     let hi = zs[((zs.len() as f32 * 0.95) as usize).min(zs.len() - 1)];
     let start = lo.max(0.0);
     let length = (hi - start).max(1.0).min(seed.length - start);
-    Some((start, length, color))
+    Some((start, length, color, side))
 }
 
 fn sobel(rgb: &[[f32; 3]]) -> Vec<f32> {

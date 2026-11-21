@@ -42,6 +42,9 @@ pub struct CorridorSeed {
     pub camera_fov: f32,
     pub exposure: f32,
     pub lamps: u32,
+    /// Observed chirality: which wall carries the red region. The scene is a
+    /// reflection of the canonical walkway, not a second grammar.
+    pub mirror: bool,
 }
 
 impl CorridorSeed {
@@ -75,6 +78,7 @@ impl CorridorSeed {
             camera_fov: 70.0,
             exposure: 0.90,
             lamps: 2,
+            mirror: false,
         }
     }
 
@@ -104,6 +108,7 @@ impl CorridorSeed {
             camera_fov: 70.0,
             exposure: 0.95,
             lamps: 3,
+            mirror: false,
         }
     }
 
@@ -177,8 +182,11 @@ impl CorridorSeed {
             .collect::<Vec<_>>()
             .join(" ");
         format!(
-            "length={:.4} width={:.4} height={:.4} {params}",
-            self.length, self.width, self.height
+            "length={:.4} width={:.4} height={:.4} mirror={} {params}",
+            self.length,
+            self.width,
+            self.height,
+            if self.mirror { 1 } else { 0 }
         )
     }
 
@@ -197,6 +205,7 @@ impl CorridorSeed {
                 "length" => seed.length = value.max(1.0),
                 "width" => seed.width = value.max(0.5),
                 "height" => seed.height = value.max(0.5),
+                "mirror" => seed.mirror = value > 0.5,
                 _ => {
                     let param = Param::from_name(name)
                         .ok_or_else(|| format!("unknown seed key: {name}"))?;

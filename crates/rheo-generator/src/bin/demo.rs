@@ -111,10 +111,13 @@ fn main() -> Result<(), String> {
         );
     }
     let mut proposal = String::new();
-    if let Some((start, length, color)) = rheo_generator::image::red_segment(&target, &initial) {
+    if let Some((start, length, color, side)) =
+        rheo_generator::image::red_segment(&target, &initial)
+    {
         initial.sign_start = start;
         initial.sign_length = length;
         initial.sign_red = color;
+        initial.mirror = side < 0.0;
         proposal = format!(
             "proposal red sign z {start:.2}..{:.2} colour [{:.4}, {:.4}, {:.4}]\n",
             start + length,
@@ -122,7 +125,9 @@ fn main() -> Result<(), String> {
             color[1],
             color[2]
         );
-        print!("generator {proposal}");
+        let side_name = if initial.mirror { "left" } else { "right" };
+        proposal.push_str(&format!("proposal red wall: {side_name}\n"));
+        print!("generator proposal red wall: {side_name}\n");
     }
     let mut camera_report = String::new();
     if let Some(camera) = rheo_generator::camera::estimate_camera(&target_rgba, WIDTH, HEIGHT) {

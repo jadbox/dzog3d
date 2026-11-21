@@ -498,6 +498,16 @@ recovers yaw/pitch within 0.03 rad. The photograph is one-point, so fov is
 underdetermined: the proposal is printed with a 70° prior and declined, and the
 photometric fit keeps the camera. The second image is also one-point. This is
 the mathematically honest limit, not a recovered fov.
+**Observed chirality (GEN-C4).** The red region's wall is observed, not
+assumed: `red_segment` counts saturated red on both halves, and
+`CorridorSeed::mirror` reflects the whole complex in x about the centreline
+when the mass is left. A reflection is an isometry, so panels stay boxes,
+lights and the sun direction mirror, and camera yaw negates; no section type or
+material branch is added. The walkway seed is unchanged and pixel-identical
+(right wall); the autumn path target, whose red brick/ivy mass is 59% left,
+improves **0.3681 → 0.3514**. The same corridor still reads as a tunnel for
+that photograph: an open path needs canopy and hedge sections, which are a
+future section family on the one support, not a second renderer.
 **Layered wall planes (GEN-C3).** `rheo_algebra::pga::Plane3` adds a normalized
 plane, two-plane meet to a `Line3`, three-plane meet to a point, and three-point
 join. The right-wall stack is now one base plane `x = x1` with a single

@@ -612,7 +612,7 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
         haze: 0.0015,
     };
 
-    RoomScene {
+    let mut scene = RoomScene {
         residual: None,
         observed: None,
         camera: RoomCamera {
@@ -657,6 +657,53 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
         sky: Some(sky),
         terrain: None,
         page_snapshot: None,
+    };
+    if seed.mirror {
+        mirror_scene(&mut scene);
+    }
+    scene
+}
+
+/// Reflect the complex in x about the corridor centreline: an isometry, not a
+/// second grammar. The red region's wall is observed, so the same sections can
+/// sit on either side while identity stays provenance.
+fn mirror_scene(scene: &mut RoomScene) {
+    let centre = (scene.room_min[0] + scene.room_max[0]) * 0.5;
+    let flip = |x: f32| 2.0 * centre - x;
+    let bounds = |min: &mut [f32; 3], max: &mut [f32; 3]| {
+        let a = flip(min[0]);
+        let b = flip(max[0]);
+        min[0] = a.min(b);
+        max[0] = a.max(b);
+    };
+    for panel in &mut scene.panels {
+        bounds(&mut panel.min, &mut panel.max);
+    }
+    for light in &mut scene.lights {
+        light.position[0] = flip(light.position[0]);
+        light.direction[0] = -light.direction[0];
+    }
+    for sphere in &mut scene.spheres {
+        sphere.center[0] = flip(sphere.center[0]);
+    }
+    for capsule in &mut scene.capsules {
+        capsule.a[0] = flip(capsule.a[0]);
+        capsule.b[0] = flip(capsule.b[0]);
+    }
+    scene.camera.position[0] = flip(scene.camera.position[0]);
+    scene.camera.yaw = -scene.camera.yaw;
+    let (mut lo, mut hi) = (scene.room_min, scene.room_max);
+    bounds(&mut lo, &mut hi);
+    scene.room_min = lo;
+    scene.room_max = hi;
+    for (min, max) in &mut scene.sectors {
+        bounds(min, max);
+    }
+    for portal in &mut scene.portals {
+        bounds(&mut portal.min, &mut portal.max);
+    }
+    if let Some(sky) = &mut scene.sky {
+        sky.sun_direction[0] = -sky.sun_direction[0];
     }
 }
 

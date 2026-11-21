@@ -76,6 +76,19 @@ checkpoints in `out/`.
    **Honest gap:** the ceiling and cage remain lower-frequency than the
    photograph; the render is a lawful family, not a copy. The metric certifies
    the reconstruction, not scene identity.
+   **Third image — autumn path (2026-11-21).** Reference
+   `~/Pictures/a2-autumn2.jpg` (1000×1000, EXIF upper-left; centre 16:9 crop).
+   The corridor grammar first placed the red region on the right and scored
+   **0.3681**. `red_segment` now reports the owning wall from red mass (left
+   **59%**), and `CorridorSeed::mirror` reflects the whole complex in x — an
+   isometry, not a second grammar. Autumn fitted **0.3848 → 0.3514**
+   (**+8.69%**, 14 moves); the walkway seed is **pixel-identical** and still
+   picks the right wall. An observed open-roof experiment (top-band luma
+   **0.50**) regressed to **0.4282**: the target's top band is autumn foliage,
+   not empty sky; it was reverted. The remaining gap is the outdoor section
+   family — open right side, hedge, tree trunks/canopy, lamp posts. The
+   corridor still frames the path as a tunnel; canopy/hedge sections are the
+   next generator task.
 
 2. **GEN-C — Clifford surface evidence — open.**
    **Note:** [`docs/brainstorming/2026-11-21-generator-clifford-realism.md`](./docs/brainstorming/2026-11-21-generator-clifford-realism.md).
