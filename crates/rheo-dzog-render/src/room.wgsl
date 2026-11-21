@@ -318,6 +318,7 @@ struct HolonPlaneGpu {
 @group(0) @binding(55) var gi_moment_tex: texture_3d<f32>;
 @group(0) @binding(56) var field_gi_moment_storage: texture_storage_3d<rgba8unorm, write>;
 @group(0) @binding(57) var field_gi_moment_tex: texture_3d<f32>;
+@group(0) @binding(58) var gi_albedo_tex: texture_3d<f32>;
 @group(0) @binding(50) var<storage, read> holon_cells: array<vec4<u32>>;
 @group(0) @binding(51) var<storage, read> holon_headers: array<HolonHeader>;
 @group(0) @binding(52) var<storage, read> holon_planes: array<HolonPlaneGpu>;
@@ -1399,6 +1400,31 @@ fn atlas_coord(slot: u32, local: vec3<u32>) -> vec3<u32> {
     let sy = (s / 8u) % 8u;
     let sz = s / 64u;
     return vec3<u32>(sx, sy, sz) * vec3<u32>(4u) + local;
+}
+
+/// The observed boundary albedo at a world point, in the active atlas form.
+/// The chart's uniform color is the fallback where no brick is resident.
+fn gi_albedo_at(p: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
+    let dims = max(camera.gi_dims.xyz, vec3<f32>(1.0));
+    let uv = (p - camera.room_min.xyz)
+        / max(camera.room_max.xyz - camera.room_min.xyz, vec3<f32>(1.0e-5));
+    let c = clamp(
+        vec3<i32>(uv * dims),
+        vec3<i32>(0),
+        vec3<i32>(dims) - vec3<i32>(1),
+    );
+    let ci = vec3<u32>(c);
+    if (camera.gi_flags.x < 0.5) {
+        // Filtered: a one-cell observed boundary must reach a coarser chart
+        // cell; nearest sampling misses it entirely.
+        return textureSampleLevel(gi_albedo_tex, samp, clamp(uv, vec3<f32>(0.0), vec3<f32>(1.0)), 0.0).rgb;
+    }
+    let brick = ci / vec3<u32>(4u);
+    let slot = textureLoad(brick_index, brick, 0).r;
+    if (slot == 0u) {
+        return fallback;
+    }
+    return textureLoad(gi_albedo_tex, atlas_coord(slot, ci % vec3<u32>(4u)), 0).rgb;
 }
 
 fn gi_probe(cell: vec3<i32>) -> vec3<f32> {
@@ -4129,7 +4155,10 @@ fn field_gi_cascade(@builtin(global_invocation_id) id: vec3<u32>) {
         }
     }
     let gather = center * 0.55 + (sum / max(weight, 1.0)) * 0.45;
-    let gi_albedo = vec3<f32>(chart.gi_r, chart.gi_g, chart.medium2.y);
+    let gi_albedo = gi_albedo_at(
+        p,
+        vec3<f32>(chart.gi_r, chart.gi_g, chart.medium2.y),
+    );
     let next = direct + gi_albedo * gather;
     textureStore(
         field_gi_storage,

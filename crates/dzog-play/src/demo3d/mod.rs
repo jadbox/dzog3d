@@ -3276,6 +3276,8 @@ fn run_moment() -> Result<(), String> {
     room.observed = Some(observed);
     room.field_charts = complex.field_charts.clone();
     if std::env::var("CHART").is_ok() {
+        // A neutral whole-room chart; the red wall is an observed boundary
+        // inside it. The local cascade's per-cell albedo is the gradient.
         room.field_charts = vec![rheo_dzog_render::room::FieldChart {
             min: room_min,
             max: room_max,
@@ -3286,7 +3288,7 @@ fn run_moment() -> Result<(), String> {
             medium_albedo: [1.0; 3],
             medium_extinction: 0.0,
             medium_form: false,
-            gi_albedo: [0.8, 0.05, 0.05],
+            gi_albedo: [0.8; 3],
         }];
         frame.field.active.charts = vec![0];
     }

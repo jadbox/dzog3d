@@ -328,13 +328,19 @@ receiver with floor **0.20 / 0.24**. The earlier 0.33/0.67 was the probe's
 the neutral coarse fallback). The chart moment remains open (uniform
 `gi_albedo`).
 
-**Chart-cascade moment.** The local `FieldChart` cascade now writes a
-chart-atlas moment channel with the same chromatic direction/magnitude; the
-shading blends it by chart coverage. A red-chart probe gives a floor Δ +0.50
-LSB, but the receiver Δ is 0 because a chart's `gi_albedo` is one uniform
-color: its red chroma has no wall direction. A per-cell chart boundary is the
-remaining F1 prerequisite for receiver parity. Dense/global moment: 0.69;
-sparse computed: 0.01 (field chroma neutral).
+**Chart-cascade moment and per-cell boundary.** The local `FieldChart` cascade
+writes a chart-atlas moment channel with the same chromatic
+direction/magnitude, blended by chart coverage. Its albedo is the per-cell
+boundary, not the chart's one authored color: observed albedo outranks the
+chart, a free cell carries the scene's boundary mean (the transport proxy, so
+a chart tints surfaces rather than air), and the chart samples the albedo atlas
+with a filtered lookup so a one-cell observed boundary reaches the coarser
+chart cell. A uniform chart color has no direction by construction; with a
+neutral whole-room chart over the observed red wall the receiver measures
+**Δ +0.78 LSB**, floor **0.84** (≤1), against dense **0.87** and sparse
+**0.79**. The chart moment is copied to its sample **after** the cascade
+solve; the earlier copy left the sampled channel stale. One cascade, one
+moment channel, no second transport.
 
 **One source buffer, two resolves.** The per-pixel key loop is bounded at 16
 sources; every further source in the one light buffer is read only by

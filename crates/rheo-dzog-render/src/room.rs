@@ -530,17 +530,27 @@ fn build_gi_albedo(
                 }
                 let index = (z * dims[1] + y) * dims[0] + x;
                 let observed = &observed_sum[index];
-                let albedo = if weight_sum > 0.0 {
-                    [
-                        (sum[0] / weight_sum).clamp(0.0, 1.0),
-                        (sum[1] / weight_sum).clamp(0.0, 1.0),
-                        (sum[2] / weight_sum).clamp(0.0, 1.0),
-                    ]
-                } else if observed[3] > 0.0 {
+                // The observed boundary's per-cell albedo outranks a chart's
+                // uniform color: a red wall must stay red under a local chart.
+                // A free cell carries the boundary mean (the transport proxy),
+                // not the chart's solid form: a chart tints surfaces, not air.
+                let free_cell = match support {
+                    Some(support) => support[index] != 0,
+                    None => false,
+                };
+                let albedo = if observed[3] > 0.0 {
                     [
                         (observed[0] / observed[3]).clamp(0.0, 1.0),
                         (observed[1] / observed[3]).clamp(0.0, 1.0),
                         (observed[2] / observed[3]).clamp(0.0, 1.0),
+                    ]
+                } else if support.is_some() && free_cell {
+                    base_form
+                } else if weight_sum > 0.0 {
+                    [
+                        (sum[0] / weight_sum).clamp(0.0, 1.0),
+                        (sum[1] / weight_sum).clamp(0.0, 1.0),
+                        (sum[2] / weight_sum).clamp(0.0, 1.0),
                     ]
                 } else {
                     base_form
@@ -4971,6 +4981,16 @@ impl RoomRenderer {
                     },
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 58,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D3,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
             ],
         });
         let field_gi_pipeline_layout =
@@ -6970,6 +6990,10 @@ impl RoomRenderer {
                 wgpu::BindGroupEntry {
                     binding: 46,
                     resource: wgpu::BindingResource::TextureView(&gi_aperture_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 58,
+                    resource: wgpu::BindingResource::TextureView(&gi_albedo_view),
                 },
             ],
         });
@@ -11364,12 +11388,6 @@ impl RoomRenderer {
                     &self.field_gi_sample,
                     FIELD_ATLAS_DIMS,
                 );
-                copy_texture_3d(
-                    &mut encoder,
-                    &self.field_gi_moment_storage,
-                    &self.field_gi_moment_sample,
-                    FIELD_ATLAS_DIMS,
-                );
                 let chart_bounces = if scene.options.chart_bounces == 0 {
                     self.gi_bounces
                 } else {
@@ -11392,6 +11410,14 @@ impl RoomRenderer {
                         FIELD_ATLAS_DIMS,
                     );
                 }
+                // The moment is written by the cascade; copy it after the
+                // solve, not before it, or the sampled channel is stale.
+                copy_texture_3d(
+                    &mut encoder,
+                    &self.field_gi_moment_storage,
+                    &self.field_gi_moment_sample,
+                    FIELD_ATLAS_DIMS,
+                );
                 self.chart_gi_valid = true;
                 let refresh_field = self.field_source_mask != 0;
                 if refresh_field {

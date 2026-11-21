@@ -386,8 +386,17 @@ beat the simpler implementation on a measured metric.
    moment parity is **0.87 / 0.79 LSB** receiver (floor **0.20 / 0.24**, both
    gates true). The earlier 0.33/0.67 was the probe's 48×36×48 grid: 1296
    bricks, the receiver ranked **476**, and all eight trilinear taps fell to
-   the neutral coarse fallback. The chart moment remains open (uniform
-   `gi_albedo`). Emitters **11.39 ms**. Checkpoint `out/321`.
+   the neutral coarse fallback. The chart per-cell boundary is measured below.
+   Emitters **11.39 ms**. Checkpoint `out/321`.
+   **Chart per-cell boundary (landed):** the chart cascade sampled one uniform
+   `gi_albedo`, so a red chart had no spatial chroma gradient. It now samples
+   the per-cell albedo atlas (binding 58) through a filtered lookup; observed
+   albedo outranks the chart, and a free cell carries the boundary mean rather
+   than the chart's solid form. The chart moment storage is copied to its
+   sample **after** the solve (the earlier copy left the sampled channel
+   stale). Probe: neutral whole-room chart over the observed red wall,
+   receiver **Δ +0.78 LSB**, floor **0.84**; dense **0.87**, sparse **0.79**.
+   Uniform chart color is directionless by construction.
    **Sparse atlas + pass bound (landed):** the sparse active buffer wrote batch
    entries at their table index while the shaders read compact `wg.x`; the
    cascade also wrote `wg.x+1` instead of the entry slot. Correcting both
