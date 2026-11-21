@@ -403,8 +403,10 @@ the one support's aperture (`portal_aperture_fractions` → `portal_state`), so
 the shader reads a scalar and never samples the aperture per crossing. The
 per-crossing read regressed the fixture p95 **7.15 → 10.97**; the GI-grid
 projection into the fine scatter/optics supports regressed them to **10.94 /
-14.30**. Both remain rejected. The optics/scatter medium merge and the
-caustic chart remain.
+14.30**. Both remain rejected. The
+scatter now rides the one `MediumSection` with the optical grid: `set_scatter`
+publishes it, the renderer reads the section's scatter, and the scene uniform
+is the compatibility fallback. The 2D `caustic_chart` remains.
 
 **One source buffer, two resolves.** The per-pixel key loop is bounded at 16
 sources; every further source in the one light buffer is read only by

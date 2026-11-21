@@ -1966,6 +1966,7 @@ impl Scene {
                 rheo_dzog_render::field_scene::MediumProvenance::Observed,
             );
         }
+        level_frame.field.set_scatter(authored.scatter);
         complex.set_dynamic(&mut level_frame, &dynamic_capsules);
         // The wood is a matter section with the same damage law as the cloth;
         // its dent is a refit of this dynamic range, not a rebuild.

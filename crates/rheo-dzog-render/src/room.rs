@@ -4214,6 +4214,7 @@ pub struct RoomRenderer {
     optics_dims: [usize; 3],
     medium_active: bool,
     medium_bounds: ([f32; 3], [f32; 3], [usize; 3]),
+    medium_scatter: Option<ParticipatingMedium>,
     medium_bricks: Vec<crate::field_scene::MediumBrick>,
     medium_was_full: bool,
     optical_scale: f32,
@@ -7708,6 +7709,7 @@ impl RoomRenderer {
             optics_dims,
             medium_active: false,
             medium_bounds: ([0.0; 3], [0.0; 3], [0; 3]),
+            medium_scatter: None,
             medium_bricks: Vec::new(),
             medium_was_full: false,
             optical_scale: OPTICAL_SCALE,
@@ -8861,6 +8863,9 @@ impl RoomRenderer {
         self.medium_bounds = optics
             .map(|optics| (optics.min, optics.max, optics.dims))
             .unwrap_or(([0.0; 3], [0.0; 3], [0; 3]));
+        self.medium_scatter = medium_section
+            .and_then(|section| section.scatter)
+            .or(scene.scatter);
         // `RoomScene.capsules` is authoring input for the static complex; the
         // render path only reads the frame's dynamic section.
         if frame.is_none() && !scene.capsules.is_empty() {
@@ -10931,8 +10936,11 @@ impl RoomRenderer {
         // One medium: the base section is the global scatter; without a base,
         // the chart media are the medium's support. Presence, bounds and the
         // march step are read from those sections, never from a scene flag.
-        let has_global = scene.scatter.is_some();
-        let (scatter_min, scatter_max, scatter_density, scatter_albedo) = match &scene.scatter {
+        // The one medium section's scatter wins; the scene is the
+        // compatibility path for callers that do not publish a frame section.
+        let scatter = self.medium_scatter.or(scene.scatter);
+        let has_global = scatter.is_some();
+        let (scatter_min, scatter_max, scatter_density, scatter_albedo) = match scatter {
             Some(scatter) => (
                 scene.room_min,
                 page_max,

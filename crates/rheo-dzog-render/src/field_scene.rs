@@ -9,6 +9,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use rheo_dzog::optics::OpticalField;
+use rheo_dzog::volumetric::ParticipatingMedium;
 use rheo_dzog::projection::FieldSupport;
 
 use crate::pages::{FieldPageTable, PageLod, PageProvenance};
@@ -126,6 +127,8 @@ pub struct MediumSection {
     /// Active page-aligned cell ranges within the grid.
     pub bricks: Vec<MediumBrick>,
     pub provenance: MediumProvenance,
+    /// The scattering medium, on the same section as the optical grid.
+    pub scatter: Option<ParticipatingMedium>,
 }
 
 /// One page-aligned brick of the medium grid. `start`/`end` are cell indices,
@@ -992,6 +995,7 @@ impl FieldScene {
                 MediumProvenance::Observed,
             );
         }
+        frame.set_scatter(room.scatter);
         frame
     }
 
@@ -1269,7 +1273,16 @@ impl PreparedFrame {
             pages: self.active.optics.clone(),
             bricks,
             provenance,
+            scatter: None,
         });
+    }
+
+    /// Attach the scattering medium to the one medium section. The optical
+    /// grid and the scatter are the same section; no second medium record.
+    pub fn set_scatter(&mut self, scatter: Option<ParticipatingMedium>) {
+        if let Some(medium) = self.medium.as_mut() {
+            medium.scatter = scatter;
+        }
     }
 
     /// Attach the frame's synthetic material section. The renderer reads this
@@ -1447,6 +1460,26 @@ mod tests {
             }),
             page_snapshot: None,
         }
+    }
+
+    #[test]
+    fn medium_section_carries_the_scatter() {
+        let mut room = scene();
+        room.optics = Some(
+            rheo_dzog::optics::OpticalField::new([0.0; 3], [4.0; 3], [4, 4, 4])
+                .expect("optics"),
+        );
+        let scatter = rheo_dzog::volumetric::ParticipatingMedium {
+            density: 0.1,
+            albedo: [0.5; 3],
+        };
+        room.scatter = Some(scatter);
+        let field = crate::field_scene::FieldScene::new(4.0, 8).expect("field");
+        let frame = field.prepare(&room, [8, 6, 12]);
+        assert_eq!(
+            frame.medium.expect("medium section").scatter,
+            Some(scatter)
+        );
     }
 
     #[test]

@@ -3170,6 +3170,7 @@ pub fn observe_scene(
             crate::field_scene::MediumProvenance::Observed,
         );
     }
+    frame.field.set_scatter(authored.scatter);
     let observed = complex.observed_geometry_pages(&frame);
     let mut scene = authored.clone();
     scene.observed = Some(observed);

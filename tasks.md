@@ -442,7 +442,17 @@ beat the simpler implementation on a measured metric.
    regressed them to 10.94 / 14.30. Both remain rejected. QA: fixture
    8.23/9.69 (stream 98587), emitters 11.09 (2× 1.831), moments
    0.77/0.83/0.68, bot 0, thin-wall/corner gates, breakout 7.94, tests
-   286+179+9. The optics/scatter medium merge and the caustic chart remain.
+   286+179+9.
+   **F6 one medium section (landed, scatter):** the frame's `MediumSection`
+   now carries the `ParticipatingMedium` scatter alongside the `OpticalField`
+   grid. `set_scatter` publishes it in `FieldScene::prepare`, the
+   `LevelAdapter`, and the demo scene; the renderer caches `medium_scatter`
+   and packs the scatter from the one section, with `scene.scatter` as the
+   compatibility fallback. Unit test `medium_section_carries_the_scatter`.
+   QA: fixture 9.24/8.66 (stream 98587), emitters 11.18 (2× 1.831), moments
+   0.77/0.83/0.68, bot 0, thin-wall/corner gates, breakout 8.64, tests
+   286+180+9. The 2D `caustic_chart` remains; the optical grid's texture is
+   the medium's volumetric extinction, not a second medium state.
    **Gate:** dense/sparse/chart moment parity (receiver Δ >0.5 LSB, floor ≤1),
    field-only 2× = 2.000, 200-source 1080p gate green, one cascade (no second
    transport), qa-fast and tests. **Order:** F1/F2, F3/F4, F5, F6, then V2.5.
