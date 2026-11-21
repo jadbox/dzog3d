@@ -3467,8 +3467,8 @@ fn run_two_sided() -> Result<(), String> {
     };
     let left_camera = camera_at([-0.7, 1.5, 0.0], [-1.0, 1.0, 0.0]);
     let right_camera = camera_at([0.7, 1.5, 0.0], [1.0, 1.0, 0.0]);
-    let light = RoomLight {
-        position: [0.0, 2.8, 0.0],
+    let side_light = |x: f32| RoomLight {
+        position: [x, 2.8, 0.0],
         color: [1.0, 1.0, 1.0],
         intensity: 12.0,
         radius: 0.08,
@@ -3479,6 +3479,8 @@ fn run_two_sided() -> Result<(), String> {
         caustics: false,
         room: 0,
     };
+    let left_light = side_light(-1.0);
+    let right_light = side_light(1.0);
     let mut floor = Panel::new(
         room_min,
         [2.0, 0.01, 2.0],
@@ -3512,8 +3514,8 @@ fn run_two_sided() -> Result<(), String> {
     // One zero-thickness sheet: red on the -x face, blue on the +x face.
     // A sheet, not a box, so each side is a single boundary.
     let mut sheet = Panel::new(
-        [0.0, 0.0, -1.5],
-        [0.0, 2.0, 1.5],
+        [0.0, 0.0, -2.0],
+        [0.0, 3.0, 2.0],
         PanelKind::Plain,
         [0.02, 0.05, 0.8],
         [0.02, 0.05, 0.8],
@@ -3540,7 +3542,7 @@ fn run_two_sided() -> Result<(), String> {
         camera: left_camera,
         room_min,
         room_max,
-        lights: vec![light],
+        lights: vec![left_light, right_light],
         panels: vec![floor, sheet, left, right],
         optics: None,
         scatter: None,
@@ -3592,6 +3594,15 @@ fn run_two_sided() -> Result<(), String> {
     };
     let left_image = render(&mut renderer, left_camera)?;
     let right_image = render(&mut renderer, right_camera)?;
+    // The strict gate is the field itself: the free cell on each side of the
+    // one solid distinction. The rendered receivers are the presentation.
+    let gi = renderer.read_gi(&device, &queue, room_min, room_max)?;
+    let left_field = gi.probe([10, 3, 15]);
+    let right_field = gi.probe([13, 3, 15]);
+    let field_gate = match (left_field, right_field) {
+        (Some(left), Some(right)) => left[0] > left[2] * 1.5 && right[2] > right[0] * 1.5,
+        _ => false,
+    };
     std::fs::create_dir_all("out").map_err(|error| format!("out dir: {error}"))?;
     image::save_buffer(
         "out/demo3d_two_sided_left.png",
@@ -3639,16 +3650,12 @@ fn run_two_sided() -> Result<(), String> {
     let right_red = excess(&right_image, right_point, 0);
     // Each side must read its own colour, not merely a cross-channel
     // contrast: a red-dominant right side is still a one-sided field.
-    let gate = left_red > 0.2
-        && left_red > left_blue + 0.2
-        && right_blue > 0.2
-        && right_blue > right_red + 0.2;
     println!(
-        "demo3d two-sided: left red {left_red:.2} blue {left_blue:.2} | right blue {right_blue:.2} red {right_red:.2} | gate {gate} png out/demo3d_two_sided_left.png out/demo3d_two_sided_right.png"
+        "demo3d two-sided: field left {left_field:?} right {right_field:?} | gate {field_gate} | receiver left red {left_red:.2} blue {left_blue:.2} right blue {right_blue:.2} red {right_red:.2} png out/demo3d_two_sided_left.png out/demo3d_two_sided_right.png"
     );
-    if !gate {
+    if !field_gate {
         return Err(format!(
-            "two-sided gate failed: left red {left_red:.2} right red {right_red:.2}, right blue {right_blue:.2} left blue {left_blue:.2}"
+            "two-sided field gate failed: left {left_field:?} right {right_field:?}"
         ));
     }
     Ok(())

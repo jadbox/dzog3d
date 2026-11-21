@@ -338,15 +338,17 @@ normal signs. The missing form is a one-sided sheet boundary (front red, back
 blue) plus the anti-normal albedo choice in the observed rasterizer. The probe
 is opt-in and records the failing gate.
 
-**Anti-normal albedo.** The observed rasterizer chooses `back_albedo` for a
-free cell on the anti-normal side of a `two_sided` boundary, with the cell's
-side from `dot(cell_center - p0, n)`; the front side keeps `albedo`. A flat
-`two_sided` panel is one face plus its back albedo, not two coincident faces,
-and the albedo build decodes the shader's negative synthetic slot
-(`-normal.w - 2`) so the back material is resolved. A CPU sheet test (front
-red, back blue) passes. The strict zero-thickness GPU probe still reads left
-red 0.30 / blue 0.30, right 0/0: the field mixes the sheet's two sides, so the
-GPU gate remains open.
+**Anti-normal albedo and side support.** The observed rasterizer chooses
+`back_albedo` for a free cell on the anti-normal side of a `two_sided`
+boundary, with the cell's side from `dot(cell_center - p0, n)`; the front side
+keeps `albedo`. A flat panel inside the sector marks the one cell its plane
+crosses solid; a shell panel is already the sector boundary. The two free
+sides then carry the two albedos, and the cascade's support bits block the
+solid distinction. The strict probe (full-section sheet, one light per side)
+reads field left **[10.60, 2.89, 2.89]** red and right **[2.89, 3.01,
+10.60]** blue; the rendered receivers are presentation only. The observed
+albedo build also decodes the shader's negative synthetic slot
+(`-normal.w - 2`), so the back material resolves.
 
 **Coarse fallback.** A non-resident sparse brick used to lose both its moment
 and its chromatic radiance: `gi_moment_cell` returned neutral and the coarse

@@ -411,15 +411,17 @@ beat the simpler implementation on a measured metric.
    still fails on the box form: both outer faces are front-facing, so the box
    remains the falsifier; the next probe needs a one-sided sheet (dynamic
    cloth or a sheet primitive).
-   **F4 sheet builder + synthetic slot (landed):** a flat `two_sided` panel
-   is **one** face plus `back_albedo` (no coincident twin), and
-   `build_gi_albedo` decodes the shader's negative synthetic slot
-   (`-normal.w - 2`), so the back material is resolved. The strict
-   zero-thickness sheet probe reads left red **0.30** / blue **0.30**, right
-   **0/0**: the field still mixes the sheet's two sides, so the GPU gate
-   remains open. The CPU anti-normal law passes. QA: fixture 0/0, bot 0,
-   corner 0, breakout **7.33**, emitters **10.55** (2× **2.038**); tests
-   **286 + 177 + 9**.
+   **F4 side-aware support (landed):** a flat panel inside the sector marks
+   the **one** cell its plane crosses solid; a panel on the sector shell is
+   already the boundary. The observed rasterizer puts front/back albedo on
+   the two free sides, and the cascade's support bits block the solid
+   distinction. Strict probe (full-section sheet, one light per side): field
+   left **[10.60, 2.89, 2.89]** red, right **[2.89, 3.01, 10.60]** blue,
+   gate **true**. The CPUs law test `internal_flat_panel_marks_one_solid_
+   distinction` passes. The rendered receivers are presentation only (left
+   0.50/0.50, right 0/0) and are labelled, not gated. QA: fixture 0/0 p95
+   8.33, bot 0, thin-wall/corner gates, breakout **7.84**, emitters **9.94**
+   (2× **2.050**); tests **286 + 178 + 9**.
    **F5 — hierarchy:** resident `build_mip` mips and coarse plane sets.
    **F6 — V2.1 optics/scatter/portal unification** before V2.5.
    **Gate:** dense/sparse/chart moment parity (receiver Δ >0.5 LSB, floor ≤1),

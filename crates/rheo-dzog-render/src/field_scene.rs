@@ -951,7 +951,7 @@ impl FieldScene {
 
     /// Build the one support, active brick set, and chart set for this frame.
     pub fn prepare(&self, room: &RoomScene, gi_dims: [usize; 3]) -> PreparedFrame {
-        let (support, support_counts, support_aperture) = build_gi_support(SupportSpec {
+        let (mut support, _, mut support_aperture) = build_gi_support(SupportSpec {
             room_min: room.room_min,
             room_max: room.room_max,
             sectors: &room.sectors,
@@ -963,6 +963,16 @@ impl FieldScene {
             aperture: room.options.gi_aperture,
             apertures: &room.options.apertures,
         });
+        crate::room::mark_panel_distinctions(
+            &mut support,
+            &mut support_aperture,
+            &room.panels,
+            room.room_min,
+            room.room_max,
+            gi_dims,
+            &room.sectors,
+        );
+        let support_counts = crate::room::gi_support_counts(&support);
         let charts = field_chart_order(&room.field_charts);
         let mut frame = self.frame_from_support(
             support,

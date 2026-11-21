@@ -1097,6 +1097,103 @@ pub fn build_gi_support(spec: SupportSpec<'_>) -> (Vec<u8>, [usize; 3], Vec<f32>
     (cells, counts, aperture)
 }
 
+/// An internal panel is a distinction, not air. A flat panel marks the one
+/// cell its thin plane crosses solid, leaving a free cell on each side; a panel
+/// on the sector shell is already the sector boundary. This is the support
+/// face of the two-sided boundary the albedo field shades.
+pub fn mark_panel_distinctions(
+    cells: &mut [u8],
+    aperture: &mut [f32],
+    panels: &[Panel],
+    room_min: [f32; 3],
+    room_max: [f32; 3],
+    dims: [usize; 3],
+    sectors: &[([f32; 3], [f32; 3])],
+) {
+    let total = dims[0] * dims[1] * dims[2];
+    if panels.is_empty() || cells.len() != total {
+        return;
+    }
+    let cell = [
+        (room_max[0] - room_min[0]) / dims[0] as f32,
+        (room_max[1] - room_min[1]) / dims[1] as f32,
+        (room_max[2] - room_min[2]) / dims[2] as f32,
+    ];
+    for panel in panels {
+        let size = [
+            panel.max[0] - panel.min[0],
+            panel.max[1] - panel.min[1],
+            panel.max[2] - panel.min[2],
+        ];
+        let thin = (0..3)
+            .min_by(|a, b| size[*a].total_cmp(&size[*b]))
+            .unwrap_or(2);
+        let flat = size[thin]
+            <= 0.25 * size.iter().copied().fold(0.0, f32::max).max(1.0e-4);
+        let plane = (panel.min[thin] + panel.max[thin]) * 0.5;
+        if flat
+            && sectors.iter().any(|(min, max)| {
+                (plane - min[thin]).abs() <= cell[thin] * 0.5
+                    || (plane - max[thin]).abs() <= cell[thin] * 0.5
+            })
+        {
+            // The shell is the sector boundary; it is already solid.
+            continue;
+        }
+        let plane_cell = ((plane - room_min[thin]) / cell[thin]).floor() as isize;
+        if plane_cell < 0 || plane_cell >= dims[thin] as isize {
+            continue;
+        }
+        for z in 0..dims[2] {
+            for y in 0..dims[1] {
+                for x in 0..dims[0] {
+                    let p = [
+                        room_min[0]
+                            + (x as f32 + 0.5) / dims[0] as f32
+                                * (room_max[0] - room_min[0]),
+                        room_min[1]
+                            + (y as f32 + 0.5) / dims[1] as f32
+                                * (room_max[1] - room_min[1]),
+                        room_min[2]
+                            + (z as f32 + 0.5) / dims[2] as f32
+                                * (room_max[2] - room_min[2]),
+                    ];
+                    let tangent = (0..3).all(|axis| {
+                        axis == thin
+                            || (p[axis] >= panel.min[axis] && p[axis] <= panel.max[axis])
+                    });
+                    let inside = if flat {
+                        [x, y, z][thin] as isize == plane_cell && tangent
+                    } else {
+                        (0..3).all(|axis| {
+                            p[axis] >= panel.min[axis] && p[axis] <= panel.max[axis]
+                        })
+                    };
+                    if inside {
+                        let index = (z * dims[1] + y) * dims[0] + x;
+                        cells[index] = 0;
+                        if index < aperture.len() {
+                            aperture[index] = 0.0;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn gi_support_counts(cells: &[u8]) -> [usize; 3] {
+    let mut counts = [0usize; 3];
+    for &value in cells {
+        match value {
+            0 => counts[2] += 1,
+            2 => counts[1] += 1,
+            _ => counts[0] += 1,
+        }
+    }
+    counts
+}
+
 /// Pack the 3³ support relation into one `u32` per cell: bits 0..26 are the
 /// active neighbours in `(dz+1)*9 + (dy+1)*3 + (dx+1)` order; bit 27 is the
 /// current cell. This is the one-field support graph the cascade reads.
@@ -12858,6 +12955,47 @@ mod gi_tests {
         assert!(stats.sparse_bytes < stats.dense_bytes);
         // The four-room chain fills every 4³ brick; the dense allocation wins
         // there and is the measured policy for that scene.
+    }
+
+    #[test]
+    fn internal_flat_panel_marks_one_solid_distinction() {
+        let dims = [4, 4, 4];
+        let room_min = [0.0; 3];
+        let room_max = [4.0; 3];
+        let mut cells = vec![1u8; 64];
+        let mut aperture = vec![1.0f32; 64];
+        let sheet = Panel::new(
+            [2.0, 0.0, 0.0],
+            [2.0, 4.0, 4.0],
+            PanelKind::Plain,
+            [0.8; 3],
+            [0.8; 3],
+            0.0,
+        );
+        let floor = Panel::new(
+            [0.0, 0.0, 0.0],
+            [4.0, 0.01, 4.0],
+            PanelKind::Plain,
+            [0.8; 3],
+            [0.8; 3],
+            0.0,
+        );
+        mark_panel_distinctions(
+            &mut cells,
+            &mut aperture,
+            &[sheet, floor],
+            room_min,
+            room_max,
+            dims,
+            &[(room_min, room_max)],
+        );
+        let at = |x: usize, y: usize, z: usize| (z * dims[1] + y) * dims[0] + x;
+        assert_eq!(cells[at(2, 1, 1)], 0, "the sheet plane is one solid cell");
+        assert_eq!(cells[at(1, 1, 1)], 1, "a free side remains");
+        assert_eq!(cells[at(3, 1, 1)], 1, "the other free side remains");
+        assert_eq!(cells[at(2, 1, 1)], 0);
+        assert_eq!(aperture[at(2, 1, 1)], 0.0);
+        assert_eq!(cells[at(1, 0, 1)], 1, "the shell floor is not a second layer");
     }
 
     #[test]
