@@ -652,6 +652,12 @@ beat the simpler implementation on a measured metric.
    Leave/return restores the exact **4 pages / 20027 triangles / 8 lightmaps**
    with digest **5ec952c677f4f028**, exact true. The engine `q2_fly` render
    (640×360, 20027 triangles, 259376 surfels) is in `out/336`.
+   **V2.7 Q2 fire/water (landed):** `Q2_FIRE=1 q2_render` builds a heat/fuel
+   residual on the Q2 GI grid; after 240 steps cell [36,7,36] has heat 0.963
+   and fuel 0.041. The production room renderer shows 20027 observed triangles,
+   259376 surfels, 28 pages and the **4** Q2 water charts; `out/337`.
+   Q2 dynamic destruction (removing observed geometry with debris) and the
+   source-art 2D parity remain open.
    **Requires:** the `EventGroupoid` ledger, `ResidualStore` persistence, and
    `FieldView` multi-observer on the one complex; a 2D observed bundle
    (`rheo-breakout`/Pac-Man/Raptor) and a 3D Q2 BSP with live destruction, fire,
@@ -661,9 +667,10 @@ beat the simpler implementation on a measured metric.
    simulation digest; leave/return persistence exact; MP4 evidence in `out/`;
    p95 inside budget. The multi-observer digest/ledger, the two-run 2D parity,
    the residual persistence, and the Q2 observed/leave-return proof are landed.
-   **Source-art 2D pixel parity is blocked in this repo:** there is no
-   source-art bundle loader; the Pac-Man/Raptor bundles/frames are external.
-   Q2 destruction/fire (the adapter is a static BSP) and CoW remain open.
+   **Source-art 2D pixel parity is blocked in this repo:** the `.rheob`
+   loader/tooling lives in the sibling `implicatemodel` project; the
+   Pac-Man/Raptor bundles/frames are external. Q2 dynamic destruction and CoW
+   remain open.
 
 ## QA checkpoints — 2026-11-20 (v2 branch)
 

@@ -2,9 +2,14 @@
 //!
 //! `cargo run -p rheo-dzog-render --profile fast --example q2_render -- [pak] [map] [out.png]`
 
+use rheo_dzog::appearance::AppearanceLaw;
+use rheo_dzog::heat::{Channel, ChannelField, ChannelLaws};
+use rheo_dzog::transition::{self, TransitionLaw};
 use rheo_dzog_render::level::{LevelAdapter, parse_lights};
 use rheo_dzog_render::q2::Q2Level;
-use rheo_dzog_render::room::{RoomCamera, RoomLight, RoomOptions, RoomRenderer, RoomScene};
+use rheo_dzog_render::room::{
+    ResidualProjection, RoomCamera, RoomLight, RoomOptions, RoomRenderer, RoomScene,
+};
 
 const WIDTH: u32 = 960;
 const HEIGHT: u32 = 540;
@@ -18,10 +23,13 @@ fn headless_device() -> Result<(wgpu::Device, wgpu::Queue), String> {
         apply_limit_buckets: false,
     }))
     .map_err(|error| format!("no GPU adapter: {error}"))?;
+    // The one field binds every support its sections read at once; ask the
+    // adapter for the limits it reports rather than the downlevel default.
+    let limits = adapter.limits();
     pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
         label: Some("q2_render"),
         required_features: wgpu::Features::empty(),
-        required_limits: wgpu::Limits::default(),
+        required_limits: limits,
         experimental_features: wgpu::ExperimentalFeatures::disabled(),
         memory_hints: wgpu::MemoryHints::Performance,
         trace: wgpu::Trace::Off,
@@ -94,7 +102,7 @@ fn main() -> Result<(), String> {
             room: 0,
         })
         .collect();
-    let scene = RoomScene {
+    let mut scene = RoomScene {
         residual: None,
         observed: Some(observed),
         camera: RoomCamera {
@@ -127,6 +135,86 @@ fn main() -> Result<(), String> {
         terrain: None,
         page_snapshot: None,
     };
+    if std::env::var("Q2_FIRE").is_ok() {
+        let dims = adapter.gi_dims;
+        let min = adapter.gi_min;
+        let max = adapter.gi_max;
+        let cell = ((max[0] - min[0]) / dims[0] as f32
+            + (max[1] - min[1]) / dims[1] as f32
+            + (max[2] - min[2]) / dims[2] as f32)
+            / 3.0;
+        let mut field = ChannelField::new(dims, min, cell)?;
+        let hit = adapter
+            .bvh
+            .hit(&adapter.level.triangles, camera, forward, 4096.0);
+        let point = hit
+            .map(|hit| {
+                [
+                    camera[0] + forward[0] * hit.t,
+                    camera[1] + forward[1] * hit.t,
+                    camera[2] + forward[2] * hit.t,
+                ]
+            })
+            .unwrap_or([camera[0], camera[1], camera[2] - 100.0]);
+        let cell_of = |p: [f32; 3]| {
+            [
+                (((p[0] - min[0]) / cell).floor() as isize).clamp(0, dims[0] as isize - 1)
+                    as usize,
+                (((p[1] - min[1]) / cell).floor() as isize).clamp(0, dims[1] as isize - 1)
+                    as usize,
+                (((p[2] - min[2]) / cell).floor() as isize).clamp(0, dims[2] as isize - 1)
+                    as usize,
+            ]
+        };
+        let at = cell_of(point);
+        field.set(Channel::Heat, at, 1.0);
+        field.set(Channel::Fuel, at, 1.0);
+        let neighbors = [
+            [at[0].saturating_sub(1), at[1], at[2]],
+            [(at[0] + 1).min(dims[0] - 1), at[1], at[2]],
+            [at[0], at[1], (at[2] + 1).min(dims[2] - 1)],
+        ];
+        for neighbor in neighbors {
+            field.set(Channel::Fuel, neighbor, 0.8);
+        }
+        let laws = ChannelLaws::default();
+        let tlaw = TransitionLaw::default();
+        for _ in 0..240 {
+            transition::step(&mut field, laws, tlaw, 1.0 / 60.0);
+        }
+        let appearance = AppearanceLaw::heat([3.2, 1.15, 0.35], [0.95, 0.9, 0.85]);
+        let mut values = Vec::with_capacity(dims[0] * dims[1] * dims[2]);
+        for z in 0..dims[2] {
+            for y in 0..dims[1] {
+                for x in 0..dims[0] {
+                    values.push([
+                        field.get(Channel::Heat, [x, y, z]),
+                        field.get(Channel::Wetness, [x, y, z]),
+                    ]);
+                }
+            }
+        }
+        println!(
+            "q2_fire: cell {:?} heat {:.3} fuel {:.3}",
+            at,
+            field.get(Channel::Heat, at),
+            field.get(Channel::Fuel, at)
+        );
+        scene.residual = Some(ResidualProjection {
+            dims,
+            min,
+            max,
+            values,
+            heat_emission: appearance.emission,
+            heat_floor: appearance.floor,
+            heat_tint: appearance.tint,
+            heat_gain: 1.0,
+            wet_emission: [0.0, 0.0, 0.04],
+            wet_floor: 0.05,
+            wet_tint: [0.72, 0.80, 1.0],
+            wet_gain: 1.0,
+        });
+    }
     let (device, queue) = headless_device()?;
     let mut renderer = RoomRenderer::new(
         &device,

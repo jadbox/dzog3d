@@ -491,9 +491,13 @@ eviction. The Q2 `demo1` proof projects **20027/20027** observed triangles,
 with 296 water triangles and 4 caustic charts; leave/return restores the exact
 4 pages / 20027 triangles / 8 lightmaps with digest **5ec952c677f4f028**.
 `out/334`/`out/335` pair the split, the 2D breakout, and the 3D fire/water
-frame; `out/336` is the engine Q2 BSP frame and the proof card. Source-art 2D
-pixel parity is blocked (no source-art bundle loader in this repo), and Q2
-destruction/fire plus CoW remain open.
+frame; `out/336` is the engine Q2 BSP frame and the proof card. The
+production `q2_render` path carries a heat/fuel residual on the Q2 GI grid:
+after 240 steps cell [36,7,36] is heat 0.963 / fuel 0.041, rendered with
+20027 observed triangles, 259376 surfels, 28 pages and 4 Q2 water charts
+(`out/337`). Source-art 2D pixel parity is blocked (the `.rheob` tooling lives
+in the sibling `implicatemodel` project), and Q2 dynamic destruction plus CoW
+remain open.
 
 **One source buffer, two resolves.** The per-pixel key loop is bounded at 16
 sources; every further source in the one light buffer is read only by
