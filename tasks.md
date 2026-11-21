@@ -563,6 +563,10 @@ beat the simpler implementation on a measured metric.
    is translation-invariant and cannot encode a uniform slope's displacement.
    Dispersion: red support centroid (9.7, 24.1) vs blue (16.0, 26.0), **6.3
    texels**; the 512² forward reference peak agrees within **1.5 texels**.
+   **V2.5 prism point-light splat (landed):** `splat_ior` takes the source
+   incident closure; `build_prism` splats the sun and every light. The
+   point-light 512² reference peak agrees within **1.5 texels**. The adaptive
+   fine receiver chart remains.
    **V2.5 boundary collapse (landed):** the implicit `lens_radius > 0` type
    test is gone; `ChartBoundary::{Surface, Lens}` is explicit provenance and
    `build` dispatches on it. The lens geometry remains a chart section. The
@@ -597,9 +601,13 @@ beat the simpler implementation on a measured metric.
    texture asset and no material-identity branch. The wood target is one board
    with grain, the cloth crosshatch is visible, and the brick background keeps
    its chamfer/mortar. Probe `--microform`.
+   **V2.6 close-ups (landed):** `--microform` adds wood, floor, cloth, and a
+   heavy-section tear close-up; the floor grout/mortar and the opened weave
+   read as material. Checkpoint `out/332`.
    QA: fixture **98753 / 34935**, base 0, parity 0; glass 819 px; water 191951
-   caustic px; emitters 9.60 (2× 1.840); bot 0; corner 0; breakout 1/49 (p95
-   37.07, load advisory); tests **292+186+9**. Checkpoint `out/331`.
+   caustic px; emitters 6.94 (2× 1.831, this run); bot 0; corner 0; breakout
+   1/49 (6.48 ms, this run); tests **292+187+9**. Checkpoints `out/331`,
+   `out/332`.
    **Requires:** analytic brick chamfer/mortar, tile grout, wood grain, cloth
    weave/sheen, contact bevel/AO from the plane set; material form descriptors as
    data, not per-material shader branches; no bitmap and no duplicate relief on

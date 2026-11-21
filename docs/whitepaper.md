@@ -452,7 +452,8 @@ triangular `PrismSection`; the prism bakes each channel with the forward splat,
 because a Jacobian at the same xz is translation-invariant and cannot encode a
 uniform slope's displacement. Red and blue support centroids separate by **6.3
 texels**; the 512² forward reference peak agrees within **1.5 texels**. The
-`lens_radius` implicit type test is collapsed: `ChartBoundary::{Surface, Lens}`
+point-light splat shares the same `splat_ior` source closure and agrees within
+**1.5 texels** at 512². The `lens_radius` implicit type test is collapsed: `ChartBoundary::{Surface, Lens}`
 is explicit provenance and `build` dispatches on it; the lens geometry remains
 a chart section. The probes are image-neutral after the collapse. The adaptive
 fine receiver chart and the prism's point-light splat are the remaining V2.5
@@ -467,7 +468,9 @@ deriving the UV tangent basis from screen derivatives. The wood target is one
 board with grain, the cloth crosshatch is visible, and the brick background
 keeps its chamfer/mortar. There is no texture asset and no material-identity
 branch. The fixture is re-certified for the form change (stream **98753**).
-The V1–V9 realism gate and the remaining forms are open.
+The micro-form probe also renders a floor grout/mortar close-up, the intact
+cloth, and a heavy-section tear: the opened weave is the shell's damage state,
+not a decal. The V1–V9 realism gate and the remaining forms are open.
 
 **One source buffer, two resolves.** The per-pixel key loop is bounded at 16
 sources; every further source in the one light buffer is read only by

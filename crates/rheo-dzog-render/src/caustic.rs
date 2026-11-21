@@ -421,12 +421,43 @@ impl RefractiveChart {
     /// and compares the support.
     fn build_prism(&mut self) {
         let samples = CAUSTIC_DIMS[0] * CAUSTIC_DIMS[1] * 16;
+        let center = [
+            0.5 * (self.min[0] + self.max[0]),
+            self.plane_y,
+            0.5 * (self.min[2] + self.max[2]),
+        ];
         let mut channels = vec![[0.0f32; CAUSTIC_DIMS[0] * CAUSTIC_DIMS[1]]; 3];
         for (axis, channel) in channels.iter_mut().enumerate() {
-            let bins = self.reference_ior(self.receiver_y, samples, self.ior_rgb[axis]);
+            let ior = self.ior_rgb[axis];
+            let sun = self.reference_ior(self.receiver_y, samples, ior);
             let gain = self.sun_color[axis] * SUN_CAUSTIC_GAIN;
-            for (value, bin) in channel.iter_mut().zip(bins.iter()) {
+            for (value, bin) in channel.iter_mut().zip(sun.iter()) {
                 *value = *bin * gain;
+            }
+            for light in &self.lights {
+                let position = light.position;
+                let bins = self.splat_ior(
+                    self.receiver_y,
+                    samples,
+                    ior,
+                    move |q| {
+                        normalize([
+                            position[0] - q[0],
+                            position[1] - q[1],
+                            position[2] - q[2],
+                        ])
+                    },
+                );
+                let offset = [
+                    light.position[0] - center[0],
+                    light.position[1] - center[1],
+                    light.position[2] - center[2],
+                ];
+                let d2 = offset[0] * offset[0] + offset[1] * offset[1] + offset[2] * offset[2];
+                let light_gain = light.intensity / (0.6 + d2);
+                for (value, bin) in channel.iter_mut().zip(bins.iter()) {
+                    *value += light.color[axis] * light_gain * bin;
+                }
             }
         }
         for (index, texel) in self.caustic.iter_mut().enumerate() {
@@ -820,11 +851,23 @@ impl RefractiveChart {
     /// The same forward splat at one channel's IOR. A prism's red and blue
     /// refractions are two of these references, not a second chart.
     pub fn reference_ior(&self, receiver_y: f32, samples: usize, ior: f32) -> Vec<f32> {
+        let direction = self.sun_direction;
+        self.splat_ior(receiver_y, samples, ior, move |_| direction)
+    }
+
+    /// One forward splat from the surface grid through one IOR. The incident
+    /// closure is the source relation: the sun is constant, a point light is
+    /// a function of the surface point.
+    fn splat_ior(
+        &self,
+        receiver_y: f32,
+        samples: usize,
+        ior: f32,
+        incident: impl Fn([f32; 3]) -> [f32; 3],
+    ) -> Vec<f32> {
         let mut bins = vec![0.0f32; CAUSTIC_DIMS[0] * CAUSTIC_DIMS[1]];
         let sx = (self.max[0] - self.min[0]).max(1.0);
         let sz = (self.max[2] - self.min[2]).max(1.0);
-        let direction = self.sun_direction;
-        let incident = move |_| direction;
         let n = (samples as f32).sqrt().ceil() as usize;
         for z in 0..n {
             for x in 0..n {
@@ -1427,6 +1470,58 @@ mod tests {
                 "channel {axis} z chart {chart_peak:?} reference {reference_peak:?}"
             );
         }
+    }
+
+    #[test]
+    fn prism_point_light_matches_the_forward_splat() {
+        let mut chart = prism_chart();
+        chart.sun_color = [0.0; 3];
+        let light = crate::room::RoomLight {
+            position: [0.1, 2.6, 0.3],
+            color: [1.0; 3],
+            intensity: 24.0,
+            radius: 0.4,
+            caustics: true,
+            ..Default::default()
+        };
+        chart.set_lights(vec![light]);
+        let center = [
+            0.5 * (chart.min[0] + chart.max[0]),
+            chart.plane_y,
+            0.5 * (chart.min[2] + chart.max[2]),
+        ];
+        let offset = [
+            light.position[0] - center[0],
+            light.position[1] - center[1],
+            light.position[2] - center[2],
+        ];
+        let d2 = offset[0] * offset[0] + offset[1] * offset[1] + offset[2] * offset[2];
+        let position = light.position;
+        let reference = chart.splat_ior(
+            chart.receiver_y,
+            512 * 512,
+            chart.ior_rgb[1],
+            move |q| {
+                normalize([
+                    position[0] - q[0],
+                    position[1] - q[1],
+                    position[2] - q[2],
+                ])
+            },
+        );
+        let channel: Vec<f32> = chart.caustic.iter().map(|value| value[1]).collect();
+        assert!(channel.iter().any(|value| *value > 0.0), "no light caustic");
+        let chart_peak = peak_bin(&channel);
+        let reference_peak = peak_bin(&reference);
+        assert!(
+            (chart_peak.0 - reference_peak.0).abs() <= 1.5,
+            "light x chart {chart_peak:?} reference {reference_peak:?} gain {}",
+            24.0 / (0.6 + d2)
+        );
+        assert!(
+            (chart_peak.1 - reference_peak.1).abs() <= 1.5,
+            "light z chart {chart_peak:?} reference {reference_peak:?}"
+        );
     }
 
     #[test]

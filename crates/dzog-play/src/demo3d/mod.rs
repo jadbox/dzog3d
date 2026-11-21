@@ -783,6 +783,7 @@ fn run_microform() -> Result<(), String> {
     for (name, position, target) in [
         ("wood", [-2.5, 2.4, 17.2], [-2.5, 2.4, 19.5]),
         ("cloth", [2.75, 2.7, 17.2], [2.75, 2.7, 19.2]),
+        ("floor", [-6.0, 1.2, 17.5], [-6.0, 0.0, 20.5]),
     ] {
         scene.camera.position = position;
         scene.aim(target);
@@ -797,6 +798,31 @@ fn run_microform() -> Result<(), String> {
             .map_err(|error| format!("png: {error}"))?;
         println!("demo3d microform: {name} png {path}");
     }
+    // The torn section at the same material: one arrow, then a close-up of
+    // the opened weave. The hole is the shell's damage state, not a decal.
+    scene.camera.position = [1.4, 2.1, 10.5];
+    scene.aim([3.4, 2.2, 19.2]);
+    scene.shoot_heavy();
+    for _ in 0..100 {
+        scene.step(1.0 / 120.0)?;
+    }
+    scene.camera.position = [3.2, 2.6, 16.6];
+    scene.aim([3.2, 2.2, 19.2]);
+    let (room, frame) = scene.prepare_room()?;
+    renderer.update_with_frame(&queue, &room, &frame.field)?;
+    for _ in 0..8 {
+        render_image(&device, &queue, &mut renderer, &room, width, height)?;
+    }
+    let rgba = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+    image::save_buffer(
+        "out/demo3d_microform_tear.png",
+        &rgba,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+    println!("demo3d microform: tear png out/demo3d_microform_tear.png");
     Ok(())
 }
 
@@ -826,9 +852,10 @@ fn run_cloth(banner: bool, heavy: bool) -> Result<(), String> {
     )?;
     let width = 1280u32;
     let height = 720u32;
-    let dir = "/tmp/opencode/cloth_tear";
-    let _ = std::fs::remove_dir_all(dir);
-    std::fs::create_dir_all(dir).map_err(|error| format!("frames dir: {error}"))?;
+    let dir = std::env::var("DEMO3D_CLOTH_DIR")
+        .unwrap_or_else(|_| "/tmp/opencode/cloth_tear".to_string());
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).map_err(|error| format!("frames dir: {error}"))?;
     let frames = 80u32;
     let mut last = Vec::new();
     let mut peak: Option<(rheo_dzog_render::room::RoomScene, rheo_dzog_render::field_scene::PreparedFrame, f32)> = None;
@@ -919,22 +946,26 @@ fn run_cloth(banner: bool, heavy: bool) -> Result<(), String> {
         last = form_on;
     }
     std::fs::create_dir_all("out").map_err(|error| format!("out dir: {error}"))?;
-    let png = if banner {
-        "out/demo3d_banner.png"
-    } else if heavy {
-        "out/demo3d_cloth_heavy.png"
-    } else {
-        "out/demo3d_cloth.png"
-    };
-    image::save_buffer(png, &last, width, height, image::ColorType::Rgba8)
+    let png = std::env::var("DEMO3D_CLOTH_PNG").unwrap_or_else(|_| {
+        if banner {
+            "out/demo3d_banner.png".to_string()
+        } else if heavy {
+            "out/demo3d_cloth_heavy.png".to_string()
+        } else {
+            "out/demo3d_cloth.png".to_string()
+        }
+    });
+    image::save_buffer(&png, &last, width, height, image::ColorType::Rgba8)
         .map_err(|error| format!("png: {error}"))?;
-    let output = if banner {
-        "out/298_demo3d_banner_tear.mp4"
-    } else if heavy {
-        "out/303_demo3d_cloth_heavy.mp4"
-    } else {
-        "out/297_demo3d_cloth_tear.mp4"
-    };
+    let output = std::env::var("DEMO3D_CLOTH_MP4").unwrap_or_else(|_| {
+        if banner {
+            "out/298_demo3d_banner_tear.mp4".to_string()
+        } else if heavy {
+            "out/303_demo3d_cloth_heavy.mp4".to_string()
+        } else {
+            "out/297_demo3d_cloth_tear.mp4".to_string()
+        }
+    });
     let status = Command::new("ffmpeg")
         .args([
             "-y",
@@ -961,7 +992,7 @@ fn run_cloth(banner: bool, heavy: bool) -> Result<(), String> {
             "-b:a",
             "128k",
             "-shortest",
-            output,
+            &output,
         ])
         .status()
         .map_err(|error| format!("ffmpeg: {error}"))?;
