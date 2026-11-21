@@ -431,6 +431,13 @@ checkpoints in `out/`.
    0.2363, red 104.9, p5 0.159, ceiling 74.6; rejected for the simpler single
    gap. Four rails raise red 106.3 / p5 0.148 but drop ceiling to 67.7;
    rejected (ceiling gate).
+   **Nature corpus probe (2026-11-21).** A steel railway bridge over water
+   (`~/Pictures/PXL_20261121_133040260.jpg`) through the corridor grammar:
+   total **0.3544** (12 moves) vs walkway 0.2362. Surface classes: right wall
+   Grain (coh 0.33), left wall Grain 0.02, floor Grain 0.03, ceiling Seams
+   (coh 0.62, 0.555 m) — the girder is read as a ceiling. The corridor family
+   is not a nature grammar; a bridge/water family is future work, not a seed
+   extension.
    **Current rows:** walkway **0.2362**, hf **17.6 / 105.0 / 52.2 / 74.6** at
    the relief refit pose; product **15.32 ms** at 0.75; full internal
    **22.60 ms**. The ceiling remains open: target **111.3**, the 0.164 m fold
