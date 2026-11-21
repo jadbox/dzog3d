@@ -491,6 +491,15 @@ beat the simpler implementation on a measured metric.
 
 ## QA checkpoints — 2026-11-20 (v2 branch)
 
+- **F4-law gate (19e090d):** fixture parity **0** / base **0** p95 9.46 ms,
+  bot `prov mismatch 0`, corner 4-plane smear **0**, breakout 300 frames
+  score 1 / 49 bricks p95 **8.01 ms**, emitters 1080p p95 **10.63 ms**
+  (2× **2.038**), tests **286 + 177 + 9** (the new
+  `two_sided_sheet_uses_the_back_albedo`). Product checkpoint
+  `out/326_demo3d_f4_albedo.mp4`: living, 240 frames 1280×720, p95 14.88 ms,
+  extinguished at 121, kept 0.87268 vs 0.87247, persisted; AV1 Main yuv420p
+  + AAC, 10 s. The GPU `--two-sided` probe still fails on the box form; the
+  CPU sheet law passes.
 - **final v2.4.5 gate (f68d0a0):** demo3d fixture parity **0** / base **0**
   p95 9.04 ms, bot `prov mismatch 0`, thin-wall leak/cut gate true, corner
   4-plane smear **0**, breakout 300 frames score 1 / 49 bricks p95 **8.45 ms**,
