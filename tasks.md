@@ -438,7 +438,16 @@ checkpoints in `out/`.
    (coh 0.62, 0.555 m) — the girder is read as a ceiling. The corridor family
    is not a nature grammar; a bridge/water family is future work, not a seed
    extension.
-   **Current rows:** walkway **0.2362**, hf **17.6 / 105.0 / 52.2 / 74.6** at
+   **Dark bar backs match the target p5 (landed 2026-11-21).** A 0.002 m
+   near-black back panel behind each 0.068 m bar shadows the gap without
+   absorbing ceiling bounce. Back albedo sweep: **0.008** → red 110.4, p5
+   0.039, total 0.2366; **0.030** → 108.1, 0.064, 0.2365; **0.040** → 107.1,
+   **0.077** (target 0.078), 0.2365; **0.055** → 105.7, 0.098, 0.2364.
+   Ceiling 74.7 throughout. 0.040 kept: p5 matches, red +2.1 over dark rails,
+   total ≤0.2367. A dark base band (ceiling 73.0) and a bright top lip (67.7)
+   are rejected. Fold pitch 0.75/0.85× the calibrated value changes red by
+   ±1 at the same total; the calibrated 0.164 m is kept.
+   **Current rows:** walkway **0.2365**, hf **17.6 / 107.1 / 52.3 / 74.7** at
    the relief refit pose; product **15.32 ms** at 0.75; full internal
    **22.60 ms**. The ceiling remains open: target **111.3**, the 0.164 m fold
    gains 9.2 but the page projection merges 0.082 m.

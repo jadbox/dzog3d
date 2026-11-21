@@ -363,6 +363,7 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
     let cage_gap = || section([0.025, 0.020, 0.020], 0.68, 0.12, MaterialForm::default());
     // Rails are dark drawn steel; only the vertical bars catch the light.
     let cage_rail = || section([0.010, 0.010, 0.012], 0.66, 0.15, MaterialForm::default());
+    let cage_back = || section([0.040, 0.040, 0.048], 0.70, 0.10, MaterialForm::default());
     let sign_joint = || {
         let mut color = enamel();
         for channel in &mut color {
@@ -553,6 +554,11 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
                 [wall.x(wall.cage.front), sign_low + 0.04, z],
                 [wall.x(wall.cage.back), sign_high - 0.04, z + 0.068],
                 cage(),
+            ));
+            sections.panel(panel(
+                [wall.x(wall.cage.back) - 0.002, sign_low + 0.04, z],
+                [wall.x(wall.cage.back), sign_high - 0.04, z + 0.068],
+                cage_back(),
             ));
             // The gap stops below the cage's upper fifth: the top of the
             // red wall keeps bouncing light to the ceiling.
