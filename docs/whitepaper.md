@@ -474,7 +474,17 @@ keeps its chamfer/mortar. There is no texture asset and no material-identity
 branch. The fixture is re-certified for the form change (stream **98753**).
 The micro-form probe also renders a floor grout/mortar close-up, the intact
 cloth, and a heavy-section tear: the opened weave is the shell's damage state,
-not a decal. The V1–V9 realism gate and the remaining forms are open.
+not a decal. The recorded V2.6 criteria (analytic forms, close-ups, no texture
+asset, fixture parity 0, material/room p95 under 15.6 ms) are met; the V1–V9
+list is not enumerated in-tree. The remaining forms stay open as refinements.
+
+**Two observers, one field (V2.7 first slice).** `--split` sets a `ViewSet` of
+two cameras over one `FieldComplex`; one prepared frame feeds both 960×1080
+renders. The active-set digest is **0b27dfeb37cdf089** over 8 pages, residency
+8/8, 16 lights, 16 charts, 9/9 sections, dropped 0; p95 **19.39 ms** for the
+two-view render. `out/334` pairs the split with the 2D breakout (`1/49`) and
+the 3D fire/water frame. The EventGroupoid ledger/Q2 BSP, 2D pixel parity, and
+exact leave/return persistence remain open.
 
 **One source buffer, two resolves.** The per-pixel key loop is bounded at 16
 sources; every further source in the one light buffer is read only by

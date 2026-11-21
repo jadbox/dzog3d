@@ -7251,6 +7251,32 @@ fn run_waterfall() -> Result<(), String> {
     Ok(())
 }
 
+fn active_set_digest(active: &rheo_dzog_render::field_scene::ActiveSet) -> u64 {
+    let mut hash = 1469598103934665603u64;
+    let mut mix = |value: u64| {
+        hash ^= value;
+        hash = hash.wrapping_mul(1099511628211);
+    };
+    mix(active.generation);
+    for page in &active.pages {
+        for axis in page {
+            mix(*axis as u32 as u64);
+        }
+    }
+    for brick in &active.bricks {
+        for axis in brick {
+            mix(*axis as u64);
+        }
+    }
+    for chart in &active.charts {
+        mix(*chart as u64);
+    }
+    for material in &active.materials {
+        mix(*material as u64);
+    }
+    hash
+}
+
 fn run_split() -> Result<(), String> {
     let mut scene = Scene::new()?;
     scene.bot_shoot()?;
@@ -7311,8 +7337,10 @@ fn run_split() -> Result<(), String> {
         }
     }
     std::fs::create_dir_all("out").map_err(|error| format!("out dir: {error}"))?;
+    let split_png = std::env::var("DEMO3D_SPLIT_PNG")
+        .unwrap_or_else(|_| "out/295_demo3d_split.png".to_string());
     image::save_buffer(
-        "out/295_demo3d_split.png",
+        &split_png,
         &split,
         1920,
         1080,
@@ -7370,8 +7398,9 @@ fn run_split() -> Result<(), String> {
         .map(|view| scene.view_pages(*view).len())
         .collect();
     println!(
-        "demo3d split: views {} active pages {} residency {}/{} lights {} charts {} sections {}/{} dropped {} p95 {p95:.2} ms",
+        "demo3d split: views {} one active set digest {:016x} active pages {} residency {}/{} lights {} charts {} sections {}/{} dropped {} p95 {p95:.2} ms png {split_png}",
         views.len(),
+        active_set_digest(&frame.field.active),
         frame.field.active.pages.len(),
         residency.first().copied().unwrap_or(0),
         residency.get(1).copied().unwrap_or(0),

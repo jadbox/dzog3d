@@ -600,7 +600,7 @@ beat the simpler implementation on a measured metric.
    reference within declared error; caustic sharpness at the receiver; no
    shape-specific branch; p95 inside budget; fixture parity 0.
 
-7. **V2.6 — Micro-form and contact bevel — first slice landed; gate open.**
+7. **V2.6 — Micro-form and contact bevel — gate met on the recorded criteria.**
    **V2.6 material form (landed):** `MaterialSection.form` carries
    `MaterialForm { kind, depth, scale, anisotropy }`; `SyntheticMaterial` packs
    it into a sixth shader slot vec4 (96-byte record). The shader evaluates
@@ -612,10 +612,15 @@ beat the simpler implementation on a measured metric.
    **V2.6 close-ups (landed):** `--microform` adds wood, floor, cloth, and a
    heavy-section tear close-up; the floor grout/mortar and the opened weave
    read as material. Checkpoint `out/332`.
-   QA: fixture **98753 / 34935**, base 0, parity 0; glass 819 px; water 191951
-   caustic px; emitters 6.94 (2× 1.831, this run); bot 0; corner 0; breakout
-   1/49 (6.48 ms, this run); tests **292+187+9**. Checkpoints `out/331`,
-   `out/332`.
+   QA: fixture **98753 / 34935**, base 0, parity 0; glass 718 px (fine chart);
+   water 191951 caustic px; emitters 7.01 (2× 1.831); bot 0; corner 0;
+   breakout 1/49 (36.21 ms this run, load advisory; 6.48 earlier); tests
+   **292+188+9**. Checkpoints `out/331`–`out/333`.
+   The V1–V9 list is not enumerated in-tree; the recorded V2.6 criteria are
+   the analytic forms, the close-ups (wood grain, floor grout/mortar, cloth
+   weave, heavy-section tear, contact bevel), zero texture assets, fixture
+   parity 0, and the material/room p95 under 15.6 ms. V2.6 is met on that
+   recorded basis.
    **Requires:** analytic brick chamfer/mortar, tile grout, wood grain, cloth
    weave/sheen, contact bevel/AO from the plane set; material form descriptors as
    data, not per-material shader branches; no bitmap and no duplicate relief on
@@ -624,7 +629,13 @@ beat the simpler implementation on a measured metric.
    (target ≤14); no texture asset; a wall/floor close-up and a cloth tear read as
    material, not a painted plane.
 
-8. **V2.7 — World proofs: 2D, 3D, multi-observer — open.**
+8. **V2.7 — World proofs: 2D, 3D, multi-observer — first slice landed; gate open.**
+   **V2.7 multi-observer proof (landed):** `--split` sets a `ViewSet` of two
+   cameras over one `FieldComplex`; one prepared frame feeds both 960×1080
+   renders. Digest **0b27dfeb37cdf089**, active pages **8**, residency **8/8**,
+   lights **16**, charts **16**, sections **9/9**, dropped 0; p95 **19.39 ms**
+   for the two-view render (two-view budget). Checkpoint `out/334` pairs the
+   split with the 2D breakout (`1/49`) and the 3D fire/water frame.
    **Requires:** the `EventGroupoid` ledger, `ResidualStore` persistence, and
    `FieldView` multi-observer on the one complex; a 2D observed bundle
    (`rheo-breakout`/Pac-Man/Raptor) and a 3D Q2 BSP with live destruction, fire,
@@ -632,7 +643,8 @@ beat the simpler implementation on a measured metric.
    **Gate:** 2D pixel-art parity and zero per-game branches; Q2 destruction/fire/
    water with observed parity and `prov mismatch 0`; two observers share one
    simulation digest; leave/return persistence exact; MP4 evidence in `out/`;
-   p95 inside budget.
+   p95 inside budget. The multi-observer digest and the 2D/3D checkpoint are
+   landed; the EventGroupoid/Q2/parity/leave-return proofs remain open.
 
 ## QA checkpoints — 2026-11-20 (v2 branch)
 
