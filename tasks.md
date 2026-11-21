@@ -512,6 +512,12 @@ beat the simpler implementation on a measured metric.
 
 ## QA checkpoints — 2026-11-20 (v2 branch)
 
+- **F4 two-sided gate (33bcf1e):** side-aware support, one solid distinction
+  with two free sides. Field left **[10.60, 2.89, 2.89]** red / right
+  **[2.89, 3.01, 10.60]** blue, gate **true**. QA: fixture 0/0 p95 8.33,
+  bot 0, thin-wall/corner gates, breakout **7.84**, emitters **9.94**
+  (2× **2.050**), tests **286 + 178 + 9**. Checkpoint
+  `out/327_demo3d_two_sided.mp4` (AV1 Main yuv420p + AAC, 4 s).
 - **F4-law gate (19e090d):** fixture parity **0** / base **0** p95 9.46 ms,
   bot `prov mismatch 0`, corner 4-plane smear **0**, breakout 300 frames
   score 1 / 49 bricks p95 **8.01 ms**, emitters 1080p p95 **10.63 ms**
