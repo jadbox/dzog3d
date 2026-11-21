@@ -361,6 +361,8 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
     // The gap between bars is the enamel in the bar's shadow. Model it as a
     // dark recess section on the enamel face, not a brighter red gap.
     let cage_gap = || section([0.025, 0.020, 0.020], 0.68, 0.12, MaterialForm::default());
+    // Rails are dark drawn steel; only the vertical bars catch the light.
+    let cage_rail = || section([0.010, 0.010, 0.012], 0.66, 0.15, MaterialForm::default());
     let sign_joint = || {
         let mut color = enamel();
         for channel in &mut color {
@@ -565,19 +567,19 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
         sections.panel(panel(
             [wall.x(wall.rail.front), sign_high - 0.10, sign_start + 0.05],
             [wall.x(wall.rail.back), sign_high - 0.04, sign_end - 0.05],
-            cage(),
+            cage_rail(),
         ));
         sections.panel(panel(
             [wall.x(wall.rail.front), sign_low + 0.02, sign_start + 0.05],
             [wall.x(wall.rail.back), sign_low + 0.08, sign_end - 0.05],
-            cage(),
+            cage_rail(),
         ));
         // Mid-height cage rails: structural horizontals beyond the frame.
         for y in [sign_low + 0.85, sign_low + 1.55] {
             sections.panel(panel(
                 [wall.x(wall.cage.front), y, sign_start + 0.05],
                 [wall.x(wall.cage.back), y + 0.05, sign_end - 0.05],
-                cage(),
+                cage_rail(),
             ));
         }
     }

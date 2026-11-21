@@ -424,7 +424,14 @@ checkpoints in `out/`.
    ceiling **74.5** (restored from 69.4 with the full-height gap), p5 0.197,
    |dx| 43.4. Fractions 0.66 and 0.80 both give ceiling 74.5; 0.80 keeps red
    100.6. Full-height gaps are reverted.
-   **Current rows:** walkway **0.2360**, hf **17.6 / 100.6 / 50.9 / 74.5** at
+   **Dark cage rails (landed 2026-11-21).** Rails are near-black drawn steel
+   (0.010) while the vertical bars stay bright. Red **100.6→105.0**, p5
+   **0.197→0.159**, ceiling 74.5→**74.6**, total 0.2360→**0.2362**. A
+   two-level gap (near-black lower half, medium above) is neutral: total
+   0.2363, red 104.9, p5 0.159, ceiling 74.6; rejected for the simpler single
+   gap. Four rails raise red 106.3 / p5 0.148 but drop ceiling to 67.7;
+   rejected (ceiling gate).
+   **Current rows:** walkway **0.2362**, hf **17.6 / 105.0 / 52.2 / 74.6** at
    the relief refit pose; product **15.32 ms** at 0.75; full internal
    **22.60 ms**. The ceiling remains open: target **111.3**, the 0.164 m fold
    gains 9.2 but the page projection merges 0.082 m.
