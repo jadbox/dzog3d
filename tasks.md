@@ -557,6 +557,14 @@ beat the simpler implementation on a measured metric.
    **V2.5 forward splat (landed):** the glass chart's support centroid matches
    an independent 512² light-aperture -> sphere -> receiver trace within **2.5
    texels**; the water forward reference remains green.
+   **V2.5 chromatic prism (landed):** the heightfield chart carries per-channel
+   `ior_rgb` and a `PrismSection` (apex, slope, ridge, offset); `from_prism`
+   bakes each channel with the forward splat, because a Jacobian at the same xz
+   is translation-invariant and cannot encode a uniform slope's displacement.
+   Dispersion: red support centroid (9.7, 24.1) vs blue (16.0, 26.0), **6.3
+   texels**; the 512² forward reference peak agrees within **1.5 texels**.
+   Tests **292+185+9**. The `lens_radius` chart type remains; the boundary
+   record collapse is next.
    QA: fixture re-certified for the table section, stream **98753**, base 0,
    parity 0, p95 7.94/6.68; water close A/B **17.44**, caustic **191951** px,
    form 200381, normal 197988 (the plane check correctly restricts the water

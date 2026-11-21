@@ -447,8 +447,13 @@ table is now the certified receiver, and the fixture is re-certified for the
 section (stream **98753**). The glass forward-splat reference (512² rays from
 the light aperture through the sphere onto the receiver plane) matches the
 chart's support centroid within **2.5 texels**; the water forward reference
-remains green. Prism dispersion and the `lens_radius` chart-type collapse
-remain. The water chart shares the same receiver selection and plane rule.
+remains green. The heightfield chart also carries per-channel `ior_rgb` and a
+triangular `PrismSection`; the prism bakes each channel with the forward splat,
+because a Jacobian at the same xz is translation-invariant and cannot encode a
+uniform slope's displacement. Red and blue support centroids separate by **6.3
+texels**; the 512² forward reference peak agrees within **1.5 texels**. The
+`lens_radius` chart-type collapse remains. The water chart shares the same
+receiver selection and plane rule.
 
 **One source buffer, two resolves.** The per-pixel key loop is bounded at 16
 sources; every further source in the one light buffer is read only by

@@ -25,6 +25,21 @@ pub const MAX_CAUSTIC_CHARTS: usize = 8;
 /// Presentation gain of the sun's caustic (the previous shader constant).
 pub const SUN_CAUSTIC_GAIN: f32 = 2.2;
 
+/// A triangular heightfield prism: a ridge with two planar slopes. It is a
+/// profile record, not a second chart type; the same surface refraction and
+/// receiver mapping carry the water wave.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PrismSection {
+    /// Apex height above `plane_y`.
+    pub apex: f32,
+    /// Height drop per metre from the apex.
+    pub slope: f32,
+    /// 0: ridge along z (height varies with x); 1: ridge along x.
+    pub ridge: usize,
+    /// Apex offset in chart-local coordinates along the varying axis.
+    pub offset: f32,
+}
+
 /// One refractive boundary chart. The plane is Y-up; `normal` is the mean
 /// boundary normal, and the wave is a deterministic height perturbation.
 #[derive(Clone, Debug, PartialEq)]
@@ -49,6 +64,13 @@ pub struct RefractiveChart {
     pub wave_amplitude: f32,
     pub wave_frequency: f32,
     pub phase: f32,
+    /// Per-channel IOR. Water uses three equal values; a prism disperses.
+    pub ior_rgb: [f32; 3],
+    /// A triangular heightfield prism; `None` uses the wave profile.
+    pub prism: Option<PrismSection>,
+    /// Finite-difference span for the receiver Jacobian, in metres. It must be
+    /// small against the boundary's own form scale (a prism slope, a wave).
+    pub jacobian_span: f32,
     /// A glass lens section: when `lens_radius > 0`, the chart is the sphere
     /// lens caustic on the receiver plane and the water wave is unused.
     pub lens_center: [f32; 3],
@@ -201,6 +223,9 @@ impl RefractiveChart {
             wave_amplitude: 1.6,
             wave_frequency: 0.035,
             phase: 0.0,
+            ior_rgb: [1.333; 3],
+            prism: None,
+            jacobian_span: 1.0,
             lens_center: [0.0; 3],
             lens_radius: 0.0,
             lens_ior: 1.0,
@@ -305,6 +330,9 @@ impl RefractiveChart {
             wave_amplitude: 0.0,
             wave_frequency: 0.0,
             phase: 0.0,
+            ior_rgb: [lens_ior; 3],
+            prism: None,
+            jacobian_span: 1.0,
             lens_center,
             lens_radius,
             lens_ior,
@@ -319,6 +347,79 @@ impl RefractiveChart {
         };
         chart.build();
         chart
+    }
+
+    /// A triangular prism as one heightfield receiver chart. The three IORs
+    /// are the same surface law sampled at three wavelengths; dispersion is
+    /// the difference, not a separate chart or shader branch.
+    #[allow(clippy::too_many_arguments)]
+    pub fn from_prism(
+        min: [f32; 3],
+        max: [f32; 3],
+        plane_y: f32,
+        receiver_y: f32,
+        prism: PrismSection,
+        ior_rgb: [f32; 3],
+        sun_direction: [f32; 3],
+        sun_color: [f32; 3],
+    ) -> Self {
+        let mut material = water_section();
+        material.ior = (ior_rgb[0] + ior_rgb[1] + ior_rgb[2]) / 3.0;
+        material.absorption = [0.0; 3];
+        let mut chart = Self {
+            min: [min[0], plane_y, min[2]],
+            max: [max[0], plane_y, max[2]],
+            plane_y,
+            receiver_y,
+            form_focus: true,
+            normal_form: false,
+            normal: [0.0, 1.0, 0.0],
+            material,
+            emitter_radius: 0.0,
+            sun_direction,
+            sun_color,
+            source_mask: CAUSTIC_SOURCE_SUN,
+            wave_amplitude: 0.0,
+            wave_frequency: 0.0,
+            phase: 0.0,
+            ior_rgb,
+            prism: Some(prism),
+            jacobian_span: 0.05,
+            lens_center: [0.0; 3],
+            lens_radius: 0.0,
+            lens_ior: 1.0,
+            lens_absorption: [0.0; 3],
+            lens_density: 0.0,
+            lens_light: [0.0; 3],
+            lens_light_radius: 0.0,
+            lens_light_color: [0.0; 3],
+            lens_light_intensity: 0.0,
+            lights: Vec::new(),
+            caustic: vec![[0.0; 3]; CAUSTIC_DIMS[0] * CAUSTIC_DIMS[1]],
+        };
+        chart.build();
+        chart
+    }
+
+    /// A prism is a translation of the surface grid, not a Jacobian at the
+    /// same xz: the dispersive displacement is the caustic. Bake the forward
+    /// splat per channel at the chart resolution; the test resolves it higher
+    /// and compares the support.
+    fn build_prism(&mut self) {
+        let samples = CAUSTIC_DIMS[0] * CAUSTIC_DIMS[1] * 16;
+        let mut channels = vec![[0.0f32; CAUSTIC_DIMS[0] * CAUSTIC_DIMS[1]]; 3];
+        for (axis, channel) in channels.iter_mut().enumerate() {
+            let bins = self.reference_ior(self.receiver_y, samples, self.ior_rgb[axis]);
+            let gain = self.sun_color[axis] * SUN_CAUSTIC_GAIN;
+            for (value, bin) in channel.iter_mut().zip(bins.iter()) {
+                *value = *bin * gain;
+            }
+        }
+        for (index, texel) in self.caustic.iter_mut().enumerate() {
+            texel[0] = channels[0][index];
+            texel[1] = channels[1][index];
+            texel[2] = channels[2][index];
+        }
     }
 
     fn build_lens(&mut self) {
@@ -438,6 +539,10 @@ impl RefractiveChart {
     }
 
     pub fn build(&mut self) {
+        if self.prism.is_some() {
+            self.build_prism();
+            return;
+        }
         if self.lens_radius > 0.0 {
             self.build_lens();
             return;
@@ -461,8 +566,11 @@ impl RefractiveChart {
                 } else {
                     1.0
                 };
-                let sun = self.analytic(p, 1.0) * form;
+                let direction = self.sun_direction;
+                let sun_incident = move |_| direction;
                 for axis in 0..3 {
+                    let sun = self.analytic_from_ior(p, 1.0, &sun_incident, self.ior_rgb[axis])
+                        * form;
                     rgb[axis] += self.sun_color[axis] * SUN_CAUSTIC_GAIN * sun;
                 }
                 for light in &self.lights {
@@ -475,15 +583,16 @@ impl RefractiveChart {
                     let gain = light.intensity / (0.6 + d2);
                     let position = light.position;
                     let radius = light.radius;
-                    let focus = form
-                        * self.analytic_from(p, radius, |q| {
-                            normalize([
-                                position[0] - q[0],
-                                position[1] - q[1],
-                                position[2] - q[2],
-                            ])
-                        });
+                    let incident = |q: [f32; 3]| {
+                        normalize([
+                            position[0] - q[0],
+                            position[1] - q[1],
+                            position[2] - q[2],
+                        ])
+                    };
                     for axis in 0..3 {
+                        let focus = form
+                            * self.analytic_from_ior(p, radius, &incident, self.ior_rgb[axis]);
                         rgb[axis] += light.color[axis] * gain * focus;
                     }
                 }
@@ -554,10 +663,15 @@ impl RefractiveChart {
     }
 
     fn height(&self, x: f32, z: f32) -> f32 {
-        // Chart-local coordinates: the wave pattern must translate with the
-        // chart, not with the world origin.
+        // Chart-local coordinates: the profile must translate with the chart,
+        // not with the world origin.
         let lx = x - self.min[0];
         let lz = z - self.min[2];
+        if let Some(prism) = self.prism {
+            let local = if prism.ridge == 0 { lx } else { lz };
+            return self.plane_y + prism.apex
+                - prism.slope * (local - prism.offset).abs();
+        }
         self.plane_y
             + self.wave_amplitude * (self.wave_frequency * (lx + 0.7 * lz) + self.phase).sin()
     }
@@ -574,6 +688,7 @@ impl RefractiveChart {
         x: f32,
         z: f32,
         incident: &impl Fn([f32; 3]) -> [f32; 3],
+        ior: f32,
     ) -> [f32; 3] {
         let normal = self.normal_at(x, z);
         let q = [x, self.height(x, z), z];
@@ -581,7 +696,7 @@ impl RefractiveChart {
         refract(
             [-to_source[0], -to_source[1], -to_source[2]],
             normal,
-            1.0 / self.material.ior,
+            1.0 / ior.max(1.0),
         )
     }
 
@@ -591,9 +706,10 @@ impl RefractiveChart {
         z: f32,
         receiver_y: f32,
         incident: &impl Fn([f32; 3]) -> [f32; 3],
+        ior: f32,
     ) -> Option<[f32; 3]> {
         let mut q = [x, self.height(x, z), z];
-        let mut t = self.surface_refract(x, z, incident);
+        let mut t = self.surface_refract(x, z, incident, ior);
         // The surface normal varies; solve the height intersection twice.
         for _ in 0..2 {
             let depth = q[1] - receiver_y;
@@ -605,7 +721,7 @@ impl RefractiveChart {
                 return None;
             }
             q = [x, self.height(x, z), z];
-            t = self.surface_refract(q[0], q[2], incident);
+            t = self.surface_refract(q[0], q[2], incident, ior);
         }
         let depth = q[1] - receiver_y;
         let travel = depth / -t[1];
@@ -615,11 +731,12 @@ impl RefractiveChart {
     /// Area ratio of the refracted boundary mapping, softened by the finite
     /// source size. `incident` returns the direction to the source at a point
     /// on the surface, so the sun and a point light share one relation.
-    fn analytic_from(
+    fn analytic_from_ior(
         &self,
         p: [f32; 3],
         emitter_radius: f32,
         incident: impl Fn([f32; 3]) -> [f32; 3],
+        ior: f32,
     ) -> f32 {
         let radius = self.emitter_radius * emitter_radius.max(1.0);
         let offsets = [
@@ -631,9 +748,22 @@ impl RefractiveChart {
         ];
         let mut sum = 0.0;
         for offset in offsets {
-            sum += self.analytic_point_with([p[0] + offset[0], p[1], p[2] + offset[1]], &incident);
+            sum += self.analytic_point_with(
+                [p[0] + offset[0], p[1], p[2] + offset[1]],
+                &incident,
+                ior,
+            );
         }
         sum / offsets.len() as f32
+    }
+
+    fn analytic_from(
+        &self,
+        p: [f32; 3],
+        emitter_radius: f32,
+        incident: impl Fn([f32; 3]) -> [f32; 3],
+    ) -> f32 {
+        self.analytic_from_ior(p, emitter_radius, incident, self.material.ior)
     }
 
     /// Sun-only analytic caustic (compatibility and tests).
@@ -642,15 +772,20 @@ impl RefractiveChart {
         self.analytic_from(p, emitter_radius, move |_| direction)
     }
 
-    fn analytic_point_with(&self, p: [f32; 3], incident: &impl Fn([f32; 3]) -> [f32; 3]) -> f32 {
-        let e = 1.0;
-        let Some(r0) = self.receiver(p[0], p[2], p[1], incident) else {
+    fn analytic_point_with(
+        &self,
+        p: [f32; 3],
+        incident: &impl Fn([f32; 3]) -> [f32; 3],
+        ior: f32,
+    ) -> f32 {
+        let e = self.jacobian_span.max(1.0e-3);
+        let Some(r0) = self.receiver(p[0], p[2], p[1], incident, ior) else {
             return 0.0;
         };
-        let Some(rx) = self.receiver(p[0] + e, p[2], p[1], incident) else {
+        let Some(rx) = self.receiver(p[0] + e, p[2], p[1], incident, ior) else {
             return 0.0;
         };
-        let Some(rz) = self.receiver(p[0], p[2] + e, p[1], incident) else {
+        let Some(rz) = self.receiver(p[0], p[2] + e, p[1], incident, ior) else {
             return 0.0;
         };
         let ax = [rx[0] - r0[0], 0.0, rx[2] - r0[2]];
@@ -665,6 +800,12 @@ impl RefractiveChart {
     /// A forward splat reference, used only by the test. It is the physical
     /// caustic the chart approximates; the frame loop never calls it.
     pub fn reference(&self, receiver_y: f32, samples: usize) -> Vec<f32> {
+        self.reference_ior(receiver_y, samples, self.material.ior)
+    }
+
+    /// The same forward splat at one channel's IOR. A prism's red and blue
+    /// refractions are two of these references, not a second chart.
+    pub fn reference_ior(&self, receiver_y: f32, samples: usize, ior: f32) -> Vec<f32> {
         let mut bins = vec![0.0f32; CAUSTIC_DIMS[0] * CAUSTIC_DIMS[1]];
         let sx = (self.max[0] - self.min[0]).max(1.0);
         let sz = (self.max[2] - self.min[2]).max(1.0);
@@ -675,7 +816,7 @@ impl RefractiveChart {
             for x in 0..n {
                 let px = self.min[0] + (x as f32 + 0.5) / n as f32 * sx;
                 let pz = self.min[2] + (z as f32 + 0.5) / n as f32 * sz;
-                let Some(r) = self.receiver(px, pz, receiver_y, &incident) else {
+                let Some(r) = self.receiver(px, pz, receiver_y, &incident, ior) else {
                     continue;
                 };
                 let u = ((r[0] - self.min[0]) / sx * (CAUSTIC_DIMS[0] - 1) as f32)
@@ -883,6 +1024,9 @@ mod tests {
             wave_amplitude: 0.0,
             wave_frequency: 0.0,
             phase: 0.0,
+            ior_rgb: [1.333; 3],
+            prism: None,
+            jacobian_span: 1.0,
             lens_center: [0.0; 3],
             lens_radius: 0.0,
             lens_ior: 1.0,
@@ -1198,6 +1342,76 @@ mod tests {
             chart_centre,
             reference_centre
         );
+    }
+
+    fn prism_chart() -> RefractiveChart {
+        RefractiveChart::from_prism(
+            [-1.5, 0.0, -1.0],
+            [1.5, 0.0, 1.0],
+            0.8,
+            -2.0,
+            PrismSection {
+                apex: 0.5,
+                slope: 0.8,
+                ridge: 0,
+                offset: 1.5,
+            },
+            [1.45, 1.55, 1.65],
+            normalize([0.5, 0.8, 0.2]),
+            [1.0; 3],
+        )
+    }
+
+    #[test]
+    fn prism_chart_separates_wavelengths() {
+        let chart = prism_chart();
+        let channel = |axis: usize| -> Vec<f32> {
+            chart.caustic.iter().map(|value| value[axis]).collect()
+        };
+        let red = support_centroid(&channel(0), 0.01).expect("red support");
+        let blue = support_centroid(&channel(2), 0.01).expect("blue support");
+        let red_peak = peak_bin(&channel(0));
+        let blue_peak = peak_bin(&channel(2));
+        println!(
+            "prism dispersion: red peak {red_peak:?} blue peak {blue_peak:?} centroid red {red:?} blue {blue:?}"
+        );
+        assert!(
+            (red.0 - blue.0).abs() > 2.0,
+            "dispersion x red {red:?} blue {blue:?}"
+        );
+    }
+
+    fn peak_bin(bins: &[f32]) -> (f32, f32) {
+        let (index, _) = bins
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1.total_cmp(b.1))
+            .expect("non-empty bins");
+        (
+            (index % CAUSTIC_DIMS[0]) as f32,
+            (index / CAUSTIC_DIMS[0]) as f32,
+        )
+    }
+
+    #[test]
+    fn prism_matches_the_forward_splat() {
+        let chart = prism_chart();
+        let channel = |axis: usize| -> Vec<f32> {
+            chart.caustic.iter().map(|value| value[axis]).collect()
+        };
+        for axis in 0..3 {
+            let reference = chart.reference_ior(-2.0, 512 * 512, chart.ior_rgb[axis]);
+            let chart_peak = peak_bin(&channel(axis));
+            let reference_peak = peak_bin(&reference);
+            assert!(
+                (chart_peak.0 - reference_peak.0).abs() <= 1.5,
+                "channel {axis} x chart {chart_peak:?} reference {reference_peak:?}"
+            );
+            assert!(
+                (chart_peak.1 - reference_peak.1).abs() <= 1.5,
+                "channel {axis} z chart {chart_peak:?} reference {reference_peak:?}"
+            );
+        }
     }
 
     #[test]
