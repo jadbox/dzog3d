@@ -197,14 +197,14 @@ struct Hit {
 @group(0) @binding(12) var local_storage: texture_storage_3d<rgba8unorm, write>;
 @group(0) @binding(13) var local_scatter_tex: texture_3d<f32>;
 @group(0) @binding(14) var terrain_tex: texture_2d_array<f32>;
-@group(0) @binding(15) var gi_storage: texture_storage_3d<rgba8unorm, write>;
+@group(0) @binding(15) var gi_storage: texture_storage_3d<rgba16float, write>;
 @group(0) @binding(16) var<uniform> field_charts: array<FieldChart, MAX_FIELD_CHARTS>;
 @group(0) @binding(17) var field_storage: texture_storage_3d<rgba8unorm, write>;
 @group(0) @binding(18) var field_tex: texture_3d<f32>;
 @group(0) @binding(19) var field_index: texture_3d<u32>;
 @group(0) @binding(20) var field_gi_tex: texture_3d<f32>;
-@group(0) @binding(21) var field_gi_direct_storage: texture_storage_3d<rgba8unorm, write>;
-@group(0) @binding(22) var field_gi_storage: texture_storage_3d<rgba8unorm, write>;
+@group(0) @binding(21) var field_gi_direct_storage: texture_storage_3d<rgba16float, write>;
+@group(0) @binding(22) var field_gi_storage: texture_storage_3d<rgba16float, write>;
 @group(0) @binding(23) var field_gi_direct_tex: texture_3d<f32>;
 @group(0) @binding(24) var field_gi_previous: texture_3d<f32>;
 @group(0) @binding(25) var<uniform> portals: array<Portal, 8>;
@@ -2490,6 +2490,7 @@ fn gi_coarse_moment(@builtin(global_invocation_id) id: vec3<u32>) {
     let center = textureLoad(gi_coarse_input, vec3<i32>(id), 0).rgb;
     var sum = vec3<f32>(0.0);
     var moment = vec3<f32>(0.0);
+    var chroma_sq = 0.0;
     var weight = 0.0;
     for (var dz = -1; dz <= 1; dz = dz + 1) {
         for (var dy = -1; dy <= 1; dy = dy + 1) {
@@ -2500,11 +2501,12 @@ fn gi_coarse_moment(@builtin(global_invocation_id) id: vec3<u32>) {
                 }
                 let radiance = textureLoad(gi_coarse_input, n, 0).rgb;
                 sum += radiance;
+                let chroma = radiance
+                    - vec3<f32>(dot(radiance, vec3<f32>(0.2126, 0.7152, 0.0722)));
+                chroma_sq += dot(chroma, chroma);
                 let offset = vec3<f32>(f32(dx), f32(dy), f32(dz));
                 let length_sq = dot(offset, offset);
                 if (length_sq > 0.0) {
-                    let chroma = radiance
-                        - vec3<f32>(dot(radiance, vec3<f32>(0.2126, 0.7152, 0.0722)));
                     moment += (offset * inverseSqrt(length_sq)) * length(chroma);
                 }
                 weight += 1.0;
@@ -2515,9 +2517,13 @@ fn gi_coarse_moment(@builtin(global_invocation_id) id: vec3<u32>) {
     let m = moment / max(weight, 1.0);
     let m_len = length(m);
     let dir = select(vec3<f32>(0.0), m / max(m_len, 1.0e-5), m_len > 1.0e-5);
-    let chroma_gather =
-        gather - vec3<f32>(dot(gather, vec3<f32>(0.2126, 0.7152, 0.0722)));
-    let mag = clamp(m_len / max(length(chroma_gather), 1.0e-5), 0.0, 1.0);
+    let mean = sum / max(weight, 1.0);
+    let chroma_mean =
+        mean - vec3<f32>(dot(mean, vec3<f32>(0.2126, 0.7152, 0.0722)));
+    let variance =
+        chroma_sq / max(weight, 1.0) - dot(chroma_mean, chroma_mean);
+    let spread = sqrt(max(variance, 0.0));
+    let mag = clamp(m_len / max(spread, 1.0e-5), 0.0, 1.0);
     textureStore(
         gi_coarse_moment_storage,
         id,
@@ -4123,10 +4129,7 @@ fn gi_update(@builtin(global_invocation_id) id: vec3<u32>) {
     textureStore(
         gi_storage,
         id,
-        vec4<f32>(
-            clamp(value / max(camera.misc.x, 1.0e-6), vec3<f32>(0.0), vec3<f32>(1.0)),
-            1.0,
-        ),
+        vec4<f32>(max(value / max(camera.misc.x, 1.0e-6), vec3<f32>(0.0)), 1.0),
     );
 }
 
@@ -4154,7 +4157,7 @@ fn gi_update_sparse(
     let value = gi_direct_at(p, -1, true);
     let atlas = atlas_coord(entry.w, local);
     let encoded = vec4<f32>(
-        clamp(value / max(camera.misc.x, 1.0e-6), vec3<f32>(0.0), vec3<f32>(1.0)),
+        max(value / max(camera.misc.x, 1.0e-6), vec3<f32>(0.0)),
         f32(field_visibility(p, 0u)),
     );
     textureStore(gi_storage, atlas, encoded);
@@ -4192,7 +4195,7 @@ fn field_gi_direct(@builtin(global_invocation_id) id: vec3<u32>) {
     );
     let value = gi_direct_at(p, i32(slot), false);
     let encoded = vec4<f32>(
-        clamp(value / max(camera.misc.x, 1.0e-6), vec3<f32>(0.0), vec3<f32>(1.0)),
+        max(value / max(camera.misc.x, 1.0e-6), vec3<f32>(0.0)),
         1.0,
     );
     textureStore(field_gi_direct_storage, id, encoded);
@@ -4214,7 +4217,7 @@ fn field_gi_cascade(@builtin(global_invocation_id) id: vec3<u32>) {
     let p = chart_point(chart, vec3<f32>(local) + vec3<f32>(0.5));
     if (chart_edge(uv) <= FIELD_EDGE) {
         let g = gi_global_at(p) / max(camera.misc.x, 1.0e-6);
-        textureStore(field_gi_storage, id, vec4<f32>(clamp(g, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0));
+        textureStore(field_gi_storage, id, vec4<f32>(max(g, vec3<f32>(0.0)), 1.0));
         textureStore(field_gi_moment_storage, id, vec4<f32>(0.5, 0.5, 0.5, 0.0));
         return;
     }
@@ -4222,6 +4225,7 @@ fn field_gi_cascade(@builtin(global_invocation_id) id: vec3<u32>) {
     let center = textureLoad(field_gi_previous, id, 0).rgb;
     var sum = vec3<f32>(0.0);
     var moment = vec3<f32>(0.0);
+    var chroma_sq = 0.0;
     var weight = 0.0;
     for (var dz = -1; dz <= 1; dz = dz + 1) {
         for (var dy = -1; dy <= 1; dy = dy + 1) {
@@ -4237,11 +4241,12 @@ fn field_gi_cascade(@builtin(global_invocation_id) id: vec3<u32>) {
                 );
                 let radiance = textureLoad(field_gi_previous, nid, 0).rgb;
                 sum += radiance;
+                let chroma = radiance
+                    - vec3<f32>(dot(radiance, vec3<f32>(0.2126, 0.7152, 0.0722)));
+                chroma_sq += dot(chroma, chroma);
                 let offset = vec3<f32>(f32(dx), f32(dy), f32(dz));
                 let length_sq = dot(offset, offset);
                 if (length_sq > 0.0) {
-                    let chroma = radiance
-                        - vec3<f32>(dot(radiance, vec3<f32>(0.2126, 0.7152, 0.0722)));
                     moment += (offset * inverseSqrt(length_sq)) * length(chroma);
                 }
                 weight += 1.0;
@@ -4257,14 +4262,18 @@ fn field_gi_cascade(@builtin(global_invocation_id) id: vec3<u32>) {
     textureStore(
         field_gi_storage,
         id,
-        vec4<f32>(clamp(next, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0),
+        vec4<f32>(max(next, vec3<f32>(0.0)), 1.0),
     );
     let m = moment / max(weight, 1.0);
     let m_len = length(m);
     let dir = select(vec3<f32>(0.0), m / max(m_len, 1.0e-5), m_len > 1.0e-5);
-    let chroma_gather =
-        gather - vec3<f32>(dot(gather, vec3<f32>(0.2126, 0.7152, 0.0722)));
-    let mag = clamp(m_len / max(length(chroma_gather), 1.0e-5), 0.0, 1.0);
+    let mean = sum / max(weight, 1.0);
+    let chroma_mean =
+        mean - vec3<f32>(dot(mean, vec3<f32>(0.2126, 0.7152, 0.0722)));
+    let variance =
+        chroma_sq / max(weight, 1.0) - dot(chroma_mean, chroma_mean);
+    let spread = sqrt(max(variance, 0.0));
+    let mag = clamp(m_len / max(spread, 1.0e-5), 0.0, 1.0);
     textureStore(
         field_gi_moment_storage,
         id,

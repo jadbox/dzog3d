@@ -311,9 +311,10 @@ emission failure. The ratio is a whole-field mean, not a sampled subset.
 **Stored grade-1 chromatic moment.** The dense cascade stores the direction of
 the chromatic flux — each supported neighbour's direction weighted by the
 length of its chromatic radiance, normalized by the chromatic gather — with its
-relative magnitude. `gi_at_surface` adds the chromatic part of the field along
-that direction (gain 0.5); the white base flux stays isotropic, so a
-perpendicular boundary is unchanged. The white-receiver/red-wall probe measures
+relative magnitude, normalized by the neighbourhood chroma spread (standard
+deviation), so a uniform chroma offset cancels. `gi_at_surface` adds the
+chromatic part of the field along that direction (gain 1.0); the white base
+flux stays isotropic, so a perpendicular boundary is unchanged. The white-receiver/red-wall probe measures
 **0.95 → 1.64 LSB (Δ +0.69)** with the floor control at **0.00**. Dense path
 only; the sparse/chart moment and the 2× ratio remain.
 
@@ -375,13 +376,15 @@ neutral whole-room chart over the observed red wall the receiver measures
 solve; the earlier copy left the sampled channel stale. One cascade, one
 moment channel, no second transport.
 
-**f16 field (measured, not adopted).** Converting the global radiance volumes
-to `Rgba16Float` is valid and removes the 8-bit ceiling, but the grade-1 term's
-relative magnitude falls **0.87 → 0.39** at the receiver: f16 preserves
-low-level chroma that the 8-bit quantization had erased, so the moment's
-chroma normalizer grows. Raising the gain to compensate would push the chart
-floor control past 1.0. F3 waits on a scale-invariant grade-1 magnitude; the
-8-bit field remains the measured product.
+**Scale-invariant grade-1 magnitude and the f16 field.** The grade-1
+direction is the first moment of the chroma density; its magnitude is the
+concentration `|m| / σ`, where σ is the standard deviation of the chroma over
+the 3³ neighbourhood. A uniform low-level chroma offset cancels, so f16's
+preserved chroma no longer deflates the direction. The global radiance volumes
+(storage, sample, direct) and the chart radiance volumes are `Rgba16Float`;
+the 8-bit ceiling is gone; the readback decodes f16 (8 bytes per texel).
+Dense/sparse/chart receiver Δ **0.77 / 0.83 / 0.68** LSB with floors
+**0.24 / 0.24 / 0.96**. Field-only 2× **2.006**; keyed p95 **10.23 ms**.
 
 **Emitter flatness.** The keyed 1080p gate is flat across the field-source
 count: p95 **10.57 / 9.78 / 9.90 / 10.43 ms** at **8 / 32 / 128 / 200**

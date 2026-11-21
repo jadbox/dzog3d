@@ -95,6 +95,12 @@ pub const GI_COARSE_DIV: usize = 4;
 /// The WGSL `FIELD_EDGE` constant mirrors this value.
 pub const CHART_EDGE_MARGIN: f32 = 0.12;
 pub const GI_SCALE: f32 = 16.0;
+/// Bytes per radiance texel: RGBA16Float.
+const GI_RADIANCE_BYTES: usize = 8;
+/// Bytes per moment texel: RGBA8.
+const GI_MOMENT_BYTES: usize = 4;
+/// Three radiance volumes (storage, sample, direct) and one moment volume.
+const GI_VOLUME_BYTES: usize = GI_RADIANCE_BYTES * 3 + GI_MOMENT_BYTES;
 pub const GI_MAX_BOUNCES: u32 = 64;
 /// Minimum extinction scale encoded in the RGBA8 optical texture (1/m).
 pub const OPTICAL_SCALE: f32 = 1.0;
@@ -791,7 +797,7 @@ pub fn build_gi_brick_table(support: &[u8], dims: [usize; 3]) -> (Vec<[u32; 3]>,
     let dense_probes = dims.iter().product::<usize>();
     let index_bytes = total_bricks * 4;
     let dense_bytes = dense_probes * 4 * 4;
-    let sparse_bytes = active_probes * 4 * 4 + index_bytes + active_bricks * 12;
+    let sparse_bytes = active_probes * GI_VOLUME_BYTES + index_bytes + active_bricks * 12;
     (
         active,
         GiBrickStats {
@@ -2405,12 +2411,37 @@ pub struct GiReadback {
     pub atlas: Vec<u8>,
     pub atlas_dims: [usize; 3],
     pub atlas_stride: usize,
+    /// Bytes per texel: 8 for an f16 radiance volume, 4 for an RGBA8 moment.
+    pub texel_bytes: usize,
     pub sparse: bool,
     pub brick_dims: [usize; 3],
     pub brick_index: Vec<u16>,
 }
 
 impl GiReadback {
+    fn texel(&self, index: usize) -> [f32; 3] {
+        let scale = if self.scale > 0.0 { self.scale } else { 1.0 };
+        if self.texel_bytes == 8 {
+            let half = |offset: usize| {
+                half::f16::from_bits(u16::from_le_bytes([
+                    self.atlas[offset],
+                    self.atlas[offset + 1],
+                ]))
+                .to_f32()
+            };
+            return [
+                half(index) * scale,
+                half(index + 2) * scale,
+                half(index + 4) * scale,
+            ];
+        }
+        [
+            self.atlas[index] as f32 / 255.0 * scale,
+            self.atlas[index + 1] as f32 / 255.0 * scale,
+            self.atlas[index + 2] as f32 / 255.0 * scale,
+        ]
+    }
+
     /// Encoded direct/indirect GI at one cell. `None` means no active brick.
     pub fn probe(&self, cell: [i32; 3]) -> Option<[f32; 3]> {
         if self.atlas.is_empty() {
@@ -2420,19 +2451,16 @@ impl GiReadback {
         for axis in 0..3 {
             c[axis] = cell[axis].clamp(0, self.dims[axis] as i32 - 1) as usize;
         }
-        let scale = if self.scale > 0.0 { self.scale } else { 1.0 };
+        let texel = self.texel_bytes;
         if !self.sparse {
             // Dense readback: the copy is the whole cell grid, not an atlas.
-            let index =
-                c[2] * self.atlas_stride * self.atlas_dims[1] + c[1] * self.atlas_stride + c[0] * 4;
-            if index + 2 >= self.atlas.len() {
+            let index = c[2] * self.atlas_stride * self.atlas_dims[1]
+                + c[1] * self.atlas_stride
+                + c[0] * texel;
+            if index + texel > self.atlas.len() {
                 return None;
             }
-            return Some([
-                self.atlas[index] as f32 / 255.0 * scale,
-                self.atlas[index + 1] as f32 / 255.0 * scale,
-                self.atlas[index + 2] as f32 / 255.0 * scale,
-            ]);
+            return Some(self.texel(index));
         }
         let brick = [c[0] / 4, c[1] / 4, c[2] / 4];
         if brick[0] >= self.brick_dims[0]
@@ -2462,12 +2490,11 @@ impl GiReadback {
         }
         let index = coord[2] * self.atlas_stride * self.atlas_dims[1]
             + coord[1] * self.atlas_stride
-            + coord[0] * 4;
-        Some([
-            self.atlas[index] as f32 / 255.0 * scale,
-            self.atlas[index + 1] as f32 / 255.0 * scale,
-            self.atlas[index + 2] as f32 / 255.0 * scale,
-        ])
+            + coord[0] * texel;
+        if index + texel > self.atlas.len() {
+            return None;
+        }
+        Some(self.texel(index))
     }
 
     /// Trilinear sample in the field's cell grid, matching `gi_global_at`.
@@ -4469,7 +4496,7 @@ impl RoomRenderer {
                     15,
                     wgpu::BindingType::StorageTexture {
                         access: wgpu::StorageTextureAccess::WriteOnly,
-                        format: wgpu::TextureFormat::Rgba8Unorm,
+                        format: wgpu::TextureFormat::Rgba16Float,
                         view_dimension: wgpu::TextureViewDimension::D3,
                     },
                 ),
@@ -4950,7 +4977,7 @@ impl RoomRenderer {
                     visibility: wgpu::ShaderStages::COMPUTE,
                     ty: wgpu::BindingType::StorageTexture {
                         access: wgpu::StorageTextureAccess::WriteOnly,
-                        format: wgpu::TextureFormat::Rgba8Unorm,
+                        format: wgpu::TextureFormat::Rgba16Float,
                         view_dimension: wgpu::TextureViewDimension::D3,
                     },
                     count: None,
@@ -4960,7 +4987,7 @@ impl RoomRenderer {
                     visibility: wgpu::ShaderStages::COMPUTE,
                     ty: wgpu::BindingType::StorageTexture {
                         access: wgpu::StorageTextureAccess::WriteOnly,
-                        format: wgpu::TextureFormat::Rgba8Unorm,
+                        format: wgpu::TextureFormat::Rgba16Float,
                         view_dimension: wgpu::TextureViewDimension::D3,
                     },
                     count: None,
@@ -5601,7 +5628,7 @@ impl RoomRenderer {
                     visibility: wgpu::ShaderStages::COMPUTE,
                     ty: wgpu::BindingType::StorageTexture {
                         access: wgpu::StorageTextureAccess::WriteOnly,
-                        format: wgpu::TextureFormat::Rgba8Unorm,
+                        format: wgpu::TextureFormat::Rgba16Float,
                         view_dimension: wgpu::TextureViewDimension::D3,
                     },
                     count: None,
@@ -5697,7 +5724,7 @@ impl RoomRenderer {
                         visibility: wgpu::ShaderStages::COMPUTE,
                         ty: wgpu::BindingType::StorageTexture {
                             access: wgpu::StorageTextureAccess::WriteOnly,
-                            format: wgpu::TextureFormat::Rgba8Unorm,
+                            format: wgpu::TextureFormat::Rgba16Float,
                             view_dimension: wgpu::TextureViewDimension::D3,
                         },
                         count: None,
@@ -5943,7 +5970,7 @@ impl RoomRenderer {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D3,
-            format: wgpu::TextureFormat::Rgba8Unorm,
+            format: wgpu::TextureFormat::Rgba16Float,
             usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
@@ -5957,7 +5984,7 @@ impl RoomRenderer {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D3,
-            format: wgpu::TextureFormat::Rgba8Unorm,
+            format: wgpu::TextureFormat::Rgba16Float,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
@@ -6007,7 +6034,7 @@ impl RoomRenderer {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D3,
-            format: wgpu::TextureFormat::Rgba8Unorm,
+            format: wgpu::TextureFormat::Rgba16Float,
             usage: wgpu::TextureUsages::TEXTURE_BINDING
                 | wgpu::TextureUsages::COPY_DST
                 | wgpu::TextureUsages::COPY_SRC,
@@ -6406,7 +6433,7 @@ impl RoomRenderer {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D3,
-            format: wgpu::TextureFormat::Rgba8Unorm,
+            format: wgpu::TextureFormat::Rgba16Float,
             usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
@@ -6420,7 +6447,7 @@ impl RoomRenderer {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D3,
-            format: wgpu::TextureFormat::Rgba8Unorm,
+            format: wgpu::TextureFormat::Rgba16Float,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
@@ -6434,7 +6461,7 @@ impl RoomRenderer {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D3,
-            format: wgpu::TextureFormat::Rgba8Unorm,
+            format: wgpu::TextureFormat::Rgba16Float,
             usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
@@ -6448,7 +6475,7 @@ impl RoomRenderer {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D3,
-            format: wgpu::TextureFormat::Rgba8Unorm,
+            format: wgpu::TextureFormat::Rgba16Float,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
@@ -7823,7 +7850,7 @@ impl RoomRenderer {
         room_min: [f32; 3],
         room_max: [f32; 3],
     ) -> Result<GiReadback, String> {
-        self.read_field(device, queue, room_min, room_max, &self.gi_storage, "gi")
+        self.read_field(device, queue, room_min, room_max, &self.gi_storage, "gi", 8)
     }
 
     /// Read back the stored grade-1 moment sample (same dense/atlas mapping).
@@ -7841,6 +7868,7 @@ impl RoomRenderer {
             room_max,
             &self.gi_moment_sample,
             "moment",
+            4,
         )
     }
 
@@ -7852,9 +7880,10 @@ impl RoomRenderer {
         room_max: [f32; 3],
         texture: &wgpu::Texture,
         label: &str,
+        texel_bytes: usize,
     ) -> Result<GiReadback, String> {
         let dims = self.gi_copy_dims;
-        let stride = (dims[0] * 4).div_ceil(256) * 256;
+        let stride = (dims[0] * texel_bytes).div_ceil(256) * 256;
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("dzog room field readback"),
             size: (stride * dims[1] * dims[2]) as u64,
@@ -7906,6 +7935,7 @@ impl RoomRenderer {
             atlas,
             atlas_dims: dims,
             atlas_stride: stride,
+            texel_bytes,
             sparse: self.gi_sparse,
             brick_dims,
             brick_index,
@@ -7954,12 +7984,12 @@ impl RoomRenderer {
     pub fn gi_memory_bytes(&self) -> usize {
         let support = self.gi_dims.iter().product::<usize>() * 4;
         if self.gi_sparse {
-            GI_ATLAS_DIMS.iter().product::<usize>() * 4 * 4
+            GI_ATLAS_DIMS.iter().product::<usize>() * GI_VOLUME_BYTES
                 + self.gi_brick_dims.iter().product::<usize>() * 2
                 + MAX_GI_BRICKS * 16
                 + support
         } else {
-            self.gi_dims.iter().product::<usize>() * 4 * 4 + support
+            self.gi_dims.iter().product::<usize>() * GI_VOLUME_BYTES + support
         }
     }
 
@@ -9087,8 +9117,9 @@ impl RoomRenderer {
                 let mut stats = brick_stats;
                 stats.active_bricks = table.len();
                 stats.active_probes = table.len() * GI_BRICK_DIMS.iter().product::<usize>();
-                stats.sparse_bytes =
-                    stats.active_probes * 4 * 4 + stats.total_bricks * 4 + stats.active_bricks * 12;
+                stats.sparse_bytes = stats.active_probes * GI_VOLUME_BYTES
+                    + stats.total_bricks * 4
+                    + stats.active_bricks * 12;
                 (table, stats)
             } else {
                 (brick_table, brick_stats)
@@ -9118,7 +9149,7 @@ impl RoomRenderer {
             brick_table.truncate(GI_BRICK_BUDGET);
             brick_stats.active_bricks = brick_table.len();
             brick_stats.active_probes = brick_table.len() * GI_BRICK_DIMS.iter().product::<usize>();
-            brick_stats.sparse_bytes = brick_stats.active_probes * 4 * 4
+            brick_stats.sparse_bytes = brick_stats.active_probes * GI_VOLUME_BYTES
                 + brick_stats.total_bricks * 4
                 + brick_stats.active_bricks * 12;
         }
@@ -13384,6 +13415,7 @@ mod gi_readback_tests {
             atlas,
             atlas_dims: dims,
             atlas_stride: stride,
+            texel_bytes: 4,
             sparse: false,
             brick_dims: [0; 3],
             brick_index: Vec::new(),
@@ -13407,6 +13439,7 @@ mod gi_readback_tests {
             atlas: vec![255u8; 8 * 8 * 4 * 4],
             atlas_dims: [32, 32, 4],
             atlas_stride: 128,
+            texel_bytes: 4,
             sparse: true,
             brick_dims: [1, 1, 1],
             brick_index: vec![0],

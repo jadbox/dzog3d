@@ -381,15 +381,16 @@ beat the simpler implementation on a measured metric.
    sparse and chart cascades; `gi_at_surface` mixes the local chart moment with
    the global sparse/dense fallback. `--moment` passes on the sparse path.
    **F3 — HDR:** f16 radiance/caustic channel; no clip at 2×/caustics.
-   **F3 f16 field (measured, reverted):** converting the global radiance
-   volumes (storage/sample/direct) to `Rgba16Float` with the scale encoding
-   kept is valid and removes the 8-bit ceiling, but the grade-1 term falls:
-   dense receiver Δ **0.87 → 0.39**. f16 preserves low-level chroma that the
-   8-bit quantization had erased, so the moment's chroma normalizer grows and
-   the relative direction shrinks. Raising the gain to compensate would push
-   the chart floor control past 1.0. F3 waits on a scale-invariant grade-1
-   magnitude (the one element, F1/F4); the 8-bit field is the measured
-   product.
+   **F3 f16 field + scale-invariant moment (landed):** the grade-1 magnitude
+   is now `|m| / σ_chroma`, the neighbourhood chroma standard deviation, so a
+   uniform low-level chroma offset cancels. The global radiance volumes
+   (storage/sample/direct) and the chart radiance volumes (direct/sample/
+   storage/sample) are `Rgba16Float`; the 8-bit ceiling is removed and the
+   readback decodes f16 (8 bytes/texel). Dense/sparse/chart receiver Δ
+   **0.77 / 0.83 / 0.68** LSB (floors **0.24 / 0.24 / 0.96**), all gates
+   true. Field-only 2× **2.006** (0 key + 200 field, gain 0.005); keyed p95
+   **10.23 ms** (2× 1.826, key-diluted). Fixture 0/0, bot 0, corner 0,
+   breakout **7.86**, tests **286 + 178 + 9**.
    **F4 — two-sided boundary:** side A/B boundary radiance in the field.
    **F4 falsified (open):** the `--two-sided` probe puts a red panel on one
    side of a slab and a blue panel on the other. The left receiver reads red
