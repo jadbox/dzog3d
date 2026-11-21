@@ -500,8 +500,12 @@ traversal (page **[-1,0,0]** at hit **[-128,32,64]**, index 17) and adds four
 debris spheres; the production renderer is `out/338`. `ResidualStore` records
 are `Arc<SectionResidual>`: `branch()` shares them until a write, which clones
 only the touched section; the probe keeps the original at **0.8144** while the
-branch writes **0.2500**. Source-art 2D pixel parity is blocked (the `.rheob`
-tooling lives in the sibling `implicatemodel` project).
+branch writes **0.2500**. Source-art 2D parity is measured with the sibling
+`rheo diagnose`: the promoted Pac-Man bundle against its real source gives
+camera PASS 2/2, world plate **IoU 0.9818 / MAE 1.317**, shifted control
+0.6450 at 8 px, and coherence **0.648** vs floor 7.773/11.0 PASS. The null
+render is skipped because `rheo-play` is not built; the world/camera/coherence
+phases are the gate.
 
 **One source buffer, two resolves.** The per-pixel key loop is bounded at 16
 sources; every further source in the one light buffer is read only by
