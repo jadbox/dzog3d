@@ -646,6 +646,12 @@ beat the simpler implementation on a measured metric.
    residual leave/return is exact (start 0.9, kept **0.8144** = analytic
    **0.8144**, after return **0.8144**, bounded); fire spreads and wet blocks.
    Checkpoint `out/335`.
+   **V2.7 Q2 BSP observed proof (landed):** the `q2_world` example loads
+   `maps/demo1.bsp` (20027 triangles) and projects **20027/20027 observed**
+   triangles, parity true; **296** water triangles and **4** caustic charts.
+   Leave/return restores the exact **4 pages / 20027 triangles / 8 lightmaps**
+   with digest **5ec952c677f4f028**, exact true. The engine `q2_fly` render
+   (640×360, 20027 triangles, 259376 surfels) is in `out/336`.
    **Requires:** the `EventGroupoid` ledger, `ResidualStore` persistence, and
    `FieldView` multi-observer on the one complex; a 2D observed bundle
    (`rheo-breakout`/Pac-Man/Raptor) and a 3D Q2 BSP with live destruction, fire,
@@ -654,8 +660,10 @@ beat the simpler implementation on a measured metric.
    water with observed parity and `prov mismatch 0`; two observers share one
    simulation digest; leave/return persistence exact; MP4 evidence in `out/`;
    p95 inside budget. The multi-observer digest/ledger, the two-run 2D parity,
-   and the residual persistence are landed. The Q2 BSP, source-art pixel
-   parity, and exact field leave/return remain open.
+   the residual persistence, and the Q2 observed/leave-return proof are landed.
+   **Source-art 2D pixel parity is blocked in this repo:** there is no
+   source-art bundle loader; the Pac-Man/Raptor bundles/frames are external.
+   Q2 destruction/fire (the adapter is a static BSP) and CoW remain open.
 
 ## QA checkpoints — 2026-11-20 (v2 branch)
 
