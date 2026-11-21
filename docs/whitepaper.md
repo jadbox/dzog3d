@@ -342,6 +342,14 @@ neutral whole-room chart over the observed red wall the receiver measures
 solve; the earlier copy left the sampled channel stale. One cascade, one
 moment channel, no second transport.
 
+**f16 field (measured, not adopted).** Converting the global radiance volumes
+to `Rgba16Float` is valid and removes the 8-bit ceiling, but the grade-1 term's
+relative magnitude falls **0.87 → 0.39** at the receiver: f16 preserves
+low-level chroma that the 8-bit quantization had erased, so the moment's
+chroma normalizer grows. Raising the gain to compensate would push the chart
+floor control past 1.0. F3 waits on a scale-invariant grade-1 magnitude; the
+8-bit field remains the measured product.
+
 **One source buffer, two resolves.** The per-pixel key loop is bounded at 16
 sources; every further source in the one light buffer is read only by
 `gi_direct_at`. That is the V2.3 split: the field carries emission, the exact

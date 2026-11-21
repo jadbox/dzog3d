@@ -371,6 +371,15 @@ beat the simpler implementation on a measured metric.
    sparse and chart cascades; `gi_at_surface` mixes the local chart moment with
    the global sparse/dense fallback. `--moment` passes on the sparse path.
    **F3 — HDR:** f16 radiance/caustic channel; no clip at 2×/caustics.
+   **F3 f16 field (measured, reverted):** converting the global radiance
+   volumes (storage/sample/direct) to `Rgba16Float` with the scale encoding
+   kept is valid and removes the 8-bit ceiling, but the grade-1 term falls:
+   dense receiver Δ **0.87 → 0.39**. f16 preserves low-level chroma that the
+   8-bit quantization had erased, so the moment's chroma normalizer grows and
+   the relative direction shrinks. Raising the gain to compensate would push
+   the chart floor control past 1.0. F3 waits on a scale-invariant grade-1
+   magnitude (the one element, F1/F4); the 8-bit field is the measured
+   product.
    **F4 — two-sided boundary:** side A/B boundary radiance in the field.
    **F5 — hierarchy:** resident `build_mip` mips and coarse plane sets.
    **F6 — V2.1 optics/scatter/portal unification** before V2.5.
