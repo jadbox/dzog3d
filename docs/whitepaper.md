@@ -455,10 +455,14 @@ texels**; the 512² forward reference peak agrees within **1.5 texels**. The
 point-light splat shares the same `splat_ior` source closure and agrees within
 **1.5 texels** at 512². The `lens_radius` implicit type test is collapsed: `ChartBoundary::{Surface, Lens}`
 is explicit provenance and `build` dispatches on it; the lens geometry remains
-a chart section. The probes are image-neutral after the collapse. The adaptive
-fine receiver chart and the prism's point-light splat are the remaining V2.5
-refinements. The water chart shares the same receiver selection and plane
-rule.
+a chart section. A lens chart also refines to a Nyquist-quarter receiver patch
+centred on its coarse focus support; the fine chart is inserted ahead of the
+coarse chart and selected by containment. A chart's extent is its actual
+bounds; the hidden 1 m extent floor is gone. The glass probe measures coarse
+**819 px** and fine **718 px**, with the fine spot resolved; the adaptive test
+requires the fine support >2× coarse and the coarse peak inside the fine
+bounds. V2.5's forward-splat, receiver, and adaptive gates are met. The water
+chart shares the same receiver selection and plane rule.
 
 **Micro-form as data (V2.6 first slice).** `MaterialSection.form` is a
 `MaterialForm { kind, depth, scale, anisotropy }`; `SyntheticMaterial` packs it

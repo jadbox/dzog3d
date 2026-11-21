@@ -467,9 +467,71 @@ impl RefractiveChart {
         }
     }
 
+    /// A fine receiver chart where the coarse fold is smaller than its texel
+    /// Nyquist limit. The fine chart is the same lens relation on a tighter
+    /// receiver patch; the scene puts it ahead of the coarse chart so the
+    /// shader's containment test selects it first.
+    pub fn refine(&self) -> Option<Self> {
+        if self.boundary != ChartBoundary::Lens {
+            return None;
+        }
+        let luminance = |value: &[f32; 3]| value[0] + value[1] + value[2];
+        let peak = self
+            .caustic
+            .iter()
+            .map(luminance)
+            .fold(0.0f32, f32::max);
+        if peak <= 1.0e-4 {
+            return None;
+        }
+        let threshold = peak * 0.01;
+        let mut min_x = CAUSTIC_DIMS[0];
+        let mut max_x = 0usize;
+        let mut min_z = CAUSTIC_DIMS[1];
+        let mut max_z = 0usize;
+        for z in 0..CAUSTIC_DIMS[1] {
+            for x in 0..CAUSTIC_DIMS[0] {
+                if luminance(&self.caustic[z * CAUSTIC_DIMS[0] + x]) >= threshold {
+                    min_x = min_x.min(x);
+                    max_x = max_x.max(x);
+                    min_z = min_z.min(z);
+                    max_z = max_z.max(z);
+                }
+            }
+        }
+        if min_x > max_x || min_z > max_z {
+            return None;
+        }
+        let sx = (self.max[0] - self.min[0]).max(1.0e-4);
+        let sz = (self.max[2] - self.min[2]).max(1.0e-4);
+        let support_x = (max_x - min_x + 1) as f32 / CAUSTIC_DIMS[0] as f32 * sx;
+        let support_z = (max_z - min_z + 1) as f32 / CAUSTIC_DIMS[1] as f32 * sz;
+        // Refine only where the fold is tighter than the coarse quarter: one
+        // Nyquist level, not a second full-resolution chart.
+        if support_x > sx * 0.25 || support_z > sz * 0.25 {
+            return None;
+        }
+        let center_x =
+            self.min[0] + (min_x + max_x + 1) as f32 * 0.5 / CAUSTIC_DIMS[0] as f32 * sx;
+        let center_z =
+            self.min[2] + (min_z + max_z + 1) as f32 * 0.5 / CAUSTIC_DIMS[1] as f32 * sz;
+        let half_x = sx * 0.125;
+        let half_z = sz * 0.125;
+        let mut fine = self.clone();
+        fine.min[0] = (center_x - half_x).max(self.min[0]);
+        fine.max[0] = (center_x + half_x).min(self.max[0]);
+        fine.min[2] = (center_z - half_z).max(self.min[2]);
+        fine.max[2] = (center_z + half_z).min(self.max[2]);
+        if fine.max[0] - fine.min[0] >= sx || fine.max[2] - fine.min[2] >= sz {
+            return None;
+        }
+        fine.build();
+        Some(fine)
+    }
+
     fn build_lens(&mut self) {
-        let sx = (self.max[0] - self.min[0]).max(1.0);
-        let sz = (self.max[2] - self.min[2]).max(1.0);
+        let sx = (self.max[0] - self.min[0]).max(1.0e-4);
+        let sz = (self.max[2] - self.min[2]).max(1.0e-4);
         let center = self.lens_center;
         let radius = self.lens_radius.max(1.0e-4);
         let ior = self.lens_ior.max(1.0);
@@ -592,8 +654,8 @@ impl RefractiveChart {
             self.build_prism();
             return;
         }
-        let sx = (self.max[0] - self.min[0]).max(1.0);
-        let sz = (self.max[2] - self.min[2]).max(1.0);
+        let sx = (self.max[0] - self.min[0]).max(1.0e-4);
+        let sz = (self.max[2] - self.min[2]).max(1.0e-4);
         let receiver_y = self.receiver_y;
         let center = [
             0.5 * (self.min[0] + self.max[0]),
@@ -669,8 +731,8 @@ impl RefractiveChart {
     /// Bilinear caustic radiance at a world XZ position. Depth absorption is
     /// applied by [`Self::transport`].
     pub fn sample(&self, x: f32, z: f32) -> [f32; 3] {
-        let sx = (self.max[0] - self.min[0]).max(1.0);
-        let sz = (self.max[2] - self.min[2]).max(1.0);
+        let sx = (self.max[0] - self.min[0]).max(1.0e-4);
+        let sz = (self.max[2] - self.min[2]).max(1.0e-4);
         let u = ((x - self.min[0]) / sx * (CAUSTIC_DIMS[0] - 1) as f32)
             .clamp(0.0, (CAUSTIC_DIMS[0] - 1) as f32);
         let v = ((z - self.min[2]) / sz * (CAUSTIC_DIMS[1] - 1) as f32)
@@ -866,8 +928,8 @@ impl RefractiveChart {
         incident: impl Fn([f32; 3]) -> [f32; 3],
     ) -> Vec<f32> {
         let mut bins = vec![0.0f32; CAUSTIC_DIMS[0] * CAUSTIC_DIMS[1]];
-        let sx = (self.max[0] - self.min[0]).max(1.0);
-        let sz = (self.max[2] - self.min[2]).max(1.0);
+        let sx = (self.max[0] - self.min[0]).max(1.0e-4);
+        let sz = (self.max[2] - self.min[2]).max(1.0e-4);
         let n = (samples as f32).sqrt().ceil() as usize;
         for z in 0..n {
             for x in 0..n {
@@ -901,8 +963,8 @@ impl RefractiveChart {
     /// path the backward bake approximates; only tests call it.
     pub fn lens_reference(&self, samples: usize) -> Vec<f32> {
         let mut bins = vec![0.0f32; CAUSTIC_DIMS[0] * CAUSTIC_DIMS[1]];
-        let sx = (self.max[0] - self.min[0]).max(1.0);
-        let sz = (self.max[2] - self.min[2]).max(1.0);
+        let sx = (self.max[0] - self.min[0]).max(1.0e-4);
+        let sz = (self.max[2] - self.min[2]).max(1.0e-4);
         let center = self.lens_center;
         let radius = self.lens_radius.max(1.0e-4);
         let ior = self.lens_ior.max(1.0);
@@ -1418,6 +1480,58 @@ mod tests {
             normalize([0.5, 0.8, 0.2]),
             [1.0; 3],
         )
+    }
+
+    #[test]
+    fn adaptive_chart_refines_the_glass_focus() {
+        let coarse = lens_chart(1.70);
+        let fine = coarse.refine().expect("fine chart");
+        assert!(fine.min[0] >= coarse.min[0] && fine.max[0] <= coarse.max[0]);
+        assert!(fine.min[2] >= coarse.min[2] && fine.max[2] <= coarse.max[2]);
+        assert!(fine.max[0] - fine.min[0] < coarse.max[0] - coarse.min[0]);
+        assert!(fine.max[2] - fine.min[2] < coarse.max[2] - coarse.min[2]);
+        let luminance = |value: &[f32; 3]| value[0] + value[1] + value[2];
+        let peak = coarse
+            .caustic
+            .iter()
+            .map(luminance)
+            .fold(0.0f32, f32::max);
+        let threshold = peak * 0.1;
+        let coarse_lit = coarse
+            .caustic
+            .iter()
+            .filter(|value| luminance(value) >= threshold)
+            .count();
+        let fine_peak = fine
+            .caustic
+            .iter()
+            .map(luminance)
+            .fold(0.0f32, f32::max);
+        let fine_lit = fine
+            .caustic
+            .iter()
+            .filter(|value| luminance(value) >= fine_peak * 0.1)
+            .count();
+        assert!(
+            fine_lit > coarse_lit * 2,
+            "fine {fine_lit} vs coarse {coarse_lit} texels"
+        );
+        let radiance: Vec<f32> = coarse
+            .caustic
+            .iter()
+            .map(|value| luminance(value))
+            .collect();
+        let (px, pz) = peak_bin(&radiance);
+        let wx = coarse.min[0]
+            + (px + 0.5) / CAUSTIC_DIMS[0] as f32 * (coarse.max[0] - coarse.min[0]);
+        let wz = coarse.min[2]
+            + (pz + 0.5) / CAUSTIC_DIMS[1] as f32 * (coarse.max[2] - coarse.min[2]);
+        assert!(
+            wx >= fine.min[0] && wx <= fine.max[0] && wz >= fine.min[2] && wz <= fine.max[2],
+            "coarse peak ({wx}, {wz}) outside fine bounds {:?}..{:?}",
+            fine.min,
+            fine.max
+        );
     }
 
     #[test]

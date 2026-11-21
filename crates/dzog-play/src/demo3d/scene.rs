@@ -13,7 +13,7 @@ use rheo_dzog::provenance::Origin;
 use rheo_dzog::shell::Shell;
 use rheo_dzog::volumetric::ParticipatingMedium;
 use rheo_dzog_render::caustic::{
-    CAUSTIC_DIMS, CAUSTIC_SOURCE_SUN, RefractiveChart,
+    CAUSTIC_DIMS, CAUSTIC_SOURCE_SUN, MAX_CAUSTIC_CHARTS, RefractiveChart,
 };
 use rheo_dzog_render::field_scene::{FieldView, ViewSet};
 use rheo_dzog_render::level::{FieldComplex, SyntheticMaterial};
@@ -1993,11 +1993,27 @@ impl Scene {
             level_frame.field.set_dynamic_pieces(pieces)?;
         }
         let mut observed = complex.observed_geometry_pages(&level_frame);
-        let mut charts = (*observed.caustic).clone();
+        let mut coarse = (*observed.caustic).clone();
         if let Some(water) = &self.water {
-            charts.push(water_caustic_chart(water, self.sky, &authored.lights));
+            coarse.push(water_caustic_chart(water, self.sky, &authored.lights));
         }
-        charts.push(glass_caustic_chart(&self.spot));
+        coarse.push(glass_caustic_chart(&self.spot));
+        // A fine chart is the same relation on a tighter receiver patch. It
+        // goes ahead of its coarse chart so the shader's containment test
+        // selects it first; the coarse chart remains the fallback.
+        let mut charts = Vec::with_capacity(coarse.len() * 2);
+        if std::env::var("DEMO3D_NO_FINE").is_ok() {
+            // Diagnostic A/B: the same frame without the fine receiver chart.
+            charts = coarse;
+        } else {
+            for chart in coarse {
+                if let Some(fine) = chart.refine() {
+                    charts.push(fine);
+                }
+                charts.push(chart);
+            }
+        }
+        charts.truncate(MAX_CAUSTIC_CHARTS);
         observed.caustic = Arc::new(charts);
         let glass = complex.transmissive_spheres().to_vec();
         let mut room = authored;

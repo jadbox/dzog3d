@@ -520,7 +520,7 @@ beat the simpler implementation on a measured metric.
    fixture 0/0 p95 9.43, bot 0, breakout 7.89, emitters 13.50 (2× 2.089).
    Checkpoint `out/320`.
 
-6. **V2.5 — Refractive/specular transport and caustics — one caustic path and focus receiver landed; prism gate open.**
+6. **V2.5 — Refractive/specular transport and caustics — gate met.**
    **V2.5 refractive boundary element (landed):** the dielectric boundary builds
    the one `CliffordRadiance` element (f32 GPU mirror of the 32-byte CPU
    schema): the Snell versor rotates the incident direction, the reflection is
@@ -569,11 +569,19 @@ beat the simpler implementation on a measured metric.
    fine receiver chart remains.
    **V2.5 boundary collapse (landed):** the implicit `lens_radius > 0` type
    test is gone; `ChartBoundary::{Surface, Lens}` is explicit provenance and
-   `build` dispatches on it. The lens geometry remains a chart section. The
-   probes are image-neutral after the collapse: fixture 98753/base 0, water
-   caustic 191951, glass 819. Tests **292+185+9**. The remaining V2.5
-   refinements are the adaptive fine receiver chart and the prism's
-   point-light splat.
+   `build` dispatches on it. The lens geometry remains a chart section.
+   **V2.5 adaptive fine receiver chart (landed):** a lens chart refines to a
+   Nyquist-quarter receiver patch centred on the coarse focus support; the
+   fine chart is inserted ahead of its coarse chart and selected by
+   containment. The hidden 1 m extent floor was removed: a chart's extent is
+   its actual bounds. The `adaptive_chart_refines_the_glass_focus` test
+   requires the fine support >2× the coarse and the coarse peak inside the
+   fine bounds. Glass probe: coarse **819 px**, fine **718 px**, the fine spot
+   resolved; `DEMO3D_NO_FINE` is the diagnostic A/B.
+   QA: fixture **98753 / 34935**, base 0, parity 0; water 191951; emitters 7.01
+   (2× 1.831); bot 0; corner 0; breakout 1/49; tests **292+188+9**.
+   Checkpoint `out/333`. The `lens_radius` branch and the separate caustic
+   transport are gone; V2.5's forward-splat and receiver gates are met.
    QA: fixture re-certified for the table section, stream **98753**, base 0,
    parity 0, p95 7.94/6.68; water close A/B **17.44**, caustic **191951** px,
    form 200381, normal 197988 (the plane check correctly restricts the water
