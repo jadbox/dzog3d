@@ -144,6 +144,7 @@ The reference image decomposes into a short graph:
 | gray corrugated container near the camera | `Wall::Panel` + `CORRUGATED` | steel albedo, measured surface pitch, rust accent |
 | oriented surface evidence | `rheo-algebra::oriented` | scalar energy, bivector orientation, coherence, pitch |
 | camera pose | `rheo-algebra::{Line2, Point2}` + Hough/VP | z VP, orthogonal pair, one-point fov prior |
+| wall layer stack | `rheo-algebra::Plane3` | one base plane; steel, enamel, rib, cage, rail depths |
 | red enamel segment behind it | `Wall::Sign` + `Wall::Cage` | proposed enamel colour, bar pitch, rails |
 | troweled concrete floor | `Floor::Slabs` + `CONCRETE` | aggregate, mottle, stains, hairline cracks |
 | tactile threshold and drain | `Floor::Threshold` | band width, bump pitch, grate pitch |

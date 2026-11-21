@@ -713,3 +713,117 @@ mod projective_2d_tests {
         assert!(d.abs() < 1.0e-6);
     }
 }
+
+/// An oriented Euclidean plane `normal · x + offset = 0`, normalized.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Plane3 {
+    pub normal: [f32; 3],
+    pub offset: f32,
+}
+
+impl Plane3 {
+    pub fn new(normal: [f32; 3], offset: f32) -> Option<Self> {
+        let length = norm(normal);
+        if !normal.iter().all(|value| value.is_finite()) || !offset.is_finite() || length <= 1.0e-8
+        {
+            return None;
+        }
+        Some(Self {
+            normal: scale(normal, 1.0 / length),
+            offset: offset / length,
+        })
+    }
+
+    /// The join of three points: the plane containing them.
+    pub fn through(a: [f32; 3], b: [f32; 3], c: [f32; 3]) -> Option<Self> {
+        let normal = cross(sub(b, a), sub(c, a));
+        if norm(normal) <= 1.0e-8 {
+            return None;
+        }
+        Self::new(normal, -dot(normal, a))
+    }
+
+    /// Move the plane by `distance` along its normal.
+    pub fn translated(&self, distance: f32) -> Self {
+        Self {
+            normal: self.normal,
+            offset: self.offset - distance,
+        }
+    }
+
+    pub fn signed_distance(&self, point: [f32; 3]) -> f32 {
+        dot(self.normal, point) + self.offset
+    }
+
+    /// The meet of two planes: their common line, or `None` if parallel.
+    pub fn meet(&self, other: &Self) -> Option<Line3> {
+        let direction = cross(self.normal, other.normal);
+        let length_sq = dot(direction, direction);
+        if length_sq <= 1.0e-10 {
+            return None;
+        }
+        let cosine = dot(self.normal, other.normal);
+        let det = 1.0 - cosine * cosine;
+        if det.abs() <= 1.0e-8 {
+            return None;
+        }
+        let alpha = (-self.offset + cosine * other.offset) / det;
+        let beta = (-other.offset + cosine * self.offset) / det;
+        let point = add(scale(self.normal, alpha), scale(other.normal, beta));
+        Line3::through(point, add(point, direction))
+    }
+
+    /// The meet of three planes: their common point, or `None` if degenerate.
+    pub fn meet_three(&self, b: &Self, c: &Self) -> Option<[f32; 3]> {
+        let bxc = cross(b.normal, c.normal);
+        let det = dot(self.normal, bxc);
+        if det.abs() <= 1.0e-8 {
+            return None;
+        }
+        let cxa = cross(c.normal, self.normal);
+        let axb = cross(self.normal, b.normal);
+        let point = scale(
+            add(
+                add(scale(bxc, -self.offset), scale(cxa, -b.offset)),
+                scale(axb, -c.offset),
+            ),
+            1.0 / det,
+        );
+        Some(point)
+    }
+}
+
+#[cfg(test)]
+mod plane_tests {
+    use super::*;
+
+    #[test]
+    fn three_planes_meet_at_known_point() {
+        let x = Plane3::new([1.0, 0.0, 0.0], -1.0).unwrap(); // x = 1
+        let y = Plane3::new([0.0, 1.0, 0.0], -2.0).unwrap(); // y = 2
+        let z = Plane3::new([0.0, 0.0, 1.0], -3.0).unwrap(); // z = 3
+        let point = x.meet_three(&y, &z).expect("point");
+        assert!((point[0] - 1.0).abs() < 1.0e-6);
+        assert!((point[1] - 2.0).abs() < 1.0e-6);
+        assert!((point[2] - 3.0).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn two_planes_meet_in_the_z_line() {
+        let x = Plane3::new([1.0, 0.0, 0.0], -1.0).unwrap();
+        let y = Plane3::new([0.0, 1.0, 0.0], -2.0).unwrap();
+        let line = x.meet(&y).expect("line");
+        let direction = line.unit_direction();
+        assert!(direction[2].abs() > 0.999);
+        let distance = line.distance_to_point([1.0, 2.0, 9.0]);
+        assert!(distance.abs() < 1.0e-5);
+    }
+
+    #[test]
+    fn three_points_join_in_one_plane() {
+        let plane =
+            Plane3::through([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]).expect("plane");
+        assert!((plane.normal[2] - 1.0).abs() < 1.0e-6);
+        assert!(plane.signed_distance([3.0, 4.0, 0.0]).abs() < 1.0e-6);
+    }
+}

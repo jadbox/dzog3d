@@ -49,24 +49,24 @@ checkpoints in `out/`.
    **Status (2026-11-21): demo gate met.** Command:
    `target/fast/rheo-generator-demo --target
    /home/jdunlap/Pictures/PXL_20261121_134809284.jpg --passes 2`.
-   Initial total **0.2859** -> fitted **0.2449** (**+14.31%**, 16 accepted
-   moves); rgb **0.1960 -> 0.1629**, edge **0.1140 -> 0.1012**, chroma
-   **0.0336 -> 0.0374**. Self-consistency (hidden reference):
-   **0.1738 -> 0.1371** (**+21.10%**, 6 moves) in `out/generator_self/`.
+   Initial total **0.2854** -> fitted **0.2446** (**+14.30%**, 16 accepted
+   moves); rgb **0.1956 -> 0.1623**, edge **0.1140 -> 0.1017**, chroma
+   **0.0336 -> 0.0373**. Self-consistency (hidden reference):
+   **0.1738 -> 0.1375** (**+20.91%**, 6 moves) in `out/generator_self/`.
    Second image (Pexels industrial corridor 34719130, local test copy):
-   **0.3775 -> 0.3261** (**+13.62%**, 22 moves), wall coherence 0.188 so the
-   probe declines a pitch. Crate tests **9/9**. Images/metrics in
+   **0.3775 -> 0.3190** (**+15.50%**, 21 moves), wall coherence 0.188 so the
+   probe declines a pitch. Crate tests **10/10**. Images/metrics in
    `out/generator/`, `out/generator_self/`, `out/generator_second/`;
-   checkpoints **`out/356`**, **`out/358`**, **`out/359`**; walk still
-   `out/357_rheo_generator_walk.png`.
+   checkpoints **`out/356`**, **`out/358`**, **`out/359`**, **`out/360`**; walk
+   still `out/357_rheo_generator_walk.png`.
    **Surface pass (2026-11-21):** `MaterialForm::{CORRUGATED, CONCRETE}` are
    world-space height/tone forms (trapezoidal ribs, paint wear, seams, rust,
    aggregate, stains, pits, hairline cracks); the generator binds them to
    steel, enamel, floor, road, and the grate. The red wall now carries a dense
    security cage, and the entrance carries a tactile band and drain. Bloom and
    mirror metal stay off. Surface hf (target/fitted) with C2's measured
-   **0.536 m** pitch: gray steel 19.1/11.8, red+cage 126.3/61.2, concrete
-   45.2/35.7, ceiling 111.3/36.0. The earlier hand-set 0.18 m pitch scored
+   **0.536 m** pitch: gray steel 19.1/13.0, red+cage 126.3/61.1, concrete
+   45.2/35.9, ceiling 111.3/36.2. The earlier hand-set 0.18 m pitch scored
    higher hf (14.3/63.5/34.3/35.0) but was the wrong visual scale; C2 trades
    hf proxy for measured pitch. This is an open quality gap, not a gate win.
    **Walk:** `./demo-gen1.sh [--fit]` fits if needed, writes
@@ -110,10 +110,15 @@ checkpoints in `out/`.
    (edge 0.1140 → 0.1012). The second image also declines (fov prior, fit
    +13.62%). Gate: two-point fov pass; one-point photo is an honest prior, not
    a recovered fov.
-   **C3 (measured refactor):** `Plane3`/meet/join expresses the wall layer
-   stack (steel, enamel, ribs, cage, rails) as one normal stack. **Gate:**
-   derived seams, zero coplanar ties, no panel-count increase, visual A/B
-   non-regression.
+   **C3 — landed 2026-11-21.** `Plane3` adds orientation/offset, line meet,
+   three-plane point meet, and three-point join. `WallStack` is one base plane
+   `x = x1` with steel/enamel/rib/cage/rail/near-rib depths; the panel code
+   reads the stack instead of scattered offsets. The stack test proves **12
+   distinct faces** and the wall/floor meet is the corridor z line. The diff
+   adds/changes **no `panels.push`**; observed count stays **219**. Photo
+   **0.2449 -> 0.2446** (non-regressing), second image **0.3261 -> 0.3190**,
+   self **0.1371 -> 0.1375** (small noise). Gate met for coplanar ties and
+   panel count; visual seams remain clean.
    **Deferred:** oriented material record / rotor in the 96-byte shader slot
    (DZOG-R1) only if a rotated-surface fixture fails; the cold-JIT budget comes
    first.
@@ -159,7 +164,7 @@ the flat-edge gate (MAE **1.718** vs FXAA **1.419**) and ties real micro-form
 edges (**1.802** / **1.802**). `taa` stays off; `--taa` is the falsifier.
 Revisit only with a 4× reference.
 
-**Order:** V2.8 wood/chips → test cap → GEN-C3 plane stack → V2.7 watch.
-GEN-C1 and C2 are landed with measured caveats; the next generator track is the
-plane-stack refactor after the test cap. The GEN demo gate is complete;
+**Order:** V2.8 wood/chips → test cap → V2.7 watch. GEN-C1, C2, and C3 are
+landed with measured caveats; the next generator track is the remaining surface
+detail gap, after the test cap. The GEN demo gate is complete;
 surface/Clifford depth is now the active generator track.

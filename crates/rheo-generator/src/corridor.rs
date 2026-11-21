@@ -5,6 +5,7 @@
 //! demo tessellates it through `observe_scene`, so the corridor enters the one
 //! Dzog Field–Region Complex like any observed world.
 
+use rheo_algebra::pga::Plane3;
 use rheo_dzog_render::material::{MaterialForm, MaterialSection};
 use rheo_dzog_render::room::{
     Panel, PhysicalMaterial, Portal, PortalAxis, RoomCamera, RoomLight, RoomOptions, RoomScene,
@@ -17,6 +18,81 @@ const MAX_RIBS: usize = 32;
 const MAX_BAYS: usize = 10;
 const MAX_SIGN_RIBS: usize = 18;
 const MAX_CAGE_BARS: usize = 96;
+
+/// One thickness in the wall stack. `back` is closer to the wall shell;
+/// `front` is the visible face deeper into the room.
+#[derive(Clone, Copy, Debug)]
+struct WallLayer {
+    back: f32,
+    front: f32,
+}
+
+/// The right wall's layers are one plane stack, not independent offsets. The
+/// base plane is `x = x1`; every face is a translation along its inward normal.
+#[derive(Clone, Copy, Debug)]
+struct WallStack {
+    base: Plane3,
+    steel: WallLayer,
+    enamel: WallLayer,
+    rib: WallLayer,
+    cage: WallLayer,
+    rail: WallLayer,
+    near_rib: WallLayer,
+}
+
+impl WallStack {
+    fn new(x1: f32) -> Self {
+        Self {
+            base: Plane3::new([-1.0, 0.0, 0.0], x1).expect("wall plane normal is valid"),
+            steel: WallLayer {
+                back: 0.0,
+                front: 0.070,
+            },
+            enamel: WallLayer {
+                back: 0.074,
+                front: 0.094,
+            },
+            rib: WallLayer {
+                back: 0.098,
+                front: 0.138,
+            },
+            cage: WallLayer {
+                back: 0.154,
+                front: 0.184,
+            },
+            rail: WallLayer {
+                back: 0.144,
+                front: 0.194,
+            },
+            near_rib: WallLayer {
+                back: 0.078,
+                front: 0.112,
+            },
+        }
+    }
+
+    /// Depth into the room from the wall plane.
+    fn x(&self, depth: f32) -> f32 {
+        self.base.translated(depth).offset
+    }
+
+    fn faces(&self) -> [f32; 12] {
+        [
+            self.steel.back,
+            self.steel.front,
+            self.enamel.back,
+            self.enamel.front,
+            self.rib.back,
+            self.rib.front,
+            self.cage.back,
+            self.cage.front,
+            self.rail.back,
+            self.rail.front,
+            self.near_rib.back,
+            self.near_rib.front,
+        ]
+    }
+}
 
 fn section(albedo: [f32; 3], roughness: f32, metallic: f32, form: MaterialForm) -> MaterialSection {
     MaterialSection {
@@ -247,9 +323,10 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
 
     // Right wall: gray container steel along the whole length; the enamel
     // sign is a bounded segment, not the whole surface.
+    let wall = WallStack::new(x1);
     panels.push(panel(
-        [x1 - 0.07, 0.0, z0],
-        [x1, h, z1],
+        [wall.x(wall.steel.front), 0.0, z0],
+        [wall.x(wall.steel.back), h, z1],
         // Observed near-wall blue-gray. The warm sun is compensated here,
         // not by a global tint that would also cool the red enamel.
         steel([0.33, 0.36, 0.43], 0.66, 0.18, seed.surface_pitch, 0.70),
@@ -261,8 +338,8 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
     let sign_high = h - 0.16;
     if sign_end > sign_start + 0.2 {
         panels.push(panel(
-            [x1 - 0.09, sign_low, sign_start],
-            [x1 - 0.07, sign_high, sign_end],
+            [wall.x(wall.enamel.front), sign_low, sign_start],
+            [wall.x(wall.enamel.back), sign_high, sign_end],
             sign(),
         ));
         let sign_pitch = (seed.rib_pitch * 1.35).max(0.55);
@@ -270,8 +347,8 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
         for index in 0..sign_ribs.min(MAX_SIGN_RIBS) {
             let z = sign_start + 0.1 + index as f32 * sign_pitch;
             panels.push(panel(
-                [x1 - 0.13, sign_low, z],
-                [x1 - 0.09, sign_high, z + 0.055],
+                [wall.x(wall.rib.front), sign_low, z],
+                [wall.x(wall.rib.back), sign_high, z + 0.055],
                 sign_rib(),
             ));
         }
@@ -283,19 +360,19 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
         for index in 0..cage_bars.min(MAX_CAGE_BARS) {
             let z = sign_start + 0.15 + index as f32 * cage_pitch;
             panels.push(panel(
-                [x1 - 0.175, sign_low + 0.04, z],
-                [x1 - 0.145, sign_high - 0.04, z + 0.035],
+                [wall.x(wall.cage.front), sign_low + 0.04, z],
+                [wall.x(wall.cage.back), sign_high - 0.04, z + 0.035],
                 cage(),
             ));
         }
         panels.push(panel(
-            [x1 - 0.19, sign_high - 0.10, sign_start + 0.05],
-            [x1 - 0.135, sign_high - 0.04, sign_end - 0.05],
+            [wall.x(wall.rail.front), sign_high - 0.10, sign_start + 0.05],
+            [wall.x(wall.rail.back), sign_high - 0.04, sign_end - 0.05],
             cage(),
         ));
         panels.push(panel(
-            [x1 - 0.19, sign_low + 0.02, sign_start + 0.05],
-            [x1 - 0.135, sign_low + 0.08, sign_end - 0.05],
+            [wall.x(wall.rail.front), sign_low + 0.02, sign_start + 0.05],
+            [wall.x(wall.rail.back), sign_low + 0.08, sign_end - 0.05],
             cage(),
         ));
     }
@@ -312,8 +389,8 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
             break;
         }
         panels.push(panel(
-            [x1 - 0.105, 0.0, z],
-            [x1 - 0.07, h, z + 0.05],
+            [wall.x(wall.near_rib.front), 0.0, z],
+            [wall.x(wall.near_rib.back), h, z + 0.05],
             rib_metal(),
         ));
     }
@@ -429,7 +506,7 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
     let mut spheres = Vec::with_capacity(seed.lamps as usize);
     for index in 0..seed.lamps.min(5) {
         let z = 2.0 + index as f32 * (l - 4.0) / seed.lamps.max(1) as f32;
-        let position = [x1 - 0.18, h - 0.30, z];
+        let position = [wall.x(0.18), h - 0.30, z];
         let color = [1.0, 0.82, 0.55];
         lights.push(RoomLight {
             position,
@@ -551,6 +628,25 @@ mod tests {
                 .iter()
                 .any(|panel| panel.material.form.kind == MaterialForm::WEAVE)
         );
+    }
+
+    #[test]
+    fn wall_stack_faces_are_distinct_and_meet_the_floor() {
+        let stack = WallStack::new(1.4);
+        let mut faces = stack.faces();
+        faces.sort_by(f32::total_cmp);
+        for pair in faces.windows(2) {
+            assert!(
+                (pair[1] - pair[0]).abs() > 1.0e-4,
+                "coplanar wall faces: {} and {}",
+                pair[0],
+                pair[1]
+            );
+        }
+        let floor = Plane3::new([0.0, 1.0, 0.0], 0.0).expect("floor plane");
+        let line = stack.base.meet(&floor).expect("wall/floor line");
+        let direction = line.unit_direction();
+        assert!(direction[2].abs() > 0.999, "line direction {direction:?}");
     }
 
     #[test]

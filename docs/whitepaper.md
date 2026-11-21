@@ -498,6 +498,15 @@ recovers yaw/pitch within 0.03 rad. The photograph is one-point, so fov is
 underdetermined: the proposal is printed with a 70° prior and declined, and the
 photometric fit keeps the camera. The second image is also one-point. This is
 the mathematically honest limit, not a recovered fov.
+**Layered wall planes (GEN-C3).** `rheo_algebra::pga::Plane3` adds a normalized
+plane, two-plane meet to a `Line3`, three-plane meet to a point, and three-point
+join. The right-wall stack is now one base plane `x = x1` with a single
+`WallStack`: steel 0–0.070 m, enamel 0.074–0.094, ribs 0.098–0.138, cage
+0.154–0.184, rails 0.144–0.194, near ribs 0.078–0.112. The test asserts all
+**12 faces are distinct** and the wall/floor meet is the corridor z line. Panel
+code reads the stack; no `panels.push` was added and the observed count stays
+**219**. Photo 0.2449 -> 0.2446; second image 0.3261 -> 0.3190. This is a
+measured refactor, not a new object system.
 The micro-form probe also renders a floor grout/mortar close-up, the intact
 cloth, and a heavy-section tear: the opened weave is the shell's damage state,
 not a decal. The original V1–V9 list is recovered: V1 relief, V2
