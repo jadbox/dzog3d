@@ -235,6 +235,13 @@ checkpoints in `out/`.
    **15.4→13.6**; fit **0.2444→0.2390**. The ceiling is still far from
    111.3; the geometry is thicker and the lip is a real silhouette edge, not
    just brightness. A deeper 0.40 m cap did not move the fitted optimum.
+   **Tree branch law (landed 2026-11-21):** four trees are recursive capsule
+   branches (depth 2, 7 capsules each) with 24 leaf panels per tip, one crown
+   sphere for volume, and a 40-leaf overhang band. A fresh autumn fit reaches
+   **0.3165** (was 0.3239), width **3.25 m**; the walkway is untouched. Colour
+   A/B: orange sphere-free **0.3373**, moderate orange **0.3359**; tan leaves
+   win on the metric. The crown spheres remain visible; the next look step is
+   denser leaf coverage, not more colour.
    **People section (landed 2026-11-21):** two walkers at the observed path
    end are capsule chains (torso, legs, arms) plus a head sphere; the gait is
    a phase field, static at `t = 0`. No mesh, no per-person timer. Autumn total

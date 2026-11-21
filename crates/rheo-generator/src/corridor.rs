@@ -121,6 +121,103 @@ fn section_with_accent(
     material
 }
 
+/// A tree: recursive capsule branches, then leaf clusters at every tip. The
+/// branch law is the tree's identity; the leaves are its boundary.
+fn tree(
+    sections: &mut SectionSet,
+    base: [f32; 3],
+    height: f32,
+    radius: f32,
+    foliage: [f32; 3],
+    index: usize,
+) {
+    let mut tips = Vec::new();
+    grow(
+        sections,
+        base,
+        [base[0] - 0.05, height, base[2] + 0.15],
+        radius,
+        2,
+        &mut tips,
+        index,
+    );
+    let mut at = index * 97;
+    for tip in &tips {
+        for _ in 0..24 {
+            let h = at;
+            at += 1;
+            let ox = ((h * 7) % 13) as f32 / 13.0 - 0.5;
+            let oy = ((h * 5) % 9) as f32 / 9.0 - 0.5;
+            let oz = ((h * 3) % 11) as f32 / 11.0 - 0.5;
+            let sx = 0.28 + 0.12 * (h % 3) as f32;
+            let sz = 0.32 + 0.14 * (h % 4) as f32;
+            let x = tip[0] + ox * 1.9;
+            let y = tip[1] + oy * 1.3;
+            let z = tip[2] + oz * 1.9;
+            let warm = 0.92 + 0.04 * (h % 4) as f32;
+            let color = if h % 8 == 0 {
+                [0.30, 0.34, 0.11]
+            } else {
+                [
+                    (foliage[0] * warm).min(1.0),
+                    (foliage[1] * warm).min(1.0),
+                    (foliage[2] * warm).min(1.0),
+                ]
+            };
+            sections.panel(panel(
+                [x, y, z],
+                [x + sx, y + 0.025, z + sz],
+                section(
+                    color,
+                    0.94,
+                    0.0,
+                    MaterialForm {
+                        kind: MaterialForm::WEAVE,
+                        depth: 0.48,
+                        scale: 7.0,
+                        anisotropy: 0.0,
+                    },
+                ),
+            ));
+        }
+    }
+}
+
+fn grow(
+    sections: &mut SectionSet,
+    base: [f32; 3],
+    tip: [f32; 3],
+    radius: f32,
+    depth: u32,
+    tips: &mut Vec<[f32; 3]>,
+    index: usize,
+) {
+    sections.capsule(Capsule::new(base, tip, radius, [0.14, 0.10, 0.07], 0.0));
+    if depth == 0 {
+        tips.push(tip);
+        return;
+    }
+    let lean = ((index * 3 + depth as usize) % 5) as f32 * 0.06 - 0.12;
+    grow(
+        sections,
+        tip,
+        [tip[0] - 0.55 + lean, tip[1] + 0.72, tip[2] - 0.38],
+        radius * 0.62,
+        depth - 1,
+        tips,
+        index + 1,
+    );
+    grow(
+        sections,
+        tip,
+        [tip[0] + 0.52 + lean, tip[1] + 0.80, tip[2] + 0.42],
+        radius * 0.58,
+        depth - 1,
+        tips,
+        index + 1,
+    );
+}
+
 /// Build the seed's sections plus the pursuit's patches. Patches are real
 /// boundary sections, not decals: they occlude and cast shadows like any
 /// other panel, and carry their inferred provenance in the report.
@@ -678,45 +775,13 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
             [0.55, 0.16, 0.12],
         );
 
-        // Trunks behind the hedge, leaning into the canopy.
+        // Trees: recursive branch law, leaf clusters at the tips.
         for (index, z) in [2.4f32, 6.6, 10.9, 15.1].into_iter().enumerate() {
-            let x = x0 - 1.9 - 0.2 * (index % 2) as f32;
-            sections.capsule(Capsule::new(
-                [x, 0.0, z],
-                [x - 0.18, 4.8, z + 0.35],
-                0.14,
-                [0.17, 0.12, 0.09],
-                0.0,
-            ));
-        }
-        // Canopy mass: a few large spheres under the 32-sphere cap, then
-        // leaf-scale panels around them. The leaves carry the silhouette;
-        // the spheres carry the volume.
-        let leaf = |index: usize| {
-            let shade = 0.88 + 0.05 * (index % 5) as f32;
-            section(
-                [
-                    seed.foliage[0] * shade,
-                    seed.foliage[1] * shade,
-                    seed.foliage[2] * shade,
-                ],
-                0.92,
-                0.0,
-                MaterialForm {
-                    kind: MaterialForm::WEAVE,
-                    depth: 0.45,
-                    scale: 6.0,
-                    anisotropy: 0.0,
-                },
-            )
-        };
-        for index in 0..8 {
-            let z = 1.5 + index as f32 * 2.3;
-            let x = x0 - 2.4;
-            let y = 3.7 + 0.18 * (index % 3) as f32;
+            let x = x0 - 2.1 - 0.2 * (index % 2) as f32;
+            tree(&mut sections, [x, 0.0, z], 2.45, 0.14, seed.foliage, index);
             sections.sphere(Sphere {
-                center: [x, y, z],
-                radius: 1.15 + 0.10 * (index % 3) as f32,
+                center: [x - 0.2, 3.55, z + 0.25],
+                radius: 0.95,
                 material: PhysicalMaterial {
                     albedo: seed.foliage,
                     roughness: 0.92,
@@ -724,46 +789,34 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
                 },
                 surface: None,
             });
-            for slot in 0..20 {
-                let at = index * 20 + slot;
-                let ox = ((at * 7) % 13) as f32 / 13.0 - 0.5;
-                let oy = ((at * 5) % 9) as f32 / 9.0 - 0.5;
-                let oz = ((at * 3) % 11) as f32 / 11.0 - 0.5;
-                let sx = 0.30 + 0.14 * (at % 3) as f32;
-                let sz = 0.34 + 0.16 * (at % 4) as f32;
-                let left = x + ox * 2.6;
-                let low = y + oy * 1.8;
-                let near = z + oz * 2.4;
-                sections.panel(panel(
-                    [left, low, near],
-                    [left + sx, low + 0.03, near + sz],
-                    leaf(at),
-                ));
-            }
         }
-        // Leaf band across the path, above the walker.
-        for index in 0..60 {
+        // A small leaf band over the path: the photograph's overhang.
+        for index in 0..40 {
             let x = x0 + 0.2 + ((index * 7) % 23) as f32 / 23.0 * (w - 0.4);
-            let z = ((index * 11) % 47) as f32 / 47.0 * (l - 2.0) + 0.5;
-            let y = 4.10 + ((index * 3) % 5) as f32 * 0.10;
+            let z = ((index * 11) % 47) as f32 / 47.0 * (l - 1.0) + 0.2;
+            let y = 4.10 + ((index * 3) % 5) as f32 * 0.09;
             let sx = 0.34 + 0.12 * (index % 3) as f32;
             let sz = 0.38 + 0.14 * (index % 4) as f32;
-            sections.panel(panel([x, y, z], [x + sx, y + 0.03, z + sz], leaf(index + 7)));
-        }
-        // Overhead clusters across the path: the top band is leaves.
-        for index in 0..6 {
-            let x = x0 + 0.40 + (index as f32 / 5.0) * (w - 0.80);
-            let z = 0.6 + index as f32 * 3.0;
-            sections.sphere(Sphere {
-                center: [x, 4.35, z],
-                radius: 1.00 + 0.10 * (index % 3) as f32,
-                material: PhysicalMaterial {
-                    albedo: seed.foliage,
-                    roughness: 0.92,
-                    ..Default::default()
-                },
-                surface: None,
-            });
+            let warm = 0.92 + 0.04 * (index % 4) as f32;
+            sections.panel(panel(
+                [x, y, z],
+                [x + sx, y + 0.025, z + sz],
+                section(
+                    [
+                        (seed.foliage[0] * warm).min(1.0),
+                        (seed.foliage[1] * warm).min(1.0),
+                        (seed.foliage[2] * warm).min(1.0),
+                    ],
+                    0.94,
+                    0.0,
+                    MaterialForm {
+                        kind: MaterialForm::WEAVE,
+                        depth: 0.45,
+                        scale: 7.0,
+                        anisotropy: 0.0,
+                    },
+                ),
+            ));
         }
     sections.set_activity(1.0);
 
