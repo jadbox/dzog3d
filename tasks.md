@@ -798,6 +798,11 @@ beat the simpler implementation on a measured metric.
    - face non-flatness: low-frequency bow/tilt per brick, not a normal map;
    - light response: roughness breakup, contact shadows at the base;
    - anti-tiling: world-space brick coordinates with a per-cell hash.
+   **Baseline (2026-11-21):** `--realism` captures front, grazing, close,
+   close-grazing, and corner (plus relief-off controls) into `out/realism/`.
+   Brick close: per-brick high-pass std **0.66 LSB**, mortar step **40.3
+   LSB/px**, bevel contrast **16–26 LSB**, relief on/off **10.24 mean |Δ|**.
+   The first target is per-brick albedo/roughness scatter from the support key.
    **Gate:** current/candidate A/B at identical poses; an objective
    edge/contrast/noise metric plus human review; p95 ≤15.6 ms; zero texture
    assets; no material-name branch. Findings in `docs/brainstorming/` and

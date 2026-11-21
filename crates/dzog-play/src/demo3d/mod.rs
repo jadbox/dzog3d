@@ -39,7 +39,7 @@ Usage: demo3d [FLAG]...
 No flag opens the windowed demo.
 
 Visual:  --film, --outdoor, --horizon, --look [--performance] [--native],
-         --charts, --display, --taa, --material, --wear, --cannon-brick, --living, --legible
+         --charts, --display, --taa, --material, --wear, --realism, --cannon-brick, --living, --legible
 Physics: --wood, --cloth [--heavy], --banner, --cannon, --wall, --breach,
          --wind, --gust, --water-close, --waterfall
 Field:   --fixture [--cut] [--fixture-reset], --emitters, --moment,
@@ -336,6 +336,15 @@ pub fn main() -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("demo3d sequence: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
+    if args.iter().any(|arg| arg == "--realism") {
+        return match run_realism() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d realism: {error}");
                 ExitCode::from(1)
             }
         };
@@ -2188,6 +2197,63 @@ fn run_stress(shots: usize, heavy: bool) -> Result<(), String> {
 
 /// A reading-distance cannonball close-up: the cloth hole, its shards and the
 /// wall rim, at the camera's resolution. This is the artifact inspection view.
+/// V2.8 realism screenshot QA: fixed poses of the synthetic brick wall at
+/// front, grazing, close, and the wall/floor corner, with relief-off controls
+/// on the two diagnostic faces. The images are the evidence; this probe makes
+/// no product change.
+fn run_realism() -> Result<(), String> {
+    let (device, queue) = headless_device()?;
+    let (width, height) = (1280u32, 720u32);
+    let mut scene = Scene::new()?;
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    let poses: [(&str, [f32; 3], [f32; 3]); 5] = [
+        ("brick_front", [-6.0, 1.6, 15.5], [-6.0, 1.8, 19.96]),
+        ("brick_grazing", [-7.6, 1.55, 18.4], [-1.0, 1.7, 19.96]),
+        ("brick_close", [-6.0, 1.45, 19.45], [-6.0, 1.5, 19.96]),
+        (
+            "brick_close_grazing",
+            [-6.5, 1.4, 19.55],
+            [-5.2, 1.45, 19.96],
+        ),
+        ("corner", [-6.0, 1.1, 17.8], [-7.9, 0.35, 19.7]),
+    ];
+    for (name, position, target) in poses {
+        scene.camera.position = position;
+        scene.aim(target);
+        let (room, frame) = scene.prepare_room()?;
+        renderer.update_with_frame(&queue, &room, &frame.field)?;
+        for _ in 0..8 {
+            render_image(&device, &queue, &mut renderer, &room, width, height)?;
+        }
+        let rgba = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+        let path = format!("out/realism/{name}.png");
+        image::save_buffer(&path, &rgba, width, height, image::ColorType::Rgba8)
+            .map_err(|error| format!("png {path}: {error}"))?;
+        println!("demo3d realism: {name} png {path}");
+        if name == "brick_front" || name == "brick_close" {
+            let mut flat = room.clone();
+            flat.options.surface_relief = false;
+            renderer.update_with_frame(&queue, &flat, &frame.field)?;
+            for _ in 0..4 {
+                render_image(&device, &queue, &mut renderer, &flat, width, height)?;
+            }
+            let rgba = render_image(&device, &queue, &mut renderer, &flat, width, height)?;
+            let path = format!("out/realism/{name}_no_relief.png");
+            image::save_buffer(&path, &rgba, width, height, image::ColorType::Rgba8)
+                .map_err(|error| format!("png {path}: {error}"))?;
+            println!("demo3d realism: {name}_no_relief png {path}");
+        }
+    }
+    Ok(())
+}
+
 /// V8 wear as a residual projection: a heat/soot patch and a wet path on the
 /// one support, plus the wall/floor baseboard trim. The floor and wall are the
 /// same field; only the appearance law changes.

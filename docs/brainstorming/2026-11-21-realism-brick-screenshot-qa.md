@@ -18,6 +18,23 @@ not a design session; the candidate relations are the next A/B experiments.*
 - `q2_demo1.png`: the observed Q2 frame carries its own material variation; the
   synthetic demo3d brick is the weaker surface.
 
+## Measured baseline (`brick_close`, 1280×720)
+
+- **Per-brick albedo:** nine brick-interior patches, after a 30 px high-pass
+  that removes the room's lighting, have a mean residual std of **0.66 LSB**
+  (range -1.32..+0.89). The faces are effectively one albedo.
+- **Mortar:** the joint at y=318 falls 122 -> 55 LSB with a **40.3 LSB/px**
+  step; it is a hard dark band, not a shaded cavity.
+- **Bevel:** the top-bevel highlight is 16–26 LSB over the face, but the three
+  sampled bricks differ only by the light, not by roughness; the bevel is the
+  only depth cue and it is identical everywhere.
+- **Relief contribution:** relief on vs off is **10.24 mean |Δ| LSB** (max
+  45.4, 664,312 px > 4). Without it the wall is flat coloured rectangles; with
+  it, a uniform stamped bevel.
+- **Row-profile autocorrelation** peaks are weak (0.185 at 211 px) because the
+  point-light falloff dominates the 1D profile; the periodicity is visible in
+  the pattern, but this metric is not a clean tiling score yet.
+
 ## Why the brick still reads as CAD
 
 1. **No per-brick identity.** Size, row phase, colour, and roughness are
