@@ -395,12 +395,15 @@ parity is **0 px by construction**; the refined mask's 1087 px is unused. The
 16-source per-pixel loop and exact ray remain the implementation; retiring
 them into the one element is F6/V2.5.
 
-**Portal state is the field.** `portal_visible` reads each crossing's open
-fraction from the one support's `gi_aperture_tex`; the portal uniform carries
-only the plane and bounds geometry, not a duplicated openness branch. The
-field is the one state for portals. The volumetric `optics_tex`, the
-`scatter_support` mask, and the 2D `caustic_chart` remain separate for the
-next F6 steps.
+**Portal and medium map (measured).** `optics_tex` is the volumetric optical
+medium; `scatter_support`/`optics_support` are projections of the one support
+section; `caustic_chart` is a separate 2D caustic atlas; `portal_visible` uses
+the exact plane/bounds crossing. Reading the portal state from the GI aperture
+adds a load per crossing and regressed the fixture p95 **7.15 → 10.97**;
+projecting the GI grid into the fine scatter/optics supports is coarser and
+regressed them further (fixture **10.94**, emitters **14.30**). Both
+experiments are reverted. The next design caches one open fraction per portal
+per frame and keeps the section projection for the fine fields.
 
 **One source buffer, two resolves.** The per-pixel key loop is bounded at 16
 sources; every further source in the one light buffer is read only by

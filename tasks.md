@@ -427,14 +427,22 @@ beat the simpler implementation on a measured metric.
    (2× **2.050**); tests **286 + 178 + 9**.
    **F5 — hierarchy:** resident `build_mip` mips and coarse plane sets.
    **F6 — V2.1 optics/scatter/portal unification** before V2.5.
-   **F6 portal state (landed, first unification):** `portal_visible` now reads
-   each crossing's open fraction from the one support's `gi_aperture_tex`; the
-   portals uniform carries only the plane/bounds geometry, no duplicated
-   `openness` branch. `--support` and `--partition` pass; fixture 0/0, bot 0,
-   thin-wall gate, corner 0, breakout **8.80**, emitters **8.95 ms** (2×
-   **1.830**), tests **286 + 178 + 9**. `optics_tex` (volumetric
-   transmittance), `scatter_support` (scatter mask), and `caustic_chart` (2D
-   caustic atlas) remain separate — the next F6 steps.
+   **F6 map + measured negatives:** `optics_tex` is the volumetric optical
+   medium sampled by `optical_transmittance`; `scatter_support`/`optics_support`
+   are projections of the one support section
+   (`frame.support_section.project_to`), not a separate state; `caustic_chart`
+   is a separate 2D atlas sampled in `shade`; `portal_visible` uses the exact
+   portal plane/bounds crossing. Two candidate unifications were measured and
+   **reverted**: (1) reading the portal state from `gi_aperture_tex` adds a
+   texture load per light crossing; fixture p95 drifted **7.15 → 10.97/11.73**
+   (gate 3.00) and emitters **8.95 → 11.75**; (2) projecting the GI support
+   grid into the scatter/optics supports (to carry the F4 panel distinctions)
+   is coarser than the section and raised the fixture to **10.94** and emitters
+   to **14.30**. Reverted to the `3d316ea` baseline: fixture **8.32**, emitters
+   **10.35**, parity 0. The next F6 design is performance-safe: one open
+   fraction per portal per frame (or a cached aperture plane) and the
+   optical/scatter medium merge, with the section projection kept for the fine
+   fields.
    **Gate:** dense/sparse/chart moment parity (receiver Δ >0.5 LSB, floor ≤1),
    field-only 2× = 2.000, 200-source 1080p gate green, one cascade (no second
    transport), qa-fast and tests. **Order:** F1/F2, F3/F4, F5, F6, then V2.5.
