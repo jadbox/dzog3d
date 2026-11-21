@@ -390,7 +390,19 @@ checkpoints in `out/`.
    floor **47.8** (45.2), red 74.1, ceiling 61.8, total **0.2435**; gain 2.4 →
    24.0/52.9/63.6, total **0.2511**. It matches two hf rows by magnitude but
    costs 0.6–1.4% total and does not reach red/ceiling. Gain stays **1.0**.
-   **Current rows:** walkway **0.2379**, hf **16.5 / 72.6 / 42.4 / 69.0** at
+   **Red cage measurement + sharp reference (landed 2026-11-21).** At the
+   fixed seed the target bars measure **5 px** pitch, **|dx| 76.8**, p5
+   **0.078**; the fitted cage is **6 px** pitch, **|dx| 39.8**, p5 **0.143**.
+   The pitch matches; contrast and screen extent are the gap. The reference
+   Oracle now disables FXAA (the photograph is sharp); the interactive walk
+   keeps it. Fixed pose: total **0.2379→0.2367**, red+cage **72.6→93.3**,
+   floor **42.4→51.1** (target 45.2), ceiling **69.0→74.3**, gray
+   **16.5→17.6**, center band **77.4→105.8**. Bright cage bars beat dark bars
+   under sharp rendering (red 93.3 vs 88.9, total 0.2367 vs 0.2371). A left
+   camera shift raises red (cx 0.12 → 79.4, cx 0.20 → 78.3) but regresses
+   total to 0.2629 / 0.2516; rejected. A sharp refit lands **0.2388** / red
+   95.6; the fixed seed keeps **0.2367**.
+   **Current rows:** walkway **0.2367**, hf **17.6 / 93.3 / 51.1 / 74.3** at
    the relief refit pose; product **15.32 ms** at 0.75; full internal
    **22.60 ms**. The ceiling remains open: target **111.3**, the 0.164 m fold
    gains 9.2 but the page projection merges 0.082 m. GEN-H remains blocked on

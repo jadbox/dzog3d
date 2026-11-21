@@ -190,7 +190,11 @@ impl Oracle {
         width: u32,
         height: u32,
     ) -> Result<Vec<u8>, String> {
-        let (scene, frame) = observe_scene(authored, 4.0, 64, GI_DIMS)?;
+        // The reference is a photograph: measure the frame without a post-AA
+        // pass. The interactive walk keeps its own FXAA.
+        let mut reference = authored.clone();
+        reference.options.fxaa = false;
+        let (scene, frame) = observe_scene(&reference, 4.0, 64, GI_DIMS)?;
         if std::env::var("RHEO_GENERATOR_TRACE").is_ok() {
             eprintln!(
                 "generator scene: {} authored panels, {} observed tris, {} materials",

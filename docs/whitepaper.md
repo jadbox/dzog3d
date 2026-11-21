@@ -503,7 +503,11 @@ sections. At the observed 0.164 m pitch the roof also carries real dark
 folds, 0.014 m wide, because that is the finest geometry the 4 m support pages
 resolve; at 0.082 m the folds merge. Only a `Sheen` proposal creates them, so
 a smooth ceiling is never given invented ribs. The fine form is a material
-relation; the folds are real silhouette sections. **Relief is one support-wide gain.** `terrain_near_albedo.w`
+relation; the folds are real silhouette sections. **The reference is measured
+without FXAA.** A photograph is sharp, and a post-AA pass removes the edges the
+fit is judging; the reference Oracle therefore renders the authored scene
+straight, while the interactive walk keeps its own FXAA. The two are different
+observers of the same support, not different scenes. **Relief is one support-wide gain.** `terrain_near_albedo.w`
 is that gain; it must be written even when no terrain layer exists, otherwise
 every `MaterialForm` is invisible. It is a material relation, not a terrain
 child. No shader layout changed.
