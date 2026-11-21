@@ -481,7 +481,14 @@ at the base; **`CONCRETE`** evaluates aggregate, broad mottle, stains, sparse
 pits, and a wandering hairline crack. Their frequency is metres, so the shader
 uses a world-space height gradient rather than the UV tangent basis. The
 generator binds them to the container steel and floor; the surface remains
-editable geometry and light, not a baked texture.
+editable geometry and light, not a baked texture. **Oriented surface evidence
+(GEN-C2).** `rheo-algebra::oriented` turns one masked image region into a
+Clifford-valued structure tensor: scalar gradient energy, a trace-free bivector
+whose angle is the gradient orientation, coherence as the bivector/scalar ratio,
+and a projected-autocorrelation pitch. The generator binds the right wall's
+measured pitch to `MaterialForm.scale` and `CorridorSeed::surface_pitch`; the
+value is observed, not a fit parameter. A low-coherence mask returns no pitch,
+so a smooth wall is not given invented corrugation. No shader layout changed.
 The micro-form probe also renders a floor grout/mortar close-up, the intact
 cloth, and a heavy-section tear: the opened weave is the shell's damage state,
 not a decal. The original V1–V9 list is recovered: V1 relief, V2

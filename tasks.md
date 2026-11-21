@@ -49,22 +49,27 @@ checkpoints in `out/`.
    **Status (2026-11-21): demo gate met.** Command:
    `target/fast/rheo-generator-demo --target
    /home/jdunlap/Pictures/PXL_20261121_134809284.jpg --passes 2`.
-   Initial total **0.2852** -> fitted **0.2492** (**+12.63%**, 17 accepted
-   moves); rgb **0.1944 -> 0.1640**, edge **0.1155 -> 0.1062**, chroma
-   **0.0335 -> 0.0363**. Self-consistency (hidden reference):
-   **0.1710 -> 0.1358** (**+20.60%**, 6 moves) in `out/generator_self/`.
-   Crate tests **7/7**. Images/metrics in `out/generator/`; checkpoint
-   **`out/356_rheo_generator_surfaces.mp4`**; walk still
+   Initial total **0.2859** -> fitted **0.2489** (**+12.93%**, 15 accepted
+   moves); rgb **0.1960 -> 0.1669**, edge **0.1140 -> 0.1015**, chroma
+   **0.0336 -> 0.0364**. Self-consistency (hidden reference):
+   **0.1738 -> 0.1371** (**+21.10%**, 6 moves) in `out/generator_self/`.
+   Second image (Pexels industrial corridor 34719130, local test copy):
+   **0.3775 -> 0.3254** (**+13.82%**, 21 moves), wall coherence 0.188 so the
+   probe declines a pitch. Crate tests **7/7**. Images/metrics in
+   `out/generator/`, `out/generator_self/`, `out/generator_second/`;
+   checkpoint **`out/356_rheo_generator_surfaces.mp4`** and the C2
+   `out/358_rheo_generator_oriented.mp4`; walk still
    `out/357_rheo_generator_walk.png`.
    **Surface pass (2026-11-21):** `MaterialForm::{CORRUGATED, CONCRETE}` are
    world-space height/tone forms (trapezoidal ribs, paint wear, seams, rust,
    aggregate, stains, pits, hairline cracks); the generator binds them to
    steel, enamel, floor, road, and the grate. The red wall now carries a dense
    security cage, and the entrance carries a tactile band and drain. Bloom and
-   mirror metal stay off. Surface hf (target/fitted): gray steel 19.1/14.3,
-   red+cage 126.3/63.5, concrete 45.2/34.3, ceiling 111.3/35.0. The dense-rib
-   pass trades a little total (0.2474 -> 0.2492) for visible cage/ceiling
-   detail; the surface proxy improves.
+   mirror metal stay off. Surface hf (target/fitted) with C2's measured
+   **0.536 m** pitch: gray steel 19.1/11.1, red+cage 126.3/62.1, concrete
+   45.2/32.8, ceiling 111.3/32.4. The earlier hand-set 0.18 m pitch scored
+   higher hf (14.3/63.5/34.3/35.0) but was the wrong visual scale; C2 trades
+   hf proxy for measured pitch. This is an open quality gap, not a gate win.
    **Walk:** `./demo-gen1.sh [--fit]` fits if needed, writes
    `out/generator/fitted_seed.txt` (complete seed), and opens
    `rheo-generator-walk` on the one complex; WASD/mouse/R/Esc. The walker
@@ -77,12 +82,22 @@ checkpoints in `out/`.
    **Note:** [`docs/brainstorming/2026-11-21-generator-clifford-realism.md`](./docs/brainstorming/2026-11-21-generator-clifford-realism.md).
    **Goal:** replace the generator's remaining hand-set surface numbers with
    measured Clifford relations, without adding a second object system.
-   **C2 (first):** an oriented structure tensor / Clifford Fourier probe in
-   `rheo-algebra` returns scalar energy, bivector orientation, coherence, and
-   peak pitch for each surface mask; bind them to `MaterialForm.scale` and the
-   generator's corrugation pitch. **Gate:** surface hf/orientation error
-   improves on two photographs; fewer hand-set form constants; no shader-layout
-   change.
+   **C2 (first) — landed 2026-11-21.** `rheo-algebra::oriented` returns
+   scalar energy, the trace-free bivector, coherence, and projected pitch per
+   mask. The walkway's right wall measures **bivector [0.943, 0.056]**,
+   coherence **0.944**, gradient **0.029**, pitch **60 px / 0.536 m**; the
+   generator binds it to `surface_pitch` and every container
+   `MaterialForm.scale`, replacing the hand-set 0.18/0.17/0.15 values. It is
+   **not** in `FIT_PARAMS`: observed pitch is pinned. On the synthetic reference
+   the wall probe returns 34 px / 0.304 m, coherence 0.850, and the
+   self-consistency fit improves **0.1738 → 0.1371** (**+21.10%**). On the
+   second real image the wall is not coherently corrugated (coherence **0.188**,
+   pitch declined), so the prior is used; the fit still improves **0.3775 →
+   0.3254** (**+13.82%**). Gate: orientation/pitch are measured and the
+   hand-set constants are removed; **surface hf does not improve** at the true
+   broad pitch (gray 11.1 vs 19.1, red 62.1 vs 126.3, floor 32.8 vs 45.2,
+   ceiling 32.4 vs 111.3). C1 / detail is next; do not call C2 a full surface
+   win.
    **C1 (second):** PGA line meets recover camera yaw/pitch/fov from the
    corridor's vanishing geometry; the fixed 70° and independent camera descent
    shrink. **Gate:** synthetic fov recovered within **2°**; structural edge
@@ -136,6 +151,7 @@ the flat-edge gate (MAE **1.718** vs FXAA **1.419**) and ties real micro-form
 edges (**1.802** / **1.802**). `taa` stays off; `--taa` is the falsifier.
 Revisit only with a 4× reference.
 
-**Order:** GEN-C2 spectral form → GEN-C1 vanishing camera → V2.8 wood/chips →
-test cap → GEN-C3 plane stack → V2.7 watch. The GEN demo gate is complete;
+**Order:** GEN-C1 vanishing camera → V2.8 wood/chips → test cap → GEN-C3
+plane stack → V2.7 watch. GEN-C2 is landed; the first-photo fit and surface
+proxy are recorded in the GEN status. The GEN demo gate is complete;
 surface/Clifford depth is now the active generator track.

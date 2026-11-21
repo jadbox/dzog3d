@@ -75,6 +75,34 @@ fn main() -> Result<(), String> {
     let target = Target::from_rgba(&target_rgba, WIDTH, HEIGHT);
 
     let mut initial = CorridorSeed::neutral();
+    let probes = rheo_generator::image::surface_probes(&target_rgba, WIDTH, HEIGHT, initial.height);
+    let mut probe_report = String::new();
+    for probe in &probes {
+        let line = format!(
+            "surface {}: energy {:.5} bivector [{:.3}, {:.3}] gradient {:.3} ridge {:.3} coherence {:.3} pitch {:.1}px / {:.3}m\n",
+            probe.name,
+            probe.stats.energy,
+            probe.stats.bivector[0],
+            probe.stats.bivector[1],
+            probe.stats.gradient_angle,
+            probe.stats.ridge_angle,
+            probe.stats.coherence,
+            probe.stats.pitch_px,
+            probe.pitch_m
+        );
+        print!("{line}");
+        probe_report.push_str(&line);
+    }
+    if let Some(wall) = probes.iter().find(|probe| probe.name == "right wall")
+        && wall.stats.coherence > 0.10
+        && (0.05..=0.70).contains(&wall.pitch_m)
+    {
+        initial.surface_pitch = wall.pitch_m.clamp(0.06, 0.70);
+        println!(
+            "generator surface proposal: corrugation pitch {:.3} m from {:.1} px",
+            initial.surface_pitch, wall.stats.pitch_px
+        );
+    }
     let mut proposal = String::new();
     if let Some((start, length, color)) = rheo_generator::image::red_segment(&target, &initial) {
         initial.sign_start = start;
@@ -125,8 +153,10 @@ fn main() -> Result<(), String> {
     let mut report = String::new();
     report.push_str(
         "provenance structure=Observed(vanishing geometry) \
-appearance=Observed(region proposal) style+light=Inferred(fit)\n",
+appearance=Observed(region proposal) surface=Observed(oriented probe) \
+style+light=Inferred(fit)\n",
     );
+    report.push_str(&probe_report);
     report.push_str(&proposal);
     if let Some(reference) = reference {
         report.push_str(&format!("reference_seed {}\n", describe(&reference)));

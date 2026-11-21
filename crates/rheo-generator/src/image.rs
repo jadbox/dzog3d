@@ -5,6 +5,7 @@
 //! requirement.
 
 use image::imageops::FilterType;
+use rheo_algebra::oriented::{OrientedStats, oriented_stats};
 
 pub const GRID_W: u32 = 96;
 pub const GRID_H: u32 = 54;
@@ -90,6 +91,76 @@ impl Target {
             total: rgb + 0.7 * edge + 0.3 * chroma,
         }
     }
+}
+
+/// One surface's oriented evidence, with the local image calibration.
+#[derive(Clone, Copy, Debug)]
+pub struct SurfaceProbe {
+    pub name: &'static str,
+    pub stats: OrientedStats,
+    pub pixels_per_metre: f32,
+    pub pitch_m: f32,
+}
+
+/// Probe the photograph's wall/floor/ceiling masks. The structure tensor is
+/// Clifford-valued (scalar energy plus a bivector orientation); the pitch is a
+/// projected autocorrelation in pixels, then calibrated by the visible surface
+/// height. This is a proposal, not a fitted parameter.
+pub fn surface_probes(rgba: &[u8], width: u32, height: u32, room_height: f32) -> Vec<SurfaceProbe> {
+    let width = width as usize;
+    let height = height as usize;
+    if rgba.len() != width * height * 4 || width < 8 || height < 8 {
+        return Vec::new();
+    }
+    let mut gray = Vec::with_capacity(width * height);
+    for pixel in rgba.chunks_exact(4) {
+        gray.push(
+            (0.2126 * pixel[0] as f32 + 0.7152 * pixel[1] as f32 + 0.0722 * pixel[2] as f32)
+                / 255.0,
+        );
+    }
+    let regions = [
+        ("right wall", 0.64f32, 0.28f32, 0.97f32, 0.82f32),
+        ("left wall", 0.00f32, 0.30f32, 0.30f32, 0.85f32),
+        ("floor", 0.12f32, 0.62f32, 0.70f32, 0.94f32),
+        ("ceiling", 0.12f32, 0.02f32, 0.85f32, 0.24f32),
+    ];
+    let mut probes = Vec::new();
+    for (name, x0, y0, x1, y1) in regions {
+        let px0 = (x0 * width as f32) as usize;
+        let px1 = (x1 * width as f32).min(width as f32) as usize;
+        let py0 = (y0 * height as f32) as usize;
+        let py1 = (y1 * height as f32).min(height as f32) as usize;
+        if px1 <= px0 + 2 || py1 <= py0 + 2 {
+            continue;
+        }
+        let mut mask = vec![false; width * height];
+        for y in py0..py1 {
+            for x in px0..px1 {
+                mask[y * width + x] = true;
+            }
+        }
+        let Some(stats) = oriented_stats(&gray, width, height, &mask) else {
+            continue;
+        };
+        // The wall mask's vertical pixel span is the visible room height; the
+        // ceiling/floor use the same local scale as a first-order calibration.
+        let pixels_per_metre = (py1 - py0) as f32 / room_height.max(0.5);
+        // Only the vertical wall masks have a defensible world scale here;
+        // floor/ceiling report pitch in pixels and leave metres at zero.
+        let pitch_m = if name.ends_with("wall") && stats.pitch_px > 0.0 {
+            stats.pitch_px / pixels_per_metre
+        } else {
+            0.0
+        };
+        probes.push(SurfaceProbe {
+            name,
+            stats,
+            pixels_per_metre,
+            pitch_m,
+        });
+    }
+    probes
 }
 
 /// The red sign proposal: find saturated-red pixels on the right of the

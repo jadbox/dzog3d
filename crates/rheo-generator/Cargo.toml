@@ -8,6 +8,7 @@ authors.workspace = true
 description = "Image-constrained procedural world generator for the Dzog renderer"
 
 [dependencies]
+rheo-algebra = { path = "../rheo-algebra" }
 rheo-dzog = { path = "../rheo-dzog" }
 rheo-dzog-render = { path = "../rheo-dzog-render" }
 image = { workspace = true, features = ["jpeg"] }

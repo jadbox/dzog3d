@@ -13,6 +13,9 @@ pub struct CorridorSeed {
     pub rib_pitch: f32,
     /// How far the ribs hang below the ceiling.
     pub rib_depth: f32,
+    /// World-space pitch of the sheet-metal corrugation. Proposed by the
+    /// oriented image probe; the fit may refine it.
+    pub surface_pitch: f32,
     /// Spacing of the left window bays.
     pub bay_pitch: f32,
     /// Clear opening width of one window bay.
@@ -52,6 +55,7 @@ impl CorridorSeed {
             height: 2.6,
             rib_pitch: 0.55,
             rib_depth: 0.12,
+            surface_pitch: 0.18,
             bay_pitch: 3.0,
             bay_width: 1.9,
             sign_red: [0.32, 0.30, 0.30],
@@ -79,6 +83,7 @@ impl CorridorSeed {
             height: 2.6,
             rib_pitch: 0.55,
             rib_depth: 0.12,
+            surface_pitch: 0.18,
             bay_pitch: 2.6,
             bay_width: 1.9,
             sign_red: [0.55, 0.035, 0.04],
@@ -100,6 +105,7 @@ impl CorridorSeed {
         match param {
             Param::RibPitch => self.rib_pitch,
             Param::RibDepth => self.rib_depth,
+            Param::SurfacePitch => self.surface_pitch,
             Param::BayPitch => self.bay_pitch,
             Param::BayWidth => self.bay_width,
             Param::SignR => self.sign_red[0],
@@ -124,6 +130,7 @@ impl CorridorSeed {
         match param {
             Param::RibPitch => self.rib_pitch = value,
             Param::RibDepth => self.rib_depth = value,
+            Param::SurfacePitch => self.surface_pitch = value,
             Param::BayPitch => self.bay_pitch = value,
             Param::BayWidth => self.bay_width = value,
             Param::SignR => self.sign_red[0] = value,
@@ -203,6 +210,7 @@ impl Default for CorridorSeed {
 pub enum Param {
     RibPitch,
     RibDepth,
+    SurfacePitch,
     BayPitch,
     BayWidth,
     SignR,
@@ -244,9 +252,10 @@ pub const FIT_PARAMS: [Param; 13] = [
 
 /// Every seed quantity, including the observed segment that the fit does not
 /// touch. `encode`/`from_encoded` use this order.
-pub const ALL_PARAMS: [Param; 18] = [
+pub const ALL_PARAMS: [Param; 19] = [
     Param::RibPitch,
     Param::RibDepth,
+    Param::SurfacePitch,
     Param::BayPitch,
     Param::BayWidth,
     Param::SignR,
@@ -270,6 +279,7 @@ impl Param {
         Some(match name {
             "rib_pitch" => Param::RibPitch,
             "rib_depth" => Param::RibDepth,
+            "surface_pitch" => Param::SurfacePitch,
             "bay_pitch" => Param::BayPitch,
             "bay_width" => Param::BayWidth,
             "sign_r" => Param::SignR,
@@ -294,6 +304,7 @@ impl Param {
         match self {
             Param::RibPitch => "rib_pitch",
             Param::RibDepth => "rib_depth",
+            Param::SurfacePitch => "surface_pitch",
             Param::BayPitch => "bay_pitch",
             Param::BayWidth => "bay_width",
             Param::SignR => "sign_r",
@@ -317,6 +328,7 @@ impl Param {
         match self {
             Param::RibPitch => 0.55,
             Param::RibDepth => 0.01,
+            Param::SurfacePitch => 0.06,
             Param::BayPitch => 1.8,
             Param::BayWidth => 0.8,
             Param::SignR => 0.0,
@@ -340,6 +352,7 @@ impl Param {
         match self {
             Param::RibPitch => 2.2,
             Param::RibDepth => 0.24,
+            Param::SurfacePitch => 0.70,
             Param::BayPitch => 4.8,
             Param::BayWidth => 3.0,
             Param::SignR => 0.8,
@@ -364,6 +377,7 @@ impl Param {
         match self {
             Param::RibPitch => 0.25,
             Param::RibDepth => 0.04,
+            Param::SurfacePitch => 0.04,
             Param::BayPitch => 0.4,
             Param::BayWidth => 0.3,
             Param::SignR => 0.12,

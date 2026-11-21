@@ -5580,6 +5580,7 @@ dependencies = [
  "image",
  "libc",
  "pollster",
+ "rheo-algebra",
  "rheo-dzog",
  "rheo-dzog-render",
  "wgpu",

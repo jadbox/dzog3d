@@ -102,6 +102,13 @@ cut its faces, and authored panels bind material sections over it. Bloom and
 mirror metal are evidence-gated too; the reference walkway is matte and has no
 halation, so the generator leaves both off until an image asks for them.
 
+Surface pitch is proposed before the fit. An oriented structure tensor returns
+one Clifford object per surface mask: scalar gradient energy, a trace-free
+bivector whose angle is the gradient orientation, coherence as the
+bivector/scalar ratio, and a projected-autocorrelation pitch. The right wall's
+measured pitch becomes `CorridorSeed::surface_pitch`; the fit does not rotate
+that observed value, and the material form uses it for every container skin.
+
 The scoring function is deliberately simple and inspectable:
 
 ```text
@@ -130,7 +137,8 @@ The reference image decomposes into a short graph:
 | bright stripes on the floor | `Sky` sun + ribs/mullions | sun azimuth, elevation, intensity |
 | window bays on the left | `Wall::Windows` | bay pitch, opening width, mullion depth |
 | outdoor houses/street | `Sky` + outdoor ground/houses | horizon, ground albedo |
-| gray corrugated container near the camera | `Wall::Panel` + `CORRUGATED` | steel albedo, rib pitch, rust accent |
+| gray corrugated container near the camera | `Wall::Panel` + `CORRUGATED` | steel albedo, measured surface pitch, rust accent |
+| oriented surface evidence | `rheo-algebra::oriented` | scalar energy, bivector orientation, coherence, pitch |
 | red enamel segment behind it | `Wall::Sign` + `Wall::Cage` | proposed enamel colour, bar pitch, rails |
 | troweled concrete floor | `Floor::Slabs` + `CONCRETE` | aggregate, mottle, stains, hairline cracks |
 | tactile threshold and drain | `Floor::Threshold` | band width, bump pitch, grate pitch |
@@ -164,10 +172,11 @@ the search proposes, the human composes.
 rheo-generator
   src/seed.rs      corridor seed and parameter ranges
   src/corridor.rs  section projection -> rheo-dzog-render RoomScene
-  src/image.rs     target image, metrics (rgb/edge/chroma)
+  src/image.rs     target image, metrics, oriented surface probes
   src/fit.rs       coarse-to-fine coordinate descent
   src/render.rs    headless Dzog oracle
-  src/bin/demo.rs  image -> fit -> target/initial/fitted checkpoints
+  src/bin/demo.rs  image -> probe -> fit -> checkpoints
+  src/bin/walk.rs  one observed complex + free camera
 ```
 
 The demo accepts `--target <image>` and `--out <dir>`; without a target it

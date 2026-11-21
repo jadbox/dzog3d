@@ -2885,6 +2885,11 @@ fn corrugated_surface(material: SynthMaterial, p: vec3<f32>, n: vec3<f32>) -> ve
         (0.06 + 0.28 * grime + 0.08 * seam) * wear,
     );
     color = mix(color, color * 1.22 + vec3<f32>(0.02), scuff * wear * 0.20);
+    // Paint/aggregate micro-texture rides on the measured broad pitch. The
+    // form's scale sets the corrugation; these octaves set the surface grain.
+    let fine = value_noise2(vec2<f32>(q * 13.0, p.y * 3.1)) - 0.5;
+    let micro = value_noise2(vec2<f32>(q * 31.0, p.y * 9.0)) - 0.5;
+    color = color * (1.0 + 0.08 * fine + 0.04 * micro);
     return color;
 }
 
@@ -2893,12 +2898,13 @@ fn corrugated_surface(material: SynthMaterial, p: vec3<f32>, n: vec3<f32>) -> ve
 fn concrete_surface(material: SynthMaterial, p: vec3<f32>) -> vec3<f32> {
     let mottle = value_noise2(p.xz * 2.6) - 0.5;
     let fine = value_noise2(p.xz * 33.0) - 0.5;
+    let micro = value_noise2(p.xz * 80.0) - 0.5;
     let stain = smoothstep(0.55, 0.82, value_noise2(p.xz * 0.85 + vec2<f32>(3.1, 7.7)));
     let pit = step(0.94, hash21(floor(p.xz * 42.0)));
     let warp = 0.10 * (value_noise2(p.xz * 1.1) - 0.5);
     let line = abs(fract(p.z * 0.37 + warp) - 0.5);
     let crack = 1.0 - smoothstep(0.0, 0.012, line);
-    var color = material.base.rgb * (1.0 + 0.14 * mottle + 0.08 * fine);
+    var color = material.base.rgb * (1.0 + 0.14 * mottle + 0.08 * fine + 0.04 * micro);
     color = mix(color, material.accent.rgb, stain * 0.32);
     color = color * (1.0 - 0.18 * pit);
     color = color * (1.0 - 0.28 * crack);

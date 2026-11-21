@@ -92,8 +92,8 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
             [0.20, 0.115, 0.075],
         )
     };
-    let dark_metal = || steel([0.18, 0.18, 0.195], 0.62, 0.22, 0.18, 0.55);
-    let rib_metal = || steel([0.26, 0.26, 0.27], 0.58, 0.18, 0.17, 0.45);
+    let dark_metal = || steel([0.18, 0.18, 0.195], 0.62, 0.22, seed.surface_pitch, 0.55);
+    let rib_metal = || steel([0.26, 0.26, 0.27], 0.58, 0.18, seed.surface_pitch, 0.45);
     let enamel = || {
         let mut color = seed.sign_red;
         for channel in &mut color {
@@ -109,7 +109,7 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
             MaterialForm {
                 kind: MaterialForm::CORRUGATED,
                 depth: 0.50,
-                scale: 0.15,
+                scale: seed.surface_pitch,
                 anisotropy: 0.75,
             },
             [0.13, 0.05, 0.04],
@@ -127,7 +127,7 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
             MaterialForm {
                 kind: MaterialForm::CORRUGATED,
                 depth: 0.45,
-                scale: 0.15,
+                scale: seed.surface_pitch,
                 anisotropy: 0.65,
             },
             [0.11, 0.045, 0.035],
@@ -252,7 +252,7 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
         [x1, h, z1],
         // Observed near-wall blue-gray. The warm sun is compensated here,
         // not by a global tint that would also cool the red enamel.
-        steel([0.33, 0.36, 0.43], 0.66, 0.18, 0.22, 0.70),
+        steel([0.33, 0.36, 0.43], 0.66, 0.18, seed.surface_pitch, 0.70),
     ));
     let sign_start = seed.sign_start.clamp(0.0, (l - 1.0).max(0.0));
     let sign_end = (sign_start + seed.sign_length).min(l);
