@@ -727,6 +727,7 @@ fn scene(
         enabled: true,
         aperture: true,
         apertures: &[],
+        fractional_apertures: &[],
     });
     let (table, stats) = build_gi_brick_table(&support, dims);
     let (bricks, index) = build_gi_brick_index(&table, dims);

@@ -276,6 +276,12 @@ checkpoints in `out/`.
    shader module cost occupancy. Reverted. A dedicated session would need a
    separate half shader module and pipeline, not a branch. The one-support
    fractional aperture remains the aligned path.
+   **Aperture march A/B (rejected 2026-11-21):** a fixed-step support march
+   behind `APERTURE_MARCH` measured **off 23.70 / on 23.48 ms** vs the
+   **22.11 ms** baseline. The extra shader code cost occupancy; the product
+   scene has no fractional sections, so the march buys nothing. Reverted. The
+   scalar fractional aperture and GI record remain; a true support DDA on a
+   fractional fixture is the next renderer step.
    **Per-section activity → aperture (landed 2026-11-21):** a fractional
    section (`0 < activity < 1`) omits its solid panel and stamps
    `RoomOptions.fractional_apertures` with the scalar; `build_gi_support`

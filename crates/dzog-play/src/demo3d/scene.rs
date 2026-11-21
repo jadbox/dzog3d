@@ -778,6 +778,7 @@ impl Scene {
                 enabled: true,
                 aperture: true,
                 apertures: &[],
+                fractional_apertures: &[],
             });
         let wood = wood_shell();
         let ceiling = ceiling_shell();
