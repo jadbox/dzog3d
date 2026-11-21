@@ -557,14 +557,23 @@ production renderer is `out/340`. The page-level removal remains `out/338` as
 the historical coarse form. `ResidualStore` records
 are `Arc<SectionResidual>`: `branch()` shares them until a write, which clones
 only the touched section; the probe keeps the original at **0.8144** while the
-branch writes **0.2500**. Source-art 2D parity is measured with the sibling
-`rheo diagnose`: the promoted Pac-Man bundle against its real source gives
-camera PASS 2/2, world plate **IoU 0.9818 / MAE 1.317**, shifted control
-0.6450 at 8 px, and coherence **0.648** vs floor 7.773/11.0 PASS. The raw
-aligned start frame is **MAE 5.73 / PSNR 20.62** (45389/64512 px changed), so
-raw pixel parity is open; the bot is not a replay. The null render is skipped
-because `rheo-play` is not built; the world/camera/coherence phases are the
-structural gate.
+branch writes **0.2500**. Pac-Man source-art is **out of scope** (2026-11-21,
+user direction). The historical world plate remains evidence — IoU 0.9818 /
+MAE 1.317, shifted control 0.6450, coherence 0.648 PASS — but it is not an
+engine gate, and no replay/raw-frame work continues. The 2D engine gate is the
+deterministic breakout run.
+
+**Realism direction (V2.8): the brick is a field, not a texture.** A brick wall
+reads as real when its distinctions vary lawfully: per-brick identity (size,
+row phase, small rotation, colour/roughness scatter) seeded by the support
+cell; mortar as a real cavity with AO and dust/soot collecting in the recess;
+chipped corners on the plane wedge that break the silhouette at grazing
+incidence; low-frequency face bow/tilt rather than a normal map; roughness
+breakup and contact shadows at the base; world-space brick coordinates with a
+per-cell hash so nothing tiles. These are projections of the one material
+relation and support, not a bitmap, an imported model, or a material-name
+branch. The V2.8 screenshot QA measures current vs candidate at fixed poses
+before any of them lands.
 
 **One source buffer, two resolves.** The per-pixel key loop is bounded at 16
 sources; every further source in the one light buffer is read only by

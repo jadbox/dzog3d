@@ -1,0 +1,80 @@
+# V2.8 first-pass realism QA: the brick wall
+
+*2026-11-21. Screenshot set and manifest: `out/realism/`. This is a diagnosis,
+not a design session; the candidate relations are the next A/B experiments.*
+
+## What the current shots show
+
+- `brick_fixture.png`, `brick_wide.png`, `brick_close.png`: the wall reads as a
+  **regular orange lattice**. Every brick has the same albedo, the same
+  roughness, and the same face plane. The mortar is a thin uniform groove with
+  little cavity shadow and no dust. The silhouette is straight except at the
+  cannon hole; there are no chipped corners or missing edges.
+- `floor_grout.png`: the grout is visible, but the tiles are equally flat and
+  equally clean; no wear path, no edge chips.
+- `cloth_weave.png`, `cloth_tear.png`: the weave reads and the tear is ragged
+  at mesh scale; the sheen is an incidence relation, not a constant.
+- `glass.png`: the sphere transmits and disperses; the rim is clean.
+- `q2_demo1.png`: the observed Q2 frame carries its own material variation; the
+  synthetic demo3d brick is the weaker surface.
+
+## Why the brick still reads as CAD
+
+1. **No per-brick identity.** Size, row phase, colour, and roughness are
+   identical. The eye reads repetition before it reads material.
+2. **Mortar is a line, not a cavity.** There is relief but little contact
+   shadow, no dust accumulation, and no micro-normal in the recess.
+3. **The silhouette is perfect.** A real wall loses corners and edges; the
+   only broken edge here is the cannon hole.
+4. **The face is a plane.** No low-frequency bow, no per-brick tilt, no
+   thickness variation.
+5. **One roughness.** The specular response is uniform, so nothing glints or
+   dulls from brick to brick.
+6. **Nothing ages.** No soot gradient above the floor, no dust on the lower
+   courses, no wear at the baseboard.
+7. **World-space tiling.** The brick lattice repeats on a fixed pitch; a 0.3 m
+   grazing shot will expose it.
+
+## Candidate relations to test (one at a time)
+
+1. **Per-brick identity from the support key.** Seed size, row phase, small
+   in-plane rotation, albedo tint, and roughness from the brick cell's
+   provenance key. One hash, one material form; no texture and no per-material
+   branch.
+2. **Mortar cavity.** Deepen the form, add cavity AO, a micro-normal, and a
+   dust/soot weight that collects in the recess (the residual channels already
+   exist).
+3. **Chipped corners.** A seeded chip field on the plane wedge, visible in the
+   silhouette at grazing incidence. The cannon rim is the control: the tear
+   already produces real fragments.
+4. **Face bow/tilt.** Low-frequency per-brick height and normal variation,
+   evaluated as form, not a normal map.
+5. **Roughness breakup.** Per-brick roughness from the same key, so the
+   specular lobe breaks up instead of reading as one varnish.
+6. **Anti-tiling.** World-space brick coordinates with a per-cell hash; the
+   pattern is lawful but not periodic.
+
+## Measurement
+
+- Fixed poses: front 1 m, grazing 1 m, grazing 0.3 m, wall/floor corner.
+- A/B metrics: per-brick albedo/roughness variance, mortar cavity contrast,
+  silhouette chip count at grazing, specular highlight count, and a tiling
+  score (autocorrelation of the brick pattern at the pitch). Human review of
+  the same crops.
+- Budget: p95 ≤15.6 ms; zero texture assets; no branch on a material name.
+- Falsifier: a relation that changes no measured term beyond noise, or costs
+  budget, is rejected and recorded.
+
+## Order
+
+1. Per-brick identity + roughness (cheapest, largest perceptual gain).
+2. Mortar cavity + dust/soot.
+3. Chipped corners.
+4. Face bow/tilt.
+5. Anti-tiling check at 0.3 m.
+6. Then the same relation set on floor tile, wood, and cloth (one material
+   relation, four forms), and the Q2 observed frame as the regression control.
+
+The first experiment should produce a current/candidate pair at the same pose
+and a delta metric before any of it lands in the product. Checkpoints
+`out/346+`.

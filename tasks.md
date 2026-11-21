@@ -696,7 +696,7 @@ beat the simpler implementation on a measured metric.
    (target ≤14); no texture asset; a wall/floor close-up and a cloth tear read as
    material, not a painted plane.
 
-8. **V2.7 — World proofs: 2D, 3D, multi-observer — world plate PASS; leave/return clean; raw source parity is a capture metric.**
+8. **V2.7 — World proofs: 2D, 3D, multi-observer — engine gates met; Pac-Man source-art out of scope.**
    **V2.7 multi-observer proof (landed):** `--split` sets a `ViewSet` of two
    cameras over one `FieldComplex`; one prepared frame feeds both 960×1080
    renders. Digest **0b27dfeb37cdf089**, active pages **8**, residency **8/8**,
@@ -757,17 +757,12 @@ beat the simpler implementation on a measured metric.
    touched section. Test `cow_branch_shares_until_a_section_is_touched`; probe
    reports shared **1**, original **0.8144**, branch **0.2500**, original
    unchanged. Tests **293+188+10**.
-   **V2.7 source-art 2D parity (landed, PASS):** `scripts/source_parity.sh`
-   runs the sibling `rheo diagnose` on the promoted Pac-Man bundle
-   `out/290_pacman_bot_20s.rheob` against the real source
-   `sources/pacman_level1_cherry.mp4`. Camera PASS 2/2 with 0.00 px drift;
-   world plate product **IoU 0.9818 / MAE 1.317**, shifted control 0.6450 at
-   8 px; coherence product **0.648** p90 1.0 vs floor 7.773/11.0 PASS; start
-   MAE 5.73 (HUD/score differs; the bot is not a replay). The raw aligned
-   start frame is **MAE 5.73 / PSNR 20.62**, 45389/64512 px changed; raw pixel
-   parity is **open**. The null-render phase is skipped because `rheo-play`
-   is not built; the world/camera/coherence phases are the structural gate.
-   Checkpoints `out/339` (world plate) and `out/341` (raw aligned start).
+   **Pac-Man source-art — OUT OF SCOPE (2026-11-21, user direction):** the
+   historical world-plate result is retained as evidence (camera PASS 2/2,
+   world plate **IoU 0.9818 / MAE 1.317**, shifted control 0.6450, coherence
+   0.648 PASS; checkpoints `out/339`, `out/341`), but Pac-Man is not an engine
+   gate. No further raw-frame, replay, or source-parity work. The 2D engine
+   gate is the deterministic breakout run (1/49, two-run 0 px).
    **Requires:** the `EventGroupoid` ledger, `ResidualStore` persistence, and
    `FieldView` multi-observer on the one complex; a 2D observed bundle
    (`rheo-breakout`/Pac-Man/Raptor) and a 3D Q2 BSP with live destruction, fire,
@@ -777,10 +772,36 @@ beat the simpler implementation on a measured metric.
    simulation digest; leave/return persistence exact; MP4 evidence in `out/`;
    p95 inside budget. The multi-observer digest/ledger, the two-run 2D parity,
    the residual persistence, and the Q2 observed/leave-return proof are landed.
-   **Source-art 2D pixel parity is blocked in this repo:** the `.rheob`
-   loader/tooling lives in the sibling `implicatemodel` project; the
-   Pac-Man/Raptor bundles/frames are external. Q2 dynamic destruction and CoW
-   remain open.
+   **Pac-Man/Raptor source-art tracks are out of scope**; their bundles and
+   tooling live in the sibling `implicatemodel` project. Q2 destruction, CoW,
+   and leave/return are landed.
+
+9. **V2.8 — Realism screenshot QA — open.**
+   **Goal:** a reproducible demo3d/Q2 screenshot set and a diagnosis of why
+   the synthetic surfaces still read as CAD, starting with the brick wall. No
+   bitmap textures, no imported models, no per-game branches.
+   **Shots (fixed poses, `out/realism/`):** brick wall front and grazing at
+   1 m and 0.3 m; wall/floor corner with baseboard; floor tile at grazing;
+   wood board; cloth weave and tear; glass sphere/prism; lamp bulb; the Q2
+   observed frame. Each shot records camera, resolution, options, and intent.
+   **Review questions:** what fixes scale (brick size/row phase), what breaks
+   the silhouette (chips, bevels), what carries depth (mortar cavity, contact
+   AO), what breaks albedo uniformity (per-brick colour/roughness scatter),
+   what carries age (soot, dust, wear), and what visibly tiles at 0.3 m.
+   **Brick hypotheses, one material relation rather than a texture:**
+   - per-brick identity from the support/provenance: size, row phase, small
+     rotation, colour and roughness scatter seeded by the cell key;
+   - mortar as a real cavity: form depth + cavity AO + micro-normal, with dust
+     and soot collecting in the recess;
+   - chipped corners/edges: a seeded chip field on the plane wedge, visible in
+     the silhouette at grazing incidence;
+   - face non-flatness: low-frequency bow/tilt per brick, not a normal map;
+   - light response: roughness breakup, contact shadows at the base;
+   - anti-tiling: world-space brick coordinates with a per-cell hash.
+   **Gate:** current/candidate A/B at identical poses; an objective
+   edge/contrast/noise metric plus human review; p95 ≤15.6 ms; zero texture
+   assets; no material-name branch. Findings in `docs/brainstorming/` and
+   `tasks.md`; checkpoints `out/346+`.
 
 ## QA checkpoints — 2026-11-20 (v2 branch)
 
