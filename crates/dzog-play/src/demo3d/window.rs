@@ -144,7 +144,7 @@ impl WindowState {
         }
         eprintln!("demo3d: window open; compiling pipelines (first launch is cold)");
         let scene = Scene::new()?;
-        let renderer = RoomRenderer::new(
+        let renderer = RoomRenderer::new_reference(
             &device,
             &queue,
             format,

@@ -154,7 +154,7 @@ impl WindowState {
         authored.camera.yaw = seed.camera_yaw;
         authored.camera.pitch = 0.0;
         let (scene, frame) = observe_scene(&authored, 4.0, 64, GI_DIMS)?;
-        let mut renderer = RoomRenderer::new(
+        let mut renderer = RoomRenderer::new_reference(
             &device,
             &queue,
             format,
