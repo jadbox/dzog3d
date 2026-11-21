@@ -632,7 +632,7 @@ beat the simpler implementation on a measured metric.
    (target ≤14); no texture asset; a wall/floor close-up and a cloth tear read as
    material, not a painted plane.
 
-8. **V2.7 — World proofs: 2D, 3D, multi-observer — gate met on recorded criteria; Q2 destruction is page-level.**
+8. **V2.7 — World proofs: 2D, 3D, multi-observer — gate met on recorded criteria.**
    **V2.7 multi-observer proof (landed):** `--split` sets a `ViewSet` of two
    cameras over one `FieldComplex`; one prepared frame feeds both 960×1080
    renders. Digest **0b27dfeb37cdf089**, active pages **8**, residency **8/8**,
@@ -659,10 +659,13 @@ beat the simpler implementation on a measured metric.
    residual on the Q2 GI grid; after 240 steps cell [36,7,36] has heat 0.963
    and fuel 0.041. The production room renderer shows 20027 observed triangles,
    259376 surfels, 28 pages and the **4** Q2 water charts; `out/337`.
-   **V2.7 Q2 dynamic destruction (landed):** `Q2_DESTROY=1` removes the
-   nearest observed page from the page traversal (page **[-1,0,0]** at hit
-   **[-128,32,64]**, index 17) and adds **4** debris spheres; combined with
-   the residual fire and water charts, the production renderer is `out/338`.
+   **V2.7 Q2 local destruction (landed):** `Q2_DESTROY=1` removes observed
+   triangles within a 128-unit sphere of the hit (page **[-1,0,0]** at
+   **[-128,32,64]**: **160/1228** removed, **1068** kept), rebuilds the hit
+   page root as one leaf over the kept triangles, and adds **4** debris
+   spheres; combined with the residual fire and the 4 water charts, the
+   production renderer is `out/340`. The earlier page-level removal remains
+   `out/338` as the historical coarse form.
    **V2.7 CoW counterfactual branch (landed):** `ResidualStore` records are
    `Arc<SectionResidual>`; `branch()` shares them, and a write clones only the
    touched section. Test `cow_branch_shares_until_a_section_is_touched`; probe

@@ -495,9 +495,12 @@ frame; `out/336` is the engine Q2 BSP frame and the proof card. The
 production `q2_render` path carries a heat/fuel residual on the Q2 GI grid:
 after 240 steps cell [36,7,36] is heat 0.963 / fuel 0.041, rendered with
 20027 observed triangles, 259376 surfels, 28 pages and 4 Q2 water charts
-(`out/337`). `Q2_DESTROY` removes the nearest observed page from the page
-traversal (page **[-1,0,0]** at hit **[-128,32,64]**, index 17) and adds four
-debris spheres; the production renderer is `out/338`. `ResidualStore` records
+(`out/337`). `Q2_DESTROY` removes observed triangles within a 128-unit sphere of the
+hit (page **[-1,0,0]** at **[-128,32,64]**: 160/1228 removed, 1068 kept),
+rebuilds the hit page root as one leaf over the kept triangles, and adds four
+debris spheres; combined with the residual fire and the 4 water charts, the
+production renderer is `out/340`. The page-level removal remains `out/338` as
+the historical coarse form. `ResidualStore` records
 are `Arc<SectionResidual>`: `branch()` shares them until a write, which clones
 only the touched section; the probe keeps the original at **0.8144** while the
 branch writes **0.2500**. Source-art 2D parity is measured with the sibling

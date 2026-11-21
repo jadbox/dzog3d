@@ -130,16 +130,56 @@ fn main() -> Result<(), String> {
             })
             .map(|(index, _)| index);
         let base = usize::from(observed.base_page);
-        if let Some(position) = nearest {
+        let target_key = adapter.scene.key_at(point);
+        let position = active
+            .iter()
+            .position(|key| *key == target_key)
+            .or(nearest);
+        if let Some(position) = position {
             let page = base + position;
-            if page < observed.page_roots.len() {
-                observed.page_roots.remove(page);
-                observed.page_tri_base.remove(page);
-                observed.page_tri_count.remove(page);
-                observed.page_resident.remove(page);
+            if page < observed.page_roots.len() && page < observed.page_tri_count.len() {
+                let tri_base = observed.page_tri_base[page] as usize;
+                let tri_count = observed.page_tri_count[page] as usize;
+                let root = observed.page_roots[page] as usize;
+                let radius = 128.0f32;
+                let mut kept = 0usize;
+                let mut removed = 0usize;
+                let triangles = std::sync::Arc::make_mut(&mut observed.triangles);
+                for index in 0..tri_count {
+                    let triangle = triangles[tri_base + index];
+                    let center = [
+                        (triangle.p0[0] + triangle.p1[0] + triangle.p2[0]) / 3.0,
+                        (triangle.p0[1] + triangle.p1[1] + triangle.p2[1]) / 3.0,
+                        (triangle.p0[2] + triangle.p1[2] + triangle.p2[2]) / 3.0,
+                    ];
+                    let delta = [
+                        center[0] - point[0],
+                        center[1] - point[1],
+                        center[2] - point[2],
+                    ];
+                    if delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2]
+                        <= radius * radius
+                    {
+                        removed += 1;
+                        continue;
+                    }
+                    triangles[tri_base + kept] = triangle;
+                    kept += 1;
+                }
+                observed.page_tri_count[page] = kept as u32;
+                let nodes = std::sync::Arc::make_mut(&mut observed.nodes);
+                if root < nodes.len() {
+                    // One leaf over the kept page triangles; the shader adds
+                    // page_tri_base to this local first index.
+                    nodes[root].first = 0;
+                    nodes[root].count = kept as u32;
+                    nodes[root].right = 0;
+                }
+                observed.generation = observed.generation.wrapping_add(1);
+                observed.geometry_generation = observed.geometry_generation.wrapping_add(1);
                 let key = active[position];
                 println!(
-                    "q2_destroy: removed page {:?} at hit {:?} (page index {page})",
+                    "q2_destroy: page {:?} local hole at hit {:?}: removed {removed}/{tri_count} triangles, kept {kept}",
                     key, point
                 );
                 let material = PhysicalMaterial {
