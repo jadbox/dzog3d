@@ -447,7 +447,14 @@ checkpoints in `out/`.
    total ≤0.2367. A dark base band (ceiling 73.0) and a bright top lip (67.7)
    are rejected. Fold pitch 0.75/0.85× the calibrated value changes red by
    ±1 at the same total; the calibrated 0.164 m is kept.
-   **Current rows:** walkway **0.2365**, hf **17.6 / 107.1 / 52.3 / 74.7** at
+   **Ceiling specular A/B (landed 2026-11-21).** Galvanised sheet
+   roughness/metallic **0.30/0.85 → 0.25/0.88**: total 0.2365→0.2366, ceiling
+   74.7→**75.2**, center 106.6→107.7, red 107.1→107.3. Stronger specular
+   0.20/0.90 and 0.15/0.95 raise the ceiling to 75.6/76.8 but fail the total
+   gate (0.2368/0.2372). **Page-size test:** 2.5/2.0 m pages with 0.082 m
+   folds give ceiling **65.9** vs 69.1 at 4.0 m; rejected. The 0.164 m folds
+   remain the resolved pitch.
+   **Current rows:** walkway **0.2366**, hf **17.6 / 107.3 / 52.3 / 75.2** at
    the relief refit pose; product **15.32 ms** at 0.75; full internal
    **22.60 ms**. The ceiling remains open: target **111.3**, the 0.164 m fold
    gains 9.2 but the page projection merges 0.082 m.
