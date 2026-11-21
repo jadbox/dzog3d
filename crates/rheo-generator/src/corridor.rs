@@ -293,6 +293,9 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
     // The roof is bright galvanised sheet: metallic and glossy enough to carry
     // the window sheen, unlike the matte wall paint.
     let ceiling_skin = || steel([0.52, 0.51, 0.48], 0.30, 0.85, seed.surface_pitch, 0.30);
+    // The structural ribs are dark steel, not painted panel faces. Only the
+    // lower lip is bright.
+    let ceiling_rib = || section([0.095, 0.095, 0.105], 0.62, 0.20, MaterialForm::default());
     let rib_metal = || steel([0.26, 0.26, 0.27], 0.58, 0.18, seed.surface_pitch, 0.45);
     let enamel = || {
         let mut color = seed.sign_red;
@@ -642,7 +645,7 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
         sections.panel(panel(
             [x0, h - seed.rib_depth, z],
             [x1, h - 0.04, z + rib_width],
-            rib_metal(),
+            ceiling_rib(),
         ));
         // The measured broad rib carries a bright lower lip: a real
         // silhouette edge, not a brighter whole fin.
@@ -657,7 +660,7 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
             let inset = rib_width * (0.16 + 0.21 * step as f32);
             sections.panel(panel(
                 [x0, h - seed.rib_depth - 0.022, z + inset],
-                [x1, h - seed.rib_depth + 0.004, z + inset + 0.020],
+                [x1, h - seed.rib_depth + 0.004, z + inset + 0.008],
                 ceiling_lip(),
             ));
         }
@@ -667,7 +670,7 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
             sections.panel(panel(
                 [x0, h - seed.rib_depth * 0.55, z2],
                 [x1, h - 0.04, z2 + rib_width * 0.55],
-                rib_metal(),
+                ceiling_rib(),
             ));
         }
     }

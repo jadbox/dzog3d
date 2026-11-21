@@ -359,11 +359,19 @@ checkpoints in `out/`.
    **0.2368** (18 moves), no rib-depth clamp. Product p95 **15.32 ms** at 0.75 (gate 15.6); full
    internal **22.60 ms** diagnostic (+0.49). Tests **191 render + 12
    generator**.
-   **Current rows:** walkway **0.2368**, hf **16.5 / 71.4 / 42.4 / 52.9** at
+   **Dark roof ribs, thin bright lip (landed 2026-11-21):** the structural
+   ribs are dark steel (`0.095`) and only a **0.008 m** lower lip is bright;
+   the lamella faces are dark too. At the relief refit seed: total
+   **0.2368→0.2375**, ceiling hf **52.9→59.5**, center band **72.4→76.4**.
+   A fresh neutral refit with the dark ribs lands **0.2391 / ceiling 69.2**;
+   the trade is recorded, the fixed seed keeps the better total.
+   **Current rows:** walkway **0.2375**, hf **16.5 / 72.2 / 42.4 / 59.5** at
    the relief refit pose; product **15.32 ms** at 0.75; full internal
    **22.60 ms**. The ceiling remains open: target **111.3** is fine glossy
-   ribbing, and our broad structural beams still dominate. GEN-H remains
-   blocked on the home photo.
+   ribbing. The horizontal-surface pitch is still uncalibrated (`0.000 m`);
+   the next analysis step is the horizon/depth calibration and per-tile
+   orientation voting under perspective. GEN-H remains blocked on the home
+   photo.
    **Ceiling fine-sheet A/B (rejected):** a 0.08 m corrugation slab gave
    ceiling hf **53.7** vs **54.2** and total **0.2386** vs **0.2388**; no
    gain, reverted.
