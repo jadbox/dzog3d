@@ -5539,7 +5539,10 @@ fn run_living() -> Result<(), String> {
     // Raw RGBA straight into ffmpeg: no per-frame PNG encode between renders,
     // so the GPU runs back-to-back and the timing measures the render, not the
     // encoder or the disk.
-    let output = "out/304_demo3d_living.mp4";
+    // The historical checkpoint keeps its index; a new recording can take the
+    // next one without overwriting it.
+    let output = std::env::var("DEMO3D_MP4")
+        .unwrap_or_else(|_| "out/304_demo3d_living.mp4".to_string());
     let mut encoder = Command::new("ffmpeg")
         .args([
             "-y",
@@ -5572,7 +5575,7 @@ fn run_living() -> Result<(), String> {
             "-b:a",
             "128k",
             "-shortest",
-            output,
+            output.as_str(),
         ])
         .stdin(std::process::Stdio::piped())
         .spawn()

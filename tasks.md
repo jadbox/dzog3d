@@ -460,6 +460,13 @@ beat the simpler implementation on a measured metric.
 
 ## QA checkpoints — 2026-11-20 (v2 branch)
 
+- **living checkpoint (v2.4.5):** 240 frames 1280×720, product p95 **13.40 ms**,
+  burning peak 29, extinguished at **121**, wet ignitions 0, leave/return
+  evicted 181 / reobserved 228, kept **0.87268** vs after **0.87247**,
+  persisted. MP4 `out/323_demo3d_living.mp4` (AV1 Main yuv420p + AAC, 10 s).
+  The output path is now `DEMO3D_MP4` (default `out/304`), so a new checkpoint
+  takes the next index without overwriting history.
+
 - **demo3d:** `--fixture` parity **0 px**, p95 6.50 ms; `--bot` **prov mismatch
   0**; `--living` p95 **12.28 ms**, spread 29, wet block 0 ignitions,
   extinguished at 121, leave/return kept 0.87268 vs field 0.87247.
