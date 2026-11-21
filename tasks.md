@@ -542,6 +542,13 @@ checkpoints in `out/`.
    committed state re-verified at **0.2367 / 19.8-111.0-53.6-78.7**. A
    dedicated micro-form pass (separate small shader) is required for a fast
    shader loop; entry-point splitting is not enough.
+   **Single-pass reference A/B (2026-11-21, rejected).** Skipping the mask and
+   secondary pipelines in the reference produced a **black image** (total
+   **0.4720**, pixel diff 255) and compiled in **2:54**. The primary needs the
+   mask depth/secondary; the reference cannot simply drop the second pass.
+   Reverted; committed state re-verified **0.2367 / 19.8-111.0-53.6-78.7**.
+   The compile loop needs a dedicated micro-form shader/pass, not a pipeline
+   removal.
    **Ceiling fine-sheet A/B (rejected):** a 0.08 m corrugation slab gave
    ceiling hf **53.7** vs **54.2** and total **0.2386** vs **0.2388**; no
    gain, reverted.
