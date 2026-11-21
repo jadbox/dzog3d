@@ -427,22 +427,22 @@ beat the simpler implementation on a measured metric.
    (2× **2.050**); tests **286 + 178 + 9**.
    **F5 — hierarchy:** resident `build_mip` mips and coarse plane sets.
    **F6 — V2.1 optics/scatter/portal unification** before V2.5.
-   **F6 map + measured negatives:** `optics_tex` is the volumetric optical
-   medium sampled by `optical_transmittance`; `scatter_support`/`optics_support`
-   are projections of the one support section
-   (`frame.support_section.project_to`), not a separate state; `caustic_chart`
-   is a separate 2D atlas sampled in `shade`; `portal_visible` uses the exact
-   portal plane/bounds crossing. Two candidate unifications were measured and
-   **reverted**: (1) reading the portal state from `gi_aperture_tex` adds a
-   texture load per light crossing; fixture p95 drifted **7.15 → 10.97/11.73**
-   (gate 3.00) and emitters **8.95 → 11.75**; (2) projecting the GI support
-   grid into the scatter/optics supports (to carry the F4 panel distinctions)
-   is coarser than the section and raised the fixture to **10.94** and emitters
-   to **14.30**. Reverted to the `3d316ea` baseline: fixture **8.32**, emitters
-   **10.35**, parity 0. The next F6 design is performance-safe: one open
-   fraction per portal per frame (or a cached aperture plane) and the
-   optical/scatter medium merge, with the section projection kept for the fine
-   fields.
+   **F6 map + portal state (cached, landed):** `optics_tex` is the volumetric
+   optical medium sampled by `optical_transmittance`;
+   `scatter_support`/`optics_support` are projections of the one support
+   section (`frame.support_section.project_to`), not a separate state;
+   `caustic_chart` is a separate 2D atlas sampled in `shade`. `portal_visible`
+   keeps the exact plane/bounds crossing; the open state is
+   `portal_aperture_fractions`, one fraction per portal from the one support's
+   aperture, cached in the renderer's `portal_state` once per update and packed
+   into the portal uniform. No per-crossing texture load. Unit test
+   `portal_fraction_reads_the_one_aperture` (half-open → 0.5). The earlier
+   per-crossing `gi_aperture_tex` read regressed the fixture 7.15 → 10.97 and
+   emitters 8.95 → 11.75; the GI-grid scatter/optics projection is coarser and
+   regressed them to 10.94 / 14.30. Both remain rejected. QA: fixture
+   8.23/9.69 (stream 98587), emitters 11.09 (2× 1.831), moments
+   0.77/0.83/0.68, bot 0, thin-wall/corner gates, breakout 7.94, tests
+   286+179+9. The optics/scatter medium merge and the caustic chart remain.
    **Gate:** dense/sparse/chart moment parity (receiver Δ >0.5 LSB, floor ≤1),
    field-only 2× = 2.000, 200-source 1080p gate green, one cascade (no second
    transport), qa-fast and tests. **Order:** F1/F2, F3/F4, F5, F6, then V2.5.

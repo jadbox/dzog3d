@@ -1188,6 +1188,88 @@ pub fn mark_panel_distinctions(
     }
 }
 
+fn scene_portals(scene: &RoomScene) -> Vec<Portal> {
+    let mut portals = scene.portals.clone();
+    if portals.is_empty()
+        && let Some((min, max)) = scene.portal
+    {
+        portals.push(Portal {
+            min,
+            max,
+            openness: 1.0,
+            axis: PortalAxis::Z,
+        });
+    }
+    portals
+}
+
+/// Cache one open fraction per portal from the one support's aperture. The
+/// shader keeps the exact plane/bounds crossing and reads this scalar; it does
+/// not sample the aperture per light crossing.
+pub fn portal_aperture_fractions(
+    portals: &[Portal],
+    aperture: &[f32],
+    support: &[u8],
+    room_min: [f32; 3],
+    room_max: [f32; 3],
+    dims: [usize; 3],
+) -> [f32; MAX_PORTALS] {
+    let mut fractions = [0.0f32; MAX_PORTALS];
+    let total = dims[0] * dims[1] * dims[2];
+    if total == 0 || (aperture.len() < total && support.len() < total) {
+        return fractions;
+    }
+    let cell = [
+        (room_max[0] - room_min[0]) / dims[0] as f32,
+        (room_max[1] - room_min[1]) / dims[1] as f32,
+        (room_max[2] - room_min[2]) / dims[2] as f32,
+    ];
+    for (index, portal) in portals.iter().take(MAX_PORTALS).enumerate() {
+        let axis = portal.axis as usize;
+        let ta = (axis + 1) % 3;
+        let tb = (axis + 2) % 3;
+        let plane_cell = ((portal.min[axis] - room_min[axis]) / cell[axis]).floor();
+        if plane_cell < 0.0 || plane_cell >= dims[axis] as f32 {
+            continue;
+        }
+        let mut sum = 0.0f32;
+        let mut count = 0.0f32;
+        for b in 0..dims[tb] {
+            for a in 0..dims[ta] {
+                let p_ta = room_min[ta]
+                    + (a as f32 + 0.5) / dims[ta] as f32 * (room_max[ta] - room_min[ta]);
+                let p_tb = room_min[tb]
+                    + (b as f32 + 0.5) / dims[tb] as f32 * (room_max[tb] - room_min[tb]);
+                if p_ta < portal.min[ta]
+                    || p_ta > portal.max[ta]
+                    || p_tb < portal.min[tb]
+                    || p_tb > portal.max[tb]
+                {
+                    continue;
+                }
+                let mut c = [0usize; 3];
+                c[axis] = plane_cell as usize;
+                c[ta] = a;
+                c[tb] = b;
+                let i = (c[2] * dims[1] + c[1]) * dims[0] + c[0];
+                let value = if i < aperture.len() {
+                    aperture[i]
+                } else if support[i] != 0 {
+                    1.0
+                } else {
+                    0.0
+                };
+                sum += value.clamp(0.0, 1.0);
+                count += 1.0;
+            }
+        }
+        if count > 0.0 {
+            fractions[index] = (sum / count).clamp(0.0, 1.0);
+        }
+    }
+    fractions
+}
+
 pub fn gi_support_counts(cells: &[u8]) -> [usize; 3] {
     let mut counts = [0usize; 3];
     for &value in cells {
@@ -4003,6 +4085,8 @@ pub struct RoomRenderer {
     /// The scene's coarse support before the holon projection. A holon upload
     /// reprojects this base; it never accumulates a second support.
     base_support: Vec<u8>,
+    /// One open fraction per portal, cached from the one support's aperture.
+    portal_state: [f32; MAX_PORTALS],
     base_aperture: Vec<f32>,
     base_room: ([f32; 3], [f32; 3]),
     holon_support_cells: usize,
@@ -7483,6 +7567,7 @@ impl RoomRenderer {
             holons,
             holons_source: None,
             base_support: Vec::new(),
+            portal_state: [0.0; MAX_PORTALS],
             base_aperture: Vec::new(),
             base_room: ([0.0; 3], [0.0; 3]),
             holon_support_cells: 0,
@@ -9097,6 +9182,15 @@ impl RoomRenderer {
             }
         }
         self.gi_support_counts = support_counts;
+        let portals = scene_portals(scene);
+        self.portal_state = portal_aperture_fractions(
+            &portals,
+            &support_aperture,
+            &support_bytes,
+            scene.room_min,
+            scene.room_max,
+            self.gi_dims,
+        );
         let (brick_table, brick_stats) = if let Some(frame) = frame {
             (frame.active.bricks.clone(), frame.brick_stats)
         } else {
@@ -10988,17 +11082,7 @@ impl RoomRenderer {
             &mut bytes[384..400],
             [portal_max[0], portal_max[1], portal_max[2], 0.0],
         );
-        let mut portals: Vec<Portal> = scene.portals.clone();
-        if portals.is_empty()
-            && let Some((min, max)) = scene.portal
-        {
-            portals.push(Portal {
-                min,
-                max,
-                openness: 1.0,
-                axis: PortalAxis::Z,
-            });
-        }
+        let portals = scene_portals(scene);
         let portal_count = if portals.is_empty() && scene.side_room.is_none() {
             0.0
         } else {
@@ -11212,7 +11296,7 @@ impl RoomRenderer {
                     portal.min[0],
                     portal.min[1],
                     portal.min[2],
-                    portal.openness.clamp(0.0, 1.0),
+                    self.portal_state[index],
                 ],
             );
             write_vec4(
@@ -13027,6 +13111,37 @@ mod gi_tests {
         assert_eq!(cells[at(2, 1, 1)], 0);
         assert_eq!(aperture[at(2, 1, 1)], 0.0);
         assert_eq!(cells[at(1, 0, 1)], 1, "the shell floor is not a second layer");
+    }
+
+    #[test]
+    fn portal_fraction_reads_the_one_aperture() {
+        let dims = [4, 4, 4];
+        let mut aperture = vec![0.0f32; 64];
+        for z in 0..4 {
+            for y in 2..4 {
+                aperture[(z * 4 + y) * 4 + 2] = 1.0;
+            }
+        }
+        let support = vec![1u8; 64];
+        let portal = Portal {
+            min: [2.0, 0.0, 0.0],
+            max: [2.0, 4.0, 4.0],
+            openness: 0.5,
+            axis: PortalAxis::X,
+        };
+        let fractions = portal_aperture_fractions(
+            &[portal],
+            &aperture,
+            &support,
+            [0.0; 3],
+            [4.0; 3],
+            dims,
+        );
+        assert!(
+            (fractions[0] - 0.5).abs() < 1.0e-6,
+            "field fraction {:?}",
+            fractions[0]
+        );
     }
 
     #[test]
