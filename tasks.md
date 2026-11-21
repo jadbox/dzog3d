@@ -157,9 +157,12 @@ checkpoints in `out/`.
    prepare 1.81, upload 2.71 ms. **Decision:** the product p95 gate is the
    1920×1080 output path with quality scale 0.75; full-internal resolution is
    a diagnostic, not a gate. Record the caveat where full-res is reported.
-   **Surface hf re-check (generator, unchanged):** gray 13.0/19.1, red+cage
-   61.1/126.3, floor 35.9/45.2, ceiling 36.2/111.3. V2.8 is a demo3d scene
-   change, so it does not close the generator surface gap.
+   **Surface hf re-check (generator):** gray 13.0/19.1, red+cage
+   61.1/126.3, floor 35.9/45.2, ceiling 36.2/111.3. A fine secondary
+   corrugation/aggregate octave was added to the shared world-space forms:
+   fitted hf moves only gray **13.0→13.6**, red **61.1→61.7**, floor
+   **35.9→36.3**, ceiling **36.2→36.2**; fit **0.2446→0.2445**. This is not
+   enough; the gap needs geometry/detail, not another color octave.
 
 4. **Test budget — cold render suite vs the 5-minute gate — MET (2026-11-21).**
    **T1 landed:** `shadow_slot_tests` now uses a shadow-only `ShadowProbe`

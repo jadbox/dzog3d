@@ -2887,9 +2887,10 @@ fn corrugated_surface(material: SynthMaterial, p: vec3<f32>, n: vec3<f32>) -> ve
     color = mix(color, color * 1.22 + vec3<f32>(0.02), scuff * wear * 0.20);
     // Paint/aggregate micro-texture rides on the measured broad pitch. The
     // form's scale sets the corrugation; these octaves set the surface grain.
+    let fine_rib = smoothstep(-0.6, 0.6, sin(q * 4.0 * 6.2831853));
     let fine = value_noise2(vec2<f32>(q * 13.0, p.y * 3.1)) - 0.5;
     let micro = value_noise2(vec2<f32>(q * 31.0, p.y * 9.0)) - 0.5;
-    color = color * (1.0 + 0.08 * fine + 0.04 * micro);
+    color = color * (1.0 + 0.08 * fine_rib + 0.08 * fine + 0.04 * micro);
     return color;
 }
 
@@ -2904,9 +2905,9 @@ fn concrete_surface(material: SynthMaterial, p: vec3<f32>) -> vec3<f32> {
     let warp = 0.10 * (value_noise2(p.xz * 1.1) - 0.5);
     let line = abs(fract(p.z * 0.37 + warp) - 0.5);
     let crack = 1.0 - smoothstep(0.0, 0.012, line);
-    var color = material.base.rgb * (1.0 + 0.14 * mottle + 0.08 * fine + 0.04 * micro);
+    var color = material.base.rgb * (1.0 + 0.14 * mottle + 0.12 * fine + 0.06 * micro);
     color = mix(color, material.accent.rgb, stain * 0.32);
-    color = color * (1.0 - 0.18 * pit);
+    color = color * (1.0 - 0.22 * pit);
     color = color * (1.0 - 0.28 * crack);
     return color;
 }
@@ -3362,7 +3363,10 @@ fn corrugation_height(form: vec4<f32>, p: vec3<f32>, n: vec3<f32>) -> f32 {
     let pitch = max(form.z, 0.02);
     let q = dot(p.xz, corrugation_axis(n)) / pitch;
     let ridge = smoothstep(-0.6, 0.6, sin(q * 6.2831853));
-    return clamp(0.55 + 0.45 * ridge, 0.0, 1.0);
+    // Container sheet carries a fine secondary corrugation inside each
+    // measured broad rib; it is form, not a texture.
+    let fine = smoothstep(-0.6, 0.6, sin(q * 4.0 * 6.2831853));
+    return clamp(0.55 + 0.40 * ridge + 0.10 * fine, 0.0, 1.0);
 }
 
 /// Troweled concrete: broad mottle and fine aggregate, no tile identity.
