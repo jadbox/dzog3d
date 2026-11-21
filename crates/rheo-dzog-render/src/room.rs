@@ -927,6 +927,7 @@ pub struct SupportSpec<'a> {
     pub enabled: bool,
     pub aperture: bool,
     pub apertures: &'a [([f32; 3], [f32; 3])],
+    pub fractional_apertures: &'a [([f32; 3], [f32; 3], f32)],
 }
 
 pub fn build_gi_support(spec: SupportSpec<'_>) -> (Vec<u8>, [usize; 3], Vec<f32>) {
@@ -941,6 +942,7 @@ pub fn build_gi_support(spec: SupportSpec<'_>) -> (Vec<u8>, [usize; 3], Vec<f32>
         enabled,
         aperture: portal_aperture,
         apertures,
+        fractional_apertures,
     } = spec;
 
     let legacy_sectors;
@@ -1090,6 +1092,28 @@ pub fn build_gi_support(spec: SupportSpec<'_>) -> (Vec<u8>, [usize; 3], Vec<f32>
                         let index = (z * dims[1] + y) * dims[0] + x;
                         cells[index] = 2;
                         aperture[index] = fraction.clamp(0.0, 1.0);
+                    }
+                }
+            }
+        }
+    }
+    for (min, max, fraction) in fractional_apertures {
+        let fraction = fraction.clamp(0.0, 1.0);
+        for z in 0..dims[2] {
+            for y in 0..dims[1] {
+                for x in 0..dims[0] {
+                    let p = [
+                        room_min[0]
+                            + (x as f32 + 0.5) / dims[0] as f32 * (room_max[0] - room_min[0]),
+                        room_min[1]
+                            + (y as f32 + 0.5) / dims[1] as f32 * (room_max[1] - room_min[1]),
+                        room_min[2]
+                            + (z as f32 + 0.5) / dims[2] as f32 * (room_max[2] - room_min[2]),
+                    ];
+                    if (0..3).all(|axis| p[axis] >= min[axis] && p[axis] <= max[axis]) {
+                        let index = (z * dims[1] + y) * dims[0] + x;
+                        cells[index] = 2;
+                        aperture[index] = fraction;
                     }
                 }
             }
@@ -1436,6 +1460,9 @@ pub struct RoomOptions {
     /// support; this is its cell-resolution projection for the GI probes. It
     /// is not a sector portal and does not change the observed room.
     pub apertures: Vec<([f32; 3], [f32; 3])>,
+    /// Fractional support apertures: bounds and the scalar transmission the
+    /// direct shadows and GI both read.
+    pub fractional_apertures: Vec<([f32; 3], [f32; 3], f32)>,
     /// Per-pixel direct key lights. Sources beyond this bound remain in the
     /// field's direct term only; the resolve is O(1) in the total set.
     pub pixel_lights: u32,
@@ -1502,6 +1529,7 @@ impl Default for RoomOptions {
             chart_bounces: 0,
             chart_gi_page_only: false,
             apertures: Vec::new(),
+            fractional_apertures: Vec::new(),
             pixel_lights: 16,
             key_ray_refine: false,
             gi_moment: false,
@@ -9591,6 +9619,7 @@ impl RoomRenderer {
                 enabled: scene.options.gi_support,
                 aperture: scene.options.gi_aperture,
                 apertures: &scene.options.apertures,
+                fractional_apertures: &scene.options.fractional_apertures,
             });
             (cells, counts, aperture)
         };
@@ -9801,6 +9830,7 @@ impl RoomRenderer {
                     enabled: scene.options.gi_support,
                     aperture: scene.options.gi_aperture,
                     apertures: &scene.options.apertures,
+                    fractional_apertures: &scene.options.fractional_apertures,
                 })
             };
             let (optics_support_bytes, _, _) = if let Some(one) = one_support {
@@ -9818,6 +9848,7 @@ impl RoomRenderer {
                     enabled: scene.options.gi_support,
                     aperture: scene.options.gi_aperture,
                     apertures: &scene.options.apertures,
+                    fractional_apertures: &scene.options.fractional_apertures,
                 })
             };
             queue.write_texture(
@@ -13446,6 +13477,7 @@ mod tests {
             enabled: true,
             aperture: false,
             apertures: &[([0.0, 0.0, 0.24], [0.25, 1.0, 0.26])],
+            fractional_apertures: &[],
         });
         let index = |x: usize, y: usize, z: usize| (z * dims[1] + y) * dims[0] + x;
         assert_eq!(cells[index(0, 0, 0)], 2);
@@ -13812,6 +13844,7 @@ mod gi_tests {
             enabled: true,
             aperture: true,
             apertures: &[],
+                fractional_apertures: &[],
         });
         let (table, stats) = build_gi_brick_table(&support, dims);
         assert_eq!(counts.iter().sum::<usize>(), dims.iter().product::<usize>());
@@ -13840,6 +13873,7 @@ mod gi_tests {
             enabled: true,
             aperture: true,
             apertures: &[],
+                fractional_apertures: &[],
         });
         let (table, _) = build_gi_brick_table(&support, dims);
         let (bricks, index) = build_gi_brick_index(&table, dims);
@@ -13865,6 +13899,7 @@ mod gi_tests {
             enabled: true,
             aperture: true,
             apertures: &[],
+                fractional_apertures: &[],
         });
         let (table, _) = build_gi_brick_table(&support, dims);
         let dense: Vec<u8> = (0..dims.iter().product::<usize>() * 4)
@@ -14018,6 +14053,26 @@ mod gi_tests {
     }
 
     #[test]
+    fn fractional_aperture_stamps_a_half_support_cell() {
+        let dims = [4, 4, 4];
+        let (cells, _, aperture) = build_gi_support(SupportSpec {
+            room_min: [0.0, 0.0, 0.0],
+            room_max: [4.0, 4.0, 4.0],
+            sectors: &[],
+            portals: &[],
+            side_room: None,
+            legacy_portal: None,
+            dims,
+            enabled: true,
+            aperture: true,
+            apertures: &[],
+            fractional_apertures: &[([0.0, 0.0, 0.0], [4.0, 4.0, 4.0], 0.5)],
+        });
+        assert!(cells.contains(&2));
+        assert!(aperture.iter().any(|value| (value - 0.5).abs() < 1.0e-6));
+    }
+
+    #[test]
     fn gi_support_marks_x_y_z_apertures() {
         let dims = [8, 8, 8];
         for axis in [PortalAxis::X, PortalAxis::Y, PortalAxis::Z] {
@@ -14038,6 +14093,7 @@ mod gi_tests {
                 enabled: true,
                 aperture: true,
                 apertures: &[],
+                fractional_apertures: &[],
             });
             assert!(counts[1] > 0, "axis {axis:?} has no aperture cells");
             assert!(support.contains(&2));
@@ -14058,6 +14114,7 @@ mod gi_tests {
             enabled: true,
             aperture: true,
             apertures: &[],
+                fractional_apertures: &[],
         });
         assert_eq!(counts.iter().sum::<usize>(), dims.iter().product::<usize>());
         assert!(counts[0] > 0, "no free cells");
@@ -14077,6 +14134,7 @@ mod gi_tests {
             enabled: false,
             aperture: true,
             apertures: &[],
+                fractional_apertures: &[],
         });
         assert!(free.iter().all(|&value| value == 1));
         assert_eq!(all_free[0], dims.iter().product::<usize>());

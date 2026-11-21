@@ -73,12 +73,32 @@ impl SectionSet {
     }
 
     pub(crate) fn compile(self, mut scene: RoomScene) -> RoomScene {
-        scene.panels = self
-            .panels
-            .into_iter()
-            .filter(|(activity, _)| *activity > 0.0)
-            .map(|(_, panel)| panel)
-            .collect();
+        // A section's activity is its presence. Full sections are solid;
+        // fractions become the same support aperture the GI probes read, with
+        // the section's area scaled by the fraction.
+        let mut panels = Vec::new();
+        let mut apertures = Vec::new();
+        for (activity, panel) in self.panels {
+            if activity >= 0.999 {
+                panels.push(panel);
+            } else if activity > 0.0 {
+                let mut min = panel.min;
+                let mut max = panel.max;
+                let mut axis = 0usize;
+                let mut extent = 0.0f32;
+                for index in 0..3 {
+                    let length = max[index] - min[index];
+                    if length > extent {
+                        extent = length;
+                        axis = index;
+                    }
+                }
+                max[axis] = min[axis] + extent * activity.clamp(0.0, 1.0);
+                apertures.push((min, max, activity.clamp(0.0, 1.0)));
+            }
+        }
+        scene.panels = panels;
+        scene.options.fractional_apertures.extend(apertures);
         scene.capsules = self
             .capsules
             .into_iter()

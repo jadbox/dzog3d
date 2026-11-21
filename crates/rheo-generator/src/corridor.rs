@@ -992,6 +992,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn half_activity_becomes_a_half_aperture_section() {
+        let mut seed = CorridorSeed::reference();
+        seed.roof = 0.5;
+        seed.open_side = 0.0;
+        let scene = build(&seed);
+        assert!(
+            !scene.options.fractional_apertures.is_empty(),
+            "a half-present section must leave a fractional support aperture"
+        );
+        let (_, _, fraction) = scene.options.fractional_apertures[0];
+        assert!((fraction - 0.5).abs() < 1.0e-5);
+    }
+
+    #[test]
     fn fractional_support_fields_reach_the_portals() {
         let mut seed = CorridorSeed::reference();
         seed.roof = 0.5;

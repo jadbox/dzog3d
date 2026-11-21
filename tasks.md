@@ -276,6 +276,18 @@ checkpoints in `out/`.
    shader module cost occupancy. Reverted. A dedicated session would need a
    separate half shader module and pipeline, not a branch. The one-support
    fractional aperture remains the aligned path.
+   **Per-section activity → aperture (landed 2026-11-21):** a fractional
+   section (`0 < activity < 1`) omits its solid panel and stamps
+   `RoomOptions.fractional_apertures` with the scalar; `build_gi_support`
+   writes it into the one GI aperture texture. Tests:
+   `fractional_aperture_stamps_a_half_support_cell`, the existing half-cell
+   area test, and `half_activity_becomes_a_half_aperture_section`.
+   **191 render + 12 generator tests pass.** Shell-attached sections now read
+   the fraction in direct shadows (`aperture_fraction_at` at the blocker) and
+   GI. A free-standing pure aperture still needs the support DDA for direct
+   rays. The product scene is 0/1: walkway **bit-identical 0.2388**, hf
+   **13.6/69.6/36.3/54.2**, product p95 **15.39** at 0.75, full internal
+   **22.11** diagnostic.
    **Fractional aperture (landed 2026-11-21):** `FieldSupport::set_aperture_fraction`
    stores `Occupancy::Aperture(f32)`; `aperture_fraction_at` is the one record
    read by direct shadows and GI, so a 0.5 cell transmits 0.5 in both. The

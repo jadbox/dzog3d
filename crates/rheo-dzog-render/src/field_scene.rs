@@ -965,6 +965,7 @@ impl FieldScene {
             enabled: room.options.gi_support,
             aperture: room.options.gi_aperture,
             apertures: &room.options.apertures,
+            fractional_apertures: &room.options.fractional_apertures,
         });
         crate::room::mark_panel_distinctions(
             &mut support,
