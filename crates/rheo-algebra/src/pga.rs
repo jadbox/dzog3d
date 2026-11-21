@@ -595,3 +595,121 @@ fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
 fn scale(a: [f32; 3], s: f32) -> [f32; 3] {
     [a[0] * s, a[1] * s, a[2] * s]
 }
+
+/// A homogeneous image point `(x, y, w)`. `w = 0` is a direction at infinity.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Point2 {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+}
+
+impl Point2 {
+    pub fn new(x: f32, y: f32) -> Self {
+        Self { x, y, w: 1.0 }
+    }
+
+    pub fn from_homogeneous(x: f32, y: f32, w: f32) -> Self {
+        Self { x, y, w }
+    }
+
+    pub fn euclidean(&self) -> Option<[f32; 2]> {
+        if self.w.abs() <= 1.0e-6 {
+            None
+        } else {
+            Some([self.x / self.w, self.y / self.w])
+        }
+    }
+}
+
+/// A projective image line `a x + b y + c = 0`. The normal is `(a, b)`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Line2 {
+    pub a: f32,
+    pub b: f32,
+    pub c: f32,
+}
+
+impl Line2 {
+    pub fn new(a: f32, b: f32, c: f32) -> Self {
+        Self { a, b, c }
+    }
+
+    /// The join of two points (their homogeneous cross product).
+    pub fn through(first: Point2, second: Point2) -> Option<Self> {
+        let a = first.y * second.w - first.w * second.y;
+        let b = first.w * second.x - first.x * second.w;
+        let c = first.x * second.y - first.y * second.x;
+        if a.abs() + b.abs() <= 1.0e-8 {
+            return None;
+        }
+        Some(Self { a, b, c })
+    }
+
+    /// The meet of two lines. Parallel lines meet at a point with `w = 0`.
+    pub fn meet(&self, other: &Self) -> Option<Point2> {
+        let x = self.b * other.c - self.c * other.b;
+        let y = self.c * other.a - self.a * other.c;
+        let w = self.a * other.b - self.b * other.a;
+        if x.abs() + y.abs() + w.abs() <= 1.0e-8 {
+            return None;
+        }
+        Some(Point2 { x, y, w })
+    }
+
+    pub fn normal_angle(&self) -> f32 {
+        self.b.atan2(self.a)
+    }
+
+    /// Signed distance from a finite point to the line, normalized.
+    pub fn distance_to(&self, point: Point2) -> Option<f32> {
+        let [x, y] = point.euclidean()?;
+        let norm = (self.a * self.a + self.b * self.b).sqrt();
+        if norm <= 1.0e-8 {
+            return None;
+        }
+        Some((self.a * x + self.b * y + self.c) / norm)
+    }
+
+    pub fn normalized(&self) -> Option<Self> {
+        let norm = (self.a * self.a + self.b * self.b).sqrt();
+        if norm <= 1.0e-8 {
+            return None;
+        }
+        Some(Self {
+            a: self.a / norm,
+            b: self.b / norm,
+            c: self.c / norm,
+        })
+    }
+}
+
+#[cfg(test)]
+mod projective_2d_tests {
+    use super::*;
+
+    #[test]
+    fn lines_meet_at_known_point() {
+        let horizontal = Line2::new(0.0, 1.0, -2.0); // y = 2
+        let vertical = Line2::new(1.0, 0.0, -1.0); // x = 1
+        let point = horizontal.meet(&vertical).expect("meet");
+        let [x, y] = point.euclidean().expect("finite");
+        assert!((x - 1.0).abs() < 1.0e-6);
+        assert!((y - 2.0).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn parallel_lines_meet_at_infinity() {
+        let a = Line2::new(0.0, 1.0, -1.0);
+        let b = Line2::new(0.0, 1.0, -3.0);
+        let point = a.meet(&b).expect("direction");
+        assert!(point.euclidean().is_none());
+    }
+
+    #[test]
+    fn join_through_two_points() {
+        let line = Line2::through(Point2::new(0.0, 0.0), Point2::new(2.0, 2.0)).expect("join");
+        let d = line.distance_to(Point2::new(1.0, 1.0)).expect("distance");
+        assert!(d.abs() < 1.0e-6);
+    }
+}

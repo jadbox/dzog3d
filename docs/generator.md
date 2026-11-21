@@ -83,7 +83,11 @@ The renderer is the oracle. The fit is coarse-to-fine:
 1. **Structure.** Measure the room extent and observer offset from the frame's
    vanishing geometry. Structure is evidence, not a free parameter: the fit
    changes style and light inside the measured room, and moves the observer
-   laterally within it (`camera_x`) to match the near-wall weight.
+   laterally within it (`camera_x`) to match the near-wall weight. A projective
+   line-meet camera recovers yaw/pitch from the corridor z vanishing point;
+   fov requires a finite orthogonal (transverse) family. A one-point walkway
+   leaves fov underdetermined, so it keeps a 70° prior rather than inventing a
+   measurement.
 2. **Repetition.** Fit rib/slab/window pitches by autocorrelation along the
    image's projective axes.
 3. **Appearance proposal.** Project saturated region pixels onto their wall
@@ -139,6 +143,7 @@ The reference image decomposes into a short graph:
 | outdoor houses/street | `Sky` + outdoor ground/houses | horizon, ground albedo |
 | gray corrugated container near the camera | `Wall::Panel` + `CORRUGATED` | steel albedo, measured surface pitch, rust accent |
 | oriented surface evidence | `rheo-algebra::oriented` | scalar energy, bivector orientation, coherence, pitch |
+| camera pose | `rheo-algebra::{Line2, Point2}` + Hough/VP | z VP, orthogonal pair, one-point fov prior |
 | red enamel segment behind it | `Wall::Sign` + `Wall::Cage` | proposed enamel colour, bar pitch, rails |
 | troweled concrete floor | `Floor::Slabs` + `CONCRETE` | aggregate, mottle, stains, hairline cracks |
 | tactile threshold and drain | `Floor::Threshold` | band width, bump pitch, grate pitch |
@@ -173,6 +178,7 @@ rheo-generator
   src/seed.rs      corridor seed and parameter ranges
   src/corridor.rs  section projection -> rheo-dzog-render RoomScene
   src/image.rs     target image, metrics, oriented surface probes
+  src/camera.rs    Hough lines, projective meets, camera proposal
   src/fit.rs       coarse-to-fine coordinate descent
   src/render.rs    headless Dzog oracle
   src/bin/demo.rs  image -> probe -> fit -> checkpoints

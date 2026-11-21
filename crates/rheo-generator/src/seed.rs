@@ -38,6 +38,8 @@ pub struct CorridorSeed {
     /// view relation, not a second room.
     pub camera_x: f32,
     pub camera_yaw: f32,
+    pub camera_pitch: f32,
+    pub camera_fov: f32,
     pub exposure: f32,
     pub lamps: u32,
 }
@@ -69,6 +71,8 @@ impl CorridorSeed {
             camera_height: 1.35,
             camera_x: 0.30,
             camera_yaw: 0.0,
+            camera_pitch: 0.015,
+            camera_fov: 70.0,
             exposure: 0.90,
             lamps: 2,
         }
@@ -96,6 +100,8 @@ impl CorridorSeed {
             camera_height: 1.45,
             camera_x: 0.26,
             camera_yaw: -0.02,
+            camera_pitch: 0.015,
+            camera_fov: 70.0,
             exposure: 0.95,
             lamps: 3,
         }
@@ -120,6 +126,8 @@ impl CorridorSeed {
             Param::CameraHeight => self.camera_height,
             Param::CameraX => self.camera_x,
             Param::CameraYaw => self.camera_yaw,
+            Param::CameraPitch => self.camera_pitch,
+            Param::CameraFov => self.camera_fov,
             Param::Exposure => self.exposure,
             Param::Lamps => self.lamps as f32,
         }
@@ -153,6 +161,8 @@ impl CorridorSeed {
             Param::CameraHeight => self.camera_height = value,
             Param::CameraX => self.camera_x = value,
             Param::CameraYaw => self.camera_yaw = value,
+            Param::CameraPitch => self.camera_pitch = value,
+            Param::CameraFov => self.camera_fov = value,
             Param::Exposure => self.exposure = value,
             Param::Lamps => self.lamps = value.round() as u32,
         }
@@ -225,6 +235,8 @@ pub enum Param {
     CameraHeight,
     CameraX,
     CameraYaw,
+    CameraPitch,
+    CameraFov,
     Exposure,
     Lamps,
 }
@@ -234,7 +246,7 @@ pub enum Param {
 /// Appearance is proposed from the image (the enamel colour); the fit tunes
 /// structure, view, and light. Keeping colour out of the descent stops a
 /// misaligned region from collapsing a saturated proposal to gray.
-pub const FIT_PARAMS: [Param; 13] = [
+pub const FIT_PARAMS: [Param; 14] = [
     Param::RibPitch,
     Param::RibDepth,
     Param::BayPitch,
@@ -246,13 +258,14 @@ pub const FIT_PARAMS: [Param; 13] = [
     Param::CameraHeight,
     Param::CameraX,
     Param::CameraYaw,
+    Param::CameraPitch,
     Param::Exposure,
     Param::Lamps,
 ];
 
 /// Every seed quantity, including the observed segment that the fit does not
 /// touch. `encode`/`from_encoded` use this order.
-pub const ALL_PARAMS: [Param; 19] = [
+pub const ALL_PARAMS: [Param; 21] = [
     Param::RibPitch,
     Param::RibDepth,
     Param::SurfacePitch,
@@ -270,6 +283,8 @@ pub const ALL_PARAMS: [Param; 19] = [
     Param::CameraHeight,
     Param::CameraX,
     Param::CameraYaw,
+    Param::CameraPitch,
+    Param::CameraFov,
     Param::Exposure,
     Param::Lamps,
 ];
@@ -294,6 +309,8 @@ impl Param {
             "camera_height" => Param::CameraHeight,
             "camera_x" => Param::CameraX,
             "camera_yaw" => Param::CameraYaw,
+            "camera_pitch" => Param::CameraPitch,
+            "camera_fov" => Param::CameraFov,
             "exposure" => Param::Exposure,
             "lamps" => Param::Lamps,
             _ => return None,
@@ -319,6 +336,8 @@ impl Param {
             Param::CameraHeight => "camera_height",
             Param::CameraX => "camera_x",
             Param::CameraYaw => "camera_yaw",
+            Param::CameraPitch => "camera_pitch",
+            Param::CameraFov => "camera_fov",
             Param::Exposure => "exposure",
             Param::Lamps => "lamps",
         }
@@ -343,6 +362,8 @@ impl Param {
             Param::CameraHeight => 0.9,
             Param::CameraX => -0.8,
             Param::CameraYaw => -0.3,
+            Param::CameraPitch => -0.6,
+            Param::CameraFov => 40.0,
             Param::Exposure => 0.55,
             Param::Lamps => 0.0,
         }
@@ -367,6 +388,8 @@ impl Param {
             Param::CameraHeight => 2.1,
             Param::CameraX => 1.05,
             Param::CameraYaw => 0.3,
+            Param::CameraPitch => 0.6,
+            Param::CameraFov => 110.0,
             Param::Exposure => 1.25,
             Param::Lamps => 5.0,
         }
@@ -392,6 +415,8 @@ impl Param {
             Param::CameraHeight => 0.12,
             Param::CameraX => 0.08,
             Param::CameraYaw => 0.04,
+            Param::CameraPitch => 0.04,
+            Param::CameraFov => 2.0,
             Param::Exposure => 0.08,
             Param::Lamps => 1.0,
         }

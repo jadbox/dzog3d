@@ -117,6 +117,35 @@ fn main() -> Result<(), String> {
         );
         print!("generator {proposal}");
     }
+    let mut camera_report = String::new();
+    if let Some(camera) = rheo_generator::camera::estimate_camera(&target_rgba, WIDTH, HEIGHT) {
+        // A one-point corridor does not determine fov; do not overwrite the
+        // photometric camera with an ambiguous line solve. Apply only when a
+        // finite orthogonal family was actually observed.
+        if camera.fov_observed {
+            initial.camera_yaw = camera.yaw.clamp(-0.3, 0.3);
+            initial.camera_pitch = camera.pitch.clamp(-0.6, 0.6);
+            initial.camera_fov = camera.fov_deg.clamp(40.0, 110.0);
+        }
+        camera_report = format!(
+            "camera proposal: yaw {:.3} pitch {:.3} fov {:.2}{} z_vp [{:.1}, {:.1}] x_vp [{:.1}, {:.1}] support {} lines {}\n",
+            camera.yaw,
+            camera.pitch,
+            camera.fov_deg,
+            if camera.fov_observed {
+                ""
+            } else {
+                " (prior; one-point)"
+            },
+            camera.z_vp[0],
+            camera.z_vp[1],
+            camera.x_vp[0],
+            camera.x_vp[1],
+            camera.support,
+            camera.lines
+        );
+        print!("generator {camera_report}");
+    }
     let initial_pixels = oracle.render(&initial, WIDTH, HEIGHT)?;
     save_rgba(out.join("initial.png"), &initial_pixels)?;
     let initial_score = target.score(&initial_pixels, WIDTH, HEIGHT);
@@ -157,6 +186,7 @@ appearance=Observed(region proposal) surface=Observed(oriented probe) \
 style+light=Inferred(fit)\n",
     );
     report.push_str(&probe_report);
+    report.push_str(&camera_report);
     report.push_str(&proposal);
     if let Some(reference) = reference {
         report.push_str(&format!("reference_seed {}\n", describe(&reference)));

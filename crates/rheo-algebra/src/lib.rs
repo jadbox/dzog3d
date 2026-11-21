@@ -37,7 +37,7 @@ pub use hodge::{ChainComplex, betti_numbers};
 pub use idempotent::Idempotent;
 pub use material::{MaterialSection, fresnel_dielectric, water_section};
 pub use oriented::{OrientedStats, oriented_stats};
-pub use pga::{Line3, Pga3, Ray3};
+pub use pga::{Line2, Line3, Pga3, Point2, Ray3};
 pub use sparse::CsrMatrix;
 pub use spectral::{DenseOperator, LinearOperator};
 

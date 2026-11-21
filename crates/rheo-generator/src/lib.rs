@@ -4,6 +4,7 @@
 //! procedural seed whose Dzog projection matches it. Read
 //! `docs/generator.md` for the design.
 
+pub mod camera;
 pub mod corridor;
 pub mod fit;
 pub mod image;

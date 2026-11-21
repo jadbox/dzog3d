@@ -476,8 +476,8 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
         camera: RoomCamera {
             position: [seed.camera_x, seed.camera_height, 0.2],
             yaw: seed.camera_yaw,
-            pitch: 0.015,
-            fov_deg: 70.0,
+            pitch: seed.camera_pitch,
+            fov_deg: seed.camera_fov,
         },
         room_min: [x0, 0.0, z0],
         room_max: [x1, h, z1],

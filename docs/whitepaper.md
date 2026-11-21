@@ -489,6 +489,15 @@ and a projected-autocorrelation pitch. The generator binds the right wall's
 measured pitch to `MaterialForm.scale` and `CorridorSeed::surface_pitch`; the
 value is observed, not a fit parameter. A low-coherence mask returns no pitch,
 so a smooth wall is not given invented corrugation. No shader layout changed.
+**Projective camera evidence (GEN-C1).** `rheo_algebra::pga::{Line2, Point2}`
+provides homogeneous joins and meets. A Hough transform yields long image
+lines; pair meets become vanishing points. The corridor z VP and an orthogonal
+finite family give `f² = -(vz-c)·(vx-c)`, then yaw/pitch from the z VP. A
+synthetic two-pencil case at 100° fov recovers within 2°; the rendered walkway
+recovers yaw/pitch within 0.03 rad. The photograph is one-point, so fov is
+underdetermined: the proposal is printed with a 70° prior and declined, and the
+photometric fit keeps the camera. The second image is also one-point. This is
+the mathematically honest limit, not a recovered fov.
 The micro-form probe also renders a floor grout/mortar close-up, the intact
 cloth, and a heavy-section tear: the opened weave is the shell's damage state,
 not a decal. The original V1–V9 list is recovered: V1 relief, V2

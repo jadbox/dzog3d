@@ -49,16 +49,15 @@ checkpoints in `out/`.
    **Status (2026-11-21): demo gate met.** Command:
    `target/fast/rheo-generator-demo --target
    /home/jdunlap/Pictures/PXL_20261121_134809284.jpg --passes 2`.
-   Initial total **0.2859** -> fitted **0.2489** (**+12.93%**, 15 accepted
-   moves); rgb **0.1960 -> 0.1669**, edge **0.1140 -> 0.1015**, chroma
-   **0.0336 -> 0.0364**. Self-consistency (hidden reference):
+   Initial total **0.2859** -> fitted **0.2449** (**+14.31%**, 16 accepted
+   moves); rgb **0.1960 -> 0.1629**, edge **0.1140 -> 0.1012**, chroma
+   **0.0336 -> 0.0374**. Self-consistency (hidden reference):
    **0.1738 -> 0.1371** (**+21.10%**, 6 moves) in `out/generator_self/`.
    Second image (Pexels industrial corridor 34719130, local test copy):
-   **0.3775 -> 0.3254** (**+13.82%**, 21 moves), wall coherence 0.188 so the
-   probe declines a pitch. Crate tests **7/7**. Images/metrics in
+   **0.3775 -> 0.3261** (**+13.62%**, 22 moves), wall coherence 0.188 so the
+   probe declines a pitch. Crate tests **9/9**. Images/metrics in
    `out/generator/`, `out/generator_self/`, `out/generator_second/`;
-   checkpoint **`out/356_rheo_generator_surfaces.mp4`** and the C2
-   `out/358_rheo_generator_oriented.mp4`; walk still
+   checkpoints **`out/356`**, **`out/358`**, **`out/359`**; walk still
    `out/357_rheo_generator_walk.png`.
    **Surface pass (2026-11-21):** `MaterialForm::{CORRUGATED, CONCRETE}` are
    world-space height/tone forms (trapezoidal ribs, paint wear, seams, rust,
@@ -66,8 +65,8 @@ checkpoints in `out/`.
    steel, enamel, floor, road, and the grate. The red wall now carries a dense
    security cage, and the entrance carries a tactile band and drain. Bloom and
    mirror metal stay off. Surface hf (target/fitted) with C2's measured
-   **0.536 m** pitch: gray steel 19.1/11.1, red+cage 126.3/62.1, concrete
-   45.2/32.8, ceiling 111.3/32.4. The earlier hand-set 0.18 m pitch scored
+   **0.536 m** pitch: gray steel 19.1/11.8, red+cage 126.3/61.2, concrete
+   45.2/35.7, ceiling 111.3/36.0. The earlier hand-set 0.18 m pitch scored
    higher hf (14.3/63.5/34.3/35.0) but was the wrong visual scale; C2 trades
    hf proxy for measured pitch. This is an open quality gap, not a gate win.
    **Walk:** `./demo-gen1.sh [--fit]` fits if needed, writes
@@ -97,13 +96,20 @@ checkpoints in `out/`.
    pitch declined), so the prior is used; the fit still improves **0.3775 →
    0.3254** (**+13.82%**). Gate: orientation/pitch are measured and the
    hand-set constants are removed; **surface hf does not improve** at the true
-   broad pitch (gray 11.1 vs 19.1, red 62.1 vs 126.3, floor 32.8 vs 45.2,
-   ceiling 32.4 vs 111.3). C1 / detail is next; do not call C2 a full surface
+   broad pitch (gray 11.8 vs 19.1, red 61.2 vs 126.3, floor 35.7 vs 45.2,
+   ceiling 36.0 vs 111.3). C1 / detail is next; do not call C2 a full surface
    win.
-   **C1 (second):** PGA line meets recover camera yaw/pitch/fov from the
-   corridor's vanishing geometry; the fixed 70° and independent camera descent
-   shrink. **Gate:** synthetic fov recovered within **2°**; structural edge
-   error falls; second-photo stability.
+   **C1 (second) — landed 2026-11-21.** `Line2`/`Point2` joins/meets and a
+   Hough + vanishing-point camera solver are in `rheo-generator::camera`. A
+   synthetic two-pencil 100° case recovers fov within **2°**, yaw 0.50 and
+   pitch 0.05; the rendered reference recovers yaw 0.008 / pitch 0.016 against
+   the known −0.02 / 0.015 (fov 70 prior). The walkway is **one-point**: the
+   z-VP is `[507.9, 270.0]`, yaw −0.072 / pitch 0, but no finite orthogonal
+   family exists, so fov is underdetermined and the proposal is declined. The
+   photometric fit keeps yaw 0 / pitch −0.045 and improves structurally
+   (edge 0.1140 → 0.1012). The second image also declines (fov prior, fit
+   +13.62%). Gate: two-point fov pass; one-point photo is an honest prior, not
+   a recovered fov.
    **C3 (measured refactor):** `Plane3`/meet/join expresses the wall layer
    stack (steel, enamel, ribs, cage, rails) as one normal stack. **Gate:**
    derived seams, zero coplanar ties, no panel-count increase, visual A/B
@@ -153,7 +159,7 @@ the flat-edge gate (MAE **1.718** vs FXAA **1.419**) and ties real micro-form
 edges (**1.802** / **1.802**). `taa` stays off; `--taa` is the falsifier.
 Revisit only with a 4× reference.
 
-**Order:** GEN-C1 vanishing camera → V2.8 wood/chips → test cap → GEN-C3
-plane stack → V2.7 watch. GEN-C2 is landed; the first-photo fit and surface
-proxy are recorded in the GEN status. The GEN demo gate is complete;
+**Order:** V2.8 wood/chips → test cap → GEN-C3 plane stack → V2.7 watch.
+GEN-C1 and C2 are landed with measured caveats; the next generator track is the
+plane-stack refactor after the test cap. The GEN demo gate is complete;
 surface/Clifford depth is now the active generator track.
