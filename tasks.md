@@ -265,6 +265,15 @@ checkpoints in `out/`.
    is unchanged at **0.3239**; the walkway is untouched. Counts: 16/256
    capsules, 26/32 spheres. This is the first person section for the living
    world; the agent record and clock are the next step.
+   **Half-res structural-shadow scope (2026-11-21):** the renderer has a
+   deferred G-buffer visibility path (`RoomRenderer::set_deferred`,
+   `new_sparse_debug`), but the product bench uses the direct `fs` path with no
+   surface buffer. A true half-res pass belongs on the deferred path:
+   half-res gbuffer + shadow compute + main sample. The cheaper 2×2
+   checkerboard measured **22.22 ms** vs **20.57** `KEY_REFINE` / **22.54**
+   base; it is not a substitute. Extending the deferred path is a multi-session
+   renderer change, not a flag. Product gate remains **15.39 ms** at 0.75;
+   full internal **22.54 ms**.
    **Fine-surface relief A/B (rejected 2026-11-21):** an ultra-fine concrete
    octave, stronger corrugated fine grain, and a deeper fine normal gave total
    **0.2388→0.2386**, hf gray **13.6→13.9**, ceiling **54.2→54.3**, red
