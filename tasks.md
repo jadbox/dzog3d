@@ -376,15 +376,25 @@ checkpoints in `out/`.
    with the binding lands **0.2390**, hf 15.9/73.8/42.4/69.2. Material base
    0.164/0.263/0.329 changes ceiling hf by only ±0.4: the fine form is below
    the structural silhouette.
+   **Fine sheet ribs at the calibrated pitch (landed 2026-11-21).** A Sheen
+   ceiling emits real **0.014 m dark grooves every 0.164 m** under the bright
+   sheet; no Sheen pitch means no ribs, so a smooth ceiling is not given
+   invented corrugation. Fixed pose: total **0.2374→0.2379**, ceiling hf
+   **59.8→69.0**, center band **77.4→98.0**; gray/red/floor unchanged
+   (16.5/72.6/42.4). **The red row does not move.** Half pitch (0.082 m)
+   merges: ceiling 63.0, total 0.2383. A deeper 0.016 m groove: ceiling 65.2,
+   total 0.2377. A groove plus bright fold: ceiling 65.5, total 0.2376. A
+   refit with the ribs lands 0.2401 / ceiling 63.4; the fixed seed keeps
+   **0.2379**.
    **Relief-gain A/B (rejected):** gain 1.6 → gray **20.2** (target 19.1),
    floor **47.8** (45.2), red 74.1, ceiling 61.8, total **0.2435**; gain 2.4 →
    24.0/52.9/63.6, total **0.2511**. It matches two hf rows by magnitude but
    costs 0.6–1.4% total and does not reach red/ceiling. Gain stays **1.0**.
-   **Current rows:** walkway **0.2374**, hf **16.5 / 72.3 / 42.4 / 59.8** at
+   **Current rows:** walkway **0.2379**, hf **16.5 / 72.6 / 42.4 / 69.0** at
    the relief refit pose; product **15.32 ms** at 0.75; full internal
-   **22.60 ms**. The ceiling remains open: target **111.3** is fine glossy
-   ribbing, our structural silhouette dominates. GEN-H remains blocked on the
-   home photo.
+   **22.60 ms**. The ceiling remains open: target **111.3**, the 0.164 m fold
+   gains 9.2 but the page projection merges 0.082 m. GEN-H remains blocked on
+   the home photo.
    **Ceiling fine-sheet A/B (rejected):** a 0.08 m corrugation slab gave
    ceiling hf **53.7** vs **54.2** and total **0.2386** vs **0.2388**; no
    gain, reverted.

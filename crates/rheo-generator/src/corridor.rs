@@ -468,6 +468,22 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
     ));
     sections.set_activity(seed.roof);
     sections.panel(panel([x0, h - 0.04, z0], [x1, h, z1], ceiling_skin()));
+    // The sheet fold at the calibrated pitch: a real dark groove under the
+    // bright sheet. At 0.164 m the page projection resolves it; the material
+    // form alone sits below the silhouette. Only a Sheen proposal carries the
+    // pitch, so a smooth ceiling is not given invented ribs.
+    if seed.ceiling_pitch > 0.0 {
+        let sheet_step = seed.ceiling_pitch;
+        let sheet_ribs = ((z1 - z0 - 0.2) / sheet_step).floor() as usize;
+        for index in 0..sheet_ribs.min(160) {
+            let z = z0 + 0.1 + index as f32 * sheet_step;
+            sections.panel(panel(
+                [x0, h - 0.052, z],
+                [x1, h - 0.044, z + 0.014],
+                ceiling_rib(),
+            ));
+        }
+    }
     sections.set_activity(1.0);
     // The far wall sits just inside the shell so no shell brick shows around
     // the exit.
@@ -1001,6 +1017,20 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sheen_pitch_adds_sheet_ribs_and_zero_adds_none() {
+        let mut seed = CorridorSeed::reference();
+        let plain = build(&seed).panels.len();
+        seed.ceiling_pitch = 0.164;
+        let ribbed = build(&seed).panels.len();
+        assert!(
+            ribbed >= plain + 100,
+            "sheen ribs: plain {plain}, ribbed {ribbed}"
+        );
+        seed.ceiling_pitch = 0.0;
+        assert_eq!(build(&seed).panels.len(), plain);
+    }
 
     #[test]
     fn half_activity_becomes_a_half_aperture_section() {

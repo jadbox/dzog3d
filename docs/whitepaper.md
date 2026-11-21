@@ -499,8 +499,11 @@ one-point projection: `z = rise / tan(pitch + atan((h/2 - y)/f))`, and the
 local `dz/dy` converts the measured pixel pitch to metres. The walkway ceiling
 measures **0.657 m**; a `Sheen` class binds the fine sheet form at a quarter of
 that structural pitch (**0.164 m**), while the structural ribs remain
-sections. The fine form is a material relation; it never becomes extra
-panels. **Relief is one support-wide gain.** `terrain_near_albedo.w`
+sections. At the observed 0.164 m pitch the roof also carries real dark
+folds, 0.014 m wide, because that is the finest geometry the 4 m support pages
+resolve; at 0.082 m the folds merge. Only a `Sheen` proposal creates them, so
+a smooth ceiling is never given invented ribs. The fine form is a material
+relation; the folds are real silhouette sections. **Relief is one support-wide gain.** `terrain_near_albedo.w`
 is that gain; it must be written even when no terrain layer exists, otherwise
 every `MaterialForm` is invisible. It is a material relation, not a terrain
 child. No shader layout changed.
