@@ -3515,14 +3515,16 @@ fn run_two_sided() -> Result<(), String> {
         [0.0, 0.0, -1.5],
         [0.0, 2.0, 1.5],
         PanelKind::Plain,
-        [0.8, 0.02, 0.02],
-        [0.8, 0.02, 0.02],
+        [0.02, 0.05, 0.8],
+        [0.02, 0.05, 0.8],
         0.0,
     );
     sheet.material.roughness = 1.0;
     sheet.material.metallic = 0.0;
     sheet.material.two_sided = true;
-    sheet.material.back_albedo = [0.02, 0.05, 0.8];
+    // The sheet's normal is +x; the right receiver sees the blue front and
+    // the left receiver the red back.
+    sheet.material.back_albedo = [0.8, 0.02, 0.02];
     let options = RoomOptions {
         fxaa: false,
         gi_support: true,

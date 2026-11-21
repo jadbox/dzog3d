@@ -445,8 +445,17 @@ fn build_gi_albedo(
                 p0[1].max(p1[1]).max(p2[1]),
                 p0[2].max(p1[2]).max(p2[2]),
             ]);
-            let material = materials
-                .and_then(|materials| materials.get(triangle.normal[3] as usize));
+            let material = materials.and_then(|materials| {
+                // `normal.w` is a positive level material index or the
+                // negative synthetic-slot encoding `-(slot + 1)`.
+                let index = triangle.normal[3];
+                let slot = if index < 0.0 {
+                    (-index - 2.0) as usize
+                } else {
+                    index as usize
+                };
+                materials.get(slot)
+            });
             let back = material.filter(|material| material.two_sided);
             let cell_side = |index: usize| -> f32 {
                 let x = index % dims[0];
@@ -8892,7 +8901,10 @@ impl RoomRenderer {
                 &scene.field_charts,
                 &selected,
                 scene.observed.as_ref(),
-                frame.map(|frame| frame.materials.as_slice()),
+                scene
+                    .observed
+                    .as_ref()
+                    .map(|observed| observed.synthetic.as_slice()),
                 frame.map(|frame| frame.support.as_slice()),
                 scene.room_min,
                 scene.room_max,

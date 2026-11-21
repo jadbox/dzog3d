@@ -809,6 +809,9 @@ impl FieldComplex {
                 .min_by(|a, b| size[*a].total_cmp(&size[*b]))
                 .unwrap_or(2);
             let flat = size[thin] <= 0.25 * size.iter().copied().fold(0.0, f32::max).max(1.0e-4);
+            // A two-sided flat panel is a sheet: one face plus the material's
+            // back albedo, not two coincident faces that would both be front.
+            let sheet = flat && panel.material.two_sided;
             for axis in 0..3 {
                 // A flat panel has no extent on its thin axis, but that is the
                 // axis whose two faces are the visible front and back. The
@@ -821,7 +824,8 @@ impl FieldComplex {
                     continue;
                 }
                 let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
-                for sign in [0, 1] {
+                let signs: &[usize] = if sheet { &[1] } else { &[0, 1] };
+                for &sign in signs {
                     let plane = if sign == 0 { min[axis] } else { max[axis] };
                     let mut corners = [[0.0f32; 3]; 4];
                     for (corner, (du, dv)) in

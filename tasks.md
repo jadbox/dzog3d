@@ -411,13 +411,15 @@ beat the simpler implementation on a measured metric.
    still fails on the box form: both outer faces are front-facing, so the box
    remains the falsifier; the next probe needs a one-sided sheet (dynamic
    cloth or a sheet primitive).
-   **F4 zero-thickness sheet (measured):** a zero-thickness `Panel` with
-   `two_sided` and `back_albedo` is the closest sheet the section builder
-   offers. The strict GPU probe reads left red **1.00** / blue **-0.50**,
-   right red **0.40** / blue **-0.20**: still red-dominant on the right. The
-   degenerate box emits two coincident faces, so the +x front red and the -x
-   back blue mix. A single-triangle sheet (dynamic cloth) is the remaining GPU
-   gate; the CPU anti-normal law passes.
+   **F4 sheet builder + synthetic slot (landed):** a flat `two_sided` panel
+   is **one** face plus `back_albedo` (no coincident twin), and
+   `build_gi_albedo` decodes the shader's negative synthetic slot
+   (`-normal.w - 2`), so the back material is resolved. The strict
+   zero-thickness sheet probe reads left red **0.30** / blue **0.30**, right
+   **0/0**: the field still mixes the sheet's two sides, so the GPU gate
+   remains open. The CPU anti-normal law passes. QA: fixture 0/0, bot 0,
+   corner 0, breakout **7.33**, emitters **10.55** (2× **2.038**); tests
+   **286 + 177 + 9**.
    **F5 — hierarchy:** resident `build_mip` mips and coarse plane sets.
    **F6 — V2.1 optics/scatter/portal unification** before V2.5.
    **Gate:** dense/sparse/chart moment parity (receiver Δ >0.5 LSB, floor ≤1),
