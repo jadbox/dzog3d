@@ -524,6 +524,16 @@ checkpoints in `out/`.
    reverted. The sky fallback is null. Product `demo3d` restored: p95
    **15.02 ms** at 0.75. The primary/secondary entry split remains for a ≤28 s
    cold compile.
+   **Target integrity + region-aware red (2026-11-21).** A `--regions` run was
+   saving `target.png`, so the bridge diagnostic overwrote the walkway target;
+   diagnostic runs now skip the save, and the walkway crop is restored
+   (red mean 0.371, hf 126.3). Region-aware red mask (red or dark, within the
+   fixed band): target covers **27.8%** (red 18.7%, dark 14.1%), fitted
+   **11.8%** (red 5.3%, dark 7.7%). Inside the mask the fitted `|dx|` is
+   **93.2** vs target **78.3**; overall |dx| 50.6 vs 76.8, high-edge fraction
+   (>0.02) 49.7% vs 60.8%. The fixed-rectangle red gap is **composition/
+   dilution**, not cage contrast; more cage geometry would be overfit. A
+   region-aware metric is required to judge the row, not another section.
    **Ceiling fine-sheet A/B (rejected):** a 0.08 m corrugation slab gave
    ceiling hf **53.7** vs **54.2** and total **0.2386** vs **0.2388**; no
    gain, reverted.
