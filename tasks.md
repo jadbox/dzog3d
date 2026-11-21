@@ -660,7 +660,12 @@ beat the simpler implementation on a measured metric.
    nearest observed page from the page traversal (page **[-1,0,0]** at hit
    **[-128,32,64]**, index 17) and adds **4** debris spheres; combined with
    the residual fire and water charts, the production renderer is `out/338`.
-   The source-art 2D parity and CoW remain open.
+   **V2.7 CoW counterfactual branch (landed):** `ResidualStore` records are
+   `Arc<SectionResidual>`; `branch()` shares them, and a write clones only the
+   touched section. Test `cow_branch_shares_until_a_section_is_touched`; probe
+   reports shared **1**, original **0.8144**, branch **0.2500**, original
+   unchanged. Tests **293+188+10**.
+   The source-art 2D parity remains blocked.
    **Requires:** the `EventGroupoid` ledger, `ResidualStore` persistence, and
    `FieldView` multi-observer on the one complex; a 2D observed bundle
    (`rheo-breakout`/Pac-Man/Raptor) and a 3D Q2 BSP with live destruction, fire,

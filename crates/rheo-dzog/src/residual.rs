@@ -7,6 +7,8 @@
 //! only — no roots, no selection, no second active set — and it is bounded by a
 //! cell budget, evicting the lowest priority first.
 
+use std::sync::Arc;
+
 use crate::heat::{Channel, ChannelLaws};
 
 /// When a cell starts to burn: enough heat, a dry enough surface, and fuel.
@@ -82,7 +84,7 @@ impl SectionResidual {
 /// same section keeps its place and the same section leaves first.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ResidualStore {
-    records: Vec<SectionResidual>,
+    records: Vec<Arc<SectionResidual>>,
     capacity: usize,
     clock: u64,
     dropped: u64,
@@ -118,6 +120,21 @@ impl ResidualStore {
         self.records
             .iter()
             .find(|record| record.section == section)
+            .map(|record| record.as_ref())
+    }
+
+    /// A counterfactual branch. Records are shared until the branch writes one
+    /// section; `Arc::make_mut` then copies only that section.
+    pub fn branch(&self) -> Self {
+        self.clone()
+    }
+
+    /// Number of records still structurally shared with another branch.
+    pub fn shared_sections(&self, other: &Self) -> usize {
+        self.records
+            .iter()
+            .filter(|record| other.records.iter().any(|other| Arc::ptr_eq(record, other)))
+            .count()
     }
 
     fn record_mut(&mut self, section: u64, priority: f32) -> &mut SectionResidual {
@@ -126,11 +143,13 @@ impl ResidualStore {
             .iter()
             .position(|record| record.section == section)
         {
-            self.records[index].priority = priority;
-            return &mut self.records[index];
+            let record = Arc::make_mut(&mut self.records[index]);
+            record.priority = priority;
+            return record;
         }
-        self.records.push(SectionResidual::new(section, priority));
-        self.records.last_mut().expect("just pushed")
+        self.records
+            .push(Arc::new(SectionResidual::new(section, priority)));
+        Arc::make_mut(self.records.last_mut().expect("just pushed"))
     }
 
     /// Write one cell's residual. Observing a section clears its `Stale` label.
@@ -170,7 +189,7 @@ impl ResidualStore {
             .iter_mut()
             .find(|record| record.section == section)
         {
-            record.stale = true;
+            Arc::make_mut(record).stale = true;
         }
     }
 
@@ -190,6 +209,7 @@ impl ResidualStore {
         });
         self.clock = self.clock.wrapping_add(1);
         for record in &mut self.records {
+            let record = Arc::make_mut(record);
             for (channel, _, value) in &mut record.cells {
                 *value *= keep[channel.as_index()];
             }
@@ -251,6 +271,21 @@ mod tests {
         store.deposit(7, 1.0, Channel::Heat, 42, kept);
         assert!(!store.is_stale(7));
         assert!((store.sample(7, Channel::Heat, 42) - kept).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn cow_branch_shares_until_a_section_is_touched() {
+        let mut base = ResidualStore::new(64);
+        base.deposit(1, 1.0, Channel::Heat, 10, 0.8);
+        base.deposit(2, 1.0, Channel::Heat, 20, 0.6);
+        let mut branch = base.branch();
+        assert_eq!(base.shared_sections(&branch), 2);
+        branch.deposit(1, 1.0, Channel::Heat, 10, 0.2);
+        assert_eq!(base.sample(1, Channel::Heat, 10), 0.8);
+        assert_eq!(branch.sample(1, Channel::Heat, 10), 0.2);
+        assert_eq!(base.sample(2, Channel::Heat, 20), 0.6);
+        assert_eq!(branch.sample(2, Channel::Heat, 20), 0.6);
+        assert_eq!(base.shared_sections(&branch), 1);
     }
 
     #[test]

@@ -6370,6 +6370,14 @@ fn run_residual() -> Result<(), String> {
     let alive_again = !store.is_stale(page);
     let after_return = store.sample(page, rheo_dzog::heat::Channel::Heat, cell);
 
+    // Counterfactual branch: records are shared until the branch writes one
+    // section; the original must be unchanged.
+    let mut cow = store.branch();
+    let cow_shared = store.shared_sections(&cow);
+    cow.deposit(page, 1.0, rheo_dzog::heat::Channel::Heat, cell, 0.25);
+    let cow_original = store.sample(page, rheo_dzog::heat::Channel::Heat, cell);
+    let cow_branch = cow.sample(page, rheo_dzog::heat::Channel::Heat, cell);
+
     // Memory: many cells across many sections, still bounded by the budget.
     for section in 0..40u64 {
         for index in 0..8u32 {
@@ -6445,7 +6453,7 @@ fn run_residual() -> Result<(), String> {
     let dried_burns = tlaw.is_burning(&wet_line, [2, 0, 0]);
 
     println!(
-        "demo3d residual: pages {} capacity {capacity} cells {} sections {} dropped {} clock {}; leave/return start {start:.3} stale_after_evict {stale_after_evict} kept {kept:.4} analytic {analytic:.4} alive_before {observed_alive} alive_after {alive_again} after_return {after_return:.4} bounded {}; f2.3 channels {} dry_ignites {dry_ignites} wet_ignites {wet_ignites} wetness_after_15s {wetness_after:.4} dried_ignites {dried_ignites}",
+        "demo3d residual: pages {} capacity {capacity} cells {} sections {} dropped {} clock {}; leave/return start {start:.3} stale_after_evict {stale_after_evict} kept {kept:.4} analytic {analytic:.4} alive_before {observed_alive} alive_after {alive_again} after_return {after_return:.4} bounded {}; cow shared {cow_shared} original {cow_original:.4} branch {cow_branch:.4}; f2.3 channels {} dry_ignites {dry_ignites} wet_ignites {wet_ignites} wetness_after_15s {wetness_after:.4} dried_ignites {dried_ignites}",
         pages.len(),
         store.cells(),
         store.sections(),

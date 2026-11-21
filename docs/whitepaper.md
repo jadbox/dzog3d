@@ -497,9 +497,11 @@ after 240 steps cell [36,7,36] is heat 0.963 / fuel 0.041, rendered with
 20027 observed triangles, 259376 surfels, 28 pages and 4 Q2 water charts
 (`out/337`). `Q2_DESTROY` removes the nearest observed page from the page
 traversal (page **[-1,0,0]** at hit **[-128,32,64]**, index 17) and adds four
-debris spheres; the production renderer is `out/338`. Source-art 2D pixel
-parity is blocked (the `.rheob` tooling lives in the sibling `implicatemodel`
-project), and CoW remains open.
+debris spheres; the production renderer is `out/338`. `ResidualStore` records
+are `Arc<SectionResidual>`: `branch()` shares them until a write, which clones
+only the touched section; the probe keeps the original at **0.8144** while the
+branch writes **0.2500**. Source-art 2D pixel parity is blocked (the `.rheob`
+tooling lives in the sibling `implicatemodel` project).
 
 **One source buffer, two resolves.** The per-pixel key loop is bounded at 16
 sources; every further source in the one light buffer is read only by
