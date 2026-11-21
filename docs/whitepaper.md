@@ -511,11 +511,17 @@ opens the same support instead of adding a second grammar: the shell is
 apertured by a full-height X portal and a Y roof portal, the ceiling ribs and
 window wall are omitted, and a hedge, leaning trunk capsules, clustered foliage
 spheres and path lamp posts are authored as sections. Canopy and hedge albedos
-come from the photograph's top and lower bands. The roofed walkway seed is
-pixel-identical; the autumn path fits **0.3514 → 0.3340**, with the canopy
-clusters rather than a leaf slab (a flat slab scored **0.3758**). The path is
-still corridor-scaled at 2.8 m and the canopy is spherical, not leaf-scale;
-that is the remaining gap, not a renderer split.
+come from the photograph's top and lower bands. Canopy mass is 14 spheres
+(under the renderer's 32-sphere upload cap) plus **220 leaf panels**; the
+leaf band carries the silhouette, the spheres the volume. Path width is now a
+fit quantity bounded **[2.2, 6.5] m** — length and height remain measured
+structure, while one photograph underdetermines the lateral span. The autumn
+path fits **0.3340 → 0.3239** at width **3.10 m**; a flat leaf slab scored
+**0.3758**. The roofed walkway seed is pixel-identical at **0.2388**, and its
+fresh refit lands at **0.2391 / 2.65 m**, so width freedom buys it nothing.
+The path remains narrower than the photograph and the leaf panels are flat,
+not a full leaf-scale surface; that is the remaining gap, not a renderer
+split.
 **Layered wall planes (GEN-C3).** `rheo_algebra::pga::Plane3` adds a normalized
 plane, two-plane meet to a `Line3`, three-plane meet to a point, and three-point
 join. The right-wall stack is now one base plane `x = x1` with a single
