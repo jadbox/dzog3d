@@ -1,0 +1,19 @@
+[package]
+name = "rheo-generator"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Image-constrained procedural world generator for the Dzog renderer"
+
+[dependencies]
+rheo-dzog = { path = "../rheo-dzog" }
+rheo-dzog-render = { path = "../rheo-dzog-render" }
+image = { workspace = true, features = ["jpeg"] }
+wgpu.workspace = true
+pollster.workspace = true
+
+[[bin]]
+name = "rheo-generator-demo"
+path = "src/bin/demo.rs"

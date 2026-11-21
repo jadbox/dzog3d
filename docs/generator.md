@@ -1,0 +1,163 @@
+# Rheo Generator: worlds folded from a photograph
+
+*Status: design paper for the `rheo-generator` crate, 2026-11-21.*
+
+> A photograph is a projection of a world. The generator is the inverse
+> projection: a small grammar of lawful distinctions whose composition, when
+> rendered by Dzog, lands on the image.
+
+## 1. The problem
+
+A bitmap texture can make a wall *look* like brick, but it cannot make the wall
+a wall: it has no thickness relation, no contact shadow, no response to a new
+light, and it does not survive a new camera. A hand-built model is the opposite
+extreme: expensive, static, and tied to one scene.
+
+`rheo-generator` takes a third path. It treats the image as **evidence of a
+Field–Region Complex** and searches for the smallest procedural generator graph
+whose Dzog projection matches that evidence. The output is not a mesh or a
+texture: it is a seed for generators that emit sections, boundaries, materials,
+and sources into the one Dzog scene.
+
+## 2. The generative pair
+
+Every generator is a composition of two operations:
+
+- **Split** — a region is distinguished into subregions by a boundary plane
+  (a wall into bays, a ceiling into ribs, a floor into slabs, a facade into a
+  window opening).
+- **Bind** — a material, emitter, or medium is bound to a boundary (red enamel
+  to the sign wall, glass to the window, concrete to the floor, a sun direction
+  to the sky boundary).
+
+Split and bind are the one generative pair. A generator is a *section function*
+`G(seed) -> SectionProjection`; it does not add a second object registry. The
+seed is a short vector of field quantities — dimensions, pitches, depths,
+roughness, reflectance, emitter intensity, sun angles — not vertices.
+
+The grammar is small and compositional:
+
+```text
+World     := Corridor | Hall | Street | ...
+Corridor  := Room × Ceiling × Floor × Wall × Wall × Sources
+Ceiling   := Slab [Rib]*
+Wall      := Bay [Window | Sign | Panel]*
+Floor     := Slab [Joint]*
+Sources   := Sky [Lamp]*
+```
+
+The same generator can build a Quake corridor, a supermarket aisle, or a
+container walkway. No generator knows a game.
+
+## 3. The image is an observer
+
+A camera is an observer idempotent. The target image supplies:
+
+- **structural evidence** — vanishing lines, horizon, aperture rectangles, the
+  repetition pitch of ribs, slabs, and windows;
+- **photometric evidence** — region colours, the warm/cool split, the sun's
+  stripe direction and softness, contact shadows;
+- **provenance** — what is observed in the image, what the generator infers,
+  and what the user constrains.
+
+Edges are read as boundaries, not as texture. A repeated stripe is a *source
+plus an occluder pitch*, not a painted gradient. A red region is a *material
+bound* to a plane, not a decal.
+
+## 4. Assembly as a search
+
+```
+image ──analyse──▶ constraints ──propose──▶ generator graph + seed
+   ▲                                              │
+   └──────── compare ◀── Dzog render ◀────────────┘
+```
+
+The renderer is the oracle. The fit is coarse-to-fine:
+
+1. **Structure.** Fit the camera, room aspect, and vanishing point from lines.
+2. **Repetition.** Fit rib/slab/window pitches by autocorrelation along the
+   image's projective axes.
+3. **Materials.** Fit region albedo and roughness from masked colour statistics.
+4. **Light.** Fit the sun azimuth/elevation/intensity and the lamp set from the
+   stripe direction, shadow length, and highlight placement.
+5. **Detail.** Add or remove generator nodes (a sign band, a plant, a chipped
+   edge) only when the structural metric asks for them.
+
+The scoring function is deliberately simple and inspectable:
+
+```text
+E = w_rgb · MAE(rgb) + w_edge · MAE(sobel) + w_chroma · chroma distance
+```
+
+A low-resolution render (320×180) drives the search; the final frame is
+rendered at production size. The search is black-box and derivative-free
+(coordinate descent with shrinking steps, then a local random pass). A
+differentiable renderer is a later refinement, not a requirement.
+
+**Provenance is part of the result.** Every fitted parameter carries
+`Observed` (measured from the image), `Inferred` (a prior chosen to close an
+ambiguity), or `User` (a deliberate choice). The fit never upgrades an
+inference to observation.
+
+## 5. The corrugated walkway
+
+The reference image decomposes into a short graph:
+
+| Evidence | Generator | Seed relation |
+|---|---|---|
+| long receding corridor | `Corridor` | length, width, height |
+| ribbed metal ceiling | `Ceiling::Ribs` | rib pitch, depth, metal roughness |
+| bright stripes on the floor | `Sky` sun + ribs/mullions | sun azimuth, elevation, intensity |
+| window bays on the left | `Wall::Windows` | bay pitch, opening width, mullion depth |
+| outdoor houses/street | `Sky` + outdoor ground/houses | horizon, ground albedo |
+| red enamel sign wall on the right | `Wall::Sign` + vertical ribs | sign red, roughness, rib pitch |
+| concrete floor slabs | `Floor::Slabs` | slab size, joint depth |
+| caged lamps on the right | `Lamp` | spacing, intensity, colour |
+
+The target is underdetermined: many worlds project to similar pixels. The
+generator returns a **family**, and the user resolves the ambiguity by adding
+or removing nodes, or by pinning a parameter. That is the "interactive" part:
+the search proposes, the human composes.
+
+## 6. What the engine gains
+
+- **Worlds from evidence, not assets.** A photograph becomes a seed; the seed
+  emits sections into the one `FieldComplex`. No bitmap, no imported model.
+- **Relighting by construction.** Because the output is a section/material/
+  source scene, moving the sun, opening a window, or changing the wall colour
+  is a parameter edit, not a re-bake.
+- **Reuse across games.** Corridors, halls, streets, and facades are relations,
+  not genres. The same `Corridor` generator serves Quake, a supermarket, or a
+  container walkway.
+- **Honest inference.** The metric, the seed, and the provenance labels are
+  saved next to the render. A failed fit is a labelled family, not a fake.
+
+## 7. Crate shape
+
+```text
+rheo-generator
+  src/seed.rs      corridor seed and parameter ranges
+  src/corridor.rs  section projection -> rheo-dzog-render RoomScene
+  src/image.rs     target image, metrics (rgb/edge/chroma)
+  src/fit.rs       coarse-to-fine coordinate descent
+  src/render.rs    headless Dzog oracle
+  src/bin/demo.rs  image -> fit -> target/initial/fitted checkpoints
+```
+
+The demo accepts `--target <image>`; without one it renders a hidden reference
+seed through the same generator and recovers it, which is a self-consistency
+gate for the plumbing. A real photograph is the intended input.
+
+## 8. Acceptance
+
+- The fitted image improves the structural + photometric metric over the
+  initial seed by a measured margin.
+- The generated scene is ordinary Dzog: panels, lights, sky, materials; no
+  second renderer, no bitmap.
+- The seed round-trips through a scene and renders deterministically.
+- The target, initial, fitted, and metric history are written to `out/` with an
+  MP4 checkpoint.
+
+The generator does not claim to recover the photograph's unique world. It
+claims something more useful for an engine: a lawful, editable world that the
+image constrains, and a measured gap when it does not.

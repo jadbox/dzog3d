@@ -1,0 +1,159 @@
+//! The generator demo: a target image, a neutral corridor, and the measured
+//! search for the seed that lands on the image.
+//!
+//! Usage:
+//!   cargo run -p rheo-generator --profile fast --bin rheo-generator-demo
+//!   cargo run -p rheo-generator --profile fast --bin rheo-generator-demo -- --target photo.jpg
+//!
+//! Without `--target`, the demo renders a hidden reference seed through the
+//! same generator and recovers it: a self-consistency gate for the plumbing.
+//! A real photograph is the intended input.
+
+use std::fs;
+use std::path::Path;
+
+use rheo_generator::corridor;
+use rheo_generator::fit::{describe, fit};
+use rheo_generator::image::Target;
+use rheo_generator::render::Oracle;
+use rheo_generator::seed::CorridorSeed;
+
+const WIDTH: u32 = 960;
+const HEIGHT: u32 = 540;
+
+fn main() -> Result<(), String> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let target_arg = args
+        .iter()
+        .position(|arg| arg == "--target")
+        .and_then(|index| args.get(index + 1))
+        .cloned();
+    let passes = args
+        .iter()
+        .position(|arg| arg == "--passes")
+        .and_then(|index| args.get(index + 1))
+        .and_then(|value| value.parse::<u32>().ok())
+        .unwrap_or(2);
+    let out = Path::new("out/generator");
+    fs::create_dir_all(out).map_err(|error| format!("out dir: {error}"))?;
+
+    let mut oracle = Oracle::new()?;
+    let (target_rgba, reference) = if let Some(path) = &target_arg {
+        let target = image::open(path).map_err(|error| format!("target image: {error}"))?;
+        let rgba = target.to_rgba8();
+        let (width, height) = rgba.dimensions();
+        let aspect = 16.0 / 9.0;
+        let source_aspect = width as f32 / height as f32;
+        let (crop_w, crop_h) = if source_aspect > aspect {
+            ((height as f32 * aspect) as u32, height)
+        } else {
+            (width, (width as f32 / aspect) as u32)
+        };
+        let x = (width - crop_w) / 2;
+        let y = (height - crop_h) / 2;
+        let cropped = image::imageops::crop_imm(&rgba, x, y, crop_w, crop_h).to_image();
+        let resized =
+            image::imageops::resize(&cropped, WIDTH, HEIGHT, image::imageops::FilterType::Lanczos3);
+        save(out.join("target.png"), &resized)?;
+        (resized.into_raw(), None)
+    } else {
+        let reference = CorridorSeed::reference();
+        let pixels = oracle.render(&reference, WIDTH, HEIGHT)?;
+        save_rgba(out.join("target.png"), &pixels)?;
+        (pixels, Some(reference))
+    };
+    let target = Target::from_rgba(&target_rgba, WIDTH, HEIGHT);
+
+    let initial = CorridorSeed::neutral();
+    let initial_pixels = oracle.render(&initial, WIDTH, HEIGHT)?;
+    save_rgba(out.join("initial.png"), &initial_pixels)?;
+    let initial_score = target.score(&initial_pixels, WIDTH, HEIGHT);
+
+    println!(
+        "generator: fitting {} -> {}x{} for {passes} passes",
+        target_arg.as_deref().unwrap_or("hidden reference"),
+        WIDTH,
+        HEIGHT
+    );
+    let result = fit(&mut oracle, &target, &initial, passes)?;
+    let fitted_pixels = oracle.render(&result.seed, WIDTH, HEIGHT)?;
+    save_rgba(out.join("fitted.png"), &fitted_pixels)?;
+    let fitted_score = target.score(&fitted_pixels, WIDTH, HEIGHT);
+
+    let mut compare = image::RgbaImage::new(WIDTH * 3, HEIGHT);
+    for (index, pixels) in [&target_rgba, &initial_pixels, &fitted_pixels]
+        .into_iter()
+        .enumerate()
+    {
+        let panel = image::RgbaImage::from_raw(WIDTH, HEIGHT, pixels.clone())
+            .ok_or_else(|| "panel buffer".to_string())?;
+        image::imageops::replace(&mut compare, &panel, (index as i64) * WIDTH as i64, 0);
+    }
+    compare
+        .save(out.join("compare.png"))
+        .map_err(|error| format!("compare png: {error}"))?;
+
+    let improvement = if initial_score.total > 0.0 {
+        (initial_score.total - fitted_score.total) / initial_score.total * 100.0
+    } else {
+        0.0
+    };
+    let mut report = String::new();
+    if let Some(reference) = reference {
+        report.push_str(&format!("reference_seed {}\n", describe(&reference)));
+    }
+    report.push_str(&format!(
+        "initial_seed {}\ninitial rgb {:.4} edge {:.4} chroma {:.4} total {:.4}\n",
+        describe(&initial),
+        initial_score.rgb,
+        initial_score.edge,
+        initial_score.chroma,
+        initial_score.total
+    ));
+    report.push_str(&format!("fitted_seed {}\n", describe(&result.seed)));
+    report.push_str(&format!(
+        "fitted rgb {:.4} edge {:.4} chroma {:.4} total {:.4}\nimprovement {:.2}%\naccepted_moves {}\n",
+        fitted_score.rgb,
+        fitted_score.edge,
+        fitted_score.chroma,
+        fitted_score.total,
+        improvement,
+        result.history.len()
+    ));
+    for (name, total) in &result.history {
+        report.push_str(&format!("accept {name} total {total:.4}\n"));
+    }
+    fs::write(out.join("metrics.txt"), &report).map_err(|error| format!("metrics: {error}"))?;
+
+    println!(
+        "generator initial: rgb {:.4} edge {:.4} chroma {:.4} total {:.4}",
+        initial_score.rgb, initial_score.edge, initial_score.chroma, initial_score.total
+    );
+    println!(
+        "generator fitted:  rgb {:.4} edge {:.4} chroma {:.4} total {:.4}",
+        fitted_score.rgb, fitted_score.edge, fitted_score.chroma, fitted_score.total
+    );
+    println!(
+        "generator improvement {improvement:.2}% over {} accepted moves",
+        result.history.len()
+    );
+    println!("generator images {}/target.png initial.png fitted.png compare.png", out.display());
+    Ok(())
+}
+
+fn save(path: impl AsRef<Path>, image: &image::RgbaImage) -> Result<(), String> {
+    image
+        .save(path)
+        .map_err(|error| format!("png: {error}"))
+}
+
+fn save_rgba(path: impl AsRef<Path>, rgba: &[u8]) -> Result<(), String> {
+    image::save_buffer(
+        path,
+        rgba,
+        WIDTH,
+        HEIGHT,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))
+}
