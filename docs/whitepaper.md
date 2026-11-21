@@ -476,8 +476,10 @@ The micro-form probe also renders a floor grout/mortar close-up, the intact
 cloth, and a heavy-section tear: the opened weave is the shell's damage state,
 not a decal. The original V1–V9 list is recovered: V1 relief, V2
 edge/contact AO, V3 display response, V4 cloth sheen, and V5 glass dispersion
-landed; V8 props/wear landed; V9 TAA/supersampling is falsified and opt-in.
-V2.6's V1–V9 evidence is complete.
+landed; V8 props/wear landed. V9 TAA/supersampling is an **accepted
+exclusion**: the exact 2× lattice still supersample measures flat-edge MAE
+1.718 vs FXAA 1.419 and real-edge 1.802 vs 1.802, so it is off and `--taa` is
+the falsifier. V2.6 is met except V9.
 
 **Wear as a residual projection (V8).** Soot and a wet floor path are the
 same heat/wetness channels of the one support, applied to the boundary albedo:

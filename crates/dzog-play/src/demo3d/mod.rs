@@ -6418,7 +6418,14 @@ fn run_taa() -> Result<(), String> {
     scene.aim([-6.0, 1.8, 19.96]);
     let (device, queue) = headless_device()?;
     let (width, height) = (960u32, 720u32);
-    let (room, frame) = scene.prepare_room()?;
+    let (mut room, frame) = scene.prepare_room()?;
+    // Controlled edge: no micro-form and no trim, so the 2x reference is a
+    // true supersample of the same geometric edge rather than a different
+    // screen-derivative relief.
+    if std::env::var("RHEO_TAA_RELIEF").is_err() {
+        room.options.surface_relief = false;
+        room.options.baseboard = false;
+    }
     let mut renderer = new_renderer(
         &device,
         &queue,
@@ -6464,10 +6471,12 @@ fn run_taa() -> Result<(), String> {
     // accumulated result.
     let mut on_room = room.clone();
     on_room.options.taa = true;
-    on_room.options.fxaa = true;
-    on_room.options.taa_samples = 32;
+    // The supersampled arm is the AA: adding FXAA on top would blur an
+    // already-averaged edge and measure the wrong thing.
+    on_room.options.fxaa = false;
+    on_room.options.taa_samples = 64;
     renderer.update_with_frame(&queue, &on_room, &frame.field)?;
-    for _ in 0..40 {
+    for _ in 0..80 {
         render_image(&device, &queue, &mut renderer, &on_room, width, height)?;
     }
     let on = render_image(&device, &queue, &mut renderer, &on_room, width, height)?;

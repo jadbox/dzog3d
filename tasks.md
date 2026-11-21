@@ -600,7 +600,7 @@ beat the simpler implementation on a measured metric.
    reference within declared error; caustic sharpness at the receiver; no
    shape-specific branch; p95 inside budget; fixture parity 0.
 
-7. **V2.6 — Micro-form and contact bevel — gate met on the recorded V1–V9 evidence.**
+7. **V2.6 — Micro-form and contact bevel — gate met except V9 (accepted exclusion).**
    **V2.6 material form (landed):** `MaterialSection.form` carries
    `MaterialForm { kind, depth, scale, anisotropy }`; `SyntheticMaterial` packs
    it into a sixth shader slot vec4 (96-byte record). The shader evaluates
@@ -662,12 +662,13 @@ beat the simpler implementation on a measured metric.
    cells, 4 fragments, 6 hole faces). The baseboard is off for observed-only
    levels, so Q2 parity is retained. No texture assets and no material-name
    branch.
-   V9 temporal AA/supersampling — **falsified, not landed**: still-frame
-   supersampling (32 jittered samples, FXAA after accumulation) measures edge
-   MAE **2.233** vs FXAA-only **1.804** on the 2× linear-downsampled reference;
-   the reference is itself confounded by resolution-dependent micro-form, so
-   the gate is weak, but the fold does not beat FXAA. `taa` defaults **off**;
-   `--taa` is retained as the falsifier. Zero texture assets;
+   V9 temporal AA/supersampling — **excluded (accepted)**: the exact 2× lattice
+   still supersample measures flat-edge MAE **1.718** vs FXAA-only **1.419**,
+   and real micro-form edge **1.802** vs **1.802** (a tie). No win on the edge
+   gate, so it is not a product feature. `taa` defaults **off**; `--taa` is the
+   falsifier. The exclusion is explicit: a moving-camera TAA with reprojection
+   is outside V2.6's micro-form scope, and the 2× reference is a weak ground
+   truth; revisit with a 4× reference. Zero texture assets;
    fixture parity 0; material/room p95 8.66/8.62 and 7.01 under 15.6 ms.
    **QA (2026-11-21, V4/V5 + cannon):** fixture **8.41/8.53 ms**, repeat
    parity **0 px / 0 chroma**, base **0 px** (leave/return stream open,
@@ -681,8 +682,12 @@ beat the simpler implementation on a measured metric.
    **0.470 / 55,469 px**, baseboard **0.327 / 13,615 px**, p95 **7.90 ms**;
    Q2 demo1 **0 px / MAE 0.0**; breakout **7.74 ms**, 1/49; tests
    **293 + 189**. Checkpoint `out/344`.
-   V2.6's V1–V9 gates are **met** on the recorded evidence (V9 falsified and
-   opt-in, not a product feature).
+   **QA (2026-11-21, V9 exclusion):** fixture **9.24/9.95 ms**, base **0 px**,
+   parity **0 px**, leave/return **0/0** vs fresh control; breakout **7.24 ms**,
+   1/49; tests **293 + 189**. The exact 2× lattice TAA is the best attempt:
+   flat edge **1.718** vs FXAA **1.419**, real edge **1.802** vs **1.802**.
+   V2.6 is **met except V9**, which is an **accepted exclusion** (measured, not
+   passed): V1–V8 landed, V9 off and documented.
    **Requires:** analytic brick chamfer/mortar, tile grout, wood grain, cloth
    weave/sheen, contact bevel/AO from the plane set; material form descriptors as
    data, not per-material shader branches; no bitmap and no duplicate relief on

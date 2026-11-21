@@ -4347,16 +4347,15 @@ pub struct RoomRenderer {
     format: wgpu::TextureFormat,
 }
 
-fn halton(mut index: u32, base: u32) -> f32 {
-    let mut f = 1.0f32;
-    let mut value = 0.0f32;
-    while index > 0 {
-        f /= base as f32;
-        value += f * (index % base) as f32;
-        index /= base;
-    }
-    value
-}
+/// Still-frame 2x lattice: the four subpixel positions of a 2x supersample.
+/// A finite Halton set is not exactly centred; the lattice is, and it is the
+/// same four samples the 2x reference averages.
+const STILL_LATTICE: [[f32; 2]; 4] = [
+    [-0.25, -0.25],
+    [0.25, -0.25],
+    [-0.25, 0.25],
+    [0.25, 0.25],
+];
 
 fn taa_camera_key(scene: &RoomScene, width: u32, height: u32) -> u64 {
     let mut hash = 1469598103934665603u64;
@@ -11250,10 +11249,7 @@ impl RoomRenderer {
         }
         let taa_samples = scene.options.taa_samples.max(1);
         let jitter = if taa_enabled && self.taa_run > 0 {
-            [
-                halton(self.taa_run, 2) - 0.5,
-                halton(self.taa_run, 3) - 0.5,
-            ]
+            STILL_LATTICE[self.taa_run as usize % STILL_LATTICE.len()]
         } else {
             [0.0, 0.0]
         };
