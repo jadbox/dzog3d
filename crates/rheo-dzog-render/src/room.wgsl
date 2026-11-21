@@ -405,6 +405,19 @@ fn hash21(p: vec2<f32>) -> f32 {
     return fract(v.x * v.y);
 }
 
+/// Smooth value noise: the worn edges and clay mottle must interpolate, not
+/// step in hash cells. Perlin-style smoothstep weights, two hashes per axis.
+fn value_noise2(p: vec2<f32>) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let u = f * f * (3.0 - 2.0 * f);
+    let a = hash21(i);
+    let b = hash21(i + vec2<f32>(1.0, 0.0));
+    let c = hash21(i + vec2<f32>(0.0, 1.0));
+    let d = hash21(i + vec2<f32>(1.0, 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
 fn room_aperture(p: vec3<f32>) -> bool {
     let count = u32(camera.field_params.w);
     if (count <= 1u) {
@@ -1072,19 +1085,10 @@ fn trace_terrain(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
     return hit;
 }
 
-/// One brick cell key from the world-space course. The same key seeds tint,
-/// brightness, and roughness, so one brick keeps one identity across them.
-fn brick_cell(p: vec3<f32>, n: vec3<f32>) -> vec2<f32> {
-    var uv = vec2<f32>(p.x, p.y);
-    if (abs(n.x) > 0.5) {
-        uv = vec2<f32>(p.z, p.y);
-    }
-    let row = floor(uv.y / 0.22);
-    let offset = fract(row * 0.5);
-    return vec2<f32>(floor(uv.x / 0.44 + offset), floor(uv.y / 0.22));
-}
-
-fn brick_color(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+/// Local brick coordinates. The joint line wanders by a few millimetres; the
+/// same wobble feeds colour, height, and chips, so the mortar edge is one
+/// relation rather than three masks that disagree.
+fn brick_local(p: vec3<f32>, n: vec3<f32>) -> vec2<f32> {
     var uv = vec2<f32>(p.x, p.y);
     if (abs(n.x) > 0.5) {
         uv = vec2<f32>(p.z, p.y);
@@ -1093,6 +1097,29 @@ fn brick_color(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     let offset = fract(row * 0.5);
     let bu = uv.x / 0.44 + offset;
     let bv = uv.y / 0.22;
+    let seed = hash21(vec2<f32>(floor(bv), 1.7));
+    let wob = 0.018 * (seed - 0.5) + 0.008 * sin(bu * 5.3 + seed * 6.2831853);
+    // A fine 2 cm jitter on top: the mortar edge and the chamfer are not
+    // machined. Shared by colour and height, so the normal agrees.
+    let fine = 0.014 * (value_noise2(uv * 40.0) - 0.5);
+    return vec2<f32>(bu + wob * 0.5 + fine, bv + wob + fine * 0.6);
+}
+
+/// One brick cell key from the world-space course. The same key seeds tint,
+/// brightness, and roughness, so one brick keeps one identity across them.
+fn brick_cell(p: vec3<f32>, n: vec3<f32>) -> vec2<f32> {
+    let c = brick_local(p, n);
+    return vec2<f32>(floor(c.x), floor(c.y));
+}
+
+fn brick_color(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    var uv = vec2<f32>(p.x, p.y);
+    if (abs(n.x) > 0.5) {
+        uv = vec2<f32>(p.z, p.y);
+    }
+    let c = brick_local(p, n);
+    let bu = c.x;
+    let bv = c.y;
     // The same smooth joint as the relief, not a hard step: the recess has a
     // graded floor and the brick's own dust in the transition.
     let joint = clamp(
@@ -1114,11 +1141,30 @@ fn brick_color(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
         warm,
     );
     var brick = vec3<f32>(0.34, 0.17, 0.115) * shade * overfired * tint;
+    // Fired clay is not a flat tint: a fine mottle and a sparse dark speckle
+    // ride the face, faded when the pixel footprint cannot resolve them.
+    let foot = max(fwidth(uv.x), fwidth(uv.y));
+    let mottle = (value_noise2(uv * 30.0) - 0.5)
+        * 0.14
+        * (1.0 - smoothstep(0.35, 1.0, foot * 30.0));
+    // Pits are sparse and brick-dependent: some faces are pocked, most are
+    // nearly clean. The seed is the same cell identity.
+    let pit_gain = 0.35 + 0.85 * hash21(id + vec2<f32>(21.3, 11.9));
+    let speck = smoothstep(0.96, 0.995, hash21(floor(uv * 170.0)))
+        * 0.10
+        * pit_gain
+        * (1.0 - smoothstep(0.35, 1.0, foot * 170.0));
+    brick = brick * (1.0 + mottle) * (1.0 - speck);
     // Dust settles on the lower courses; it is strongest at the wall base and
     // fades out above 2.2 m. The joint keeps its own deeper, darker floor.
     let lower = 1.0 - smoothstep(0.2, 2.2, p.y);
     brick = brick * (1.0 - 0.16 * lower);
-    let mortar_tone = mix(brick * 0.66, brick * 0.30, deep);
+    var mortar_tone = mix(brick * 0.66, brick * 0.30, deep);
+    // Sand grain in the mortar: a fine, low-amplitude mottle in the recess.
+    let grain = (value_noise2(uv * 80.0) - 0.5)
+        * 0.10
+        * (1.0 - smoothstep(0.35, 1.0, foot * 80.0));
+    mortar_tone = mortar_tone * (1.0 + grain);
     var color = mix(brick, mortar_tone, joint);
     let chip = brick_chip(p, n);
     color = mix(color, color * 0.48, clamp(chip * 1.2, 0.0, 1.0));
@@ -3151,14 +3197,9 @@ fn observed_glass(hit: Hit, dir: vec3<f32>) -> GlassResult {
 /// A seeded edge chip on a brick: a shallow pit along the face border for a
 /// subset of the cells. One key, so colour and height agree.
 fn brick_chip(p: vec3<f32>, n: vec3<f32>) -> f32 {
-    var uv = vec2<f32>(p.x, p.y);
-    if (abs(n.x) > 0.5) {
-        uv = vec2<f32>(p.z, p.y);
-    }
-    let row = floor(uv.y / 0.22);
-    let offset = fract(row * 0.5);
-    let bu = uv.x / 0.44 + offset;
-    let bv = uv.y / 0.22;
+    let c = brick_local(p, n);
+    let bu = c.x;
+    let bv = c.y;
     let cell = vec2<f32>(floor(bu), floor(bv));
     if (hash21(cell + vec2<f32>(7.7, 3.1)) < 0.70) {
         return 0.0;
@@ -3182,14 +3223,9 @@ fn room_relief(p: vec3<f32>, n: vec3<f32>) -> f32 {
         let bz = min(fract(p.z / 2.0), 1.0 - fract(p.z / 2.0));
         return smoothstep(0.0, 0.025, min(bx, bz));
     }
-    var uv = vec2<f32>(p.x, p.y);
-    if (abs(n.x) > 0.5) {
-        uv = vec2<f32>(p.z, p.y);
-    }
-    let row = floor(uv.y / 0.22);
-    let offset = fract(row * 0.5);
-    let bu = uv.x / 0.44 + offset;
-    let bv = uv.y / 0.22;
+    let c = brick_local(p, n);
+    let bu = c.x;
+    let bv = c.y;
     let mortar = clamp(
         smoothstep(0.90, 0.96, fract(bu)) + smoothstep(0.84, 0.90, fract(bv)),
         0.0,

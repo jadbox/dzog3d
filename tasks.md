@@ -827,10 +827,14 @@ beat the simpler implementation on a measured metric.
    subtle wear and a glint, but the silhouette stays flat: a material form
    cannot break the outline. True chipped corners are a geometry relation on
    the brick section; the cannon hole remains the only real silhouette break.
-   The candidate is in the working tree; the render suite was killed at the
-   **5-min cap** after **174/189** passed (the shadow cold-JIT test), so it is
-   **not certified green** until the test budget is fixed and the suite
-   completes.
+   **Final brick state (2026-11-21):** one shared brick coordinate feeds
+   colour, height, chips, and roughness. Per-brick high-pass std **0.66 →
+   2.85 LSB**; mortar outer **40.3 → 13.2 LSB/px** (recess floor 16–52 LSB);
+   joint wobble, sand grain, face mottle, sparse pits, and lower grime. The
+   wall reads as worn fired brick at 0.5 m. The silhouette remains a straight
+   shell edge: true chipped corners need a brick-section geometry relation.
+   Render suite **189 passed** in **6:04** cold; the 5-min cap is still open
+   (shadow-only constructor/extraction is the harness fix).
    **QA (2026-11-21, mortar):** fixture **8.32/8.40 ms**, base **0 px**, parity
    **0 px**, leave/return **0/0** control; breakout **6.86 ms**, 1/49; tests
    **293 + 189**. Checkpoint `out/349`.

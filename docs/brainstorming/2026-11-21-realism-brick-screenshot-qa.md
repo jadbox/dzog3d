@@ -64,6 +64,26 @@ a geometry relation on the brick section, not a shader pattern; the cannon hole
 is the only real silhouette break today. This is the boundary between the
 V2.8 material-form work and a future adaptive-brick geometry task.
 
+## Final state (2026-11-21)
+
+One shared brick coordinate now feeds colour, height, chips, and roughness:
+
+- per-brick high-pass std **0.66 → 2.85 LSB** (brightness, hue, overfired bricks,
+  face mottle, sparse pits);
+- mortar outer edge **40.3 → 13.2 LSB/px**, recess floor **55 → 16–52 LSB**,
+  with a joint wobble and sand grain;
+- a 1.5% face bow, seeded edge pits, and lower-course grime fade to 2.2 m.
+
+The wall now reads as worn fired brick at 0.5 m, not a flat lattice. The
+remaining gap is geometric: the silhouette is still a straight shell edge, and
+a material form cannot break it. True chipped corners are a brick-section
+geometry relation, not a shader pattern.
+
+**Harness note:** the cold render suite is **6:04** (189 passed); the 5-minute
+cap is still open. The cost is the full pipeline set compiled by the shadow
+test. The next harness fix is a shadow-only constructor/extraction so that test
+does not compile the render pipelines; aligning the colour format did not help.
+
 ## Why the brick still reads as CAD
 
 1. **No per-brick identity.** Size, row phase, colour, and roughness are

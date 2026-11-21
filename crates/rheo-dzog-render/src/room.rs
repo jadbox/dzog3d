@@ -15012,10 +15012,12 @@ mod shadow_slot_tests {
         let frame = crate::field_scene::FieldScene::new(16.0, 12)
             .expect("field")
             .prepare(&room, [8, 4, 8]);
+        // Match the product target format so this test hits the driver's warm
+        // pipeline cache; the readback is the shadow buffer, not the colour.
         let mut renderer = RoomRenderer::new(
             &device,
             &queue,
-            wgpu::TextureFormat::Rgba8Unorm,
+            wgpu::TextureFormat::Rgba8UnormSrgb,
             [8, 4, 8],
             [8, 8, 8],
             [8, 4, 8],
