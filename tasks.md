@@ -563,6 +563,13 @@ checkpoints in `out/`.
    0.60/0.50 → 0.2351/79.4; gray 23.3–23.6 vs target 19.1. Ceiling plateaus
    at **79.6 < 85**: bounded by geometry/shadowing, not micro-normal weight.
    Not merged; main tree remains **0.2367 / 78.7**.
+   **Shallow fine-fold A/B (2026-11-21, rejected).** A 0.082 m fold between the
+   measured ribs, 2 mm deep × 6 mm wide, avoids the grazing self-occlusion that
+   merged the earlier fine fold: total **0.2368**, ceiling **78.7** — no
+   change. 3 mm × 8 mm: total 0.2369, ceiling 78.5. The 0.082 m distinction
+   does not resolve even when the occlusion is removed; the limit is the
+   support's observed geometry resolution, not the fold profile. The 0.164 m
+   folds remain the resolved pitch.
    **Ceiling fine-sheet A/B (rejected):** a 0.08 m corrugation slab gave
    ceiling hf **53.7** vs **54.2** and total **0.2386** vs **0.2388**; no
    gain, reverted.
