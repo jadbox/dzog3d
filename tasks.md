@@ -473,6 +473,15 @@ checkpoints in `out/`.
    the relief refit pose; product **15.32 ms** at 0.75; full internal
    **22.60 ms**. The ceiling remains open: target **111.3**, the 0.164 m fold
    gains 9.2 but the page projection merges 0.082 m.
+   **Design review (2026-11-21).** The walkway is frozen as **`CAL-WALK`**:
+   total 0.2367, hf 19.8/111.0/53.6/78.7. The remaining red/ceiling gaps are
+   recorded as **family limits**, not engine gates; the corridor constants
+   stay inside the family. Next: **`CORPUS-1`** — walkway, autumn, bridge,
+   Freedoom through one analysis with no per-image branch — plus oriented
+   region proposals and adaptive support pages. Falsifier: a general mechanism
+   improves the bridge girder label and the walkway ceiling without per-image
+   constants; otherwise the family tuning is the product. See
+   `docs/brainstorming/2026-11-21-system-design-review.md`.
    **Ceiling fine-sheet A/B (rejected):** a 0.08 m corrugation slab gave
    ceiling hf **53.7** vs **54.2** and total **0.2386** vs **0.2388**; no
    gain, reverted.
