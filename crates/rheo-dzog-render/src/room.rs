@@ -7297,6 +7297,14 @@ impl RoomRenderer {
         self.gi_bounces
     }
 
+    /// The maximum RGB albedo actually uploaded to the GI field.
+    pub fn gi_albedo_max(&self) -> f32 {
+        self.gi_albedo_uploaded
+            .chunks_exact(4)
+            .map(|cell| cell[0].max(cell[1]).max(cell[2]) as f32 / 255.0)
+            .fold(0.0f32, f32::max)
+    }
+
     /// Number of GI dispatches since construction (diagnostic).
     pub fn gi_updates(&self) -> u64 {
         self.gi_updates
@@ -8524,11 +8532,12 @@ impl RoomRenderer {
         // page charts do not cross (static camera). Outside the page scenes the
         // expensive context hash is avoided by refreshing every chart.
         let mut chart_gi_key = 1469598103934665603u64;
-        hash_mix(&mut chart_gi_key, self.gi_bounces as u64);
+        // The local chart solve has its own depth and energy; a change in the
+        // global threshold/bounce count must not invalidate it. Coupling them
+        // made a global one-pass control re-solve every chart.
         hash_mix(&mut chart_gi_key, u64::from(scene.options.chart_bounces));
         hash_mix(&mut chart_gi_key, u64::from(scene.options.chart_gi));
         hash_f32(&mut chart_gi_key, scene.options.gi_albedo);
-        hash_f32(&mut chart_gi_key, scene.options.gi_threshold);
         hash_mix(
             &mut chart_gi_key,
             scene
@@ -10799,7 +10808,11 @@ impl RoomRenderer {
             .map(|cell| cell[0].max(cell[1]).max(cell[2]) as f32 / 255.0)
             .fold(0.0f32, f32::max)
             .min(0.9);
-        self.gi_bounces = gi_bounce_count(max_chart_albedo.max(cell_albedo), threshold);
+        // Solve to a tenth of the display threshold: the nominal residual is
+        // visible at the 8-bit field, so the N/N-1 convergence A/B needs the
+        // last pass below one LSB.
+        let solve_threshold = (threshold * 0.1).max(1.0e-5);
+        self.gi_bounces = gi_bounce_count(max_chart_albedo.max(cell_albedo), solve_threshold);
         let mut gi_bytes = [0u8; 64];
         write_vec4(
             &mut gi_bytes[0..16],

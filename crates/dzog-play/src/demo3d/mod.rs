@@ -7580,11 +7580,21 @@ fn run_bot() -> Result<(), String> {
     renderer.update_with_frame(&queue, &converged, &frame.field)?;
     // A field control is a converged field, not the first frame after the
     // pass count changed.
-    for _ in 0..512 {
+    for _ in 0..1024 {
+        // The field solves in update_with_frame; rendering alone does not
+        // advance the sparse batch.
+        renderer.update_with_frame(&queue, &converged, &frame.field)?;
         render_image(&device, &queue, &mut renderer, &converged, width, height)?;
     }
     let convergence_control =
         render_image(&device, &queue, &mut renderer, &converged, width, height)?;
+    eprintln!(
+        "DBG gi bounces {} converged {} albedo {:.3} render {}",
+        gi_bounces,
+        converged_bounces,
+        renderer.gi_albedo_max(),
+        renderer.gi_bounces()
+    );
     let (convergence_pixels, convergence_chroma) = optical_difference(&rgba, &convergence_control);
     if convergence_pixels > 2_000 {
         return Err(format!(
