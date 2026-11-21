@@ -815,7 +815,13 @@ beat the simpler implementation on a measured metric.
    close-grazing, and corner (plus relief-off controls) into `out/realism/`.
    Brick close: per-brick high-pass std **0.66 LSB**, mortar step **40.3
    LSB/px**, bevel contrast **16–26 LSB**, relief on/off **10.24 mean |Δ|**.
-   The first target is per-brick albedo/roughness scatter from the support key.
+   **Candidate (2026-11-21):** per-brick brightness/hue/roughness from the cell
+   key moved the high-pass std **0.66 → 0.87 LSB**, but the wall still reads
+   uniform: albedo scatter is not the binding cue at this exposure. The next
+   A/B is the mortar cavity (graded AO + dust/soot) and a chipped rim.
+   **QA (2026-11-21, brick candidate):** fixture **10.12/8.43 ms**, base
+   **0 px**, parity **0 px**, leave/return **0/0** control; breakout **6.93
+   ms**, 1/49; tests **293 + 189**. Checkpoint `out/348`.
    **Gate:** current/candidate A/B at identical poses; an objective
    edge/contrast/noise metric plus human review; p95 ≤15.6 ms; zero texture
    assets; no material-name branch. Findings in `docs/brainstorming/` and

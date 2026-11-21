@@ -35,6 +35,15 @@ not a design session; the candidate relations are the next A/B experiments.*
   point-light falloff dominates the 1D profile; the periodicity is visible in
   the pattern, but this metric is not a clean tiling score yet.
 
+## Candidate A/B (2026-11-21)
+
+Per-brick brightness, hue, and roughness from the brick cell key, with a few
+overfired dark bricks. The high-pass per-brick std moves **0.66 → 0.87 LSB**,
+but the close-up still reads as a uniform wall. Albedo scatter alone is not the
+binding cue at this exposure; the eye is reading the perfect mortar and the
+perfect silhouette. The next experiment is the cavity and the rim, not more
+tint.
+
 ## Why the brick still reads as CAD
 
 1. **No per-brick identity.** Size, row phase, colour, and roughness are

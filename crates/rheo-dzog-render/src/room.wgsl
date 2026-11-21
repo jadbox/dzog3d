@@ -1072,6 +1072,18 @@ fn trace_terrain(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
     return hit;
 }
 
+/// One brick cell key from the world-space course. The same key seeds tint,
+/// brightness, and roughness, so one brick keeps one identity across them.
+fn brick_cell(p: vec3<f32>, n: vec3<f32>) -> vec2<f32> {
+    var uv = vec2<f32>(p.x, p.y);
+    if (abs(n.x) > 0.5) {
+        uv = vec2<f32>(p.z, p.y);
+    }
+    let row = floor(uv.y / 0.22);
+    let offset = fract(row * 0.5);
+    return vec2<f32>(floor(uv.x / 0.44 + offset), floor(uv.y / 0.22));
+}
+
 fn brick_color(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     var uv = vec2<f32>(p.x, p.y);
     if (abs(n.x) > 0.5) {
@@ -1082,9 +1094,19 @@ fn brick_color(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     let bu = uv.x / 0.44 + offset;
     let bv = uv.y / 0.22;
     let mortar = clamp(step(0.94, fract(bu)) + step(0.88, fract(bv)), 0.0, 1.0);
-    let id = vec2<f32>(floor(bu), floor(bv));
-    let shade = 0.55 + 0.28 * hash21(id);
-    let brick = vec3<f32>(0.34, 0.17, 0.115) * shade;
+    let id = brick_cell(p, n);
+    let shade = 0.40 + 0.55 * hash21(id);
+    // A few bricks are overfired and read much darker. The same cell key seeds
+    // the hue scatter, so a brick keeps one identity across brightness, hue,
+    // and roughness.
+    let overfired = select(1.0, 0.62, hash21(id + vec2<f32>(5.3, 2.7)) > 0.86);
+    let warm = hash21(id + vec2<f32>(13.7, 7.1));
+    let tint = mix(
+        vec3<f32>(0.84, 1.00, 1.12),
+        vec3<f32>(1.16, 0.97, 0.84),
+        warm,
+    );
+    let brick = vec3<f32>(0.34, 0.17, 0.115) * shade * overfired * tint;
     let color = mix(brick, vec3<f32>(0.12, 0.10, 0.085), mortar);
     // One brick per pixel or less carries no resolvable pattern. Sample the
     // area mean instead of aliasing the hash; the pattern fades with distance
@@ -3199,7 +3221,14 @@ fn boundary_roughness(hit: Hit) -> f32 {
     }
     let slot = material_slot(hit.synth);
     if (hit.kind == 9u && hit.synth < 4096u && slot < 256u) {
-        return clamp(synth_materials[slot].absorption.w, 0.02, 1.0);
+        let material = synth_materials[slot];
+        var rough = material.absorption.w;
+        if (u32(material.base.w) == 3u) {
+            // The same brick key seeds the lobe: one brick is a little
+            // glossier or duller, so the wall's specular breaks up.
+            rough *= 0.65 + 0.55 * hash21(brick_cell(hit.p, hit.n) + vec2<f32>(31.0, 17.0));
+        }
+        return clamp(rough, 0.02, 1.0);
     }
     if (hit.kind == 0u) {
         // The room's horizontal checker section is a satin tile floor; the
