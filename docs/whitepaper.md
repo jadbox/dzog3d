@@ -412,6 +412,15 @@ the chart containing the point; the 2D caustic map is the layer storage, not
 a global scene scan. F6 is now one support, one medium section, and the
 chart-selected caustic.
 
+**Refractive boundary element (V2.5 first slice).** The dielectric boundary
+builds the one `CliffordRadiance` element: the Snell versor rotates the
+incident direction, the reflection is the sandwich `v - 2n(n·v)`, and the
+horizon carries the spherical curvature Jacobian `|det DΦ|^-1`. The CPU
+reference matches the vector projection below total internal reflection. The
+`lens_radius` branch and the separate caustic transport remain; the adaptive
+receiver chart and filling L0/Jacobian from the actual trace are the next
+slice.
+
 **One source buffer, two resolves.** The per-pixel key loop is bounded at 16
 sources; every further source in the one light buffer is read only by
 `gi_direct_at`. That is the V2.3 split: the field carries emission, the exact

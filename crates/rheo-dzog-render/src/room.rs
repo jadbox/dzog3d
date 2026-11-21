@@ -13556,6 +13556,21 @@ mod section_primitive_tests {
     }
 
     #[test]
+    fn shader_uses_the_clifford_refraction_element() {
+        for needle in [
+            "struct CliffordRadiance",
+            "fn snell_versor",
+            "fn versor_rotate",
+            "fn clifford_reflect",
+            "fn clifford_refract",
+            "fn curvature_jacobian",
+            "element.flux_dir_conc.xyz",
+        ] {
+            assert!(SHADER.contains(needle), "missing {needle}");
+        }
+    }
+
+    #[test]
     fn primitive_bits_and_normal_bits_are_disjoint() {
         assert_eq!(SECTION_PRIMITIVE_MASK & SECTION_NORMAL_MASK, 0);
         assert_eq!(

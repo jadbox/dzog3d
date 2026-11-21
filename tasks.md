@@ -519,7 +519,21 @@ beat the simpler implementation on a measured metric.
    fixture 0/0 p95 9.43, bot 0, breakout 7.89, emitters 13.50 (2× 2.089).
    Checkpoint `out/320`.
 
-6. **V2.5 — Refractive/specular transport and caustics — open.**
+6. **V2.5 — Refractive/specular transport and caustics — first slice landed.**
+   **V2.5 refractive boundary element (landed):** the dielectric boundary builds
+   the one `CliffordRadiance` element (f32 GPU mirror of the 32-byte CPU
+   schema): the Snell versor rotates the incident direction, the reflection is
+   the sandwich `v - 2n(n·v)`, and `horizon_disp.y` carries the spherical
+   curvature Jacobian `|det DΦ|^-1`. The CPU reference
+   (`snell_versor`/`versor_rotate`/`refract_vec`) matches the vector
+   projection below TIR; the reflection matches; the Jacobian is 1 at the lens
+   and singular at focus. The shader `refract_dir` consumes the element.
+   Fixture/glass/water images unchanged (stream 98587; water close A/B mean
+   **17.43**, caustic 198116 / form 207392 / normal 198127 px chroma).
+   QA: fixture 8.68, emitters 10.19 (2× 1.839), water p95 6.75, breakout
+   7.41, tests **290+181+9**. The `lens_radius` branch and separate caustic
+   transport remain; the adaptive receiver chart and the L0/Jacobian from the
+   actual trace are next.
    **Requires:** only after V2.4.5's one radiance element and product-path
    moment (F1/F2) and the f16/two-sided slice (F3/F4); Clifford reflection
    sandwich, Snell versor, curvature

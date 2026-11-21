@@ -1854,13 +1854,88 @@ fn sphere_exit(ro: vec3<f32>, rd: vec3<f32>, sphere: Sphere) -> f32 {
     return -1.0;
 }
 
+/// The one radiance element at a refractive boundary (grade-0/1/2 summary).
+/// The CPU schema is `rheo_dzog::CliffordRadiance`; this is its f32 GPU form.
+struct CliffordRadiance {
+    scalar_coherence: vec4<f32>, // L0 rgb, coherence
+    flux_dir_conc: vec4<f32>,    // J, concentration
+    bivector_lobe: vec4<f32>,    // B, secondary ratio
+    horizon_disp: vec4<f32>,     // mean free path, jacobian^-1, disp, age
+};
+
+/// Reflection sandwich: `v' = -n v n` for a unit normal.
+fn clifford_reflect(v: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    return v - 2.0 * n * dot(n, v);
+}
+
+/// The Snell versor `cos(delta/2) + sin(delta/2) B`, as a rotor quaternion.
+fn snell_versor(rd: vec3<f32>, n: vec3<f32>, eta: f32) -> vec4<f32> {
+    let cos_i = clamp(-dot(rd, n), -1.0, 1.0);
+    let sin2_t = eta * eta * (1.0 - cos_i * cos_i);
+    let cos_t = sqrt(max(1.0 - sin2_t, 0.0));
+    let delta = acos(clamp(cos_t, -1.0, 1.0)) - acos(cos_i);
+    let axis = cross(rd, n);
+    let len = length(axis);
+    if (len < 1.0e-9) {
+        return vec4<f32>(1.0, 0.0, 0.0, 0.0);
+    }
+    let a = axis / len;
+    let half = 0.5 * delta;
+    return vec4<f32>(cos(half), a * sin(half));
+}
+
+/// Rotate by the versor: the quaternion sandwich `q v q^-1`.
+fn versor_rotate(v: vec3<f32>, q: vec4<f32>) -> vec3<f32> {
+    let u = q.yzw;
+    let uv = cross(u, v);
+    let uuv = cross(u, uv);
+    return v + 2.0 * (q.x * uv + uuv);
+}
+
+/// `|det DPhi|^-1` for a spherical refractor at the receiver distance; the
+/// paraxial focus is `f = n R / (2 (n - 1))`.
+fn curvature_jacobian(radius: f32, distance: f32, ior: f32) -> f32 {
+    let r = max(radius, 1.0e-4);
+    let n = max(ior, 1.0);
+    let f = n * r / (2.0 * (n - 1.0));
+    let m = max(abs(1.0 - distance / f), 1.0e-4);
+    return 1.0 / (m * m);
+}
+
+/// Build the one radiance element at a dielectric boundary. The flux is the
+/// Snell-rotated direction; the lobe is the reflection sandwich; the horizon
+/// carries the curvature Jacobian.
+fn clifford_refract(rd: vec3<f32>, n: vec3<f32>, eta: f32) -> CliffordRadiance {
+    let cos_i = clamp(-dot(rd, n), -1.0, 1.0);
+    let sin2_t = eta * eta * (1.0 - cos_i * cos_i);
+    if (sin2_t >= 1.0) {
+        return CliffordRadiance(
+            vec4<f32>(0.0),
+            vec4<f32>(0.0),
+            vec4<f32>(0.0),
+            vec4<f32>(0.0),
+        );
+    }
+    let versor = snell_versor(rd, n, eta);
+    let transmitted = normalize(versor_rotate(rd, versor));
+    let reflected = clifford_reflect(rd, n);
+    let jacobian = curvature_jacobian(1.0, 0.0, max(eta, 1.0));
+    return CliffordRadiance(
+        vec4<f32>(1.0, 1.0, 1.0, 1.0),
+        vec4<f32>(transmitted, 1.0),
+        vec4<f32>(reflected, 0.0),
+        vec4<f32>(0.0, jacobian, 0.0, 0.0),
+    );
+}
+
 fn refract_dir(rd: vec3<f32>, n: vec3<f32>, eta: f32) -> vec3<f32> {
     let cosi = clamp(dot(-rd, n), -1.0, 1.0);
     let k = 1.0 - eta * eta * (1.0 - cosi * cosi);
     if (k < 0.0) {
         return vec3<f32>(0.0);
     }
-    return normalize(eta * rd + (eta * cosi - sqrt(k)) * n);
+    let element = clifford_refract(rd, n, eta);
+    return element.flux_dir_conc.xyz;
 }
 
 /// Exact unpolarized dielectric Fresnel reflectance, shared with
@@ -2320,7 +2395,7 @@ fn caustic_transport(
                 reached_air = true;
                 break;
             }
-            inside_dir = reflect(inside_dir, exit_normal);
+            inside_dir = clifford_reflect(inside_dir, exit_normal);
             inside_p = p_exit + inside_dir * GLASS_EPSILON;
         }
         if (!reached_air) {
@@ -2968,7 +3043,7 @@ fn dielectric_reflected(
     dir: vec3<f32>,
     cheap: bool,
 ) -> vec3<f32> {
-    let reflected_dir = reflect(dir, normal);
+    let reflected_dir = clifford_reflect(dir, normal);
     if (cheap) {
         // The green marble keeps one transmission trace; the reflection lobe
         // is the background/rim, not a second BVH trace.
@@ -3018,7 +3093,7 @@ fn observed_glass(hit: Hit, dir: vec3<f32>) -> GlassResult {
     }
     let inside = refract_dir(dir, normal, 1.0 / ior);
     if (dot(inside, inside) < 0.5) {
-        let reflected_dir = reflect(dir, normal);
+        let reflected_dir = clifford_reflect(dir, normal);
         let reflected_hit = trace(hit.p + normal * SURFACE_EPSILON, reflected_dir);
         var reflected = vec3<f32>(0.03, 0.04, 0.05);
         if (reflected_hit.valid) {
@@ -3060,7 +3135,7 @@ fn observed_glass(hit: Hit, dir: vec3<f32>) -> GlassResult {
                 valid = true;
                 break;
             }
-            inside_dir = reflect(inside_dir, exit_normal);
+            inside_dir = clifford_reflect(inside_dir, exit_normal);
             inside_p = exit_hit.p + inside_dir * GLASS_EPSILON;
         }
     }
@@ -3072,7 +3147,7 @@ fn observed_glass(hit: Hit, dir: vec3<f32>) -> GlassResult {
     fresnel = fresnel_dielectric(cosv, 1.0, ior);
     let transmitted_lobe = 1.0 - fresnel;
 
-    let reflected_dir = reflect(dir, normal);
+    let reflected_dir = clifford_reflect(dir, normal);
     let out_origin = exit_p + exit_dir * SURFACE_EPSILON;
     let reflect_origin = hit.p + normal * SURFACE_EPSILON;
     // Thin cheap glass takes the ambient exit; volume cheap glass still
@@ -3515,7 +3590,7 @@ fn metal_response(
     roughness: f32,
 ) -> vec3<f32> {
     let normal = hit.n;
-    let reflected_dir = reflect(rd, normal);
+    let reflected_dir = clifford_reflect(rd, normal);
     let reflect_origin = hit.p + normal * SURFACE_EPSILON;
     let reflected_hit = trace(reflect_origin, reflected_dir);
     var reflection = vec3<f32>(0.015);
@@ -3628,7 +3703,7 @@ fn shade_hit(ro: vec3<f32>, dir: vec3<f32>, hit_in: Hit) -> FsOut {
                         reached_air = true;
                         break;
                     }
-                    inside_dir = reflect(inside_dir, exit_normal);
+                    inside_dir = clifford_reflect(inside_dir, exit_normal);
                     inside_p = p_exit + inside_dir * GLASS_EPSILON;
                 }
                 if (reached_air) {
@@ -3649,7 +3724,7 @@ fn shade_hit(ro: vec3<f32>, dir: vec3<f32>, hit_in: Hit) -> FsOut {
                         let fog = atmosphere(out_origin, exit_dir, out_hit.t, SCATTER_SECONDARY_STEPS);
                         transmitted = surface_linear(out_hit, exit_dir) * fog.transmittance + fog.color;
                     }
-                    let reflected_dir = reflect(dir, normal);
+                    let reflected_dir = clifford_reflect(dir, normal);
                     let reflect_origin = p_entry + normal * SURFACE_EPSILON;
                     let reflected_hit = trace(reflect_origin, reflected_dir);
                     var reflected = background_radiance(reflected_dir);
@@ -4364,7 +4439,7 @@ fn fs_base(@builtin(position) frag: vec4<f32>) -> FsOut {
                         reached_air = true;
                         break;
                     }
-                    inside_dir = reflect(inside_dir, exit_normal);
+                    inside_dir = clifford_reflect(inside_dir, exit_normal);
                     inside_p = p_exit + inside_dir * GLASS_EPSILON;
                 }
                 if (reached_air) {
@@ -4385,7 +4460,7 @@ fn fs_base(@builtin(position) frag: vec4<f32>) -> FsOut {
                         let fog = atmosphere(out_origin, exit_dir, out_hit.t, SCATTER_SECONDARY_STEPS);
                         transmitted = surface_linear(out_hit, exit_dir) * fog.transmittance + fog.color;
                     }
-                    let reflected_dir = reflect(dir, normal);
+                    let reflected_dir = clifford_reflect(dir, normal);
                     let reflect_origin = p_entry + normal * SURFACE_EPSILON;
                     let reflected_hit = trace(reflect_origin, reflected_dir);
                     var reflected = background_radiance(reflected_dir);

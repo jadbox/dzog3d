@@ -5,6 +5,98 @@
 
 use half::f16;
 
+fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+fn length(a: [f32; 3]) -> f32 {
+    dot(a, a).sqrt()
+}
+
+/// The reflection sandwich: `v' = -n v n` for a unit normal, the same
+/// relation as the vector reflection. It is the grade-1 projection of one
+/// reflection versor.
+pub fn reflect_dir(v: [f32; 3], n: [f32; 3]) -> [f32; 3] {
+    let d = dot(n, v);
+    [
+        v[0] - 2.0 * d * n[0],
+        v[1] - 2.0 * d * n[1],
+        v[2] - 2.0 * d * n[2],
+    ]
+}
+
+/// The Snell versor `cos(delta/2) + sin(delta/2) B` as a rotor quaternion
+/// `(w, x, y, z)`. `None` is total internal reflection.
+pub fn snell_versor(rd: [f32; 3], n: [f32; 3], eta: f32) -> Option<[f32; 4]> {
+    let cos_i = (-dot(rd, n)).clamp(-1.0, 1.0);
+    let sin2_t = eta * eta * (1.0 - cos_i * cos_i);
+    if sin2_t > 1.0 {
+        return None;
+    }
+    let cos_t = (1.0 - sin2_t).max(0.0).sqrt();
+    let delta = cos_t.clamp(-1.0, 1.0).acos() - cos_i.acos();
+    let axis = cross(rd, n);
+    let len = length(axis);
+    let (axis, half) = if len < 1.0e-9 {
+        ([0.0, 0.0, 1.0], 0.0)
+    } else {
+        ([axis[0] / len, axis[1] / len, axis[2] / len], 0.5 * delta)
+    };
+    Some([
+        half.cos(),
+        axis[0] * half.sin(),
+        axis[1] * half.sin(),
+        axis[2] * half.sin(),
+    ])
+}
+
+/// Rotate `v` by the versor `q = w + u` (the quaternion sandwich).
+pub fn versor_rotate(v: [f32; 3], q: [f32; 4]) -> [f32; 3] {
+    let u = [q[1], q[2], q[3]];
+    let uv = cross(u, v);
+    let uuv = cross(u, uv);
+    [
+        v[0] + 2.0 * (q[0] * uv[0] + uuv[0]),
+        v[1] + 2.0 * (q[0] * uv[1] + uuv[1]),
+        v[2] + 2.0 * (q[0] * uv[2] + uuv[2]),
+    ]
+}
+
+/// The vector Snell projection, the reference for the versor.
+pub fn refract_vec(rd: [f32; 3], n: [f32; 3], eta: f32) -> Option<[f32; 3]> {
+    let cos_i = (-dot(rd, n)).clamp(-1.0, 1.0);
+    let k = 1.0 - eta * eta * (1.0 - cos_i * cos_i);
+    if k < 0.0 {
+        return None;
+    }
+    let t = [
+        eta * rd[0] + (eta * cos_i - k.sqrt()) * n[0],
+        eta * rd[1] + (eta * cos_i - k.sqrt()) * n[1],
+        eta * rd[2] + (eta * cos_i - k.sqrt()) * n[2],
+    ];
+    let len = length(t).max(1.0e-9);
+    Some([t[0] / len, t[1] / len, t[2] / len])
+}
+
+/// `|det DPhi|^-1` for a spherical refractor at the receiver distance. The
+/// paraxial focus is `f = n R / (2 (n - 1))`; the inverse magnification is
+/// the caustic Jacobian, singular at the focus.
+pub fn curvature_jacobian(radius: f32, distance: f32, ior: f32) -> f32 {
+    let r = radius.max(1.0e-4);
+    let n = ior.max(1.0);
+    let f = n * r / (2.0 * (n - 1.0));
+    let m = (1.0 - distance / f).abs().max(1.0e-4);
+    1.0 / (m * m)
+}
+
 /// Why a [`CliffordRadiance`] could not be constructed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RadianceError {
@@ -269,6 +361,50 @@ mod tests {
             CliffordRadiance::new([0.0; 4], [0.0; 4], lobe, [0.0; 4]),
             Err(RadianceError::OutOfRange("secondary_ratio"))
         );
+    }
+
+    #[test]
+    fn snell_versor_matches_the_vector_projection() {
+        let n = [0.0, 1.0, 0.0];
+        for eta in [1.0 / 1.5, 1.5] {
+            for theta in [0.1f32, 0.4, 0.6] {
+                let rd = [theta.sin(), -theta.cos(), 0.0];
+                let versor = snell_versor(rd, n, eta).expect("below TIR");
+                let rotated = versor_rotate(rd, versor);
+                let reference = refract_vec(rd, n, eta).expect("below TIR");
+                for axis in 0..3 {
+                    assert!(
+                        (rotated[axis] - reference[axis]).abs() < 1.0e-5,
+                        "eta {eta} theta {theta} axis {axis}: {rotated:?} vs {reference:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn snell_versor_reports_total_internal_reflection() {
+        let rd = [0.9f32.sin(), -0.9f32.cos(), 0.0];
+        assert!(snell_versor(rd, [0.0, 1.0, 0.0], 1.5).is_none());
+    }
+
+    #[test]
+    fn reflection_sandwich_matches_the_vector_reflection() {
+        let n = [0.0, 1.0, 0.0];
+        let v = [0.3, -0.8, 0.5];
+        let reflected = reflect_dir(v, n);
+        assert!((reflected[0] - 0.3).abs() < 1.0e-6);
+        assert!((reflected[1] - 0.8).abs() < 1.0e-6);
+        assert!((reflected[2] - 0.5).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn curvature_jacobian_is_one_at_the_lens_and_singular_at_focus() {
+        let ior = 1.5;
+        let radius = 0.2f32;
+        assert!((curvature_jacobian(radius, 0.0, ior) - 1.0).abs() < 1.0e-6);
+        let focus = ior * radius / (2.0 * (ior - 1.0));
+        assert!(curvature_jacobian(radius, focus, ior) > 1.0e6);
     }
 
     #[test]
