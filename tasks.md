@@ -181,6 +181,12 @@ checkpoints in `out/`.
    **15.4→13.6**; fit **0.2444→0.2390**. The ceiling is still far from
    111.3; the geometry is thicker and the lip is a real silhouette edge, not
    just brightness. A deeper 0.40 m cap did not move the fitted optimum.
+   **Structural ceiling/red grid (landed):** add three longitudinal ceiling
+   purlins, secondary transverse ribs at half pitch, and two mid-height cage
+   rails. Fixed-pose hf: gray **13.6→15.4**, red+cage **69.4→70.9**, ceiling
+   **42.6→43.3**, floor **36.4→34.1**; fit **0.2390→0.2387**. The ceiling
+   gain is small; the target 111.3 still needs a finer structural/finish
+   relation. The floor trade is recorded.
 
 4. **Test budget — cold render suite vs the 5-minute gate — MET (2026-11-21).**
    **T1 landed:** `shadow_slot_tests` now uses a shadow-only `ShadowProbe`

@@ -227,6 +227,7 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
     // bars must catch the window light as highlights.
     let cage = || section([0.46, 0.46, 0.48], 0.16, 0.85, MaterialForm::default());
     let ceiling_lip = || section([0.52, 0.52, 0.54], 0.30, 0.35, MaterialForm::default());
+    let ceiling_purlin = || section([0.36, 0.36, 0.38], 0.40, 0.30, MaterialForm::default());
     let tactile = || {
         section_with_accent(
             [0.18, 0.15, 0.07],
@@ -376,6 +377,14 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
             [wall.x(wall.rail.back), sign_low + 0.08, sign_end - 0.05],
             cage(),
         ));
+        // Mid-height cage rails: structural horizontals beyond the frame.
+        for y in [sign_low + 0.85, sign_low + 1.55] {
+            panels.push(panel(
+                [wall.x(wall.cage.front), y, sign_start + 0.05],
+                [wall.x(wall.cage.back), y + 0.05, sign_end - 0.05],
+                cage(),
+            ));
+        }
     }
 
     // Near steel segment: vertical corrugation before the enamel starts. The
@@ -479,6 +488,24 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
             [x0, h - seed.rib_depth, z],
             [x1, h - seed.rib_depth + 0.018, z + rib_width],
             ceiling_lip(),
+        ));
+        // Secondary rib between the measured broad ribs.
+        let z2 = z + rib_pitch * 0.5;
+        if z2 < l - 0.2 {
+            panels.push(panel(
+                [x0, h - seed.rib_depth * 0.55, z2],
+                [x1, h - 0.04, z2 + rib_width * 0.55],
+                rib_metal(),
+            ));
+        }
+    }
+    // Longitudinal purlins: the ceiling is a grid, not a single rib train.
+    for fraction in [0.22f32, 0.50, 0.78] {
+        let x = x0 + w * fraction;
+        panels.push(panel(
+            [x - 0.05, h - seed.rib_depth * 0.8, z0],
+            [x + 0.05, h - 0.04, z1],
+            ceiling_purlin(),
         ));
     }
 
