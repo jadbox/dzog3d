@@ -267,6 +267,7 @@ struct SynthMaterial {
     medium: vec4<f32>,    // transmission, ior, density, metallic
     absorption: vec4<f32>,// rgb extinction, roughness
     back: vec4<f32>,      // rgb reverse albedo, two_sided
+    form: vec4<f32>,      // micro-form kind, depth, scale, anisotropy
 };
 @group(0) @binding(45) var<storage, read> synth_materials: array<SynthMaterial, 256>;
 @group(0) @binding(46) var gi_aperture_tex: texture_3d<f32>;
@@ -2758,6 +2759,16 @@ fn synth_material_color(
     if (kind == 2u) {
         return pattern(base, uv, scale, accent, 0.82);
     }
+    if (kind == 8u && u32(material.form.x + 0.5) == 1u) {
+        // One board: the same wander as the relief, no plank divisions.
+        let form_scale = max(material.form.z, 0.001);
+        let across = uv.y * form_scale;
+        let along = uv.x * form_scale * 0.18;
+        let wander = 0.10 * sin(along * 2.7 + 1.3) + 0.04 * sin(along * 7.1);
+        let grain = 0.5 + 0.5 * sin((across + wander) * 6.2831853);
+        let color = mix(base, base * 0.72, grain * 0.28);
+        return pattern(color, uv, scale, accent, 0.82);
+    }
     let weave_footprint = max(fwidth(uv.x), fwidth(uv.y)) * 420.0;
     let weave_gain = 1.0 - smoothstep(0.35, 0.9, weave_footprint);
     let weave = 0.035 * weave_gain * sin(uv.x * 420.0) * sin(uv.y * 420.0);
@@ -3106,6 +3117,60 @@ fn room_relief(p: vec3<f32>, n: vec3<f32>) -> f32 {
     return 1.0 - mortar;
 }
 
+/// Analytic micro-form height. The material's form record selects the profile;
+/// there is no material-identity branch here.
+fn material_form_height(form: vec4<f32>, uv: vec2<f32>, p: vec3<f32>, n: vec3<f32>) -> f32 {
+    let kind = u32(form.x + 0.5);
+    let scale = max(form.z, 0.001);
+    if (kind == 1u) {
+        // Wood grain: a slow wander across the board, then fine lines.
+        let across = uv.y * scale;
+        let along = uv.x * scale * 0.18;
+        let wander = 0.10 * sin(along * 2.7 + 1.3) + 0.04 * sin(along * 7.1);
+        let grain = sin((across + wander) * 6.2831853);
+        let rings = 0.5 + 0.5 * grain;
+        return rings * rings;
+    }
+    if (kind == 2u) {
+        // Cloth weave: two crossing thread trains.
+        let weave = sin(uv.x * scale * 6.2831853) * sin(uv.y * scale * 6.2831853);
+        return 0.5 + 0.5 * weave;
+    }
+    if (kind == 3u || kind == 4u) {
+        // Brick chamfer/mortar and tile grout are the same world-space form.
+        return room_relief(p, n);
+    }
+    return 0.0;
+}
+
+/// World gradient of a UV-mapped form. The screen derivatives give the
+/// tangent basis, so the relief normal is correct on any oriented surface.
+fn material_form_gradient(
+    form: vec4<f32>,
+    uv: vec2<f32>,
+    p: vec3<f32>,
+    n: vec3<f32>,
+) -> vec3<f32> {
+    let e = 0.002;
+    let h0 = material_form_height(form, uv, p, n);
+    let hu = material_form_height(form, uv + vec2<f32>(e, 0.0), p, n);
+    let hv = material_form_height(form, uv + vec2<f32>(0.0, e), p, n);
+    let du = (hu - h0) / e;
+    let dv = (hv - h0) / e;
+    let dpx = dpdx(p);
+    let dpy = dpdy(p);
+    let duvx = dpdx(uv);
+    let duvy = dpdy(uv);
+    let det = duvx.x * duvy.y - duvx.y * duvy.x;
+    var gradient = vec3<f32>(0.0);
+    if (abs(det) > 1.0e-8) {
+        let tangent = (dpx * duvy.y - dpy * duvx.y) / det;
+        let bitangent = (dpy * duvx.x - dpx * duvy.x) / det;
+        gradient = du * tangent + dv * bitangent;
+    }
+    return gradient - n * dot(gradient, n);
+}
+
 fn boundary_roughness(hit: Hit) -> f32 {
     if (hit.kind == 7u) {
         return clamp(spheres[hit.sphere].absorption.w, 0.02, 1.0);
@@ -3275,30 +3340,44 @@ fn surface_split_mode(hit: Hit, rd: vec3<f32>, cheap: bool) -> Shade {
         }
     }
     var relief_surface = hit.kind == 0u;
+    var relief_form = vec4<f32>(0.0);
     if (hit.kind == 9u) {
         let relief_slot = material_slot(hit.synth);
         if (hit.synth < 4096u && relief_slot < 256u) {
             let relief_kind = u32(synth_materials[relief_slot].base.w);
-            relief_surface = relief_kind == 3u || relief_kind == 4u;
+            relief_form = synth_materials[relief_slot].form;
+            relief_surface = relief_form.x > 0.5
+                || relief_kind == 3u
+                || relief_kind == 4u;
         }
     }
     let relief_gain = camera.terrain_near_albedo.w;
     if (relief_gain > 0.0 && relief_surface) {
-        let e = 0.01;
         let base_n = normal;
-        let h0 = room_relief(hit.p, base_n);
-        let hx = room_relief(hit.p + vec3<f32>(e, 0.0, 0.0), base_n)
-            - room_relief(hit.p - vec3<f32>(e, 0.0, 0.0), base_n);
-        let hy = room_relief(hit.p + vec3<f32>(0.0, e, 0.0), base_n)
-            - room_relief(hit.p - vec3<f32>(0.0, e, 0.0), base_n);
-        let hz = room_relief(hit.p + vec3<f32>(0.0, 0.0, e), base_n)
-            - room_relief(hit.p - vec3<f32>(0.0, 0.0, e), base_n);
-        var gradient = vec3<f32>(hx, hy, hz) / (2.0 * e);
-        gradient = gradient - base_n * dot(gradient, base_n);
+        let form_kind = u32(relief_form.x + 0.5);
+        let uv_form = form_kind == 1u || form_kind == 2u;
+        var h0 = 0.0;
+        var gradient = vec3<f32>(0.0);
+        if (uv_form) {
+            h0 = material_form_height(relief_form, hit.tex_uv, hit.p, base_n);
+            gradient = material_form_gradient(relief_form, hit.tex_uv, hit.p, base_n);
+        } else {
+            let e = 0.01;
+            h0 = room_relief(hit.p, base_n);
+            let hx = room_relief(hit.p + vec3<f32>(e, 0.0, 0.0), base_n)
+                - room_relief(hit.p - vec3<f32>(e, 0.0, 0.0), base_n);
+            let hy = room_relief(hit.p + vec3<f32>(0.0, e, 0.0), base_n)
+                - room_relief(hit.p - vec3<f32>(0.0, e, 0.0), base_n);
+            let hz = room_relief(hit.p + vec3<f32>(0.0, 0.0, e), base_n)
+                - room_relief(hit.p - vec3<f32>(0.0, 0.0, e), base_n);
+            gradient = vec3<f32>(hx, hy, hz) / (2.0 * e);
+            gradient = gradient - base_n * dot(gradient, base_n);
+        }
+        let depth = select(1.0, relief_form.y, uv_form);
         let tilt = gradient * inverseSqrt(dot(gradient, gradient) + 1.0);
-        normal = normalize(base_n - tilt * RELIEF_GAIN * relief_gain);
+        normal = normalize(base_n - tilt * RELIEF_GAIN * relief_gain * depth);
         let cavity = 1.0 - smoothstep(0.0, 0.55, h0);
-        albedo = albedo * (1.0 - CAVITY_GAIN * relief_gain * cavity);
+        albedo = albedo * (1.0 - CAVITY_GAIN * relief_gain * cavity * depth);
     }
     var split = Shade(vec3<f32>(0.0), vec3<f32>(0.0));
     if (cheap) {

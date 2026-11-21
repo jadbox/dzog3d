@@ -64,6 +64,33 @@ impl MaterialDamage {
     }
 }
 
+/// Analytic micro-form data on one material. The shader evaluates a height
+/// profile from this record; the kind selects the profile, never a material
+/// identity or a game branch.
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct MaterialForm {
+    /// 0 none, 1 wood grain, 2 cloth weave, 3 brick chamfer, 4 tile grout.
+    pub kind: u32,
+    /// Relief weight, 0..1.
+    pub depth: f32,
+    /// Feature scale (cycles per metre or per UV).
+    pub scale: f32,
+    /// Grain/weave directionality, 0..1.
+    pub anisotropy: f32,
+}
+
+impl MaterialForm {
+    pub const NONE: u32 = 0;
+    pub const WOOD: u32 = 1;
+    pub const WEAVE: u32 = 2;
+    pub const BRICK: u32 = 3;
+    pub const TILE: u32 = 4;
+
+    pub fn packed(self) -> [f32; 4] {
+        [self.kind as f32, self.depth, self.scale, self.anisotropy]
+    }
+}
+
 /// Material fields shared by light and matter.
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct MaterialSection {
@@ -75,6 +102,9 @@ pub struct MaterialSection {
     pub accent: [f32; 3],
     /// Pattern scale (bullseye/ring size); 0 disables the pattern.
     pub pattern_scale: f32,
+    /// Analytic micro-form: grain, weave, chamfer, or grout. Data, not a
+    /// material-identity branch in the shader.
+    pub form: MaterialForm,
     /// Reverse-side appearance of the same boundary.
     pub back_albedo: [f32; 3],
     pub two_sided: bool,
@@ -125,6 +155,7 @@ impl Default for MaterialSection {
             pattern: 0,
             accent: [0.5; 3],
             pattern_scale: 0.0,
+            form: MaterialForm::default(),
             back_albedo: [0.0; 3],
             two_sided: false,
             emission: 0.0,
@@ -157,6 +188,12 @@ impl MaterialSection {
             || !finite(&self.back_albedo)
             || !self.pattern_scale.is_finite()
             || self.pattern_scale < 0.0
+            || !self.form.depth.is_finite()
+            || !(0.0..=1.0).contains(&self.form.depth)
+            || !self.form.scale.is_finite()
+            || self.form.scale < 0.0
+            || !self.form.anisotropy.is_finite()
+            || !(0.0..=1.0).contains(&self.form.anisotropy)
             || !self.emission.is_finite()
             || self.emission < 0.0
             || !self.transmission.is_finite()

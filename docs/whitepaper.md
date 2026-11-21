@@ -459,6 +459,16 @@ fine receiver chart and the prism's point-light splat are the remaining V2.5
 refinements. The water chart shares the same receiver selection and plane
 rule.
 
+**Micro-form as data (V2.6 first slice).** `MaterialSection.form` is a
+`MaterialForm { kind, depth, scale, anisotropy }`; `SyntheticMaterial` packs it
+into the sixth shader slot vec4 (96-byte record). The shader evaluates wood
+grain, cloth weave, brick chamfer/mortar, and tile grout from the record,
+deriving the UV tangent basis from screen derivatives. The wood target is one
+board with grain, the cloth crosshatch is visible, and the brick background
+keeps its chamfer/mortar. There is no texture asset and no material-identity
+branch. The fixture is re-certified for the form change (stream **98753**).
+The V1–V9 realism gate and the remaining forms are open.
+
 **One source buffer, two resolves.** The per-pixel key loop is bounded at 16
 sources; every further source in the one light buffer is read only by
 `gi_direct_at`. That is the V2.3 split: the field carries emission, the exact

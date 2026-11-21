@@ -2627,7 +2627,7 @@ pub const EMISSIVE_LIGHT_FLOOR: f32 = 0.10;
 pub const EMISSIVE_LIGHT_GAIN: f32 = 12.0;
 
 /// One material record and the resident pool that shares its packing.
-pub const MATERIAL_SLOT_BYTES: usize = 80;
+pub const MATERIAL_SLOT_BYTES: usize = 96;
 pub const MATERIAL_SLOTS: usize = 256;
 
 /// One material's slot record. The same packing feeds the storage pool for
@@ -2663,6 +2663,9 @@ pub fn material_record_bytes(
         bytes[64 + axis * 4..64 + axis * 4 + 4].copy_from_slice(&value.to_le_bytes());
     }
     bytes[76..80].copy_from_slice(&f32::from(material.two_sided).to_le_bytes());
+    for (axis, value) in material.form.iter().enumerate() {
+        bytes[80 + axis * 4..80 + axis * 4 + 4].copy_from_slice(&value.to_le_bytes());
+    }
     bytes
 }
 
@@ -12565,6 +12568,28 @@ mod tests {
     }
 
     #[test]
+    fn material_record_carries_the_form() {
+        let section = crate::material::MaterialSection {
+            form: crate::material::MaterialForm {
+                kind: crate::material::MaterialForm::WOOD,
+                depth: 0.6,
+                scale: 6.0,
+                anisotropy: 0.8,
+            },
+            ..Default::default()
+        };
+        let packed = crate::level::SyntheticMaterial::from_section(&section);
+        assert_eq!(packed.form, [1.0, 0.6, 6.0, 0.8]);
+        let bytes = material_record_bytes(&packed);
+        assert_eq!(bytes.len(), 96);
+        for (axis, expected) in packed.form.iter().enumerate() {
+            let offset = 80 + axis * 4;
+            let value = f32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap());
+            assert_eq!(value, *expected);
+        }
+    }
+
+    #[test]
     fn aperture_support_records_half_of_a_cell() {
         // A one-metre room in two cells, and a thin aperture plane covering
         // half of the first x cell. The record is the open area fraction; the
@@ -13347,6 +13372,7 @@ mod gi_tests {
             roughness: 1.0,
             two_sided: true,
             back_albedo: [0.05, 0.1, 0.9],
+            form: [0.0; 4],
         }];
         let dims = [3, 3, 3];
         let mut support = vec![1u8; 27];

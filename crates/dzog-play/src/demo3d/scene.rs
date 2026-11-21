@@ -5,7 +5,7 @@ use std::sync::Arc;
 use rheo_dzog::FieldFrame;
 use rheo_dzog::gi::flicker;
 use rheo_dzog::holon::{HolonComplex, HolonPack, HolonPlane, HolonRegion, HolonSupport};
-use rheo_dzog::material::{MaterialDamage, MaterialSection};
+use rheo_dzog::material::{MaterialDamage, MaterialForm, MaterialSection};
 use rheo_dzog::optics::{OpticalField, WAVE_AXIS};
 use rheo_dzog::projectile::{CoherentMode, ContactTarget, ProjectileSection};
 use rheo_dzog::projection::{FieldProjections, FieldSupport, Occupancy, Projection, SimClock};
@@ -241,6 +241,12 @@ fn cloth_material() -> MaterialSection {
         pattern: 8,
         accent: [0.10, 0.30, 0.36],
         pattern_scale: 3.0,
+        form: MaterialForm {
+            kind: MaterialForm::WEAVE,
+            depth: 0.45,
+            scale: 48.0,
+            anisotropy: 0.0,
+        },
         two_sided: true,
         back_albedo: [0.33, 0.36, 0.39],
         // Areal density ~0.55 kg/m²: a light fabric that answers an arrow
@@ -269,6 +275,12 @@ fn brick_section() -> MaterialSection {
         albedo: [0.42, 0.24, 0.16],
         pattern: 3,
         accent: [0.42, 0.24, 0.16],
+        form: MaterialForm {
+            kind: MaterialForm::BRICK,
+            depth: 1.0,
+            scale: 1.0,
+            anisotropy: 0.0,
+        },
         density: 1800.0,
         stiffness: 20.0e9,
         damping: 0.3,
@@ -2480,6 +2492,12 @@ fn wood_section() -> MaterialSection {
         pattern: 8,
         accent: [0.58, 0.10, 0.05],
         pattern_scale: 3.0,
+        form: MaterialForm {
+            kind: MaterialForm::WOOD,
+            depth: 0.60,
+            scale: 6.0,
+            anisotropy: 0.8,
+        },
         two_sided: true,
         back_albedo: [0.23, 0.14, 0.07],
         density: 700.0,
@@ -2722,6 +2740,7 @@ fn ceiling_section() -> MaterialSection {
     section.pattern = 2;
     section.accent = [0.5; 3];
     section.pattern_scale = 0.0;
+    section.form = MaterialForm::default();
     section.two_sided = false;
     section.back_albedo = [0.0; 3];
     section

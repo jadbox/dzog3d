@@ -588,7 +588,18 @@ beat the simpler implementation on a measured metric.
    reference within declared error; caustic sharpness at the receiver; no
    shape-specific branch; p95 inside budget; fixture parity 0.
 
-7. **V2.6 — Micro-form and contact bevel — open.**
+7. **V2.6 — Micro-form and contact bevel — first slice landed; gate open.**
+   **V2.6 material form (landed):** `MaterialSection.form` carries
+   `MaterialForm { kind, depth, scale, anisotropy }`; `SyntheticMaterial` packs
+   it into a sixth shader slot vec4 (96-byte record). The shader evaluates
+   analytic wood grain, cloth weave, brick chamfer/mortar, and tile grout from
+   the record, deriving the UV tangent basis from screen derivatives. No
+   texture asset and no material-identity branch. The wood target is one board
+   with grain, the cloth crosshatch is visible, and the brick background keeps
+   its chamfer/mortar. Probe `--microform`.
+   QA: fixture **98753 / 34935**, base 0, parity 0; glass 819 px; water 191951
+   caustic px; emitters 9.60 (2× 1.840); bot 0; corner 0; breakout 1/49 (p95
+   37.07, load advisory); tests **292+186+9**. Checkpoint `out/331`.
    **Requires:** analytic brick chamfer/mortar, tile grout, wood grain, cloth
    weave/sheen, contact bevel/AO from the plane set; material form descriptors as
    data, not per-material shader branches; no bitmap and no duplicate relief on

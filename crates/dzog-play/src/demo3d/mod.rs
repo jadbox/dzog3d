@@ -120,6 +120,15 @@ pub fn main() -> ExitCode {
             }
         };
     }
+    if args.iter().any(|arg| arg == "--microform") {
+        return match run_microform() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d microform: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
     if args.iter().any(|arg| arg == "--banner") {
         return match run_cloth(true, false) {
             Ok(()) => ExitCode::SUCCESS,
@@ -756,6 +765,39 @@ fn mesh_form_peak(mesh: &Option<rheo_dzog_render::field_scene::DynamicMesh>) -> 
                 .fold(0.0f32, f32::max)
         })
         .unwrap_or(0.0)
+}
+
+fn run_microform() -> Result<(), String> {
+    let mut scene = Scene::new()?;
+    let (device, queue) = headless_device()?;
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    let width = 1280u32;
+    let height = 720u32;
+    for (name, position, target) in [
+        ("wood", [-2.5, 2.4, 17.2], [-2.5, 2.4, 19.5]),
+        ("cloth", [2.75, 2.7, 17.2], [2.75, 2.7, 19.2]),
+    ] {
+        scene.camera.position = position;
+        scene.aim(target);
+        let (room, frame) = scene.prepare_room()?;
+        renderer.update_with_frame(&queue, &room, &frame.field)?;
+        for _ in 0..8 {
+            render_image(&device, &queue, &mut renderer, &room, width, height)?;
+        }
+        let rgba = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+        let path = format!("out/demo3d_microform_{name}.png");
+        image::save_buffer(&path, &rgba, width, height, image::ColorType::Rgba8)
+            .map_err(|error| format!("png: {error}"))?;
+        println!("demo3d microform: {name} png {path}");
+    }
+    Ok(())
 }
 
 fn run_cloth(banner: bool, heavy: bool) -> Result<(), String> {

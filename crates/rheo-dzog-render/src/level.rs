@@ -130,6 +130,8 @@ pub struct SyntheticMaterial {
     /// back albedo is the appearance seen from behind, not a shaded guess.
     pub two_sided: bool,
     pub back_albedo: [f32; 3],
+    /// Analytic micro-form: kind, depth, scale, anisotropy.
+    pub form: [f32; 4],
 }
 
 impl SyntheticMaterial {
@@ -150,6 +152,7 @@ impl SyntheticMaterial {
             roughness: section.roughness,
             two_sided: section.two_sided,
             back_albedo: section.back_albedo,
+            form: section.form.packed(),
         }
     }
 }
