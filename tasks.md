@@ -835,6 +835,16 @@ beat the simpler implementation on a measured metric.
    shell edge: true chipped corners need a brick-section geometry relation.
    Render suite **189 passed** in **6:04** cold; the 5-min cap is still open
    (shadow-only constructor/extraction is the harness fix).
+   **Floor tile (2026-11-21):** the floor now shares the same relations —
+   per-tile shade/hue, value-noise mottle, sparse pits, a wobbled grout line,
+   a graded grout cavity with sand grain, and per-tile roughness. Fixed
+   `floor_close`/`floor_grazing` poses added to `--realism`; the grout edge
+   measures 6.4 LSB/px on a lit joint. The per-tile albedo metric is
+   lamp-shadow-confounded; sample a lamp-free tile next.
+   **QA (2026-11-21, floor):** fixture **10.28/8.55 ms**, base **0 px**, parity
+   **0 px**, leave/return **0/0**; breakout **6.92 ms**, 1/49; tests **293 +
+   189** (the render suite 364 s cold; the 5-min cap is still open). Checkpoint
+   `out/351`.
    **QA (2026-11-21, mortar):** fixture **8.32/8.40 ms**, base **0 px**, parity
    **0 px**, leave/return **0/0** control; breakout **6.86 ms**, 1/49; tests
    **293 + 189**. Checkpoint `out/349`.

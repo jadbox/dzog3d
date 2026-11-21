@@ -1180,6 +1180,17 @@ fn brick_color(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     return mix(color, mean, smoothstep(0.35, 1.0, footprint));
 }
 
+/// Local stone-tile coordinates. The grout line wanders by a few millimetres;
+/// colour and height share the same wobble.
+fn tile_local(p: vec3<f32>) -> vec2<f32> {
+    let cell = floor(p.xz);
+    let local = fract(p.xz);
+    let seed = hash21(cell);
+    let wob = 0.010 * (seed - 0.5) + 0.005 * sin(p.z * 4.1 + seed * 6.2831853);
+    let fine = 0.010 * (value_noise2(p.xz * 40.0) - 0.5);
+    return vec2<f32>(local.x + wob + fine, local.y + wob * 0.7 + fine * 0.6);
+}
+
 fn checker_color(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     let footprint = max(fwidth(p.x), fwidth(p.z));
     // The ceiling is dark plaster with a 2 m beam grid: a different material
@@ -1195,11 +1206,32 @@ fn checker_color(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     // The floor is stone tile: low-contrast per-tile variation and grout.
     if (n.y > 0.5) {
         let cell = floor(p.xz);
-        let local = fract(p.xz);
-        let tint = 0.9 + 0.18 * hash21(cell);
-        let stone = vec3<f32>(0.22, 0.20, 0.175) * tint;
+        let local = tile_local(p);
+        let shade = 0.82 + 0.30 * hash21(cell + vec2<f32>(3.1, 1.7));
+        let warm = hash21(cell + vec2<f32>(17.3, 9.1));
+        let tint = mix(
+            vec3<f32>(0.94, 1.00, 1.04),
+            vec3<f32>(1.06, 0.98, 0.92),
+            warm,
+        );
+        var stone = vec3<f32>(0.22, 0.20, 0.175) * shade * tint;
+        // Stone is mottled, not a flat plate: a broad mottle and a sparse pit.
+        let mottle = (value_noise2(p.xz * 26.0) - 0.5)
+            * 0.16
+            * (1.0 - smoothstep(0.35, 1.0, footprint * 26.0));
+        let speck = smoothstep(0.955, 0.995, hash21(floor(p.xz * 160.0)))
+            * 0.12
+            * (1.0 - smoothstep(0.35, 1.0, footprint * 160.0));
+        stone = stone * (1.0 + mottle) * (1.0 - speck);
         let grout = min(min(local.x, 1.0 - local.x), min(local.y, 1.0 - local.y));
-        let color = stone * mix(0.55, 1.0, smoothstep(0.012, 0.032, grout));
+        let joint = 1.0 - smoothstep(0.010, 0.032, grout);
+        let deep = joint * joint;
+        var grout_tone = mix(stone * 0.55, stone * 0.30, deep);
+        let grain = (value_noise2(p.xz * 80.0) - 0.5)
+            * 0.10
+            * (1.0 - smoothstep(0.35, 1.0, footprint * 80.0));
+        grout_tone = grout_tone * (1.0 + grain);
+        let color = mix(stone, grout_tone, joint);
         return mix(
             color,
             vec3<f32>(0.205, 0.188, 0.165),
@@ -3214,9 +3246,9 @@ fn brick_chip(p: vec3<f32>, n: vec3<f32>) -> f32 {
 
 fn room_relief(p: vec3<f32>, n: vec3<f32>) -> f32 {
     if (n.y > 0.5) {
-        let local = fract(p.xz);
+        let local = tile_local(p);
         let grout = min(min(local.x, 1.0 - local.x), min(local.y, 1.0 - local.y));
-        return smoothstep(0.012, 0.032, grout);
+        return smoothstep(0.010, 0.032, grout);
     }
     if (n.y < -0.5) {
         let bx = min(fract(p.x / 2.0), 1.0 - fract(p.x / 2.0));
@@ -3309,6 +3341,23 @@ fn boundary_roughness(hit: Hit) -> f32 {
             // The same brick key seeds the lobe: one brick is a little
             // glossier or duller, so the wall's specular breaks up.
             rough *= 0.65 + 0.55 * hash21(brick_cell(hit.p, hit.n) + vec2<f32>(31.0, 17.0));
+            // The joint and the chipped border are abraded and dusty: a matte
+            // edge kills the ceramic sheen where the normal turns.
+            let c = brick_local(hit.p, hit.n);
+            let d = min(
+                min(fract(c.x), 1.0 - fract(c.x)),
+                min(fract(c.y), 1.0 - fract(c.y)),
+            );
+            rough = mix(rough, 1.0, (1.0 - smoothstep(0.0, 0.10, d)) * 0.60);
+        }
+        if (u32(material.base.w) == 4u) {
+            rough *= 0.70 + 0.40 * hash21(floor(hit.p.xz) + vec2<f32>(41.0, 23.0));
+            let c = tile_local(hit.p);
+            let d = min(
+                min(fract(c.x), 1.0 - fract(c.x)),
+                min(fract(c.y), 1.0 - fract(c.y)),
+            );
+            rough = mix(rough, 1.0, (1.0 - smoothstep(0.0, 0.10, d)) * 0.55);
         }
         return clamp(rough, 0.02, 1.0);
     }

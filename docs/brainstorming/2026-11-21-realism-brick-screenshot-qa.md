@@ -84,6 +84,16 @@ cap is still open. The cost is the full pipeline set compiled by the shadow
 test. The next harness fix is a shadow-only constructor/extraction so that test
 does not compile the render pipelines; aligning the colour format did not help.
 
+## Floor tile (2026-11-21)
+
+The floor uses the same relations as the brick: per-tile shade and hue, a
+value-noise mottle, sparse pits, a wobbled grout line shared by colour and
+height, a graded grout cavity with sand grain, and per-tile roughness. At the
+fixed floor pose the grout edge measures **6.4 LSB/px** (a lit joint), and the
+tiles show visible mottle and a wandering joint. The per-tile high-pass metric
+is confounded by the lamp contact shadow; the next floor probe should sample a
+lamp-free tile to get a clean albedo scatter number.
+
 ## Why the brick still reads as CAD
 
 1. **No per-brick identity.** Size, row phase, colour, and roughness are
