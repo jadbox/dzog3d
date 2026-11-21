@@ -319,7 +319,7 @@ struct HolonPlaneGpu {
 @group(0) @binding(56) var field_gi_moment_storage: texture_storage_3d<rgba8unorm, write>;
 @group(0) @binding(57) var field_gi_moment_tex: texture_3d<f32>;
 @group(0) @binding(58) var gi_albedo_tex: texture_3d<f32>;
-@group(0) @binding(60) var<uniform> chart_caustic: array<vec4<f32>, 4>;
+
 @group(0) @binding(59) var gi_coarse_moment_tex: texture_3d<f32>;
 @group(0) @binding(50) var<storage, read> holon_cells: array<vec4<u32>>;
 @group(0) @binding(51) var<storage, read> holon_headers: array<HolonHeader>;
@@ -354,7 +354,6 @@ const DIRECT_GAIN: f32 = 1.0;
 const DIELECTRIC_F0: f32 = 0.04;
 // Near the focal plane the ideal ball-lens gain diverges; the finite light
 // disk supplies the soft edge, and the clamp keeps the sample stable.
-const CAUSTIC_GAIN_MAX: f32 = 32.0;
 const CAUSTIC_EDGE: f32 = 0.35;
 const TRANSMISSIVE_OPAQUE: f32 = 0.999;
 const MIN_LIGHT_RADIUS: f32 = 0.05;
@@ -1902,40 +1901,13 @@ fn curvature_jacobian(radius: f32, distance: f32, ior: f32) -> f32 {
     return 1.0 / (m * m);
 }
 
-/// Build the one radiance element at a dielectric boundary. The flux is the
-/// Snell-rotated direction; the lobe is the reflection sandwich; the horizon
-/// carries the curvature Jacobian.
-fn clifford_refract(rd: vec3<f32>, n: vec3<f32>, eta: f32) -> CliffordRadiance {
-    let cos_i = clamp(-dot(rd, n), -1.0, 1.0);
-    let sin2_t = eta * eta * (1.0 - cos_i * cos_i);
-    if (sin2_t >= 1.0) {
-        return CliffordRadiance(
-            vec4<f32>(0.0),
-            vec4<f32>(0.0),
-            vec4<f32>(0.0),
-            vec4<f32>(0.0),
-        );
-    }
-    let versor = snell_versor(rd, n, eta);
-    let transmitted = normalize(versor_rotate(rd, versor));
-    let reflected = clifford_reflect(rd, n);
-    let jacobian = curvature_jacobian(1.0, 0.0, max(eta, 1.0));
-    return CliffordRadiance(
-        vec4<f32>(1.0, 1.0, 1.0, 1.0),
-        vec4<f32>(transmitted, 1.0),
-        vec4<f32>(reflected, 0.0),
-        vec4<f32>(0.0, jacobian, 0.0, 0.0),
-    );
-}
-
 fn refract_dir(rd: vec3<f32>, n: vec3<f32>, eta: f32) -> vec3<f32> {
     let cosi = clamp(dot(-rd, n), -1.0, 1.0);
     let k = 1.0 - eta * eta * (1.0 - cosi * cosi);
     if (k < 0.0) {
         return vec3<f32>(0.0);
     }
-    let element = clifford_refract(rd, n, eta);
-    return element.flux_dir_conc.xyz;
+    return normalize(versor_rotate(rd, snell_versor(rd, n, eta)));
 }
 
 /// Exact unpolarized dielectric Fresnel reflectance, shared with
@@ -2337,110 +2309,6 @@ fn glass_transmission(p: vec3<f32>, light: vec3<f32>) -> vec3<f32> {
     return tint;
 }
 
-fn caustic_transport(
-    p: vec3<f32>,
-    light: vec3<f32>,
-    n: vec3<f32>,
-    radius: f32,
-    light_index: u32,
-) -> vec3<f32> {
-    let origin = p + n * SHADOW_EPSILON;
-    let delta = light - origin;
-    let distance = length(delta);
-    if (distance <= SURFACE_EPSILON) {
-        return vec3<f32>(0.0);
-    }
-    let dir = delta / distance;
-    let sphere_count = u32(camera.misc.w);
-    for (var i = 0u; i < sphere_count; i = i + 1u) {
-        let sphere = spheres[i];
-        if (sphere.medium.x <= 0.0) {
-            continue;
-        }
-        let t_entry = sphere_entry(origin, dir, distance, sphere);
-        if (t_entry <= 0.0) {
-            continue;
-        }
-        let p_entry = origin + dir * t_entry;
-        var normal = sphere_normal(p_entry, sphere);
-        if (dot(dir, normal) > 0.0) {
-            normal = -normal;
-        }
-        let ior = max(sphere.medium.y, 1.0);
-        let inside = refract_dir(dir, normal, 1.0 / ior);
-        if (dot(inside, inside) < 0.5) {
-            continue;
-        }
-        var inside_p = p_entry + inside * GLASS_EPSILON;
-        var inside_dir = inside;
-        var path = 0.0;
-        var reached_air = false;
-        var exit_p = inside_p;
-        var exit_dir = inside_dir;
-        for (var bounce = 0u; bounce < MAX_GLASS_BOUNCES; bounce = bounce + 1u) {
-            let t_exit = sphere_exit(inside_p, inside_dir, sphere);
-            if (t_exit <= 0.0) {
-                break;
-            }
-            let p_exit = inside_p + inside_dir * t_exit;
-            path += GLASS_EPSILON + t_exit;
-            var exit_normal = sphere_normal(p_exit, sphere);
-            if (dot(inside_dir, exit_normal) > 0.0) {
-                exit_normal = -exit_normal;
-            }
-            let outside = refract_dir(inside_dir, exit_normal, ior);
-            if (dot(outside, outside) > 0.5) {
-                exit_p = p_exit;
-                exit_dir = outside;
-                reached_air = true;
-                break;
-            }
-            inside_dir = clifford_reflect(inside_dir, exit_normal);
-            inside_p = p_exit + inside_dir * GLASS_EPSILON;
-        }
-        if (!reached_air) {
-            continue;
-        }
-        let to_light = light - exit_p;
-        let t_light = dot(to_light, exit_dir);
-        if (t_light <= 0.0) {
-            continue;
-        }
-        let miss = length(exit_p + exit_dir * t_light - light);
-        if (miss > radius) {
-            continue;
-        }
-        let outside_distance = length(to_light);
-        var occluded = 1.0;
-        if (camera.options.y > 0.5) {
-            occluded = opaque_occlusion_dir(
-                exit_p + exit_dir * SURFACE_EPSILON,
-                exit_dir,
-                max(outside_distance - SURFACE_EPSILON, 0.0),
-                true,
-                light_index,
-                true,
-            );
-        }
-        if (occluded <= 0.0) {
-            continue;
-        }
-        let absorb = exp(-sphere.absorption.rgb * sphere.medium.z * path);
-        let focus = 1.0 - smoothstep(radius * CAUSTIC_EDGE, radius, miss);
-        let focal = ior * sphere.center_radius.w / (2.0 * (ior - 1.0));
-        let object_distance = length(light - sphere.center_radius.xyz);
-        let image_distance = length(p - sphere.center_radius.xyz);
-        var gain = 1.0;
-        if (object_distance > focal && image_distance > focal) {
-            let image = 1.0 / (1.0 / focal - 1.0 / object_distance);
-            let magnification = image / object_distance;
-            gain = clamp(1.0 / (magnification * magnification), 1.0, CAUSTIC_GAIN_MAX);
-        }
-        return absorb * focus * occluded * sphere.medium.x * gain;
-    }
-    return vec3<f32>(0.0);
-}
-
 fn spot_factor(light: Light, p: vec3<f32>) -> f32 {
     if (light.direction_outer.w <= -0.999) {
         return 1.0;
@@ -2631,41 +2499,29 @@ fn receiver_caustic(p: vec3<f32>) -> vec3<f32> {
     if (camera.options.x < 0.5) {
         return value;
     }
-    // Layer 0's `sun.w` is the section count; no water is one branch, not
+    // Layer 0's `sun.w` is the section count; no caustic is one branch, not
     // eight disabled-chart tests on every shaded pixel.
     let count = min(u32(caustics[0].sun.w), 8u);
-    if (count == 0u) {
-        return value;
-    }
-    // The field chart containing p selects its caustic layer. No global scan
-    // of every caustic; the chart is the one relation.
-    let chart_count = min(u32(camera.gi_dims.w), 16u);
-    if (chart_count == 0u) {
-        return value;
-    }
+    // Each caustic is a receiver chart. The point selects the first chart whose
+    // bounds contain it: disjoint sections are the common case. Keep the
+    // texture sample outside the loop; a sample inside divergent control flow
+    // is the difference between 7 and 35 ms on the breakout scene.
     var layer = 0xFFFFFFFFu;
-    for (var i = 0u; i < chart_count; i = i + 1u) {
-        let code = u32(chart_caustic[i / 4u][i % 4u] + 0.5);
-        if (code == 0u || code > count) {
+    for (var i = 0u; i < count; i = i + 1u) {
+        let chart = caustics[i];
+        if (chart.min.w < 0.5 || p.y >= chart.plane.x) {
             continue;
         }
-        let field_chart = field_charts[i];
-        if (any(p < field_chart.min.xyz) || any(p > field_chart.max.xyz)) {
+        if (any(p.xz < chart.min.xz) || any(p.xz > chart.max.xz)) {
             continue;
         }
-        layer = code - 1u;
+        layer = i;
         break;
     }
     if (layer >= count) {
         return value;
     }
     let chart = caustics[layer];
-    if (chart.min.w < 0.5 || p.y >= chart.plane.x) {
-        return value;
-    }
-    if (any(p.xz < chart.min.xz) || any(p.xz > chart.max.xz)) {
-        return value;
-    }
     let extent = max(chart.max.xz - chart.min.xz, vec2<f32>(1.0e-6));
     let uv = clamp((p.xz - chart.min.xz) / extent, vec2<f32>(0.0), vec2<f32>(1.0));
     let depth = max(chart.plane.x - p.y, 0.0);
@@ -2737,7 +2593,7 @@ fn shade(
     }
     // The two strongest caustic lights are a property of the active set, not of
     // this surface: the CPU resolves them once per frame.
-    let caustic_second = light_params.y;
+
     for (var i = 0u; i < count; i = i + 1u) {
         let light_i = lights[i];
         if (portal_visible(p, light_i.position.xyz) <= 0.5) {
@@ -2803,24 +2659,13 @@ fn shade(
                 capsule_shadow(p, n, light_i.position.xyz, i),
             );
         }
-        // Optical transport and caustics are evaluated for the strongest
-        // light only; other lights use the geometric occlusion. One light
-        // importance relation, not a fixed light index.
+        // Optical transport is evaluated for the strongest light only; other
+        // lights use the geometric occlusion. One light importance relation,
+        // not a fixed light index. Caustics are the receiver chart's radiance,
+        // not a second per-light trace.
         var transport = vec3<f32>(occlusion);
-        var caustic = vec3<f32>(0.0);
         if (i == shadow0) {
             transport = optical_transmittance(p, light_i.position.xyz, n) * occlusion;
-        }
-        if (camera.options.x > 0.5
-            && light_i.spot_inner.z > 0.5
-            && light_i.color.w >= caustic_second) {
-            caustic = caustic_transport(
-                p,
-                light_i.position.xyz,
-                n,
-                max(light_i.position.w, MIN_LIGHT_RADIUS),
-                i,
-            );
         }
         base += light_color * (direct * occlusion + fill * occlusion);
         if (specular_weight > 0.0) {
@@ -2831,7 +2676,7 @@ fn shade(
         }
         field += light_color * (
             direct * (transport - occlusion) + fill * (transport - occlusion)
-        ) + light_i.color.rgb * caustic;
+        );
     }
     if (camera.sky_sun.w > 0.5) {
         let sun_dir = normalize(camera.sky_sun.xyz);
@@ -3185,18 +3030,44 @@ fn observed_glass(hit: Hit, dir: vec3<f32>) -> GlassResult {
         reflected = surface_linear(reflected_hit, reflected_dir);
     }
 
-    var color = vec3<f32>(0.0);
+    // The trace fills the one element: L0 is the transmitted radiance, the
+    // flux is the Snell exit, the lobe is the reflection sandwich. The horizon
+    // carries the sphere's curvature Jacobian at the traced receiver: a
+    // parallel-illumination inference, labelled rather than observed.
+    var transmitted_weight = 1.0 - fresnel;
+    var reflected_weight = fresnel;
     if (!thick) {
         if (fresnel <= GLASS_LOBE_CUTOFF) {
-            color = transmitted * absorb;
+            transmitted_weight = 1.0;
+            reflected_weight = 0.0;
         } else if (transmitted_lobe <= GLASS_GRAZING_CUTOFF) {
-            color = reflected;
+            transmitted_weight = 0.0;
+            reflected_weight = 1.0;
         } else {
-            color = transmitted * absorb * transmitted_lobe + reflected * fresnel;
+            transmitted_weight = transmitted_lobe;
         }
-    } else {
-        color = transmitted * absorb * (1.0 - fresnel) + reflected * fresnel;
     }
+    var jacobian = 1.0;
+    if (hit.sphere < 32u) {
+        let geometry = spheres[hit.sphere].center_radius;
+        let receiver = select(exit_p, out_hit.p, out_hit.valid);
+        jacobian = curvature_jacobian(
+            geometry.w,
+            length(receiver - geometry.xyz),
+            ior,
+        );
+    }
+    let element = CliffordRadiance(
+        vec4<f32>(transmitted * absorb, max(absorb.r, max(absorb.g, absorb.b))),
+        vec4<f32>(exit_dir, transmitted_weight),
+        vec4<f32>(reflected_dir, reflected_weight),
+        vec4<f32>(path, jacobian, length(exit_p - hit.p), 0.0),
+    );
+    // L0 carries the transmitted fluence; the bivector carries the reflected
+    // direction and its weight. The reflected radiance is the trace's local
+    // sample, not a second L0: the schema has one fluence.
+    let color = element.scalar_coherence.rgb * element.flux_dir_conc.w
+        + reflected * element.bivector_lobe.w;
     return GlassResult(true, glass_body(color, material, dir, normal));
 }
 
@@ -3972,20 +3843,10 @@ fn scatter_source_one(
         // relation. No exact observed ray per scatter cell.
         occlusion = f32(field_visibility(p, light_index));
     }
-    var caustic = vec3<f32>(0.0);
-    if (camera.options.x > 0.5 && light.spot_inner.z > 0.5) {
-        caustic = caustic_transport(
-            p,
-            light.position.xyz,
-            to_light,
-            max(light.position.w, MIN_LIGHT_RADIUS),
-            0xFFFFFFFFu,
-        );
-    }
     let spot = spot_factor(light, p);
     let fog_atten = exp(-density * distance);
     let weight = light.color.w * attenuation * SCATTER_PHASE * density * fog_atten * spot;
-    return light.color.rgb * albedo * (transport * occlusion + caustic) * weight;
+    return light.color.rgb * albedo * transport * occlusion * weight;
 }
 
 // A chart's local medium tapers linearly from its centre to zero at its

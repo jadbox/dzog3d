@@ -1985,7 +1985,7 @@ impl Scene {
         if let Some(water) = &self.water {
             charts.push(water_caustic_chart(water, self.sky, &authored.lights));
         }
-        charts.push(glass_caustic_chart());
+        charts.push(glass_caustic_chart(&self.spot));
         observed.caustic = Arc::new(charts);
         let glass = complex.transmissive_spheres().to_vec();
         let mut room = authored;
@@ -3027,21 +3027,20 @@ fn terrain_layer(min: [f32; 3], max: [f32; 3]) -> TerrainLayer {
     }
 }
 
-/// The glass sphere as one local caustic chart. The green floor patch is the
-/// same RefractiveChart receiver the water pool uses.
-fn glass_caustic_chart() -> RefractiveChart {
+/// The glass sphere as one local caustic chart. The receiver patch is the
+/// spot's own light-lens axis, so the caustic lands where the source focuses
+/// it rather than on an authored floor rectangle.
+fn glass_caustic_chart(spot: &RoomLight) -> RefractiveChart {
     RefractiveChart::from_lens(
-        [SPHERE_CENTER[0] - 2.0, 0.0, SPHERE_CENTER[2] - 3.0],
-        [SPHERE_CENTER[0] + 3.0, 0.0, SPHERE_CENTER[2] + 3.0],
         0.0,
         SPHERE_CENTER,
         SPHERE_RADIUS,
         1.42,
         [2.2, 0.02, 0.80],
         1.0,
-        [5.6, 2.88, 14.0],
-        0.40,
-        [1.0, 0.72, 0.38],
+        spot.position,
+        spot.radius.max(0.40),
+        spot.color,
         24.0,
     )
 }

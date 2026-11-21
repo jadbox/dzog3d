@@ -97,6 +97,20 @@ pub fn curvature_jacobian(radius: f32, distance: f32, ior: f32) -> f32 {
     1.0 / (m * m)
 }
 
+/// The same Jacobian for a finite object distance. A receiver at `receiver`
+/// from the principal plane sees the image at `1/s' = 1/f - 1/s`; the
+/// two-axis concentration is `(1 - receiver / s')^-2`, which reduces to
+/// [`curvature_jacobian`] as the object recedes. At the image it is singular.
+pub fn imaging_jacobian(radius: f32, ior: f32, object: f32, receiver: f32) -> f32 {
+    let r = radius.max(1.0e-4);
+    let n = ior.max(1.0);
+    let f = n * r / (2.0 * (n - 1.0));
+    let s = object.max(1.0e-4);
+    let inv_image = 1.0 / f - 1.0 / s;
+    let m = (1.0 - receiver * inv_image).abs().max(1.0e-4);
+    1.0 / (m * m)
+}
+
 /// Why a [`CliffordRadiance`] could not be constructed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RadianceError {
@@ -405,6 +419,25 @@ mod tests {
         assert!((curvature_jacobian(radius, 0.0, ior) - 1.0).abs() < 1.0e-6);
         let focus = ior * radius / (2.0 * (ior - 1.0));
         assert!(curvature_jacobian(radius, focus, ior) > 1.0e6);
+    }
+
+    #[test]
+    fn imaging_jacobian_reduces_to_the_parallel_law() {
+        let (ior, radius) = (1.5, 0.2f32);
+        for distance in [0.0, 0.3, 0.7] {
+            let parallel = curvature_jacobian(radius, distance, ior);
+            let finite = imaging_jacobian(radius, ior, 1.0e7, distance);
+            assert!((finite - parallel).abs() < 1.0e-4, "{finite} vs {parallel}");
+        }
+    }
+
+    #[test]
+    fn imaging_jacobian_is_singular_at_the_finite_conjugate_image() {
+        let (ior, radius, object) = (1.42, 0.7f32, 5.75f32);
+        let f = ior * radius / (2.0 * (ior - 1.0));
+        let image = 1.0 / (1.0 / f - 1.0 / object);
+        assert!(imaging_jacobian(radius, ior, object, image) > 1.0e6);
+        assert!(imaging_jacobian(radius, ior, object, image * 3.0) < 2.0);
     }
 
     #[test]

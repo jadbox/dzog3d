@@ -452,17 +452,18 @@ beat the simpler implementation on a measured metric.
    QA: fixture 9.24/8.66 (stream 98587), emitters 11.18 (2× 1.831), moments
    0.77/0.83/0.68, bot 0, thin-wall/corner gates, breakout 8.64, tests
    286+180+9.
-   **F6 caustic chart relation (landed):** the selected field chart carries
-   its caustic layer in a `chart_caustic` uniform (chart slot → layer, written
-   in `update_inner` where the selected charts and observed caustic charts are
-   both known); `receiver_caustic` selects the layer via the chart containing
-   p, with the 2D caustic map/params as the layer storage. No global caustic
-   scan. QA: fixture 9.16/8.97 (stream 98587, image unchanged), emitters 9.43
-   (2× 1.831), partition caustic 2.25 ms, moments 0.77/0.83/0.68, bot 0,
-   thin-wall/corner gates, breakout 7.10, tests 286+180+9. F6 is now one
-   support (portal state/support projections), one medium section (optical
-   grid + scatter), and the chart-selected caustic; the optical grid's texture
-   is the medium's volumetric extinction.
+   **F6 caustic chart relation (corrected in V2.5):** the first attempt mapped
+   each light field chart slot to a caustic layer (`chart_caustic`). That was a
+   category error: the glass focus lands on a floor receiver outside every
+   light volume, so the glass chart baked/selected nothing. The caustic is now
+   a receiver chart: `receiver_caustic` selects the first caustic chart whose
+   bounds contain p; the `chart_caustic` uniform and the per-light
+   `caustic_transport` are gone. The 2D map/params remain the layer storage.
+   QA: fixture parity 0, stream 98587; water close A/B 17.91, caustic 204143
+   px; glass chart 74/4096 texels; breakout 7.93; emitters 9.36 (2× 1.831);
+   tests 292+182+9. F6 is one support (portal state/support projections), one
+   medium section (optical grid + scatter), and the receiver-selected caustic;
+   the optical grid's texture is the medium's volumetric extinction.
    **Gate:** dense/sparse/chart moment parity (receiver Δ >0.5 LSB, floor ≤1),
    field-only 2× = 2.000, 200-source 1080p gate green, one cascade (no second
    transport), qa-fast and tests. **Order:** F1/F2, F3/F4, F5, F6, then V2.5.
@@ -519,7 +520,7 @@ beat the simpler implementation on a measured metric.
    fixture 0/0 p95 9.43, bot 0, breakout 7.89, emitters 13.50 (2× 2.089).
    Checkpoint `out/320`.
 
-6. **V2.5 — Refractive/specular transport and caustics — first slice landed.**
+6. **V2.5 — Refractive/specular transport and caustics — one caustic path landed; receiver focus open.**
    **V2.5 refractive boundary element (landed):** the dielectric boundary builds
    the one `CliffordRadiance` element (f32 GPU mirror of the 32-byte CPU
    schema): the Snell versor rotates the incident direction, the reflection is
@@ -527,13 +528,35 @@ beat the simpler implementation on a measured metric.
    curvature Jacobian `|det DΦ|^-1`. The CPU reference
    (`snell_versor`/`versor_rotate`/`refract_vec`) matches the vector
    projection below TIR; the reflection matches; the Jacobian is 1 at the lens
-   and singular at focus. The shader `refract_dir` consumes the element.
-   Fixture/glass/water images unchanged (stream 98587; water close A/B mean
-   **17.43**, caustic 198116 / form 207392 / normal 198127 px chroma).
-   QA: fixture 8.68, emitters 10.19 (2× 1.839), water p95 6.75, breakout
-   7.41, tests **290+181+9**. The `lens_radius` branch and separate caustic
-   transport remain; the adaptive receiver chart and the L0/Jacobian from the
-   actual trace are next.
+   and singular at focus. At the glass boundary the trace fills L0 with the
+   transmitted radiance, the bivector with the reflection sandwich and its
+   weight, and the horizon with the actual sphere Jacobian at the traced
+   receiver (parallel-illumination inference, labelled).
+   **V2.5 lens chart and one caustic path (landed):** the lens bake had a dead
+   exit refraction: `refract` used the outward sphere normal at glass->air, so
+   every reverse ray turned back and the chart baked **0 texels**. `refract`
+   now orients the normal against the incident ray; the glass chart bakes
+   **74/4096** texels, centroid (31.5, 31.6), peak **[0.014, 0.249, 0.064]**.
+   `lens_receiver_bounds` derives the receiver patch from the undeviated
+   light->lens-centre axis and the projected source radius; the old authored
+   patch was on the wrong side. `imaging_jacobian` replaces the peak gain
+   stamped across the patch with the finite-conjugate law
+   `(1 - receiver/s')^-2`; it reduces to `curvature_jacobian` as the object
+   recedes. The caustic is a receiver chart: `receiver_caustic` selects the
+   first chart whose bounds contain p (no light field chart stands in for the
+   receiver), and the per-light `caustic_transport` trace is deleted. The
+   texture sample stays outside the selection loop: a sample in divergent
+   control flow measured breakout **35.5 ms**, outside the loop **7.93 ms**.
+   QA: fixture parity 0, stream **98587** unchanged; water close A/B mean
+   **17.91**, caustic **204143** px (was 198116), form 210840, normal 197121;
+   glass probe **8.65 ms**, product **0 px** because the floor receiver is
+   6.3 m from the lens centre, far past the **~1.8 m** focus, so the finite
+   conjugate gain clamps to 1 and the contribution is sub-LSB; emitters 9.36
+   (2× 1.831), breakout 7.93, corner 0 smear, bot mismatch 0, tests
+   **292+182+9**. Checkpoint `out/329` (water chart selection). The
+   `lens_radius` chart type remains; the next slice puts a receiver at the
+   focus (or derives a fine chart from it), then the forward-splat
+   glass/water/prism gate.
    **Requires:** only after V2.4.5's one radiance element and product-path
    moment (F1/F2) and the f16/two-sided slice (F3/F4); Clifford reflection
    sandwich, Snell versor, curvature

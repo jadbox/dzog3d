@@ -406,20 +406,43 @@ projection into the fine scatter/optics supports regressed them to **10.94 /
 14.30**. Both remain rejected. The
 scatter now rides the one `MediumSection` with the optical grid: `set_scatter`
 publishes it, the renderer reads the section's scatter, and the scene uniform
-is the compatibility fallback. The selected field chart also carries its caustic layer: a `chart_caustic`
-uniform maps the chart slot to the layer, and `receiver_caustic` selects via
-the chart containing the point; the 2D caustic map is the layer storage, not
-a global scene scan. F6 is now one support, one medium section, and the
-chart-selected caustic.
+is the compatibility fallback. A caustic is a receiver chart: `receiver_caustic`
+selects the first caustic chart whose bounds contain the point; the 2D caustic
+map is the layer storage, not a global scene scan. Light field charts are
+source volumes and do not stand in for the receiver (the earlier
+`chart_caustic` slot map missed any receiver outside every light volume, and
+the glass focus is one). F6 is now one support, one medium section, and the
+receiver-selected caustic.
 
-**Refractive boundary element (V2.5 first slice).** The dielectric boundary
-builds the one `CliffordRadiance` element: the Snell versor rotates the
-incident direction, the reflection is the sandwich `v - 2n(n·v)`, and the
+**Refractive boundary element and one caustic path (V2.5).** The dielectric
+boundary builds the one `CliffordRadiance` element: the Snell versor rotates
+the incident direction, the reflection is the sandwich `v - 2n(n·v)`, and the
 horizon carries the spherical curvature Jacobian `|det DΦ|^-1`. The CPU
-reference matches the vector projection below total internal reflection. The
-`lens_radius` branch and the separate caustic transport remain; the adaptive
-receiver chart and filling L0/Jacobian from the actual trace are the next
-slice.
+reference matches the vector projection below total internal reflection. At
+the glass boundary the trace fills L0 with the transmitted radiance, the
+bivector with the reflection sandwich and its weight, and the horizon with the
+actual sphere Jacobian at the traced receiver (a parallel-illumination
+inference, labelled).
+
+The lens transport now has one curvature law. `imaging_jacobian` is the
+finite-conjugate `(1 - receiver/s')^-2`, reducing to `curvature_jacobian` as
+the object recedes; it replaces the peak gain stamped across the patch. The
+receiver patch is derived from the undeviated light→lens-centre axis and the
+projected source radius, not authored: the old patch was on the wrong side and
+the bake was empty. A sign error in the CPU exit refraction (outward normal at
+glass→air) turned every reverse ray back; `refract` now orients the normal
+against the incident ray, and the glass chart bakes 74/4096 texels at its
+centre.
+
+Caustics are receiver charts: `receiver_caustic` selects the first chart whose
+bounds contain the point, and the per-light `caustic_transport` trace is
+removed. The texture sample stays outside the selection loop; a sample inside
+divergent control flow measured breakout **35.5 ms** versus **7.9 ms** outside.
+The glass floor receiver is 6.3 m from the lens centre, far past its ~1.8 m
+focus, so the finite-conjugate gain clamps to 1 and the product contribution is
+sub-LSB. A receiver at the focus, or a fine chart derived from it, is the next
+slice, followed by the forward-splat glass/water/prism gate. The `lens_radius`
+chart type remains; the water chart shares the same receiver selection.
 
 **One source buffer, two resolves.** The per-pixel key loop is bounded at 16
 sources; every further source in the one light buffer is read only by

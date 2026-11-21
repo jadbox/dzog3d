@@ -10,6 +10,7 @@
 //! disjoint water sections, composed by the renderer as an array.
 
 use rheo_dzog::form::{self, FormSample};
+use rheo_dzog::radiance::imaging_jacobian;
 
 use crate::material::{MaterialSection, water_section};
 use crate::q2::Q2Level;
@@ -228,11 +229,46 @@ impl RefractiveChart {
         }
     }
 
+    /// The receiver patch a lens focuses onto the plane: the undeviated
+    /// light -> lens centre ray is the centre, and the light's projected
+    /// radius sizes it. A level source falls back to the lens footprint.
+    pub fn lens_receiver_bounds(
+        lens_center: [f32; 3],
+        lens_radius: f32,
+        light: [f32; 3],
+        light_radius: f32,
+        receiver_y: f32,
+    ) -> ([f32; 3], [f32; 3]) {
+        let ray = [
+            lens_center[0] - light[0],
+            lens_center[1] - light[1],
+            lens_center[2] - light[2],
+        ];
+        let t = if ray[1].abs() > 1.0e-4 {
+            (receiver_y - light[1]) / ray[1]
+        } else {
+            -1.0
+        };
+        let (cx, cz) = if t > 0.0 {
+            (light[0] + ray[0] * t, light[2] + ray[2] * t)
+        } else {
+            (lens_center[0], lens_center[2])
+        };
+        let object = length(ray).max(1.0e-4);
+        let travel = object * t.max(0.0);
+        let half = (light_radius * 2.0 * travel / object)
+            .max(lens_radius * 0.5)
+            .clamp(0.6, 5.0);
+        (
+            [cx - half, receiver_y, cz - half],
+            [cx + half, receiver_y, cz + half],
+        )
+    }
+
     /// A glass sphere as one local caustic chart. The receiver plane, lens,
     /// source and absorption are the same relation the water chart carries.
+    /// The receiver patch is derived from the light-lens axis, not authored.
     pub fn from_lens(
-        min: [f32; 3],
-        max: [f32; 3],
         receiver_y: f32,
         lens_center: [f32; 3],
         lens_radius: f32,
@@ -244,6 +280,13 @@ impl RefractiveChart {
         lens_light_color: [f32; 3],
         lens_light_intensity: f32,
     ) -> Self {
+        let (min, max) = Self::lens_receiver_bounds(
+            lens_center,
+            lens_radius,
+            lens_light,
+            lens_light_radius,
+            receiver_y,
+        );
         let mut material = water_section();
         material.absorption = lens_absorption;
         let mut chart = Self {
@@ -291,7 +334,6 @@ impl RefractiveChart {
         } else {
             1.0
         };
-        let focal = ior * radius / (2.0 * (ior - 1.0));
         let object = length([light[0] - center[0], light[1] - center[1], light[2] - center[2]]);
         for z in 0..CAUSTIC_DIMS[1] {
             for x in 0..CAUSTIC_DIMS[0] {
@@ -371,12 +413,10 @@ impl RefractiveChart {
                 let t = ((miss / light_radius - 0.35) / 0.65).clamp(0.0, 1.0);
                 let focus = 1.0 - t * t * (3.0 - 2.0 * t);
                 let image = length([p[0] - center[0], p[1] - center[1], p[2] - center[2]]);
-                let mut gain = 1.0;
-                if object > focal && image > focal {
-                    let at = 1.0 / (1.0 / focal - 1.0 / object);
-                    let magnification = at / object;
-                    gain = (1.0 / (magnification * magnification)).clamp(1.0, 32.0);
-                }
+                // One curvature law for parallel and finite conjugates: the
+                // receiver's inverse magnification, not a peak gain stamped
+                // across the whole patch.
+                let gain = imaging_jacobian(radius, ior, object, image).clamp(1.0, 32.0);
                 let falloff = self.lens_light_intensity / (0.6 + distance * distance);
                 let scale = falloff * focus * gain * form;
                 for axis in 0..3 {
@@ -660,6 +700,14 @@ impl RefractiveChart {
 }
 
 fn refract(incident: [f32; 3], normal: [f32; 3], eta: f32) -> [f32; 3] {
+    // The normal faces the incident medium: entry uses the outward sphere
+    // normal, exit uses the inward one. Orient once here so both surfaces
+    // share the law and no caller has to remember which side it is on.
+    let normal = if dot(incident, normal) > 0.0 {
+        [-normal[0], -normal[1], -normal[2]]
+    } else {
+        normal
+    };
     let cosi = -dot(incident, normal);
     let k = 1.0 - eta * eta * (1.0 - cosi * cosi);
     if k < 0.0 {
@@ -918,6 +966,63 @@ mod tests {
             (chart.transport(p)[0] - SUN_CAUSTIC_GAIN).abs() < 1.0e-4,
             "transport {:?}",
             chart.transport(p)
+        );
+    }
+
+    #[test]
+    fn lens_caustic_footprint_is_inside_its_chart() {
+        let chart = RefractiveChart::from_lens(
+            0.0,
+            [1.0, 2.3, 17.4],
+            0.7,
+            1.42,
+            [2.2, 0.02, 0.80],
+            1.0,
+            [0.0, 4.65, 11.5],
+            0.40,
+            [1.0, 0.85, 0.65],
+            24.0,
+        );
+        let mut lit = 0usize;
+        let mut centroid = [0.0f64; 2];
+        let mut total = 0.0f64;
+        for z in 0..CAUSTIC_DIMS[1] {
+            for x in 0..CAUSTIC_DIMS[0] {
+                let c = chart.caustic[z * CAUSTIC_DIMS[0] + x];
+                let weight = c[0] as f64 + c[1] as f64 + c[2] as f64;
+                if weight > 1.0e-6 {
+                    lit += 1;
+                    centroid[0] += x as f64 * weight;
+                    centroid[1] += z as f64 * weight;
+                    total += weight;
+                }
+            }
+        }
+        if total > 0.0 {
+            centroid[0] /= total;
+            centroid[1] /= total;
+        }
+        println!(
+            "lens chart: lit {lit} / {} centroid ({:.1}, {:.1}) peak {:?}",
+            CAUSTIC_DIMS[0] * CAUSTIC_DIMS[1],
+            centroid[0],
+            centroid[1],
+            chart
+                .caustic
+                .iter()
+                .copied()
+                .fold([0.0f32; 3], |a, b| [a[0].max(b[0]), a[1].max(b[1]), a[2].max(b[2])])
+        );
+        assert!(lit > 0, "the lens chart baked no caustic");
+        assert!(
+            (0.1..0.9).contains(&(centroid[0] / CAUSTIC_DIMS[0] as f64)),
+            "caustic centroid x {} is not in the chart",
+            centroid[0]
+        );
+        assert!(
+            (0.1..0.9).contains(&(centroid[1] / CAUSTIC_DIMS[1] as f64)),
+            "caustic centroid z {} is not in the chart",
+            centroid[1]
         );
     }
 
