@@ -471,6 +471,10 @@ beat the simpler implementation on a measured metric.
 
 ## QA checkpoints — 2026-11-20 (v2 branch)
 
+- **coarse-fallback checkpoint (v2.4.5):** 48×36×48 sparse probe (1296
+  bricks, 256 resident), receiver **0.33 → 0.55** LSB with the coarse moment,
+  chromatic 4³ reduction, and sparse coarse fill. MP4
+  `out/324_demo3d_coarse_fallback.mp4` (AV1 Main yuv420p + AAC, 6 s).
 - **living checkpoint (v2.4.5):** 240 frames 1280×720, product p95 **13.40 ms**,
   burning peak 29, extinguished at **121**, wet ignitions 0, leave/return
   evicted 181 / reobserved 228, kept **0.87268** vs after **0.87247**,
