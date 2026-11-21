@@ -3,7 +3,7 @@
 //! The authored corridor is tessellated by `observe_scene` into the one
 //! Field–Region Complex; the renderer then sees ordinary observed sections.
 
-use rheo_dzog_render::level::observe_scene;
+use rheo_dzog_render::level::{LevelFrame, observe_scene};
 use rheo_dzog_render::room::{PagePixel, RoomCamera, RoomRenderer, RoomScene, decode_provenance};
 
 use crate::seed::CorridorSeed;
@@ -22,6 +22,7 @@ pub struct Oracle {
 /// A static observed level, ready for many camera poses.
 pub struct Prepared {
     scene: RoomScene,
+    field: LevelFrame,
 }
 
 impl Oracle {
@@ -78,7 +79,30 @@ impl Oracle {
         let (scene, field) = observe_scene(authored, 4.0, 64, GI_DIMS)?;
         self.renderer
             .update_with_frame(&self.queue, &scene, &field.field)?;
-        Ok(Prepared { scene })
+        Ok(Prepared { scene, field })
+    }
+
+    /// Render a prepared level after moving one dynamic section. The static
+    /// geometry is re-uploaded from the prepared scene; the observation is not
+    /// repeated, so an animated agent does not re-tessellate the level.
+    pub fn render_prepared_updated(
+        &mut self,
+        prepared: &mut Prepared,
+        camera: RoomCamera,
+        agent: Option<([f32; 3], f32)>,
+        width: u32,
+        height: u32,
+    ) -> Result<Vec<u8>, String> {
+        prepared.scene.camera = camera;
+        if let Some((center, emission)) = agent {
+            if let Some(sphere) = prepared.scene.spheres.first_mut() {
+                sphere.center = center;
+                sphere.material.emission = emission;
+            }
+            self.renderer
+                .update_with_frame(&self.queue, &prepared.scene, &prepared.field.field)?;
+        }
+        self.read_frame(&prepared.scene, width, height)
     }
 
     /// Render a prepared level from one camera pose.

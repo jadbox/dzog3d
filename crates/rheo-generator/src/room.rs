@@ -324,6 +324,26 @@ pub fn run_demo(path: &str, out: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn slide(x: f32, z: f32) -> (f32, f32) {
+    let x = x.clamp(-3.2, 3.2);
+    let z = z.clamp(0.25, 5.3);
+    let inside = |a: f32, b: f32, lo: f32, hi: f32| a > lo && a < hi && b > lo && b < hi;
+    if inside(x, z, -2.45, 3.25) && z > 1.95 && z < 3.3 && x < -1.0 {
+        // Push to the nearest pillar face.
+        let to_x = (-1.05 - x).abs();
+        let to_z = (z - 3.25).min((2.0 - z).abs());
+        if to_x < to_z {
+            (-1.05, z)
+        } else if z > 2.6 {
+            (x, 3.3)
+        } else {
+            (x, 1.95)
+        }
+    } else {
+        (x, z)
+    }
+}
+
 pub fn run_botwalk(path: &str, out: &Path) -> Result<(), String> {
     std::fs::create_dir_all(out).map_err(|error| format!("room out: {error}"))?;
     let source = image::open(path).map_err(|error| format!("room target: {error}"))?;
@@ -347,14 +367,15 @@ pub fn run_botwalk(path: &str, out: &Path) -> Result<(), String> {
     authored.options.key_ray_refine = true;
     authored.options.shadow_light_budget = 2;
     let mut oracle = Oracle::new()?;
-    let prepared = oracle.prepare(&authored)?;
-    let agent = [-1.6f32, 1.0, 4.7];
+    let mut prepared = oracle.prepare(&authored)?;
+    let mut agent = [-1.6f32, 1.0, 4.7];
     let mut times = Vec::new();
     let mut last = Vec::new();
     let mut min_distance = f32::INFINITY;
+    let mut frames = 0usize;
+    let mut agent_travel = 0.0f32;
     let mut attacks = 0usize;
     let mut first_attack = None;
-    let mut frames = 0usize;
     let internal_w = 1440u32;
     let internal_h = 810u32;
     for tick in 0..3600usize {
@@ -374,7 +395,19 @@ pub fn run_botwalk(path: &str, out: &Path) -> Result<(), String> {
         let dz = camera.position[2] - agent[2];
         let distance = (dx * dx + dz * dz).sqrt();
         min_distance = min_distance.min(distance);
-        if distance < 1.4 {
+        let mut emission = 0.15f32;
+        if distance < 4.0 && distance > 1.15 {
+            // Chase: one policy step per tick, clamped to the room and slid
+            // around the pillar.
+            let step = 1.2 / 60.0;
+            let nx = agent[0] + dx / distance * step;
+            let nz = agent[2] + dz / distance * step;
+            let (nx, nz) = slide(nx, nz);
+            agent_travel += ((nx - agent[0]).powi(2) + (nz - agent[2]).powi(2)).sqrt();
+            agent[0] = nx;
+            agent[2] = nz;
+        } else if distance <= 1.15 {
+            emission = 0.55 + 0.35 * (t * 9.0).sin().abs();
             attacks += 1;
             if first_attack.is_none() {
                 first_attack = Some(t);
@@ -382,8 +415,25 @@ pub fn run_botwalk(path: &str, out: &Path) -> Result<(), String> {
         }
         if tick % 30 == 0 {
             let start = std::time::Instant::now();
-            let pixels = oracle.render_prepared(&prepared, camera, internal_w, internal_h)?;
+            let pixels = oracle.render_prepared_updated(
+                &mut prepared,
+                camera,
+                Some((agent, emission)),
+                internal_w,
+                internal_h,
+            )?;
             times.push(start.elapsed().as_secs_f64() * 1000.0);
+            if frames % 10 == 0 {
+                let index = frames / 10;
+                image::save_buffer(
+                    out.join(format!("agent_{index:02}.png")),
+                    &pixels,
+                    internal_w,
+                    internal_h,
+                    image::ColorType::Rgba8,
+                )
+                .map_err(|error| format!("room agent frame: {error}"))?;
+            }
             last = pixels;
             frames += 1;
         }
@@ -403,11 +453,11 @@ pub fn run_botwalk(path: &str, out: &Path) -> Result<(), String> {
     let report = format!(
         "room-botwalk: 60 s orbit, {frames} frames, render mean {mean:.2} ms p95 {p95:.2} ms \
          at {internal_w}x{internal_h} (1920x1080 output via 0.75 scale)\n\
-         hostile policy (Hypothesized, no motion evidence): agent {:?}, min distance {:.2} m, \
-         attack windows {attacks} ticks, first at {:?} s\n\
+         hostile agent (body Hypothesized, motion Simulated): agent {:?}, travelled {:.1} m, \
+         min distance {:.2} m, attack ticks {attacks}, first at {:?} s\n\
          page provenance [resident, stale, unknown, base, outside] {:?}; \
          unknown+stale {}\n",
-        agent, min_distance, first_attack.map(|value| (value * 10.0).round() / 10.0),
+        agent, agent_travel, min_distance, first_attack.map(|value| (value * 10.0).round() / 10.0),
         counts, counts[1] + counts[2]
     );
     std::fs::write(out.join("botwalk.txt"), &report)
