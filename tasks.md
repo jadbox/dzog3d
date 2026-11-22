@@ -38,7 +38,7 @@ S5  point 5/8/12                             PASS (7.98% / 2.54%);
 M4  player shell and feature set              complete
 M5  failed-stack retirement                   complete; umbrella archived
 P4  Doom second family                        complete; data limits accepted
-    P4.0/P4.1/P4.4/P4.6/P4.6b/P4.6c/P4.6d/P4.6e/P4.6f/P4.6g/P4.6h/P4.6i/P4.6j/P4.6k/P4.6l/P4.6m PASS; P4.2 aperture PASS,
+    P4.0/P4.1/P4.4/P4.6/P4.6b/P4.6c/P4.6d/P4.6e/P4.6f/P4.6g/P4.6h/P4.6i/P4.6j/P4.6k/P4.6l/P4.6m/P4.6n PASS; P4.2 aperture PASS,
     containment/S3 data-limited; P4.3 mover PASS,
     agency data-limited; P4.5 dense ablation PASS,
     relation F1 data-limited; P4.7 visual F1 data-limited
@@ -375,6 +375,17 @@ Doom-like**, not a pixel/sprite clone.
   Same material record and world-space sample; no bitmap. Clip: **520 frames,
   luma 54.58–128.67, mean 85.6, HP 1/3, enemy 0/3**,
   `out/327_rheoplay_doom_joints.mp4`. Full workspace **677 passed, 0 failed**.
+- **P4.6n Bundle style data — done.** The seed schema accepts an optional
+  `style` section. `WeaponSpec` is runtime data (label, barrel, muzzle,
+  colour, cadence, damage, speed, pellets, spread); `CreatureSpec` carries
+  skin/dark/bone/eye colours, eye emission and scale. Defaults preserve the
+  PULSE/SCATTER brown creature; a second bundle with a green 0.8-scale
+  creature and blue LANCE (8-frame) / HAMMER (28-frame, 2-pellet) proves the
+  same corridor adapts with no engine branch. Alt clip: **luma 53.34–128.13,
+  mean 84.15, HP 3/3**, `out/328_rheoplay_doom_altstyle.mp4`. The HUD is
+  trimmed to seven status lines and the pain flash keeps 45% of the base
+  skin; default clip `out/329_rheoplay_doom_final.mp4`, luma 53.38–128.23,
+  mean 84.9, HP 1/3. Full workspace **678 passed, 0 failed**.
 - **P4.7 Visual/relation acceptance — data-limited.** A held-out SfM camera
   (`00059`) replayed against the wall-aligned completion gives **SSIM 0.2163,
   edge IoU 0.135, RGB MAE 65.95** on 480×202, versus 0.203/0.146/63.6 for the

@@ -336,7 +336,11 @@ same body (`out/325_rheoplay_doom_monster.mp4`). Each bolt carries a 0.6
 intensity, 2 m `RoomLight`, so shots pool yellow/red light on nearby surfaces
 (`out/326_rheoplay_doom_bolts.mp4`). Corrugated walls add 1.25 m horizontal
 and 2.4 m vertical panel joints with a bevel, reading as bolted techbase
-panels (`out/327_rheoplay_doom_joints.mp4`).
+panels (`out/327_rheoplay_doom_joints.mp4`). An optional bundle `style`
+section supplies the weapon table and creature colours/scale; the same
+corridor renders a green 0.8-scale creature with LANCE/HAMMER weapons
+(`out/328_rheoplay_doom_altstyle.mp4`), and the default final clip is
+`out/329_rheoplay_doom_final.mp4`. The HUD keeps seven status lines.
 Dense evidence is load-bearing: the
 bounded aperture is 0 on sparse and 2.00 m on dense. Held-out replay gives
 SSIM 0.2163 / edge 0.135 / RGB MAE 65.95 (albedo fit 0.165/0.191); the source

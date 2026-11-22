@@ -1247,7 +1247,11 @@ generator as a **probabilistic inverse projection**:
   second lighting path (`out/326_rheoplay_doom_bolts.mp4`). The corrugated form
   adds world-space panel joints at 1.25 m and 2.4 m with a bevel highlight,
   so walls read as bolted techbase sheets
-  (`out/327_rheoplay_doom_joints.mp4`). Held-out replay gives SSIM 0.2163 / edge
+  (`out/327_rheoplay_doom_joints.mp4`). An optional seed `style` section
+  supplies the runtime weapon table and creature colours/scale. The same
+  corridor adapts to a green 0.8-scale creature and LANCE/HAMMER weapons
+  (`out/328_rheoplay_doom_altstyle.mp4`); no engine branch names a game.
+  Held-out replay gives SSIM 0.2163 / edge
   0.135 / RGB MAE 65.95; albedo fitting gives 0.165/0.191. The source camera
   looks away from the observed plane family and no texture/relation ground
   truth exists, so P4.7 is data-limited, accepted by the user on 2026-11-22. P4.6b is the

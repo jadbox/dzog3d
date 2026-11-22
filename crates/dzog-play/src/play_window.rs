@@ -425,6 +425,7 @@ impl WindowState {
             .iter()
             .position(|path| path == &options.bundle)
             .unwrap_or(0);
+        let style = crate::play::load_style(&options.bundle).ok();
         let mut state = Self {
             window,
             surface,
@@ -454,18 +455,24 @@ impl WindowState {
             },
             interactions: 0,
             bot: (options.session && options.bot && !options.mission).then(|| SessionBot::new(3)),
-            combat: if options.mission {
-                let mut combat = Combat::projectile(authored);
-                combat.enemy_position = Interactable::mission_layout(authored).enemy;
-                Some(combat)
-            } else {
-                (options.session && options.combat).then(|| {
-                    if options.projectile {
-                        Combat::projectile(authored)
-                    } else {
-                        Combat::new(authored)
-                    }
-                })
+            combat: {
+                let mut combat = if options.mission {
+                    let mut combat = Combat::projectile(authored);
+                    combat.enemy_position = Interactable::mission_layout(authored).enemy;
+                    Some(combat)
+                } else {
+                    (options.session && options.combat).then(|| {
+                        if options.projectile {
+                            Combat::projectile(authored)
+                        } else {
+                            Combat::new(authored)
+                        }
+                    })
+                };
+                if let (Some(combat), Some(style)) = (combat.as_mut(), style.as_ref()) {
+                    combat.set_style(style.weapons.clone(), style.creature.clone());
+                }
+                combat
             },
             gamepad: gilrs::Gilrs::new().ok(),
             pad: Control::default(),

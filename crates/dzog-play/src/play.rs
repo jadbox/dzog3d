@@ -173,6 +173,42 @@ pub fn load_scene(path: &Path) -> Result<(serde_json::Value, Option<RoomScene>, 
     Ok((manifest, scene, derived))
 }
 
+/// Optional bundle `style` section: weapons and creature family. Absent
+/// sections keep the authored defaults; no game name is consulted.
+#[derive(Clone, Debug, Default)]
+pub struct StyleData {
+    pub weapons: Vec<WeaponSpec>,
+    pub creature: CreatureSpec,
+}
+
+#[derive(serde::Deserialize, Default)]
+struct StyleJson {
+    #[serde(default)]
+    weapons: Vec<WeaponSpec>,
+    #[serde(default)]
+    creature: Option<CreatureSpec>,
+}
+
+pub fn load_style(path: &Path) -> Result<StyleData, String> {
+    let bytes = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let Some(raw) = read_section(&bytes, "style").ok() else {
+        return Ok(StyleData {
+            weapons: default_weapons(),
+            creature: CreatureSpec::default(),
+        });
+    };
+    let json: StyleJson =
+        serde_json::from_slice(&raw).map_err(|error| format!("style: {error}"))?;
+    Ok(StyleData {
+        weapons: if json.weapons.is_empty() {
+            default_weapons()
+        } else {
+            json.weapons
+        },
+        creature: json.creature.unwrap_or_default(),
+    })
+}
+
 fn menu_report(
     path: &Path,
     manifest: &serde_json::Value,
@@ -1433,30 +1469,37 @@ pub fn enemy_body(
     attack: f32,
     death: f32,
     pain: f32,
+    creature: &CreatureSpec,
 ) -> Vec<Capsule> {
     let forward = [yaw.sin(), 0.0, yaw.cos()];
     let right = [forward[2], 0.0, -forward[0]];
+    let scale = creature.scale.clamp(0.25, 4.0);
     let fall = death.clamp(0.0, 1.0);
     let angle = 1.45 * fall;
     let (fall_sin, fall_cos) = angle.sin_cos();
     let at = |sx: f32, sy: f32, sz: f32| {
-        let y = sy * fall_cos;
-        let z = sz - sy * fall_sin - 0.10 * fall;
+        let x = sx * scale;
+        let y = sy * scale * fall_cos;
+        let z = sz * scale - sy * scale * fall_sin - 0.10 * fall;
         [
-            position[0] + right[0] * sx + forward[0] * z,
+            position[0] + right[0] * x + forward[0] * z,
             position[1] + y,
-            position[2] + right[2] * sx + forward[2] * z,
+            position[2] + right[2] * x + forward[2] * z,
         ]
     };
     let dim = 1.0 - 0.35 * fall;
     let flash = pain.clamp(0.0, 1.0) * (1.0 - fall);
-    let skin = [
-        (0.58 * dim * (1.0 - flash) + 1.0 * flash),
-        (0.30 * dim * (1.0 - flash) + 0.22 * flash),
-        (0.16 * dim * (1.0 - flash) + 0.10 * flash),
-    ];
-    let dark = [0.30 * dim, 0.15 * dim, 0.09 * dim];
-    let bone = [0.82 * dim, 0.76 * dim, 0.60 * dim];
+    let body_flash = flash * 0.55;
+    let mix = |c: [f32; 3], hot: [f32; 3]| {
+        [
+            c[0] * dim * (1.0 - body_flash) + hot[0] * body_flash,
+            c[1] * dim * (1.0 - body_flash) + hot[1] * body_flash,
+            c[2] * dim * (1.0 - body_flash) + hot[2] * body_flash,
+        ]
+    };
+    let skin = mix(creature.skin, [1.0, 0.22, 0.10]);
+    let dark = mix(creature.dark, [0.55, 0.12, 0.06]);
+    let bone = mix(creature.bone, [1.0, 0.55, 0.30]);
     let swing = phase.sin() * 0.12;
     let arm_lift = attack * 0.20 * (1.0 - fall);
     let mut body = vec![
@@ -1544,24 +1587,24 @@ pub fn enemy_body(
         at(-0.07, 1.29, 0.16),
         at(-0.07, 1.31, 0.18),
         0.03,
-        [1.0, 0.12, 0.06],
-        3.0 * (1.0 - fall) + 2.0 * flash,
+        creature.eye,
+        creature.eye_emission * (1.0 - fall) + 2.0 * flash,
     ));
     body.push(Capsule::new(
         at(0.07, 1.29, 0.16),
         at(0.07, 1.31, 0.18),
         0.03,
-        [1.0, 0.12, 0.06],
-        3.0 * (1.0 - fall) + 2.0 * flash,
+        creature.eye,
+        creature.eye_emission * (1.0 - fall) + 2.0 * flash,
     ));
     body
 }
 
 /// One weapon family record: viewmodel proportions, fire cadence and shot
 /// relation. The renderer and combat read data, never a per-weapon branch.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
 pub struct WeaponSpec {
-    pub label: &'static str,
+    pub label: String,
     pub receiver: f32,
     pub barrel: f32,
     pub muzzle: f32,
@@ -1574,53 +1617,81 @@ pub struct WeaponSpec {
     pub spread: f32,
 }
 
-pub const WEAPONS: [WeaponSpec; 2] = [
-    WeaponSpec {
-        label: "PULSE",
-        receiver: 0.22,
-        barrel: 0.35,
-        muzzle: 0.040,
-        body: [0.18, 0.19, 0.21],
-        accent: [0.10, 0.85, 0.40],
-        cooldown: 15,
-        damage: 1,
-        speed: 8.0,
-        pellets: 1,
-        spread: 0.0,
-    },
-    WeaponSpec {
-        label: "SCATTER",
-        receiver: 0.18,
-        barrel: 0.24,
-        muzzle: 0.080,
-        body: [0.30, 0.22, 0.14],
-        accent: [1.0, 0.45, 0.10],
-        cooldown: 36,
-        damage: 1,
-        speed: 7.0,
-        pellets: 3,
-        spread: 0.060,
-    },
-];
+/// Default arsenal for an authored scene. A bundle `style` section replaces
+/// this table; the engine carries no game-specific choice.
+pub fn default_weapons() -> Vec<WeaponSpec> {
+    vec![
+        WeaponSpec {
+            label: "PULSE".into(),
+            receiver: 0.22,
+            barrel: 0.35,
+            muzzle: 0.040,
+            body: [0.18, 0.19, 0.21],
+            accent: [0.10, 0.85, 0.40],
+            cooldown: 15,
+            damage: 1,
+            speed: 8.0,
+            pellets: 1,
+            spread: 0.0,
+        },
+        WeaponSpec {
+            label: "SCATTER".into(),
+            receiver: 0.18,
+            barrel: 0.24,
+            muzzle: 0.080,
+            body: [0.30, 0.22, 0.14],
+            accent: [1.0, 0.45, 0.10],
+            cooldown: 36,
+            damage: 1,
+            speed: 7.0,
+            pellets: 3,
+            spread: 0.060,
+        },
+    ]
+}
+
+/// One creature family record: colour and proportion data, not an engine
+/// type. A bundle `style` section may replace it.
+#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+#[serde(default)]
+pub struct CreatureSpec {
+    pub skin: [f32; 3],
+    pub dark: [f32; 3],
+    pub bone: [f32; 3],
+    pub eye: [f32; 3],
+    pub eye_emission: f32,
+    pub scale: f32,
+}
+
+impl Default for CreatureSpec {
+    fn default() -> Self {
+        Self {
+            skin: [0.58, 0.30, 0.16],
+            dark: [0.30, 0.15, 0.09],
+            bone: [0.82, 0.76, 0.60],
+            eye: [1.0, 0.12, 0.06],
+            eye_emission: 3.0,
+            scale: 1.0,
+        }
+    }
+}
 
 /// Weapon relation: a short hand-to-tip capsule that extends during an attack,
 /// plus a muzzle flash at full extension. Driven by the combat phase, not a
 /// per-object timer.
-pub fn weapon_capsules_for(actor: &SessionActor, phase: f32, weapon: usize) -> Vec<Capsule> {
-    let spec = WEAPONS[weapon.min(WEAPONS.len() - 1)];
+pub fn weapon_capsules_for(actor: &SessionActor, phase: f32, spec: &WeaponSpec) -> Vec<Capsule> {
     weapon_capsules_at(actor, phase, spec, 0.15, 0.5, 1.15)
 }
 
 /// First-person viewmodel: the same weapon relation, closer to the eye.
-pub fn viewmodel_capsules_for(actor: &SessionActor, phase: f32, weapon: usize) -> Vec<Capsule> {
-    let spec = WEAPONS[weapon.min(WEAPONS.len() - 1)];
+pub fn viewmodel_capsules_for(actor: &SessionActor, phase: f32, spec: &WeaponSpec) -> Vec<Capsule> {
     weapon_capsules_at(actor, phase, spec, 0.8, 0.25, 1.2)
 }
 
 fn weapon_capsules_at(
     actor: &SessionActor,
     phase: f32,
-    spec: WeaponSpec,
+    spec: &WeaponSpec,
     forward_offset: f32,
     side_offset: f32,
     height: f32,
@@ -1686,6 +1757,8 @@ pub struct Combat {
     pub enemy_death: f32,
     /// Hit flash on the same body; decays on the combat clock.
     pub enemy_pain: f32,
+    pub weapons: Vec<WeaponSpec>,
+    pub creature: CreatureSpec,
     pub weapon: usize,
     pub attack_cooldown: u32,
     pub damage_cooldown: u32,
@@ -1711,6 +1784,8 @@ impl Combat {
             enemy_animation: 0.0,
             enemy_death: 0.0,
             enemy_pain: 0.0,
+            weapons: default_weapons(),
+            creature: CreatureSpec::default(),
             weapon: 0,
             attack_cooldown: 0,
             damage_cooldown: 0,
@@ -1742,6 +1817,7 @@ impl Combat {
             self.enemy_animation,
             death,
             self.enemy_pain,
+            &self.creature,
         )
     }
 
@@ -1765,23 +1841,36 @@ impl Combat {
         true
     }
 
-    pub fn weapon(&self) -> WeaponSpec {
-        WEAPONS[self.weapon.min(WEAPONS.len() - 1)]
+    pub fn weapon(&self) -> &WeaponSpec {
+        &self.weapons[self.weapon.min(self.weapons.len() - 1)]
     }
 
     pub fn select_weapon(&mut self, weapon: usize) {
-        self.weapon = weapon.min(WEAPONS.len() - 1);
+        if !self.weapons.is_empty() {
+            self.weapon = weapon.min(self.weapons.len() - 1);
+        }
     }
 
     pub fn cycle_weapon(&mut self) {
-        self.weapon = (self.weapon + 1) % WEAPONS.len();
+        if !self.weapons.is_empty() {
+            self.weapon = (self.weapon + 1) % self.weapons.len();
+        }
+    }
+
+    /// Replace the default table and creature with bundle style data.
+    pub fn set_style(&mut self, weapons: Vec<WeaponSpec>, creature: CreatureSpec) {
+        if !weapons.is_empty() {
+            self.weapons = weapons;
+            self.weapon = self.weapon.min(self.weapons.len() - 1);
+        }
+        self.creature = creature;
     }
 
     pub fn fire(&mut self, actor: &SessionActor) -> bool {
         if self.enemy_health <= 0 || self.attack_cooldown > 0 {
             return false;
         }
-        let spec = self.weapon();
+        let spec = self.weapon().clone();
         for pellet in 0..spec.pellets {
             let centered = pellet as f32 - (spec.pellets as f32 - 1.0) * 0.5;
             let angle = actor.yaw + centered * spec.spread;
@@ -1822,11 +1911,11 @@ impl Combat {
     }
 
     pub fn weapon_capsules(&self, actor: &SessionActor) -> Vec<Capsule> {
-        weapon_capsules_for(actor, self.animation, self.weapon)
+        weapon_capsules_for(actor, self.animation, self.weapon())
     }
 
     pub fn viewmodel_capsules(&self, actor: &SessionActor) -> Vec<Capsule> {
-        viewmodel_capsules_for(actor, self.animation, self.weapon)
+        viewmodel_capsules_for(actor, self.animation, self.weapon())
     }
 
     /// Hostile agent relation: close on the actor at a fixed speed, then
@@ -1991,6 +2080,7 @@ pub(crate) fn swept_move(
 }
 
 fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
+    let style = load_style(&options.bundle)?;
     let (device, queue) = headless_device()?;
     let mut renderer = RoomRenderer::new_sparse(
         &device,
@@ -2054,6 +2144,7 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
         })
     };
     if let Some(combat) = combat.as_mut() {
+        combat.set_style(style.weapons.clone(), style.creature.clone());
         combat.select_weapon(options.weapon);
     }
     let mut mission = options.mission.then(MissionBot::new);
@@ -2231,9 +2322,6 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
         let lines = vec![
             "RHEOPLAY  HEADLESS RECORD".to_string(),
             format!("FRAME {}   {}x{}", frame, options.width, options.height),
-            "WASD/ARROWS MOVE   Q/E YAW".to_string(),
-            "SPACE PLAY/PAUSE   R RECORD".to_string(),
-            "B BUNDLES   F RESET   ESC QUIT".to_string(),
         ];
         let mut lines = lines;
         if let Some(mission) = mission.as_ref() {
@@ -2757,8 +2845,9 @@ mod weapon_tests {
             distance: 0.0,
             speed: 0.0,
         };
-        let rest = weapon_capsules_for(&actor, 0.0, 0);
-        let strike = weapon_capsules_for(&actor, 1.0, 0);
+        let specs = default_weapons();
+        let rest = weapon_capsules_for(&actor, 0.0, &specs[0]);
+        let strike = weapon_capsules_for(&actor, 1.0, &specs[0]);
         assert_eq!(rest.len(), 3);
         assert_eq!(strike.len(), 4);
         let reach = |capsules: &[Capsule]| {
@@ -2781,9 +2870,35 @@ mod weapon_tests {
     }
 
     #[test]
+    fn style_json_drives_the_arsenal_and_creature() {
+        let json: StyleJson = serde_json::from_str(
+            r#"{
+                "weapons": [{
+                    "label": "LANCE", "receiver": 0.24, "barrel": 0.48,
+                    "muzzle": 0.03, "body": [0.12,0.16,0.28],
+                    "accent": [0.2,0.55,1.0], "cooldown": 8, "damage": 1,
+                    "speed": 14.0, "pellets": 1, "spread": 0.0
+                }],
+                "creature": {
+                    "skin": [0.25,0.45,0.30], "dark": [0.08,0.16,0.10],
+                    "bone": [0.7,0.85,0.7], "eye": [0.3,1.0,0.4],
+                    "eye_emission": 4.0, "scale": 0.8
+                }
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(json.weapons[0].label, "LANCE");
+        assert!((json.weapons[0].cooldown as i32 - 8).abs() == 0);
+        let creature = json.creature.unwrap();
+        assert!((creature.scale - 0.8).abs() < 1.0e-6);
+        assert_eq!(creature.skin, [0.25, 0.45, 0.30]);
+    }
+
+    #[test]
     fn weapon_family_changes_barrel_and_cadence() {
-        let pulse = WEAPONS[0];
-        let scatter = WEAPONS[1];
+        let specs = default_weapons();
+        let pulse = &specs[0];
+        let scatter = &specs[1];
         assert!(scatter.cooldown > pulse.cooldown);
         assert!(scatter.pellets > pulse.pellets);
         assert!(scatter.muzzle > pulse.muzzle);
@@ -2794,8 +2909,8 @@ mod weapon_tests {
             distance: 0.0,
             speed: 0.0,
         };
-        let pulse_view = viewmodel_capsules_for(&actor, 1.0, 0);
-        let scatter_view = viewmodel_capsules_for(&actor, 1.0, 1);
+        let pulse_view = viewmodel_capsules_for(&actor, 1.0, pulse);
+        let scatter_view = viewmodel_capsules_for(&actor, 1.0, scatter);
         assert!(scatter_view[3].radius > pulse_view[3].radius);
     }
 }
@@ -2823,7 +2938,15 @@ mod enemy_tests {
 
     #[test]
     fn monster_body_has_a_silhouette_and_emissive_eyes() {
-        let body = enemy_body([0.0, 0.0, 0.0], 0.0, 0.0, 0.0, 0.0, 0.0);
+        let body = enemy_body(
+            [0.0, 0.0, 0.0],
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            &CreatureSpec::default(),
+        );
         assert!(body.len() >= 10);
         assert!(body.iter().any(|capsule| capsule.material.emission > 1.0));
         assert!(body.iter().any(|capsule| capsule.radius > 0.2));
@@ -2831,8 +2954,24 @@ mod enemy_tests {
 
     #[test]
     fn death_collapses_the_body_and_dims_the_eyes() {
-        let alive = enemy_body([0.0, 0.0, 0.0], 0.0, 0.0, 0.0, 0.0, 0.0);
-        let dead = enemy_body([0.0, 0.0, 0.0], 0.0, 0.0, 0.0, 1.0, 0.0);
+        let alive = enemy_body(
+            [0.0, 0.0, 0.0],
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            &CreatureSpec::default(),
+        );
+        let dead = enemy_body(
+            [0.0, 0.0, 0.0],
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            &CreatureSpec::default(),
+        );
         let alive_top = alive
             .iter()
             .flat_map(|capsule| [capsule.a[1], capsule.b[1]])
@@ -2847,8 +2986,24 @@ mod enemy_tests {
 
     #[test]
     fn pain_flashes_the_body_and_eyes() {
-        let calm = enemy_body([0.0, 0.0, 0.0], 0.0, 0.0, 0.0, 0.0, 0.0);
-        let hurt = enemy_body([0.0, 0.0, 0.0], 0.0, 0.0, 0.0, 0.0, 1.0);
+        let calm = enemy_body(
+            [0.0, 0.0, 0.0],
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            &CreatureSpec::default(),
+        );
+        let hurt = enemy_body(
+            [0.0, 0.0, 0.0],
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            &CreatureSpec::default(),
+        );
         let eye = |body: &[Capsule]| {
             body.iter()
                 .filter(|capsule| capsule.material.emission > 0.0)
