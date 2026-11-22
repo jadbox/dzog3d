@@ -27,7 +27,7 @@ already lives in `style_brute.json`; its Rust constructor is now test-only.
 | `player_health` | integer | Doom 3, Wolf 10 |
 | status bar | HP/enemy/bolts/weapon/mission + `HudStyle` colours | Doom amber, Wolf blue |
 | viewmodel placement | `view_side`/`view_height` | Doom side, Wolf centred |
-| door leaf | 9-slat capsule row, state slide | Wolf/Doom doors |
+| door leaf | 9-slat capsule row, state slide, `style.door` colour | Doom/Wolf/Blake/Quake doors |
 
 ## Case matrix
 
@@ -36,7 +36,7 @@ already lives in `style_brute.json`; its Rust constructor is now test-only.
 | Doom | corridor, stairs, doors, monster, weapons, lighting, palette | exact art is data-limited |
 | Wolf3D | brick corridor, cyan frames, pistol, HP10, 19-segment guard (helmet/uniform), key plate, ceiling fixtures | none for this slice |
 | Blake Stone | blue-grey tech corridor, cyan frames, orange banners, HP100, alien | none for this slice |
-| Quake | free-look camera, 3D room shell | 3D navigation with vertical links, jump/step policy, moving platforms |
+| Quake | free-look camera, dark stone/torch crypt, shotgun, HP100, 2.5D stairs/platform | slopes, sky, 3-D navigation with vertical links, jump policy |
 | BioShock | first-person scene, weapons, lights | abilities/plasmids, upgrades, scripted events, audio cues |
 | Overwatch | projectiles, agents, palette | team policies, ability cooldowns, hero data, vertical movement, objective modes |
 

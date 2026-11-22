@@ -183,6 +183,7 @@ pub struct StyleData {
     pub creature: CreatureSpec,
     pub player_health: Option<i32>,
     pub hud: crate::overlay::HudStyle,
+    pub door: [f32; 3],
 }
 
 #[derive(serde::Deserialize, Default)]
@@ -195,6 +196,8 @@ struct StyleJson {
     player_health: Option<i32>,
     #[serde(default)]
     hud: Option<crate::overlay::HudStyle>,
+    #[serde(default)]
+    door: Option<[f32; 3]>,
 }
 
 pub fn load_style(path: &Path) -> Result<StyleData, String> {
@@ -205,6 +208,7 @@ pub fn load_style(path: &Path) -> Result<StyleData, String> {
             creature: CreatureSpec::default(),
             player_health: None,
             hud: crate::overlay::HudStyle::default(),
+            door: [0.60, 0.08, 0.06],
         });
     };
     let json: StyleJson =
@@ -218,6 +222,7 @@ pub fn load_style(path: &Path) -> Result<StyleData, String> {
         creature: json.creature.unwrap_or_default(),
         player_health: json.player_health,
         hud: json.hud.unwrap_or_default(),
+        door: json.door.unwrap_or([0.60, 0.08, 0.06]),
     })
 }
 
@@ -1162,16 +1167,16 @@ impl Interactable {
 
     /// A door leaf is a row of slats, not one rod. It slides sideways when
     /// open; the collision plane is the same interactable state.
-    pub fn capsules(&self) -> Vec<Capsule> {
+    pub fn capsules(&self, base: [f32; 3]) -> Vec<Capsule> {
         if self.action != ActionKind::Door {
             return vec![self.capsule()];
         }
         let open = self.state % 2 == 1;
         let offset = if open { self.span * 1.3 } else { 0.0 };
         let color = if open {
-            [0.10, 0.75, 0.55]
+            [base[0] + 0.05, base[1] + 0.08, base[2] + 0.05]
         } else {
-            [0.05, 0.55, 0.65]
+            base
         };
         (0..9)
             .map(|slat| {
@@ -2426,7 +2431,7 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
                     interactables
                         .iter()
                         .filter(|interactable| interactable.visible())
-                        .flat_map(Interactable::capsules),
+                        .flat_map(|object| object.capsules(style.door)),
                 );
             }
             if let Some(combat) = combat.as_ref() {
@@ -2782,11 +2787,12 @@ mod tests {
             state: 2,
             span: 2.2,
         };
-        let closed = door.capsules();
+        let cyan = [0.05, 0.55, 0.65];
+        let closed = door.capsules(cyan);
         assert_eq!(closed.len(), 9);
         assert!((closed[4].a[0]).abs() < 1.0e-6);
         door.state = 1;
-        let open = door.capsules();
+        let open = door.capsules(cyan);
         assert!((open[4].a[0] - 2.86).abs() < 1.0e-4, "{:?}", open[4].a);
     }
 

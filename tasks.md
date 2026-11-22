@@ -38,7 +38,7 @@ S5  point 5/8/12                             PASS (7.98% / 2.54%);
 M4  player shell and feature set              complete
 M5  failed-stack retirement                   complete; umbrella archived
 P4  Doom second family                        complete; data limits accepted
-    P4.0/P4.1/P4.4/P4.6/P4.6b/P4.6c/P4.6d/P4.6e/P4.6f/P4.6g/P4.6h/P4.6i/P4.6j/P4.6k/P4.6l/P4.6m/P4.6n/P4.6o PASS; P4.6p free-roam variant; P4.6q/P4.6r/P4.6s/P4.6u/P4.6v/P4.6w/P4.6x/P4.6y PARTIAL; P4.9/P4.10/P4.11/P4.12/P4.13/P4.14/P4.15 PASS; P4.2 aperture PASS,
+    P4.0/P4.1/P4.4/P4.6/P4.6b/P4.6c/P4.6d/P4.6e/P4.6f/P4.6g/P4.6h/P4.6i/P4.6j/P4.6k/P4.6l/P4.6m/P4.6n/P4.6o PASS; P4.6p free-roam variant; P4.6q/P4.6r/P4.6s/P4.6u/P4.6v/P4.6w/P4.6x/P4.6y PARTIAL; P4.9/P4.10/P4.11/P4.12/P4.13/P4.14/P4.15/P4.16/P4.17 PASS; P4.2 aperture PASS,
     containment/S3 data-limited; P4.3 mover PASS,
     agency data-limited; P4.5 dense ablation PASS,
     relation F1 data-limited; P4.7 visual F1 data-limited
@@ -552,6 +552,19 @@ Doom-like**, not a pixel/sprite clone.
   enemy 0/3, MISSION DONE**, p95 36.68 ms, luma 33.41–175.36, mean 90.15
   (`out/344_rheoplay_wolf3d_door.mp4`). Comparison
   `out/testing/wolf_door_compare.png`. Generic primitive, no Wolf branch.
+- **P4.16 Wolf guard rifle — done.** The guard plan gains a 22-segment
+  silhouette with stock, barrel and muzzle in style data. Mission remains
+  **15.51 m, HP 3/10, enemy 0/3, MISSION DONE**; 520 frames, p95 35.60 ms,
+  luma 33.41–175.36, mean 90.15 (`out/345_rheoplay_wolf3d_rifle.mp4`).
+- **P4.17 Quake 1 style case — done.** From `sources/quake_gameplay_raw.webm`
+  frames and a 69-colour palette: dark stone brick, torch sconces, low warm
+  lights, shotgun, HP100, brown ogre, and a three-step stone stair plus raised
+  exit platform. Door colour is `style.door` (Doom red default, Wolf cyan,
+  Blake blue, Quake brown), not a branch. Mission: **14.90 m, HP 95/100,
+  enemy 0/3, MISSION DONE**, 520 frames, p95 29.51 ms, luma 19.89–136.96,
+  mean 55.71 (`out/346_rheoplay_quake1_style.mp4`). Comparison
+  `out/testing/quake1_compare.png`. Quake verticality is 2.5D stairs/platform;
+  true slopes, sky and 3-D navigation remain gaps.
 - **P4.8 Layered generator law — standing.** A procedural geometry generator
   is a **plan** (relations/topology data) plus a **layer table** (detail data)
   projected to sections or records. The renderer never learns a kind. Apply
