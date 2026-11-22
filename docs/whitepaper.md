@@ -1073,11 +1073,12 @@ generator as a **probabilistic inverse projection**:
   space evolution layer. Animating level assets and agents are separated by
   intervention/controllability, not by a name. Motion form is classified from
   track samples (static, translation, periodic); `agent` requires an
-  intervention record. The first real-video tracker fails its positive
-  control: a 48×48 checkerboard moving 8 px/frame leaves 169 px of tracked
-  motion where 440 px is required, because forward-motion parallax dominates
-  the quadratic compensation. S4 therefore remains `Unknown`; no mover is
-  admitted. Containment and connectivity are free-space components: a
+  intervention record. The real-video tracker remains unadmitted: after
+  occlusion-aware 2×2 piecewise affine compensation and coarse-cell
+  components, a 64×64 checkerboard moving 12 px/frame yields 105 px of tracked
+  path against 111 px on the unmodified clip. Synthetic sequences pass, so the
+  instrument works only without camera parallax. S4 therefore remains
+  `Unknown`; no mover is admitted. Containment and connectivity are free-space components: a
   component touching the measurement boundary is open and stays `Unknown`,
   never a room.
 - **Benchmark.** Synthetic scenes with known relations debug the inference;

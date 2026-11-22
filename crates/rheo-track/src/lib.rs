@@ -76,6 +76,8 @@ pub struct TrackSummary {
     pub confidence: f32,
     pub mean_residual_px: f32,
     pub motion_px: [f32; 2],
+    /// Integrated residual path length; robust to oscillation.
+    pub path_px: f32,
 }
 
 /// Tracker report.
@@ -93,6 +95,7 @@ pub struct TrackReport {
     pub mean_residual_px: f32,
     pub longest_track_samples: usize,
     pub max_motion_px: f32,
+    pub max_path_px: f32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -110,6 +113,7 @@ struct Track {
     samples: Vec<TrackSample>,
     residuals: Vec<f32>,
     motion: [f32; 2],
+    path: f32,
 }
 
 /// Track a directory of ordered PNG frames.
@@ -199,6 +203,8 @@ pub fn track_frames(
                 });
                 track.motion[0] += residual[0];
                 track.motion[1] += residual[1];
+                track.path += (residual[0] * residual[0] + residual[1] * residual[1]).sqrt();
+
                 track
                     .residuals
                     .push((residual[0] * residual[0] + residual[1] * residual[1]).sqrt());
@@ -212,6 +218,7 @@ pub fn track_frames(
                 }],
                 residuals: vec![0.0],
                 motion: [0.0, 0.0],
+                path: 0.0,
             }),
         }
     }
@@ -242,6 +249,7 @@ pub fn track_frames(
             confidence: classification.confidence,
             mean_residual_px: track.residuals.iter().sum::<f32>() / track.residuals.len() as f32,
             motion_px: track.motion,
+            path_px: track.path,
         };
         match classification.class {
             MotionClass::Static => static_tracks += 1,
@@ -278,6 +286,10 @@ pub fn track_frames(
                     .sqrt()
             })
             .fold(0.0, f32::max),
+        max_path_px: summaries
+            .iter()
+            .map(|track| track.path_px)
+            .fold(0.0, f32::max),
         tracks: summaries,
     })
 }
@@ -298,7 +310,17 @@ fn apply_injection(frame: &mut image::GrayImage, injection: Injection, index: us
             }
         }
         Injection::Patch { size, speed_px } => {
-            let x0 = (40.0 + speed_px * index as f32) as i32;
+            // Triangle wave: a monotone mover leaves the frame before it can
+            // be tracked. The bounce keeps it visible and still gives a large
+            // displacement per frame.
+            let span = (frame.width() as f32 - size as f32 - 80.0).max(1.0);
+            let phase = (speed_px * index as f32) % (2.0 * span);
+            let offset = if phase <= span {
+                phase
+            } else {
+                2.0 * span - phase
+            };
+            let x0 = 40 + offset as i32;
             let y0 = frame.height() as i32 / 2 - size as i32 / 2;
             for y in y0..y0 + size as i32 {
                 for x in x0..x0 + size as i32 {
@@ -407,60 +429,107 @@ fn frame_detections(
         let ry = v - predicted.1;
         residual_sum += (rx * rx + ry * ry).sqrt();
     }
-    // Warp the previous frame by the global model and difference. This is
-    // more sensitive to a compact mover than matching the mover's own block.
+    // Piecewise affine compensation: a running camera has depth-dependent
+    // parallax that one global model cannot absorb. Each tile gets its own
+    // affine fit, with the global quadratic as fallback.
+    let tiles = fit_tiles(&motions, width, height, &model, 2, 2);
     let mut warped = vec![None; width * height];
+    let mut valid = vec![false; width * height];
     for y in 0..height {
         for x in 0..width {
-            let (u, v) = global_motion(&model, x as f32, y as f32);
+            let tile = tile_index(x, y, width, height, 2, 2);
+            let local = tiles[tile];
+            let (u, v) = affine(&local, x as f32, y as f32);
             let tx = x as i32 + u.round() as i32;
             let ty = y as i32 + v.round() as i32;
             if tx >= 0 && ty >= 0 && tx < width as i32 && ty < height as i32 {
+                // A strict forward-backward test rejects movers as
+                // disocclusions. Keep the forward warp; erosion and the
+                // coarse-cell threshold remove thin occlusion edges.
                 warped[(ty as usize) * width + tx as usize] = Some(previous[y * width + x]);
+                valid[(ty as usize) * width + tx as usize] = true;
             }
         }
     }
     let mut mask = vec![false; width * height];
     for index in 0..width * height {
-        if let Some(value) = warped[index] {
-            if (value as i32 - next[index] as i32).abs() > 30 {
-                mask[index] = true;
+        if valid[index] {
+            if let Some(value) = warped[index] {
+                if (value as i32 - next[index] as i32).abs() > 30 {
+                    mask[index] = true;
+                }
             }
         }
     }
-    let min_area = (options.block * options.block).max(40);
-    let mut visited = vec![false; width * height];
+    // Erode one pixel: thin occlusion boundaries are not movers.
+    let mut eroded = vec![false; width * height];
+    for y in 1..height - 1 {
+        for x in 1..width - 1 {
+            let index = y * width + x;
+            if mask[index]
+                && mask[index - 1]
+                && mask[index + 1]
+                && mask[index - width]
+                && mask[index + width]
+            {
+                eroded[index] = true;
+            }
+        }
+    }
+    mask = eroded;
+    // Coarse cells: a textured mover breaks into checkerboard fragments at
+    // pixel scale. A cell is occupied when enough of its pixels changed;
+    // thin occlusion edges do not fill a cell.
+    let cell = 16usize;
+    let grid_width = width / cell;
+    let grid_height = height / cell;
+    let mut cells = vec![false; grid_width * grid_height];
+    for gy in 0..grid_height {
+        for gx in 0..grid_width {
+            let mut changed = 0usize;
+            for y in 0..cell {
+                for x in 0..cell {
+                    let index = (gy * cell + y) * width + gx * cell + x;
+                    if mask[index] {
+                        changed += 1;
+                    }
+                }
+            }
+            cells[gy * grid_width + gx] = changed * 5 >= cell * cell;
+        }
+    }
+    let mut visited = vec![false; cells.len()];
     let mut detections = Vec::new();
-    for seed in 0..width * height {
-        if !mask[seed] || visited[seed] {
+    for seed in 0..cells.len() {
+        if !cells[seed] || visited[seed] {
             continue;
         }
         let mut queue = vec![seed];
         visited[seed] = true;
-        let mut area = 0usize;
+        let mut count = 0usize;
         let mut sum_x = 0.0;
         let mut sum_y = 0.0;
         while let Some(index) = queue.pop() {
-            let x = index % width;
-            let y = index / width;
-            area += 1;
-            sum_x += x as f32;
-            sum_y += y as f32;
+            let x = index % grid_width;
+            let y = index / grid_width;
+            count += 1;
+            sum_x += (x * cell) as f32 + cell as f32 / 2.0;
+            sum_y += (y * cell) as f32 + cell as f32 / 2.0;
             let neighbours = [
                 (x > 0).then(|| index - 1),
-                (x + 1 < width).then(|| index + 1),
-                (y > 0).then(|| index - width),
-                (y + 1 < height).then(|| index + width),
+                (x + 1 < grid_width).then(|| index + 1),
+                (y > 0).then(|| index - grid_width),
+                (y + 1 < grid_height).then(|| index + grid_width),
             ];
             for neighbour in neighbours.into_iter().flatten() {
-                if mask[neighbour] && !visited[neighbour] {
+                if cells[neighbour] && !visited[neighbour] {
                     visited[neighbour] = true;
                     queue.push(neighbour);
                 }
             }
         }
-        if area >= min_area {
-            let centroid = [sum_x / area as f32, sum_y / area as f32];
+        if count >= options.min_component_blocks {
+            let centroid = [sum_x / count as f32, sum_y / count as f32];
             let background = global_motion(&model, centroid[0], centroid[1]);
             detections.push(Detection {
                 frame,
@@ -474,6 +543,167 @@ fn frame_detections(
         residual_sum / motions.len() as f32,
         detections,
     )
+}
+
+fn tile_index(
+    x: usize,
+    y: usize,
+    width: usize,
+    height: usize,
+    columns: usize,
+    rows: usize,
+) -> usize {
+    let column = (x * columns / width.max(1)).min(columns - 1);
+    let row = (y * rows / height.max(1)).min(rows - 1);
+    row * columns + column
+}
+
+fn fit_tiles(
+    motions: &[(f32, f32, f32, f32, usize, usize)],
+    width: usize,
+    height: usize,
+    fallback: &[f32; 12],
+    columns: usize,
+    rows: usize,
+) -> Vec<[f32; 6]> {
+    let mut tiles = Vec::with_capacity(columns * rows);
+    for row in 0..rows {
+        for column in 0..columns {
+            let x0 = column as f32 * width as f32 / columns as f32;
+            let x1 = (column + 1) as f32 * width as f32 / columns as f32;
+            let y0 = row as f32 * height as f32 / rows as f32;
+            let y1 = (row + 1) as f32 * height as f32 / rows as f32;
+            let margin_x = (x1 - x0) * 0.5;
+            let margin_y = (y1 - y0) * 0.5;
+            let subset: Vec<_> = motions
+                .iter()
+                .filter(|(x, y, _, _, _, _)| {
+                    *x >= x0 - margin_x
+                        && *x <= x1 + margin_x
+                        && *y >= y0 - margin_y
+                        && *y <= y1 + margin_y
+                })
+                .copied()
+                .collect();
+            let model = if subset.len() >= 6 {
+                fit_affine_robust(&subset)
+            } else {
+                let global = fallback;
+                [
+                    global[1], global[2], global[0], global[7], global[8], global[6],
+                ]
+            };
+            // Fallback: quadratic reduced to affine around the tile center.
+            let model = if subset.len() >= 6 {
+                model
+            } else {
+                let cx = 0.5 * (x0 + x1);
+                let cy = 0.5 * (y0 + y1);
+                let (u, v) = global_motion(fallback, cx, cy);
+                let du_dx = fallback[1] + 2.0 * fallback[3] * cx + fallback[4] * cy;
+                let du_dy = fallback[2] + fallback[4] * cx + 2.0 * fallback[5] * cy;
+                let dv_dx = fallback[7] + 2.0 * fallback[9] * cx + fallback[10] * cy;
+                let dv_dy = fallback[8] + fallback[10] * cx + 2.0 * fallback[11] * cy;
+                [
+                    du_dx,
+                    du_dy,
+                    u - du_dx * cx - du_dy * cy,
+                    dv_dx,
+                    dv_dy,
+                    v - dv_dx * cx - dv_dy * cy,
+                ]
+            };
+            tiles.push(model);
+        }
+    }
+    tiles
+}
+
+fn fit_affine_robust(motions: &[(f32, f32, f32, f32, usize, usize)]) -> [f32; 6] {
+    let first = fit_affine(motions);
+    let residuals: Vec<f32> = motions
+        .iter()
+        .map(|(x, y, u, v, _, _)| {
+            let (pu, pv) = affine(&first, *x, *y);
+            ((u - pu).powi(2) + (v - pv).powi(2)).sqrt()
+        })
+        .collect();
+    let mut sorted = residuals.clone();
+    sorted.sort_by(f32::total_cmp);
+    let cutoff = sorted[(sorted.len() as f32 * 0.7) as usize];
+    let kept: Vec<_> = motions
+        .iter()
+        .zip(&residuals)
+        .filter(|(_, residual)| **residual <= cutoff)
+        .map(|(motion, _)| *motion)
+        .collect();
+    if kept.len() >= 6 {
+        fit_affine(&kept)
+    } else {
+        first
+    }
+}
+
+fn fit_affine(motions: &[(f32, f32, f32, f32, usize, usize)]) -> [f32; 6] {
+    let mut normal = [[0.0f64; 3]; 3];
+    let mut rhs_u = [0.0f64; 3];
+    let mut rhs_v = [0.0f64; 3];
+    for (x, y, u, v, _, _) in motions {
+        let row = [*x as f64, *y as f64, 1.0];
+        for a in 0..3 {
+            for b in 0..3 {
+                normal[a][b] += row[a] * row[b];
+            }
+            rhs_u[a] += row[a] * *u as f64;
+            rhs_v[a] += row[a] * *v as f64;
+        }
+    }
+    let Some(inverse) = invert3(&normal) else {
+        return [0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+    };
+    let solve = |rhs: [f64; 3]| {
+        [
+            (inverse[0][0] * rhs[0] + inverse[0][1] * rhs[1] + inverse[0][2] * rhs[2]) as f32,
+            (inverse[1][0] * rhs[0] + inverse[1][1] * rhs[1] + inverse[1][2] * rhs[2]) as f32,
+            (inverse[2][0] * rhs[0] + inverse[2][1] * rhs[1] + inverse[2][2] * rhs[2]) as f32,
+        ]
+    };
+    let u = solve(rhs_u);
+    let v = solve(rhs_v);
+    [u[0], u[1], u[2], v[0], v[1], v[2]]
+}
+
+fn affine(model: &[f32; 6], x: f32, y: f32) -> (f32, f32) {
+    (
+        model[0] * x + model[1] * y + model[2],
+        model[3] * x + model[4] * y + model[5],
+    )
+}
+
+fn invert3(matrix: &[[f64; 3]; 3]) -> Option<[[f64; 3]; 3]> {
+    let determinant = matrix[0][0] * (matrix[1][1] * matrix[2][2] - matrix[1][2] * matrix[2][1])
+        - matrix[0][1] * (matrix[1][0] * matrix[2][2] - matrix[1][2] * matrix[2][0])
+        + matrix[0][2] * (matrix[1][0] * matrix[2][1] - matrix[1][1] * matrix[2][0]);
+    if determinant.abs() < 1.0e-12 {
+        return None;
+    }
+    Some([
+        [
+            (matrix[1][1] * matrix[2][2] - matrix[1][2] * matrix[2][1]) / determinant,
+            (matrix[0][2] * matrix[2][1] - matrix[0][1] * matrix[2][2]) / determinant,
+            (matrix[0][1] * matrix[1][2] - matrix[0][2] * matrix[1][1]) / determinant,
+        ],
+        [
+            (matrix[1][2] * matrix[2][0] - matrix[1][0] * matrix[2][2]) / determinant,
+            (matrix[0][0] * matrix[2][2] - matrix[0][2] * matrix[2][0]) / determinant,
+            (matrix[0][2] * matrix[1][0] - matrix[0][0] * matrix[1][2]) / determinant,
+        ],
+        [
+            (matrix[1][0] * matrix[2][1] - matrix[1][1] * matrix[2][0]) / determinant,
+            (matrix[0][1] * matrix[2][0] - matrix[0][0] * matrix[2][1]) / determinant,
+            (matrix[0][0] * matrix[1][1] - matrix[0][1] * matrix[1][0]) / determinant,
+        ],
+    ])
 }
 
 fn block_sad(
@@ -593,6 +823,130 @@ fn invert6(matrix: &[[f64; 6]; 6]) -> Option<[[f64; 6]; 6]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn patch_injection_moves_across_frames() {
+        let mut first = image::GrayImage::from_pixel(480, 270, image::Luma([0]));
+        let mut second = first.clone();
+        apply_injection(
+            &mut first,
+            Injection::Patch {
+                size: 64,
+                speed_px: 12.0,
+            },
+            0,
+        );
+        apply_injection(
+            &mut second,
+            Injection::Patch {
+                size: 64,
+                speed_px: 12.0,
+            },
+            10,
+        );
+        let dark = first.get_pixel(40 + 32, 135)[0];
+        let bright = first.get_pixel(40 + 4, 135)[0];
+        assert!(dark.abs_diff(bright) > 100, "{dark} {bright}");
+        // The patch has moved away from its first position.
+        assert_eq!(second.get_pixel(40 + 32, 135)[0], 0);
+        assert!(second.get_pixel(160 + 32, 135)[0] > 0);
+    }
+
+    #[test]
+    fn frame_detection_finds_a_moving_patch() {
+        let mut first = image::GrayImage::from_pixel(480, 270, image::Luma([40]));
+        let mut second = first.clone();
+        // Static texture so the global model has support.
+        for y in (0..270).step_by(16) {
+            for x in (0..480).step_by(16) {
+                let value = if ((x / 16) + (y / 16)) % 2 == 0 {
+                    90
+                } else {
+                    20
+                };
+                for dy in 0..16 {
+                    for dx in 0..16 {
+                        if x + dx < 480 && y + dy < 270 {
+                            first.put_pixel(x + dx, y + dy, image::Luma([value]));
+                            second.put_pixel(x + dx, y + dy, image::Luma([value]));
+                        }
+                    }
+                }
+            }
+        }
+        draw_patch(&mut first, 100, 100);
+        draw_patch(&mut second, 112, 100);
+        let (_, _, detections) = frame_detections(
+            first.as_raw(),
+            second.as_raw(),
+            480,
+            270,
+            TrackOptions::default(),
+            0,
+        );
+        assert!(
+            detections.iter().any(|detection| {
+                (detection.centroid[0] - 144.0).abs() < 24.0
+                    && (detection.centroid[1] - 132.0).abs() < 24.0
+            }),
+            "{detections:?}"
+        );
+    }
+
+    #[test]
+    fn synthetic_sequence_tracks_a_mover() {
+        let dir = std::env::temp_dir().join(format!("rheo-track-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut paths = Vec::new();
+        for index in 0..40 {
+            let mut frame = image::GrayImage::from_pixel(480, 270, image::Luma([40]));
+            for y in (0..270).step_by(16) {
+                for x in (0..480).step_by(16) {
+                    let value = if ((x / 16) + (y / 16)) % 2 == 0 {
+                        90
+                    } else {
+                        20
+                    };
+                    for dy in 0..16 {
+                        for dx in 0..16 {
+                            if x + dx < 480 && y + dy < 270 {
+                                frame.put_pixel(x + dx, y + dy, image::Luma([value]));
+                            }
+                        }
+                    }
+                }
+            }
+            draw_patch(&mut frame, 40 + 6 * index, 100);
+            let path = dir.join(format!("{index:03}.png"));
+            frame.save(&path).unwrap();
+            paths.push(path);
+        }
+        let report = track_frames(
+            &paths,
+            TrackOptions {
+                fps: 10.0,
+                ..Default::default()
+            },
+            Injection::None,
+        )
+        .unwrap();
+        assert!(report.longest_track_samples >= 20, "{report:?}");
+        assert!(report.max_motion_px > 100.0, "{report:?}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    fn draw_patch(frame: &mut image::GrayImage, x0: usize, y0: usize) {
+        for y in 0..64 {
+            for x in 0..64 {
+                let cell = (x / 4 + y / 4) % 2;
+                frame.put_pixel(
+                    x0 as u32 + x as u32,
+                    y0 as u32 + y as u32,
+                    image::Luma([if cell == 0 { 250 } else { 5 }]),
+                );
+            }
+        }
+    }
 
     #[test]
     fn affine_fit_absorbs_a_global_pan() {

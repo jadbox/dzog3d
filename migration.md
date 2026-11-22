@@ -486,8 +486,9 @@ versions.
 - Containment/connectivity — free-space flood fill; synthetic doorway connects,
   solid-wall null disconnects; film-run sparse/dense are open (`Unknown`).
 - S4 motion classifier + intervention-gated agency — done on synthetic tracks.
-- S4 video tracker — implemented; positive patch control fails (max motion
-  169 px where ~440 px is required); real S4 stays `Unknown`.
+- S4 video tracker — occlusion-aware piecewise affine attempt; synthetic
+  sequence passes, real patch control still fails (max path 105 vs real 111);
+  real S4 stays `Unknown`.
 - Dense vertical recovery, surface-preserving null, covariance-aware
   calibration, video tracking — next.
 - Add BA Hessian/covariance and **evidence** output (poses, primitives,

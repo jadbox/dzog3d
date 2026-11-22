@@ -302,8 +302,8 @@ fn evaluate_tracks(args: &[String]) -> Result<(), String> {
         "none" => rheo_track::Injection::None,
         "pan" => rheo_track::Injection::Pan { px_per_frame: 3.0 },
         "patch" => rheo_track::Injection::Patch {
-            size: 48,
-            speed_px: 8.0,
+            size: 64,
+            speed_px: 12.0,
         },
         other => return Err(format!("unknown injection {other}")),
     };
@@ -330,6 +330,7 @@ fn evaluate_tracks(args: &[String]) -> Result<(), String> {
         "mean residual {:.3} px, longest track {} samples, max motion {:.1} px",
         report.mean_residual_px, report.longest_track_samples, report.max_motion_px
     );
+    println!("max residual path {:.1} px", report.max_path_px);
     for track in report.tracks.iter().take(8) {
         println!(
             "  {:>4} samples {:>8} agency {:>15} period {:?} residual {:.2} px motion [{:.1}, {:.1}]",
