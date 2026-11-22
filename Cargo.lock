@@ -5685,6 +5685,7 @@ name = "rheo-geometry"
 version = "0.2.0"
 dependencies = [
  "rheo-evidence",
+ "serde",
 ]
 
 [[package]]

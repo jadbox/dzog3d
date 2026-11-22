@@ -9,3 +9,4 @@ description = "Primitive geometry, pose covariance and BA residuals for ECRS"
 
 [dependencies]
 rheo-evidence = { path = "../rheo-evidence" }
+serde.workspace = true

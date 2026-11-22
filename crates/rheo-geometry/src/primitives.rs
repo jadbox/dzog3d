@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 
 use rheo_evidence::{Evidence, Primitive, Provenance};
+use serde::{Deserialize, Serialize};
 
 /// Plane fitting options.
 #[derive(Clone, Copy, Debug)]
@@ -15,6 +16,7 @@ pub struct PlaneOptions {
     pub tolerance_m: f32,
     pub min_support: usize,
     pub iterations: usize,
+    pub seed: u64,
 }
 
 impl Default for PlaneOptions {
@@ -24,7 +26,226 @@ impl Default for PlaneOptions {
             tolerance_m: 0.05,
             min_support: 64,
             iterations: 800,
+            seed: 0x9e37_79b9,
         }
+    }
+}
+
+/// A plane that survives a quorum of independently seeded fits.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct StablePlane {
+    pub normal: [f32; 3],
+    pub offset: f32,
+    pub support: usize,
+    pub residual: f32,
+    pub seeds: usize,
+    pub support_range: [usize; 2],
+    pub offset_range: [f32; 2],
+    pub provenance: Provenance,
+}
+
+/// Stability of the plane inventory across seeds.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct StabilityReport {
+    pub seeds: usize,
+    pub quorum: usize,
+    pub per_seed: Vec<usize>,
+    pub planes: Vec<StablePlane>,
+}
+
+/// Fit with several seeds and keep only planes found by a quorum.
+///
+/// A single RANSAC inventory is not stable across resolutions or seeds. This
+/// matches planes by normal and offset and keeps clusters supported by at
+/// least `quorum` distinct seeds. Support and residual are medians over the
+/// matched fits; the covariance comes from the best-supported fit.
+pub fn fit_planes_stable(
+    evidence: &Evidence,
+    options: PlaneOptions,
+    seeds: usize,
+    quorum: usize,
+) -> (Vec<Primitive>, StabilityReport) {
+    let seeds = seeds.max(1);
+    let quorum = quorum.clamp(1, seeds);
+    let tolerance = options.tolerance_m / evidence.gauge.scale_m_per_unit.max(1.0e-6);
+    let mut runs: Vec<Vec<([f32; 3], f32, usize, f32, Option<Vec<f32>>)>> = Vec::new();
+    for index in 0..seeds {
+        let options = PlaneOptions {
+            seed: options.seed ^ (index as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15),
+            ..options
+        };
+        let mut fit = Vec::new();
+        for plane in fit_planes(evidence, options) {
+            if let Primitive::Plane {
+                normal,
+                offset,
+                support,
+                residual,
+                covariance,
+                ..
+            } = plane
+            {
+                fit.push((normal, offset, support, residual, covariance));
+            }
+        }
+        runs.push(fit);
+    }
+    let mut clusters: Vec<Cluster> = Vec::new();
+    for (seed, planes) in runs.iter().enumerate() {
+        let mut ordered: Vec<_> = planes.iter().collect();
+        ordered.sort_by_key(|(_, _, support, _, _)| std::cmp::Reverse(*support));
+        for (normal, offset, support, residual, covariance) in ordered {
+            let matched = clusters.iter().position(|cluster| {
+                cluster.members.iter().all(|member| member.seed != seed)
+                    && dot(cluster.normal, *normal).abs() >= 0.995
+                    && (cluster.offset - *offset).abs() <= tolerance * 2.0
+            });
+            let member = Member {
+                seed,
+                normal: *normal,
+                offset: *offset,
+                support: *support,
+                residual: *residual,
+                covariance: covariance.clone(),
+            };
+            match matched {
+                Some(index) => clusters[index].push(member),
+                None => clusters.push(Cluster::new(member)),
+            }
+        }
+    }
+    let mut report = StabilityReport {
+        seeds,
+        quorum,
+        per_seed: runs.iter().map(Vec::len).collect(),
+        planes: Vec::new(),
+    };
+    let mut primitives = Vec::new();
+    for cluster in clusters {
+        let distinct: std::collections::BTreeSet<usize> =
+            cluster.members.iter().map(|member| member.seed).collect();
+        if distinct.len() < quorum {
+            continue;
+        }
+        let mut normal = [0.0f64; 3];
+        let mut offset = 0.0f64;
+        for member in &cluster.members {
+            for axis in 0..3 {
+                normal[axis] += member.normal[axis] as f64;
+            }
+            offset += member.offset as f64;
+        }
+        let length = (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
+        if length < 1.0e-9 {
+            continue;
+        }
+        let normal = [
+            (normal[0] / length) as f32,
+            (normal[1] / length) as f32,
+            (normal[2] / length) as f32,
+        ];
+        let offset = (offset / cluster.members.len() as f64) as f32;
+        let mut supports: Vec<usize> = cluster
+            .members
+            .iter()
+            .map(|member| member.support)
+            .collect();
+        let mut residuals: Vec<f32> = cluster
+            .members
+            .iter()
+            .map(|member| member.residual)
+            .collect();
+        supports.sort_unstable();
+        residuals.sort_by(|left, right| left.partial_cmp(right).unwrap());
+        let support = supports[supports.len() / 2];
+        let residual = residuals[residuals.len() / 2];
+        let support_range = [supports[0], supports[supports.len() - 1]];
+        let mut offsets: Vec<f32> = cluster.members.iter().map(|member| member.offset).collect();
+        offsets.sort_by(|left, right| left.partial_cmp(right).unwrap());
+        let offset_range = [offsets[0], offsets[offsets.len() - 1]];
+        let covariance = cluster
+            .members
+            .iter()
+            .max_by_key(|member| member.support)
+            .and_then(|member| member.covariance.clone());
+        report.planes.push(StablePlane {
+            normal,
+            offset,
+            support,
+            residual,
+            seeds: distinct.len(),
+            support_range,
+            offset_range,
+            provenance: Provenance::Inferred,
+        });
+        primitives.push(Primitive::Plane {
+            normal,
+            offset,
+            support,
+            residual,
+            covariance,
+            provenance: Provenance::Inferred,
+        });
+    }
+    let mut order: Vec<usize> = (0..report.planes.len()).collect();
+    order.sort_by_key(|&index| std::cmp::Reverse(report.planes[index].support));
+    report.planes = order
+        .iter()
+        .map(|&index| report.planes[index].clone())
+        .collect();
+    primitives = order
+        .iter()
+        .map(|&index| primitives[index].clone())
+        .collect();
+    (primitives, report)
+}
+
+#[derive(Clone)]
+struct Member {
+    seed: usize,
+    normal: [f32; 3],
+    offset: f32,
+    support: usize,
+    residual: f32,
+    covariance: Option<Vec<f32>>,
+}
+
+struct Cluster {
+    normal: [f32; 3],
+    offset: f32,
+    members: Vec<Member>,
+}
+
+impl Cluster {
+    fn new(member: Member) -> Self {
+        Self {
+            normal: member.normal,
+            offset: member.offset,
+            members: vec![member],
+        }
+    }
+
+    /// Keep the best-supported fit per seed.
+    fn push(&mut self, member: Member) {
+        self.members.push(member);
+        self.members
+            .sort_by_key(|member| std::cmp::Reverse(member.support));
+        let count = self.members.len() as f32;
+        let mut normal = [0.0f32; 3];
+        let mut offset = 0.0f32;
+        for member in &self.members {
+            for axis in 0..3 {
+                normal[axis] += member.normal[axis];
+            }
+            offset += member.offset;
+        }
+        let length = (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
+        if length > 1.0e-9 {
+            for axis in 0..3 {
+                self.normal[axis] = normal[axis] / length;
+            }
+        }
+        self.offset = offset / count;
     }
 }
 
@@ -34,7 +255,7 @@ pub fn fit_planes(evidence: &Evidence, options: PlaneOptions) -> Vec<Primitive> 
     let points: Vec<[f32; 3]> = evidence.points.iter().map(|point| point.xyz).collect();
     let mut used = vec![false; points.len()];
     let mut planes = Vec::new();
-    let mut seed = 0x9e37_79b9_u64;
+    let mut seed = options.seed;
     for _ in 0..options.max_planes {
         let available: Vec<usize> = (0..points.len()).filter(|index| !used[*index]).collect();
         if available.len() < options.min_support {
@@ -273,6 +494,58 @@ fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
 mod tests {
     use super::*;
     use rheo_evidence::{Evidence, EvidencePoint, Gauge};
+
+    #[test]
+    fn stable_fit_keeps_planes_found_by_a_quorum() {
+        let mut evidence = Evidence::new(
+            "synthetic",
+            "synthetic",
+            Gauge {
+                scale_m_per_unit: 1.0,
+                camera_height_m: 1.6,
+            },
+        );
+        let mut seed = 7u64;
+        for _ in 0..200 {
+            let x = (next(&mut seed) % 1000) as f32 / 1000.0 * 4.0 - 2.0;
+            let z = (next(&mut seed) % 1000) as f32 / 1000.0 * 4.0;
+            evidence.points.push(EvidencePoint {
+                xyz: [x, 0.0, z],
+                rgb: [0; 3],
+                covariance: None,
+                observations: Vec::new(),
+                reprojection_error: None,
+                normal: None,
+                provenance: Provenance::Observed,
+            });
+            evidence.points.push(EvidencePoint {
+                xyz: [1.0, x, z],
+                rgb: [0; 3],
+                covariance: None,
+                observations: Vec::new(),
+                reprojection_error: None,
+                normal: None,
+                provenance: Provenance::Observed,
+            });
+        }
+        let (planes, report) = fit_planes_stable(
+            &evidence,
+            PlaneOptions {
+                max_planes: 4,
+                tolerance_m: 0.05,
+                min_support: 32,
+                iterations: 400,
+                ..Default::default()
+            },
+            3,
+            2,
+        );
+        assert_eq!(report.seeds, 3);
+        assert_eq!(report.quorum, 2);
+        assert_eq!(report.per_seed.len(), 3);
+        assert!(planes.len() >= 2, "{report:?}");
+        assert!(report.planes.iter().all(|plane| plane.seeds >= 2));
+    }
 
     #[test]
     fn two_synthetic_planes_are_found() {

@@ -33,7 +33,7 @@ impl Default for RelationOptions {
             residual_scale_m: 0.03,
             parallel_cos: 0.98,
             orthogonal_cos: 0.2,
-            repetition_tolerance: 0.1,
+            repetition_tolerance: 0.05,
         }
     }
 }
@@ -527,6 +527,7 @@ mod tests {
                 tolerance_m: 0.05,
                 min_support: 32,
                 iterations: 400,
+                ..Default::default()
             },
             RelationOptions::default(),
             3,

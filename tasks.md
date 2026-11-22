@@ -390,8 +390,13 @@ infrastructure; it does not replace the inference.
     pre-registered 4× threshold.
   - **Instability, not hidden:** plane inventory and the vertical wall change
     with TSDF resolution and sampling (384³: 10 horizontal; one 256³ run found
-    a 3,329-support vertical wall). Single-fit semantics are not yet stable;
-    multi-seed stability and model selection are S2 work.
+    a 3,329-support vertical wall).
+  - **Multi-seed stability — done:** 5 seeds, 3/5 quorum; per-seed 8/7/6/7/7
+    planes; 4 survive: roof 5/5 (support 6,624), ground 4/5 (4,319), two
+    horizontal layers 3/5 (3,280 / 2,687). No vertical plane reaches quorum.
+    Stable graph: 4 planes, 6 parallel edges, ground `Some(1)`, no repetition
+    at 5% spacing tolerance. Vertical-surface recovery and MDL model count
+    remain.
 - **M2c (partial)** — fit-only 32/32; holdout registration 20/32; independent
   holdout median 1.199 px, mean 1.933, p90 4.574; `rheo-bench` shuffled-support
   control mean 1,094.8; dense MVS 32/32 depth maps at 960×540 on GPU; TSDF
