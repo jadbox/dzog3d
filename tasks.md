@@ -401,10 +401,19 @@ or priors are wrong; stop and fix them.
   0.603 vs uniform 0.600, gain **0.003**. Two diagnostics agree: film-river
   4–12 s (48/48, 0.368 px) gain 0.000, Q2 RTX 0–10 s (60/60, 0.307 px) gain
   0.001. Union coverage saturates at 0.60–0.97, shuffled 0.43–0.85. The
-  selector tests frustum visibility only, so captured occlusion is invisible
-  to it. The real-geometry orbit pool on the new tail passes strongly:
+  real-geometry orbit pool on the new tail passes strongly:
   **0.412 vs 0.132, gain 0.280**, shuffled 0.086–0.367. Captured S3 remains
-  data-limited; occlusion-aware visibility is the next design step.
+  data-limited.
+- **Occlusion-aware visibility — implemented, still no 0.10 gain.** Dense MVS
+  for the held-out tail: 54/54 depth maps at 960×540, TSDF 384³ (voxel
+  0.316 m, 186,174 observed voxels). The original film-run TSDF is 384³ at
+  0.148 m. TSDF raycasts reduce the visible fraction to **0.234** (tail) and
+  **0.142** (original). Tail active **0.498** vs uniform **0.482**, gain
+  **0.015**; original **0.474** vs **0.445**, gain **0.029**. Margins
+  0.1–1.2 m give 0.013–0.020 (tail) and 0.025–0.033 (original), all below
+  0.10. The measured headroom is only 0.015–0.029 at 5 views; the captured
+  pool does not expose 0.10 of active-view gain. Command:
+  `rheo evaluate active-views-occluded --evidence … --tsdf … --tsdf-scale 1`.
 - Laplace/MCMC/nested sampling; posterior predictive NLL and coverage.
 - Active keyframe selection by expected information gain.
 - P1: held-out cameras, relation-mask/edge agreement, free-roam path with no
@@ -417,7 +426,7 @@ or priors are wrong; stop and fix them.
 **Gate:** held-out NLL beats the fixed-family baseline by a pre-registered
 margin; **ECE < 0.05** (mixture passes at 0.0382); active views beat uniform
 frames at equal compute (synthetic pool passes 0.750; captured film-run pool
-fails at 0.043).
+fails at 0.043 frustum / 0.029 occlusion-aware).
 **Falsifier:** if the posterior predictive is worse than the baseline, the extra
 structure is not paying rent. Simplify.
 

@@ -484,11 +484,13 @@ versions.
   overconfident control 0.3472. Active-view selector passes a synthetic
   disjoint-visibility pool (1.000 vs 0.250, gain 0.750). The captured pool has
   no headroom (0.569 vs 0.526, gain 0.043; 0.011 under the old overlap
-  bonus); a held-out film-run tail (18–24.7 s) gives 0.003, matching
-  diagnostics from film-river and Q2 (0.000 / 0.001), because frustum
-  coverage saturates. A real-geometry orbit pool with a 12 m range limit
-  passes (0.524 vs 0.386, gain 0.138; new tail 0.412 vs 0.132, gain 0.280),
-  as depth diversity rather than captured occlusion.
+  bonus); a held-out film-run tail (18–24.7 s) gives 0.003. A TSDF raycast
+  (dense MVS, 384³) lowers the per-camera visible fraction to 0.234 (tail) /
+  0.142 (original) and gives captured gains 0.015 / 0.029; the measured
+  headroom at 5 views is below 0.10, so the captured path is the limit. A
+  real-geometry orbit pool with a 12 m range limit passes (0.524 vs 0.386,
+  gain 0.138; new tail 0.412 vs 0.132, gain 0.280), as depth diversity rather
+  than captured occlusion.
 - Held-out MDL planes — dense 6 = quorum 6; sparse 6 vs quorum 3; both nulls 0.
 - MDL cylinders — angular coverage + height terms; 60° arcs rejected. With
   the 64-support floor, MDL selects one dominant sparse cylinder, axis 3/5,

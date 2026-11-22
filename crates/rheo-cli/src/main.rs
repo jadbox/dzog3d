@@ -70,6 +70,9 @@ fn evaluate(args: &[String]) -> Result<(), String> {
         [verb, rest @ ..] if verb == "tracks" => evaluate_tracks(rest),
         [verb, rest @ ..] if verb == "active-views" => evaluate_active_views(rest),
         [verb, rest @ ..] if verb == "active-views-real" => evaluate_active_views_real(rest),
+        [verb, rest @ ..] if verb == "active-views-occluded" => {
+            evaluate_active_views_occluded(rest)
+        }
         [verb, rest @ ..] if verb == "relation-control" => evaluate_relation_control(rest),
         _ => {
             Err("usage: rheo evaluate reprojection --evidence <json> [--split fit|holdout]".into())
@@ -920,6 +923,78 @@ fn evaluate_relation_control(args: &[String]) -> Result<(), String> {
         None if control.ratio >= 4.0 => println!("PASS: ratio >= 4"),
         None => println!("FAIL: ratio < 4"),
     }
+    Ok(())
+}
+
+fn evaluate_active_views_occluded(args: &[String]) -> Result<(), String> {
+    let mut path = None;
+    let mut tsdf_path = None;
+    let mut count = 5usize;
+    let mut margin = 0.5f32;
+    let mut tsdf_scale = 1.0f32;
+    let mut index = 0;
+    while index < args.len() {
+        match (args[index].as_str(), args.get(index + 1).cloned()) {
+            ("--evidence", Some(value)) => path = Some(PathBuf::from(value)),
+            ("--tsdf", Some(value)) => tsdf_path = Some(PathBuf::from(value)),
+            ("--count", Some(value)) => {
+                count = value.parse().map_err(|_| "--count must be an integer")?
+            }
+            ("--margin", Some(value)) => {
+                margin = value.parse().map_err(|_| "--margin must be a number")?
+            }
+            ("--tsdf-scale", Some(value)) => {
+                tsdf_scale = value.parse().map_err(|_| "--tsdf-scale must be a number")?
+            }
+            (key, _) => return Err(format!("unknown active-views-occluded option {key}")),
+        }
+        index += 2;
+    }
+    let path = path.ok_or("evaluate active-views-occluded needs --evidence")?;
+    let tsdf_path = tsdf_path.ok_or("evaluate active-views-occluded needs --tsdf")?;
+    let text =
+        std::fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let evidence = rheo_evidence::Evidence::from_json(&text)?;
+    let candidates: Vec<rheo_evidence::CameraPose> = evidence
+        .cameras
+        .iter()
+        .filter(|camera| camera.split == rheo_evidence::Split::Holdout)
+        .cloned()
+        .collect();
+    let grid = rheo_ingest::tsdf::read_tsdf(&tsdf_path)?;
+    let masks =
+        rheo_ingest::tsdf::occlusion_masks(&grid, &evidence, &candidates, margin, tsdf_scale)?;
+    let visible: usize = masks.iter().map(Vec::len).sum();
+    let ratio = visible as f64 / (masks.len().max(1) * evidence.points.len()) as f64;
+    let selection =
+        rheo_metrics::select_active_views_masked(&evidence, &candidates, &masks, count)?;
+    println!(
+        "occlusion: {}^3, voxel {:.3} m, visible fraction {:.3}, margin {:.2} m",
+        grid.resolution, grid.voxel, ratio, margin
+    );
+    println!(
+        "active {} coverage {:.3}, weight {:.1}; uniform {} coverage {:.3}, weight {:.1}; gain {:.3}",
+        count,
+        selection.active_coverage,
+        selection.active_weight,
+        count,
+        selection.uniform_coverage,
+        selection.uniform_weight,
+        selection.coverage_gain
+    );
+    println!(
+        "active {:?}; uniform {:?}; shuffled coverage {:?}",
+        selection.active, selection.uniform, selection.shuffled_coverage
+    );
+    let passed = selection.coverage_gain >= 0.10;
+    println!(
+        "{}",
+        if passed {
+            "PASS: occlusion-aware active coverage gain >= 0.10"
+        } else {
+            "FAIL: occlusion-aware active coverage gain < 0.10"
+        }
+    );
     Ok(())
 }
 
@@ -2547,14 +2622,14 @@ fn usage() {
          rheo evaluate covariance --evidence <json> [--camera <name> | --split fit|holdout]\n  \
          rheo evaluate ba-covariance --evidence <json>\n  \
          rheo evaluate primitives --evidence <json> [--tolerance 0.05] [--normal-cos 0] [--out <json>]\n  \
-         rheo evaluate stable-primitives --evidence <json> [--seeds 5] [--quorum 3] [--out <json>]\\n  rheo evaluate mdl-planes --evidence <json> [--tolerance 0.05] [--max-planes 10] [--out <json>]\\n  rheo evaluate mdl-cylinders --evidence <json> [--tolerance 0.04] [--max-cylinders 8] [--out <json>]\n  \
-         rheo evaluate cylinders --evidence <json> [--tolerance 0.05] [--min-support 48] \\\n       [--radius-min 0.05] [--radius-max 0.5] [--max-height 6] [--out <json>]\n  \
+         rheo evaluate stable-primitives --evidence <json> [--seeds 5] [--quorum 3] [--out <json>]\n  rheo evaluate mdl-planes --evidence <json> [--tolerance 0.05] [--max-planes 10] [--out <json>]\n  rheo evaluate mdl-cylinders --evidence <json> [--tolerance 0.04] [--max-cylinders 8] [--out <json>]\n  \
+         rheo evaluate cylinders --evidence <json> [--tolerance 0.05] [--min-support 48] \\n       [--radius-min 0.05] [--radius-max 0.5] [--max-height 6] [--out <json>]\n  \
          rheo evaluate cylinder-control --evidence <json> [--shuffles 5] [--surface] [--band 0.1]\n  \
          rheo evaluate relations --evidence <json> [--primitives <json>] [--residual-scale 0.03] [--out <json>]\n  \
-         rheo evaluate apertures --evidence <json> --primitives <json> \\\n       [--bin 0.25] [--min-points 3] [--min-aperture 1.0] [--out <json>]\n  \
-         rheo evaluate regions --evidence <json> --primitives <json> \\\n       [--voxel 0.25] [--support 0.08] [--margin 8] [--out <json>]\n  \
+         rheo evaluate apertures --evidence <json> --primitives <json> \\n       [--bin 0.25] [--min-points 3] [--min-aperture 1.0] [--out <json>]\n  \
+         rheo evaluate regions --evidence <json> --primitives <json> \\n       [--voxel 0.25] [--support 0.08] [--margin 8] [--out <json>]\n  \
          rheo evaluate tracks --frames <dir> [--fps 10] [--flow] [--inject none|pan|patch] [--out <json>]\n  \
-         rheo evaluate active-views --evidence <json> [--count 5] [--out <json>]\\n  rheo evaluate active-views-real --evidence <json> [--count 5] [--directions 8] [--radius 8] [--range 12]\n  \
+         rheo evaluate active-views --evidence <json> [--count 5] [--out <json>]\n  rheo evaluate active-views-real --evidence <json> [--count 5] [--directions 8] [--radius 8] [--range 12]\n  rheo evaluate active-views-occluded --evidence <json> --tsdf <bin> [--count 5] [--margin 0.5] [--tsdf-scale 1]\n  \
          rheo evaluate active-views --synthetic\n  \
          rheo evaluate relation-control --evidence <json> [--tolerance 0.05] [--normal-cos 0] [--shuffles 5]"
     );

@@ -8,6 +8,11 @@ use std::path::{Path, PathBuf};
 
 use crate::colmap::{ColmapModel, quaternion_rotation, read_points};
 
+/// Ray samples per TSDF voxel.
+const RAY_STEP_VOXELS: f32 = 0.5;
+/// Negative distances shallower than this are treated as surface noise.
+const SURFACE_EPSILON_VOXELS: f32 = 0.05;
+
 /// TSDF options.
 #[derive(Clone, Debug)]
 pub struct TsdfOptions {
@@ -273,6 +278,41 @@ mod tests {
     }
 
     #[test]
+    fn tsdf_raycast_blocks_observed_surface() {
+        let r = 8usize;
+        let mut grid = TsdfGrid {
+            resolution: r,
+            min: [0.0; 3],
+            max: [8.0; 3],
+            voxel: 1.0,
+            values: vec![1.0; r * r * r],
+        };
+        for y in 4..6 {
+            for z in 0..r {
+                grid.values[(z * r + y) * r + 4] = -1.0;
+            }
+        }
+        assert!(!visible_through_tsdf(
+            &grid,
+            [0.0, 4.0, 4.0],
+            [7.0, 4.0, 4.0],
+            0.5
+        ));
+        assert!(visible_through_tsdf(
+            &grid,
+            [0.0, 4.0, 4.0],
+            [3.0, 4.0, 4.0],
+            0.5
+        ));
+        assert!(visible_through_tsdf(
+            &grid,
+            [0.0, 6.0, 6.0],
+            [7.0, 6.0, 6.0],
+            0.5
+        ));
+    }
+
+    #[test]
     fn missing_dense_path_is_rejected() {
         assert!(run(&TsdfOptions::default()).is_err());
     }
@@ -318,6 +358,128 @@ pub fn read_tsdf(path: &Path) -> Result<TsdfGrid, String> {
         voxel,
         values,
     })
+}
+
+/// Sample the nearest voxel; `None` outside the grid.
+fn tsdf_sample(grid: &TsdfGrid, point: [f32; 3]) -> Option<f32> {
+    let r = grid.resolution;
+    let axis = |value: f32, min: f32| {
+        let index = ((value - min) / grid.voxel).floor();
+        (index >= 0.0 && index < r as f32).then_some(index as usize)
+    };
+    let (x, y, z) = (
+        axis(point[0], grid.min[0])?,
+        axis(point[1], grid.min[1])?,
+        axis(point[2], grid.min[2])?,
+    );
+    grid.values.get((z * r + y) * r + x).copied()
+}
+
+/// True when the segment from `camera` to `point` stays out of observed
+/// negative TSDF space. Unobserved voxels (zero) are treated as unknown and do
+/// not occlude; `margin` skips the surface band around the target itself.
+pub fn visible_through_tsdf(
+    grid: &TsdfGrid,
+    camera: [f32; 3],
+    point: [f32; 3],
+    margin: f32,
+) -> bool {
+    let delta = [
+        point[0] - camera[0],
+        point[1] - camera[1],
+        point[2] - camera[2],
+    ];
+    let length = (delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2]).sqrt();
+    if !length.is_finite() || length <= 1.0e-6 {
+        return true;
+    }
+    let step = (grid.voxel * RAY_STEP_VOXELS).max(1.0e-3);
+    let start = grid.voxel * RAY_STEP_VOXELS;
+    let end = length - margin.max(grid.voxel);
+    if end <= start {
+        return true;
+    }
+    let steps = (((end - start) / step).ceil() as usize).max(1);
+    let threshold = -SURFACE_EPSILON_VOXELS * grid.voxel;
+    for index in 0..=steps {
+        let t = start + (end - start) * index as f32 / steps as f32;
+        let sample = [
+            camera[0] + delta[0] / length * t,
+            camera[1] + delta[1] / length * t,
+            camera[2] + delta[2] / length * t,
+        ];
+        if let Some(value) = tsdf_sample(grid, sample)
+            && value < threshold
+        {
+            return false;
+        }
+    }
+    true
+}
+
+/// Visibility masks from a TSDF raycast, in evidence/world units.
+///
+/// `tsdf_scale` maps evidence units into the TSDF frame; use 1.0 when the TSDF
+/// was built in the evidence frame. A point is visible when it projects inside
+/// the camera frustum and the ray to it does not enter an observed surface.
+pub fn occlusion_masks(
+    grid: &TsdfGrid,
+    evidence: &rheo_evidence::Evidence,
+    candidates: &[rheo_evidence::CameraPose],
+    margin: f32,
+    tsdf_scale: f32,
+) -> Result<Vec<Vec<usize>>, String> {
+    let intrinsics = evidence
+        .intrinsics
+        .ok_or("active views: evidence has no intrinsics")?;
+    let scale = tsdf_scale;
+    if !scale.is_finite() || scale <= 0.0 {
+        return Err("active views: tsdf scale must be positive".into());
+    }
+    let model = |value: [f32; 3]| [value[0] / scale, value[1] / scale, value[2] / scale];
+    let points: Vec<[f32; 3]> = evidence
+        .points
+        .iter()
+        .map(|point| model(point.xyz))
+        .collect();
+    let mut masks = Vec::with_capacity(candidates.len());
+    for camera in candidates {
+        let rotation =
+            crate::colmap::quaternion_rotation(camera.quaternion.map(|value| value as f64));
+        let center = model(camera.center);
+        let mut visible = Vec::new();
+        for (index, point) in points.iter().enumerate() {
+            let delta = [
+                point[0] - center[0],
+                point[1] - center[1],
+                point[2] - center[2],
+            ];
+            let p = [
+                rotation[0][0] * delta[0] as f64
+                    + rotation[0][1] * delta[1] as f64
+                    + rotation[0][2] * delta[2] as f64,
+                rotation[1][0] * delta[0] as f64
+                    + rotation[1][1] * delta[1] as f64
+                    + rotation[1][2] * delta[2] as f64,
+                rotation[2][0] * delta[0] as f64
+                    + rotation[2][1] * delta[1] as f64
+                    + rotation[2][2] * delta[2] as f64,
+            ];
+            if p[2] <= 1.0e-6 {
+                continue;
+            }
+            let u = intrinsics.fx as f64 * p[0] / p[2] + intrinsics.cx as f64;
+            let v = intrinsics.fy as f64 * p[1] / p[2] + intrinsics.cy as f64;
+            if u < 0.0 || v < 0.0 || u >= intrinsics.width as f64 || v >= intrinsics.height as f64 {
+                continue;
+            }
+            if visible_through_tsdf(grid, center, *point, margin) {
+                visible.push(index);
+            }
+        }
+        masks.push(visible);
+    }
+    Ok(masks)
 }
 
 fn opposite_signs(a: f32, b: f32) -> bool {

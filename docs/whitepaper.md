@@ -1073,13 +1073,15 @@ generator as a **probabilistic inverse projection**:
   disjoint-visibility pool (1.000 vs 0.250 uniform, gain 0.750) but fails on
   the captured film-run camera pool (0.569 vs 0.526, gain 0.043; 0.011 under
   the old overlap-weighted score), because every view sees nearly the same
-  points. A held-out film-run tail (18–24.7 s) gives gain 0.003; two
-  diagnostics (film-river 4–12 s, Q2 RTX 0–10 s) give 0.000 / 0.001: union
-  coverage saturates at 0.60–0.97 because the selector tests frustum
-  visibility only, so captured occlusion is invisible to it. A real-geometry
-  orbit pool with a 12 m range limit passes (0.524 vs 0.386, gain 0.138; on
-  the new tail 0.412 vs 0.132, gain 0.280; shuffled 0.086–0.367), but that is
-  synthetic-pose depth diversity, not captured occlusion. A 2D floor plan lifted to vertical 3D planes reproduces the
+  points. A held-out film-run tail (18–24.7 s) gives frustum gain 0.003; two
+  diagnostics (film-river 4–12 s, Q2 RTX 0–10 s) give 0.000 / 0.001. A TSDF
+  raycast now replaces frustum visibility: dense MVS and a 384³ TSDF reduce
+  the per-camera visible fraction to 0.234 (tail) and 0.142 (original), and
+  the captured gains become 0.015 and 0.029: the measured headroom at 5 views
+  is below 0.10, so the captured path itself is the limit. A real-geometry orbit pool with a 12 m range limit passes
+  (0.524 vs 0.386, gain 0.138; on the new tail 0.412 vs 0.132, gain 0.280;
+  shuffled 0.086–0.367), but that is synthetic-pose depth diversity, not
+  captured occlusion. A 2D floor plan lifted to vertical 3D planes reproduces the
   same relation multiset, so the grammar is shared. Metric scale from a single
   global ground plane recovers a synthetic 2.0 m/unit but misses the film-run
   holdout by 19.7%. Per-segment observer-height interpolation (10 segments,

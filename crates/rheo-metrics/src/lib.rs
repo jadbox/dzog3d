@@ -514,11 +514,62 @@ pub fn select_active_views(
                 .collect()
         })
         .collect();
+    Ok(select_from_visibility(
+        &points,
+        visible,
+        count,
+        candidates.len(),
+    ))
+}
+
+/// Select active views using externally computed visibility masks.
+///
+/// Each mask lists the indices of evidence points visible from that candidate.
+/// The caller supplies the masks so an occlusion field (for example a TSDF
+/// raycast) can replace frustum visibility without coupling this crate to the
+/// ingest stack.
+pub fn select_active_views_masked(
+    evidence: &Evidence,
+    candidates: &[rheo_evidence::CameraPose],
+    visible: &[Vec<usize>],
+    count: usize,
+) -> Result<ActiveSelection, String> {
+    if candidates.len() < count || count == 0 {
+        return Err("active views: not enough candidates".into());
+    }
+    if visible.len() != candidates.len() {
+        return Err("active views: mask count does not match candidates".into());
+    }
+    let points: Vec<([f32; 3], f64)> = evidence
+        .points
+        .iter()
+        .map(|point| {
+            let weight = 1.0 / (1.0 + point.reprojection_error.unwrap_or(0.5) as f64);
+            (point.xyz, weight)
+        })
+        .collect();
+    if visible.iter().flatten().any(|index| *index >= points.len()) {
+        return Err("active views: visibility mask index out of range".into());
+    }
+    Ok(select_from_visibility(
+        &points,
+        visible.to_vec(),
+        count,
+        candidates.len(),
+    ))
+}
+
+fn select_from_visibility(
+    points: &[([f32; 3], f64)],
+    visible: Vec<Vec<usize>>,
+    count: usize,
+    candidates_len: usize,
+) -> ActiveSelection {
     let mut covered = vec![false; points.len()];
     let mut active = Vec::new();
     for _ in 0..count {
         let mut best: Option<(usize, f64)> = None;
-        for index in 0..candidates.len() {
+        for index in 0..candidates_len {
             if active.contains(&index) {
                 continue;
             }
@@ -540,7 +591,7 @@ pub fn select_active_views(
         }
     }
     let uniform: Vec<usize> = (0..count)
-        .map(|index| index * candidates.len() / count)
+        .map(|index| index * candidates_len / count)
         .collect();
     let coverage = |selection: &[usize]| {
         let mut covered = vec![false; points.len()];
@@ -569,7 +620,7 @@ pub fn select_active_views(
     let mut state = 0x9e37_79b9_u64;
     let mut shuffled_coverage = Vec::new();
     for _ in 0..5 {
-        let mut pool: Vec<usize> = (0..candidates.len()).collect();
+        let mut pool: Vec<usize> = (0..candidates_len).collect();
         for index in (1..pool.len()).rev() {
             state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
             let swap = (state >> 33) as usize % (index + 1);
@@ -577,7 +628,7 @@ pub fn select_active_views(
         }
         shuffled_coverage.push(coverage(&pool[..count]));
     }
-    Ok(ActiveSelection {
+    ActiveSelection {
         count,
         active_coverage,
         uniform_coverage,
@@ -587,7 +638,7 @@ pub fn select_active_views(
         coverage_gain: active_coverage - uniform_coverage,
         active,
         uniform,
-    })
+    }
 }
 
 fn visible(
@@ -650,80 +701,12 @@ pub fn select_active_views_range(
                 .collect()
         })
         .collect();
-    let mut covered = vec![false; points.len()];
-    let mut active = Vec::new();
-    for _ in 0..count {
-        let mut best: Option<(usize, f64)> = None;
-        for index in 0..candidates.len() {
-            if active.contains(&index) {
-                continue;
-            }
-            let gain: f64 = visible[index]
-                .iter()
-                .filter(|point| !covered[**point])
-                .map(|point| points[*point].1)
-                .sum();
-            if best.is_none_or(|(_, score)| gain > score) {
-                best = Some((index, gain));
-            }
-        }
-        let Some((index, _)) = best else {
-            break;
-        };
-        active.push(index);
-        for point in &visible[index] {
-            covered[*point] = true;
-        }
-    }
-    let uniform: Vec<usize> = (0..count)
-        .map(|index| index * candidates.len() / count)
-        .collect();
-    let coverage = |selection: &[usize]| {
-        let mut covered = vec![false; points.len()];
-        for index in selection {
-            for point in &visible[*index] {
-                covered[*point] = true;
-            }
-        }
-        covered.iter().filter(|value| **value).count() as f64 / points.len() as f64
-    };
-    let weight = |selection: &[usize]| {
-        let mut covered = vec![false; points.len()];
-        let mut total = 0.0;
-        for index in selection {
-            for point in &visible[*index] {
-                if !covered[*point] {
-                    covered[*point] = true;
-                    total += points[*point].1;
-                }
-            }
-        }
-        total
-    };
-    let active_coverage = coverage(&active);
-    let uniform_coverage = coverage(&uniform);
-    let mut state = 0x9e37_79b9_u64;
-    let mut shuffled_coverage = Vec::new();
-    for _ in 0..5 {
-        let mut pool: Vec<usize> = (0..candidates.len()).collect();
-        for index in (1..pool.len()).rev() {
-            state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
-            let swap = (state >> 33) as usize % (index + 1);
-            pool.swap(index, swap);
-        }
-        shuffled_coverage.push(coverage(&pool[..count]));
-    }
-    Ok(ActiveSelection {
+    Ok(select_from_visibility(
+        &points,
+        visible,
         count,
-        active_coverage,
-        uniform_coverage,
-        active_weight: weight(&active),
-        uniform_weight: weight(&uniform),
-        shuffled_coverage,
-        coverage_gain: active_coverage - uniform_coverage,
-        active,
-        uniform,
-    })
+        candidates.len(),
+    ))
 }
 
 /// Orbit candidates in the real scene frame, with a range limit.
