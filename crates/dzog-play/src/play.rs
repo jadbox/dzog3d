@@ -220,6 +220,10 @@ pub struct MissionAnchors {
     pub enemy: Option<[f32; 3]>,
     pub exit: Option<[f32; 3]>,
     pub hold: bool,
+    /// Recording-only head glance toward an interesting sector point.
+    pub look_at: Option<[f32; 3]>,
+    pub look_radius: f32,
+    pub look_weight: f32,
 }
 
 pub fn parse_mission(bytes: &[u8]) -> Result<MissionAnchors, String> {
@@ -256,6 +260,30 @@ pub fn parse_mission(bytes: &[u8]) -> Result<MissionAnchors, String> {
             .get("hold")
             .and_then(serde_json::Value::as_bool)
             .unwrap_or(false),
+        look_at: mission
+            .get("look")
+            .and_then(|look| look.get("at"))
+            .and_then(|at| at.as_array())
+            .and_then(|at| {
+                if at.len() != 3 {
+                    return None;
+                }
+                Some([
+                    at[0].as_f64()? as f32,
+                    at[1].as_f64()? as f32,
+                    at[2].as_f64()? as f32,
+                ])
+            }),
+        look_radius: mission
+            .get("look")
+            .and_then(|look| look.get("radius"))
+            .and_then(serde_json::Value::as_f64)
+            .unwrap_or(0.0) as f32,
+        look_weight: mission
+            .get("look")
+            .and_then(|look| look.get("weight"))
+            .and_then(serde_json::Value::as_f64)
+            .unwrap_or(0.0) as f32,
     })
 }
 
@@ -2283,6 +2311,20 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
                 scene.lights.push(projectile_light(bolt));
             }
         }
+        if let (Some(actor), Some(look)) = (actor.as_ref(), anchors.look_at) {
+            let distance = (look[0] - actor.position[0]).hypot(look[2] - actor.position[2]);
+            if distance < anchors.look_radius && anchors.look_weight > 0.0 {
+                let desired = (look[0] - actor.position[0]).atan2(look[2] - actor.position[2]);
+                let mut error = desired - scene.camera.yaw;
+                while error > std::f32::consts::PI {
+                    error -= std::f32::consts::TAU;
+                }
+                while error < -std::f32::consts::PI {
+                    error += std::f32::consts::TAU;
+                }
+                scene.camera.yaw += error * anchors.look_weight;
+            }
+        }
         complex.update(scene.camera.position, scene.camera.forward(), 64.0);
         complex.flush();
         let mut level_frame = complex.prepare(scene.camera.position);
@@ -2670,8 +2712,15 @@ mod tests {
         assert_eq!(anchors.enemy, Some([-2.8, 0.12, 2.5]));
         assert_eq!(anchors.exit, Some([-0.5, 0.42, -4.1]));
         assert!(!anchors.hold);
-        let held = parse_mission(br#"{"mission":{"enemy":[-4.2,0.12,3.0],"hold":true}}"#).unwrap();
+        let held = parse_mission(
+            br#"{"mission":{"enemy":[-4.2,0.12,3.0],"hold":true,
+                "look":{"at":[-5.1,1.6,3.0],"radius":3.0,"weight":0.8}}}"#,
+        )
+        .unwrap();
         assert!(held.hold);
+        assert_eq!(held.look_at, Some([-5.1, 1.6, 3.0]));
+        assert!((held.look_radius - 3.0).abs() < 1.0e-6);
+        assert!((held.look_weight - 0.8).abs() < 1.0e-6);
         assert_eq!(parse_mission(b"{}").unwrap(), MissionAnchors::default());
         assert!(parse_mission(br#"{"mission":{"enemy":[1,2]}}"#).is_err());
     }

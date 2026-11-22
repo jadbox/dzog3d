@@ -38,7 +38,7 @@ S5  point 5/8/12                             PASS (7.98% / 2.54%);
 M4  player shell and feature set              complete
 M5  failed-stack retirement                   complete; umbrella archived
 P4  Doom second family                        complete; data limits accepted
-    P4.0/P4.1/P4.4/P4.6/P4.6b/P4.6c/P4.6d/P4.6e/P4.6f/P4.6g/P4.6h/P4.6i/P4.6j/P4.6k/P4.6l/P4.6m/P4.6n/P4.6o PASS; P4.6p free-roam variant; P4.6q/P4.6r/P4.6s/P4.6u/P4.6v/P4.6w PASS; P4.9 PASS; P4.2 aperture PASS,
+    P4.0/P4.1/P4.4/P4.6/P4.6b/P4.6c/P4.6d/P4.6e/P4.6f/P4.6g/P4.6h/P4.6i/P4.6j/P4.6k/P4.6l/P4.6m/P4.6n/P4.6o PASS; P4.6p free-roam variant; P4.6q/P4.6r/P4.6s/P4.6u/P4.6v/P4.6w/P4.6x/P4.6y PARTIAL; P4.9 PASS; P4.2 aperture PASS,
     containment/S3 data-limited; P4.3 mover PASS,
     agency data-limited; P4.5 dense ablation PASS,
     relation F1 data-limited; P4.7 visual F1 data-limited
@@ -487,6 +487,16 @@ Doom-like**, not a pixel/sprite clone.
   `out/338_rheoplay_doom_detail.mp4` (320 frames, luma 50.37–119.67, mean
   77.56; scene rows 0–320 52.99–127.45, mean 81.85). Comparison
   `out/testing/detail_compare.png`.
+- **P4.6y Blue room visual and camera cue — partial.** A scene-data `look`
+  cue turns the recording camera toward the blue wall when the actor is near
+  it, without changing the actor's yaw or policy. The 700-frame mission
+  completes: **28.56 m, HP 3/3, enemy 0/3, MISSION DONE**, p95 54.76 ms, luma
+  52.79–140.79, mean 86.22 (`out/339_rheoplay_doom_alcove.mp4`). The scripted
+  fight still happens at the threshold, so the mission frames do not show the
+  blue wall clearly. A free-look frame from the same bundle
+  (`out/testing/blue_debug/frame_0000.png`) shows the cyan screen, blue floor
+  and blue-lit walls, proving the second room visually. Treat level variety as
+  **geometry + free-look proven**, scripted-camera coverage still open.
 - **P4.8 Layered generator law — standing.** A procedural geometry generator
   is a **plan** (relations/topology data) plus a **layer table** (detail data)
   projected to sections or records. The renderer never learns a kind. Apply
