@@ -144,8 +144,46 @@ fn ingest(args: &[String]) -> Result<(), String> {
         [verb, rest @ ..] if verb == "evidence" => ingest_evidence(rest),
         [verb, rest @ ..] if verb == "sfm" => ingest_sfm(rest),
         [verb, rest @ ..] if verb == "dense" => ingest_dense(rest),
+        [verb, rest @ ..] if verb == "tsdf" => ingest_tsdf(rest),
         _ => Err("usage: rheo ingest evidence --model <dir> --out <json> --scale <m/unit> --camera-height <m> --source <label>".into()),
     }
+}
+
+fn ingest_tsdf(args: &[String]) -> Result<(), String> {
+    let mut options = rheo_ingest::tsdf::TsdfOptions::default();
+    let mut index = 0;
+    while index < args.len() {
+        let value = args.get(index + 1).cloned();
+        match (args[index].as_str(), value) {
+            ("--dense", Some(value)) => options.dense = PathBuf::from(value),
+            ("--out", Some(value)) => options.out = PathBuf::from(value),
+            ("--resolution", Some(value)) => {
+                options.resolution = value
+                    .parse()
+                    .map_err(|_| "--resolution must be an integer")?
+            }
+            ("--max-frames", Some(value)) => {
+                options.max_frames = value
+                    .parse()
+                    .map_err(|_| "--max-frames must be an integer")?
+            }
+            ("--margin", Some(value)) => {
+                options.margin_m = value.parse().map_err(|_| "--margin must be a number")?
+            }
+            (key, _) => return Err(format!("unknown ingest tsdf option {key}")),
+        }
+        index += 2;
+    }
+    let stats = rheo_ingest::tsdf::run(&options)?;
+    println!(
+        "tsdf: {} frames, {} voxels observed at {}, voxel {:.3} m -> {}",
+        stats.frames,
+        stats.observed_voxels,
+        stats.resolution,
+        stats.voxel_size,
+        options.out.display()
+    );
+    Ok(())
 }
 
 fn ingest_dense(args: &[String]) -> Result<(), String> {

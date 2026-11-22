@@ -7,6 +7,7 @@
 pub mod colmap;
 pub mod dense;
 pub mod sfm;
+pub mod tsdf;
 
 use std::collections::BTreeMap;
 use std::path::Path;

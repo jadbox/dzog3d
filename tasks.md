@@ -196,7 +196,8 @@ record.
   probabilistic surface (TSDF/GP/Laplace SDF) and normals, not sparse points
   alone.
   - dense MVS — done: 32/32 maps, 960×540, GPU 0, 3.2 min, 340 MB.
-  - TSDF/evidence sampling — next.
+  - TSDF — done: 64³, 176,169 observed voxels, 0.889 m voxel, 1.1 MB.
+  - TSDF evidence sampling / normals — next.
 - **Structural BA:** add line/plane/cylinder factors in metres/radians; robust
   losses; compare against points-only BA.
 - **Primitives:** sequential RANSAC / J-Linkage / MDL for planes, lines and
@@ -359,9 +360,9 @@ infrastructure; it does not replace the inference.
   annotations remain.
 - **M2c (partial)** — fit-only 32/32; holdout registration 20/32; independent
   holdout median 1.199 px, mean 1.933, p90 4.574; `rheo-bench` shuffled-support
-  control mean 1,094.8; dense MVS 32/32 depth maps at 960×540 on GPU;
-  conditional 6×6 pose covariance. TSDF, full BA covariance and primitives
-  remain.
+  control mean 1,094.8; dense MVS 32/32 depth maps at 960×540 on GPU; TSDF
+  64³ with 176,169 observed voxels (0.889 m voxel); conditional 6×6 pose
+  covariance. Full BA Schur covariance and structural primitives remain.
 - **M2b (partial)** — `rheo-ingest` COLMAP reader + evidence conversion
   (6 tests; 64 cameras, 19,854 points, 111,415 observations; chronological
   fit/holdout), sparse SfM orchestration, `rheo ingest {evidence,sfm}`,
