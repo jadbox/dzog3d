@@ -12,6 +12,43 @@ use rheo_dzog_render::room::Panel;
 
 const CELL: f32 = 0.25;
 
+/// True when the straight x/z segment from `a` to `b` stays clear of every
+/// vertical panel expanded by the body radius.
+pub fn clear_segment(a: [f32; 3], b: [f32; 3], panels: &[Panel], radius: f32) -> bool {
+    let d = [b[0] - a[0], b[2] - a[2]];
+    for panel in panels {
+        if panel.max[1] - panel.min[1] <= 0.12 {
+            continue;
+        }
+        let min = [panel.min[0] - radius, panel.min[2] - radius];
+        let max = [panel.max[0] + radius, panel.max[2] + radius];
+        let mut enter = 0.0f32;
+        let mut exit = 1.0f32;
+        let mut hit = true;
+        for axis in 0..2 {
+            if d[axis].abs() < 1.0e-6 {
+                if a[axis] < min[axis] || a[axis] > max[axis] {
+                    hit = false;
+                    break;
+                }
+            } else {
+                let t1 = (min[axis] - a[axis]) / d[axis];
+                let t2 = (max[axis] - a[axis]) / d[axis];
+                enter = enter.max(t1.min(t2));
+                exit = exit.min(t1.max(t2));
+                if enter > exit {
+                    hit = false;
+                    break;
+                }
+            }
+        }
+        if hit && exit >= 0.0 && enter <= 1.0 {
+            return false;
+        }
+    }
+    true
+}
+
 /// Push a waypoint out of the wall margin. A cell centre can sit exactly on
 /// a margin after quantisation; the follower then presses into the panel and
 /// stops. Two passes handle a corner.
@@ -285,6 +322,26 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn line_of_sight_is_blocked_by_a_wall_but_not_a_doorway() {
+        let panels = [
+            wall([2.0, 0.0, 0.0], [2.2, 2.0, 2.5]),
+            wall([2.0, 0.0, 3.5], [2.2, 2.0, 6.0]),
+        ];
+        assert!(!clear_segment(
+            [0.5, 0.0, 3.0],
+            [4.0, 0.0, 3.0],
+            &panels,
+            0.28
+        ));
+        assert!(clear_segment(
+            [0.5, 0.0, 3.0],
+            [1.0, 0.0, 5.0],
+            &panels,
+            0.28
+        ));
     }
 
     #[test]

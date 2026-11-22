@@ -1273,9 +1273,11 @@ generator as a **probabilistic inverse projection**:
   policy core exists in `nav.rs`: a 0.25 m occupancy grid over the same
   panels, step-height connectivity and A*, tested on doorway, solid-wall and
   step cases. Integrating it into the mission and enemy regressed the default
-  mission (HP 0 at the exit) and the alcove run stalled at the door corner, so
-  the integration is reverted. Level variety remains open until a stuck
-  watchdog and wall-offset waypoints pass the default mission first.
+  mission (HP 0 at the exit) and the alcove run stalled at the door corner. A
+  hybrid direct/A* follower also regressed the default mission (HP 0 at the
+  key). Both integrations are reverted; the direct mission is green again
+  (22.25 m, HP 1/3, enemy 0/3). Level variety remains open until a reliable
+  corner-escaping follower passes the default mission first.
   Held-out replay gives SSIM 0.2163 / edge
   0.135 / RGB MAE 65.95; albedo fitting gives 0.165/0.191. The source camera
   looks away from the observed plane family and no texture/relation ground
