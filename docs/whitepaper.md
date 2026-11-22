@@ -1071,8 +1071,10 @@ generator as a **probabilistic inverse projection**:
   against the 0.05 gate, and a 4× overconfident control reaches 0.3472.
   Active-view selection by new-point coverage is validated on a synthetic
   disjoint-visibility pool (1.000 vs 0.250 uniform, gain 0.750) but fails on
-  the film-run camera pool (0.537 vs 0.526, gain 0.011), because every view
-  sees nearly the same points. A 2D floor plan lifted to vertical 3D planes reproduces the
+  the captured film-run camera pool (0.537 vs 0.526, gain 0.011), because
+  every view sees nearly the same points. A real-geometry orbit pool with a
+  12 m range limit passes (0.518 vs 0.386, gain 0.132; shuffled 0.319–0.401),
+  but that is synthetic-pose depth diversity, not captured occlusion. A 2D floor plan lifted to vertical 3D planes reproduces the
   same relation multiset, so the grammar is shared. Metric scale from a single
   global ground plane recovers a synthetic 2.0 m/unit but misses the film-run
   holdout by 19.7%. Per-segment observer-height interpolation (10 segments,

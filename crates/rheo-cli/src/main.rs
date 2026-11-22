@@ -69,6 +69,7 @@ fn evaluate(args: &[String]) -> Result<(), String> {
         [verb, rest @ ..] if verb == "support-null" => evaluate_support_null(rest),
         [verb, rest @ ..] if verb == "tracks" => evaluate_tracks(rest),
         [verb, rest @ ..] if verb == "active-views" => evaluate_active_views(rest),
+        [verb, rest @ ..] if verb == "active-views-real" => evaluate_active_views_real(rest),
         [verb, rest @ ..] if verb == "relation-control" => evaluate_relation_control(rest),
         _ => {
             Err("usage: rheo evaluate reprojection --evidence <json> [--split fit|holdout]".into())
@@ -919,6 +920,62 @@ fn evaluate_relation_control(args: &[String]) -> Result<(), String> {
         None if control.ratio >= 4.0 => println!("PASS: ratio >= 4"),
         None => println!("FAIL: ratio < 4"),
     }
+    Ok(())
+}
+
+fn evaluate_active_views_real(args: &[String]) -> Result<(), String> {
+    let mut path = None;
+    let mut count = 5usize;
+    let mut directions = 8usize;
+    let mut radius = 8.0f32;
+    let mut range = 12.0f32;
+    let mut index = 0;
+    while index < args.len() {
+        match (args[index].as_str(), args.get(index + 1).cloned()) {
+            ("--evidence", Some(value)) => path = Some(PathBuf::from(value)),
+            ("--count", Some(value)) => {
+                count = value.parse().map_err(|_| "--count must be an integer")?
+            }
+            ("--directions", Some(value)) => {
+                directions = value
+                    .parse()
+                    .map_err(|_| "--directions must be an integer")?
+            }
+            ("--radius", Some(value)) => {
+                radius = value.parse().map_err(|_| "--radius must be a number")?
+            }
+            ("--range", Some(value)) => {
+                range = value.parse().map_err(|_| "--range must be a number")?
+            }
+            (key, _) => return Err(format!("unknown active-views-real option {key}")),
+        }
+        index += 2;
+    }
+    let path = path.ok_or("evaluate active-views-real needs --evidence")?;
+    let text =
+        std::fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let evidence = rheo_evidence::Evidence::from_json(&text)?;
+    let candidates = rheo_metrics::real_orbit_candidates(&evidence, directions, radius);
+    let selection = rheo_metrics::select_active_views_range(&evidence, &candidates, count, range)?;
+    println!(
+        "real orbit {} candidates, radius {:.1} m, range {:.1} m: active coverage {:.3}, uniform {:.3}, gain {:.3}, shuffled {:?}",
+        candidates.len(),
+        radius,
+        range,
+        selection.active_coverage,
+        selection.uniform_coverage,
+        selection.coverage_gain,
+        selection.shuffled_coverage
+    );
+    let passed = selection.coverage_gain >= 0.10;
+    println!(
+        "{}",
+        if passed {
+            "PASS: real-pool coverage gain >= 0.10"
+        } else {
+            "FAIL: real-pool coverage gain < 0.10 (data-limited)"
+        }
+    );
     Ok(())
 }
 
@@ -2497,7 +2554,7 @@ fn usage() {
          rheo evaluate apertures --evidence <json> --primitives <json> \\\n       [--bin 0.25] [--min-points 3] [--min-aperture 1.0] [--out <json>]\n  \
          rheo evaluate regions --evidence <json> --primitives <json> \\\n       [--voxel 0.25] [--support 0.08] [--margin 8] [--out <json>]\n  \
          rheo evaluate tracks --frames <dir> [--fps 10] [--flow] [--inject none|pan|patch] [--out <json>]\n  \
-         rheo evaluate active-views --evidence <json> [--count 5] [--out <json>]\n  \
+         rheo evaluate active-views --evidence <json> [--count 5] [--out <json>]\\n  rheo evaluate active-views-real --evidence <json> [--count 5] [--directions 8] [--radius 8] [--range 12]\n  \
          rheo evaluate active-views --synthetic\n  \
          rheo evaluate relation-control --evidence <json> [--tolerance 0.05] [--normal-cos 0] [--shuffles 5]"
     );

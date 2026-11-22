@@ -509,7 +509,7 @@ pub fn select_active_views(
             points
                 .iter()
                 .enumerate()
-                .filter(|(_, (xyz, _))| visible(camera, *xyz, intrinsics))
+                .filter(|(_, (xyz, _))| visible(camera, *xyz, intrinsics, f32::INFINITY))
                 .map(|(index, _)| index)
                 .collect()
         })
@@ -600,6 +600,7 @@ fn visible(
     camera: &rheo_evidence::CameraPose,
     xyz: [f32; 3],
     intrinsics: rheo_evidence::CameraIntrinsics,
+    max_range: f32,
 ) -> bool {
     let rotation = quaternion_rotation(camera.quaternion);
     let delta = [
@@ -615,7 +616,232 @@ fn visible(
     }
     let u = intrinsics.fx * x / z + intrinsics.cx;
     let v = intrinsics.fy * y / z + intrinsics.cy;
-    u >= 0.0 && v >= 0.0 && u < intrinsics.width as f32 && v < intrinsics.height as f32
+    u >= 0.0
+        && v >= 0.0
+        && u < intrinsics.width as f32
+        && v < intrinsics.height as f32
+        && (x * x + y * y + z * z).sqrt() <= max_range
+}
+
+/// Like [`select_active_views`], but with a per-candidate maximum range.
+/// This creates depth diversity from real scene points without synthetic data.
+pub fn select_active_views_range(
+    evidence: &Evidence,
+    candidates: &[rheo_evidence::CameraPose],
+    count: usize,
+    max_range: f32,
+) -> Result<ActiveSelection, String> {
+    let intrinsics = evidence
+        .intrinsics
+        .ok_or("active views: evidence has no intrinsics")?;
+    if candidates.len() < count || count == 0 {
+        return Err("active views: not enough candidates".into());
+    }
+    let points: Vec<([f32; 3], f64)> = evidence
+        .points
+        .iter()
+        .map(|point| {
+            let weight = 1.0 / (1.0 + point.reprojection_error.unwrap_or(0.5) as f64);
+            (point.xyz, weight)
+        })
+        .collect();
+    let visible: Vec<Vec<usize>> = candidates
+        .iter()
+        .map(|camera| {
+            points
+                .iter()
+                .enumerate()
+                .filter(|(_, (xyz, _))| visible(camera, *xyz, intrinsics, max_range))
+                .map(|(index, _)| index)
+                .collect()
+        })
+        .collect();
+    let mut covered = vec![false; points.len()];
+    let mut active = Vec::new();
+    for _ in 0..count {
+        let mut best: Option<(usize, f64)> = None;
+        for index in 0..candidates.len() {
+            if active.contains(&index) {
+                continue;
+            }
+            let gain: f64 = visible[index]
+                .iter()
+                .map(|point| {
+                    let weight = points[*point].1;
+                    if covered[*point] {
+                        0.25 * weight
+                    } else {
+                        weight
+                    }
+                })
+                .sum();
+            if best.is_none_or(|(_, score)| gain > score) {
+                best = Some((index, gain));
+            }
+        }
+        let Some((index, _)) = best else {
+            break;
+        };
+        active.push(index);
+        for point in &visible[index] {
+            covered[*point] = true;
+        }
+    }
+    let uniform: Vec<usize> = (0..count)
+        .map(|index| index * candidates.len() / count)
+        .collect();
+    let coverage = |selection: &[usize]| {
+        let mut covered = vec![false; points.len()];
+        for index in selection {
+            for point in &visible[*index] {
+                covered[*point] = true;
+            }
+        }
+        covered.iter().filter(|value| **value).count() as f64 / points.len() as f64
+    };
+    let weight = |selection: &[usize]| {
+        let mut covered = vec![false; points.len()];
+        let mut total = 0.0;
+        for index in selection {
+            for point in &visible[*index] {
+                if !covered[*point] {
+                    covered[*point] = true;
+                    total += points[*point].1;
+                }
+            }
+        }
+        total
+    };
+    let active_coverage = coverage(&active);
+    let uniform_coverage = coverage(&uniform);
+    let mut state = 0x9e37_79b9_u64;
+    let mut shuffled_coverage = Vec::new();
+    for _ in 0..5 {
+        let mut pool: Vec<usize> = (0..candidates.len()).collect();
+        for index in (1..pool.len()).rev() {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let swap = (state >> 33) as usize % (index + 1);
+            pool.swap(index, swap);
+        }
+        shuffled_coverage.push(coverage(&pool[..count]));
+    }
+    Ok(ActiveSelection {
+        count,
+        active_coverage,
+        uniform_coverage,
+        active_weight: weight(&active),
+        uniform_weight: weight(&uniform),
+        shuffled_coverage,
+        coverage_gain: active_coverage - uniform_coverage,
+        active,
+        uniform,
+    })
+}
+
+/// Orbit candidates in the real scene frame, with a range limit.
+pub fn real_orbit_candidates(
+    evidence: &Evidence,
+    directions: usize,
+    radius_m: f32,
+) -> Vec<rheo_evidence::CameraPose> {
+    let fit: Vec<&rheo_evidence::CameraPose> = evidence
+        .cameras
+        .iter()
+        .filter(|camera| camera.split == rheo_evidence::Split::Fit)
+        .collect();
+    if fit.is_empty() {
+        return Vec::new();
+    }
+    let center = fit.iter().fold([0.0f32; 3], |mut sum, camera| {
+        sum[0] += camera.center[0] / fit.len() as f32;
+        sum[1] += camera.center[1] / fit.len() as f32;
+        sum[2] += camera.center[2] / fit.len() as f32;
+        sum
+    });
+    let mut candidates = Vec::new();
+    for index in 0..directions.max(4) {
+        let angle = index as f32 / directions.max(4) as f32 * std::f32::consts::TAU;
+        let position = [
+            center[0] + radius_m * angle.cos(),
+            center[1] + 0.2,
+            center[2] + radius_m * angle.sin(),
+        ];
+        let target = [center[0], center[1] + 0.6, center[2]];
+        let z = normalize3([
+            target[0] - position[0],
+            target[1] - position[1],
+            target[2] - position[2],
+        ]);
+        let up = [0.0, 1.0, 0.0];
+        let x = normalize3(cross3(up, z));
+        let y = cross3(z, x);
+        let quaternion = quaternion_from_basis(x, y, z);
+        candidates.push(rheo_evidence::CameraPose {
+            name: format!("orbit_{index:02}"),
+            split: rheo_evidence::Split::Holdout,
+            center: position,
+            quaternion,
+            covariance: None,
+            provenance: rheo_evidence::Provenance::Inferred,
+        });
+    }
+    candidates
+}
+
+fn normalize3(value: [f32; 3]) -> [f32; 3] {
+    let length = (value[0] * value[0] + value[1] * value[1] + value[2] * value[2]).sqrt();
+    if length < 1.0e-9 {
+        [0.0, 0.0, 1.0]
+    } else {
+        [value[0] / length, value[1] / length, value[2] / length]
+    }
+}
+
+fn cross3(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+/// World-to-camera quaternion from basis columns (x, y, z).
+fn quaternion_from_basis(x: [f32; 3], y: [f32; 3], z: [f32; 3]) -> [f32; 4] {
+    // R = [x y z]; world-to-camera q is the rotation of R.
+    let trace = x[0] + y[1] + z[2];
+    if trace > 0.0 {
+        let s = (trace + 1.0).sqrt() * 2.0;
+        [
+            0.25 * s,
+            (y[2] - z[1]) / s,
+            (z[0] - x[2]) / s,
+            (x[1] - y[0]) / s,
+        ]
+    } else if x[0] > y[1] && x[0] > z[2] {
+        let s = (1.0 + x[0] - y[1] - z[2]).sqrt() * 2.0;
+        [
+            (y[2] - z[1]) / s,
+            0.25 * s,
+            (x[1] + y[0]) / s,
+            (x[2] + z[0]) / s,
+        ]
+    } else if y[1] > z[2] {
+        let s = (1.0 + y[1] - x[0] - z[2]).sqrt() * 2.0;
+        [
+            (z[0] - x[2]) / s,
+            (x[1] + y[0]) / s,
+            0.25 * s,
+            (y[2] + z[1]) / s,
+        ]
+    } else {
+        let s = (1.0 + z[2] - x[0] - y[1]).sqrt() * 2.0;
+        [
+            (x[1] - y[0]) / s,
+            (x[2] + z[0]) / s,
+            (y[2] + z[1]) / s,
+            0.25 * s,
+        ]
+    }
 }
 
 /// Split-conformal calibration of the predictive reprojection scale.

@@ -482,8 +482,10 @@ versions.
   (0.679 @ 0.680 px + 0.321 @ 3.371 px) gives 0.583/0.951 and NLL 1.756,
   entering the band with 0.003 margin; ECE **0.0382** passes the 0.05 gate,
   overconfident control 0.3472. Active-view selector passes a synthetic
-  disjoint-visibility pool (1.000 vs 0.250, gain 0.750) but the real pool has
-  no headroom (0.537 vs 0.526, gain 0.011).
+  disjoint-visibility pool (1.000 vs 0.250, gain 0.750). The captured pool has
+  no headroom (0.537 vs 0.526, gain 0.011); a real-geometry orbit pool with a
+  12 m range limit passes (0.518 vs 0.386, gain 0.132), as depth diversity
+  rather than captured occlusion.
 - Held-out MDL planes — dense 6 = quorum 6; sparse 6 vs quorum 3; both nulls 0.
 - MDL cylinders — angular coverage + height terms; 60° arcs rejected. With
   the 64-support floor, MDL selects one dominant sparse cylinder, axis 3/5,

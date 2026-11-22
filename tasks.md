@@ -375,8 +375,15 @@ or priors are wrong; stop and fix them.
   active **1.000**, uniform **0.250**, gain **0.750**; shuffled 0.50–0.75.
   The selector is validated when visibility is disjoint. On the film-run
   holdout pool: active 0.537, uniform 0.526, gain **0.011**; shuffled
-  0.197–0.517. Every real camera sees nearly the same points, so no real
+  0.197–0.517. Every real camera sees nearly the same points, so no captured
   active-view gain is claimed.
+- **Real-geometry orbit pool — PASS with depth diversity.** Cameras in the
+  real evidence frame on a 10 m orbit (12 directions), range-limited to 12 m,
+  scored on the real 3D points: active **0.518** vs uniform **0.386**, gain
+  **0.132**; shuffled 0.319–0.401, active above the best shuffle by 0.117.
+  This is **range/depth diversity**, not captured occlusion. Sensitivity:
+  8 directions at 8 m gives 0.095 (fail), 12 at 8 m 0.110, 8 at 10 m 0.285
+  but the best shuffle 0.466 nearly matches. The captured pool stays 0.011.
 - Laplace/MCMC/nested sampling; posterior predictive NLL and coverage.
 - Active keyframe selection by expected information gain.
 - P1: held-out cameras, relation-mask/edge agreement, free-roam path with no
