@@ -580,7 +580,19 @@ checkpoints in `out/`.
    Engine gate moves to `CORPUS-1`. If hf is ever declared mandatory, the only
    path is support-resolution work (renderer architecture, no guarantee).
    Micro-form worktree `439f469` stays unmerged.
-   **`CORPUS-1` (accepted next gate 2026-11-21).** One analysis
+   **`GEN-V2` implicate lift (proposed 2026-11-21, before `CORPUS-1`).** The
+   generator is still a named-object grammar; v2 infers relations and lifts
+   them into the one Field–Region Complex. Pipeline: **EvidenceGraph**
+   (oriented regions + occlusion/support/contact/motion/provenance) →
+   **DepthField** (per-region partial order, ambiguous = `Unknown`) → **Lift**
+   (3D distinctions + inferred camera class) → **Unfold** (projection gate).
+   First slice: one side-view 2D frame (breakout) lifted to a 3D room, with
+   **no sprite/tile/bitmap extraction**. Gate: beat a **textured-plane
+   baseline** on the 2D round-trip at equal total; survive **free-roam**
+   (parallax/occlusion, no billboard collapse); provenance clean. Then
+   SMB3/Pac-Man and a 3D photo. `CORPUS-1` follows the first lift slice.
+   See `docs/brainstorming/2026-11-21-generator-v2-implicate-lift.md`.
+   **`CORPUS-1` (accepted gate 2026-11-21, after GEN-V2 slice 1).** One analysis
    (`propose_regions`) over four references:
    - **walkway:** total 0.2367, hf 19.8/111.0/53.6/78.7; red within-mask
      93.2 vs 78.3.
