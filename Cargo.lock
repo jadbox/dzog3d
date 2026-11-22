@@ -2657,6 +2657,7 @@ dependencies = [
  "rheo-bundle",
  "rheo-dzog",
  "rheo-dzog-render",
+ "rheo-relations",
  "serde",
  "serde_json",
  "wgpu",

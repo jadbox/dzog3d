@@ -1076,7 +1076,10 @@ generator as a **probabilistic inverse projection**:
   same relation multiset, so the grammar is shared. Metric scale from a single
   global ground plane recovers a synthetic 2.0 m/unit but misses the film-run
   holdout by 19.7%; scale needs a per-segment ground/observer-height model. Apertures are interval relations on a measured
-  vertical plane; a wall segment with open ends is an edge, not a portal.
+  vertical plane; a wall segment with open ends is an edge, not a portal. The
+  player shell loads a validated procedural bundle, derives a schematic room
+  from its relations when no scene section exists, and records
+  `RoomRenderer` frames directly to PNG/MP4; Bevy is not in the render path.
 - **Dynamics.** Static relations are structure; movers are a symplectic/phase-
   space evolution layer. Animating level assets and agents are separated by
   intervention/controllability, not by a name. Motion form is classified from

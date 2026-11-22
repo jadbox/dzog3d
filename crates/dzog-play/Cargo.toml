@@ -22,6 +22,7 @@ path = "src/bin/rheo-play.rs"
 [dependencies]
 rheo-dzog = { path = "../rheo-dzog" }
 rheo-bundle = { path = "../rheo-bundle" }
+rheo-relations = { path = "../rheo-relations" }
 serde.workspace = true
 serde_json.workspace = true
 rheo-dzog-render = { path = "../rheo-dzog-render" }

@@ -116,7 +116,16 @@ Source snapshot: `implicatemodel` `b2a8a652`. Proposal:
     the render path. Evidence: pavilion seed with 4 panels and 2 lights;
     320×180 frame; 4-frame AV1/AAC clip `out/298_rheoplay_shell.mp4`; cold
     176 s, warm 1.0 s.
-  - A windowed menu and a procedural scene-from-relations builder remain.
+  - **Scene-from-relations — done (schematic).** A bundle without `scene`
+    derives a room from its `relations` graph: ground is required, the roof is
+    the lowest horizontal plane above it, vertical half-spaces clip a 10 m
+    footprint, and `evidence/poses` centers the camera. Synthetic derived
+    bundle: 6 panels, 1 light, room `[-5,0,-4]..[5,4,4]`, 320×180 frame in
+    0.93 s; 4-frame AV1/AAC `out/299_rheoplay_relations.mp4`. Control with
+    roof 6 / walls ±8 gives `[-8,0,-8]..[8,6,8]`; a graph without ground is
+    rejected. This is a lawful schematic, not a reconstruction.
+  - A windowed menu, individual wall panels (the builder uses the clipped AABB)
+    and non-+Y gravity remain.
 - **M5 — Retire the failed stack (after M1–M4).** Archive `rheo`,
   `rheo-learning`, `rheo-hd`, actor/shape/matte/HUD/atlas/game-session code. Keep
   history; do not import the ontology.

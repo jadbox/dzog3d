@@ -10,6 +10,7 @@ use rheo_dzog_render::level::FieldComplex;
 use rheo_dzog_render::room::{
     Panel, PanelKind, RoomCamera, RoomLight, RoomOptions, RoomRenderer, RoomScene,
 };
+use rheo_relations::{PlaneClass, RelationGraph};
 use serde::Deserialize;
 
 const GI_DIMS: [usize; 3] = [24, 18, 36];
@@ -55,19 +56,30 @@ pub fn run(options: &PlayOptions) -> Result<(), String> {
     let manifest = read_manifest(&bytes)?;
     rheo_bundle::seed::validate(&manifest)?;
     let scene_json = read_section(&bytes, "scene").ok();
+    let derived = scene_json.is_none();
     let scene = match &scene_json {
         Some(bytes) => Some(parse_scene(bytes)?),
-        None => None,
+        None => {
+            let relations = read_section(&bytes, "relations")?;
+            let poses = read_section(&bytes, "evidence/poses").ok();
+            scene_from_relations(&relations, poses.as_deref()).ok()
+        }
     };
     if !options.play {
         println!(
             "{}",
-            menu_report(&options.bundle, &manifest, scene.as_ref(), &scene_json)
+            menu_report(
+                &options.bundle,
+                &manifest,
+                scene.as_ref(),
+                &scene_json,
+                derived
+            )
         );
         return Ok(());
     }
     let scene = scene.ok_or(
-        "play: bundle has no `scene` section; the shell will not invent geometry. Run --menu to inspect.",
+        "play: bundle has neither a usable `scene` section nor a relation graph with a ground plane. Run --menu to inspect.",
     )?;
     record(&scene, options)
 }
@@ -77,6 +89,7 @@ fn menu_report(
     manifest: &serde_json::Value,
     scene: Option<&RoomScene>,
     scene_json: &Option<Vec<u8>>,
+    derived: bool,
 ) -> String {
     let sections: Vec<String> = manifest["sections"]
         .as_array()
@@ -105,15 +118,19 @@ fn menu_report(
     }
     match scene {
         Some(scene) => out.push_str(&format!(
-            "  scene:    {} panels, {} lights, room {:?}..{:?}\n  play:     --play --frames {} --record <dir>\n",
+            "  scene:    {} ({} panels, {} lights, room {:?}..{:?})\n  play:     --play --frames 1 --record <dir>\n",
+            if derived {
+                "derived from relations"
+            } else {
+                "explicit section"
+            },
             scene.panels.len(),
             scene.lights.len(),
             scene.room_min,
             scene.room_max,
-            scene_json.as_ref().map(|_| 1).unwrap_or(1)
         )),
         None => out.push_str(
-            "  scene:    absent — no geometry will be rendered (the shell does not invent a level)\n",
+            "  scene:    absent — no relation graph with a ground plane and no scene section\n",
         ),
     }
     out
@@ -251,6 +268,209 @@ pub fn parse_scene(bytes: &[u8]) -> Result<RoomScene, String> {
         side_room: None,
         portal: None,
         sectors: vec![(json.room.min, json.room.max)],
+        portals: Vec::new(),
+        sky: None,
+        terrain: None,
+        page_snapshot: None,
+    };
+    scene.validate()?;
+    Ok(scene)
+}
+
+/// Derive a schematic room from a relation graph.
+///
+/// The ground node is required. The roof is the lowest horizontal plane above
+/// the floor. Vertical half-spaces clip a 12 m schematic footprint. Missing
+/// axes use that footprint, and the result is labelled schematic by the menu.
+/// This is not a reconstruction; it is a lawful reading of the measured
+/// relations.
+pub fn scene_from_relations(relations: &[u8], poses: Option<&[u8]>) -> Result<RoomScene, String> {
+    let graph: RelationGraph =
+        serde_json::from_slice(relations).map_err(|error| format!("relations: {error}"))?;
+    let gravity_length = (graph.gravity[0] * graph.gravity[0]
+        + graph.gravity[1] * graph.gravity[1]
+        + graph.gravity[2] * graph.gravity[2])
+        .sqrt();
+    if gravity_length < 1.0e-6 {
+        return Err("relations: zero gravity".into());
+    }
+    let gravity = [
+        graph.gravity[0] / gravity_length,
+        graph.gravity[1] / gravity_length,
+        graph.gravity[2] / gravity_length,
+    ];
+    if gravity[1].abs() < 0.9 {
+        return Err("relations: room builder needs gravity near +Y".into());
+    }
+    let ground_index = graph.ground.ok_or("relations: no ground node")?;
+    let ground = graph
+        .nodes
+        .get(ground_index)
+        .ok_or("relations: ground index out of range")?;
+    if ground.class != PlaneClass::Horizontal {
+        return Err("relations: ground node is not horizontal".into());
+    }
+    let floor_y = -ground.offset * ground.normal[1];
+    let roof_y = graph
+        .nodes
+        .iter()
+        .filter(|node| {
+            node.class == PlaneClass::Horizontal
+                && node.camera_side < 0.0
+                && -node.offset * node.normal[1] > floor_y + 0.5
+        })
+        .map(|node| -node.offset * node.normal[1])
+        .min_by(f32::total_cmp)
+        .unwrap_or(floor_y + 3.2);
+    let centers: Vec<[f32; 3]> = poses
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(bytes).ok())
+        .map(|value| {
+            let cameras = value
+                .get("cameras")
+                .and_then(|cameras| cameras.as_array())
+                .or_else(|| value.as_array());
+            cameras
+                .into_iter()
+                .flatten()
+                .filter_map(|camera| {
+                    let center = camera.get("center")?.as_array()?;
+                    Some([
+                        center.first()?.as_f64()? as f32,
+                        center.get(1)?.as_f64()? as f32,
+                        center.get(2)?.as_f64()? as f32,
+                    ])
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let center = if centers.is_empty() {
+        let point = [
+            -ground.offset * ground.normal[0],
+            floor_y,
+            -ground.offset * ground.normal[2],
+        ];
+        point
+    } else {
+        let sum = centers.iter().fold([0.0f32; 3], |mut sum, center| {
+            sum[0] += center[0];
+            sum[1] += center[1];
+            sum[2] += center[2];
+            sum
+        });
+        [
+            sum[0] / centers.len() as f32,
+            floor_y,
+            sum[2] / centers.len() as f32,
+        ]
+    };
+    let walls: Vec<&rheo_relations::PlaneNode> = graph
+        .nodes
+        .iter()
+        .filter(|node| node.class == PlaneClass::Vertical)
+        .collect();
+    let mut min = [center[0] - 10.0, floor_y, center[2] - 10.0];
+    let mut max = [center[0] + 10.0, roof_y, center[2] + 10.0];
+    let mut count = 0usize;
+    let mut sampled_min = [f32::INFINITY; 3];
+    let mut sampled_max = [f32::NEG_INFINITY; 3];
+    let mut x = center[0] - 10.0;
+    while x <= center[0] + 10.0 {
+        let mut z = center[2] - 10.0;
+        while z <= center[2] + 10.0 {
+            let inside = walls.iter().all(|wall| {
+                let side = if wall.camera_side >= 0.0 { 1.0 } else { -1.0 };
+                side * (wall.normal[0] * x
+                    + wall.normal[1] * floor_y
+                    + wall.normal[2] * z
+                    + wall.offset)
+                    >= -0.05
+            });
+            if inside {
+                count += 1;
+                sampled_min[0] = sampled_min[0].min(x);
+                sampled_min[2] = sampled_min[2].min(z);
+                sampled_max[0] = sampled_max[0].max(x);
+                sampled_max[2] = sampled_max[2].max(z);
+            }
+            z += 0.25;
+        }
+        x += 0.25;
+    }
+    if count >= 16 && !walls.is_empty() {
+        min[0] = sampled_min[0];
+        min[2] = sampled_min[2];
+        max[0] = sampled_max[0];
+        max[2] = sampled_max[2];
+    }
+    if max[0] - min[0] < 1.0 || max[2] - min[2] < 1.0 {
+        return Err("relations: derived footprint is degenerate".into());
+    }
+    let center = [
+        0.5 * (min[0] + max[0]),
+        0.5 * (min[1] + max[1]),
+        0.5 * (min[2] + max[2]),
+    ];
+    let mut panels = Vec::new();
+    let albedo = [0.52, 0.47, 0.40];
+    panels.push(Panel::new(
+        [min[0], floor_y, min[2]],
+        [max[0], floor_y + 0.05, max[2]],
+        PanelKind::Plain,
+        albedo,
+        albedo,
+        0.0,
+    ));
+    panels.push(Panel::new(
+        [min[0], roof_y - 0.05, min[2]],
+        [max[0], roof_y, max[2]],
+        PanelKind::Plain,
+        [0.62, 0.60, 0.56],
+        [0.62, 0.60, 0.56],
+        0.0,
+    ));
+    for (a, b) in [
+        ([min[0], floor_y, min[2]], [min[0] + 0.05, roof_y, max[2]]),
+        ([max[0] - 0.05, floor_y, min[2]], [max[0], roof_y, max[2]]),
+        ([min[0], floor_y, min[2]], [max[0], roof_y, min[2] + 0.05]),
+        ([min[0], floor_y, max[2] - 0.05], [max[0], roof_y, max[2]]),
+    ] {
+        panels.push(Panel::new(a, b, PanelKind::Plain, albedo, albedo, 0.0));
+    }
+    let scene = RoomScene {
+        residual: None,
+        observed: None,
+        camera: RoomCamera {
+            position: [center[0], floor_y + 1.6, max[2] - 0.8],
+            yaw: std::f32::consts::PI,
+            pitch: -0.05,
+            fov_deg: 62.0,
+        },
+        room_min: min,
+        room_max: max,
+        lights: vec![RoomLight {
+            position: [center[0], roof_y - 0.3, center[2]],
+            color: [1.0, 0.92, 0.78],
+            intensity: 30.0,
+            radius: 0.25,
+            shadows: true,
+            ..Default::default()
+        }],
+        panels,
+        optics: None,
+        scatter: None,
+        local_scatter: None,
+        field_charts: Vec::new(),
+        options: RoomOptions {
+            fxaa: true,
+            gi_albedo: 0.7,
+            gi_threshold: 0.002,
+            ..RoomOptions::default()
+        },
+        spheres: Vec::new(),
+        capsules: Vec::new(),
+        side_room: None,
+        portal: None,
+        sectors: vec![(min, max)],
         portals: Vec::new(),
         sky: None,
         terrain: None,
@@ -446,6 +666,84 @@ fn headless_device() -> Result<(wgpu::Device, wgpu::Queue), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn relation_graph(roof: f32, wall: f32, ground: bool) -> Vec<u8> {
+        let node = |id: usize, normal: [f32; 3], offset: f32, class: &str, side: f32| {
+            serde_json::json!({
+                "id": id,
+                "normal": normal,
+                "offset": offset,
+                "support": 500,
+                "residual": 0.01,
+                "class": class,
+                "camera_side": side,
+                "confidence": 0.9,
+                "provenance": "inferred"
+            })
+        };
+        let mut nodes = vec![
+            node(0, [0.0, 1.0, 0.0], 0.0, "horizontal", 1.6),
+            node(1, [0.0, 1.0, 0.0], -roof, "horizontal", 1.6 - roof),
+            node(2, [1.0, 0.0, 0.0], wall, "vertical", wall),
+            node(3, [-1.0, 0.0, 0.0], wall, "vertical", wall),
+            node(4, [0.0, 0.0, 1.0], wall, "vertical", wall),
+            node(5, [0.0, 0.0, -1.0], wall, "vertical", wall),
+        ];
+        if !ground {
+            nodes.remove(0);
+        }
+        serde_json::to_vec(&serde_json::json!({
+            "gravity": [0.0, 1.0, 0.0],
+            "ground": if ground { serde_json::Value::from(0) } else { serde_json::Value::Null },
+            "nodes": nodes,
+            "relations": []
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn relation_graph_builds_a_room_and_follows_its_planes() {
+        let poses = br#"[{"center":[0.0,1.6,0.0]}]"#;
+        let scene = scene_from_relations(&relation_graph(4.0, 5.0, true), Some(poses)).unwrap();
+        assert!(
+            (scene.room_max[1] - 4.0).abs() < 0.05,
+            "{:?}",
+            scene.room_min
+        );
+        assert!(
+            (scene.room_min[0] + 5.0).abs() < 0.3,
+            "{:?}",
+            scene.room_min
+        );
+        assert!(
+            (scene.room_max[0] - 5.0).abs() < 0.3,
+            "{:?}",
+            scene.room_max
+        );
+
+        // Structure-preserving control: same topology, taller/wider planes.
+        let scene = scene_from_relations(&relation_graph(6.0, 8.0, true), Some(poses)).unwrap();
+        assert!(
+            (scene.room_max[1] - 6.0).abs() < 0.05,
+            "{:?}",
+            scene.room_max
+        );
+        assert!(
+            (scene.room_min[0] + 8.0).abs() < 0.3,
+            "{:?}",
+            scene.room_min
+        );
+        assert!(
+            (scene.room_max[2] - 8.0).abs() < 0.3,
+            "{:?}",
+            scene.room_max
+        );
+    }
+
+    #[test]
+    fn a_relation_graph_without_ground_is_rejected() {
+        assert!(scene_from_relations(&relation_graph(4.0, 5.0, false), None).is_err());
+    }
 
     #[test]
     fn scene_section_builds_a_room_and_rejects_missing_camera() {
