@@ -107,6 +107,38 @@ fn evaluate_calibration(args: &[String]) -> Result<(), String> {
             "FAIL: coverage outside tolerance"
         }
     );
+    match rheo_metrics::split_predictive_calibration(&evidence) {
+        Ok(split) => {
+            println!(
+                "split-conformal: fit {} / calibration {} / test {} obs, inflation {:.3}, sigma {:.3} px",
+                split.fit_count,
+                split.calibration_count,
+                split.test_count,
+                split.inflation,
+                split.sigma_test_px
+            );
+            println!(
+                "  test coverage 68% {:.3}, 95% {:.3}; NLL {:.3} vs {:.3}; standardized {:.3}; uncalibrated 68% {:.3}",
+                split.test_coverage_68,
+                split.test_coverage_95,
+                split.test_nll,
+                split.expected_nll,
+                split.test_standardized_mean,
+                split.uncalibrated_coverage_68
+            );
+            let passed = (split.test_coverage_68 - 0.68).abs() <= 0.10
+                && (split.test_coverage_95 - 0.95).abs() <= 0.05;
+            println!(
+                "{}",
+                if passed {
+                    "PASS: split-conformal test coverage within tolerance"
+                } else {
+                    "FAIL: split-conformal test coverage outside tolerance"
+                }
+            );
+        }
+        Err(error) => println!("split-conformal unavailable: {error}"),
+    }
     Ok(())
 }
 

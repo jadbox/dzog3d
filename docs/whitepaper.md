@@ -1056,8 +1056,11 @@ generator as a **probabilistic inverse projection**:
   reported separately from reprojection error. A flat posterior is `Unknown`.
   Observation-level calibration is now measured: a fit-residual scale is
   overconfident on independently registered holdout poses (68/95 coverage
-  0.264/0.431), so calibration must propagate pose and point covariance rather
-  than reuse fit residuals. Apertures are interval relations on a measured
+  0.264/0.431). A split-conformal scale of 4.963 learned on half the holdout
+  cameras reaches 0.786/0.907 on the other half, so one scalar nearly works
+  but the residual law is not Rayleigh. Calibration must either propagate pose
+  and point covariance or use a mixture/Student-t predictive, not reuse fit
+  residuals. Apertures are interval relations on a measured
   vertical plane; a wall segment with open ends is an edge, not a portal.
 - **Dynamics.** Static relations are structure; movers are a symplectic/phase-
   space evolution layer. Animating level assets and agents are separated by

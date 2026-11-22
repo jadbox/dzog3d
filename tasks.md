@@ -274,6 +274,14 @@ or priors are wrong; stop and fix them.
   are not predictive for newly registered holdout poses. Synthetic tests:
   matching noise calibrates; 6× holdout noise is detected. Next: propagate
   pose/point covariance to image residuals; never tune sigma on holdout.
+- **Split-conformal scale — partial.** Inflation learned on even holdout
+  cameras and tested on odd: 2,750 calibration / 2,262 test observations;
+  inflation **4.963**, sigma **1.990 px**; test coverage 68/95%
+  **0.786 / 0.907**; NLL 4.323 vs expected 4.214; standardized 1.109;
+  uncalibrated 68% 0.218. 95% passes, 68% misses the pre-registered ±0.10
+  band by 0.006. The residual law is not Rayleigh (over-covered core,
+  under-covered tail); one scale is insufficient. Next: mixture/Student-t
+  predictive or covariance propagation.
 - Laplace/MCMC/nested sampling; posterior predictive NLL and coverage.
 - Active keyframe selection by expected information gain.
 - P1: held-out cameras, relation-mask/edge agreement, free-roam path with no

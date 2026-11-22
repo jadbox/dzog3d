@@ -408,7 +408,99 @@ pub fn predictive_calibration(evidence: &Evidence) -> Result<PredictiveCalibrati
     })
 }
 
-fn residual_norms(evidence: &Evidence, split: Split) -> Result<Vec<f64>, String> {
+/// Split-conformal calibration of the predictive reprojection scale.
+///
+/// Half the holdout cameras set the inflation factor; the other half is
+/// untouched and measures the result. This is predictive calibration, not a
+/// posterior: it assumes the holdout error scale is stationary across frames.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct SplitCalibration {
+    pub fit_count: usize,
+    pub calibration_count: usize,
+    pub test_count: usize,
+    pub sigma_fit_px: f64,
+    pub inflation: f64,
+    pub sigma_test_px: f64,
+    pub test_coverage_68: f64,
+    pub test_coverage_95: f64,
+    pub test_nll: f64,
+    pub expected_nll: f64,
+    pub test_standardized_mean: f64,
+    pub uncalibrated_coverage_68: f64,
+}
+
+/// Learn a scale on even holdout cameras and test on odd ones.
+pub fn split_predictive_calibration(evidence: &Evidence) -> Result<SplitCalibration, String> {
+    let fit = residual_norms(evidence, Split::Fit)?;
+    let holdout = residuals_by_camera(evidence, Split::Holdout)?;
+    let mut cameras: Vec<String> = holdout.iter().map(|(camera, _)| camera.clone()).collect();
+    cameras.sort();
+    cameras.dedup();
+    if cameras.len() < 2 {
+        return Err("split calibration: need at least two holdout cameras".into());
+    }
+    let mut calibration = Vec::new();
+    let mut test = Vec::new();
+    for (index, camera) in cameras.iter().enumerate() {
+        let destination = if index % 2 == 0 {
+            &mut calibration
+        } else {
+            &mut test
+        };
+        destination.extend(
+            holdout
+                .iter()
+                .filter(|(name, _)| name == camera)
+                .map(|(_, value)| *value),
+        );
+    }
+    if calibration.is_empty() || test.is_empty() {
+        return Err("split calibration: empty split".into());
+    }
+    let mut fit_sorted = fit.clone();
+    fit_sorted.sort_by(f64::total_cmp);
+    let sigma_fit =
+        (fit_sorted[fit_sorted.len() / 2] / (2.0f64 * std::f64::consts::LN_2).sqrt()).max(1.0e-9);
+    // Maximum-likelihood Rayleigh scale for the calibration half.
+    let rms = (calibration.iter().map(|value| value * value).sum::<f64>()
+        / calibration.len() as f64)
+        .sqrt();
+    let inflation = (rms / (2.0f64).sqrt() / sigma_fit).max(1.0e-9);
+    let sigma_test = sigma_fit * inflation;
+    let radius = |probability: f64| sigma_test * (-2.0 * (1.0 - probability).ln()).sqrt();
+    let fraction = |values: &[f64], limit: f64| {
+        values.iter().filter(|value| **value <= limit).count() as f64 / values.len() as f64
+    };
+    let test_nll = test
+        .iter()
+        .map(|value| {
+            (2.0 * std::f64::consts::PI * sigma_test * sigma_test).ln()
+                + value * value / (2.0 * sigma_test * sigma_test)
+        })
+        .sum::<f64>()
+        / test.len() as f64;
+    let test_standardized_mean = test
+        .iter()
+        .map(|value| value * value / (2.0 * sigma_test * sigma_test))
+        .sum::<f64>()
+        / test.len() as f64;
+    Ok(SplitCalibration {
+        fit_count: fit.len(),
+        calibration_count: calibration.len(),
+        test_count: test.len(),
+        sigma_fit_px: sigma_fit,
+        inflation,
+        sigma_test_px: sigma_test,
+        test_coverage_68: fraction(&test, radius(0.68)),
+        test_coverage_95: fraction(&test, radius(0.95)),
+        test_nll,
+        expected_nll: (2.0 * std::f64::consts::PI * sigma_test * sigma_test).ln() + 1.0,
+        test_standardized_mean,
+        uncalibrated_coverage_68: fraction(&test, radius(0.68) / inflation),
+    })
+}
+
+fn residuals_by_camera(evidence: &Evidence, split: Split) -> Result<Vec<(String, f64)>, String> {
     let intrinsics = evidence
         .intrinsics
         .ok_or("calibration: evidence has no camera intrinsics")?;
@@ -426,30 +518,45 @@ fn residual_norms(evidence: &Evidence, split: Split) -> Result<Vec<f64>, String>
             if camera.split != split {
                 continue;
             }
-            let rotation = quaternion_rotation(camera.quaternion);
-            let delta = [
-                point.xyz[0] - camera.center[0],
-                point.xyz[1] - camera.center[1],
-                point.xyz[2] - camera.center[2],
-            ];
-            let x =
-                rotation[0][0] * delta[0] + rotation[0][1] * delta[1] + rotation[0][2] * delta[2];
-            let y =
-                rotation[1][0] * delta[0] + rotation[1][1] * delta[1] + rotation[1][2] * delta[2];
-            let z =
-                rotation[2][0] * delta[0] + rotation[2][1] * delta[1] + rotation[2][2] * delta[2];
-            if z <= 1.0e-6 {
-                continue;
+            if let Some(value) = observation_error(camera, point.xyz, observation.uv, intrinsics) {
+                errors.push((camera.name.clone(), value));
             }
-            let u = intrinsics.fx * x / z + intrinsics.cx;
-            let v = intrinsics.fy * y / z + intrinsics.cy;
-            errors.push((u - observation.uv[0]).hypot(v - observation.uv[1]) as f64);
         }
     }
     if errors.is_empty() {
         return Err("calibration: no observations for this split".into());
     }
     Ok(errors)
+}
+
+fn observation_error(
+    camera: &rheo_evidence::CameraPose,
+    xyz: [f32; 3],
+    uv: [f32; 2],
+    intrinsics: rheo_evidence::CameraIntrinsics,
+) -> Option<f64> {
+    let rotation = quaternion_rotation(camera.quaternion);
+    let delta = [
+        xyz[0] - camera.center[0],
+        xyz[1] - camera.center[1],
+        xyz[2] - camera.center[2],
+    ];
+    let x = rotation[0][0] * delta[0] + rotation[0][1] * delta[1] + rotation[0][2] * delta[2];
+    let y = rotation[1][0] * delta[0] + rotation[1][1] * delta[1] + rotation[1][2] * delta[2];
+    let z = rotation[2][0] * delta[0] + rotation[2][1] * delta[1] + rotation[2][2] * delta[2];
+    if z <= 1.0e-6 {
+        return None;
+    }
+    let u = intrinsics.fx * x / z + intrinsics.cx;
+    let v = intrinsics.fy * y / z + intrinsics.cy;
+    Some((u - uv[0]).hypot(v - uv[1]) as f64)
+}
+
+fn residual_norms(evidence: &Evidence, split: Split) -> Result<Vec<f64>, String> {
+    Ok(residuals_by_camera(evidence, split)?
+        .into_iter()
+        .map(|(_, value)| value)
+        .collect())
 }
 
 fn quaternion_rotation(q: [f32; 4]) -> [[f32; 3]; 3] {
@@ -679,7 +786,11 @@ mod tests {
             cx: 320.0,
             cy: 180.0,
         });
-        for (name, split) in [("fit", Split::Fit), ("holdout", Split::Holdout)] {
+        for (name, split) in [
+            ("fit", Split::Fit),
+            ("holdout", Split::Holdout),
+            ("holdout2", Split::Holdout),
+        ] {
             evidence.cameras.push(CameraPose {
                 name: name.into(),
                 split,
@@ -697,7 +808,11 @@ mod tests {
             let u = 500.0 * x / z + 320.0;
             let v = 500.0 * y / z + 180.0;
             let mut observations = Vec::new();
-            for (camera, sigma) in [("fit", fit_sigma), ("holdout", holdout_sigma)] {
+            for (camera, sigma) in [
+                ("fit", fit_sigma),
+                ("holdout", holdout_sigma),
+                ("holdout2", holdout_sigma),
+            ] {
                 observations.push(EvidenceObservation {
                     camera: camera.into(),
                     uv: [
@@ -724,7 +839,7 @@ mod tests {
         let evidence = noisy_evidence(0.5, 0.5);
         let calibration = predictive_calibration(&evidence).unwrap();
         assert_eq!(calibration.fit_count, 1200);
-        assert_eq!(calibration.holdout_count, 1200);
+        assert_eq!(calibration.holdout_count, 2400);
         assert!(
             (calibration.coverage_68 - 0.68).abs() < 0.08,
             "{calibration:?}"
@@ -735,6 +850,25 @@ mod tests {
         );
         assert!(
             calibration.overconfident_coverage_68 < 0.2,
+            "{calibration:?}"
+        );
+    }
+
+    #[test]
+    fn split_calibration_learns_a_scale() {
+        let evidence = noisy_evidence(0.5, 2.0);
+        let calibration = split_predictive_calibration(&evidence).unwrap();
+        assert!(calibration.inflation > 2.0, "{calibration:?}");
+        assert!(
+            (calibration.test_coverage_68 - 0.68).abs() < 0.08,
+            "{calibration:?}"
+        );
+        assert!(
+            (calibration.test_coverage_95 - 0.95).abs() < 0.05,
+            "{calibration:?}"
+        );
+        assert!(
+            calibration.uncalibrated_coverage_68 < 0.3,
             "{calibration:?}"
         );
     }

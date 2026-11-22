@@ -476,6 +476,8 @@ versions.
   wall has 0 bounded apertures (`Unknown`), dense has no vertical plane.
 - S3 observation calibration — harness done; fit-scale prediction fails on
   independent holdout (68/95 coverage 0.264/0.431, NLL 25.9 vs 1.0).
+  Split-conformal scale 4.963 gives test 68/95 0.786/0.907, NLL 4.32 vs 4.21;
+  68% misses the ±0.10 band by 0.006.
 - MDL model count, dense vertical recovery, covariance-aware calibration — next.
 - Add BA Hessian/covariance and **evidence** output (poses, primitives,
   appearance, motion hypotheses).
