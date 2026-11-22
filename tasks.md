@@ -59,10 +59,13 @@ Source snapshot: `implicatemodel` `b2a8a652`. Proposal:
 
 ### M1 detail
 
-- **`rheo-bundle`:** manifest header (52-byte, SHA-256), section table, zstd
-  streaming; legacy reader + **decoded-section** round-trip tests (compressed
-  payloads may differ by zstd implementation); `ecrs/evidence/1` schema version
-  and science section roles.
+- **`rheo-bundle`:** the container (52-byte header, SHA-256, section table,
+  zstd streaming) plus the `ecrs/procedural/1` **seed** schema:
+  `evidence/poses|primitives|appearance|motion`, `relations`, `family`,
+  `constraints`, `scene`, `report`, `provenance`. Legacy reader +
+  **decoded-section** round-trip tests. The new writer never emits replay
+  sections (`frames`, `level`, `scenario`, `actors`, `texture:*`, `atlas`,
+  `rrt`, `shape`, `matte`, `hud`).
 - **`rheo-metrics`:** `frame_parity`, `frame_diff_regions`, SSIM/MAE,
   `MetricTag`/claim audit, gate-report shape. Pure functions; no game/actor/HUD
   masks.
@@ -82,7 +85,8 @@ Source snapshot: `implicatemodel` `b2a8a652`. Proposal:
   game sessions, Burn/ONNX.
 
 **Gate:** legacy bundle reads and its manifest + **decoded** sections
-round-trip exactly; metric tests match old outputs to 1e-6; `rheo-cli bundle`
+round-trip exactly; a test scene builds from the new bundle alone with no
+frames/textures; metric tests match old outputs to 1e-6; `rheo-cli bundle`
 reads/writes a legacy bundle; the player loads a test bundle and records 60 s;
 every frame is `rheo-dzog-render` output; no migrated crate imports
 `rheo`/`rheo-session`/Burn.
@@ -132,11 +136,14 @@ record.
 - **GA layer:** PGA3 primitives/motors/incidence, CGA3 spheres/circles/planes,
   Grassmann–Cayley invariants; conventional parameterization is the mandatory
   baseline.
-- **Evidence schema:** `ecrs/evidence/1` in `rheo-bundle`; poses, points,
-  depth, normals, primitives, covariance, provenance. No OWDP/actors. Add a
-  legacy-reader compatibility test.
-- **Procedural bridge:** `rheo-scene` consumes the evidence record and emits
-  sections; `rheo-generator` remains the family umbrella.
+- **Evidence schema:** `ecrs/procedural/1` in `rheo-bundle`; evidence payloads
+  (poses, points, depth, normals, primitives, appearance, motion), covariance,
+  provenance. No OWDP/actors/frames. Add a legacy-reader compatibility test.
+- **Procedural seed:** `relations` + `family` + `constraints` are the product;
+  evidence is for fitting/audit. `rheo-scene` builds a closely-inspired level
+  from the seed alone; `rheo-generator` remains the family umbrella.
+- **Fidelity contract:** must-match / free / unknown per relation; exact pixel
+  cloning is not a goal.
 - **One support, one clock, one provenance:** evidence/relations/scene share
   one Field–Region Complex and one provenance channel; the renderer owns the
   clock; no per-object timers.
@@ -152,12 +159,15 @@ primitives, stop and fix capture before relations.
 
 ## S2 — Relation grammar and model selection (weeks 4–5)
 
-- Factor graph for support, repetition, symmetry, aperture, containment.
+- Factor graph for support, repetition, symmetry, aperture, containment,
+  connectivity (rooms/portals/traversal).
 - Geometry/light dual: observed albedo, material form and illumination
   relations; no bitmap textures; light is a relation, not a display gain.
 - MDL prior and a fixed-family least-squares baseline.
 - Marginal/held-out likelihood for at least three wall families: parallel,
   angled and segmented. Include the segmentation as a hypothesis.
+- Bundle output: level-family grammar + parameter mean/covariance + fidelity
+  constraints; optional posterior samples. No exact level record.
 - Run on synthetic ground truth and film-run; report posteriors, not a winner.
 
 **Gate:** synthetic family recovery **>80%**; film-run posterior reported with
@@ -182,6 +192,8 @@ structure is not paying rent. Simplify.
 ## S4 — Dynamics and agency (weeks 9–12)
 
 - Track movers; fit phase-space/Hamiltonian or switching state-space models.
+- Bundle output: motion relations, period/agency hypotheses and confidence —
+  not exact per-frame actor records or masks.
 - Memory on one support: movers are modes on the same Field–Region Complex,
   driven by one clock; no per-object timers or per-object worlds.
 - Intervention/controllability tests: animating level asset vs agent.
@@ -245,9 +257,11 @@ infrastructure; it does not replace the inference.
   test, not a corpus result.
 - The corpus `Unknown`s are parked evidence gaps, not unfinished code paths.
   They do not gate S0–S4.
-- Migration keeps the bundle/metrics/ingest/player infrastructure and drops the
-  RRT/game ontology. No bitmap textures, actor atlases, imported models, sprite
-  cuts or per-game branches.
+- Migration keeps the bundle container/metrics/ingest/player infrastructure but
+  **redesigns the bundle contents** as a procedural seed: evidence → relations
+  → family posterior → fidelity constraints → scene. It is not a replay record.
+- No bitmap textures, actor atlases, imported models, sprite cuts or per-game
+  branches.
 - Synthetic scenes are the debugger, never the product.
 
 ## Completed (archived)

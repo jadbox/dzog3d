@@ -167,7 +167,7 @@ rheo-geometry         primitive fitting, BA residuals, motors, incidence,
 rheo-relations        relation grammar, factor graph, MDL, model selection
 rheo-inference        posterior, sampling/Laplace, calibration, active views
 rheo-scene            family/seed → procedural sections (split/bind)
-rheo-bundle           `.rheob`-style manifest container, sections, hash, zstd
+rheo-bundle           procedural seed container: evidence/relations/family/constraints; legacy reader
 rheo-metrics          RGB/edge IoU, frame parity, NLL, coverage, AUSE, ECE
 rheo-bench            synthetic ground truth + film-run annotations + harness
 dzog-play             existing Bevy player; absorbs RheoPlay menu/config/load/record
@@ -199,57 +199,144 @@ Small crates are for **compile isolation and test seams**, not for ceremony.
 Do not split a module until it has a stable API and a test. Target 8–12 crates,
 not 25.
 
-## 5. Bundle migration
+## 5. Bundle redesign: a procedural seed, not a recording
 
-The `.rheob` container is the strongest reusable asset. Migrate it nearly
-verbatim, then add an evidence schema.
+The `.rheob` container is the strongest reusable asset. Its **contents** are
+not. The old bundle was built to preserve enough of the source to replay it
+exactly: frames, level, scenario, actors, textures, atlases, display strips,
+HUD, RRT state. That is the Cartesian trap Hiley warns against: a container of
+observed atoms pretending to be a world. Exact copying is fruitless, does not
+generalise, and makes the bundle a second runtime.
 
-Keep:
+The new bundle is a compact, provenance-labelled **procedural seed**:
+
+> The bundle stores relations, a family posterior and fidelity constraints,
+> with compact evidence to support them. The generator builds a *closely
+> inspired* level from it. The bundle is not a replay record and does not carry
+> frames or textures.
+
+The test is simple: `rheo-scene` must build a level from the bundle alone, with
+no source video, no frame dump and no texture atlas. Evidence remains for
+fitting, audit and provenance; it is not the product.
+
+### 5.1 Keep the container
 
 - magic `RHEB`, version, 52-byte header, manifest offset/length/SHA-256;
-- manifest-first reading (`rheob manifest` never scans frames);
+- manifest-first reading (never scan frames to inspect);
 - opaque sections with `name`, `role`, `offset`, `length`, `stored_length`,
   `codec`, `sha256`;
-- zstd streaming decode (`ruzstd`) for the player, zstd encode behind a
-  producer feature;
-- decoded-section round-trip tests; compressed payload may differ by zstd implementation.
+- zstd streaming decode (`ruzstd`) and encode behind a producer feature;
+- content-addressed immutable bundles; a fit writes a new bundle.
 
-Change:
+The container is byte-stable only at the **decoded** level. zstd re-encoding may
+differ by implementation, so tests compare manifest fields and decoded section
+bytes.
 
-- section roles become science roles: `evidence`, `poses`, `points`, `depth`,
-  `primitives`, `relations`, `scene`, `fit`, `report`, `preview`.
-- add a **schema version** separate from the container version; a reader must
-  refuse an unknown schema, not guess.
-- add a **covariance** section for camera/primitive uncertainty; do not hide it
-  in JSON blobs.
-- remove game-only sections (`actors`, `combat`, `hud`, `shape`, `matte`,
-  `rrt`, `display_texture`, `appearance_atlas`, `pan_layers`, `layer_map`) from
-  the new writer; the old reader may keep them for legacy bundles.
-- keep the bundle **content-addressed** and immutable; a fit writes a new
-  bundle, never mutates evidence.
+### 5.2 Replace the contents
 
-Proposed v2 manifest:
+New schema: `ecrs/procedural/1`.
+
+| Section | Role | Contents | Consumer |
+| --- | --- | --- | --- |
+| `manifest` | header | source, gauge, schema, fidelity profile, section table | all |
+| `relations` | inferred | support, contact, repetition, symmetry, aperture, containment, connectivity; confidence + provenance | scene/inference |
+| `family` | inferred | level-family grammar, parameter mean/covariance, optional posterior samples | scene |
+| `constraints` | design | fidelity contract: must-match / free / unknown | scene/evaluation |
+| `evidence/poses` | evidence | fit/holdout cameras, 6×6 covariance, provenance | geometry/inference |
+| `evidence/primitives` | evidence | planes, lines, posts with support, residual, covariance | relations/scene |
+| `evidence/appearance` | evidence | observed albedo, material-form class, illumination direction/statistics; no bitmap | scene/renderer |
+| `evidence/motion` | evidence | track/period/agency hypotheses and confidence; no masks or per-frame actor records | dynamics |
+| `scene` | projection | one sampled procedural realization (optional preview still) | renderer/player |
+| `report` | gate | residuals, predictive NLL, coverage, calibration, runtime | review |
+| `provenance` | primary | one channel for observed/inferred/hypothesized/unknown | all |
+
+For an entire level, `family` is the **level grammar** (room/bay/portal/
+repetition/traversal) and `scene` is one sampled realization. The
+posterior may carry several samples; each is a lawful variant, not a frame
+copy.
+
+`evidence/dense` is optional and **external** by content hash under
+`/mnt/storage/opencode`; it is used for fitting/audit, never required to build
+the scene. A bundle should normally be kilobytes to a few megabytes, not a
+video or a texture archive.
+
+### 5.3 Old sections: convert, demote or drop
+
+| Old section | New home | Action |
+| --- | --- | --- |
+| `frames` | `evidence/poses` + `evidence/primitives` | decimate to evidence; never replay |
+| `level`, `scenario` | `relations` + `family` | infer the lawful pattern, not the exact layout |
+| `actors`, `combat`, `state` | `evidence/motion` + relations | tracks/agency hypotheses; no masks/timers |
+| `texture:*`, `appearance_atlas`, `display_*` | `evidence/appearance` | observed statistics; no bitmap |
+| `occupancy` | `relations` (support/contact) | relation, not exact grid |
+| `relation` | `relations` | typed relation graph |
+| `rrt`, `shape`, `matte`, `hud`, `cells`, `pan_layers`, `layer_map`, `cuts` | — | drop |
+
+The legacy reader may still read old sections for audit; the new writer never
+emits them.
+
+### 5.4 Fidelity contract
+
+“Closely inspired by” is made explicit per relation:
+
+```json
+{
+  "must_match": ["ground/support", "post repetition pitch ±0.2 m",
+                 "aperture width/height ±0.2 m", "scale/gauge", "room/portal connectivity"],
+  "free": ["exact clutter", "material wear", "bench count",
+           "post spacing within tolerance", "lighting variation"],
+  "unknown": ["hidden backs", "unobserved rooms", "occluded interiors"]
+}
+```
+
+Fidelity profiles are `inspired` (default: relations must match, style/clutter
+free) and `constrained` (more relations pinned). There is no `exact` profile:
+an exact replay needs a frame/level record, which is the Cartesian trap and is
+not a procedural seed.
+
+The generator samples lawful variants inside `free`; `must_match` is scored by
+relation F1 and held-out predictive likelihood, not pixel equality. `unknown`
+never becomes invented content without a label.
+
+### 5.5 Manifest
 
 ```json
 {
   "format": "rheob",
   "version": 2,
-  "schema": "ecrs/evidence/1",
+  "schema": "ecrs/procedural/1",
   "projection": "perspective",
   "viewport": [960, 540],
   "source": {"video": "sources/film-run.mp4", "start": 2.0, "duration": 16.0},
   "gauge": {"scale_m_per_unit": 0.8369, "camera_height_m": 1.6},
+  "fidelity": "inspired",
   "sections": [
-    {"name": "poses", "role": "evidence", "codec": "zstd", "...": "..."},
-    {"name": "points", "role": "evidence", "codec": "zstd", "...": "..."},
-    {"name": "depth", "role": "evidence", "codec": "zstd", "...": "..."},
-    {"name": "primitives", "role": "inferred", "codec": "none", "...": "..."},
-    {"name": "relations", "role": "inferred", "codec": "none", "...": "..."},
-    {"name": "scene", "role": "scene", "codec": "none", "...": "..."},
-    {"name": "report", "role": "gate", "codec": "none", "...": "..."}
+    {"name": "relations", "role": "inferred", "codec": "none"},
+    {"name": "family", "role": "inferred", "codec": "none"},
+    {"name": "constraints", "role": "design", "codec": "none"},
+    {"name": "evidence/poses", "role": "evidence", "codec": "zstd"},
+    {"name": "evidence/primitives", "role": "evidence", "codec": "zstd"},
+    {"name": "evidence/appearance", "role": "evidence", "codec": "none"},
+    {"name": "evidence/motion", "role": "evidence", "codec": "none"},
+    {"name": "scene", "role": "scene", "codec": "none"},
+    {"name": "report", "role": "gate", "codec": "none"},
+    {"name": "provenance", "role": "primary", "codec": "none"}
   ]
 }
 ```
+
+### 5.6 Gates
+
+- **Load:** `rheo-scene` builds a level from the bundle alone; no video, frames
+  or textures.
+- **Fidelity:** `must_match` relations pass; `free` varies lawfully; `unknown`
+  stays labelled.
+- **Size:** relations/family/constraints are compact; dense evidence is
+  external and content-addressed.
+- **Legacy:** the old bundle still reads for audit; the new writer never emits
+  game-record sections.
+- **No Cartesian clone:** no `frames`, `level`, `actors`, `texture:*`, `atlas`,
+  `rrt`, `shape` or `matte` in the new bundle.
 
 ## 6. Ingest and numerical BA migration
 
@@ -349,18 +436,25 @@ versions.
 
 ### M1 — Extract `rheo-bundle` + `rheo-metrics` (3–5 days)
 
-- Move `bundle.rs` and its tests; add schema version; round-trip every section.
+- Move the container (`bundle.rs`, header, manifest, section table, decoded
+  round-trip); add `ecrs/procedural/1` typed sections.
+- Legacy reader stays for audit; the new writer never emits game-record
+  sections (`frames`, `level`, `scenario`, `actors`, `texture:*`, `atlas`,
+  `rrt`, `shape`, `matte`, `hud`).
 - Move `frame_parity`, `frame_diff_regions`, SSIM/MAE, `MetricTag`, gate report.
 - **Gate:** legacy bundle reads; manifest + **decoded** sections round-trip
-  exactly; metric tests match the old outputs to 1e-6; no
-  `rheo`/`rheo-session` dependency.
+  exactly; a test scene builds from the bundle alone with no frames/textures;
+  metric tests match the old outputs to 1e-6; no `rheo`/`rheo-session`
+  dependency.
 
 ### M2 — Extract `rheo-ingest` + numerical BA (1–2 weeks)
 
 - Move COLMAP/SfM/MVS orchestration; remove OWDP/game record.
-- Add BA Hessian/covariance and evidence output.
-- **Gate:** `film-run` 2–10 s reproduces the SfM registration; covariance
-  coverage on synthetic within 5%; dense depth writes the evidence section.
+- Add BA Hessian/covariance and **evidence** output (poses, primitives,
+  appearance, motion hypotheses).
+- **Gate:** `sources/film-run.mp4` 2–10 s reproduces the SfM registration;
+  covariance coverage on synthetic within 5%; dense depth writes evidence, not
+  a replay record.
 
 ### M3 — Extract `rheo-geometry` + `rheo-relations` (2 weeks)
 
@@ -421,6 +515,10 @@ ontology. The `.rheob` container, COLMAP ingest, frame/edge/SSIM metrics, and
 Bevy menu are reusable and well tested. The RRT, actor/shape/matte/HUD programs,
 game sessions, atlases, and the Burn/ONNX stack are the failed part and stay
 behind.
+
+The bundle is a procedural seed, not a replay: evidence → relations → family
+posterior → fidelity constraints → scene. The old frame/level/actor/atlas
+sections are not carried forward.
 
 The target is a small set of crates with one direction of dependency:
 algebra → evidence → geometry/ingest → relations → inference → scene/render;

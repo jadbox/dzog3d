@@ -1064,7 +1064,10 @@ invariant in form (NLL, coverage, AUSE, ECE), not magnitude gains. Movers are
 modes on the one support with one clock, never per-object timers. All pixels
 come from `rheo-dzog-render`; the Bevy player is window/input/menu/video only.
 The one-support, one-clock, provenance and light audits are tracked in
-`tasks.md` S1–S5.
+`tasks.md` S1–S5. The bundle is a compact **procedural seed** — evidence,
+relations, family posterior, fidelity constraints — not a replay record. It
+must build a closely-inspired level without frames, level/scenario records or
+textures; dense evidence is external and content-addressed.
 
 **Falsifiers.** If Clifford algebra does not improve conditioning/accuracy at
 equal compute, keep it only where it simplifies the code. If the automatic

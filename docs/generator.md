@@ -129,9 +129,14 @@ with support and uncertainty, not a colour band.
   invariants. Sparse LM remains the solver; a conventional parameterization is
   the mandatory baseline. If GA does not improve conditioning/accuracy at equal
   compute, keep it only where it simplifies the code.
-- **No game record:** do not emit OWDP/actor atlases. Emit `ecrs/evidence/1`
-  sections (poses, points, depth, normals, primitives, covariance, provenance)
-  into `rheo-bundle`.
+- **No game record:** do not emit OWDP, frames, level/scenario, actors or
+  atlases. Emit an `ecrs/procedural/1` **procedural seed**: evidence sections
+  (poses, primitives, appearance, motion), `relations`, `family`,
+  `constraints`, optional `scene`, `report`, `provenance`.
+- **Bundle is not a replay:** the generator must build a closely-inspired
+  level from the seed alone — no source video, no frame dump, no texture. The
+  fidelity contract says which relations must match, which are free, and which
+  are `Unknown`.
 
 **The generator's job after BA.** `rheo-scene` consumes the evidence record and
 emits sections; `rheo-relations` proposes support/repetition/aperture/symmetry;
@@ -149,11 +154,12 @@ relations     synthetic family recovery > 80%; flat posterior -> Unknown
 prediction    held-out NLL beats fixed-family baseline; ECE < 0.05
 ```
 
-**Migration.** The `implicatemodel` audit found reusable bundle, ingest,
+**Migration.** The `implicatemodel` audit found reusable container, ingest,
 metrics and player infrastructure. `migration.md` specifies the extraction:
-keep `.rheob`, COLMAP orchestration, frame/edge/SSIM metrics and the Bevy menu;
-drop the RRT/game ontology, actor/shape/matte/HUD, atlases and the second
-runtime.
+keep the `.rheob` container mechanics, redesign its contents as the procedural
+seed, keep COLMAP orchestration, frame/edge/SSIM metrics and the Bevy menu;
+drop the replay sections (frames/level/actors/atlases) and the RRT/game
+ontology.
 
 ## 1e. Motto conformance and renderer boundary
 
@@ -351,7 +357,7 @@ rheo-geometry         primitive fitting, motors, incidence, Grassmann-Cayley
 rheo-relations        relation grammar, factor graph, MDL, model selection
 rheo-inference        posterior, calibration, active views
 rheo-scene            family/seed -> procedural sections (split/bind)
-rheo-bundle           `.rheob` manifest container, sections, hash, zstd
+rheo-bundle           procedural seed container: evidence/relations/family/constraints; legacy reader
 rheo-metrics          RGB/edge IoU, SSIM, NLL, coverage, AUSE, ECE
 rheo-bench            synthetic ground truth + film-run annotations + harness
 dzog-play             existing Bevy player; absorbs RheoPlay menu/config/load/record
@@ -400,7 +406,9 @@ Scientific acceptance (current program):
 - Held-out predictive NLL beats the fixed-family pilot; ECE < 0.05.
 - The scene is ordinary Dzog: sections, materials, sources; no second renderer,
   no bitmap, no per-game branch.
-- The evidence record and fit metadata are written to `out/` with an MP4
+- A scene builds from the bundle alone; no frames, level record or texture is
+  required.
+- The evidence record/fit metadata are written to `out/` with an MP4
   checkpoint.
 
 Pilot acceptance (frozen, for comparison):
