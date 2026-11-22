@@ -851,6 +851,41 @@ impl Projectile {
     }
 }
 
+/// Weapon relation: a short hand-to-tip capsule that extends during an attack,
+/// plus a muzzle flash at full extension. Driven by the combat phase, not a
+/// per-object timer.
+pub fn weapon_capsules_for(actor: &SessionActor, phase: f32) -> Vec<Capsule> {
+    let phase = phase.clamp(0.0, 1.0);
+    let forward = [actor.yaw.sin(), 0.0, actor.yaw.cos()];
+    let right = [forward[2], 0.0, -forward[0]];
+    let hand = [
+        actor.position[0] + right[0] * 0.5 + forward[0] * 0.15,
+        actor.position[1] + 1.15,
+        actor.position[2] + right[2] * 0.5 + forward[2] * 0.15,
+    ];
+    let reach = 0.35 + 0.35 * phase;
+    let tip = [
+        hand[0] + forward[0] * reach,
+        hand[1] + 0.05 * phase,
+        hand[2] + forward[2] * reach,
+    ];
+    let mut capsules = vec![Capsule::new(hand, tip, 0.05, [0.25, 0.25, 0.28], 0.0)];
+    if phase > 0.0 {
+        capsules.push(Capsule::new(
+            tip,
+            [
+                tip[0] + forward[0] * 0.08,
+                tip[1],
+                tip[2] + forward[2] * 0.08,
+            ],
+            0.06 + 0.08 * phase,
+            [1.0, 0.8, 0.2],
+            3.0 * phase,
+        ));
+    }
+    capsules
+}
+
 /// Hostile relation: an enemy capsule with health; contact damages the actor,
 /// an explicit attack reduces enemy health.
 #[derive(Clone, Debug)]
@@ -863,6 +898,7 @@ pub struct Combat {
     pub damage_cooldown: u32,
     pub projectiles: Vec<Projectile>,
     pub projectile: bool,
+    pub animation: f32,
 }
 
 impl Combat {
@@ -880,6 +916,7 @@ impl Combat {
             damage_cooldown: 0,
             projectiles: Vec::new(),
             projectile: false,
+            animation: 0.0,
         }
     }
 
@@ -921,6 +958,7 @@ impl Combat {
         }
         self.enemy_health -= 1;
         self.attack_cooldown = 12;
+        self.animation = 1.0;
         true
     }
 
@@ -938,6 +976,7 @@ impl Combat {
             [forward[0] * 8.0, 0.0, forward[2] * 8.0],
         ));
         self.attack_cooldown = 15;
+        self.animation = 1.0;
         true
     }
 
@@ -954,6 +993,10 @@ impl Combat {
                 )
             })
             .collect()
+    }
+
+    pub fn weapon_capsules(&self, actor: &SessionActor) -> Vec<Capsule> {
+        weapon_capsules_for(actor, self.animation)
     }
 
     /// One clock: projectiles, enemy contact, then cooldowns.
@@ -979,6 +1022,7 @@ impl Combat {
             }
             true
         });
+        self.animation = (self.animation - dt / 0.18).max(0.0);
         if self.attack_cooldown > 0 {
             self.attack_cooldown -= 1;
         }
@@ -1202,12 +1246,13 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
                         .filter(|interactable| interactable.visible())
                         .map(Interactable::capsule),
                 );
-                if let Some(combat) = combat.as_ref() {
-                    if let Some(enemy) = combat.enemy_capsule() {
-                        dynamic.push(enemy);
-                    }
-                    dynamic.extend(combat.projectile_capsules());
+            }
+            if let Some(combat) = combat.as_ref() {
+                if let Some(enemy) = combat.enemy_capsule() {
+                    dynamic.push(enemy);
                 }
+                dynamic.extend(combat.projectile_capsules());
+                dynamic.extend(combat.weapon_capsules(actor));
             }
             complex.set_dynamic(&mut level_frame, &dynamic);
         }
@@ -1534,6 +1579,31 @@ mod tests {
         assert_eq!(scene.panels.len(), 1);
         assert_eq!(scene.lights.len(), 1);
         assert!(parse_scene(b"{}").is_err());
+    }
+}
+
+#[cfg(test)]
+mod weapon_tests {
+    use super::*;
+
+    #[test]
+    fn weapon_extends_and_flashes_with_the_attack_phase() {
+        let actor = SessionActor {
+            position: [0.0, 0.0, 0.0],
+            yaw: std::f32::consts::PI,
+            radius: 0.3,
+            distance: 0.0,
+        };
+        let rest = weapon_capsules_for(&actor, 0.0);
+        let strike = weapon_capsules_for(&actor, 1.0);
+        assert_eq!(rest.len(), 1);
+        assert_eq!(strike.len(), 2);
+        let reach = |capsules: &[Capsule]| {
+            let capsule = &capsules[0];
+            ((capsule.b[0] - capsule.a[0]).powi(2) + (capsule.b[2] - capsule.a[2]).powi(2)).sqrt()
+        };
+        assert!(reach(&strike) > reach(&rest) + 0.3, "{rest:?} {strike:?}");
+        assert!(strike[1].radius > rest[0].radius);
     }
 }
 

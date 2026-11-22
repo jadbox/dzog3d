@@ -517,7 +517,8 @@ versions.
   blocks passage until opened; the bot reaches 5/5 (`out/306_rheoplay_door.mp4`).
   Combat adds enemy/actor health and X attack (`out/307_rheoplay_combat.mp4`);
   G fires a straight projectile with room-bound despawn
-  (`out/309_rheoplay_projectile.mp4`). A tabular Q-learning target selector
+  (`out/309_rheoplay_projectile.mp4`); the weapon extends and flashes on the
+  combat phase (`out/310_rheoplay_attack_anim.mp4`). A tabular Q-learning target selector
   over the same relations finishes 5/5 with enemy 0 in 241 steps, HP 2/3
   (`out/308_rheoplay_learned.mp4`); animation/continuous control remain. S5 fit-residual interval fails 0.000/0.150;
   a conformal hierarchical interval (leave-one-out) passes the original holdout

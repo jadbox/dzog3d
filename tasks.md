@@ -179,14 +179,21 @@ Source snapshot: `implicatemodel` `b2a8a652`. Proposal:
     `out/306_rheoplay_door.mp4`. Closed/open collision is unit-tested.
   - **Combat/damage — done.** Enemy capsule with health 3, actor health 3,
     explicit `X` attack in range, contact damage on one clock. Bot closes and
-    attacks; session defeats the enemy with actor HP 2/3 in 120 frames,
-    AV1/AAC `out/307_rheoplay_combat.mp4`. No attack animation.
+    attacks; session defeats the enemy with actor HP 2/3 in 180 frames,
+    AV1/AAC `out/307_rheoplay_combat.mp4`.
   - **Projectile — done.** `G` fires a straight bolt on the one clock:
     2 s life, 0.35 m hit radius, room-bound despawn, 1 damage. The bot holds
     4.5 m and fires; 3 hits defeat the enemy. Window binds `G`; headless
     `--projectile`. Session: HP 3/3, enemy 0/3, 180 frames AV1/AAC
     `out/309_rheoplay_projectile.mp4`. Motion/hit unit-tested. Attack
     animation and continuous control remain.
+  - **Attack animation — done.** A weapon capsule extends from the actor's
+    hand and a muzzle flash appears for 0.18 s, driven by the combat phase
+    (one clock, not a per-object timer). Projectile session: HP 3/3, enemy
+    0/3, 180 frames `out/309_rheoplay_projectile.mp4`; melee swing: HP 2/3,
+    enemy 0/3, 180 frames `out/310_rheoplay_attack_anim.mp4`. Weapon
+    extension/flash unit-tested; combat dynamic objects now render outside
+    the interaction set.
   - **Learned policy — done.** Tabular Q-learning over the five relation
     targets plus the enemy; state is actor HP, enemy alive, door open and
     completed count; completed targets are masked. 2,000 simulated episodes,

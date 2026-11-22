@@ -1143,7 +1143,10 @@ generator as a **probabilistic inverse projection**:
   under one clock. A pickup adds inventory, a door blocks passage until opened,
   and combat adds enemy/actor health. A straight projectile fires on the same
   clock (2 s life, 0.35 m hit radius, room-bound despawn); the bot holds range
-  and three hits defeat the enemy (`out/309_rheoplay_projectile.mp4`). A
+  and three hits defeat the enemy (`out/309_rheoplay_projectile.mp4`). A weapon
+  capsule extends from the hand and a muzzle flash appears for 0.18 s, driven
+  by the combat phase rather than a per-object timer; the melee swing is
+  `out/310_rheoplay_attack_anim.mp4`. A
   tabular Q-learning policy over the same relations plus the enemy completes a
   greedy episode in 241 steps (HP 2/3, 5/5, enemy 0) after 2,000 simulated
   episodes; exploration-inclusive training win is 0.79 and a uniform-random

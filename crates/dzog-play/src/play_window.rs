@@ -621,6 +621,7 @@ impl WindowState {
                     dynamic.push(enemy);
                 }
                 dynamic.extend(combat.projectile_capsules());
+                dynamic.extend(combat.weapon_capsules(actor));
             }
             self.complex.set_dynamic(&mut level_frame, &dynamic);
         }
