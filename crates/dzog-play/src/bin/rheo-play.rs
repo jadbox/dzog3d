@@ -89,6 +89,11 @@ fn parse(args: &[String]) -> Result<PlayOptions, String> {
                 index += 2;
                 continue;
             }
+            ("--weapon", Some(value)) => {
+                options.weapon = value.parse().unwrap_or(0);
+                index += 2;
+                continue;
+            }
             ("--learned", _) => {
                 options.session = true;
                 options.learned = true;

@@ -42,6 +42,7 @@ pub struct PlayOptions {
     pub analog: bool,
     pub first_person: bool,
     pub mission: bool,
+    pub weapon: usize,
     pub palette: Option<PathBuf>,
 }
 
@@ -66,6 +67,7 @@ impl Default for PlayOptions {
             analog: false,
             first_person: false,
             mission: false,
+            weapon: 0,
             palette: None,
         }
     }
@@ -1494,21 +1496,70 @@ pub fn enemy_body(
     body
 }
 
+/// One weapon family record: viewmodel proportions, fire cadence and shot
+/// relation. The renderer and combat read data, never a per-weapon branch.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WeaponSpec {
+    pub label: &'static str,
+    pub receiver: f32,
+    pub barrel: f32,
+    pub muzzle: f32,
+    pub body: [f32; 3],
+    pub accent: [f32; 3],
+    pub cooldown: u32,
+    pub damage: i32,
+    pub speed: f32,
+    pub pellets: usize,
+    pub spread: f32,
+}
+
+pub const WEAPONS: [WeaponSpec; 2] = [
+    WeaponSpec {
+        label: "PULSE",
+        receiver: 0.22,
+        barrel: 0.35,
+        muzzle: 0.040,
+        body: [0.18, 0.19, 0.21],
+        accent: [0.10, 0.85, 0.40],
+        cooldown: 15,
+        damage: 1,
+        speed: 8.0,
+        pellets: 1,
+        spread: 0.0,
+    },
+    WeaponSpec {
+        label: "SCATTER",
+        receiver: 0.18,
+        barrel: 0.24,
+        muzzle: 0.080,
+        body: [0.30, 0.22, 0.14],
+        accent: [1.0, 0.45, 0.10],
+        cooldown: 36,
+        damage: 1,
+        speed: 7.0,
+        pellets: 3,
+        spread: 0.060,
+    },
+];
+
 /// Weapon relation: a short hand-to-tip capsule that extends during an attack,
 /// plus a muzzle flash at full extension. Driven by the combat phase, not a
 /// per-object timer.
-pub fn weapon_capsules_for(actor: &SessionActor, phase: f32) -> Vec<Capsule> {
-    weapon_capsules_at(actor, phase, 0.15, 0.5, 1.15)
+pub fn weapon_capsules_for(actor: &SessionActor, phase: f32, weapon: usize) -> Vec<Capsule> {
+    let spec = WEAPONS[weapon.min(WEAPONS.len() - 1)];
+    weapon_capsules_at(actor, phase, spec, 0.15, 0.5, 1.15)
 }
 
 /// First-person viewmodel: the same weapon relation, closer to the eye.
-pub fn viewmodel_capsules_for(actor: &SessionActor, phase: f32) -> Vec<Capsule> {
-    weapon_capsules_at(actor, phase, 0.8, 0.25, 1.2)
+pub fn viewmodel_capsules_for(actor: &SessionActor, phase: f32, weapon: usize) -> Vec<Capsule> {
+    let spec = WEAPONS[weapon.min(WEAPONS.len() - 1)];
+    weapon_capsules_at(actor, phase, spec, 0.8, 0.25, 1.2)
 }
 
 fn weapon_capsules_at(
     actor: &SessionActor,
     phase: f32,
+    spec: WeaponSpec,
     forward_offset: f32,
     side_offset: f32,
     height: f32,
@@ -1522,24 +1573,24 @@ fn weapon_capsules_at(
         actor.position[2] + right[2] * side_offset + forward[2] * forward_offset,
     ];
     let receiver_end = [
-        hand[0] + forward[0] * 0.22,
+        hand[0] + forward[0] * spec.receiver,
         hand[1],
-        hand[2] + forward[2] * 0.22,
+        hand[2] + forward[2] * spec.receiver,
     ];
-    let reach = 0.18 + 0.35 * phase;
+    let reach = spec.barrel * (0.55 + 0.45 * phase);
     let tip = [
         receiver_end[0] + forward[0] * reach,
         receiver_end[1] + 0.05 * phase,
         receiver_end[2] + forward[2] * reach,
     ];
     let mut capsules = vec![
-        Capsule::new(receiver_end, tip, 0.035, [0.18, 0.19, 0.21], 0.0),
-        Capsule::new(hand, receiver_end, 0.075, [0.22, 0.20, 0.18], 0.0),
+        Capsule::new(receiver_end, tip, spec.muzzle * 0.85, spec.body, 0.0),
+        Capsule::new(hand, receiver_end, 0.075, spec.body, 0.0),
         Capsule::new(
             [hand[0], hand[1] + 0.09, hand[2]],
             [receiver_end[0], receiver_end[1] + 0.09, receiver_end[2]],
             0.022,
-            [0.10, 0.85, 0.40],
+            spec.accent,
             0.6,
         ),
     ];
@@ -1551,8 +1602,8 @@ fn weapon_capsules_at(
                 tip[1],
                 tip[2] + forward[2] * 0.08,
             ],
-            0.06 + 0.08 * phase,
-            [1.0, 0.8, 0.2],
+            spec.muzzle + 0.08 * phase,
+            spec.accent,
             3.0 * phase,
         ));
     }
@@ -1572,6 +1623,7 @@ pub struct Combat {
     pub enemy_animation: f32,
     /// Remaining collapse time after a lethal hit; 0 is a settled corpse.
     pub enemy_death: f32,
+    pub weapon: usize,
     pub attack_cooldown: u32,
     pub damage_cooldown: u32,
     pub enemy_fire_cooldown: u32,
@@ -1595,6 +1647,7 @@ impl Combat {
             enemy_distance: 0.0,
             enemy_animation: 0.0,
             enemy_death: 0.0,
+            weapon: 0,
             attack_cooldown: 0,
             damage_cooldown: 0,
             enemy_fire_cooldown: 0,
@@ -1646,20 +1699,39 @@ impl Combat {
         true
     }
 
+    pub fn weapon(&self) -> WeaponSpec {
+        WEAPONS[self.weapon.min(WEAPONS.len() - 1)]
+    }
+
+    pub fn select_weapon(&mut self, weapon: usize) {
+        self.weapon = weapon.min(WEAPONS.len() - 1);
+    }
+
+    pub fn cycle_weapon(&mut self) {
+        self.weapon = (self.weapon + 1) % WEAPONS.len();
+    }
+
     pub fn fire(&mut self, actor: &SessionActor) -> bool {
         if self.enemy_health <= 0 || self.attack_cooldown > 0 {
             return false;
         }
-        let forward = [actor.yaw.sin(), 0.0, actor.yaw.cos()];
-        self.projectiles.push(Projectile::new(
-            [
-                actor.position[0] + forward[0] * 0.6,
-                actor.position[1] + 1.0,
-                actor.position[2] + forward[2] * 0.6,
-            ],
-            [forward[0] * 8.0, 0.0, forward[2] * 8.0],
-        ));
-        self.attack_cooldown = 15;
+        let spec = self.weapon();
+        for pellet in 0..spec.pellets {
+            let centered = pellet as f32 - (spec.pellets as f32 - 1.0) * 0.5;
+            let angle = actor.yaw + centered * spec.spread;
+            let forward = [angle.sin(), 0.0, angle.cos()];
+            let mut bolt = Projectile::new(
+                [
+                    actor.position[0] + forward[0] * 0.6,
+                    actor.position[1] + 1.0,
+                    actor.position[2] + forward[2] * 0.6,
+                ],
+                [forward[0] * spec.speed, 0.0, forward[2] * spec.speed],
+            );
+            bolt.damage = spec.damage;
+            self.projectiles.push(bolt);
+        }
+        self.attack_cooldown = spec.cooldown;
         self.animation = 1.0;
         true
     }
@@ -1684,11 +1756,11 @@ impl Combat {
     }
 
     pub fn weapon_capsules(&self, actor: &SessionActor) -> Vec<Capsule> {
-        weapon_capsules_for(actor, self.animation)
+        weapon_capsules_for(actor, self.animation, self.weapon)
     }
 
     pub fn viewmodel_capsules(&self, actor: &SessionActor) -> Vec<Capsule> {
-        viewmodel_capsules_for(actor, self.animation)
+        viewmodel_capsules_for(actor, self.animation, self.weapon)
     }
 
     /// Hostile agent relation: close on the actor at a fixed speed, then
@@ -1913,6 +1985,9 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
             }
         })
     };
+    if let Some(combat) = combat.as_mut() {
+        combat.select_weapon(options.weapon);
+    }
     let mut mission = options.mission.then(MissionBot::new);
     let learned = options.learned.then(|| {
         let spawned = Interactable::spawn_all(authored);
@@ -2110,7 +2185,7 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
         }
         if let Some(combat) = combat.as_ref() {
             lines.push(format!(
-                "HP {}/3   ENEMY {}/{}   BOLTS {}  INCOMING {}",
+                "HP {}/3   ENEMY {}/{}   BOLTS {}  INCOMING {}   WEAPON {}",
                 combat.actor_health,
                 combat.enemy_health,
                 combat.enemy_max,
@@ -2123,7 +2198,8 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
                     .projectiles
                     .iter()
                     .filter(|bolt| bolt.hostile)
-                    .count()
+                    .count(),
+                combat.weapon().label
             ));
         }
         if learned_actor.is_none()
@@ -2606,16 +2682,35 @@ mod weapon_tests {
             distance: 0.0,
             speed: 0.0,
         };
-        let rest = weapon_capsules_for(&actor, 0.0);
-        let strike = weapon_capsules_for(&actor, 1.0);
+        let rest = weapon_capsules_for(&actor, 0.0, 0);
+        let strike = weapon_capsules_for(&actor, 1.0, 0);
         assert_eq!(rest.len(), 3);
         assert_eq!(strike.len(), 4);
         let reach = |capsules: &[Capsule]| {
             let capsule = &capsules[0];
             ((capsule.b[0] - capsule.a[0]).powi(2) + (capsule.b[2] - capsule.a[2]).powi(2)).sqrt()
         };
-        assert!(reach(&strike) > reach(&rest) + 0.3, "{rest:?} {strike:?}");
+        assert!(reach(&strike) > reach(&rest) + 0.1, "{rest:?} {strike:?}");
         assert!(strike[1].radius > rest[0].radius);
+    }
+
+    #[test]
+    fn weapon_family_changes_barrel_and_cadence() {
+        let pulse = WEAPONS[0];
+        let scatter = WEAPONS[1];
+        assert!(scatter.cooldown > pulse.cooldown);
+        assert!(scatter.pellets > pulse.pellets);
+        assert!(scatter.muzzle > pulse.muzzle);
+        let actor = SessionActor {
+            position: [0.0, 0.0, 0.0],
+            yaw: 0.0,
+            radius: 0.3,
+            distance: 0.0,
+            speed: 0.0,
+        };
+        let pulse_view = viewmodel_capsules_for(&actor, 1.0, 0);
+        let scatter_view = viewmodel_capsules_for(&actor, 1.0, 1);
+        assert!(scatter_view[3].radius > pulse_view[3].radius);
     }
 }
 

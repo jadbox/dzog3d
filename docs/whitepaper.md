@@ -1235,7 +1235,11 @@ generator as a **probabilistic inverse projection**:
   57.35–111.52 (mean 93.55). A lethal hit runs a 0.9 s collapse on the same
   clock: the body relation rotates about the feet, falls away from the
   attacker, dims the eyes and remains as a corpse
-  (`out/323_rheoplay_doom_death.mp4`). Held-out replay gives SSIM 0.2163 / edge
+  (`out/323_rheoplay_doom_death.mp4`). A weapon is one `WeaponSpec` record:
+  PULSE is a 15-frame single bolt; SCATTER is a 36-frame three-pellet spread
+  with its own barrel, muzzle and accent. Selection is data (`1`/`2`,
+  `--weapon`), not a per-weapon render branch
+  (`out/324_rheoplay_doom_scatter.mp4`). Held-out replay gives SSIM 0.2163 / edge
   0.135 / RGB MAE 65.95; albedo fitting gives 0.165/0.191. The source camera
   looks away from the observed plane family and no texture/relation ground
   truth exists, so P4.7 is data-limited, accepted by the user on 2026-11-22. P4.6b is the

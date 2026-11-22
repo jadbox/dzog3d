@@ -38,7 +38,7 @@ S5  point 5/8/12                             PASS (7.98% / 2.54%);
 M4  player shell and feature set              complete
 M5  failed-stack retirement                   complete; umbrella archived
 P4  Doom second family                        complete; data limits accepted
-    P4.0/P4.1/P4.4/P4.6/P4.6b/P4.6c/P4.6d/P4.6e/P4.6f/P4.6g/P4.6h/P4.6i PASS; P4.2 aperture PASS,
+    P4.0/P4.1/P4.4/P4.6/P4.6b/P4.6c/P4.6d/P4.6e/P4.6f/P4.6g/P4.6h/P4.6i/P4.6j PASS; P4.2 aperture PASS,
     containment/S3 data-limited; P4.3 mover PASS,
     agency data-limited; P4.5 dense ablation PASS,
     relation F1 data-limited; P4.7 visual F1 data-limited
@@ -348,6 +348,14 @@ Doom-like**, not a pixel/sprite clone.
   attacker, dims the emissive eyes and remains as a corpse. Unit tests cover
   the collapsed silhouette and eye fade. Clip `out/323_rheoplay_doom_death.mp4`
   shows the kill, collapse and corpse. Full workspace: **674 passed, 0 failed**.
+- **P4.6j Weapon family — done.** `WeaponSpec` is one data record for
+  viewmodel proportions, colour, cadence, damage, speed, pellet count and
+  spread. PULSE fires one bolt every 15 frames; SCATTER fires three spread
+  bolts every 36 frames with a shorter, wider barrel and orange accent.
+  Select with `1`/`2` in the window or `--weapon 1` headless; HUD names the
+  active weapon. Scatter clip: **520 frames, luma 54.0–128.25, mean 85.0,
+  HP 1/3, enemy 0/3**, `BOLTS 3`, `out/324_rheoplay_doom_scatter.mp4`.
+  Cadence/barrel unit test; full workspace **675 passed, 0 failed**.
 - **P4.7 Visual/relation acceptance — data-limited.** A held-out SfM camera
   (`00059`) replayed against the wall-aligned completion gives **SSIM 0.2163,
   edge IoU 0.135, RGB MAE 65.95** on 480×202, versus 0.203/0.146/63.6 for the

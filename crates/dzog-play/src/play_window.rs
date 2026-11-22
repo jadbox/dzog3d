@@ -177,6 +177,16 @@ impl ApplicationHandler for App {
                             combat.attack(actor);
                         }
                     }
+                    PhysicalKey::Code(KeyCode::Digit1) if pressed => {
+                        if let Some(combat) = state.combat.as_mut() {
+                            combat.select_weapon(0);
+                        }
+                    }
+                    PhysicalKey::Code(KeyCode::Digit2) if pressed => {
+                        if let Some(combat) = state.combat.as_mut() {
+                            combat.select_weapon(1);
+                        }
+                    }
                     PhysicalKey::Code(KeyCode::KeyG) if pressed => {
                         if let (Some(combat), Some(actor)) =
                             (state.combat.as_mut(), state.actor.as_ref())
@@ -737,8 +747,11 @@ impl WindowState {
         }
         if let Some(combat) = self.combat.as_ref() {
             lines.push(format!(
-                "HP {}/3   ENEMY {}/{}   X ATTACK",
-                combat.actor_health, combat.enemy_health, combat.enemy_max
+                "HP {}/3   ENEMY {}/{}   X ATTACK   G FIRE   {}",
+                combat.actor_health,
+                combat.enemy_health,
+                combat.enemy_max,
+                combat.weapon().label
             ));
         }
         if let Some(_) = self.gamepad.as_ref() {

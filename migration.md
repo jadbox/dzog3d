@@ -522,7 +522,9 @@ versions.
   `out/322_rheoplay_doom_sectors.mp4`), the HUD is composited after
   quantisation, and panels carry analytic corrugated/concrete forms. A red
   sector light and a monster death collapse produce
-  `out/323_rheoplay_doom_death.mp4` (luma 53.79–128.27, mean 85.05).
+  `out/323_rheoplay_doom_death.mp4` (luma 53.79–128.27, mean 85.05). Weapons
+  are `WeaponSpec` data: PULSE and a three-pellet SCATTER with distinct
+  viewmodel and cadence (`out/324_rheoplay_doom_scatter.mp4`).
   Held-out replay SSIM 0.2163 / edge 0.135 / RGB MAE 65.95; albedo fitting
   0.165/0.191. Doom visual/relation F1 is data-limited and accepted by the user (2026-11-22);
   the source camera looks away from the plane family and no texture/sprite/
