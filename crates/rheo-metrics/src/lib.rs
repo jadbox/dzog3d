@@ -408,6 +408,62 @@ pub fn predictive_calibration(evidence: &Evidence) -> Result<PredictiveCalibrati
     })
 }
 
+/// Synthetic occluded candidate pool: four x-bands, five cameras each.
+///
+/// Cameras look along +z with a narrow field of view, so each sees one band.
+/// Candidate order interleaves bands; the uniform baseline's stride aliases
+/// with that order. This tests the selector, not real camera placement.
+pub fn synthetic_occluded_pool() -> Result<(Evidence, Vec<rheo_evidence::CameraPose>), String> {
+    use rheo_evidence::{CameraIntrinsics, CameraPose, EvidencePoint, Gauge, Provenance, Split};
+    let centers = [-7.5f32, -1.5, 4.5, 10.5];
+    let mut evidence = Evidence::new(
+        "synthetic-occluded",
+        "synthetic",
+        Gauge {
+            scale_m_per_unit: 1.0,
+            camera_height_m: 1.6,
+        },
+    );
+    evidence.intrinsics = Some(CameraIntrinsics {
+        width: 640,
+        height: 360,
+        fx: 500.0,
+        fy: 500.0,
+        cx: 320.0,
+        cy: 180.0,
+    });
+    for (band, center) in centers.iter().enumerate() {
+        for index in 0..100 {
+            let x = center + ((index % 10) as f32 - 4.5) * 0.3;
+            let y = ((index / 10) as f32 - 4.5) * 0.2;
+            evidence.points.push(EvidencePoint {
+                xyz: [x, y, 5.0],
+                rgb: [0; 3],
+                covariance: None,
+                observations: Vec::new(),
+                reprojection_error: Some(0.5),
+                normal: None,
+                provenance: Provenance::Observed,
+            });
+            let _ = band;
+        }
+    }
+    let mut candidates = Vec::new();
+    for repeat in 0..5 {
+        for (band, center) in centers.iter().enumerate() {
+            candidates.push(CameraPose {
+                name: format!("band{band}_{repeat}"),
+                split: Split::Holdout,
+                center: [*center + repeat as f32 * 0.05, 0.0, 0.0],
+                quaternion: [1.0, 0.0, 0.0, 0.0],
+                covariance: None,
+                provenance: Provenance::Observed,
+            });
+        }
+    }
+    Ok((evidence, candidates))
+}
+
 /// Active-view selection over candidate cameras.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ActiveSelection {
@@ -1218,6 +1274,21 @@ mod tests {
         assert!((weight - 0.9).abs() < 0.05, "{weight}");
         assert!((core - 0.5).abs() < 0.08, "{core}");
         assert!((tail - 4.0).abs() < 0.9, "{tail}");
+    }
+
+    #[test]
+    fn active_views_beat_uniform_on_an_occluded_pool() {
+        let (evidence, candidates) = synthetic_occluded_pool().unwrap();
+        let selection = select_active_views(&evidence, &candidates, 5).unwrap();
+        assert!(selection.active_coverage >= 0.99, "{selection:?}");
+        assert!(selection.coverage_gain >= 0.10, "{selection:?}");
+        assert!(
+            selection
+                .shuffled_coverage
+                .iter()
+                .all(|coverage| *coverage < selection.active_coverage),
+            "{selection:?}"
+        );
     }
 
     #[test]

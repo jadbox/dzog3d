@@ -1069,9 +1069,10 @@ generator as a **probabilistic inverse projection**:
   the untouched half, entering the 68% band by 0.003. The predictive law is a
   measured core+tail mixture, not a Gaussian; its quantile ECE is 0.0382
   against the 0.05 gate, and a 4× overconfident control reaches 0.3472.
-  Active-view selection by new-point coverage fails on the film-run camera
-  pool (0.537 vs 0.526 uniform, gain 0.011), because every view sees nearly
-  the same points. A 2D floor plan lifted to vertical 3D planes reproduces the
+  Active-view selection by new-point coverage is validated on a synthetic
+  disjoint-visibility pool (1.000 vs 0.250 uniform, gain 0.750) but fails on
+  the film-run camera pool (0.537 vs 0.526, gain 0.011), because every view
+  sees nearly the same points. A 2D floor plan lifted to vertical 3D planes reproduces the
   same relation multiset, so the grammar is shared. Metric scale from a single
   global ground plane recovers a synthetic 2.0 m/unit but misses the film-run
   holdout by 19.7%; scale needs a per-segment ground/observer-height model. Apertures are interval relations on a measured

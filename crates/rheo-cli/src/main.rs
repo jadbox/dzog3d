@@ -369,6 +369,7 @@ fn evaluate_active_views(args: &[String]) -> Result<(), String> {
     let mut path = None;
     let mut count = 5usize;
     let mut out = None;
+    let mut synthetic = false;
     let mut index = 0;
     while index < args.len() {
         match (args[index].as_str(), args.get(index + 1).cloned()) {
@@ -377,20 +378,30 @@ fn evaluate_active_views(args: &[String]) -> Result<(), String> {
                 count = value.parse().map_err(|_| "--count must be an integer")?
             }
             ("--out", Some(value)) => out = Some(PathBuf::from(value)),
+            ("--synthetic", _) => {
+                synthetic = true;
+                index += 1;
+                continue;
+            }
             (key, _) => return Err(format!("unknown active-views option {key}")),
         }
         index += 2;
     }
-    let path = path.ok_or("evaluate active-views needs --evidence")?;
-    let text =
-        std::fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
-    let evidence = rheo_evidence::Evidence::from_json(&text)?;
-    let candidates: Vec<rheo_evidence::CameraPose> = evidence
-        .cameras
-        .iter()
-        .filter(|camera| camera.split == rheo_evidence::Split::Holdout)
-        .cloned()
-        .collect();
+    let (evidence, candidates) = if synthetic {
+        rheo_metrics::synthetic_occluded_pool()?
+    } else {
+        let path = path.ok_or("evaluate active-views needs --evidence")?;
+        let text = std::fs::read_to_string(&path)
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+        let evidence = rheo_evidence::Evidence::from_json(&text)?;
+        let candidates: Vec<rheo_evidence::CameraPose> = evidence
+            .cameras
+            .iter()
+            .filter(|camera| camera.split == rheo_evidence::Split::Holdout)
+            .cloned()
+            .collect();
+        (evidence, candidates)
+    };
     let selection = rheo_metrics::select_active_views(&evidence, &candidates, count)?;
     println!(
         "active {} coverage {:.3}, weight {:.1}; uniform {} coverage {:.3}, weight {:.1}; gain {:.3}",
@@ -1779,6 +1790,7 @@ fn usage() {
          rheo evaluate regions --evidence <json> --primitives <json> \\\n       [--voxel 0.25] [--support 0.08] [--margin 8] [--out <json>]\n  \
          rheo evaluate tracks --frames <dir> [--fps 10] [--inject none|pan|patch] [--out <json>]\n  \
          rheo evaluate active-views --evidence <json> [--count 5] [--out <json>]\n  \
+         rheo evaluate active-views --synthetic\n  \
          rheo evaluate relation-control --evidence <json> [--tolerance 0.05] [--normal-cos 0] [--shuffles 5]"
     );
 }

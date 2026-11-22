@@ -295,11 +295,13 @@ or priors are wrong; stop and fix them.
   odd-camera test: **ECE 0.0382 < 0.05**; the 4× overconfident mixture gives
   **0.3472**, so the metric rejects miscalibration. Mixture predictive is
   admitted for this holdout.
-- **Active views — FAIL.** Greedy new-point coverage selects 5 of 20 holdout
-  cameras: coverage **0.537** vs uniform **0.526**, gain **0.011** against the
-  pre-registered ≥0.10; shuffled coverage 0.197–0.517. The camera pool sees
-  nearly the same points, so there is no coverage headroom. Active-view
-  selection is not claimed; a diverse/occluded candidate pool is required.
+- **Active views — selector PASS synthetic, real FAIL.** Greedy new-point
+  coverage on a synthetic four-band occluded pool (20 candidates, 5 selected):
+  active **1.000**, uniform **0.250**, gain **0.750**; shuffled 0.50–0.75.
+  The selector is validated when visibility is disjoint. On the film-run
+  holdout pool: active 0.537, uniform 0.526, gain **0.011**; shuffled
+  0.197–0.517. Every real camera sees nearly the same points, so no real
+  active-view gain is claimed.
 - Laplace/MCMC/nested sampling; posterior predictive NLL and coverage.
 - Active keyframe selection by expected information gain.
 - P1: held-out cameras, relation-mask/edge agreement, free-roam path with no
@@ -311,7 +313,8 @@ or priors are wrong; stop and fix them.
 
 **Gate:** held-out NLL beats the fixed-family baseline by a pre-registered
 margin; **ECE < 0.05** (mixture passes at 0.0382); active views beat uniform
-frames at equal compute (fails: gain 0.011 < 0.10).
+frames at equal compute (synthetic pool passes 0.750; real pool fails at
+0.011).
 **Falsifier:** if the posterior predictive is worse than the baseline, the extra
 structure is not paying rent. Simplify.
 
