@@ -32,7 +32,7 @@ already lives in `style_brute.json`; its Rust constructor is now test-only.
 | game | proven now | missing primitives |
 |---|---|---|
 | Doom | corridor, stairs, doors, monster, weapons, lighting, palette | exact art is data-limited |
-| Wolf3D | brick corridor, cyan frames, pistol, HP10, mutant | none for this slice |
+| Wolf3D | brick corridor, cyan frames, pistol, HP10, 19-segment guard (helmet/uniform), key plate, ceiling fixtures | none for this slice |
 | Blake Stone | blue-grey tech corridor, cyan frames, orange banners, HP100, alien | none for this slice |
 | Quake | free-look camera, 3D room shell | 3D navigation with vertical links, jump/step policy, moving platforms |
 | BioShock | first-person scene, weapons, lights | abilities/plasmids, upgrades, scripted events, audio cues |

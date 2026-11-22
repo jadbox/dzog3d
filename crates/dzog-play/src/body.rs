@@ -382,6 +382,43 @@ impl Default for CreatureSpec {
 /// Test fixture for a second family over the same topology. The shipped
 /// family lives in the bundle `style` section; the engine keeps no named
 /// family in production.
+/// Test fixture for a humanoid guard: mass, limbs, uniform armor and eyes,
+/// no horns, claws, teeth or spikes. The shipped plan lives in style JSON.
+#[cfg(test)]
+pub fn guard_creature() -> CreatureSpec {
+    let mut plan = default_creature_plan();
+    plan.segments.retain(|segment| {
+        matches!(
+            segment.layer,
+            BodyLayer::Mass | BodyLayer::Articulation | BodyLayer::Armor | BodyLayer::Marker
+        )
+    });
+    plan.segments.push(PlanSegment::new(
+        BodyLayer::Armor,
+        BodyRole::Dark,
+        [0.0, 1.16, 0.0],
+        [0.0, 1.36, 0.0],
+        0.16,
+    ));
+    plan.segments.push(PlanSegment::new(
+        BodyLayer::Armor,
+        BodyRole::Dark,
+        [-0.16, 1.30, 0.10],
+        [0.16, 1.30, 0.10],
+        0.03,
+    ));
+    CreatureSpec {
+        skin: [0.58, 0.42, 0.28],
+        dark: [0.15, 0.15, 0.15],
+        bone: [0.72, 0.68, 0.55],
+        armor: [0.34, 0.22, 0.10],
+        eye: [0.95, 0.88, 0.70],
+        eye_emission: 0.4,
+        scale: 1.0,
+        plan,
+    }
+}
+
 #[cfg(test)]
 pub fn brute_creature() -> CreatureSpec {
     let mut plan = default_creature_plan();
@@ -651,12 +688,14 @@ mod tests {
 
     #[test]
     fn families_round_trip_through_style_json() {
-        for spec in [CreatureSpec::default(), brute_creature()] {
+        for spec in [CreatureSpec::default(), guard_creature(), brute_creature()] {
             let json = serde_json::to_string(&spec).unwrap();
             let back: CreatureSpec = serde_json::from_str(&json).unwrap();
             assert_eq!(back, spec);
             if spec.scale > 1.0 {
                 println!("BRUTE_STYLE_JSON={json}");
+            } else if spec.plan.segments.len() < default_creature_plan().segments.len() {
+                println!("GUARD_STYLE_JSON={json}");
             }
         }
     }

@@ -1294,7 +1294,9 @@ generator as a **probabilistic inverse projection**:
   tech walls, cyan frames, orange banners, pistol, HP100, green alien; mission
   15.51 m, HP93/100, enemy0/3, Done, p95 29.67 ms
   (`out/341_rheoplay_blake_stone_style.mp4`). No engine branch names Blake
-  Stone.
+  Stone. Wolf coherence adds a 19-segment guard (uniform, helmet, no
+  horns/claws), cyan door trim, key plate and ceiling fixtures; mission
+  15.51 m, HP3/10, Done, p95 28.49 ms (`out/342_rheoplay_wolf3d_guard.mp4`).
   Held-out replay gives SSIM 0.2163 / edge
   0.135 / RGB MAE 65.95; albedo fitting gives 0.165/0.191. The source camera
   looks away from the observed plane family and no texture/relation ground
