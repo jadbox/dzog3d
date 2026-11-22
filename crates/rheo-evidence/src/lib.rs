@@ -137,6 +137,52 @@ impl CameraPose {
         }
         Ok(())
     }
+
+    /// World-to-camera rotation from the stored quaternion.
+    pub fn rotation(&self) -> [[f32; 3]; 3] {
+        let [w, x, y, z] = self.quaternion;
+        [
+            [
+                1.0 - 2.0 * (y * y + z * z),
+                2.0 * (x * y - w * z),
+                2.0 * (x * z + w * y),
+            ],
+            [
+                2.0 * (x * y + w * z),
+                1.0 - 2.0 * (x * x + z * z),
+                2.0 * (y * z - w * x),
+            ],
+            [
+                2.0 * (x * z - w * y),
+                2.0 * (y * z + w * x),
+                1.0 - 2.0 * (x * x + y * y),
+            ],
+        ]
+    }
+
+    /// Project a world point into this camera. Returns `(u, v, depth)` or
+    /// `None` behind the camera. Image bounds are the caller's distinction.
+    pub fn project(&self, intrinsics: CameraIntrinsics, xyz: [f32; 3]) -> Option<[f32; 3]> {
+        let rotation = self.rotation();
+        let delta = [
+            xyz[0] - self.center[0],
+            xyz[1] - self.center[1],
+            xyz[2] - self.center[2],
+        ];
+        let p = [
+            rotation[0][0] * delta[0] + rotation[0][1] * delta[1] + rotation[0][2] * delta[2],
+            rotation[1][0] * delta[0] + rotation[1][1] * delta[1] + rotation[1][2] * delta[2],
+            rotation[2][0] * delta[0] + rotation[2][1] * delta[1] + rotation[2][2] * delta[2],
+        ];
+        if p[2] <= 1.0e-6 {
+            return None;
+        }
+        Some([
+            intrinsics.fx * p[0] / p[2] + intrinsics.cx,
+            intrinsics.fy * p[1] / p[2] + intrinsics.cy,
+            p[2],
+        ])
+    }
 }
 
 /// One 2D observation of an evidence point.
@@ -511,6 +557,31 @@ mod tests {
             provenance: Provenance::Inferred,
         };
         assert!(plane.validate().is_err());
+    }
+
+    #[test]
+    fn pinhole_projection_matches_the_identity_pose() {
+        let camera = CameraPose {
+            name: "identity".into(),
+            split: Split::Fit,
+            center: [0.0; 3],
+            quaternion: [1.0, 0.0, 0.0, 0.0],
+            covariance: None,
+            provenance: Provenance::Observed,
+        };
+        let intrinsics = CameraIntrinsics {
+            width: 640,
+            height: 360,
+            fx: 500.0,
+            fy: 500.0,
+            cx: 320.0,
+            cy: 180.0,
+        };
+        let projected = camera.project(intrinsics, [0.0, 0.0, 5.0]).unwrap();
+        assert!((projected[0] - 320.0).abs() < 1.0e-4);
+        assert!((projected[1] - 180.0).abs() < 1.0e-4);
+        assert!((projected[2] - 5.0).abs() < 1.0e-4);
+        assert!(camera.project(intrinsics, [0.0, 0.0, -1.0]).is_none());
     }
 
     #[test]

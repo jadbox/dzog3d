@@ -304,23 +304,9 @@ pub fn reprojection_stats(evidence: &Evidence, split: Split) -> Result<Reproject
             if camera.split != split {
                 continue;
             }
-            let rotation = quaternion_rotation(camera.quaternion);
-            let delta = [
-                point.xyz[0] - camera.center[0],
-                point.xyz[1] - camera.center[1],
-                point.xyz[2] - camera.center[2],
-            ];
-            let x =
-                rotation[0][0] * delta[0] + rotation[0][1] * delta[1] + rotation[0][2] * delta[2];
-            let y =
-                rotation[1][0] * delta[0] + rotation[1][1] * delta[1] + rotation[1][2] * delta[2];
-            let z =
-                rotation[2][0] * delta[0] + rotation[2][1] * delta[1] + rotation[2][2] * delta[2];
-            if z <= 1.0e-6 {
+            let Some([u, v, _]) = camera.project(intrinsics, point.xyz) else {
                 continue;
-            }
-            let u = intrinsics.fx * x / z + intrinsics.cx;
-            let v = intrinsics.fy * y / z + intrinsics.cy;
+            };
             errors.push((u - observation.uv[0]).hypot(v - observation.uv[1]) as f64);
         }
     }
@@ -484,6 +470,17 @@ pub struct ActiveSelection {
 /// selected view has covered yet, with a small weight for overlap. The uniform
 /// baseline takes evenly spaced candidates; the shuffled control draws
 /// deterministic random subsets. Coverage is the union of visible points.
+fn weighted_points(evidence: &Evidence) -> Vec<([f32; 3], f64)> {
+    evidence
+        .points
+        .iter()
+        .map(|point| {
+            let weight = 1.0 / (1.0 + point.reprojection_error.unwrap_or(0.5) as f64);
+            (point.xyz, weight)
+        })
+        .collect()
+}
+
 pub fn select_active_views(
     evidence: &Evidence,
     candidates: &[rheo_evidence::CameraPose],
@@ -495,14 +492,7 @@ pub fn select_active_views(
     if candidates.len() < count || count == 0 {
         return Err("active views: not enough candidates".into());
     }
-    let points: Vec<([f32; 3], f64)> = evidence
-        .points
-        .iter()
-        .map(|point| {
-            let weight = 1.0 / (1.0 + point.reprojection_error.unwrap_or(0.5) as f64);
-            (point.xyz, weight)
-        })
-        .collect();
+    let points = weighted_points(evidence);
     let visible: Vec<Vec<usize>> = candidates
         .iter()
         .map(|camera| {
@@ -540,14 +530,7 @@ pub fn select_active_views_masked(
     if visible.len() != candidates.len() {
         return Err("active views: mask count does not match candidates".into());
     }
-    let points: Vec<([f32; 3], f64)> = evidence
-        .points
-        .iter()
-        .map(|point| {
-            let weight = 1.0 / (1.0 + point.reprojection_error.unwrap_or(0.5) as f64);
-            (point.xyz, weight)
-        })
-        .collect();
+    let points = weighted_points(evidence);
     if visible.iter().flatten().any(|index| *index >= points.len()) {
         return Err("active views: visibility mask index out of range".into());
     }
@@ -647,25 +630,19 @@ fn visible(
     intrinsics: rheo_evidence::CameraIntrinsics,
     max_range: f32,
 ) -> bool {
-    let rotation = quaternion_rotation(camera.quaternion);
+    let Some([u, v, _]) = camera.project(intrinsics, xyz) else {
+        return false;
+    };
     let delta = [
         xyz[0] - camera.center[0],
         xyz[1] - camera.center[1],
         xyz[2] - camera.center[2],
     ];
-    let x = rotation[0][0] * delta[0] + rotation[0][1] * delta[1] + rotation[0][2] * delta[2];
-    let y = rotation[1][0] * delta[0] + rotation[1][1] * delta[1] + rotation[1][2] * delta[2];
-    let z = rotation[2][0] * delta[0] + rotation[2][1] * delta[1] + rotation[2][2] * delta[2];
-    if z <= 1.0e-6 {
-        return false;
-    }
-    let u = intrinsics.fx * x / z + intrinsics.cx;
-    let v = intrinsics.fy * y / z + intrinsics.cy;
     u >= 0.0
         && v >= 0.0
         && u < intrinsics.width as f32
         && v < intrinsics.height as f32
-        && (x * x + y * y + z * z).sqrt() <= max_range
+        && (delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2]).sqrt() <= max_range
 }
 
 /// Like [`select_active_views`], but with a per-candidate maximum range.
@@ -682,14 +659,7 @@ pub fn select_active_views_range(
     if candidates.len() < count || count == 0 {
         return Err("active views: not enough candidates".into());
     }
-    let points: Vec<([f32; 3], f64)> = evidence
-        .points
-        .iter()
-        .map(|point| {
-            let weight = 1.0 / (1.0 + point.reprojection_error.unwrap_or(0.5) as f64);
-            (point.xyz, weight)
-        })
-        .collect();
+    let points = weighted_points(evidence);
     let visible: Vec<Vec<usize>> = candidates
         .iter()
         .map(|camera| {
@@ -1135,20 +1105,7 @@ fn observation_error(
     uv: [f32; 2],
     intrinsics: rheo_evidence::CameraIntrinsics,
 ) -> Option<f64> {
-    let rotation = quaternion_rotation(camera.quaternion);
-    let delta = [
-        xyz[0] - camera.center[0],
-        xyz[1] - camera.center[1],
-        xyz[2] - camera.center[2],
-    ];
-    let x = rotation[0][0] * delta[0] + rotation[0][1] * delta[1] + rotation[0][2] * delta[2];
-    let y = rotation[1][0] * delta[0] + rotation[1][1] * delta[1] + rotation[1][2] * delta[2];
-    let z = rotation[2][0] * delta[0] + rotation[2][1] * delta[1] + rotation[2][2] * delta[2];
-    if z <= 1.0e-6 {
-        return None;
-    }
-    let u = intrinsics.fx * x / z + intrinsics.cx;
-    let v = intrinsics.fy * y / z + intrinsics.cy;
+    let [u, v, _] = camera.project(intrinsics, xyz)?;
     Some((u - uv[0]).hypot(v - uv[1]) as f64)
 }
 
@@ -1157,27 +1114,6 @@ fn residual_norms(evidence: &Evidence, split: Split) -> Result<Vec<f64>, String>
         .into_iter()
         .map(|(_, value)| value)
         .collect())
-}
-
-fn quaternion_rotation(q: [f32; 4]) -> [[f32; 3]; 3] {
-    let [w, x, y, z] = q;
-    [
-        [
-            1.0 - 2.0 * (y * y + z * z),
-            2.0 * (x * y - w * z),
-            2.0 * (x * z + w * y),
-        ],
-        [
-            2.0 * (x * y + w * z),
-            1.0 - 2.0 * (x * x + z * z),
-            2.0 * (y * z - w * x),
-        ],
-        [
-            2.0 * (x * z - w * y),
-            2.0 * (y * z + w * x),
-            1.0 - 2.0 * (x * x + y * y),
-        ],
-    ]
 }
 
 /// What kind of evidence a numeric claim carries.

@@ -444,33 +444,13 @@ pub fn occlusion_masks(
         .collect();
     let mut masks = Vec::with_capacity(candidates.len());
     for camera in candidates {
-        let rotation =
-            crate::colmap::quaternion_rotation(camera.quaternion.map(|value| value as f64));
         let center = model(camera.center);
         let mut visible = Vec::new();
         for (index, point) in points.iter().enumerate() {
-            let delta = [
-                point[0] - center[0],
-                point[1] - center[1],
-                point[2] - center[2],
-            ];
-            let p = [
-                rotation[0][0] * delta[0] as f64
-                    + rotation[0][1] * delta[1] as f64
-                    + rotation[0][2] * delta[2] as f64,
-                rotation[1][0] * delta[0] as f64
-                    + rotation[1][1] * delta[1] as f64
-                    + rotation[1][2] * delta[2] as f64,
-                rotation[2][0] * delta[0] as f64
-                    + rotation[2][1] * delta[1] as f64
-                    + rotation[2][2] * delta[2] as f64,
-            ];
-            if p[2] <= 1.0e-6 {
+            let Some([u, v, _]) = camera.project(intrinsics, evidence.points[index].xyz) else {
                 continue;
-            }
-            let u = intrinsics.fx as f64 * p[0] / p[2] + intrinsics.cx as f64;
-            let v = intrinsics.fy as f64 * p[1] / p[2] + intrinsics.cy as f64;
-            if u < 0.0 || v < 0.0 || u >= intrinsics.width as f64 || v >= intrinsics.height as f64 {
+            };
+            if u < 0.0 || v < 0.0 || u >= intrinsics.width as f32 || v >= intrinsics.height as f32 {
                 continue;
             }
             if visible_through_tsdf(grid, center, *point, margin) {
