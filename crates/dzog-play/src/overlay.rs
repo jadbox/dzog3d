@@ -276,6 +276,25 @@ pub fn rasterize(lines: &[String]) -> Vec<u8> {
     pixels
 }
 
+/// HUD palette: presentation data, like the scene palette but for the bar.
+#[derive(Clone, Copy, Debug, serde::Deserialize)]
+#[serde(default)]
+pub struct HudStyle {
+    pub accent: [u8; 3],
+    pub background: [u8; 4],
+    pub text: [u8; 3],
+}
+
+impl Default for HudStyle {
+    fn default() -> Self {
+        Self {
+            accent: [190, 150, 40],
+            background: [10, 12, 16, 200],
+            text: [235, 235, 225],
+        }
+    }
+}
+
 /// Compact status-bar data. Presentation only; no scene pixels.
 #[derive(Clone, Debug, Default)]
 pub struct HudStatus {
@@ -287,6 +306,7 @@ pub struct HudStatus {
     pub weapon: String,
     pub mission: String,
     pub distance: f32,
+    pub style: HudStyle,
 }
 
 fn fill_rect(pixels: &mut [u8], x0: i32, y0: i32, x1: i32, y1: i32, color: [u8; 4]) {
@@ -372,6 +392,7 @@ fn draw_text(
 /// bar occupies the bottom 72 rows so the same quad can sit at the bottom.
 pub fn rasterize_status(status: &HudStatus) -> Vec<u8> {
     let mut pixels = vec![0u8; (WIDTH * HEIGHT * 4) as usize];
+    let style = status.style;
     // One 36 px strip: 10% of a 360 px frame, not a panel.
     let bar = HEIGHT as i32 - 36;
     fill_rect(
@@ -380,7 +401,7 @@ pub fn rasterize_status(status: &HudStatus) -> Vec<u8> {
         bar,
         WIDTH as i32,
         HEIGHT as i32,
-        [10, 12, 16, 200],
+        style.background,
     );
     fill_rect(
         &mut pixels,
@@ -388,7 +409,7 @@ pub fn rasterize_status(status: &HudStatus) -> Vec<u8> {
         bar,
         WIDTH as i32,
         bar + 1,
-        [190, 150, 40, 255],
+        [style.accent[0], style.accent[1], style.accent[2], 255],
     );
     // A 24 px procedural face.
     fill_rect(
@@ -402,7 +423,7 @@ pub fn rasterize_status(status: &HudStatus) -> Vec<u8> {
     let cx = 20;
     let cy = bar + 18;
     fill_circle(&mut pixels, cx, cy, 11, [70, 74, 80, 255]);
-    let eye = [255, 190, 70, 255];
+    let eye = [style.accent[0], style.accent[1], style.accent[2], 255];
     let ratio = if status.hp_max > 0 {
         (status.hp as f32 / status.hp_max as f32).clamp(0.0, 1.0)
     } else {
@@ -446,7 +467,7 @@ pub fn rasterize_status(status: &HudStatus) -> Vec<u8> {
         44.0,
         HEIGHT as f32 - 12.0,
         12.5,
-        [235, 235, 225],
+        style.text,
     );
     pixels
 }
@@ -517,6 +538,17 @@ mod tests {
     }
 
     #[test]
+    fn hud_style_is_data_with_a_default() {
+        let style: HudStyle = serde_json::from_str(
+            r#"{"accent":[80,160,255],"background":[8,12,32,210],"text":[235,240,255]}"#,
+        )
+        .unwrap();
+        assert_eq!(style.accent, [80, 160, 255]);
+        assert_eq!(style.background, [8, 12, 32, 210]);
+        assert_eq!(HudStyle::default().accent, [190, 150, 40]);
+    }
+
+    #[test]
     fn status_bar_has_a_face_health_and_transparent_sky() {
         let status = HudStatus {
             hp: 1,
@@ -527,6 +559,7 @@ mod tests {
             weapon: "PULSE".into(),
             mission: "EXIT OPEN".into(),
             distance: 22.2,
+            style: HudStyle::default(),
         };
         let image = rasterize_status(&status);
         let bright = image

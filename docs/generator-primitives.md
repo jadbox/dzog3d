@@ -25,7 +25,8 @@ already lives in `style_brute.json`; its Rust constructor is now test-only.
 | `MissionAnchors` + `hold` | key/door/enemy/exit, guard | Doom, Wolf |
 | `NavField` | occupancy, step height | both |
 | `player_health` | integer | Doom 3, Wolf 10 |
-| status bar | HP/enemy/bolts/weapon/mission | both |
+| status bar | HP/enemy/bolts/weapon/mission + `HudStyle` colours | Doom amber, Wolf blue |
+| viewmodel placement | `view_side`/`view_height` | Doom side, Wolf centred |
 
 ## Case matrix
 

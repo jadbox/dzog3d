@@ -182,6 +182,7 @@ pub struct StyleData {
     pub weapons: Vec<WeaponSpec>,
     pub creature: CreatureSpec,
     pub player_health: Option<i32>,
+    pub hud: crate::overlay::HudStyle,
 }
 
 #[derive(serde::Deserialize, Default)]
@@ -192,6 +193,8 @@ struct StyleJson {
     creature: Option<CreatureSpec>,
     #[serde(default)]
     player_health: Option<i32>,
+    #[serde(default)]
+    hud: Option<crate::overlay::HudStyle>,
 }
 
 pub fn load_style(path: &Path) -> Result<StyleData, String> {
@@ -201,6 +204,7 @@ pub fn load_style(path: &Path) -> Result<StyleData, String> {
             weapons: default_weapons(),
             creature: CreatureSpec::default(),
             player_health: None,
+            hud: crate::overlay::HudStyle::default(),
         });
     };
     let json: StyleJson =
@@ -213,6 +217,7 @@ pub fn load_style(path: &Path) -> Result<StyleData, String> {
         },
         creature: json.creature.unwrap_or_default(),
         player_health: json.player_health,
+        hud: json.hud.unwrap_or_default(),
     })
 }
 
@@ -1684,6 +1689,18 @@ pub struct WeaponSpec {
     pub speed: f32,
     pub pellets: usize,
     pub spread: f32,
+    #[serde(default = "default_view_side")]
+    pub view_side: f32,
+    #[serde(default = "default_view_height")]
+    pub view_height: f32,
+}
+
+fn default_view_side() -> f32 {
+    0.25
+}
+
+fn default_view_height() -> f32 {
+    1.2
 }
 
 /// Default arsenal for an authored scene. A bundle `style` section replaces
@@ -1702,6 +1719,8 @@ pub fn default_weapons() -> Vec<WeaponSpec> {
             speed: 8.0,
             pellets: 1,
             spread: 0.0,
+            view_side: 0.25,
+            view_height: 1.2,
         },
         WeaponSpec {
             label: "SCATTER".into(),
@@ -1715,6 +1734,8 @@ pub fn default_weapons() -> Vec<WeaponSpec> {
             speed: 7.0,
             pellets: 3,
             spread: 0.060,
+            view_side: 0.25,
+            view_height: 1.2,
         },
     ]
 }
@@ -1728,7 +1749,7 @@ pub fn weapon_capsules_for(actor: &SessionActor, phase: f32, spec: &WeaponSpec) 
 
 /// First-person viewmodel: the same weapon relation, closer to the eye.
 pub fn viewmodel_capsules_for(actor: &SessionActor, phase: f32, spec: &WeaponSpec) -> Vec<Capsule> {
-    weapon_capsules_at(actor, phase, spec, 0.8, 0.25, 1.2)
+    weapon_capsules_at(actor, phase, spec, 0.8, spec.view_side, spec.view_height)
 }
 
 fn weapon_capsules_at(
@@ -2452,6 +2473,7 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
             weapon,
             mission: mission_text,
             distance: actor.as_ref().map_or(0.0, |actor| actor.distance),
+            style: style.hud,
         };
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("rheo-play copy"),
@@ -2966,6 +2988,8 @@ mod weapon_tests {
         )
         .unwrap();
         assert_eq!(json.weapons[0].label, "LANCE");
+        assert!((json.weapons[0].view_side - 0.25).abs() < 1.0e-6);
+        assert!((json.weapons[0].view_height - 1.2).abs() < 1.0e-6);
         assert!((json.weapons[0].cooldown as i32 - 8).abs() == 0);
         let creature = json.creature.unwrap();
         assert!((creature.scale - 0.8).abs() < 1.0e-6);

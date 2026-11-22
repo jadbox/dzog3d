@@ -38,7 +38,7 @@ S5  point 5/8/12                             PASS (7.98% / 2.54%);
 M4  player shell and feature set              complete
 M5  failed-stack retirement                   complete; umbrella archived
 P4  Doom second family                        complete; data limits accepted
-    P4.0/P4.1/P4.4/P4.6/P4.6b/P4.6c/P4.6d/P4.6e/P4.6f/P4.6g/P4.6h/P4.6i/P4.6j/P4.6k/P4.6l/P4.6m/P4.6n/P4.6o PASS; P4.6p free-roam variant; P4.6q/P4.6r/P4.6s/P4.6u/P4.6v/P4.6w/P4.6x/P4.6y PARTIAL; P4.9/P4.10/P4.11/P4.12/P4.13 PASS; P4.2 aperture PASS,
+    P4.0/P4.1/P4.4/P4.6/P4.6b/P4.6c/P4.6d/P4.6e/P4.6f/P4.6g/P4.6h/P4.6i/P4.6j/P4.6k/P4.6l/P4.6m/P4.6n/P4.6o PASS; P4.6p free-roam variant; P4.6q/P4.6r/P4.6s/P4.6u/P4.6v/P4.6w/P4.6x/P4.6y PARTIAL; P4.9/P4.10/P4.11/P4.12/P4.13/P4.14 PASS; P4.2 aperture PASS,
     containment/S3 data-limited; P4.3 mover PASS,
     agency data-limited; P4.5 dense ablation PASS,
     relation F1 data-limited; P4.7 visual F1 data-limited
@@ -537,6 +537,14 @@ Doom-like**, not a pixel/sprite clone.
   (`out/342_rheoplay_wolf3d_guard.mp4`). Comparison
   `out/testing/wolf_guard_compare.png`. No engine branch names Wolf; the guard
   plan lives in style data.
+- **P4.14 Wolf3D modern-port polish — done.** HUD colours are style data
+  (`hud.accent/background/text`); weapon viewmodel side/height are
+  `WeaponSpec` data (Wolf pistol centred at 0.0/1.02). The Wolf scene uses
+  lighter floor/ceiling for GI bounce, gray pilasters, extra ceiling fixtures
+  and a blue fill, preserving blue brick/cyan trim. Mission: **15.51 m,
+  HP 3/10, enemy 0/3, MISSION DONE**, 520 frames, p95 28.38 ms, luma
+  33.41–175.36, mean 86.83 (`out/343_rheoplay_wolf3d_modern.mp4`). Comparison
+  `out/testing/wolf_modern_compare.png`. No engine branch names Wolf.
 - **P4.8 Layered generator law — standing.** A procedural geometry generator
   is a **plan** (relations/topology data) plus a **layer table** (detail data)
   projected to sections or records. The renderer never learns a kind. Apply
