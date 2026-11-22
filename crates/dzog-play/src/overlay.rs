@@ -5,8 +5,8 @@
 
 use ab_glyph::{Font, FontRef, PxScale, ScaleFont, point};
 
-const WIDTH: u32 = 560;
-const HEIGHT: u32 = 190;
+const WIDTH: u32 = 620;
+const HEIGHT: u32 = 300;
 
 /// Rasterized overlay image and GPU state.
 pub struct Overlay {
@@ -186,10 +186,18 @@ fn fs(in: VOut) -> @location(0) vec4<f32> {
             },
         );
         let margin = 8.0f32;
+        // Fit inside small windows; keep native size on larger ones.
+        let available_w = (width as f32 - 2.0 * margin).max(1.0);
+        let available_h = (height as f32 - 2.0 * margin).max(1.0);
+        let scale = (available_w / WIDTH as f32)
+            .min(available_h / HEIGHT as f32)
+            .min(1.0);
+        let draw_w = WIDTH as f32 * scale;
+        let draw_h = HEIGHT as f32 * scale;
         let x0 = -1.0 + 2.0 * margin / width.max(1) as f32;
         let y1 = 1.0 - 2.0 * margin / height.max(1) as f32;
-        let x1 = x0 + 2.0 * WIDTH as f32 / width.max(1) as f32;
-        let y0 = y1 - 2.0 * HEIGHT as f32 / height.max(1) as f32;
+        let x1 = x0 + 2.0 * draw_w / width.max(1) as f32;
+        let y0 = y1 - 2.0 * draw_h / height.max(1) as f32;
         let vertices: [[f32; 4]; 6] = [
             [x0, y1, 0.0, 0.0],
             [x1, y1, 1.0, 0.0],

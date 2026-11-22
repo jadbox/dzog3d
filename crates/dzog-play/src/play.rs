@@ -32,6 +32,7 @@ pub struct PlayOptions {
     pub record_video: Option<PathBuf>,
     pub fps: f32,
     pub window: bool,
+    pub bundles: Option<PathBuf>,
 }
 
 impl Default for PlayOptions {
@@ -46,6 +47,7 @@ impl Default for PlayOptions {
             record_video: None,
             fps: 30.0,
             window: false,
+            bundles: None,
         }
     }
 }
@@ -556,7 +558,7 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
             format!("FRAME {}   {}x{}", frame, options.width, options.height),
             "WASD/ARROWS MOVE   Q/E YAW".to_string(),
             "SPACE PLAY/PAUSE   R RECORD".to_string(),
-            "F RESET   ESC QUIT".to_string(),
+            "B BUNDLES   F RESET   ESC QUIT".to_string(),
         ];
         overlay.update(&queue, &lines, options.width, options.height);
         {

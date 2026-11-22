@@ -41,6 +41,7 @@ fn parse(args: &[String]) -> Result<PlayOptions, String> {
             ("--fps", Some(value)) => {
                 options.fps = value.parse().map_err(|_| "--fps must be a number")?
             }
+            ("--bundles", Some(value)) => options.bundles = Some(PathBuf::from(value)),
             ("--record", Some(value)) => options.record = Some(PathBuf::from(value)),
             ("--record-video", Some(value)) => options.record_video = Some(PathBuf::from(value)),
             ("--window", _) => {

@@ -125,11 +125,15 @@ Source snapshot: `implicatemodel` `b2a8a652`. Proposal:
     rebuilding page residency every frame. 24-frame window clip at 480×270
     (`out/300_rheoplay_window.mp4`); mixed-size frames occur only when the
     window is resized live.
-  - **Overlay + collision — done.** An `ab_glyph` menu panel is drawn as a
-    blended wgpu quad over the renderer view (headless path too): bundle/state,
-    controls, frame count. Camera position is clamped 0.3 m inside the room
-    bounds. Headless verification: `out/testing/overlay/frame_0000.png` and
-    `out/301_rheoplay_overlay.mp4`; overlay test and collision test pass.
+  - **Overlay + picker + swept collision — done.** An `ab_glyph` menu panel is
+    drawn as a blended wgpu quad over the renderer view (headless path too):
+    bundle/state, controls, frame count. `B` opens an in-window bundle picker
+    (`--bundles <dir>`, up/down/enter/esc); loading rebuilds the relation scene,
+    field complex and camera. Movement uses a swept AABB test (slab method), so
+    a large step stops at the first wall instead of clamping through it.
+    Overlay scales down inside small windows. Headless verification:
+    `out/testing/overlay3/frame_0000.png`; picker scan and swept-collision tests
+    pass.
   - **Scene-from-relations — done (schematic).** A bundle without `scene`
     derives a room from its `relations` graph: ground is required, the roof is
     the lowest horizontal plane above it, vertical half-spaces clip a 10 m

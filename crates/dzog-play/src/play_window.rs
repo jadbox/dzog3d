@@ -96,6 +96,37 @@ impl ApplicationHandler for App {
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 let pressed = event.state == ElementState::Pressed;
+                if state.picker_open {
+                    match event.physical_key {
+                        PhysicalKey::Code(KeyCode::ArrowUp) if pressed => {
+                            state.picker_index = state.picker_index.saturating_sub(1);
+                        }
+                        PhysicalKey::Code(KeyCode::ArrowDown) if pressed => {
+                            state.picker_index =
+                                (state.picker_index + 1).min(state.bundles.len() - 1);
+                        }
+                        PhysicalKey::Code(KeyCode::Enter) if pressed => {
+                            if let Some(path) = state.bundles.get(state.picker_index).cloned() {
+                                match state.load_bundle(&path) {
+                                    Ok(()) => {
+                                        state.picker_open = false;
+                                        state.error = None;
+                                    }
+                                    Err(error) => state.error = Some(error),
+                                }
+                            }
+                        }
+                        PhysicalKey::Code(KeyCode::Escape) if pressed => {
+                            state.picker_open = false;
+                        }
+                        PhysicalKey::Code(KeyCode::KeyB) if pressed => {
+                            state.picker_open = false;
+                        }
+                        _ => {}
+                    }
+                    state.update_title();
+                    return;
+                }
                 match event.physical_key {
                     PhysicalKey::Code(KeyCode::KeyW) | PhysicalKey::Code(KeyCode::ArrowUp) => {
                         state.keys.forward = pressed
@@ -117,6 +148,10 @@ impl ApplicationHandler for App {
                     }
                     PhysicalKey::Code(KeyCode::KeyR) if pressed => {
                         state.toggle_recording();
+                    }
+                    PhysicalKey::Code(KeyCode::KeyB) if pressed => {
+                        state.picker_open = true;
+                        state.update_title();
                     }
                     PhysicalKey::Code(KeyCode::KeyF) if pressed => {
                         state.scene.camera = state.authored.camera.clone();
@@ -196,6 +231,11 @@ struct WindowState {
     complex: FieldComplex,
     authored: RoomScene,
     scene: RoomScene,
+    bundle: PathBuf,
+    bundles: Vec<PathBuf>,
+    picker_open: bool,
+    picker_index: usize,
+    error: Option<String>,
     keys: Keys,
     playing: bool,
     recording: bool,
@@ -287,6 +327,29 @@ impl WindowState {
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
+        let bundle_dir = options
+            .bundles
+            .clone()
+            .or_else(|| options.bundle.parent().map(PathBuf::from))
+            .unwrap_or_else(|| PathBuf::from("."));
+        let mut bundles: Vec<PathBuf> = std::fs::read_dir(&bundle_dir)
+            .ok()
+            .into_iter()
+            .flatten()
+            .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+            .filter(|path| {
+                path.extension()
+                    .is_some_and(|extension| extension == "rheob")
+            })
+            .collect();
+        bundles.sort();
+        if !bundles.contains(&options.bundle) {
+            bundles.insert(0, options.bundle.clone());
+        }
+        let picker_index = bundles
+            .iter()
+            .position(|path| path == &options.bundle)
+            .unwrap_or(0);
         let mut state = Self {
             window,
             surface,
@@ -298,6 +361,11 @@ impl WindowState {
             complex,
             authored: authored.clone(),
             scene,
+            bundle: options.bundle.clone(),
+            bundles,
+            picker_open: false,
+            picker_index,
+            error: None,
             keys: Keys::default(),
             playing: false,
             recording: options.record.is_some(),
@@ -336,11 +404,10 @@ impl WindowState {
 
     fn update_title(&self) {
         let name = self
-            .authored
-            .panels
-            .first()
-            .map(|_| "relation room")
-            .unwrap_or("empty room");
+            .bundle
+            .file_stem()
+            .and_then(|name| name.to_str())
+            .unwrap_or("bundle");
         self.window.set_title(&format!(
             "RheoPlay — {name} [{}] [{}]",
             if self.playing { "play" } else { "pause" },
@@ -546,6 +613,27 @@ impl WindowState {
         Ok(())
     }
 
+    fn load_bundle(&mut self, path: &Path) -> Result<(), String> {
+        let (_, scene, _) = crate::play::load_scene(path)?;
+        let Some(mut scene) = scene else {
+            return Err("bundle has no scene or ground relation".into());
+        };
+        let mut complex = FieldComplex::from_scene_sections(&scene, 16.0, 24, GI_DIMS)?;
+        complex.update(scene.camera.position, scene.camera.forward(), 64.0);
+        complex.flush();
+        let level_frame = complex.prepare(scene.camera.position);
+        scene.observed = Some(complex.observed_geometry_pages(&level_frame));
+        scene.field_charts = complex.field_charts.clone();
+        scene.panels.clear();
+        scene.spheres.clear();
+        scene.capsules.clear();
+        self.authored = scene.clone();
+        self.scene = scene;
+        self.complex = complex;
+        self.bundle = path.to_path_buf();
+        Ok(())
+    }
+
     fn finish_recording(&mut self) {
         if let (Some(dir), Some(video)) = (self.record_dir.as_ref(), self.record_video.as_ref())
             && self.frame_index > 0
@@ -557,13 +645,36 @@ impl WindowState {
     }
 }
 
-fn clamp_to_room(position: &mut [f32; 3], min: [f32; 3], max: [f32; 3]) {
+fn scan_bundles(dir: &Path) -> Vec<PathBuf> {
+    let mut bundles: Vec<PathBuf> = std::fs::read_dir(dir)
+        .ok()
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "rheob")
+        })
+        .collect();
+    bundles.sort();
+    bundles
+}
+
+fn swept_move(position: &mut [f32; 3], delta: [f32; 3], min: [f32; 3], max: [f32; 3], radius: f32) {
+    let mut t = 1.0f32;
     for axis in 0..3 {
-        let low = min[axis] + 0.3;
-        let high = max[axis] - 0.3;
-        if low <= high {
-            position[axis] = position[axis].clamp(low, high);
+        let low = min[axis] + radius;
+        let high = max[axis] - radius;
+        if delta[axis] > 1.0e-6 {
+            t = t.min(((high - position[axis]) / delta[axis]).max(0.0));
+        } else if delta[axis] < -1.0e-6 {
+            t = t.min(((low - position[axis]) / delta[axis]).max(0.0));
         }
+    }
+    let t = t.clamp(0.0, 1.0);
+    for axis in 0..3 {
+        position[axis] =
+            (position[axis] + delta[axis] * t).clamp(min[axis] + radius, max[axis] - radius);
     }
 }
 
@@ -572,10 +683,43 @@ mod tests {
     use super::*;
 
     #[test]
-    fn camera_is_clamped_inside_the_room() {
-        let mut position = [100.0, 100.0, -100.0];
-        clamp_to_room(&mut position, [-5.0, 0.0, -4.0], [5.0, 4.0, 4.0]);
-        assert_eq!(position, [4.7, 3.7, -3.7]);
+    fn bundle_picker_scans_only_rheob_files() {
+        let dir = std::env::temp_dir().join(format!("rheo-picker-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("b.rheob"), b"x").unwrap();
+        std::fs::write(dir.join("a.rheob"), b"x").unwrap();
+        std::fs::write(dir.join("note.txt"), b"x").unwrap();
+        let bundles = scan_bundles(&dir);
+        assert_eq!(bundles.len(), 2, "{bundles:?}");
+        assert!(bundles[0].ends_with("a.rheob"));
+        assert!(bundles[1].ends_with("b.rheob"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn swept_move_stops_at_the_wall_without_tunneling() {
+        let mut position = [0.0, 1.0, 0.0];
+        swept_move(
+            &mut position,
+            [100.0, 0.0, 100.0],
+            [-5.0, 0.0, -4.0],
+            [5.0, 4.0, 4.0],
+            0.3,
+        );
+        // The nearer wall (z) limits the diagonal; x stops at 3.7 too.
+        assert!((position[0] - 3.7).abs() < 1.0e-4, "{position:?}");
+        assert!((position[2] - 3.7).abs() < 1.0e-4, "{position:?}");
+
+        let mut position = [0.0, 1.0, 0.0];
+        swept_move(
+            &mut position,
+            [100.0, 0.0, 0.0],
+            [-5.0, 0.0, -4.0],
+            [5.0, 4.0, 4.0],
+            0.3,
+        );
+        assert!((position[0] - 4.7).abs() < 1.0e-4, "{position:?}");
     }
 }
 
