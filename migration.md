@@ -452,7 +452,8 @@ versions.
 - `rheo-evidence` typed record first (poses/covariance, points, primitives,
   appearance, motion, provenance) — done.
 - COLMAP reader + evidence conversion — done (sorted fit/holdout).
-- Move COLMAP/SfM/MVS orchestration; remove OWDP/game record.
+- Sparse SfM orchestration — done (full film-run: 64/64, 19,845 points).
+- Dense MVS/TSDF, BA covariance and structural primitives — next.
 - Add BA Hessian/covariance and **evidence** output (poses, primitives,
   appearance, motion hypotheses).
 - **Gate:** `sources/film-run.mp4` 2–10 s reproduces the SfM registration;

@@ -5,6 +5,7 @@
 //! No OWDP, no frame dump, no game record.
 
 pub mod colmap;
+pub mod sfm;
 
 use std::path::Path;
 

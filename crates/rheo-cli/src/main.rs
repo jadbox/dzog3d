@@ -43,8 +43,83 @@ fn run(args: &[String]) -> Result<(), String> {
 fn ingest(args: &[String]) -> Result<(), String> {
     match args {
         [verb, rest @ ..] if verb == "evidence" => ingest_evidence(rest),
+        [verb, rest @ ..] if verb == "sfm" => ingest_sfm(rest),
         _ => Err("usage: rheo ingest evidence --model <dir> --out <json> --scale <m/unit> --camera-height <m> --source <label>".into()),
     }
+}
+
+fn ingest_sfm(args: &[String]) -> Result<(), String> {
+    let mut options = rheo_ingest::sfm::SparseOptions::default();
+    let mut out = None;
+    let mut source = None;
+    let mut index = 0;
+    while index < args.len() {
+        let value = args.get(index + 1).cloned();
+        match (args[index].as_str(), value) {
+            ("--video", Some(value)) => options.video = Some(PathBuf::from(value)),
+            ("--images", Some(value)) => options.images = Some(PathBuf::from(value)),
+            ("--work", Some(value)) => options.work = PathBuf::from(value),
+            ("--out", Some(value)) => out = Some(PathBuf::from(value)),
+            ("--source", Some(value)) => source = Some(value),
+            ("--start", Some(value)) => {
+                options.start = value.parse().map_err(|_| "--start must be a number")?
+            }
+            ("--duration", Some(value)) => {
+                options.duration = value.parse().map_err(|_| "--duration must be a number")?
+            }
+            ("--fps", Some(value)) => {
+                options.fps = value.parse().map_err(|_| "--fps must be a number")?
+            }
+            ("--width", Some(value)) => {
+                options.width = value.parse().map_err(|_| "--width must be an integer")?
+            }
+            ("--hfov", Some(value)) => {
+                options.hfov = value.parse().map_err(|_| "--hfov must be a number")?
+            }
+            ("--threads", Some(value)) => {
+                options.threads = value.parse().map_err(|_| "--threads must be an integer")?
+            }
+            ("--features", Some(value)) => {
+                options.features = value.parse().map_err(|_| "--features must be an integer")?
+            }
+            ("--overlap", Some(value)) => {
+                options.overlap = value.parse().map_err(|_| "--overlap must be an integer")?
+            }
+            ("--matching", Some(value)) => options.matching = value,
+            ("--scale", Some(value)) => {
+                options.gauge.scale_m_per_unit =
+                    value.parse().map_err(|_| "--scale must be a number")?
+            }
+            ("--camera-height", Some(value)) => {
+                options.gauge.camera_height_m = value
+                    .parse()
+                    .map_err(|_| "--camera-height must be a number")?
+            }
+            (key, _) => return Err(format!("unknown ingest sfm option {key}")),
+        }
+        index += 2;
+    }
+    let out = out.ok_or("ingest sfm needs --out")?;
+    let label = source.unwrap_or_else(|| {
+        options
+            .video
+            .as_ref()
+            .or(options.images.as_ref())
+            .map(|path| path.display().to_string())
+            .unwrap_or_else(|| "source".into())
+    });
+    let stats = rheo_ingest::sfm::run(&options, label)?;
+    std::fs::write(&out, stats.evidence.to_json()?)
+        .map_err(|error| format!("{}: {error}", out.display()))?;
+    println!(
+        "wrote {} ({} frames, {} registered, {} cameras, {} points)",
+        out.display(),
+        stats.frames,
+        stats.registered,
+        stats.evidence.cameras.len(),
+        stats.evidence.points.len()
+    );
+    Ok(())
 }
 
 fn ingest_evidence(args: &[String]) -> Result<(), String> {
@@ -254,6 +329,6 @@ fn read(path: &str) -> Result<Vec<u8>, String> {
 
 fn usage() {
     eprintln!(
-        "usage:\n  rheo bundle manifest <file.rheob>\n  rheo bundle inspect <file.rheob>\n  rheo bundle unpack <file.rheob> <dir>\n  rheo bundle pack --manifest <json> --out <file.rheob> [--seed] \\\n       --section <name>=<role>=<path> [--section ...]\n  rheo ingest evidence --model <colmap-model> --out <evidence.json> \\\n       [--scale 0.8369] [--camera-height 1.6] [--source <label>]"
+        "usage:\n  rheo bundle manifest <file.rheob>\n  rheo bundle inspect <file.rheob>\n  rheo bundle unpack <file.rheob> <dir>\n  rheo bundle pack --manifest <json> --out <file.rheob> [--seed] \\\n       --section <name>=<role>=<path> [--section ...]\n  rheo ingest evidence --model <colmap-model> --out <evidence.json> \\\n       [--scale 0.8369] [--camera-height 1.6] [--source <label>]\n  rheo ingest sfm --video <mp4> --work <dir> --out <evidence.json> \\\n       [--images <dir>] [--start 2] [--duration 16] [--fps 4] [--width 960]\n       [--scale 0.8369] [--camera-height 1.6] [--source <label>]"
     );
 }

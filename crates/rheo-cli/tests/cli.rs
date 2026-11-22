@@ -151,3 +151,36 @@ fn ingest_film_run_evidence_when_present() {
     assert_eq!(evidence["cameras"][32]["name"], "frame_0032.png");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn ingest_sfm_reuses_a_registered_workdir() {
+    let work = "/mnt/storage/opencode/ecrs_film";
+    if !Path::new(work).join("sparse/0").exists() {
+        return;
+    }
+    let dir = temp_dir("sfm");
+    let out = dir.join("sfm_evidence.json");
+    let (ok, stdout, stderr) = run(&[
+        "ingest",
+        "sfm",
+        "--work",
+        work,
+        "--images",
+        &format!("{work}/frames"),
+        "--out",
+        out.to_str().unwrap(),
+        "--scale",
+        "0.8369",
+        "--camera-height",
+        "1.6",
+        "--source",
+        "sources/film-run.mp4",
+    ]);
+    assert!(ok, "{stderr}");
+    assert!(stdout.contains("64 registered"));
+    let evidence: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&out).unwrap()).unwrap();
+    assert_eq!(evidence["cameras"].as_array().unwrap().len(), 64);
+    assert_eq!(evidence["points"].as_array().unwrap().len(), 19854);
+    let _ = std::fs::remove_dir_all(&dir);
+}
