@@ -38,7 +38,7 @@ S5  point 5/8/12                             PASS (7.98% / 2.54%);
 M4  player shell and feature set              complete
 M5  failed-stack retirement                   complete; umbrella archived
 P4  Doom second family                        complete; data limits accepted
-    P4.0/P4.1/P4.4/P4.6/P4.6b/P4.6c/P4.6d/P4.6e/P4.6f/P4.6g/P4.6h/P4.6i/P4.6j/P4.6k/P4.6l/P4.6m/P4.6n/P4.6o PASS; P4.2 aperture PASS,
+    P4.0/P4.1/P4.4/P4.6/P4.6b/P4.6c/P4.6d/P4.6e/P4.6f/P4.6g/P4.6h/P4.6i/P4.6j/P4.6k/P4.6l/P4.6m/P4.6n/P4.6o PASS; P4.6p free-roam variant; P4.2 aperture PASS,
     containment/S3 data-limited; P4.3 mover PASS,
     agency data-limited; P4.5 dense ablation PASS,
     relation F1 data-limited; P4.7 visual F1 data-limited
@@ -393,6 +393,22 @@ Doom-like**, not a pixel/sprite clone.
   53.38–128.23, mean 84.94, HP 1/3, enemy 0/3**,
   `out/330_rheoplay_doom_lean.mp4`. Close-up comparison
   `out/testing/monster_compare.png`; full workspace **678 passed, 0 failed**.
+- **P4.6p Level alcove variant — available; free-roam only.** A 2×2 m blue
+  side room sits behind the left wall at z 2–4: raised concrete floor, blue
+  screen, threshold strip, crate and two blue lights (90 panels, 8 lights,
+  `doom_wall_side.rheob`). The room is verified from inside
+  (`out/testing/doom_debug/frame_0000.png`), but the scripted mission camera
+  passes at too shallow an angle to see through the frame. The main bundle is
+  restored to 83 panels / 6 lights so the mission clip keeps its measured luma
+  (53.38–128.23, mean 84.94); the side-variant clip is brighter
+  (63.8–144.86, mean 97.39) and is not shipped as the main style evidence.
+- **P4.8 Layered actor body plan — planned.** Decision recorded in
+  `docs/brainstorming/2026-11-22-layered-actor-generator.md`: one `BodyPlan`
+  (segments/joints/markers, closed operator set) plus data `StyleLayer`
+  projections; no part registry. Falsifier: match the current 23-capsule
+  creature silhouette at 2/5/10 m with no more capsules and ≤ +5% p95, and
+  emit one pickup and one anchored torch from the same projector with no
+  renderer branch. Next step is extraction, not more layers.
 - **P4.7 Visual/relation acceptance — data-limited.** A held-out SfM camera
   (`00059`) replayed against the wall-aligned completion gives **SSIM 0.2163,
   edge IoU 0.135, RGB MAE 65.95** on 480×202, versus 0.203/0.146/63.6 for the
