@@ -220,6 +220,7 @@ pub struct MissionAnchors {
     pub door: Option<[f32; 3]>,
     pub enemy: Option<[f32; 3]>,
     pub exit: Option<[f32; 3]>,
+    pub hold: bool,
 }
 
 pub fn parse_mission(bytes: &[u8]) -> Result<MissionAnchors, String> {
@@ -252,6 +253,10 @@ pub fn parse_mission(bytes: &[u8]) -> Result<MissionAnchors, String> {
         door: point("door")?,
         enemy: point("enemy")?,
         exit: point("exit")?,
+        hold: mission
+            .get("hold")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false),
     })
 }
 
@@ -1336,6 +1341,8 @@ pub struct MissionBot {
     pub phase: MissionPhase,
     pub interactions: u32,
     pub done: bool,
+    field: Option<crate::nav::NavField>,
+    field_goal: Option<[f32; 3]>,
 }
 
 impl MissionBot {
@@ -1344,6 +1351,8 @@ impl MissionBot {
             phase: MissionPhase::Key,
             interactions: 0,
             done: false,
+            field: None,
+            field_goal: None,
         }
     }
 
@@ -1382,6 +1391,71 @@ impl MissionBot {
             },
             dt,
         );
+    }
+
+    /// Follow a short lookahead trace of the potential, not the local cell.
+    /// The trace bends around a doorway before the body reaches the corner.
+    fn seek_field(
+        &mut self,
+        actor: &mut SessionActor,
+        target: [f32; 3],
+        stop: f32,
+        scene: &RoomScene,
+        dt: f32,
+    ) {
+        let stale = self.field_goal.map_or(true, |goal| {
+            (goal[0] - target[0]).hypot(goal[2] - target[2]) > 0.5
+        });
+        if stale || self.field.is_none() {
+            self.field = crate::nav::NavField::new(
+                scene.room_min,
+                scene.room_max,
+                &scene.panels,
+                target,
+                0.45,
+                STEP_HEIGHT,
+            );
+            self.field_goal = Some(target);
+        }
+        let mut probe = actor.position;
+        if let Some(field) = self.field.as_ref() {
+            for _ in 0..8 {
+                let Some(dir) = field.direction(probe) else {
+                    break;
+                };
+                probe[0] += dir[0] * 0.25;
+                probe[2] += dir[2] * 0.25;
+            }
+        }
+        let dx = probe[0] - actor.position[0];
+        let dz = probe[2] - actor.position[2];
+        let distance = (dx * dx + dz * dz).sqrt();
+        let desired = dx.atan2(dz);
+        let mut error = desired - actor.yaw;
+        while error > std::f32::consts::PI {
+            error -= std::f32::consts::TAU;
+        }
+        while error < -std::f32::consts::PI {
+            error += std::f32::consts::TAU;
+        }
+        let target_distance = (target[0] - actor.position[0]).hypot(target[2] - actor.position[2]);
+        let forward = if target_distance > stop && error.abs() < 0.8 {
+            1.0
+        } else if target_distance > stop {
+            0.25
+        } else {
+            0.0
+        };
+        actor.step_control(
+            scene,
+            Control {
+                forward,
+                strafe: 0.0,
+                turn: (error * 2.5).clamp(-1.0, 1.0),
+            },
+            dt,
+        );
+        let _ = distance;
     }
 
     pub fn step(
@@ -1440,7 +1514,22 @@ impl MissionBot {
                 combat.tick(actor, scene, dt);
             }
             MissionPhase::Enemy => {
-                combat.bot_step(actor, scene, dt);
+                let target = combat.enemy_position;
+                let direct = crate::nav::clear_segment(
+                    actor.position,
+                    target,
+                    &scene.panels,
+                    actor.radius + 0.04,
+                );
+                if direct || combat.distance(actor) <= 1.2 {
+                    combat.bot_step(actor, scene, dt);
+                } else {
+                    self.seek_field(actor, target, 1.2, scene, dt);
+                    combat.tick(actor, scene, dt);
+                    if combat.distance(actor) < 8.0 {
+                        combat.fire(actor);
+                    }
+                }
                 if combat.enemy_health <= 0 {
                     self.phase = MissionPhase::Exit;
                 }
@@ -1457,7 +1546,17 @@ impl MissionBot {
                         self.done = true;
                     } else {
                         let target = interactables[index].position;
-                        self.seek(actor, target, 0.4, scene, dt);
+                        let direct = crate::nav::clear_segment(
+                            actor.position,
+                            target,
+                            &scene.panels,
+                            actor.radius + 0.04,
+                        );
+                        if direct {
+                            self.seek(actor, target, 0.4, scene, dt);
+                        } else {
+                            self.seek_field(actor, target, 0.4, scene, dt);
+                        }
                     }
                 } else {
                     self.done = true;
@@ -1662,6 +1761,8 @@ pub struct Combat {
     pub enemy_death: f32,
     /// Hit flash on the same body; decays on the combat clock.
     pub enemy_pain: f32,
+    /// Anchored guard: holds ground until the actor is close.
+    pub enemy_hold: bool,
     pub weapons: Vec<WeaponSpec>,
     pub creature: CreatureSpec,
     pub weapon: usize,
@@ -1689,6 +1790,7 @@ impl Combat {
             enemy_animation: 0.0,
             enemy_death: 0.0,
             enemy_pain: 0.0,
+            enemy_hold: false,
             weapons: default_weapons(),
             creature: CreatureSpec::default(),
             weapon: 0,
@@ -1852,6 +1954,9 @@ impl Combat {
             ));
             self.enemy_fire_cooldown = 90;
             self.enemy_animation = 1.0;
+        }
+        if self.enemy_hold && distance > 2.5 {
+            return;
         }
         if distance <= 1.0 || distance < 1.0e-6 {
             return;
@@ -2066,6 +2171,7 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
         if let Some(enemy) = anchors.enemy {
             combat.enemy_position = enemy;
         }
+        combat.enemy_hold = anchors.hold;
         combat.select_weapon(options.weapon);
     }
     let mut mission = options.mission.then(MissionBot::new);
@@ -2606,6 +2712,9 @@ mod tests {
                 .unwrap();
         assert_eq!(anchors.enemy, Some([-2.8, 0.12, 2.5]));
         assert_eq!(anchors.exit, Some([-0.5, 0.42, -4.1]));
+        assert!(!anchors.hold);
+        let held = parse_mission(br#"{"mission":{"enemy":[-4.2,0.12,3.0],"hold":true}}"#).unwrap();
+        assert!(held.hold);
         assert_eq!(parse_mission(b"{}").unwrap(), MissionAnchors::default());
         assert!(parse_mission(br#"{"mission":{"enemy":[1,2]}}"#).is_err());
     }

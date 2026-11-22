@@ -38,7 +38,7 @@ S5  point 5/8/12                             PASS (7.98% / 2.54%);
 M4  player shell and feature set              complete
 M5  failed-stack retirement                   complete; umbrella archived
 P4  Doom second family                        complete; data limits accepted
-    P4.0/P4.1/P4.4/P4.6/P4.6b/P4.6c/P4.6d/P4.6e/P4.6f/P4.6g/P4.6h/P4.6i/P4.6j/P4.6k/P4.6l/P4.6m/P4.6n/P4.6o PASS; P4.6p free-roam variant; P4.6q/P4.6r/P4.6s PASS; P4.9 partial; P4.2 aperture PASS,
+    P4.0/P4.1/P4.4/P4.6/P4.6b/P4.6c/P4.6d/P4.6e/P4.6f/P4.6g/P4.6h/P4.6i/P4.6j/P4.6k/P4.6l/P4.6m/P4.6n/P4.6o PASS; P4.6p free-roam variant; P4.6q/P4.6r/P4.6s/P4.6u PASS; P4.9 PASS; P4.2 aperture PASS,
     containment/S3 data-limited; P4.3 mover PASS,
     agency data-limited; P4.5 dense ablation PASS,
     relation F1 data-limited; P4.7 visual F1 data-limited
@@ -442,17 +442,21 @@ Doom-like**, not a pixel/sprite clone.
   failing clips are `out/testing/doom_mission` and `out/testing/doom_backroom`
   (luma 88.2 / 80.2). The main bundle and the shipped style clips are
   unchanged. Do not claim level variety until navigation exists.
-- **P4.9 Bot path planning — field core only; integration reverted.** `nav.rs`
-  now holds a single geodesic potential (`NavField`): one distance field from
-  the target, followed by its negative gradient, with a corner escape for a
-  body inside a wall margin. Core tests pass: doorway route, solid wall,
-  0.30/0.50 m steps, line of sight, potential gradient and no-goal side. The
-  full A*, hybrid and field integrations all failed the default or alcove
-  mission, so all are reverted. The direct mission is green again:
-  **22.25 m, HP 1/3, enemy 0/3, MISSION DONE**. The alcove field run stalled
-  at `[-1.39, 7.81]` with enemy 3/3. Level variety remains unproven. Keep the
-  field as a tested core; do not re-integrate without a follower that passes
-  the default mission first.
+- **P4.9 Bot path planning — field follower integrated.** `nav.rs` keeps one
+  geodesic potential (`NavField`); the mission uses direct seek when the target
+  is visible and the potential otherwise, with an 8-step gradient lookahead.
+  No per-waypoint state. The unchanged default mission is green (**22.25 m,
+  HP 1/3, enemy 0/3, MISSION DONE**). The alcove mission completes:
+  **28.56 m, HP 3/3, enemy 0/3, MISSION DONE**, p95 61.14 ms, 700 frames,
+  `out/335_rheoplay_doom_alcove.mp4`. Level variety is now proven as a
+  **mission through a second sector**; the blue-room screen is still not
+  dominant in the recorded view (debug still `out/testing/doom_debug`).
+- **P4.6u Guard hold and alcove mission — done.** `mission.hold` keeps an
+  anchored enemy in place until the actor closes within 2.5 m. The field
+  follower enters the alcove, kills the guard, returns through the door and
+  reaches the exit. Luma 54.86–145.85, mean 88.92; sections 29; full workspace
+  **691 passed, 0 failed**. Caveat: the mission camera enters the sector but
+  the blue wall does not read strongly in the shipped frames.
 - **P4.8 Layered generator law — standing.** A procedural geometry generator
   is a **plan** (relations/topology data) plus a **layer table** (detail data)
   projected to sections or records. The renderer never learns a kind. Apply
