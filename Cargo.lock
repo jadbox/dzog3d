@@ -5641,6 +5641,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rheo-evidence"
+version = "0.2.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "rheo-generator"
 version = "0.2.0"
 dependencies = [

@@ -96,8 +96,9 @@ Source snapshot: `implicatemodel` `b2a8a652`. Proposal:
   Source recorded read-only at `b2a8a652`; no code moved.
 - **M1 — Bundle, metrics, CLI — done 2026-11-22.** Extract `rheo-bundle`,
   `rheo-metrics`, and the thin `rheo-cli`. Player migration moves to M4.
-- **M2 — Ingest + numerical BA (S1).** Extract COLMAP SfM/MVS into
-  `rheo-ingest`; add BA covariance and the evidence schema.
+- **M2 — Ingest + numerical BA (S1).** `rheo-evidence` typed record done;
+  extract COLMAP SfM/MVS into `rheo-ingest`; add BA covariance and emit
+  evidence.
 - **M3 — Geometry + relations (S1/S2).** Extract plane/primitive fitting into
   `rheo-geometry`; relation grammar into `rheo-relations`.
 - **M4 — Player + scene migration (S2/S3).** Expand `dzog-play` with the
@@ -325,9 +326,12 @@ infrastructure; it does not replace the inference.
 
 - **C0 checkpoint** — 2026-11-22: workspace green, 21 generator tests, snapshot
   archived, source frozen, tag `pre-migration-2026-11-22`.
-- **M1** — `rheo-bundle` (9 tests), `rheo-metrics` (5 tests), `rheo-cli`
+- **M1** — `rheo-bundle` (9 tests), `rheo-metrics` (6 tests), `rheo-cli`
   (3 tests) extracted; legacy fixture reads; replay sections rejected; seed
   pack/unpack works.
+- **M2a** — `rheo-evidence` typed record (4 tests): poses/covariance, points,
+  primitives, appearance, motion; Observed/Inferred/Hypothesized/Unknown;
+  both fit and holdout required.
 - **ECRS pilot E0–E6** — frozen baseline; archive
   [`docs/archive/tasks-2026-11-22-ecrs-pilot.md`](docs/archive/tasks-2026-11-22-ecrs-pilot.md).
 - **Migration audit (M0)** — keep/adapt/drop table, dependency/license

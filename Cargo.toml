@@ -9,6 +9,7 @@ members = [
     "crates/rheo-bundle",
     "crates/rheo-metrics",
     "crates/rheo-cli",
+    "crates/rheo-evidence",
 ]
 
 [workspace.package]
