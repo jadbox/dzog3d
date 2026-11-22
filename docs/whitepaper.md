@@ -1302,7 +1302,12 @@ generator as a **probabilistic inverse projection**:
   GI bounce; mission HP3/10, Done, p95 28.38 ms
   (`out/343_rheoplay_wolf3d_modern.mp4`). Doors render a nine-slat leaf that
   slides sideways with the interactable state; the Wolf mission completes at
-  HP3/10, p95 36.68 ms (`out/344_rheoplay_wolf3d_door.mp4`).
+  HP3/10, p95 36.68 ms (`out/344_rheoplay_wolf3d_door.mp4`). The guard gains
+  a data-only rifle (`out/345`). Quake 1 runs from the same path: dark stone
+  brick, torch sconces, shotgun, HP100, brown ogre and a 2.5D stair/platform;
+  mission 14.90 m, HP95/100, enemy0/3, Done, p95 29.51 ms, luma 19.89–136.96
+  (`out/346_rheoplay_quake1_style.mp4`). True slopes, sky and 3-D navigation
+  remain gaps.
   Held-out replay gives SSIM 0.2163 / edge
   0.135 / RGB MAE 65.95; albedo fitting gives 0.165/0.191. The source camera
   looks away from the observed plane family and no texture/relation ground
