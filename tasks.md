@@ -69,7 +69,7 @@ yaw **5.125°**, pitch **-0.425°**, height **1.72 m**, span **1.488 m**, wall
 **1.863 m**, roof **3.095 m**, path **2.750 m**, exposure **0.808**, siding/
 post/path gains **1.394 / 1.394 / 1.469** (all inside the evidence bounds).
 Still `out/pavilion/pavilion_fitted.png`; walk `out/393_pavilion_ecrs_walk.mp4`;
-seed `out/pavilion/fitted.txt`. **Caveat:** class IoU is low because the
+seed `out/pavilion/fitted.txt`; short walk from the fitted camera. **Caveat:** class IoU is low because the
 renderer's materials are not the photograph; the residual is dominated by
 appearance, not geometry. Reported, not hidden.
 
