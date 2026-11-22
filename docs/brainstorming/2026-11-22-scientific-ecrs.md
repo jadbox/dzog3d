@@ -4,7 +4,7 @@
 
 The ECRS pilot did what it was asked to do, and that is the problem.
 
-It took `film-run.mp4`, ran COLMAP, measured a pavilion family, rendered it
+It took `sources/film-run.mp4`, ran COLMAP, measured a pavilion family, rendered it
 through the fitted camera, and checked a held-out window. The numbers are real:
 
 ```text
@@ -39,7 +39,7 @@ The pilot therefore becomes a **baseline**, not the program. The program is:
 make the inference automatic, probabilistic, calibrated and falsifiable on
 video we actually have.
 
-`film-run.mp4` is the one real evidence source. The 2D game permission is
+`sources/film-run.mp4` is the one real evidence source. The 2D game permission is
 withdrawn, so the program does not depend on it. Synthetic scenes provide the
 ground truth needed to debug the inference before the video.
 
@@ -190,7 +190,7 @@ Two strata:
   planes, lines, posts, apertures, materials, cameras and relations. Render
   multiple views with the dzog renderer, add noise/outliers, and hold out views
   and relations. This is the debugger: every inference stage has a ground truth.
-- **Real video.** `film-run.mp4` 2–18 s. Fit on 2–10 s, test on 10–18 s and
+- **Real video.** `sources/film-run.mp4` 2–18 s. Fit on 2–10 s, test on 10–18 s and
   reverse. Annotate held-out structural relations once, and never use the
   annotations in fitting. The annotation is for scoring, not for geometry.
 
@@ -354,7 +354,7 @@ hand-measured family on synthetic, the rest of the program is premature.
 ## What changes
 
 1. The ECRS pilot is frozen as a baseline; no more hand-fitted pavilion constants.
-2. `film-run.mp4` is the real evidence; synthetic scenes are the controlled
+2. `sources/film-run.mp4` is the real evidence; synthetic scenes are the controlled
    benchmark. The 2D game permission is deferred, not a blocker.
 3. GA is adopted where it is load-bearing: PGA/CGA incidence, motors and
    covariance; Grassmann–Cayley invariants. A conventional sparse-LM baseline

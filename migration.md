@@ -32,6 +32,34 @@ No bitmap textures, sprite atlases, actor masks, or per-game branches cross the
 boundary. The one hard rule from `AGENTS.md` survives the migration: observation
 is evidence, inference is labelled, and `Unknown` is a result.
 
+## 1b. Motto conformance
+
+The plan is judged against the engine motto, not only against accuracy.
+
+| Motto clause | Plan consequence | Status |
+| --- | --- | --- |
+| One undivided pre-space | Evidence, relations and scene are projections of one Field–Region Complex; crates are code seams, not worlds. | **Partial** — add the one-support audit in S1. |
+| One generative pair | BA is inverse evidence, not a second generator; split/bind remains the only generative pair. | Yes. |
+| Many lawful projections | Family posterior, held-out views, 2D lift and free-roam are projections, not separate truths. | Yes. |
+| One frame, one Field–Region Complex, one active set, one provenance, one clock | One evidence record, one scene, one renderer clock; movers are modes on the same support. | **Not explicit** — add S1/S4 gates. |
+| Geometry and light are dual explicate faces | Evidence includes observed albedo, material form and illumination; no bitmap. | **Gap** — the plan is geometry-heavy; add the light/appearance relation layer in S2. |
+| Camera is an observer idempotent | BA pose + covariance; held-out view is a conjugate observer; no per-view scene. | Yes; covariance explicit. |
+| Form, not magnitude | Gates use NLL, coverage, AUSE, ECE and relation F1; thresholds must be relative/scale-invariant. | **Intent** — add the scale-invariance audit in S3. |
+| Memory on the one support, not per-object timers | Tracks and phase-space states are modes on one support, driven by one clock. | **Not explicit** — add S4. |
+| Composition by relation, not per-game branches | Relation grammar; the migration drops the game ontology. | Yes. |
+| Identity is provenance, not type | Evidence schema carries provenance; no actor/type registry. | Yes. |
+| Observed never upgrades; inference is labelled | BA surfaces/relations are `Inferred`; only measured pixels/points stay `Observed`. | **Partial** — add the provenance audit in S0/S1. |
+| One renderer | All pixels from `rheo-dzog-render`; Bevy is window/UI/presentation only. | **Confirmed** — explicit boundary below. |
+
+**Renderer boundary.** `rheo-dzog-render` is the only renderer. `rheo-player`
+(Bevy) owns the window, input, menu and video capture; it consumes the renderer's
+RGBA and never renders the scene itself. Do not migrate the `rheo` renderer,
+`rheo-hd`, Bevy render pipelines, or a second session clock. `dzog-play` stays
+playable demos and may merge into `rheo-player`; it does not become a renderer.
+
+The gaps are tasks, not disclaimers: light/appearance (S2), one support/clock/
+provenance (S1/S4), scale-invariance (S3), and the final motto audit (S5).
+
 ## 2. Audit
 
 Line counts are `src/**.rs` for the frozen snapshot; they show where the weight
@@ -167,7 +195,7 @@ Proposed v2 manifest:
   "schema": "ecrs/evidence/1",
   "projection": "perspective",
   "viewport": [960, 540],
-  "source": {"video": "film-run.mp4", "start": 2.0, "duration": 16.0},
+  "source": {"video": "sources/film-run.mp4", "start": 2.0, "duration": 16.0},
   "gauge": {"scale_m_per_unit": 0.8369, "camera_height_m": 1.6},
   "sections": [
     {"name": "poses", "role": "evidence", "codec": "zstd", "...": "..."},

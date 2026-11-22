@@ -1051,8 +1051,20 @@ generator as a **probabilistic inverse projection**:
   space evolution layer. Animating level assets and agents are separated by
   intervention/controllability, not by a name.
 - **Benchmark.** Synthetic scenes with known relations debug the inference;
-  `film-run.mp4` is the real evidence (2–10 s fit, 10–18 s hold-out). The 2D
+  `sources/film-run.mp4` is the real evidence (2–10 s fit, 10–18 s hold-out). The 2D
   game frame is deferred until permitted evidence exists.
+
+**Motto conformance and renderer boundary.** The program is one evidence
+record, one relation graph, one procedural scene and one provenance channel,
+projected through one renderer. Crates are code seams, not separate worlds.
+BA is inverse evidence, not a second generative pair; split/bind remains the
+pair. Geometry and light are both evidence faces: the light/appearance relation
+layer is a required S2 task, not optional polish. Metrics must be scale-
+invariant in form (NLL, coverage, AUSE, ECE), not magnitude gains. Movers are
+modes on the one support with one clock, never per-object timers. All pixels
+come from `rheo-dzog-render`; the Bevy player is window/input/menu/video only.
+The one-support, one-clock, provenance and light audits are tracked in
+`tasks.md` S1–S5.
 
 **Falsifiers.** If Clifford algebra does not improve conditioning/accuracy at
 equal compute, keep it only where it simplifies the code. If the automatic

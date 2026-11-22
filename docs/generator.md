@@ -155,6 +155,36 @@ keep `.rheob`, COLMAP orchestration, frame/edge/SSIM metrics and the Bevy menu;
 drop the RRT/game ontology, actor/shape/matte/HUD, atlases and the second
 runtime.
 
+## 1e. Motto conformance and renderer boundary
+
+The plan is not allowed to become a Cartesian second world. Code is split into
+crates for compile/test isolation; the scene is still one Field–Region Complex,
+one support, one provenance channel and one clock.
+
+| Motto clause | How the plan honours it | Open task |
+| --- | --- | --- |
+| One undivided pre-space | evidence → relations → scene are projections of one complex | one-support audit (S1) |
+| One generative pair | BA is inverse evidence; split/bind remains the generator | — |
+| Many lawful projections | family posterior, held-out views, 2D lift, free-roam | — |
+| One frame/FRC/active set/provenance/clock | one evidence record, one scene, one renderer clock | S1/S4 gates |
+| Geometry/light dual | observed albedo/material/illumination, no bitmap | light/appearance layer (S2) |
+| Camera idempotent | BA pose + covariance + held-out observer | — |
+| Form not magnitude | NLL, coverage, AUSE, ECE, relation F1 | scale-invariance audit (S3) |
+| One support, no per-object timers | tracks are modes on the support | S4 |
+| Relation, not per-game | relation grammar; migration drops game ontology | — |
+| Identity = provenance | evidence schema/provenance; no actor types | S0/S1 audit |
+| Observed never upgrades | `Observed`/`Inferred`/`Hypothesized` audit | S0/S1 |
+| One renderer | `rheo-dzog-render` only | confirmed |
+
+**Renderer boundary.** The plan exclusively uses `rheo-dzog-render`. The Bevy
+`rheo-player` is a presentation shell: window, input, menu, screenshot/video
+recording, consuming the renderer's RGBA. No Bevy render pipeline, no `rheo`
+renderer, no `rheo-hd`, no second scene clock. `dzog-play` remains playable
+demos; it may merge into the player shell, never become a second renderer.
+
+The open items are tracked in `tasks.md` (S1, S2, S3, S4, S5); they are not
+optional polish.
+
 ## 2. The generative pair
 
 Every generator is a composition of two operations:

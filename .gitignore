@@ -41,8 +41,10 @@ screenshots/
 *~
 .env
 
-# Human-review exports (git-ignored)
+# Human-review exports and source footage (git-ignored)
 /out/
+# Source videos moved from implicatemodel (3.4 GB); never commit
+/sources/
 sources/
 __pycache__/
 colmap/

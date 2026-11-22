@@ -26,7 +26,7 @@ was synthetic. No more hand-fit constants.
 
 ## Baseline (pilot, frozen)
 
-- `film-run.mp4` SfM: **64/64** frames, **19,854** points, **0.466 px** median;
+- `sources/film-run.mp4` SfM: **64/64** frames, **19,854** points, **0.466 px** median;
   gauge **0.8369 m/unit**, camera 1.6 m.
 - Pavilion: hold-out ground p90 **0.197 m**, posts **0.160 m**, right facade
   **0.146 m**; left facade and roof `Unknown`.
@@ -71,6 +71,9 @@ Source snapshot: `implicatemodel` `b2a8a652`. Proposal:
   browser, bundle load, screenshot/video recording; remove the Doom/actor/
   HUD/rails session. Its build flow calls `rheo-ingest`/`rheo-scene`, not the
   old `rheob import/generate` game pipeline.
+- **Renderer boundary:** all pixels come from `rheo-dzog-render`. Bevy owns
+  window/input/menu/video only; do not migrate the `rheo` renderer, `rheo-hd`,
+  Bevy render pipelines, or a second scene clock.
 - **Player risk:** Bevy 0.20 vs renderer wgpu/winit. Keep the player optional;
   do not upgrade the renderer for UI.
 - **Drop:** RRT/learning, `rheo`/`rheo-hd`, actor/shape/matte/HUD, atlases,
@@ -78,7 +81,8 @@ Source snapshot: `implicatemodel` `b2a8a652`. Proposal:
 
 **Gate:** old bundle round-trips byte-for-byte; metric tests match old outputs
 to 1e-6; `rheo-cli bundle` reads/writes a legacy bundle; the player loads a test
-bundle and records 60 s; no migrated crate imports `rheo`/`rheo-session`/Burn.
+bundle and records 60 s; every frame is `rheo-dzog-render` output; no migrated
+crate imports `rheo`/`rheo-session`/Burn.
 **Falsifier:** a module pulled the game runtime with it; split again or drop it.
 
 ## S0 — Benchmark and baseline (week 1)
@@ -92,6 +96,8 @@ bundle and records 60 s; no migrated crate imports `rheo`/`rheo-session`/Burn.
   runtime, and deterministic seeds.
 - Baseline: the frozen ECRS pilot, fixed-family least squares, and the
   flat-plane 2D baseline.
+- Provenance audit: observed pixels/points never become inferred surfaces;
+  inference and hypotheses are labelled; one provenance channel.
 - A deliberately wrong family must lose.
 
 **Gate:** one command produces the baseline report; the benchmark separates a
@@ -128,6 +134,9 @@ record.
   legacy-reader compatibility test.
 - **Procedural bridge:** `rheo-scene` consumes the evidence record and emits
   sections; `rheo-generator` remains the family umbrella.
+- **One support, one clock, one provenance:** evidence/relations/scene share
+  one Field–Region Complex and one provenance channel; the renderer owns the
+  clock; no per-object timers.
 - **Storage:** dense evidence under `/mnt/storage/opencode`; prune after each
   gate; never commit bundles.
 
@@ -141,6 +150,8 @@ primitives, stop and fix capture before relations.
 ## S2 — Relation grammar and model selection (weeks 4–5)
 
 - Factor graph for support, repetition, symmetry, aperture, containment.
+- Geometry/light dual: observed albedo, material form and illumination
+  relations; no bitmap textures; light is a relation, not a display gain.
 - MDL prior and a fixed-family least-squares baseline.
 - Marginal/held-out likelihood for at least three wall families: parallel,
   angled and segmented. Include the segmentation as a hypothesis.
@@ -155,6 +166,8 @@ or priors are wrong; stop and fix them.
 
 - Laplace/MCMC/nested sampling; posterior predictive NLL and coverage.
 - Active keyframe selection by expected information gain.
+- Form-not-magnitude audit: relative/scale-invariant thresholds; no display
+  gain as a scene parameter; NLL/coverage/AUSE/ECE.
 - Posterior predictive checks and ablations: no uncertainty, fixed family,
   no GA, no dense evidence.
 
@@ -166,6 +179,8 @@ structure is not paying rent. Simplify.
 ## S4 — Dynamics and agency (weeks 9–12)
 
 - Track movers; fit phase-space/Hamiltonian or switching state-space models.
+- Memory on one support: movers are modes on the same Field–Region Complex,
+  driven by one clock; no per-object timers or per-object worlds.
 - Intervention/controllability tests: animating level asset vs agent.
 - Free-roam camera and free-action probes on synthetic videos and film-run:
   move, look, interact, and compare the counterfactual relation outcome.
@@ -185,6 +200,8 @@ per-game branches. The corpus is a test set, not a source of constants.
 - Bot/free-roam coherence: one policy drives the reconstruction and is scored
   against observed relations, not exact frames.
 - 2D and 3D share the grammar/lift; no second runtime.
+- Motto audit: one pre-space/FRC/active set/provenance/clock, geometry-light
+  dual, form not magnitude, memory on one support, one renderer.
 - Land confirmed laws in the whitepaper/generator docs in the same work; no
   docs lag.
 
@@ -220,7 +237,7 @@ infrastructure; it does not replace the inference.
 
 ## Evidence and scope
 
-- `film-run.mp4` is the one real video evidence source. The real 2D game frame
+- `sources/film-run.mp4` is the one real video evidence source. The real 2D game frame
   is deferred; the user cannot provide it. The synthetic lift is a capability
   test, not a corpus result.
 - The corpus `Unknown`s are parked evidence gaps, not unfinished code paths.

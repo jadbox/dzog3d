@@ -12,7 +12,7 @@ pipeline failed: extracting pixels from a moving camera confuses sprite,
 parallax, and camera motion. The missing evidence is **motion and
 multi-view geometry**, not a better sprite segmenter.
 
-The footage gives it. `film-run.mp4` is 741 frames; the SfM ledger registered
+The footage gives it. `sources/film-run.mp4` is 741 frames; the SfM ledger registered
 **32/32** frames in both the 2–10 s and 10–18 s windows. The geometry is
 recoverable. The generator did not use it.
 
@@ -217,5 +217,5 @@ The next program is
 - a probabilistic relation grammar with MDL/model selection,
 - calibrated posterior predictive likelihood on held-out views,
 - a symplectic/phase-space extension for dynamics and agency,
-- `film-run.mp4` as the real evidence; synthetic scenes as ground truth; the
+- `sources/film-run.mp4` as the real evidence; synthetic scenes as ground truth; the
   real 2D game frame deferred until permitted evidence exists.
