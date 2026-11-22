@@ -411,8 +411,10 @@ or priors are wrong; stop and fix them.
   **0.142** (original). Tail active **0.498** vs uniform **0.482**, gain
   **0.015**; original **0.474** vs **0.445**, gain **0.029**. Margins
   0.1–1.2 m give 0.013–0.020 (tail) and 0.025–0.033 (original), all below
-  0.10. The measured headroom is only 0.015–0.029 at 5 views; the captured
-  pool does not expose 0.10 of active-view gain. Command:
+  0.10. Diagnostics: Q2 RTX 0.934 vs 0.920 (gain 0.014), film-river 0.401 vs
+  0.353 (gain 0.058); both below 0.10. The measured headroom is at most 0.058
+  at 5 views; these captured pools do not expose 0.10 of active-view gain.
+  Command:
   `rheo evaluate active-views-occluded --evidence … --tsdf … --tsdf-scale 1`.
 - Laplace/MCMC/nested sampling; posterior predictive NLL and coverage.
 - Active keyframe selection by expected information gain.
