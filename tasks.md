@@ -37,10 +37,11 @@ S5  point 5/8/12                             PASS (7.98% / 2.54%);
     independent capture                       data-limited
 M4  player shell and feature set              complete
 M5  failed-stack retirement                   complete; umbrella archived
-P4  Doom second family                        P4.0/P4.1/P4.4 PASS;
-    P4.2 aperture PASS, containment/S3 data-limited;
-    P4.3 mover PASS, agency data-limited;
-    P4.5 dense ablation PASS, relation F1 data-limited
+P4  Doom second family                        complete with data limits:
+    P4.0/P4.1/P4.4 PASS; P4.2 aperture PASS,
+    containment/S3 data-limited; P4.3 mover PASS,
+    agency data-limited; P4.5 dense ablation PASS,
+    relation F1 data-limited
 ```
 
 No further source data is available; the data-limited gates are closed as
@@ -263,12 +264,12 @@ Doom-like**, not a pixel/sprite clone.
   (HUD/weapon removed): **60/60** registered, 3,737 points, median 0.570 px /
   p90 1.544; dense 60/60 at 854×360; TSDF 384³ at 0.182 m. Four stable sparse
   planes (three vertical + floor) and six dense planes. Viable second family.
-- **P4.2 S2/S3 evidence — partial.** Dense Doom gives **1 bounded aperture
+- **P4.2 S2/S3 evidence — done; containment/S3 data-limited.** Dense Doom gives **1 bounded aperture
   of 2.00 m vs 0 in the structure-preserving null**; this is a real S2
   aperture PASS. Containment/connectivity remain open (`Unknown`, data-limited).
   Occlusion-aware active views: 5-view 0.665 vs 0.652, gain 0.013; no S3
   headroom in this segment.
-- **P4.3 S4 evidence — partial PASS.** Doom tracker: 5 samples,
+- **P4.3 S4 evidence — done; agency data-limited.** Doom tracker: 5 samples,
   `translation`/`animating_asset`, motion [20, −18] px, residual 7.52 px,
   **3.58×** > 3×, confidence 0.909. A second real family admits the same mover
   form; agency remains observational/data-limited.
@@ -278,7 +279,7 @@ Doom-like**, not a pixel/sprite clone.
   frames**, 8.65 m, 3 interactions, HP 3/3, enemy 0/3, AV1/AAC
   `out/313_rheoplay_mission.mp4`. Locked-door key test; no Doom-specific
   branch, texture or sprite.
-- **P4.5 Generalization — partial/data-limited.** Doom is a second family
+- **P4.5 Generalization — done; relation F1 data-limited.** Doom is a second family
   (60/60 sparse, 60/60 dense). Dense ablation flips the bounded aperture from
   **0 (sparse) to 1 (2.00 m)**, so dense evidence is doing real work. Cost:
   SfM 0.54 min; dense 3.75 min; audit 569 MB (sparse 1.8 MB, dense 12 MB,
