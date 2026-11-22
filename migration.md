@@ -518,9 +518,11 @@ versions.
   Combat adds enemy/actor health and X attack (`out/307_rheoplay_combat.mp4`);
   G fires a straight projectile with room-bound despawn
   (`out/309_rheoplay_projectile.mp4`); the weapon extends and flashes on the
-  combat phase (`out/310_rheoplay_attack_anim.mp4`). A tabular Q-learning target selector
+  combat phase (`out/310_rheoplay_attack_anim.mp4`); continuous forward/strafe/
+  turn control is recorded in `out/311_rheoplay_analog.mp4`. A tabular Q-learning target selector
   over the same relations finishes 5/5 with enemy 0 in 241 steps, HP 2/3
-  (`out/308_rheoplay_learned.mp4`); animation/continuous control remain. S5 fit-residual interval fails 0.000/0.150;
+  (`out/308_rheoplay_learned.mp4`); attack animation and continuous control are
+  recorded in `out/310` and `out/311`. S5 fit-residual interval fails 0.000/0.150;
   a conformal hierarchical interval (leave-one-out) passes the original holdout
   0.700/0.950 and the new tail 0.704/0.963; independent confirmation pending. A new held-out film-run window (18–24.7 s)
   passes absolutely with Student-t (p90 7.29%) and segments (p90 3.53%) but is

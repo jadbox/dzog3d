@@ -1146,7 +1146,10 @@ generator as a **probabilistic inverse projection**:
   and three hits defeat the enemy (`out/309_rheoplay_projectile.mp4`). A weapon
   capsule extends from the hand and a muzzle flash appears for 0.18 s, driven
   by the combat phase rather than a per-object timer; the melee swing is
-  `out/310_rheoplay_attack_anim.mp4`. A
+  `out/310_rheoplay_attack_anim.mp4`. A `Control` record carries continuous
+  forward, strafe and turn; `step_control` applies it, a radial deadzone maps
+  gamepad axes, and session mouse motion contributes yaw. Headless `--analog`
+  records a smooth 240-frame path (`out/311_rheoplay_analog.mp4`). A
   tabular Q-learning policy over the same relations plus the enemy completes a
   greedy episode in 241 steps (HP 2/3, 5/5, enemy 0) after 2,000 simulated
   episodes; exploration-inclusive training win is 0.79 and a uniform-random

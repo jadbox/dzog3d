@@ -66,6 +66,12 @@ fn parse(args: &[String]) -> Result<PlayOptions, String> {
                 index += 1;
                 continue;
             }
+            ("--analog", _) => {
+                options.session = true;
+                options.analog = true;
+                index += 1;
+                continue;
+            }
             ("--learned", _) => {
                 options.session = true;
                 options.learned = true;

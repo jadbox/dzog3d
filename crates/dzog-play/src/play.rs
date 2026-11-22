@@ -39,6 +39,7 @@ pub struct PlayOptions {
     pub combat: bool,
     pub learned: bool,
     pub projectile: bool,
+    pub analog: bool,
 }
 
 impl Default for PlayOptions {
@@ -59,6 +60,7 @@ impl Default for PlayOptions {
             combat: false,
             learned: false,
             projectile: false,
+            analog: false,
         }
     }
 }
@@ -503,6 +505,35 @@ pub fn scene_from_relations(relations: &[u8], poses: Option<&[u8]>) -> Result<Ro
     Ok(scene)
 }
 
+/// Continuous control: throttle, lateral strafe, and turn rate.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Control {
+    pub forward: f32,
+    pub strafe: f32,
+    pub turn: f32,
+}
+
+/// Radial deadzone with a linear response outside it.
+pub fn analog_axis(value: f32, deadzone: f32) -> f32 {
+    let value = value.clamp(-1.0, 1.0);
+    let deadzone = deadzone.clamp(0.0, 0.95);
+    if value.abs() <= deadzone {
+        0.0
+    } else {
+        (value.abs() - deadzone) / (1.0 - deadzone) * value.signum()
+    }
+}
+
+fn control_delta(yaw: f32, control: Control, speed: f32, dt: f32) -> [f32; 3] {
+    let direction = [yaw.sin(), 0.0, yaw.cos()];
+    let right = [direction[2], 0.0, -direction[0]];
+    [
+        (direction[0] * control.forward + right[0] * control.strafe) * speed * dt,
+        0.0,
+        (direction[2] * control.forward + right[2] * control.strafe) * speed * dt,
+    ]
+}
+
 /// One controlled actor: position on the floor, yaw, and a rendered capsule.
 #[derive(Clone, Debug)]
 pub struct SessionActor {
@@ -564,13 +595,25 @@ impl SessionActor {
 
     /// Move with the one clock; `turn` is radians per second.
     pub fn step(&mut self, scene: &RoomScene, forward: f32, turn: f32, dt: f32) {
-        self.yaw += turn * dt;
-        let direction = [self.yaw.sin(), 0.0, self.yaw.cos()];
-        let delta = [
-            direction[0] * forward * 2.0 * dt,
-            0.0,
-            direction[2] * forward * 2.0 * dt,
-        ];
+        self.step_control(
+            scene,
+            Control {
+                forward,
+                strafe: 0.0,
+                turn,
+            },
+            dt,
+        );
+    }
+
+    pub fn step_control(&mut self, scene: &RoomScene, control: Control, dt: f32) {
+        self.yaw += control.turn * dt;
+        let control = Control {
+            forward: control.forward.clamp(-1.0, 1.0),
+            strafe: control.strafe.clamp(-1.0, 1.0),
+            turn: control.turn,
+        };
+        let delta = control_delta(self.yaw, control, 2.0, dt);
         let before = self.position;
         swept_move(
             &mut self.position,
@@ -1196,7 +1239,20 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
                     );
                 }
             } else {
-                actor.step(&scene, 1.0, 0.0, 1.0 / 30.0);
+                if options.analog {
+                    let time = frame as f32 / 30.0;
+                    actor.step_control(
+                        &scene,
+                        Control {
+                            forward: 0.45 + 0.25 * (time * 0.9).sin(),
+                            strafe: 0.35 * (time * 0.5).sin(),
+                            turn: 0.9 * (time * 0.6).sin(),
+                        },
+                        1.0 / 30.0,
+                    );
+                } else {
+                    actor.step(&scene, 1.0, 0.0, 1.0 / 30.0);
+                }
                 if let Some(interactables) = interactables.as_mut()
                     && let Some(interactable) = interactables
                         .iter_mut()
@@ -1279,6 +1335,9 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
             "B BUNDLES   F RESET   ESC QUIT".to_string(),
         ];
         let mut lines = lines;
+        if options.analog {
+            lines.push("ANALOG CONTROL".to_string());
+        }
         if let Some((lf, _)) = learned_actor.as_ref() {
             lines.push(format!(
                 "LEARNED  HP {}/3  DONE {}/5  ENEMY {}",
@@ -1579,6 +1638,58 @@ mod tests {
         assert_eq!(scene.panels.len(), 1);
         assert_eq!(scene.lights.len(), 1);
         assert!(parse_scene(b"{}").is_err());
+    }
+}
+
+#[cfg(test)]
+mod control_tests {
+    use super::*;
+
+    #[test]
+    fn analog_axis_has_a_deadzone_and_reaches_the_ends() {
+        assert_eq!(analog_axis(0.0, 0.15), 0.0);
+        assert_eq!(analog_axis(0.1, 0.15), 0.0);
+        assert!((analog_axis(1.0, 0.15) - 1.0).abs() < 1.0e-6);
+        assert!((analog_axis(-1.0, 0.15) + 1.0).abs() < 1.0e-6);
+        assert!(analog_axis(0.5, 0.15) > 0.0);
+    }
+
+    #[test]
+    fn continuous_control_moves_half_as_far_as_full_throttle() {
+        let full = control_delta(
+            0.0,
+            Control {
+                forward: 1.0,
+                strafe: 0.0,
+                turn: 0.0,
+            },
+            2.0,
+            0.5,
+        );
+        let half = control_delta(
+            0.0,
+            Control {
+                forward: 0.5,
+                strafe: 0.0,
+                turn: 0.0,
+            },
+            2.0,
+            0.5,
+        );
+        assert!((full[2] - 1.0).abs() < 1.0e-6, "{full:?}");
+        assert!((half[2] - 0.5).abs() < 1.0e-6, "{half:?}");
+        let side = control_delta(
+            0.0,
+            Control {
+                forward: 0.0,
+                strafe: 1.0,
+                turn: 0.0,
+            },
+            2.0,
+            0.5,
+        );
+        assert!(side[0].abs() > 0.99, "{side:?}");
+        assert!(side[2].abs() < 1.0e-6, "{side:?}");
     }
 }
 

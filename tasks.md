@@ -185,8 +185,7 @@ Source snapshot: `implicatemodel` `b2a8a652`. Proposal:
     2 s life, 0.35 m hit radius, room-bound despawn, 1 damage. The bot holds
     4.5 m and fires; 3 hits defeat the enemy. Window binds `G`; headless
     `--projectile`. Session: HP 3/3, enemy 0/3, 180 frames AV1/AAC
-    `out/309_rheoplay_projectile.mp4`. Motion/hit unit-tested. Attack
-    animation and continuous control remain.
+    `out/309_rheoplay_projectile.mp4`. Motion/hit unit-tested.
   - **Attack animation — done.** A weapon capsule extends from the actor's
     hand and a muzzle flash appears for 0.18 s, driven by the combat phase
     (one clock, not a per-object timer). Projectile session: HP 3/3, enemy
@@ -194,6 +193,13 @@ Source snapshot: `implicatemodel` `b2a8a652`. Proposal:
     enemy 0/3, 180 frames `out/310_rheoplay_attack_anim.mp4`. Weapon
     extension/flash unit-tested; combat dynamic objects now render outside
     the interaction set.
+  - **Continuous control — done.** A `Control` record carries forward,
+    strafe and turn. `SessionActor::step_control` uses it; a radial deadzone
+    maps gamepad axes (left stick move/strafe, right stick turn) and session
+    mouse motion. Keyboard remains the fallback. Headless `--analog` drives a
+    smooth sinusoid for 240 frames, 8.29 m traveled, 3 interactions, AV1/AAC
+    `out/311_rheoplay_analog.mp4`. Deadzone and half-throttle/strafe deltas
+    unit-tested.
   - **Learned policy — done.** Tabular Q-learning over the five relation
     targets plus the enemy; state is actor HP, enemy alive, door open and
     completed count; completed targets are masked. 2,000 simulated episodes,

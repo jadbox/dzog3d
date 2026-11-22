@@ -17,7 +17,8 @@ use winit::window::{Window, WindowId};
 
 use crate::overlay::Overlay;
 use crate::play::{
-    ActionKind, Combat, Interactable, PlayOptions, SessionActor, SessionBot, door_block,
+    ActionKind, Combat, Control, Interactable, PlayOptions, SessionActor, SessionBot, analog_axis,
+    door_block,
 };
 
 const GI_DIMS: [usize; 3] = [24, 18, 36];
@@ -232,9 +233,13 @@ impl ApplicationHandler for App {
             return;
         };
         if let DeviceEvent::MouseMotion { delta } = event {
-            state.scene.camera.yaw += delta.0 as f32 * 0.0025;
-            state.scene.camera.pitch =
-                (state.scene.camera.pitch - delta.1 as f32 * 0.0025).clamp(-1.3, 1.3);
+            if state.session {
+                state.mouse_turn += delta.0 as f32 * 0.0025;
+            } else {
+                state.scene.camera.yaw += delta.0 as f32 * 0.0025;
+                state.scene.camera.pitch =
+                    (state.scene.camera.pitch - delta.1 as f32 * 0.0025).clamp(-1.3, 1.3);
+            }
         }
     }
 
@@ -289,6 +294,9 @@ struct WindowState {
     interactions: u32,
     bot: Option<SessionBot>,
     combat: Option<Combat>,
+    gamepad: Option<gilrs::Gilrs>,
+    pad: Control,
+    mouse_turn: f32,
     session: bool,
     playing: bool,
     recording: bool,
@@ -437,6 +445,9 @@ impl WindowState {
                     Combat::new(authored)
                 }
             }),
+            gamepad: gilrs::Gilrs::new().ok(),
+            pad: Control::default(),
+            mouse_turn: 0.0,
             session: options.session,
             playing: false,
             recording: options.record.is_some(),
@@ -565,6 +576,22 @@ impl WindowState {
         ];
         let right = [forward[2], 0.0, -forward[0]];
         let speed = 2.0 * dt;
+        if let Some(gamepad) = self.gamepad.as_mut() {
+            while let Some(event) = gamepad.next_event() {
+                match event.event {
+                    gilrs::EventType::AxisChanged(gilrs::Axis::LeftStickX, value, _) => {
+                        self.pad.strafe = analog_axis(value, 0.15);
+                    }
+                    gilrs::EventType::AxisChanged(gilrs::Axis::LeftStickY, value, _) => {
+                        self.pad.forward = -analog_axis(value, 0.15);
+                    }
+                    gilrs::EventType::AxisChanged(gilrs::Axis::RightStickX, value, _) => {
+                        self.pad.turn = analog_axis(value, 0.15);
+                    }
+                    _ => {}
+                }
+            }
+        }
         if let Some(actor) = self.actor.as_mut() {
             if let Some(bot) = self.bot.as_mut() {
                 bot.step(actor, &mut self.interactables, &self.scene, dt);
@@ -574,7 +601,16 @@ impl WindowState {
                 let turn = f32::from(self.keys.right) - f32::from(self.keys.left)
                     + f32::from(self.keys.yaw_right)
                     - f32::from(self.keys.yaw_left);
-                actor.step(&self.scene, move_forward, turn, dt);
+                actor.step_control(
+                    &self.scene,
+                    Control {
+                        forward: move_forward + self.pad.forward,
+                        strafe: self.pad.strafe,
+                        turn: turn + self.pad.turn + self.mouse_turn,
+                    },
+                    dt,
+                );
+                self.mouse_turn = 0.0;
             }
             door_block(actor, &self.interactables);
             if let Some(combat) = self.combat.as_mut() {
@@ -677,6 +713,12 @@ impl WindowState {
             lines.push(format!(
                 "HP {}/3   ENEMY {}/{}   X ATTACK",
                 combat.actor_health, combat.enemy_health, combat.enemy_max
+            ));
+        }
+        if let Some(_) = self.gamepad.as_ref() {
+            lines.push(format!(
+                "PAD {:+.2} {:+.2} {:+.2}",
+                self.pad.forward, self.pad.strafe, self.pad.turn
             ));
         }
         if let Some(actor) = self.actor.as_ref() {
