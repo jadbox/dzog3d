@@ -176,8 +176,12 @@ Source snapshot: `implicatemodel` `b2a8a652`. Proposal:
     turns green. The bot prioritizes the door whenever a target lies beyond a
     closed door. Session: **5/5** interactions at frames 5 / 13 / 31 / 105 /
     186, 9.22 m traveled, inventory 1, 400 frames AV1/AAC
-    `out/306_rheoplay_door.mp4`. Closed/open collision is unit-tested. No
-    combat or learned policy.
+    `out/306_rheoplay_door.mp4`. Closed/open collision is unit-tested.
+  - **Combat/damage — done.** Enemy capsule with health 3, actor health 3,
+    explicit `X` attack in range, contact damage on one clock. Bot closes and
+    attacks; session defeats the enemy with actor HP 2/3 in 120 frames,
+    AV1/AAC `out/307_rheoplay_combat.mp4`. No projectiles, animation or
+    learned policy.
   - A windowed menu, individual wall panels (the builder uses the clipped AABB)
     and non-+Y gravity remain.
 - **M5 — Retire the failed stack (after M1–M4).** Archive `rheo`,

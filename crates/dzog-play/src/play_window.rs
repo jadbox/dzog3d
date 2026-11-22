@@ -16,7 +16,9 @@ use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Window, WindowId};
 
 use crate::overlay::Overlay;
-use crate::play::{ActionKind, Interactable, PlayOptions, SessionActor, SessionBot, door_block};
+use crate::play::{
+    ActionKind, Combat, Interactable, PlayOptions, SessionActor, SessionBot, door_block,
+};
 
 const GI_DIMS: [usize; 3] = [24, 18, 36];
 const OPTICS_DIMS: [usize; 3] = [4, 4, 4];
@@ -164,6 +166,13 @@ impl ApplicationHandler for App {
                     PhysicalKey::Code(KeyCode::KeyR) if pressed => {
                         state.toggle_recording();
                     }
+                    PhysicalKey::Code(KeyCode::KeyX) if pressed => {
+                        if let (Some(combat), Some(actor)) =
+                            (state.combat.as_mut(), state.actor.as_ref())
+                        {
+                            combat.attack(actor);
+                        }
+                    }
                     PhysicalKey::Code(KeyCode::KeyB) if pressed => {
                         state.picker_open = true;
                         state.update_title();
@@ -177,6 +186,9 @@ impl ApplicationHandler for App {
                             state.bot = state
                                 .session
                                 .then(|| SessionBot::new(state.interactables.len()));
+                            if state.combat.is_some() {
+                                state.combat = Some(Combat::new(&state.authored));
+                            }
                         }
                     }
                     PhysicalKey::Code(KeyCode::Escape) => {
@@ -265,6 +277,7 @@ struct WindowState {
     interactables: Vec<Interactable>,
     interactions: u32,
     bot: Option<SessionBot>,
+    combat: Option<Combat>,
     session: bool,
     playing: bool,
     recording: bool,
@@ -399,12 +412,14 @@ impl WindowState {
             script_frame: 0,
             keys: Keys::default(),
             actor: options.session.then(|| SessionActor::spawn(authored)),
-            interactables: options
-                .session
-                .then(|| Interactable::spawn_all(authored))
-                .unwrap_or_default(),
+            interactables: if options.session && !options.combat {
+                Interactable::spawn_all(authored)
+            } else {
+                Vec::new()
+            },
             interactions: 0,
             bot: (options.session && options.bot).then(|| SessionBot::new(3)),
+            combat: (options.session && options.combat).then(|| Combat::new(authored)),
             session: options.session,
             playing: false,
             recording: options.record.is_some(),
@@ -545,6 +560,9 @@ impl WindowState {
                 actor.step(&self.scene, move_forward, turn, dt);
             }
             door_block(actor, &self.interactables);
+            if let Some(combat) = self.combat.as_mut() {
+                combat.tick(actor);
+            }
             if std::env::var("RHEOPLAY_SESSION_INTERACT").is_ok()
                 && let Some(interactable) = self
                     .interactables
@@ -581,6 +599,9 @@ impl WindowState {
                     .filter(|interactable| interactable.visible())
                     .map(Interactable::capsule),
             );
+            if let Some(enemy) = self.combat.as_ref().and_then(Combat::enemy_capsule) {
+                dynamic.push(enemy);
+            }
             self.complex.set_dynamic(&mut level_frame, &dynamic);
         }
         self.renderer
@@ -631,6 +652,12 @@ impl WindowState {
                 None
             },
         );
+        if let Some(combat) = self.combat.as_ref() {
+            lines.push(format!(
+                "HP {}/3   ENEMY {}/{}   X ATTACK",
+                combat.actor_health, combat.enemy_health, combat.enemy_max
+            ));
+        }
         if let Some(actor) = self.actor.as_ref() {
             lines.push(format!(
                 "ACTOR {:.2},{:.2}  DIST {:.2} m",
@@ -792,6 +819,7 @@ impl WindowState {
         self.interactions = 0;
         self.bot = (self.session && !self.interactables.is_empty())
             .then(|| SessionBot::new(self.interactables.len()));
+        self.combat = (self.session && self.combat.is_some()).then(|| Combat::new(&self.scene));
         Ok(())
     }
 

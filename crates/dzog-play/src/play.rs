@@ -35,6 +35,7 @@ pub struct PlayOptions {
     pub bundles: Option<PathBuf>,
     pub session: bool,
     pub bot: bool,
+    pub combat: bool,
 }
 
 impl Default for PlayOptions {
@@ -52,6 +53,7 @@ impl Default for PlayOptions {
             bundles: None,
             session: false,
             bot: false,
+            combat: false,
         }
     }
 }
@@ -810,6 +812,105 @@ impl SessionBot {
     }
 }
 
+/// Hostile relation: an enemy capsule with health; contact damages the actor,
+/// an explicit attack reduces enemy health.
+#[derive(Clone, Debug)]
+pub struct Combat {
+    pub actor_health: i32,
+    pub enemy_health: i32,
+    pub enemy_max: i32,
+    pub enemy_position: [f32; 3],
+    pub attack_cooldown: u32,
+    pub damage_cooldown: u32,
+}
+
+impl Combat {
+    pub fn new(scene: &RoomScene) -> Self {
+        Self {
+            actor_health: 3,
+            enemy_health: 3,
+            enemy_max: 3,
+            enemy_position: [
+                0.5 * (scene.room_min[0] + scene.room_max[0]),
+                scene.room_min[1],
+                0.5 * (scene.room_min[2] + scene.room_max[2]) - 2.5,
+            ],
+            attack_cooldown: 0,
+            damage_cooldown: 0,
+        }
+    }
+
+    pub fn enemy_capsule(&self) -> Option<Capsule> {
+        (self.enemy_health > 0).then(|| {
+            Capsule::new(
+                [
+                    self.enemy_position[0],
+                    self.enemy_position[1] + 0.5,
+                    self.enemy_position[2],
+                ],
+                [
+                    self.enemy_position[0],
+                    self.enemy_position[1] + 1.3,
+                    self.enemy_position[2],
+                ],
+                0.22,
+                [0.95, 0.15, 0.15],
+                0.5,
+            )
+        })
+    }
+
+    pub fn distance(&self, actor: &SessionActor) -> f32 {
+        let dx = actor.position[0] - self.enemy_position[0];
+        let dz = actor.position[2] - self.enemy_position[2];
+        (dx * dx + dz * dz).sqrt()
+    }
+
+    pub fn attack(&mut self, actor: &SessionActor) -> bool {
+        if self.enemy_health <= 0 || self.attack_cooldown > 0 || self.distance(actor) > 1.3 {
+            return false;
+        }
+        self.enemy_health -= 1;
+        self.attack_cooldown = 12;
+        true
+    }
+
+    /// One clock: enemy contact damage, then cooldowns.
+    pub fn tick(&mut self, actor: &SessionActor) {
+        if self.attack_cooldown > 0 {
+            self.attack_cooldown -= 1;
+        }
+        if self.damage_cooldown > 0 {
+            self.damage_cooldown -= 1;
+        } else if self.enemy_health > 0 && self.distance(actor) < 1.0 {
+            self.actor_health = (self.actor_health - 1).max(0);
+            self.damage_cooldown = 30;
+        }
+    }
+
+    /// Bot control: face the enemy, close in, attack in range.
+    pub fn bot_step(&mut self, actor: &mut SessionActor, scene: &RoomScene, dt: f32) {
+        if self.enemy_health <= 0 {
+            return;
+        }
+        let dx = self.enemy_position[0] - actor.position[0];
+        let dz = self.enemy_position[2] - actor.position[2];
+        let desired = dx.atan2(dz);
+        let mut error = desired - actor.yaw;
+        while error > std::f32::consts::PI {
+            error -= std::f32::consts::TAU;
+        }
+        while error < -std::f32::consts::PI {
+            error += std::f32::consts::TAU;
+        }
+        actor.step(scene, 1.0, (error * 2.5).clamp(-1.0, 1.0), dt);
+        self.tick(actor);
+        if self.distance(actor) < 1.2 {
+            self.attack(actor);
+        }
+    }
+}
+
 pub(crate) fn swept_move(
     position: &mut [f32; 3],
     delta: [f32; 3],
@@ -875,14 +976,19 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
     let mut complex = FieldComplex::from_scene_sections(authored, 16.0, 24, GI_DIMS)?;
     let base_yaw = authored.camera.yaw;
     let mut actor = options.session.then(|| SessionActor::spawn(authored));
-    let mut interactables = options.session.then(|| Interactable::spawn_all(authored));
+    let mut interactables =
+        (options.session && !options.combat).then(|| Interactable::spawn_all(authored));
     let mut interactions = 0u32;
     let mut bot = (options.session && options.bot)
         .then(|| SessionBot::new(interactables.as_ref().map_or(0, Vec::len)));
+    let mut combat = (options.session && options.combat).then(|| Combat::new(authored));
     for frame in 0..options.frames.max(1) {
         let mut scene = authored.clone();
         if let Some(actor) = actor.as_mut() {
-            if let (Some(bot), Some(interactables)) = (bot.as_mut(), interactables.as_mut()) {
+            if let Some(combat) = combat.as_mut() {
+                combat.bot_step(actor, &scene, 1.0 / 30.0);
+            } else if let (Some(bot), Some(interactables)) = (bot.as_mut(), interactables.as_mut())
+            {
                 if bot.step(actor, interactables, &scene, 1.0 / 30.0) {
                     interactions = bot.interactions;
                     eprintln!(
@@ -924,6 +1030,9 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
                         .filter(|interactable| interactable.visible())
                         .map(Interactable::capsule),
                 );
+                if let Some(enemy) = combat.as_ref().and_then(Combat::enemy_capsule) {
+                    dynamic.push(enemy);
+                }
             }
             complex.set_dynamic(&mut level_frame, &dynamic);
         }
@@ -950,6 +1059,12 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
             "B BUNDLES   F RESET   ESC QUIT".to_string(),
         ];
         let mut lines = lines;
+        if let Some(combat) = combat.as_ref() {
+            lines.push(format!(
+                "HP {}/3   ENEMY {}/{}",
+                combat.actor_health, combat.enemy_health, combat.enemy_max
+            ));
+        }
         if let Some(actor) = actor.as_ref() {
             lines.push(format!(
                 "ACTOR {:.2},{:.2}  DIST {:.2} m",
@@ -1068,8 +1183,12 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
     }
     if let Some(actor) = actor.as_ref() {
         println!(
-            "session: actor final {:.2},{:.2}, distance {:.2} m, interactions {interactions}",
-            actor.position[0], actor.position[2], actor.distance
+            "session: actor final {:.2},{:.2}, distance {:.2} m, interactions {interactions}, hp {}, enemy {}",
+            actor.position[0],
+            actor.position[2],
+            actor.distance,
+            combat.as_ref().map_or(3, |combat| combat.actor_health),
+            combat.as_ref().map_or(0, |combat| combat.enemy_health)
         );
     }
     if let (Some(dir), Some(video)) = (record_dir.as_ref(), options.record_video.as_ref()) {
