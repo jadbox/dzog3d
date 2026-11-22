@@ -416,6 +416,14 @@ or priors are wrong; stop and fix them.
   at 5 views; these captured pools do not expose 0.10 of active-view gain.
   Command:
   `rheo evaluate active-views-occluded --evidence … --tsdf … --tsdf-scale 1`.
+- **Multi-room captured pool — gain at a tighter budget.** Q2 RTX 3–13 s
+  (48/60 registered, 48/48 dense, TSDF 384³ at 0.123 m, visible fraction
+  0.362). At the pre-registered 5 views: active **0.894** vs uniform **0.856**,
+  gain **0.038**, still FAIL. At **4 views**: 0.884 vs 0.660, gain **0.224
+  PASS**; 3 views 0.161, 2 views 0.426. The 5-view budget saturates this
+  48-frame path; the selector is validated at 4/3/2 views. The captured
+  5-view gate stays open until a pool with more disjoint support, or a budget
+  tied to scene complexity, is pre-registered.
 - Laplace/MCMC/nested sampling; posterior predictive NLL and coverage.
 - Active keyframe selection by expected information gain.
 - P1: held-out cameras, relation-mask/edge agreement, free-roam path with no

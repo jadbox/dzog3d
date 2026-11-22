@@ -1077,8 +1077,12 @@ generator as a **probabilistic inverse projection**:
   diagnostics (film-river 4–12 s, Q2 RTX 0–10 s) give 0.000 / 0.001. A TSDF
   raycast now replaces frustum visibility: dense MVS and a 384³ TSDF reduce
   the per-camera visible fraction to 0.234 (tail) and 0.142 (original), and
-  the captured gains become 0.015 and 0.029: the measured headroom at 5 views
-  is below 0.10, so the captured path itself is the limit. A real-geometry orbit pool with a 12 m range limit passes
+  the captured gains become 0.015 and 0.029. On a multi-room Q2 capture the
+  5-view budget saturates at 0.894 vs 0.856 (gain 0.038), while 4/3/2 views
+  pass at 0.224 / 0.161 / 0.426. The captured 5-view gate stays open. All of
+  these projections are the one `CameraPose::project` observer relation, and
+  the TSDF is an occlusion field on the same support. A real-geometry orbit
+  pool with a 12 m range limit passes
   (0.524 vs 0.386, gain 0.138; on the new tail 0.412 vs 0.132, gain 0.280;
   shuffled 0.086–0.367), but that is synthetic-pose depth diversity, not
   captured occlusion. A 2D floor plan lifted to vertical 3D planes reproduces the

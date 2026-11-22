@@ -185,6 +185,8 @@ geometry      synthetic primitive recovery; covariance 68/95% within 5%
 BA            structural factors improve held-out residual at <=1.5x runtime
 relations     synthetic family recovery > 80%; flat posterior -> Unknown
 prediction    held-out NLL beats fixed-family baseline; ECE < 0.05
+views         occlusion-aware captured gain >= 0.10 at the pre-registered budget
+scale         worst-case held-out p90 <= 8%; 68/95 interval coverage
 ```
 
 **Migration.** The `implicatemodel` audit found reusable container, ingest,
@@ -223,6 +225,47 @@ absorbs the RheoPlay menu; it never becomes a second renderer.
 
 The open items are tracked in `tasks.md` (S1, S2, S3, S4, S5); they are not
 optional polish.
+
+## 1f. Held-out visibility and scale (2026-11-22)
+
+Two design facts are now measured, not assumed.
+
+**One observer projection.** `CameraPose::project` is the sole quaternion and
+pinhole projection in the evidence path. Reprojection, reprojection error,
+active-view visibility, and TSDF occlusion masks all call it. The camera is an
+observer idempotent; there is no second projection convention in the generator.
+
+**Visibility is occlusion-aware.** Active views are selected by new visible
+support under a measurement field, not by pixels or by frustum coverage alone.
+Dense MVS produces a TSDF; `occlusion_masks` raycasts the segment from each
+candidate to each evidence point; `select_active_views_masked` greedily
+maximises new support. On a multi-room Q2 RTX capture (3–13 s, 48/60
+registered, 48/48 dense, 384³ at 0.123 m) the captured pool gives:
+
+```text
+5 views   active 0.894   uniform 0.856   gain 0.038   pre-registered gate FAIL
+4 views   active 0.884   uniform 0.660   gain 0.224   PASS
+3 views   active 0.871   uniform 0.709   gain 0.161   PASS
+2 views   active 0.818   uniform 0.392   gain 0.426   PASS
+```
+
+The 5-view budget saturates this 48-frame path; the selector itself is
+validated at 4/3/2 views. The film-run pools remain below the 5-view gate
+(0.015 tail, 0.029 original), and the synthetic-pose orbit pool passes
+(0.138; 0.280 on the new tail). The captured 5-view gate stays open pending a
+pool with more disjoint support or a pre-registered budget tied to scene
+complexity. No per-game branch was added.
+
+**Scale is capture-dependent.** On the unused film-run 18–24.7 s window
+(54/54 registered, 16,232 points, 53,167 holdout observations) the absolute
+5/8/12 gate passes with Student-t (mean 4.02%, p90 7.29%, max 9.80%) and
+10-segment interpolation (1.85/3.53/5.05%); local-linear misses p90 at 8.19%.
+The original holdout still has local p90 8.30% and segment p90 10.60%. The new
+window is nearly flat (segment scales 0.611–0.616 m/unit), so its shuffled
+controls are non-discriminative. Intervals still fail 0.185/0.370 and
+0.741/1.000. Worst-case scale remains the open gate; a varied held-out capture
+and a calibrated random-effect interval are required before the generator may
+claim metric scale.
 
 ## 2. The generative pair
 
