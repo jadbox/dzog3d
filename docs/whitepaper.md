@@ -1101,8 +1101,9 @@ generator as a **probabilistic inverse projection**:
   validated bundles, and movement uses a swept AABB test so the camera stops at
   the first wall. A session actor capsule spawns on the floor, moves under one
   fixed clock with a third-person follow camera, and records to AV1/AAC. An
-  interactable post toggles state and emission on proximity + `E`; no combat,
-  pickups, doors or agent policy exist yet. The S5 tail remains `Unknown`: no
+  three objects carry `Toggle`/`Cycle` actions selected by proximity + `E`, and
+  a goal-seeking bot turns, walks and activates all three under one clock. No
+  combat, pickups, doors or learned policy exist yet. The S5 tail remains `Unknown`: no
   observable covariate (path, robust loss, pose covariance) moved p90 below 8%. A scripted run switched from `derived.rheob` to
   `control.rheob` and stopped at z 7.75 against a wall at 8.05. Cylindrical structure survives a surface-preserving null on sparse
   evidence; with angular-coverage and height-extent terms, MDL selects one

@@ -159,11 +159,14 @@ Source snapshot: `implicatemodel` `b2a8a652`. Proposal:
     No actions, interaction, bot or physics beyond movement yet. A one-frame
     black room appeared at frame 23 of a 24-frame run (page residency); the
     shipped clip ends at 20 and the artifact is recorded.
-  - **Interaction — done.** A rendered interactable post sits 1.5 m in front
-    of the spawn; entering range and pressing `E` toggles its state/emission
-    and increments an interaction count. Headless session: interaction at
-    frame 4, actor 1.33 m, `out/303_rheoplay_action.mp4`; window session:
-    `INTERACT 1  E READY`, AV1/AAC. No combat, pickups, doors or agent policy.
+  - **General proximity/action + bot — done.** Three rendered objects, two
+    action kinds (`Toggle`, `Cycle`), nearest-in-range selection, one session
+    interaction cooldown. `E` applies the nearest action; the goal-seeking bot
+    turns toward the nearest inactive object, walks, and applies in range.
+    Headless bot: **3/3** interactions at frames 5 / 61 / 166, 6.68 m traveled,
+    240 frames AV1/AAC `out/304_rheoplay_bot.mp4`. Window bot, 20 frames:
+    `INTERACT 1/3 TOGGLE` (walking speed needs ~166 frames for all three).
+    No combat, doors, pickups or learned policy.
   - A windowed menu, individual wall panels (the builder uses the clipped AABB)
     and non-+Y gravity remain.
 - **M5 — Retire the failed stack (after M1–M4).** Archive `rheo`,

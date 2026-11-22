@@ -34,6 +34,7 @@ pub struct PlayOptions {
     pub window: bool,
     pub bundles: Option<PathBuf>,
     pub session: bool,
+    pub bot: bool,
 }
 
 impl Default for PlayOptions {
@@ -50,6 +51,7 @@ impl Default for PlayOptions {
             window: false,
             bundles: None,
             session: false,
+            bot: false,
         }
     }
 }
@@ -577,39 +579,70 @@ impl SessionActor {
     }
 }
 
-/// One interactable object: proximity plus an explicit action toggles state.
+/// Action attached to an interactable object.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ActionKind {
+    Toggle,
+    Cycle,
+}
+
+/// One interactable object: proximity plus an explicit action changes state.
 #[derive(Clone, Debug)]
 pub struct Interactable {
     pub position: [f32; 3],
     pub radius: f32,
-    pub active: bool,
+    pub action: ActionKind,
+    pub state: u32,
 }
 
 impl Interactable {
-    pub fn spawn(scene: &RoomScene) -> Self {
-        Self {
-            position: [
-                0.5 * (scene.room_min[0] + scene.room_max[0]),
-                scene.room_min[1],
-                0.5 * (scene.room_min[2] + scene.room_max[2]) - 1.5,
-            ],
-            radius: 1.5,
-            active: false,
-        }
+    pub fn spawn_all(scene: &RoomScene) -> Vec<Self> {
+        let cx = 0.5 * (scene.room_min[0] + scene.room_max[0]);
+        let cz = 0.5 * (scene.room_min[2] + scene.room_max[2]);
+        let floor = scene.room_min[1];
+        vec![
+            Self {
+                position: [cx, floor, cz - 1.5],
+                radius: 1.5,
+                action: ActionKind::Toggle,
+                state: 0,
+            },
+            Self {
+                position: [cx + 2.2, floor, cz],
+                radius: 1.4,
+                action: ActionKind::Cycle,
+                state: 0,
+            },
+            Self {
+                position: [cx - 2.2, floor, cz + 1.2],
+                radius: 1.4,
+                action: ActionKind::Toggle,
+                state: 0,
+            },
+        ]
     }
 
     pub fn capsule(&self) -> Capsule {
-        let color = if self.active {
-            [1.0, 0.55, 0.15]
-        } else {
-            [0.20, 0.45, 1.0]
+        let (color, emission) = match self.action {
+            ActionKind::Toggle => {
+                if self.state % 2 == 0 {
+                    ([0.20, 0.45, 1.0], 0.0)
+                } else {
+                    ([1.0, 0.55, 0.15], 1.4)
+                }
+            }
+            ActionKind::Cycle => match self.state % 3 {
+                0 => ([0.20, 0.45, 1.0], 0.4),
+                1 => ([0.25, 0.95, 0.45], 0.9),
+                _ => ([1.0, 0.30, 0.55], 1.3),
+            },
         };
         Capsule::new(
             [self.position[0], self.position[1] + 0.4, self.position[2]],
             [self.position[0], self.position[1] + 1.1, self.position[2]],
             0.16,
             color,
-            if self.active { 1.4 } else { 0.0 },
+            emission,
         )
     }
 
@@ -617,6 +650,92 @@ impl Interactable {
         let dx = actor.position[0] - self.position[0];
         let dz = actor.position[2] - self.position[2];
         (dx * dx + dz * dz).sqrt() <= self.radius
+    }
+
+    pub fn label(&self) -> &'static str {
+        match self.action {
+            ActionKind::Toggle => "TOGGLE",
+            ActionKind::Cycle => "CYCLE",
+        }
+    }
+
+    pub fn apply(&mut self) {
+        self.state = self.state.wrapping_add(1);
+    }
+
+    pub fn active(&self) -> bool {
+        self.state > 0
+    }
+}
+
+/// Goal-seeking bot over the proximity/action relations.
+#[derive(Clone, Debug)]
+pub struct SessionBot {
+    pub target: usize,
+    pub done: Vec<bool>,
+    pub cooldown: u32,
+    pub interactions: u32,
+}
+
+impl SessionBot {
+    pub fn new(count: usize) -> Self {
+        Self {
+            target: 0,
+            done: vec![false; count],
+            cooldown: 0,
+            interactions: 0,
+        }
+    }
+
+    pub fn step(
+        &mut self,
+        actor: &mut SessionActor,
+        interactables: &mut [Interactable],
+        scene: &RoomScene,
+        dt: f32,
+    ) -> bool {
+        if self.cooldown > 0 {
+            self.cooldown -= 1;
+        }
+        if self.done.iter().all(|done| *done) || interactables.is_empty() {
+            return false;
+        }
+        if self.target >= interactables.len() || self.done[self.target] {
+            self.target = (0..interactables.len())
+                .filter(|index| !self.done[*index])
+                .min_by(|left, right| {
+                    let distance = |index: usize| {
+                        let dx = actor.position[0] - interactables[index].position[0];
+                        let dz = actor.position[2] - interactables[index].position[2];
+                        dx * dx + dz * dz
+                    };
+                    distance(*left).total_cmp(&distance(*right))
+                })
+                .unwrap_or(0);
+        }
+        let target = &interactables[self.target];
+        let dx = target.position[0] - actor.position[0];
+        let dz = target.position[2] - actor.position[2];
+        let distance = (dx * dx + dz * dz).sqrt();
+        let desired = dx.atan2(dz);
+        let mut error = desired - actor.yaw;
+        while error > std::f32::consts::PI {
+            error -= std::f32::consts::TAU;
+        }
+        while error < -std::f32::consts::PI {
+            error += std::f32::consts::TAU;
+        }
+        let turn = (error * 2.5).clamp(-1.0, 1.0);
+        let forward = if error.abs() > 0.8 { 0.25 } else { 1.0 };
+        actor.step(scene, forward, turn, dt);
+        if distance <= target.radius * 0.8 && self.cooldown == 0 {
+            interactables[self.target].apply();
+            self.done[self.target] = true;
+            self.interactions += 1;
+            self.cooldown = 8;
+            return true;
+        }
+        false
     }
 }
 
@@ -685,19 +804,35 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
     let mut complex = FieldComplex::from_scene_sections(authored, 16.0, 24, GI_DIMS)?;
     let base_yaw = authored.camera.yaw;
     let mut actor = options.session.then(|| SessionActor::spawn(authored));
-    let mut interactable = options.session.then(|| Interactable::spawn(authored));
+    let mut interactables = options.session.then(|| Interactable::spawn_all(authored));
     let mut interactions = 0u32;
+    let mut bot = (options.session && options.bot)
+        .then(|| SessionBot::new(interactables.as_ref().map_or(0, Vec::len)));
     for frame in 0..options.frames.max(1) {
         let mut scene = authored.clone();
         if let Some(actor) = actor.as_mut() {
-            actor.step(&scene, 1.0, 0.0, 1.0 / 30.0);
-            if let Some(interactable) = interactable.as_mut()
-                && !interactable.active
-                && interactable.near(actor)
-            {
-                interactable.active = true;
-                interactions += 1;
-                eprintln!("session: interaction {interactions} at frame {frame}");
+            if let (Some(bot), Some(interactables)) = (bot.as_mut(), interactables.as_mut()) {
+                if bot.step(actor, interactables, &scene, 1.0 / 30.0) {
+                    interactions = bot.interactions;
+                    eprintln!(
+                        "session: bot interaction {interactions}/{} at frame {frame}",
+                        interactables.len()
+                    );
+                }
+            } else {
+                actor.step(&scene, 1.0, 0.0, 1.0 / 30.0);
+                if let Some(interactables) = interactables.as_mut()
+                    && let Some(interactable) = interactables
+                        .iter_mut()
+                        .find(|interactable| !interactable.active() && interactable.near(actor))
+                {
+                    interactable.apply();
+                    interactions += 1;
+                    eprintln!(
+                        "session: interaction {interactions} ({}) at frame {frame}",
+                        interactable.label()
+                    );
+                }
             }
             scene.camera = actor.follow_camera(&scene);
         } else {
@@ -708,8 +843,8 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
         let mut level_frame = complex.prepare(scene.camera.position);
         if let Some(actor) = actor.as_ref() {
             let mut dynamic = vec![actor.capsule()];
-            if let Some(interactable) = interactable.as_ref() {
-                dynamic.push(interactable.capsule());
+            if let Some(interactables) = interactables.as_ref() {
+                dynamic.extend(interactables.iter().map(Interactable::capsule));
             }
             complex.set_dynamic(&mut level_frame, &dynamic);
         }
@@ -741,15 +876,19 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
                 "ACTOR {:.2},{:.2}  DIST {:.2} m",
                 actor.position[0], actor.position[2], actor.distance
             ));
-            if let Some(interactable) = interactable.as_ref() {
+            if let Some(interactables) = interactables.as_ref() {
+                let active = interactables
+                    .iter()
+                    .filter(|interactable| interactable.active())
+                    .count();
+                let ready = interactables
+                    .iter()
+                    .find(|interactable| interactable.near(actor))
+                    .map(Interactable::label)
+                    .unwrap_or("");
                 lines.push(format!(
-                    "INTERACT {}  {}",
-                    if interactable.active { 1 } else { 0 },
-                    if interactable.near(actor) {
-                        "E READY"
-                    } else {
-                        ""
-                    }
+                    "INTERACT {active}/{}  {ready}",
+                    interactables.len()
                 ));
             }
         }
