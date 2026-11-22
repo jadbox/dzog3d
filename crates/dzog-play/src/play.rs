@@ -29,6 +29,7 @@ pub struct PlayOptions {
     pub record: Option<PathBuf>,
     pub record_video: Option<PathBuf>,
     pub fps: f32,
+    pub window: bool,
 }
 
 impl Default for PlayOptions {
@@ -42,6 +43,7 @@ impl Default for PlayOptions {
             record: None,
             record_video: None,
             fps: 30.0,
+            window: false,
         }
     }
 }
@@ -51,8 +53,27 @@ pub fn run(options: &PlayOptions) -> Result<(), String> {
     if options.bundle.as_os_str().is_empty() {
         return Err("play: --bundle is required".into());
     }
-    let bytes = std::fs::read(&options.bundle)
-        .map_err(|error| format!("{}: {error}", options.bundle.display()))?;
+    let (manifest, scene, derived) = load_scene(&options.bundle)?;
+    if !options.play {
+        println!(
+            "{}",
+            menu_report(&options.bundle, &manifest, scene.as_ref(), derived)
+        );
+        return Ok(());
+    }
+    let scene = scene.ok_or(
+        "play: bundle has neither a usable `scene` section nor a relation graph with a ground plane. Run --menu to inspect.",
+    )?;
+    if options.window {
+        return crate::play_window::run(options, scene);
+    }
+    record(&scene, options)
+}
+
+/// Validate a bundle and return its manifest, scene (explicit or derived), and
+/// whether the scene was derived from relations.
+pub fn load_scene(path: &Path) -> Result<(serde_json::Value, Option<RoomScene>, bool), String> {
+    let bytes = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
     let manifest = read_manifest(&bytes)?;
     rheo_bundle::seed::validate(&manifest)?;
     let scene_json = read_section(&bytes, "scene").ok();
@@ -65,30 +86,13 @@ pub fn run(options: &PlayOptions) -> Result<(), String> {
             scene_from_relations(&relations, poses.as_deref()).ok()
         }
     };
-    if !options.play {
-        println!(
-            "{}",
-            menu_report(
-                &options.bundle,
-                &manifest,
-                scene.as_ref(),
-                &scene_json,
-                derived
-            )
-        );
-        return Ok(());
-    }
-    let scene = scene.ok_or(
-        "play: bundle has neither a usable `scene` section nor a relation graph with a ground plane. Run --menu to inspect.",
-    )?;
-    record(&scene, options)
+    Ok((manifest, scene, derived))
 }
 
 fn menu_report(
     path: &Path,
     manifest: &serde_json::Value,
     scene: Option<&RoomScene>,
-    scene_json: &Option<Vec<u8>>,
     derived: bool,
 ) -> String {
     let sections: Vec<String> = manifest["sections"]
@@ -118,7 +122,7 @@ fn menu_report(
     }
     match scene {
         Some(scene) => out.push_str(&format!(
-            "  scene:    {} ({} panels, {} lights, room {:?}..{:?})\n  play:     --play --frames 1 --record <dir>\n",
+            "  scene:    {} ({} panels, {} lights, room {:?}..{:?})\n  play:     --window --record <dir>  (WASD move, Q/E yaw, space play/pause, R record)\n",
             if derived {
                 "derived from relations"
             } else {
@@ -410,6 +414,10 @@ pub fn scene_from_relations(relations: &[u8], poses: Option<&[u8]>) -> Result<Ro
         0.5 * (min[1] + max[1]),
         0.5 * (min[2] + max[2]),
     ];
+    // The panels sit inside the room AABB by one epsilon; placing them exactly
+    // on the boundary z-fights with the field boundary and flickers in motion.
+    let room_min = [min[0] - 0.05, floor_y - 0.05, min[2] - 0.05];
+    let room_max = [max[0] + 0.05, roof_y + 0.05, max[2] + 0.05];
     let mut panels = Vec::new();
     let albedo = [0.52, 0.47, 0.40];
     panels.push(Panel::new(
@@ -445,8 +453,8 @@ pub fn scene_from_relations(relations: &[u8], poses: Option<&[u8]>) -> Result<Ro
             pitch: -0.05,
             fov_deg: 62.0,
         },
-        room_min: min,
-        room_max: max,
+        room_min,
+        room_max,
         lights: vec![RoomLight {
             position: [center[0], roof_y - 0.3, center[2]],
             color: [1.0, 0.92, 0.78],
@@ -470,7 +478,7 @@ pub fn scene_from_relations(relations: &[u8], poses: Option<&[u8]>) -> Result<Ro
         capsules: Vec::new(),
         side_room: None,
         portal: None,
-        sectors: vec![(min, max)],
+        sectors: vec![(room_min, room_max)],
         portals: Vec::new(),
         sky: None,
         terrain: None,
@@ -609,7 +617,7 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
     Ok(())
 }
 
-fn encode_video(dir: &Path, video: &Path, fps: f32) -> Result<(), String> {
+pub(crate) fn encode_video(dir: &Path, video: &Path, fps: f32) -> Result<(), String> {
     if let Some(parent) = video.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
@@ -706,7 +714,7 @@ mod tests {
         let poses = br#"[{"center":[0.0,1.6,0.0]}]"#;
         let scene = scene_from_relations(&relation_graph(4.0, 5.0, true), Some(poses)).unwrap();
         assert!(
-            (scene.room_max[1] - 4.0).abs() < 0.05,
+            (scene.room_max[1] - 4.0).abs() < 0.1,
             "{:?}",
             scene.room_min
         );
@@ -724,7 +732,7 @@ mod tests {
         // Structure-preserving control: same topology, taller/wider planes.
         let scene = scene_from_relations(&relation_graph(6.0, 8.0, true), Some(poses)).unwrap();
         assert!(
-            (scene.room_max[1] - 6.0).abs() < 0.05,
+            (scene.room_max[1] - 6.0).abs() < 0.1,
             "{:?}",
             scene.room_max
         );

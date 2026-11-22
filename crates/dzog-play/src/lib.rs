@@ -2,5 +2,6 @@
 
 pub mod demo3d;
 pub mod play;
+pub mod play_window;
 pub mod profile;
 pub mod render;

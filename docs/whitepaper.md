@@ -1083,6 +1083,9 @@ generator as a **probabilistic inverse projection**:
   player shell loads a validated procedural bundle, derives a schematic room
   from its relations when no scene section exists, and records
   `RoomRenderer` frames directly to PNG/MP4; Bevy is not in the render path.
+  A winit window gives WASD/arrow movement, yaw, play/pause and recording over
+  the same renderer; derived panels are inset 0.05 m and observed pages are
+  cached so camera motion does not flicker the walls.
 - **Dynamics.** Static relations are structure; movers are a symplectic/phase-
   space evolution layer. Animating level assets and agents are separated by
   intervention/controllability, not by a name. Motion form is classified from

@@ -116,6 +116,15 @@ Source snapshot: `implicatemodel` `b2a8a652`. Proposal:
     the render path. Evidence: pavilion seed with 4 panels and 2 lights;
     320×180 frame; 4-frame AV1/AAC clip `out/298_rheoplay_shell.mp4`; cold
     176 s, warm 1.0 s.
+  - **Windowed path — done.** winit + wgpu front end over the same derived
+    scene and `RoomRenderer`: WASD/arrows move, Q/E yaw, space or left-click
+    play/pause, R record, F reset, Esc quit; the title shows play/record state.
+    `--frames N` auto-records N frames and exits; `--record-video` encodes
+    AV1/AAC. Fixed wall flicker during motion by insetting derived panels 0.05 m
+    inside the room AABB and caching observed geometry pages instead of
+    rebuilding page residency every frame. 24-frame window clip at 480×270
+    (`out/300_rheoplay_window.mp4`); mixed-size frames occur only when the
+    window is resized live. A text overlay menu and collision remain.
   - **Scene-from-relations — done (schematic).** A bundle without `scene`
     derives a room from its `relations` graph: ground is required, the roof is
     the lowest horizontal plane above it, vertical half-spaces clip a 10 m
