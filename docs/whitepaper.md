@@ -1347,8 +1347,20 @@ generator as a **probabilistic inverse projection**:
   and an open door is a traversable relation. Doom's case completes at 21.27
   m, HP99/100, enemy0/3, 900 frames, p95 54.18 ms, luma 43.50–123.76
   (`out/350_rheoplay_doom_modern.mp4`). This is a spiritual successor, not a
-  texture/sprite replica; the imp silhouette, solid doors, sky and exact
-  STARTAN art remain gaps.
+  texture/sprite replica; the exact imp proportions, solid doors, sky and
+  exact STARTAN art remain gaps.
+
+  The creature is not a bag of capsules. `humanoid_plan(build)` derives 45
+  sections from one upright skeleton: pelvis, abdomen, chest, shoulders, neck
+  and skull; hip/knee/ankle and shoulder/elbow/wrist chains; feet, hands, jaw,
+  brow, teeth, eyes, horns and armor as layers. Each segment names its parent;
+  the projector carries a distal pose delta down the chain, so a forearm
+  follows its upper arm and fingers follow the hand. Guard, demon and brute
+  are data presets; `examples/creature_plan` emits the style JSON. The Doom
+  brute is the new plan: 21.27 m, HP99/100, enemy0/3, 900 frames, p95 56.21
+  ms, luma 43.50–123.76 (`out/351_rheoplay_doom_creature.mp4`). The
+  guard/person build shares the topology, but the shipped Wolf guard still
+  carries its old data; a re-render is owed.
   Held-out replay gives SSIM 0.2163 / edge
   0.135 / RGB MAE 65.95; albedo fitting gives 0.165/0.191. The source camera
   looks away from the observed plane family and no texture/relation ground

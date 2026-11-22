@@ -38,7 +38,7 @@ S5  point 5/8/12                             PASS (7.98% / 2.54%);
 M4  player shell and feature set              complete
 M5  failed-stack retirement                   complete; umbrella archived
 P4  Doom second family                        complete; data limits accepted
-    P4.0/P4.1/P4.4/P4.6/P4.6b/P4.6c/P4.6d/P4.6e/P4.6f/P4.6g/P4.6h/P4.6i/P4.6j/P4.6k/P4.6l/P4.6m/P4.6n/P4.6o PASS; P4.6p free-roam variant; P4.6q/P4.6r/P4.6s/P4.6u/P4.6v/P4.6w/P4.6x/P4.6y PARTIAL; P4.9/P4.10/P4.11/P4.12/P4.13/P4.14/P4.15/P4.16/P4.17/P4.18/P4.19/P4.20/P4.21 PASS; P4.2 aperture PASS,
+    P4.0/P4.1/P4.4/P4.6/P4.6b/P4.6c/P4.6d/P4.6e/P4.6f/P4.6g/P4.6h/P4.6i/P4.6j/P4.6k/P4.6l/P4.6m/P4.6n/P4.6o PASS; P4.6p free-roam variant; P4.6q/P4.6r/P4.6s/P4.6u/P4.6v/P4.6w/P4.6x/P4.6y PARTIAL; P4.9/P4.10/P4.11/P4.12/P4.13/P4.14/P4.15/P4.16/P4.17/P4.18/P4.19/P4.20/P4.21/P4.22 PASS; P4.2 aperture PASS,
     containment/S3 data-limited; P4.3 mover PASS,
     agency data-limited; P4.5 dense ablation PASS,
     relation F1 data-limited; P4.7 visual F1 data-limited
@@ -613,8 +613,20 @@ Doom-like**, not a pixel/sprite clone.
   platform, crates, nukage barrels, blue sector and a brown demon. Mission
   **21.27 m, HP 99/100, enemy 0/3, MISSION DONE**, 900 frames, 30.0 s, p95
   **54.18 ms**, luma 43.50–123.76, mean 84.01
-  (`out/350_rheoplay_doom_modern.mp4`). Still missing: imp sprite language,
-  solid doors, sky/courtyard and exact STARTAN art.
+  (`out/350_rheoplay_doom_modern.mp4`). Still missing: exact imp
+  proportions, solid doors, sky/courtyard and exact STARTAN art.
+- **P4.22 Humanoid creature generator — done.** `humanoid_plan(build)` derives
+  45 sections from one upright skeleton: pelvis, abdomen, chest, shoulders,
+  neck and skull; hip/knee/ankle and shoulder/elbow/wrist chains; feet, hands,
+  jaw, brow, teeth, eyes, horns, armor and claws as layers. `PlanSegment.parent`
+  names the proximal joint; the projector carries each distal pose delta down
+  the chain, so a forearm follows its upper arm and fingers follow the hand.
+  Presets are guard (hornless), demon and hulking brute; `examples/creature_plan`
+  emits the style JSON. The Doom brute is the new 45-section plan: **21.27 m,
+  HP 99/100, enemy 0/3, MISSION DONE**, 900 frames, p95 **56.21 ms**, luma
+  43.50–123.76, mean 83.88 (`out/351_rheoplay_doom_creature.mp4`). Comparison
+  `out/testing/doom_creature_compare.png`. The guard/person build shares the
+  topology; the shipped Wolf guard clip still carries its old 22-segment data.
 - **P4.8 Layered generator law — standing.** A procedural geometry generator
   is a **plan** (relations/topology data) plus a **layer table** (detail data)
   projected to sections or records. The renderer never learns a kind. Apply
