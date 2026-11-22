@@ -16,7 +16,7 @@ use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Window, WindowId};
 
 use crate::overlay::Overlay;
-use crate::play::PlayOptions;
+use crate::play::{PlayOptions, SessionActor};
 
 const GI_DIMS: [usize; 3] = [24, 18, 36];
 const OPTICS_DIMS: [usize; 3] = [4, 4, 4];
@@ -155,7 +155,9 @@ impl ApplicationHandler for App {
                     }
                     PhysicalKey::Code(KeyCode::KeyF) if pressed => {
                         state.scene.camera = state.authored.camera.clone();
-                        state.scene.camera.position = state.authored.camera.position;
+                        if state.session {
+                            state.actor = Some(SessionActor::spawn(&state.authored));
+                        }
                     }
                     PhysicalKey::Code(KeyCode::Escape) => {
                         self.close(event_loop);
@@ -239,6 +241,8 @@ struct WindowState {
     script: bool,
     script_frame: u32,
     keys: Keys,
+    actor: Option<SessionActor>,
+    session: bool,
     playing: bool,
     recording: bool,
     record_dir: Option<PathBuf>,
@@ -371,6 +375,8 @@ impl WindowState {
             script: std::env::var("RHEOPLAY_SCRIPT").as_deref() == Ok("picker"),
             script_frame: 0,
             keys: Keys::default(),
+            actor: options.session.then(|| SessionActor::spawn(authored)),
+            session: options.session,
             playing: false,
             recording: options.record.is_some(),
             record_dir: options.record.clone(),
@@ -498,22 +504,35 @@ impl WindowState {
         ];
         let right = [forward[2], 0.0, -forward[0]];
         let speed = 2.0 * dt;
-        let move_forward = f32::from(self.keys.forward) - f32::from(self.keys.back);
-        let move_right = f32::from(self.keys.right) - f32::from(self.keys.left);
-        let mut delta = [0.0f32; 3];
-        for axis in 0..3 {
-            delta[axis] = (forward[axis] * move_forward + right[axis] * move_right) * speed;
+        if let Some(actor) = self.actor.as_mut() {
+            let move_forward = f32::from(self.keys.forward) - f32::from(self.keys.back);
+            let turn = f32::from(self.keys.right) - f32::from(self.keys.left)
+                + f32::from(self.keys.yaw_right)
+                - f32::from(self.keys.yaw_left);
+            actor.step(&self.scene, move_forward, turn, dt);
+            self.scene.camera = actor.follow_camera(&self.scene);
+        } else {
+            let move_forward = f32::from(self.keys.forward) - f32::from(self.keys.back);
+            let move_right = f32::from(self.keys.right) - f32::from(self.keys.left);
+            let mut delta = [0.0f32; 3];
+            for axis in 0..3 {
+                delta[axis] = (forward[axis] * move_forward + right[axis] * move_right) * speed;
+            }
+            swept_move(
+                &mut self.scene.camera.position,
+                delta,
+                self.scene.room_min,
+                self.scene.room_max,
+                0.3,
+            );
+            self.scene.camera.yaw +=
+                (f32::from(self.keys.yaw_right) - f32::from(self.keys.yaw_left)) * 1.2 * dt;
         }
-        swept_move(
-            &mut self.scene.camera.position,
-            delta,
-            self.scene.room_min,
-            self.scene.room_max,
-            0.3,
-        );
-        self.scene.camera.yaw +=
-            (f32::from(self.keys.yaw_right) - f32::from(self.keys.yaw_left)) * 1.2 * dt;
-        let level_frame = self.complex.prepare(self.scene.camera.position);
+        let mut level_frame = self.complex.prepare(self.scene.camera.position);
+        if let Some(actor) = self.actor.as_ref() {
+            self.complex
+                .set_dynamic(&mut level_frame, &[actor.capsule()]);
+        }
         self.renderer
             .update_with_frame(&self.queue, &self.scene, &level_frame.field)?;
         let frame = match self.surface.get_current_texture() {
@@ -548,7 +567,7 @@ impl WindowState {
             self.config.height,
             &self.scene,
         )?;
-        let lines = menu_lines(
+        let mut lines = menu_lines(
             &self.bundle,
             self.frame_index,
             self.config.width,
@@ -562,6 +581,12 @@ impl WindowState {
                 None
             },
         );
+        if let Some(actor) = self.actor.as_ref() {
+            lines.push(format!(
+                "ACTOR {:.2},{:.2}  DIST {:.2} m",
+                actor.position[0], actor.position[2], actor.distance
+            ));
+        }
         self.overlay
             .update(&self.queue, &lines, self.config.width, self.config.height);
         {
@@ -684,6 +709,7 @@ impl WindowState {
         self.scene = scene;
         self.complex = complex;
         self.bundle = path.to_path_buf();
+        self.actor = self.session.then(|| SessionActor::spawn(&self.scene));
         Ok(())
     }
 

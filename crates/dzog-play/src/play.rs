@@ -8,7 +8,7 @@ use std::process::Command;
 use rheo_bundle::{read_manifest, read_section};
 use rheo_dzog_render::level::FieldComplex;
 use rheo_dzog_render::room::{
-    Panel, PanelKind, RoomCamera, RoomLight, RoomOptions, RoomRenderer, RoomScene,
+    Capsule, Panel, PanelKind, RoomCamera, RoomLight, RoomOptions, RoomRenderer, RoomScene,
 };
 use rheo_relations::{PlaneClass, RelationGraph};
 
@@ -33,6 +33,7 @@ pub struct PlayOptions {
     pub fps: f32,
     pub window: bool,
     pub bundles: Option<PathBuf>,
+    pub session: bool,
 }
 
 impl Default for PlayOptions {
@@ -48,6 +49,7 @@ impl Default for PlayOptions {
             fps: 30.0,
             window: false,
             bundles: None,
+            session: false,
         }
     }
 }
@@ -492,6 +494,113 @@ pub fn scene_from_relations(relations: &[u8], poses: Option<&[u8]>) -> Result<Ro
     Ok(scene)
 }
 
+/// One controlled actor: position on the floor, yaw, and a rendered capsule.
+#[derive(Clone, Debug)]
+pub struct SessionActor {
+    pub position: [f32; 3],
+    pub yaw: f32,
+    pub radius: f32,
+    pub distance: f32,
+}
+
+impl SessionActor {
+    pub fn spawn(scene: &RoomScene) -> Self {
+        Self {
+            position: [
+                0.5 * (scene.room_min[0] + scene.room_max[0]),
+                scene.room_min[1],
+                0.5 * (scene.room_min[2] + scene.room_max[2]),
+            ],
+            yaw: std::f32::consts::PI,
+            radius: 0.3,
+            distance: 0.0,
+        }
+    }
+
+    pub fn capsule(&self) -> Capsule {
+        Capsule::new(
+            [self.position[0], self.position[1] + 0.9, self.position[2]],
+            [self.position[0], self.position[1] + 1.45, self.position[2]],
+            self.radius,
+            [0.85, 0.32, 0.18],
+            0.0,
+        )
+    }
+
+    pub fn follow_camera(&self, scene: &RoomScene) -> RoomCamera {
+        let forward = [self.yaw.sin(), 0.0, self.yaw.cos()];
+        let mut position = [
+            self.position[0] - forward[0] * 3.5,
+            self.position[1] + 2.1,
+            self.position[2] - forward[2] * 3.5,
+        ];
+        for axis in 0..3 {
+            position[axis] =
+                position[axis].clamp(scene.room_min[axis] + 0.25, scene.room_max[axis] - 0.25);
+        }
+        let target = [self.position[0], self.position[1] + 1.1, self.position[2]];
+        let delta = [
+            target[0] - position[0],
+            target[1] - position[1],
+            target[2] - position[2],
+        ];
+        let horizontal = (delta[0] * delta[0] + delta[2] * delta[2]).sqrt();
+        RoomCamera {
+            position,
+            yaw: delta[0].atan2(delta[2]),
+            pitch: (delta[1] / horizontal.max(1.0e-3)).atan(),
+            fov_deg: 62.0,
+        }
+    }
+
+    /// Move with the one clock; `turn` is radians per second.
+    pub fn step(&mut self, scene: &RoomScene, forward: f32, turn: f32, dt: f32) {
+        self.yaw += turn * dt;
+        let direction = [self.yaw.sin(), 0.0, self.yaw.cos()];
+        let delta = [
+            direction[0] * forward * 2.0 * dt,
+            0.0,
+            direction[2] * forward * 2.0 * dt,
+        ];
+        let before = self.position;
+        swept_move(
+            &mut self.position,
+            delta,
+            scene.room_min,
+            scene.room_max,
+            self.radius + 0.05,
+        );
+        self.position[1] = scene.room_min[1];
+        self.distance += ((self.position[0] - before[0]).powi(2)
+            + (self.position[2] - before[2]).powi(2))
+        .sqrt();
+    }
+}
+
+pub(crate) fn swept_move(
+    position: &mut [f32; 3],
+    delta: [f32; 3],
+    min: [f32; 3],
+    max: [f32; 3],
+    radius: f32,
+) {
+    let mut t = 1.0f32;
+    for axis in 0..3 {
+        let low = min[axis] + radius;
+        let high = max[axis] - radius;
+        if delta[axis] > 1.0e-6 {
+            t = t.min(((high - position[axis]) / delta[axis]).max(0.0));
+        } else if delta[axis] < -1.0e-6 {
+            t = t.min(((low - position[axis]) / delta[axis]).max(0.0));
+        }
+    }
+    let t = t.clamp(0.0, 1.0);
+    for axis in 0..3 {
+        position[axis] =
+            (position[axis] + delta[axis] * t).clamp(min[axis] + radius, max[axis] - radius);
+    }
+}
+
 fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
     let (device, queue) = headless_device()?;
     let mut renderer = RoomRenderer::new_sparse(
@@ -532,12 +641,21 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
     }
     let mut complex = FieldComplex::from_scene_sections(authored, 16.0, 24, GI_DIMS)?;
     let base_yaw = authored.camera.yaw;
+    let mut actor = options.session.then(|| SessionActor::spawn(authored));
     for frame in 0..options.frames.max(1) {
         let mut scene = authored.clone();
-        scene.camera.yaw = base_yaw + frame as f32 * 0.01;
+        if let Some(actor) = actor.as_mut() {
+            actor.step(&scene, 1.0, 0.0, 1.0 / 30.0);
+            scene.camera = actor.follow_camera(&scene);
+        } else {
+            scene.camera.yaw = base_yaw + frame as f32 * 0.01;
+        }
         complex.update(scene.camera.position, scene.camera.forward(), 64.0);
         complex.flush();
-        let level_frame = complex.prepare(scene.camera.position);
+        let mut level_frame = complex.prepare(scene.camera.position);
+        if let Some(actor) = actor.as_ref() {
+            complex.set_dynamic(&mut level_frame, &[actor.capsule()]);
+        }
         let observed = complex.observed_geometry_pages(&level_frame);
         scene.observed = Some(observed);
         scene.field_charts = complex.field_charts.clone();
@@ -560,6 +678,13 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
             "SPACE PLAY/PAUSE   R RECORD".to_string(),
             "B BUNDLES   F RESET   ESC QUIT".to_string(),
         ];
+        let mut lines = lines;
+        if let Some(actor) = actor.as_ref() {
+            lines.push(format!(
+                "ACTOR {:.2},{:.2}  DIST {:.2} m",
+                actor.position[0], actor.position[2], actor.distance
+            ));
+        }
         overlay.update(&queue, &lines, options.width, options.height);
         {
             let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -647,6 +772,12 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
         println!(
             "rheo-play: frame {frame} {}x{}",
             options.width, options.height
+        );
+    }
+    if let Some(actor) = actor.as_ref() {
+        println!(
+            "session: actor final {:.2},{:.2}, distance {:.2} m",
+            actor.position[0], actor.position[2], actor.distance
         );
     }
     if let (Some(dir), Some(video)) = (record_dir.as_ref(), options.record_video.as_ref()) {

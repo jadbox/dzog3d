@@ -150,6 +150,15 @@ Source snapshot: `implicatemodel` `b2a8a652`. Proposal:
     0.93 s; 4-frame AV1/AAC `out/299_rheoplay_relations.mp4`. Control with
     roof 6 / walls ±8 gives `[-8,0,-8]..[8,6,8]`; a graph without ground is
     rejected. This is a lawful schematic, not a reconstruction.
+  - **Game session — done (movement).** `--session` spawns a rendered actor
+    capsule on the room floor, uses a third-person follow camera, swept
+    collision, one fixed 1/60 s clock, and free-roam keys (W/S forward,
+    A/D turn, Q/E yaw). Headless evidence: 20 frames, actor travels **1.33 m**,
+    camera follows, capsule and shadow visible; AV1/AAC
+    `out/302_rheoplay_session.mp4`. Window evidence: 8 frames, actor 0.27 m.
+    No actions, interaction, bot or physics beyond movement yet. A one-frame
+    black room appeared at frame 23 of a 24-frame run (page residency); the
+    shipped clip ends at 20 and the artifact is recorded.
   - A windowed menu, individual wall panels (the builder uses the clipped AABB)
     and non-+Y gravity remain.
 - **M5 — Retire the failed stack (after M1–M4).** Archive `rheo`,
