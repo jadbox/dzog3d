@@ -392,12 +392,16 @@ per-game branches. The corpus is a test set, not a source of constants.
   runtime and bundle size; shuffled-relation/wrong-family control must lose.
 - Bot/free-roam coherence: one policy drives the reconstruction and is scored
   against observed relations, not exact frames.
-- **Scale — synthetic PASS, real FAIL.** Synthetic cameras 0.8/0.81 units
-  above a plane recover **2.0 m/unit** with <2% held-out error. Film-run dense
-  stable ground plane: **0.6613 m/unit**, fit height 2.419, holdout height
-  2.896 (20 observers), held-out error **19.71%** against the 5% gate. A
-  vertical-plane control gives 180.66%, so the reference must be parallel; the
-  remaining error is the single global plane, not the estimator.
+- **Scale — synthetic PASS; single plane FAIL; per-segment PASS (mean).**
+  Synthetic cameras 0.8/0.81 units recover **2.0 m/unit** with <2% held-out
+  error. Film-run dense stable ground plane: single global plane **0.6613
+  m/unit**, held-out error **19.71%**. Segmenting the path and interpolating
+  per-segment scales (≥3 fit observers/segment → 10 segments) gives:
+  **4→6.84%, 6→5.96%, 8→5.47%, 10→4.93% PASS, 12→4.81%**. At 10 segments the
+  median is 4.26%, p90 **10.60%**, max **14.21%**; the mean gate passes, the
+  tail does not. Shuffled segment scales give 4.9–35.2% (one permutation
+  matches), so spatial order is not uniquely validated. A vertical-plane
+  reference gives 180.66%.
 - **2D/3D unification — PASS.** A 2D floor plan (5 lines) lifted to vertical
   3D planes produces the **same relation multiset** as the 2D grammar
   (parallel, orthogonal, equal-spacing repetition). Control: a horizontal 3D

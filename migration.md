@@ -499,9 +499,9 @@ versions.
   remains.
 - S5 2D/3D lift — floor plan and lifted planes share the relation multiset;
   tilted-plane control breaks the correspondence.
-- S5 scale — synthetic 2.0 passes; film-run ground-plane estimate 0.6613 with
-  19.71% held-out error (fails 5%); a single global plane is not a valid height
-  reference.
+- S5 scale — synthetic 2.0 passes; film-run single plane 19.71%. Per-segment
+  interpolation (10 segments) gives 4.93% mean (PASS 5%), p90 10.6%, max
+  14.2%; the tail is not calibrated.
 - Dense vertical recovery, surface-preserving null, covariance-aware
   calibration, video tracking — next.
 - Add BA Hessian/covariance and **evidence** output (poses, primitives,

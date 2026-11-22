@@ -46,6 +46,7 @@ fn evaluate(args: &[String]) -> Result<(), String> {
         [verb, rest @ ..] if verb == "reprojection" => evaluate_reprojection(rest),
         [verb, rest @ ..] if verb == "calibration" => evaluate_calibration(rest),
         [verb, rest @ ..] if verb == "scale" => evaluate_scale(rest),
+        [verb, rest @ ..] if verb == "scale-segments" => evaluate_scale_segments(rest),
         [verb, rest @ ..] if verb == "covariance" => evaluate_covariance(rest),
         [verb, rest @ ..] if verb == "ba-covariance" => evaluate_ba_covariance(rest),
         [verb, rest @ ..] if verb == "primitives" => evaluate_primitives(rest),
@@ -64,6 +65,87 @@ fn evaluate(args: &[String]) -> Result<(), String> {
             Err("usage: rheo evaluate reprojection --evidence <json> [--split fit|holdout]".into())
         }
     }
+}
+
+fn evaluate_scale_segments(args: &[String]) -> Result<(), String> {
+    let mut evidence_path = None;
+    let mut planes_path = None;
+    let mut plane_index = 1usize;
+    let mut camera_height = 1.6f32;
+    let mut segments = 4usize;
+    let mut index = 0;
+    while index < args.len() {
+        match (args[index].as_str(), args.get(index + 1).cloned()) {
+            ("--evidence", Some(value)) => evidence_path = Some(PathBuf::from(value)),
+            ("--primitives", Some(value)) => planes_path = Some(PathBuf::from(value)),
+            ("--plane", Some(value)) => {
+                plane_index = value.parse().map_err(|_| "--plane must be an integer")?
+            }
+            ("--camera-height", Some(value)) => {
+                camera_height = value
+                    .parse()
+                    .map_err(|_| "--camera-height must be a number")?
+            }
+            ("--segments", Some(value)) => {
+                segments = value.parse().map_err(|_| "--segments must be an integer")?
+            }
+            (key, _) => return Err(format!("unknown scale-segments option {key}")),
+        }
+        index += 2;
+    }
+    let evidence_path = evidence_path.ok_or("evaluate scale-segments needs --evidence")?;
+    let planes_path = planes_path.ok_or("evaluate scale-segments needs --primitives")?;
+    let text = std::fs::read_to_string(&evidence_path)
+        .map_err(|error| format!("{}: {error}", evidence_path.display()))?;
+    let evidence = rheo_evidence::Evidence::from_json(&text)?;
+    let text = std::fs::read_to_string(&planes_path)
+        .map_err(|error| format!("{}: {error}", planes_path.display()))?;
+    let planes: Vec<rheo_evidence::Primitive> = serde_json::from_str(&text)
+        .map_err(|error| format!("{}: {error}", planes_path.display()))?;
+    let (normal, offset) = match planes.get(plane_index) {
+        Some(rheo_evidence::Primitive::Plane { normal, offset, .. }) => (*normal, *offset),
+        _ => return Err(format!("plane {plane_index} is not a plane")),
+    };
+    let estimate = rheo_geometry::scale::estimate_segmented_scale(
+        &evidence,
+        normal,
+        offset,
+        camera_height,
+        segments,
+    )?;
+    for segment in &estimate.segments {
+        println!(
+            "segment center {:.2}, scale {:.4} m/unit, fit height {:.3} ({} observers)",
+            segment.center, segment.scale_m_per_unit, segment.fit_height, segment.fit_count
+        );
+    }
+    println!(
+        "held-out error mean {:.2}%, median {:.2}%, p90 {:.2}%, max {:.2}%; single-plane mean {:.2}%",
+        estimate.holdout_error_mean * 100.0,
+        estimate.holdout_error_median * 100.0,
+        estimate.holdout_error_p90 * 100.0,
+        estimate.holdout_error_max * 100.0,
+        estimate.single_plane_error_mean * 100.0
+    );
+    println!(
+        "shuffled segment-scale control mean errors {:?}",
+        estimate
+            .shuffled_error_means
+            .iter()
+            .map(|value| (value * 1000.0).round() / 10.0)
+            .collect::<Vec<_>>()
+    );
+    let passed = estimate.holdout_error_mean <= 0.05
+        && estimate.holdout_error_mean < estimate.single_plane_error_mean;
+    println!(
+        "{}",
+        if passed {
+            "PASS: segmented held-out error <= 5% and below single-plane"
+        } else {
+            "FAIL: segmented held-out error > 5% or not below single-plane"
+        }
+    );
+    Ok(())
 }
 
 fn evaluate_scale(args: &[String]) -> Result<(), String> {
@@ -1779,6 +1861,7 @@ fn usage() {
          rheo evaluate reprojection --evidence <json> [--split fit|holdout]\n  \
          rheo evaluate calibration --evidence <json>\n  \
          rheo evaluate scale --evidence <json> [--primitives <json> --plane 1] [--camera-height 1.6]\n  \
+         rheo evaluate scale-segments --evidence <json> --primitives <json> [--plane 1] [--segments 4]\n  \
          rheo evaluate covariance --evidence <json> [--camera <name> | --split fit|holdout]\n  \
          rheo evaluate ba-covariance --evidence <json>\n  \
          rheo evaluate primitives --evidence <json> [--tolerance 0.05] [--normal-cos 0] [--out <json>]\n  \

@@ -1075,7 +1075,10 @@ generator as a **probabilistic inverse projection**:
   sees nearly the same points. A 2D floor plan lifted to vertical 3D planes reproduces the
   same relation multiset, so the grammar is shared. Metric scale from a single
   global ground plane recovers a synthetic 2.0 m/unit but misses the film-run
-  holdout by 19.7%; scale needs a per-segment ground/observer-height model. Apertures are interval relations on a measured
+  holdout by 19.7%. Per-segment observer-height interpolation (10 segments,
+  at least three fit observers each) reduces the mean to 4.93% and passes the
+  5% gate, but p90 is 10.6% and max 14.2%: the metric scale is locally lawful,
+  not yet tail-calibrated. Apertures are interval relations on a measured
   vertical plane; a wall segment with open ends is an edge, not a portal. The
   player shell loads a validated procedural bundle, derives a schematic room
   from its relations when no scene section exists, and records
