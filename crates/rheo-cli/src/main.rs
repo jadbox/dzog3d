@@ -56,6 +56,7 @@ fn evaluate(args: &[String]) -> Result<(), String> {
         [verb, rest @ ..] if verb == "relations" => evaluate_relations(rest),
         [verb, rest @ ..] if verb == "apertures" => evaluate_apertures(rest),
         [verb, rest @ ..] if verb == "regions" => evaluate_regions(rest),
+        [verb, rest @ ..] if verb == "tracks" => evaluate_tracks(rest),
         [verb, rest @ ..] if verb == "relation-control" => evaluate_relation_control(rest),
         _ => {
             Err("usage: rheo evaluate reprojection --evidence <json> [--split fit|holdout]".into())
@@ -276,6 +277,77 @@ fn evaluate_relation_control(args: &[String]) -> Result<(), String> {
         Some(axis) => println!("control invalid: axis {axis} has degenerate extent"),
         None if control.ratio >= 4.0 => println!("PASS: ratio >= 4"),
         None => println!("FAIL: ratio < 4"),
+    }
+    Ok(())
+}
+
+fn evaluate_tracks(args: &[String]) -> Result<(), String> {
+    let mut frames = None;
+    let mut out = None;
+    let mut fps = 10.0f32;
+    let mut inject = "none".to_string();
+    let mut index = 0;
+    while index < args.len() {
+        match (args[index].as_str(), args.get(index + 1).cloned()) {
+            ("--frames", Some(value)) => frames = Some(PathBuf::from(value)),
+            ("--out", Some(value)) => out = Some(PathBuf::from(value)),
+            ("--fps", Some(value)) => fps = value.parse().map_err(|_| "--fps must be a number")?,
+            ("--inject", Some(value)) => inject = value,
+            (key, _) => return Err(format!("unknown tracks option {key}")),
+        }
+        index += 2;
+    }
+    let frames = frames.ok_or("evaluate tracks needs --frames")?;
+    let injection = match inject.as_str() {
+        "none" => rheo_track::Injection::None,
+        "pan" => rheo_track::Injection::Pan { px_per_frame: 3.0 },
+        "patch" => rheo_track::Injection::Patch {
+            size: 48,
+            speed_px: 8.0,
+        },
+        other => return Err(format!("unknown injection {other}")),
+    };
+    let report = rheo_track::track_dir(
+        &frames,
+        rheo_track::TrackOptions {
+            fps,
+            ..Default::default()
+        },
+        injection,
+    )?;
+    println!(
+        "tracks: {} frames, valid {:.2}, {} samples, {} tracks (static {}, translation {}, periodic {}, unknown {})",
+        report.frames,
+        report.mean_valid_fraction,
+        report.detections,
+        report.tracks.len(),
+        report.static_tracks,
+        report.translation_tracks,
+        report.periodic_tracks,
+        report.unknown_tracks
+    );
+    println!(
+        "mean residual {:.3} px, longest track {} samples, max motion {:.1} px",
+        report.mean_residual_px, report.longest_track_samples, report.max_motion_px
+    );
+    for track in report.tracks.iter().take(8) {
+        println!(
+            "  {:>4} samples {:>8} agency {:>15} period {:?} residual {:.2} px motion [{:.1}, {:.1}]",
+            track.samples,
+            track.class,
+            track.agency,
+            track.period_s,
+            track.mean_residual_px,
+            track.motion_px[0],
+            track.motion_px[1]
+        );
+    }
+    if let Some(out) = out {
+        std::fs::write(
+            &out,
+            serde_json::to_vec_pretty(&report).map_err(|error| error.to_string())?,
+        )
+        .map_err(|error| format!("{}: {error}", out.display()))?;
     }
     Ok(())
 }
@@ -1557,6 +1629,7 @@ fn usage() {
          rheo evaluate relations --evidence <json> [--primitives <json>] [--residual-scale 0.03] [--out <json>]\n  \
          rheo evaluate apertures --evidence <json> --primitives <json> \\\n       [--bin 0.25] [--min-points 3] [--min-aperture 1.0] [--out <json>]\n  \
          rheo evaluate regions --evidence <json> --primitives <json> \\\n       [--voxel 0.25] [--support 0.08] [--margin 8] [--out <json>]\n  \
+         rheo evaluate tracks --frames <dir> [--fps 10] [--inject none|pan|patch] [--out <json>]\n  \
          rheo evaluate relation-control --evidence <json> [--tolerance 0.05] [--normal-cos 0] [--shuffles 5]"
     );
 }

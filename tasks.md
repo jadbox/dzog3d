@@ -311,9 +311,18 @@ structure is not paying rent. Simplify.
 - **Track classifier and agency gate — done; real data `Unknown`.** Static,
   translation and periodic tracks are distinguished from measured samples;
   `agent` requires an intervention record, otherwise a mover is
-  `animating_asset`. Synthetic tests cover all four labels. `film-run` has no
-  tracked movers, so S4 remains unmeasured on real evidence; the video tracker
-  is the next step.
+  `animating_asset`. Synthetic tests cover all four labels.
+- **Video tracker — implemented, control FAILED.** Block SAD + quadratic
+  camera-motion fit + warp-difference components on `film-run` (2–10 s,
+  10 fps, 81 frames at 480×270): valid blocks **0.32**, mean residual
+  **5.72 px**, 395 tracks, 364 translation / 31 unknown, **0 static, 0
+  periodic**, longest track 23 frames, max motion 177.9 px.
+  Structure-preserving pan control: 352 tracks, longest 20, max 152.4 px.
+  Positive patch control (48×48 checkerboard, 8 px/frame): 372 tracks,
+  longest 23, max **168.9 px** where a ~440 px track is required.
+  The tracker does not isolate the injected mover; forward-motion parallax
+  dominates the residual. No real-video mover or agency claim; all non-static
+  labels are `animating_asset` (no interventions). Tracker is not admitted.
 - Track movers; fit phase-space/Hamiltonian or switching state-space models.
 - Bundle output: motion relations, period/agency hypotheses and confidence —
   not exact per-frame actor records or masks.

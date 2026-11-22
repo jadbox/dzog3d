@@ -1073,9 +1073,13 @@ generator as a **probabilistic inverse projection**:
   space evolution layer. Animating level assets and agents are separated by
   intervention/controllability, not by a name. Motion form is classified from
   track samples (static, translation, periodic); `agent` requires an
-  intervention record. Containment and connectivity are free-space
-  components: a component touching the measurement boundary is open and stays
-  `Unknown`, never a room.
+  intervention record. The first real-video tracker fails its positive
+  control: a 48×48 checkerboard moving 8 px/frame leaves 169 px of tracked
+  motion where 440 px is required, because forward-motion parallax dominates
+  the quadratic compensation. S4 therefore remains `Unknown`; no mover is
+  admitted. Containment and connectivity are free-space components: a
+  component touching the measurement boundary is open and stays `Unknown`,
+  never a room.
 - **Benchmark.** Synthetic scenes with known relations debug the inference;
   `sources/film-run.mp4` is the real evidence (2–10 s fit, 10–18 s hold-out). The 2D
   game frame is deferred until permitted evidence exists.

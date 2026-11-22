@@ -18,4 +18,5 @@ rheo-ingest = { path = "../rheo-ingest" }
 rheo-metrics = { path = "../rheo-metrics" }
 rheo-geometry = { path = "../rheo-geometry" }
 rheo-relations = { path = "../rheo-relations" }
+rheo-track = { path = "../rheo-track" }
 serde_json.workspace = true
