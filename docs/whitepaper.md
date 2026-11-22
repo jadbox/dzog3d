@@ -1154,7 +1154,10 @@ generator as a **probabilistic inverse projection**:
   gamepad axes, and session mouse motion contributes yaw. Headless `--analog`
   records a smooth 240-frame path (`out/311_rheoplay_analog.mp4`). A
   distance-driven gait (1.4 m stride) supplies speed-scaled bob/sway and a
-  1.6 m first-person observer (`out/312_rheoplay_gait.mp4`). A
+  1.6 m first-person observer (`out/312_rheoplay_gait.mp4`). A generic
+  key→locked-door→enemy→exit mission completes under the bot in 420 frames,
+  8.65 m, HP 3/3, enemy 0/3 (`out/313_rheoplay_mission.mp4`); no Doom branch,
+  texture or sprite. A
   tabular Q-learning policy over the same relations plus the enemy completes a
   greedy episode in 241 steps (HP 2/3, 5/5, enemy 0) after 2,000 simulated
   episodes; exploration-inclusive training win is 0.79 and a uniform-random
@@ -1198,7 +1201,12 @@ generator as a **probabilistic inverse projection**:
   active views give 0.013 at five views, so this segment has no S3 headroom.
   The Doom tracker admits a mover at [20, −18] px, 7.52 px residual,
   **3.58×**, confidence 0.909, class `animating_asset`; agency remains
-  observational. This is the P4 second-family pilot, not a Doom clone.
+  observational. Dense evidence is load-bearing: the bounded aperture is 0 on
+  sparse and 2.00 m on dense. A generic key→locked-door→enemy→exit mission
+  completes in 420 frames, 8.65 m, HP 3/3, enemy 0/3
+  (`out/313_rheoplay_mission.mp4`). Doom relation F1 is data-limited: no
+  relation ground truth exists. This is the P4 second-family pilot, not a Doom
+  clone.
 - **Benchmark.** Synthetic scenes with known relations debug the inference;
   `sources/film-run.mp4` is the real evidence (2–10 s fit, 10–18 s hold-out). The 2D
   game frame is deferred until permitted evidence exists.

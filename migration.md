@@ -504,7 +504,10 @@ versions.
 - Doom second-family pilot — 44–54 s, HUD cropped: 60/60 SfM, 3,737 points,
   dense 60/60, TSDF 384³; one bounded aperture 2.00 m vs null 0; containment
   open; active-view gain 0.013; mover [20, −18] px at 3.58× residual. P4.1
-  audit and S2 aperture pass; containment/S3 remain data-limited.
+  audit and S2 aperture pass; containment/S3 remain data-limited. A generic
+  key→door→enemy→exit mission completes (`out/313_rheoplay_mission.mp4`);
+  dense vs sparse flips the aperture 0→2.00 m. Doom relation F1 is
+  data-limited.
 - S4 video tracker — occlusion-aware piecewise affine attempt; synthetic
   sequence passes; residual-order fix isolates the 20 px/frame patch at 593 px
   path vs 149 real / 157 pan. A Q2 gameplay run admits a real mover at
@@ -527,7 +530,8 @@ versions.
   (`out/309_rheoplay_projectile.mp4`); the weapon extends and flashes on the
   combat phase (`out/310_rheoplay_attack_anim.mp4`); continuous forward/strafe/
   turn control is recorded in `out/311_rheoplay_analog.mp4`; a distance-driven
-  gait and first-person observer are in `out/312_rheoplay_gait.mp4`. A tabular Q-learning target selector
+  gait and first-person observer are in `out/312_rheoplay_gait.mp4`; the
+  generic key→door→enemy→exit mission is `out/313_rheoplay_mission.mp4`. A tabular Q-learning target selector
   over the same relations finishes 5/5 with enemy 0 in 241 steps, HP 2/3
   (`out/308_rheoplay_learned.mp4`); attack animation and continuous control are
   recorded in `out/310` and `out/311`. S5 fit-residual interval fails 0.000/0.150;

@@ -37,6 +37,10 @@ S5  point 5/8/12                             PASS (7.98% / 2.54%);
     independent capture                       data-limited
 M4  player shell and feature set              complete
 M5  failed-stack retirement                   complete; umbrella archived
+P4  Doom second family                        P4.0/P4.1/P4.4 PASS;
+    P4.2 aperture PASS, containment/S3 data-limited;
+    P4.3 mover PASS, agency data-limited;
+    P4.5 dense ablation PASS, relation F1 data-limited
 ```
 
 No further source data is available; the data-limited gates are closed as
@@ -268,11 +272,19 @@ Doom-like**, not a pixel/sprite clone.
   `translation`/`animating_asset`, motion [20, −18] px, residual 7.52 px,
   **3.58×** > 3×, confidence 0.909. A second real family admits the same mover
   form; agency remains observational/data-limited.
-- **P4.4 M4 level.** Generic `Door`/`Pickup`/`Combat`/`Projectile` relations;
-  bot enters, opens the door, takes the key, defeats an enemy, reaches the
-  exit. No Doom-specific branch, texture or sprite.
-- **P4.5 Generalization.** Second-family posterior, ablations, runtime/bundle
-  size, relation F1 and free-roam; fidelity `inspired`.
+- **P4.4 M4 level — done.** Generic key→locked-door→enemy→exit mission on
+  the one support: `Pickup`, locked `Door` (span 5.0 m, radius 1.5 m),
+  `Projectile` combat, `Exit`. First-person gait. Bot completes in **420
+  frames**, 8.65 m, 3 interactions, HP 3/3, enemy 0/3, AV1/AAC
+  `out/313_rheoplay_mission.mp4`. Locked-door key test; no Doom-specific
+  branch, texture or sprite.
+- **P4.5 Generalization — partial/data-limited.** Doom is a second family
+  (60/60 sparse, 60/60 dense). Dense ablation flips the bounded aperture from
+  **0 (sparse) to 1 (2.00 m)**, so dense evidence is doing real work. Cost:
+  SfM 0.54 min; dense 3.75 min; audit 569 MB (sparse 1.8 MB, dense 12 MB,
+  TSDF 217 MB). No Doom relation ground truth exists, so relation F1 on Doom
+  is data-limited; the generic mission supplies free-roam/gait evidence, not
+  a Doom relation score. No second-family posterior is claimed.
 
 Negative controls: Quake/UT99 through the same pipeline, shuffled relations,
 synthetic room. The pilot is one bounded attempt; Doom’s repetitive textures,

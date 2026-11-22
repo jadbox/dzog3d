@@ -435,20 +435,32 @@ impl WindowState {
             script_frame: 0,
             keys: Keys::default(),
             actor: options.session.then(|| SessionActor::spawn(authored)),
-            interactables: if options.session && !options.combat {
+            interactables: if options.mission {
+                Interactable::spawn_mission(authored)
+            } else if options.session && !options.combat {
                 Interactable::spawn_all(authored)
             } else {
                 Vec::new()
             },
             interactions: 0,
-            bot: (options.session && options.bot).then(|| SessionBot::new(3)),
-            combat: (options.session && options.combat).then(|| {
-                if options.projectile {
-                    Combat::projectile(authored)
-                } else {
-                    Combat::new(authored)
-                }
-            }),
+            bot: (options.session && options.bot && !options.mission).then(|| SessionBot::new(3)),
+            combat: if options.mission {
+                let mut combat = Combat::projectile(authored);
+                combat.enemy_position = [
+                    0.5 * (authored.room_min[0] + authored.room_max[0]) + 1.2,
+                    authored.room_min[1],
+                    0.5 * (authored.room_min[2] + authored.room_max[2]) - 3.0,
+                ];
+                Some(combat)
+            } else {
+                (options.session && options.combat).then(|| {
+                    if options.projectile {
+                        Combat::projectile(authored)
+                    } else {
+                        Combat::new(authored)
+                    }
+                })
+            },
             gamepad: gilrs::Gilrs::new().ok(),
             pad: Control::default(),
             mouse_turn: 0.0,

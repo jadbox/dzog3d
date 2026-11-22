@@ -369,6 +369,7 @@ pub fn object_capsule(position: [f32; 3], action: ActionKind, done: bool) -> Opt
         ActionKind::Cycle => [0.25, 0.95, 0.45],
         ActionKind::Pickup => [0.95, 0.85, 0.20],
         ActionKind::Door => [0.85, 0.15, 0.15],
+        ActionKind::Exit => [0.20, 0.90, 0.75],
     };
     if action == ActionKind::Pickup && done {
         return None;
@@ -406,30 +407,35 @@ mod tests {
                 radius: 1.5,
                 action: ActionKind::Toggle,
                 state: 0,
+                span: 0.0,
             },
             Interactable {
                 position: [2.2, 0.0, 0.0],
                 radius: 1.4,
                 action: ActionKind::Cycle,
                 state: 0,
+                span: 0.0,
             },
             Interactable {
                 position: [-2.2, 0.0, 1.2],
                 radius: 1.4,
                 action: ActionKind::Toggle,
                 state: 0,
+                span: 0.0,
             },
             Interactable {
                 position: [0.8, 0.0, -3.0],
                 radius: 1.4,
                 action: ActionKind::Pickup,
                 state: 0,
+                span: 0.0,
             },
             Interactable {
                 position: [0.0, 0.0, -2.0],
                 radius: 1.5,
                 action: ActionKind::Door,
                 state: 0,
+                span: 1.2,
             },
         ]
     }

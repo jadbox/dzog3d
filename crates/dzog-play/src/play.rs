@@ -41,6 +41,7 @@ pub struct PlayOptions {
     pub projectile: bool,
     pub analog: bool,
     pub first_person: bool,
+    pub mission: bool,
 }
 
 impl Default for PlayOptions {
@@ -63,6 +64,7 @@ impl Default for PlayOptions {
             projectile: false,
             analog: false,
             first_person: false,
+            mission: false,
         }
     }
 }
@@ -681,6 +683,7 @@ pub enum ActionKind {
     Cycle,
     Pickup,
     Door,
+    Exit,
 }
 
 /// One interactable object: proximity plus an explicit action changes state.
@@ -690,6 +693,7 @@ pub struct Interactable {
     pub radius: f32,
     pub action: ActionKind,
     pub state: u32,
+    pub span: f32,
 }
 
 impl Interactable {
@@ -703,30 +707,65 @@ impl Interactable {
                 radius: 1.5,
                 action: ActionKind::Toggle,
                 state: 0,
+                span: 0.0,
             },
             Self {
                 position: [cx + 2.2, floor, cz],
                 radius: 1.4,
                 action: ActionKind::Cycle,
                 state: 0,
+                span: 0.0,
             },
             Self {
                 position: [cx - 2.2, floor, cz + 1.2],
                 radius: 1.4,
                 action: ActionKind::Toggle,
                 state: 0,
+                span: 0.0,
             },
             Self {
                 position: [cx + 0.8, floor, cz - 3.0],
                 radius: 1.4,
                 action: ActionKind::Pickup,
                 state: 0,
+                span: 0.0,
             },
             Self {
                 position: [cx, floor, cz - 2.0],
                 radius: 1.5,
                 action: ActionKind::Door,
                 state: 0,
+                span: 1.2,
+            },
+        ]
+    }
+
+    /// Generic mission layout: key → locked door → enemy → exit.
+    pub fn spawn_mission(scene: &RoomScene) -> Vec<Self> {
+        let cx = 0.5 * (scene.room_min[0] + scene.room_max[0]);
+        let cz = 0.5 * (scene.room_min[2] + scene.room_max[2]);
+        let floor = scene.room_min[1];
+        vec![
+            Self {
+                position: [cx - 2.5, floor, cz + 1.5],
+                radius: 1.3,
+                action: ActionKind::Pickup,
+                state: 0,
+                span: 0.0,
+            },
+            Self {
+                position: [cx, floor, cz - 1.0],
+                radius: 1.5,
+                action: ActionKind::Door,
+                state: 2,
+                span: 5.0,
+            },
+            Self {
+                position: [cx, floor, cz - 4.0],
+                radius: 1.0,
+                action: ActionKind::Exit,
+                state: 0,
+                span: 0.0,
             },
         ]
     }
@@ -753,10 +792,19 @@ impl Interactable {
                 }
             }
             ActionKind::Door => {
-                if self.state % 2 == 0 {
-                    ([0.85, 0.15, 0.15], 0.0)
-                } else {
+                if self.state % 2 == 1 {
                     ([0.15, 0.85, 0.35], 0.6)
+                } else if self.state == 2 {
+                    ([0.45, 0.10, 0.10], 0.0)
+                } else {
+                    ([0.85, 0.15, 0.15], 0.0)
+                }
+            }
+            ActionKind::Exit => {
+                if self.state == 0 {
+                    ([0.20, 0.90, 0.75], 1.0)
+                } else {
+                    ([0.95, 0.95, 0.95], 2.0)
                 }
             }
         };
@@ -793,12 +841,27 @@ impl Interactable {
             ActionKind::Toggle => "TOGGLE",
             ActionKind::Cycle => "CYCLE",
             ActionKind::Pickup => "PICKUP",
+            ActionKind::Door if self.state == 2 => "LOCKED",
             ActionKind::Door => "DOOR",
+            ActionKind::Exit => "EXIT",
         }
     }
 
     pub fn apply(&mut self) {
+        self.try_apply(true);
+    }
+
+    /// Apply the relation; a state-2 door needs the key (inventory).
+    pub fn try_apply(&mut self, has_key: bool) -> bool {
+        if self.action == ActionKind::Door && self.state == 2 {
+            if !has_key {
+                return false;
+            }
+            self.state = 1;
+            return true;
+        }
         self.state = self.state.wrapping_add(1);
+        true
     }
 
     pub fn active(&self) -> bool {
@@ -817,7 +880,7 @@ pub fn door_block(actor: &mut SessionActor, interactables: &[Interactable]) {
         .iter()
         .find(|object| object.action == ActionKind::Door)
         && door.state % 2 == 0
-        && (actor.position[0] - door.position[0]).abs() <= 1.2
+        && (actor.position[0] - door.position[0]).abs() <= door.span
         && actor.position[2] < door.position[2] + 0.35
     {
         actor.position[2] = door.position[2] + 0.35;
@@ -902,6 +965,160 @@ impl SessionBot {
             return true;
         }
         false
+    }
+}
+
+/// Mission controller: key → locked door → enemy → exit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MissionPhase {
+    Key,
+    Door,
+    Enemy,
+    Exit,
+    Done,
+}
+
+impl MissionPhase {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Key => "KEY",
+            Self::Door => "DOOR",
+            Self::Enemy => "ENEMY",
+            Self::Exit => "EXIT",
+            Self::Done => "DONE",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct MissionBot {
+    pub phase: MissionPhase,
+    pub interactions: u32,
+    pub done: bool,
+}
+
+impl MissionBot {
+    pub fn new() -> Self {
+        Self {
+            phase: MissionPhase::Key,
+            interactions: 0,
+            done: false,
+        }
+    }
+
+    fn seek(actor: &mut SessionActor, target: [f32; 3], stop: f32, scene: &RoomScene, dt: f32) {
+        let dx = target[0] - actor.position[0];
+        let dz = target[2] - actor.position[2];
+        let distance = (dx * dx + dz * dz).sqrt();
+        let desired = dx.atan2(dz);
+        let mut error = desired - actor.yaw;
+        while error > std::f32::consts::PI {
+            error -= std::f32::consts::TAU;
+        }
+        while error < -std::f32::consts::PI {
+            error += std::f32::consts::TAU;
+        }
+        let forward = if distance > stop && error.abs() < 0.8 {
+            1.0
+        } else if distance > stop {
+            0.25
+        } else {
+            0.0
+        };
+        actor.step_control(
+            scene,
+            Control {
+                forward,
+                strafe: 0.0,
+                turn: (error * 2.5).clamp(-1.0, 1.0),
+            },
+            dt,
+        );
+    }
+
+    pub fn step(
+        &mut self,
+        actor: &mut SessionActor,
+        interactables: &mut [Interactable],
+        combat: &mut Combat,
+        scene: &RoomScene,
+        dt: f32,
+    ) {
+        if self.done {
+            return;
+        }
+        let key_active = interactables
+            .iter()
+            .any(|object| object.action == ActionKind::Pickup && object.active());
+        match self.phase {
+            MissionPhase::Key => {
+                if let Some(index) = interactables
+                    .iter()
+                    .position(|object| object.action == ActionKind::Pickup && !object.active())
+                {
+                    let target = interactables[index].position;
+                    let radius = interactables[index].radius;
+                    if interactables[index].near(actor) {
+                        interactables[index].try_apply(true);
+                        self.interactions += 1;
+                        self.phase = MissionPhase::Door;
+                    } else {
+                        Self::seek(actor, target, radius * 0.8, scene, dt);
+                    }
+                } else {
+                    self.phase = MissionPhase::Door;
+                }
+                combat.tick(actor, scene, dt);
+            }
+            MissionPhase::Door => {
+                if let Some(index) = interactables
+                    .iter()
+                    .position(|object| object.action == ActionKind::Door)
+                {
+                    if interactables[index].state % 2 == 1 {
+                        self.phase = MissionPhase::Enemy;
+                    } else if interactables[index].near(actor) {
+                        if interactables[index].try_apply(key_active) {
+                            self.interactions += 1;
+                            self.phase = MissionPhase::Enemy;
+                        }
+                    } else {
+                        let target = interactables[index].position;
+                        Self::seek(actor, target, 1.2, scene, dt);
+                    }
+                } else {
+                    self.phase = MissionPhase::Enemy;
+                }
+                combat.tick(actor, scene, dt);
+            }
+            MissionPhase::Enemy => {
+                combat.bot_step(actor, scene, dt);
+                if combat.enemy_health <= 0 {
+                    self.phase = MissionPhase::Exit;
+                }
+            }
+            MissionPhase::Exit => {
+                if let Some(index) = interactables
+                    .iter()
+                    .position(|object| object.action == ActionKind::Exit)
+                {
+                    if interactables[index].near(actor) {
+                        interactables[index].try_apply(true);
+                        self.interactions += 1;
+                        self.phase = MissionPhase::Done;
+                        self.done = true;
+                    } else {
+                        let target = interactables[index].position;
+                        Self::seek(actor, target, 0.4, scene, dt);
+                    }
+                } else {
+                    self.done = true;
+                    self.phase = MissionPhase::Done;
+                }
+                combat.tick(actor, scene, dt);
+            }
+            MissionPhase::Done => self.done = true,
+        }
     }
 }
 
@@ -1225,18 +1442,33 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
     let mut complex = FieldComplex::from_scene_sections(authored, 16.0, 24, GI_DIMS)?;
     let base_yaw = authored.camera.yaw;
     let mut actor = options.session.then(|| SessionActor::spawn(authored));
-    let mut interactables = (options.session && !options.combat && !options.learned)
-        .then(|| Interactable::spawn_all(authored));
+    let mut interactables = if options.mission {
+        Some(Interactable::spawn_mission(authored))
+    } else {
+        (options.session && !options.combat && !options.learned)
+            .then(|| Interactable::spawn_all(authored))
+    };
     let mut interactions = 0u32;
     let mut bot = (options.session && options.bot)
         .then(|| SessionBot::new(interactables.as_ref().map_or(0, Vec::len)));
-    let mut combat = (options.session && options.combat).then(|| {
-        if options.projectile {
-            Combat::projectile(authored)
-        } else {
-            Combat::new(authored)
-        }
-    });
+    let mut combat = if options.mission {
+        let mut combat = Combat::projectile(authored);
+        combat.enemy_position = [
+            0.5 * (authored.room_min[0] + authored.room_max[0]) + 1.2,
+            authored.room_min[1],
+            0.5 * (authored.room_min[2] + authored.room_max[2]) - 3.0,
+        ];
+        Some(combat)
+    } else {
+        (options.session && options.combat).then(|| {
+            if options.projectile {
+                Combat::projectile(authored)
+            } else {
+                Combat::new(authored)
+            }
+        })
+    };
+    let mut mission = options.mission.then(MissionBot::new);
     let learned = options.learned.then(|| {
         let spawned = Interactable::spawn_all(authored);
         learn::train_and_record(&spawned, authored.room_min, authored.room_max, 2000, 7)
@@ -1277,7 +1509,12 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
             };
             learned_actor = Some((lf, actor));
         } else if let Some(actor) = actor.as_mut() {
-            if let Some(combat) = combat.as_mut() {
+            if let (Some(mission), Some(interactables), Some(combat)) =
+                (mission.as_mut(), interactables.as_mut(), combat.as_mut())
+            {
+                mission.step(actor, interactables, combat, &scene, 1.0 / 30.0);
+                interactions = mission.interactions;
+            } else if let Some(combat) = combat.as_mut() {
                 combat.bot_step(actor, &scene, 1.0 / 30.0);
             } else if let (Some(bot), Some(interactables)) = (bot.as_mut(), interactables.as_mut())
             {
@@ -1399,6 +1636,13 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
             "B BUNDLES   F RESET   ESC QUIT".to_string(),
         ];
         let mut lines = lines;
+        if let Some(mission) = mission.as_ref() {
+            lines.push(format!(
+                "MISSION {}  EXIT {}",
+                mission.phase.label(),
+                if mission.done { "OPEN" } else { "LOCKED" }
+            ));
+        }
         if options.analog {
             lines.push("ANALOG CONTROL".to_string());
         }
@@ -1543,12 +1787,15 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
     }
     if let Some(actor) = actor.as_ref() {
         println!(
-            "session: actor final {:.2},{:.2}, distance {:.2} m, interactions {interactions}, hp {}, enemy {}",
+            "session: actor final {:.2},{:.2}, distance {:.2} m, interactions {interactions}, hp {}, enemy {}, mission {}",
             actor.position[0],
             actor.position[2],
             actor.distance,
             combat.as_ref().map_or(3, |combat| combat.actor_health),
-            combat.as_ref().map_or(0, |combat| combat.enemy_health)
+            combat.as_ref().map_or(0, |combat| combat.enemy_health),
+            mission
+                .as_ref()
+                .map_or("none".to_string(), |mission| format!("{:?}", mission.phase))
         );
     }
     if let (Some(dir), Some(video)) = (record_dir.as_ref(), options.record_video.as_ref()) {
@@ -1836,6 +2083,21 @@ mod door_tests {
     use super::*;
 
     #[test]
+    fn locked_door_requires_the_key() {
+        let mut door = Interactable {
+            position: [0.0, 0.0, -1.0],
+            radius: 1.5,
+            action: ActionKind::Door,
+            state: 2,
+            span: 5.0,
+        };
+        assert!(!door.try_apply(false));
+        assert_eq!(door.state, 2);
+        assert!(door.try_apply(true));
+        assert_eq!(door.state, 1);
+    }
+
+    #[test]
     fn closed_door_blocks_and_open_door_passes() {
         let mut actor = SessionActor {
             position: [0.0, 0.0, -0.8],
@@ -1849,6 +2111,7 @@ mod door_tests {
             radius: 1.5,
             action: ActionKind::Door,
             state: 0,
+            span: 1.2,
         };
         door_block(&mut actor, &[door.clone()]);
         assert!(

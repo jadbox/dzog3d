@@ -78,6 +78,12 @@ fn parse(args: &[String]) -> Result<PlayOptions, String> {
                 index += 1;
                 continue;
             }
+            ("--mission", _) => {
+                options.session = true;
+                options.mission = true;
+                index += 1;
+                continue;
+            }
             ("--learned", _) => {
                 options.session = true;
                 options.learned = true;
