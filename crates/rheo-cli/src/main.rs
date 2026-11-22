@@ -147,13 +147,16 @@ fn evaluate_scale_hierarchical_interval(args: &[String]) -> Result<(), String> {
         local.max_error * 100.0
     );
     println!(
-        "hierarchical interval n={}: 68% coverage {:.3}, 95% coverage {:.3}; tau {:.4} m, fit sigma {:.4} m, mean 95% width {:.3} m",
+        "hierarchical interval n={}: 68% coverage {:.3}, 95% coverage {:.3}; tau {:.4} m, fit sigma {:.4} m, width {:.3} m, q68 {:.2}, q95 {:.2}, kurtosis {:.2}",
         interval.observers,
         interval.coverage_68,
         interval.coverage_95,
         interval.tau_m,
         interval.fit_sigma_m,
-        interval.mean_width_m
+        interval.mean_width_m,
+        interval.quantile_68,
+        interval.quantile_95,
+        interval.excess_kurtosis
     );
     let passed =
         (interval.coverage_68 - 0.68).abs() <= 0.10 && (interval.coverage_95 - 0.95).abs() <= 0.05;

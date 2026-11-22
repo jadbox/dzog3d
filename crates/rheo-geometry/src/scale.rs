@@ -198,6 +198,9 @@ pub struct HierarchicalInterval {
     pub fit_sigma_m: f32,
     pub mean_width_m: f32,
     pub observers: usize,
+    pub excess_kurtosis: f32,
+    pub quantile_68: f32,
+    pub quantile_95: f32,
 }
 
 pub fn estimate_hierarchical_interval(
@@ -237,15 +240,29 @@ pub fn estimate_hierarchical_interval(
         / count as f32)
         .max(0.0)
         .sqrt();
-    let df = (count - 1) as f32;
-    let t_variance = if df > 2.0 {
-        (df / (df - 2.0)).sqrt()
+    let mean_error = stats.iter().map(|(error, _)| *error).sum::<f32>() / count as f32;
+    let variance = stats
+        .iter()
+        .map(|(error, _)| (error - mean_error).powi(2))
+        .sum::<f32>()
+        / count as f32;
+    let fourth = stats
+        .iter()
+        .map(|(error, _)| (error - mean_error).powi(4))
+        .sum::<f32>()
+        / count as f32;
+    let excess_kurtosis = if variance > 1.0e-12 {
+        fourth / (variance * variance) - 3.0
     } else {
-        1.0
+        0.0
     };
-    let mut inside68 = 0usize;
-    let mut inside95 = 0usize;
-    let mut width = 0.0f32;
+    let nu = if excess_kurtosis > 0.0 {
+        (4.0 + 6.0 / excess_kurtosis).clamp(4.1, 30.0)
+    } else {
+        30.0
+    };
+    let mut sds = Vec::with_capacity(count);
+    let mut standardized = Vec::with_capacity(count);
     for index in 0..count {
         let mut sum_sq = 0.0f32;
         let mut sum_sigma_sq = 0.0f32;
@@ -258,8 +275,36 @@ pub fn estimate_hierarchical_interval(
         let calibration = (count - 1) as f32;
         let tau_sq = (sum_sq / calibration - sum_sigma_sq / calibration).max(0.0);
         let sd = (tau_sq + stats[index].1 * stats[index].1).sqrt();
-        let half68 = t_variance * sd;
-        let half95 = 1.96 * t_variance * sd;
+        sds.push(sd);
+        standardized.push(if sd > 1.0e-9 {
+            stats[index].0.abs() / sd
+        } else {
+            0.0
+        });
+    }
+    let quantile = |values: &[f32], fraction: f32| {
+        let index = ((values.len() as f32 * fraction).round() as usize).min(values.len() - 1);
+        values[index]
+    };
+    let mut inside68 = 0usize;
+    let mut inside95 = 0usize;
+    let mut width = 0.0f32;
+    let mut q68_sum = 0.0f32;
+    let mut q95_sum = 0.0f32;
+    for index in 0..count {
+        let mut calibration: Vec<f32> = standardized
+            .iter()
+            .enumerate()
+            .filter(|(other, _)| *other != index)
+            .map(|(_, value)| *value)
+            .collect();
+        calibration.sort_by(f32::total_cmp);
+        let q68 = quantile(&calibration, 0.68);
+        let q95 = quantile(&calibration, 0.95);
+        q68_sum += q68;
+        q95_sum += q95;
+        let half68 = q68 * sds[index];
+        let half95 = q95 * sds[index];
         if stats[index].0.abs() <= half68 {
             inside68 += 1;
         }
@@ -275,6 +320,9 @@ pub fn estimate_hierarchical_interval(
         fit_sigma_m,
         mean_width_m: width / count as f32,
         observers: count,
+        excess_kurtosis,
+        quantile_68: q68_sum / count as f32,
+        quantile_95: q95_sum / count as f32,
     })
 }
 

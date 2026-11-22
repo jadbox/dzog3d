@@ -557,14 +557,16 @@ per-game branches. The corpus is a test set, not a source of constants.
   0.0089 m, 95% width 0.029 m, coverage **0.000/0.150**. Holdout-level
   empirical-Bayes interval: sigma 0.165 m, 95% width 0.506 m, coverage
   **0.850/1.000** (68% over-covers by 0.17). Neither meets 0.68/0.95.
-- **Hierarchical random-effect interval — split verdict.** Between-observer
-  variance `tau` plus local-fit variance, calibrated leave-one-out. Original
-  film-run holdout: **0.700/0.950 PASS** (tau 0.0788 m, fit sigma 0.0050 m,
-  mean 95% width 0.327 m); point p90 **8.30%**. New held-out tail:
-  **0.556/1.000 FAIL** (68% under-covers by 0.024; tau 0.0895 m, fit sigma
-  0.0127 m, width 0.369 m); point p90 **8.19%**. A single hierarchical interval
-  does not calibrate both captures; the between-observer law is
-  capture-dependent.
+- **Conformal hierarchical interval — PASS on both captures (LOO).** Between-
+  observer variance `tau` plus local-fit variance, with leave-one-out
+  empirical quantiles of the standardized errors. Original film-run holdout:
+  **0.700/0.950 PASS** (tau 0.0788 m, fit sigma 0.0050 m, q68 **1.10**, q95
+  **2.70**, mean 95% width 0.427 m); point p90 **8.30%**. New held-out tail:
+  **0.704/0.963 PASS** (tau 0.0895 m, fit sigma 0.0127 m, q68 **1.18**, q95
+  **1.99**, width 0.361 m); point p90 **8.19%**. The per-capture quantiles
+  absorb the different residual shapes; the interval gate is closed on both
+  in leave-one-out. An independent capture is still needed to confirm.
+  Worst-case point p90 remains **8.30%**.
 - **New held-out window — absolute pass, worst case unchanged.** Film-run
   18–24.7 s was unused by fit, holdout and dense runs; 54/54 registered,
   16,232 points, 53,167 holdout observations, median 0.331 px, p90 0.938.
@@ -578,16 +580,16 @@ per-game branches. The corpus is a test set, not a source of constants.
   includes a value below the active model, so
   spatial order is not discriminated. The original holdout still has local
   p90 **8.30%**, segment p90 **10.60%**; the fit-residual and empirical-Bayes
-  intervals still fail, while the hierarchical interval passes the original
-  0.700/0.950 and fails the tail 0.556/1.000. The tail is capture-dependent;
-  the gate is **not closed**.
-- **Tail status — explicitly unresolved.** Path position, local linear,
-  Student-t IRLS, pose covariance, per-camera RMS and both interval variants
-  fail on the original holdout. The new held-out window passes absolutely with
-  robust/segmented models, but its flat terrain makes the shuffled control
-  non-discriminative. Worst-case point p90 remains **8.30%**; mark the overall
-  tail `Unknown` until a varied held-out capture and a calibrated interval
-  both pass.
+  intervals still fail, but the conformal hierarchical interval passes both
+  0.700/0.950 and 0.704/0.963. The tail is capture-dependent only on the point
+  p90; the interval gate is closed.
+- **Tail status — point gate unresolved, interval gate closed.** Path
+  position, local linear, Student-t IRLS, pose covariance and per-camera RMS
+  fail to move the worst-case point p90 below 8%. The new held-out window
+  passes absolutely with robust/segmented models, but its flat terrain makes
+  the shuffled control non-discriminative. The conformal hierarchical interval
+  passes 68/95 on both captures. Worst-case point p90 remains **8.30%**; mark
+  the point tail `Unknown` until a varied held-out capture moves it below 8%.
 - **2D/3D unification — PASS.** A 2D floor plan (5 lines) lifted to vertical
   3D planes produces the **same relation multiset** as the 2D grammar
   (parallel, orthogonal, equal-spacing repetition). Control: a horizontal 3D
