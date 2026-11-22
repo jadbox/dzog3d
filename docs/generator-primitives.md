@@ -1,0 +1,58 @@
+# Generator primitives, not game branches
+
+## Rule
+
+A game is assembled from a bundle:
+
+```text
+scene / style / palette + evidence sections
+```
+
+The engine supplies **primitives**. No Rust file may check a game name, and no
+production family may exist only as a named function. The shipped brute family
+already lives in `style_brute.json`; its Rust constructor is now test-only.
+
+## Primitive inventory
+
+| primitive | data | used by |
+|---|---|---|
+| Field–Region Complex | scene panels, lights, rooms | all |
+| `MaterialSection` + `MaterialForm` | albedo, accent, pattern, form | Doom corrugated/concrete, Wolf brick |
+| palette + dither | colour list | Doom, Wolf |
+| `BodyPlan` + layers | segments, joints, markers | creatures, pickups, torches |
+| `CreatureSpec` | colours, scale, plan | Doom demon, Wolf mutant |
+| `WeaponSpec` | barrel, cadence, pellets, spread | pulse/scatter, pistol |
+| `MissionAnchors` + `hold` | key/door/enemy/exit, guard | Doom, Wolf |
+| `NavField` | occupancy, step height | both |
+| `player_health` | integer | Doom 3, Wolf 10 |
+| status bar | HP/enemy/bolts/weapon/mission | both |
+
+## Case matrix
+
+| game | proven now | missing primitives |
+|---|---|---|
+| Doom | corridor, stairs, doors, monster, weapons, lighting, palette | exact art is data-limited |
+| Wolf3D | brick corridor, cyan frames, pistol, HP10, mutant | none for this slice |
+| Quake | free-look camera, 3D room shell | 3D navigation with vertical links, jump/step policy, moving platforms |
+| BioShock | first-person scene, weapons, lights | abilities/plasmids, upgrades, scripted events, audio cues |
+| Overwatch | projectiles, agents, palette | team policies, ability cooldowns, hero data, vertical movement, objective modes |
+
+The table is the honesty boundary: the engine is a general **corridor-shooter
+field engine** today, not a universal game engine.
+
+## Next primitives
+
+Add only when a case needs them, with the same gate discipline:
+
+1. **`AbilitySpec`** — cooldown, aim, projectile/area, cost. Replaces
+   per-hero functions.
+2. **`TeamPolicy`** — target selection, formation, retreat, objective. One
+   policy table, not an `Enemy` type.
+3. **3-D `NavField`** — layered occupancy with vertical links; the 2-D field
+   is a slice of it.
+4. **`MovingSection`** — platform/lift phase on the one clock.
+5. **`Trigger`** — event relation (area, key, timer) firing scene state.
+
+Each new primitive needs a unit test, a second-use demonstration, and no
+renderer branch. If a game needs a Rust `match` on its name, the primitive is
+missing, not the game.

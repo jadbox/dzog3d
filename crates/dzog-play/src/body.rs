@@ -379,9 +379,10 @@ impl Default for CreatureSpec {
     }
 }
 
-/// A second family over the same 36-segment topology: wider mass, heavier
-/// armor, shorter horns, thicker claws and amber markers. Same projector,
-/// layers and renderer path.
+/// Test fixture for a second family over the same topology. The shipped
+/// family lives in the bundle `style` section; the engine keeps no named
+/// family in production.
+#[cfg(test)]
 pub fn brute_creature() -> CreatureSpec {
     let mut plan = default_creature_plan();
     for segment in &mut plan.segments {
