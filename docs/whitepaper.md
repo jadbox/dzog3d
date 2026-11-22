@@ -1209,8 +1209,11 @@ generator as a **probabilistic inverse projection**:
   room with red door, crates, pillars) and adding panel collision makes the
   same mission complete at 720 frames / 20.32 m
   (`out/315_rheoplay_doom_corridor.mp4`). A held-out SfM camera replay gives
-  SSIM 0.203, edge IoU 0.146 and RGB MAE 63.6; with no textures, sprites or
-  Doom relation ground truth, P4.7 is data-limited. It is relationally
+  SSIM 0.203, edge IoU 0.146 and RGB MAE 63.6; the dense shell is five parallel
+  45° planes plus a floor, so it does not close a box. Fitting panel albedos to
+  holdout 00059 worsens SSIM to 0.165 (fit) / 0.191 (holdout 00031). With no
+  oriented closure, textures, sprites or Doom relation ground truth, P4.7 is
+  data-limited. It is relationally
   Doom-like, not an exact Doom map. Doom relation F1 is data-limited: no
   relation ground truth exists. This is the P4 second-family pilot, not a Doom
   clone.

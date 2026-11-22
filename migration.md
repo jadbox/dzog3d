@@ -509,8 +509,10 @@ versions.
   dense vs sparse flips the aperture 0→2.00 m. A Doom-derived inspired two-room/corridor
   scene with a partition and panel collision completes the mission at 720
   frames / 20.32 m (`out/315_rheoplay_doom_corridor.mp4`). A held-out SfM
-  camera replay gives SSIM 0.203 / edge IoU 0.146 / RGB MAE 63.6; Doom
-  relation/visual F1 is data-limited (no texture, sprite or relation ground
+  camera replay gives SSIM 0.203 / edge IoU 0.146 / RGB MAE 63.6. The dense
+  shell is five parallel 45° planes plus a floor, not a closed footprint;
+  albedo fitting worsens SSIM to 0.165/0.191. Doom relation/visual F1 is
+  data-limited (no oriented closure, texture, sprite or relation ground
   truth).
 - S4 video tracker — occlusion-aware piecewise affine attempt; synthetic
   sequence passes; residual-order fix isolates the 20 px/frame patch at 593 px
