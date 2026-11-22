@@ -24,6 +24,7 @@ fn main() -> ExitCode {
 fn run(args: &[String]) -> Result<(), String> {
     match args {
         [command, rest @ ..] if command == "bundle" => bundle(rest),
+        [command, rest @ ..] if command == "ingest" => ingest(rest),
         [command, ..] if command == "--help" || command == "-h" => {
             usage();
             Ok(())
@@ -37,6 +38,59 @@ fn run(args: &[String]) -> Result<(), String> {
             args.first().unwrap_or(&String::new())
         )),
     }
+}
+
+fn ingest(args: &[String]) -> Result<(), String> {
+    match args {
+        [verb, rest @ ..] if verb == "evidence" => ingest_evidence(rest),
+        _ => Err("usage: rheo ingest evidence --model <dir> --out <json> --scale <m/unit> --camera-height <m> --source <label>".into()),
+    }
+}
+
+fn ingest_evidence(args: &[String]) -> Result<(), String> {
+    let mut model = None;
+    let mut out = None;
+    let mut scale = 1.0f32;
+    let mut camera_height = 1.6f32;
+    let mut source = String::from("source");
+    let mut index = 0;
+    while index < args.len() {
+        let value = args.get(index + 1).cloned();
+        match (args[index].as_str(), value) {
+            ("--model", Some(value)) => model = Some(PathBuf::from(value)),
+            ("--out", Some(value)) => out = Some(PathBuf::from(value)),
+            ("--scale", Some(value)) => {
+                scale = value.parse().map_err(|_| "--scale must be a number")?
+            }
+            ("--camera-height", Some(value)) => {
+                camera_height = value
+                    .parse()
+                    .map_err(|_| "--camera-height must be a number")?
+            }
+            ("--source", Some(value)) => source = value,
+            (key, _) => return Err(format!("unknown ingest option {key}")),
+        }
+        index += 2;
+    }
+    let model = model.ok_or("ingest evidence needs --model")?;
+    let out = out.ok_or("ingest evidence needs --out")?;
+    let evidence = rheo_ingest::evidence_from_model(
+        &model,
+        rheo_evidence::Gauge {
+            scale_m_per_unit: scale,
+            camera_height_m: camera_height,
+        },
+        source,
+    )?;
+    std::fs::write(&out, evidence.to_json()?)
+        .map_err(|error| format!("{}: {error}", out.display()))?;
+    println!(
+        "wrote {} ({} cameras, {} points)",
+        out.display(),
+        evidence.cameras.len(),
+        evidence.points.len()
+    );
+    Ok(())
 }
 
 fn bundle(args: &[String]) -> Result<(), String> {
@@ -200,6 +254,6 @@ fn read(path: &str) -> Result<Vec<u8>, String> {
 
 fn usage() {
     eprintln!(
-        "usage:\n  rheo bundle manifest <file.rheob>\n  rheo bundle inspect <file.rheob>\n  rheo bundle unpack <file.rheob> <dir>\n  rheo bundle pack --manifest <json> --out <file.rheob> [--seed] \\\n       --section <name>=<role>=<path> [--section ...]"
+        "usage:\n  rheo bundle manifest <file.rheob>\n  rheo bundle inspect <file.rheob>\n  rheo bundle unpack <file.rheob> <dir>\n  rheo bundle pack --manifest <json> --out <file.rheob> [--seed] \\\n       --section <name>=<role>=<path> [--section ...]\n  rheo ingest evidence --model <colmap-model> --out <evidence.json> \\\n       [--scale 0.8369] [--camera-height 1.6] [--source <label>]"
     );
 }

@@ -5610,6 +5610,8 @@ name = "rheo-cli"
 version = "0.2.0"
 dependencies = [
  "rheo-bundle",
+ "rheo-evidence",
+ "rheo-ingest",
  "serde_json",
 ]
 
@@ -5662,6 +5664,13 @@ dependencies = [
  "serde_json",
  "wgpu",
  "winit",
+]
+
+[[package]]
+name = "rheo-ingest"
+version = "0.2.0"
+dependencies = [
+ "rheo-evidence",
 ]
 
 [[package]]

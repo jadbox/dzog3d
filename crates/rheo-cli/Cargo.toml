@@ -13,4 +13,6 @@ path = "src/main.rs"
 
 [dependencies]
 rheo-bundle = { path = "../rheo-bundle" }
+rheo-evidence = { path = "../rheo-evidence" }
+rheo-ingest = { path = "../rheo-ingest" }
 serde_json.workspace = true

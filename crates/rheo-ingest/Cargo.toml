@@ -1,0 +1,11 @@
+[package]
+name = "rheo-ingest"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "COLMAP SfM/MVS ingest into typed ECRS evidence"
+
+[dependencies]
+rheo-evidence = { path = "../rheo-evidence" }

@@ -117,3 +117,37 @@ fn legacy_bundle_manifest_reads_when_present() {
     assert!(ok, "{err}");
     assert!(out.contains("\"projection\": \"plane\""));
 }
+
+#[test]
+fn ingest_film_run_evidence_when_present() {
+    let model = "/mnt/storage/opencode/ecrs_film/sparse/0";
+    if !Path::new(model).exists() {
+        return;
+    }
+    let dir = temp_dir("ingest");
+    let out = dir.join("film_evidence.json");
+    let (ok, stdout, stderr) = run(&[
+        "ingest",
+        "evidence",
+        "--model",
+        model,
+        "--out",
+        out.to_str().unwrap(),
+        "--scale",
+        "0.8369",
+        "--camera-height",
+        "1.6",
+        "--source",
+        "sources/film-run.mp4",
+    ]);
+    assert!(ok, "{stderr}");
+    assert!(stdout.contains("64 cameras"));
+    let evidence: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&out).unwrap()).unwrap();
+    assert_eq!(evidence["schema"], "ecrs/evidence/1");
+    assert_eq!(evidence["cameras"].as_array().unwrap().len(), 64);
+    assert_eq!(evidence["points"].as_array().unwrap().len(), 19854);
+    assert_eq!(evidence["cameras"][0]["name"], "frame_0000.png");
+    assert_eq!(evidence["cameras"][32]["name"], "frame_0032.png");
+    let _ = std::fs::remove_dir_all(&dir);
+}

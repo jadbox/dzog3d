@@ -97,8 +97,8 @@ Source snapshot: `implicatemodel` `b2a8a652`. Proposal:
 - **M1 — Bundle, metrics, CLI — done 2026-11-22.** Extract `rheo-bundle`,
   `rheo-metrics`, and the thin `rheo-cli`. Player migration moves to M4.
 - **M2 — Ingest + numerical BA (S1).** `rheo-evidence` typed record done;
-  extract COLMAP SfM/MVS into `rheo-ingest`; add BA covariance and emit
-  evidence.
+  `rheo-ingest` COLMAP reader + evidence conversion done (64/19,854; sorted
+  fit/holdout). SfM/MVS orchestration, BA covariance and dense evidence next.
 - **M3 — Geometry + relations (S1/S2).** Extract plane/primitive fitting into
   `rheo-geometry`; relation grammar into `rheo-relations`.
 - **M4 — Player + scene migration (S2/S3).** Expand `dzog-play` with the
@@ -166,6 +166,11 @@ record.
 
 - **Ingest:** extract `rheo-session::ingest` COLMAP/SfM/MVS into `rheo-ingest`;
   remove OWDP/game assumptions; deterministic frame names/time.
+- **COLMAP reader + evidence — done:** `rheo-ingest::evidence_from_model`
+  sorts frames by name, emits `ecrs/evidence/1`, and splits fit/holdout
+  chronologically (64 cameras, 19,854 points on film-run).
+- **SfM orchestration — next:** video → frames → COLMAP stages, then emit the
+  typed evidence; **MVS/BA** after.
 - **Sparse BA first:** points + cameras, robust loss, Schur elimination,
   explicit gauge fix. Reproduce the film-run 64/64 registration and 0.8369
   m/unit gauge before adding complexity.
@@ -332,6 +337,9 @@ infrastructure; it does not replace the inference.
 - **M2a** — `rheo-evidence` typed record (4 tests): poses/covariance, points,
   primitives, appearance, motion; Observed/Inferred/Hypothesized/Unknown;
   both fit and holdout required.
+- **M2b (partial)** — `rheo-ingest` COLMAP reader + evidence conversion
+  (4 tests; 64 cameras, 19,854 points; chronological fit/holdout); `rheo ingest
+  evidence` CLI. SfM orchestration, MVS/BA and covariance remain.
 - **ECRS pilot E0–E6** — frozen baseline; archive
   [`docs/archive/tasks-2026-11-22-ecrs-pilot.md`](docs/archive/tasks-2026-11-22-ecrs-pilot.md).
 - **Migration audit (M0)** — keep/adapt/drop table, dependency/license

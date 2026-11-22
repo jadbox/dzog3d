@@ -450,7 +450,8 @@ versions.
 ### M2 — Extract `rheo-ingest` + numerical BA (1–2 weeks)
 
 - `rheo-evidence` typed record first (poses/covariance, points, primitives,
-  appearance, motion, provenance).
+  appearance, motion, provenance) — done.
+- COLMAP reader + evidence conversion — done (sorted fit/holdout).
 - Move COLMAP/SfM/MVS orchestration; remove OWDP/game record.
 - Add BA Hessian/covariance and **evidence** output (poses, primitives,
   appearance, motion hypotheses).
