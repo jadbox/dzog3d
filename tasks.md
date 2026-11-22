@@ -605,7 +605,16 @@ checkpoints in `out/`.
    weathered posts with iron bands, chest-high tan lap half-walls open above,
    entrance sign beam with bare bulbs, park hedge/tree edge instead of the room
    shell, wider bright opening. Captures `out/392_pavilion_compare.png` and
-   `out/392_pavilion_walk.mp4`. Still a hand-fit family, not a metric copy.
+   `out/392_pavilion_walk.mp4`. Still a **hand-fit preview**, not a gate.
+   **ECRS generator theory (2026-11-21).** The pavilion is a guess because it
+   is a single-frame hand-fit. The generator is an **inverse projection**:
+   multi-view SfM evidence (film-run 2–10 s poses/points) → relation graph
+   (support, repetition, aperture, symmetry) → small **measured** family
+   (bay pitch, post radius, wall/roof height, span, camera) →
+   analysis-by-synthesis with the one renderer → **held-out view** (10–18 s)
+   reprojection gate. No hand-set post radii or wall heights; uncertainty is
+   reported. See `docs/brainstorming/2026-11-21-evidence-constrained-generator.md`.
+   This is the first experiment before GEN-V2/CORPUS-1.
    **`CORPUS-1` (accepted gate 2026-11-21, after GEN-V2 slice 1).** One analysis
    (`propose_regions`) over four references:
    - **walkway:** total 0.2367, hf 19.8/111.0/53.6/78.7; red within-mask
