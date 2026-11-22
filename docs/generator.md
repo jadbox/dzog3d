@@ -349,18 +349,19 @@ pauldrons and belt; the HUD is two lines. `pickup_plan` and `torch_plan` use
 the same projector (`out/331_rheoplay_doom_plan.mp4`; armor
 `out/332_rheoplay_doom_armor.mp4`). A second family, `brute_creature`, uses
 the same 29-segment topology with heavier armor and shorter horns
-(`out/333_rheoplay_doom_brute.mp4`). The 29-segment brute plan is carried in
+(`out/333_rheoplay_doom_brute.mp4`). The 36-segment brute topology is carried in
 the bundle `style` section (`out/334_rheoplay_doom_brute_style.mp4`). Mission
 anchors and a `hold` guard are scene data. `nav.rs` projects a geodesic
 `NavField` over the same panels; the mission uses direct seek when visible and
 the field otherwise. The default mission stays green, and the alcove mission
-completes (28.56 m, HP3/3, enemy0/3, Done, `out/335`). Level variety is a
-mission through a second sector; the blue wall is visually weak. Creature
+completes (28.56 m, HP3/3, enemy0/3, Done, `out/339`). Level variety is a
+mission through a second sector; free-look from the same bundle shows the
+blue room, while the scripted fight frames the threshold. Creature
 contrast uses darker skin, dark steel armor, amber eyes and a 35% pain flash
 (`out/336_rheoplay_doom_creature_contrast.mp4`); a Detail layer adds teeth and
 shoulder plates (`out/338_rheoplay_doom_detail.mp4`). Stronger blue-sector
 tuning was rejected for no visible blue read. The recorded HUD is a 36 px
-one-line status strip with a procedural face (`out/337`/`out/338`).
+one-line status strip with a procedural face (`out/337`/`out/338`/`out/339`).
 Dense evidence is load-bearing: the
 bounded aperture is 0 on sparse and 2.00 m on dense. Held-out replay gives
 SSIM 0.2163 / edge 0.135 / RGB MAE 65.95 (albedo fit 0.165/0.191); the source

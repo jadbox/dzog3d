@@ -1277,16 +1277,16 @@ generator as a **probabilistic inverse projection**:
   HP 1/3, enemy 0/3, MISSION DONE**); the alcove mission completes (**28.56 m,
   HP 3/3, enemy 0/3, MISSION DONE**, p95 61.14 ms,
   `out/335_rheoplay_doom_alcove.mp4`). Level variety is a mission through a
-  second sector; the blue wall does not read strongly in the recorded view.
-  Creature contrast is data: darker skin, dark steel armor, amber eyes, 35%
-  pain flash, 36 sections, clipped at `out/336_rheoplay_doom_creature_contrast.mp4`.
-  A Detail layer adds teeth and shoulder plates (`out/338_rheoplay_doom_detail.mp4`);
-  the recorded HUD is a 36 px one-line status strip.
-  A stronger blue-sector tuning produced no blue-dominant frame and raised
-  luma, so it is rejected. The recorded HUD is a compact bottom status bar
-  (procedural face, HP, enemy, bolts, weapon, mission, distance), rasterized
-  after palette quantisation; the windowed menu text is separate
-  (`out/337_rheoplay_doom_statusbar.mp4`).
+  second sector. The scripted fight frames the threshold; a free-look frame
+  from the same bundle shows the cyan screen, blue floor and blue-lit walls
+  (`out/testing/blue_debug/frame_0000.png`), so the room is visually proven
+  while scripted coverage remains partial. The mission clip is `out/339`
+  (28.56 m, HP 3/3, enemy 0/3, p95 54.76 ms, luma 52.79–140.79, mean 86.22).
+  Creature contrast is 36 sections with dark steel armor, amber eyes, 35% pain
+  and a Detail layer of teeth and shoulder plates
+  (`out/338_rheoplay_doom_detail.mp4`). The recorded HUD is a 36 px one-line
+  status strip with a procedural face. Stronger blue-sector lighting was
+  rejected: no blue-dominant mission frame, higher luma.
   Held-out replay gives SSIM 0.2163 / edge
   0.135 / RGB MAE 65.95; albedo fitting gives 0.165/0.191. The source camera
   looks away from the observed plane family and no texture/relation ground

@@ -535,13 +535,13 @@ versions.
   actor geometry is a 29-segment data `BodyPlan` with an armor layer and angular
   LOD, pickups and torches use the same projector (`out/331`), and the HUD is
   two lines with a measured +4.49% armor p95 (`out/332`). A second brute
-  family reuses the same 29-segment plan, now loaded from the bundle `style`
+  family reuses the same 36-segment plan, now loaded from the bundle `style`
   section (`out/334`). Mission anchors and a held guard are data. A
   geodesic `NavField` now completes the alcove mission (28.56 m, HP3/3, Done,
-  `out/335`); level variety is a mission through a second sector, though the
-  blue wall reads weakly. Creature contrast: dark armor, amber eyes, 35% pain
+  `out/339`); level variety is a mission through a second sector. Free-look
+  shows the blue room; scripted coverage remains partial. Creature contrast: dark armor, amber eyes, 35% pain
   (`out/336`); a Detail layer adds teeth/plates (`out/338`); blue-sector tuning
-  rejected. The recorded HUD is a 36 px bottom status strip (`out/337`/`out/338`).
+  rejected. The recorded HUD is a 36 px bottom status strip (`out/337`/`out/338`/`out/339`).
   Held-out replay SSIM 0.2163 / edge 0.135 / RGB MAE 65.95; albedo fitting
   0.165/0.191. Doom visual/relation F1 is data-limited and accepted by the user (2026-11-22);
   the source camera looks away from the plane family and no texture/sprite/
