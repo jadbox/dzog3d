@@ -5707,6 +5707,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rheo-motion"
+version = "0.2.0"
+dependencies = [
+ "rheo-evidence",
+ "serde",
+]
+
+[[package]]
 name = "rheo-relations"
 version = "0.2.0"
 dependencies = [

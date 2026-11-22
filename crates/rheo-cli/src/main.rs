@@ -55,6 +55,7 @@ fn evaluate(args: &[String]) -> Result<(), String> {
         [verb, rest @ ..] if verb == "cylinder-control" => evaluate_cylinder_control(rest),
         [verb, rest @ ..] if verb == "relations" => evaluate_relations(rest),
         [verb, rest @ ..] if verb == "apertures" => evaluate_apertures(rest),
+        [verb, rest @ ..] if verb == "regions" => evaluate_regions(rest),
         [verb, rest @ ..] if verb == "relation-control" => evaluate_relation_control(rest),
         _ => {
             Err("usage: rheo evaluate reprojection --evidence <json> [--split fit|holdout]".into())
@@ -275,6 +276,83 @@ fn evaluate_relation_control(args: &[String]) -> Result<(), String> {
         Some(axis) => println!("control invalid: axis {axis} has degenerate extent"),
         None if control.ratio >= 4.0 => println!("PASS: ratio >= 4"),
         None => println!("FAIL: ratio < 4"),
+    }
+    Ok(())
+}
+
+fn evaluate_regions(args: &[String]) -> Result<(), String> {
+    let mut evidence_path = None;
+    let mut planes_path = None;
+    let mut out = None;
+    let mut voxel = 0.25f32;
+    let mut support = 0.08f32;
+    let mut margin = 8.0f32;
+    let mut index = 0;
+    while index < args.len() {
+        match (args[index].as_str(), args.get(index + 1).cloned()) {
+            ("--evidence", Some(value)) => evidence_path = Some(PathBuf::from(value)),
+            ("--primitives", Some(value)) => planes_path = Some(PathBuf::from(value)),
+            ("--out", Some(value)) => out = Some(PathBuf::from(value)),
+            ("--voxel", Some(value)) => {
+                voxel = value.parse().map_err(|_| "--voxel must be a number")?
+            }
+            ("--support", Some(value)) => {
+                support = value.parse().map_err(|_| "--support must be a number")?
+            }
+            ("--margin", Some(value)) => {
+                margin = value.parse().map_err(|_| "--margin must be a number")?
+            }
+            (key, _) => return Err(format!("unknown regions option {key}")),
+        }
+        index += 2;
+    }
+    let evidence_path = evidence_path.ok_or("evaluate regions needs --evidence")?;
+    let planes_path = planes_path.ok_or("evaluate regions needs --primitives")?;
+    let text = std::fs::read_to_string(&evidence_path)
+        .map_err(|error| format!("{}: {error}", evidence_path.display()))?;
+    let evidence = rheo_evidence::Evidence::from_json(&text)?;
+    let text = std::fs::read_to_string(&planes_path)
+        .map_err(|error| format!("{}: {error}", planes_path.display()))?;
+    let planes: Vec<rheo_evidence::Primitive> = serde_json::from_str(&text)
+        .map_err(|error| format!("{}: {error}", planes_path.display()))?;
+    let report = rheo_relations::regions(
+        &evidence,
+        &planes,
+        rheo_relations::RegionOptions {
+            voxel_m: voxel,
+            support_m: support,
+            observer_margin_m: margin,
+            ..Default::default()
+        },
+    );
+    println!(
+        "regions: voxel {:.3} m, grid {:?}, occupied {}, {} free region(s), observer regions {:?}",
+        report.voxel_m,
+        report.grid,
+        report.occupied_cells,
+        report.regions.len(),
+        report.observer_regions
+    );
+    for (index, region) in report.regions.iter().enumerate().take(8) {
+        println!(
+            "  region {index}: cells {}, observers {}, open axes {:?}, min {:?}, max {:?}",
+            region.cells,
+            region.observers,
+            region.open_axes,
+            region.min.map(|value| (value * 100.0).round() / 100.0),
+            region.max.map(|value| (value * 100.0).round() / 100.0)
+        );
+    }
+    println!(
+        "contained {}, connected {}, unknown {}",
+        report.contained, report.connected, report.unknown
+    );
+    if let Some(out) = out {
+        std::fs::write(
+            &out,
+            serde_json::to_vec_pretty(&report).map_err(|error| error.to_string())?,
+        )
+        .map_err(|error| format!("{}: {error}", out.display()))?;
     }
     Ok(())
 }
@@ -1476,7 +1554,9 @@ fn usage() {
          rheo evaluate stable-primitives --evidence <json> [--seeds 5] [--quorum 3] [--out <json>]\\n  rheo evaluate mdl-planes --evidence <json> [--tolerance 0.05] [--max-planes 10] [--out <json>]\\n  rheo evaluate mdl-cylinders --evidence <json> [--tolerance 0.04] [--max-cylinders 8] [--out <json>]\n  \
          rheo evaluate cylinders --evidence <json> [--tolerance 0.05] [--min-support 48] \\\n       [--radius-min 0.05] [--radius-max 0.5] [--max-height 6] [--out <json>]\n  \
          rheo evaluate cylinder-control --evidence <json> [--shuffles 5]\n  \
-         rheo evaluate relations --evidence <json> [--primitives <json>] [--residual-scale 0.03] [--out <json>]\\n  rheo evaluate apertures --evidence <json> --primitives <json> \\\\n       [--bin 0.25] [--min-points 3] [--min-aperture 1.0] [--out <json>]\n  \
+         rheo evaluate relations --evidence <json> [--primitives <json>] [--residual-scale 0.03] [--out <json>]\n  \
+         rheo evaluate apertures --evidence <json> --primitives <json> \\\n       [--bin 0.25] [--min-points 3] [--min-aperture 1.0] [--out <json>]\n  \
+         rheo evaluate regions --evidence <json> --primitives <json> \\\n       [--voxel 0.25] [--support 0.08] [--margin 8] [--out <json>]\n  \
          rheo evaluate relation-control --evidence <json> [--tolerance 0.05] [--normal-cos 0] [--shuffles 5]"
     );
 }

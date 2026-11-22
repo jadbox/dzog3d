@@ -310,6 +310,232 @@ pub fn observer_gravity(evidence: &Evidence) -> [f32; 3] {
     }
 }
 
+/// Free-space region options for containment and connectivity.
+#[derive(Clone, Copy, Debug)]
+pub struct RegionOptions {
+    pub voxel_m: f32,
+    /// Points within this distance of a plane occupy its voxel.
+    pub support_m: f32,
+    /// Padding around the observer path.
+    pub observer_margin_m: f32,
+    /// Voxel cap along the longest axis.
+    pub max_axis: usize,
+    /// Components smaller than this are ignored as occupancy noise.
+    pub min_cells: usize,
+}
+
+impl Default for RegionOptions {
+    fn default() -> Self {
+        Self {
+            voxel_m: 0.25,
+            support_m: 0.08,
+            observer_margin_m: 8.0,
+            max_axis: 256,
+            min_cells: 8,
+        }
+    }
+}
+
+/// One connected component of free space.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Region {
+    pub cells: usize,
+    pub observers: usize,
+    pub min: [f32; 3],
+    pub max: [f32; 3],
+    /// Grid-boundary axes the component touches; non-empty means it leaks.
+    pub open_axes: Vec<usize>,
+}
+
+/// Containment and connectivity over the free-space components.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RegionReport {
+    pub voxel_m: f32,
+    pub grid: [usize; 3],
+    pub occupied_cells: usize,
+    pub regions: Vec<Region>,
+    /// Region indices that contain at least one fit observer.
+    pub observer_regions: Vec<usize>,
+    /// A single closed observer region is a contained, connected space.
+    pub contained: bool,
+    pub connected: bool,
+    /// True when the observer region leaks to the grid boundary, so the
+    /// evidence cannot distinguish a room from open space.
+    pub unknown: bool,
+}
+
+/// Flood-fill free space around the observer path.
+///
+/// Plane support marks occupied voxels. Free components containing observers
+/// are the candidate regions. A component touching the grid boundary is open,
+/// not a room. This is a measured connectivity statement, not a semantic one.
+pub fn regions(evidence: &Evidence, planes: &[Primitive], options: RegionOptions) -> RegionReport {
+    let observers: Vec<[f32; 3]> = evidence
+        .cameras
+        .iter()
+        .filter(|camera| camera.split == Split::Fit)
+        .map(|camera| camera.center)
+        .collect();
+    if observers.is_empty() {
+        return RegionReport {
+            voxel_m: options.voxel_m,
+            grid: [0; 3],
+            occupied_cells: 0,
+            regions: Vec::new(),
+            observer_regions: Vec::new(),
+            contained: false,
+            connected: false,
+            unknown: true,
+        };
+    }
+    let mut min = [f32::INFINITY; 3];
+    let mut max = [f32::NEG_INFINITY; 3];
+    for observer in &observers {
+        for axis in 0..3 {
+            min[axis] = min[axis].min(observer[axis] - options.observer_margin_m);
+            max[axis] = max[axis].max(observer[axis] + options.observer_margin_m);
+        }
+    }
+    let longest = (0..3)
+        .map(|axis| max[axis] - min[axis])
+        .fold(0.0f32, f32::max);
+    let voxel = options
+        .voxel_m
+        .max(longest / options.max_axis.max(16) as f32);
+    let grid = [
+        (((max[0] - min[0]) / voxel).ceil() as usize).max(1),
+        (((max[1] - min[1]) / voxel).ceil() as usize).max(1),
+        (((max[2] - min[2]) / voxel).ceil() as usize).max(1),
+    ];
+    let count = grid[0] * grid[1] * grid[2];
+    let index = |x: usize, y: usize, z: usize| (z * grid[1] + y) * grid[0] + x;
+    let cell_of = |point: [f32; 3]| -> [usize; 3] {
+        [
+            (((point[0] - min[0]) / voxel).floor() as isize).clamp(0, grid[0] as isize - 1)
+                as usize,
+            (((point[1] - min[1]) / voxel).floor() as isize).clamp(0, grid[1] as isize - 1)
+                as usize,
+            (((point[2] - min[2]) / voxel).floor() as isize).clamp(0, grid[2] as isize - 1)
+                as usize,
+        ]
+    };
+    let mut occupied = vec![false; count];
+    for point in &evidence.points {
+        let near = planes.iter().any(|plane| match plane {
+            Primitive::Plane { normal, offset, .. } => {
+                (dot(*normal, point.xyz) + offset).abs() <= options.support_m
+            }
+            _ => false,
+        });
+        if near {
+            let cell = cell_of(point.xyz);
+            occupied[index(cell[0], cell[1], cell[2])] = true;
+        }
+    }
+    let occupied_cells = occupied.iter().filter(|value| **value).count();
+    let mut labels = vec![usize::MAX; count];
+    let mut regions: Vec<Region> = Vec::new();
+    let mut component_to_region: Vec<Option<usize>> = Vec::new();
+    let mut component = 0usize;
+    let mut queue = Vec::new();
+    for seed in 0..count {
+        if occupied[seed] || labels[seed] != usize::MAX {
+            continue;
+        }
+        let region_index = component;
+        let mut region = Region {
+            cells: 0,
+            observers: 0,
+            min: [f32::INFINITY; 3],
+            max: [f32::NEG_INFINITY; 3],
+            open_axes: Vec::new(),
+        };
+        labels[seed] = region_index;
+        queue.push(seed);
+        while let Some(cell) = queue.pop() {
+            let x = cell % grid[0];
+            let y = (cell / grid[0]) % grid[1];
+            let z = cell / (grid[0] * grid[1]);
+            region.cells += 1;
+            let world = [
+                min[0] + (x as f32 + 0.5) * voxel,
+                min[1] + (y as f32 + 0.5) * voxel,
+                min[2] + (z as f32 + 0.5) * voxel,
+            ];
+            for axis in 0..3 {
+                region.min[axis] = region.min[axis].min(world[axis]);
+                region.max[axis] = region.max[axis].max(world[axis]);
+            }
+            for axis in 0..3 {
+                if (axis == 0 && (x == 0 || x + 1 == grid[0]))
+                    || (axis == 1 && (y == 0 || y + 1 == grid[1]))
+                    || (axis == 2 && (z == 0 || z + 1 == grid[2]))
+                {
+                    if !region.open_axes.contains(&axis) {
+                        region.open_axes.push(axis);
+                    }
+                }
+            }
+            let neighbours = [
+                (x > 0).then(|| index(x - 1, y, z)),
+                (x + 1 < grid[0]).then(|| index(x + 1, y, z)),
+                (y > 0).then(|| index(x, y - 1, z)),
+                (y + 1 < grid[1]).then(|| index(x, y + 1, z)),
+                (z > 0).then(|| index(x, y, z - 1)),
+                (z + 1 < grid[2]).then(|| index(x, y, z + 1)),
+            ];
+            for neighbour in neighbours.into_iter().flatten() {
+                if !occupied[neighbour] && labels[neighbour] == usize::MAX {
+                    labels[neighbour] = region_index;
+                    queue.push(neighbour);
+                }
+            }
+        }
+        if region.cells >= options.min_cells {
+            component_to_region.push(Some(regions.len()));
+            regions.push(region);
+        } else {
+            component_to_region.push(None);
+        }
+        component += 1;
+    }
+    let mut observer_regions = Vec::new();
+    for observer in &observers {
+        let cell = cell_of(*observer);
+        let label = labels[index(cell[0], cell[1], cell[2])];
+        if label != usize::MAX {
+            if let Some(Some(region)) = component_to_region.get(label) {
+                if !observer_regions.contains(region) {
+                    observer_regions.push(*region);
+                }
+            }
+        }
+    }
+    for (index, region) in regions.iter_mut().enumerate() {
+        region.observers = observer_regions
+            .iter()
+            .filter(|value| **value == index)
+            .count();
+    }
+    let all_closed = !observer_regions.is_empty()
+        && observer_regions
+            .iter()
+            .all(|index| regions[*index].open_axes.is_empty());
+    let contained = all_closed;
+    let connected = contained && observer_regions.len() == 1;
+    let unknown = observer_regions.is_empty() || !all_closed;
+    RegionReport {
+        voxel_m: voxel,
+        grid,
+        occupied_cells,
+        contained,
+        connected,
+        unknown,
+        regions,
+        observer_regions,
+    }
+}
+
 /// Aperture detection options.
 #[derive(Clone, Copy, Debug)]
 pub struct ApertureOptions {
@@ -714,6 +940,126 @@ mod tests {
             });
         }
         evidence
+    }
+
+    fn room_evidence(door: bool) -> (Evidence, Vec<Primitive>) {
+        let mut evidence = Evidence::new(
+            "rooms",
+            "synthetic",
+            Gauge {
+                scale_m_per_unit: 1.0,
+                camera_height_m: 1.6,
+            },
+        );
+        for (name, x) in [("left", -1.5f32), ("right", 2.0)] {
+            evidence.cameras.push(CameraPose {
+                name: name.into(),
+                split: Split::Fit,
+                center: [x, 1.0, 0.0],
+                quaternion: [1.0, 0.0, 0.0, 0.0],
+                covariance: None,
+                provenance: Provenance::Observed,
+            });
+        }
+        let mut push = |x: f32, y: f32, z: f32| {
+            evidence.points.push(EvidencePoint {
+                xyz: [x, y, z],
+                rgb: [0; 3],
+                covariance: None,
+                observations: Vec::new(),
+                reprojection_error: None,
+                normal: None,
+                provenance: Provenance::Observed,
+            });
+        };
+        let step = 0.1f32;
+        let mut x = -3.0f32;
+        while x <= 4.0 {
+            let mut z = -3.0f32;
+            while z <= 3.0 {
+                push(x, 0.0, z);
+                push(x, 2.0, z);
+                z += step;
+            }
+            x += step;
+        }
+        let mut y = 0.0f32;
+        while y <= 2.0 {
+            let mut z = -3.0f32;
+            while z <= 3.0 {
+                push(-3.0, y, z);
+                push(4.0, y, z);
+                z += step;
+            }
+            let mut x = -3.0f32;
+            while x <= 4.0 {
+                push(x, y, -3.0);
+                push(x, y, 3.0);
+                x += step;
+            }
+            y += step;
+        }
+        // Dividing wall at x = 0, with an optional doorway.
+        let mut y = 0.0f32;
+        while y <= 2.0 {
+            let mut z = -3.0f32;
+            while z <= 3.0 {
+                let in_door = door && z.abs() <= 0.6 && y <= 1.8;
+                if !in_door {
+                    push(0.0, y, z);
+                }
+                z += step;
+            }
+            y += step;
+        }
+        let plane = |normal: [f32; 3], offset: f32| Primitive::Plane {
+            normal,
+            offset,
+            support: 1000,
+            residual: 0.01,
+            covariance: None,
+            provenance: Provenance::Inferred,
+        };
+        let planes = vec![
+            plane([0.0, 1.0, 0.0], 0.0),
+            plane([0.0, -1.0, 0.0], 2.0),
+            plane([1.0, 0.0, 0.0], 3.0),
+            plane([-1.0, 0.0, 0.0], 4.0),
+            plane([0.0, 0.0, 1.0], 3.0),
+            plane([0.0, 0.0, -1.0], 3.0),
+            plane([1.0, 0.0, 0.0], 0.0),
+        ];
+        (evidence, planes)
+    }
+
+    fn room_options() -> RegionOptions {
+        RegionOptions {
+            voxel_m: 0.2,
+            support_m: 0.06,
+            observer_margin_m: 2.5,
+            max_axis: 256,
+            min_cells: 8,
+        }
+    }
+
+    #[test]
+    fn a_doorway_connects_two_rooms() {
+        let (evidence, planes) = room_evidence(true);
+        let report = regions(&evidence, &planes, room_options());
+        assert!(report.contained, "{report:?}");
+        assert!(report.connected, "{report:?}");
+        assert!(!report.unknown, "{report:?}");
+        assert_eq!(report.observer_regions.len(), 1, "{report:?}");
+    }
+
+    #[test]
+    fn a_solid_wall_disconnects_two_rooms() {
+        let (evidence, planes) = room_evidence(false);
+        let report = regions(&evidence, &planes, room_options());
+        assert!(report.contained, "{report:?}");
+        assert!(!report.connected, "{report:?}");
+        assert!(!report.unknown, "{report:?}");
+        assert_eq!(report.observer_regions.len(), 2, "{report:?}");
     }
 
     #[test]

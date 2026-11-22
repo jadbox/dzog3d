@@ -483,8 +483,12 @@ versions.
 - Held-out MDL planes — dense 6 = quorum 6; sparse 6 vs quorum 3; both nulls 0.
 - MDL cylinders — sparse 7, dense 2, nulls 0; coaxial shells and a weak
   volume null leave the cylinder count unconfirmed.
+- Containment/connectivity — free-space flood fill; synthetic doorway connects,
+  solid-wall null disconnects; film-run sparse/dense are open (`Unknown`).
+- S4 motion classifier + intervention-gated agency — done on synthetic tracks;
+  film-run has no movers, real S4 `Unknown`.
 - Dense vertical recovery, surface-preserving null, covariance-aware
-  calibration — next.
+  calibration, video tracking — next.
 - Add BA Hessian/covariance and **evidence** output (poses, primitives,
   appearance, motion hypotheses).
 - **Gate:** `sources/film-run.mp4` 2–10 s reproduces the SfM registration;

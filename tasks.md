@@ -308,6 +308,12 @@ structure is not paying rent. Simplify.
 
 ## S4 — Dynamics and agency (weeks 9–12)
 
+- **Track classifier and agency gate — done; real data `Unknown`.** Static,
+  translation and periodic tracks are distinguished from measured samples;
+  `agent` requires an intervention record, otherwise a mover is
+  `animating_asset`. Synthetic tests cover all four labels. `film-run` has no
+  tracked movers, so S4 remains unmeasured on real evidence; the video tracker
+  is the next step.
 - Track movers; fit phase-space/Hamiltonian or switching state-space models.
 - Bundle output: motion relations, period/agency hypotheses and confidence —
   not exact per-frame actor records or masks.
@@ -453,6 +459,17 @@ infrastructure; it does not replace the inference.
     2–6), while the strict quorum kept 3; the extra planes are the two
     additional vertical walls and one horizontal layer. Sparse null: **0**.
     MDL is the count criterion; the quorum remains a stability check.
+  - **Containment/connectivity — implemented; real evidence `Unknown`.**
+    Plane support marks occupied voxels; free space is flood-filled from the
+    observer path. A closed component containing observers is a contained
+    region; two observer components are disconnected; a component touching the
+    grid boundary is open, not a room.
+    - Synthetic two-room test: doorway → 1 closed observer region
+      (`contained true, connected true`); solid-wall null (same supports, no
+      gap) → 2 closed observer regions (`contained true, connected false`).
+    - Film-run sparse: 1 free region, 465,520 cells, open on axes [0,1,2] →
+      **Unknown**. Dense: 1 free region, 461,758 cells, open on [0,1,2] →
+      **Unknown**. The walkway has no closed boundary; no portal claim.
   - **MDL cylinders — null-clean but inventory unconfirmed.** Sparse: 7
     selected (supports 439/95/49/39/27/28/24 vs background ≤0.4); dense: 2
     selected (413/52), one at axis [-6.163, 1.502, 1.026], radius 0.176 m,

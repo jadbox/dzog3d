@@ -1071,7 +1071,11 @@ generator as a **probabilistic inverse projection**:
   vertical plane; a wall segment with open ends is an edge, not a portal.
 - **Dynamics.** Static relations are structure; movers are a symplectic/phase-
   space evolution layer. Animating level assets and agents are separated by
-  intervention/controllability, not by a name.
+  intervention/controllability, not by a name. Motion form is classified from
+  track samples (static, translation, periodic); `agent` requires an
+  intervention record. Containment and connectivity are free-space
+  components: a component touching the measurement boundary is open and stays
+  `Unknown`, never a room.
 - **Benchmark.** Synthetic scenes with known relations debug the inference;
   `sources/film-run.mp4` is the real evidence (2–10 s fit, 10–18 s hold-out). The 2D
   game frame is deferred until permitted evidence exists.
