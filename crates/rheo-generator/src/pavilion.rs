@@ -38,13 +38,13 @@ fn plain(albedo: [f32; 3], roughness: f32, metallic: f32) -> MaterialSection {
 }
 
 pub fn build() -> RoomScene {
-    let x0 = -3.0f32;
-    let x1 = 3.0f32;
-    let rx0 = -8.0f32;
-    let rx1 = 8.0f32;
+    let x0 = -3.1f32;
+    let x1 = 3.1f32;
+    let rx0 = -9.0f32;
+    let rx1 = 9.0f32;
     let z0 = -1.0f32;
     let z1 = 22.0f32;
-    let h = 3.15f32;
+    let h = 3.05f32;
 
     let concrete = || {
         material(
@@ -60,7 +60,7 @@ pub fn build() -> RoomScene {
     };
     let path = || {
         material(
-            [0.47, 0.47, 0.44],
+            [0.43, 0.43, 0.41],
             0.90,
             MaterialForm {
                 kind: MaterialForm::CONCRETE,
@@ -96,6 +96,18 @@ pub fn build() -> RoomScene {
         )
     };
     let roof = || material([0.075, 0.068, 0.060], 0.88, MaterialForm::default());
+    let post = || {
+        material(
+            [0.56, 0.53, 0.46],
+            0.95,
+            MaterialForm {
+                kind: MaterialForm::WOOD,
+                depth: 0.60,
+                scale: 5.0,
+                anisotropy: 0.30,
+            },
+        )
+    };
     let band = || plain([0.035, 0.035, 0.040], 0.42, 0.80);
     let bench = || {
         material(
@@ -153,63 +165,144 @@ pub fn build() -> RoomScene {
 
     // Ground and the concrete walk. The walk runs through the covered bay
     // and continues into the open autumn garden.
-    panels.push(Panel { min: [x0 - 8.0, -0.10, z0 - 6.0], max: [x1 + 8.0, 0.0, z1 + 18.0], material: concrete() });
-    panels.push(Panel { min: [-1.85, 0.001, z0], max: [1.85, 0.025, 22.0], material: path() });
+    panels.push(Panel {
+        min: [x0 - 8.0, -0.10, z0 - 6.0],
+        max: [x1 + 8.0, 0.0, z1 + 18.0],
+        material: concrete(),
+    });
+    panels.push(Panel {
+        min: [-2.25, 0.001, z0],
+        max: [2.25, 0.025, 22.0],
+        material: path(),
+    });
     // Paving joints across the walk.
     for index in 0..8 {
         let z = 1.4 + index as f32 * 2.35;
-        panels.push(Panel { min: [-1.85, 0.026, z], max: [1.85, 0.030, z + 0.020], material: plain([0.42, 0.42, 0.40], 0.9, 0.0) });
+        panels.push(Panel {
+            min: [-2.25, 0.026, z],
+            max: [2.25, 0.030, z + 0.020],
+            material: plain([0.42, 0.42, 0.40], 0.9, 0.0),
+        });
     }
     // Low tan lap-siding walls on both sides of the covered bay, with a dark
     // base course and horizontal board lines.
     for side in [-1.0f32, 1.0] {
         let wx = if side < 0.0 { x0 } else { x1 - 0.16 };
-        panels.push(Panel { min: [wx, 0.0, 0.2], max: [wx + 0.16, h - 0.05, 10.4], material: siding() });
-        panels.push(Panel { min: [wx, 0.0, 0.2], max: [wx + 0.18, 0.18, 10.4], material: trim() });
-        for row in 0..11 {
-            let y = 0.22 + row as f32 * 0.27;
-            panels.push(Panel { min: [wx - 0.006, y, 0.2], max: [wx + 0.006, y + 0.018, 10.4], material: trim() });
+        // Chest-high lap-siding half-walls: the bay is open above to the roof.
+        panels.push(Panel {
+            min: [wx, 0.0, 0.2],
+            max: [wx + 0.16, 1.45, 10.4],
+            material: siding(),
+        });
+        panels.push(Panel {
+            min: [wx - 0.03, 1.45, 0.2],
+            max: [wx + 0.19, 1.52, 10.4],
+            material: trim(),
+        });
+        panels.push(Panel {
+            min: [wx, 0.0, 0.2],
+            max: [wx + 0.18, 0.18, 10.4],
+            material: trim(),
+        });
+        for row in 0..5 {
+            let y = 0.25 + row as f32 * 0.24;
+            panels.push(Panel {
+                min: [wx - 0.006, y, 0.2],
+                max: [wx + 0.006, y + 0.018, 10.4],
+                material: trim(),
+            });
         }
     }
     // Timber posts: four bays, two sides, with dark iron bands.
     for side in [-1.0f32, 1.0] {
-        let px = side * 2.15;
+        let px = side * 2.72;
         for bay in 0..4 {
-            let z = 0.35 + bay as f32 * 3.1;
+            let z = 2.55 + bay as f32 * 2.75;
             capsules.push(Capsule {
                 a: [px, 0.0, z],
                 b: [px, h, z],
-                radius: 0.17,
-                material: timber(),
+                radius: 0.27,
+                material: post(),
             });
-            for y in [0.45f32, 1.55] {
+            for y in [0.55f32, 1.65] {
                 capsules.push(Capsule {
                     a: [px, y, z],
-                    b: [px, y + 0.07, z],
-                    radius: 0.185,
+                    b: [px, y + 0.06, z],
+                    radius: 0.29,
                     material: band(),
                 });
             }
         }
     }
     // Roof slab and the dark timber beam grid under it.
-    panels.push(Panel { min: [x0 - 0.5, h, 0.0], max: [x1 + 0.5, h + 0.16, 10.6], material: roof() });
+    panels.push(Panel {
+        min: [x0 - 0.5, h, 0.0],
+        max: [x1 + 0.5, h + 0.16, 10.6],
+        material: roof(),
+    });
     for bay in 0..5 {
         let z = 0.15 + bay as f32 * 2.55;
-        panels.push(Panel { min: [x0 - 0.35, h - 0.24, z], max: [x1 + 0.35, h, z + 0.20], material: timber() });
+        panels.push(Panel {
+            min: [x0 - 0.35, h - 0.24, z],
+            max: [x1 + 0.35, h, z + 0.20],
+            material: timber(),
+        });
     }
     for x in [-1.25f32, 1.25] {
-        panels.push(Panel { min: [x - 0.10, h - 0.22, 0.0], max: [x + 0.10, h, 10.5], material: timber() });
+        panels.push(Panel {
+            min: [x - 0.10, h - 0.22, 0.0],
+            max: [x + 0.10, h, 10.5],
+            material: timber(),
+        });
     }
     // The roof underside is dark timber: one ceiling plane below the shell,
     // so the pale room shell never shows between the beams.
-    panels.push(Panel { min: [x0 - 0.3, h - 0.035, 0.0], max: [x1 + 0.3, h, 10.6], material: roof() });
-    // The entrance beam and its plaque.
-    panels.push(Panel { min: [x0 - 0.3, h - 0.55, 0.15], max: [x1 + 0.3, h - 0.30, 0.42], material: timber() });
-    panels.push(Panel { min: [-0.55, h - 0.52, 0.16], max: [0.55, h - 0.34, 0.40], material: plain([0.52, 0.50, 0.44], 0.72, 0.0) });
+    panels.push(Panel {
+        min: [x0 - 0.3, h - 0.035, 0.0],
+        max: [x1 + 0.3, h, 10.6],
+        material: roof(),
+    });
+    // The entrance beam, sign board and the string of bare bulbs.
+    panels.push(Panel {
+        min: [x0 - 0.35, h - 0.62, 2.42],
+        max: [x1 + 0.35, h - 0.30, 2.62],
+        material: timber(),
+    });
+    panels.push(Panel {
+        min: [-1.55, h - 0.58, 2.40],
+        max: [1.55, h - 0.34, 2.44],
+        material: material(
+            [0.58, 0.50, 0.36],
+            0.80,
+            MaterialForm {
+                kind: MaterialForm::WOOD,
+                depth: 0.35,
+                scale: 6.0,
+                anisotropy: 0.2,
+            },
+        ),
+    });
+    for (index, z) in [3.5f32, 5.3, 7.1, 8.9].into_iter().enumerate() {
+        spheres.push(Sphere {
+            center: [0.0, h - 0.32 - 0.05 * (index % 2) as f32, z],
+            radius: 0.045,
+            material: PhysicalMaterial {
+                albedo: [1.0, 0.85, 0.60],
+                emission: 4.0,
+                roughness: 0.4,
+                ..Default::default()
+            },
+            surface: None,
+        });
+    }
 
     // Benches: slatted seats and backs on dark iron legs.
-    for (x, z) in [(-2.05f32, 1.25f32), (2.05, 1.25), (-2.05, 4.35), (2.05, 4.35)] {
+    for (x, z) in [
+        (-2.05f32, 1.25f32),
+        (2.05, 1.25),
+        (-2.05, 4.35),
+        (2.05, 4.35),
+    ] {
         let inward = if x < 0.0 { 0.62 } else { -0.62 };
         for slot in 0..4 {
             panels.push(Panel {
@@ -241,7 +334,13 @@ pub fn build() -> RoomScene {
         for side in [-1.0f32, 1.0] {
             let x = side * (3.25 + 0.18 * (index % 3) as f32);
             let radius = 0.55 + 0.12 * (index % 3) as f32;
-            let material = if index % 3 == 0 { leaf_a() } else if index % 3 == 1 { leaf_b() } else { hedge() };
+            let material = if index % 3 == 0 {
+                leaf_a()
+            } else if index % 3 == 1 {
+                leaf_b()
+            } else {
+                hedge()
+            };
             spheres.push(Sphere {
                 center: [x, 0.45 + radius * 0.5, z],
                 radius,
@@ -290,31 +389,47 @@ pub fn build() -> RoomScene {
     }
     // The right-hand building beyond the bay: tan siding, a dark window band,
     // and a low pitched roof.
-    panels.push(Panel { min: [3.5, 0.0, 7.0], max: [9.0, 4.2, 20.0], material: siding() });
-    panels.push(Panel { min: [3.44, 1.05, 8.0], max: [3.5, 2.25, 18.5], material: glass() });
-    panels.push(Panel { min: [3.40, 1.85, 8.0], max: [3.46, 1.92, 18.5], material: trim() });
-    panels.push(Panel { min: [3.4, 4.2, 6.8], max: [9.2, 4.45, 20.2], material: roof() });
+    panels.push(Panel {
+        min: [3.5, 0.0, 7.0],
+        max: [9.0, 4.2, 20.0],
+        material: siding(),
+    });
+    panels.push(Panel {
+        min: [3.44, 1.05, 8.0],
+        max: [3.5, 2.25, 18.5],
+        material: glass(),
+    });
+    panels.push(Panel {
+        min: [3.40, 1.85, 8.0],
+        max: [3.46, 1.92, 18.5],
+        material: trim(),
+    });
+    panels.push(Panel {
+        min: [3.4, 4.2, 6.8],
+        max: [9.2, 4.45, 20.2],
+        material: roof(),
+    });
 
     // The bright open end: the pavilion walk continues into the autumn
     // garden. An emissive boundary reads as the overcast sky, not a wall.
     panels.push(Panel {
         min: [-4.0, 0.0, 21.65],
-        max: [-1.25, 4.6, 21.78],
+        max: [-2.2, 4.6, 21.78],
         material: plain([0.55, 0.52, 0.44], 0.9, 0.0),
     });
     panels.push(Panel {
-        min: [1.25, 0.0, 21.65],
+        min: [2.2, 0.0, 21.65],
         max: [4.0, 4.6, 21.78],
         material: plain([0.55, 0.52, 0.44], 0.9, 0.0),
     });
     panels.push(Panel {
-        min: [-1.25, 2.9, 21.65],
-        max: [1.25, 4.6, 21.78],
+        min: [-2.2, 2.9, 21.65],
+        max: [2.2, 4.6, 21.78],
         material: plain([0.55, 0.52, 0.44], 0.9, 0.0),
     });
     panels.push(Panel {
-        min: [-1.25, 0.0, 21.65],
-        max: [1.25, 2.9, 21.70],
+        min: [-2.2, 0.0, 21.65],
+        max: [2.2, 2.9, 21.70],
         material: MaterialSection {
             albedo: [0.78, 0.80, 0.82],
             emission: 0.55,
@@ -336,6 +451,42 @@ pub fn build() -> RoomScene {
         });
     }
 
+    // Tall park planting outside the half-walls. The shell is not a garden;
+    // this green line is what the open bay actually looks into.
+    for side in [-1.0f32, 1.0] {
+        for index in 0..8 {
+            let z = 1.8 + index as f32 * 2.5;
+            panels.push(Panel {
+                min: [side * 4.05, 0.0, z],
+                max: [side * 4.35, 2.55 + 0.18 * (index % 3) as f32, z + 2.35],
+                material: if index % 3 == 0 { hedge() } else { leaf_b() },
+            });
+            if index % 2 == 0 {
+                spheres.push(Sphere {
+                    center: [side * 4.5, 3.15, z + 1.1],
+                    radius: 1.05,
+                    material: PhysicalMaterial {
+                        albedo: if index % 4 == 0 { [0.32, 0.15, 0.05] } else { [0.24, 0.24, 0.08] },
+                        roughness: 0.94,
+                        ..Default::default()
+                    },
+                    surface: None,
+                });
+            }
+        }
+    }
+    // Far tree line framing the bright opening.
+    for index in 0..7 {
+        let x = -7.5 + index as f32 * 2.5;
+        if x > -2.2 && x < 2.2 {
+            continue;
+        }
+        panels.push(Panel {
+            min: [x, 0.0, 20.9],
+            max: [x + 2.2, 5.2, 21.15],
+            material: if index % 2 == 0 { leaf_a() } else { hedge() },
+        });
+    }
     // Park trees beyond the open edge.
     for side in [-1.0f32, 1.0] {
         for (index, z) in [12.5f32, 16.0, 19.5].into_iter().enumerate() {
@@ -349,10 +500,18 @@ pub fn build() -> RoomScene {
             });
             for k in 0..2 {
                 spheres.push(Sphere {
-                    center: [x + 0.2 + 0.55 * (k as f32 - 0.5), height - 0.15 + 0.3 * (k % 2) as f32, z + 0.15],
+                    center: [
+                        x + 0.2 + 0.55 * (k as f32 - 0.5),
+                        height - 0.15 + 0.3 * (k % 2) as f32,
+                        z + 0.15,
+                    ],
                     radius: 1.0 + 0.15 * (k % 2) as f32,
                     material: PhysicalMaterial {
-                        albedo: if (index + k) % 2 == 0 { [0.34, 0.16, 0.05] } else { [0.24, 0.22, 0.07] },
+                        albedo: if (index + k) % 2 == 0 {
+                            [0.34, 0.16, 0.05]
+                        } else {
+                            [0.24, 0.22, 0.07]
+                        },
                         roughness: 0.94,
                         ..Default::default()
                     },
@@ -373,10 +532,18 @@ pub fn build() -> RoomScene {
         });
         for k in 0..3 {
             spheres.push(Sphere {
-                center: [x + 0.25 + 0.5 * (k as f32 - 1.0), height - 0.3 + 0.35 * (k % 2) as f32, z + 0.2],
+                center: [
+                    x + 0.25 + 0.5 * (k as f32 - 1.0),
+                    height - 0.3 + 0.35 * (k % 2) as f32,
+                    z + 0.2,
+                ],
                 radius: 1.15,
                 material: PhysicalMaterial {
-                    albedo: if k % 2 == 0 { [0.34, 0.16, 0.05] } else { [0.28, 0.24, 0.07] },
+                    albedo: if k % 2 == 0 {
+                        [0.34, 0.16, 0.05]
+                    } else {
+                        [0.28, 0.24, 0.07]
+                    },
                     roughness: 0.94,
                     ..Default::default()
                 },
@@ -461,10 +628,10 @@ pub fn build() -> RoomScene {
         residual: None,
         observed: None,
         camera: RoomCamera {
-            position: [0.0, 1.62, 0.05],
+            position: [0.0, 1.62, 0.15],
             yaw: 0.0,
             pitch: -0.015,
-            fov_deg: 76.0,
+            fov_deg: 88.0,
         },
         room_min: [rx0, 0.0, z0],
         room_max: [rx1, h + 0.4, z1],
@@ -484,7 +651,7 @@ pub fn build() -> RoomScene {
             relief_reflections: true,
             surface_relief: true,
             pixel_lights: 4,
-            exposure: 1.10,
+            exposure: 1.05,
             ..RoomOptions::default()
         },
         spheres,

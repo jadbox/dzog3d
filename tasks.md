@@ -601,7 +601,11 @@ checkpoints in `out/`.
    `out/391_pavilion_walk.mp4` (AV1 Main yuv420p, AAC-LC 44.1 kHz stereo);
    compare `out/391_pavilion_compare.png`. This is a **hand-fit first pass, no
    metric score yet**; next is a target fit to the 2 s frame and a free-roam
-   camera.
+   camera. **V2 (2026-11-21):** corrected against the first frame — thick pale
+   weathered posts with iron bands, chest-high tan lap half-walls open above,
+   entrance sign beam with bare bulbs, park hedge/tree edge instead of the room
+   shell, wider bright opening. Captures `out/392_pavilion_compare.png` and
+   `out/392_pavilion_walk.mp4`. Still a hand-fit family, not a metric copy.
    **`CORPUS-1` (accepted gate 2026-11-21, after GEN-V2 slice 1).** One analysis
    (`propose_regions`) over four references:
    - **walkway:** total 0.2367, hf 19.8/111.0/53.6/78.7; red within-mask
