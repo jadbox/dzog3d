@@ -506,8 +506,9 @@ versions.
   camera and records to AV1/AAC (`out/302_rheoplay_session.mp4`). Proximity +
   `E` selects the nearest of three Toggle/Cycle objects; a goal-seeking bot
   activates 3/3 over 240 frames (`out/304_rheoplay_bot.mp4`); a pickup adds
-  inventory and the bot reaches 4/4 (`out/305_rheoplay_pickup.mp4`). Combat,
-  doors and learned policy remain. S5 interval coverage fails 0.000/0.150. S5 p90 is explicitly unresolved
+  inventory and the bot reaches 4/4 (`out/305_rheoplay_pickup.mp4`). A door
+  blocks passage until opened; the bot reaches 5/5 (`out/306_rheoplay_door.mp4`).
+  Combat and learned policy remain. S5 interval coverage fails 0.000/0.150. S5 p90 is explicitly unresolved
   (8.30%, no observable covariate).
 - S5 2D/3D lift — floor plan and lifted planes share the relation multiset;
   tilted-plane control breaks the correspondence.

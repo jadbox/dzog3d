@@ -16,7 +16,7 @@ use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Window, WindowId};
 
 use crate::overlay::Overlay;
-use crate::play::{ActionKind, Interactable, PlayOptions, SessionActor, SessionBot};
+use crate::play::{ActionKind, Interactable, PlayOptions, SessionActor, SessionBot, door_block};
 
 const GI_DIMS: [usize; 3] = [24, 18, 36];
 const OPTICS_DIMS: [usize; 3] = [4, 4, 4];
@@ -544,6 +544,7 @@ impl WindowState {
                     - f32::from(self.keys.yaw_left);
                 actor.step(&self.scene, move_forward, turn, dt);
             }
+            door_block(actor, &self.interactables);
             if std::env::var("RHEOPLAY_SESSION_INTERACT").is_ok()
                 && let Some(interactable) = self
                     .interactables

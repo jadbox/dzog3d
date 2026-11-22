@@ -171,7 +171,13 @@ Source snapshot: `implicatemodel` `b2a8a652`. Proposal:
     Headless bot: **4/4** interactions at frames 5 / 23 / 87 / 176, 8.25 m
     traveled, inventory 1, 340 frames AV1/AAC
     `out/305_rheoplay_pickup.mp4`. Window supports the same nearest-object `E`.
-    No combat, doors or learned policy.
+  - **Door/portal open-closed — done.** A fifth object carries `Door`; closed it
+    blocks crossing its z plane within a 2.4 m span; open it slides aside and
+    turns green. The bot prioritizes the door whenever a target lies beyond a
+    closed door. Session: **5/5** interactions at frames 5 / 13 / 31 / 105 /
+    186, 9.22 m traveled, inventory 1, 400 frames AV1/AAC
+    `out/306_rheoplay_door.mp4`. Closed/open collision is unit-tested. No
+    combat or learned policy.
   - A windowed menu, individual wall panels (the builder uses the clipped AABB)
     and non-+Y gravity remain.
 - **M5 — Retire the failed stack (after M1–M4).** Archive `rheo`,

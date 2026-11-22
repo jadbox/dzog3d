@@ -585,6 +585,7 @@ pub enum ActionKind {
     Toggle,
     Cycle,
     Pickup,
+    Door,
 }
 
 /// One interactable object: proximity plus an explicit action changes state.
@@ -621,9 +622,15 @@ impl Interactable {
                 state: 0,
             },
             Self {
-                position: [cx + 0.8, floor, cz - 2.4],
+                position: [cx + 0.8, floor, cz - 3.0],
                 radius: 1.4,
                 action: ActionKind::Pickup,
+                state: 0,
+            },
+            Self {
+                position: [cx, floor, cz - 2.0],
+                radius: 1.5,
+                action: ActionKind::Door,
                 state: 0,
             },
         ]
@@ -650,10 +657,30 @@ impl Interactable {
                     ([0.3, 0.3, 0.3], 0.0)
                 }
             }
+            ActionKind::Door => {
+                if self.state % 2 == 0 {
+                    ([0.85, 0.15, 0.15], 0.0)
+                } else {
+                    ([0.15, 0.85, 0.35], 0.6)
+                }
+            }
+        };
+        let offset = if self.action == ActionKind::Door && self.state % 2 == 1 {
+            1.4
+        } else {
+            0.0
         };
         Capsule::new(
-            [self.position[0], self.position[1] + 0.4, self.position[2]],
-            [self.position[0], self.position[1] + 1.1, self.position[2]],
+            [
+                self.position[0] + offset,
+                self.position[1] + 0.4,
+                self.position[2],
+            ],
+            [
+                self.position[0] + offset,
+                self.position[1] + 1.1,
+                self.position[2],
+            ],
             0.16,
             color,
             emission,
@@ -671,6 +698,7 @@ impl Interactable {
             ActionKind::Toggle => "TOGGLE",
             ActionKind::Cycle => "CYCLE",
             ActionKind::Pickup => "PICKUP",
+            ActionKind::Door => "DOOR",
         }
     }
 
@@ -688,7 +716,19 @@ impl Interactable {
     }
 }
 
-/// Goal-seeking bot over the proximity/action relations.
+/// A closed door blocks crossing its z plane within its x span.
+pub fn door_block(actor: &mut SessionActor, interactables: &[Interactable]) {
+    if let Some(door) = interactables
+        .iter()
+        .find(|object| object.action == ActionKind::Door)
+        && door.state % 2 == 0
+        && (actor.position[0] - door.position[0]).abs() <= 1.2
+        && actor.position[2] < door.position[2] + 0.35
+    {
+        actor.position[2] = door.position[2] + 0.35;
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct SessionBot {
     pub target: usize,
@@ -732,6 +772,17 @@ impl SessionBot {
                     distance(*left).total_cmp(&distance(*right))
                 })
                 .unwrap_or(0);
+        }
+        if let Some((door_index, door)) = interactables
+            .iter()
+            .enumerate()
+            .find(|(_, object)| object.action == ActionKind::Door)
+            && door.state % 2 == 0
+            && let Some(target) = interactables.get(self.target)
+            && target.position[2] < door.position[2]
+            && actor.position[2] > door.position[2]
+        {
+            self.target = door_index;
         }
         let target = &interactables[self.target];
         let dx = target.position[0] - actor.position[0];
@@ -853,6 +904,9 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
                         interactable.label()
                     );
                 }
+            }
+            if let Some(interactables) = interactables.as_ref() {
+                door_block(actor, interactables);
             }
             scene.camera = actor.follow_camera(&scene);
         } else {
@@ -1172,5 +1226,40 @@ mod tests {
         assert_eq!(scene.panels.len(), 1);
         assert_eq!(scene.lights.len(), 1);
         assert!(parse_scene(b"{}").is_err());
+    }
+}
+
+#[cfg(test)]
+mod door_tests {
+    use super::*;
+
+    #[test]
+    fn closed_door_blocks_and_open_door_passes() {
+        let mut actor = SessionActor {
+            position: [0.0, 0.0, -0.8],
+            yaw: std::f32::consts::PI,
+            radius: 0.3,
+            distance: 0.0,
+        };
+        let mut door = Interactable {
+            position: [0.0, 0.0, -1.0],
+            radius: 1.5,
+            action: ActionKind::Door,
+            state: 0,
+        };
+        door_block(&mut actor, &[door.clone()]);
+        assert!(
+            (actor.position[2] + 0.65).abs() < 1.0e-4,
+            "{:?}",
+            actor.position
+        );
+        door.state = 1;
+        actor.position[2] = -0.8;
+        door_block(&mut actor, &[door]);
+        assert!(
+            (actor.position[2] + 0.8).abs() < 1.0e-4,
+            "{:?}",
+            actor.position
+        );
     }
 }

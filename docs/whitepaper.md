@@ -1104,7 +1104,8 @@ generator as a **probabilistic inverse projection**:
   three objects carry `Toggle`/`Cycle` actions selected by proximity + `E`, and
   a goal-seeking bot turns, walks and activates all three under one clock. No
   combat, doors or learned policy exist yet, but a pickup adds inventory state
-  and the bot activates all four relations. The S5 tail remains `Unknown`: path,
+  and the bot activates all five relations, including a door that blocks
+  passage until opened. The S5 tail remains `Unknown`: path,
   robust loss, pose covariance, RMS and a Student-t interval all fail (interval
   coverage 0.000/0.150). A scripted run switched from `derived.rheob` to
   `control.rheob` and stopped at z 7.75 against a wall at 8.05. Cylindrical structure survives a surface-preserving null on sparse
