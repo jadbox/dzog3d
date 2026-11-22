@@ -472,7 +472,11 @@ versions.
   opt-in only.
 - Vertical-axis cylinders — dense: 0 compact posts; sparse: 1 candidate
   (r 0.395 m, support 652), radius ambiguous, uniform null 0. Unconfirmed.
-- MDL model count, dense vertical recovery and post validation — next.
+- Aperture/portal intervals — implemented; synthetic gap detected, real sparse
+  wall has 0 bounded apertures (`Unknown`), dense has no vertical plane.
+- S3 observation calibration — harness done; fit-scale prediction fails on
+  independent holdout (68/95 coverage 0.264/0.431, NLL 25.9 vs 1.0).
+- MDL model count, dense vertical recovery, covariance-aware calibration — next.
 - Add BA Hessian/covariance and **evidence** output (poses, primitives,
   appearance, motion hypotheses).
 - **Gate:** `sources/film-run.mp4` 2–10 s reproduces the SfM registration;

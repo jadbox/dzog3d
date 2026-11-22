@@ -44,6 +44,7 @@ fn run(args: &[String]) -> Result<(), String> {
 fn evaluate(args: &[String]) -> Result<(), String> {
     match args {
         [verb, rest @ ..] if verb == "reprojection" => evaluate_reprojection(rest),
+        [verb, rest @ ..] if verb == "calibration" => evaluate_calibration(rest),
         [verb, rest @ ..] if verb == "covariance" => evaluate_covariance(rest),
         [verb, rest @ ..] if verb == "ba-covariance" => evaluate_ba_covariance(rest),
         [verb, rest @ ..] if verb == "primitives" => evaluate_primitives(rest),
@@ -51,11 +52,62 @@ fn evaluate(args: &[String]) -> Result<(), String> {
         [verb, rest @ ..] if verb == "cylinders" => evaluate_cylinders(rest),
         [verb, rest @ ..] if verb == "cylinder-control" => evaluate_cylinder_control(rest),
         [verb, rest @ ..] if verb == "relations" => evaluate_relations(rest),
+        [verb, rest @ ..] if verb == "apertures" => evaluate_apertures(rest),
         [verb, rest @ ..] if verb == "relation-control" => evaluate_relation_control(rest),
         _ => {
             Err("usage: rheo evaluate reprojection --evidence <json> [--split fit|holdout]".into())
         }
     }
+}
+
+fn evaluate_calibration(args: &[String]) -> Result<(), String> {
+    let mut path = None;
+    let mut index = 0;
+    while index < args.len() {
+        match (args[index].as_str(), args.get(index + 1).cloned()) {
+            ("--evidence", Some(value)) => path = Some(PathBuf::from(value)),
+            (key, _) => return Err(format!("unknown calibration option {key}")),
+        }
+        index += 2;
+    }
+    let path = path.ok_or("evaluate calibration needs --evidence")?;
+    let text =
+        std::fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let evidence = rheo_evidence::Evidence::from_json(&text)?;
+    let calibration = rheo_metrics::predictive_calibration(&evidence)?;
+    println!(
+        "fit {} obs, holdout {} obs, sigma {:.3} px, holdout median {:.3} px",
+        calibration.fit_count,
+        calibration.holdout_count,
+        calibration.sigma_px,
+        calibration.holdout_median_px
+    );
+    println!(
+        "coverage 68% {:.3}, 95% {:.3}, 1sigma {:.3}, 2sigma {:.3}",
+        calibration.coverage_68,
+        calibration.coverage_95,
+        calibration.coverage_1sigma,
+        calibration.coverage_2sigma
+    );
+    println!(
+        "mean NLL {:.3}, expected {:.3}, standardized mean {:.3}",
+        calibration.nll_mean, calibration.expected_nll, calibration.standardized_mean
+    );
+    println!(
+        "overconfident control: 68% coverage {:.3}",
+        calibration.overconfident_coverage_68
+    );
+    let calibrated = (calibration.coverage_68 - 0.68).abs() <= 0.10
+        && (calibration.coverage_95 - 0.95).abs() <= 0.05;
+    println!(
+        "{}",
+        if calibrated {
+            "PASS: coverage within tolerance"
+        } else {
+            "FAIL: coverage outside tolerance"
+        }
+    );
+    Ok(())
 }
 
 fn evaluate_reprojection(args: &[String]) -> Result<(), String> {
@@ -158,6 +210,90 @@ fn evaluate_relation_control(args: &[String]) -> Result<(), String> {
         Some(axis) => println!("control invalid: axis {axis} has degenerate extent"),
         None if control.ratio >= 4.0 => println!("PASS: ratio >= 4"),
         None => println!("FAIL: ratio < 4"),
+    }
+    Ok(())
+}
+
+fn evaluate_apertures(args: &[String]) -> Result<(), String> {
+    let mut evidence_path = None;
+    let mut planes_path = None;
+    let mut out = None;
+    let mut bin = 0.25f32;
+    let mut min_points = 3usize;
+    let mut min_aperture = 1.0f32;
+    let mut margin = 1.0f32;
+    let mut below = 1.0f32;
+    let mut above = 2.5f32;
+    let mut index = 0;
+    while index < args.len() {
+        match (args[index].as_str(), args.get(index + 1).cloned()) {
+            ("--evidence", Some(value)) => evidence_path = Some(PathBuf::from(value)),
+            ("--primitives", Some(value)) => planes_path = Some(PathBuf::from(value)),
+            ("--out", Some(value)) => out = Some(PathBuf::from(value)),
+            ("--bin", Some(value)) => bin = value.parse().map_err(|_| "--bin must be a number")?,
+            ("--min-points", Some(value)) => {
+                min_points = value
+                    .parse()
+                    .map_err(|_| "--min-points must be an integer")?
+            }
+            ("--min-aperture", Some(value)) => {
+                min_aperture = value
+                    .parse()
+                    .map_err(|_| "--min-aperture must be a number")?
+            }
+            ("--margin", Some(value)) => {
+                margin = value.parse().map_err(|_| "--margin must be a number")?
+            }
+            ("--below", Some(value)) => {
+                below = value.parse().map_err(|_| "--below must be a number")?
+            }
+            ("--above", Some(value)) => {
+                above = value.parse().map_err(|_| "--above must be a number")?
+            }
+            (key, _) => return Err(format!("unknown apertures option {key}")),
+        }
+        index += 2;
+    }
+    let evidence_path = evidence_path.ok_or("evaluate apertures needs --evidence")?;
+    let planes_path = planes_path.ok_or("evaluate apertures needs --primitives")?;
+    let text = std::fs::read_to_string(&evidence_path)
+        .map_err(|error| format!("{}: {error}", evidence_path.display()))?;
+    let evidence = rheo_evidence::Evidence::from_json(&text)?;
+    let text = std::fs::read_to_string(&planes_path)
+        .map_err(|error| format!("{}: {error}", planes_path.display()))?;
+    let planes: Vec<rheo_evidence::Primitive> = serde_json::from_str(&text)
+        .map_err(|error| format!("{}: {error}", planes_path.display()))?;
+    let gravity = rheo_relations::observer_gravity(&evidence);
+    let reports = rheo_relations::apertures(
+        &evidence,
+        &planes,
+        gravity,
+        rheo_relations::ApertureOptions {
+            bin_m: bin,
+            min_points,
+            min_aperture_m: min_aperture,
+            path_margin_m: margin,
+            below_observers_m: below,
+            above_observers_m: above,
+            ..Default::default()
+        },
+    );
+    println!("{} vertical plane(s)", reports.len());
+    for report in &reports {
+        println!(
+            "plane {} support {}, extent [{:.2}, {:.2}]",
+            report.plane, report.support, report.extent[0], report.extent[1]
+        );
+        println!("  occupied {:?}", report.occupied);
+        println!("  apertures {:?}", report.apertures);
+        println!("  boundary gaps {:?}", report.boundary_gaps);
+    }
+    if let Some(out) = out {
+        std::fs::write(
+            &out,
+            serde_json::to_vec_pretty(&reports).map_err(|error| error.to_string())?,
+        )
+        .map_err(|error| format!("{}: {error}", out.display()))?;
     }
     Ok(())
 }
@@ -1110,14 +1246,14 @@ fn usage() {
          rheo ingest dense --images <dir> --model <model> --dense <dir> --out <dense.json> [--gpu 0]\n  \
          rheo ingest tsdf --dense <dir> --out <tsdf.bin> [--resolution 384] [--margin 0.5]\n  \
          rheo ingest tsdf-points --tsdf <tsdf.bin> --evidence <json> --out <json> [--max-points 60000]\n  \
-         rheo evaluate reprojection --evidence <json> [--split fit|holdout]\n  \
+         rheo evaluate reprojection --evidence <json> [--split fit|holdout]\\n  rheo evaluate calibration --evidence <json>\n  \
          rheo evaluate covariance --evidence <json> [--camera <name> | --split fit|holdout]\n  \
          rheo evaluate ba-covariance --evidence <json>\n  \
          rheo evaluate primitives --evidence <json> [--tolerance 0.05] [--normal-cos 0] [--out <json>]\n  \
          rheo evaluate stable-primitives --evidence <json> [--seeds 5] [--quorum 3] [--out <json>]\n  \
          rheo evaluate cylinders --evidence <json> [--tolerance 0.05] [--min-support 48] \\\n       [--radius-min 0.05] [--radius-max 0.5] [--max-height 6] [--out <json>]\n  \
          rheo evaluate cylinder-control --evidence <json> [--shuffles 5]\n  \
-         rheo evaluate relations --evidence <json> [--primitives <json>] [--residual-scale 0.03] [--out <json>]\n  \
+         rheo evaluate relations --evidence <json> [--primitives <json>] [--residual-scale 0.03] [--out <json>]\\n  rheo evaluate apertures --evidence <json> --primitives <json> \\\\n       [--bin 0.25] [--min-points 3] [--min-aperture 1.0] [--out <json>]\n  \
          rheo evaluate relation-control --evidence <json> [--tolerance 0.05] [--normal-cos 0] [--shuffles 5]"
     );
 }

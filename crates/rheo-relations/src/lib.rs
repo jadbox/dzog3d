@@ -310,6 +310,196 @@ pub fn observer_gravity(evidence: &Evidence) -> [f32; 3] {
     }
 }
 
+/// Aperture detection options.
+#[derive(Clone, Copy, Debug)]
+pub struct ApertureOptions {
+    /// Maximum distance from the plane for a supporting point.
+    pub distance_m: f32,
+    /// Tangential bin width.
+    pub bin_m: f32,
+    /// Minimum points for a bin to count as occupied wall.
+    pub min_points: usize,
+    /// Minimum clear width for an opening.
+    pub min_aperture_m: f32,
+    /// Padding beyond the observer path along the wall.
+    pub path_margin_m: f32,
+    /// Height band below and above the observers that can contain a portal.
+    pub below_observers_m: f32,
+    pub above_observers_m: f32,
+}
+
+impl Default for ApertureOptions {
+    fn default() -> Self {
+        Self {
+            distance_m: 0.06,
+            bin_m: 0.25,
+            min_points: 3,
+            min_aperture_m: 1.0,
+            path_margin_m: 1.0,
+            below_observers_m: 1.0,
+            above_observers_m: 2.5,
+        }
+    }
+}
+
+/// Occupied and empty intervals along one vertical plane.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ApertureReport {
+    pub plane: usize,
+    pub normal: [f32; 3],
+    pub offset: f32,
+    pub support: usize,
+    /// Tangential window set by the observer path plus margin.
+    pub extent: [f32; 2],
+    pub occupied: Vec<[f32; 2]>,
+    /// Bounded empty intervals: wall on both sides.
+    pub apertures: Vec<[f32; 2]>,
+    /// Empty intervals touching the extent boundary: edges, not portals.
+    pub boundary_gaps: Vec<[f32; 2]>,
+}
+
+/// Segment each vertical plane's support along the observer path.
+///
+/// An aperture is a bounded clear interval: occupied wall on both sides. An
+/// empty interval touching the path extent is an edge, not a portal. The
+/// detector needs a measured plane; it does not invent one.
+pub fn apertures(
+    evidence: &Evidence,
+    planes: &[Primitive],
+    gravity: [f32; 3],
+    options: ApertureOptions,
+) -> Vec<ApertureReport> {
+    let length = dot(gravity, gravity).sqrt();
+    if length < 1.0e-9 {
+        return Vec::new();
+    }
+    let gravity = [
+        gravity[0] / length,
+        gravity[1] / length,
+        gravity[2] / length,
+    ];
+    let cameras: Vec<[f32; 3]> = evidence
+        .cameras
+        .iter()
+        .filter(|camera| camera.split == Split::Fit)
+        .map(|camera| camera.center)
+        .collect();
+    if cameras.is_empty() {
+        return Vec::new();
+    }
+    let camera_h: Vec<f32> = cameras.iter().map(|center| dot(*center, gravity)).collect();
+    let h_min = camera_h.iter().copied().fold(f32::INFINITY, f32::min) - options.below_observers_m;
+    let h_max =
+        camera_h.iter().copied().fold(f32::NEG_INFINITY, f32::max) + options.above_observers_m;
+    let mut reports = Vec::new();
+    for (id, plane) in planes.iter().enumerate() {
+        let Primitive::Plane { normal, offset, .. } = plane else {
+            continue;
+        };
+        if dot(*normal, gravity).abs() > 0.4 {
+            continue;
+        }
+        let u = {
+            let value = [
+                normal[1] * gravity[2] - normal[2] * gravity[1],
+                normal[2] * gravity[0] - normal[0] * gravity[2],
+                normal[0] * gravity[1] - normal[1] * gravity[0],
+            ];
+            let size = dot(value, value).sqrt();
+            if size < 1.0e-9 {
+                continue;
+            }
+            [value[0] / size, value[1] / size, value[2] / size]
+        };
+        let camera_u: Vec<f32> = cameras.iter().map(|center| dot(*center, u)).collect();
+        let extent = [
+            camera_u.iter().copied().fold(f32::INFINITY, f32::min) - options.path_margin_m,
+            camera_u.iter().copied().fold(f32::NEG_INFINITY, f32::max) + options.path_margin_m,
+        ];
+        if extent[1] - extent[0] < options.bin_m {
+            continue;
+        }
+        let bins = ((extent[1] - extent[0]) / options.bin_m).ceil() as usize;
+        let mut counts = vec![0usize; bins];
+        let mut support = 0usize;
+        let distance = options.distance_m / evidence.gauge.scale_m_per_unit.max(1.0e-6);
+        for point in &evidence.points {
+            if (dot(*normal, point.xyz) + offset).abs() > distance {
+                continue;
+            }
+            let h = dot(point.xyz, gravity);
+            if h < h_min || h > h_max {
+                continue;
+            }
+            let s = dot(point.xyz, u);
+            if s < extent[0] || s > extent[1] {
+                continue;
+            }
+            let bin = ((s - extent[0]) / options.bin_m).floor() as usize;
+            if let Some(count) = counts.get_mut(bin.min(bins - 1)) {
+                *count += 1;
+                support += 1;
+            }
+        }
+        if support < options.min_points {
+            continue;
+        }
+        let occupied_mask: Vec<bool> = counts
+            .iter()
+            .map(|count| *count >= options.min_points)
+            .collect();
+        let occupied = runs(&occupied_mask, extent[0], options.bin_m, true);
+        let empty = runs(&occupied_mask, extent[0], options.bin_m, false);
+        let mut apertures = Vec::new();
+        let mut boundary_gaps = Vec::new();
+        for gap in empty {
+            if gap[1] - gap[0] < options.min_aperture_m {
+                continue;
+            }
+            let touches_start = gap[0] <= extent[0] + 1.0e-4;
+            let touches_end = gap[1] >= extent[1] - 1.0e-4;
+            if touches_start || touches_end {
+                boundary_gaps.push(gap);
+            } else {
+                apertures.push(gap);
+            }
+        }
+        reports.push(ApertureReport {
+            plane: id,
+            normal: *normal,
+            offset: *offset,
+            support,
+            extent,
+            occupied,
+            apertures,
+            boundary_gaps,
+        });
+    }
+    reports
+}
+
+fn runs(mask: &[bool], start: f32, width: f32, value: bool) -> Vec<[f32; 2]> {
+    let mut intervals = Vec::new();
+    let mut run_start = None;
+    for (index, flag) in mask.iter().enumerate() {
+        if *flag == value && run_start.is_none() {
+            run_start = Some(index);
+        }
+        if *flag != value {
+            if let Some(begin) = run_start.take() {
+                intervals.push([start + begin as f32 * width, start + index as f32 * width]);
+            }
+        }
+    }
+    if let Some(begin) = run_start {
+        intervals.push([
+            start + begin as f32 * width,
+            start + mask.len() as f32 * width,
+        ]);
+    }
+    intervals
+}
+
 /// Ground-support control: the true fit against structureless points.
 ///
 /// Coordinate-wise shuffling is not a valid null: it preserves axis-aligned
@@ -487,6 +677,85 @@ mod tests {
                 .iter()
                 .all(|relation| relation.a != relation.b)
         );
+    }
+
+    fn wall_evidence() -> Evidence {
+        let mut evidence = Evidence::new(
+            "wall",
+            "synthetic",
+            Gauge {
+                scale_m_per_unit: 1.0,
+                camera_height_m: 1.6,
+            },
+        );
+        for index in 0..9 {
+            evidence.cameras.push(CameraPose {
+                name: format!("cam{index}"),
+                split: Split::Fit,
+                center: [-4.0 + index as f32, 0.0, 3.0],
+                quaternion: [1.0, 0.0, 0.0, 0.0],
+                covariance: None,
+                provenance: Provenance::Observed,
+            });
+        }
+        for index in 0..800 {
+            let side = if index % 2 == 0 { -1.0 } else { 1.0 };
+            let offset = (index / 2) as f32 / 400.0 * 4.0;
+            let x = side * (1.0 + offset);
+            let y = (index % 7) as f32 * 0.2;
+            evidence.points.push(EvidencePoint {
+                xyz: [x, y, 0.0],
+                rgb: [0; 3],
+                covariance: None,
+                observations: Vec::new(),
+                reprojection_error: None,
+                normal: Some([0.0, 0.0, 1.0]),
+                provenance: Provenance::Observed,
+            });
+        }
+        evidence
+    }
+
+    #[test]
+    fn wall_gap_is_an_aperture_and_shuffling_closes_it() {
+        let evidence = wall_evidence();
+        let wall = Primitive::Plane {
+            normal: [0.0, 0.0, 1.0],
+            offset: 0.0,
+            support: 800,
+            residual: 0.0,
+            covariance: None,
+            provenance: Provenance::Inferred,
+        };
+        let options = ApertureOptions {
+            distance_m: 0.05,
+            bin_m: 0.25,
+            min_points: 3,
+            min_aperture_m: 1.0,
+            path_margin_m: 0.5,
+            below_observers_m: 2.0,
+            above_observers_m: 2.0,
+        };
+        let reports = apertures(&evidence, &[wall.clone()], [0.0, 1.0, 0.0], options);
+        assert_eq!(reports.len(), 1);
+        assert_eq!(reports[0].apertures.len(), 1, "{:?}", reports[0]);
+        let aperture = reports[0].apertures[0];
+        assert!((aperture[0] + 1.0).abs() < 0.3, "{aperture:?}");
+        assert!((aperture[1] - 1.0).abs() < 0.3, "{aperture:?}");
+
+        // Control: fill the same wall uniformly across its extent. Permuting
+        // x cannot work: the gap is a property of the x marginal, and a
+        // permutation preserves it.
+        let mut shuffled = evidence.clone();
+        let mut state = 7u64;
+        for point in &mut shuffled.points {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let unit = ((state >> 40) as f32) / ((1u64 << 24) as f32);
+            point.xyz[0] = -5.0 + 10.0 * unit;
+        }
+        let reports = apertures(&shuffled, &[wall], [0.0, 1.0, 0.0], options);
+        assert_eq!(reports.len(), 1);
+        assert!(reports[0].apertures.is_empty(), "{:?}", reports[0]);
     }
 
     #[test]

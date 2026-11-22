@@ -338,6 +338,120 @@ pub fn reprojection_stats(evidence: &Evidence, split: Split) -> Result<Reproject
     })
 }
 
+/// Held-out predictive calibration of the reprojection noise model.
+///
+/// The scale comes from fit-split residual norms (Rayleigh median). The
+/// holdout is then scored against that fixed predictive distribution: 68/95%
+/// radial coverage, mean NLL and the standardized squared residual. This is
+/// observation-level calibration, not posterior pose coverage.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct PredictiveCalibration {
+    pub fit_count: usize,
+    pub holdout_count: usize,
+    pub sigma_px: f64,
+    pub holdout_median_px: f64,
+    pub coverage_68: f64,
+    pub coverage_95: f64,
+    pub coverage_1sigma: f64,
+    pub coverage_2sigma: f64,
+    pub nll_mean: f64,
+    pub expected_nll: f64,
+    pub standardized_mean: f64,
+    /// Coverage of the same holdout under a 10x overconfident sigma; this is
+    /// the metric's negative control and must fail.
+    pub overconfident_coverage_68: f64,
+}
+
+/// Estimate a Rayleigh scale from fit residuals and score the holdout.
+pub fn predictive_calibration(evidence: &Evidence) -> Result<PredictiveCalibration, String> {
+    let fit = residual_norms(evidence, Split::Fit)?;
+    let holdout = residual_norms(evidence, Split::Holdout)?;
+    let mut fit_sorted = fit.clone();
+    fit_sorted.sort_by(f64::total_cmp);
+    let median = fit_sorted[fit_sorted.len() / 2];
+    // Rayleigh median = sigma * sqrt(2 ln 2).
+    let sigma = (median / (2.0f64 * std::f64::consts::LN_2).sqrt()).max(1.0e-9);
+    let radius = |probability: f64| sigma * (-2.0 * (1.0 - probability).ln()).sqrt();
+    let fraction = |limit: f64| {
+        holdout.iter().filter(|value| **value <= limit).count() as f64 / holdout.len() as f64
+    };
+    let r68 = radius(0.68);
+    let r95 = radius(0.95);
+    let nll_mean = holdout
+        .iter()
+        .map(|value| {
+            (2.0 * std::f64::consts::PI * sigma * sigma).ln()
+                + value * value / (2.0 * sigma * sigma)
+        })
+        .sum::<f64>()
+        / holdout.len() as f64;
+    let standardized_mean = holdout
+        .iter()
+        .map(|value| value * value / (2.0 * sigma * sigma))
+        .sum::<f64>()
+        / holdout.len() as f64;
+    let mut holdout_sorted = holdout.clone();
+    holdout_sorted.sort_by(f64::total_cmp);
+    Ok(PredictiveCalibration {
+        fit_count: fit.len(),
+        holdout_count: holdout.len(),
+        sigma_px: sigma,
+        holdout_median_px: holdout_sorted[holdout_sorted.len() / 2],
+        coverage_68: fraction(r68),
+        coverage_95: fraction(r95),
+        coverage_1sigma: fraction(sigma),
+        coverage_2sigma: fraction(2.0 * sigma),
+        nll_mean,
+        expected_nll: (2.0 * std::f64::consts::PI * sigma * sigma).ln() + 1.0,
+        standardized_mean,
+        overconfident_coverage_68: fraction(r68 / 10.0),
+    })
+}
+
+fn residual_norms(evidence: &Evidence, split: Split) -> Result<Vec<f64>, String> {
+    let intrinsics = evidence
+        .intrinsics
+        .ok_or("calibration: evidence has no camera intrinsics")?;
+    let cameras: BTreeMap<&str, &rheo_evidence::CameraPose> = evidence
+        .cameras
+        .iter()
+        .map(|camera| (camera.name.as_str(), camera))
+        .collect();
+    let mut errors = Vec::new();
+    for point in &evidence.points {
+        for observation in &point.observations {
+            let Some(camera) = cameras.get(observation.camera.as_str()) else {
+                continue;
+            };
+            if camera.split != split {
+                continue;
+            }
+            let rotation = quaternion_rotation(camera.quaternion);
+            let delta = [
+                point.xyz[0] - camera.center[0],
+                point.xyz[1] - camera.center[1],
+                point.xyz[2] - camera.center[2],
+            ];
+            let x =
+                rotation[0][0] * delta[0] + rotation[0][1] * delta[1] + rotation[0][2] * delta[2];
+            let y =
+                rotation[1][0] * delta[0] + rotation[1][1] * delta[1] + rotation[1][2] * delta[2];
+            let z =
+                rotation[2][0] * delta[0] + rotation[2][1] * delta[1] + rotation[2][2] * delta[2];
+            if z <= 1.0e-6 {
+                continue;
+            }
+            let u = intrinsics.fx * x / z + intrinsics.cx;
+            let v = intrinsics.fy * y / z + intrinsics.cy;
+            errors.push((u - observation.uv[0]).hypot(v - observation.uv[1]) as f64);
+        }
+    }
+    if errors.is_empty() {
+        return Err("calibration: no observations for this split".into());
+    }
+    Ok(errors)
+}
+
 fn quaternion_rotation(q: [f32; 4]) -> [[f32; 3]; 3] {
     let [w, x, y, z] = q;
     [
@@ -532,6 +646,105 @@ mod tests {
 
     fn image(value: u8) -> RgbImage {
         RgbImage::from_pixel(8, 8, Rgb([value, value, value]))
+    }
+
+    fn gaussian(state: &mut u64) -> f64 {
+        let mut uniform = || {
+            *state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+            ((*state >> 11) as f64) / ((1u64 << 53) as f64)
+        };
+        let u1 = uniform().max(1.0e-9);
+        let u2 = uniform();
+        (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos()
+    }
+
+    fn noisy_evidence(fit_sigma: f64, holdout_sigma: f64) -> Evidence {
+        use rheo_evidence::{
+            CameraIntrinsics, CameraPose, EvidenceObservation, EvidencePoint, Gauge, Provenance,
+            Split,
+        };
+        let mut evidence = Evidence::new(
+            "calibration",
+            "synthetic",
+            Gauge {
+                scale_m_per_unit: 1.0,
+                camera_height_m: 1.6,
+            },
+        );
+        evidence.intrinsics = Some(CameraIntrinsics {
+            width: 640,
+            height: 360,
+            fx: 500.0,
+            fy: 500.0,
+            cx: 320.0,
+            cy: 180.0,
+        });
+        for (name, split) in [("fit", Split::Fit), ("holdout", Split::Holdout)] {
+            evidence.cameras.push(CameraPose {
+                name: name.into(),
+                split,
+                center: [0.0, 0.0, 0.0],
+                quaternion: [1.0, 0.0, 0.0, 0.0],
+                covariance: None,
+                provenance: Provenance::Observed,
+            });
+        }
+        let mut state = 17u64;
+        for index in 0..1200 {
+            let x = (index % 30) as f32 * 0.1 - 1.5;
+            let y = (index / 30) as f32 * 0.1 - 2.0;
+            let z = 8.0 + (index % 11) as f32 * 0.3;
+            let u = 500.0 * x / z + 320.0;
+            let v = 500.0 * y / z + 180.0;
+            let mut observations = Vec::new();
+            for (camera, sigma) in [("fit", fit_sigma), ("holdout", holdout_sigma)] {
+                observations.push(EvidenceObservation {
+                    camera: camera.into(),
+                    uv: [
+                        u + (gaussian(&mut state) * sigma) as f32,
+                        v + (gaussian(&mut state) * sigma) as f32,
+                    ],
+                });
+            }
+            evidence.points.push(EvidencePoint {
+                xyz: [x, y, z],
+                rgb: [0; 3],
+                covariance: None,
+                observations,
+                reprojection_error: None,
+                normal: None,
+                provenance: Provenance::Observed,
+            });
+        }
+        evidence
+    }
+
+    #[test]
+    fn calibration_is_nominal_when_holdout_matches_fit_noise() {
+        let evidence = noisy_evidence(0.5, 0.5);
+        let calibration = predictive_calibration(&evidence).unwrap();
+        assert_eq!(calibration.fit_count, 1200);
+        assert_eq!(calibration.holdout_count, 1200);
+        assert!(
+            (calibration.coverage_68 - 0.68).abs() < 0.08,
+            "{calibration:?}"
+        );
+        assert!(
+            (calibration.coverage_95 - 0.95).abs() < 0.04,
+            "{calibration:?}"
+        );
+        assert!(
+            calibration.overconfident_coverage_68 < 0.2,
+            "{calibration:?}"
+        );
+    }
+
+    #[test]
+    fn calibration_detects_miscalibrated_holdout() {
+        let evidence = noisy_evidence(0.5, 3.0);
+        let calibration = predictive_calibration(&evidence).unwrap();
+        assert!(calibration.coverage_68 < 0.3, "{calibration:?}");
+        assert!(calibration.standardized_mean > 5.0, "{calibration:?}");
     }
 
     #[test]

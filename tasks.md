@@ -266,6 +266,14 @@ or priors are wrong; stop and fix them.
 
 ## S3 — Calibrated inference and active views (weeks 6–8)
 
+- **Observation-level calibration harness — done; gate FAILS.** Fit-split
+  Rayleigh scale 0.401 px (51,731 observations); independent holdout 5,012
+  observations, median 1.199 px; 68/95% radial coverage **0.264 / 0.431**
+  against 0.68/0.95; mean NLL **25.857** vs expected **1.010**; standardized
+  squared residual **25.85**; 10× overconfident control 0.006. Fit residuals
+  are not predictive for newly registered holdout poses. Synthetic tests:
+  matching noise calibrates; 6× holdout noise is detected. Next: propagate
+  pose/point covariance to image residuals; never tune sigma on holdout.
 - Laplace/MCMC/nested sampling; posterior predictive NLL and coverage.
 - Active keyframe selection by expected information gain.
 - P1: held-out cameras, relation-mask/edge agreement, free-roam path with no
@@ -404,6 +412,14 @@ infrastructure; it does not replace the inference.
     dense planes, still no vertical, and halves ground support to 2,650;
     structureless-control ratio falls to **2.59× < 4×**. The gate is opt-in
     (`--normal-cos`), default 0. Recorded as a negative result.
+  - **Aperture/portal relations — implemented, `Unknown` on film-run:** plane
+    support is binned along the observer path; a bounded empty interval with
+    wall on both sides is an aperture, an end interval is an edge. Synthetic
+    wall with a 2 m gap: detected `[-1.0, 1.0]`; filled-wall control: none.
+    Real sparse vertical plane: support 234 in the observer band, occupied
+    `[-1.00, 0.50]`, **0 bounded apertures**, boundary gaps to both extent
+    ends. Dense TSDF has no vertical plane at quorum. A portal cannot be
+    claimed from this evidence.
   - **Cylinders/posts — implemented, unconfirmed:** vertical-axis circle
     RANSAC with radial-normal gating, compact-height constraint and coaxial
     suppression. Dense TSDF: **0** cylinders within 6 m (candidates span

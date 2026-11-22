@@ -1054,6 +1054,11 @@ generator as a **probabilistic inverse projection**:
   resolutions — stability is measured, not assumed.
 - **Calibrated posterior.** Predictive NLL, coverage at 68/95%, ECE and AUSE are
   reported separately from reprojection error. A flat posterior is `Unknown`.
+  Observation-level calibration is now measured: a fit-residual scale is
+  overconfident on independently registered holdout poses (68/95 coverage
+  0.264/0.431), so calibration must propagate pose and point covariance rather
+  than reuse fit residuals. Apertures are interval relations on a measured
+  vertical plane; a wall segment with open ends is an edge, not a portal.
 - **Dynamics.** Static relations are structure; movers are a symplectic/phase-
   space evolution layer. Animating level assets and agents are separated by
   intervention/controllability, not by a name.
