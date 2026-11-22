@@ -21,11 +21,43 @@ fn run() -> Result<(), String> {
         .is_some_and(|arg| arg == "--help" || arg == "-h")
         || args.is_empty()
     {
-        eprintln!("usage: rheo-bench run --cases <cases.json> [--out <report.json>]");
+        eprintln!(
+            "usage: rheo-bench synthetic --out <dir> [--count 20]\n       rheo-bench run --cases <cases.json> [--out <report.json>]"
+        );
+        return Ok(());
+    }
+    if args.first().is_some_and(|arg| arg == "synthetic") {
+        let mut dir = None;
+        let mut count = 20usize;
+        let mut index = 1;
+        while index < args.len() {
+            match args[index].as_str() {
+                "--out" => {
+                    dir = args.get(index + 1).map(PathBuf::from);
+                    index += 2;
+                }
+                "--count" => {
+                    count = args
+                        .get(index + 1)
+                        .ok_or("--count needs a value")?
+                        .parse()
+                        .map_err(|_| "--count must be an integer")?;
+                    index += 2;
+                }
+                key => return Err(format!("unknown synthetic option {key}")),
+            }
+        }
+        let dir = dir.ok_or("synthetic needs --out")?;
+        let cases = rheo_bench::synthetic::write_suite(&dir, count)?;
+        println!(
+            "wrote {} synthetic scenes to {}",
+            cases.len(),
+            dir.display()
+        );
         return Ok(());
     }
     if args.first().is_none_or(|arg| arg != "run") {
-        return Err("unknown command; use rheo-bench run".into());
+        return Err("unknown command; use rheo-bench synthetic|run".into());
     }
     let mut cases = None;
     let mut out = None;

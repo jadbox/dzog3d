@@ -460,6 +460,8 @@ versions.
 - Conditional pose covariance — done.
 - Full BA Schur covariance — done (9,257 points, 51,731 fit observations;
   gauge camera/point fixed).
+- S0 synthetic suite — 20 geometry scenes, 20/20 P0 controls; empirical
+  coverage pending.
 - TSDF evidence sampling/normals and structural primitives — next.
 - Add BA Hessian/covariance and **evidence** output (poses, primitives,
   appearance, motion hypotheses).

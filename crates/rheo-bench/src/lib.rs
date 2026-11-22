@@ -8,6 +8,8 @@ use std::path::PathBuf;
 
 use rheo_evidence::{Evidence, Split};
 use rheo_metrics::{ReprojectionStats, reprojection_stats};
+pub mod synthetic;
+
 use serde::{Deserialize, Serialize};
 
 /// One P0 case.
@@ -27,6 +29,9 @@ pub struct Case {
     /// still land near the image centre, so the mean/p90 separates the cases.
     #[serde(default = "default_ratio")]
     pub control_ratio: f64,
+    /// Synthetic noise level in pixels; `None` for real cases.
+    #[serde(default)]
+    pub noise_sigma_px: Option<f32>,
 }
 
 fn default_split() -> Split {
@@ -41,13 +46,25 @@ fn default_mean() -> f64 {
     2.0
 }
 
+/// Summary of full BA Schur covariance for one case.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CovarianceRow {
+    pub gauge_camera: String,
+    pub points: usize,
+    pub observations: usize,
+    pub mean_rotation_trace: f32,
+    pub mean_translation_trace: f32,
+}
+
 /// Result of one P0 case.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CaseResult {
     pub name: String,
+    pub noise_sigma_px: Option<f32>,
     pub true_stats: ReprojectionStats,
     pub shuffled_stats: ReprojectionStats,
     pub passed: bool,
+    pub covariance: Option<CovarianceRow>,
 }
 
 /// Run one case against its shuffled-association control.
@@ -62,11 +79,42 @@ pub fn run_case(case: &Case) -> Result<CaseResult, String> {
         && true_stats.mean_px <= case.max_mean_px
         && true_stats.mean_px <= case.control_ratio * shuffled_stats.mean_px
         && true_stats.p90_px <= shuffled_stats.p90_px;
+    let covariance = rheo_geometry::ba::ba_covariance(&evidence)
+        .ok()
+        .map(|result| {
+            let mut rotation = 0.0;
+            let mut translation = 0.0;
+            let mut count = 0;
+            for camera in &result.cameras {
+                if let Some(covariance) = &camera.covariance {
+                    rotation += covariance.rotation.iter().step_by(4).sum::<f32>();
+                    translation += covariance.translation.iter().step_by(4).sum::<f32>();
+                    count += 1;
+                }
+            }
+            CovarianceRow {
+                gauge_camera: result.gauge_camera,
+                points: result.points,
+                observations: result.observations,
+                mean_rotation_trace: if count > 0 {
+                    rotation / count as f32
+                } else {
+                    0.0
+                },
+                mean_translation_trace: if count > 0 {
+                    translation / count as f32
+                } else {
+                    0.0
+                },
+            }
+        });
     Ok(CaseResult {
         name: case.name.clone(),
+        noise_sigma_px: case.noise_sigma_px,
         true_stats,
         shuffled_stats,
         passed,
+        covariance,
     })
 }
 
@@ -162,6 +210,7 @@ mod tests {
             max_median_px: 1.0,
             max_mean_px: 2.0,
             control_ratio: 0.10,
+            noise_sigma_px: None,
         };
         let result = run_case(&case).unwrap();
         assert!(result.passed, "{result:?}");

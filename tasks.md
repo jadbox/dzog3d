@@ -149,9 +149,15 @@ and legacy containers; metrics tests pass; no migrated crate imports
 - One-command harness: predictive NLL, geometry error, relation F1, calibration,
   runtime, deterministic seeds, and median/IQR over at least five seeds.
 - **P0 negative control — done:** `rheo-bench` compares true vs shuffled
-  observations. Film-run holdout: mean **0.605 px** vs shuffled **35.632 px**,
-  p90 **1.335** vs **79.847**; median is not a valid control (0.432 vs 0.537).
-  20 synthetic scenes, annotations and calibration rows still pending.
+  supports. Film-run all-frame holdout mean **0.605 px** vs shuffled
+  **35.632 px**; independent fit-only holdout **1.933** vs **1,094.8**.
+  Median is not a valid control.
+- **Synthetic suite — 20/20 PASS:** 20 deterministic geometry scenes with
+  known cameras/points and truth JSON annotations. Noise↔mean error Pearson
+  **0.996** / Spearman **0.998**; covariance traces are confounded by
+  camera/point counts. Rows in
+  [`docs/ledgers/s0-synthetic-calibration.md`](docs/ledgers/s0-synthetic-calibration.md).
+  Empirical 68/95 coverage and rendered visual annotations remain.
 - Baseline: the frozen ECRS pilot, fixed-family least squares, and the
   flat-plane 2D baseline.
 - Provenance audit: observed pixels/points never become inferred surfaces;
@@ -356,9 +362,12 @@ infrastructure; it does not replace the inference.
 - **M2a** — `rheo-evidence` typed record (4 tests): poses/covariance, points,
   primitives, appearance, motion; Observed/Inferred/Hypothesized/Unknown;
   both fit and holdout required.
-- **S0a** — `rheo-bench` P0 harness and shuffled-association control (2 tests);
-  film-run holdout mean 0.605 px vs shuffled 35.632 px. Full S0 scenes and
-  annotations remain.
+- **S0a** — `rheo-bench` P0 harness and shuffled-support control;
+  film-run all-frame 0.605 px vs 35.632 shuffled; independent fit-only
+  1.933 vs 1,094.8.
+- **S0b** — 20 synthetic geometry scenes + truth annotations; 20/20 P0 PASS;
+  noise↔error 0.996 Pearson / 0.998 Spearman; BA covariance rows.
+  Empirical coverage and rendered annotations remain.
 - **M2c (partial)** — fit-only 32/32; holdout registration 20/32; independent
   holdout median 1.199 px, mean 1.933, p90 4.574; `rheo-bench` shuffled-support
   control mean 1,094.8; dense MVS 32/32 depth maps at 960×540 on GPU; TSDF
