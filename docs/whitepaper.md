@@ -1113,7 +1113,11 @@ generator as a **probabilistic inverse projection**:
   empirical quantiles) passes the original holdout at 0.700/0.950 and the new
   tail at 0.704/0.963; q68/q95 are 1.10/2.70 and 1.18/1.99. The leave-one-out interval gate is closed on both captures; an independent
   capture is still needed to confirm. The point scale remains capture-dependent:
-  worst-case p90 is 8.30% (tail 8.19%), so the point tail is still open. Apertures are interval relations on a measured
+  worst-case p90 is 8.30% (tail 8.19%), so the point tail is still open. A
+  spanning fold (film-run frames 8–19, 0.70 m height variation, fit on both
+  sides) passes local-linear 0.68/1.43/1.68% and robust 0.54/1.06/1.23%;
+  shuffled controls lose. The end holdout is an extrapolation and keeps p90
+  8.30%; the point tail is extrapolation-sensitive, not a universal error. Apertures are interval relations on a measured
   vertical plane; a wall segment with open ends is an edge, not a portal. A
   structure-preserving tangential null fills the sparse wall gap as often as
   the measured support does (true 5.5 m vs null 1.0–8.25 m), so no portal or

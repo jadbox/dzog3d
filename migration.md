@@ -523,7 +523,10 @@ versions.
   0.700/0.950 and the new tail 0.704/0.963; independent confirmation pending. A new held-out film-run window (18–24.7 s)
   passes absolutely with Student-t (p90 7.29%) and segments (p90 3.53%) but is
   too flat for the shuffled control; worst-case point p90 stays 8.30% (tail
-  8.19%), so the interval gate is closed but the point tail remains open.
+  8.19%), so the interval gate is closed but the point tail remains open. A
+  spanning fold (film-run frames 8–19, 0.70 m variation) passes local
+  0.68/1.43/1.68% and robust 0.54/1.06/1.23%; the end holdout is an
+  extrapolation and keeps 8.30%.
 - S5 2D/3D lift — floor plan and lifted planes share the relation multiset;
   tilted-plane control breaks the correspondence.
 - S5 scale — synthetic 2.0 passes; film-run single plane 19.71%. Per-segment

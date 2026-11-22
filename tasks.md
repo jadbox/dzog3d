@@ -583,13 +583,24 @@ per-game branches. The corpus is a test set, not a source of constants.
   intervals still fail, but the conformal hierarchical interval passes both
   0.700/0.950 and 0.704/0.963. The tail is capture-dependent only on the point
   p90; the interval gate is closed.
+- **Spanning varied fold — PASS, not the worst case.** Frames 8–19 (4–8 s)
+  held out; the fit includes 2–4 s and 8–18 s, so the model interpolates a
+  block with **0.70 m** of real height variation. Local-linear: mean **0.68%**,
+  p90 **1.43%**, max **1.68%** **PASS**; Student-t ν=4: **0.54/1.06/1.23
+  PASS**; shuffled controls 3.2–13.4% / 3.6–13.4% lose. This is an internal
+  held-out split, not an independent capture: frames 8–19 were in the original
+  fit. The original end holdout is an **extrapolation** after the fit path and
+  remains p90 **8.30%**; the tail is extrapolation-sensitive, not a universal
+  local-scale error.
 - **Tail status — point gate unresolved, interval gate closed.** Path
   position, local linear, Student-t IRLS, pose covariance and per-camera RMS
   fail to move the worst-case point p90 below 8%. The new held-out window
   passes absolutely with robust/segmented models, but its flat terrain makes
   the shuffled control non-discriminative. The conformal hierarchical interval
-  passes 68/95 on both captures. Worst-case point p90 remains **8.30%**; mark
-  the point tail `Unknown` until a varied held-out capture moves it below 8%.
+  passes 68/95 on both captures. Worst-case point p90 remains **8.30%**; the
+  spanning fold passes at p90 **1.43%**, but an independent varied capture or
+  an extrapolation model is still required. Mark the worst-case point tail
+  `Unknown`.
 - **2D/3D unification — PASS.** A 2D floor plan (5 lines) lifted to vertical
   3D planes produces the **same relation multiset** as the 2D grammar
   (parallel, orthogonal, equal-spacing repetition). Control: a horizontal 3D
