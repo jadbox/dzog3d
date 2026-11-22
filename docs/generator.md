@@ -301,7 +301,9 @@ enemy 0/3, `out/313_rheoplay_mission.mp4`) and in a Doom-derived inspired
 scene (480 frames, `out/314_rheoplay_doom_mission.mp4`). The latter packs
 dense Doom relations into an `ecrs/procedural/1` seed with a 20×20 m room,
 red door frame, partition/gap and crates; panel collision makes the partition
-a real barrier. It is relationally Doom-like, not a map reconstruction. Dense evidence is doing real work: the
+a real barrier. A visual pass adds 58 panels (wall ribs, crates, pillars),
+three coloured lights and a first-person viewmodel; it remains relationally
+Doom-like, not a map reconstruction. Dense evidence is doing real work: the
 bounded aperture is 0 on sparse and 2.00 m on dense. Doom relation F1 remains
 data-limited because no relation ground truth exists.
 

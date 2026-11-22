@@ -1208,7 +1208,8 @@ generator as a **probabilistic inverse projection**:
   inspired 20×20 m seed scene (red door frame, partition/gap, crates) and
   adding panel collision makes the same mission complete at 480 frames
   (`out/314_rheoplay_doom_mission.mp4`). It is relationally Doom-like, not an
-  exact Doom map. Doom relation F1 is data-limited: no
+  exact Doom map. A later visual pass adds wall ribs, crates, pillars, three
+  coloured lights and a first-person viewmodel. Doom relation F1 is data-limited: no
   relation ground truth exists. This is the P4 second-family pilot, not a Doom
   clone.
 - **Benchmark.** Synthetic scenes with known relations debug the inference;

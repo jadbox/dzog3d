@@ -285,12 +285,17 @@ Doom-like**, not a pixel/sprite clone.
   crates, green trim. Panel collision (`resolve_panels`) makes the partition a
   real barrier, not a painted background. First-person mission completes:
   480 frames, 8.65 m, 3 interactions, HP 3/3, enemy 0/3
-  `out/314_rheoplay_doom_mission.mp4`. No texture or sprite.
+  `out/314_rheoplay_doom_mission.mp4`. No texture or sprite. The visual
+  pass adds 58 panels including wall ribs, stacked crates, square pillars,
+  three coloured lights, and a first-person viewmodel (the same weapon
+  relation, closer to the eye).
 - **P4.7 Visual/relation acceptance — data-limited.** The scene is
   relationally Doom-like (partition/door/crates/palette) but not a Doom map
   reconstruction; no Doom relation ground truth exists for F1. The rendered
-  still/comparison is `out/testing/doom_scene/frame_0000.png`. Keep fidelity
-  `inspired`; do not claim exact geometry.
+  still/comparison is `out/testing/doom_scene/frame_0000.png`; the mission
+  frames are `out/testing/doom_mission_clip/`. Keep fidelity `inspired`; do
+  not claim exact geometry. The pass now includes wall ribs, red door frame,
+  green trim, crates, pillars and a first-person viewmodel.
 - **P4.5 Generalization — done; relation F1 data-limited.** Doom is a second family
   (60/60 sparse, 60/60 dense). Dense ablation flips the bounded aperture from
   **0 (sparse) to 1 (2.00 m)**, so dense evidence is doing real work. Cost:

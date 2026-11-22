@@ -1209,13 +1209,28 @@ impl Projectile {
 /// plus a muzzle flash at full extension. Driven by the combat phase, not a
 /// per-object timer.
 pub fn weapon_capsules_for(actor: &SessionActor, phase: f32) -> Vec<Capsule> {
+    weapon_capsules_at(actor, phase, 0.15, 0.5, 1.15)
+}
+
+/// First-person viewmodel: the same weapon relation, closer to the eye.
+pub fn viewmodel_capsules_for(actor: &SessionActor, phase: f32) -> Vec<Capsule> {
+    weapon_capsules_at(actor, phase, 0.8, 0.25, 1.2)
+}
+
+fn weapon_capsules_at(
+    actor: &SessionActor,
+    phase: f32,
+    forward_offset: f32,
+    side_offset: f32,
+    height: f32,
+) -> Vec<Capsule> {
     let phase = phase.clamp(0.0, 1.0);
     let forward = [actor.yaw.sin(), 0.0, actor.yaw.cos()];
     let right = [forward[2], 0.0, -forward[0]];
     let hand = [
-        actor.position[0] + right[0] * 0.5 + forward[0] * 0.15,
-        actor.position[1] + 1.15,
-        actor.position[2] + right[2] * 0.5 + forward[2] * 0.15,
+        actor.position[0] + right[0] * side_offset + forward[0] * forward_offset,
+        actor.position[1] + height,
+        actor.position[2] + right[2] * side_offset + forward[2] * forward_offset,
     ];
     let reach = 0.35 + 0.35 * phase;
     let tip = [
@@ -1351,6 +1366,10 @@ impl Combat {
 
     pub fn weapon_capsules(&self, actor: &SessionActor) -> Vec<Capsule> {
         weapon_capsules_for(actor, self.animation)
+    }
+
+    pub fn viewmodel_capsules(&self, actor: &SessionActor) -> Vec<Capsule> {
+        viewmodel_capsules_for(actor, self.animation)
     }
 
     /// One clock: projectiles, enemy contact, then cooldowns.
@@ -1656,7 +1675,9 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
                     dynamic.push(enemy);
                 }
                 dynamic.extend(combat.projectile_capsules());
-                if !options.first_person {
+                if options.first_person {
+                    dynamic.extend(combat.viewmodel_capsules(actor));
+                } else {
                     dynamic.extend(combat.weapon_capsules(actor));
                 }
             }

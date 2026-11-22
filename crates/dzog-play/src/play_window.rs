@@ -682,7 +682,9 @@ impl WindowState {
                     dynamic.push(enemy);
                 }
                 dynamic.extend(combat.projectile_capsules());
-                if !self.first_person {
+                if self.first_person {
+                    dynamic.extend(combat.viewmodel_capsules(actor));
+                } else {
                     dynamic.extend(combat.weapon_capsules(actor));
                 }
             }
