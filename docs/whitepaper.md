@@ -1306,8 +1306,20 @@ generator as a **probabilistic inverse projection**:
   a data-only rifle (`out/345`). Quake 1 runs from the same path: dark stone
   brick, torch sconces, shotgun, HP100, brown ogre and a 2.5D stair/platform;
   mission 14.90 m, HP95/100, enemy0/3, Done, p95 29.51 ms, luma 19.89–136.96
-  (`out/346_rheoplay_quake1_style.mp4`). True slopes, sky and 3-D navigation
-  remain gaps.
+  (`out/346_rheoplay_quake1_style.mp4`).
+
+  The potential is a holomorphic projection of the occupancy field, not a
+  second structure. For each x/z column the vertical fiber is cut at every
+  panel top that leaves body headroom; a cut is a surface, cuts closer than a
+  finish quantum merge, and adjacent cuts are linked when the rise is within
+  one step. A flat game is the one-cut slice; a crypt is many cuts on the same
+  graph. A staircase is not an engine primitive: scene data declares a
+  **terrace** (start/end, width, from/to) and the lift emits
+  `ceil(rise / step)` solid treads, so the tread count follows the body, not
+  the game. `out/347` is the first 3-D climb; with solid tops and one terrace
+  the mission completes at 15.37 m, HP93/100, enemy0/3, p95 36.83 ms
+  (`out/348_rheoplay_quake1_terraces.mp4`). Slopes, sky, jump/fall policy and
+  vertical-only links (ladders) remain gaps.
   Held-out replay gives SSIM 0.2163 / edge
   0.135 / RGB MAE 65.95; albedo fitting gives 0.165/0.191. The source camera
   looks away from the observed plane family and no texture/relation ground

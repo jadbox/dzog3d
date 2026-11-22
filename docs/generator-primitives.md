@@ -28,7 +28,8 @@ already lives in `style_brute.json`; its Rust constructor is now test-only.
 | status bar | HP/enemy/bolts/weapon/mission + `HudStyle` colours | Doom amber, Wolf blue |
 | viewmodel placement | `view_side`/`view_height` | Doom side, Wolf centred |
 | door leaf | 9-slat capsule row, state slide, `style.door` colour | Doom/Wolf/Blake/Quake doors |
-| 3-D nav | surface nodes per x/z level, radius step links, base-fold support | flat rooms, platforms, stairs |
+| 3-D nav | surface cuts at every panel top with headroom, radius step links, base-fold support | flat rooms, platforms, solid stairs |
+| terrace lift | coarse start/end/width/from/to -> `ceil(rise / step)` solid treads | authored stairs, platforms, ramps-as-steps |
 
 ## Case matrix
 
@@ -52,10 +53,10 @@ Add only when a case needs them, with the same gate discipline:
    per-hero functions.
 2. **`TeamPolicy`** — target selection, formation, retreat, objective. One
    policy table, not an `Enemy` type.
-3. **3-D `NavField`** — layered occupancy with vertical links; the 2-D field
-   is a slice of it.
-4. **`MovingSection`** — platform/lift phase on the one clock.
-5. **`Trigger`** — event relation (area, key, timer) firing scene state.
+3. **`MovingSection`** — platform/lift phase on the one clock.
+4. **`Trigger`** — event relation (area, key, timer) firing scene state.
+5. **Slope** — continuous rise between cuts; the graph carries the endpoints,
+   so a ramp is an interpolation, not a second path.
 
 Each new primitive needs a unit test, a second-use demonstration, and no
 renderer branch. If a game needs a Rust `match` on its name, the primitive is

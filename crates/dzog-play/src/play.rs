@@ -14,6 +14,7 @@ use rheo_relations::{PlaneClass, RelationGraph};
 
 use crate::body::{CreatureSpec, enemy_body};
 use crate::learn;
+use crate::nav::{BODY_HEIGHT, STEP_HEIGHT};
 use serde::Deserialize;
 
 const GI_DIMS: [usize; 3] = [24, 18, 36];
@@ -380,6 +381,9 @@ struct SceneJson {
     lights: Vec<LightJson>,
     #[serde(default)]
     panels: Vec<PanelJson>,
+    /// Coarse rises. The scene lift cuts each into the fewest lawful treads.
+    #[serde(default)]
+    terraces: Vec<TerraceJson>,
 }
 
 #[derive(Deserialize)]
@@ -453,6 +457,30 @@ struct PanelJson {
     roughness: Option<f32>,
 }
 
+/// A slab that rises from `from` to `to` along its centreline. The lift
+/// subdivides it by the body step; no tread count is authored.
+#[derive(Deserialize)]
+struct TerraceJson {
+    start: [f32; 2],
+    end: [f32; 2],
+    #[serde(default = "default_width")]
+    width: f32,
+    from: f32,
+    to: f32,
+    #[serde(default = "grey")]
+    albedo: [f32; 3],
+    #[serde(default)]
+    emission: f32,
+    #[serde(default)]
+    accent: Option<[f32; 3]>,
+    #[serde(default = "plain_pattern")]
+    pattern: u32,
+}
+
+fn default_width() -> f32 {
+    2.0
+}
+
 fn grey() -> [f32; 3] {
     [0.5; 3]
 }
@@ -461,36 +489,106 @@ fn plain_pattern() -> u32 {
     2
 }
 
+fn panel_from_json(panel: &PanelJson) -> Panel {
+    let mut authored = Panel::new(
+        panel.min,
+        panel.max,
+        PanelKind::Plain,
+        panel.albedo,
+        panel.albedo,
+        0.0,
+    );
+    authored.material.emission = panel.emission;
+    if let Some(accent) = panel.accent {
+        authored.material.accent = accent;
+    }
+    authored.material.pattern = panel.pattern;
+    authored.material.form = rheo_dzog_render::material::MaterialForm {
+        kind: panel.form,
+        depth: panel.form_depth,
+        scale: panel.form_scale,
+        anisotropy: panel.form_anisotropy,
+    };
+    authored.material.metallic = panel.metallic;
+    if let Some(roughness) = panel.roughness {
+        authored.material.roughness = roughness;
+    }
+    authored
+}
+
 /// Parse the bundle `scene` section into the renderer's scene.
 pub fn parse_scene(bytes: &[u8]) -> Result<RoomScene, String> {
     let json: SceneJson =
         serde_json::from_slice(bytes).map_err(|error| format!("scene: {error}"))?;
-    let mut panels = Vec::new();
-    for panel in &json.panels {
-        let mut authored = Panel::new(
-            panel.min,
-            panel.max,
-            PanelKind::Plain,
-            panel.albedo,
-            panel.albedo,
-            0.0,
-        );
-        authored.material.emission = panel.emission;
-        if let Some(accent) = panel.accent {
-            authored.material.accent = accent;
+    let mut panels: Vec<Panel> = json.panels.iter().map(panel_from_json).collect();
+    for terrace in &json.terraces {
+        let dx = terrace.end[0] - terrace.start[0];
+        let dz = terrace.end[1] - terrace.start[1];
+        let length = (dx * dx + dz * dz).sqrt();
+        if length < 1.0e-4 {
+            continue;
         }
-        authored.material.pattern = panel.pattern;
-        authored.material.form = rheo_dzog_render::material::MaterialForm {
-            kind: panel.form,
-            depth: panel.form_depth,
-            scale: panel.form_scale,
-            anisotropy: panel.form_anisotropy,
-        };
-        authored.material.metallic = panel.metallic;
-        if let Some(roughness) = panel.roughness {
-            authored.material.roughness = roughness;
+        let count = ((terrace.to - terrace.from).abs() / crate::nav::STEP_HEIGHT)
+            .ceil()
+            .max(1.0) as usize;
+        let run = length / count as f32;
+        let (ux, uz) = (dx / length, dz / length);
+        // Perpendicular across the centreline; width is the slab's breadth.
+        let (px, pz) = (-uz * terrace.width * 0.5, ux * terrace.width * 0.5);
+        for index in 0..count {
+            let near = index as f32 * run;
+            let far = (index + 1) as f32 * run;
+            let top =
+                terrace.from + (terrace.to - terrace.from) * (index + 1) as f32 / count as f32;
+            let corners = [
+                (
+                    terrace.start[0] + ux * near + px,
+                    terrace.start[1] + uz * near + pz,
+                ),
+                (
+                    terrace.start[0] + ux * near - px,
+                    terrace.start[1] + uz * near - pz,
+                ),
+                (
+                    terrace.start[0] + ux * far + px,
+                    terrace.start[1] + uz * far + pz,
+                ),
+                (
+                    terrace.start[0] + ux * far - px,
+                    terrace.start[1] + uz * far - pz,
+                ),
+            ];
+            let min_x = corners
+                .iter()
+                .map(|corner| corner.0)
+                .fold(f32::INFINITY, f32::min);
+            let max_x = corners
+                .iter()
+                .map(|corner| corner.0)
+                .fold(f32::NEG_INFINITY, f32::max);
+            let min_z = corners
+                .iter()
+                .map(|corner| corner.1)
+                .fold(f32::INFINITY, f32::min);
+            let max_z = corners
+                .iter()
+                .map(|corner| corner.1)
+                .fold(f32::NEG_INFINITY, f32::max);
+            panels.push(panel_from_json(&PanelJson {
+                min: [min_x, terrace.from, min_z],
+                max: [max_x, top, max_z],
+                albedo: terrace.albedo,
+                emission: terrace.emission,
+                accent: terrace.accent,
+                pattern: terrace.pattern,
+                form: 0,
+                form_scale: 0.0,
+                form_depth: 0.0,
+                form_anisotropy: 0.0,
+                metallic: 0.0,
+                roughness: None,
+            }));
         }
-        panels.push(authored);
     }
     let lights = json
         .lights
@@ -938,7 +1036,7 @@ pub(crate) fn resolve_panels(
     panels: &[rheo_dzog_render::room::Panel],
 ) {
     let body_low = floor + 0.2;
-    let body_high = floor + 1.6;
+    let body_high = floor + BODY_HEIGHT;
     for panel in panels {
         if is_floor_panel(panel)
             || panel.max[1] <= floor + STEP_HEIGHT
@@ -991,8 +1089,9 @@ fn panel_contains(
     })
 }
 
-/// Maximum rise the actor can step onto without a jump.
-const STEP_HEIGHT: f32 = 0.35;
+/// Authored scene points may name an upper level; snap them to the highest
+/// surface within this reach of the room floor.
+const SURFACE_REACH: f32 = 2.0;
 
 fn is_floor_panel(panel: &rheo_dzog_render::room::Panel) -> bool {
     panel.max[1] - panel.min[1] <= 0.12
@@ -1002,8 +1101,7 @@ fn floor_at(base: f32, x: f32, z: f32, panels: &[rheo_dzog_render::room::Panel])
     panels
         .iter()
         .filter(|panel| {
-            is_floor_panel(panel)
-                && panel.max[1] <= base + 2.0
+            panel.max[1] <= base + SURFACE_REACH
                 && x >= panel.min[0]
                 && x <= panel.max[0]
                 && z >= panel.min[2]
@@ -1025,8 +1123,7 @@ fn step_floor(
     panels
         .iter()
         .filter(|panel| {
-            is_floor_panel(panel)
-                && panel.max[1] <= current + STEP_HEIGHT
+            panel.max[1] <= current + STEP_HEIGHT
                 && x >= panel.min[0]
                 && x <= panel.max[0]
                 && z >= panel.min[2]
@@ -1264,7 +1361,10 @@ impl Interactable {
     pub fn near(&self, actor: &SessionActor) -> bool {
         let dx = actor.position[0] - self.position[0];
         let dz = actor.position[2] - self.position[2];
-        (dx * dx + dz * dz).sqrt() <= self.radius
+        // Reach is a body column, not a footprint: the object must lie between
+        // one step below the feet and head height. Flat scenes sit at dy = 0.
+        let dy = self.position[1] - actor.position[1];
+        (dx * dx + dz * dz).sqrt() <= self.radius && dy >= -STEP_HEIGHT && dy <= BODY_HEIGHT
     }
 
     pub fn label(&self) -> &'static str {
@@ -1636,7 +1736,7 @@ impl MissionBot {
                         self.done = true;
                     } else {
                         let target = interactables[index].position;
-                        let direct = (target[1] - actor.position[1]).abs() < 0.8
+                        let direct = (target[1] - actor.position[1]).abs() <= STEP_HEIGHT
                             && crate::nav::clear_segment(
                                 actor.position,
                                 target,
@@ -2812,6 +2912,39 @@ mod tests {
     }
 
     #[test]
+    fn a_terrace_lift_cuts_the_rise_into_lawful_treads() {
+        let json = br#"{
+            "room": {"min": [0.0, 0.0, 0.0], "max": [10.0, 4.0, 10.0]},
+            "camera": {"position": [5.0, 2.0, 9.0]},
+            "terraces": [{
+                "start": [5.0, 8.0], "end": [5.0, 2.0], "width": 2.0,
+                "from": 0.0, "to": 1.2, "albedo": [0.2, 0.18, 0.15]
+            }]
+        }"#;
+        let scene = parse_scene(json).unwrap();
+        assert_eq!(scene.panels.len(), 4, "1.2 m takes four 0.3 m treads");
+        let mut last = 0.0;
+        for panel in &scene.panels {
+            let rise = panel.max[1] - last;
+            assert!(
+                rise > 0.0 && rise <= crate::nav::STEP_HEIGHT + 1.0e-5,
+                "unlawful rise {rise}"
+            );
+            last = panel.max[1];
+        }
+        assert!((last - 1.2).abs() < 1.0e-5);
+        let mut spans: Vec<(f32, f32)> = scene
+            .panels
+            .iter()
+            .map(|panel| (panel.min[2], panel.max[2]))
+            .collect();
+        spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for pair in spans.windows(2) {
+            assert!((pair[0].1 - pair[1].0).abs() < 1.0e-5, "gap {pair:?}");
+        }
+    }
+
+    #[test]
     fn mission_anchors_are_data_and_optional() {
         let anchors =
             parse_mission(br#"{"mission":{"enemy":[-2.8,0.12,2.5],"exit":[-0.5,0.42,-4.1]}}"#)
@@ -3205,6 +3338,34 @@ mod projectile_tests {
         let hostile = Projectile::hostile([0.0, 1.0, 0.0], [1.0, 0.0, 0.0]);
         assert!(hostile.hostile);
         assert!(!bolt.hostile);
+    }
+}
+
+#[cfg(test)]
+mod reach_tests {
+    use super::*;
+
+    #[test]
+    fn reach_is_a_body_column_not_a_footprint() {
+        let object = Interactable {
+            position: [0.0, 2.4, 0.0],
+            radius: 2.0,
+            action: ActionKind::Exit,
+            state: 0,
+            span: 0.0,
+        };
+        let mut actor = SessionActor {
+            position: [0.0, 0.0, 0.0],
+            yaw: 0.0,
+            radius: 0.3,
+            distance: 0.0,
+            speed: 0.0,
+        };
+        assert!(!object.near(&actor), "above the head");
+        actor.position[1] = 1.2;
+        assert!(object.near(&actor));
+        actor.position[1] = 3.2;
+        assert!(!object.near(&actor), "more than a step below the feet");
     }
 }
 

@@ -38,7 +38,7 @@ S5  point 5/8/12                             PASS (7.98% / 2.54%);
 M4  player shell and feature set              complete
 M5  failed-stack retirement                   complete; umbrella archived
 P4  Doom second family                        complete; data limits accepted
-    P4.0/P4.1/P4.4/P4.6/P4.6b/P4.6c/P4.6d/P4.6e/P4.6f/P4.6g/P4.6h/P4.6i/P4.6j/P4.6k/P4.6l/P4.6m/P4.6n/P4.6o PASS; P4.6p free-roam variant; P4.6q/P4.6r/P4.6s/P4.6u/P4.6v/P4.6w/P4.6x/P4.6y PARTIAL; P4.9/P4.10/P4.11/P4.12/P4.13/P4.14/P4.15/P4.16/P4.17/P4.18 PASS; P4.2 aperture PASS,
+    P4.0/P4.1/P4.4/P4.6/P4.6b/P4.6c/P4.6d/P4.6e/P4.6f/P4.6g/P4.6h/P4.6i/P4.6j/P4.6k/P4.6l/P4.6m/P4.6n/P4.6o PASS; P4.6p free-roam variant; P4.6q/P4.6r/P4.6s/P4.6u/P4.6v/P4.6w/P4.6x/P4.6y PARTIAL; P4.9/P4.10/P4.11/P4.12/P4.13/P4.14/P4.15/P4.16/P4.17/P4.18/P4.19 PASS; P4.2 aperture PASS,
     containment/S3 data-limited; P4.3 mover PASS,
     agency data-limited; P4.5 dense ablation PASS,
     relation F1 data-limited; P4.7 visual F1 data-limited
@@ -576,6 +576,17 @@ Doom-like**, not a pixel/sprite clone.
   (`out/347_rheoplay_quake1_3d.mp4`). Comparison
   `out/testing/quake3d_compare.png`. Slopes, sky and jump/fall policy remain
   gaps.
+- **P4.19 Terrace lift and body-column tests — done.** Every panel top with
+  body headroom is a candidate surface, so a solid box needs no cap; cuts
+  closer than a finish quantum merge. `clear_segment`, reach and support share
+  the same body quanta (step height, body height), so a low tread is walked
+  and a high lintel is walked under in 2-D and 3-D. Scene data can declare a
+  **terrace** (start/end, width, from/to); the lift cuts it into
+  `ceil(rise / STEP_HEIGHT)` lawful solid treads, so the count is derived, not
+  authored. Quake 1's stair is now one terrace: **15.37 m, HP 93/100, enemy
+  0/3, MISSION DONE**, 520 frames, p95 36.83 ms, luma 15.20–136.74, mean
+  55.90 (`out/348_rheoplay_quake1_terraces.mp4`). Slopes, sky, jump/fall
+  policy and vertical-only links (ladders) remain gaps.
 - **P4.8 Layered generator law — standing.** A procedural geometry generator
   is a **plan** (relations/topology data) plus a **layer table** (detail data)
   projected to sections or records. The renderer never learns a kind. Apply

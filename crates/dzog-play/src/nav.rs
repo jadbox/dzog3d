@@ -1,9 +1,10 @@
-//! 2-D occupancy and A* over the one support.
+//! Occupancy and geodesic potential over the one support.
 //!
-//! The grid is a projection of the same panels the renderer and collision use:
-//! a cell is walkable when no vertical panel crosses the body at that cell,
-//! and a neighbour is reachable when its floor rise is within step height.
-//! It knows nothing about actors or games.
+//! For each x/z column the vertical fiber is cut at every panel top that
+//! leaves body headroom; those cuts are the walkable surfaces. Neighbours are
+//! connected when the rise is within one step, the same quantum collision
+//! uses. A flat game is the one-cut slice; a crypt is many cuts on the same
+//! graph. No stair, lift or level type is named.
 
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
@@ -11,6 +12,16 @@ use std::collections::BinaryHeap;
 use rheo_dzog_render::room::Panel;
 
 const CELL: f32 = 0.25;
+
+/// Maximum rise a body can step onto without a jump. Collision, support and
+/// the potential all use this one quantum; none of them names a stair.
+pub const STEP_HEIGHT: f32 = 0.35;
+
+/// Standing height of the body, from foot to head.
+pub const BODY_HEIGHT: f32 = 1.6;
+
+/// A surface closer than this to the level below is a finish, not a floor.
+const SURFACE_QUANTUM: f32 = 0.12;
 
 /// A geodesic potential over the same occupancy grid. The goal is the source;
 /// following the negative gradient is the whole follower. No waypoints, no
@@ -69,34 +80,36 @@ impl NavField {
                 let column = iz * width + ix;
                 // Floor tops in this column; the base is a surface only when
                 // no thin floor panel covers the column.
-                let mut levels: Vec<f32> = panels
-                    .iter()
-                    .filter(|panel| {
-                        panel.max[1] - panel.min[1] <= 0.12
-                            && x >= panel.min[0]
-                            && x <= panel.max[0]
-                            && z >= panel.min[2]
-                            && z <= panel.max[2]
-                    })
-                    .map(|panel| panel.max[1])
+                // Every panel top is a candidate distinction; the base is
+                // one too. Headroom and collision decide which candidates are
+                // surfaces, so a solid box needs no cap and a finish merges
+                // into the floor it covers.
+                let mut levels: Vec<f32> = std::iter::once(room_min[1])
+                    .chain(
+                        panels
+                            .iter()
+                            .filter(|panel| {
+                                x >= panel.min[0]
+                                    && x <= panel.max[0]
+                                    && z >= panel.min[2]
+                                    && z <= panel.max[2]
+                            })
+                            .map(|panel| panel.max[1]),
+                    )
                     .filter(|level| *level <= room_max[1] - 0.4)
                     .collect();
-                if levels.is_empty() {
-                    levels.push(room_min[1]);
-                } else {
-                    levels.sort_by(f32::total_cmp);
-                    let mut merged: Vec<f32> = Vec::new();
-                    for level in levels {
-                        if let Some(last) = merged.last_mut()
-                            && level - *last < 0.02
-                        {
-                            *last = level.max(*last);
-                        } else {
-                            merged.push(level);
-                        }
+                levels.sort_by(f32::total_cmp);
+                let mut merged: Vec<f32> = Vec::new();
+                for level in levels {
+                    if let Some(last) = merged.last_mut()
+                        && level - *last < SURFACE_QUANTUM
+                    {
+                        *last = level.max(*last);
+                    } else {
+                        merged.push(level);
                     }
-                    levels = merged;
                 }
+                let levels = merged;
                 for y in levels {
                     if !clear_at(y, x, z, radius, panels) {
                         continue;
@@ -403,8 +416,13 @@ fn clear_at(y: f32, x: f32, z: f32, radius: f32, panels: &[Panel]) -> bool {
 /// vertical panel expanded by the body radius.
 pub fn clear_segment(a: [f32; 3], b: [f32; 3], panels: &[Panel], radius: f32) -> bool {
     let d = [b[0] - a[0], b[2] - a[2]];
+    // A panel blocks only where it rises above the lower foot by more than a
+    // step and stays below the higher head. Low treads are walked over; high
+    // lintels are walked under. 2-D is the one-level slice of the same test.
+    let foot = a[1].min(b[1]);
+    let head = a[1].max(b[1]) + BODY_HEIGHT;
     for panel in panels {
-        if panel.max[1] - panel.min[1] <= 0.12 {
+        if panel.max[1] <= foot + STEP_HEIGHT || panel.min[1] >= head {
             continue;
         }
         let min = [panel.min[0] - radius, panel.min[2] - radius];
@@ -776,6 +794,91 @@ mod tests {
         }
         assert!(passed, "field never crossed the doorway: {point:?}");
         assert!((point[0] - 5.5).hypot(point[2] - 3.0) < 0.5, "{point:?}");
+    }
+
+    #[test]
+    fn a_solid_box_top_is_a_surface_without_a_cap() {
+        let panels = [
+            floor_panel([0.0, 0.0, 0.0], [6.0, 0.05, 6.0]),
+            wall([2.0, 0.05, 2.0], [3.0, 0.32, 3.0]),
+        ];
+        let field = NavField::new(
+            [0.0, 0.0, 0.0],
+            [6.0, 3.0, 6.0],
+            &panels,
+            [2.5, 0.32, 2.5],
+            0.28,
+            STEP_HEIGHT,
+        )
+        .unwrap();
+        let column = field.column([2.5, 0.0, 2.5]);
+        let levels: Vec<f32> = field.columns[column]
+            .iter()
+            .map(|index| field.nodes[*index].y)
+            .collect();
+        assert!(
+            levels.iter().any(|level| (*level - 0.32).abs() < 1.0e-6),
+            "no surface on the solid top: {levels:?}"
+        );
+        let mut point: [f32; 3] = [0.5, 0.05, 0.5];
+        for _ in 0..600 {
+            if point[0] > 2.2 && point[2] > 2.2 && point[1] > 0.3 {
+                break;
+            }
+            let Some(dir) = field.direction(point) else {
+                break;
+            };
+            point[0] += dir[0] * 0.08;
+            point[2] += dir[2] * 0.08;
+            if let Some(index) = field.node_at(point) {
+                point[1] = field.nodes[index].y;
+            }
+        }
+        assert!(point[1] > 0.3, "box top not climbed: {point:?}");
+    }
+
+    #[test]
+    fn a_low_platform_removes_the_floor_beneath_it() {
+        let panels = [
+            floor_panel([0.0, 0.0, 0.0], [6.0, 0.05, 6.0]),
+            floor_panel([2.0, 1.2, 2.0], [4.0, 1.25, 4.0]),
+        ];
+        let field = NavField::new(
+            [0.0, 0.0, 0.0],
+            [6.0, 3.0, 6.0],
+            &panels,
+            [3.0, 1.25, 3.0],
+            0.28,
+            STEP_HEIGHT,
+        )
+        .unwrap();
+        let column = field.column([3.0, 0.0, 3.0]);
+        let levels: Vec<f32> = field.columns[column]
+            .iter()
+            .map(|index| field.nodes[*index].y)
+            .collect();
+        assert!(
+            levels.iter().all(|level| *level > 1.2),
+            "headroom law failed: {levels:?}"
+        );
+    }
+
+    #[test]
+    fn a_low_step_is_walked_but_a_wall_blocks() {
+        let step = [wall([2.0, 0.0, 0.0], [2.2, 0.30, 6.0])];
+        assert!(clear_segment(
+            [0.5, 0.05, 3.0],
+            [4.0, 0.05, 3.0],
+            &step,
+            0.28
+        ));
+        let wallpanels = [wall([2.0, 0.0, 0.0], [2.2, 2.0, 6.0])];
+        assert!(!clear_segment(
+            [0.5, 0.05, 3.0],
+            [4.0, 0.05, 3.0],
+            &wallpanels,
+            0.28
+        ));
     }
 
     #[test]
