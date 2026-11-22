@@ -91,6 +91,157 @@ pub fn estimate_scale(
     })
 }
 
+/// Robust (Student-t IRLS) local-linear scale report.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RobustScale {
+    pub mean_error: f32,
+    pub median_error: f32,
+    pub p90_error: f32,
+    pub max_error: f32,
+    pub single_plane_mean: f32,
+    pub shuffled_means: Vec<f32>,
+    pub neighbors: usize,
+    pub nu: f32,
+    pub fit_sigma: f32,
+}
+
+/// Local linear with Student-t IRLS weights. The heavy tail downweights fit
+/// observers that disagree with their neighbourhood, so one bad height does not
+/// tilt the prediction for a holdout tail.
+pub fn estimate_robust_scale(
+    evidence: &Evidence,
+    normal: [f32; 3],
+    offset: f32,
+    camera_height_m: f32,
+    neighbors: usize,
+    nu: f32,
+) -> Result<RobustScale, String> {
+    let (_, fit, holdout, single_plane_mean) =
+        observer_path(evidence, normal, offset, camera_height_m)?;
+    if fit.len() < 4 || holdout.is_empty() {
+        return Err("robust scale: not enough observers".into());
+    }
+    let k = neighbors.clamp(3, fit.len());
+    let nu = nu.max(1.1);
+    let mut errors: Vec<f32> = holdout
+        .iter()
+        .map(|(position, height)| {
+            let fit_height = robust_height(&fit, *position, k, nu).max(1.0e-6);
+            ((height * (camera_height_m / fit_height) - camera_height_m) / camera_height_m).abs()
+        })
+        .collect();
+    errors.sort_by(f32::total_cmp);
+    let mean = errors.iter().sum::<f32>() / errors.len() as f32;
+    let percentile =
+        |fraction: f32| errors[((errors.len() - 1) as f32 * fraction).round() as usize];
+    // Fit-split residual scale around the local prediction.
+    let mut residuals: Vec<f32> = fit
+        .iter()
+        .map(|(position, height)| (height - robust_height(&fit, *position, k, nu)).abs())
+        .collect();
+    residuals.sort_by(f32::total_cmp);
+    let fit_sigma = residuals[residuals.len() / 2] * 1.4826;
+    let mut state = 0x9e37_79b9_u64;
+    let mut shuffled_means = Vec::new();
+    for _ in 0..5 {
+        let mut heights: Vec<f32> = fit.iter().map(|(_, height)| *height).collect();
+        for index in (1..heights.len()).rev() {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let swap = (state >> 33) as usize % (index + 1);
+            heights.swap(index, swap);
+        }
+        let shuffled: Vec<(f32, f32)> = fit
+            .iter()
+            .zip(&heights)
+            .map(|((position, _), height)| (*position, *height))
+            .collect();
+        let shuffled_mean = holdout
+            .iter()
+            .map(|(position, height)| {
+                let fit_height = robust_height(&shuffled, *position, k, nu).max(1.0e-6);
+                ((height * (camera_height_m / fit_height) - camera_height_m) / camera_height_m)
+                    .abs()
+            })
+            .sum::<f32>()
+            / holdout.len() as f32;
+        shuffled_means.push(shuffled_mean);
+    }
+    Ok(RobustScale {
+        mean_error: mean,
+        median_error: percentile(0.5),
+        p90_error: percentile(0.9),
+        max_error: *errors.last().unwrap(),
+        single_plane_mean,
+        shuffled_means,
+        neighbors: k,
+        nu,
+        fit_sigma,
+    })
+}
+
+fn robust_height(fit: &[(f32, f32)], position: f32, k: usize, nu: f32) -> f32 {
+    let mut ordered: Vec<(f32, f32, f32)> = fit
+        .iter()
+        .map(|(s, h)| ((s - position).abs(), *s, *h))
+        .collect();
+    ordered.sort_by(|left, right| left.0.total_cmp(&right.0));
+    let window = &ordered[..k.min(ordered.len())];
+    let radius = window.last().unwrap().0.max(1.0e-4);
+    let spatial: Vec<f32> = window
+        .iter()
+        .map(|(distance, _, _)| {
+            let scaled = (distance / radius).clamp(0.0, 1.0);
+            (1.0 - scaled.powi(3)).powi(3).max(1.0e-6)
+        })
+        .collect();
+    let mut weights = spatial.clone();
+    let mut prediction = 0.0;
+    for _ in 0..5 {
+        let mut sw = 0.0f64;
+        let mut sx = 0.0f64;
+        let mut sy = 0.0f64;
+        let mut sxx = 0.0f64;
+        let mut sxy = 0.0f64;
+        for (index, (_, s, height)) in window.iter().enumerate() {
+            let weight = weights[index] as f64;
+            sw += weight;
+            sx += weight * *s as f64;
+            sy += weight * *height as f64;
+            sxx += weight * *s as f64 * *s as f64;
+            sxy += weight * *s as f64 * *height as f64;
+        }
+        let denom = sw * sxx - sx * sx;
+        prediction = if denom.abs() < 1.0e-9 {
+            (sy / sw) as f32
+        } else {
+            let slope = (sw * sxy - sx * sy) / denom;
+            let intercept = (sy - slope * sx) / sw;
+            (slope * position as f64 + intercept) as f32
+        };
+        let mut residuals: Vec<f32> = window
+            .iter()
+            .map(|(_, s, height)| {
+                let fitted = if denom.abs() < 1.0e-9 {
+                    (sy / sw) as f32
+                } else {
+                    let slope = (sw * sxy - sx * sy) / denom;
+                    let intercept = (sy - slope * sx) / sw;
+                    (slope * *s as f64 + intercept) as f32
+                };
+                (height - fitted).abs()
+            })
+            .collect();
+        residuals.sort_by(f32::total_cmp);
+        let sigma = (residuals[residuals.len() / 2] * 1.4826).max(1.0e-4);
+        for (index, (_, _, height)) in window.iter().enumerate() {
+            let residual = (height - prediction) / sigma;
+            let robust = (nu + 1.0) / (nu + residual * residual);
+            weights[index] = spatial[index] * robust;
+        }
+    }
+    prediction
+}
+
 /// Local-linear held-out scale report.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct LocalScale {
@@ -113,7 +264,7 @@ pub fn estimate_local_scale(
     camera_height_m: f32,
     neighbors: usize,
 ) -> Result<LocalScale, String> {
-    let (axis, fit, holdout, single_plane_mean) =
+    let (_axis, fit, holdout, single_plane_mean) =
         observer_path(evidence, normal, offset, camera_height_m)?;
     if fit.len() < 4 || holdout.is_empty() {
         return Err("local scale: not enough observers".into());
@@ -596,6 +747,15 @@ mod tests {
                 .any(|error| *error > estimate.holdout_error_mean),
             "{estimate:?}"
         );
+    }
+
+    #[test]
+    fn robust_scale_follows_the_path() {
+        let evidence = path_evidence();
+        let estimate = estimate_robust_scale(&evidence, [0.0, 1.0, 0.0], 0.0, 1.6, 4, 4.0).unwrap();
+        assert!(estimate.mean_error < 0.02, "{estimate:?}");
+        assert!(estimate.p90_error < 0.02, "{estimate:?}");
+        assert!(estimate.max_error < 0.02, "{estimate:?}");
     }
 
     #[test]

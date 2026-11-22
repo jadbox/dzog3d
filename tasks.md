@@ -442,8 +442,15 @@ per-game branches. The corpus is a test set, not a source of constants.
   median 3.72%, p90 **8.30%**, max **11.77%** against the pre-registered
   5/8/12% gate; single plane 19.71%, shuffled-height control 10.0–54.9%.
   The mean and max pass; p90 misses by 0.30. k=6/10/12 give p90 8.52/8.83/9.22,
-  so this is not a bandwidth artifact. The residual tail is per-observer bias
-  the height model cannot remove.
+  so this is not a bandwidth artifact.
+- **Student-t robust scale — still fails p90.** Student-t IRLS (ν=2/4/8) on
+  k=8: mean **3.83%**, median 3.36%, p90 **8.52–8.62%**, max 11.96–12.07%,
+  fit sigma 0.0093. Downweighting fit outliers improves the mean slightly but
+  makes p90 worse than local-linear least squares (8.30%). The remaining tail
+  is **holdout per-observer bias**, not a fit-side outlier: a random-effect
+  term widens the predictive interval but does not reduce point error. The
+  pre-registered 5/8/12 gate remains unmet; local linear is still the best
+  point model.
 - **2D/3D unification — PASS.** A 2D floor plan (5 lines) lifted to vertical
   3D planes produces the **same relation multiset** as the 2D grammar
   (parallel, orthogonal, equal-spacing repetition). Control: a horizontal 3D
