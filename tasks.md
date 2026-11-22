@@ -2,6 +2,8 @@
 
 **Active plan, 2026-11-22.** The ECRS pilot is archived at
 [`docs/archive/tasks-2026-11-22-ecrs-pilot.md`](docs/archive/tasks-2026-11-22-ecrs-pilot.md).
+The pre-migration snapshot is
+[`docs/archive/tasks-2026-11-22-pre-migration.md`](docs/archive/tasks-2026-11-22-pre-migration.md).
 The generator is now a **probabilistic inverse projection**: evidence with
 covariance → relation grammar → posterior over families → held-out predictive
 likelihood. Read
@@ -13,6 +15,14 @@ The pilot proved the plumbing. It did not prove the inference: the family,
 bands and wall planes were hand-measured, the fit was a scalar appearance
 score, the wall family was changed after seeing the failure, and the 2D lift
 was synthetic. No more hand-fit constants.
+
+## C0 — Checkpoint (done 2026-11-22)
+
+- Workspace green: `cargo fmt --check` clean; **21** generator tests pass.
+- Pre-migration task list archived; source `implicatemodel` frozen at
+  `b2a8a652`; migration proposal committed.
+- Tag: `pre-migration-2026-11-22`.
+- No code moved yet. The checkpoint is the rollback point before M1.
 
 ## Baseline (pilot, frozen)
 
@@ -26,37 +36,66 @@ was synthetic. No more hand-fit constants.
   **0.00**.
 - `CORPUS-1`: 2 pass, 5 `Unknown` (single-view/packed evidence gaps). Parked.
 
-## M0/M1 — Migrate reusable infrastructure (days 1–8)
+## Migration ladder (M0–M5)
 
-Source snapshot: `implicatemodel` `b2a8a652`. Proposal: [`migration.md`](migration.md).
+Source snapshot: `implicatemodel` `b2a8a652`. Proposal:
+[`migration.md`](migration.md).
 
-- **M0 audit/freeze:** dependency/license graph, keep/adapt/drop table, tag the
-  source, no code moved.
-- **M1 `rheo-bundle`:** extract the `.rheob` manifest container (header,
-  SHA-256, zstd streaming, section table) with byte-identical round-trip tests;
-  add an `ecrs/evidence/1` schema version and evidence section roles.
-- **M1 `rheo-metrics`:** extract `frame_parity`, `frame_diff_regions`,
-  SSIM/MAE, `MetricTag`/claim audit, and the gate-report shape. Pure functions,
-  no game/actor/HUD masks.
-- **M1 `rheo-player`:** extract the Bevy menu, `ClientConfig`
-  (scale/window/FPS), in-app browser, bundle load, and recording shell; remove
-  the Doom/actor/HUD/rails session.
+- **M0 — Audit/freeze.** Keep/adapt/drop table done. Add the dependency/license
+  appendix (`ort`, Burn, Bevy, zstd, ruzstd) and record the source commit. No
+  code moved.
+- **M1 — Bundle, metrics, player (days 3–8).** Extract `rheo-bundle`,
+  `rheo-metrics`, and the `rheo-player` shell. This is the first migration PR
+  set.
+- **M2 — Ingest + numerical BA (S1).** Extract COLMAP SfM/MVS into
+  `rheo-ingest`; add BA covariance and the evidence schema.
+- **M3 — Geometry + relations (S1/S2).** Extract plane/primitive fitting into
+  `rheo-geometry`; relation grammar into `rheo-relations`.
+- **M4 — Inference + scene migration (S2/S3).** Move `ecrs`/`fit`/`lift`
+  responsibilities out of the `rheo-generator` umbrella as their APIs stabilize.
+- **M5 — Retire the failed stack (after M1–M4).** Archive `rheo`,
+  `rheo-learning`, `rheo-hd`, actor/shape/matte/HUD/atlas/game-session code. Keep
+  history; do not import the ontology.
+
+### M1 detail
+
+- **`rheo-bundle`:** manifest header (52-byte, SHA-256), section table, zstd
+  streaming; byte-identical legacy round-trip tests; `ecrs/evidence/1` schema
+  version and science section roles.
+- **`rheo-metrics`:** `frame_parity`, `frame_diff_regions`, SSIM/MAE,
+  `MetricTag`/claim audit, gate-report shape. Pure functions; no game/actor/HUD
+  masks.
+- **`rheo-cli`:** thin `bundle pack|unpack|manifest|inspect`, `ingest`, `fit`
+  and `evaluate` verbs only. Drop the 40+ game/diagnostic verbs.
+- **`rheo-player`:** Bevy menu, `ClientConfig` (scale/window/FPS), in-app
+  browser, bundle load, screenshot/video recording; remove the Doom/actor/
+  HUD/rails session. Its build flow calls `rheo-ingest`/`rheo-scene`, not the
+  old `rheob import/generate` game pipeline.
+- **Player risk:** Bevy 0.20 vs renderer wgpu/winit. Keep the player optional;
+  do not upgrade the renderer for UI.
 - **Drop:** RRT/learning, `rheo`/`rheo-hd`, actor/shape/matte/HUD, atlases,
-  game sessions, Burn/ONNX. Keep the history; do not import the ontology.
+  game sessions, Burn/ONNX.
 
 **Gate:** old bundle round-trips byte-for-byte; metric tests match old outputs
-to 1e-6; the player loads a test bundle and records 60 s; no migrated crate
-imports `rheo`/`rheo-session`/Burn.
+to 1e-6; `rheo-cli bundle` reads/writes a legacy bundle; the player loads a test
+bundle and records 60 s; no migrated crate imports `rheo`/`rheo-session`/Burn.
 **Falsifier:** a module pulled the game runtime with it; split again or drop it.
 
 ## S0 — Benchmark and baseline (week 1)
 
-Build the synthetic scene schema, 20 scenes from the relation grammar, the
-film-run annotations, the metric harness, and the pilot baseline.
+- Synthetic scene schema + **20** scenes from the relation grammar.
+- Film-run annotations for held-out **10–18 s** frames; annotations never used
+  for fitting.
+- Annotation protocol and license: who labelled, what relation, confidence,
+  and how ambiguity is marked `Unknown`.
+- One-command harness: predictive NLL, geometry error, relation F1, calibration,
+  runtime, and deterministic seeds.
+- Baseline: the frozen ECRS pilot, fixed-family least squares, and the
+  flat-plane 2D baseline.
+- A deliberately wrong family must lose.
 
-**Gate:** one command produces predictive NLL, geometry error, relation F1,
-calibration and runtime for the baseline; the benchmark separates a correct
-from a deliberately wrong family.
+**Gate:** one command produces the baseline report; the benchmark separates a
+correct from a deliberately wrong family.
 **Falsifier:** if a wrong family scores as well as the generating family, it is
 not a benchmark.
 
@@ -67,25 +106,30 @@ record.
 
 - **Ingest:** extract `rheo-session::ingest` COLMAP/SfM/MVS into `rheo-ingest`;
   remove OWDP/game assumptions; deterministic frame names/time.
-- **Sparse BA:** points + cameras, robust loss, Schur elimination, explicit
-  gauge fix. Reproduce the film-run 64/64 registration and 0.8369 m/unit gauge.
+- **Sparse BA first:** points + cameras, robust loss, Schur elimination,
+  explicit gauge fix. Reproduce the film-run 64/64 registration and 0.8369
+  m/unit gauge before adding complexity.
 - **Covariance:** reduced camera Hessian → 6×6 pose covariance (rotation and
   translation blocks separately); propagate to points/planes/posts; report
-  coverage, not just residuals.
+  empirical coverage, not just residuals.
 - **Dense MVS/TSDF:** COLMAP PatchMatch/CUDA dense depth with confidence; a
   probabilistic surface (TSDF/GP/Laplace SDF) and normals, not sparse points
   alone.
 - **Structural BA:** add line/plane/cylinder factors in metres/radians; robust
-  losses; compare against the points-only BA.
+  losses; compare against points-only BA.
 - **Primitives:** sequential RANSAC / J-Linkage / MDL for planes, lines and
   posts; each with support set, residual, covariance and provenance. No colour
   bands.
 - **GA layer:** PGA3 primitives/motors/incidence, CGA3 spheres/circles/planes,
-  Grassmann–Cayley invariants; conventional parameterization is the baseline.
+  Grassmann–Cayley invariants; conventional parameterization is the mandatory
+  baseline.
 - **Evidence schema:** `ecrs/evidence/1` in `rheo-bundle`; poses, points,
-  depth, normals, primitives, covariance, provenance. No OWDP/actors.
+  depth, normals, primitives, covariance, provenance. No OWDP/actors. Add a
+  legacy-reader compatibility test.
 - **Procedural bridge:** `rheo-scene` consumes the evidence record and emits
   sections; `rheo-generator` remains the family umbrella.
+- **Storage:** dense evidence under `/mnt/storage/opencode`; prune after each
+  gate; never commit bundles.
 
 **Gate:** film-run SfM/scale reproduced; synthetic primitive recovery within
 tolerance; covariance coverage 68/95% within 5%; runtime within 1.5× the
@@ -96,9 +140,11 @@ primitives, stop and fix capture before relations.
 
 ## S2 — Relation grammar and model selection (weeks 4–5)
 
-Factor graph for support, repetition, symmetry, aperture, containment. MDL
-prior. Marginal/held-out likelihood for at least three wall families. Run on
-synthetic and film-run.
+- Factor graph for support, repetition, symmetry, aperture, containment.
+- MDL prior and a fixed-family least-squares baseline.
+- Marginal/held-out likelihood for at least three wall families: parallel,
+  angled and segmented. Include the segmentation as a hypothesis.
+- Run on synthetic ground truth and film-run; report posteriors, not a winner.
 
 **Gate:** synthetic family recovery **>80%**; film-run posterior reported with
 uncertainty; no hand-chosen winner.
@@ -107,20 +153,24 @@ or priors are wrong; stop and fix them.
 
 ## S3 — Calibrated inference and active views (weeks 6–8)
 
-Laplace/MCMC/nested sampling; posterior predictive NLL and coverage; active
-keyframe selection. Compare to the fixed-family pilot and fixed-family least
-squares.
+- Laplace/MCMC/nested sampling; posterior predictive NLL and coverage.
+- Active keyframe selection by expected information gain.
+- Posterior predictive checks and ablations: no uncertainty, fixed family,
+  no GA, no dense evidence.
 
-**Gate:** held-out NLL beats the baseline by a pre-registered margin; **ECE <
-0.05**; active views beat uniform frames at equal compute.
+**Gate:** held-out NLL beats the fixed-family baseline by a pre-registered
+margin; **ECE < 0.05**; active views beat uniform frames at equal compute.
 **Falsifier:** if the posterior predictive is worse than the baseline, the extra
 structure is not paying rent. Simplify.
 
 ## S4 — Dynamics and agency (weeks 9–12)
 
-Track movers; fit phase-space/Hamiltonian or switching state-space models.
-Intervention/controllability tests: animating level asset vs agent. Synthetic
-videos and film-run.
+- Track movers; fit phase-space/Hamiltonian or switching state-space models.
+- Intervention/controllability tests: animating level asset vs agent.
+- Free-roam camera and free-action probes on synthetic videos and film-run:
+  move, look, interact, and compare the counterfactual relation outcome.
+- A single policy drives the reconstructed scene; no per-game action script.
+- Report failures and `Unknown`s, not only successes.
 
 **Gate:** tracking/agency on synthetic **>90%**; real video reported with
 uncertainty and failure cases.
@@ -132,10 +182,16 @@ representation is wrong.
 Corpus of videos and permitted 2D frames; one relation grammar, one lift, no
 per-game branches. The corpus is a test set, not a source of constants.
 
+- Bot/free-roam coherence: one policy drives the reconstruction and is scored
+  against observed relations, not exact frames.
+- 2D and 3D share the grammar/lift; no second runtime.
+- Land confirmed laws in the whitepaper/generator docs in the same work; no
+  docs lag.
+
 ## First ten working days
 
 ```text
-1-2  M0 audit/freeze; benchmark schema; pre-registered gates
+1-2  C0/M0 checkpoint + audit; benchmark schema; pre-registered gates
 3-5  M1 rheo-bundle + rheo-metrics; byte-identical round-trip; pilot baseline
 6-8  S0 20 synthetic scenes + film-run annotations; baseline NLL/calibration
 9-10 S1 extract ingest; reproduce film-run SfM/scale; evidence schema v1
@@ -173,3 +229,14 @@ infrastructure; it does not replace the inference.
   RRT/game ontology. No bitmap textures, actor atlases, imported models, sprite
   cuts or per-game branches.
 - Synthetic scenes are the debugger, never the product.
+
+## Completed (archived)
+
+- **C0 checkpoint** — 2026-11-22: workspace green, 21 generator tests, snapshot
+  archived, source frozen, tag `pre-migration-2026-11-22`.
+- **ECRS pilot E0–E6** — frozen baseline; archive
+  [`docs/archive/tasks-2026-11-22-ecrs-pilot.md`](docs/archive/tasks-2026-11-22-ecrs-pilot.md).
+- **Migration audit** — keep/adapt/drop table and crate proposal in
+  [`migration.md`](migration.md); dependency/license appendix remains M0.
+- **Pre-ECRS history** —
+  [`docs/archive/tasks-2026-11-21-pre-ecrs.md`](docs/archive/tasks-2026-11-21-pre-ecrs.md).
