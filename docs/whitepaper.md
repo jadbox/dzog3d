@@ -1071,7 +1071,10 @@ generator as a **probabilistic inverse projection**:
   against the 0.05 gate, and a 4× overconfident control reaches 0.3472.
   Active-view selection by new-point coverage fails on the film-run camera
   pool (0.537 vs 0.526 uniform, gain 0.011), because every view sees nearly
-  the same points. Apertures are interval relations on a measured
+  the same points. A 2D floor plan lifted to vertical 3D planes reproduces the
+  same relation multiset, so the grammar is shared. Metric scale from a single
+  global ground plane recovers a synthetic 2.0 m/unit but misses the film-run
+  holdout by 19.7%; scale needs a per-segment ground/observer-height model. Apertures are interval relations on a measured
   vertical plane; a wall segment with open ends is an edge, not a portal.
 - **Dynamics.** Static relations are structure; movers are a symplectic/phase-
   space evolution layer. Animating level assets and agents are separated by

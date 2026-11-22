@@ -45,6 +45,7 @@ fn evaluate(args: &[String]) -> Result<(), String> {
     match args {
         [verb, rest @ ..] if verb == "reprojection" => evaluate_reprojection(rest),
         [verb, rest @ ..] if verb == "calibration" => evaluate_calibration(rest),
+        [verb, rest @ ..] if verb == "scale" => evaluate_scale(rest),
         [verb, rest @ ..] if verb == "covariance" => evaluate_covariance(rest),
         [verb, rest @ ..] if verb == "ba-covariance" => evaluate_ba_covariance(rest),
         [verb, rest @ ..] if verb == "primitives" => evaluate_primitives(rest),
@@ -63,6 +64,84 @@ fn evaluate(args: &[String]) -> Result<(), String> {
             Err("usage: rheo evaluate reprojection --evidence <json> [--split fit|holdout]".into())
         }
     }
+}
+
+fn evaluate_scale(args: &[String]) -> Result<(), String> {
+    let mut evidence_path = None;
+    let mut planes_path = None;
+    let mut plane_index = 0usize;
+    let mut camera_height = 1.6f32;
+    let mut normal = None;
+    let mut offset = 0.0f32;
+    let mut index = 0;
+    while index < args.len() {
+        match (args[index].as_str(), args.get(index + 1).cloned()) {
+            ("--evidence", Some(value)) => evidence_path = Some(PathBuf::from(value)),
+            ("--primitives", Some(value)) => planes_path = Some(PathBuf::from(value)),
+            ("--plane", Some(value)) => {
+                plane_index = value.parse().map_err(|_| "--plane must be an integer")?
+            }
+            ("--camera-height", Some(value)) => {
+                camera_height = value
+                    .parse()
+                    .map_err(|_| "--camera-height must be a number")?
+            }
+            ("--normal", Some(value)) => {
+                let parts: Vec<f32> = value
+                    .split(',')
+                    .map(|part| part.parse::<f32>())
+                    .collect::<Result<_, _>>()
+                    .map_err(|_| "--normal must be x,y,z")?;
+                if parts.len() != 3 {
+                    return Err("--normal must be x,y,z".into());
+                }
+                normal = Some([parts[0], parts[1], parts[2]]);
+            }
+            ("--offset", Some(value)) => {
+                offset = value.parse().map_err(|_| "--offset must be a number")?
+            }
+            (key, _) => return Err(format!("unknown scale option {key}")),
+        }
+        index += 2;
+    }
+    let evidence_path = evidence_path.ok_or("evaluate scale needs --evidence")?;
+    let text = std::fs::read_to_string(&evidence_path)
+        .map_err(|error| format!("{}: {error}", evidence_path.display()))?;
+    let evidence = rheo_evidence::Evidence::from_json(&text)?;
+    let (normal, offset) = match normal {
+        Some(normal) => (normal, offset),
+        None => {
+            let planes_path = planes_path.ok_or("evaluate scale needs --primitives or --normal")?;
+            let text = std::fs::read_to_string(&planes_path)
+                .map_err(|error| format!("{}: {error}", planes_path.display()))?;
+            let planes: Vec<rheo_evidence::Primitive> = serde_json::from_str(&text)
+                .map_err(|error| format!("{}: {error}", planes_path.display()))?;
+            match planes.get(plane_index) {
+                Some(rheo_evidence::Primitive::Plane { normal, offset, .. }) => (*normal, *offset),
+                _ => return Err(format!("plane {plane_index} is not a plane")),
+            }
+        }
+    };
+    let estimate = rheo_geometry::scale::estimate_scale(&evidence, normal, offset, camera_height)?;
+    println!(
+        "scale {:.4} m/unit from {} fit observers; fit height {:.3}, holdout height {:.3} ({} observers), holdout error {:.2}%",
+        estimate.scale_m_per_unit,
+        estimate.fit_count,
+        estimate.fit_mean_height,
+        estimate.holdout_mean_height,
+        estimate.holdout_count,
+        estimate.holdout_error * 100.0
+    );
+    let passed = estimate.holdout_error <= 0.05;
+    println!(
+        "{}",
+        if passed {
+            "PASS: holdout scale error <= 5%"
+        } else {
+            "FAIL: holdout scale error > 5%"
+        }
+    );
+    Ok(())
 }
 
 fn evaluate_calibration(args: &[String]) -> Result<(), String> {
@@ -1686,7 +1765,9 @@ fn usage() {
          rheo ingest dense --images <dir> --model <model> --dense <dir> --out <dense.json> [--gpu 0]\n  \
          rheo ingest tsdf --dense <dir> --out <tsdf.bin> [--resolution 384] [--margin 0.5]\n  \
          rheo ingest tsdf-points --tsdf <tsdf.bin> --evidence <json> --out <json> [--max-points 60000]\n  \
-         rheo evaluate reprojection --evidence <json> [--split fit|holdout]\\n  rheo evaluate calibration --evidence <json>\n  \
+         rheo evaluate reprojection --evidence <json> [--split fit|holdout]\n  \
+         rheo evaluate calibration --evidence <json>\n  \
+         rheo evaluate scale --evidence <json> [--primitives <json> --plane 1] [--camera-height 1.6]\n  \
          rheo evaluate covariance --evidence <json> [--camera <name> | --split fit|holdout]\n  \
          rheo evaluate ba-covariance --evidence <json>\n  \
          rheo evaluate primitives --evidence <json> [--tolerance 0.05] [--normal-cos 0] [--out <json>]\n  \

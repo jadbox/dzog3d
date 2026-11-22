@@ -492,6 +492,11 @@ versions.
   sequence passes; residual-order fix isolates the 20 px/frame patch at 593 px
   path vs 149 real / 157 pan, though its direction stays noisy. Real S4 has no
   mover above the 3× residual threshold, so it stays `Unknown`.
+- S5 2D/3D lift — floor plan and lifted planes share the relation multiset;
+  tilted-plane control breaks the correspondence.
+- S5 scale — synthetic 2.0 passes; film-run ground-plane estimate 0.6613 with
+  19.71% held-out error (fails 5%); a single global plane is not a valid height
+  reference.
 - Dense vertical recovery, surface-preserving null, covariance-aware
   calibration, video tracking — next.
 - Add BA Hessian/covariance and **evidence** output (poses, primitives,

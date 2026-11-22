@@ -11,6 +11,8 @@
 //!
 //! Aperture, containment, connectivity and model selection are later slices.
 
+pub mod unify;
+
 use rheo_evidence::{Evidence, Primitive, Provenance, Split};
 use serde::{Deserialize, Serialize};
 

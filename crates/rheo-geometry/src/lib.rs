@@ -7,6 +7,7 @@
 
 pub mod ba;
 pub mod primitives;
+pub mod scale;
 
 use rheo_evidence::{Evidence, PoseCovariance};
 

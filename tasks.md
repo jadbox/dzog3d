@@ -372,6 +372,16 @@ per-game branches. The corpus is a test set, not a source of constants.
   runtime and bundle size; shuffled-relation/wrong-family control must lose.
 - Bot/free-roam coherence: one policy drives the reconstruction and is scored
   against observed relations, not exact frames.
+- **Scale — synthetic PASS, real FAIL.** Synthetic cameras 0.8/0.81 units
+  above a plane recover **2.0 m/unit** with <2% held-out error. Film-run dense
+  stable ground plane: **0.6613 m/unit**, fit height 2.419, holdout height
+  2.896 (20 observers), held-out error **19.71%** against the 5% gate. A
+  vertical-plane control gives 180.66%, so the reference must be parallel; the
+  remaining error is the single global plane, not the estimator.
+- **2D/3D unification — PASS.** A 2D floor plan (5 lines) lifted to vertical
+  3D planes produces the **same relation multiset** as the 2D grammar
+  (parallel, orthogonal, equal-spacing repetition). Control: a horizontal 3D
+  plane has no lossless 2D image and appears as a `Horizontal` node only.
 - 2D and 3D share the grammar/lift; no second runtime.
 - Motto audit: one pre-space/FRC/active set/provenance/clock, geometry-light
   dual, form not magnitude, memory on one support, one renderer.
