@@ -37,7 +37,7 @@ S5  point 5/8/12                             PASS (7.98% / 2.54%);
     independent capture                       data-limited
 M4  player shell and feature set              complete
 M5  failed-stack retirement                   complete; umbrella archived
-P4  Doom second family                        complete with data limits:
+P4  Doom second family                        complete; data limits accepted
     P4.0/P4.1/P4.4/P4.6/P4.6b PASS; P4.2 aperture PASS,
     containment/S3 data-limited; P4.3 mover PASS,
     agency data-limited; P4.5 dense ablation PASS,
@@ -303,7 +303,9 @@ Doom-like**, not a pixel/sprite clone.
   explicit box. Albedo fitting to holdout `00059` gives 0.165 (fit) / 0.191
   (holdout 00031). The source camera looks away from the observed plane family
   and there is no texture/sprite or Doom relation ground truth, so this is a
-  diagnostic, not a pass. P4.7 and the remaining Doom gates are data-limited.
+  diagnostic, not a pass. **P4.7 and the remaining Doom gates are accepted
+  as explicit data limits (user decision, 2026-11-22).** The wall-frame
+  completion P4.6b is the pass; no more source data is available.
 - **P4.5 Generalization — done; relation F1 data-limited.** Doom is a second family
   (60/60 sparse, 60/60 dense). Dense ablation flips the bounded aperture from
   **0 (sparse) to 1 (2.00 m)**, so dense evidence is doing real work. Cost:

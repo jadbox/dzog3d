@@ -298,14 +298,22 @@ The next Doom gate is a generic room→door→key→enemy level on the one suppo
 with no Doom branch, texture or sprite. The source is a second family, not a
 new renderer. That mission now completes in the generic room (420 frames, 8.65 m, HP 3/3,
 enemy 0/3, `out/313_rheoplay_mission.mp4`) and in a Doom-derived inspired
-two-room/corridor scene (720 frames, 20.32 m, `out/315_rheoplay_doom_corridor.mp4`). The latter packs
-dense Doom relations into an `ecrs/procedural/1` seed with a 20×20 m room,
-red door frame, partition/gap and crates; panel collision makes the partition
-a real barrier. A visual pass adds 58 panels (wall ribs, crates, pillars),
-three coloured lights and a first-person viewmodel; it remains relationally
-Doom-like, not a map reconstruction. Dense evidence is doing real work: the
-bounded aperture is 0 on sparse and 2.00 m on dense. Doom relation F1 remains
-data-limited because no relation ground truth exists.
+two-room/corridor scene (720 frames, 20.32 m,
+`out/315_rheoplay_doom_corridor.mp4`). The latter packs dense Doom relations
+into an `ecrs/procedural/1` seed with a 20×20 m room, red door frame,
+partition/gap and crates; panel collision makes the partition a real barrier.
+
+The wall-frame completion (P4.6b) goes further: the dominant 45° plane family
+is rotated into its own frame, the observed wall is Z=23.6, and the opposite
+wall, sides and ceiling are inferred from the camera envelope and plane
+support. A partition/corridor closes the unseen room; panel collision applies.
+The mission completes in 520 frames / 22.32 m
+(`out/316_rheoplay_doom_wall.mp4`). Dense evidence is load-bearing: the
+bounded aperture is 0 on sparse and 2.00 m on dense. Held-out replay gives
+SSIM 0.2163 / edge 0.135 / RGB MAE 65.95 (albedo fit 0.165/0.191); the source
+camera looks away from the observed plane family and there is no texture,
+sprite or Doom relation ground truth. P4.7 is data-limited and accepted by the
+user on 2026-11-22; P4.6b is the completion pass.
 
 ## 2. The generative pair
 

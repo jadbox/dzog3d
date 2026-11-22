@@ -1216,7 +1216,8 @@ generator as a **probabilistic inverse projection**:
   (`out/316_rheoplay_doom_wall.mp4`). Held-out replay gives SSIM 0.2163 / edge
   0.135 / RGB MAE 65.95; albedo fitting gives 0.165/0.191. The source camera
   looks away from the observed plane family and no texture/relation ground
-  truth exists, so P4.7 is data-limited. It is relationally
+  truth exists, so P4.7 is data-limited, accepted by the user on 2026-11-22. P4.6b is the
+wall-frame completion pass. It is relationally
   Doom-like, not an exact Doom map. Doom relation F1 is data-limited: no
   relation ground truth exists. This is the P4 second-family pilot, not a Doom
   clone.
