@@ -1,0 +1,38 @@
+# Progress ledger
+
+Every row is written **before** the run. The gate is not moved after seeing the
+result. A rejected hypothesis stays here with its number.
+
+```text
+date | question | change | pre-registered gate | baseline | command | seed
+     | result | verdict | artifact | next
+```
+
+Rules:
+
+- one question, one change, one gate per row;
+- baseline and negative control on the same seeds/resolution/budget;
+- at least five seeds for stochastic steps; median/IQR, never the best seed;
+- report effect size and cost, not only a win;
+- no scalar total; the P0–P4 vector is the result;
+- promote only when the gate and its control separate; otherwise revert.
+
+## Entries
+
+| date | question | change | gate | baseline | command | seed | result | verdict | artifact | next |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2026-11-22 | Is the workspace green before migration? | C0 checkpoint | `cargo fmt --check`; 21 generator tests | previous commit | `cargo fmt --check`; `cargo test -p rheo-generator --lib` | n/a | fmt clean; 21/21 pass | promote | `a1e5f58`, tag `pre-migration-2026-11-22` | M0 |
+| 2026-11-22 | Can the legacy container be extracted safely? | M0 audit | legacy bundle reads; manifest/section hashes; licenses permissive | replay container | Python header/manifest parser on two `.rheob` fixtures | n/a | header/manifest/section hashes valid; zstd recompression differs | gate corrected to decoded sections + manifest | `migration.md` §M0; `/mnt/storage/opencode/migration_fixtures` | M1 |
+| 2026-11-22 | Does the new bundle seed build a scene without a replay record? | bundle redesign | scene builds from seed alone; no frames/textures | legacy replay bundle | pending M1 | pending | pending | pending | `migration.md` §5 | M1 |
+
+## P0–P4 dashboard
+
+| gate | latest | control | verdict |
+| --- | --- | --- | --- |
+| P0 evidence fidelity | pending S0 | fixed-family / pilot / flat plane | pending |
+| P1 relational visual coherence | pending S1–S3 | replay / textured plane | pending |
+| P2 playable coherence | pending S4 | rail / static demo | pending |
+| P3 dynamics/agency | pending S4 | animated prop | pending |
+| P4 generalization/cost | pending S5 | shuffled relations / wrong family | pending |
+
+See [`docs/brainstorming/2026-11-22-progress-without-frame-parity.md`](../brainstorming/2026-11-22-progress-without-frame-parity.md).

@@ -395,6 +395,16 @@ per frame, or author a second scene. Controls: WASD, mouse look, R reset, Esc.
 
 ## 9. Acceptance
 
+Progress is a vector, not a still: **P0** evidence fidelity (held-out NLL,
+coverage, relation F1), **P1** relational visual coherence (must-match
+relations, held-out cameras, free-roam no collapse), **P2** playable coherence
+(free body traverses, contacts, passes an aperture, returns), **P3** dynamics
+and agency (intervention separates animating asset from agent), **P4**
+generalization and cost. Every gate has a negative control; frame parity is an
+observed-window diagnostic, not the product. The bot task is the product. See
+[`tasks.md`](../tasks.md) and
+[`docs/brainstorming/2026-11-22-progress-without-frame-parity.md`](./brainstorming/2026-11-22-progress-without-frame-parity.md).
+
 Scientific acceptance (current program):
 
 - The automatic evidence pipeline reproduces the film-run SfM/scale and

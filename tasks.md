@@ -36,6 +36,55 @@ was synthetic. No more hand-fit constants.
   **0.00**.
 - `CORPUS-1`: 2 pass, 5 `Unknown` (single-view/packed evidence gaps). Parked.
 
+## Progress contract (P0–P4)
+
+Frame parity is a diagnostic for the observed window, not the product. Progress
+is a vector. Full note:
+[`docs/brainstorming/2026-11-22-progress-without-frame-parity.md`](docs/brainstorming/2026-11-22-progress-without-frame-parity.md).
+
+- **P0 Evidence fidelity** — held-out predictive NLL, coverage 68/95%, ECE,
+  AUSE, relation F1; controls: fixed-family, pilot, flat plane.
+- **P1 Relational visual coherence** — must-match relations, held-out cameras,
+  free-roam no void/float/penetration; control: replay/textured plane.
+- **P2 Playable coherence** — free body traverses, contacts, passes an
+  aperture, reaches a second region, returns; control: rail/static demo.
+- **P3 Dynamics/agency** — movers as modes on one support; intervention
+  separates animating asset from agent; control: animated prop.
+- **P4 Generalization/cost** — second family, ablations, runtime/bundle size;
+  control: shuffled relations/wrong family.
+
+A phase is done when the gate and the negative control **separate**. No scalar
+total score. No new family until P1 and P2 pass.
+
+**Crosswalk:** S0 produces the P0 baseline and controls; S1–S3 feed P0/P1; S4
+produces P2/P3; S5 produces P4.
+
+## Progress ledger
+
+Every change records, **before** the run:
+
+```text
+date | question | change | pre-registered gate | baseline | command | seed
+     | result | verdict | artifact | next
+```
+
+A task without a falsifier is not a task. No moving the gate after seeing the
+result. Rejected hypotheses stay in the ledger. The live ledger is
+[`docs/ledgers/progress.md`](docs/ledgers/progress.md).
+
+## Coherence reel
+
+Human-review material, never the gate:
+
+```text
+source | generated from held-out camera | relation overlay
+free-roam 10 s | action/counterfactual sequence | failure montage
+```
+
+The reviewer scores coherence (support, traversal, occlusion, action response),
+not similarity. Blinded A/B against the replay/plane baseline catches metric
+blind spots.
+
 ## Migration ladder (M0–M5)
 
 Source snapshot: `implicatemodel` `b2a8a652`. Proposal:
@@ -100,11 +149,15 @@ every frame is `rheo-dzog-render` output; no migrated crate imports
 - Annotation protocol and license: who labelled, what relation, confidence,
   and how ambiguity is marked `Unknown`.
 - One-command harness: predictive NLL, geometry error, relation F1, calibration,
-  runtime, and deterministic seeds.
+  runtime, deterministic seeds, and median/IQR over at least five seeds.
 - Baseline: the frozen ECRS pilot, fixed-family least squares, and the
   flat-plane 2D baseline.
 - Provenance audit: observed pixels/points never become inferred surfaces;
   inference and hypotheses are labelled; one provenance channel.
+- Negative controls: fixed-family, frozen pilot, flat plane, replay.
+- Progress-ledger schema, first pre-registered entries, and the
+  five-seed/no-cherry-pick rule.
+- Coherence-reel protocol and the first bot-task definition.
 - A deliberately wrong family must lose.
 
 **Gate:** one command produces the baseline report; the benchmark separates a
@@ -179,6 +232,8 @@ or priors are wrong; stop and fix them.
 
 - Laplace/MCMC/nested sampling; posterior predictive NLL and coverage.
 - Active keyframe selection by expected information gain.
+- P1: held-out cameras, relation-mask/edge agreement, free-roam path with no
+  void/float/penetration; replay/plane control must fail.
 - Form-not-magnitude audit: relative/scale-invariant thresholds; no display
   gain as a scene parameter; NLL/coverage/AUSE/ECE.
 - Posterior predictive checks and ablations: no uncertainty, fixed family,
@@ -196,7 +251,11 @@ structure is not paying rent. Simplify.
   not exact per-frame actor records or masks.
 - Memory on one support: movers are modes on the same Field–Region Complex,
   driven by one clock; no per-object timers or per-object worlds.
-- Intervention/controllability tests: animating level asset vs agent.
+- P2: free body task — traverse, contact, pass an aperture, reach a second
+  region, return. Tasks defined by relations, not frames; rail/static control
+  must fail.
+- P3: intervention/controllability tests — animating level asset vs agent;
+  animated-prop control must fail.
 - Free-roam camera and free-action probes on synthetic videos and film-run:
   move, look, interact, and compare the counterfactual relation outcome.
 - A single policy drives the reconstructed scene; no per-game action script.
@@ -212,6 +271,8 @@ representation is wrong.
 Corpus of videos and permitted 2D frames; one relation grammar, one lift, no
 per-game branches. The corpus is a test set, not a source of constants.
 
+- P4: second family, ablations (no uncertainty/fixed family/no GA/no dense),
+  runtime and bundle size; shuffled-relation/wrong-family control must lose.
 - Bot/free-roam coherence: one policy drives the reconstruction and is scored
   against observed relations, not exact frames.
 - 2D and 3D share the grammar/lift; no second runtime.
@@ -255,6 +316,8 @@ infrastructure; it does not replace the inference.
 - `sources/film-run.mp4` is the one real video evidence source. The real 2D game frame
   is deferred; the user cannot provide it. The synthetic lift is a capability
   test, not a corpus result.
+- Frame parity is an observed-window diagnostic, not the product gate. A still
+  is one projection; a coherence reel is several; a bot task is the world.
 - The corpus `Unknown`s are parked evidence gaps, not unfinished code paths.
   They do not gate S0–S4.
 - Migration keeps the bundle container/metrics/ingest/player infrastructure but

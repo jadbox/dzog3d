@@ -1067,7 +1067,11 @@ The one-support, one-clock, provenance and light audits are tracked in
 `tasks.md` S1–S5. The bundle is a compact **procedural seed** — evidence,
 relations, family posterior, fidelity constraints — not a replay record. It
 must build a closely-inspired level without frames, level/scenario records or
-textures; dense evidence is external and content-addressed.
+textures; dense evidence is external and content-addressed. Progress is the
+**P0–P4 vector** in `tasks.md`: evidence fidelity, relational visual coherence,
+playable coherence, dynamics/agency, generalization/cost. Every gate has a
+negative control; frame parity is an observed-window diagnostic, not the
+product. The bot task is the product.
 
 **Falsifiers.** If Clifford algebra does not improve conditioning/accuracy at
 equal compute, keep it only where it simplifies the code. If the automatic
