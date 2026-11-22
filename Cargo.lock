@@ -5624,6 +5624,7 @@ dependencies = [
 name = "rheo-cli"
 version = "0.2.0"
 dependencies = [
+ "image",
  "rheo-bundle",
  "rheo-evidence",
  "rheo-geometry",

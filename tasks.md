@@ -279,23 +279,22 @@ Doom-like**, not a pixel/sprite clone.
   frames**, 8.65 m, 3 interactions, HP 3/3, enemy 0/3, AV1/AAC
   `out/313_rheoplay_mission.mp4`. Locked-door key test; no Doom-specific
   branch, texture or sprite.
-- **P4.6 Doom-derived scene — done.** Dense Doom relations (`relations_dense`)
-  packed as an `ecs/procedural/1` seed with an explicit inspired scene:
-  20×20 m room, gray-green walls, red door frame, partition with a 2.2 m gap,
-  crates, green trim. Panel collision (`resolve_panels`) makes the partition a
-  real barrier, not a painted background. First-person mission completes:
-  480 frames, 8.65 m, 3 interactions, HP 3/3, enemy 0/3
-  `out/314_rheoplay_doom_mission.mp4`. No texture or sprite. The visual
-  pass adds 58 panels including wall ribs, stacked crates, square pillars,
-  three coloured lights, and a first-person viewmodel (the same weapon
-  relation, closer to the eye).
-- **P4.7 Visual/relation acceptance — data-limited.** The scene is
-  relationally Doom-like (partition/door/crates/palette) but not a Doom map
-  reconstruction; no Doom relation ground truth exists for F1. The rendered
-  still/comparison is `out/testing/doom_scene/frame_0000.png`; the mission
-  frames are `out/testing/doom_mission_clip/`. Keep fidelity `inspired`; do
-  not claim exact geometry. The pass now includes wall ribs, red door frame,
-  green trim, crates, pillars and a first-person viewmodel.
+- **P4.6 Doom-derived two-room/corridor — done.** Dense Doom relations
+  (`relations_dense`) packed as an `ecrs/procedural/1` seed with an explicit
+  inspired scene: near room, 20×20 m shell, partition/door at z−1, corridor
+  z−1→−5, far room to the red door, wall ribs, crates, pillars, three coloured
+  lights. Panel collision (`resolve_panels`) makes the partitions real
+  barriers. First-person mission completes: **720 frames, 20.32 m, 3
+  interactions, HP 3/3, enemy 0/3** `out/315_rheoplay_doom_corridor.mp4`.
+  No texture or sprite. The visual pass includes a first-person viewmodel
+  (the same weapon relation, closer to the eye).
+- **P4.7 Visual/relation acceptance — data-limited.** A held-out SfM camera
+  (`00059`) was replayed from the same pose against the inspired scene:
+  **SSIM 0.203, edge IoU 0.146, RGB MAE 63.6** on 480×202. The render is dark
+  green/brown and the source is a gray curved room; no texture/sprite is used
+  and no Doom relation ground truth exists, so the metric is a diagnostic, not
+  a pass. Keep fidelity `inspired`; do not claim exact geometry. The two-room
+  mission remains the visual evidence (`out/315_rheoplay_doom_corridor.mp4`).
 - **P4.5 Generalization — done; relation F1 data-limited.** Doom is a second family
   (60/60 sparse, 60/60 dense). Dense ablation flips the bounded aperture from
   **0 (sparse) to 1 (2.00 m)**, so dense evidence is doing real work. Cost:

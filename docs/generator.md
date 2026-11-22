@@ -298,7 +298,7 @@ The next Doom gate is a generic room→door→key→enemy level on the one suppo
 with no Doom branch, texture or sprite. The source is a second family, not a
 new renderer. That mission now completes in the generic room (420 frames, 8.65 m, HP 3/3,
 enemy 0/3, `out/313_rheoplay_mission.mp4`) and in a Doom-derived inspired
-scene (480 frames, `out/314_rheoplay_doom_mission.mp4`). The latter packs
+two-room/corridor scene (720 frames, 20.32 m, `out/315_rheoplay_doom_corridor.mp4`). The latter packs
 dense Doom relations into an `ecrs/procedural/1` seed with a 20×20 m room,
 red door frame, partition/gap and crates; panel collision makes the partition
 a real barrier. A visual pass adds 58 panels (wall ribs, crates, pillars),

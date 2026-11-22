@@ -735,6 +735,15 @@ pub enum ActionKind {
     Exit,
 }
 
+/// Positions for the generic key → door → enemy → exit mission.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MissionLayout {
+    pub key: [f32; 3],
+    pub door: [f32; 3],
+    pub enemy: [f32; 3],
+    pub exit: [f32; 3],
+}
+
 /// One interactable object: proximity plus an explicit action changes state.
 #[derive(Clone, Debug)]
 pub struct Interactable {
@@ -789,28 +798,41 @@ impl Interactable {
         ]
     }
 
-    /// Generic mission layout: key → locked door → enemy → exit.
-    pub fn spawn_mission(scene: &RoomScene) -> Vec<Self> {
+    /// Generic mission layout scaled to the room: near key, centre door,
+    /// far enemy and exit. One relation set, no per-level branch.
+    pub fn mission_layout(scene: &RoomScene) -> MissionLayout {
         let cx = 0.5 * (scene.room_min[0] + scene.room_max[0]);
         let cz = 0.5 * (scene.room_min[2] + scene.room_max[2]);
         let floor = scene.room_min[1];
+        let width = scene.room_max[0] - scene.room_min[0];
+        let depth = scene.room_max[2] - scene.room_min[2];
+        MissionLayout {
+            key: [cx - 0.25 * width, floor, cz + 0.15 * depth],
+            door: [cx, floor, cz - 0.05 * depth],
+            enemy: [cx + 0.12 * width, floor, cz - 0.30 * depth],
+            exit: [cx, floor, cz - 0.44 * depth],
+        }
+    }
+
+    pub fn spawn_mission(scene: &RoomScene) -> Vec<Self> {
+        let layout = Self::mission_layout(scene);
         vec![
             Self {
-                position: [cx - 2.5, floor, cz + 1.5],
+                position: layout.key,
                 radius: 1.3,
                 action: ActionKind::Pickup,
                 state: 0,
                 span: 0.0,
             },
             Self {
-                position: [cx, floor, cz - 1.0],
+                position: layout.door,
                 radius: 1.5,
                 action: ActionKind::Door,
                 state: 2,
-                span: 5.0,
+                span: 2.2,
             },
             Self {
-                position: [cx, floor, cz - 4.0],
+                position: layout.exit,
                 radius: 1.0,
                 action: ActionKind::Exit,
                 state: 0,
@@ -1521,11 +1543,7 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
         .then(|| SessionBot::new(interactables.as_ref().map_or(0, Vec::len)));
     let mut combat = if options.mission {
         let mut combat = Combat::projectile(authored);
-        combat.enemy_position = [
-            0.5 * (authored.room_min[0] + authored.room_max[0]) + 1.2,
-            authored.room_min[1],
-            0.5 * (authored.room_min[2] + authored.room_max[2]) - 3.0,
-        ];
+        combat.enemy_position = Interactable::mission_layout(authored).enemy;
         Some(combat)
     } else {
         (options.session && options.combat).then(|| {

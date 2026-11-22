@@ -506,10 +506,12 @@ versions.
   open; active-view gain 0.013; mover [20, −18] px at 3.58× residual. P4.1
   audit and S2 aperture pass; containment/S3 remain data-limited. A generic
   key→door→enemy→exit mission completes (`out/313_rheoplay_mission.mp4`);
-  dense vs sparse flips the aperture 0→2.00 m. A Doom-derived inspired scene
-  with a partition and panel collision completes the mission at 480 frames
-  (`out/314_rheoplay_doom_mission.mp4`), with 58 panels, ribs, crates, pillars
-  and a first-person viewmodel. Doom relation/visual F1 is data-limited.
+  dense vs sparse flips the aperture 0→2.00 m. A Doom-derived inspired two-room/corridor
+  scene with a partition and panel collision completes the mission at 720
+  frames / 20.32 m (`out/315_rheoplay_doom_corridor.mp4`). A held-out SfM
+  camera replay gives SSIM 0.203 / edge IoU 0.146 / RGB MAE 63.6; Doom
+  relation/visual F1 is data-limited (no texture, sprite or relation ground
+  truth).
 - S4 video tracker — occlusion-aware piecewise affine attempt; synthetic
   sequence passes; residual-order fix isolates the 20 px/frame patch at 593 px
   path vs 149 real / 157 pan. A Q2 gameplay run admits a real mover at

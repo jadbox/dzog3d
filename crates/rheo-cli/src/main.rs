@@ -68,6 +68,7 @@ fn evaluate(args: &[String]) -> Result<(), String> {
         [verb, rest @ ..] if verb == "cylinders" => evaluate_cylinders(rest),
         [verb, rest @ ..] if verb == "cylinder-control" => evaluate_cylinder_control(rest),
         [verb, rest @ ..] if verb == "relations" => evaluate_relations(rest),
+        [verb, rest @ ..] if verb == "image" => evaluate_image(rest),
         [verb, rest @ ..] if verb == "apertures" => evaluate_apertures(rest),
         [verb, rest @ ..] if verb == "regions" => evaluate_regions(rest),
         [verb, rest @ ..] if verb == "support-null" => evaluate_support_null(rest),
@@ -1653,6 +1654,53 @@ fn evaluate_apertures(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn evaluate_image(args: &[String]) -> Result<(), String> {
+    let mut source_path = None;
+    let mut render_path = None;
+    let mut rows = 0u32;
+    let mut index = 0;
+    while index < args.len() {
+        match (args[index].as_str(), args.get(index + 1).cloned()) {
+            ("--source", Some(value)) => source_path = Some(PathBuf::from(value)),
+            ("--render", Some(value)) => render_path = Some(PathBuf::from(value)),
+            ("--rows", Some(value)) => {
+                rows = value.parse().map_err(|_| "--rows must be an integer")?
+            }
+            (key, _) => return Err(format!("unknown image option {key}")),
+        }
+        index += 2;
+    }
+    let source_path = source_path.ok_or("evaluate image needs --source")?;
+    let render_path = render_path.ok_or("evaluate image needs --render")?;
+    let source = image::open(&source_path)
+        .map_err(|error| format!("{}: {error}", source_path.display()))?
+        .to_rgb8();
+    let mut render = image::open(&render_path)
+        .map_err(|error| format!("{}: {error}", render_path.display()))?
+        .to_rgb8();
+    if render.dimensions() != source.dimensions() {
+        render = image::imageops::resize(
+            &render,
+            source.width(),
+            source.height(),
+            image::imageops::FilterType::Triangle,
+        );
+    }
+    let rows = if rows == 0 { source.height() } else { rows };
+    let (mae, edge) = rheo_metrics::frame_parity(&render, &source, rows);
+    let (ssim, ssim_mae) = rheo_metrics::ssim_mae(&source, &render, rows);
+    println!(
+        "RGB MAE {:.2}, edge IoU {:.3}, SSIM {:.4}, SSIM MAE {:.2} over {}x{}",
+        mae,
+        edge,
+        ssim,
+        ssim_mae,
+        source.width().min(render.width()),
+        rows.min(source.height()).min(render.height())
+    );
+    Ok(())
+}
+
 fn evaluate_relations(args: &[String]) -> Result<(), String> {
     let mut path = None;
     let mut planes_path = None;
@@ -2792,7 +2840,7 @@ fn usage() {
          rheo evaluate stable-primitives --evidence <json> [--seeds 5] [--quorum 3] [--out <json>]\n  rheo evaluate mdl-planes --evidence <json> [--tolerance 0.05] [--max-planes 10] [--out <json>]\n  rheo evaluate mdl-cylinders --evidence <json> [--tolerance 0.04] [--max-cylinders 8] [--out <json>]\n  \
          rheo evaluate cylinders --evidence <json> [--tolerance 0.05] [--min-support 48] \\n       [--radius-min 0.05] [--radius-max 0.5] [--max-height 6] [--out <json>]\n  \
          rheo evaluate cylinder-control --evidence <json> [--shuffles 5] [--surface] [--band 0.1]\n  \
-         rheo evaluate relations --evidence <json> [--primitives <json>] [--residual-scale 0.03] [--out <json>]\n  \
+         rheo evaluate relations --evidence <json> [--primitives <json>] [--residual-scale 0.03] [--out <json>]\n           rheo evaluate image --source <png> --render <png> [--rows <n>]\n  \
          rheo evaluate apertures --evidence <json> --primitives <json> \\n       [--bin 0.25] [--min-points 3] [--min-aperture 1.0] [--out <json>]\n  \
          rheo evaluate regions --evidence <json> --primitives <json> \\n       [--voxel 0.25] [--support 0.08] [--margin 8] [--out <json>]\n  \
          rheo evaluate tracks --frames <dir> [--fps 10] [--flow] [--inject none|pan|patch] [--out <json>]\n  \

@@ -446,11 +446,7 @@ impl WindowState {
             bot: (options.session && options.bot && !options.mission).then(|| SessionBot::new(3)),
             combat: if options.mission {
                 let mut combat = Combat::projectile(authored);
-                combat.enemy_position = [
-                    0.5 * (authored.room_min[0] + authored.room_max[0]) + 1.2,
-                    authored.room_min[1],
-                    0.5 * (authored.room_min[2] + authored.room_max[2]) - 3.0,
-                ];
+                combat.enemy_position = Interactable::mission_layout(authored).enemy;
                 Some(combat)
             } else {
                 (options.session && options.combat).then(|| {
