@@ -1222,7 +1222,13 @@ generator as a **probabilistic inverse projection**:
   viewmodel; the mission completes in 480 frames, HP1/3
   (`out/320_rheoplay_doom_surface.mp4`). A 136-colour observed Doom palette
   with 4×4 Bayer dither produces `out/321_rheoplay_doom_style.mp4`; no bitmap
-  is sampled. Held-out replay gives SSIM 0.2163 / edge
+  is sampled. The HUD is composited after quantisation (hard 1-bit coverage,
+  1 px black shadow), so dither never touches text. Sector floors are thin
+  horizontal panels: the actor samples the highest panel under its footprint
+  and steps up to `STEP_HEIGHT` 0.35 m; panels within that rise are walkable,
+  not walls. Five 0.12 m stairs and a 0.62 m platform lift the actor from
+  Y −0.15 to 0.42 in a 520-frame mission (`out/322_rheoplay_doom_sectors.mp4`);
+  panel capacity is 128. Held-out replay gives SSIM 0.2163 / edge
   0.135 / RGB MAE 65.95; albedo fitting gives 0.165/0.191. The source camera
   looks away from the observed plane family and no texture/relation ground
   truth exists, so P4.7 is data-limited, accepted by the user on 2026-11-22. P4.6b is the

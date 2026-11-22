@@ -318,7 +318,11 @@ enemy is a procedural torso/head/horns/eyes/limbs body and the weapon is a
 barrel/receiver/sight viewmodel. Mission: 480 frames, HP1/3
 (`out/320_rheoplay_doom_surface.mp4`). A 136-colour observed Doom palette with
 4×4 Bayer dither gives the style clip `out/321_rheoplay_doom_style.mp4`
-(480 frames, 640×360, HP1/3); no bitmap is sampled. Dense evidence is load-bearing: the
+(480 frames, 640×360, HP1/3); no bitmap is sampled. The HUD is composited
+after quantisation with hard 1-bit glyphs and a 1 px black shadow, so text stays
+crisp. A 2.5D sector pass adds five 0.12 m stairs, a 0.62 m platform, hazard
+nosing and a lit exit door; the actor climbs Y −0.15 → 0.42 and finishes in
+520 frames (`out/322_rheoplay_doom_sectors.mp4`). Dense evidence is load-bearing: the
 bounded aperture is 0 on sparse and 2.00 m on dense. Held-out replay gives
 SSIM 0.2163 / edge 0.135 / RGB MAE 65.95 (albedo fit 0.165/0.191); the source
 camera looks away from the observed plane family and there is no texture,

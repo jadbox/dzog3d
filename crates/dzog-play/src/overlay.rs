@@ -36,8 +36,8 @@ impl Overlay {
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("rheo-play overlay sampler"),
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
+            mag_filter: wgpu::FilterMode::Nearest,
+            min_filter: wgpu::FilterMode::Nearest,
             ..Default::default()
         });
         let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -229,24 +229,19 @@ fn bytemuck_cast(vertices: &[[f32; 4]; 6]) -> &[u8] {
     }
 }
 
-/// Rasterize the menu text into a translucent panel.
+/// Rasterize the menu text with a soft black shadow and a transparent panel,
+/// so the scene remains visible behind the HUD.
 pub fn rasterize(lines: &[String]) -> Vec<u8> {
     let mut pixels = vec![0u8; (WIDTH * HEIGHT * 4) as usize];
-    for pixel in pixels.chunks_exact_mut(4) {
-        pixel[0] = 10;
-        pixel[1] = 12;
-        pixel[2] = 16;
-        pixel[3] = 170;
-    }
     let Ok(data) = std::fs::read("/usr/share/fonts/TTF/DejaVuSans.ttf") else {
         return pixels;
     };
     let Ok(font) = FontRef::try_from_slice(&data) else {
         return pixels;
     };
-    let scale = PxScale::from(18.0);
+    let scale = PxScale::from(15.5);
     let scaled = font.as_scaled(scale);
-    let mut y = 28.0f32;
+    let mut y = 24.0f32;
     for line in lines {
         let mut x = 12.0f32;
         for character in line.chars() {
@@ -254,26 +249,60 @@ pub fn rasterize(lines: &[String]) -> Vec<u8> {
             let glyph = id.with_scale_and_position(scale, point(x, y));
             if let Some(outline) = font.outline_glyph(glyph) {
                 let bounds = outline.px_bounds();
-                outline.draw(|gx, gy, coverage| {
-                    let px = bounds.min.x as i32 + gx as i32;
-                    let py = bounds.min.y as i32 + gy as i32;
-                    if px < 0 || py < 0 || px >= WIDTH as i32 || py >= HEIGHT as i32 {
-                        return;
-                    }
-                    let index = ((py as u32 * WIDTH + px as u32) * 4) as usize;
-                    let alpha = coverage.clamp(0.0, 1.0);
-                    for channel in 0..3 {
-                        let base = pixels[index + channel] as f32;
-                        pixels[index + channel] = (235.0 * alpha + base * (1.0 - alpha)) as u8;
-                    }
-                    pixels[index + 3] = (170.0 + 85.0 * alpha) as u8;
-                });
+                // Hard 1-bit coverage and a one-pixel black shadow keep the
+                // HUD crisp at native size instead of a soft grey halo.
+                for (dx, dy, value) in [(1i32, 1i32, 0u8), (0, 0, 238)] {
+                    outline.draw(|gx, gy, coverage| {
+                        if coverage < 0.5 {
+                            return;
+                        }
+                        let px = bounds.min.x as i32 + gx as i32 + dx;
+                        let py = bounds.min.y as i32 + gy as i32 + dy;
+                        if px < 0 || py < 0 || px >= WIDTH as i32 || py >= HEIGHT as i32 {
+                            return;
+                        }
+                        let index = ((py as u32 * WIDTH + px as u32) * 4) as usize;
+                        pixels[index] = value;
+                        pixels[index + 1] = value;
+                        pixels[index + 2] = value;
+                        pixels[index + 3] = 255;
+                    });
+                }
             }
             x += scaled.h_advance(id);
         }
-        y += 24.0;
+        y += 20.0;
     }
     pixels
+}
+
+/// Alpha-composite the rasterized HUD over a finished frame. Used after
+/// palette quantisation so dithering never touches text.
+pub fn composite(frame: &mut [u8], width: u32, height: u32, hud: &[u8], x0: u32, y0: u32) {
+    for y in 0..HEIGHT {
+        let fy = y0 + y;
+        if fy >= height {
+            break;
+        }
+        for x in 0..WIDTH {
+            let fx = x0 + x;
+            if fx >= width {
+                break;
+            }
+            let src = ((y * WIDTH + x) * 4) as usize;
+            let alpha = hud[src + 3] as u32;
+            if alpha == 0 {
+                continue;
+            }
+            let dst = ((fy * width + fx) * 4) as usize;
+            for channel in 0..3 {
+                let under = frame[dst + channel] as u32;
+                let over = hud[src + channel] as u32;
+                frame[dst + channel] = ((over * alpha + under * (255 - alpha)) / 255) as u8;
+            }
+            frame[dst + 3] = 255;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -291,5 +320,24 @@ mod tests {
             .filter(|pixel| pixel[0] > 200 && pixel[1] > 200)
             .count();
         assert!(bright > 100, "{bright}");
+        let transparent = image.chunks_exact(4).filter(|pixel| pixel[3] == 0).count();
+        assert!(transparent > 100_000, "{transparent}");
+        let mut frame = vec![120u8; 620 * 300 * 4];
+        composite(&mut frame, 620, 300, &image, 0, 0);
+        let dark = frame
+            .chunks_exact(4)
+            .filter(|pixel| pixel[0] == 0 && pixel[1] == 0 && pixel[2] == 0)
+            .count();
+        let white = frame
+            .chunks_exact(4)
+            .filter(|pixel| pixel[0] > 200 && pixel[1] > 200)
+            .count();
+        assert!(dark > 50, "{dark}");
+        assert!(white > 50, "{white}");
+        let untouched = frame
+            .chunks_exact(4)
+            .filter(|pixel| pixel[0] == 120)
+            .count();
+        assert!(untouched > 100_000, "{untouched}");
     }
 }

@@ -35,7 +35,7 @@ pub const GI_CASCADE_SHADER: &str = include_str!("gi_cascade.wgsl");
 // capacity, not a scene cap.
 pub const MAX_LIGHTS: usize = 256;
 pub const MAX_PORTALS: usize = 8;
-pub const MAX_PANELS: usize = 64;
+pub const MAX_PANELS: usize = 128;
 pub const MAX_CAPSULES: usize = 256;
 pub const MAX_SPHERES: usize = 32;
 pub const MAX_FIELD_CHARTS: usize = 16;

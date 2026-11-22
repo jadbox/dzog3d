@@ -38,7 +38,7 @@ S5  point 5/8/12                             PASS (7.98% / 2.54%);
 M4  player shell and feature set              complete
 M5  failed-stack retirement                   complete; umbrella archived
 P4  Doom second family                        complete; data limits accepted
-    P4.0/P4.1/P4.4/P4.6/P4.6b/P4.6c/P4.6d/P4.6e/P4.6f PASS; P4.2 aperture PASS,
+    P4.0/P4.1/P4.4/P4.6/P4.6b/P4.6c/P4.6d/P4.6e/P4.6f/P4.6g PASS; P4.2 aperture PASS,
     containment/S3 data-limited; P4.3 mover PASS,
     agency data-limited; P4.5 dense ablation PASS,
     relation F1 data-limited; P4.7 visual F1 data-limited
@@ -318,9 +318,21 @@ Doom-like**, not a pixel/sprite clone.
 - **P4.6f Palette/dither presentation — done.** `--palette` loads an observed
   136-colour Doom palette (128 median-cut colours plus red/green/hazard accent
   anchors) and quantises the rendered frame with a 4×4 Bayer dither. No bitmap
-  is sampled; HUD is quantised with the scene. Clip: 480 frames, 640×360,
+  is sampled. The HUD is composited after quantisation with hard 1-bit glyph
+  coverage and a one-pixel black shadow, so dither never touches text. Clip: 480 frames, 640×360,
   HP 1/3, enemy 0/3, `out/321_rheoplay_doom_style.mp4`; luma 38.96–109.45,
   no dark frames, max delta 13.61. Quantisation unit-tested.
+- **P4.6g 2.5D sector geometry — done.** Floors are thin horizontal panels;
+  the actor reads the highest one under its footprint and steps up to
+  `STEP_HEIGHT` (0.35 m). Panels whose top is within step height no longer
+  block collision. The wall-frame corridor gains five 0.12 m stairs, a 0.62 m
+  platform, hazard nosing, side skirts and a lit exit door. Panel capacity is
+  now 128 (was 64), so the scene carries 83 panels and 5 lights. The bot
+  climbs from Y −0.15 to Y 0.42 and completes the mission: **520 frames,
+  22.25 m, HP 1/3, enemy 0/3** `out/322_rheoplay_doom_sectors.mp4`.
+  Luma 69.49–151.99 (mean 104.78), no dark frames, max delta 19.51; the
+  source is 57.35–111.52, so the new sector is somewhat brighter than source.
+  Unit tests cover step height and low-panel collision.
 - **P4.7 Visual/relation acceptance — data-limited.** A held-out SfM camera
   (`00059`) replayed against the wall-aligned completion gives **SSIM 0.2163,
   edge IoU 0.135, RGB MAE 65.95** on 480×202, versus 0.203/0.146/63.6 for the

@@ -727,6 +727,7 @@ impl SessionActor {
         self.speed = (control.forward.hypot(control.strafe) * 2.0).min(2.0);
         let delta = control_delta(self.yaw, control, 2.0, dt);
         let before = self.position;
+        let current_floor = self.position[1];
         swept_move(
             &mut self.position,
             delta,
@@ -737,10 +738,15 @@ impl SessionActor {
         resolve_panels(
             &mut self.position,
             self.radius + 0.05,
-            scene.room_min[1],
+            current_floor,
             &scene.panels,
         );
-        self.position[1] = scene.room_min[1];
+        self.position[1] = step_floor(
+            current_floor,
+            self.position[0],
+            self.position[2],
+            &scene.panels,
+        );
         self.distance += ((self.position[0] - before[0]).powi(2)
             + (self.position[2] - before[2]).powi(2))
         .sqrt();
@@ -759,7 +765,11 @@ pub(crate) fn resolve_panels(
     let body_low = floor + 0.2;
     let body_high = floor + 1.6;
     for panel in panels {
-        if panel.max[1] < body_low || panel.min[1] > body_high {
+        if is_floor_panel(panel)
+            || panel.max[1] <= floor + STEP_HEIGHT
+            || panel.max[1] < body_low
+            || panel.min[1] > body_high
+        {
             continue;
         }
         let min_x = panel.min[0] - radius;
@@ -804,6 +814,47 @@ fn panel_contains(
             && position[2] <= panel.max[2]
             && panel.max[1] > floor + 0.1
     })
+}
+
+/// Maximum rise the actor can step onto without a jump.
+const STEP_HEIGHT: f32 = 0.35;
+
+fn is_floor_panel(panel: &rheo_dzog_render::room::Panel) -> bool {
+    panel.max[1] - panel.min[1] <= 0.12
+}
+
+fn floor_at(base: f32, x: f32, z: f32, panels: &[rheo_dzog_render::room::Panel]) -> f32 {
+    panels
+        .iter()
+        .filter(|panel| {
+            is_floor_panel(panel)
+                && x >= panel.min[0]
+                && x <= panel.max[0]
+                && z >= panel.min[2]
+                && z <= panel.max[2]
+        })
+        .map(|panel| panel.max[1])
+        .fold(base, f32::max)
+}
+
+fn step_floor(current: f32, x: f32, z: f32, panels: &[rheo_dzog_render::room::Panel]) -> f32 {
+    panels
+        .iter()
+        .filter(|panel| {
+            is_floor_panel(panel)
+                && panel.max[1] <= current + STEP_HEIGHT
+                && x >= panel.min[0]
+                && x <= panel.max[0]
+                && z >= panel.min[2]
+                && z <= panel.max[2]
+        })
+        .map(|panel| panel.max[1])
+        .fold(current, f32::max)
+}
+
+/// Floor height under a world position, using thin horizontal platform panels.
+pub fn scene_floor_at(scene: &RoomScene, x: f32, z: f32) -> f32 {
+    floor_at(scene.room_min[1], x, z, &scene.panels)
 }
 
 /// Action attached to an interactable object.
@@ -887,11 +938,19 @@ impl Interactable {
         let floor = scene.room_min[1];
         let width = scene.room_max[0] - scene.room_min[0];
         let depth = scene.room_max[2] - scene.room_min[2];
+        let key = [cx - 0.25 * width, floor, cz + 0.15 * depth];
+        let door = [cx, floor, cz - 0.05 * depth];
+        let enemy = [cx + 0.12 * width, floor, cz - 0.30 * depth];
+        let exit = [cx, floor, cz - 0.44 * depth];
         MissionLayout {
-            key: [cx - 0.25 * width, floor, cz + 0.15 * depth],
-            door: [cx, floor, cz - 0.05 * depth],
-            enemy: [cx + 0.12 * width, floor, cz - 0.30 * depth],
-            exit: [cx, floor, cz - 0.44 * depth],
+            key: [key[0], scene_floor_at(scene, key[0], key[2]), key[2]],
+            door: [door[0], scene_floor_at(scene, door[0], door[2]), door[2]],
+            enemy: [
+                enemy[0],
+                scene_floor_at(scene, enemy[0], enemy[2]),
+                enemy[2],
+            ],
+            exit: [exit[0], scene_floor_at(scene, exit[0], exit[2]), exit[2]],
         }
     }
 
@@ -2018,8 +2077,8 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
             && let Some(actor) = actor.as_ref()
         {
             lines.push(format!(
-                "ACTOR {:.2},{:.2}  DIST {:.2} m",
-                actor.position[0], actor.position[2], actor.distance
+                "ACTOR {:.2},{:.2} Y {:.2}  DIST {:.2} m",
+                actor.position[0], actor.position[2], actor.position[1], actor.distance
             ));
             if let Some(interactables) = interactables.as_ref() {
                 let active = interactables
@@ -2043,8 +2102,8 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
                 ));
             }
         }
-        overlay.update(&queue, &lines, options.width, options.height);
-        {
+        if palette.is_none() {
+            overlay.update(&queue, &lines, options.width, options.height);
             let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("rheo-play overlay"),
             });
@@ -2118,6 +2177,8 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
         readback.unmap();
         if let Some(palette) = palette.as_ref() {
             quantize_rgba(&mut rgba, options.width, options.height, palette);
+            let hud = crate::overlay::rasterize(&lines);
+            crate::overlay::composite(&mut rgba, options.width, options.height, &hud, 8, 8);
         }
         if let Some(dir) = record_dir.as_ref() {
             let path = dir.join(format!("frame_{frame:04}.png"));
@@ -2322,6 +2383,40 @@ mod tests {
         assert!((scene.panels[0].material.emission - 2.0).abs() < 1.0e-6);
         assert_eq!(scene.lights.len(), 1);
         assert!(parse_scene(b"{}").is_err());
+    }
+}
+
+#[cfg(test)]
+mod sector_tests {
+    use super::*;
+    use rheo_dzog_render::room::{Panel, PanelKind};
+
+    fn floor_panel(a: [f32; 3], b: [f32; 3]) -> Panel {
+        Panel::new(a, b, PanelKind::Plain, [0.4; 3], [0.4; 3], 0.0)
+    }
+
+    #[test]
+    fn low_steps_do_not_block_and_walls_do() {
+        let step = floor_panel([-0.5, -0.2, -0.5], [0.5, 0.1, 0.5]);
+        let wall = floor_panel([1.0, -0.2, -0.5], [2.0, 2.0, 0.5]);
+        let panels = [step, wall];
+        let mut position = [0.0, -0.16, 0.0];
+        resolve_panels(&mut position, 0.3, -0.16, &panels);
+        assert!((position[0]).abs() < 1.0e-6 && (position[2]).abs() < 1.0e-6);
+        let mut blocked = [1.4, -0.16, 0.0];
+        resolve_panels(&mut blocked, 0.3, -0.16, &panels);
+        assert!((blocked[0] - 0.7).abs() < 1.0e-6, "{blocked:?}");
+    }
+
+    #[test]
+    fn step_floor_honours_the_step_height() {
+        let panels = [
+            floor_panel([-1.0, 0.0, -1.0], [1.0, 0.04, 1.0]),
+            floor_panel([-0.5, 0.58, -0.5], [0.5, 0.60, 0.5]),
+        ];
+        assert!((floor_at(0.0, 0.0, 0.0, &panels) - 0.6).abs() < 1.0e-6);
+        assert!((step_floor(0.0, 0.0, 0.0, &panels) - 0.04).abs() < 1.0e-6);
+        assert!((step_floor(0.4, 0.0, 0.0, &panels) - 0.6).abs() < 1.0e-6);
     }
 }
 

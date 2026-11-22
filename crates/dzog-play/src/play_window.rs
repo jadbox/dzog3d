@@ -749,8 +749,8 @@ impl WindowState {
         }
         if let Some(actor) = self.actor.as_ref() {
             lines.push(format!(
-                "ACTOR {:.2},{:.2}  DIST {:.2} m",
-                actor.position[0], actor.position[2], actor.distance
+                "ACTOR {:.2},{:.2} Y {:.2}  DIST {:.2} m",
+                actor.position[0], actor.position[2], actor.position[1], actor.distance
             ));
             if !self.interactables.is_empty() {
                 let active = self
