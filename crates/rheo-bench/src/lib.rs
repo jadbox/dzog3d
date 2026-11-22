@@ -192,6 +192,7 @@ mod tests {
                     uv: [u, 50.0],
                 }],
                 reprojection_error: None,
+                normal: None,
                 provenance: Provenance::Observed,
             });
         }

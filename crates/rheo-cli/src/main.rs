@@ -48,6 +48,7 @@ fn evaluate(args: &[String]) -> Result<(), String> {
         [verb, rest @ ..] if verb == "ba-covariance" => evaluate_ba_covariance(rest),
         [verb, rest @ ..] if verb == "primitives" => evaluate_primitives(rest),
         [verb, rest @ ..] if verb == "relations" => evaluate_relations(rest),
+        [verb, rest @ ..] if verb == "relation-control" => evaluate_relation_control(rest),
         _ => {
             Err("usage: rheo evaluate reprojection --evidence <json> [--split fit|holdout]".into())
         }
@@ -91,14 +92,88 @@ fn evaluate_reprojection(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-fn evaluate_relations(args: &[String]) -> Result<(), String> {
+fn evaluate_relation_control(args: &[String]) -> Result<(), String> {
     let mut path = None;
-    let mut out = None;
+    let mut tolerance = 0.05f32;
+    let mut residual_scale = 0.03f32;
+    let mut shuffles = 5usize;
+    let mut max_planes = 8usize;
     let mut index = 0;
     while index < args.len() {
         match (args[index].as_str(), args.get(index + 1).cloned()) {
             ("--evidence", Some(value)) => path = Some(PathBuf::from(value)),
+            ("--tolerance", Some(value)) => {
+                tolerance = value.parse().map_err(|_| "--tolerance must be a number")?
+            }
+            ("--residual-scale", Some(value)) => {
+                residual_scale = value
+                    .parse()
+                    .map_err(|_| "--residual-scale must be a number")?
+            }
+            ("--shuffles", Some(value)) => {
+                shuffles = value.parse().map_err(|_| "--shuffles must be an integer")?
+            }
+            ("--max-planes", Some(value)) => {
+                max_planes = value
+                    .parse()
+                    .map_err(|_| "--max-planes must be an integer")?
+            }
+            (key, _) => return Err(format!("unknown relation-control option {key}")),
+        }
+        index += 2;
+    }
+    let path = path.ok_or("evaluate relation-control needs --evidence")?;
+    let text =
+        std::fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let evidence = rheo_evidence::Evidence::from_json(&text)?;
+    let control = rheo_relations::support_control(
+        &evidence,
+        rheo_geometry::primitives::PlaneOptions {
+            max_planes,
+            tolerance_m: tolerance,
+            ..Default::default()
+        },
+        rheo_relations::RelationOptions {
+            residual_scale_m: residual_scale,
+            ..Default::default()
+        },
+        shuffles,
+    );
+    println!(
+        "true ground support {}; shuffled {:?}; max {}; ratio {:.2}",
+        control.true_ground_support,
+        control.shuffled_ground_supports,
+        control.max_shuffled,
+        control.ratio
+    );
+    match control.degenerate_axis {
+        Some(axis) => println!("control invalid: axis {axis} has degenerate extent"),
+        None if control.ratio >= 4.0 => println!("PASS: ratio >= 4"),
+        None => println!("FAIL: ratio < 4"),
+    }
+    Ok(())
+}
+
+fn evaluate_relations(args: &[String]) -> Result<(), String> {
+    let mut path = None;
+    let mut planes_path = None;
+    let mut out = None;
+    let mut tolerance = 0.05f32;
+    let mut residual_scale = 0.03f32;
+    let mut index = 0;
+    while index < args.len() {
+        match (args[index].as_str(), args.get(index + 1).cloned()) {
+            ("--evidence", Some(value)) => path = Some(PathBuf::from(value)),
+            ("--primitives", Some(value)) => planes_path = Some(PathBuf::from(value)),
             ("--out", Some(value)) => out = Some(PathBuf::from(value)),
+            ("--tolerance", Some(value)) => {
+                tolerance = value.parse().map_err(|_| "--tolerance must be a number")?
+            }
+            ("--residual-scale", Some(value)) => {
+                residual_scale = value
+                    .parse()
+                    .map_err(|_| "--residual-scale must be a number")?
+            }
             (key, _) => return Err(format!("unknown relations option {key}")),
         }
         index += 2;
@@ -107,11 +182,31 @@ fn evaluate_relations(args: &[String]) -> Result<(), String> {
     let text =
         std::fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
     let evidence = rheo_evidence::Evidence::from_json(&text)?;
-    let planes = rheo_geometry::primitives::fit_planes(
+    // Relations must describe the same fits the caller inspected. Refitting
+    // with hidden defaults silently changes the tolerance and plane count.
+    let planes = match planes_path {
+        Some(planes_path) => {
+            let text = std::fs::read_to_string(&planes_path)
+                .map_err(|error| format!("{}: {error}", planes_path.display()))?;
+            serde_json::from_str::<Vec<rheo_evidence::Primitive>>(&text)
+                .map_err(|error| format!("{}: {error}", planes_path.display()))?
+        }
+        None => rheo_geometry::primitives::fit_planes(
+            &evidence,
+            rheo_geometry::primitives::PlaneOptions {
+                tolerance_m: tolerance,
+                ..Default::default()
+            },
+        ),
+    };
+    let graph = rheo_relations::build_with(
         &evidence,
-        rheo_geometry::primitives::PlaneOptions::default(),
+        &planes,
+        rheo_relations::RelationOptions {
+            residual_scale_m: residual_scale,
+            ..Default::default()
+        },
     );
-    let graph = rheo_relations::build(&evidence, &planes);
     println!(
         "gravity [{:.3}, {:.3}, {:.3}], ground {:?}, {} planes, {} relations",
         graph.gravity[0],
@@ -121,6 +216,12 @@ fn evaluate_relations(args: &[String]) -> Result<(), String> {
         graph.nodes.len(),
         graph.relations.len()
     );
+    for node in &graph.nodes {
+        println!(
+            "  plane {} {:?} support {} residual {:.3} camera_side {:+.3} conf {:.2}",
+            node.id, node.class, node.support, node.residual, node.camera_side, node.confidence
+        );
+    }
     for relation in &graph.relations {
         println!(
             "  {:?} {}--{} value {:.3} conf {:.2}",
@@ -171,6 +272,12 @@ fn evaluate_primitives(args: &[String]) -> Result<(), String> {
             ..Default::default()
         },
     );
+    let fit_centers: Vec<[f32; 3]> = evidence
+        .cameras
+        .iter()
+        .filter(|camera| camera.split == rheo_evidence::Split::Fit)
+        .map(|camera| camera.center)
+        .collect();
     for plane in &planes {
         if let rheo_evidence::Primitive::Plane {
             normal,
@@ -180,8 +287,22 @@ fn evaluate_primitives(args: &[String]) -> Result<(), String> {
             ..
         } = plane
         {
+            let side = if fit_centers.is_empty() {
+                0.0
+            } else {
+                fit_centers
+                    .iter()
+                    .map(|center| {
+                        normal[0] * center[0]
+                            + normal[1] * center[1]
+                            + normal[2] * center[2]
+                            + offset
+                    })
+                    .sum::<f32>()
+                    / fit_centers.len() as f32
+            };
             println!(
-                "plane n [{:.3}, {:.3}, {:.3}] d {:.3}, support {support}, residual {residual:.4}",
+                "plane n [{:.3}, {:.3}, {:.3}] d {:.3}, support {support}, residual {residual:.4}, camera_side {side:+.3}",
                 normal[0], normal[1], normal[2], offset
             );
         }
@@ -289,8 +410,47 @@ fn ingest(args: &[String]) -> Result<(), String> {
         [verb, rest @ ..] if verb == "sfm" => ingest_sfm(rest),
         [verb, rest @ ..] if verb == "dense" => ingest_dense(rest),
         [verb, rest @ ..] if verb == "tsdf" => ingest_tsdf(rest),
+        [verb, rest @ ..] if verb == "tsdf-points" => ingest_tsdf_points(rest),
         _ => Err("usage: rheo ingest evidence --model <dir> --out <json> --scale <m/unit> --camera-height <m> --source <label>".into()),
     }
+}
+
+fn ingest_tsdf_points(args: &[String]) -> Result<(), String> {
+    let mut tsdf = None;
+    let mut evidence = None;
+    let mut out = None;
+    let mut max_points = 50_000usize;
+    let mut index = 0;
+    while index < args.len() {
+        match (args[index].as_str(), args.get(index + 1).cloned()) {
+            ("--tsdf", Some(value)) => tsdf = Some(PathBuf::from(value)),
+            ("--evidence", Some(value)) => evidence = Some(PathBuf::from(value)),
+            ("--out", Some(value)) => out = Some(PathBuf::from(value)),
+            ("--max-points", Some(value)) => {
+                max_points = value
+                    .parse()
+                    .map_err(|_| "--max-points must be an integer")?
+            }
+            (key, _) => return Err(format!("unknown tsdf-points option {key}")),
+        }
+        index += 2;
+    }
+    let tsdf = tsdf.ok_or("tsdf-points needs --tsdf")?;
+    let evidence = evidence.ok_or("tsdf-points needs --evidence")?;
+    let out = out.ok_or("tsdf-points needs --out")?;
+    let text = std::fs::read_to_string(&evidence)
+        .map_err(|error| format!("{}: {error}", evidence.display()))?;
+    let evidence = rheo_evidence::Evidence::from_json(&text)?;
+    let combined = rheo_ingest::tsdf::evidence_with_tsdf(&tsdf, &evidence, max_points)?;
+    std::fs::write(&out, combined.to_json()?)
+        .map_err(|error| format!("{}: {error}", out.display()))?;
+    println!(
+        "wrote {} ({} points, {} inferred TSDF)",
+        out.display(),
+        combined.points.len(),
+        combined.points.len() - evidence.points.len()
+    );
+    Ok(())
 }
 
 fn ingest_tsdf(args: &[String]) -> Result<(), String> {

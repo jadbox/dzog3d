@@ -255,6 +255,7 @@ mod tests {
                     uv: [100.0 * x / z + 50.0, 100.0 * y / z + 50.0],
                 }],
                 reprojection_error: None,
+                normal: None,
                 provenance: Provenance::Observed,
             });
         }

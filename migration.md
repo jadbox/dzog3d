@@ -456,16 +456,17 @@ versions.
 - Fit-only reconstruction + holdout registration — done (32 fit, 20/32
   registered, independent holdout 1.199 px median).
 - Dense MVS — done (32/32 maps, 960×540, GPU).
-- TSDF — done (64³, 176,169 observed voxels).
+- TSDF — done (384³, 2,784,352 observed voxels, 0.148 m voxel, normals).
 - Conditional pose covariance — done.
 - Full BA Schur covariance — done (9,257 points, 51,731 fit observations;
   gauge camera/point fixed).
 - S0 synthetic suite — 20 geometry scenes, 20/20 P0 controls; empirical
   coverage pending.
-- Structural planes — done (6, support 252–1,053, residual 0.019–0.030 m).
-- Plane relation graph — partial (6 planes, 11 relations, ground `None` on
-  sparse fit; dense TSDF evidence needed).
-- TSDF evidence/normals, lines/cylinders and full S2 relations — next.
+- Structural planes — done (6 sparse, 10 dense, support up to 5,405).
+- TSDF evidence/normals — done (75,931 samples at 384³, gradient normals).
+- Dense relation graph — ground `Some(0)` with 5.27× null control; single-fit
+  inventory unstable across resolutions.
+- Lines/cylinders, MDL model count and multi-seed stability — next.
 - Add BA Hessian/covariance and **evidence** output (poses, primitives,
   appearance, motion hypotheses).
 - **Gate:** `sources/film-run.mp4` 2–10 s reproduces the SfM registration;

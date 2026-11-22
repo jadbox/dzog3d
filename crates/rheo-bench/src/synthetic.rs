@@ -77,6 +77,7 @@ fn scene(index: usize) -> Synthetic {
                 covariance: None,
                 observations: Vec::new(),
                 reprojection_error: None,
+                normal: None,
                 provenance: Provenance::Observed,
             });
         }

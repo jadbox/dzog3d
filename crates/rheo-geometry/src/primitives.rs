@@ -4,6 +4,8 @@
 //! parameter covariance. Provenance is `Inferred`; observed points remain the
 //! evidence.
 
+use std::collections::BTreeMap;
+
 use rheo_evidence::{Evidence, Primitive, Provenance};
 
 /// Plane fitting options.
@@ -38,14 +40,14 @@ pub fn fit_planes(evidence: &Evidence, options: PlaneOptions) -> Vec<Primitive> 
         if available.len() < options.min_support {
             break;
         }
+        // Sample triplets from one spatial cell. Global uniform triplets are
+        // proportional to point count, so a dense floor can hide sparse walls.
+        let cells = Cells::build(&points, &used, (tolerance * 8.0).max(1.0e-3));
         let mut best: Option<([f32; 3], f32, Vec<usize>, f32)> = None;
         for _ in 0..options.iterations {
-            let a = available[(next(&mut seed) as usize) % available.len()];
-            let b = available[(next(&mut seed) as usize) % available.len()];
-            let c = available[(next(&mut seed) as usize) % available.len()];
-            if a == b || b == c || a == c {
+            let Some([a, b, c]) = cells.sample(&mut seed) else {
                 continue;
-            }
+            };
             let normal = cross(sub(points[b], points[a]), sub(points[c], points[a]));
             let length = dot(normal, normal).sqrt();
             if length < 1.0e-6 {
@@ -101,21 +103,68 @@ pub fn fit_planes(evidence: &Evidence, options: PlaneOptions) -> Vec<Primitive> 
             continue;
         }
         let covariance = plane_covariance(&points, &inliers, tolerance, residual);
-        if let Some(inliers) = Some(inliers) {
-            for index in &inliers {
-                used[*index] = true;
-            }
-            planes.push(Primitive::Plane {
-                normal,
-                offset,
-                support: inliers.len(),
-                residual,
-                covariance,
-                provenance: Provenance::Inferred,
-            });
+        for index in &inliers {
+            used[*index] = true;
         }
+        planes.push(Primitive::Plane {
+            normal,
+            offset,
+            support: inliers.len(),
+            residual,
+            covariance,
+            provenance: Provenance::Inferred,
+        });
     }
     planes
+}
+
+/// Occupied spatial cells over unused points.
+struct Cells {
+    keys: Vec<[i32; 3]>,
+    members: BTreeMap<[i32; 3], Vec<usize>>,
+}
+
+impl Cells {
+    fn build(points: &[[f32; 3]], used: &[bool], size: f32) -> Self {
+        let mut members: BTreeMap<[i32; 3], Vec<usize>> = BTreeMap::new();
+        for (index, point) in points.iter().enumerate() {
+            if used[index] {
+                continue;
+            }
+            let key = [
+                (point[0] / size).floor() as i32,
+                (point[1] / size).floor() as i32,
+                (point[2] / size).floor() as i32,
+            ];
+            members.entry(key).or_default().push(index);
+        }
+        let keys = members.keys().copied().collect();
+        Self { keys, members }
+    }
+
+    fn sample(&self, seed: &mut u64) -> Option<[usize; 3]> {
+        if self.keys.is_empty() {
+            return None;
+        }
+        for _ in 0..32 {
+            let key = self.keys[(next(seed) as usize) % self.keys.len()];
+            let members = &self.members[&key];
+            if members.len() < 3 {
+                continue;
+            }
+            let a = members[(next(seed) as usize) % members.len()];
+            let mut b = members[(next(seed) as usize) % members.len()];
+            while b == a {
+                b = members[(next(seed) as usize) % members.len()];
+            }
+            let mut c = members[(next(seed) as usize) % members.len()];
+            while c == a || c == b {
+                c = members[(next(seed) as usize) % members.len()];
+            }
+            return Some([a, b, c]);
+        }
+        None
+    }
 }
 
 fn plane_covariance(
@@ -245,6 +294,7 @@ mod tests {
                 covariance: None,
                 observations: Vec::new(),
                 reprojection_error: None,
+                normal: None,
                 provenance: Provenance::Observed,
             });
             evidence.points.push(EvidencePoint {
@@ -253,6 +303,7 @@ mod tests {
                 covariance: None,
                 observations: Vec::new(),
                 reprojection_error: None,
+                normal: None,
                 provenance: Provenance::Observed,
             });
         }

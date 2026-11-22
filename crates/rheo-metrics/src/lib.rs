@@ -619,6 +619,7 @@ mod tests {
                 uv: [50.0, 50.0],
             }],
             reprojection_error: None,
+            normal: None,
             provenance: Provenance::Observed,
         });
         let stats = reprojection_stats(&evidence, Split::Fit).unwrap();

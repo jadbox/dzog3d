@@ -161,6 +161,9 @@ pub struct EvidencePoint {
     /// COLMAP mean reprojection error, when available.
     #[serde(default)]
     pub reprojection_error: Option<f32>,
+    /// Unit surface normal, when inferred from a signed-distance gradient.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub normal: Option<[f32; 3]>,
     pub provenance: Provenance,
 }
 
@@ -452,6 +455,7 @@ mod tests {
                 uv: [480.0, 270.0],
             }],
             reprojection_error: Some(0.4),
+            normal: None,
             provenance: Provenance::Observed,
         });
         evidence.primitives.push(Primitive::Cylinder {

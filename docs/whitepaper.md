@@ -1038,13 +1038,20 @@ appearance score, and its 2D lift was synthetic. The next phase treats the
 generator as a **probabilistic inverse projection**:
 
 - **Evidence with covariance.** Camera poses, dense surfaces and fitted
-  planes/lines/posts carry support sets and uncertainty. PGA3/CGA3 and
-  Grassmann–Cayley algebra express incidence, motors and Euclidean relations;
-  sparse nonlinear least squares remains the numerical backbone.
+  planes/lines/posts carry support sets and uncertainty. Observed sparse
+  points stay distinct from inferred TSDF samples; each inferred sample carries
+  a gradient normal, and occluded voxels are not fused. The TSDF is a
+  measurement product, not a render surface. PGA3/CGA3 and Grassmann–Cayley
+  algebra express incidence, motors and Euclidean relations; sparse nonlinear
+  least squares remains the numerical backbone.
 - **Hypothesis space.** A probabilistic relation grammar of support, repetition,
   symmetry, aperture and containment, with an MDL prior. Families are compared
   by marginal or held-out predictive likelihood, not by a residual on the
-  fitting window.
+  fitting window. The current geometric graph classifies planes by gravity and
+  emits parallel/orthogonal/equal-spacing repetition; its confidence ranks
+  structure and is not a probability. Every support claim carries a
+  structureless null, and single-fit plane inventory is not stable across
+  resolutions — stability is measured, not assumed.
 - **Calibrated posterior.** Predictive NLL, coverage at 68/95%, ECE and AUSE are
   reported separately from reprojection error. A flat posterior is `Unknown`.
 - **Dynamics.** Static relations are structure; movers are a symplectic/phase-

@@ -117,6 +117,7 @@ pub fn evidence_from_model(
             covariance: None,
             observations: observations.remove(&point.id).unwrap_or_default(),
             reprojection_error: Some(point.error as f32),
+            normal: None,
             provenance: Provenance::Observed,
         });
     }
@@ -221,6 +222,7 @@ pub fn evidence_from_registration(
             covariance: None,
             observations: observations.remove(&point.id).unwrap_or_default(),
             reprojection_error: Some(point.error as f32),
+            normal: None,
             provenance: Provenance::Observed,
         });
     }

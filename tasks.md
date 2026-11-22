@@ -204,15 +204,20 @@ record.
   probabilistic surface (TSDF/GP/Laplace SDF) and normals, not sparse points
   alone.
   - dense MVS — done: 32/32 maps, 960×540, GPU 0, 3.2 min, 340 MB.
-  - TSDF — done: 64³, 176,169 observed voxels, 0.889 m voxel, 1.1 MB.
-  - TSDF evidence sampling / normals — next.
+  - TSDF — done: 384³, 2,784,352 observed voxels, 0.148 m voxel, 217 MB;
+    occluded voxels skipped; 64³/256³ runs retained for scale comparison.
+  - TSDF evidence sampling / normals — done: 75,931 inferred samples with
+    gradient normals at 384³; 85,188-point dense evidence record. Sparse-point
+    agreement: median |TSDF| 0.155 m (1.05 voxel), 80% within 0.30 m.
 - **Structural BA:** add line/plane/cylinder factors in metres/radians; robust
   losses; compare against points-only BA.
 - **Primitives:** sequential RANSAC / J-Linkage / MDL for planes, lines and
   posts; each with support set, residual, covariance and provenance. No colour
   bands.
-  - planes — done: 6 on fit evidence, canonical normals/NMS, support
-    252–1,053, residual 0.019–0.030 m.
+  - planes — done: 6 on sparse fit evidence (support 252–1,053, residual
+    0.019–0.030 m); 10 on dense TSDF evidence (support 1,772–5,405,
+    residual 0.114–0.121 m at 0.2 m tolerance). Local-cell RANSAC sampling
+    so dense floors do not hide sparse walls.
   - lines/cylinders + MDL model count — next.
 - **GA layer:** PGA3 primitives/motors/incidence, CGA3 spheres/circles/planes,
   Grassmann–Cayley invariants; conventional parameterization is the mandatory
@@ -375,17 +380,27 @@ infrastructure; it does not replace the inference.
   noise↔error 0.996 Pearson / 0.998 Spearman; BA covariance rows.
   Empirical coverage and rendered annotations remain.
 - **S2a (partial)** — generic plane relation graph: gravity from observer
-  poses, support/boundary/parallel/orthogonal/repetition, confidence and
-  provenance. Fit-only result: 6 planes, 11 relations, **ground `None`** (the
-  fitted horizontal planes are above the cameras). Dense TSDF evidence is
-  required before claiming support.
+  poses; `Horizontal`/`Vertical`/`Oblique` node classes; parallel, orthogonal
+  and equal-spacing repetition relations; confidence and provenance.
+  - Sparse fit: 6 planes, 11 relations, ground `None` (horizontal planes above
+    cameras) — recorded as `Unknown`.
+  - Dense TSDF fit: 10 planes, 26 relations, **ground `Some(0)`**; support
+    5,405. Null control (uniform points in the observed box): shuffled ground
+    supports `[893, 0, 1025, 0, 1021]`, ratio **5.27×**, PASS at the
+    pre-registered 4× threshold.
+  - **Instability, not hidden:** plane inventory and the vertical wall change
+    with TSDF resolution and sampling (384³: 10 horizontal; one 256³ run found
+    a 3,329-support vertical wall). Single-fit semantics are not yet stable;
+    multi-seed stability and model selection are S2 work.
 - **M2c (partial)** — fit-only 32/32; holdout registration 20/32; independent
   holdout median 1.199 px, mean 1.933, p90 4.574; `rheo-bench` shuffled-support
   control mean 1,094.8; dense MVS 32/32 depth maps at 960×540 on GPU; TSDF
-  64³ with 176,169 observed voxels (0.889 m voxel); conditional 6×6 pose
+  384³ with 2,784,352 observed voxels (0.148 m voxel); conditional 6×6 pose
   covariance; full BA Schur covariance (9,257 points, 51,731 observations);
-  structural planes (6, support 252–1,053, residual 0.019–0.030 m).
-  TSDF evidence/normals, lines/cylinders and S2 relations remain.
+  structural planes (6 sparse, 10 dense, support up to 5,405); TSDF evidence
+  with normals (75,931 samples at 384³); dense relation graph with ground
+  support and a 5.27× null control. Lines/cylinders, MDL model count and
+  multi-seed stability remain.
 - **M2b (partial)** — `rheo-ingest` COLMAP reader + evidence conversion
   (6 tests; 64 cameras, 19,854 points, 111,415 observations; chronological
   fit/holdout), sparse SfM orchestration, `rheo ingest {evidence,sfm}`,

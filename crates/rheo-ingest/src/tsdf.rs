@@ -59,7 +59,7 @@ pub fn run(options: &TsdfOptions) -> Result<TsdfStats, String> {
     if options.dense.as_os_str().is_empty() || options.out.as_os_str().is_empty() {
         return Err("tsdf: --dense and --out are required".into());
     }
-    let resolution = options.resolution.clamp(16, 128);
+    let resolution = options.resolution.clamp(16, 384);
     let model = ColmapModel::read(&options.dense.join("sparse"))?;
     let points = read_points(&options.dense.join("sparse"))?;
     if points.is_empty() {
@@ -158,7 +158,13 @@ pub fn run(options: &TsdfOptions) -> Result<TsdfStats, String> {
                     if !observed.is_finite() || observed <= 0.0 {
                         continue;
                     }
-                    let sdf = (observed - p[2]).clamp(-trunc, trunc) as f32;
+                    let delta_depth = observed - p[2];
+                    // Occluded voxels carry no surface information. Fusing
+                    // them smears the zero level set across the volume.
+                    if delta_depth < -trunc {
+                        continue;
+                    }
+                    let sdf = delta_depth.min(trunc) as f32;
                     let index = (z_index * resolution + y_index) * resolution + x_index;
                     tsdf[index] = (tsdf[index] * weights[index] + sdf) / (weights[index] + 1.0);
                     weights[index] += 1.0;
@@ -269,5 +275,199 @@ mod tests {
     #[test]
     fn missing_dense_path_is_rejected() {
         assert!(run(&TsdfOptions::default()).is_err());
+    }
+}
+
+/// Parsed TSDF grid.
+pub struct TsdfGrid {
+    pub resolution: usize,
+    pub min: [f32; 3],
+    pub max: [f32; 3],
+    pub voxel: f32,
+    pub values: Vec<f32>,
+}
+
+/// Read an `RTSDF1` file.
+pub fn read_tsdf(path: &Path) -> Result<TsdfGrid, String> {
+    let bytes = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    if bytes.len() < 39 || &bytes[..7] != b"RTSDF1\0" {
+        return Err("tsdf: bad RTSDF1 header".into());
+    }
+    let resolution = u32::from_le_bytes(bytes[7..11].try_into().unwrap()) as usize;
+    let mut min = [0.0f32; 3];
+    let mut max = [0.0f32; 3];
+    for (index, value) in min.iter_mut().enumerate() {
+        *value = f32::from_le_bytes(bytes[11 + index * 4..15 + index * 4].try_into().unwrap());
+    }
+    for (index, value) in max.iter_mut().enumerate() {
+        *value = f32::from_le_bytes(bytes[23 + index * 4..27 + index * 4].try_into().unwrap());
+    }
+    let voxel = f32::from_le_bytes(bytes[35..39].try_into().unwrap());
+    let expected = resolution * resolution * resolution * 4;
+    if bytes.len() < 39 + expected {
+        return Err("tsdf: truncated grid".into());
+    }
+    let values = bytes[39..39 + expected]
+        .chunks_exact(4)
+        .map(|chunk| f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
+        .collect();
+    Ok(TsdfGrid {
+        resolution,
+        min,
+        max,
+        voxel,
+        values,
+    })
+}
+
+fn opposite_signs(a: f32, b: f32) -> bool {
+    (a > 0.0 && b < 0.0) || (a < 0.0 && b > 0.0)
+}
+
+/// Zero-crossing surface samples: position and unit normal.
+///
+/// Every voxel whose sign changes to a 6-neighbour is a surface sample. The
+/// normal is the normalized central-difference gradient of the signed
+/// distance, which points toward free space. When the cap is exceeded, a
+/// uniform stride over the scan order keeps coverage rather than truncating
+/// one corner of the volume.
+pub fn surface_samples(grid: &TsdfGrid, max_points: usize) -> Vec<([f32; 3], [f32; 3])> {
+    let r = grid.resolution;
+    let mut samples = Vec::new();
+    for z in 1..r - 1 {
+        for y in 1..r - 1 {
+            for x in 1..r - 1 {
+                let index = (z * r + y) * r + x;
+                let value = grid.values[index];
+                let neighbours = [
+                    grid.values[index - 1],
+                    grid.values[index + 1],
+                    grid.values[index - r],
+                    grid.values[index + r],
+                    grid.values[index - r * r],
+                    grid.values[index + r * r],
+                ];
+                // Strict opposite signs: an unobserved voxel is zero, and a
+                // zero-to-positive step is the observation boundary, not a
+                // surface. Counting it fabricates lattice planes in free space.
+                if !neighbours
+                    .iter()
+                    .any(|neighbour| opposite_signs(value, *neighbour))
+                {
+                    continue;
+                }
+                let gradient = [
+                    grid.values[index + 1] - grid.values[index - 1],
+                    grid.values[index + r] - grid.values[index - r],
+                    grid.values[index + r * r] - grid.values[index - r * r],
+                ];
+                let length = (gradient[0] * gradient[0]
+                    + gradient[1] * gradient[1]
+                    + gradient[2] * gradient[2])
+                    .sqrt();
+                if length < 1.0e-9 {
+                    continue;
+                }
+                samples.push((
+                    [
+                        grid.min[0] + (x as f32 + 0.5) * grid.voxel,
+                        grid.min[1] + (y as f32 + 0.5) * grid.voxel,
+                        grid.min[2] + (z as f32 + 0.5) * grid.voxel,
+                    ],
+                    [
+                        gradient[0] / length,
+                        gradient[1] / length,
+                        gradient[2] / length,
+                    ],
+                ));
+            }
+        }
+    }
+    if max_points > 0 && samples.len() > max_points {
+        let stride = samples.len().div_ceil(max_points);
+        samples = samples.into_iter().step_by(stride).collect();
+    }
+    samples
+}
+
+/// Positions only; normals are dropped.
+pub fn surface_points(grid: &TsdfGrid, max_points: usize) -> Vec<[f32; 3]> {
+    surface_samples(grid, max_points)
+        .into_iter()
+        .map(|(xyz, _)| xyz)
+        .collect()
+}
+
+/// Append TSDF surface points to an evidence record as `Inferred` points.
+pub fn evidence_with_tsdf(
+    tsdf: &Path,
+    evidence: &rheo_evidence::Evidence,
+    max_points: usize,
+) -> Result<rheo_evidence::Evidence, String> {
+    let grid = read_tsdf(tsdf)?;
+    let mut evidence = evidence.clone();
+    for (xyz, normal) in surface_samples(&grid, max_points) {
+        evidence.points.push(rheo_evidence::EvidencePoint {
+            xyz,
+            rgb: [0, 0, 0],
+            covariance: None,
+            observations: Vec::new(),
+            reprojection_error: None,
+            normal: Some(normal),
+            provenance: rheo_evidence::Provenance::Inferred,
+        });
+    }
+    evidence.validate()?;
+    Ok(evidence)
+}
+
+#[cfg(test)]
+mod tsdf_tests {
+    use super::*;
+
+    #[test]
+    fn tsdf_header_round_trips_a_tiny_grid() {
+        let mut bytes = b"RTSDF1\0".to_vec();
+        let resolution = 3u32;
+        bytes.extend_from_slice(&resolution.to_le_bytes());
+        for value in [-1.0f32, -1.0, -1.0] {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        for value in [1.0f32, 1.0, 1.0] {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        bytes.extend_from_slice(&0.5f32.to_le_bytes());
+        for _ in 0..27 {
+            bytes.extend_from_slice(&1.0f32.to_le_bytes());
+        }
+        let path = std::env::temp_dir().join(format!("rheo-tsdf-{}.bin", std::process::id()));
+        std::fs::write(&path, bytes).unwrap();
+        let grid = read_tsdf(&path).unwrap();
+        assert_eq!(grid.resolution, 3);
+        assert_eq!(grid.voxel, 0.5);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn gradient_normals_point_toward_free_space() {
+        let resolution = 5usize;
+        let values = (0..resolution * resolution * resolution)
+            .map(|index| {
+                let y = (index / resolution) % resolution;
+                y as f32 - 2.0 + 0.1
+            })
+            .collect();
+        let grid = TsdfGrid {
+            resolution,
+            min: [0.0; 3],
+            max: [1.0; 3],
+            voxel: 0.2,
+            values,
+        };
+        let samples = surface_samples(&grid, 0);
+        assert!(!samples.is_empty());
+        for (_, normal) in samples {
+            assert!(normal[1] > 0.99, "{normal:?}");
+        }
     }
 }
