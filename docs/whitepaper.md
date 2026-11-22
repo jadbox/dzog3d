@@ -1077,8 +1077,10 @@ generator as a **probabilistic inverse projection**:
   global ground plane recovers a synthetic 2.0 m/unit but misses the film-run
   holdout by 19.7%. Per-segment observer-height interpolation (10 segments,
   at least three fit observers each) reduces the mean to 4.93% and passes the
-  5% gate, but p90 is 10.6% and max 14.2%: the metric scale is locally lawful,
-  not yet tail-calibrated. Apertures are interval relations on a measured
+  5% gate, but p90 is 10.6% and max 14.2%. A weighted local-linear height
+  model (k=8) improves mean/max to 3.97%/11.77% and p90 to 8.30%, missing the
+  pre-registered 8% p90 by 0.30. The metric scale is locally lawful but not
+  yet tail-calibrated; the residual tail is per-observer bias. Apertures are interval relations on a measured
   vertical plane; a wall segment with open ends is an edge, not a portal. A
   structure-preserving tangential null fills the sparse wall gap as often as
   the measured support does (true 5.5 m vs null 1.0–8.25 m), so no portal or

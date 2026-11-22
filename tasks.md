@@ -437,6 +437,13 @@ per-game branches. The corpus is a test set, not a source of constants.
   tail does not. Shuffled segment scales give 4.9–35.2% (one permutation
   matches), so spatial order is not uniquely validated. A vertical-plane
   reference gives 180.66%.
+- **Local-linear scale — mean/max pass, p90 fails by 0.30.** Weighted local
+  linear height regression (k=8 nearest fit observers) gives mean **3.97%**,
+  median 3.72%, p90 **8.30%**, max **11.77%** against the pre-registered
+  5/8/12% gate; single plane 19.71%, shuffled-height control 10.0–54.9%.
+  The mean and max pass; p90 misses by 0.30. k=6/10/12 give p90 8.52/8.83/9.22,
+  so this is not a bandwidth artifact. The residual tail is per-observer bias
+  the height model cannot remove.
 - **2D/3D unification — PASS.** A 2D floor plan (5 lines) lifted to vertical
   3D planes produces the **same relation multiset** as the 2D grammar
   (parallel, orthogonal, equal-spacing repetition). Control: a horizontal 3D

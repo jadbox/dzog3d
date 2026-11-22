@@ -506,8 +506,9 @@ versions.
 - S5 2D/3D lift — floor plan and lifted planes share the relation multiset;
   tilted-plane control breaks the correspondence.
 - S5 scale — synthetic 2.0 passes; film-run single plane 19.71%. Per-segment
-  interpolation (10 segments) gives 4.93% mean (PASS 5%), p90 10.6%, max
-  14.2%; the tail is not calibrated.
+  (10) gives 4.93% mean, p90 10.6%, max 14.2%. Local linear (k=8) gives
+  3.97% mean, p90 8.30%, max 11.77%: mean/max pass 5/12%, p90 misses 8% by
+  0.30.
 - Dense vertical recovery, surface-preserving null, covariance-aware
   calibration, video tracking — next.
 - Add BA Hessian/covariance and **evidence** output (poses, primitives,

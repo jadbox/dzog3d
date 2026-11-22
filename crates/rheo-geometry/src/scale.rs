@@ -91,6 +91,220 @@ pub fn estimate_scale(
     })
 }
 
+/// Local-linear held-out scale report.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct LocalScale {
+    pub mean_error: f32,
+    pub median_error: f32,
+    pub p90_error: f32,
+    pub max_error: f32,
+    pub single_plane_mean: f32,
+    pub shuffled_means: Vec<f32>,
+    pub neighbors: usize,
+}
+
+/// Fit camera height locally (weighted linear regression over the k nearest
+/// fit observers) and predict holdout scale. This is a smooth replacement for
+/// piecewise-constant segments.
+pub fn estimate_local_scale(
+    evidence: &Evidence,
+    normal: [f32; 3],
+    offset: f32,
+    camera_height_m: f32,
+    neighbors: usize,
+) -> Result<LocalScale, String> {
+    let (axis, fit, holdout, single_plane_mean) =
+        observer_path(evidence, normal, offset, camera_height_m)?;
+    if fit.len() < 4 || holdout.is_empty() {
+        return Err("local scale: not enough observers".into());
+    }
+    let k = neighbors.clamp(2, fit.len());
+    let predict_height = |position: f32| -> f32 {
+        let mut ordered: Vec<(f32, f32, f32)> = fit
+            .iter()
+            .map(|(s, h)| ((s - position).abs(), *s, *h))
+            .collect();
+        ordered.sort_by(|left, right| left.0.total_cmp(&right.0));
+        let window = &ordered[..k];
+        let radius = window.last().unwrap().0.max(1.0e-4);
+        let mut sw = 0.0f64;
+        let mut sx = 0.0f64;
+        let mut sy = 0.0f64;
+        let mut sxx = 0.0f64;
+        let mut sxy = 0.0f64;
+        for (distance, s, height) in window {
+            let scaled = (distance / radius).clamp(0.0, 1.0) as f64;
+            let weight = (1.0 - scaled.powi(3)).powi(3).max(1.0e-6);
+            sw += weight;
+            sx += weight * *s as f64;
+            sy += weight * *height as f64;
+            sxx += weight * *s as f64 * *s as f64;
+            sxy += weight * *s as f64 * *height as f64;
+        }
+        let denom = sw * sxx - sx * sx;
+        if denom.abs() < 1.0e-9 {
+            return (sy / sw) as f32;
+        }
+        let slope = (sw * sxy - sx * sy) / denom;
+        let intercept = (sy - slope * sx) / sw;
+        (slope * position as f64 + intercept) as f32
+    };
+    let mut errors: Vec<f32> = holdout
+        .iter()
+        .map(|(position, height)| {
+            let fit_height = predict_height(*position).max(1.0e-6);
+            let scale = camera_height_m / fit_height;
+            ((height * scale - camera_height_m) / camera_height_m).abs()
+        })
+        .collect();
+    errors.sort_by(f32::total_cmp);
+    let mean = errors.iter().sum::<f32>() / errors.len() as f32;
+    let percentile =
+        |fraction: f32| errors[((errors.len() - 1) as f32 * fraction).round() as usize];
+    let mut state = 0x9e37_79b9_u64;
+    let mut shuffled_means = Vec::new();
+    for _ in 0..5 {
+        let mut heights: Vec<f32> = fit.iter().map(|(_, height)| *height).collect();
+        for index in (1..heights.len()).rev() {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let swap = (state >> 33) as usize % (index + 1);
+            heights.swap(index, swap);
+        }
+        let shuffled_mean = holdout
+            .iter()
+            .map(|(position, height)| {
+                let mut ordered: Vec<(f32, f32, f32)> = fit
+                    .iter()
+                    .zip(&heights)
+                    .map(|((s, _), h)| ((s - position).abs(), *s, *h))
+                    .collect();
+                ordered.sort_by(|left, right| left.0.total_cmp(&right.0));
+                let window = &ordered[..k];
+                let radius = window.last().unwrap().0.max(1.0e-4);
+                let mut sw = 0.0f64;
+                let mut sx = 0.0f64;
+                let mut sy = 0.0f64;
+                let mut sxx = 0.0f64;
+                let mut sxy = 0.0f64;
+                for (distance, s, value) in window {
+                    let scaled = (distance / radius).clamp(0.0, 1.0) as f64;
+                    let weight = (1.0 - scaled.powi(3)).powi(3).max(1.0e-6);
+                    sw += weight;
+                    sx += weight * *s as f64;
+                    sy += weight * *value as f64;
+                    sxx += weight * *s as f64 * *s as f64;
+                    sxy += weight * *s as f64 * *value as f64;
+                }
+                let denom = sw * sxx - sx * sx;
+                let fit_height = if denom.abs() < 1.0e-9 {
+                    (sy / sw) as f32
+                } else {
+                    let slope = (sw * sxy - sx * sy) / denom;
+                    let intercept = (sy - slope * sx) / sw;
+                    (slope * *position as f64 + intercept) as f32
+                }
+                .max(1.0e-6);
+                ((height * (camera_height_m / fit_height) - camera_height_m) / camera_height_m)
+                    .abs()
+            })
+            .sum::<f32>()
+            / holdout.len() as f32;
+        shuffled_means.push(shuffled_mean);
+    }
+    Ok(LocalScale {
+        mean_error: mean,
+        median_error: percentile(0.5),
+        p90_error: percentile(0.9),
+        max_error: *errors.last().unwrap(),
+        single_plane_mean,
+        shuffled_means,
+        neighbors: k,
+    })
+}
+
+fn observer_path(
+    evidence: &Evidence,
+    normal: [f32; 3],
+    offset: f32,
+    camera_height_m: f32,
+) -> Result<([f32; 3], Vec<(f32, f32)>, Vec<(f32, f32)>, f32), String> {
+    let length = (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
+    if length < 1.0e-9 {
+        return Err("scale: degenerate plane normal".into());
+    }
+    let normal = [normal[0] / length, normal[1] / length, normal[2] / length];
+    let offset = offset / length;
+    let helper = if normal[0].abs() < 0.9 {
+        [1.0, 0.0, 0.0]
+    } else {
+        [0.0, 0.0, 1.0]
+    };
+    let u = normalize(cross(normal, helper));
+    let v = cross(normal, u);
+    let fit_cameras: Vec<&rheo_evidence::CameraPose> = evidence
+        .cameras
+        .iter()
+        .filter(|camera| camera.split == Split::Fit)
+        .collect();
+    let holdout_cameras: Vec<&rheo_evidence::CameraPose> = evidence
+        .cameras
+        .iter()
+        .filter(|camera| camera.split == Split::Holdout)
+        .collect();
+    if fit_cameras.is_empty() || holdout_cameras.is_empty() {
+        return Err("scale: both splits need observers".into());
+    }
+    let height = |camera: &rheo_evidence::CameraPose| {
+        (normal[0] * camera.center[0]
+            + normal[1] * camera.center[1]
+            + normal[2] * camera.center[2]
+            + offset)
+            .abs()
+    };
+    let coords: Vec<[f32; 2]> = fit_cameras
+        .iter()
+        .map(|camera| [dot(camera.center, u), dot(camera.center, v)])
+        .collect();
+    let mean = coords.iter().fold([0.0f32; 2], |mut sum, value| {
+        sum[0] += value[0];
+        sum[1] += value[1];
+        sum
+    });
+    let mean = [mean[0] / coords.len() as f32, mean[1] / coords.len() as f32];
+    let mut cxx = 0.0f32;
+    let mut cyy = 0.0f32;
+    let mut cxy = 0.0f32;
+    for value in &coords {
+        let x = value[0] - mean[0];
+        let y = value[1] - mean[1];
+        cxx += x * x;
+        cyy += y * y;
+        cxy += x * y;
+    }
+    let angle = 0.5 * (2.0 * cxy).atan2(cxx - cyy);
+    let axis = normalize([
+        u[0] * angle.cos() + v[0] * angle.sin(),
+        u[1] * angle.cos() + v[1] * angle.sin(),
+        u[2] * angle.cos() + v[2] * angle.sin(),
+    ]);
+    let mut fit: Vec<(f32, f32)> = fit_cameras
+        .iter()
+        .map(|camera| (dot(camera.center, axis), height(camera)))
+        .filter(|(_, h)| *h > 1.0e-6)
+        .collect();
+    fit.sort_by(|left, right| left.0.total_cmp(&right.0));
+    let holdout: Vec<(f32, f32)> = holdout_cameras
+        .iter()
+        .map(|camera| (dot(camera.center, axis), height(camera)))
+        .filter(|(_, h)| *h > 1.0e-6)
+        .collect();
+    let fit_mean = fit.iter().map(|(_, h)| *h).sum::<f32>() / fit.len().max(1) as f32;
+    let holdout_mean = holdout.iter().map(|(_, h)| *h).sum::<f32>() / holdout.len().max(1) as f32;
+    let single_plane_mean =
+        ((holdout_mean * (camera_height_m / fit_mean) - camera_height_m) / camera_height_m).abs();
+    Ok((axis, fit, holdout, single_plane_mean))
+}
+
 /// Segment the observer path and interpolate metres-per-unit to holdout
 /// observers. Segments are equal-width bins over the fit path projection.
 pub fn estimate_segmented_scale(
@@ -382,6 +596,16 @@ mod tests {
                 .any(|error| *error > estimate.holdout_error_mean),
             "{estimate:?}"
         );
+    }
+
+    #[test]
+    fn local_linear_scale_follows_the_path() {
+        let evidence = path_evidence();
+        let estimate = estimate_local_scale(&evidence, [0.0, 1.0, 0.0], 0.0, 1.6, 3).unwrap();
+        assert!(estimate.mean_error < 0.02, "{estimate:?}");
+        assert!(estimate.p90_error < 0.02, "{estimate:?}");
+        assert!(estimate.max_error < 0.02, "{estimate:?}");
+        assert!(estimate.single_plane_mean > 0.05, "{estimate:?}");
     }
 
     #[test]
