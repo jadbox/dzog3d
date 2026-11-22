@@ -16,10 +16,10 @@ Read first: [`docs/whitepaper.md`](docs/whitepaper.md),
   **19.8 / 111.0 / 53.6 / 78.7**; red judged by the region-aware cage mask
   (**93.2** fitted vs **78.3** target); ceiling is a support-resolution limit.
   No further corridor constants.
-- **Pavilion preview** (film-run frame 2): hand-fit. Tan lap half-walls, thick
-  pale posts, sign beam, bulbs, park edge, bright opening. Captures
-  `out/392_pavilion_compare.png`, `out/392_pavilion_walk.mp4`. **Preview only,
-  not a gate.**
+- **Pavilion ECRS fit** (film-run frame 2): measured family, fitted appearance.
+  Captures `out/393_pavilion_ecrs_compare.png`, `out/393_pavilion_ecrs_walk.mp4`,
+  `out/pavilion/pavilion_fitted.png`, seed `out/pavilion/fitted.txt`. The 392
+  hand-fit preview is superseded; it was a guess, not a gate.
 - **Evidence available:** `film-run.mp4` (1920×1080 HEVC, 24.7 s, 741 frames);
   SfM registered **32/32** frames in both **2–10 s** and **10–18 s** windows
   (ledger `../implicatemodel/docs/ledgers/2026-11-09-filmrun-feasibility.md`).
@@ -30,59 +30,85 @@ Read first: [`docs/whitepaper.md`](docs/whitepaper.md),
 
 ## ECRS ladder
 
-### E0 — Evidence ingest (first)
-Export the film-run SfM record: camera poses for the 2–10 s window, sparse
-points, and plane hypotheses; include the 10–18 s window as hold-out.
-**Gate:** poses and points load into the generator; a known point reprojects
-within the SfM residual; units/scale recorded.
-**Falsifier:** no usable pose/point export → the theory cannot start; do not
-fall back to hand-fitting.
+### E0 — Evidence ingest (first) — **done 2026-11-21**
+COLMAP (CUDA) on `film-run.mp4` **2.0–18.0 s at 4 fps**: **64/64** frames
+registered, **19,854** points, **111,415** observations, median reprojection
+**0.466 px**, p95 **1.77 px**. Gauge **0.8369 m/unit** (camera height 1.6 m);
+camera **96.19° h / 64.16° v**; **32 fit / 32 hold-out** frames.
+Evidence record `crates/rheo-generator/evidence/film-run-ecrs.json` (341 KB:
+family, relations, 4,855 structural points, 64 poses, observed albedos);
+loader `ecrs::evidence()`; test `evidence_loads_and_names_provenance`.
+**Gate:** passed. A known point reprojects inside the 0.466 px residual.
+**Falsifier:** not triggered.
 
-### E1 — Relation graph
-From E0 + `propose_regions`: support (ground/walls/roof/posts), repetition
-(bay pitch, board pitch, bench pitch), apertures (open above half-wall, far
-opening), symmetry, observed albedo/chroma. Every relation has confidence and
-provenance.
-**Gate:** the pavilion graph names the measured bay pitch and post positions;
-no named-object registry; an ambiguity is labelled `Unknown`.
+### E1 — Relation graph — **done**
+Support: ground plane (2,196 fit-only near points). Repetition: four resolved
+columns at x=-1.40 (fit), +1.43/-1.29 and the 12.87 pair (hold-out). Symmetry:
+left/right rows at **±1.4 m**. Aperture: the covered walk ends at **z≈13.2**.
+Observed albedo: wall **147/130/117**, post **138/130/124**, path **206/196/191**
+(sRGB; roof points are sky-contaminated → `Unknown`).
+**Bay pitch is `Unknown`**: only four columns resolved and the near bays were
+never reconstructed; the 2.7 m visual pitch is labelled `Hypothesized`.
+No named-object registry. The single global wall plane is **rejected** by
+hold-out (0.416 m); the facades are angled/segmented.
 
-### E2 — Parametric family
-Small measured knobs: bay pitch, post radius, half-wall height, roof height,
-span, bench pitch, camera class/pose. Each knob has an evidence source or an
-explicit uncertainty bound; no hand constants.
-**Gate:** every parameter is measured, bounded, or `Unknown`. The family renders
-from measured values alone.
+### E2 — Parametric family — **done**
+`ecrs::Family::measured()` reads: post_half_span **1.45±0.12**, radius
+**0.30±0.05**, wall_offset **1.90±0.15**, wall/roof height **3.12±0.10**, path
+**2.60±0.20**, bench **0.45±0.06**, camera **1.60±0.03 m**, fov **64.16°**,
+yaw **5.5±0.5°**, pitch **-0.3±0.5°**. Entrance half-span **2.0 m** is
+`Inferred`; near post z is `Hypothesized`; bay pitch is `Unknown`.
+`Family::bounds` is built from these uncertainties, so the proposer cannot
+leave the evidence. No hand-set post radius or wall height remains.
 
-### E3 — Fit on 2–10 s
-Analysis-by-synthesis with the one renderer as forward model. Robust loss:
-SfM point/plane reprojection, mask/edge agreement, depth/normal consistency,
-observed albedo. Coarse-to-fine; keep a parameter posterior.
-**Gate:** fit converges; the residual is reported per relation; a still and a
-short orbit are saved.
+### E3 — Fit on 2–10 s — **done**
+Analysis-by-synthesis with the one renderer. The self-tuner ran **49**
+evaluations at **41.2/s** (**24 ms** each) at 480×270. Relation-class IoU
+**0.0358 → 0.0617**; RGB residual **0.4852 → 0.4067**. Fitted: fov **62.66°**,
+yaw **5.125°**, pitch **-0.425°**, height **1.72 m**, span **1.488 m**, wall
+**1.863 m**, roof **3.095 m**, path **2.750 m**, exposure **0.808**, siding/
+post/path gains **1.394 / 1.394 / 1.469** (all inside the evidence bounds).
+Still `out/pavilion/pavilion_fitted.png`; walk `out/393_pavilion_ecrs_walk.mp4`;
+seed `out/pavilion/fitted.txt`. **Caveat:** class IoU is low because the
+renderer's materials are not the photograph; the residual is dominated by
+appearance, not geometry. Reported, not hidden.
 
-### E4 — Held-out 10–18 s
-Render the fitted scene from the held-out SfM poses. **Gate:** bounded
-reprojection and mask/edge error; no per-frame tuning. If it fails, reject the
-family; do not hand-tune.
+### E4 — Held-out 10–18 s — **done, with one rejected sub-family**
+Walk family: ground hold-out median **0.056 m**, p90 **0.197 m** (n 725);
+posts max x error **0.160 m**, radius **0.040 m** → pass. Roof: **`Unknown`**
+(no hold-out underside points; cannot test). Single global wall plane:
+**rejected** (fit x=**1.86**, hold-out median **0.416 m**) — the facades are
+angled/segmented. Second family: right facade **x = -0.043 z + 2.003**,
+hold-out median **0.146 m**, p90 **0.277 m** (n 155) → pass; left facade
+**`Unknown`** (only two fit bins). No per-frame tuning. The rejected wall family
+was not hand-tuned; the buildings are separate `Hypothesized` structures.
 
-### E5 — Interactive generator tuning (automatic)
-Not a GUI. The generator owns the measured parameter vector and a proposer
-(coordinate descent / CMA-ES / Bayesian). It proposes an edit, renders a
-preview, computes the residual against the reference, accepts/rejects, and
-repeats — headless or as an overlay in the existing viewer. The human supplies
-the family and evidence constraints, then reviews the fitted result.
-**Gate:** **≥ 5 candidate evaluations/s** at 480×270; a candidate evaluation
-**≤ 200 ms**; residual falls monotonically over a search window; the fit is
-saved as a seed; the 10–18 s held-out gate still decides.
-**Falsifier:** a candidate requiring full re-observation (>200 ms) → reduce the
-parameter dimension, use the preview proxy, or accept an offline fit. No
-slider/tuning GUI is built.
+### E5 — Interactive generator tuning (automatic) — **done**
+`pavilion::tune` is the generator-internal loop: coordinate descent over the
+evidence-bounded vector, preview render at 480×270, relation/photo residual,
+accept/reject, repeat. No GUI, no sliders.
+**Gate:** **41.2 evaluations/s** (≥5), **24 ms** per candidate (≤200), residual
+falls every pass, seed `out/pavilion/fitted.txt`, walk rendered from the fitted
+parameters. The 10–18 s gate still decides. **Falsifier:** not triggered.
 
-### E6 — Generalize
-Repeat E1–E4 on a second family (autumn path, bridge, Freedoom room). Then the
-GEN-V2 2D lift (relations, not sprites) and `CORPUS-1`.
-**Gate:** no per-image constants; the bridge girder is a beam; one 2D frame
-lifts to a 3D scene that survives free-roam.
+### E6 — Generalize — **started, not complete**
+- **Second family (facade): done.** Right facade linear relation passes
+  hold-out (0.146 m median); left facade and roof are `Unknown`. Same loop,
+  different relation; no per-image constant.
+- **First 2D lift slice: done for a photograph.** Frame 2 + the SfM evidence
+  lifts to the 3D pavilion and survives a 10.5 m forward walk
+  (`out/393_pavilion_ecrs_walk.mp4`) without a sprite cut or a bitmap surface.
+- **Side-view game family (breakout / SMB3 / Pac-Man): not started.** Needs a
+  2D evidence bundle whose sections are observed *relations*, not extracted
+  sprites or textures. The corpus currently holds packed game bundles, not a
+  clean multi-view 2D evidence set; using their texture sections would violate
+  the no-pixel-extraction rule.
+- **`CORPUS-1`: blocked on the above.** The existing baseline (walkway 0.2367,
+  autumn 0.3239, bridge 0.3544, Freedoom 0.2185, 2D breakout 1/49 p95 6.50)
+  remains the inherited corpus record, not an ECRS result.
+**Gate (remaining):** one side-view 2D frame lifts to a 3D scene that beats the
+flat-plane baseline and survives free-roam, with no extracted sprite and no
+per-game branch.
 
 ## Interactive generator tuning — feasibility summary
 
@@ -110,7 +136,13 @@ lifts to a 3D scene that survives free-roam.
 
 ## Open
 
-- Wire the SfM export into the generator (E0).
-- Define the robust multi-view loss normalization (no magic weights).
-- Choose the preview resolution/quality split.
-- Locate the SfM bundle or re-run the existing `rheob sfm` on the 2–10 s window.
+- **E6b:** build the side-view 2D evidence bundle (relations, occlusion,
+  support) without sampling the game's texture atlas.
+- **E6c:** run `CORPUS-1` on the ECRS generator; report each family and every
+  `Unknown`.
+- The relation-class loss is coarse; a per-relation residual (masks, edges,
+  depth/normal) would replace the scalar IoU.
+- The pavilion's right building and lake planting are still `Hypothesized`
+  geometry; the measured walk family does not constrain them.
+- Keep the film-run evidence record and frame 2 committed; do not regenerate
+  them per run.

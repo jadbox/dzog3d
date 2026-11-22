@@ -12,6 +12,8 @@ rheo-algebra = { path = "../rheo-algebra" }
 rheo-dzog = { path = "../rheo-dzog" }
 rheo-dzog-render = { path = "../rheo-dzog-render" }
 image = { workspace = true, features = ["jpeg"] }
+serde.workspace = true
+serde_json.workspace = true
 wgpu.workspace = true
 pollster.workspace = true
 winit.workspace = true

@@ -19,6 +19,35 @@ whose Dzog projection matches that evidence. The output is not a mesh or a
 texture: it is a seed for generators that emit sections, boundaries, materials,
 and sources into the one Dzog scene.
 
+## 1b. The measured inverse projection (ECRS)
+
+The first full slice is the film-run pavilion. The generator is an **inverse
+projection**, not a sampler:
+
+```text
+film-run 2-18 s
+  -> COLMAP SfM: 64/64 frames, 19,854 points, 0.466 px median reprojection
+  -> rectified metric cloud: 0.8369 m/unit, ground y=0, camera 1.6 m
+  -> relation graph: support, post rows, aperture, observed albedo
+  -> measured family: span 1.45 m, radius 0.30 m, walls 1.90 m, roof 3.12 m,
+     path 2.60 m, fov 64.16 deg, yaw +5.5 deg, pitch -0.3 deg
+  -> analysis-by-synthesis: 49 preview renders, 41/s, 24 ms each
+  -> held-out 10-18 s: ground p90 0.197 m, posts 0.16 m, right facade 0.146 m
+```
+
+Provenance is per knob: `Observed`, `Inferred`, `Hypothesized`, `Unknown`. The
+bay pitch is `Unknown` (four columns, near bays unreconstructed); the single
+global wall plane is **rejected** by hold-out and replaced by a linear facade
+relation. The family cannot leave its evidence bounds; a parameter without
+evidence is not fitted.
+
+The result is still a section family, not a mesh. The self-tuner proposes an
+edit, renders through the one renderer, and accepts only a better relation
+residual — no GUI, no manual sliders. The remaining gap is appearance: the
+relation-class IoU is **0.036 -> 0.062** while RGB residual improves
+**0.485 -> 0.407**; the renderer's material response, not the geometry, now
+dominates the residual. That is the next fit, not a new hand constant.
+
 ## 2. The generative pair
 
 Every generator is a composition of two operations:

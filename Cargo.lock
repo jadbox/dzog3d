@@ -5583,6 +5583,8 @@ dependencies = [
  "rheo-algebra",
  "rheo-dzog",
  "rheo-dzog-render",
+ "serde",
+ "serde_json",
  "wgpu",
  "winit",
 ]

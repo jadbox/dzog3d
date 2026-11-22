@@ -7,6 +7,7 @@
 pub mod botwalk;
 pub mod camera;
 pub mod corridor;
+pub mod ecrs;
 pub mod fit;
 pub mod home;
 pub mod image;

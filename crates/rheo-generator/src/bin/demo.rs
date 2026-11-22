@@ -58,6 +58,12 @@ fn main() -> Result<(), String> {
     if args.iter().any(|arg| arg == "--pavilion") {
         return rheo_generator::pavilion::run_demo(out);
     }
+    if args.iter().any(|arg| arg == "--pavilion-still") {
+        return rheo_generator::pavilion::run_still(out);
+    }
+    if args.iter().any(|arg| arg == "--pavilion-tune") {
+        return rheo_generator::pavilion::tune(out);
+    }
     if args.iter().any(|arg| arg == "--home") {
         return rheo_generator::home::run_demo(out);
     }
