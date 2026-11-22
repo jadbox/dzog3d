@@ -491,9 +491,19 @@ per-game branches. The corpus is a test set, not a source of constants.
 - **Covariance covariate — no signal.** Weighted local-linear fit with inverse
   conditional pose-covariance traces. Metrics are identical to local linear
   (mean 3.97%, p90 8.30%, max 11.77%); the holdout error–trace correlation is
-  **0.005**. Registration covariance does not predict the tail. The unresolved
-  tail is not fit-side outliers or pose covariance; S5 p90 remains unmet and
-  moves to `Unknown` until a covariate with signal is found.
+  **0.005**. Registration covariance does not predict the tail.
+- **Per-camera RMS covariate — rejected.** RMS reprojection as a third local
+  feature gives mean 9.56%, p90 15.01%, max 19.72%, error–RMS correlation
+  **-0.014**; shuffled RMS controls 3.5–8.0% are better. The covariate is noise
+  and the 3-parameter fit is unstable.
+- **Predictive intervals — fail.** Fit-residual Student-t interval: sigma
+  0.0089 m, 95% width 0.029 m, coverage **0.000/0.150**. Holdout-level
+  empirical-Bayes interval: sigma 0.165 m, 95% width 0.506 m, coverage
+  **0.850/1.000** (68% over-covers by 0.17). Neither meets 0.68/0.95.
+- **Tail status — explicitly unresolved.** Path position, local linear,
+  Student-t IRLS, pose covariance, per-camera RMS and both interval variants
+  fail. Point p90 remains **8.30%**; the residual is a holdout per-observer
+  effect with no found predictive covariate. Mark `Unknown`; M4 proceeds.
 - **2D/3D unification — PASS.** A 2D floor plan (5 lines) lifted to vertical
   3D planes produces the **same relation multiset** as the 2D grammar
   (parallel, orthogonal, equal-spacing repetition). Control: a horizontal 3D
