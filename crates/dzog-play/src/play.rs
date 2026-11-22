@@ -1406,6 +1406,24 @@ impl Projectile {
     }
 }
 
+/// A bolt is a moving emitter: the same light record as a lamp, placed on the
+/// projectile each frame. Colour follows the shot relation, not a weapon.
+pub fn projectile_light(bolt: &Projectile) -> RoomLight {
+    let color = if bolt.hostile {
+        [1.0, 0.15, 0.10]
+    } else {
+        [1.0, 0.85, 0.25]
+    };
+    RoomLight {
+        position: bolt.position,
+        color,
+        intensity: 0.6,
+        radius: 2.0,
+        shadows: false,
+        ..RoomLight::default()
+    }
+}
+
 /// Procedural monster body: torso, head, horns, eyes, arms and legs on the
 /// one support. Silhouette and colour are a creature family, not a sprite.
 pub fn enemy_body(
@@ -2139,6 +2157,13 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
         } else {
             scene.camera.yaw = base_yaw + frame as f32 * 0.01;
         }
+        if let Some(combat) = combat.as_ref() {
+            // A bolt is a moving emitter: the same light record as a lamp,
+            // placed on the projectile each frame. No per-weapon special case.
+            for bolt in &combat.projectiles {
+                scene.lights.push(projectile_light(bolt));
+            }
+        }
         complex.update(scene.camera.position, scene.camera.forward(), 64.0);
         complex.flush();
         let mut level_frame = complex.prepare(scene.camera.position);
@@ -2742,6 +2767,17 @@ mod weapon_tests {
         };
         assert!(reach(&strike) > reach(&rest) + 0.1, "{rest:?} {strike:?}");
         assert!(strike[1].radius > rest[0].radius);
+    }
+
+    #[test]
+    fn a_bolt_carries_a_local_light_of_its_own_colour() {
+        let player = projectile_light(&Projectile::new([1.0, 1.0, 1.0], [0.0; 3]));
+        let hostile = projectile_light(&Projectile::hostile([1.0, 1.0, 1.0], [0.0; 3]));
+        assert!((player.intensity - 0.6).abs() < 1.0e-6);
+        assert!((player.radius - 2.0).abs() < 1.0e-6);
+        assert!(player.color[1] > player.color[2] * 2.0);
+        assert!(hostile.color[0] > hostile.color[1] * 2.0);
+        assert!(!player.shadows);
     }
 
     #[test]

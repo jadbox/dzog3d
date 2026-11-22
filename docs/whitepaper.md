@@ -1241,7 +1241,10 @@ generator as a **probabilistic inverse projection**:
   `--weapon`), not a per-weapon render branch
   (`out/324_rheoplay_doom_scatter.mp4`). The creature body carries jaw, brow,
   shoulder spikes and claws; a hit raises a pain flash on skin and eyes, then
-  decays on the combat clock (`out/325_rheoplay_doom_monster.mp4`). Held-out replay gives SSIM 0.2163 / edge
+  decays on the combat clock (`out/325_rheoplay_doom_monster.mp4`). A bolt is a
+  moving emitter: one `RoomLight` at its position (0.6 intensity, 2 m radius,
+  yellow player / red hostile), so shots pool light on surfaces without a
+  second lighting path (`out/326_rheoplay_doom_bolts.mp4`). Held-out replay gives SSIM 0.2163 / edge
   0.135 / RGB MAE 65.95; albedo fitting gives 0.165/0.191. The source camera
   looks away from the observed plane family and no texture/relation ground
   truth exists, so P4.7 is data-limited, accepted by the user on 2026-11-22. P4.6b is the
