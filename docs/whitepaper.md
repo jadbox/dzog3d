@@ -1290,7 +1290,11 @@ generator as a **probabilistic inverse projection**:
   through scene/style/palette data only: blue brick (material base/accent),
   cyan frames, pistol, HP10, green mutant, mission 15.51 m, HP3/10, enemy0/3,
   Done, p95 29.27 ms (`out/340_rheoplay_wolf3d_style.mp4`). No engine branch
-  names Wolf.
+  names Wolf. A Blake Stone case runs from the same data path: blue-grey
+  tech walls, cyan frames, orange banners, pistol, HP100, green alien; mission
+  15.51 m, HP93/100, enemy0/3, Done, p95 29.67 ms
+  (`out/341_rheoplay_blake_stone_style.mp4`). No engine branch names Blake
+  Stone.
   Held-out replay gives SSIM 0.2163 / edge
   0.135 / RGB MAE 65.95; albedo fitting gives 0.165/0.191. The source camera
   looks away from the observed plane family and no texture/relation ground

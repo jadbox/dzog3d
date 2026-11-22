@@ -364,7 +364,9 @@ tuning was rejected for no visible blue read. The recorded HUD is a 36 px
 one-line status strip with a procedural face (`out/337`/`out/338`/`out/339`).
 A Wolf3D case runs from scene/style/palette data only: blue brick (material
 base/accent), cyan frames, pistol, HP10 and a green mutant
-(`out/340_rheoplay_wolf3d_style.mp4`).
+(`out/340_rheoplay_wolf3d_style.mp4`). A Blake Stone case adds blue-grey tech
+walls, orange banners, HP100 and a green alien
+(`out/341_rheoplay_blake_stone_style.mp4`).
 Dense evidence is load-bearing: the
 bounded aperture is 0 on sparse and 2.00 m on dense. Held-out replay gives
 SSIM 0.2163 / edge 0.135 / RGB MAE 65.95 (albedo fit 0.165/0.191); the source
