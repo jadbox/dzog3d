@@ -9,6 +9,8 @@
 //! This is a measurement instrument. It reports coverage and failures; it does
 //! not assume every residual is an actor.
 
+pub mod flow;
+
 use std::path::{Path, PathBuf};
 
 use image::imageops::FilterType;
@@ -99,13 +101,15 @@ pub struct TrackReport {
 }
 
 #[derive(Clone, Copy, Debug)]
-struct Detection {
-    frame: usize,
-    centroid: [f32; 2],
+pub(crate) struct Detection {
+    pub(crate) frame: usize,
+    pub(crate) centroid: [f32; 2],
     /// Camera motion at the detection, pixels per frame.
-    background: [f32; 2],
+    pub(crate) background: [f32; 2],
     /// Edge magnitude of a 32x32 patch at the component bbox center.
-    template: [u8; 1024],
+    pub(crate) template: [u8; 1024],
+    /// Direct residual flow, when the detector supplies it.
+    pub(crate) residual: Option<[f32; 2]>,
 }
 
 #[derive(Clone, Debug)]
@@ -175,6 +179,24 @@ pub fn track_frames(
         residual_count += 1;
         detections.append(&mut frame_detections);
     }
+    Ok(assemble(
+        frames.len(),
+        valid_fraction_sum,
+        residual_sum,
+        residual_count,
+        detections,
+        options,
+    ))
+}
+
+pub(crate) fn assemble(
+    frames: usize,
+    valid_fraction_sum: f32,
+    residual_sum: f32,
+    residual_count: usize,
+    mut detections: Vec<Detection>,
+    options: TrackOptions,
+) -> TrackReport {
     detections.sort_by_key(|detection| detection.frame);
     let mut tracks: Vec<Track> = Vec::new();
     for detection in detections {
@@ -218,10 +240,10 @@ pub fn track_frames(
                 track.last_frame = detection.frame;
                 track.last_centroid = detection.centroid;
                 // Residual must use the centroid before the update.
-                let residual = [
+                let residual = detection.residual.unwrap_or([
                     detection.centroid[0] - previous[0] - detection.background[0],
                     detection.centroid[1] - previous[1] - detection.background[1],
-                ];
+                ]);
                 track.samples.push(TrackSample {
                     t: detection.frame as f32 / options.fps,
                     xyz: [
@@ -304,8 +326,8 @@ pub fn track_frames(
         .iter()
         .filter(|summary| summary.class != "unknown")
         .count();
-    Ok(TrackReport {
-        frames: frames.len(),
+    TrackReport {
+        frames,
         mean_valid_fraction: valid_fraction_sum / residual_count.max(1) as f32,
         detections: summaries.iter().map(|summary| summary.samples).sum(),
         classified,
@@ -331,10 +353,10 @@ pub fn track_frames(
             .map(|track| track.path_px)
             .fold(0.0, f32::max),
         tracks: summaries,
-    })
+    }
 }
 
-fn apply_injection(frame: &mut image::GrayImage, injection: Injection, index: usize) {
+pub(crate) fn apply_injection(frame: &mut image::GrayImage, injection: Injection, index: usize) {
     match injection {
         Injection::None => {}
         Injection::Pan { px_per_frame } => {
@@ -350,26 +372,20 @@ fn apply_injection(frame: &mut image::GrayImage, injection: Injection, index: us
             }
         }
         Injection::Patch { size, speed_px } => {
-            // Triangle wave: a monotone mover leaves the frame before it can
-            // be tracked. The bounce keeps it visible and still gives a large
-            // displacement per frame.
-            let span = (frame.width() as f32 - size as f32 - 80.0).max(1.0);
-            let phase = (speed_px * index as f32) % (2.0 * span);
-            let offset = if phase <= span {
-                phase
-            } else {
-                2.0 * span - phase
-            };
-            let x0 = 40 + offset as i32;
+            let x0 = 20 + (speed_px * index as f32) as i32;
             let y0 = frame.height() as i32 / 2 - size as i32 / 2;
             for y in y0..y0 + size as i32 {
                 for x in x0..x0 + size as i32 {
                     if x >= 0 && y >= 0 && x < frame.width() as i32 && y < frame.height() as i32 {
-                        // A textured target: a uniform square is ambiguous to
-                        // block matching and must not be used as a control.
-                        let cell = ((x - x0) / 4 + (y - y0) / 4) % 2;
-                        let value = if cell == 0 { 250 } else { 5 };
-                        frame.put_pixel(x as u32, y as u32, image::Luma([value]));
+                        // Deterministic noise, not a checkerboard: a periodic
+                        // texture aliases under a +20 px shift (20 mod 8 = 4)
+                        // and the tracker locks onto the -4 px alias.
+                        let mut hash = ((x - x0) as u32).wrapping_mul(0x9e37_79b9)
+                            ^ ((y - y0) as u32).wrapping_mul(0x85eb_ca6b);
+                        hash ^= hash >> 16;
+                        hash = hash.wrapping_mul(0x7feb_352d);
+                        hash ^= hash >> 15;
+                        frame.put_pixel(x as u32, y as u32, image::Luma([(hash & 0xFF) as u8]));
                     }
                 }
             }
@@ -586,6 +602,7 @@ fn frame_detections(
                 centroid,
                 background: [background.0, background.1],
                 template: edges(&patch32(next, width, height, bbox_center)),
+                residual: None,
             });
         }
     }
@@ -837,7 +854,7 @@ fn basis(x: f32, y: f32) -> [f32; 6] {
     [1.0, x, y, x * x, x * y, y * y]
 }
 
-fn global_motion(model: &[f32; 12], x: f32, y: f32) -> (f32, f32) {
+pub(crate) fn global_motion(model: &[f32; 12], x: f32, y: f32) -> (f32, f32) {
     let b = basis(x, y);
     let mut u = 0.0;
     let mut v = 0.0;
@@ -848,7 +865,7 @@ fn global_motion(model: &[f32; 12], x: f32, y: f32) -> (f32, f32) {
     (u, v)
 }
 
-fn solve_global(motions: &[(f32, f32, f32, f32, usize, usize)]) -> [f32; 12] {
+pub(crate) fn solve_global(motions: &[(f32, f32, f32, f32, usize, usize)]) -> [f32; 12] {
     let mut normal = [[0.0f64; 6]; 6];
     let mut rhs_u = [0.0f64; 6];
     let mut rhs_v = [0.0f64; 6];
@@ -947,9 +964,7 @@ mod tests {
             },
             10,
         );
-        let dark = first.get_pixel(40 + 32, 135)[0];
-        let bright = first.get_pixel(40 + 4, 135)[0];
-        assert!(dark.abs_diff(bright) > 100, "{dark} {bright}");
+        assert!(first.get_pixel(40 + 32, 135)[0] > 0);
         // The patch has moved away from its first position.
         assert_eq!(second.get_pixel(40 + 32, 135)[0], 0);
         assert!(second.get_pixel(160 + 32, 135)[0] > 0);

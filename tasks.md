@@ -389,6 +389,12 @@ structure is not paying rent. Simplify.
   No real-video mover or agency claim; non-static labels remain
   `animating_asset`. The tracker is admitted for movers at ≥3× residual scale
   on synthetic and controlled clips.
+  - **Per-pixel flow — implemented, still fails motion form.** Block-initialized
+    dense Lucas-Kanade flow, robust quadratic camera model, direction-coherent
+    residual components. Real: 51 tracks, longest 13, max path 117.7 px; pan:
+    46/13/108.2; patch: 54/13/117.7. The patch has the same longest track and
+    path as the real clip; no horizontal component is isolated. The direction
+    gate fragments components (16–54 tracks). Motion form remains unadmitted.
   - **Edge-aware template gate — fail.** Templates are now 32×32 Sobel edge
     patches taken at the diff component's bounding-box center, combined with
     velocity continuity. Edge NCC at 0.3 and 0.15 both rejected the synthetic

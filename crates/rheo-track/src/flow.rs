@@ -1,0 +1,451 @@
+//! Per-pixel flow motion-form tracker.
+//!
+//! A coarse block search initializes a dense Lucas-Kanade field; a robust
+//! quadratic model removes camera motion; residual flow components carry their
+//! own mean vector, so motion form does not depend on centroid jitter.
+
+use std::path::Path;
+
+use image::imageops::FilterType;
+use rheo_motion::{AgencyEvidence, MotionClass, TrackSample, agency, classify};
+
+use crate::{
+    Detection, Injection, TrackOptions, TrackReport, apply_injection, assemble, global_motion,
+    solve_global,
+};
+
+const FLOW_STEP: usize = 4;
+const BLOCK: usize = 24;
+const BLOCK_STRIDE: usize = 12;
+const SEARCH: i32 = 24;
+
+pub fn track_flow_dir(
+    dir: &Path,
+    options: TrackOptions,
+    injection: Injection,
+) -> Result<TrackReport, String> {
+    let mut paths: Vec<std::path::PathBuf> = std::fs::read_dir(dir)
+        .map_err(|error| format!("{}: {error}", dir.display()))?
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter(|path| path.extension().is_some_and(|extension| extension == "png"))
+        .collect();
+    paths.sort();
+    if paths.len() < 2 {
+        return Err("flow: at least two frames are required".into());
+    }
+    let mut frames = Vec::new();
+    for (index, path) in paths.iter().enumerate() {
+        let image = image::open(path)
+            .map_err(|error| format!("{}: {error}", path.display()))?
+            .to_luma8();
+        let mut small =
+            image::imageops::resize(&image, options.width, options.height, FilterType::Triangle);
+        apply_injection(&mut small, injection, index);
+        frames.push(small);
+    }
+    let width = options.width as usize;
+    let height = options.height as usize;
+    if std::env::var("RHEO_FLOW_DEBUG").is_ok() {
+        eprintln!(
+            "flow debug: injection {:?}, pixel {}",
+            injection,
+            frames[0].as_raw()[135 * width + 50]
+        );
+    }
+    let mut detections = Vec::new();
+    let mut valid_sum = 0.0f32;
+    let mut residual_sum = 0.0f32;
+    let mut residual_count = 0usize;
+    for frame in 0..frames.len() - 1 {
+        let (valid, residual_mean, mut frame_detections) = frame_flow(
+            frames[frame].as_raw(),
+            frames[frame + 1].as_raw(),
+            width,
+            height,
+            options,
+            frame,
+        );
+        valid_sum += valid;
+        residual_sum += residual_mean;
+        residual_count += 1;
+        detections.append(&mut frame_detections);
+    }
+    Ok(assemble(
+        frames.len(),
+        valid_sum,
+        residual_sum,
+        residual_count,
+        detections,
+        options,
+    ))
+}
+
+fn frame_flow(
+    previous: &[u8],
+    next: &[u8],
+    width: usize,
+    height: usize,
+    options: TrackOptions,
+    frame: usize,
+) -> (f32, f32, Vec<Detection>) {
+    let blocks = block_flow(previous, next, width, height);
+    if blocks.is_empty() {
+        return (0.0, 0.0, Vec::new());
+    }
+    let columns = (width - BLOCK) / BLOCK_STRIDE + 1;
+    let mut flows: Vec<(f32, f32, f32, f32)> = Vec::new();
+    let mut y = BLOCK / 2;
+    while y < height - BLOCK / 2 {
+        let mut x = BLOCK / 2;
+        while x < width - BLOCK / 2 {
+            let column = x / BLOCK_STRIDE;
+            let row = y / BLOCK_STRIDE;
+            let index = row.min(columns - 1) * columns + column.min(columns - 1);
+            let (u, v) = blocks.get(index).copied().unwrap_or((0.0, 0.0));
+            let refined = lk_refine(previous, next, width, height, x as f32, y as f32, u, v);
+            flows.push((x as f32, y as f32, refined.0, refined.1));
+            x += FLOW_STEP;
+        }
+        y += FLOW_STEP;
+    }
+    if flows.len() < 12 {
+        return (0.0, 0.0, Vec::new());
+    }
+    let mut motions: Vec<(f32, f32, f32, f32, usize, usize)> = flows
+        .iter()
+        .map(|(x, y, u, v)| (*x, *y, *u, *v, 0, 0))
+        .collect();
+    let mut model = solve_global(&motions);
+    for _ in 0..2 {
+        let residuals: Vec<f32> = motions
+            .iter()
+            .map(|(x, y, u, v, _, _)| {
+                let (pu, pv) = global_motion(&model, *x, *y);
+                ((u - pu).powi(2) + (v - pv).powi(2)).sqrt()
+            })
+            .collect();
+        let mut sorted = residuals.clone();
+        sorted.sort_by(f32::total_cmp);
+        let cutoff = sorted[(sorted.len() as f32 * 0.8) as usize];
+        let kept: Vec<_> = motions
+            .iter()
+            .zip(&residuals)
+            .filter(|(_, residual)| **residual <= cutoff)
+            .map(|(motion, _)| *motion)
+            .collect();
+        if kept.len() < 12 {
+            break;
+        }
+        model = solve_global(&kept);
+        motions = kept;
+    }
+    let cell = 16usize;
+    let grid_width = width / cell;
+    let grid_height = height / cell;
+    let mut totals = vec![0usize; grid_width * grid_height];
+    let mut cells: Vec<(usize, f32, f32, f32, f32)> =
+        vec![(0, 0.0, 0.0, 0.0, 0.0); grid_width * grid_height];
+    let mut valid = 0usize;
+    let mut residual_total = 0.0f32;
+    for (x, y, u, v) in &flows {
+        let (pu, pv) = global_motion(&model, *x, *y);
+        let rx = u - pu;
+        let ry = v - pv;
+        residual_total += (rx * rx + ry * ry).sqrt();
+        valid += 1;
+        let gx = (*x as usize / cell).min(grid_width - 1);
+        let gy = (*y as usize / cell).min(grid_height - 1);
+        let index = gy * grid_width + gx;
+        totals[index] += 1;
+        if (rx * rx + ry * ry).sqrt() <= options.min_residual_px {
+            continue;
+        }
+        let entry = &mut cells[index];
+        entry.0 += 1;
+        entry.1 += *x;
+        entry.2 += *y;
+        entry.3 += rx;
+        entry.4 += ry;
+    }
+    let mut flags = vec![false; cells.len()];
+    for index in 0..cells.len() {
+        let (count, _, _, rx, ry) = cells[index];
+        let mean = ((rx / count.max(1) as f32).powi(2) + (ry / count.max(1) as f32).powi(2)).sqrt();
+        flags[index] =
+            count >= 3 && count * 2 >= totals[index].max(1) && mean > options.min_residual_px;
+    }
+    let mut visited = vec![false; cells.len()];
+    let mut detections = Vec::new();
+    for seed in 0..cells.len() {
+        if !flags[seed] || visited[seed] {
+            continue;
+        }
+        let mut queue = vec![seed];
+        visited[seed] = true;
+        let mut count = 0usize;
+        let mut sum_x = 0.0f32;
+        let mut sum_y = 0.0f32;
+        let mut sum_rx = 0.0f32;
+        let mut sum_ry = 0.0f32;
+        while let Some(index) = queue.pop() {
+            let (n, x, y, rx, ry) = cells[index];
+            count += n;
+            sum_x += x;
+            sum_y += y;
+            sum_rx += rx;
+            sum_ry += ry;
+            let gx = index % grid_width;
+            let gy = index / grid_width;
+            for (dx, dy) in [(-1i32, 0i32), (1, 0), (0, -1), (0, 1)] {
+                let nx = gx as i32 + dx;
+                let ny = gy as i32 + dy;
+                if nx >= 0 && ny >= 0 && nx < grid_width as i32 && ny < grid_height as i32 {
+                    let neighbour = ny as usize * grid_width + nx as usize;
+                    if flags[neighbour] && !visited[neighbour] {
+                        let (nn, _, _, nrx, nry) = cells[neighbour];
+                        let (cn, _, _, crx, cry) = cells[index];
+                        let dot = (nrx / nn.max(1) as f32) * (crx / cn.max(1) as f32)
+                            + (nry / nn.max(1) as f32) * (cry / cn.max(1) as f32);
+                        let norms = (((nrx / nn.max(1) as f32).powi(2)
+                            + (nry / nn.max(1) as f32).powi(2))
+                        .sqrt())
+                            * (((crx / cn.max(1) as f32).powi(2)
+                                + (cry / cn.max(1) as f32).powi(2))
+                            .sqrt());
+                        if norms < 1.0e-6 || dot > 0.5 * norms {
+                            visited[neighbour] = true;
+                            queue.push(neighbour);
+                        }
+                    }
+                }
+            }
+        }
+        if count >= 12 {
+            detections.push(Detection {
+                frame,
+                centroid: [sum_x / count as f32, sum_y / count as f32],
+                background: [0.0, 0.0],
+                template: [0u8; 1024],
+                residual: Some([sum_rx / count as f32, sum_ry / count as f32]),
+            });
+        }
+    }
+    (
+        valid as f32 / flows.len().max(1) as f32,
+        residual_total / flows.len().max(1) as f32,
+        detections,
+    )
+}
+
+fn block_flow(previous: &[u8], next: &[u8], width: usize, height: usize) -> Vec<(f32, f32)> {
+    let columns = (width - BLOCK) / BLOCK_STRIDE + 1;
+    let rows = (height - BLOCK) / BLOCK_STRIDE + 1;
+    let mut out = vec![(0.0f32, 0.0f32); columns * rows];
+    for row in 0..rows {
+        for column in 0..columns {
+            let x0 = column * BLOCK_STRIDE;
+            let y0 = row * BLOCK_STRIDE;
+            let mut best = (f32::INFINITY, 0i32, 0i32);
+            for dy in (-SEARCH..=SEARCH).step_by(2) {
+                for dx in (-SEARCH..=SEARCH).step_by(2) {
+                    let tx = x0 as i32 + dx;
+                    let ty = y0 as i32 + dy;
+                    if tx < 0
+                        || ty < 0
+                        || tx + BLOCK as i32 > width as i32
+                        || ty + BLOCK as i32 > height as i32
+                    {
+                        continue;
+                    }
+                    let sad = sad(previous, next, width, x0, y0, dx, dy);
+                    if sad < best.0 {
+                        best = (sad, dx, dy);
+                    }
+                }
+            }
+            if best.0.is_finite() {
+                let mut refined = best;
+                for dy in (best.2 - 2)..=(best.2 + 2) {
+                    for dx in (best.1 - 2)..=(best.1 + 2) {
+                        let tx = x0 as i32 + dx;
+                        let ty = y0 as i32 + dy;
+                        if tx < 0
+                            || ty < 0
+                            || tx + BLOCK as i32 > width as i32
+                            || ty + BLOCK as i32 > height as i32
+                        {
+                            continue;
+                        }
+                        let sad = sad(previous, next, width, x0, y0, dx, dy);
+                        if sad < refined.0 {
+                            refined = (sad, dx, dy);
+                        }
+                    }
+                }
+                out[row * columns + column] = (refined.1 as f32, refined.2 as f32);
+            }
+        }
+    }
+    out
+}
+
+fn sad(previous: &[u8], next: &[u8], width: usize, x0: usize, y0: usize, dx: i32, dy: i32) -> f32 {
+    let mut total = 0.0f32;
+    let mut count = 0.0f32;
+    for y in (0..BLOCK).step_by(4) {
+        for x in (0..BLOCK).step_by(4) {
+            let a = previous[(y0 + y) * width + x0 + x] as f32;
+            let b = next[((y0 as i32 + y as i32 + dy) as usize) * width
+                + (x0 as i32 + x as i32 + dx) as usize] as f32;
+            total += (a - b).abs();
+            count += 1.0;
+        }
+    }
+    total / count
+}
+
+fn lk_refine(
+    previous: &[u8],
+    next: &[u8],
+    width: usize,
+    height: usize,
+    x: f32,
+    y: f32,
+    mut u: f32,
+    mut v: f32,
+) -> (f32, f32) {
+    for _ in 0..3 {
+        let mut a = 0.0f32;
+        let mut b = 0.0f32;
+        let mut c = 0.0f32;
+        let mut bu = 0.0f32;
+        let mut bv = 0.0f32;
+        for dy in -3i32..=3 {
+            for dx in -3i32..=3 {
+                let px = x as i32 + dx;
+                let py = y as i32 + dy;
+                if px < 1 || py < 1 || px + 1 >= width as i32 || py + 1 >= height as i32 {
+                    continue;
+                }
+                let ix = (previous[py as usize * width + (px + 1) as usize] as f32
+                    - previous[py as usize * width + (px - 1) as usize] as f32)
+                    * 0.5;
+                let iy = (previous[(py + 1) as usize * width + px as usize] as f32
+                    - previous[(py - 1) as usize * width + px as usize] as f32)
+                    * 0.5;
+                let sample = bilinear(next, width, height, px as f32 + u, py as f32 + v);
+                let it = sample - previous[py as usize * width + px as usize] as f32;
+                a += ix * ix;
+                b += ix * iy;
+                c += iy * iy;
+                bu += -ix * it;
+                bv += -iy * it;
+            }
+        }
+        let det = a * c - b * b;
+        if det.abs() < 1.0e-4 {
+            break;
+        }
+        u += (c * bu - b * bv) / det;
+        v += (a * bv - b * bu) / det;
+        u = u.clamp(-48.0, 48.0);
+        v = v.clamp(-48.0, 48.0);
+    }
+    (u, v)
+}
+
+fn bilinear(frame: &[u8], width: usize, height: usize, x: f32, y: f32) -> f32 {
+    let x = x.clamp(0.0, width as f32 - 1.001);
+    let y = y.clamp(0.0, height as f32 - 1.001);
+    let x0 = x.floor() as usize;
+    let y0 = y.floor() as usize;
+    let fx = x - x0 as f32;
+    let fy = y - y0 as f32;
+    let at = |xx: usize, yy: usize| frame[yy * width + xx] as f32;
+    at(x0, y0) * (1.0 - fx) * (1.0 - fy)
+        + at(x0 + 1, y0) * fx * (1.0 - fy)
+        + at(x0, y0 + 1) * (1.0 - fx) * fy
+        + at(x0 + 1, y0 + 1) * fx * fy
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Injection, TrackOptions};
+
+    #[test]
+    fn block_flow_finds_the_injected_patch() {
+        let mut first = image::GrayImage::from_pixel(480, 270, image::Luma([0]));
+        let mut second = first.clone();
+        crate::apply_injection(
+            &mut first,
+            Injection::Patch {
+                size: 64,
+                speed_px: 20.0,
+            },
+            0,
+        );
+        crate::apply_injection(
+            &mut second,
+            Injection::Patch {
+                size: 64,
+                speed_px: 20.0,
+            },
+            1,
+        );
+        let blocks = block_flow(first.as_raw(), second.as_raw(), 480, 270);
+        let columns = (480 - BLOCK) / BLOCK_STRIDE + 1;
+        let motion = blocks[11 * columns + 4];
+        assert!((motion.0 - 20.0).abs() < 4.0, "{motion:?}");
+    }
+
+    #[test]
+    fn flow_tracks_a_textured_mover() {
+        let dir = std::env::temp_dir().join(format!("rheo-flow-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut paths = Vec::new();
+        for index in 0..30 {
+            let mut frame = image::GrayImage::from_pixel(480, 270, image::Luma([40]));
+            for y in (0..270).step_by(12) {
+                for x in (0..480).step_by(12) {
+                    let value = if ((x / 12) + (y / 12)) % 2 == 0 {
+                        90
+                    } else {
+                        20
+                    };
+                    for dy in 0..12 {
+                        for dx in 0..12 {
+                            if x + dx < 480 && y + dy < 270 {
+                                frame.put_pixel(x + dx, y + dy, image::Luma([value]));
+                            }
+                        }
+                    }
+                }
+            }
+            let x0 = 40 + 6 * index;
+            for y in 0..48 {
+                for x in 0..48 {
+                    let mut hash =
+                        (x as u32).wrapping_mul(0x9e37_79b9) ^ (y as u32).wrapping_mul(0x85eb_ca6b);
+                    hash ^= hash >> 16;
+                    frame.put_pixel(x0 + x, 100 + y, image::Luma([(hash & 0xFF) as u8]));
+                }
+            }
+            let path = dir.join(format!("{index:03}.png"));
+            frame.save(&path).unwrap();
+            paths.push(path);
+        }
+        let report = track_flow_dir(
+            &dir,
+            TrackOptions {
+                fps: 10.0,
+                ..Default::default()
+            },
+            Injection::None,
+        )
+        .unwrap();
+        assert!(report.longest_track_samples >= 10, "{report:?}");
+        assert!(report.max_path_px > 50.0, "{report:?}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

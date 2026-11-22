@@ -768,6 +768,7 @@ fn evaluate_tracks(args: &[String]) -> Result<(), String> {
     let mut out = None;
     let mut fps = 10.0f32;
     let mut inject = "none".to_string();
+    let mut flow = false;
     let mut index = 0;
     while index < args.len() {
         match (args[index].as_str(), args.get(index + 1).cloned()) {
@@ -775,6 +776,11 @@ fn evaluate_tracks(args: &[String]) -> Result<(), String> {
             ("--out", Some(value)) => out = Some(PathBuf::from(value)),
             ("--fps", Some(value)) => fps = value.parse().map_err(|_| "--fps must be a number")?,
             ("--inject", Some(value)) => inject = value,
+            ("--flow", _) => {
+                flow = true;
+                index += 1;
+                continue;
+            }
             (key, _) => return Err(format!("unknown tracks option {key}")),
         }
         index += 2;
@@ -789,14 +795,15 @@ fn evaluate_tracks(args: &[String]) -> Result<(), String> {
         },
         other => return Err(format!("unknown injection {other}")),
     };
-    let report = rheo_track::track_dir(
-        &frames,
-        rheo_track::TrackOptions {
-            fps,
-            ..Default::default()
-        },
-        injection,
-    )?;
+    let options = rheo_track::TrackOptions {
+        fps,
+        ..Default::default()
+    };
+    let report = if flow {
+        rheo_track::flow::track_flow_dir(&frames, options, injection)?
+    } else {
+        rheo_track::track_dir(&frames, options, injection)?
+    };
     println!(
         "tracks: {} frames, valid {:.2}, {} samples, {} tracks (static {}, translation {}, periodic {}, unknown {})",
         report.frames,
@@ -2255,7 +2262,7 @@ fn usage() {
          rheo evaluate relations --evidence <json> [--primitives <json>] [--residual-scale 0.03] [--out <json>]\n  \
          rheo evaluate apertures --evidence <json> --primitives <json> \\\n       [--bin 0.25] [--min-points 3] [--min-aperture 1.0] [--out <json>]\n  \
          rheo evaluate regions --evidence <json> --primitives <json> \\\n       [--voxel 0.25] [--support 0.08] [--margin 8] [--out <json>]\n  \
-         rheo evaluate tracks --frames <dir> [--fps 10] [--inject none|pan|patch] [--out <json>]\n  \
+         rheo evaluate tracks --frames <dir> [--fps 10] [--flow] [--inject none|pan|patch] [--out <json>]\n  \
          rheo evaluate active-views --evidence <json> [--count 5] [--out <json>]\n  \
          rheo evaluate active-views --synthetic\n  \
          rheo evaluate relation-control --evidence <json> [--tolerance 0.05] [--normal-cos 0] [--shuffles 5]"

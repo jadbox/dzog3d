@@ -1116,7 +1116,9 @@ generator as a **probabilistic inverse projection**:
   patch track long (26 samples, 428 px) but its net direction is still
   diagonal; the real clip's longest track is horizontal. Centroidsampled NCC
   at 0.3/0.45 and bbox edge NCC at 0.3/0.15 both rejected the mover's own
-  links. Motion form is therefore not claimed. Real-video movers
+  links. A per-pixel Lucas-Kanade field with a robust quadratic camera model and
+  direction-coherent components also fails: patch 54 tracks, longest 13, path
+  117.7 px, identical to the real clip. Motion form is therefore not claimed. Real-video movers
   below ~3× the 5.7 px residual remain `Unknown`. S4 therefore remains
   `Unknown`; no mover is admitted. Containment and connectivity are free-space components: a
   component touching the measurement boundary is open and stays `Unknown`,
