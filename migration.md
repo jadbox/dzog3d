@@ -493,6 +493,8 @@ versions.
   sequence passes; residual-order fix isolates the 20 px/frame patch at 593 px
   path vs 149 real / 157 pan, though its direction stays noisy. Real S4 has no
   mover above the 3× residual threshold, so it stays `Unknown`.
+- M4 headless `rheo-play` shell — validated bundle menu, scene section,
+  `RoomRenderer` PNG/MP4 record; Bevy absent from the render path.
 - S5 2D/3D lift — floor plan and lifted planes share the relation multiset;
   tilted-plane control breaks the correspondence.
 - S5 scale — synthetic 2.0 passes; film-run ground-plane estimate 0.6613 with

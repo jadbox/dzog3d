@@ -109,6 +109,14 @@ Source snapshot: `implicatemodel` `b2a8a652`. Proposal:
 - **M4 — Player + scene migration (S2/S3).** Expand `dzog-play` with the
   RheoPlay menu/config/load/record shell; move `ecrs`/`fit`/`lift`
   responsibilities out of the `rheo-generator` umbrella as their APIs stabilize.
+  - **Shell — done (headless).** `rheo-play` loads and validates an
+    `ecrs/procedural/1` bundle, prints the menu/config (schema, fidelity,
+    sections, family/relations/constraints), parses a `scene` section into a
+    renderer room, and records PNG/MP4 through `RoomRenderer`. Bevy is not in
+    the render path. Evidence: pavilion seed with 4 panels and 2 lights;
+    320×180 frame; 4-frame AV1/AAC clip `out/298_rheoplay_shell.mp4`; cold
+    176 s, warm 1.0 s.
+  - A windowed menu and a procedural scene-from-relations builder remain.
 - **M5 — Retire the failed stack (after M1–M4).** Archive `rheo`,
   `rheo-learning`, `rheo-hd`, actor/shape/matte/HUD/atlas/game-session code. Keep
   history; do not import the ontology.

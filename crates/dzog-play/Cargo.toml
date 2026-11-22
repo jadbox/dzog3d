@@ -15,8 +15,15 @@ path = "src/bin/breakout.rs"
 name = "demo3d"
 path = "src/bin/demo3d.rs"
 
+[[bin]]
+name = "rheo-play"
+path = "src/bin/rheo-play.rs"
+
 [dependencies]
 rheo-dzog = { path = "../rheo-dzog" }
+rheo-bundle = { path = "../rheo-bundle" }
+serde.workspace = true
+serde_json.workspace = true
 rheo-dzog-render = { path = "../rheo-dzog-render" }
 bevy.workspace = true
 wgpu.workspace = true

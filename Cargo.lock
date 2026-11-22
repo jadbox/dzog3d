@@ -2654,8 +2654,11 @@ dependencies = [
  "libc",
  "pollster",
  "pprof",
+ "rheo-bundle",
  "rheo-dzog",
  "rheo-dzog-render",
+ "serde",
+ "serde_json",
  "wgpu",
  "winit",
 ]
