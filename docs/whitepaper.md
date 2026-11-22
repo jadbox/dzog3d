@@ -1088,7 +1088,9 @@ generator as a **probabilistic inverse projection**:
   cached so camera motion does not flicker the walls. A glyph overlay is drawn
   as a blended quad over the renderer view, and the camera is clamped inside
   the room. Cylindrical structure survives a surface-preserving null on sparse
-  evidence (1,027 vs 263 support, 3.9×), though the count remains ambiguous.
+  evidence; with angular-coverage and height-extent terms, MDL selects one
+  dominant cylinder (axis stable in 3/5 seeds, radius 0.242–0.272 m), and the
+  surface null passes at 3.46×. A 0.076 m inner-arc outlier remains.
 - **Dynamics.** Static relations are structure; movers are a symplectic/phase-
   space evolution layer. Animating level assets and agents are separated by
   intervention/controllability, not by a name. Motion form is classified from

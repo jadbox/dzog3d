@@ -198,6 +198,9 @@ pub enum Primitive {
         /// Measured height interval along the axis.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         height_range: Option<[f32; 2]>,
+        /// Fraction of 12 angular bins occupied by inliers.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        angular_coverage: Option<f32>,
         #[serde(default)]
         covariance: Option<Vec<f32>>,
         provenance: Provenance,
@@ -475,6 +478,7 @@ mod tests {
             support: 900,
             residual: 0.02,
             height_range: Some([-1.0, 2.0]),
+            angular_coverage: Some(1.0),
             covariance: Some(vec![0.01; 6]),
             provenance: Provenance::Inferred,
         });

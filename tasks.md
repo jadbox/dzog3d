@@ -554,9 +554,18 @@ infrastructure; it does not replace the inference.
     (horizontal coordinates permuted within 0.1 m height bands, keeping each
     plane's points and density): sparse true support **1,027** vs shuffled
     max **263**, ratio **3.9× PASS** at the pre-registered 3× gate; dense true
-    0 vs 0. Cylindrical structure is real on sparse evidence; the count and
-    radius remain ambiguous (coaxial shells). `Primitive::Cylinder` stores
-    `height_range`.
+    0 vs 0. Cylindrical structure is real on sparse evidence.
+  - **Coverage/height terms — dominant cylinder resolved.** Fits now require
+    ≥50% of 12 angular bins and ≥0.5 m height; a 60° partial arc is rejected.
+    With the same ≥64 support floor as planes, MDL selects **1** cylinder
+    (was 7 without the floor). Five seeds: the dominant axis
+    `[-5.9, 1.7, 1.3]` appears in 3/5 with radius **0.242–0.272 m**
+    (mean 0.252, 12% spread); one seed fits a 0.076 m inner arc, one finds
+    none. Secondary 38–58 support fits are unstable. Surface-preserving null:
+    true weighted support **799.5** vs null max **231.0**, ratio **3.46×**
+    (the normal-shuffle control is now useless: it returns 799.5 every time).
+    The cylinder item is closed as **one dominant cylinder, radius
+    0.24–0.27 m**; the thin outlier and count threshold are documented.
 - **M2c (partial)** — fit-only 32/32; holdout registration 20/32; independent
   holdout median 1.199 px, mean 1.933, p90 4.574; `rheo-bench` shuffled-support
   control mean 1,094.8; dense MVS 32/32 depth maps at 960×540 on GPU; TSDF

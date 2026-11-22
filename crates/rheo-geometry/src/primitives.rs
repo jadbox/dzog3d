@@ -246,9 +246,15 @@ pub fn select_cylinder_count(
             let area = 2.0 * std::f64::consts::PI * radius * span;
             let background = validation.len() as f64 * 2.0 * tolerance as f64 * area / volume;
             expected[cylinder_index] = background;
-            let gain = if observed > 0 && background > 0.0 {
-                (observed as f64 * (observed as f64 / background).ln()
-                    - (observed as f64 - background))
+            let coverage = match &cylinders[cylinder_index] {
+                Primitive::Cylinder {
+                    angular_coverage, ..
+                } => angular_coverage.unwrap_or(1.0) as f64,
+                _ => 1.0,
+            };
+            let effective = observed as f64 * coverage;
+            let gain = if effective > 0.0 && background > 0.0 {
+                (effective * (effective / background).ln() - (effective - background))
                     / std::f64::consts::LN_2
             } else {
                 0.0
@@ -829,6 +835,10 @@ pub struct CylinderOptions {
     pub axis_cos: f32,
     /// A post is a compact segment, not a tube through the whole volume.
     pub max_height_m: f32,
+    /// Minimum occupied fraction of 12 angular bins.
+    pub min_angular_coverage: f32,
+    /// Minimum measured height extent for a post.
+    pub min_height_m: f32,
 }
 
 impl Default for CylinderOptions {
@@ -843,6 +853,8 @@ impl Default for CylinderOptions {
             normal_cos: 0.5,
             axis_cos: 0.6,
             max_height_m: 6.0,
+            min_angular_coverage: 0.5,
+            min_height_m: 0.5,
         }
     }
 }
@@ -994,6 +1006,12 @@ pub fn fit_vertical_cylinders(
         for index in &inliers {
             used[*index] = true;
         }
+        let coverage = angular_coverage(&flat, &inliers, center_u, center_v);
+        if coverage < options.min_angular_coverage
+            || max_height_seen - min_height < options.min_height_m
+        {
+            continue;
+        }
         cylinders.push(Primitive::Cylinder {
             axis_point: [
                 u[0] * center_u + v[0] * center_v + gravity[0] * mean_height,
@@ -1005,6 +1023,7 @@ pub fn fit_vertical_cylinders(
             support: inliers.len(),
             residual,
             height_range: Some([min_height, max_height_seen]),
+            angular_coverage: Some(coverage),
             covariance: None,
             provenance: Provenance::Inferred,
         });
@@ -1012,11 +1031,32 @@ pub fn fit_vertical_cylinders(
     suppress_coaxial(cylinders)
 }
 
-/// Keep the best-supported cylinder when two axes nearly coincide.
+fn angular_coverage(flat: &[[f32; 2]], inliers: &[usize], center_u: f32, center_v: f32) -> f32 {
+    const BINS: usize = 12;
+    let mut occupied = [false; BINS];
+    for index in inliers {
+        let du = flat[*index][0] - center_u;
+        let dv = flat[*index][1] - center_v;
+        let angle = dv.atan2(du);
+        let bin = (((angle + std::f32::consts::PI) / (2.0 * std::f32::consts::PI)) * BINS as f32)
+            .floor() as usize;
+        occupied[bin.min(BINS - 1)] = true;
+    }
+    occupied.iter().filter(|value| **value).count() as f32 / BINS as f32
+}
+
+/// Keep the best-covered cylinder when two axes nearly coincide.
 fn suppress_coaxial(mut cylinders: Vec<Primitive>) -> Vec<Primitive> {
-    cylinders.sort_by_key(|cylinder| match cylinder {
-        Primitive::Cylinder { support, .. } => std::cmp::Reverse(*support),
-        _ => std::cmp::Reverse(0),
+    cylinders.sort_by(|left, right| {
+        let score = |cylinder: &Primitive| match cylinder {
+            Primitive::Cylinder {
+                support,
+                angular_coverage,
+                ..
+            } => *support as f32 * angular_coverage.unwrap_or(1.0),
+            _ => 0.0,
+        };
+        score(right).total_cmp(&score(left))
     });
     let mut kept: Vec<Primitive> = Vec::new();
     for cylinder in cylinders {
@@ -1370,6 +1410,48 @@ mod tests {
             });
         }
         evidence
+    }
+
+    #[test]
+    fn partial_arc_is_rejected_as_a_cylinder() {
+        let mut evidence = Evidence::new(
+            "arc",
+            "synthetic",
+            Gauge {
+                scale_m_per_unit: 1.0,
+                camera_height_m: 1.6,
+            },
+        );
+        for index in 0..200 {
+            let angle = -0.5 + index as f32 / 200.0 * 1.0;
+            let normal = [angle.cos(), 0.0, angle.sin()];
+            evidence.points.push(EvidencePoint {
+                xyz: [
+                    0.7 + 0.25 * normal[0],
+                    -1.0 + (index % 9) as f32 * 0.25,
+                    -0.4 + 0.25 * normal[2],
+                ],
+                rgb: [0; 3],
+                covariance: None,
+                observations: Vec::new(),
+                reprojection_error: None,
+                normal: Some(normal),
+                provenance: Provenance::Observed,
+            });
+        }
+        let cylinders = fit_vertical_cylinders(
+            &evidence,
+            [0.0, 1.0, 0.0],
+            CylinderOptions {
+                max_cylinders: 2,
+                radial_tolerance_m: 0.02,
+                min_support: 32,
+                iterations: 800,
+                radius_range: [0.1, 0.5],
+                ..Default::default()
+            },
+        );
+        assert!(cylinders.is_empty(), "{cylinders:?}");
     }
 
     #[test]

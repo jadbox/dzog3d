@@ -484,9 +484,10 @@ versions.
   disjoint-visibility pool (1.000 vs 0.250, gain 0.750) but the real pool has
   no headroom (0.537 vs 0.526, gain 0.011).
 - Held-out MDL planes — dense 6 = quorum 6; sparse 6 vs quorum 3; both nulls 0.
-- MDL cylinders — sparse 7, dense 2. A surface-preserving height-band null
-  passes at 3.9× (1,027 vs 263); cylindrical structure confirmed, count/radius
-  still ambiguous.
+- MDL cylinders — angular coverage + height terms; 60° arcs rejected. With
+  the 64-support floor, MDL selects one dominant sparse cylinder, axis 3/5,
+  radius 0.242–0.272 m; surface null 3.46× (799.5 vs 231). A 0.076 m outlier
+  remains documented.
 - Containment/connectivity — free-space flood fill; synthetic doorway connects,
   solid-wall null disconnects; film-run sparse/dense are open (`Unknown`).
 - S4 motion classifier + intervention-gated agency — done on synthetic tracks.

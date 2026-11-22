@@ -890,13 +890,15 @@ fn evaluate_cylinder_control(args: &[String]) -> Result<(), String> {
         ..Default::default()
     };
     let true_fit = rheo_geometry::primitives::fit_vertical_cylinders(&evidence, gravity, options);
-    let true_support: usize = true_fit
-        .iter()
-        .map(|cylinder| match cylinder {
-            rheo_evidence::Primitive::Cylinder { support, .. } => *support,
-            _ => 0,
-        })
-        .sum();
+    let weighted = |cylinder: &rheo_evidence::Primitive| match cylinder {
+        rheo_evidence::Primitive::Cylinder {
+            support,
+            angular_coverage,
+            ..
+        } => *support as f32 * angular_coverage.unwrap_or(1.0),
+        _ => 0.0,
+    };
+    let true_support: f32 = true_fit.iter().map(weighted).sum();
     let mut shuffled_supports = Vec::new();
     for seed in 0..shuffles as u64 {
         let shuffled = if surface {
@@ -914,17 +916,10 @@ fn evaluate_cylinder_control(args: &[String]) -> Result<(), String> {
             shuffled
         };
         let fit = rheo_geometry::primitives::fit_vertical_cylinders(&shuffled, gravity, options);
-        shuffled_supports.push(
-            fit.iter()
-                .map(|cylinder| match cylinder {
-                    rheo_evidence::Primitive::Cylinder { support, .. } => *support,
-                    _ => 0,
-                })
-                .sum::<usize>(),
-        );
+        shuffled_supports.push(fit.iter().map(weighted).sum::<f32>());
     }
     println!(
-        "true total cylinder support {}; {}-shuffled {:?}",
+        "true weighted cylinder support {:.1}; {}-shuffled {:?}",
         true_support,
         if surface { "surface" } else { "normal" },
         shuffled_supports
@@ -943,6 +938,7 @@ fn evaluate_cylinders(args: &[String]) -> Result<(), String> {
     let mut radius_min = 0.05f32;
     let mut radius_max = 0.5f32;
     let mut max_height = 6.0f32;
+    let mut seed = 0x9e37_79b9u64;
     let mut index = 0;
     while index < args.len() {
         match (args[index].as_str(), args.get(index + 1).cloned()) {
@@ -978,6 +974,9 @@ fn evaluate_cylinders(args: &[String]) -> Result<(), String> {
             ("--max-height", Some(value)) => {
                 max_height = value.parse().map_err(|_| "--max-height must be a number")?
             }
+            ("--seed", Some(value)) => {
+                seed = value.parse().map_err(|_| "--seed must be an integer")?
+            }
             (key, _) => return Err(format!("unknown cylinders option {key}")),
         }
         index += 2;
@@ -998,6 +997,7 @@ fn evaluate_cylinders(args: &[String]) -> Result<(), String> {
             normal_cos,
             radius_range: [radius_min, radius_max],
             max_height_m: max_height,
+            seed,
             ..Default::default()
         },
     );
