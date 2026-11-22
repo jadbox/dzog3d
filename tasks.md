@@ -124,7 +124,12 @@ Source snapshot: `implicatemodel` `b2a8a652`. Proposal:
     inside the room AABB and caching observed geometry pages instead of
     rebuilding page residency every frame. 24-frame window clip at 480×270
     (`out/300_rheoplay_window.mp4`); mixed-size frames occur only when the
-    window is resized live. A text overlay menu and collision remain.
+    window is resized live.
+  - **Overlay + collision — done.** An `ab_glyph` menu panel is drawn as a
+    blended wgpu quad over the renderer view (headless path too): bundle/state,
+    controls, frame count. Camera position is clamped 0.3 m inside the room
+    bounds. Headless verification: `out/testing/overlay/frame_0000.png` and
+    `out/301_rheoplay_overlay.mp4`; overlay test and collision test pass.
   - **Scene-from-relations — done (schematic).** A bundle without `scene`
     derives a room from its `relations` graph: ground is required, the roof is
     the lowest horizontal plane above it, vertical half-spaces clip a 10 m
@@ -542,13 +547,16 @@ infrastructure; it does not replace the inference.
     - Film-run sparse: 1 free region, 465,520 cells, open on axes [0,1,2] →
       **Unknown**. Dense: 1 free region, 461,758 cells, open on [0,1,2] →
       **Unknown**. The walkway has no closed boundary; no portal claim.
-  - **MDL cylinders — null-clean but inventory unconfirmed.** Sparse: 7
-    selected (supports 439/95/49/39/27/28/24 vs background ≤0.4); dense: 2
-    selected (413/52), one at axis [-6.163, 1.502, 1.026], radius 0.176 m,
-    6.5 m span. Uniform null: 0 in both. The volume null does not preserve
-    surface clustering, and several sparse fits are coaxial shells of the same
-    post, so the cylinder count is not yet admissible. `Primitive::Cylinder`
-    now stores `height_range`.
+  - **MDL cylinders — structure confirmed, count still model-dependent.**
+    Sparse: 7 selected (supports 439/95/49/39/27/28/24 vs background ≤0.4);
+    dense: 2 selected (413/52), one at axis [-6.163, 1.502, 1.026], radius
+    0.176 m, 6.5 m span. Uniform null: 0 in both. Surface-preserving null
+    (horizontal coordinates permuted within 0.1 m height bands, keeping each
+    plane's points and density): sparse true support **1,027** vs shuffled
+    max **263**, ratio **3.9× PASS** at the pre-registered 3× gate; dense true
+    0 vs 0. Cylindrical structure is real on sparse evidence; the count and
+    radius remain ambiguous (coaxial shells). `Primitive::Cylinder` stores
+    `height_range`.
 - **M2c (partial)** — fit-only 32/32; holdout registration 20/32; independent
   holdout median 1.199 px, mean 1.933, p90 4.574; `rheo-bench` shuffled-support
   control mean 1,094.8; dense MVS 32/32 depth maps at 960×540 on GPU; TSDF

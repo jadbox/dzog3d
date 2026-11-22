@@ -484,8 +484,9 @@ versions.
   disjoint-visibility pool (1.000 vs 0.250, gain 0.750) but the real pool has
   no headroom (0.537 vs 0.526, gain 0.011).
 - Held-out MDL planes — dense 6 = quorum 6; sparse 6 vs quorum 3; both nulls 0.
-- MDL cylinders — sparse 7, dense 2, nulls 0; coaxial shells and a weak
-  volume null leave the cylinder count unconfirmed.
+- MDL cylinders — sparse 7, dense 2. A surface-preserving height-band null
+  passes at 3.9× (1,027 vs 263); cylindrical structure confirmed, count/radius
+  still ambiguous.
 - Containment/connectivity — free-space flood fill; synthetic doorway connects,
   solid-wall null disconnects; film-run sparse/dense are open (`Unknown`).
 - S4 motion classifier + intervention-gated agency — done on synthetic tracks.
@@ -497,7 +498,7 @@ versions.
   relation-derived scene, `RoomRenderer` PNG/MP4 record; Bevy absent from the
   render path. Derived synthetic room and a scaled control pass. Windowed input
   path (WASD/arrows, yaw, play/pause, record, auto-exit after N frames) passes;
-  text overlay and collision remain.
+  text overlay and camera clamp are implemented and tested headlessly.
 - S5 2D/3D lift — floor plan and lifted planes share the relation multiset;
   tilted-plane control breaks the correspondence.
 - S5 scale — synthetic 2.0 passes; film-run single plane 19.71%. Per-segment

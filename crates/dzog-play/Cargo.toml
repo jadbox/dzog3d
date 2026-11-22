@@ -24,6 +24,7 @@ rheo-dzog = { path = "../rheo-dzog" }
 rheo-bundle = { path = "../rheo-bundle" }
 rheo-relations = { path = "../rheo-relations" }
 serde.workspace = true
+ab_glyph = "0.2"
 serde_json.workspace = true
 rheo-dzog-render = { path = "../rheo-dzog-render" }
 bevy.workspace = true

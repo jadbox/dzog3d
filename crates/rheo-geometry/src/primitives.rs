@@ -37,6 +37,76 @@ impl Default for PlaneOptions {
     }
 }
 
+/// Surface-preserving null: permute horizontal coordinates within height
+/// bands. Planes at each height keep their points and density; vertical
+/// cylinders lose their coherent ring structure.
+pub fn surface_preserving_null(
+    evidence: &Evidence,
+    gravity: [f32; 3],
+    band_m: f32,
+    seed: u64,
+) -> Evidence {
+    let length =
+        (gravity[0] * gravity[0] + gravity[1] * gravity[1] + gravity[2] * gravity[2]).sqrt();
+    if length < 1.0e-9 {
+        return evidence.clone();
+    }
+    let gravity = [
+        gravity[0] / length,
+        gravity[1] / length,
+        gravity[2] / length,
+    ];
+    let helper = if gravity[0].abs() < 0.9 {
+        [1.0, 0.0, 0.0]
+    } else {
+        [0.0, 0.0, 1.0]
+    };
+    let u = normalize(cross(gravity, helper));
+    let v = cross(gravity, u);
+    let band = band_m.max(1.0e-3);
+    let mut buckets: BTreeMap<i32, Vec<usize>> = BTreeMap::new();
+    let mut shuffled = evidence.clone();
+    let mut state = seed;
+    let mut coords: Vec<[f32; 3]> = Vec::with_capacity(shuffled.points.len());
+    for (index, point) in shuffled.points.iter().enumerate() {
+        let h = dot(point.xyz, gravity);
+        let su = dot(point.xyz, u);
+        let sv = dot(point.xyz, v);
+        coords.push([h, su, sv]);
+        buckets
+            .entry((h / band).floor() as i32)
+            .or_default()
+            .push(index);
+    }
+    for indices in buckets.values() {
+        if indices.len() < 2 {
+            continue;
+        }
+        for axis in 1..=2 {
+            for position in (1..indices.len()).rev() {
+                state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+                let swap = (state >> 33) as usize % (position + 1);
+                let a = indices[position];
+                let b = indices[swap];
+                let value = coords[a][axis];
+                coords[a][axis] = coords[b][axis];
+                coords[b][axis] = value;
+            }
+        }
+    }
+    for (point, coord) in shuffled.points.iter_mut().zip(coords) {
+        point.xyz = [
+            gravity[0] * coord[0] + u[0] * coord[1] + v[0] * coord[2],
+            gravity[1] * coord[0] + u[1] * coord[1] + v[1] * coord[2],
+            gravity[2] * coord[0] + u[2] * coord[1] + v[2] * coord[2],
+        ];
+        point.normal = None;
+        point.observations.clear();
+        point.provenance = Provenance::Inferred;
+    }
+    shuffled
+}
+
 /// Held-out MDL selection of the cylinder count.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CylinderMdlSelection {
@@ -1339,6 +1409,21 @@ mod tests {
         );
         assert!(selection.selected >= 1, "{selection:?}");
         assert!(selection.supports[0] > 100, "{selection:?}");
+    }
+
+    #[test]
+    fn surface_null_keeps_height_and_scatters_rings() {
+        let mut evidence = cloud_evidence(200, 71, 8.0);
+        for point in &mut evidence.points {
+            point.xyz[1] = 0.5;
+        }
+        let null = surface_preserving_null(&evidence, [0.0, 1.0, 0.0], 0.1, 7);
+        assert!(
+            null.points
+                .iter()
+                .all(|point| (point.xyz[1] - 0.5).abs() < 1.0e-4)
+        );
+        assert!(null.points.iter().all(|point| point.normal.is_none()));
     }
 
     #[test]

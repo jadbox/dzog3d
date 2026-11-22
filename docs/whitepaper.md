@@ -1085,7 +1085,10 @@ generator as a **probabilistic inverse projection**:
   `RoomRenderer` frames directly to PNG/MP4; Bevy is not in the render path.
   A winit window gives WASD/arrow movement, yaw, play/pause and recording over
   the same renderer; derived panels are inset 0.05 m and observed pages are
-  cached so camera motion does not flicker the walls.
+  cached so camera motion does not flicker the walls. A glyph overlay is drawn
+  as a blended quad over the renderer view, and the camera is clamped inside
+  the room. Cylindrical structure survives a surface-preserving null on sparse
+  evidence (1,027 vs 263 support, 3.9×), though the count remains ambiguous.
 - **Dynamics.** Static relations are structure; movers are a symplectic/phase-
   space evolution layer. Animating level assets and agents are separated by
   intervention/controllability, not by a name. Motion form is classified from

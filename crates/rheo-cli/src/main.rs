@@ -843,10 +843,20 @@ fn evaluate_cylinder_control(args: &[String]) -> Result<(), String> {
     let mut shuffles = 5usize;
     let mut radius_min = 0.05f32;
     let mut radius_max = 0.4f32;
+    let mut surface = false;
+    let mut band = 0.1f32;
     let mut index = 0;
     while index < args.len() {
         match (args[index].as_str(), args.get(index + 1).cloned()) {
             ("--evidence", Some(value)) => path = Some(PathBuf::from(value)),
+            ("--surface", _) => {
+                surface = true;
+                index += 1;
+                continue;
+            }
+            ("--band", Some(value)) => {
+                band = value.parse().map_err(|_| "--band must be a number")?
+            }
             ("--tolerance", Some(value)) => {
                 tolerance = value.parse().map_err(|_| "--tolerance must be a number")?
             }
@@ -889,15 +899,20 @@ fn evaluate_cylinder_control(args: &[String]) -> Result<(), String> {
         .sum();
     let mut shuffled_supports = Vec::new();
     for seed in 0..shuffles as u64 {
-        let mut shuffled = evidence.clone();
-        let normals: Vec<Option<[f32; 3]>> =
-            shuffled.points.iter().map(|point| point.normal).collect();
-        let mut state = 0x9e37_79b9_u64 ^ seed;
-        for point in &mut shuffled.points {
-            state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
-            let index = (state >> 33) as usize % normals.len();
-            point.normal = normals[index];
-        }
+        let shuffled = if surface {
+            rheo_geometry::primitives::surface_preserving_null(&evidence, gravity, band, seed)
+        } else {
+            let mut shuffled = evidence.clone();
+            let normals: Vec<Option<[f32; 3]>> =
+                shuffled.points.iter().map(|point| point.normal).collect();
+            let mut state = 0x9e37_79b9_u64 ^ seed;
+            for point in &mut shuffled.points {
+                state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+                let index = (state >> 33) as usize % normals.len();
+                point.normal = normals[index];
+            }
+            shuffled
+        };
         let fit = rheo_geometry::primitives::fit_vertical_cylinders(&shuffled, gravity, options);
         shuffled_supports.push(
             fit.iter()
@@ -909,8 +924,10 @@ fn evaluate_cylinder_control(args: &[String]) -> Result<(), String> {
         );
     }
     println!(
-        "true total cylinder support {}; normal-shuffled {:?}",
-        true_support, shuffled_supports
+        "true total cylinder support {}; {}-shuffled {:?}",
+        true_support,
+        if surface { "surface" } else { "normal" },
+        shuffled_supports
     );
     Ok(())
 }
@@ -1867,7 +1884,7 @@ fn usage() {
          rheo evaluate primitives --evidence <json> [--tolerance 0.05] [--normal-cos 0] [--out <json>]\n  \
          rheo evaluate stable-primitives --evidence <json> [--seeds 5] [--quorum 3] [--out <json>]\\n  rheo evaluate mdl-planes --evidence <json> [--tolerance 0.05] [--max-planes 10] [--out <json>]\\n  rheo evaluate mdl-cylinders --evidence <json> [--tolerance 0.04] [--max-cylinders 8] [--out <json>]\n  \
          rheo evaluate cylinders --evidence <json> [--tolerance 0.05] [--min-support 48] \\\n       [--radius-min 0.05] [--radius-max 0.5] [--max-height 6] [--out <json>]\n  \
-         rheo evaluate cylinder-control --evidence <json> [--shuffles 5]\n  \
+         rheo evaluate cylinder-control --evidence <json> [--shuffles 5] [--surface] [--band 0.1]\n  \
          rheo evaluate relations --evidence <json> [--primitives <json>] [--residual-scale 0.03] [--out <json>]\n  \
          rheo evaluate apertures --evidence <json> --primitives <json> \\\n       [--bin 0.25] [--min-points 3] [--min-aperture 1.0] [--out <json>]\n  \
          rheo evaluate regions --evidence <json> --primitives <json> \\\n       [--voxel 0.25] [--support 0.08] [--margin 8] [--out <json>]\n  \

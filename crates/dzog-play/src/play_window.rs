@@ -15,6 +15,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Window, WindowId};
 
+use crate::overlay::Overlay;
 use crate::play::PlayOptions;
 
 const GI_DIMS: [usize; 3] = [24, 18, 36];
@@ -191,6 +192,7 @@ struct WindowState {
     device: wgpu::Device,
     queue: wgpu::Queue,
     renderer: RoomRenderer,
+    overlay: Overlay,
     complex: FieldComplex,
     authored: RoomScene,
     scene: RoomScene,
@@ -264,6 +266,7 @@ impl WindowState {
             SCATTER_DIMS,
             LOCAL_DIMS,
         )?;
+        let overlay = Overlay::new(&device, format);
         let mut complex = FieldComplex::from_scene_sections(authored, 16.0, 24, GI_DIMS)?;
         complex.update(authored.camera.position, authored.camera.forward(), 64.0);
         complex.flush();
@@ -291,6 +294,7 @@ impl WindowState {
             device,
             queue,
             renderer,
+            overlay,
             complex,
             authored: authored.clone(),
             scene,
@@ -423,6 +427,50 @@ impl WindowState {
             self.config.height,
             &self.scene,
         )?;
+        let lines = vec![
+            "RHEOPLAY  RELATION ROOM".to_string(),
+            format!(
+                "FRAME {}   {}x{}",
+                self.frame_index, self.config.width, self.config.height
+            ),
+            "WASD/ARROWS MOVE   Q/E YAW".to_string(),
+            "SPACE PLAY/PAUSE   R RECORD".to_string(),
+            "F RESET   ESC QUIT".to_string(),
+            format!(
+                "{}   {}",
+                if self.playing { "PLAY" } else { "PAUSE" },
+                if self.recording { "RECORDING" } else { "IDLE" }
+            ),
+        ];
+        self.overlay
+            .update(&self.queue, &lines, self.config.width, self.config.height);
+        {
+            let mut encoder = self
+                .device
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("rheo-play overlay"),
+                });
+            {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("rheo-play overlay pass"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &view,
+                        resolve_target: None,
+                        depth_slice: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Load,
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                self.overlay.draw(&mut pass);
+            }
+            self.queue.submit(Some(encoder.finish()));
+        }
         if self.recording {
             if let Some(dir) = self.record_dir.clone() {
                 let _ = std::fs::create_dir_all(&dir);
@@ -506,6 +554,28 @@ impl WindowState {
                 eprintln!("rheo-play video: {error}");
             }
         }
+    }
+}
+
+fn clamp_to_room(position: &mut [f32; 3], min: [f32; 3], max: [f32; 3]) {
+    for axis in 0..3 {
+        let low = min[axis] + 0.3;
+        let high = max[axis] - 0.3;
+        if low <= high {
+            position[axis] = position[axis].clamp(low, high);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn camera_is_clamped_inside_the_room() {
+        let mut position = [100.0, 100.0, -100.0];
+        clamp_to_room(&mut position, [-5.0, 0.0, -4.0], [5.0, 4.0, 4.0]);
+        assert_eq!(position, [4.7, 3.7, -3.7]);
     }
 }
 

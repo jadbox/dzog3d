@@ -11,6 +11,8 @@ use rheo_dzog_render::room::{
     Panel, PanelKind, RoomCamera, RoomLight, RoomOptions, RoomRenderer, RoomScene,
 };
 use rheo_relations::{PlaneClass, RelationGraph};
+
+use crate::overlay::Overlay;
 use serde::Deserialize;
 
 const GI_DIMS: [usize; 3] = [24, 18, 36];
@@ -521,6 +523,7 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
         usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
         mapped_at_creation: false,
     });
+    let mut overlay = Overlay::new(&device, wgpu::TextureFormat::Rgba8UnormSrgb);
     let record_dir = options.record.clone();
     if let Some(dir) = record_dir.as_ref() {
         std::fs::create_dir_all(dir).map_err(|error| format!("{}: {error}", dir.display()))?;
@@ -548,6 +551,39 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
             options.height,
             &scene,
         )?;
+        let lines = vec![
+            "RHEOPLAY  HEADLESS RECORD".to_string(),
+            format!("FRAME {}   {}x{}", frame, options.width, options.height),
+            "WASD/ARROWS MOVE   Q/E YAW".to_string(),
+            "SPACE PLAY/PAUSE   R RECORD".to_string(),
+            "F RESET   ESC QUIT".to_string(),
+        ];
+        overlay.update(&queue, &lines, options.width, options.height);
+        {
+            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("rheo-play overlay"),
+            });
+            {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("rheo-play overlay pass"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &view,
+                        resolve_target: None,
+                        depth_slice: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Load,
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                overlay.draw(&mut pass);
+            }
+            queue.submit(Some(encoder.finish()));
+        }
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("rheo-play copy"),
         });
