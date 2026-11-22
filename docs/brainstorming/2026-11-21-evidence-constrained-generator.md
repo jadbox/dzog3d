@@ -108,73 +108,63 @@ never upgrades a label. A hand-set constant is not evidence.
 - **2D games**: the same theory with the game's projection as evidence; infer
   support/repetition/aperture/motion, not sprites. No pixel extraction.
 
-## Interactive fitting — yes, with two loops
+## Interactive fitting — a generator-internal loop, not a GUI
 
-The renderer is the forward model; the bottleneck is scene re-observation, not
-the pixels. A live loop is feasible if it is **preview-scale** and **evidence
-bounded**.
+“Interactive” means the **generator tunes itself** against the evidence. No
+window, no sliders, no manual dragging.
 
-**Two loops.**
+**Inner loop (preview scale).**
 
-1. **Live tune loop (human + machine).** The reference frame/video sits beside
-   the generated preview with a residual overlay. Sliders/keys change only the
-   measured family parameters: bay pitch, post radius, half-wall height, roof
-   height, span, bench pitch, camera. Each slider shows its evidence range and
-   confidence; parameters without evidence are greyed `Unknown`.
-2. **Fit loop (automatic).** Coarse-to-fine analysis-by-synthesis on the 2–10 s
-   window with the robust multi-view loss; "fit camera", "fit family", "fit
-   all" buttons. Final still and held-out 10–18 s render at full quality.
+The generator owns a measured parameter vector and a proposer — coordinate
+descent, CMA-ES, or a Bayesian search. Each iteration:
+
+```text
+propose a measured parameter edit
+  -> render a preview through the one renderer
+  -> compute the residual against the reference view
+  -> accept / reject, update the posterior
+  -> repeat
+```
+
+The human supplies the **family** and the **evidence constraints** (this is a
+pavilion; these are posts; this is an opening). The loop runs headless, or as an
+overlay in the existing viewer; it is not a control panel. Evidence bounds are
+hard constraints on the proposer, not UI ranges.
+
+**Outer loop (full fit).**
+
+Full-quality multi-view analysis-by-synthesis on 2–10 s, then the held-out
+10–18 s check. The inner loop only accelerates the search; it does not replace
+the gate.
 
 **Fast path.**
 
-- Prepare the field once; parameter edits rebuild only the changed sections and
-  upload dirty pages. No SfM, no full `observe_scene`, no full shader compile.
-- During a drag, render a **proxy** (480×270, reduced GI/shadow budget); on
-  release, render the full preview. The proxy is a presentation choice, not a
-  second scene.
-- Cache the evidence graph and camera; the live loop never re-runs the
-  analyzer.
+- Prepare the field once; a parameter edit rebuilds only the changed sections
+  and uploads dirty pages.
+- During search, render a proxy at 480×270 with a reduced GI/shadow budget; the
+  accepted candidate gets the full preview.
+- No re-SfM and no analyzer rerun inside the loop.
 
-**Performance targets.**
+**Budgets.**
 
 ```text
-preview 480×270      ≥ 15 fps
-preview 960×540      ≥ 5 fps
-parameter edit       ≤ 200 ms (preview proxy)
-final still/orbit    offline, full quality
+candidate evaluation    <= 200 ms at 480×270
+search rate             5–15 candidates/s
+final still/orbit        offline, full quality
+held-out gate            offline, full quality
 ```
 
-**Video.**
+**What this buys.** The generator explores the measured family in seconds, not
+sessions. The residual is the feedback signal; the family and evidence are the
+constraints. A human reviews the fitted result, not every knob.
 
-Scrub the 2–10 s window; the evidence graph is computed on a few keyframes;
-the family is fitted to those keyframes; the 10–18 s window is held out and
-rendered only for the gate. A moving camera supplies parallax; a single frame
-does not.
+**Not a neural free-form generator.** The family and relations remain explicit
+and lawful; the loop fits measured parameters. It is analysis-by-synthesis with
+a fast inner search, not a learned scene generator.
 
-**Why this is not a neural free-form generator.**
-
-The family and relations are explicit and lawful. The human supplies the
-**relational prior** (this is a pavilion, these are posts, this is an opening);
-the machine fits the **measured knobs** to the evidence. The interaction makes
-analysis-by-synthesis usable; it does not replace the evidence.
-
-**Falsifier.** If a parameter edit needs full re-observation (>200 ms at
-preview resolution), the live loop is not interactive: reduce the update scope,
-use the proxy, or accept an offline fit.
-
-**Architecture sketch.**
-
-```text
-TuneState { evidence_graph, family, params, prepared_field }
-  on_parameter_edit -> rebuild dirty sections -> render proxy -> overlay residual
-  fit_camera        -> optimize pose against SfM points/planes
-  fit_family        -> optimize measured knobs against multi-view loss
-  release           -> full-quality render + held-out check
-```
-
-The tuner is a winit window like `demo3d`, but its forward model is the
-generator family, not a fixed level. It is the fastest way to tune a generator
-to an image or a short video without hand-authoring constants.
+**Falsifier.** If one candidate evaluation exceeds 200 ms at preview
+resolution, the inner loop is not interactive: reduce dimensionality, use the
+proxy, or accept an offline fit.
 
 ## What changes
 

@@ -65,16 +65,18 @@ Render the fitted scene from the held-out SfM poses. **Gate:** bounded
 reprojection and mask/edge error; no per-frame tuning. If it fails, reject the
 family; do not hand-tune.
 
-### E5 — Interactive tuning loop
-A live window: reference frame/video on the left, generated preview on the
-right, parameter sliders and a residual overlay. Human supplies the family and
-the relational prior; the machine fits the measured knobs. See the interactive
-section in the ECRS note.
-**Gate:** preview at **480×270 ≥ 15 fps**; a parameter edit re-renders in
-**≤ 200 ms**; "fit camera" and "fit family" buttons converge in seconds to
-minutes; every slider is evidence-bounded.
-**Falsifier:** a parameter edit requiring full re-observation (>200 ms) → the
-live loop is not interactive; use a preview proxy or reduce the update scope.
+### E5 — Interactive generator tuning (automatic)
+Not a GUI. The generator owns the measured parameter vector and a proposer
+(coordinate descent / CMA-ES / Bayesian). It proposes an edit, renders a
+preview, computes the residual against the reference, accepts/rejects, and
+repeats — headless or as an overlay in the existing viewer. The human supplies
+the family and evidence constraints, then reviews the fitted result.
+**Gate:** **≥ 5 candidate evaluations/s** at 480×270; a candidate evaluation
+**≤ 200 ms**; residual falls monotonically over a search window; the fit is
+saved as a seed; the 10–18 s held-out gate still decides.
+**Falsifier:** a candidate requiring full re-observation (>200 ms) → reduce the
+parameter dimension, use the preview proxy, or accept an offline fit. No
+slider/tuning GUI is built.
 
 ### E6 — Generalize
 Repeat E1–E4 on a second family (autumn path, bridge, Freedoom room). Then the
@@ -82,20 +84,19 @@ GEN-V2 2D lift (relations, not sprites) and `CORPUS-1`.
 **Gate:** no per-image constants; the bridge girder is a beam; one 2D frame
 lifts to a 3D scene that survives free-roam.
 
-## Interactive fitting — feasibility summary
+## Interactive generator tuning — feasibility summary
 
-- **Yes for preview-scale tuning.** The renderer is fast enough at 480×270;
-  the bottleneck is scene re-observation, not the pixels.
-- **Two loops:** a live parametric preview (5–30 fps) and an offline
-  multi-view fit (seconds–minutes). The human chooses the family/relations;
-  the optimizer fits the measured knobs.
+- **Yes for preview-scale self-tuning.** The renderer is fast enough at
+  480×270; the bottleneck is scene re-observation, not the pixels.
+- **Two loops:** an inner proposer→render→residual loop (5–15 candidates/s) and
+  an outer full multi-view fit. The generator tunes itself; no GUI.
 - **Fast path:** prepared field + dirty-section updates; only the changed
-  parameters rebuild; proxy quality during drag, full render on release.
-- **Evidence-bounded sliders:** each parameter has a measured range/confidence;
-  values without evidence are greyed `Unknown`.
-- **Video:** scrub a 2–10 s window; fit a few keyframes; hold out 10–18 s.
+  parameters rebuild; a preview proxy during search.
+- **Evidence constraints:** each parameter has a measured range/confidence; a
+  proposer may not leave it. Values without evidence are `Unknown` and fixed.
+- **Video:** search on a 2–10 s window; fit a few keyframes; hold out 10–18 s.
 - **Not a neural free-form generator.** The family is explicit and lawful; the
-  interaction makes analysis-by-synthesis usable.
+  interaction is analysis-by-synthesis, not a learned scene generator.
 
 ## Standing falsifiers
 
