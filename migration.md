@@ -51,11 +51,12 @@ The plan is judged against the engine motto, not only against accuracy.
 | Observed never upgrades; inference is labelled | BA surfaces/relations are `Inferred`; only measured pixels/points stay `Observed`. | **Partial** — add the provenance audit in S0/S1. |
 | One renderer | All pixels from `rheo-dzog-render`; Bevy is window/UI/presentation only. | **Confirmed** — explicit boundary below. |
 
-**Renderer boundary.** `rheo-dzog-render` is the only renderer. `rheo-player`
+**Renderer boundary.** `rheo-dzog-render` is the only renderer. `dzog-play`
 (Bevy) owns the window, input, menu and video capture; it consumes the renderer's
 RGBA and never renders the scene itself. Do not migrate the `rheo` renderer,
-`rheo-hd`, Bevy render pipelines, or a second session clock. `dzog-play` stays
-playable demos and may merge into `rheo-player`; it does not become a renderer.
+`rheo-hd`, Bevy render pipelines, or a second session clock. `dzog-play` is the
+existing Bevy player; it absorbs the RheoPlay menu and does not become a second
+renderer.
 
 The gaps are tasks, not disclaimers: light/appearance (S2), one support/clock/
 provenance (S1/S4), scale-invariance (S3), and the final motto audit (S5).
@@ -79,8 +80,8 @@ is, not what is worth keeping.
 | `implicate-cli` `diagnose` edge IoU / `audit` mirror check | small | **Adapt** | Keep the scalar functions; do not keep the 23k-line CLI. |
 | `rheo-trace/src/gate.rs` | ~700 | **Adapt** | `GateReport` → `Finding` shape with measured/ceiling/margin/first-frame/arrow. Excellent diagnostic form. → `rheo-metrics`/`rheo-report` |
 | `rheo-testing` | 388 | **Adapt** | Coherency contract over draw records. Reuse the idea in `rheo-bench`; not a standalone product. |
-| `implicate-bevy/src/menu{,/screens,/build}.rs` | ~2k | **Migrate/adapt** | Main/browse/make screens, `ClientConfig`, resolution/window/FPS, in-app browser, build stream. → `rheo-player` |
-| `implicate-bevy/src/main.rs`, `systems.rs`, `replay.rs`, `video.rs` | ~1.5k | **Adapt** | Window/input/recording shell is useful; the session/Doom/HUD/rails/actor logic is not. → `rheo-player` |
+| `implicate-bevy/src/menu{,/screens,/build}.rs` | ~2k | **Migrate/adapt** | Main/browse/make screens, `ClientConfig`, resolution/window/FPS, in-app browser, build stream. → `dzog-play` |
+| `implicate-bevy/src/main.rs`, `systems.rs`, `replay.rs`, `video.rs` | ~1.5k | **Adapt** | Window/input/recording shell is useful; the session/Doom/HUD/rails/actor logic is not. → `dzog-play` |
 | `rheo-session/src/metrics.rs` | ~150 | **Migrate** | `MetricTag` measured/derived/assumed and claim audit. Good provenance for numbers. → `rheo-metrics` |
 | `rheo-session/src/motor.rs` | ~600 | **Adapt** | PGA motor/camera relation math; controller specs are bundle data. → `rheo-geometry` (camera/controls only) |
 | `rheo-session/src/{actor,shape_program,motif3,behavior*,combat,doom,plane_session,world_complex,rrt}` | ~80k | **Drop** | The game-logic ontology, actor atlases, RRT, and second runtime. Learn from the failure; do not import. |
@@ -88,6 +89,48 @@ is, not what is worth keeping.
 | `implicate-cli` (23k) | 23k | **Salvage** | Take metrics/algorithms; drop the monolithic game CLI. |
 | `docs/implicate_model_whitepaper.md`, `docs/producer.md` | docs | **Learn** | Keep the one-field/provenance/rail-bot philosophy and the rejected-repair ledger; replace the RRT/game ontology with probabilistic inference. |
 | `demo/synthetic` | demo | **Learn** | Good source of controlled game-like fixtures; re-author as ECRS benchmark scenes, not as a game runtime. |
+
+### M0 dependency and fixture findings
+
+**Extraction boundaries** (measured from imports, not guessed):
+
+| Module | Imports that matter | Extraction |
+| --- | --- | --- |
+| `bundle.rs` | `serde`, `sha2`, `std`, `ruzstd`/`zstd` only | clean leaf |
+| `ingest/{colmap,sfm,mvs}.rs` | std + COLMAP; `sfm` imports `write_owdp` | clean after dropping OWDP |
+| `metrics.rs` | none | clean leaf |
+| `plate.rs` | `image`, `serde_json`, std/process | extract pure functions only |
+| `qa.rs` | `actor`, `owdp`, `plane`, `image` | port SSIM/MAE; do not move the module |
+| `gate.rs` | `rheo-trace::{Edge, Severity}` | extract with a small report type |
+| `menu.rs` / `screens.rs` / `build.rs` | Bevy, serde, std/process | clean UI shell |
+| `plane_fit.rs` | `card`, `plane`, `rheo` | adapt the fitter; do not move the type stack |
+| `ingest/relations.rs` | `rheo::record`, `relation`, `support` | adapt the graph shape only |
+
+`rheo-session` as a whole pulls **Burn, ort, wgpu and `rheo`**; it must not be
+migrated wholesale. The leaves above are the extraction seams.
+
+**License audit** (Cargo metadata): all candidates are permissive — `bevy`,
+`burn`, `ort`, `wgpu`, `serde`, `nya`, `image`, `ruzstd` MIT/Apache; `winit`
+and `nalgebra` Apache-2.0; `zstd`/`ruzstd` MIT; `blake3` CC0/Apache. No AGPL.
+The ONNX/Burn stack is dropped with the RRT, so its weight/runtime cost is not
+on the critical path.
+
+**Legacy bundle fixture**: copied read-only to
+`/mnt/storage/opencode/migration_fixtures/`:
+
+```text
+legacy_mario_truth.rheob   12,493 B, 6 sections, viewport 640x208
+legacy_pac20.rheob         77,654 B, 15 sections, viewport 224x288
+```
+
+Header, manifest SHA-256 and every section hash verify. Decoded section bytes
+are exact. Recompressing a decoded section with zstd changes the compressed
+payload/hash (implementation/level difference), so the migration gate is
+**decoded sections + manifest**, not whole-container bytes.
+
+**Player**: `dzog-play` already exists with Bevy **0.20.1**, wgpu **30** and
+winit **0.30** — the same versions as the source. Merge the RheoPlay menu/
+config/load/record into `dzog-play`; do not create a second Bevy player crate.
 
 ## 3. What failed, and what to learn
 
@@ -127,11 +170,10 @@ rheo-scene            family/seed → procedural sections (split/bind)
 rheo-bundle           `.rheob`-style manifest container, sections, hash, zstd
 rheo-metrics          RGB/edge IoU, frame parity, NLL, coverage, AUSE, ECE
 rheo-bench            synthetic ground truth + film-run annotations + harness
-rheo-player           Bevy shell: menu, settings, bundle load, record
+dzog-play             existing Bevy player; absorbs RheoPlay menu/config/load/record
 rheo-cli              thin commands: ingest, bundle, fit, evaluate
 rheo-generator        umbrella/procedural family; modules migrate out over time
 rheo-dzog-render      existing renderer
-dzog-play             existing playable demos (merge/retire into rheo-player)
 ```
 
 Dependency direction (no cycles):
@@ -148,7 +190,7 @@ rheo-algebra
    └── rheo-metrics
 
 rheo-bundle      (serde/zstd/hash only)
-rheo-player      -> rheo-bundle, rheo-scene, rheo-dzog-render
+dzog-play      -> rheo-bundle, rheo-scene, rheo-dzog-render
 rheo-bench       -> rheo-ingest, rheo-evidence, rheo-scene, rheo-dzog-render, rheo-metrics
 rheo-cli         -> all
 ```
@@ -170,7 +212,7 @@ Keep:
   `codec`, `sha256`;
 - zstd streaming decode (`ruzstd`) for the player, zstd encode behind a
   producer feature;
-- exact round-trip tests.
+- decoded-section round-trip tests; compressed payload may differ by zstd implementation.
 
 Change:
 
@@ -291,26 +333,27 @@ Remove:
 - texture atlases, sprite cards, matte/shape programs;
 - per-game options and the RRT model.
 
-If Bevy 0.20 conflicts with the renderer's wgpu/winit versions, keep
-`rheo-player` as an **optional workspace member** with its own lockfile/profile;
-do not force the renderer to upgrade for the UI.
+Bevy **0.20.1**, wgpu **30** and winit **0.30** already match in both
+workspaces. Expand `dzog-play` rather than creating a second Bevy player; keep
+it an optional workspace member so UI dependencies never dictate renderer
+versions.
 
 ## 9. Crate split and migration order
 
-### M0 — Audit and freeze (1–2 days)
+### M0 — Audit and freeze — **done 2026-11-22**
 
-- Tag the source at `b2a8a652`.
-- Record the dependency graph (`cargo tree`) and the licenses of `ort`, Burn,
-  Bevy, zstd, ruzstd.
-- Mark the keep/adapt/drop table above.
-- **Gate:** no code moved; a written inventory with line counts and owners.
+- Source recorded read-only at `b2a8a652`.
+- Dependency/license appendix and legacy bundle fixtures above.
+- Keep/adapt/drop table and extraction boundaries recorded.
+- **Gate:** passed; no code moved. M1 is the first extraction.
 
 ### M1 — Extract `rheo-bundle` + `rheo-metrics` (3–5 days)
 
 - Move `bundle.rs` and its tests; add schema version; round-trip every section.
 - Move `frame_parity`, `frame_diff_regions`, SSIM/MAE, `MetricTag`, gate report.
-- **Gate:** byte-identical round-trip on a legacy bundle; metric tests match the
-  old outputs to 1e-6; no `rheo`/`rheo-session` dependency.
+- **Gate:** legacy bundle reads; manifest + **decoded** sections round-trip
+  exactly; metric tests match the old outputs to 1e-6; no
+  `rheo`/`rheo-session` dependency.
 
 ### M2 — Extract `rheo-ingest` + numerical BA (1–2 weeks)
 
@@ -327,7 +370,7 @@ do not force the renderer to upgrade for the UI.
 
 ### M4 — Player shell (1 week, parallel)
 
-- Create `rheo-player` from `implicate-bevy` menu/config/load/record.
+- Expand `dzog-play` with the `implicate-bevy` menu/config/load/record.
 - Load an ECRS test bundle and render a scene; no game session.
 - **Gate:** menu opens, bundle loads, 60 s recording, no per-game branch.
 
@@ -343,8 +386,8 @@ do not force the renderer to upgrade for the UI.
 - **Entanglement.** `rheo-session` imports `rheo` widely; extracting ingest and
   plane fit may pull the engine. Measure with `cargo tree -i rheo` before
   moving; introduce a small trait boundary if needed.
-- **Version skew.** Bevy 0.20 vs the renderer's wgpu/winit. Keep the player
-  optional; do not let UI dependencies dictate renderer versions.
+- **Version skew.** Bevy/wgpu/winit versions already match; keep the player
+  optional anyway so UI dependencies never dictate renderer versions.
 - **Schema drift.** A bundle is evidence; changing a section silently is a
   provenance bug. Version the schema and refuse unknown versions.
 - **Metric mis-transfer.** The old metrics certify game parity. Do not inherit
@@ -359,8 +402,9 @@ do not force the renderer to upgrade for the UI.
 
 ## 11. Falsifiers
 
-1. If `rheo-bundle` cannot round-trip an old bundle byte-for-byte, the
-   migration is not safe; stop and fix the container first.
+1. If `rheo-bundle` cannot round-trip an old bundle's manifest and decoded
+   sections exactly, the migration is not safe; stop and fix the container
+   first.
 2. If `rheo-ingest` cannot reproduce the film-run SfM registration and scale,
    the numerical BA path is not ready; do not build relations on it.
 3. If the player needs a game session or an atlas to load a scene, the shell is

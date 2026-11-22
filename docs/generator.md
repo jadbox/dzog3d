@@ -176,11 +176,11 @@ one support, one provenance channel and one clock.
 | Observed never upgrades | `Observed`/`Inferred`/`Hypothesized` audit | S0/S1 |
 | One renderer | `rheo-dzog-render` only | confirmed |
 
-**Renderer boundary.** The plan exclusively uses `rheo-dzog-render`. The Bevy
-`rheo-player` is a presentation shell: window, input, menu, screenshot/video
-recording, consuming the renderer's RGBA. No Bevy render pipeline, no `rheo`
-renderer, no `rheo-hd`, no second scene clock. `dzog-play` remains playable
-demos; it may merge into the player shell, never become a second renderer.
+**Renderer boundary.** The plan exclusively uses `rheo-dzog-render`. The
+existing Bevy `dzog-play` is a presentation shell: window, input, menu,
+screenshot/video recording, consuming the renderer's RGBA. No Bevy render
+pipeline, no `rheo` renderer, no `rheo-hd`, no second scene clock. `dzog-play`
+absorbs the RheoPlay menu; it never becomes a second renderer.
 
 The open items are tracked in `tasks.md` (S1, S2, S3, S4, S5); they are not
 optional polish.
@@ -354,7 +354,7 @@ rheo-scene            family/seed -> procedural sections (split/bind)
 rheo-bundle           `.rheob` manifest container, sections, hash, zstd
 rheo-metrics          RGB/edge IoU, SSIM, NLL, coverage, AUSE, ECE
 rheo-bench            synthetic ground truth + film-run annotations + harness
-rheo-player           Bevy shell: menu, settings, bundle load, record
+dzog-play             existing Bevy player; absorbs RheoPlay menu/config/load/record
 rheo-cli              thin ingest/bundle/fit/evaluate commands
 rheo-generator        umbrella/procedural family; modules migrate out
 rheo-dzog-render      the one renderer

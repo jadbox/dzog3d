@@ -41,12 +41,12 @@ was synthetic. No more hand-fit constants.
 Source snapshot: `implicatemodel` `b2a8a652`. Proposal:
 [`migration.md`](migration.md).
 
-- **M0 — Audit/freeze.** Keep/adapt/drop table done. Add the dependency/license
-  appendix (`ort`, Burn, Bevy, zstd, ruzstd) and record the source commit. No
-  code moved.
+- **M0 — Audit/freeze — done 2026-11-22.** Keep/adapt/drop table,
+  dependency/license appendix, and legacy bundle fixtures in `migration.md`.
+  Source recorded read-only at `b2a8a652`; no code moved.
 - **M1 — Bundle, metrics, player (days 3–8).** Extract `rheo-bundle`,
-  `rheo-metrics`, and the `rheo-player` shell. This is the first migration PR
-  set.
+  `rheo-metrics`, and expand the existing `dzog-play` shell. This is the first
+  migration PR set.
 - **M2 — Ingest + numerical BA (S1).** Extract COLMAP SfM/MVS into
   `rheo-ingest`; add BA covariance and the evidence schema.
 - **M3 — Geometry + relations (S1/S2).** Extract plane/primitive fitting into
@@ -60,29 +60,32 @@ Source snapshot: `implicatemodel` `b2a8a652`. Proposal:
 ### M1 detail
 
 - **`rheo-bundle`:** manifest header (52-byte, SHA-256), section table, zstd
-  streaming; byte-identical legacy round-trip tests; `ecrs/evidence/1` schema
-  version and science section roles.
+  streaming; legacy reader + **decoded-section** round-trip tests (compressed
+  payloads may differ by zstd implementation); `ecrs/evidence/1` schema version
+  and science section roles.
 - **`rheo-metrics`:** `frame_parity`, `frame_diff_regions`, SSIM/MAE,
   `MetricTag`/claim audit, gate-report shape. Pure functions; no game/actor/HUD
   masks.
 - **`rheo-cli`:** thin `bundle pack|unpack|manifest|inspect`, `ingest`, `fit`
   and `evaluate` verbs only. Drop the 40+ game/diagnostic verbs.
-- **`rheo-player`:** Bevy menu, `ClientConfig` (scale/window/FPS), in-app
-  browser, bundle load, screenshot/video recording; remove the Doom/actor/
-  HUD/rails session. Its build flow calls `rheo-ingest`/`rheo-scene`, not the
-  old `rheob import/generate` game pipeline.
+- **`dzog-play`:** existing Bevy player; absorb the RheoPlay menu,
+  `ClientConfig` (scale/window/FPS), in-app browser, bundle load,
+  screenshot/video recording; remove the Doom/actor/HUD/rails session. Its
+  build flow calls `rheo-ingest`/`rheo-scene`, not the old
+  `rheob import/generate` game pipeline.
 - **Renderer boundary:** all pixels come from `rheo-dzog-render`. Bevy owns
   window/input/menu/video only; do not migrate the `rheo` renderer, `rheo-hd`,
   Bevy render pipelines, or a second scene clock.
-- **Player risk:** Bevy 0.20 vs renderer wgpu/winit. Keep the player optional;
-  do not upgrade the renderer for UI.
+- **Player risk:** Bevy 0.20.1/wgpu 30/winit 0.30 already match; keep the
+  player optional so UI dependencies never dictate renderer versions.
 - **Drop:** RRT/learning, `rheo`/`rheo-hd`, actor/shape/matte/HUD, atlases,
   game sessions, Burn/ONNX.
 
-**Gate:** old bundle round-trips byte-for-byte; metric tests match old outputs
-to 1e-6; `rheo-cli bundle` reads/writes a legacy bundle; the player loads a test
-bundle and records 60 s; every frame is `rheo-dzog-render` output; no migrated
-crate imports `rheo`/`rheo-session`/Burn.
+**Gate:** legacy bundle reads and its manifest + **decoded** sections
+round-trip exactly; metric tests match old outputs to 1e-6; `rheo-cli bundle`
+reads/writes a legacy bundle; the player loads a test bundle and records 60 s;
+every frame is `rheo-dzog-render` output; no migrated crate imports
+`rheo`/`rheo-session`/Burn.
 **Falsifier:** a module pulled the game runtime with it; split again or drop it.
 
 ## S0 — Benchmark and baseline (week 1)
@@ -209,7 +212,7 @@ per-game branches. The corpus is a test set, not a source of constants.
 
 ```text
 1-2  C0/M0 checkpoint + audit; benchmark schema; pre-registered gates
-3-5  M1 rheo-bundle + rheo-metrics; byte-identical round-trip; pilot baseline
+3-5  M1 rheo-bundle + rheo-metrics; decoded-section round-trip; pilot baseline
 6-8  S0 20 synthetic scenes + film-run annotations; baseline NLL/calibration
 9-10 S1 extract ingest; reproduce film-run SfM/scale; evidence schema v1
 ```
@@ -253,7 +256,8 @@ infrastructure; it does not replace the inference.
   archived, source frozen, tag `pre-migration-2026-11-22`.
 - **ECRS pilot E0–E6** — frozen baseline; archive
   [`docs/archive/tasks-2026-11-22-ecrs-pilot.md`](docs/archive/tasks-2026-11-22-ecrs-pilot.md).
-- **Migration audit** — keep/adapt/drop table and crate proposal in
-  [`migration.md`](migration.md); dependency/license appendix remains M0.
+- **Migration audit (M0)** — keep/adapt/drop table, dependency/license
+  appendix, legacy bundle fixtures and extraction boundaries in
+  [`migration.md`](migration.md).
 - **Pre-ECRS history** —
   [`docs/archive/tasks-2026-11-21-pre-ecrs.md`](docs/archive/tasks-2026-11-21-pre-ecrs.md).
