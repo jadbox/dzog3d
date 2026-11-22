@@ -1335,6 +1335,20 @@ generator as a **probabilistic inverse projection**:
   style adaptation, not a Quake map: box geometry cannot produce the source's
   angled walls, true arches, sky/void and BSP plan variety. A prism/slope
   section is the next primitive, not more per-game tuning.
+
+  A style is a lawful reading, not a copy. The modern Doom pass keeps the
+  source's distinctions — vertical STARTAN modules with brown bands, tiled
+  floor, ceiling fixtures, green barrel, blue sector, full status bar — and
+  projects them through GI, soft bloom and a restrained palette dither. The
+  tech-panel form is one scale-driven law (form 9); fixed props are the same
+  capsule primitive as actors; the full bar is a layout over one status record
+  with 5×7 pixel health/ammo and a centred face. Lift doors and door width are
+  style data. The potential trace is string-pulled to the last clear probe,
+  and an open door is a traversable relation. Doom's case completes at 21.27
+  m, HP99/100, enemy0/3, 900 frames, p95 54.18 ms, luma 43.50–123.76
+  (`out/350_rheoplay_doom_modern.mp4`). This is a spiritual successor, not a
+  texture/sprite replica; the imp silhouette, solid doors, sky and exact
+  STARTAN art remain gaps.
   Held-out replay gives SSIM 0.2163 / edge
   0.135 / RGB MAE 65.95; albedo fitting gives 0.165/0.191. The source camera
   looks away from the observed plane family and no texture/relation ground

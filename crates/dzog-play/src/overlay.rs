@@ -284,6 +284,7 @@ pub enum HudLayout {
     #[default]
     Compact,
     Classic,
+    Full,
 }
 
 /// HUD palette: presentation data, like the scene palette but for the bar.
@@ -411,7 +412,8 @@ fn draw_text(
 pub fn rasterize_status(status: &HudStatus) -> Vec<u8> {
     match status.style.layout {
         HudLayout::Compact => rasterize_compact(status),
-        HudLayout::Classic => rasterize_classic(status),
+        HudLayout::Classic => rasterize_bar(status, false),
+        HudLayout::Full => rasterize_bar(status, true),
     }
 }
 
@@ -497,18 +499,83 @@ fn rasterize_compact(status: &HudStatus) -> Vec<u8> {
     pixels
 }
 
+/// 5x7 pixel digits: a palette-era display, not a vector font. Each row is a
+/// five-bit mask, so a number is drawn from the same status data as any bar.
+const PIXEL_DIGITS: [[u8; 7]; 10] = [
+    [
+        0b01110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110,
+    ],
+    [
+        0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110,
+    ],
+    [
+        0b01110, 0b10001, 0b00001, 0b00010, 0b00100, 0b01000, 0b11111,
+    ],
+    [
+        0b11110, 0b00001, 0b00001, 0b01110, 0b00001, 0b00001, 0b11110,
+    ],
+    [
+        0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010,
+    ],
+    [
+        0b11111, 0b10000, 0b10000, 0b11110, 0b00001, 0b00001, 0b11110,
+    ],
+    [
+        0b01110, 0b10000, 0b10000, 0b11110, 0b10001, 0b10001, 0b01110,
+    ],
+    [
+        0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b01000, 0b01000,
+    ],
+    [
+        0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110,
+    ],
+    [
+        0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00001, 0b01110,
+    ],
+];
+
+fn draw_pixel_number(pixels: &mut [u8], value: i32, x: i32, y: i32, scale: i32, color: [u8; 3]) {
+    let text = value.max(0).to_string();
+    let mut cursor = x;
+    for character in text.chars() {
+        let Some(digit) = character.to_digit(10) else {
+            continue;
+        };
+        let rows = PIXEL_DIGITS[digit as usize];
+        for (row, bits) in rows.iter().enumerate() {
+            for column in 0..5 {
+                if bits & (1 << (4 - column)) != 0 {
+                    fill_rect(
+                        pixels,
+                        cursor + column * scale,
+                        y + row as i32 * scale,
+                        cursor + (column + 1) * scale,
+                        y + (row as i32 + 1) * scale,
+                        [color[0], color[1], color[2], 255],
+                    );
+                }
+            }
+        }
+        cursor += 6 * scale;
+    }
+}
+
 /// Classic status bar: big health and ammo, a reacting face, and the mission
 /// line. Every element is status data; no game is named.
-fn rasterize_classic(status: &HudStatus) -> Vec<u8> {
+fn rasterize_bar(status: &HudStatus, full: bool) -> Vec<u8> {
     let mut pixels = vec![0u8; (WIDTH * HEIGHT * 4) as usize];
     let style = status.style;
     let bar_height = (style.bar_height as i32).clamp(40, 88);
     let bar = HEIGHT as i32 - bar_height;
-    // A centred metal plaque, not a full-width strip: the void stays visible
-    // to either side, as in the classic status bar.
-    let plaque = 460;
-    let left = (WIDTH as i32 - plaque) / 2;
-    let right = left + plaque;
+    // Classic keeps the void visible either side; full spans the frame with
+    // the face at its centre. Both are one status record and one plaque law.
+    let (left, right) = if full {
+        (4, WIDTH as i32 - 4)
+    } else {
+        let plaque = 460;
+        let left = (WIDTH as i32 - plaque) / 2;
+        (left, left + plaque)
+    };
     fill_rect(
         &mut pixels,
         left,
@@ -562,14 +629,60 @@ fn rasterize_classic(status: &HudStatus) -> Vec<u8> {
         HEIGHT as i32,
         [0, 0, 0, 220],
     );
+    if full {
+        // A raised plate: brighter cap, darker base, two end rivets.
+        fill_rect(
+            &mut pixels,
+            left + 2,
+            bar + 2,
+            right - 2,
+            bar + 9,
+            [
+                style.background[0] + 10,
+                style.background[1] + 8,
+                style.background[2] + 6,
+                style.background[3],
+            ],
+        );
+        fill_rect(
+            &mut pixels,
+            left + 2,
+            HEIGHT as i32 - 9,
+            right - 2,
+            HEIGHT as i32 - 2,
+            [
+                style.background[0].saturating_sub(4),
+                style.background[1].saturating_sub(3),
+                style.background[2].saturating_sub(2),
+                style.background[3],
+            ],
+        );
+        for x in [left + 8, right - 10] {
+            fill_circle(&mut pixels, x, bar + bar_height / 2, 3, [96, 86, 68, 255]);
+        }
+    }
     let ratio = if status.hp_max > 0 {
         (status.hp as f32 / status.hp_max as f32).clamp(0.0, 1.0)
     } else {
         0.0
     };
-    let face_size = bar_height - 12;
-    let face_x = left + 10;
-    draw_classic_face(&mut pixels, face_x, bar + 6, face_size, ratio, style);
+    let face_size = if full { bar_height } else { bar_height - 12 };
+    let face_x = if full {
+        (left + right - face_size) / 2
+    } else {
+        left + 10
+    };
+    let face_y = if full { bar } else { bar + 6 };
+    draw_classic_face(&mut pixels, face_x, face_y, face_size, ratio, style);
+    let health_x = if full {
+        (left + 36) as i32
+    } else {
+        face_x + face_size + 12
+    };
+    if full {
+        // A palette-era display: hard digits, no vector text, no dither.
+        draw_pixel_number(&mut pixels, status.hp, health_x, bar + 8, 5, style.health);
+    }
     let Ok(data) = std::fs::read("/usr/share/fonts/TTF/DejaVuSans.ttf") else {
         return pixels;
     };
@@ -577,26 +690,29 @@ fn rasterize_classic(status: &HudStatus) -> Vec<u8> {
         return pixels;
     };
     let big = (bar_height as f32 * 0.56).clamp(22.0, 34.0);
-    let health_x = (face_x + face_size + 12) as f32;
-    draw_text(
-        &mut pixels,
-        &font,
-        &format!("{}", status.hp),
-        health_x,
-        (HEIGHT as i32 - 9) as f32,
-        big,
-        style.health,
-    );
-    draw_text(
-        &mut pixels,
-        &font,
-        "HEALTH",
-        health_x,
-        (bar + 14) as f32,
-        8.0,
-        style.text,
-    );
-    let center_x = (left + 170) as f32;
+    if !full {
+        draw_text(
+            &mut pixels,
+            &font,
+            &format!("{}", status.hp),
+            health_x as f32,
+            (HEIGHT as i32 - 9) as f32,
+            big,
+            style.health,
+        );
+    }
+    if !full {
+        draw_text(
+            &mut pixels,
+            &font,
+            "HEALTH",
+            health_x as f32,
+            (bar + 14) as f32,
+            8.0,
+            style.text,
+        );
+    }
+    let center_x = (left + if full { 150 } else { 170 }) as f32;
     draw_text(
         &mut pixels,
         &font,
@@ -618,30 +734,43 @@ fn rasterize_classic(status: &HudStatus) -> Vec<u8> {
         9.0,
         style.accent,
     );
-    let ammo_x = (right - 100) as f32;
-    draw_text(
-        &mut pixels,
-        &font,
-        &format!("{}", status.ammo),
-        ammo_x,
-        (HEIGHT as i32 - 9) as f32,
-        big,
-        style.ammo,
-    );
-    draw_text(
-        &mut pixels,
-        &font,
-        &status.weapon,
-        ammo_x,
-        (bar + 14) as f32,
-        8.0,
-        style.text,
-    );
+    let ammo_x = (right - if full { 126 } else { 100 }) as f32;
+    if full {
+        draw_pixel_number(
+            &mut pixels,
+            status.ammo,
+            ammo_x as i32,
+            bar + 8,
+            5,
+            style.ammo,
+        );
+    } else {
+        draw_text(
+            &mut pixels,
+            &font,
+            &format!("{}", status.ammo),
+            ammo_x,
+            (HEIGHT as i32 - 9) as f32,
+            big,
+            style.ammo,
+        );
+    }
+    if !full {
+        draw_text(
+            &mut pixels,
+            &font,
+            &status.weapon,
+            ammo_x,
+            (bar + 14) as f32,
+            8.0,
+            style.text,
+        );
+    }
     fill_rect(
         &mut pixels,
-        right - 112,
+        (ammo_x as i32) - 12,
         bar + 8,
-        right - 110,
+        (ammo_x as i32) - 10,
         HEIGHT as i32 - 8,
         [
             style.accent[0] / 2,
@@ -860,6 +989,51 @@ mod tests {
             })
             .count();
         assert!(skin > 200, "{skin} face pixels");
+    }
+
+    #[test]
+    fn a_full_bar_spans_the_frame_and_centres_the_face() {
+        let style = HudStyle {
+            layout: HudLayout::Full,
+            bar_height: 48,
+            ..HudStyle::default()
+        };
+        let status = HudStatus {
+            hp: 100,
+            hp_max: 100,
+            enemy: 0,
+            enemy_max: 3,
+            ammo: 50,
+            weapon: "PISTOL".into(),
+            mission: "EXIT OPEN".into(),
+            distance: 1.2,
+            style,
+        };
+        let image = rasterize_status(&status);
+        let alpha = |x: u32, y: u32| image[((y * WIDTH + x) * 4 + 3) as usize];
+        assert!(alpha(10, 260) >= 200, "full bar reaches the edge");
+        assert!(alpha(615, 260) >= 200, "full bar reaches the other edge");
+        assert_eq!(alpha(300, 240), 0, "the sky above the bar stays clear");
+        let skin = image
+            .chunks_exact(4)
+            .enumerate()
+            .filter(|(index, pixel)| {
+                let x = *index as u32 % WIDTH;
+                let y = *index as u32 / WIDTH;
+                (286..334).contains(&x) && (252..300).contains(&y) && pixel[0] > 120
+            })
+            .count();
+        assert!(skin > 200, "{skin} centred face pixels");
+        let red = image
+            .chunks_exact(4)
+            .enumerate()
+            .filter(|(index, pixel)| {
+                let x = *index as u32 % WIDTH;
+                let y = *index as u32 / WIDTH;
+                (44..130).contains(&x) && (260..296).contains(&y) && pixel[0] > 150 && pixel[1] < 90
+            })
+            .count();
+        assert!(red > 30, "{red} health pixels");
     }
 
     #[test]

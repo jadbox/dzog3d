@@ -1490,6 +1490,9 @@ pub struct RoomOptions {
     pub bloom: bool,
     pub bloom_threshold: f32,
     pub bloom_strength: f32,
+    /// Ordered-dither gain for palette presentation. `1` is the authored
+    /// default; `0` gives the hard bands of a software-palette game.
+    pub dither: f32,
     /// Still-frame supersampling: jitter the primary ray and accumulate while
     /// the camera and scene hold. A camera move resets the run. Presentation,
     /// not transport.
@@ -1543,6 +1546,7 @@ impl Default for RoomOptions {
             bloom: true,
             bloom_threshold: 1.0,
             bloom_strength: 0.35,
+            dither: 1.0,
             // Still-frame supersampling is falsified on the edge gate
             // (2.233 vs FXAA 1.804); opt-in experiment only.
             taa: false,

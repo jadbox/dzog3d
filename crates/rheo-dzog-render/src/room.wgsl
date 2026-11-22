@@ -2908,6 +2908,53 @@ fn stone_block_height(form: vec4<f32>, p: vec3<f32>, n: vec3<f32>) -> f32 {
     return smoothstep(0.0, 0.06, stone_block_edge(c));
 }
 
+/// Techbase panel: flat wall modules with a vertical seam, an upper and a
+/// lower accent band, a kick plate and one rivet per module. The scale is the
+/// module width; base and accent come from the one material record. No game
+/// is named, and a crypt can use the same law with different tones.
+fn tech_horizontal(p: vec3<f32>, n: vec3<f32>) -> f32 {
+    if (abs(n.x) > 0.5) {
+        return p.z;
+    }
+    return p.x;
+}
+
+fn tech_band(y: f32) -> f32 {
+    let lower = smoothstep(0.66, 0.72, y) * (1.0 - smoothstep(0.94, 1.00, y));
+    let upper = smoothstep(2.00, 2.06, y) * (1.0 - smoothstep(2.26, 2.32, y));
+    return clamp(lower + upper, 0.0, 1.0);
+}
+
+fn tech_seam(p: vec3<f32>, n: vec3<f32>, width: f32) -> f32 {
+    let u = tech_horizontal(p, n) / width;
+    return 1.0 - smoothstep(0.0, 0.020, min(fract(u), 1.0 - fract(u)));
+}
+
+fn tech_panel_color(material: SynthMaterial, p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    let width = max(material.form.z, 0.20);
+    let u = tech_horizontal(p, n) / width;
+    let seam = tech_seam(p, n, width);
+    let band = tech_band(p.y);
+    let shade = 0.88 + 0.12 * hash21(vec2<f32>(floor(u), 7.0));
+    var color = material.base.rgb * shade;
+    color = mix(color, material.accent.rgb, band * 0.85);
+    color = mix(color, color * 0.42, seam);
+    // Kick plate and grime at the floor.
+    let kick = 1.0 - smoothstep(0.14, 0.24, p.y);
+    color = mix(color, color * 0.55, kick * 0.75);
+    // One rivet per module, on the seam at 0.42 m.
+    let seam_dist = min(fract(u), 1.0 - fract(u));
+    let rivet = (1.0 - smoothstep(0.025, 0.055, seam_dist))
+        * (1.0 - smoothstep(0.025, 0.055, abs(p.y - 0.42)));
+    color = mix(color, vec3<f32>(0.56, 0.54, 0.47), rivet * 0.55);
+    return color;
+}
+
+fn tech_panel_height(form: vec4<f32>, p: vec3<f32>, n: vec3<f32>) -> f32 {
+    let width = max(form.z, 0.20);
+    return 0.60 - 0.38 * tech_seam(p, n, width) + 0.10 * tech_band(p.y);
+}
+
 /// Painted sheet metal: rib crowns catch the light, grooves hold grime, seams
 /// and the base rust. `accent` is the weathered secondary tone.
 fn corrugated_surface(material: SynthMaterial, p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
@@ -2981,6 +3028,9 @@ fn synth_material_color(
     }
     if (form_kind == 7u) {
         base = stone_block_color(material, p, n);
+    }
+    if (form_kind == 9u) {
+        base = tech_panel_color(material, p, n);
     }
     let accent = material.accent.rgb;
     let scale = material.accent.w;
@@ -3449,6 +3499,9 @@ fn material_form_height(form: vec4<f32>, uv: vec2<f32>, p: vec3<f32>, n: vec3<f3
     if (kind == 7u) {
         return stone_block_height(form, p, n);
     }
+    if (kind == 9u) {
+        return tech_panel_height(form, p, n);
+    }
     if (kind == 1u) {
         // Wood grain: a slow wander across the board, then fine lines.
         let across = uv.y * scale;
@@ -3721,7 +3774,7 @@ fn surface_split_mode(hit: Hit, rd: vec3<f32>, cheap: bool) -> Shade {
         let base_n = normal;
         let form_kind = u32(relief_form.x + 0.5);
         let uv_form = form_kind == 1u || form_kind == 2u;
-        let world_form = form_kind == 5u || form_kind == 6u || form_kind == 7u;
+        let world_form = form_kind == 5u || form_kind == 6u || form_kind == 7u || form_kind == 9u;
         var h0 = 0.0;
         var gradient = vec3<f32>(0.0);
         if (uv_form) {
@@ -3957,7 +4010,7 @@ fn boundary_relief_normal(hit: Hit) -> vec3<f32> {
         return base;
     }
     let form_kind = u32(form.x + 0.5);
-    let world_form = form_kind == 5u || form_kind == 6u || form_kind == 7u;
+    let world_form = form_kind == 5u || form_kind == 6u || form_kind == 7u || form_kind == 9u;
     if (!world_form) {
         return base;
     }

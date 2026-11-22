@@ -33,12 +33,16 @@ already lives in `style_brute.json`; its Rust constructor is now test-only.
 | stone ashlar | micro-form 7, scale-driven block pitch, beveled face and joint | crypt/keep walls, floors, ceilings |
 | classic HUD | centred plaque, big health/ammo, face, mission line | Doom/Quake-style bars over one status record |
 | weapon parts | hand-local offset/extent/radius/colour/emission; optional view cant | shotgun/pistol/rifle silhouettes |
+| tech panel | micro-form 9: scale-driven modules, accent bands, kick plate, seams, rivets | Doom-style techbase walls |
+| scene capsules | fixed a..b cylinders with colour/emission | barrels, pipes, bollards |
+| full status bar | full-width plate, centred face, 5×7 pixel health/ammo | Doom-style HUD |
+| lift door | `door_motion: lift`, scene `door_span` | Doom/techbase doors |
 
 ## Case matrix
 
 | game | proven now | missing primitives |
 |---|---|---|
-| Doom | corridor, stairs, doors, monster, weapons, lighting, palette | exact art is data-limited |
+| Doom | modern techbase: STARTAN panels, full HUD, lift door, pistol/shotgun parts, barrels/crates, blue sector | imp sprite language, solid doors, sky/courtyard, exact STARTAN art |
 | Wolf3D | brick corridor, cyan frames, pistol, HP10, 19-segment guard (helmet/uniform), key plate, ceiling fixtures | none for this slice |
 | Blake Stone | blue-grey tech corridor, cyan frames, orange banners, HP100, alien | none for this slice |
 | Quake | free-look camera, ashlar crypt, torches, classic HUD, data shotgun, 3-D NavField, 1.4 m terrace dais | slopes, true arches, sky/void, BSP-like plan variety |

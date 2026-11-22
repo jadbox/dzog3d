@@ -124,7 +124,7 @@ fn load_palette(path: &Path) -> Result<Vec<[u8; 3]>, String> {
 
 /// Quantise the RGBA frame to an observed palette with ordered dithering.
 /// This is a presentation law: no bitmap is sampled.
-pub fn quantize_rgba(rgba: &mut [u8], width: u32, height: u32, palette: &[[u8; 3]]) {
+pub fn quantize_rgba(rgba: &mut [u8], width: u32, height: u32, palette: &[[u8; 3]], dither: f32) {
     if palette.is_empty() {
         return;
     }
@@ -134,7 +134,8 @@ pub fn quantize_rgba(rgba: &mut [u8], width: u32, height: u32, palette: &[[u8; 3
             if index + 2 >= rgba.len() {
                 continue;
             }
-            let threshold = (BAYER4[(y % 4) as usize][(x % 4) as usize] / 16.0 - 0.5) * 22.0;
+            let threshold =
+                (BAYER4[(y % 4) as usize][(x % 4) as usize] / 16.0 - 0.5) * 22.0 * dither;
             let mut best = palette[0];
             let mut best_distance = u32::MAX;
             let pixel = [
@@ -185,6 +186,16 @@ pub struct StyleData {
     pub player_health: Option<i32>,
     pub hud: crate::overlay::HudStyle,
     pub door: [f32; 3],
+    pub door_motion: DoorMotion,
+}
+
+/// How a door leaf clears its opening. One state relation, two projections.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DoorMotion {
+    #[default]
+    Slide,
+    Lift,
 }
 
 #[derive(serde::Deserialize, Default)]
@@ -199,6 +210,8 @@ struct StyleJson {
     hud: Option<crate::overlay::HudStyle>,
     #[serde(default)]
     door: Option<[f32; 3]>,
+    #[serde(default)]
+    door_motion: DoorMotion,
 }
 
 pub fn load_style(path: &Path) -> Result<StyleData, String> {
@@ -210,6 +223,7 @@ pub fn load_style(path: &Path) -> Result<StyleData, String> {
             player_health: None,
             hud: crate::overlay::HudStyle::default(),
             door: [0.60, 0.08, 0.06],
+            door_motion: DoorMotion::default(),
         });
     };
     let json: StyleJson =
@@ -224,6 +238,7 @@ pub fn load_style(path: &Path) -> Result<StyleData, String> {
         player_health: json.player_health,
         hud: json.hud.unwrap_or_default(),
         door: json.door.unwrap_or([0.60, 0.08, 0.06]),
+        door_motion: json.door_motion,
     })
 }
 
@@ -240,6 +255,9 @@ pub struct MissionAnchors {
     pub look_at: Option<[f32; 3]>,
     pub look_radius: f32,
     pub look_weight: f32,
+    /// Width of the mission door leaf. Scene data may match a wider opening;
+    /// absent keeps the compact 2.2 m leaf.
+    pub door_span: Option<f32>,
 }
 
 pub fn parse_mission(bytes: &[u8]) -> Result<MissionAnchors, String> {
@@ -276,6 +294,10 @@ pub fn parse_mission(bytes: &[u8]) -> Result<MissionAnchors, String> {
             .get("hold")
             .and_then(serde_json::Value::as_bool)
             .unwrap_or(false),
+        door_span: mission
+            .get("door_span")
+            .and_then(serde_json::Value::as_f64)
+            .map(|span| span as f32),
         look_at: mission
             .get("look")
             .and_then(|look| look.get("at"))
@@ -384,8 +406,23 @@ struct SceneJson {
     /// Coarse rises. The scene lift cuts each into the fewest lawful treads.
     #[serde(default)]
     terraces: Vec<TerraceJson>,
+    /// Fixed cylinders: barrels, pipes, bollards. The same primitive the
+    /// actors use; no prop type is named.
+    #[serde(default)]
+    capsules: Vec<CapsuleJson>,
     #[serde(default)]
     options: SceneOptionsJson,
+}
+
+#[derive(Deserialize)]
+struct CapsuleJson {
+    a: [f32; 3],
+    b: [f32; 3],
+    radius: f32,
+    #[serde(default = "grey")]
+    color: [f32; 3],
+    #[serde(default)]
+    emission: f32,
 }
 
 /// Presentation data: contrast, medium and filter are scene choices, not a
@@ -396,6 +433,10 @@ struct SceneOptionsJson {
     volumetric: Option<bool>,
     fxaa: Option<bool>,
     exposure: Option<f32>,
+    bloom: Option<bool>,
+    bloom_strength: Option<f32>,
+    dither: Option<f32>,
+    shadow_light_budget: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -637,10 +678,26 @@ pub fn parse_scene(bytes: &[u8]) -> Result<RoomScene, String> {
             gi_threshold: 0.002,
             volumetric: json.options.volumetric.unwrap_or(true),
             exposure: json.options.exposure.unwrap_or(0.75),
+            bloom: json.options.bloom.unwrap_or(true),
+            bloom_strength: json.options.bloom_strength.unwrap_or(0.35),
+            dither: json.options.dither.unwrap_or(1.0),
+            shadow_light_budget: json.options.shadow_light_budget.unwrap_or(4),
             ..RoomOptions::default()
         },
         spheres: Vec::new(),
-        capsules: Vec::new(),
+        capsules: json
+            .capsules
+            .iter()
+            .map(|capsule| {
+                rheo_dzog_render::room::Capsule::new(
+                    capsule.a,
+                    capsule.b,
+                    capsule.radius,
+                    capsule.color,
+                    capsule.emission,
+                )
+            })
+            .collect(),
         side_room: None,
         portal: None,
         sectors: vec![(json.room.min, json.room.max)],
@@ -1273,7 +1330,7 @@ impl Interactable {
                 radius: 1.5,
                 action: ActionKind::Door,
                 state: 2,
-                span: 2.2,
+                span: anchors.door_span.unwrap_or(2.2),
             },
             Self {
                 position: layout.exit,
@@ -1287,12 +1344,19 @@ impl Interactable {
 
     /// A door leaf is a row of slats, not one rod. It slides sideways when
     /// open; the collision plane is the same interactable state.
-    pub fn capsules(&self, base: [f32; 3]) -> Vec<Capsule> {
+    pub fn capsules(&self, base: [f32; 3], motion: DoorMotion) -> Vec<Capsule> {
         if self.action != ActionKind::Door {
             return vec![self.capsule()];
         }
         let open = self.state % 2 == 1;
-        let offset = if open { self.span * 1.3 } else { 0.0 };
+        let (offset_x, offset_y) = if open {
+            match motion {
+                DoorMotion::Slide => (self.span * 1.3, 0.0),
+                DoorMotion::Lift => (0.0, self.span * 1.1),
+            }
+        } else {
+            (0.0, 0.0)
+        };
         let color = if open {
             [base[0] + 0.05, base[1] + 0.08, base[2] + 0.05]
         } else {
@@ -1300,10 +1364,11 @@ impl Interactable {
         };
         (0..9)
             .map(|slat| {
-                let x = self.position[0] - self.span * 0.5 + slat as f32 * self.span / 8.0 + offset;
+                let x =
+                    self.position[0] - self.span * 0.5 + slat as f32 * self.span / 8.0 + offset_x;
                 Capsule::new(
-                    [x, self.position[1] + 0.1, self.position[2]],
-                    [x, self.position[1] + 2.1, self.position[2]],
+                    [x, self.position[1] + 0.1 + offset_y, self.position[2]],
+                    [x, self.position[1] + 2.1 + offset_y, self.position[2]],
                     0.18,
                     color,
                     0.25,
@@ -1626,12 +1691,25 @@ impl MissionBot {
         let mut probe = actor.position;
         let mut traced = false;
         if let Some(field) = self.field.as_ref() {
+            // Follow only the part of the trace that is actually reachable in
+            // a straight line. At a concave corner the far probe is across a
+            // wall; steering at it pins the body to the corner.
             for _ in 0..8 {
                 let Some(dir) = field.direction(probe) else {
                     break;
                 };
-                probe[0] += dir[0] * 0.25;
-                probe[2] += dir[2] * 0.25;
+                let mut next = probe;
+                next[0] += dir[0] * 0.25;
+                next[2] += dir[2] * 0.25;
+                if !crate::nav::clear_segment(
+                    actor.position,
+                    next,
+                    &scene.panels,
+                    actor.radius + 0.04,
+                ) {
+                    break;
+                }
+                probe = next;
                 traced = true;
             }
         }
@@ -1725,6 +1803,24 @@ impl MissionBot {
                 combat.tick(actor, scene, dt);
             }
             MissionPhase::Enemy => {
+                // An open door is a traversable relation. When the target is
+                // beyond it and the body is off the opening, aim for the
+                // opening before the target; the collision then slides along
+                // the jamb instead of pinning the body to it.
+                let pass_through = interactables.iter().find(|object| {
+                    object.action == ActionKind::Door
+                        && object.state % 2 == 1
+                        && (actor.position[2] - object.position[2])
+                            * (combat.enemy_position[2] - object.position[2])
+                            < 0.0
+                        && (actor.position[0] - object.position[0]).abs()
+                            > object.span * 0.5 - actor.radius
+                });
+                if let Some(door) = pass_through {
+                    self.seek(actor, door.position, 0.45, scene, dt);
+                    combat.tick(actor, scene, dt);
+                    return;
+                }
                 let target = combat.enemy_position;
                 let direct = crate::nav::clear_segment(
                     actor.position,
@@ -2530,6 +2626,7 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
         .transpose()?;
     let timing = std::env::var("RHEOPLAY_TIMING").is_ok();
     let mut frame_times = Vec::new();
+    let props = authored.capsules.clone();
     for frame in 0..total_frames {
         let frame_start = std::time::Instant::now();
         let mut scene = authored.clone();
@@ -2661,9 +2758,10 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
                     interactables
                         .iter()
                         .filter(|interactable| interactable.visible())
-                        .flat_map(|object| object.capsules(style.door)),
+                        .flat_map(|object| object.capsules(style.door, style.door_motion)),
                 );
             }
+            dynamic.extend(props.iter().cloned());
             if let Some(combat) = combat.as_ref() {
                 dynamic.extend(combat.enemy_capsules(actor.position));
                 dynamic.extend(combat.projectile_capsules());
@@ -2781,7 +2879,13 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
         drop(mapped);
         readback.unmap();
         if let Some(palette) = palette.as_ref() {
-            quantize_rgba(&mut rgba, options.width, options.height, palette);
+            quantize_rgba(
+                &mut rgba,
+                options.width,
+                options.height,
+                palette,
+                scene.options.dither,
+            );
         }
         let hud = crate::overlay::rasterize_status(&status);
         let hud_y = options.height.saturating_sub(300);
@@ -2897,8 +3001,8 @@ mod palette_tests {
         let palette = [[0u8, 0, 0], [255, 255, 255]];
         let mut a = vec![10u8, 20, 30, 255, 240, 230, 220, 255];
         let mut b = a.clone();
-        quantize_rgba(&mut a, 2, 1, &palette);
-        quantize_rgba(&mut b, 2, 1, &palette);
+        quantize_rgba(&mut a, 2, 1, &palette, 1.0);
+        quantize_rgba(&mut b, 2, 1, &palette, 1.0);
         assert_eq!(a, b);
         assert_eq!(&a[0..3], &[0, 0, 0]);
         assert_eq!(&a[4..7], &[255, 255, 255]);
@@ -3014,11 +3118,16 @@ mod tests {
             span: 2.2,
         };
         let cyan = [0.05, 0.55, 0.65];
-        let closed = door.capsules(cyan);
+        let closed = door.capsules(cyan, DoorMotion::Slide);
         assert_eq!(closed.len(), 9);
         assert!((closed[4].a[0]).abs() < 1.0e-6);
         door.state = 1;
-        let open = door.capsules(cyan);
+        let open = door.capsules(cyan, DoorMotion::Slide);
+        let lifted = door.capsules(cyan, DoorMotion::Lift);
+        assert!(
+            lifted[4].a[1] > closed[4].a[1] + 2.0,
+            "a lift door rises into the ceiling"
+        );
         assert!((open[4].a[0] - 2.86).abs() < 1.0e-4, "{:?}", open[4].a);
     }
 
@@ -3028,6 +3137,8 @@ mod tests {
             "room": {"min": [0.0, 0.0, 0.0], "max": [10.0, 4.0, 10.0]},
             "camera": {"position": [5.0, 2.0, 9.0]},
             "options": {"gi_albedo": 0.45, "volumetric": true},
+            "capsules": [{"a": [1.0, 0.1, 1.0], "b": [1.0, 0.9, 1.0],
+                          "radius": 0.3, "color": [0.2, 0.5, 0.1]}],
             "terraces": [{
                 "start": [5.0, 8.0], "end": [5.0, 2.0], "width": 2.0,
                 "from": 0.0, "to": 1.2, "albedo": [0.2, 0.18, 0.15]
@@ -3035,6 +3146,7 @@ mod tests {
         }"#;
         let scene = parse_scene(json).unwrap();
         assert!((scene.options.gi_albedo - 0.45).abs() < 1.0e-6);
+        assert_eq!(scene.capsules.len(), 1);
         assert_eq!(scene.panels.len(), 4, "1.2 m takes four 0.3 m treads");
         let mut last = 0.0;
         for panel in &scene.panels {

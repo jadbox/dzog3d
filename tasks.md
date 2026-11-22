@@ -38,7 +38,7 @@ S5  point 5/8/12                             PASS (7.98% / 2.54%);
 M4  player shell and feature set              complete
 M5  failed-stack retirement                   complete; umbrella archived
 P4  Doom second family                        complete; data limits accepted
-    P4.0/P4.1/P4.4/P4.6/P4.6b/P4.6c/P4.6d/P4.6e/P4.6f/P4.6g/P4.6h/P4.6i/P4.6j/P4.6k/P4.6l/P4.6m/P4.6n/P4.6o PASS; P4.6p free-roam variant; P4.6q/P4.6r/P4.6s/P4.6u/P4.6v/P4.6w/P4.6x/P4.6y PARTIAL; P4.9/P4.10/P4.11/P4.12/P4.13/P4.14/P4.15/P4.16/P4.17/P4.18/P4.19/P4.20 PASS; P4.2 aperture PASS,
+    P4.0/P4.1/P4.4/P4.6/P4.6b/P4.6c/P4.6d/P4.6e/P4.6f/P4.6g/P4.6h/P4.6i/P4.6j/P4.6k/P4.6l/P4.6m/P4.6n/P4.6o PASS; P4.6p free-roam variant; P4.6q/P4.6r/P4.6s/P4.6u/P4.6v/P4.6w/P4.6x/P4.6y PARTIAL; P4.9/P4.10/P4.11/P4.12/P4.13/P4.14/P4.15/P4.16/P4.17/P4.18/P4.19/P4.20/P4.21 PASS; P4.2 aperture PASS,
     containment/S3 data-limited; P4.3 mover PASS,
     agency data-limited; P4.5 dense ablation PASS,
     relation F1 data-limited; P4.7 visual F1 data-limited
@@ -601,6 +601,20 @@ Doom-like**, not a pixel/sprite clone.
   luma 37.08–70.87, mean 49.38 (`out/349_rheoplay_quake1_crypt.mp4`). The
   geometry is still boxes; slopes, true arches, sky/void and BSP-like plan
   variety remain the gap to Quake's silhouette.
+- **P4.21 Modern Doom techbase — done.** The style generator gains a
+  scale-driven **tech-panel** micro-form (form 9: vertical modules, upper and
+  lower accent bands, kick plate, seams, rivets), fixed **scene capsules** for
+  barrels/pipes, and a full-width status bar with a centred face and 5×7 pixel
+  health/ammo. Presentation data carries lift doors (`door_motion`), scene door
+  width (`door_span`), dither gain, bloom, shadow budget, GI and exposure. The
+  field trace is string-pulled to the last clear probe; an open door is a
+  traversable relation. Doom is a modern spiritual successor, not a pixel
+  replica: STARTAN-like panels, tiled floor, recessed lights, terminal
+  platform, crates, nukage barrels, blue sector and a brown demon. Mission
+  **21.27 m, HP 99/100, enemy 0/3, MISSION DONE**, 900 frames, 30.0 s, p95
+  **54.18 ms**, luma 43.50–123.76, mean 84.01
+  (`out/350_rheoplay_doom_modern.mp4`). Still missing: imp sprite language,
+  solid doors, sky/courtyard and exact STARTAN art.
 - **P4.8 Layered generator law — standing.** A procedural geometry generator
   is a **plan** (relations/topology data) plus a **layer table** (detail data)
   projected to sections or records. The renderer never learns a kind. Apply
