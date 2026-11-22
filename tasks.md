@@ -24,6 +24,24 @@ was synthetic. No more hand-fit constants.
 - Tag: `pre-migration-2026-11-22`.
 - No code moved yet. The checkpoint is the rollback point before M1.
 
+## Gate status (2026-11-22, current source corpus)
+
+```text
+S2  real aperture/containment/connectivity   data-limited accepted
+S3  fixed captured 5-view active-view gate   data-limited accepted;
+    synthetic/orbit/4-view validation PASS
+S4  real mover detection                     PASS on Q2 gameplay (5.0x residual);
+    agency remains Unknown
+S5  point 5/8/12                             PASS (7.98% / 2.54%);
+    interval 68/95                            PASS on both (LOO);
+    independent capture                       data-limited
+M4  player shell and feature set              complete
+```
+
+No further source data is available; the data-limited gates are closed as
+explicit limits, not as passes. Synthetic and controlled negative controls
+remain the admitted evidence where real data is absent.
+
 ## Baseline (pilot, frozen)
 
 - `sources/film-run.mp4` SfM: **64/64** frames, **19,854** points, **0.466 px** median;
