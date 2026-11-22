@@ -101,8 +101,9 @@ Source snapshot: `implicatemodel` `b2a8a652`. Proposal:
   holdout: 32 fit, 20/32 registered, 5,012 observations, median 1.199 px /
   mean 1.933 / p90 4.574; shuffled supports mean 1,094.8. Conditional pose
   covariance done; full Schur-complement BA covariance done (9,257 points,
-  51,731 fit observations; gauge camera/point fixed). TSDF evidence/normals
-  and structural primitives remain.
+  51,731 fit observations; gauge camera/point fixed); plane primitives done
+  (6 planes, support 252–1,053, residual 0.019–0.030 m). TSDF evidence/normals,
+  lines/cylinders and S2 relations remain.
 - **M3 — Geometry + relations (S1/S2).** Extract plane/primitive fitting into
   `rheo-geometry`; relation grammar into `rheo-relations`.
 - **M4 — Player + scene migration (S2/S3).** Expand `dzog-play` with the
@@ -210,6 +211,9 @@ record.
 - **Primitives:** sequential RANSAC / J-Linkage / MDL for planes, lines and
   posts; each with support set, residual, covariance and provenance. No colour
   bands.
+  - planes — done: 6 on fit evidence, canonical normals/NMS, support
+    252–1,053, residual 0.019–0.030 m.
+  - lines/cylinders + MDL model count — next.
 - **GA layer:** PGA3 primitives/motors/incidence, CGA3 spheres/circles/planes,
   Grassmann–Cayley invariants; conventional parameterization is the mandatory
   baseline.
@@ -372,8 +376,9 @@ infrastructure; it does not replace the inference.
   holdout median 1.199 px, mean 1.933, p90 4.574; `rheo-bench` shuffled-support
   control mean 1,094.8; dense MVS 32/32 depth maps at 960×540 on GPU; TSDF
   64³ with 176,169 observed voxels (0.889 m voxel); conditional 6×6 pose
-  covariance; full BA Schur covariance (9,257 points, 51,731 observations).
-  TSDF evidence/normals and structural primitives remain.
+  covariance; full BA Schur covariance (9,257 points, 51,731 observations);
+  structural planes (6, support 252–1,053, residual 0.019–0.030 m).
+  TSDF evidence/normals, lines/cylinders and S2 relations remain.
 - **M2b (partial)** — `rheo-ingest` COLMAP reader + evidence conversion
   (6 tests; 64 cameras, 19,854 points, 111,415 observations; chronological
   fit/holdout), sparse SfM orchestration, `rheo ingest {evidence,sfm}`,

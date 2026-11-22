@@ -462,7 +462,8 @@ versions.
   gauge camera/point fixed).
 - S0 synthetic suite — 20 geometry scenes, 20/20 P0 controls; empirical
   coverage pending.
-- TSDF evidence sampling/normals and structural primitives — next.
+- Structural planes — done (6, support 252–1,053, residual 0.019–0.030 m).
+- TSDF evidence/normals, lines/cylinders and S2 relations — next.
 - Add BA Hessian/covariance and **evidence** output (poses, primitives,
   appearance, motion hypotheses).
 - **Gate:** `sources/film-run.mp4` 2–10 s reproduces the SfM registration;

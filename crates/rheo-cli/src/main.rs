@@ -46,6 +46,7 @@ fn evaluate(args: &[String]) -> Result<(), String> {
         [verb, rest @ ..] if verb == "reprojection" => evaluate_reprojection(rest),
         [verb, rest @ ..] if verb == "covariance" => evaluate_covariance(rest),
         [verb, rest @ ..] if verb == "ba-covariance" => evaluate_ba_covariance(rest),
+        [verb, rest @ ..] if verb == "primitives" => evaluate_primitives(rest),
         _ => {
             Err("usage: rheo evaluate reprojection --evidence <json> [--split fit|holdout]".into())
         }
@@ -86,6 +87,66 @@ fn evaluate_reprojection(args: &[String]) -> Result<(), String> {
         stats.mean_px,
         stats.p90_px
     );
+    Ok(())
+}
+
+fn evaluate_primitives(args: &[String]) -> Result<(), String> {
+    let mut path = None;
+    let mut out = None;
+    let mut max_planes = 8usize;
+    let mut tolerance = 0.05f32;
+    let mut index = 0;
+    while index < args.len() {
+        match (args[index].as_str(), args.get(index + 1).cloned()) {
+            ("--evidence", Some(value)) => path = Some(PathBuf::from(value)),
+            ("--out", Some(value)) => out = Some(PathBuf::from(value)),
+            ("--max-planes", Some(value)) => {
+                max_planes = value
+                    .parse()
+                    .map_err(|_| "--max-planes must be an integer")?
+            }
+            ("--tolerance", Some(value)) => {
+                tolerance = value.parse().map_err(|_| "--tolerance must be a number")?
+            }
+            (key, _) => return Err(format!("unknown primitives option {key}")),
+        }
+        index += 2;
+    }
+    let path = path.ok_or("evaluate primitives needs --evidence")?;
+    let text =
+        std::fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let evidence = rheo_evidence::Evidence::from_json(&text)?;
+    let planes = rheo_geometry::primitives::fit_planes(
+        &evidence,
+        rheo_geometry::primitives::PlaneOptions {
+            max_planes,
+            tolerance_m: tolerance,
+            ..Default::default()
+        },
+    );
+    for plane in &planes {
+        if let rheo_evidence::Primitive::Plane {
+            normal,
+            offset,
+            support,
+            residual,
+            ..
+        } = plane
+        {
+            println!(
+                "plane n [{:.3}, {:.3}, {:.3}] d {:.3}, support {support}, residual {residual:.4}",
+                normal[0], normal[1], normal[2], offset
+            );
+        }
+    }
+    println!("{} plane(s)", planes.len());
+    if let Some(out) = out {
+        std::fs::write(
+            &out,
+            serde_json::to_vec_pretty(&planes).map_err(|error| error.to_string())?,
+        )
+        .map_err(|error| format!("{}: {error}", out.display()))?;
+    }
     Ok(())
 }
 

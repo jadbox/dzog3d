@@ -6,6 +6,7 @@
 //! full Schur-complement covariance is the next step.
 
 pub mod ba;
+pub mod primitives;
 
 use rheo_evidence::{Evidence, PoseCovariance};
 
