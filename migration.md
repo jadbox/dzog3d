@@ -513,7 +513,8 @@ versions.
   closes the observed 45° plane family into an inferred room; the mission
   completes in 520 frames / 22.32 m (`out/316_rheoplay_doom_wall.mp4`); a
   hostile chase pass completes at 560 frames / 22.25 m, HP 2/3
-  (`out/317_rheoplay_doom_chase.mp4`). Held-out replay SSIM 0.2163 / edge 0.135 / RGB MAE 65.95; albedo fitting
+  (`out/317_rheoplay_doom_chase.mp4`); hostile ranged fire gives 600 frames,
+  HP 1/3 (`out/318_rheoplay_doom_fire.mp4`). Held-out replay SSIM 0.2163 / edge 0.135 / RGB MAE 65.95; albedo fitting
   0.165/0.191. Doom visual/relation F1 is data-limited and accepted by the user (2026-11-22);
   the source camera looks away from the plane family and no texture/sprite/
   relation ground truth exists.

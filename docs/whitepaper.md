@@ -1215,7 +1215,8 @@ generator as a **probabilistic inverse projection**:
   mission completes in 520 frames / 22.32 m
   (`out/316_rheoplay_doom_wall.mp4`). A hostile agent closes at 1.2 m/s with
   panel collision and contact damage; the chase pass completes at 560 frames /
-  22.25 m, HP 2/3 (`out/317_rheoplay_doom_chase.mp4`). Held-out replay gives SSIM 0.2163 / edge
+  22.25 m, HP 2/3 (`out/317_rheoplay_doom_chase.mp4`); hostile ranged bolts
+  give 600 frames, HP 1/3 (`out/318_rheoplay_doom_fire.mp4`). Held-out replay gives SSIM 0.2163 / edge
   0.135 / RGB MAE 65.95; albedo fitting gives 0.165/0.191. The source camera
   looks away from the observed plane family and no texture/relation ground
   truth exists, so P4.7 is data-limited, accepted by the user on 2026-11-22. P4.6b is the

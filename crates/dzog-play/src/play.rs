@@ -729,6 +729,22 @@ pub(crate) fn resolve_panels(
     }
 }
 
+fn panel_contains(
+    position: [f32; 3],
+    floor: f32,
+    panels: &[rheo_dzog_render::room::Panel],
+) -> bool {
+    panels.iter().any(|panel| {
+        panel.min[1] <= position[1]
+            && panel.max[1] >= position[1]
+            && position[0] >= panel.min[0]
+            && position[0] <= panel.max[0]
+            && position[2] >= panel.min[2]
+            && position[2] <= panel.max[2]
+            && panel.max[1] > floor + 0.1
+    })
+}
+
 /// Action attached to an interactable object.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ActionKind {
@@ -1204,6 +1220,7 @@ pub struct Projectile {
     pub velocity: [f32; 3],
     pub life: f32,
     pub damage: i32,
+    pub hostile: bool,
 }
 
 impl Projectile {
@@ -1213,6 +1230,14 @@ impl Projectile {
             velocity,
             life: 2.0,
             damage: 1,
+            hostile: false,
+        }
+    }
+
+    pub fn hostile(position: [f32; 3], velocity: [f32; 3]) -> Self {
+        Self {
+            hostile: true,
+            ..Self::new(position, velocity)
         }
     }
 
@@ -1291,6 +1316,7 @@ pub struct Combat {
     pub enemy_position: [f32; 3],
     pub attack_cooldown: u32,
     pub damage_cooldown: u32,
+    pub enemy_fire_cooldown: u32,
     pub projectiles: Vec<Projectile>,
     pub projectile: bool,
     pub animation: f32,
@@ -1309,6 +1335,7 @@ impl Combat {
             ],
             attack_cooldown: 0,
             damage_cooldown: 0,
+            enemy_fire_cooldown: 0,
             projectiles: Vec::new(),
             projectile: false,
             animation: 0.0,
@@ -1383,7 +1410,11 @@ impl Combat {
                     bolt.position,
                     [bolt.position[0], bolt.position[1] + 0.08, bolt.position[2]],
                     0.06,
-                    [1.0, 0.85, 0.25],
+                    if bolt.hostile {
+                        [1.0, 0.15, 0.10]
+                    } else {
+                        [1.0, 0.85, 0.25]
+                    },
                     2.0,
                 )
             })
@@ -1407,6 +1438,18 @@ impl Combat {
         let dx = actor.position[0] - self.enemy_position[0];
         let dz = actor.position[2] - self.enemy_position[2];
         let distance = (dx * dx + dz * dz).sqrt();
+        if distance < 8.0 && self.enemy_fire_cooldown == 0 && distance > 1.0e-6 {
+            let velocity = [dx / distance * 5.0, 0.0, dz / distance * 5.0];
+            self.projectiles.push(Projectile::hostile(
+                [
+                    self.enemy_position[0],
+                    self.enemy_position[1] + 0.9,
+                    self.enemy_position[2],
+                ],
+                velocity,
+            ));
+            self.enemy_fire_cooldown = 90;
+        }
         if distance <= 1.0 || distance < 1.0e-6 {
             return;
         }
@@ -1426,6 +1469,11 @@ impl Combat {
             self.enemy_position[1] + 0.9,
             self.enemy_position[2],
         ];
+        let actor_center = [
+            actor.position[0],
+            actor.position[1] + 0.9,
+            actor.position[2],
+        ];
         self.projectiles.retain_mut(|bolt| {
             bolt.advance(dt);
             if bolt.life <= 0.0
@@ -1433,10 +1481,17 @@ impl Combat {
                 || bolt.position[0] > scene.room_max[0]
                 || bolt.position[2] < scene.room_min[2]
                 || bolt.position[2] > scene.room_max[2]
+                || panel_contains(bolt.position, scene.room_min[1], &scene.panels)
             {
                 return false;
             }
-            if self.enemy_health > 0 && bolt.hits(enemy, 0.35) {
+            if bolt.hostile {
+                if bolt.hits(actor_center, 0.35) {
+                    self.actor_health = (self.actor_health - bolt.damage).max(0);
+                    self.damage_cooldown = 30;
+                    return false;
+                }
+            } else if self.enemy_health > 0 && bolt.hits(enemy, 0.35) {
                 self.enemy_health = (self.enemy_health - bolt.damage).max(0);
                 return false;
             }
@@ -1446,6 +1501,9 @@ impl Combat {
         self.animation = (self.animation - dt / 0.18).max(0.0);
         if self.attack_cooldown > 0 {
             self.attack_cooldown -= 1;
+        }
+        if self.enemy_fire_cooldown > 0 {
+            self.enemy_fire_cooldown -= 1;
         }
         if self.damage_cooldown > 0 {
             self.damage_cooldown -= 1;
@@ -1774,11 +1832,20 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
         }
         if let Some(combat) = combat.as_ref() {
             lines.push(format!(
-                "HP {}/3   ENEMY {}/{}   BOLTS {}",
+                "HP {}/3   ENEMY {}/{}   BOLTS {}  INCOMING {}",
                 combat.actor_health,
                 combat.enemy_health,
                 combat.enemy_max,
-                combat.projectiles.len()
+                combat
+                    .projectiles
+                    .iter()
+                    .filter(|bolt| !bolt.hostile)
+                    .count(),
+                combat
+                    .projectiles
+                    .iter()
+                    .filter(|bolt| bolt.hostile)
+                    .count()
             ));
         }
         if learned_actor.is_none()
@@ -2233,6 +2300,9 @@ mod projectile_tests {
         assert!(bolt.hits([4.0, 1.0, 0.0], 0.35));
         assert!(!bolt.hits([4.0, 2.0, 0.0], 0.35));
         assert!(bolt.life > 1.0);
+        let hostile = Projectile::hostile([0.0, 1.0, 0.0], [1.0, 0.0, 0.0]);
+        assert!(hostile.hostile);
+        assert!(!bolt.hostile);
     }
 }
 
