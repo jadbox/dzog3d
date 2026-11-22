@@ -506,7 +506,9 @@ versions.
   open; active-view gain 0.013; mover [20, −18] px at 3.58× residual. P4.1
   audit and S2 aperture pass; containment/S3 remain data-limited. A generic
   key→door→enemy→exit mission completes (`out/313_rheoplay_mission.mp4`);
-  dense vs sparse flips the aperture 0→2.00 m. Doom relation F1 is
+  dense vs sparse flips the aperture 0→2.00 m. A Doom-derived inspired scene
+  with a partition and panel collision completes the mission at 480 frames
+  (`out/314_rheoplay_doom_mission.mp4`). Doom relation/visual F1 is
   data-limited.
 - S4 video tracker — occlusion-aware piecewise affine attempt; synthetic
   sequence passes; residual-order fix isolates the 20 px/frame patch at 593 px

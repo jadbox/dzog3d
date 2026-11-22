@@ -1204,7 +1204,11 @@ generator as a **probabilistic inverse projection**:
   observational. Dense evidence is load-bearing: the bounded aperture is 0 on
   sparse and 2.00 m on dense. A generic key→locked-door→enemy→exit mission
   completes in 420 frames, 8.65 m, HP 3/3, enemy 0/3
-  (`out/313_rheoplay_mission.mp4`). Doom relation F1 is data-limited: no
+  (`out/313_rheoplay_mission.mp4`). Packing the dense Doom relations into an
+  inspired 20×20 m seed scene (red door frame, partition/gap, crates) and
+  adding panel collision makes the same mission complete at 480 frames
+  (`out/314_rheoplay_doom_mission.mp4`). It is relationally Doom-like, not an
+  exact Doom map. Doom relation F1 is data-limited: no
   relation ground truth exists. This is the P4 second-family pilot, not a Doom
   clone.
 - **Benchmark.** Synthetic scenes with known relations debug the inference;

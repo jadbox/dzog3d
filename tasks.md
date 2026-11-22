@@ -38,10 +38,10 @@ S5  point 5/8/12                             PASS (7.98% / 2.54%);
 M4  player shell and feature set              complete
 M5  failed-stack retirement                   complete; umbrella archived
 P4  Doom second family                        complete with data limits:
-    P4.0/P4.1/P4.4 PASS; P4.2 aperture PASS,
+    P4.0/P4.1/P4.4/P4.6 PASS; P4.2 aperture PASS,
     containment/S3 data-limited; P4.3 mover PASS,
     agency data-limited; P4.5 dense ablation PASS,
-    relation F1 data-limited
+    relation F1 data-limited; P4.7 visual F1 data-limited
 ```
 
 No further source data is available; the data-limited gates are closed as
@@ -279,6 +279,18 @@ Doom-like**, not a pixel/sprite clone.
   frames**, 8.65 m, 3 interactions, HP 3/3, enemy 0/3, AV1/AAC
   `out/313_rheoplay_mission.mp4`. Locked-door key test; no Doom-specific
   branch, texture or sprite.
+- **P4.6 Doom-derived scene — done.** Dense Doom relations (`relations_dense`)
+  packed as an `ecs/procedural/1` seed with an explicit inspired scene:
+  20×20 m room, gray-green walls, red door frame, partition with a 2.2 m gap,
+  crates, green trim. Panel collision (`resolve_panels`) makes the partition a
+  real barrier, not a painted background. First-person mission completes:
+  480 frames, 8.65 m, 3 interactions, HP 3/3, enemy 0/3
+  `out/314_rheoplay_doom_mission.mp4`. No texture or sprite.
+- **P4.7 Visual/relation acceptance — data-limited.** The scene is
+  relationally Doom-like (partition/door/crates/palette) but not a Doom map
+  reconstruction; no Doom relation ground truth exists for F1. The rendered
+  still/comparison is `out/testing/doom_scene/frame_0000.png`. Keep fidelity
+  `inspired`; do not claim exact geometry.
 - **P4.5 Generalization — done; relation F1 data-limited.** Doom is a second family
   (60/60 sparse, 60/60 dense). Dense ablation flips the bounded aperture from
   **0 (sparse) to 1 (2.00 m)**, so dense evidence is doing real work. Cost:

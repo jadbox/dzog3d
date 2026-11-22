@@ -669,10 +669,59 @@ impl SessionActor {
             scene.room_max,
             self.radius + 0.05,
         );
+        resolve_panels(
+            &mut self.position,
+            self.radius + 0.05,
+            scene.room_min[1],
+            &scene.panels,
+        );
         self.position[1] = scene.room_min[1];
         self.distance += ((self.position[0] - before[0]).powi(2)
             + (self.position[2] - before[2]).powi(2))
         .sqrt();
+    }
+}
+
+/// Push the actor out of vertical panels by the smallest horizontal overlap.
+/// This is the collision relation that makes a partitioned room a room, not a
+/// painted background. Thin steps prevent tunneling; the one clock owns it.
+pub(crate) fn resolve_panels(
+    position: &mut [f32; 3],
+    radius: f32,
+    floor: f32,
+    panels: &[rheo_dzog_render::room::Panel],
+) {
+    let body_low = floor + 0.2;
+    let body_high = floor + 1.6;
+    for panel in panels {
+        if panel.max[1] < body_low || panel.min[1] > body_high {
+            continue;
+        }
+        let min_x = panel.min[0] - radius;
+        let max_x = panel.max[0] + radius;
+        let min_z = panel.min[2] - radius;
+        let max_z = panel.max[2] + radius;
+        if position[0] <= min_x
+            || position[0] >= max_x
+            || position[2] <= min_z
+            || position[2] >= max_z
+        {
+            continue;
+        }
+        let left = position[0] - min_x;
+        let right = max_x - position[0];
+        let back = position[2] - min_z;
+        let front = max_z - position[2];
+        let nearest = left.min(right).min(back).min(front);
+        if nearest == left {
+            position[0] = min_x;
+        } else if nearest == right {
+            position[0] = max_x;
+        } else if nearest == back {
+            position[2] = min_z;
+        } else {
+            position[2] = max_z;
+        }
     }
 }
 
@@ -1952,6 +2001,27 @@ mod tests {
         assert_eq!(scene.panels.len(), 1);
         assert_eq!(scene.lights.len(), 1);
         assert!(parse_scene(b"{}").is_err());
+    }
+}
+
+#[cfg(test)]
+mod panel_tests {
+    use super::*;
+    use rheo_dzog_render::room::{Panel, PanelKind};
+
+    #[test]
+    fn a_vertical_panel_pushes_the_actor_out() {
+        let panel = Panel::new(
+            [-0.05, 0.0, -5.0],
+            [0.05, 3.0, 5.0],
+            PanelKind::Plain,
+            [0.3; 3],
+            [0.3; 3],
+            0.0,
+        );
+        let mut position = [0.2, 0.0, 0.0];
+        resolve_panels(&mut position, 0.35, 0.0, &[panel]);
+        assert!((position[0] - 0.4).abs() < 1.0e-5, "{position:?}");
     }
 }
 

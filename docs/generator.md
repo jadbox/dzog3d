@@ -296,8 +296,12 @@ motion [20, −18] px, residual 7.52 px, **3.58×** > 3×, confidence 0.909,
 
 The next Doom gate is a generic room→door→key→enemy level on the one support,
 with no Doom branch, texture or sprite. The source is a second family, not a
-new renderer. That mission now completes (420 frames, 8.65 m, HP 3/3, enemy
-0/3, `out/313_rheoplay_mission.mp4`). Dense evidence is doing real work: the
+new renderer. That mission now completes in the generic room (420 frames, 8.65 m, HP 3/3,
+enemy 0/3, `out/313_rheoplay_mission.mp4`) and in a Doom-derived inspired
+scene (480 frames, `out/314_rheoplay_doom_mission.mp4`). The latter packs
+dense Doom relations into an `ecrs/procedural/1` seed with a 20×20 m room,
+red door frame, partition/gap and crates; panel collision makes the partition
+a real barrier. It is relationally Doom-like, not a map reconstruction. Dense evidence is doing real work: the
 bounded aperture is 0 on sparse and 2.00 m on dense. Doom relation F1 remains
 data-limited because no relation ground truth exists.
 
