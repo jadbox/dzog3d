@@ -11,6 +11,7 @@ use serde::Deserialize;
 pub enum BodyLayer {
     Mass,
     Articulation,
+    Armor,
     Surface,
     Marker,
 }
@@ -21,6 +22,7 @@ pub enum BodyRole {
     Skin,
     Dark,
     Bone,
+    Armor,
     Eye,
 }
 
@@ -167,6 +169,37 @@ pub fn default_creature_plan() -> BodyPlan {
     forearm.attack = [0.0, 1.0, 0.0];
     seg.push(forearm);
 
+    // Armor: a data-defined plate layer over the mass. Four sections at
+    // close range; the layer is gated by projected size like Surface.
+    seg.push(PlanSegment::new(
+        BodyLayer::Armor,
+        BodyRole::Armor,
+        [-0.16, 0.96, 0.16],
+        [0.16, 0.96, 0.16],
+        0.090,
+    ));
+    seg.push(PlanSegment::new(
+        BodyLayer::Armor,
+        BodyRole::Armor,
+        [-0.24, 1.04, 0.0],
+        [-0.34, 1.08, 0.0],
+        0.095,
+    ));
+    seg.push(PlanSegment::new(
+        BodyLayer::Armor,
+        BodyRole::Armor,
+        [0.24, 1.04, 0.0],
+        [0.34, 1.08, 0.0],
+        0.095,
+    ));
+    seg.push(PlanSegment::new(
+        BodyLayer::Armor,
+        BodyRole::Armor,
+        [-0.14, 0.62, 0.10],
+        [0.14, 0.62, 0.10],
+        0.050,
+    ));
+
     // Surface: horns, jaw, brow, shoulder spikes and claws.
     seg.push(PlanSegment::new(
         surface,
@@ -298,6 +331,7 @@ pub struct CreatureSpec {
     pub skin: [f32; 3],
     pub dark: [f32; 3],
     pub bone: [f32; 3],
+    pub armor: [f32; 3],
     pub eye: [f32; 3],
     pub eye_emission: f32,
     pub scale: f32,
@@ -310,6 +344,7 @@ impl Default for CreatureSpec {
             skin: [0.58, 0.30, 0.16],
             dark: [0.30, 0.15, 0.09],
             bone: [0.82, 0.76, 0.60],
+            armor: [0.30, 0.32, 0.34],
             eye: [1.0, 0.12, 0.06],
             eye_emission: 3.0,
             scale: 1.0,
@@ -364,6 +399,7 @@ pub fn project_plan(
     let skin = mix(creature.skin, [1.0, 0.22, 0.10]);
     let dark = mix(creature.dark, [0.55, 0.12, 0.06]);
     let bone = mix(creature.bone, [1.0, 0.55, 0.30]);
+    let armor = mix(creature.armor, [0.85, 0.45, 0.25]);
     let eye = creature.eye;
 
     // One pixel at the reference 640 px / ~90° view. Detail thinner than a
@@ -371,7 +407,7 @@ pub fn project_plan(
     const PIXEL_ANGLE: f32 = 0.0016;
     let visible = |segment: &PlanSegment| match segment.layer {
         BodyLayer::Mass | BodyLayer::Articulation => true,
-        BodyLayer::Surface | BodyLayer::Marker => {
+        BodyLayer::Armor | BodyLayer::Surface | BodyLayer::Marker => {
             distance <= 0.0 || segment.radius / distance >= PIXEL_ANGLE
         }
     };
@@ -388,6 +424,7 @@ pub fn project_plan(
                 BodyRole::Skin => skin,
                 BodyRole::Dark => dark,
                 BodyRole::Bone => bone,
+                BodyRole::Armor => armor,
                 BodyRole::Eye => eye,
             };
             let emission = if segment.role == BodyRole::Eye {
@@ -491,8 +528,7 @@ mod tests {
             &creature,
             0.0,
         );
-        let mass = full.iter().filter(|_| true).count();
-        assert_eq!(mass, 25, "the authored plan is 25 capsules");
+        assert_eq!(full.len(), 29, "the authored plan is 29 capsules");
         for distance in [2.0, 5.0, 10.0] {
             let lod = project_plan(
                 &creature.plan,

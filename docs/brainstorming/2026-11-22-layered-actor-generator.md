@@ -4,7 +4,7 @@
 
 The renderer already receives one support: panels, capsules, spheres, lights,
 one clock, one provenance channel. It never branches on `Actor`, `Cell`, or
-`Sprite`. The player body is now 25 capsules in a layered `BodyPlan`; the weapon table
+`Sprite`. The player body is now 29 capsules in a layered `BodyPlan`; the weapon table
 and creature colours/scale are bundle `style` data (`P4.6n`). A second bundle
 proved the same corridor can render a green 0.8-scale creature with LANCE and
 HAMMER weapons. The scene now has a blue side alcove variant
@@ -141,18 +141,17 @@ torch with no new renderer branch.
 ## Implemented 2026-11-22
 
 `crates/dzog-play/src/body.rs` now holds the extracted plan. The default
-creature is 25 segments: 3 Mass, 8 Articulation, 12 Surface, 2 Marker. One
+creature is 29 segments: 3 Mass, 8 Articulation, 4 Armor, 12 Surface, 2 Marker. One
 `project_plan` applies phase, attack, death, pain, style and angular LOD
-(0.0016 rad). At 10 m the six claws fall below one pixel and are dropped (19
+(0.0016 rad). At 10 m the six claws fall below one pixel and are dropped (23
 sections); the silhouette IoU against the full plan stays above 0.90 at 2, 5
-and 10 m. `pickup_plan` and `torch_plan` pass through the same projector and
-emit emissive markers. The gameplay clip is luma **53.37–128.21, mean 84.84**
-and is visually identical to the pre-plan lean clip (mean RGB difference 0.06
-on frames 265/275/300). Workspace: **681 passed, 0 failed**.
+and 10 m. The armor layer adds a chest plate, two pauldrons and a belt; an
+A/B timing run gives p95 57.54 ms with armor vs 55.07 ms without (+4.49%). `pickup_plan` and `torch_plan` pass through the same projector and
+emit emissive markers. Armor clip luma is **51.87–128.08, mean 83.75**; the
+two-line HUD replaces the debug list. Workspace: **681 passed, 0 failed**.
 
-The `p95` leg of the falsifier is not separately measured; the section count is
-25 (equal to the hand-built body) and 19 at 10 m, so no render-cost increase is
-introduced. Treat that as a section-count gate, not a timed p95 pass.
+The p95 leg is now measured: armor 57.54 ms vs no-armor 55.07 ms (+4.49%),
+inside the +5% gate. The section count is 29 at close range and 23 at 10 m.
 
 ## Executive overview
 

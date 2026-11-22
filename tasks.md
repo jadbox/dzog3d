@@ -38,7 +38,7 @@ S5  point 5/8/12                             PASS (7.98% / 2.54%);
 M4  player shell and feature set              complete
 M5  failed-stack retirement                   complete; umbrella archived
 P4  Doom second family                        complete; data limits accepted
-    P4.0/P4.1/P4.4/P4.6/P4.6b/P4.6c/P4.6d/P4.6e/P4.6f/P4.6g/P4.6h/P4.6i/P4.6j/P4.6k/P4.6l/P4.6m/P4.6n/P4.6o PASS; P4.6p free-roam variant; P4.6q PASS; P4.2 aperture PASS,
+    P4.0/P4.1/P4.4/P4.6/P4.6b/P4.6c/P4.6d/P4.6e/P4.6f/P4.6g/P4.6h/P4.6i/P4.6j/P4.6k/P4.6l/P4.6m/P4.6n/P4.6o PASS; P4.6p free-roam variant; P4.6q/P4.6r PASS; P4.2 aperture PASS,
     containment/S3 data-limited; P4.3 mover PASS,
     agency data-limited; P4.5 dense ablation PASS,
     relation F1 data-limited; P4.7 visual F1 data-limited
@@ -403,15 +403,23 @@ Doom-like**, not a pixel/sprite clone.
   (53.38–128.23, mean 84.94); the side-variant clip is brighter
   (63.8–144.86, mean 97.39) and is not shipped as the main style evidence.
 - **P4.6q Layered body plan — done.** `crates/dzog-play/src/body.rs` holds a
-  25-segment `BodyPlan` in four data layers: Mass (3), Articulation (8),
-  Surface (12), Marker (2). One `project_plan` applies phase, attack, death,
-  pain, crest colours and angular LOD (0.0016 rad), then emits capsules. At
-  10 m the six claws fall below one pixel (19 sections) while silhouette IoU
-  stays >0.90 at 2/5/10 m. `pickup_plan` and `torch_plan` use the same
-  projector; no renderer branch sees a type. Clip
+  29-segment `BodyPlan` in five data layers: Mass (3), Articulation (8),
+  Armor (4), Surface (12), Marker (2). One `project_plan` applies phase,
+  attack, death, pain, crest colours and angular LOD (0.0016 rad), then emits
+  capsules. At 10 m the six claws fall below one pixel (23 sections) while
+  silhouette IoU stays >0.90 at 2/5/10 m. `pickup_plan` and `torch_plan` use
+  the same projector; no renderer branch sees a type. Clip
   `out/331_rheoplay_doom_plan.mp4` is visually identical to the lean clip
   (mean RGB difference 0.06), luma 53.37–128.21, mean 84.84. Full workspace
   **681 passed, 0 failed**. Gate: plan layers, LOD IoU, two non-creature uses.
+- **P4.6r Armor layer and compact HUD — done.** Four steel sections (chest,
+  two pauldrons, belt) form the Armor layer; the far LOD keeps them and drops
+  claws. The HUD is two lines: `HP/ENEMY/WEAPON/BOLTS/IN` and
+  `MISSION/EXIT/distance/interact`. Armor clip: **520 frames, luma
+  51.87–128.08, mean 83.75**. Timed A/B at 640×360: armor p95 **57.54 ms**,
+  no-armor p95 **55.07 ms**, **+4.49%**, inside the +5% gate
+  (`out/332_rheoplay_doom_armor.mp4`; baseline `--no-armor`). Silhouette
+  comparison `out/testing/armor_hud_compare.png`.
 - **P4.8 Layered generator law — standing.** A procedural geometry generator
   is a **plan** (relations/topology data) plus a **layer table** (detail data)
   projected to sections or records. The renderer never learns a kind. Apply

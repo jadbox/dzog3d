@@ -94,6 +94,11 @@ fn parse(args: &[String]) -> Result<PlayOptions, String> {
                 index += 2;
                 continue;
             }
+            ("--no-armor", _) => {
+                options.no_armor = true;
+                index += 1;
+                continue;
+            }
             ("--learned", _) => {
                 options.session = true;
                 options.learned = true;

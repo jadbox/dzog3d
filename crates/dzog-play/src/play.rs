@@ -44,6 +44,7 @@ pub struct PlayOptions {
     pub first_person: bool,
     pub mission: bool,
     pub weapon: usize,
+    pub no_armor: bool,
     pub palette: Option<PathBuf>,
 }
 
@@ -69,6 +70,7 @@ impl Default for PlayOptions {
             first_person: false,
             mission: false,
             weapon: 0,
+            no_armor: false,
             palette: None,
         }
     }
@@ -1985,6 +1987,13 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
     };
     if let Some(combat) = combat.as_mut() {
         combat.set_style(style.weapons.clone(), style.creature.clone());
+        if options.no_armor {
+            combat
+                .creature
+                .plan
+                .segments
+                .retain(|segment| segment.layer != crate::body::BodyLayer::Armor);
+        }
         combat.select_weapon(options.weapon);
     }
     let mut mission = options.mission.then(MissionBot::new);
@@ -2014,7 +2023,10 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
         .as_ref()
         .map(|path| load_palette(path))
         .transpose()?;
+    let timing = std::env::var("RHEOPLAY_TIMING").is_ok();
+    let mut frame_times = Vec::new();
     for frame in 0..total_frames {
+        let frame_start = std::time::Instant::now();
         let mut scene = authored.clone();
         let mut learned_actor = None;
         if let Some((_, episode)) = learned.as_ref() {
@@ -2159,39 +2171,14 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
             options.height,
             &scene,
         )?;
-        let lines = vec![
-            "RHEOPLAY  HEADLESS RECORD".to_string(),
-            format!("FRAME {}   {}x{}", frame, options.width, options.height),
-        ];
-        let mut lines = lines;
-        if let Some(mission) = mission.as_ref() {
-            lines.push(format!(
-                "MISSION {}  EXIT {}",
-                mission.phase.label(),
-                if mission.done { "OPEN" } else { "LOCKED" }
-            ));
-        }
-        if options.analog {
-            lines.push("ANALOG CONTROL".to_string());
-        }
-        if options.first_person {
-            lines.push("FIRST PERSON".to_string());
-        }
-        if let Some((lf, _)) = learned_actor.as_ref() {
-            lines.push(format!(
-                "LEARNED  HP {}/3  DONE {}/5  ENEMY {}",
-                lf.hp,
-                lf.done,
-                lf.enemy.map_or(0, |(_, hp)| hp)
-            ));
-            lines.push(format!("ACTOR {:.2},{:.2}", lf.actor[0], lf.actor[2]));
-        }
+        let mut lines = Vec::new();
         if let Some(combat) = combat.as_ref() {
             lines.push(format!(
-                "HP {}/3   ENEMY {}/{}   BOLTS {}  INCOMING {}   WEAPON {}",
+                "HP {}/3   ENEMY {}/{}   {}   BOLTS {}  IN {}",
                 combat.actor_health,
                 combat.enemy_health,
                 combat.enemy_max,
+                combat.weapon().label,
                 combat
                     .projectiles
                     .iter()
@@ -2201,38 +2188,48 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
                     .projectiles
                     .iter()
                     .filter(|bolt| bolt.hostile)
-                    .count(),
-                combat.weapon().label
+                    .count()
             ));
+        } else if let Some((lf, _)) = learned_actor.as_ref() {
+            lines.push(format!(
+                "HP {}/3   DONE {}/5   ENEMY {}",
+                lf.hp,
+                lf.done,
+                lf.enemy.map_or(0, |(_, hp)| hp)
+            ));
+        } else {
+            lines.push("RHEOPLAY".to_string());
         }
+        let mut status = if let Some(mission) = mission.as_ref() {
+            format!(
+                "MISSION {}   EXIT {}",
+                mission.phase.label(),
+                if mission.done { "OPEN" } else { "LOCKED" }
+            )
+        } else {
+            String::new()
+        };
         if learned_actor.is_none()
             && let Some(actor) = actor.as_ref()
         {
-            lines.push(format!(
-                "ACTOR {:.2},{:.2} Y {:.2}  DIST {:.2} m",
-                actor.position[0], actor.position[2], actor.position[1], actor.distance
-            ));
-            if let Some(interactables) = interactables.as_ref() {
-                let active = interactables
-                    .iter()
-                    .filter(|interactable| interactable.active())
-                    .count();
-                let ready = interactables
+            if !status.is_empty() {
+                status.push_str("   ");
+            }
+            status.push_str(&format!("{:.1} m", actor.distance));
+            if let Some(interactables) = interactables.as_ref()
+                && let Some(ready) = interactables
                     .iter()
                     .find(|interactable| interactable.near(actor))
                     .map(Interactable::label)
-                    .unwrap_or("");
-                let inventory = interactables
-                    .iter()
-                    .filter(|interactable| {
-                        interactable.action == ActionKind::Pickup && interactable.active()
-                    })
-                    .count();
-                lines.push(format!(
-                    "INTERACT {active}/{}  INVENTORY {inventory}  {ready}",
-                    interactables.len()
-                ));
+            {
+                status.push_str("   ");
+                status.push_str(ready);
             }
+        } else if let Some((lf, _)) = learned_actor.as_ref() {
+            status = format!("ACTOR {:.2},{:.2}", lf.actor[0], lf.actor[2]);
+        }
+        if !status.is_empty() {
+            lines.push(status);
         }
         if palette.is_none() {
             overlay.update(&queue, &lines, options.width, options.height);
@@ -2326,6 +2323,19 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
         println!(
             "rheo-play: frame {frame} {}x{}",
             options.width, options.height
+        );
+        frame_times.push(frame_start.elapsed().as_secs_f32() * 1000.0);
+    }
+    if timing && !frame_times.is_empty() {
+        frame_times.sort_by(f32::total_cmp);
+        let p50 = frame_times[frame_times.len() / 2];
+        let p95 = frame_times[(frame_times.len() * 95 / 100).min(frame_times.len() - 1)];
+        println!(
+            "timing: frames {}, median {:.2} ms, p95 {:.2} ms, max {:.2} ms",
+            frame_times.len(),
+            p50,
+            p95,
+            frame_times[frame_times.len() - 1]
         );
     }
     if let Some(actor) = actor.as_ref() {
