@@ -457,8 +457,10 @@ versions.
   registered, independent holdout 1.199 px median).
 - Dense MVS — done (32/32 maps, 960×540, GPU).
 - TSDF — done (64³, 176,169 observed voxels).
-- Conditional pose covariance — done; TSDF evidence sampling/normals and full
-  BA Schur covariance — next.
+- Conditional pose covariance — done.
+- Full BA Schur covariance — done (9,257 points, 51,731 fit observations;
+  gauge camera/point fixed).
+- TSDF evidence sampling/normals and structural primitives — next.
 - Add BA Hessian/covariance and **evidence** output (poses, primitives,
   appearance, motion hypotheses).
 - **Gate:** `sources/film-run.mp4` 2–10 s reproduces the SfM registration;

@@ -45,6 +45,7 @@ fn evaluate(args: &[String]) -> Result<(), String> {
     match args {
         [verb, rest @ ..] if verb == "reprojection" => evaluate_reprojection(rest),
         [verb, rest @ ..] if verb == "covariance" => evaluate_covariance(rest),
+        [verb, rest @ ..] if verb == "ba-covariance" => evaluate_ba_covariance(rest),
         _ => {
             Err("usage: rheo evaluate reprojection --evidence <json> [--split fit|holdout]".into())
         }
@@ -85,6 +86,41 @@ fn evaluate_reprojection(args: &[String]) -> Result<(), String> {
         stats.mean_px,
         stats.p90_px
     );
+    Ok(())
+}
+
+fn evaluate_ba_covariance(args: &[String]) -> Result<(), String> {
+    let mut path = None;
+    let mut index = 0;
+    while index < args.len() {
+        match (args[index].as_str(), args.get(index + 1).cloned()) {
+            ("--evidence", Some(value)) => path = Some(PathBuf::from(value)),
+            (key, _) => return Err(format!("unknown ba-covariance option {key}")),
+        }
+        index += 2;
+    }
+    let path = path.ok_or("evaluate ba-covariance needs --evidence")?;
+    let text =
+        std::fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let evidence = rheo_evidence::Evidence::from_json(&text)?;
+    let result = rheo_geometry::ba::ba_covariance(&evidence)?;
+    println!(
+        "gauge camera {} / point {}; {} points, {} observations",
+        result.gauge_camera, result.gauge_point, result.points, result.observations
+    );
+    for camera in &result.cameras {
+        match &camera.covariance {
+            Some(covariance) => {
+                let rotation = covariance.rotation.iter().step_by(4).sum::<f32>();
+                let translation = covariance.translation.iter().step_by(4).sum::<f32>();
+                println!(
+                    "{}: rotation trace {:.6e} rad^2, translation trace {:.6e} m^2",
+                    camera.name, rotation, translation
+                );
+            }
+            None => println!("{}: gauge (fixed)", camera.name),
+        }
+    }
     Ok(())
 }
 

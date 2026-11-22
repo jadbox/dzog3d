@@ -100,8 +100,9 @@ Source snapshot: `implicatemodel` `b2a8a652`. Proposal:
   sparse SfM, true fit-only/registration and dense MVS done. Independent
   holdout: 32 fit, 20/32 registered, 5,012 observations, median 1.199 px /
   mean 1.933 / p90 4.574; shuffled supports mean 1,094.8. Conditional pose
-  covariance done. TSDF/evidence sampling, full BA covariance and structural
-  primitives remain.
+  covariance done; full Schur-complement BA covariance done (9,257 points,
+  51,731 fit observations; gauge camera/point fixed). TSDF evidence/normals
+  and structural primitives remain.
 - **M3 — Geometry + relations (S1/S2).** Extract plane/primitive fitting into
   `rheo-geometry`; relation grammar into `rheo-relations`.
 - **M4 — Player + scene migration (S2/S3).** Expand `dzog-play` with the
@@ -187,8 +188,8 @@ record.
   m/unit gauge before adding complexity.
 - **Independent holdout — done:** fit 32 frames, register 32, 20 register;
   holdout median 1.199 px / mean 1.933 / p90 4.574 on 5,012 observations.
-- **Pose covariance — conditional done:** 6×6 local Hessian at fixed points;
-  full BA Schur covariance remains.
+- **Pose covariance — done:** conditional 6×6 local Hessian and full BA
+  Schur covariance with point blocks marginalized (gauge camera/point fixed).
 - **Covariance:** reduced camera Hessian → 6×6 pose covariance (rotation and
   translation blocks separately); propagate to points/planes/posts; report
   empirical coverage, not just residuals.
@@ -362,7 +363,8 @@ infrastructure; it does not replace the inference.
   holdout median 1.199 px, mean 1.933, p90 4.574; `rheo-bench` shuffled-support
   control mean 1,094.8; dense MVS 32/32 depth maps at 960×540 on GPU; TSDF
   64³ with 176,169 observed voxels (0.889 m voxel); conditional 6×6 pose
-  covariance. Full BA Schur covariance and structural primitives remain.
+  covariance; full BA Schur covariance (9,257 points, 51,731 observations).
+  TSDF evidence/normals and structural primitives remain.
 - **M2b (partial)** — `rheo-ingest` COLMAP reader + evidence conversion
   (6 tests; 64 cameras, 19,854 points, 111,415 observations; chronological
   fit/holdout), sparse SfM orchestration, `rheo ingest {evidence,sfm}`,

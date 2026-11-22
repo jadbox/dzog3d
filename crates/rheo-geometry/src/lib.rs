@@ -5,6 +5,8 @@
 //! point uncertainty and the gauge are not marginalized. The label matters;
 //! full Schur-complement covariance is the next step.
 
+pub mod ba;
+
 use rheo_evidence::{Evidence, PoseCovariance};
 
 /// Compute a conditional 6×6 pose covariance for one camera.
@@ -143,7 +145,7 @@ pub fn pose_covariance(evidence: &Evidence, camera_name: &str) -> Result<PoseCov
     })
 }
 
-fn quaternion_rotation(q: [f32; 4]) -> [[f32; 3]; 3] {
+pub(crate) fn quaternion_rotation(q: [f32; 4]) -> [[f32; 3]; 3] {
     let [w, x, y, z] = q;
     [
         [
