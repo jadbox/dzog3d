@@ -108,6 +108,74 @@ never upgrades a label. A hand-set constant is not evidence.
 - **2D games**: the same theory with the game's projection as evidence; infer
   support/repetition/aperture/motion, not sprites. No pixel extraction.
 
+## Interactive fitting — yes, with two loops
+
+The renderer is the forward model; the bottleneck is scene re-observation, not
+the pixels. A live loop is feasible if it is **preview-scale** and **evidence
+bounded**.
+
+**Two loops.**
+
+1. **Live tune loop (human + machine).** The reference frame/video sits beside
+   the generated preview with a residual overlay. Sliders/keys change only the
+   measured family parameters: bay pitch, post radius, half-wall height, roof
+   height, span, bench pitch, camera. Each slider shows its evidence range and
+   confidence; parameters without evidence are greyed `Unknown`.
+2. **Fit loop (automatic).** Coarse-to-fine analysis-by-synthesis on the 2–10 s
+   window with the robust multi-view loss; "fit camera", "fit family", "fit
+   all" buttons. Final still and held-out 10–18 s render at full quality.
+
+**Fast path.**
+
+- Prepare the field once; parameter edits rebuild only the changed sections and
+  upload dirty pages. No SfM, no full `observe_scene`, no full shader compile.
+- During a drag, render a **proxy** (480×270, reduced GI/shadow budget); on
+  release, render the full preview. The proxy is a presentation choice, not a
+  second scene.
+- Cache the evidence graph and camera; the live loop never re-runs the
+  analyzer.
+
+**Performance targets.**
+
+```text
+preview 480×270      ≥ 15 fps
+preview 960×540      ≥ 5 fps
+parameter edit       ≤ 200 ms (preview proxy)
+final still/orbit    offline, full quality
+```
+
+**Video.**
+
+Scrub the 2–10 s window; the evidence graph is computed on a few keyframes;
+the family is fitted to those keyframes; the 10–18 s window is held out and
+rendered only for the gate. A moving camera supplies parallax; a single frame
+does not.
+
+**Why this is not a neural free-form generator.**
+
+The family and relations are explicit and lawful. The human supplies the
+**relational prior** (this is a pavilion, these are posts, this is an opening);
+the machine fits the **measured knobs** to the evidence. The interaction makes
+analysis-by-synthesis usable; it does not replace the evidence.
+
+**Falsifier.** If a parameter edit needs full re-observation (>200 ms at
+preview resolution), the live loop is not interactive: reduce the update scope,
+use the proxy, or accept an offline fit.
+
+**Architecture sketch.**
+
+```text
+TuneState { evidence_graph, family, params, prepared_field }
+  on_parameter_edit -> rebuild dirty sections -> render proxy -> overlay residual
+  fit_camera        -> optimize pose against SfM points/planes
+  fit_family        -> optimize measured knobs against multi-view loss
+  release           -> full-quality render + held-out check
+```
+
+The tuner is a winit window like `demo3d`, but its forward model is the
+generator family, not a fixed level. It is the fastest way to tune a generator
+to an image or a short video without hand-authoring constants.
+
 ## What changes
 
 1. **Stop hand-fitting the pavilion.** The v2 still is a preview, not a gate.
