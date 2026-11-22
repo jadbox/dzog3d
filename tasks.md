@@ -389,14 +389,15 @@ structure is not paying rent. Simplify.
   No real-video mover or agency claim; non-static labels remain
   `animating_asset`. The tracker is admitted for movers at ≥3× residual scale
   on synthetic and controlled clips.
-  - **Motion-consistent gate — partial/fail.** Added velocity-continuity
-    linking and stored 16×16 appearance templates. NCC thresholds 0.3/0.45
-    rejected the synthetic mover's own links; velocity-only is active. Results:
-    patch longest 26 samples, path 428 px, but net motion **[-30, 131]**
-    classifies `unknown`; real longest 14 samples, motion **[182, -15]**
-    classifies `translation`; pan longest 8, path 121. The patch is not
-    horizontal and does not beat the real horizontal track on direction. Motion
-    form remains unadmitted; a template gate needs a larger/edge-aware patch.
+  - **Edge-aware template gate — fail.** Templates are now 32×32 Sobel edge
+    patches taken at the diff component's bounding-box center, combined with
+    velocity continuity. Edge NCC at 0.3 and 0.15 both rejected the synthetic
+    mover's own links; velocity-only is active. Results: patch longest 26
+    samples, path 428 px, net motion **[-30, 131]** → `unknown`; real longest
+    14 samples, path 255 px, motion **[182, -15]** → `translation`; pan longest
+    8, path 60 px. The patch is still diagonal and does not beat the real
+    horizontal track on direction. **Motion form remains unadmitted.** The edge
+    patch and NCC are retained as a rejected gate.
 - Track movers; fit phase-space/Hamiltonian or switching state-space models.
 - Bundle output: motion relations, period/agency hypotheses and confidence —
   not exact per-frame actor records or masks.

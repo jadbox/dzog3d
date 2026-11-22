@@ -1106,9 +1106,9 @@ generator as a **probabilistic inverse projection**:
   residual-order fix: 593 px of tracked path against 149 px on the unmodified
   clip and 157 px on the pan control. A velocity-continuity gate keeps the
   patch track long (26 samples, 428 px) but its net direction is still
-  diagonal; the real clip's longest track is horizontal. Appearance NCC at
-  0.3/0.45 rejected the mover's own links. Motion form is therefore not
-  claimed. Real-video movers
+  diagonal; the real clip's longest track is horizontal. Centroidsampled NCC
+  at 0.3/0.45 and bbox edge NCC at 0.3/0.15 both rejected the mover's own
+  links. Motion form is therefore not claimed. Real-video movers
   below ~3× the 5.7 px residual remain `Unknown`. S4 therefore remains
   `Unknown`; no mover is admitted. Containment and connectivity are free-space components: a
   component touching the measurement boundary is open and stays `Unknown`,

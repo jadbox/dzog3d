@@ -104,8 +104,8 @@ struct Detection {
     centroid: [f32; 2],
     /// Camera motion at the detection, pixels per frame.
     background: [f32; 2],
-    /// 16x16 grayscale patch at the detection.
-    template: [u8; 256],
+    /// Edge magnitude of a 32x32 patch at the component bbox center.
+    template: [u8; 1024],
 }
 
 #[derive(Clone, Debug)]
@@ -117,7 +117,7 @@ struct Track {
     motion: [f32; 2],
     path: f32,
     velocity: [f32; 2],
-    template: [u8; 256],
+    template: [u8; 1024],
     smoothed: [f32; 2],
 }
 
@@ -549,10 +549,16 @@ fn frame_detections(
         let mut count = 0usize;
         let mut sum_x = 0.0;
         let mut sum_y = 0.0;
+        let mut min_cell = [usize::MAX; 2];
+        let mut max_cell = [0usize; 2];
         while let Some(index) = queue.pop() {
             let x = index % grid_width;
             let y = index / grid_width;
             count += 1;
+            min_cell[0] = min_cell[0].min(x);
+            min_cell[1] = min_cell[1].min(y);
+            max_cell[0] = max_cell[0].max(x);
+            max_cell[1] = max_cell[1].max(y);
             sum_x += (x * cell) as f32 + cell as f32 / 2.0;
             sum_y += (y * cell) as f32 + cell as f32 / 2.0;
             let neighbours = [
@@ -571,11 +577,15 @@ fn frame_detections(
         if count >= options.min_component_blocks {
             let centroid = [sum_x / count as f32, sum_y / count as f32];
             let background = global_motion(&model, centroid[0], centroid[1]);
+            let bbox_center = [
+                (min_cell[0] as f32 + max_cell[0] as f32 + 1.0) * cell as f32 / 2.0,
+                (min_cell[1] as f32 + max_cell[1] as f32 + 1.0) * cell as f32 / 2.0,
+            ];
             detections.push(Detection {
                 frame,
                 centroid,
                 background: [background.0, background.1],
-                template: template(next, width, height, centroid),
+                template: edges(&patch32(next, width, height, bbox_center)),
             });
         }
     }
@@ -586,15 +596,15 @@ fn frame_detections(
     )
 }
 
-fn template(frame: &[u8], width: usize, height: usize, centroid: [f32; 2]) -> [u8; 256] {
-    let mut out = [0u8; 256];
-    let x0 = centroid[0].round() as i32 - 8;
-    let y0 = centroid[1].round() as i32 - 8;
-    for y in 0..16 {
-        for x in 0..16 {
+fn patch32(frame: &[u8], width: usize, height: usize, center: [f32; 2]) -> [u8; 1024] {
+    let mut out = [0u8; 1024];
+    let x0 = center[0].round() as i32 - 16;
+    let y0 = center[1].round() as i32 - 16;
+    for y in 0..32 {
+        for x in 0..32 {
             let sx = x0 + x as i32;
             let sy = y0 + y as i32;
-            out[y * 16 + x] = if sx >= 0 && sy >= 0 && sx < width as i32 && sy < height as i32 {
+            out[y * 32 + x] = if sx >= 0 && sy >= 0 && sx < width as i32 && sy < height as i32 {
                 frame[sy as usize * width + sx as usize]
             } else {
                 0
@@ -604,16 +614,28 @@ fn template(frame: &[u8], width: usize, height: usize, centroid: [f32; 2]) -> [u
     out
 }
 
-#[allow(dead_code)]
-/// Appearance similarity evaluated as a gate; at 0.3/0.45 it rejected the
-/// synthetic mover's own links, so the velocity gate is the active rule.
-fn ncc(a: &[u8; 256], b: &[u8; 256]) -> f32 {
-    let mean_a = a.iter().map(|value| *value as f32).sum::<f32>() / 256.0;
-    let mean_b = b.iter().map(|value| *value as f32).sum::<f32>() / 256.0;
+fn edges(patch: &[u8; 1024]) -> [u8; 1024] {
+    let mut out = [0u8; 1024];
+    for y in 1..31 {
+        for x in 1..31 {
+            let at = |dx: i32, dy: i32| {
+                patch[(y as i32 + dy) as usize * 32 + (x as i32 + dx) as usize] as i32
+            };
+            let gx = -at(-1, -1) - 2 * at(-1, 0) - at(-1, 1) + at(1, -1) + 2 * at(1, 0) + at(1, 1);
+            let gy = -at(-1, -1) - 2 * at(0, -1) - at(1, -1) + at(-1, 1) + 2 * at(0, 1) + at(1, 1);
+            out[y * 32 + x] = ((gx * gx + gy * gy) as f32).sqrt().min(255.0) as u8;
+        }
+    }
+    out
+}
+
+fn ncc(a: &[u8; 1024], b: &[u8; 1024]) -> f32 {
+    let mean_a = a.iter().map(|value| *value as f32).sum::<f32>() / 1024.0;
+    let mean_b = b.iter().map(|value| *value as f32).sum::<f32>() / 1024.0;
     let mut covariance = 0.0;
     let mut variance_a = 0.0;
     let mut variance_b = 0.0;
-    for index in 0..256 {
+    for index in 0..1024 {
         let da = a[index] as f32 - mean_a;
         let db = b[index] as f32 - mean_b;
         covariance += da * db;
