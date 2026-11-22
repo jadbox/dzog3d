@@ -334,7 +334,9 @@ three-pellet spread with a shorter, wider viewmodel. Select with `1`/`2` or
 monster gains a jaw, brow, shoulder spikes and claws, plus a pain flash on the
 same body (`out/325_rheoplay_doom_monster.mp4`). Each bolt carries a 0.6
 intensity, 2 m `RoomLight`, so shots pool yellow/red light on nearby surfaces
-(`out/326_rheoplay_doom_bolts.mp4`).
+(`out/326_rheoplay_doom_bolts.mp4`). Corrugated walls add 1.25 m horizontal
+and 2.4 m vertical panel joints with a bevel, reading as bolted techbase
+panels (`out/327_rheoplay_doom_joints.mp4`).
 Dense evidence is load-bearing: the
 bounded aperture is 0 on sparse and 2.00 m on dense. Held-out replay gives
 SSIM 0.2163 / edge 0.135 / RGB MAE 65.95 (albedo fit 0.165/0.191); the source

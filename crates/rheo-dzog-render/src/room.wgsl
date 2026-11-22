@@ -2874,16 +2874,23 @@ fn corrugated_surface(material: SynthMaterial, p: vec3<f32>, n: vec3<f32>) -> ve
     let streak = value_noise2(vec2<f32>(q * 4.0, p.y * 0.7)) - 0.5;
     let grime = (1.0 - smoothstep(0.05, 0.75, p.y))
         * (0.35 + 0.65 * value_noise2(vec2<f32>(q * 1.7, p.y * 1.3)));
+    // Vertical and horizontal panel joints: one bolted techbase sheet.
     let seam_d = min(fract(u / 2.4), 1.0 - fract(u / 2.4));
-    let seam = 1.0 - smoothstep(0.0, 0.007, seam_d);
+    let seam = 1.0 - smoothstep(0.0, 0.009, seam_d);
+    let panel_d = min(fract(p.y / 1.25), 1.0 - fract(p.y / 1.25));
+    let hseam = 1.0 - smoothstep(0.0, 0.010, panel_d);
+    let joint = max(seam, hseam);
+    let bevel = 1.0 - smoothstep(0.0, 0.026, abs(panel_d - 0.022));
     let wear = clamp(material.form.w, 0.0, 1.0);
     let scuff = smoothstep(0.74, 0.92, value_noise2(vec2<f32>(q * 2.2, p.y * 0.8)));
     var color = material.base.rgb * (0.84 + 0.18 * ridge + 0.06 * streak);
     color = mix(
         color,
         material.accent.rgb,
-        (0.06 + 0.28 * grime + 0.08 * seam) * wear,
+        (0.06 + 0.28 * grime + 0.20 * joint) * wear,
     );
+    color = color * (1.0 - 0.18 * joint);
+    color = mix(color, color * 1.30 + vec3<f32>(0.02), bevel * 0.35);
     color = mix(color, color * 1.22 + vec3<f32>(0.02), scuff * wear * 0.20);
     // Paint/aggregate micro-texture rides on the measured broad pitch. The
     // form's scale sets the corrugation; these octaves set the surface grain.

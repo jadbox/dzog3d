@@ -527,7 +527,8 @@ versions.
   viewmodel and cadence (`out/324_rheoplay_doom_scatter.mp4`); the monster
   gains jaw, brow, shoulder spikes, claws and a pain flash
   (`out/325_rheoplay_doom_monster.mp4`); bolts act as moving 0.6/2 m lights
-  (`out/326_rheoplay_doom_bolts.mp4`).
+  (`out/326_rheoplay_doom_bolts.mp4`), and corrugated walls carry 1.25/2.4 m
+  panel joints (`out/327_rheoplay_doom_joints.mp4`).
   Held-out replay SSIM 0.2163 / edge 0.135 / RGB MAE 65.95; albedo fitting
   0.165/0.191. Doom visual/relation F1 is data-limited and accepted by the user (2026-11-22);
   the source camera looks away from the plane family and no texture/sprite/
