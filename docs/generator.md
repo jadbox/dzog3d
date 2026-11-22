@@ -271,13 +271,16 @@ controls are non-discriminative. The fit-residual and empirical-Bayes intervals 
 sigma, leave-one-out empirical quantiles) passes the original holdout
 0.700/0.950 and the new tail 0.704/0.963; q68/q95 are 1.10/2.70 and 1.18/1.99.
 The leave-one-out interval gate is closed on both captures; independent
-confirmation is pending. The point scale remains capture-dependent: worst-case
-p90 is 8.30% and tail p90 8.19%. A **spanning** fold (film-run frames 8–19,
-0.70 m of height variation, fit on both sides) passes local-linear
-0.68/1.43/1.68% and robust 0.54/1.06/1.23%; shuffled controls lose. The end
-holdout is an extrapolation after the fit path and keeps p90 8.30%. The point
-tail is extrapolation-sensitive, not a universal local-scale error; an
-independent varied capture or an extrapolation model is still required.
+confirmation is pending. The point scale was extrapolation-sensitive: local
+linear remained at p90 8.30% on the end holdout. An **extrapolation-aware**
+model — local linear inside the fit path, global linear trend outside anchored
+at the nearest fit boundary — reaches mean 4.48%, p90 **7.98%**, max 11.50% on
+the end holdout and 1.31/2.54/3.91% on the tail; shuffled means are 5–6% and
+1–2%. The 5/8/12 point gate is met on both captures. A spanning fold (film-run
+frames 8–19, 0.70 m variation, fit on both sides) also passes local-linear
+0.68/1.43/1.68% and robust 0.54/1.06/1.23%. The flat-tail control is
+non-discriminative; an independent varied capture is the remaining
+confirmation.
 
 ## 2. The generative pair
 

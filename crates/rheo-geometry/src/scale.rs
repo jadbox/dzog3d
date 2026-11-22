@@ -1131,6 +1131,110 @@ fn observer_path(
     Ok((axis, fit, holdout, single_plane_mean))
 }
 
+/// Extrapolation-aware scale: local-linear interpolation inside the fit path,
+/// global linear trend outside, anchored at the nearest fit boundary.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ExtrapolationScale {
+    pub mean_error: f32,
+    pub median_error: f32,
+    pub p90_error: f32,
+    pub max_error: f32,
+    pub single_plane_mean: f32,
+    pub shuffled_means: Vec<f32>,
+    pub neighbors: usize,
+}
+
+fn linear_trend(rows: &[(f32, f32)]) -> (f32, f32) {
+    let count = rows.len() as f32;
+    let mean_s = rows.iter().map(|(s, _)| *s).sum::<f32>() / count;
+    let mean_h = rows.iter().map(|(_, h)| *h).sum::<f32>() / count;
+    let mut cov = 0.0f32;
+    let mut var = 0.0f32;
+    for (s, h) in rows {
+        let ds = *s - mean_s;
+        cov += ds * (*h - mean_h);
+        var += ds * ds;
+    }
+    let slope = if var > 1.0e-9 { cov / var } else { 0.0 };
+    (slope, mean_h - slope * mean_s)
+}
+
+fn extrapolation_predict(
+    fit: &[(f32, f32)],
+    position: f32,
+    k: usize,
+    min: f32,
+    max: f32,
+    trend: (f32, f32),
+) -> f32 {
+    if position >= min && position <= max {
+        return local_linear_predict(fit, position, k);
+    }
+    let edge = if position < min { min } else { max };
+    local_linear_predict(fit, edge, k) + trend.0 * (position - edge)
+}
+
+pub fn estimate_extrapolation_scale(
+    evidence: &Evidence,
+    normal: [f32; 3],
+    offset: f32,
+    camera_height_m: f32,
+    neighbors: usize,
+) -> Result<ExtrapolationScale, String> {
+    let (_, fit, holdout, single_plane_mean) =
+        observer_path(evidence, normal, offset, camera_height_m)?;
+    if fit.len() < 4 || holdout.is_empty() {
+        return Err("extrapolation scale: not enough observers".into());
+    }
+    let k = neighbors.clamp(4, fit.len());
+    let min = fit.first().unwrap().0;
+    let max = fit.last().unwrap().0;
+    let trend = linear_trend(&fit);
+    let errors = |rows: &[(f32, f32)], trend: (f32, f32)| -> Vec<f32> {
+        let mut errors: Vec<f32> = rows
+            .iter()
+            .map(|(position, height)| {
+                let predicted =
+                    extrapolation_predict(&fit, *position, k, min, max, trend).max(1.0e-6);
+                ((height * (camera_height_m / predicted) - camera_height_m) / camera_height_m).abs()
+            })
+            .collect();
+        errors.sort_by(f32::total_cmp);
+        errors
+    };
+    let active = errors(&holdout, trend);
+    let percentile = |values: &[f32], fraction: f32| {
+        values[((values.len() - 1) as f32 * fraction).round() as usize]
+    };
+    let mut state = 0x9e37_79b9_u64;
+    let mut shuffled_means = Vec::new();
+    for _ in 0..5 {
+        let mut heights: Vec<f32> = fit.iter().map(|(_, height)| *height).collect();
+        for index in (1..heights.len()).rev() {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let swap = (state >> 33) as usize % (index + 1);
+            heights.swap(index, swap);
+        }
+        let shuffled: Vec<(f32, f32)> = fit
+            .iter()
+            .zip(&heights)
+            .map(|((position, _), height)| (*position, *height))
+            .collect();
+        let shuffled_errors = errors(&holdout, linear_trend(&shuffled));
+        shuffled_means
+            .push(shuffled_errors.iter().sum::<f32>() / shuffled_errors.len().max(1) as f32);
+    }
+    Ok(ExtrapolationScale {
+        mean_error: active.iter().sum::<f32>() / active.len() as f32,
+        median_error: percentile(&active, 0.5),
+        p90_error: percentile(&active, 0.9),
+        max_error: *active.last().unwrap(),
+        single_plane_mean,
+        shuffled_means,
+        neighbors: k,
+    })
+}
+
 /// Segment the observer path and interpolate metres-per-unit to holdout
 /// observers. Segments are equal-width bins over the fit path projection.
 pub fn estimate_segmented_scale(
@@ -1470,6 +1574,50 @@ mod tests {
             });
         }
         evidence
+    }
+
+    #[test]
+    fn extrapolation_follows_a_global_trend() {
+        let mut evidence = Evidence::new(
+            "extrapolation",
+            "synthetic",
+            Gauge {
+                scale_m_per_unit: 1.0,
+                camera_height_m: 1.6,
+            },
+        );
+        for index in 0..16 {
+            let x = -4.0 + index as f32 * 0.5;
+            evidence.cameras.push(CameraPose {
+                name: format!("fit_{index}"),
+                split: Split::Fit,
+                center: [x, 2.0 - 0.1 * x, 0.0],
+                quaternion: [1.0, 0.0, 0.0, 0.0],
+                covariance: None,
+                provenance: Provenance::Observed,
+            });
+        }
+        for index in 0..6 {
+            let x = 4.5 + index as f32;
+            evidence.cameras.push(CameraPose {
+                name: format!("holdout_{index}"),
+                split: Split::Holdout,
+                center: [x, 2.0 - 0.1 * x, 0.0],
+                quaternion: [1.0, 0.0, 0.0, 0.0],
+                covariance: None,
+                provenance: Provenance::Observed,
+            });
+        }
+        let estimate =
+            estimate_extrapolation_scale(&evidence, [0.0, 1.0, 0.0], 0.0, 1.6, 4).unwrap();
+        assert!(estimate.p90_error < 1.0, "{estimate:?}");
+        assert!(
+            estimate
+                .shuffled_means
+                .iter()
+                .all(|error| *error > estimate.mean_error),
+            "{estimate:?}"
+        );
     }
 
     #[test]
