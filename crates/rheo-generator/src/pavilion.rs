@@ -306,37 +306,168 @@ pub fn build_with(params: &PavilionParams) -> RoomScene {
     }
 
     // Tan lap-siding walls, full height to the roof, with a dark base course
-    // and horizontal board lines. The walls begin at the entrance bay.
+    // and horizontal board lines. The left wall carries a window to the
+    // courtyard meeting room seen in the held-out 10 s view; its content is
+    // Hypothesized, not part of the measured walk family.
+    let window_z0 = 5.4f32;
+    let window_z1 = 8.0f32;
+    let window_y0 = 0.65f32;
+    let window_y1 = 2.35f32;
+    let siding_color = [
+        0.150 * params.siding_gain,
+        0.121 * params.siding_gain,
+        0.088 * params.siding_gain,
+    ];
     for side in [-1.0f32, 1.0] {
         let inner = side * wall_x;
         let outer = side * (wall_x + 0.18);
-        panels.push(Panel {
-            min: [inner.min(outer), 0.0, 2.4],
-            max: [inner.max(outer), wall, 13.3],
-            material: plain([0.075, 0.062, 0.045], 0.96, 0.0),
+        let base =
+            |min: [f32; 3], max: [f32; 3], material: MaterialSection| Panel { min, max, material };
+        let board = |y: f32, z0: f32, z1: f32| Panel {
+            min: [(inner - side * 0.035), y, z0],
+            max: [(inner - side * 0.004), y + 0.196, z1],
+            material: plain(siding_color, 0.95, 0.0),
+        };
+        if side < 0.0 {
+            // Recessed base and dark course run past the window.
+            panels.push(base(
+                [inner.min(outer), 0.0, 2.4],
+                [inner.max(outer), window_y0, 13.3],
+                plain([0.075, 0.062, 0.045], 0.96, 0.0),
+            ));
+            panels.push(base(
+                [(inner - side * 0.045), 0.0, 2.4],
+                [(inner + side * 0.006), 0.14, 13.3],
+                trim(),
+            ));
+            panels.push(base(
+                [inner.min(outer), window_y1, 2.4],
+                [inner.max(outer), wall, 13.3],
+                plain([0.075, 0.062, 0.045], 0.96, 0.0),
+            ));
+            // Piers either side of the opening.
+            panels.push(base(
+                [inner.min(outer), window_y0, 2.4],
+                [inner.max(outer), window_y1, window_z0],
+                plain([0.075, 0.062, 0.045], 0.96, 0.0),
+            ));
+            panels.push(base(
+                [inner.min(outer), window_y0, window_z1],
+                [inner.max(outer), window_y1, 13.3],
+                plain([0.075, 0.062, 0.045], 0.96, 0.0),
+            ));
+            // The opening is left open so the courtyard reads directly.
+            for row in 0..13 {
+                let y = 0.26 + row as f32 * 0.222;
+                let top = y + 0.196;
+                if top < window_y0 || y > window_y1 {
+                    panels.push(board(y, 2.4, 13.3));
+                } else {
+                    panels.push(board(y, 2.4, window_z0));
+                    panels.push(board(y, window_z1, 13.3));
+                }
+            }
+            // Mullions and sill.
+            panels.push(base(
+                [inner - side * 0.05, window_y0 - 0.04, window_z0],
+                [inner + side * 0.02, window_y0, window_z1],
+                trim(),
+            ));
+            panels.push(base(
+                [inner - side * 0.05, window_y1, window_z0],
+                [inner + side * 0.02, window_y1 + 0.05, window_z1],
+                trim(),
+            ));
+            for z in [6.25f32, 7.15] {
+                panels.push(base(
+                    [inner - side * 0.04, window_y0, z],
+                    [inner + side * 0.01, window_y1, z + 0.05],
+                    trim(),
+                ));
+            }
+        } else {
+            panels.push(base(
+                [inner.min(outer), 0.0, 2.4],
+                [inner.max(outer), wall, 13.3],
+                plain([0.075, 0.062, 0.045], 0.96, 0.0),
+            ));
+            panels.push(base(
+                [(inner - side * 0.045), 0.0, 2.4],
+                [(inner + side * 0.006), 0.14, 13.3],
+                trim(),
+            ));
+            for row in 0..13 {
+                let y = 0.26 + row as f32 * 0.222;
+                panels.push(board(y, 2.4, 13.3));
+            }
+        }
+    }
+
+    // The courtyard behind the left window: brick paving, a tan meeting-room
+    // facade with glass door and window, a red maple and low planting. This is
+    // the held-out 10 s content, labelled Hypothesized.
+    panels.push(Panel {
+        min: [-4.8, 0.0, 4.6],
+        max: [-2.0, 0.025, 8.8],
+        material: plain([0.30, 0.19, 0.14], 0.95, 0.0),
+    });
+    panels.push(Panel {
+        min: [-5.0, 0.0, 4.4],
+        max: [-4.6, 3.4, 9.0],
+        material: siding(),
+    });
+    panels.push(Panel {
+        min: [-5.1, 3.4, 4.2],
+        max: [-4.5, 3.62, 9.2],
+        material: roof_mat(),
+    });
+    panels.push(Panel {
+        min: [-4.60, 0.0, 6.1],
+        max: [-4.54, 2.25, 7.3],
+        material: glass(),
+    });
+    panels.push(Panel {
+        min: [-4.60, 1.2, 4.9],
+        max: [-4.54, 2.1, 5.8],
+        material: glass(),
+    });
+    capsules.push(Capsule {
+        a: [-3.55, 0.0, 7.65],
+        b: [-3.55, 1.45, 7.65],
+        radius: 0.08,
+        material: beam(),
+    });
+    for k in 0..4 {
+        spheres.push(Sphere {
+            center: [
+                -3.55 + 0.30 * (k as f32 - 1.5),
+                1.78 + 0.12 * (k % 2) as f32,
+                7.65,
+            ],
+            radius: 0.55,
+            material: PhysicalMaterial {
+                albedo: [0.32, 0.10, 0.045],
+                roughness: 0.95,
+                ..Default::default()
+            },
+            surface: None,
         });
-        panels.push(Panel {
-            min: [(inner - side * 0.045), 0.0, 2.4],
-            max: [(inner + side * 0.006), 0.14, 13.3],
-            material: trim(),
-        });
-        // Lap siding as board sections: each board protrudes, the recessed
-        // base shows through the thin gap as the shadow line. No coplanar
-        // decal strips, so no z-fighting dashes.
-        for row in 0..13 {
-            let y = 0.26 + row as f32 * 0.222;
-            panels.push(Panel {
-                min: [(inner - side * 0.035), y, 2.4],
-                max: [(inner - side * 0.004), y + 0.196, 13.3],
-                material: plain(
-                    [
-                        0.150 * params.siding_gain,
-                        0.121 * params.siding_gain,
-                        0.088 * params.siding_gain,
-                    ],
-                    0.95,
-                    0.0,
-                ),
+    }
+    for (index, z) in [5.2f32, 5.9, 6.6].into_iter().enumerate() {
+        for k in 0..3 {
+            spheres.push(Sphere {
+                center: [
+                    -2.35 - 0.14 * k as f32,
+                    0.14 + 0.03 * (index % 2) as f32,
+                    z + 0.18 * k as f32,
+                ],
+                radius: 0.17,
+                material: PhysicalMaterial {
+                    albedo: [0.11, 0.17, 0.05],
+                    roughness: 0.96,
+                    ..Default::default()
+                },
+                surface: None,
             });
         }
     }
@@ -809,6 +940,18 @@ pub fn build_with(params: &PavilionParams) -> RoomScene {
             room: 0,
         },
         RoomLight {
+            position: [-3.4, 3.6, 7.0],
+            color: [0.92, 0.94, 1.0],
+            intensity: 3.0,
+            radius: 1.0,
+            direction: [0.0; 3],
+            outer_cos: -1.0,
+            inner_cos: -1.0,
+            shadows: false,
+            caustics: false,
+            room: 0,
+        },
+        RoomLight {
             position: [4.0, 6.0, 9.0],
             color: [0.90, 0.94, 1.0],
             intensity: 1.7,
@@ -1075,6 +1218,24 @@ pub fn print_gate() {
     }
     if let Some(left) = &gate.left_facade {
         println!("ecrs second family: {left}");
+    }
+    println!("ecrs per-relation residual:");
+    for relation in ecrs::relation_residuals() {
+        match relation.value {
+            Some(value) => println!(
+                "  {:14} {:7.3} {}  tol {:.2}  {}  ({})",
+                relation.relation,
+                value,
+                relation.unit,
+                relation.tolerance,
+                relation.verdict,
+                relation.provenance
+            ),
+            None => println!(
+                "  {:14} Unknown  tol {:.2}  {}  ({})",
+                relation.relation, relation.tolerance, relation.verdict, relation.provenance
+            ),
+        }
     }
 }
 

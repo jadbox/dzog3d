@@ -55,6 +55,19 @@ fn main() -> Result<(), String> {
         .unwrap_or_else(|| PathBuf::from("out/generator"));
     let out = out.as_path();
     fs::create_dir_all(out).map_err(|error| format!("out dir: {error}"))?;
+    if args.iter().any(|arg| arg == "--lift-still") {
+        return rheo_generator::lift::gate_still(out).map(|gate| {
+            println!(
+                "lift still {} projection {:.3} px parallax {:.1}/{:.1} marked {:.1}/{:.1}",
+                gate.regions,
+                gate.projection_error_px,
+                gate.parallax_lift_px,
+                gate.parallax_plane_px,
+                gate.marked_parallax_lift_px,
+                gate.marked_parallax_plane_px
+            );
+        });
+    }
     if args.iter().any(|arg| arg == "--lift") {
         return rheo_generator::lift::gate(out).map(|gate| {
             println!(

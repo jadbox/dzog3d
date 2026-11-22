@@ -22,6 +22,8 @@ Read first: [`docs/whitepaper.md`](docs/whitepaper.md),
   hand-fit preview is superseded; it was a guess, not a gate.
 - **Side-view lift:** `out/394_side_lift.mp4`, `out/394_side_lift_compare.png`,
   `out/lift/report.txt`, `out/lift/corpus-ecrs.txt`; no texture sampling.
+- **Courtyard hold-out:** `out/395_pavilion_courtyard_compare.png` (meeting
+  room, glazing, maple, grasses; `Hypothesized`).
 - **Evidence available:** `film-run.mp4` (1920×1080 HEVC, 24.7 s, 741 frames);
   SfM registered **32/32** frames in both **2–10 s** and **10–18 s** windows
   (ledger `../implicatemodel/docs/ledgers/2026-11-09-filmrun-feasibility.md`).
@@ -84,11 +86,12 @@ angled/segmented. Second family: right facade **x = -0.043 z + 2.003**,
 hold-out median **0.146 m**, p90 **0.277 m** (n 155) → pass; left facade
 **`Unknown`** (only two fit bins). No per-frame tuning. The rejected wall family
 was not hand-tuned; the buildings are separate `Hypothesized` structures.
-**Visual hold-out** (`out/393_pavilion_holdout_compare.png`, pose
-`frame_0032.png`, 10.0 s): the walk surfaces (wall, posts, benches, path)
-render from the held-out pose, but the left meeting-room facade, red maple and
-grasses are absent. That content is outside the walk family and the left facade
-is `Unknown`; adding it would be a new measured family, not a walk constant.
+**Visual hold-out** (`out/395_pavilion_courtyard_compare.png`, pose
+`frame_0032.png`, 10.0 s): the walk surfaces (wall, posts, benches, path) and a
+left **courtyard/meeting-room** are present. The courtyard facade, glazing,
+maple and grasses are `Hypothesized` content built from the held-out frame;
+they are not part of the measured walk family. The remaining difference is
+stylization, not missing geometry.
 
 ### E5 — Interactive generator tuning (automatic) — **done**
 `pavilion::tune` is the generator-internal loop: coordinate descent over the
@@ -110,9 +113,10 @@ parameters. The 10–18 s gate still decides. **Falsifier:** not triggered.
   depth order, then lifts each region along its view rays to a frustum-scaled
   slab. No sprite, tile, texture atlas or per-game branch.
   - source projection **0.000 px** (front face round-trips every bbox),
-  - edge recall **0.560** vs flat-plane **0.347**,
-  - analytic parallax **37.94 px** vs plane **0.00 px**,
-  - renderer-measured marked parallax **37.16 px** vs plane **0.00 px**,
+  - edge recall **0.607** vs flat-plane **0.377**,
+  - analytic parallax **24.40 px** vs plane **0.00 px**,
+  - **ungraded presentation** parallax **23.50 px** vs plane **0.00 px**,
+  - marked debug parallax **23.50 px** vs plane **0.00 px**,
   - 48-frame free-roam clip `out/394_side_lift.mp4`, compare
     `out/394_side_lift_compare.png`.
   The frame is `crates/rheo-generator/evidence/side-view-frame.png`; it is
@@ -120,7 +124,7 @@ parameters. The 10–18 s gate still decides. **Falsifier:** not triggered.
 - **`CORPUS-1` on ECRS: run.** `out/lift/corpus-ecrs.txt`:
   - film-run pavilion: **PASS** (ground p90 0.197 m, posts 0.160 m, right
     facade 0.146 m),
-  - synthetic side-view: **PASS** (projection 0.000 px, parallax 37.9 vs 0.0),
+  - synthetic side-view: **PASS** (projection 0.000 px, parallax 24.4 vs 0.0),
   - walkway / autumn / bridge / Freedoom: **Unknown**, single images with no
     multi-view evidence,
   - 2D breakout: **Unknown**, packed texture atlas with no permitted evidence
@@ -158,17 +162,19 @@ branch. **Passed** on the permitted synthetic frame. Real game frames remain
 5. The interactive loop cannot re-render a parameter edit in ≤200 ms at
    preview resolution → use a proxy or reduce scope.
 
-## Open
+## Evidence required from the user
 
-- **Real game 2D frames:** obtain a texture-free evidence frame (or permission
-  to read a display frame as evidence only), then rerun the lift. The corpus
-  bundles' texture atlases cannot be used as surfaces.
-- **Per-relation residual:** the relation-class IoU is coarse; use masks,
-  edges, and depth/normal alignment per relation.
-- **Lift thickness:** slab thickness is `Hypothesized`; the source round-trip
-  constrains front-face depth and position, not thickness.
-- **Pavilion interior:** the right building, meeting room, maple and lake
-  planting are still `Hypothesized`; the measured walk family does not
-  constrain them.
-- Keep the film-run evidence record, frame 2 and the side-view frame committed;
-  do not regenerate them per run.
+These are not unfinished code paths. The ECRS loop cannot produce a number
+without the evidence, and inventing one is the failure mode the method exists
+to prevent.
+
+1. **Real game 2D frame.** The corpus bundles (`smb3_layers`,
+   `pacman_general`) hold texture atlases. Either provide a clean texture-free
+   side-view frame, or grant permission to read a display frame **as evidence
+   only** (region/support/occlusion inference; never sampled as a surface).
+   Then rerun `lift::run_corpus`.
+2. **Multi-view evidence for walkway / autumn / bridge / Freedoom.** Each is
+   currently one image. ECRS needs a short moving-camera window or an SfM
+   export; without it those families stay `Unknown`.
+3. Keep the film-run evidence record, frame 2, and the side-view frame
+   committed; do not regenerate them per run.

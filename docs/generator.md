@@ -70,9 +70,10 @@ The permitted synthetic frame gives:
 ```text
 regions                     19
 source projection error     0.000 px
-edge recall                 lift 0.560   flat plane 0.347
-analytic parallax           lift 37.94 px  plane 0.00 px
-renderer-marked parallax    lift 37.16 px  plane 0.00 px
+edge recall                 lift 0.607   flat plane 0.377
+analytic parallax           lift 24.40 px  plane 0.00 px
+ungraded render parallax    lift 23.50 px  plane 0.00 px
+marked debug parallax       lift 23.50 px  plane 0.00 px
 free-roam                   48 frames, 3.2 m lateral sweep
 ```
 

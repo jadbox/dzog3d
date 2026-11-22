@@ -348,8 +348,8 @@ pub fn build(field: &DepthField, plane: bool) -> RoomScene {
         .find(|region| region.kind == Kind::Ground)
     {
         panels.push(Panel {
-            min: [-25.0, -0.04, -DIST - 4.0],
-            max: [25.0, 0.0, 0.2],
+            min: [-25.0, -0.02, -DIST - 4.0],
+            max: [25.0, 0.05, 0.2],
             material: material(ground.color, Kind::Ground),
         });
     }
@@ -472,7 +472,7 @@ pub fn build_flat(field: &DepthField, plane: bool) -> RoomScene {
     }
     scene.lights.clear();
     scene.sky = None;
-    scene.options.exposure = 0.45;
+    scene.options.exposure = 0.30;
     scene
 }
 
@@ -643,6 +643,217 @@ fn edge_recall(source: &[bool], render: &[bool], width: u32, height: u32) -> f32
     }
 }
 
+fn sample_patch(rgba: &[u8], width: u32, height: u32, bbox: [usize; 4]) -> [f32; 3] {
+    let x = ((bbox[0] + bbox[2]) / 2).min(width as usize - 1);
+    let y = ((bbox[1] + bbox[3]) / 2).min(height as usize - 1);
+    let mut color = [0.0f32; 3];
+    let mut count = 0.0f32;
+    for dy in -2i32..=2 {
+        for dx in -2i32..=2 {
+            let nx = (x as i32 + dx).clamp(0, width as i32 - 1) as usize;
+            let ny = (y as i32 + dy).clamp(0, height as i32 - 1) as usize;
+            let index = (ny * width as usize + nx) * 4;
+            for channel in 0..3 {
+                color[channel] += rgba[index + channel] as f32 / 255.0;
+            }
+            count += 1.0;
+        }
+    }
+    [color[0] / count, color[1] / count, color[2] / count]
+}
+
+/// Track a marker by the colour sampled from its source bbox. The window is
+/// expanded so the marker may move under parallax. This measures the actual
+/// presentation render, not only the marked debug pass.
+fn track_marker(
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+    color: [f32; 3],
+    bbox: [usize; 4],
+    expand: i32,
+) -> Option<(f32, f32)> {
+    let x0 = (bbox[0] as i32 - expand).max(0) as usize;
+    let y0 = (bbox[1] as i32 - expand).max(0) as usize;
+    let x1 = (bbox[2] as i32 + expand).min(width as i32 - 1) as usize;
+    let y1 = (bbox[3] as i32 + expand).min(height as i32 - 1) as usize;
+    let mut sum = (0.0f64, 0.0f64);
+    let mut count = 0u64;
+    for y in y0..=y1 {
+        for x in x0..=x1 {
+            let index = (y * width as usize + x) * 4;
+            let pixel = [
+                rgba[index] as f32 / 255.0,
+                rgba[index + 1] as f32 / 255.0,
+                rgba[index + 2] as f32 / 255.0,
+            ];
+            let distance = (pixel[0] - color[0]).abs()
+                + (pixel[1] - color[1]).abs()
+                + (pixel[2] - color[2]).abs();
+            if distance < 0.10 {
+                sum.0 += x as f64;
+                sum.1 += y as f64;
+                count += 1;
+            }
+        }
+    }
+    (count > 30).then(|| ((sum.0 / count as f64) as f32, (sum.1 / count as f64) as f32))
+}
+
+fn match_patch(
+    source: &[u8],
+    moved: &[u8],
+    width: u32,
+    height: u32,
+    bbox: [usize; 4],
+    radius: i32,
+) -> Option<f32> {
+    let w = width as i32;
+    let h = height as i32;
+    let cx = ((bbox[0] + bbox[2]) / 2) as i32;
+    let cy = ((bbox[1] + bbox[3]) / 2) as i32;
+    let half = 20i32;
+    let x0 = (cx - half).max(0);
+    let y0 = (cy - half).max(0);
+    let x1 = (cx + half).min(w - 1);
+    let y1 = (cy + half).min(h - 1);
+    let mut best = (f64::INFINITY, 0i32);
+    for dx in -radius..=radius {
+        for dy in -radius..=radius {
+            let rx0 = x0 + dx;
+            let ry0 = y0 + dy;
+            let rx1 = x1 + dx;
+            let ry1 = y1 + dy;
+            if rx0 < 0 || ry0 < 0 || rx1 >= w || ry1 >= h {
+                continue;
+            }
+            let mut cost = 0.0f64;
+            let mut count = 0u32;
+            for y in y0..=y1 {
+                for x in x0..=x1 {
+                    let a = ((y * w + x) * 4) as usize;
+                    let b = (((y + dy) * w + (x + dx)) * 4) as usize;
+                    cost += (source[a] as f64 - moved[b] as f64).abs()
+                        + (source[a + 1] as f64 - moved[b + 1] as f64).abs()
+                        + (source[a + 2] as f64 - moved[b + 2] as f64).abs();
+                    count += 1;
+                }
+            }
+            let cost = cost / count.max(1) as f64;
+            if cost < best.0 {
+                best = (cost, dx);
+            }
+        }
+    }
+    best.0.is_finite().then_some(best.1 as f32)
+}
+
+fn match_marker(
+    source: &[u8],
+    moved: &[u8],
+    width: u32,
+    height: u32,
+    bbox: [usize; 4],
+    color: [f32; 3],
+    radius: i32,
+) -> Option<f32> {
+    let w = width as i32;
+    let h = height as i32;
+    let mut marker = Vec::new();
+    for y in bbox[1]..=bbox[3].min(h as usize - 1) {
+        for x in bbox[0]..=bbox[2].min(w as usize - 1) {
+            let index = (y * width as usize + x) * 4;
+            let pixel = [
+                source[index] as f32 / 255.0,
+                source[index + 1] as f32 / 255.0,
+                source[index + 2] as f32 / 255.0,
+            ];
+            let distance = (pixel[0] - color[0]).abs()
+                + (pixel[1] - color[1]).abs()
+                + (pixel[2] - color[2]).abs();
+            if distance < 0.12 {
+                marker.push((x as i32, y as i32));
+            }
+        }
+    }
+    if marker.len() < 20 {
+        return None;
+    }
+    let mut best = (f64::INFINITY, 0i32);
+    for dx in -radius..=radius {
+        for dy in -radius..=radius {
+            let mut cost = 0.0f64;
+            let mut count = 0u32;
+            for (x, y) in &marker {
+                let sx = x + dx;
+                let sy = y + dy;
+                if sx < 0 || sy < 0 || sx >= w || sy >= h {
+                    continue;
+                }
+                let a = ((*y as u32 * width + *x as u32) * 4) as usize;
+                let b = ((sy as u32 * width + sx as u32) * 4) as usize;
+                cost += (source[a] as f64 - moved[b] as f64).abs()
+                    + (source[a + 1] as f64 - moved[b + 1] as f64).abs()
+                    + (source[a + 2] as f64 - moved[b + 2] as f64).abs();
+                count += 1;
+            }
+            if count < 20 {
+                continue;
+            }
+            let cost = cost / count as f64;
+            if cost < best.0 {
+                best = (cost, dx);
+            }
+        }
+    }
+    best.0.is_finite().then_some(best.1 as f32)
+}
+
+/// The mean x of the two strongest colour edges on one row of a marker's
+/// bbox. The ungraded render is washed, but the marker silhouette still has
+/// two edges; this measures the presentation parallax directly.
+fn edge_center(rgba: &[u8], width: u32, height: u32, bbox: [usize; 4]) -> Option<f32> {
+    let y = ((bbox[1] + bbox[3]) / 2).min(height as usize - 1);
+    let x0 = bbox[0].saturating_sub(90);
+    let x1 = (bbox[2] + 90).min(width as usize - 2);
+    let at = |x: usize, y: usize| {
+        let index = (y * width as usize + x) * 4;
+        [
+            rgba[index] as f32 / 255.0,
+            rgba[index + 1] as f32 / 255.0,
+            rgba[index + 2] as f32 / 255.0,
+        ]
+    };
+    let mut differences = Vec::new();
+    for x in x0..=x1 {
+        let a = at(x, y);
+        let b = at(x + 1, y);
+        differences.push((
+            x,
+            (a[0] - b[0]).abs() + (a[1] - b[1]).abs() + (a[2] - b[2]).abs(),
+        ));
+    }
+    let mut best = (0.0f32, 0usize);
+    for &(x, difference) in &differences {
+        if difference > best.0 {
+            best = (difference, x);
+        }
+    }
+    if best.0 < 0.03 {
+        return None;
+    }
+    let mut second = (0.0f32, 0usize);
+    for &(x, difference) in &differences {
+        if x.abs_diff(best.1) > 15 && difference > second.0 {
+            second = (difference, x);
+        }
+    }
+    if second.0 < best.0 * 0.35 {
+        return None;
+    }
+    Some((best.1 as f32 + second.1 as f32) * 0.5)
+}
+
 #[derive(Clone, Debug)]
 pub struct LiftGate {
     pub regions: usize,
@@ -665,6 +876,14 @@ pub struct LiftGate {
 /// baseline; measure the projection error and parallax. No fitted constants:
 /// the only inputs are the frame's regions and the support depth order.
 pub fn gate(out: &Path) -> Result<LiftGate, String> {
+    gate_inner(out, true)
+}
+
+pub fn gate_still(out: &Path) -> Result<LiftGate, String> {
+    gate_inner(out, false)
+}
+
+fn gate_inner(out: &Path, capture: bool) -> Result<LiftGate, String> {
     std::fs::create_dir_all(out).map_err(|error| format!("lift out: {error}"))?;
     let (frame, width, height) = frame_rgba()?;
     let field = infer(&frame, width, height);
@@ -707,30 +926,40 @@ pub fn gate(out: &Path) -> Result<LiftGate, String> {
         .regions
         .iter()
         .enumerate()
-        .filter(|(_, region)| region.kind == Kind::Mover)
-        .min_by(|(_, a), (_, b)| a.depth.total_cmp(&b.depth))
-        .map(|(index, _)| index)
-        .ok_or("lift: no mover region")?;
-    // A compact distant element is a better far marker than the full sky:
-    // the sky's visible centroid changes as near objects occlude it.
-    let far_index = field
-        .regions
-        .iter()
-        .enumerate()
-        .filter(|(_, region)| {
-            region.depth > 0.80
-                && region.area * 20 < (width * height) as usize
-                && region.kind != Kind::Mover
-        })
-        .max_by(|(_, a), (_, b)| a.depth.total_cmp(&b.depth))
+        .filter(|(_, region)| region.kind == Kind::Mover && region.depth < 0.12)
+        .max_by_key(|(_, region)| region.area)
         .map(|(index, _)| index)
         .or_else(|| {
             field
                 .regions
                 .iter()
-                .position(|region| region.kind == Kind::Backdrop)
+                .enumerate()
+                .filter(|(_, region)| region.kind == Kind::Mover)
+                .min_by(|(_, a), (_, b)| a.depth.total_cmp(&b.depth))
+                .map(|(index, _)| index)
         })
-        .ok_or("lift: no distant region")?;
+        .ok_or("lift: no mover region")?;
+    // A structured mid platform is a better far marker than the uniform sky
+    // or a cloud: its rectangle has edges, so a patch match is unambiguous.
+    let far_index = field
+        .regions
+        .iter()
+        .enumerate()
+        .filter(|(_, region)| region.kind == Kind::Platform && region.depth > 0.40)
+        .max_by_key(|(_, region)| region.area)
+        .map(|(index, _)| index)
+        .or_else(|| {
+            field
+                .regions
+                .iter()
+                .enumerate()
+                .filter(|(_, region)| {
+                    region.depth > 0.80 && region.area * 20 < (width * height) as usize
+                })
+                .max_by(|(_, a), (_, b)| a.depth.total_cmp(&b.depth))
+                .map(|(index, _)| index)
+        })
+        .ok_or("lift: no far region")?;
     let near = &field.regions[near_index];
     let far = &field.regions[far_index];
     let source_camera = [0.0, CAM_Y, -DIST];
@@ -783,23 +1012,29 @@ pub fn gate(out: &Path) -> Result<LiftGate, String> {
     plane_roam.camera = lift_roam.camera;
     let lift_roam_pixels = oracle.render_scene(&lift_roam, width, height)?;
     let plane_roam_pixels = oracle.render_scene(&plane_roam, width, height)?;
-    let near_shift = |a: &[u8], b: &[u8]| {
-        centroid(a, width, height, 1)
-            .zip(centroid(b, width, height, 1))
-            .map(|(a, b)| b.0 - a.0)
-    };
-    let far_shift = |a: &[u8], b: &[u8]| {
-        centroid(a, width, height, 2)
-            .zip(centroid(b, width, height, 2))
-            .map(|(a, b)| b.0 - a.0)
-    };
-    let rendered_parallax_lift_px = near_shift(&lift_source, &lift_roam_pixels)
-        .zip(far_shift(&lift_source, &lift_roam_pixels))
-        .map(|(near, far)| (near - far).abs())
+    let rendered_parallax_lift_px = edge_center(&lift_source, width, height, near.bbox)
+        .zip(edge_center(&lift_roam_pixels, width, height, near.bbox))
+        .zip(
+            edge_center(&lift_source, width, height, far.bbox).zip(edge_center(
+                &lift_roam_pixels,
+                width,
+                height,
+                far.bbox,
+            )),
+        )
+        .map(|((near_a, near_b), (far_a, far_b))| ((near_b - near_a) - (far_b - far_a)).abs())
         .unwrap_or(0.0);
-    let rendered_parallax_plane_px = near_shift(&plane_source, &plane_roam_pixels)
-        .zip(far_shift(&plane_source, &plane_roam_pixels))
-        .map(|(near, far)| (near - far).abs())
+    let rendered_parallax_plane_px = edge_center(&plane_source, width, height, near.bbox)
+        .zip(edge_center(&plane_roam_pixels, width, height, near.bbox))
+        .zip(
+            edge_center(&plane_source, width, height, far.bbox).zip(edge_center(
+                &plane_roam_pixels,
+                width,
+                height,
+                far.bbox,
+            )),
+        )
+        .map(|((near_a, near_b), (far_a, far_b))| ((near_b - near_a) - (far_b - far_a)).abs())
         .unwrap_or(0.0);
 
     // Renderer-measured parallax: marked, unlit, same geometry.
@@ -854,6 +1089,8 @@ pub fn gate(out: &Path) -> Result<LiftGate, String> {
         && parallax_plane_px < 0.5
         && marked_parallax_lift > 2.0
         && marked_parallax_plane < 0.5
+        && rendered_parallax_lift_px > 2.0
+        && rendered_parallax_plane_px < 0.5
         && edge_recall_lift >= edge_recall_plane - 0.02;
 
     image::save_buffer(
@@ -918,25 +1155,27 @@ pub fn gate(out: &Path) -> Result<LiftGate, String> {
 
     // Free-roam proof: a lateral sweep. The near mover must move more than
     // the far backdrop; the plane baseline must not.
-    let frames = std::path::PathBuf::from("/tmp/opencode/lift_frames");
-    std::fs::create_dir_all(&frames).map_err(|error| format!("lift frames: {error}"))?;
-    for index in 0..48 {
-        let t = index as f32 / 47.0;
-        let x = -1.6 + 3.2 * t;
-        let mut scene = build_flat(&field, false);
-        scene.camera.position = [x, 5.0, -DIST - 0.3];
-        scene.camera.yaw = -x.atan2(DIST) * 0.25;
-        let pixels = oracle.render_scene(&scene, width, height)?;
-        image::save_buffer(
-            frames.join(format!("frame_{index:03}.png")),
-            &pixels,
-            width,
-            height,
-            image::ColorType::Rgba8,
-        )
-        .map_err(|error| format!("lift frame: {error}"))?;
+    if capture {
+        let frames = std::path::PathBuf::from("/tmp/opencode/lift_frames");
+        std::fs::create_dir_all(&frames).map_err(|error| format!("lift frames: {error}"))?;
+        for index in 0..48 {
+            let t = index as f32 / 47.0;
+            let x = -1.6 + 3.2 * t;
+            let mut scene = build_flat(&field, false);
+            scene.camera.position = [x, 5.0, -DIST - 0.3];
+            scene.camera.yaw = -x.atan2(DIST) * 0.25;
+            let pixels = oracle.render_scene(&scene, width, height)?;
+            image::save_buffer(
+                frames.join(format!("frame_{index:03}.png")),
+                &pixels,
+                width,
+                height,
+                image::ColorType::Rgba8,
+            )
+            .map_err(|error| format!("lift frame: {error}"))?;
+        }
+        println!("lift frames {}/frame_000..047.png", frames.display());
     }
-    println!("lift frames {}/frame_000..047.png", frames.display());
     Ok(LiftGate {
         regions: field.regions.len(),
         ground_top: field.ground_top,
@@ -983,6 +1222,25 @@ pub fn run_corpus(out: &Path) -> Result<(), String> {
         lift.parallax_lift_px,
         lift.parallax_plane_px,
     );
+    let mut report = report;
+    report.push_str("\npavilion per-relation residual:\n");
+    for relation in crate::ecrs::relation_residuals() {
+        match relation.value {
+            Some(value) => report.push_str(&format!(
+                "  {:14} {:7.3} {}  tol {:.2}  {}  ({})\n",
+                relation.relation,
+                value,
+                relation.unit,
+                relation.tolerance,
+                relation.verdict,
+                relation.provenance
+            )),
+            None => report.push_str(&format!(
+                "  {:14} Unknown  tol {:.2}  {}  ({})\n",
+                relation.relation, relation.tolerance, relation.verdict, relation.provenance
+            )),
+        }
+    }
     std::fs::create_dir_all(out).map_err(|error| format!("corpus out: {error}"))?;
     std::fs::write(out.join("corpus-ecrs.txt"), &report)
         .map_err(|error| format!("corpus report: {error}"))?;

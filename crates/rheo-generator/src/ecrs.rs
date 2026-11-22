@@ -279,6 +279,88 @@ impl Family {
     }
 }
 
+/// One measured relation, with its tolerance and verdict. The self-tuner's
+/// scalar IoU is not the gate: these are the per-relation residuals.
+#[derive(Clone, Debug)]
+pub struct RelationResidual {
+    pub relation: &'static str,
+    pub value: Option<f32>,
+    pub unit: &'static str,
+    pub tolerance: f32,
+    pub verdict: &'static str,
+    pub provenance: &'static str,
+}
+
+pub fn relation_residuals() -> Vec<RelationResidual> {
+    let gate = holdout_gate();
+    let evidence = evidence();
+    let facade_right = evidence.facade.as_ref().map(|facade| facade.right.median_m);
+    vec![
+        RelationResidual {
+            relation: "ground",
+            value: Some(gate.ground_median),
+            unit: "m median",
+            tolerance: 0.30,
+            verdict: if gate.ground_median <= 0.30 {
+                "PASS"
+            } else {
+                "FAIL"
+            },
+            provenance: "Observed",
+        },
+        RelationResidual {
+            relation: "posts x",
+            value: Some(gate.post_x_error),
+            unit: "m max",
+            tolerance: 0.20,
+            verdict: if gate.post_x_error <= 0.20 {
+                "PASS"
+            } else {
+                "FAIL"
+            },
+            provenance: "Observed",
+        },
+        RelationResidual {
+            relation: "posts radius",
+            value: Some(gate.post_radius_error),
+            unit: "m max",
+            tolerance: 0.08,
+            verdict: if gate.post_radius_error <= 0.08 {
+                "PASS"
+            } else {
+                "FAIL"
+            },
+            provenance: "Observed",
+        },
+        RelationResidual {
+            relation: "facade right",
+            value: facade_right,
+            unit: "m median",
+            tolerance: 0.20,
+            verdict: facade_right
+                .map(|value| if value <= 0.20 { "PASS" } else { "FAIL" })
+                .unwrap_or("Unknown"),
+            provenance: "Inferred",
+        },
+        RelationResidual {
+            relation: "facade left",
+            value: evidence.facade.as_ref().map(|facade| facade.left.median_m),
+            unit: "m median",
+            tolerance: 0.20,
+            verdict: "Unknown",
+            provenance: "Unknown",
+        },
+        RelationResidual {
+            relation: "roof underside",
+            value: None,
+            unit: "m",
+            tolerance: 0.20,
+            verdict: "Unknown",
+            provenance: "Unknown",
+        },
+    ]
+}
+
 /// The held-out verdict. Ground and post errors are recomputed from the
 /// committed points, so the gate is visible and not a stored claim.
 #[derive(Clone, Debug)]
