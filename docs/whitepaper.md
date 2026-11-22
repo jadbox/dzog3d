@@ -1268,19 +1268,16 @@ generator as a **probabilistic inverse projection**:
   (`out/334_rheoplay_doom_brute_style.mp4`). Scene data may pin mission
   key/door/enemy/exit anchors, and the enemy floor follows the sector height.
   Direct-seek failure is measured: an enemy inside a side alcove or a back
-  room ends in HP 0 because the bot has no path planning around panels. Level
-  variety is not claimed until a 2-D occupancy/visibility policy lands. That
-  policy core exists in `nav.rs`: a 0.25 m occupancy grid over the same
-  panels, step-height connectivity and A*, tested on doorway, solid-wall and
-  step cases. Integrating it into the mission and enemy regressed the default
-  mission (HP 0 at the exit) and the alcove run stalled at the door corner. A
-  hybrid direct/A* follower also regressed the default mission (HP 0 at the
-  key). A geodesic `NavField` (one distance potential, followed by its
-  negative gradient, with a blocked-cell corner escape) passes its core tests
-  but stalled the alcove run at `[-1.39, 7.81]`. All integrations are
-  reverted; the direct mission is green again (22.25 m, HP 1/3, enemy 0/3).
-  Level variety remains open until a controller using the field passes the
-  default mission first.
+  room ends in HP 0 because the bot has no path planning around panels.
+  `nav.rs` now projects a geodesic `NavField` over the same panels: one
+  distance potential from the target, followed by its negative gradient, with
+  a blocked-cell corner escape. The mission uses direct seek when the target
+  is visible and the field otherwise; a `hold` guard keeps an alcove enemy in
+  place until the actor closes. The default mission stays green (**22.25 m,
+  HP 1/3, enemy 0/3, MISSION DONE**); the alcove mission completes (**28.56 m,
+  HP 3/3, enemy 0/3, MISSION DONE**, p95 61.14 ms,
+  `out/335_rheoplay_doom_alcove.mp4`). Level variety is a mission through a
+  second sector; the blue wall does not read strongly in the recorded view.
   Held-out replay gives SSIM 0.2163 / edge
   0.135 / RGB MAE 65.95; albedo fitting gives 0.165/0.191. The source camera
   looks away from the observed plane family and no texture/relation ground
