@@ -38,7 +38,7 @@ S5  point 5/8/12                             PASS (7.98% / 2.54%);
 M4  player shell and feature set              complete
 M5  failed-stack retirement                   complete; umbrella archived
 P4  Doom second family                        complete; data limits accepted
-    P4.0/P4.1/P4.4/P4.6/P4.6b/P4.6c/P4.6d/P4.6e/P4.6f/P4.6g/P4.6h/P4.6i/P4.6j/P4.6k/P4.6l/P4.6m/P4.6n/P4.6o PASS; P4.6p free-roam variant; P4.6q/P4.6r/P4.6s/P4.6u/P4.6v/P4.6w/P4.6x/P4.6y PARTIAL; P4.9/P4.10/P4.11/P4.12/P4.13/P4.14/P4.15/P4.16/P4.17 PASS; P4.2 aperture PASS,
+    P4.0/P4.1/P4.4/P4.6/P4.6b/P4.6c/P4.6d/P4.6e/P4.6f/P4.6g/P4.6h/P4.6i/P4.6j/P4.6k/P4.6l/P4.6m/P4.6n/P4.6o PASS; P4.6p free-roam variant; P4.6q/P4.6r/P4.6s/P4.6u/P4.6v/P4.6w/P4.6x/P4.6y PARTIAL; P4.9/P4.10/P4.11/P4.12/P4.13/P4.14/P4.15/P4.16/P4.17/P4.18 PASS; P4.2 aperture PASS,
     containment/S3 data-limited; P4.3 mover PASS,
     agency data-limited; P4.5 dense ablation PASS,
     relation F1 data-limited; P4.7 visual F1 data-limited
@@ -565,6 +565,17 @@ Doom-like**, not a pixel/sprite clone.
   mean 55.71 (`out/346_rheoplay_quake1_style.mp4`). Comparison
   `out/testing/quake1_compare.png`. Quake verticality is 2.5D stairs/platform;
   true slopes, sky and 3-D navigation remain gaps.
+- **P4.18 3D nav field — done.** `NavField` is now a surface graph: one
+  walkable node per level per x/z column, connected across columns and within
+  stacked treads, with step links sized by body radius. Flat/2.5D scenes are
+  the one-level slice. `step_floor` folds from the base so the actor can
+  descend as well as climb. Unit test climbs a 0.8 m platform over three
+  treads. Quake 1 now has four solid steps to a **1.2 m** raised exit platform;
+  the mission completes: **15.78 m, HP 93/100, enemy 0/3, MISSION DONE**,
+  520 frames, p95 29.63 ms, luma 16.31–136.71, mean 56.81
+  (`out/347_rheoplay_quake1_3d.mp4`). Comparison
+  `out/testing/quake3d_compare.png`. Slopes, sky and jump/fall policy remain
+  gaps.
 - **P4.8 Layered generator law — standing.** A procedural geometry generator
   is a **plan** (relations/topology data) plus a **layer table** (detail data)
   projected to sections or records. The renderer never learns a kind. Apply

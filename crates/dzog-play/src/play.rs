@@ -916,6 +916,7 @@ impl SessionActor {
             &scene.panels,
         );
         self.position[1] = step_floor(
+            scene.room_min[1],
             current_floor,
             self.position[0],
             self.position[2],
@@ -1012,7 +1013,15 @@ fn floor_at(base: f32, x: f32, z: f32, panels: &[rheo_dzog_render::room::Panel])
         .fold(base, f32::max)
 }
 
-fn step_floor(current: f32, x: f32, z: f32, panels: &[rheo_dzog_render::room::Panel]) -> f32 {
+fn step_floor(
+    base: f32,
+    current: f32,
+    x: f32,
+    z: f32,
+    panels: &[rheo_dzog_render::room::Panel],
+) -> f32 {
+    // Highest support within one step of the current foot, or the base floor.
+    // Folding from the base lets the actor descend stairs and platform edges.
     panels
         .iter()
         .filter(|panel| {
@@ -1024,7 +1033,7 @@ fn step_floor(current: f32, x: f32, z: f32, panels: &[rheo_dzog_render::room::Pa
                 && z <= panel.max[2]
         })
         .map(|panel| panel.max[1])
-        .fold(current, f32::max)
+        .fold(base, f32::max)
 }
 
 /// Floor height under a world position, using thin horizontal platform panels.
@@ -1488,12 +1497,13 @@ impl MissionBot {
                 scene.room_max,
                 &scene.panels,
                 target,
-                0.45,
+                actor.radius + 0.04,
                 STEP_HEIGHT,
             );
             self.field_goal = Some(target);
         }
         let mut probe = actor.position;
+        let mut traced = false;
         if let Some(field) = self.field.as_ref() {
             for _ in 0..8 {
                 let Some(dir) = field.direction(probe) else {
@@ -1501,7 +1511,11 @@ impl MissionBot {
                 };
                 probe[0] += dir[0] * 0.25;
                 probe[2] += dir[2] * 0.25;
+                traced = true;
             }
+        }
+        if !traced {
+            probe = target;
         }
         let dx = probe[0] - actor.position[0];
         let dz = probe[2] - actor.position[2];
@@ -1622,12 +1636,13 @@ impl MissionBot {
                         self.done = true;
                     } else {
                         let target = interactables[index].position;
-                        let direct = crate::nav::clear_segment(
-                            actor.position,
-                            target,
-                            &scene.panels,
-                            actor.radius + 0.04,
-                        );
+                        let direct = (target[1] - actor.position[1]).abs() < 0.8
+                            && crate::nav::clear_segment(
+                                actor.position,
+                                target,
+                                &scene.panels,
+                                actor.radius + 0.04,
+                            );
                         if direct {
                             self.seek(actor, target, 0.4, scene, dt);
                         } else {
@@ -2880,8 +2895,9 @@ mod sector_tests {
             floor_panel([-0.5, 0.58, -0.5], [0.5, 0.60, 0.5]),
         ];
         assert!((floor_at(0.0, 0.0, 0.0, &panels) - 0.6).abs() < 1.0e-6);
-        assert!((step_floor(0.0, 0.0, 0.0, &panels) - 0.04).abs() < 1.0e-6);
-        assert!((step_floor(0.4, 0.0, 0.0, &panels) - 0.6).abs() < 1.0e-6);
+        assert!((step_floor(0.0, 0.0, 0.0, 0.0, &panels) - 0.04).abs() < 1.0e-6);
+        assert!((step_floor(0.0, 0.4, 0.0, 0.0, &panels) - 0.6).abs() < 1.0e-6);
+        assert!((step_floor(0.0, 0.6, 2.0, 0.0, &panels) - 0.0).abs() < 1.0e-6);
     }
 }
 

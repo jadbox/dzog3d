@@ -16,13 +16,27 @@ const CELL: f32 = 0.25;
 /// following the negative gradient is the whole follower. No waypoints, no
 /// per-frame path index, no stuck state.
 #[derive(Clone, Debug)]
+struct NavNode {
+    x: f32,
+    y: f32,
+    z: f32,
+    column: usize,
+}
+
+/// One occupancy field with a surface node in each walkable level of an x/z
+/// column. In a flat game every column has one node; in a 3-D room the same
+/// graph carries the upper platform and its stairs. 2-D is the slice, not a
+/// second implementation.
+#[derive(Clone, Debug)]
 pub struct NavField {
     min_x: f32,
     min_z: f32,
     width: usize,
     height: usize,
-    blocked: Vec<bool>,
-    floor: Vec<f32>,
+    radius: f32,
+    step: f32,
+    nodes: Vec<NavNode>,
+    columns: Vec<Vec<usize>>,
     distance: Vec<f32>,
 }
 
@@ -44,107 +58,141 @@ impl NavField {
         }
         let width = ((max_x - min_x) / CELL).floor() as usize + 1;
         let height = ((max_z - min_z) / CELL).floor() as usize + 1;
-        let at = |ix: usize, iz: usize| iz * width + ix;
         let x_at = |ix: usize| min_x + ix as f32 * CELL;
         let z_at = |iz: usize| min_z + iz as f32 * CELL;
-        let mut floor = vec![room_min[1]; width * height];
-        let mut blocked = vec![false; width * height];
+        let mut columns = vec![Vec::new(); width * height];
+        let mut nodes = Vec::new();
         for iz in 0..height {
             for ix in 0..width {
                 let x = x_at(ix);
                 let z = z_at(iz);
-                let mut level = room_min[1];
-                for panel in panels {
-                    if panel.max[1] - panel.min[1] <= 0.12
-                        && x >= panel.min[0]
-                        && x <= panel.max[0]
-                        && z >= panel.min[2]
-                        && z <= panel.max[2]
-                    {
-                        level = level.max(panel.max[1]);
+                let column = iz * width + ix;
+                // Floor tops in this column; the base is a surface only when
+                // no thin floor panel covers the column.
+                let mut levels: Vec<f32> = panels
+                    .iter()
+                    .filter(|panel| {
+                        panel.max[1] - panel.min[1] <= 0.12
+                            && x >= panel.min[0]
+                            && x <= panel.max[0]
+                            && z >= panel.min[2]
+                            && z <= panel.max[2]
+                    })
+                    .map(|panel| panel.max[1])
+                    .filter(|level| *level <= room_max[1] - 0.4)
+                    .collect();
+                if levels.is_empty() {
+                    levels.push(room_min[1]);
+                } else {
+                    levels.sort_by(f32::total_cmp);
+                    let mut merged: Vec<f32> = Vec::new();
+                    for level in levels {
+                        if let Some(last) = merged.last_mut()
+                            && level - *last < 0.02
+                        {
+                            *last = level.max(*last);
+                        } else {
+                            merged.push(level);
+                        }
                     }
+                    levels = merged;
                 }
-                let index = at(ix, iz);
-                floor[index] = level;
-                for panel in panels {
-                    if panel.max[1] - panel.min[1] <= 0.12 {
+                for y in levels {
+                    if !clear_at(y, x, z, radius, panels) {
                         continue;
                     }
-                    if x >= panel.min[0] - radius
-                        && x <= panel.max[0] + radius
-                        && z >= panel.min[2] - radius
-                        && z <= panel.max[2] + radius
-                        && panel.max[1] > level + 0.2
-                        && panel.min[1] < level + 1.6
-                        && panel.max[1] > level + step_height
-                    {
-                        blocked[index] = true;
-                        break;
-                    }
+                    let index = nodes.len();
+                    nodes.push(NavNode { x, y, z, column });
+                    columns[column].push(index);
                 }
             }
         }
-        let nearest = |index: usize| -> Option<usize> {
-            if !blocked[index] {
-                return Some(index);
+        if nodes.is_empty() {
+            return None;
+        }
+        let goal_node = nodes
+            .iter()
+            .enumerate()
+            .min_by(|(_, a), (_, b)| {
+                ((a.x - goal[0]).powi(2) + (a.z - goal[2]).powi(2) + (a.y - goal[1]).powi(2))
+                    .total_cmp(
+                        &((b.x - goal[0]).powi(2)
+                            + (b.z - goal[2]).powi(2)
+                            + (b.y - goal[1]).powi(2)),
+                    )
+            })
+            .map(|(index, _)| index)?;
+        let mut distance = vec![f32::INFINITY; nodes.len()];
+        distance[goal_node] = 0.0;
+        let mut open = BinaryHeap::new();
+        open.push((Reverse(0u32), goal_node));
+        while let Some((_, current)) = open.pop() {
+            let node = &nodes[current];
+            let ix = (node.column % width) as i32;
+            let iz = (node.column / width) as i32;
+            for (dx, dz) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+                let nx = ix + dx;
+                let nz = iz + dz;
+                if nx < 0 || nz < 0 || nx >= width as i32 || nz >= height as i32 {
+                    continue;
+                }
+                let next_column = nz as usize * width + nx as usize;
+                let nearest = columns[next_column]
+                    .iter()
+                    .copied()
+                    .filter(|index| (nodes[*index].y - node.y).abs() <= step_height)
+                    .min_by(|a, b| {
+                        (nodes[*a].y - node.y)
+                            .abs()
+                            .total_cmp(&(nodes[*b].y - node.y).abs())
+                    });
+                let Some(next) = nearest else {
+                    continue;
+                };
+                let cost = distance[current] + 1.0 + (nodes[next].y - node.y).abs();
+                if cost < distance[next] {
+                    distance[next] = cost;
+                    open.push((Reverse((cost * 100.0) as u32), next));
+                }
             }
-            let ix = index % width;
-            let iz = index / width;
-            for ring in 1..=8usize {
-                for dz in -(ring as i32)..=ring as i32 {
-                    for dx in -(ring as i32)..=ring as i32 {
-                        if dx.abs() as usize != ring && dz.abs() as usize != ring {
+            // A step can start up to two cells away because the body radius
+            // touches the tread before its centre reaches the next cell.
+            for dz in -3i32..=3 {
+                for dx in -3i32..=3 {
+                    if dx == 0 && dz == 0 {
+                        continue;
+                    }
+                    let nx = ix + dx;
+                    let nz = iz + dz;
+                    if nx < 0 || nz < 0 || nx >= width as i32 || nz >= height as i32 {
+                        continue;
+                    }
+                    let column = nz as usize * width + nx as usize;
+                    for &next in &columns[column] {
+                        let rise = (nodes[next].y - node.y).abs();
+                        let reach = ((nodes[next].x - node.x).powi(2)
+                            + (nodes[next].z - node.z).powi(2))
+                        .sqrt();
+                        if rise <= 0.02 || rise > step_height || reach > radius * 2.0 + CELL {
                             continue;
                         }
-                        let nx = ix as i32 + dx;
-                        let nz = iz as i32 + dz;
-                        if nx < 0 || nz < 0 || nx >= width as i32 || nz >= height as i32 {
-                            continue;
-                        }
-                        let candidate = at(nx as usize, nz as usize);
-                        if !blocked[candidate] {
-                            return Some(candidate);
+                        let cost = distance[current] + 1.0 + rise;
+                        if cost < distance[next] {
+                            distance[next] = cost;
+                            open.push((Reverse((cost * 100.0) as u32), next));
                         }
                     }
                 }
             }
-            None
-        };
-        let goal_index = nearest(
-            ((goal[0] - min_x) / CELL)
-                .round()
-                .clamp(0.0, (width - 1) as f32) as usize
-                + ((goal[2] - min_z) / CELL)
-                    .round()
-                    .clamp(0.0, (height - 1) as f32) as usize
-                    * width,
-        )?;
-        let mut distance = vec![f32::INFINITY; width * height];
-        distance[goal_index] = 0.0;
-        let mut open = BinaryHeap::new();
-        open.push((Reverse(0u32), goal_index));
-        while let Some((_, current)) = open.pop() {
-            let ix = current % width;
-            let iz = current / width;
-            let neighbours = [
-                (ix.wrapping_sub(1), iz),
-                (ix + 1, iz),
-                (ix, iz.wrapping_sub(1)),
-                (ix, iz + 1),
-            ];
-            for (nx, nz) in neighbours {
-                if nx >= width || nz >= height {
+            // Stacked treads/ramps share a column; connect their levels.
+            for &next in &columns[node.column] {
+                if next == current || (nodes[next].y - node.y).abs() > step_height {
                     continue;
                 }
-                let next = at(nx, nz);
-                if blocked[next] || (floor[next] - floor[current]).abs() > step_height {
-                    continue;
-                }
-                let cost = distance[current] + 1.0;
+                let cost = distance[current] + (nodes[next].y - node.y).abs();
                 if cost < distance[next] {
                     distance[next] = cost;
-                    let priority = (cost * 100.0) as u32;
-                    open.push((Reverse(priority), next));
+                    open.push((Reverse((cost * 100.0) as u32), next));
                 }
             }
         }
@@ -153,13 +201,15 @@ impl NavField {
             min_z,
             width,
             height,
-            blocked,
-            floor,
+            radius,
+            step: step_height,
+            nodes,
+            columns,
             distance,
         })
     }
 
-    fn cell(&self, point: [f32; 3]) -> usize {
+    fn column(&self, point: [f32; 3]) -> usize {
         let ix = ((point[0] - self.min_x) / CELL)
             .round()
             .clamp(0.0, (self.width - 1) as f32) as usize;
@@ -169,90 +219,184 @@ impl NavField {
         iz * self.width + ix
     }
 
-    /// Unit x/z direction down the potential, or None at the goal / no route.
-    pub fn direction(&self, point: [f32; 3]) -> Option<[f32; 3]> {
-        let index = self.cell(point);
-        if self.blocked[index] || !self.distance[index].is_finite() {
-            // The body can be inside a wall margin after a collision. Leave
-            // toward the nearby cell that is closest to the goal, not the
-            // first ring cell. This is the corner escape; no watchdog.
-            let ix = index % self.width;
-            let iz = index / self.width;
-            let mut best: Option<(f32, usize)> = None;
-            // A body only needs to leave a margin (<= 0.45 m); do not jump
-            // across a wall to the goal side.
-            for ring in 1..=3usize {
-                for dz in -(ring as i32)..=ring as i32 {
-                    for dx in -(ring as i32)..=ring as i32 {
-                        if dx.abs() as usize != ring && dz.abs() as usize != ring {
-                            continue;
-                        }
-                        let nx = ix as i32 + dx;
-                        let nz = iz as i32 + dz;
-                        if nx < 0 || nz < 0 || nx >= self.width as i32 || nz >= self.height as i32 {
-                            continue;
-                        }
-                        let next = nz as usize * self.width + nx as usize;
-                        if self.blocked[next] || !self.distance[next].is_finite() {
-                            continue;
-                        }
-                        if best.map_or(true, |(value, _)| self.distance[next] < value) {
-                            best = Some((self.distance[next], next));
+    fn node_at(&self, point: [f32; 3]) -> Option<usize> {
+        let column = self.column(point);
+        let score = |index: usize| {
+            let node = &self.nodes[index];
+            (node.x - point[0]).powi(2)
+                + (node.z - point[2]).powi(2)
+                + 0.5 * (node.y - point[1]).powi(2)
+        };
+        if let Some(index) = self.columns[column].iter().copied().min_by(|a, b| {
+            (self.nodes[*a].y - point[1])
+                .abs()
+                .total_cmp(&(self.nodes[*b].y - point[1]).abs())
+        }) {
+            return Some(index);
+        }
+        // The body can sit between cells, inside the radius margin of a step.
+        // Snap to the nearest surface node instead of losing the field.
+        let ix = (column % self.width) as i32;
+        let iz = (column / self.width) as i32;
+        let mut best: Option<(f32, usize)> = None;
+        for ring in 1..=3i32 {
+            for dz in -ring..=ring {
+                for dx in -ring..=ring {
+                    if dx.abs() != ring && dz.abs() != ring {
+                        continue;
+                    }
+                    let nx = ix + dx;
+                    let nz = iz + dz;
+                    if nx < 0 || nz < 0 || nx >= self.width as i32 || nz >= self.height as i32 {
+                        continue;
+                    }
+                    let next_column = nz as usize * self.width + nx as usize;
+                    for &index in &self.columns[next_column] {
+                        let value = score(index);
+                        if best.map_or(true, |(best_value, _)| value < best_value) {
+                            best = Some((value, index));
                         }
                     }
                 }
             }
-            let next = best?.1;
-            let nx = next % self.width;
-            let nz = next / self.width;
-            let target = [
-                self.min_x + nx as f32 * CELL,
-                point[1],
-                self.min_z + nz as f32 * CELL,
-            ];
-            let dx = target[0] - point[0];
-            let dz = target[2] - point[2];
-            let length = (dx * dx + dz * dz).sqrt();
-            return (length > 1.0e-6).then(|| [dx / length, 0.0, dz / length]);
         }
-        let ix = index % self.width;
-        let iz = index / self.width;
-        let mut best = self.distance[index];
-        let mut best_cell = None;
-        for dz in -1i32..=1 {
-            for dx in -1i32..=1 {
-                if dx == 0 && dz == 0 {
-                    continue;
-                }
-                let nx = ix as i32 + dx;
-                let nz = iz as i32 + dz;
-                if nx < 0 || nz < 0 || nx >= self.width as i32 || nz >= self.height as i32 {
-                    continue;
-                }
-                let next = nz as usize * self.width + nx as usize;
-                if self.blocked[next] {
-                    continue;
-                }
-                if (self.floor[next] - self.floor[index]).abs() > 0.35 {
+        best.map(|(_, index)| index)
+    }
+
+    /// Unit x/z direction down the potential at the nearest surface node.
+    pub fn direction(&self, point: [f32; 3]) -> Option<[f32; 3]> {
+        let Some(current) = self.node_at(point) else {
+            return None;
+        };
+        let mut best = self.distance[current];
+        let mut best_node = None;
+        let node = &self.nodes[current];
+        let ix = (node.column % self.width) as i32;
+        let iz = (node.column / self.width) as i32;
+        for (dx, dz) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+            let nx = ix + dx;
+            let nz = iz + dz;
+            if nx < 0 || nz < 0 || nx >= self.width as i32 || nz >= self.height as i32 {
+                continue;
+            }
+            let column = nz as usize * self.width + nx as usize;
+            for &next in &self.columns[column] {
+                if (self.nodes[next].y - node.y).abs() > self.step {
                     continue;
                 }
                 if self.distance[next] < best {
                     best = self.distance[next];
-                    best_cell = Some((nx, nz));
+                    best_node = Some(next);
                 }
             }
         }
-        let (nx, nz) = best_cell?;
-        let target = [
-            self.min_x + nx as f32 * CELL,
-            point[1],
-            self.min_z + nz as f32 * CELL,
-        ];
-        let dx = target[0] - point[0];
-        let dz = target[2] - point[2];
-        let length = (dx * dx + dz * dz).sqrt();
-        (length > 1.0e-6).then(|| [dx / length, 0.0, dz / length])
+        for dz in -3i32..=3 {
+            for dx in -3i32..=3 {
+                if dx == 0 && dz == 0 {
+                    continue;
+                }
+                let nx = ix + dx;
+                let nz = iz + dz;
+                if nx < 0 || nz < 0 || nx >= self.width as i32 || nz >= self.height as i32 {
+                    continue;
+                }
+                let column = nz as usize * self.width + nx as usize;
+                for &next in &self.columns[column] {
+                    let rise = (self.nodes[next].y - node.y).abs();
+                    let reach = ((self.nodes[next].x - node.x).powi(2)
+                        + (self.nodes[next].z - node.z).powi(2))
+                    .sqrt();
+                    if rise <= 0.02 || rise > self.step || reach > self.radius * 2.0 + CELL {
+                        continue;
+                    }
+                    if self.distance[next] < best {
+                        best = self.distance[next];
+                        best_node = Some(next);
+                    }
+                }
+            }
+        }
+        for &next in &self.columns[node.column] {
+            if next == current || (self.nodes[next].y - node.y).abs() > self.step {
+                continue;
+            }
+            if self.distance[next] < best {
+                best = self.distance[next];
+                best_node = Some(next);
+            }
+        }
+        if let Some(next) = best_node {
+            let target = &self.nodes[next];
+            let dx = target.x - point[0];
+            let dz = target.z - point[2];
+            let length = (dx * dx + dz * dz).sqrt();
+            if length > 1.0e-6 {
+                return Some([dx / length, 0.0, dz / length]);
+            }
+        }
+        // A body inside a wall margin: step to the nearest reachable surface.
+        if !self.distance[current].is_finite() {
+            let mut best: Option<(f32, usize)> = None;
+            for ring in 1..=3i32 {
+                for dz in -ring..=ring {
+                    for dx in -ring..=ring {
+                        if dx.abs() != ring && dz.abs() != ring {
+                            continue;
+                        }
+                        let nx = ix + dx;
+                        let nz = iz + dz;
+                        if nx < 0 || nz < 0 || nx >= self.width as i32 || nz >= self.height as i32 {
+                            continue;
+                        }
+                        let column = nz as usize * self.width + nx as usize;
+                        for &next in &self.columns[column] {
+                            if self.distance[next].is_finite()
+                                && best.map_or(true, |(value, _)| self.distance[next] < value)
+                            {
+                                best = Some((self.distance[next], next));
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some((_, next)) = best {
+                let target = &self.nodes[next];
+                let dx = target.x - point[0];
+                let dz = target.z - point[2];
+                let length = (dx * dx + dz * dz).sqrt();
+                return (length > 1.0e-6).then(|| [dx / length, 0.0, dz / length]);
+            }
+        }
+        None
     }
+}
+
+/// A body surface is clear when five samples at the body radius do not cross a
+/// panel between knee and head. Thin floors above the node count as ceilings;
+/// that is what keeps the floor under a platform separate from the platform.
+fn clear_at(y: f32, x: f32, z: f32, radius: f32, panels: &[Panel]) -> bool {
+    let samples = [
+        (0.0, 0.0),
+        (radius, 0.0),
+        (-radius, 0.0),
+        (0.0, radius),
+        (0.0, -radius),
+    ];
+    for panel in panels {
+        if panel.max[1] < y + 0.2 || panel.min[1] > y + 1.6 {
+            continue;
+        }
+        for (dx, dz) in samples {
+            if x + dx >= panel.min[0]
+                && x + dx <= panel.max[0]
+                && z + dz >= panel.min[2]
+                && z + dz <= panel.max[2]
+            {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 /// True when the straight x/z segment from `a` to `b` stays clear of every
@@ -609,6 +753,19 @@ mod tests {
                 break;
             }
             let Some(dir) = field.direction(point) else {
+                let idx = field.node_at(point);
+                eprintln!(
+                    "stall {point:?} node {idx:?} dist {:?}",
+                    idx.map(|i| field.distance[i])
+                );
+                for z in [4.9, 4.7, 4.5, 4.3, 4.1, 3.9] {
+                    let col = field.column([2.3, 0.0, z]);
+                    let ys: Vec<(f32, f32)> = field.columns[col]
+                        .iter()
+                        .map(|i| (field.nodes[*i].y, field.distance[*i]))
+                        .collect();
+                    eprintln!("  z {z}: {ys:?}");
+                }
                 break;
             };
             point[0] += dir[0] * 0.10;
@@ -619,6 +776,43 @@ mod tests {
         }
         assert!(passed, "field never crossed the doorway: {point:?}");
         assert!((point[0] - 5.5).hypot(point[2] - 3.0) < 0.5, "{point:?}");
+    }
+
+    #[test]
+    fn a_potential_climbs_to_an_upper_platform() {
+        let panels = [
+            floor_panel([0.0, 0.0, 0.0], [6.0, 0.05, 6.0]),
+            floor_panel([2.0, 0.28, 4.0], [3.0, 0.30, 4.6]),
+            floor_panel([2.0, 0.53, 3.4], [3.0, 0.55, 4.0]),
+            floor_panel([3.0, 0.78, 0.0], [6.0, 0.80, 3.4]),
+        ];
+        let field = NavField::new(
+            [0.0, 0.0, 0.0],
+            [6.0, 3.0, 6.0],
+            &panels,
+            [5.5, 0.80, 1.5],
+            0.28,
+            0.35,
+        )
+        .unwrap();
+        let mut point: [f32; 3] = [0.5, 0.05, 5.0];
+        for _ in 0..500 {
+            if (point[0] - 5.5).hypot(point[2] - 1.5) < 0.35 && point[1] > 0.7 {
+                break;
+            }
+            let Some(dir) = field.direction(point) else {
+                break;
+            };
+            point[0] += dir[0] * 0.08;
+            point[2] += dir[2] * 0.08;
+            // The support surface under the new x/z; the field's y is the
+            // surface, so step up when a higher node becomes current.
+            if let Some(index) = field.node_at(point) {
+                point[1] = field.nodes[index].y;
+            }
+        }
+        assert!(point[0] > 4.5, "x {point:?}");
+        assert!(point[1] > 0.7, "y {point:?}");
     }
 
     #[test]
