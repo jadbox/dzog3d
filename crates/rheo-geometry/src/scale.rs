@@ -91,6 +91,170 @@ pub fn estimate_scale(
     })
 }
 
+/// Covariance-weighted held-out scale report.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CovariateScale {
+    pub mean_error: f32,
+    pub median_error: f32,
+    pub p90_error: f32,
+    pub max_error: f32,
+    pub single_plane_mean: f32,
+    pub shuffled_means: Vec<f32>,
+    pub trace_correlation: f32,
+    pub neighbors: usize,
+}
+
+/// Weight fit observers by inverse conditional pose-covariance trace, then
+/// predict holdout scale with the same local-linear height model.
+pub fn estimate_covariate_scale(
+    evidence: &Evidence,
+    normal: [f32; 3],
+    offset: f32,
+    camera_height_m: f32,
+    neighbors: usize,
+) -> Result<CovariateScale, String> {
+    let (axis, fit, holdout, single_plane_mean) =
+        observer_path(evidence, normal, offset, camera_height_m)?;
+    if fit.len() < 4 || holdout.is_empty() {
+        return Err("covariate scale: not enough observers".into());
+    }
+    let length = (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
+    let normal = [normal[0] / length, normal[1] / length, normal[2] / length];
+    let offset = offset / length;
+    let height = |camera: &rheo_evidence::CameraPose| {
+        (normal[0] * camera.center[0]
+            + normal[1] * camera.center[1]
+            + normal[2] * camera.center[2]
+            + offset)
+            .abs()
+    };
+    let trace = |camera: &rheo_evidence::CameraPose| -> f32 {
+        crate::pose_covariance(evidence, &camera.name)
+            .map(|covariance| {
+                covariance.translation[0] + covariance.translation[4] + covariance.translation[8]
+            })
+            .unwrap_or(0.0)
+    };
+    let mut fit_weighted: Vec<(f32, f32, f32)> = evidence
+        .cameras
+        .iter()
+        .filter(|camera| camera.split == Split::Fit)
+        .map(|camera| {
+            let h = height(camera);
+            let w = 1.0 / (1.0 + trace(camera).max(0.0));
+            (dot(camera.center, axis), h, w)
+        })
+        .filter(|(_, h, _)| *h > 1.0e-6)
+        .collect();
+    fit_weighted.sort_by(|left, right| left.0.total_cmp(&right.0));
+    let holdout_weighted: Vec<(f32, f32, f32)> = evidence
+        .cameras
+        .iter()
+        .filter(|camera| camera.split == Split::Holdout)
+        .map(|camera| (dot(camera.center, axis), height(camera), trace(camera)))
+        .filter(|(_, h, _)| *h > 1.0e-6)
+        .collect();
+    let k = neighbors.clamp(3, fit_weighted.len());
+    let predict = |fit: &[(f32, f32, f32)], position: f32| -> f32 {
+        let mut ordered: Vec<(f32, f32, f32, f32)> = fit
+            .iter()
+            .map(|(s, h, w)| ((s - position).abs(), *s, *h, *w))
+            .collect();
+        ordered.sort_by(|left, right| left.0.total_cmp(&right.0));
+        let window = &ordered[..k.min(ordered.len())];
+        let radius = window.last().unwrap().0.max(1.0e-4);
+        let mut sw = 0.0f64;
+        let mut sx = 0.0f64;
+        let mut sy = 0.0f64;
+        let mut sxx = 0.0f64;
+        let mut sxy = 0.0f64;
+        for (distance, s, h, w) in window {
+            let scaled = (distance / radius).clamp(0.0, 1.0) as f64;
+            let weight = (1.0 - scaled.powi(3)).powi(3).max(1.0e-6) * *w as f64;
+            sw += weight;
+            sx += weight * *s as f64;
+            sy += weight * *h as f64;
+            sxx += weight * *s as f64 * *s as f64;
+            sxy += weight * *s as f64 * *h as f64;
+        }
+        let denom = sw * sxx - sx * sx;
+        if denom.abs() < 1.0e-9 {
+            return (sy / sw) as f32;
+        }
+        let slope = (sw * sxy - sx * sy) / denom;
+        let intercept = (sy - slope * sx) / sw;
+        (slope * position as f64 + intercept) as f32
+    };
+    let mut errors: Vec<f32> = holdout_weighted
+        .iter()
+        .map(|(position, h, _)| {
+            let fit_height = predict(&fit_weighted, *position).max(1.0e-6);
+            ((h * (camera_height_m / fit_height) - camera_height_m) / camera_height_m).abs()
+        })
+        .collect();
+    errors.sort_by(f32::total_cmp);
+    let percentile =
+        |fraction: f32| errors[((errors.len() - 1) as f32 * fraction).round() as usize];
+    let mean_error = errors.iter().sum::<f32>() / errors.len() as f32;
+    let trace_mean =
+        holdout_weighted.iter().map(|(_, _, t)| *t).sum::<f32>() / holdout_weighted.len() as f32;
+    let mut cov = 0.0f32;
+    let mut var_e = 0.0f32;
+    let mut var_t = 0.0f32;
+    let unsorted: Vec<f32> = holdout_weighted
+        .iter()
+        .map(|(position, h, _)| {
+            let fit_height = predict(&fit_weighted, *position).max(1.0e-6);
+            ((h * (camera_height_m / fit_height) - camera_height_m) / camera_height_m).abs()
+        })
+        .collect();
+    let error_mean = unsorted.iter().sum::<f32>() / unsorted.len() as f32;
+    for ((_, _, t), error) in holdout_weighted.iter().zip(&unsorted) {
+        cov += (t - trace_mean) * (error - error_mean);
+        var_e += (error - error_mean).powi(2);
+        var_t += (t - trace_mean).powi(2);
+    }
+    let trace_correlation = if var_e > 1.0e-12 && var_t > 1.0e-12 {
+        cov / (var_e.sqrt() * var_t.sqrt())
+    } else {
+        0.0
+    };
+    let mut state = 0x9e37_79b9_u64;
+    let mut shuffled_means = Vec::new();
+    for _ in 0..5 {
+        let mut heights: Vec<f32> = fit_weighted.iter().map(|(_, h, _)| *h).collect();
+        for index in (1..heights.len()).rev() {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let swap = (state >> 33) as usize % (index + 1);
+            heights.swap(index, swap);
+        }
+        let shuffled: Vec<(f32, f32, f32)> = fit_weighted
+            .iter()
+            .zip(&heights)
+            .map(|((s, _, w), h)| (*s, *h, *w))
+            .collect();
+        let shuffled_mean = holdout_weighted
+            .iter()
+            .map(|(position, h, _)| {
+                let fit_height = predict(&shuffled, *position).max(1.0e-6);
+                ((h * (camera_height_m / fit_height) - camera_height_m) / camera_height_m).abs()
+            })
+            .sum::<f32>()
+            / holdout_weighted.len() as f32;
+        shuffled_means.push(shuffled_mean);
+    }
+    Ok(CovariateScale {
+        mean_error,
+        median_error: percentile(0.5),
+        p90_error: percentile(0.9),
+        max_error: *errors.last().unwrap(),
+        single_plane_mean,
+        shuffled_means,
+        trace_correlation,
+        neighbors: k,
+    })
+}
+
 /// Robust (Student-t IRLS) local-linear scale report.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RobustScale {
@@ -131,7 +295,6 @@ pub fn estimate_robust_scale(
         })
         .collect();
     errors.sort_by(f32::total_cmp);
-    let mean = errors.iter().sum::<f32>() / errors.len() as f32;
     let percentile =
         |fraction: f32| errors[((errors.len() - 1) as f32 * fraction).round() as usize];
     // Fit-split residual scale around the local prediction.
@@ -166,6 +329,7 @@ pub fn estimate_robust_scale(
             / holdout.len() as f32;
         shuffled_means.push(shuffled_mean);
     }
+    let mean = errors.iter().sum::<f32>() / errors.len() as f32;
     Ok(RobustScale {
         mean_error: mean,
         median_error: percentile(0.5),
@@ -309,7 +473,6 @@ pub fn estimate_local_scale(
         })
         .collect();
     errors.sort_by(f32::total_cmp);
-    let mean = errors.iter().sum::<f32>() / errors.len() as f32;
     let percentile =
         |fraction: f32| errors[((errors.len() - 1) as f32 * fraction).round() as usize];
     let mut state = 0x9e37_79b9_u64;
@@ -362,6 +525,7 @@ pub fn estimate_local_scale(
             / holdout.len() as f32;
         shuffled_means.push(shuffled_mean);
     }
+    let mean = errors.iter().sum::<f32>() / errors.len() as f32;
     Ok(LocalScale {
         mean_error: mean,
         median_error: percentile(0.5),
@@ -583,7 +747,6 @@ pub fn estimate_segmented_scale(
         })
         .collect();
     errors.sort_by(f32::total_cmp);
-    let mean = errors.iter().sum::<f32>() / errors.len() as f32;
     let percentile =
         |fraction: f32| errors[((errors.len() - 1) as f32 * fraction).round() as usize];
     let fit_mean =
@@ -632,6 +795,7 @@ pub fn estimate_segmented_scale(
             / holdout.len() as f32;
         shuffled_error_means.push(shuffled_mean);
     }
+    let mean = errors.iter().sum::<f32>() / errors.len() as f32;
     Ok(SegmentedScale {
         segments,
         holdout_error_mean: mean,
@@ -747,6 +911,14 @@ mod tests {
                 .any(|error| *error > estimate.holdout_error_mean),
             "{estimate:?}"
         );
+    }
+
+    #[test]
+    fn covariate_scale_falls_back_to_local_linear() {
+        let evidence = path_evidence();
+        let estimate = estimate_covariate_scale(&evidence, [0.0, 1.0, 0.0], 0.0, 1.6, 4).unwrap();
+        assert!(estimate.mean_error < 0.02, "{estimate:?}");
+        assert!(estimate.p90_error < 0.02, "{estimate:?}");
     }
 
     #[test]

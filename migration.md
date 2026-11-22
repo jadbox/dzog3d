@@ -509,7 +509,8 @@ versions.
   (10) gives 4.93% mean, p90 10.6%, max 14.2%. Local linear (k=8) gives
   3.97% mean, p90 8.30%, max 11.77%: mean/max pass 5/12%, p90 misses 8% by
   0.30. Student-t IRLS gives 3.83% mean but p90 8.52–8.62%; the tail is
-  holdout per-observer bias, not fit outliers.
+  holdout per-observer bias, not fit outliers. A pose-covariance covariate
+  gives no signal (correlation 0.005, p90 unchanged).
 - Dense vertical recovery, surface-preserving null, covariance-aware
   calibration, video tracking — next.
 - Add BA Hessian/covariance and **evidence** output (poses, primitives,

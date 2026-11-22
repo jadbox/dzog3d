@@ -451,6 +451,12 @@ per-game branches. The corpus is a test set, not a source of constants.
   term widens the predictive interval but does not reduce point error. The
   pre-registered 5/8/12 gate remains unmet; local linear is still the best
   point model.
+- **Covariance covariate — no signal.** Weighted local-linear fit with inverse
+  conditional pose-covariance traces. Metrics are identical to local linear
+  (mean 3.97%, p90 8.30%, max 11.77%); the holdout error–trace correlation is
+  **0.005**. Registration covariance does not predict the tail. The unresolved
+  tail is not fit-side outliers or pose covariance; S5 p90 remains unmet and
+  moves to `Unknown` until a covariate with signal is found.
 - **2D/3D unification — PASS.** A 2D floor plan (5 lines) lifted to vertical
   3D planes produces the **same relation multiset** as the 2D grammar
   (parallel, orthogonal, equal-spacing repetition). Control: a horizontal 3D

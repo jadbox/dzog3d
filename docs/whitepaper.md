@@ -1082,7 +1082,11 @@ generator as a **probabilistic inverse projection**:
   pre-registered 8% p90 by 0.30. A Student-t IRLS variant reaches 3.83% mean
   but p90 8.52–8.62%: the tail is holdout per-observer bias, not fit-side
   outliers. A random-effect term would widen intervals, not reduce point
-  error. The metric scale is locally lawful but not yet tail-calibrated. Apertures are interval relations on a measured
+  error. Conditioning the local fit on conditional pose-covariance traces leaves
+  the metrics identical (p90 8.30%) and the holdout error–trace correlation is
+  0.005: registration covariance does not predict the tail. The metric scale is
+  locally lawful but not yet tail-calibrated; the tail is explicitly
+  unresolved. Apertures are interval relations on a measured
   vertical plane; a wall segment with open ends is an edge, not a portal. A
   structure-preserving tangential null fills the sparse wall gap as often as
   the measured support does (true 5.5 m vs null 1.0–8.25 m), so no portal or
