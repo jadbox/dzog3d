@@ -82,6 +82,11 @@ parallax; the lift wins the round-trip and the free-roam. No sprite or tile is
 cut, no texture atlas is sampled, and no branch names a game. Real game frames
 remain `Unknown` until a texture-free evidence frame exists.
 
+> **Next program (2026-11-22):** the ECRS pilot is frozen as a baseline. The
+> scientific program — benchmark, covariance, probabilistic relation grammar,
+> model selection, calibrated predictive likelihood, dynamics — is in
+> [`brainstorming/2026-11-22-scientific-ecrs.md`](./brainstorming/2026-11-22-scientific-ecrs.md).
+
 ## 2. The generative pair
 
 Every generator is a composition of two operations:

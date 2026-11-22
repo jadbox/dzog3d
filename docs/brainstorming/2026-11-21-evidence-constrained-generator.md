@@ -195,3 +195,27 @@ inverse projection: infer relations from the footage's multi-view geometry,
 bind a small family to them, fit with the one renderer, and validate on a
 held-out view. That is the theory for robust, accurate procedural generation —
 relations first, geometry as a measured projection, provenance honest.
+
+
+---
+
+## Post-mortem — 2026-11-22
+
+The pilot is frozen as a baseline. It proved the plumbing — SfM, metric
+rectification, the one renderer, a held-out window, a free-roam lift — but not
+the inference. The post rows, wall band, roof band and facades were extracted
+with hand-set colour/x/z bands; the family was stipulated; the fit was a scalar
+class/RGB score; the wall family was changed after seeing the failure; the 2D
+lift was a synthetic colour-region demo. The five corpus `Unknown`s are evidence
+gaps, not solved families.
+
+The next program is
+[`2026-11-22-scientific-ecrs.md`](./2026-11-22-scientific-ecrs.md):
+
+- benchmark and pre-registered gates first,
+- automatic primitives with covariance, using PGA/CGA for incidence and motors,
+- a probabilistic relation grammar with MDL/model selection,
+- calibrated posterior predictive likelihood on held-out views,
+- a symplectic/phase-space extension for dynamics and agency,
+- `film-run.mp4` as the real evidence; synthetic scenes as ground truth; the
+  real 2D game frame deferred until permitted evidence exists.

@@ -1029,6 +1029,41 @@ smear/leak gate have landed.
 
 **Scope note.** Counterfactual copy-on-write branching is a gameplay/AI track; it does not gate the renderer phases. The renderer v2 is the modular split, the region complex, the directional cascade, the refractive/form projections, and the observed provenance boundary.
 
+### 6b. Scientific Generator Program (ECRS v2)
+
+The generator pilot (2026-11-21) proved the plumbing — SfM, metric
+rectification, the one renderer, a held-out window — but not the inference: its
+family, bands and wall planes were hand-measured, its fit was a scalar
+appearance score, and its 2D lift was synthetic. The next phase treats the
+generator as a **probabilistic inverse projection**:
+
+- **Evidence with covariance.** Camera poses, dense surfaces and fitted
+  planes/lines/posts carry support sets and uncertainty. PGA3/CGA3 and
+  Grassmann–Cayley algebra express incidence, motors and Euclidean relations;
+  sparse nonlinear least squares remains the numerical backbone.
+- **Hypothesis space.** A probabilistic relation grammar of support, repetition,
+  symmetry, aperture and containment, with an MDL prior. Families are compared
+  by marginal or held-out predictive likelihood, not by a residual on the
+  fitting window.
+- **Calibrated posterior.** Predictive NLL, coverage at 68/95%, ECE and AUSE are
+  reported separately from reprojection error. A flat posterior is `Unknown`.
+- **Dynamics.** Static relations are structure; movers are a symplectic/phase-
+  space evolution layer. Animating level assets and agents are separated by
+  intervention/controllability, not by a name.
+- **Benchmark.** Synthetic scenes with known relations debug the inference;
+  `film-run.mp4` is the real evidence (2–10 s fit, 10–18 s hold-out). The 2D
+  game frame is deferred until permitted evidence exists.
+
+**Falsifiers.** If Clifford algebra does not improve conditioning/accuracy at
+equal compute, keep it only where it simplifies the code. If the automatic
+pipeline cannot beat the fixed-family pilot on held-out predictive NLL and
+calibration, the relation inference is not working: simplify, do not add another
+hand constant. If the posterior over families is flat on synthetic ground truth,
+the likelihood or priors are wrong.
+
+Detail: [`docs/generator.md`](./generator.md),
+[`docs/brainstorming/2026-11-22-scientific-ecrs.md`](./brainstorming/2026-11-22-scientific-ecrs.md).
+
 ## 7. Standing Falsifiers (What Proves v2 Wrong)
 
 Dzog v2 is rejected or must be revised if **any** of the following falsifiers triggers:
