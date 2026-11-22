@@ -577,6 +577,49 @@ impl SessionActor {
     }
 }
 
+/// One interactable object: proximity plus an explicit action toggles state.
+#[derive(Clone, Debug)]
+pub struct Interactable {
+    pub position: [f32; 3],
+    pub radius: f32,
+    pub active: bool,
+}
+
+impl Interactable {
+    pub fn spawn(scene: &RoomScene) -> Self {
+        Self {
+            position: [
+                0.5 * (scene.room_min[0] + scene.room_max[0]),
+                scene.room_min[1],
+                0.5 * (scene.room_min[2] + scene.room_max[2]) - 1.5,
+            ],
+            radius: 1.5,
+            active: false,
+        }
+    }
+
+    pub fn capsule(&self) -> Capsule {
+        let color = if self.active {
+            [1.0, 0.55, 0.15]
+        } else {
+            [0.20, 0.45, 1.0]
+        };
+        Capsule::new(
+            [self.position[0], self.position[1] + 0.4, self.position[2]],
+            [self.position[0], self.position[1] + 1.1, self.position[2]],
+            0.16,
+            color,
+            if self.active { 1.4 } else { 0.0 },
+        )
+    }
+
+    pub fn near(&self, actor: &SessionActor) -> bool {
+        let dx = actor.position[0] - self.position[0];
+        let dz = actor.position[2] - self.position[2];
+        (dx * dx + dz * dz).sqrt() <= self.radius
+    }
+}
+
 pub(crate) fn swept_move(
     position: &mut [f32; 3],
     delta: [f32; 3],
@@ -642,10 +685,20 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
     let mut complex = FieldComplex::from_scene_sections(authored, 16.0, 24, GI_DIMS)?;
     let base_yaw = authored.camera.yaw;
     let mut actor = options.session.then(|| SessionActor::spawn(authored));
+    let mut interactable = options.session.then(|| Interactable::spawn(authored));
+    let mut interactions = 0u32;
     for frame in 0..options.frames.max(1) {
         let mut scene = authored.clone();
         if let Some(actor) = actor.as_mut() {
             actor.step(&scene, 1.0, 0.0, 1.0 / 30.0);
+            if let Some(interactable) = interactable.as_mut()
+                && !interactable.active
+                && interactable.near(actor)
+            {
+                interactable.active = true;
+                interactions += 1;
+                eprintln!("session: interaction {interactions} at frame {frame}");
+            }
             scene.camera = actor.follow_camera(&scene);
         } else {
             scene.camera.yaw = base_yaw + frame as f32 * 0.01;
@@ -654,7 +707,11 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
         complex.flush();
         let mut level_frame = complex.prepare(scene.camera.position);
         if let Some(actor) = actor.as_ref() {
-            complex.set_dynamic(&mut level_frame, &[actor.capsule()]);
+            let mut dynamic = vec![actor.capsule()];
+            if let Some(interactable) = interactable.as_ref() {
+                dynamic.push(interactable.capsule());
+            }
+            complex.set_dynamic(&mut level_frame, &dynamic);
         }
         let observed = complex.observed_geometry_pages(&level_frame);
         scene.observed = Some(observed);
@@ -684,6 +741,17 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
                 "ACTOR {:.2},{:.2}  DIST {:.2} m",
                 actor.position[0], actor.position[2], actor.distance
             ));
+            if let Some(interactable) = interactable.as_ref() {
+                lines.push(format!(
+                    "INTERACT {}  {}",
+                    if interactable.active { 1 } else { 0 },
+                    if interactable.near(actor) {
+                        "E READY"
+                    } else {
+                        ""
+                    }
+                ));
+            }
         }
         overlay.update(&queue, &lines, options.width, options.height);
         {
@@ -776,7 +844,7 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
     }
     if let Some(actor) = actor.as_ref() {
         println!(
-            "session: actor final {:.2},{:.2}, distance {:.2} m",
+            "session: actor final {:.2},{:.2}, distance {:.2} m, interactions {interactions}",
             actor.position[0], actor.position[2], actor.distance
         );
     }

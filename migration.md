@@ -503,8 +503,10 @@ versions.
   text overlay, in-window bundle picker and swept camera collision are
   implemented; a scripted window run switched bundles and stopped at
   wall-radius. A session actor capsule moves under one clock with a follow
-  camera and records to AV1/AAC (`out/302_rheoplay_session.mp4`); game actions
-  and agent policy remain.
+  camera and records to AV1/AAC (`out/302_rheoplay_session.mp4`). Proximity +
+  `E` toggles an interactable post (`out/303_rheoplay_action.mp4`); combat,
+  pickups, doors and agent policy remain. S5 p90 is explicitly unresolved
+  (8.30%, no observable covariate).
 - S5 2D/3D lift — floor plan and lifted planes share the relation multiset;
   tilted-plane control breaks the correspondence.
 - S5 scale — synthetic 2.0 passes; film-run single plane 19.71%. Per-segment

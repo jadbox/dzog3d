@@ -16,7 +16,7 @@ use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Window, WindowId};
 
 use crate::overlay::Overlay;
-use crate::play::{PlayOptions, SessionActor};
+use crate::play::{Interactable, PlayOptions, SessionActor};
 
 const GI_DIMS: [usize; 3] = [24, 18, 36];
 const OPTICS_DIMS: [usize; 3] = [4, 4, 4];
@@ -141,7 +141,20 @@ impl ApplicationHandler for App {
                         state.keys.right = pressed
                     }
                     PhysicalKey::Code(KeyCode::KeyQ) => state.keys.yaw_left = pressed,
-                    PhysicalKey::Code(KeyCode::KeyE) => state.keys.yaw_right = pressed,
+                    PhysicalKey::Code(KeyCode::KeyE) => {
+                        if state.session {
+                            if pressed
+                                && let (Some(actor), Some(interactable)) =
+                                    (state.actor.as_ref(), state.interactable.as_mut())
+                                && interactable.near(actor)
+                            {
+                                interactable.active = !interactable.active;
+                                state.interactions += 1;
+                            }
+                        } else {
+                            state.keys.yaw_right = pressed;
+                        }
+                    }
                     PhysicalKey::Code(KeyCode::Space) if pressed => {
                         state.playing = !state.playing;
                         state.update_title();
@@ -157,6 +170,8 @@ impl ApplicationHandler for App {
                         state.scene.camera = state.authored.camera.clone();
                         if state.session {
                             state.actor = Some(SessionActor::spawn(&state.authored));
+                            state.interactable = Some(Interactable::spawn(&state.authored));
+                            state.interactions = 0;
                         }
                     }
                     PhysicalKey::Code(KeyCode::Escape) => {
@@ -242,6 +257,8 @@ struct WindowState {
     script_frame: u32,
     keys: Keys,
     actor: Option<SessionActor>,
+    interactable: Option<Interactable>,
+    interactions: u32,
     session: bool,
     playing: bool,
     recording: bool,
@@ -376,6 +393,8 @@ impl WindowState {
             script_frame: 0,
             keys: Keys::default(),
             actor: options.session.then(|| SessionActor::spawn(authored)),
+            interactable: options.session.then(|| Interactable::spawn(authored)),
+            interactions: 0,
             session: options.session,
             playing: false,
             recording: options.record.is_some(),
@@ -510,6 +529,14 @@ impl WindowState {
                 + f32::from(self.keys.yaw_right)
                 - f32::from(self.keys.yaw_left);
             actor.step(&self.scene, move_forward, turn, dt);
+            if std::env::var("RHEOPLAY_SESSION_INTERACT").is_ok()
+                && let Some(interactable) = self.interactable.as_mut()
+                && !interactable.active
+                && interactable.near(actor)
+            {
+                interactable.active = true;
+                self.interactions += 1;
+            }
             self.scene.camera = actor.follow_camera(&self.scene);
         } else {
             let move_forward = f32::from(self.keys.forward) - f32::from(self.keys.back);
@@ -530,8 +557,11 @@ impl WindowState {
         }
         let mut level_frame = self.complex.prepare(self.scene.camera.position);
         if let Some(actor) = self.actor.as_ref() {
-            self.complex
-                .set_dynamic(&mut level_frame, &[actor.capsule()]);
+            let mut dynamic = vec![actor.capsule()];
+            if let Some(interactable) = self.interactable.as_ref() {
+                dynamic.push(interactable.capsule());
+            }
+            self.complex.set_dynamic(&mut level_frame, &dynamic);
         }
         self.renderer
             .update_with_frame(&self.queue, &self.scene, &level_frame.field)?;
@@ -586,6 +616,17 @@ impl WindowState {
                 "ACTOR {:.2},{:.2}  DIST {:.2} m",
                 actor.position[0], actor.position[2], actor.distance
             ));
+            if let Some(interactable) = self.interactable.as_ref() {
+                lines.push(format!(
+                    "INTERACT {}  {}",
+                    if interactable.active { 1 } else { 0 },
+                    if interactable.near(actor) {
+                        "E READY"
+                    } else {
+                        ""
+                    }
+                ));
+            }
         }
         self.overlay
             .update(&self.queue, &lines, self.config.width, self.config.height);
@@ -710,6 +751,8 @@ impl WindowState {
         self.complex = complex;
         self.bundle = path.to_path_buf();
         self.actor = self.session.then(|| SessionActor::spawn(&self.scene));
+        self.interactable = self.session.then(|| Interactable::spawn(&self.scene));
+        self.interactions = 0;
         Ok(())
     }
 
