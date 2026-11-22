@@ -530,7 +530,8 @@ versions.
   (`out/326_rheoplay_doom_bolts.mp4`), and corrugated walls carry 1.25/2.4 m
   panel joints (`out/327_rheoplay_doom_joints.mp4`). A bundle `style` section
   now drives weapons and creature colours/scale
-  (`out/328_rheoplay_doom_altstyle.mp4`, final `out/329_rheoplay_doom_final.mp4`).
+  (`out/328_rheoplay_doom_altstyle.mp4`, final `out/329_rheoplay_doom_final.mp4`);
+  the creature is leaner with split limb joints (`out/330_rheoplay_doom_lean.mp4`).
   Held-out replay SSIM 0.2163 / edge 0.135 / RGB MAE 65.95; albedo fitting
   0.165/0.191. Doom visual/relation F1 is data-limited and accepted by the user (2026-11-22);
   the source camera looks away from the plane family and no texture/sprite/

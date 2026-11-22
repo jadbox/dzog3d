@@ -1503,97 +1503,121 @@ pub fn enemy_body(
     let swing = phase.sin() * 0.12;
     let arm_lift = attack * 0.20 * (1.0 - fall);
     let mut body = vec![
-        Capsule::new(at(0.0, 0.55, 0.0), at(0.0, 1.05, 0.0), 0.28, skin, 0.0),
-        Capsule::new(at(0.0, 1.20, 0.0), at(0.0, 1.36, 0.0), 0.18, skin, 0.0),
+        // lean torso, neck and head
+        Capsule::new(at(0.0, 0.55, 0.0), at(0.0, 1.10, 0.0), 0.20, skin, 0.0),
+        Capsule::new(at(0.0, 1.08, 0.0), at(0.0, 1.18, 0.0), 0.08, skin, 0.0),
+        Capsule::new(at(0.0, 1.18, 0.0), at(0.0, 1.34, 0.0), 0.14, skin, 0.0),
         // horns
         Capsule::new(
-            at(-0.10, 1.32, 0.0),
-            at(-0.20, 1.47, 0.02),
-            0.035,
+            at(-0.08, 1.30, 0.0),
+            at(-0.16, 1.45, 0.02),
+            0.028,
             bone,
             0.0,
         ),
-        Capsule::new(at(0.10, 1.32, 0.0), at(0.20, 1.47, 0.02), 0.035, bone, 0.0),
-        // legs
+        Capsule::new(at(0.08, 1.30, 0.0), at(0.16, 1.45, 0.02), 0.028, bone, 0.0),
+        // thighs and shins
         Capsule::new(
-            at(-0.15, 0.55, 0.0),
-            at(-0.15 + swing, 0.12, 0.08),
-            0.07,
+            at(-0.12, 0.55, 0.0),
+            at(-0.15, 0.30, 0.04),
+            0.060,
             dark,
             0.0,
         ),
         Capsule::new(
-            at(0.15, 0.55, 0.0),
-            at(0.15 - swing, 0.12, 0.08),
-            0.07,
+            at(-0.15, 0.30, 0.04),
+            at(-0.15 + swing, 0.05, 0.10),
+            0.050,
             dark,
             0.0,
         ),
-        // arms
+        Capsule::new(at(0.12, 0.55, 0.0), at(0.15, 0.30, 0.04), 0.060, dark, 0.0),
         Capsule::new(
-            at(-0.28, 1.0, 0.0),
-            at(-0.38, 0.75 + arm_lift, 0.12 + swing),
-            0.06,
+            at(0.15, 0.30, 0.04),
+            at(0.15 - swing, 0.05, 0.10),
+            0.050,
+            dark,
+            0.0,
+        ),
+        // upper arms and forearms
+        Capsule::new(
+            at(-0.22, 1.02, 0.0),
+            at(-0.32, 0.88, 0.05),
+            0.050,
             skin,
             0.0,
         ),
         Capsule::new(
-            at(0.28, 1.0, 0.0),
-            at(0.38, 0.75 + arm_lift, 0.12 - swing),
-            0.06,
+            at(-0.32, 0.88, 0.05),
+            at(-0.38, 0.72 + arm_lift, 0.12 + swing),
+            0.044,
+            skin,
+            0.0,
+        ),
+        Capsule::new(at(0.22, 1.02, 0.0), at(0.32, 0.88, 0.05), 0.050, skin, 0.0),
+        Capsule::new(
+            at(0.32, 0.88, 0.05),
+            at(0.38, 0.72 + arm_lift, 0.12 - swing),
+            0.044,
             skin,
             0.0,
         ),
         // jaw and brow
-        Capsule::new(at(0.0, 1.16, 0.12), at(0.0, 1.10, 0.22), 0.085, dark, 0.0),
-        Capsule::new(at(-0.12, 1.34, 0.10), at(0.12, 1.34, 0.10), 0.05, dark, 0.0),
+        Capsule::new(at(0.0, 1.14, 0.10), at(0.0, 1.08, 0.18), 0.060, dark, 0.0),
+        Capsule::new(
+            at(-0.10, 1.33, 0.10),
+            at(0.10, 1.33, 0.10),
+            0.040,
+            dark,
+            0.0,
+        ),
         // shoulder spikes
         Capsule::new(
-            at(-0.28, 1.08, 0.0),
-            at(-0.46, 1.26, -0.02),
-            0.04,
+            at(-0.24, 1.06, 0.0),
+            at(-0.40, 1.22, -0.02),
+            0.032,
             bone,
             0.0,
         ),
-        Capsule::new(at(0.28, 1.08, 0.0), at(0.46, 1.26, -0.02), 0.04, bone, 0.0),
+        Capsule::new(at(0.24, 1.06, 0.0), at(0.40, 1.22, -0.02), 0.032, bone, 0.0),
         // claws: three points per hand
         Capsule::new(
-            at(-0.38, 0.75, 0.12),
-            at(-0.42, 0.66, 0.22),
-            0.018,
+            at(-0.38, 0.72, 0.12),
+            at(-0.42, 0.64, 0.21),
+            0.014,
             bone,
             0.0,
         ),
         Capsule::new(
-            at(-0.38, 0.75, 0.12),
-            at(-0.34, 0.66, 0.25),
-            0.018,
+            at(-0.38, 0.72, 0.12),
+            at(-0.34, 0.64, 0.24),
+            0.014,
             bone,
             0.0,
         ),
         Capsule::new(
-            at(-0.38, 0.75, 0.12),
-            at(-0.46, 0.68, 0.18),
-            0.018,
+            at(-0.38, 0.72, 0.12),
+            at(-0.46, 0.66, 0.17),
+            0.014,
             bone,
             0.0,
         ),
-        Capsule::new(at(0.38, 0.75, 0.12), at(0.42, 0.66, 0.22), 0.018, bone, 0.0),
-        Capsule::new(at(0.38, 0.75, 0.12), at(0.34, 0.66, 0.25), 0.018, bone, 0.0),
-        Capsule::new(at(0.38, 0.75, 0.12), at(0.46, 0.68, 0.18), 0.018, bone, 0.0),
+        Capsule::new(at(0.38, 0.72, 0.12), at(0.42, 0.64, 0.21), 0.014, bone, 0.0),
+        Capsule::new(at(0.38, 0.72, 0.12), at(0.34, 0.64, 0.24), 0.014, bone, 0.0),
+        Capsule::new(at(0.38, 0.72, 0.12), at(0.46, 0.66, 0.17), 0.014, bone, 0.0),
     ];
     // eyes: two small emissive points on the front of the head
     body.push(Capsule::new(
-        at(-0.07, 1.29, 0.16),
-        at(-0.07, 1.31, 0.18),
-        0.03,
+        at(-0.055, 1.27, 0.12),
+        at(-0.055, 1.29, 0.14),
+        0.018,
         creature.eye,
         creature.eye_emission * (1.0 - fall) + 2.0 * flash,
     ));
     body.push(Capsule::new(
-        at(0.07, 1.29, 0.16),
-        at(0.07, 1.31, 0.18),
-        0.03,
+        at(0.055, 1.27, 0.12),
+        at(0.055, 1.29, 0.14),
+        0.018,
         creature.eye,
         creature.eye_emission * (1.0 - fall) + 2.0 * flash,
     ));
@@ -2949,7 +2973,7 @@ mod enemy_tests {
         );
         assert!(body.len() >= 10);
         assert!(body.iter().any(|capsule| capsule.material.emission > 1.0));
-        assert!(body.iter().any(|capsule| capsule.radius > 0.2));
+        assert!(body.iter().any(|capsule| capsule.radius >= 0.19));
     }
 
     #[test]

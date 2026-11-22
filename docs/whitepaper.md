@@ -1251,6 +1251,8 @@ generator as a **probabilistic inverse projection**:
   supplies the runtime weapon table and creature colours/scale. The same
   corridor adapts to a green 0.8-scale creature and LANCE/HAMMER weapons
   (`out/328_rheoplay_doom_altstyle.mp4`); no engine branch names a game.
+  The default body is leaner: 0.20 torso, 0.14 head, 0.018 eyes, split
+  thigh/shin and upper-arm/forearm joints (`out/330_rheoplay_doom_lean.mp4`).
   Held-out replay gives SSIM 0.2163 / edge
   0.135 / RGB MAE 65.95; albedo fitting gives 0.165/0.191. The source camera
   looks away from the observed plane family and no texture/relation ground

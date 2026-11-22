@@ -38,7 +38,7 @@ S5  point 5/8/12                             PASS (7.98% / 2.54%);
 M4  player shell and feature set              complete
 M5  failed-stack retirement                   complete; umbrella archived
 P4  Doom second family                        complete; data limits accepted
-    P4.0/P4.1/P4.4/P4.6/P4.6b/P4.6c/P4.6d/P4.6e/P4.6f/P4.6g/P4.6h/P4.6i/P4.6j/P4.6k/P4.6l/P4.6m/P4.6n PASS; P4.2 aperture PASS,
+    P4.0/P4.1/P4.4/P4.6/P4.6b/P4.6c/P4.6d/P4.6e/P4.6f/P4.6g/P4.6h/P4.6i/P4.6j/P4.6k/P4.6l/P4.6m/P4.6n/P4.6o PASS; P4.2 aperture PASS,
     containment/S3 data-limited; P4.3 mover PASS,
     agency data-limited; P4.5 dense ablation PASS,
     relation F1 data-limited; P4.7 visual F1 data-limited
@@ -386,6 +386,13 @@ Doom-like**, not a pixel/sprite clone.
   trimmed to seven status lines and the pain flash keeps 45% of the base
   skin; default clip `out/329_rheoplay_doom_final.mp4`, luma 53.38–128.23,
   mean 84.9, HP 1/3. Full workspace **678 passed, 0 failed**.
+- **P4.6o Lean creature silhouette — done.** Torso radius drops 0.28 → 0.20,
+  head 0.18 → 0.14, eyes 0.03 → 0.018; thighs/shins and upper arms/forearms
+  are split joints, spikes and claws are smaller. The hit flash keeps 45% of
+  the base skin so limbs stay readable. Clip: **520 frames, luma
+  53.38–128.23, mean 84.94, HP 1/3, enemy 0/3**,
+  `out/330_rheoplay_doom_lean.mp4`. Close-up comparison
+  `out/testing/monster_compare.png`; full workspace **678 passed, 0 failed**.
 - **P4.7 Visual/relation acceptance — data-limited.** A held-out SfM camera
   (`00059`) replayed against the wall-aligned completion gives **SSIM 0.2163,
   edge IoU 0.135, RGB MAE 65.95** on 480×202, versus 0.203/0.146/63.6 for the
