@@ -1,4 +1,4 @@
-//! Thin CLI over `rheo-bundle`.
+//! Thin CLI over the ECRS crates.
 //!
 //! Only the verbs that exist are exposed. Game/replay commands are deliberately
 //! absent: a bundle is a procedural seed, not a recording.
@@ -903,6 +903,22 @@ fn read(path: &str) -> Result<Vec<u8>, String> {
 
 fn usage() {
     eprintln!(
-        "usage:\n  rheo bundle manifest <file.rheob>\n  rheo bundle inspect <file.rheob>\n  rheo bundle unpack <file.rheob> <dir>\n  rheo bundle pack --manifest <json> --out <file.rheob> [--seed] \\\n       --section <name>=<role>=<path> [--section ...]\n  rheo ingest evidence --model <colmap-model> --out <evidence.json> \\\n       [--fit-model <fit-model>] [--scale 0.8369] [--camera-height 1.6] \\\n       [--source <label>]\n  rheo ingest sfm --video <mp4> --work <dir> --out <evidence.json> \\\n       [--images <dir>] [--start 2] [--duration 16] [--fps 4] [--width 960]\n       [--scale 0.8369] [--camera-height 1.6] [--source <label>]"
+        "usage:\n  \
+         rheo bundle manifest <file.rheob>\n  \
+         rheo bundle inspect <file.rheob>\n  \
+         rheo bundle unpack <file.rheob> <dir>\n  \
+         rheo bundle pack --manifest <json> --out <file.rheob> [--seed] --section <name>=<role>=<path> ...\n  \
+         rheo ingest evidence --model <colmap-model> --out <evidence.json> [--fit-model <fit>] [--scale 0.8369]\n  \
+         rheo ingest sfm --video <mp4> --work <dir> --out <evidence.json> [--images <dir>] [--start 2] [--duration 16]\n  \
+         rheo ingest dense --images <dir> --model <model> --dense <dir> --out <dense.json> [--gpu 0]\n  \
+         rheo ingest tsdf --dense <dir> --out <tsdf.bin> [--resolution 384] [--margin 0.5]\n  \
+         rheo ingest tsdf-points --tsdf <tsdf.bin> --evidence <json> --out <json> [--max-points 60000]\n  \
+         rheo evaluate reprojection --evidence <json> [--split fit|holdout]\n  \
+         rheo evaluate covariance --evidence <json> [--camera <name> | --split fit|holdout]\n  \
+         rheo evaluate ba-covariance --evidence <json>\n  \
+         rheo evaluate primitives --evidence <json> [--tolerance 0.05] [--out <json>]\n  \
+         rheo evaluate stable-primitives --evidence <json> [--seeds 5] [--quorum 3] [--out <json>]\n  \
+         rheo evaluate relations --evidence <json> [--primitives <json>] [--residual-scale 0.03] [--out <json>]\n  \
+         rheo evaluate relation-control --evidence <json> [--tolerance 0.05] [--shuffles 5]"
     );
 }

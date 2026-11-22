@@ -381,6 +381,13 @@ impl Evidence {
             if !point.xyz.iter().all(|value| value.is_finite()) {
                 return Err("evidence: non-finite point".into());
             }
+            if let Some(normal) = point.normal {
+                let length =
+                    (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
+                if !normal.iter().all(|value| value.is_finite()) || (length - 1.0).abs() > 1.0e-3 {
+                    return Err("evidence: point normal must be finite and unit length".into());
+                }
+            }
             for observation in &point.observations {
                 if observation.camera.is_empty()
                     || !observation.uv.iter().all(|value| value.is_finite())
