@@ -497,12 +497,15 @@ versions.
   radius 0.242–0.272 m; surface null 3.46× (799.5 vs 231). A 0.076 m outlier
   remains documented.
 - Containment/connectivity — free-space flood fill; synthetic doorway connects,
-  solid-wall null disconnects; film-run sparse/dense are open (`Unknown`).
+  solid-wall null disconnects; film-run sparse/dense and Q2 rooms/loop are open
+  (`Unknown`); UT99 room evidence too sparse (16/40, 419 points). Real S2 is
+  accepted data-limited.
 - S4 motion classifier + intervention-gated agency — done on synthetic tracks.
 - S4 video tracker — occlusion-aware piecewise affine attempt; synthetic
   sequence passes; residual-order fix isolates the 20 px/frame patch at 593 px
-  path vs 149 real / 157 pan, though its direction stays noisy. Real S4 has no
-  mover above the 3× residual threshold, so it stays `Unknown`.
+  path vs 149 real / 157 pan. A Q2 gameplay run admits a real mover at
+  [-34, 2] px, 6.76 px residual, 5.0×, confidence 0.845; agency remains
+  `Unknown` (`animating_asset`).
 - M4 headless `rheo-play` shell — validated bundle menu, explicit or
   relation-derived scene, `RoomRenderer` PNG/MP4 record; Bevy absent from the
   render path. Derived synthetic room and a scaled control pass. Windowed input

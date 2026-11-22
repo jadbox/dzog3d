@@ -1127,7 +1127,10 @@ generator as a **probabilistic inverse projection**:
   vertical plane; a wall segment with open ends is an edge, not a portal. A
   structure-preserving tangential null fills the sparse wall gap as often as
   the measured support does (true 5.5 m vs null 1.0–8.25 m), so no portal or
-  closed observer region is admitted; both stay `Unknown`. The
+  closed observer region is admitted; both stay `Unknown`. Existing sources
+  are exhausted: Q2 rooms/loop and UT99 add no bounded portal or closed region
+  above the null, so real S2 is accepted data-limited; the synthetic doorway
+  and solid-wall controls pass. The
   player shell loads a validated procedural bundle, derives a schematic room
   from its relations when no scene section exists, and records
   `RoomRenderer` frames directly to PNG/MP4; Bevy is not in the render path.
@@ -1178,10 +1181,11 @@ generator as a **probabilistic inverse projection**:
   direction-coherent components fails; residual-flow **mode peaks** succeed on
   the controlled patch: an 11-sample horizontal track at [142, -4], path 142 px,
   against real 44 px and pan 28 px. Motion form is admitted for the controlled
-  patch (3.2× displacement, horizontal, translation); no real mover passes the
-  same threshold. Real-video movers
-  below ~3× the 5.7 px residual remain `Unknown`. S4 therefore remains
-  `Unknown`; no mover is admitted. Containment and connectivity are free-space components: a
+  patch (3.2× displacement, horizontal, translation). A Q2 RTX gameplay
+  tracker run admits a real mover: best track motion [-34, 2] px, mean
+  residual 6.76 px, **5.0×** > 3×, confidence 0.845, class
+  `translation`/`animating_asset`. Film-run still has no mover. Agency remains
+  `Unknown`; the class is an animating asset, not an agent. Containment and connectivity are free-space components: a
   component touching the measurement boundary is open and stays `Unknown`,
   never a room.
 - **Benchmark.** Synthetic scenes with known relations debug the inference;

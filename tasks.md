@@ -497,9 +497,13 @@ structure is not paying rent. Simplify.
   - Trajectory form is still noisy: the long track’s net motion is diagonal,
     not the injected horizontal, so it classifies `unknown`; isolation is a
     detection result, not a clean motion-form result.
-  No real-video mover or agency claim; non-static labels remain
-  `animating_asset`. The tracker is admitted for movers at ≥3× residual scale
-  on synthetic and controlled clips.
+  **Real mover admitted on Q2 RTX.** Tracker on Q2 3–13 s sparse frames:
+  60 frames, 24 detections, 4 tracks; two are `translation`/`animating_asset`.
+  Best track motion **[-34, 2] px**, mean residual **6.76 px**, ratio
+  **5.0×** > 3×, confidence 0.845, path 47.4 px. This is a real gameplay
+  mover, not the controlled patch. Film-run still has no mover; the class is
+  `animating_asset`, not `agent`, so agency remains `Unknown`. The tracker is
+  admitted for movers at ≥3× residual scale.
   - **Per-pixel flow modes — controlled motion form PASS.** Block-initialized
     dense Lucas-Kanade flow, robust quadratic camera model, then residual-flow
     **mode peaks** (2 px bins, top 3 modes) instead of spatially connected
@@ -507,8 +511,9 @@ structure is not paying rent. Simplify.
     class `translation`, path 142 px. Real: longest 12 samples, max motion
     **44 px**; pan: 8 samples, **28 px**. The patch is a 3.2× displacement
     outlier and is horizontal, so motion form is admitted **for the controlled
-    patch**. Real movers remain unadmitted: no real track exceeds the control
-    scale. The direction-aware mode is the active flow path.
+    patch**. Real movers are admitted separately on Q2 (5.0× residual); the
+    film-run clips have none above the control scale. The direction-aware mode
+    is the active flow path.
   - **Edge-aware template gate — fail.** Templates are now 32×32 Sobel edge
     patches taken at the diff component's bounding-box center, combined with
     velocity continuity. Edge NCC at 0.3 and 0.15 both rejected the synthetic
@@ -748,6 +753,15 @@ infrastructure; it does not replace the inference.
     Dense: 0 true, 0 null. Regions: true and null are both open on all axes
     with one observer region. No closed observer region or bounded portal
     survives; S2 aperture/containment/connectivity remains **Unknown**.
+  - **S2 real evidence — accepted data-limited (2026-11-22).** Existing
+    sources exhausted: film-run is open; Q2 RTX 3–13 s has 2 bounded apertures
+    totalling 5.50 m against a 1.00–1.75 m structure-preserving null, and Q2
+    12–32 s has 1.50 m against a 5.25 m null; both remain open with no closed
+    observer region. UT99 room SfM registered only 16/40 frames and 419 points,
+    too weak for a relation. The synthetic doorway (1 closed observer region)
+    and solid-wall null (2 regions) still pass, but no real source supplies a
+    bounded doorway or closed room above the null. Real S2 stays `Unknown`,
+    accepted data-limited.
   - **Cylinders/posts — implemented, unconfirmed:** vertical-axis circle
     RANSAC with radial-normal gating, compact-height constraint and coaxial
     suppression. Dense TSDF: **0** cylinders within 6 m (candidates span
