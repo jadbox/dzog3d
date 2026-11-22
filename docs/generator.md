@@ -316,7 +316,9 @@ HP 1/3 (`out/318_rheoplay_doom_fire.mp4`). A style pass adds 38 panels with
 wall ribs, hazard strips, slime, screens and emissive ceiling strips; the
 enemy is a procedural torso/head/horns/eyes/limbs body and the weapon is a
 barrel/receiver/sight viewmodel. Mission: 480 frames, HP1/3
-(`out/320_rheoplay_doom_surface.mp4`). Dense evidence is load-bearing: the
+(`out/320_rheoplay_doom_surface.mp4`). A 136-colour observed Doom palette with
+4×4 Bayer dither gives the style clip `out/321_rheoplay_doom_style.mp4`
+(480 frames, 640×360, HP1/3); no bitmap is sampled. Dense evidence is load-bearing: the
 bounded aperture is 0 on sparse and 2.00 m on dense. Held-out replay gives
 SSIM 0.2163 / edge 0.135 / RGB MAE 65.95 (albedo fit 0.165/0.191); the source
 camera looks away from the observed plane family and there is no texture,

@@ -84,6 +84,11 @@ fn parse(args: &[String]) -> Result<PlayOptions, String> {
                 index += 1;
                 continue;
             }
+            ("--palette", Some(value)) => {
+                options.palette = Some(PathBuf::from(value));
+                index += 2;
+                continue;
+            }
             ("--learned", _) => {
                 options.session = true;
                 options.learned = true;

@@ -516,7 +516,8 @@ versions.
   (`out/317_rheoplay_doom_chase.mp4`); hostile ranged fire gives 600 frames,
   HP 1/3 (`out/318_rheoplay_doom_fire.mp4`); the style pass adds ribs,
   hazard strips, slime/screens, a procedural monster body and a multi-part
-  viewmodel (480 frames, `out/320_rheoplay_doom_surface.mp4`). Held-out replay SSIM 0.2163 / edge 0.135 / RGB MAE 65.95; albedo fitting
+  viewmodel (480 frames, `out/320_rheoplay_doom_surface.mp4`); a 136-colour
+  palette/dither pass is `out/321_rheoplay_doom_style.mp4`. Held-out replay SSIM 0.2163 / edge 0.135 / RGB MAE 65.95; albedo fitting
   0.165/0.191. Doom visual/relation F1 is data-limited and accepted by the user (2026-11-22);
   the source camera looks away from the plane family and no texture/sprite/
   relation ground truth exists.

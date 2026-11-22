@@ -1220,7 +1220,9 @@ generator as a **probabilistic inverse projection**:
   monster/weapon pass adds wall ribs, hazard strips, slime and screen panels,
   a procedural monster body (horns, emissive eyes, limbs) and a multi-part
   viewmodel; the mission completes in 480 frames, HP1/3
-  (`out/320_rheoplay_doom_surface.mp4`). Held-out replay gives SSIM 0.2163 / edge
+  (`out/320_rheoplay_doom_surface.mp4`). A 136-colour observed Doom palette
+  with 4×4 Bayer dither produces `out/321_rheoplay_doom_style.mp4`; no bitmap
+  is sampled. Held-out replay gives SSIM 0.2163 / edge
   0.135 / RGB MAE 65.95; albedo fitting gives 0.165/0.191. The source camera
   looks away from the observed plane family and no texture/relation ground
   truth exists, so P4.7 is data-limited, accepted by the user on 2026-11-22. P4.6b is the

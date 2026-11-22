@@ -42,6 +42,7 @@ pub struct PlayOptions {
     pub analog: bool,
     pub first_person: bool,
     pub mission: bool,
+    pub palette: Option<PathBuf>,
 }
 
 impl Default for PlayOptions {
@@ -65,6 +66,7 @@ impl Default for PlayOptions {
             analog: false,
             first_person: false,
             mission: false,
+            palette: None,
         }
     }
 }
@@ -89,6 +91,65 @@ pub fn run(options: &PlayOptions) -> Result<(), String> {
         return crate::play_window::run(options, scene);
     }
     record(&scene, options)
+}
+
+#[derive(serde::Deserialize)]
+struct PaletteJson {
+    colors: Vec<[u8; 3]>,
+}
+
+/// Ordered 4×4 Bayer threshold in [-0.5, 0.5].
+const BAYER4: [[f32; 4]; 4] = [
+    [0.0, 8.0, 2.0, 10.0],
+    [12.0, 4.0, 14.0, 6.0],
+    [3.0, 11.0, 1.0, 9.0],
+    [15.0, 7.0, 13.0, 5.0],
+];
+
+fn load_palette(path: &Path) -> Result<Vec<[u8; 3]>, String> {
+    let text =
+        std::fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let palette: PaletteJson =
+        serde_json::from_str(&text).map_err(|error| format!("palette: {error}"))?;
+    if palette.colors.is_empty() || palette.colors.len() > 256 {
+        return Err("palette needs 1..=256 colours".into());
+    }
+    Ok(palette.colors)
+}
+
+/// Quantise the RGBA frame to an observed palette with ordered dithering.
+/// This is a presentation law: no bitmap is sampled.
+pub fn quantize_rgba(rgba: &mut [u8], width: u32, height: u32, palette: &[[u8; 3]]) {
+    if palette.is_empty() {
+        return;
+    }
+    for y in 0..height {
+        for x in 0..width {
+            let index = ((y * width + x) * 4) as usize;
+            if index + 2 >= rgba.len() {
+                continue;
+            }
+            let threshold = (BAYER4[(y % 4) as usize][(x % 4) as usize] / 16.0 - 0.5) * 22.0;
+            let mut best = palette[0];
+            let mut best_distance = u32::MAX;
+            let pixel = [
+                (rgba[index] as f32 + threshold).clamp(0.0, 255.0) as u8,
+                (rgba[index + 1] as f32 + threshold).clamp(0.0, 255.0) as u8,
+                (rgba[index + 2] as f32 + threshold).clamp(0.0, 255.0) as u8,
+            ];
+            for colour in palette {
+                let dr = pixel[0] as i32 - colour[0] as i32;
+                let dg = pixel[1] as i32 - colour[1] as i32;
+                let db = pixel[2] as i32 - colour[2] as i32;
+                let distance = (dr * dr + dg * dg + db * db) as u32;
+                if distance < best_distance {
+                    best_distance = distance;
+                    best = *colour;
+                }
+            }
+            rgba[index..index + 3].copy_from_slice(&best);
+        }
+    }
 }
 
 /// Validate a bundle and return its manifest, scene (explicit or derived), and
@@ -1762,6 +1823,11 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
         .map_or(options.frames.max(1), |(_, episode)| {
             episode.frames.len() as u32
         });
+    let palette = options
+        .palette
+        .as_ref()
+        .map(|path| load_palette(path))
+        .transpose()?;
     for frame in 0..total_frames {
         let mut scene = authored.clone();
         let mut learned_actor = None;
@@ -2050,6 +2116,9 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
         }
         drop(mapped);
         readback.unmap();
+        if let Some(palette) = palette.as_ref() {
+            quantize_rgba(&mut rgba, options.width, options.height, palette);
+        }
         if let Some(dir) = record_dir.as_ref() {
             let path = dir.join(format!("frame_{frame:04}.png"));
             image::save_buffer(
@@ -2137,6 +2206,25 @@ fn headless_device() -> Result<(wgpu::Device, wgpu::Queue), String> {
         trace: wgpu::Trace::Off,
     }))
     .map_err(|error| format!("no GPU device: {error}"))
+}
+
+#[cfg(test)]
+mod palette_tests {
+    use super::*;
+
+    #[test]
+    fn palette_quantisation_is_deterministic_and_nearest() {
+        let palette = [[0u8, 0, 0], [255, 255, 255]];
+        let mut a = vec![10u8, 20, 30, 255, 240, 230, 220, 255];
+        let mut b = a.clone();
+        quantize_rgba(&mut a, 2, 1, &palette);
+        quantize_rgba(&mut b, 2, 1, &palette);
+        assert_eq!(a, b);
+        assert_eq!(&a[0..3], &[0, 0, 0]);
+        assert_eq!(&a[4..7], &[255, 255, 255]);
+        assert_eq!(a[3], 255);
+        assert_eq!(a[7], 255);
+    }
 }
 
 #[cfg(test)]

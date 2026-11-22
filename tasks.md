@@ -38,7 +38,7 @@ S5  point 5/8/12                             PASS (7.98% / 2.54%);
 M4  player shell and feature set              complete
 M5  failed-stack retirement                   complete; umbrella archived
 P4  Doom second family                        complete; data limits accepted
-    P4.0/P4.1/P4.4/P4.6/P4.6b/P4.6c/P4.6d/P4.6e PASS; P4.2 aperture PASS,
+    P4.0/P4.1/P4.4/P4.6/P4.6b/P4.6c/P4.6d/P4.6e/P4.6f PASS; P4.2 aperture PASS,
     containment/S3 data-limited; P4.3 mover PASS,
     agency data-limited; P4.5 dense ablation PASS,
     relation F1 data-limited; P4.7 visual F1 data-limited
@@ -315,6 +315,12 @@ Doom-like**, not a pixel/sprite clone.
   weapon is a barrel/receiver/sight/flash viewmodel. Mission: **480 frames,
   22.25 m, HP 1/3, enemy 0/3** `out/320_rheoplay_doom_surface.mp4`. No
   texture, sprite or per-game branch.
+- **P4.6f Palette/dither presentation — done.** `--palette` loads an observed
+  136-colour Doom palette (128 median-cut colours plus red/green/hazard accent
+  anchors) and quantises the rendered frame with a 4×4 Bayer dither. No bitmap
+  is sampled; HUD is quantised with the scene. Clip: 480 frames, 640×360,
+  HP 1/3, enemy 0/3, `out/321_rheoplay_doom_style.mp4`; luma 38.96–109.45,
+  no dark frames, max delta 13.61. Quantisation unit-tested.
 - **P4.7 Visual/relation acceptance — data-limited.** A held-out SfM camera
   (`00059`) replayed against the wall-aligned completion gives **SSIM 0.2163,
   edge IoU 0.135, RGB MAE 65.95** on 480×202, versus 0.203/0.146/63.6 for the
