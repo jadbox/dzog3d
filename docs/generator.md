@@ -1,6 +1,6 @@
 # Rheo Generator: worlds folded from a photograph
 
-*Status: design paper for the `rheo-generator` crate, 2026-11-21.*
+*Status: design paper for the `rheo-generator` crate, updated 2026-11-22.*
 
 > A photograph is a projection of a world. The generator is the inverse
 > projection: a small grammar of lawful distinctions whose composition, when
@@ -86,6 +86,74 @@ remain `Unknown` until a texture-free evidence frame exists.
 > scientific program — benchmark, covariance, probabilistic relation grammar,
 > model selection, calibrated predictive likelihood, dynamics — is in
 > [`brainstorming/2026-11-22-scientific-ecrs.md`](./brainstorming/2026-11-22-scientific-ecrs.md).
+
+## 1d. From video to procedural generation: numerical BA
+
+The pilot stopped at sparse SfM and a hand-measured family. The bridge to
+procedural generation is a numerical evidence chain, not another hand fit:
+
+```text
+video
+  -> deterministic frames (ffmpeg, names + timestamps)
+  -> COLMAP SfM: cameras, points, matches
+  -> sparse BA: points + cameras, robust loss, Schur, gauge fix
+  -> covariance: 6x6 pose blocks, point/primitive covariance
+  -> dense MVS/TSDF: depth confidence, normals, probabilistic surface
+  -> primitives: planes, lines, posts/cylinders with support + covariance
+  -> relation grammar: support, repetition, symmetry, aperture
+  -> family posterior: MDL / marginal likelihood / held-out likelihood
+  -> procedural sections: split/bind -> the one renderer
+  -> held-out predictive NLL + calibration + free-roam
+```
+
+**Why BA is the bridge.** Sparse points alone cannot tell a wall from a post.
+BA gives a jointly consistent camera/point estimate and, from the reduced
+Hessian, a covariance. Dense MVS turns the points into a surface with
+confidence. Primitive fitting then has a noise model: a plane is a hypothesis
+with support and uncertainty, not a colour band.
+
+**BA requirements.**
+
+- **Sparse BA:** points + cameras, Huber/Cauchy loss, Schur elimination,
+  explicit gauge (first camera or similarity). Reproduce the film-run **64/64**
+  registration and **0.8369 m/unit** gauge.
+- **Structural factors:** points, lines, planes and cylinders in one problem;
+  residuals in metres/radians; analytic or autodiff Jacobians.
+- **Covariance:** invert the reduced camera Hessian; report rotation and
+  translation blocks separately; propagate to primitives and relations. Test
+  empirical 68/95% coverage on synthetic ground truth.
+- **Model selection:** the number of planes/lines/posts by MDL or held-out
+  likelihood, not a hand threshold.
+- **GA layer:** PGA3 for points/planes/lines/motors and incidence; CGA3 for
+  spheres/circles/planes and distance; Grassmann–Cayley for multi-view
+  invariants. Sparse LM remains the solver; a conventional parameterization is
+  the mandatory baseline. If GA does not improve conditioning/accuracy at equal
+  compute, keep it only where it simplifies the code.
+- **No game record:** do not emit OWDP/actor atlases. Emit `ecrs/evidence/1`
+  sections (poses, points, depth, normals, primitives, covariance, provenance)
+  into `rheo-bundle`.
+
+**The generator's job after BA.** `rheo-scene` consumes the evidence record and
+emits sections; `rheo-relations` proposes support/repetition/aperture/symmetry;
+`rheo-inference` computes a posterior over families and parameters. The
+renderer is the forward model for the final validation, not the source of
+geometry.
+
+**Gates.**
+
+```text
+ingest        film-run SfM/scale reproduced
+geometry      synthetic primitive recovery; covariance 68/95% within 5%
+BA            structural factors improve held-out residual at <=1.5x runtime
+relations     synthetic family recovery > 80%; flat posterior -> Unknown
+prediction    held-out NLL beats fixed-family baseline; ECE < 0.05
+```
+
+**Migration.** The `implicatemodel` audit found reusable bundle, ingest,
+metrics and player infrastructure. `migration.md` specifies the extraction:
+keep `.rheob`, COLMAP orchestration, frame/edge/SSIM metrics and the Bevy menu;
+drop the RRT/game ontology, actor/shape/matte/HUD, atlases and the second
+runtime.
 
 ## 2. The generative pair
 
@@ -240,29 +308,41 @@ the search proposes, the human composes.
 - **Honest inference.** The metric, the seed, and the provenance labels are
   saved next to the render. A failed fit is a labelled family, not a fake.
 
-## 7. Crate shape
+## 7. Crate shape (scientific target)
+
+The generator is split along the inference pipeline, not by game type. Existing
+crates keep their names; no second algebra or player is created.
 
 ```text
-rheo-generator
-  src/seed.rs      corridor seed and parameter ranges
-  src/corridor.rs  section projection -> rheo-dzog-render RoomScene
-  src/image.rs     target image, metrics, oriented surface probes
-  src/camera.rs    Hough lines, projective meets, camera proposal
-  src/fit.rs       coarse-to-fine coordinate descent
-  src/render.rs    headless Dzog oracle
-  src/bin/demo.rs  image -> probe -> fit -> checkpoints
-  src/bin/walk.rs  one observed complex + free camera
+rheo-algebra          PGA/CGA/groupoid/cl4/spectral/oriented (exists)
+rheo-evidence         poses, points, depth, primitives, covariance, provenance
+rheo-ingest           frames, COLMAP SfM/MVS, numerical BA, dense evidence
+rheo-geometry         primitive fitting, motors, incidence, Grassmann-Cayley
+rheo-relations        relation grammar, factor graph, MDL, model selection
+rheo-inference        posterior, calibration, active views
+rheo-scene            family/seed -> procedural sections (split/bind)
+rheo-bundle           `.rheob` manifest container, sections, hash, zstd
+rheo-metrics          RGB/edge IoU, SSIM, NLL, coverage, AUSE, ECE
+rheo-bench            synthetic ground truth + film-run annotations + harness
+rheo-player           Bevy shell: menu, settings, bundle load, record
+rheo-cli              thin ingest/bundle/fit/evaluate commands
+rheo-generator        umbrella/procedural family; modules migrate out
+rheo-dzog-render      the one renderer
 ```
 
-The demo accepts `--target <image>`, `--out <dir>`, and `--seed <file>`;
-without a target it renders a hidden reference seed through the same generator
-and recovers it, which is a self-consistency gate for the plumbing. A real
-photograph is the intended input.
+Dependency direction:
 
-`--seed` renders a saved `fitted_seed.txt` without fitting. Geometry A/Bs use
-one saved seed, so a change in section structure is measured against a fixed
-pose instead of a fresh optimizer trajectory; fit scores from separate runs
-are not comparable.
+```text
+algebra -> evidence -> geometry -> relations -> inference -> scene/render
+             |                                  ^
+             +-> ingest                         |
+bundle, metrics, player, bench, cli at the edges
+```
+
+`rheo-generator` is a staging crate: `ecrs`, `pavilion`, `lift`, `fit` and
+`image` move to `rheo-evidence`/`rheo-inference`/`rheo-bench` as their APIs
+stabilize. The corpus and the player depend on the small crates, not on the
+umbrella.
 
 ## 8. Walking the level
 
@@ -279,14 +359,28 @@ per frame, or author a second scene. Controls: WASD, mouse look, R reset, Esc.
 
 ## 9. Acceptance
 
+Scientific acceptance (current program):
+
+- The automatic evidence pipeline reproduces the film-run SfM/scale and
+  synthetic ground-truth primitives within tolerance.
+- Covariance is calibrated: 68/95% coverage within 5%; AUSE improves with
+  uncertainty.
+- The relation posterior recovers the generating family on synthetic >80%; a
+  flat posterior is reported `Unknown`.
+- Held-out predictive NLL beats the fixed-family pilot; ECE < 0.05.
+- The scene is ordinary Dzog: sections, materials, sources; no second renderer,
+  no bitmap, no per-game branch.
+- The evidence record and fit metadata are written to `out/` with an MP4
+  checkpoint.
+
+Pilot acceptance (frozen, for comparison):
+
 - The fitted image improves the structural + photometric metric over the
   initial seed by a measured margin.
-- The generated scene is ordinary Dzog: panels, lights, sky, materials; no
-  second renderer, no bitmap.
 - The seed round-trips through a scene and renders deterministically.
-- The target, initial, fitted, and metric history are written to `out/` with an
-  MP4 checkpoint.
+- The target, initial, fitted and metric history are written to `out/`.
 
 The generator does not claim to recover the photograph's unique world. It
 claims something more useful for an engine: a lawful, editable world that the
-image constrains, and a measured gap when it does not.
+image constrains, with calibrated uncertainty and a measured gap when it does
+not.

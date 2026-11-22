@@ -1,0 +1,359 @@
+# Migration proposal — from `implicatemodel` to the scientific ECRS generator
+
+**Status:** proposal, 2026-11-22.
+**Source snapshot:** `implicatemodel` `b2a8a652` (frozen for audit).
+**Target:** this workspace (`dzog3d`) and its scientific ECRS program
+([`docs/brainstorming/2026-11-22-scientific-ecrs.md`](./docs/brainstorming/2026-11-22-scientific-ecrs.md)).
+
+## 1. Decision
+
+Migrate the **infrastructure**, not the failed **ontology**.
+
+`implicatemodel` was an ambitious field-first attempt to extract game logic
+from video. It produced reusable evidence and a player, but its core inference
+drifted into a named-object game producer: actor masks, shape programs, matte
+atlases, HUD rules, Doom/SMB3/Pac-Man sessions, and a learned RRT. Its own
+whitepaper records the failure mode: rail/bot contracts blocked, per-game
+sections, sparse evidence stretched into invented content, and a second
+runtime growing around the field.
+
+The scientific ECRS program needs the opposite: numerical BA, calibrated
+evidence, probabilistic model selection, and a procedural scene — not a
+game-logic ontology. Therefore:
+
+```text
+MIGRATE   bundle container, COLMAP ingest, metrics, player shell, menu/config
+ADAPT     plane/relation fitting, provenance vocabulary, diagnostic report shape
+LEARN     producer invariants, rejection ledger, testing discipline
+DROP      RRT/learning, actor/shape/matte/HUD, game sessions, atlases, engine
+```
+
+No bitmap textures, sprite atlases, actor masks, or per-game branches cross the
+boundary. The one hard rule from `AGENTS.md` survives the migration: observation
+is evidence, inference is labelled, and `Unknown` is a result.
+
+## 2. Audit
+
+Line counts are `src/**.rs` for the frozen snapshot; they show where the weight
+is, not what is worth keeping.
+
+| Component | Lines | Verdict | Reason / destination |
+| --- | ---: | --- | --- |
+| `rheo-session/src/bundle.rs` | ~600 | **Migrate** | Clean manifest-first `.rheob`: 52-byte header, SHA-256, zstd streaming. → `rheo-bundle` |
+| `rheob` pack/unpack/manifest/inspect | CLI | **Migrate/adapt** | The container verbs are useful; the 40+ game/diagnostic verbs are not. → `rheo-cli` |
+| `rheo-session/src/ingest/{colmap,sfm,mvs}.rs` | ~1.5k | **Migrate/adapt** | Rust-native COLMAP SfM, dense MVS, camera model reader. Strip OWDP/game-record assumptions; emit evidence with covariance. → `rheo-ingest` |
+| `rheo-algebra` | 2.9k | **Already superseded** | `dzog3d/rheo-algebra` is the larger descendant (PGA/CGA/groupoid/cl4/spectral + `oriented`). Do not copy; audit only. |
+| `rheo-session/src/plane_fit.rs` | ~1k | **Adapt** | RANSAC-ish plane fit, normal/offset, median rectification, sightline rejection. Replace card texture with covariance/normal evidence. → `rheo-geometry` |
+| `rheo-session/src/ingest/relations.rs` | ~200 | **Adapt** | Observation/adjacency graph is the right shape; drop `rheo::record`/OWDP and add depth intervals/covariance. → `rheo-evidence` |
+| `rheo-session/src/section.rs`, `provenance.rs` | ~300 | **Learn/adapt** | Ranked camera/geometry claims and typed provenance vocabulary. Reuse the labels; drop game-specific variants. |
+| `rheo-session/src/qa.rs` | ~1k | **Adapt** | Local SSIM/MAE and support/confidence comparison. Port the metric, drop actor masks/OWDP. → `rheo-metrics` |
+| `implicate-cli/src/plate.rs` `frame_parity`, `frame_diff_regions` | ~200 | **Migrate** | Pure RGB MAE, 2-px edge IoU, local diff regions. Tested, small, useful. → `rheo-metrics` |
+| `implicate-cli` `diagnose` edge IoU / `audit` mirror check | small | **Adapt** | Keep the scalar functions; do not keep the 23k-line CLI. |
+| `rheo-trace/src/gate.rs` | ~700 | **Adapt** | `GateReport` → `Finding` shape with measured/ceiling/margin/first-frame/arrow. Excellent diagnostic form. → `rheo-metrics`/`rheo-report` |
+| `rheo-testing` | 388 | **Adapt** | Coherency contract over draw records. Reuse the idea in `rheo-bench`; not a standalone product. |
+| `implicate-bevy/src/menu{,/screens,/build}.rs` | ~2k | **Migrate/adapt** | Main/browse/make screens, `ClientConfig`, resolution/window/FPS, in-app browser, build stream. → `rheo-player` |
+| `implicate-bevy/src/main.rs`, `systems.rs`, `replay.rs`, `video.rs` | ~1.5k | **Adapt** | Window/input/recording shell is useful; the session/Doom/HUD/rails/actor logic is not. → `rheo-player` |
+| `rheo-session/src/metrics.rs` | ~150 | **Migrate** | `MetricTag` measured/derived/assumed and claim audit. Good provenance for numbers. → `rheo-metrics` |
+| `rheo-session/src/motor.rs` | ~600 | **Adapt** | PGA motor/camera relation math; controller specs are bundle data. → `rheo-geometry` (camera/controls only) |
+| `rheo-session/src/{actor,shape_program,motif3,behavior*,combat,doom,plane_session,world_complex,rrt}` | ~80k | **Drop** | The game-logic ontology, actor atlases, RRT, and second runtime. Learn from the failure; do not import. |
+| `rheo`, `rheo-learning`, `rheo-hd` | ~29k | **Drop** | `dzog3d` owns the field/renderer; Burn/ONNX/learning and HUD are not on the scientific path. |
+| `implicate-cli` (23k) | 23k | **Salvage** | Take metrics/algorithms; drop the monolithic game CLI. |
+| `docs/implicate_model_whitepaper.md`, `docs/producer.md` | docs | **Learn** | Keep the one-field/provenance/rail-bot philosophy and the rejected-repair ledger; replace the RRT/game ontology with probabilistic inference. |
+| `demo/synthetic` | demo | **Learn** | Good source of controlled game-like fixtures; re-author as ECRS benchmark scenes, not as a game runtime. |
+
+## 3. What failed, and what to learn
+
+The failure was not a lack of ambition or code. It was **evidence order**:
+
+1. The producer named game objects and programs before the evidence could
+   identify them.
+2. A learned RRT was expected to propose relations that the deterministic
+   evidence did not support.
+3. Rail/bot gates were added, but the producer had already chosen the ontology;
+   the gates exposed the mismatch and the family was patched per game.
+4. The system grew a second runtime (actor/card/shape/plane sessions) around the
+   field, violating the one-field rule.
+5. The player and bundle were excellent infrastructure, but they carried the
+   game ontology into the product.
+
+The migration keeps the **containers, cameras, metrics and player**, and drops
+the **premature ontology**. The ECRS rule replaces it: benchmark → evidence with
+covariance → probabilistic relation grammar → model selection → posterior →
+held-out prediction.
+
+## 4. Target crate graph
+
+Keep the names that already exist. Do not create a second algebra or a second
+player.
+
+```text
+rheo-algebra          GA: PGA/CGA/groupoid/cl4/spectral/oriented (exists)
+rheo-evidence         poses, points, depth, planes/lines/posts, covariance,
+                      provenance, evidence-record schema
+rheo-ingest           ffmpeg/COLMAP SfM, dense MVS, camera model; emits evidence
+rheo-geometry         primitive fitting, BA residuals, motors, incidence,
+                      Grassmann–Cayley; conventional-LM baseline
+rheo-relations        relation grammar, factor graph, MDL, model selection
+rheo-inference        posterior, sampling/Laplace, calibration, active views
+rheo-scene            family/seed → procedural sections (split/bind)
+rheo-bundle           `.rheob`-style manifest container, sections, hash, zstd
+rheo-metrics          RGB/edge IoU, frame parity, NLL, coverage, AUSE, ECE
+rheo-bench            synthetic ground truth + film-run annotations + harness
+rheo-player           Bevy shell: menu, settings, bundle load, record
+rheo-cli              thin commands: ingest, bundle, fit, evaluate
+rheo-generator        umbrella/procedural family; modules migrate out over time
+rheo-dzog-render      existing renderer
+dzog-play             existing playable demos (merge/retire into rheo-player)
+```
+
+Dependency direction (no cycles):
+
+```text
+rheo-algebra
+   ├── rheo-evidence
+   │      ├── rheo-geometry
+   │      │      └── rheo-relations
+   │      │             └── rheo-inference
+   │      └── rheo-ingest
+   ├── rheo-scene ── rheo-dzog-render
+   │                     └── rheo-inference
+   └── rheo-metrics
+
+rheo-bundle      (serde/zstd/hash only)
+rheo-player      -> rheo-bundle, rheo-scene, rheo-dzog-render
+rheo-bench       -> rheo-ingest, rheo-evidence, rheo-scene, rheo-dzog-render, rheo-metrics
+rheo-cli         -> all
+```
+
+Small crates are for **compile isolation and test seams**, not for ceremony.
+Do not split a module until it has a stable API and a test. Target 8–12 crates,
+not 25.
+
+## 5. Bundle migration
+
+The `.rheob` container is the strongest reusable asset. Migrate it nearly
+verbatim, then add an evidence schema.
+
+Keep:
+
+- magic `RHEB`, version, 52-byte header, manifest offset/length/SHA-256;
+- manifest-first reading (`rheob manifest` never scans frames);
+- opaque sections with `name`, `role`, `offset`, `length`, `stored_length`,
+  `codec`, `sha256`;
+- zstd streaming decode (`ruzstd`) for the player, zstd encode behind a
+  producer feature;
+- exact round-trip tests.
+
+Change:
+
+- section roles become science roles: `evidence`, `poses`, `points`, `depth`,
+  `primitives`, `relations`, `scene`, `fit`, `report`, `preview`.
+- add a **schema version** separate from the container version; a reader must
+  refuse an unknown schema, not guess.
+- add a **covariance** section for camera/primitive uncertainty; do not hide it
+  in JSON blobs.
+- remove game-only sections (`actors`, `combat`, `hud`, `shape`, `matte`,
+  `rrt`, `display_texture`, `appearance_atlas`, `pan_layers`, `layer_map`) from
+  the new writer; the old reader may keep them for legacy bundles.
+- keep the bundle **content-addressed** and immutable; a fit writes a new
+  bundle, never mutates evidence.
+
+Proposed v2 manifest:
+
+```json
+{
+  "format": "rheob",
+  "version": 2,
+  "schema": "ecrs/evidence/1",
+  "projection": "perspective",
+  "viewport": [960, 540],
+  "source": {"video": "film-run.mp4", "start": 2.0, "duration": 16.0},
+  "gauge": {"scale_m_per_unit": 0.8369, "camera_height_m": 1.6},
+  "sections": [
+    {"name": "poses", "role": "evidence", "codec": "zstd", "...": "..."},
+    {"name": "points", "role": "evidence", "codec": "zstd", "...": "..."},
+    {"name": "depth", "role": "evidence", "codec": "zstd", "...": "..."},
+    {"name": "primitives", "role": "inferred", "codec": "none", "...": "..."},
+    {"name": "relations", "role": "inferred", "codec": "none", "...": "..."},
+    {"name": "scene", "role": "scene", "codec": "none", "...": "..."},
+    {"name": "report", "role": "gate", "codec": "none", "...": "..."}
+  ]
+}
+```
+
+## 6. Ingest and numerical BA migration
+
+`rheo-session::ingest` is the second strongest asset. It already orchestrates
+COLMAP without Python: frame extraction, SIFT/sequential matching, mapper,
+gauge refusal, model selection, dense PatchMatch, and depth conversion. Migrate
+the orchestration, not the game record.
+
+New `rheo-ingest` pipeline:
+
+```text
+video
+  -> frame extraction (ffmpeg, deterministic names/time)
+  -> COLMAP feature/match/mapper
+  -> sparse model + BA Hessian
+  -> camera covariance (6x6 per pose, gauge fixed)
+  -> dense MVS / TSDF (CUDA patch-match) with depth confidence
+  -> evidence record: poses, points, depth, normals, covariance, provenance
+```
+
+BA requirements:
+
+- **Sparse BA**: points + cameras, robust loss (Huber/Cauchy), Schur
+  elimination, explicit gauge fix (first camera or similarity).
+- **Structural factors**: points, lines, planes and cylinders in the same
+  problem; residuals in metres/radians; analytic or autodiff Jacobians.
+- **Covariance**: invert the reduced camera Hessian (or the full Hessian for a
+  small scene); report rotation/translation blocks separately; propagate to
+  planes/posts; check coverage on synthetic.
+- **Model selection**: plane/line/cylinder counts by MDL or a held-out
+  likelihood, not by a hand threshold.
+- **GA layer**: PGA3 for planes/lines/motors and incidence; CGA3 for
+  spheres/circles/planes and distance; Grassmann–Cayley for multi-view
+  invariants. Use the algebra for residuals/conditioning; use sparse LM for the
+  solve. A conventional parameterization is the mandatory baseline.
+- **No game record**: do not emit OWDP or `SceneRecord`; emit the evidence
+  schema and let `rheo-scene` build procedural sections.
+
+## 7. Metrics migration
+
+Reuse the **pure functions**, not the diagnostic monolith:
+
+| Source | Function | New role |
+| --- | --- | --- |
+| `implicate-cli/src/plate.rs` | `frame_parity` (RGB MAE, 2-px edge IoU) | source-view diagnostic |
+| `implicate-cli/src/plate.rs` | `frame_diff_regions` | failure localization |
+| `rheo-session/src/qa.rs` | local SSIM/MAE, support/confidence | held-out appearance |
+| `implicate-cli` `diagnose` | edge IoU | relation masks |
+| `rheo-session/src/metrics.rs` | `MetricTag`/claim audit | number provenance |
+| `rheo-trace/src/gate.rs` | `GateReport`→`Finding` | gate report shape |
+
+Add the scientific metrics that were missing: **predictive NLL**, empirical
+coverage at 68/95%, **ECE**, **AUSE**, parameter covariance coverage, relation
+precision/recall/F1, model-selection accuracy, and active-view information gain.
+Scalar IoU remains a diagnostic; it is not the gate.
+
+Do not migrate the game/actor masks, HUD parity, or per-game phase ladders. They
+certify a reconstruction of one game, not a scientific scene inference.
+
+## 8. Player migration
+
+The Bevy player is a thin, useful shell. Migrate:
+
+- window creation, scale/window/FPS config (`ClientConfig`), in-app browser;
+- main/browse/make screens and the build stream;
+- bundle load and RGBA texture upload;
+- screenshot/video recording;
+- keyboard/gamepad input loop.
+
+Adapt:
+
+- the session trait becomes a **scene session** over `rheo-bundle` +
+  `rheo-scene` + `rheo-dzog-render`;
+- the menu loads ECRS bundles and shows fit/gate reports;
+- the "make from video" flow calls `rheo-ingest` + `rheo-inference` + `rheo-scene`,
+  not `rheob import`/`generate` with game sections.
+
+Remove:
+
+- Doom/actor/HUD/rails/session game logic;
+- texture atlases, sprite cards, matte/shape programs;
+- per-game options and the RRT model.
+
+If Bevy 0.20 conflicts with the renderer's wgpu/winit versions, keep
+`rheo-player` as an **optional workspace member** with its own lockfile/profile;
+do not force the renderer to upgrade for the UI.
+
+## 9. Crate split and migration order
+
+### M0 — Audit and freeze (1–2 days)
+
+- Tag the source at `b2a8a652`.
+- Record the dependency graph (`cargo tree`) and the licenses of `ort`, Burn,
+  Bevy, zstd, ruzstd.
+- Mark the keep/adapt/drop table above.
+- **Gate:** no code moved; a written inventory with line counts and owners.
+
+### M1 — Extract `rheo-bundle` + `rheo-metrics` (3–5 days)
+
+- Move `bundle.rs` and its tests; add schema version; round-trip every section.
+- Move `frame_parity`, `frame_diff_regions`, SSIM/MAE, `MetricTag`, gate report.
+- **Gate:** byte-identical round-trip on a legacy bundle; metric tests match the
+  old outputs to 1e-6; no `rheo`/`rheo-session` dependency.
+
+### M2 — Extract `rheo-ingest` + numerical BA (1–2 weeks)
+
+- Move COLMAP/SfM/MVS orchestration; remove OWDP/game record.
+- Add BA Hessian/covariance and evidence output.
+- **Gate:** `film-run` 2–10 s reproduces the SfM registration; covariance
+  coverage on synthetic within 5%; dense depth writes the evidence section.
+
+### M3 — Extract `rheo-geometry` + `rheo-relations` (2 weeks)
+
+- Move/adapt plane fit, motor/incidence, provenance.
+- Implement PGA/CGA primitives and the conventional baseline.
+- **Gate:** synthetic primitive recovery; GA vs conventional at equal compute.
+
+### M4 — Player shell (1 week, parallel)
+
+- Create `rheo-player` from `implicate-bevy` menu/config/load/record.
+- Load an ECRS test bundle and render a scene; no game session.
+- **Gate:** menu opens, bundle loads, 60 s recording, no per-game branch.
+
+### M5 — Retire the rest (after M1–M4)
+
+- Archive `rheo`, `rheo-learning`, `rheo-hd`, and the game modules.
+- Keep the old repository read-only; do not delete history.
+- **Gate:** this workspace builds without the source repository; the archived
+  bundle format still reads through `rheo-bundle`.
+
+## 10. Risks
+
+- **Entanglement.** `rheo-session` imports `rheo` widely; extracting ingest and
+  plane fit may pull the engine. Measure with `cargo tree -i rheo` before
+  moving; introduce a small trait boundary if needed.
+- **Version skew.** Bevy 0.20 vs the renderer's wgpu/winit. Keep the player
+  optional; do not let UI dependencies dictate renderer versions.
+- **Schema drift.** A bundle is evidence; changing a section silently is a
+  provenance bug. Version the schema and refuse unknown versions.
+- **Metric mis-transfer.** The old metrics certify game parity. Do not inherit
+  their thresholds or phase ladders; import the pure functions and re-derive
+  gates from the benchmark.
+- **License/dependency weight.** `ort`/ONNX and Burn are not on the scientific
+  path; drop them with the RRT. Bevy/zstd/ruzstd are acceptable; verify.
+- **Storage.** Bundles and media belong under `/mnt/storage/opencode`, not the
+  repo; prune per `AGENTS.md`.
+- **The seduction of the RRT.** It is the most sophisticated-looking code in the
+  source and the least supported by evidence. Do not migrate it "to save time."
+
+## 11. Falsifiers
+
+1. If `rheo-bundle` cannot round-trip an old bundle byte-for-byte, the
+   migration is not safe; stop and fix the container first.
+2. If `rheo-ingest` cannot reproduce the film-run SfM registration and scale,
+   the numerical BA path is not ready; do not build relations on it.
+3. If the player needs a game session or an atlas to load a scene, the shell is
+   not thin enough; strip it.
+4. If a migrated module imports `rheo`/`rheo-session`/Burn, it is not isolated;
+   do not merge it.
+5. If the old metrics become the new gate without predictive likelihood and
+   calibration, the migration repeated the pilot's error.
+
+## 12. Executive overview
+
+Migrate the **evidence infrastructure** and the **player**, not the game
+ontology. The `.rheob` container, COLMAP ingest, frame/edge/SSIM metrics, and
+Bevy menu are reusable and well tested. The RRT, actor/shape/matte/HUD programs,
+game sessions, atlases, and the Burn/ONNX stack are the failed part and stay
+behind.
+
+The target is a small set of crates with one direction of dependency:
+algebra → evidence → geometry/ingest → relations → inference → scene/render;
+bundle, metrics, player and bench at the edges. Numerical BA with covariance is
+the bridge from video to procedural sections. The first migration PRs are
+`rheo-bundle` and `rheo-metrics`, because they are pure, testable, and every
+later stage needs them. The player shell follows in parallel; BA waits for the
+evidence schema, not the reverse.
