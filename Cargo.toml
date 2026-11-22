@@ -6,6 +6,9 @@ members = [
     "crates/rheo-dzog-render",
     "crates/dzog-play",
     "crates/rheo-generator",
+    "crates/rheo-bundle",
+    "crates/rheo-metrics",
+    "crates/rheo-cli",
 ]
 
 [workspace.package]
@@ -23,6 +26,9 @@ image = { version = "0.25", default-features = false, features = ["png", "pnm"] 
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 bytemuck = { version = "1.25", features = ["derive"] }
+sha2 = "0.10"
+zstd = { version = "0.13", default-features = false }
+ruzstd = "0.9"
 wgpu = "30"
 winit = "0.30"
 pollster = "1.0"

@@ -1,0 +1,205 @@
+//! Thin CLI over `rheo-bundle`.
+//!
+//! Only the verbs that exist are exposed. Game/replay commands are deliberately
+//! absent: a bundle is a procedural seed, not a recording.
+
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use rheo_bundle::{
+    BundleHeader, BundleSection, read_manifest, read_section, seed, write_bundle, write_seed_bundle,
+};
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match run(&args) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("rheo: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run(args: &[String]) -> Result<(), String> {
+    match args {
+        [command, rest @ ..] if command == "bundle" => bundle(rest),
+        [command, ..] if command == "--help" || command == "-h" => {
+            usage();
+            Ok(())
+        }
+        [] => {
+            usage();
+            Ok(())
+        }
+        _ => Err(format!(
+            "unknown command {:?}",
+            args.first().unwrap_or(&String::new())
+        )),
+    }
+}
+
+fn bundle(args: &[String]) -> Result<(), String> {
+    match args {
+        [verb, path] if verb == "manifest" => {
+            let bytes = read(&path)?;
+            let manifest = read_manifest(&bytes)?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())?
+            );
+            Ok(())
+        }
+        [verb, path] if verb == "inspect" => inspect(&read(path)?),
+        [verb, path, dir] if verb == "unpack" => unpack(&read(path)?, Path::new(dir)),
+        [verb, rest @ ..] if verb == "pack" => pack(rest),
+        _ => Err("usage: rheo bundle <manifest|inspect|unpack|pack> ...".into()),
+    }
+}
+
+fn inspect(bytes: &[u8]) -> Result<(), String> {
+    let header = BundleHeader::parse(bytes)?;
+    let manifest = read_manifest(bytes)?;
+    println!(
+        "rheob v{} flags 0x{:04x} manifest {} bytes",
+        header.version, header.flags, header.manifest_len
+    );
+    println!(
+        "schema {:?} fidelity {:?}",
+        manifest
+            .get("schema")
+            .and_then(|v| v.as_str())
+            .unwrap_or("legacy"),
+        manifest
+            .get("fidelity")
+            .and_then(|v| v.as_str())
+            .unwrap_or("n/a")
+    );
+    let sections = manifest["sections"]
+        .as_array()
+        .ok_or("manifest has no sections")?;
+    println!(
+        "{:<24} {:<12} {:<6} {:>10} {:>10}",
+        "name", "role", "codec", "bytes", "stored"
+    );
+    for section in sections {
+        println!(
+            "{:<24} {:<12} {:<6} {:>10} {:>10}",
+            section["name"].as_str().unwrap_or("?"),
+            section["role"].as_str().unwrap_or("?"),
+            section["codec"].as_str().unwrap_or("?"),
+            section["length"].as_u64().unwrap_or(0),
+            section["stored_length"].as_u64().unwrap_or(0),
+        );
+    }
+    Ok(())
+}
+
+fn unpack(bytes: &[u8], dir: &Path) -> Result<(), String> {
+    let manifest = read_manifest(bytes)?;
+    std::fs::create_dir_all(dir.join("sections")).map_err(|e| e.to_string())?;
+    std::fs::write(
+        dir.join("manifest.json"),
+        serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())?;
+    let sections = manifest["sections"]
+        .as_array()
+        .ok_or("manifest has no sections")?;
+    let mut names = Vec::new();
+    for section in sections {
+        let name = section["name"].as_str().ok_or("section name")?;
+        let payload = read_section(bytes, name)?;
+        let file = format!("{}.bin", name.replace('/', "__"));
+        std::fs::write(dir.join("sections").join(&file), &payload).map_err(|e| e.to_string())?;
+        names.push(serde_json::json!({"name": name, "file": file, "bytes": payload.len()}));
+    }
+    std::fs::write(
+        dir.join("sections.json"),
+        serde_json::to_vec_pretty(&serde_json::json!({"sections": names}))
+            .map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())?;
+    println!(
+        "unpacked {} section(s) to {}",
+        sections.len(),
+        dir.display()
+    );
+    Ok(())
+}
+
+fn pack(args: &[String]) -> Result<(), String> {
+    let mut manifest_path: Option<PathBuf> = None;
+    let mut out: Option<PathBuf> = None;
+    let mut spec = Vec::new();
+    let mut is_seed = false;
+    let mut index = 0;
+    while index < args.len() {
+        match args[index].as_str() {
+            "--manifest" => {
+                manifest_path = args.get(index + 1).map(PathBuf::from);
+                index += 2;
+            }
+            "--out" => {
+                out = args.get(index + 1).map(PathBuf::from);
+                index += 2;
+            }
+            "--seed" => {
+                is_seed = true;
+                index += 1;
+            }
+            "--section" => {
+                let value = args
+                    .get(index + 1)
+                    .ok_or("--section needs name=role=path")?;
+                let mut parts = value.splitn(3, '=');
+                let name = parts.next().ok_or("section name")?;
+                let role = parts.next().ok_or("section role")?;
+                let path = parts.next().ok_or("section path")?;
+                spec.push((name.to_string(), role.to_string(), PathBuf::from(path)));
+                index += 2;
+            }
+            _ => return Err(format!("unknown pack option {}", args[index])),
+        }
+    }
+    let manifest_path = manifest_path.ok_or("pack needs --manifest")?;
+    let out = out.ok_or("pack needs --out")?;
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&manifest_path).map_err(|e| e.to_string())?)
+            .map_err(|e| format!("manifest: {e}"))?;
+    let payloads: Vec<Vec<u8>> = spec
+        .iter()
+        .map(|(_, _, path)| std::fs::read(path).map_err(|e| format!("{}: {e}", path.display())))
+        .collect::<Result<_, _>>()?;
+    let sections: Vec<BundleSection<'_>> = spec
+        .iter()
+        .zip(payloads.iter())
+        .map(|((name, role, _), bytes)| BundleSection { name, role, bytes })
+        .collect();
+    let bytes = if is_seed {
+        write_seed_bundle(manifest, &sections)?
+    } else {
+        write_bundle(manifest, &sections)?
+    };
+    if is_seed {
+        seed::validate(&read_manifest(&bytes)?)?;
+    }
+    std::fs::write(&out, &bytes).map_err(|e| e.to_string())?;
+    println!(
+        "wrote {} ({} bytes, {} sections)",
+        out.display(),
+        bytes.len(),
+        sections.len()
+    );
+    Ok(())
+}
+
+fn read(path: &str) -> Result<Vec<u8>, String> {
+    std::fs::read(path).map_err(|error| format!("{path}: {error}"))
+}
+
+fn usage() {
+    eprintln!(
+        "usage:\n  rheo bundle manifest <file.rheob>\n  rheo bundle inspect <file.rheob>\n  rheo bundle unpack <file.rheob> <dir>\n  rheo bundle pack --manifest <json> --out <file.rheob> [--seed] \\\n       --section <name>=<role>=<path> [--section ...]"
+    );
+}

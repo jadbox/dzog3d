@@ -1,0 +1,516 @@
+//! Pure measurements for ECRS gates.
+//!
+//! These functions are diagnostics, never the product. A parity number can
+//! certify a reconstruction; the progress contract (P0–P4) decides. The gate
+//! report is deliberately small and provenance-aware.
+
+use image::RgbImage;
+use serde::{Deserialize, Serialize};
+
+/// Pixel colour MAE and a 2-px-tolerant edge IoU over `rows`.
+pub fn frame_parity(render: &RgbImage, source: &RgbImage, rows: u32) -> (f64, f64) {
+    let width = render.width().min(source.width());
+    let rows = rows.min(render.height()).min(source.height());
+    let mut error = 0.0f64;
+    let mut count = 0usize;
+    let mut a_edges = vec![false; (width * rows) as usize];
+    let mut b_edges = vec![false; (width * rows) as usize];
+    let luma = |image: &RgbImage, x: u32, y: u32| -> i32 {
+        let p = image.get_pixel(x, y);
+        (p[0] as i32 * 299 + p[1] as i32 * 587 + p[2] as i32 * 114) / 1000
+    };
+    for y in 0..rows {
+        for x in 0..width {
+            let a = render.get_pixel(x, y);
+            let b = source.get_pixel(x, y);
+            for channel in 0..3 {
+                error += (a[channel] as i32 - b[channel] as i32).abs() as f64;
+            }
+            count += 3;
+            if x == 0 || y == 0 || x + 1 >= width || y + 1 >= rows {
+                continue;
+            }
+            let gx = (luma(render, x + 1, y) - luma(render, x - 1, y)).abs();
+            let gy = (luma(render, x, y + 1) - luma(render, x, y - 1)).abs();
+            let sx = (luma(source, x + 1, y) - luma(source, x - 1, y)).abs();
+            let sy = (luma(source, x, y + 1) - luma(source, x, y - 1)).abs();
+            if gx + gy > 24 {
+                dilate(&mut a_edges, width, rows, x, y);
+            }
+            if sx + sy > 24 {
+                dilate(&mut b_edges, width, rows, x, y);
+            }
+        }
+    }
+    let mae = if count == 0 {
+        0.0
+    } else {
+        error / count as f64
+    };
+    let mut intersection = 0usize;
+    let mut union = 0usize;
+    for (a, b) in a_edges.iter().zip(b_edges.iter()) {
+        intersection += (*a && *b) as usize;
+        union += (*a || *b) as usize;
+    }
+    let edge = if union == 0 {
+        1.0
+    } else {
+        intersection as f64 / union as f64
+    };
+    (mae, edge)
+}
+
+fn dilate(mask: &mut [bool], width: u32, rows: u32, x: u32, y: u32) {
+    for dy in -2i32..=2 {
+        for dx in -2i32..=2 {
+            let (nx, ny) = (x as i32 + dx, y as i32 + dy);
+            if nx >= 0 && ny >= 0 && nx < width as i32 && ny < rows as i32 {
+                mask[ny as usize * width as usize + nx as usize] = true;
+            }
+        }
+    }
+}
+
+/// Strong local differences between two frames, as `(area, bbox)` regions.
+pub fn frame_diff_regions(
+    render: &RgbImage,
+    source: &RgbImage,
+    rows: u32,
+    threshold: i32,
+    min_area: usize,
+) -> Vec<(usize, [u32; 4])> {
+    let width = render.width().min(source.width());
+    let rows = rows.min(render.height()).min(source.height());
+    let mut mask = vec![false; (width * rows) as usize];
+    for y in 0..rows {
+        for x in 0..width {
+            let a = render.get_pixel(x, y);
+            let b = source.get_pixel(x, y);
+            let diff = (0..3)
+                .map(|c| (a[c] as i32 - b[c] as i32).abs())
+                .max()
+                .unwrap_or(0);
+            if diff > threshold {
+                mask[y as usize * width as usize + x as usize] = true;
+            }
+        }
+    }
+    let mut seen = vec![false; mask.len()];
+    let mut regions = Vec::new();
+    for start in 0..mask.len() {
+        if !mask[start] || seen[start] {
+            continue;
+        }
+        let mut stack = vec![start];
+        seen[start] = true;
+        let mut area = 0usize;
+        let (mut x0, mut y0, mut x1, mut y1) = (u32::MAX, u32::MAX, 0u32, 0u32);
+        while let Some(index) = stack.pop() {
+            area += 1;
+            let x = (index % width as usize) as u32;
+            let y = (index / width as usize) as u32;
+            x0 = x0.min(x);
+            y0 = y0.min(y);
+            x1 = x1.max(x);
+            y1 = y1.max(y);
+            for dy in -1i32..=1 {
+                for dx in -1i32..=1 {
+                    let (ny, nx) = (y as i32 + dy, x as i32 + dx);
+                    if ny < 0 || nx < 0 || ny >= rows as i32 || nx >= width as i32 {
+                        continue;
+                    }
+                    let next = ny as usize * width as usize + nx as usize;
+                    if mask[next] && !seen[next] {
+                        seen[next] = true;
+                        stack.push(next);
+                    }
+                }
+            }
+        }
+        if area >= min_area {
+            regions.push((area, [x0, y0, x1, y1]));
+        }
+    }
+    regions.sort_by(|a, b| b.0.cmp(&a.0));
+    regions
+}
+
+/// Intersection-over-union of two boolean masks.
+pub fn mask_iou(a: &[bool], b: &[bool]) -> f64 {
+    let mut intersection = 0usize;
+    let mut union = 0usize;
+    for (a, b) in a.iter().zip(b.iter()) {
+        intersection += (*a && *b) as usize;
+        union += (*a || *b) as usize;
+    }
+    if union == 0 {
+        1.0
+    } else {
+        intersection as f64 / union as f64
+    }
+}
+
+/// Mean IoU across a labelled pair of masks; `(count, iou)`.
+pub fn mean_iou(a: &[u32], b: &[u32], classes: u32) -> (usize, f64) {
+    let mut sum = 0.0;
+    let mut used = 0;
+    for class in 0..classes {
+        let intersection = a
+            .iter()
+            .zip(b.iter())
+            .filter(|(a, b)| **a == class && **b == class)
+            .count();
+        let union = a
+            .iter()
+            .zip(b.iter())
+            .filter(|(a, b)| **a == class || **b == class)
+            .count();
+        if union > 0 {
+            sum += intersection as f64 / union as f64;
+            used += 1;
+        }
+    }
+    (used, if used == 0 { 0.0 } else { sum / used as f64 })
+}
+
+/// Local 11×11 uniform-window SSIM map over grayscale values in `0..=255`.
+pub fn ssim_map(source: &[f32], render: &[f32], width: usize, height: usize) -> Vec<f32> {
+    let c1 = (0.01f32 * 255.0).powi(2);
+    let c2 = (0.03f32 * 255.0).powi(2);
+    let mu_a = box_mean(source, width, height, 5);
+    let mu_b = box_mean(render, width, height, 5);
+    let aa = box_mean(
+        &source.iter().map(|value| value * value).collect::<Vec<_>>(),
+        width,
+        height,
+        5,
+    );
+    let bb = box_mean(
+        &render.iter().map(|value| value * value).collect::<Vec<_>>(),
+        width,
+        height,
+        5,
+    );
+    let ab = box_mean(
+        &source
+            .iter()
+            .zip(render.iter())
+            .map(|(a, b)| a * b)
+            .collect::<Vec<_>>(),
+        width,
+        height,
+        5,
+    );
+    (0..width * height)
+        .map(|pixel| {
+            let a = mu_a[pixel];
+            let b = mu_b[pixel];
+            let va = (aa[pixel] - a * a).max(0.0);
+            let vb = (bb[pixel] - b * b).max(0.0);
+            let cov = ab[pixel] - a * b;
+            let numerator = (2.0 * a * b + c1) * (2.0 * cov + c2);
+            let denominator = (a * a + b * b + c1) * (va + vb + c2);
+            numerator / denominator
+        })
+        .collect()
+}
+
+fn box_mean(values: &[f32], width: usize, height: usize, radius: usize) -> Vec<f32> {
+    let mut integral = vec![0.0f64; (width + 1) * (height + 1)];
+    for y in 0..height {
+        let mut row = 0.0f64;
+        for x in 0..width {
+            row += values[y * width + x] as f64;
+            integral[(y + 1) * (width + 1) + x + 1] = integral[y * (width + 1) + x + 1] + row;
+        }
+    }
+    let mut output = vec![0.0f32; width * height];
+    for y in 0..height {
+        let y0 = y.saturating_sub(radius);
+        let y1 = (y + radius + 1).min(height);
+        for x in 0..width {
+            let x0 = x.saturating_sub(radius);
+            let x1 = (x + radius + 1).min(width);
+            let total = integral[y1 * (width + 1) + x1]
+                - integral[y0 * (width + 1) + x1]
+                - integral[y1 * (width + 1) + x0]
+                + integral[y0 * (width + 1) + x0];
+            output[y * width + x] = (total / ((x1 - x0) * (y1 - y0)) as f64) as f32;
+        }
+    }
+    output
+}
+
+/// Mean SSIM and MAE over the shared frame, using grayscale in `0..=255`.
+pub fn ssim_mae(source: &RgbImage, render: &RgbImage, rows: u32) -> (f64, f64) {
+    let width = source.width().min(render.width()) as usize;
+    let height = rows.min(source.height()).min(render.height()) as usize;
+    if width == 0 || height == 0 {
+        return (0.0, 0.0);
+    }
+    let gray = |image: &RgbImage| {
+        let mut values = Vec::with_capacity(width * height);
+        for y in 0..height {
+            for x in 0..width {
+                let p = image.get_pixel(x as u32, y as u32);
+                values.push(p[0] as f32 * 0.2126 + p[1] as f32 * 0.7152 + p[2] as f32 * 0.0722);
+            }
+        }
+        values
+    };
+    let a = gray(source);
+    let b = gray(render);
+    let map = ssim_map(&a, &b, width, height);
+    let ssim = map.iter().map(|value| *value as f64).sum::<f64>() / map.len() as f64;
+    let mae = a
+        .iter()
+        .zip(b.iter())
+        .map(|(a, b)| (*a as f64 - *b as f64).abs())
+        .sum::<f64>()
+        / a.len() as f64;
+    (ssim, mae)
+}
+
+/// What kind of evidence a numeric claim carries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MetricTag {
+    /// Reproduced by a named command from a named fixture.
+    Measured,
+    /// Computed from one or more measured relations.
+    Derived,
+    /// A budget, target or fixture prior with no measurement behind it.
+    Assumed,
+}
+
+impl MetricTag {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Measured => "measured",
+            Self::Derived => "derived",
+            Self::Assumed => "assumed",
+        }
+    }
+}
+
+/// One numeric claim, keyed by the relation it belongs to.
+#[derive(Clone, Copy, Debug)]
+pub struct MetricClaim {
+    pub name: &'static str,
+    pub relation: &'static str,
+    pub value: f64,
+    pub unit: &'static str,
+    pub tag: MetricTag,
+    pub source: &'static str,
+    pub limit: Option<&'static str>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct MetricAudit {
+    pub claims: usize,
+    pub measured: usize,
+    pub derived: usize,
+    pub assumed: usize,
+    pub ambiguous: Vec<(f64, usize)>,
+}
+
+/// Validate the claim ledger. A claim needs a relation, a source and, when
+/// assumed, a limit. Ambiguous values are reported by relation/name collision.
+pub fn audit(claims: &[MetricClaim]) -> Result<MetricAudit, Vec<String>> {
+    let mut errors = Vec::new();
+    let mut result = MetricAudit {
+        claims: claims.len(),
+        ..Default::default()
+    };
+    for claim in claims {
+        if claim.name.is_empty() || claim.relation.is_empty() {
+            errors.push(format!("claim {:?} has no name or relation", claim.name));
+        }
+        if claim.source.is_empty() {
+            errors.push(format!("{} has no source", claim.name));
+        }
+        match claim.tag {
+            MetricTag::Measured => result.measured += 1,
+            MetricTag::Derived => result.derived += 1,
+            MetricTag::Assumed => {
+                result.assumed += 1;
+                if claim.limit.unwrap_or("").is_empty() {
+                    errors.push(format!("{} is assumed without a limit", claim.name));
+                }
+            }
+        }
+    }
+    let mut groups: Vec<(u64, f64, Vec<MetricTag>)> = Vec::new();
+    for claim in claims {
+        let bits = claim.value.to_bits();
+        if let Some(group) = groups.iter_mut().find(|(b, _, _)| *b == bits) {
+            if !group.2.contains(&claim.tag) {
+                group.2.push(claim.tag);
+            }
+        } else {
+            groups.push((bits, claim.value, vec![claim.tag]));
+        }
+    }
+    for (_, value, tags) in groups {
+        if tags.len() > 1 {
+            result.ambiguous.push((value, tags.len()));
+        }
+    }
+    if errors.is_empty() {
+        Ok(result)
+    } else {
+        Err(errors)
+    }
+}
+
+/// One gate relation. `Unknown` is a result, not a failure.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Verdict {
+    Pass,
+    Fail,
+    Unknown,
+}
+
+/// A measured relation with its ceiling and comparison frame.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct GateFinding {
+    pub relation: String,
+    pub measured: Option<f64>,
+    pub ceiling: Option<f64>,
+    pub margin: Option<f64>,
+    pub first_frame: Option<usize>,
+    pub arrow: String,
+    pub verdict: Verdict,
+    pub message: String,
+}
+
+impl GateFinding {
+    pub fn new(relation: impl Into<String>, measured: f64, ceiling: f64) -> Self {
+        let margin = ceiling - measured;
+        Self {
+            relation: relation.into(),
+            measured: Some(measured),
+            ceiling: Some(ceiling),
+            margin: Some(margin),
+            first_frame: None,
+            arrow: String::new(),
+            verdict: if margin >= 0.0 {
+                Verdict::Pass
+            } else {
+                Verdict::Fail
+            },
+            message: String::new(),
+        }
+    }
+
+    pub fn unknown(relation: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            relation: relation.into(),
+            measured: None,
+            ceiling: None,
+            margin: None,
+            first_frame: None,
+            arrow: String::new(),
+            verdict: Verdict::Unknown,
+            message: message.into(),
+        }
+    }
+}
+
+/// The minimal gate report consumed by the ledger.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct GateReport {
+    pub findings: Vec<GateFinding>,
+}
+
+impl GateReport {
+    pub fn passed(&self) -> bool {
+        self.findings
+            .iter()
+            .all(|finding| finding.verdict == Verdict::Pass)
+            && !self.findings.is_empty()
+    }
+
+    pub fn first_failure(&self) -> Option<&GateFinding> {
+        self.findings
+            .iter()
+            .find(|finding| finding.verdict == Verdict::Fail)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::Rgb;
+
+    fn image(value: u8) -> RgbImage {
+        RgbImage::from_pixel(8, 8, Rgb([value, value, value]))
+    }
+
+    #[test]
+    fn identical_frames_have_zero_mae_and_full_edge_iou() {
+        let a = image(100);
+        let (mae, edge) = frame_parity(&a, &a, 8);
+        assert!(mae < 1.0e-9);
+        assert!((edge - 1.0).abs() < 1.0e-9);
+    }
+
+    #[test]
+    fn diff_regions_find_a_rectangle() {
+        let mut a = image(0);
+        let b = image(0);
+        for y in 2..5 {
+            for x in 3..6 {
+                a.put_pixel(x, y, Rgb([255, 255, 255]));
+            }
+        }
+        let regions = frame_diff_regions(&a, &b, 8, 50, 4);
+        assert_eq!(regions.len(), 1);
+        assert_eq!(regions[0].0, 9);
+    }
+
+    #[test]
+    fn iou_is_one_for_equal_masks_and_zero_for_disjoint() {
+        assert!((mask_iou(&[true, false], &[true, false]) - 1.0).abs() < 1.0e-9);
+        assert!((mask_iou(&[true, false], &[false, true]) - 0.0).abs() < 1.0e-9);
+        let (used, iou) = mean_iou(&[0, 0, 1], &[0, 0, 1], 2);
+        assert_eq!(used, 2);
+        assert!((iou - 1.0).abs() < 1.0e-9);
+    }
+
+    #[test]
+    fn ssim_is_one_for_identical_frames() {
+        let a = image(100);
+        let (ssim, mae) = ssim_mae(&a, &a, 8);
+        assert!((ssim - 1.0).abs() < 1.0e-4);
+        assert!(mae < 1.0e-9);
+    }
+
+    #[test]
+    fn gate_report_separates_pass_and_failure() {
+        let mut report = GateReport::default();
+        report
+            .findings
+            .push(GateFinding::new("support", 0.04, 0.10));
+        assert!(report.passed());
+        report
+            .findings
+            .push(GateFinding::new("aperture", 0.30, 0.20));
+        assert!(!report.passed());
+        assert_eq!(report.first_failure().unwrap().relation, "aperture");
+    }
+
+    #[test]
+    fn assumed_claims_need_a_limit() {
+        let claims = [MetricClaim {
+            name: "budget",
+            relation: "gate",
+            value: 16.0,
+            unit: "ms",
+            tag: MetricTag::Assumed,
+            source: "budget",
+            limit: None,
+        }];
+        assert!(audit(&claims).is_err());
+    }
+}

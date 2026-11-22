@@ -1,0 +1,16 @@
+[package]
+name = "rheo-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Thin bundle/ingest/fit/evaluate commands for the ECRS generator"
+
+[[bin]]
+name = "rheo"
+path = "src/main.rs"
+
+[dependencies]
+rheo-bundle = { path = "../rheo-bundle" }
+serde_json.workspace = true

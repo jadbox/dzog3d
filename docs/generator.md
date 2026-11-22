@@ -6,6 +6,39 @@
 > projection: a small grammar of lawful distinctions whose composition, when
 > rendered by Dzog, lands on the image.
 
+## 0. How we avoid fooling ourselves
+
+Progress is the **P0–P4 vector**, not a still and not one scalar:
+
+```text
+P0 evidence fidelity      held-out NLL, coverage, ECE, AUSE, relation F1
+P1 visual coherence       must-match relations, held-out cameras, free-roam
+P2 playability            free body traverses, contacts, apertures, returns
+P3 dynamics/agency        intervention separates animating asset from agent
+P4 generalization/cost    second family, ablations, runtime, bundle size
+```
+
+The rules:
+
+- **Pre-register** the gate, command, seed and expected result before the run.
+- **Negative controls** beside every gate: fixed family, pilot, flat plane,
+  replay, rail, animated prop, shuffled relations. If the control scores the
+  same, the metric is dead.
+- **Five seeds minimum**; report median/IQR, never the best seed.
+- **Effect size and cost**, not only a win. A 10× cost for 1% is a trade.
+- **Record losers** in [`docs/ledgers/progress.md`](./ledgers/progress.md);
+  rejected hypotheses stay with their numbers.
+- **No scalar total.** Report the vector and the control beside each number.
+- **Frame parity is a diagnostic** for the observed window, not the product.
+  A still is one projection; a coherence reel is several; a bot task is the
+  world.
+- **No new family** until P1 and P2 pass on the current one.
+- **The bot task is the product.** If the body cannot walk, contact, pass an
+  aperture and act, the prettiest still is not progress.
+
+The full argument is
+[`2026-11-22-progress-without-frame-parity.md`](./brainstorming/2026-11-22-progress-without-frame-parity.md).
+
 ## 1. The problem
 
 A bitmap texture can make a wall *look* like brick, but it cannot make the wall

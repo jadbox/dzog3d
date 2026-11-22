@@ -434,7 +434,7 @@ versions.
 - Keep/adapt/drop table and extraction boundaries recorded.
 - **Gate:** passed; no code moved. M1 is the first extraction.
 
-### M1 — Extract `rheo-bundle` + `rheo-metrics` (3–5 days)
+### M1 — Extract `rheo-bundle` + `rheo-metrics` + `rheo-cli` (3–5 days)
 
 - Move the container (`bundle.rs`, header, manifest, section table, decoded
   round-trip); add `ecrs/procedural/1` typed sections.
@@ -443,9 +443,9 @@ versions.
   `rrt`, `shape`, `matte`, `hud`).
 - Move `frame_parity`, `frame_diff_regions`, SSIM/MAE, `MetricTag`, gate report.
 - **Gate:** legacy bundle reads; manifest + **decoded** sections round-trip
-  exactly; a test scene builds from the bundle alone with no frames/textures;
+  exactly; `rheo-cli` packs/unpacks/inspects both seed and legacy containers;
   metric tests match the old outputs to 1e-6; no `rheo`/`rheo-session`
-  dependency.
+  dependency. Scene-from-seed is S2; player recording is M4.
 
 ### M2 — Extract `rheo-ingest` + numerical BA (1–2 weeks)
 

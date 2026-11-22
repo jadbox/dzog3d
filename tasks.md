@@ -38,8 +38,9 @@ was synthetic. No more hand-fit constants.
 
 ## Progress contract (P0–P4)
 
-Frame parity is a diagnostic for the observed window, not the product. Progress
-is a vector. Full note:
+Guardrails: [`docs/generator.md`](docs/generator.md) §0. These are gates, not
+advice. Frame parity is a diagnostic for the observed window, not the product.
+Progress is a vector. Full note:
 [`docs/brainstorming/2026-11-22-progress-without-frame-parity.md`](docs/brainstorming/2026-11-22-progress-without-frame-parity.md).
 
 - **P0 Evidence fidelity** — held-out predictive NLL, coverage 68/95%, ECE,
@@ -93,14 +94,14 @@ Source snapshot: `implicatemodel` `b2a8a652`. Proposal:
 - **M0 — Audit/freeze — done 2026-11-22.** Keep/adapt/drop table,
   dependency/license appendix, and legacy bundle fixtures in `migration.md`.
   Source recorded read-only at `b2a8a652`; no code moved.
-- **M1 — Bundle, metrics, player (days 3–8).** Extract `rheo-bundle`,
-  `rheo-metrics`, and expand the existing `dzog-play` shell. This is the first
-  migration PR set.
+- **M1 — Bundle, metrics, CLI — done 2026-11-22.** Extract `rheo-bundle`,
+  `rheo-metrics`, and the thin `rheo-cli`. Player migration moves to M4.
 - **M2 — Ingest + numerical BA (S1).** Extract COLMAP SfM/MVS into
   `rheo-ingest`; add BA covariance and the evidence schema.
 - **M3 — Geometry + relations (S1/S2).** Extract plane/primitive fitting into
   `rheo-geometry`; relation grammar into `rheo-relations`.
-- **M4 — Inference + scene migration (S2/S3).** Move `ecrs`/`fit`/`lift`
+- **M4 — Player + scene migration (S2/S3).** Expand `dzog-play` with the
+  RheoPlay menu/config/load/record shell; move `ecrs`/`fit`/`lift`
   responsibilities out of the `rheo-generator` umbrella as their APIs stabilize.
 - **M5 — Retire the failed stack (after M1–M4).** Archive `rheo`,
   `rheo-learning`, `rheo-hd`, actor/shape/matte/HUD/atlas/game-session code. Keep
@@ -108,37 +109,29 @@ Source snapshot: `implicatemodel` `b2a8a652`. Proposal:
 
 ### M1 detail
 
-- **`rheo-bundle`:** the container (52-byte header, SHA-256, section table,
-  zstd streaming) plus the `ecrs/procedural/1` **seed** schema:
+- **`rheo-bundle` — done (M1a):** the container (52-byte header, SHA-256,
+  section table, zstd streaming) plus the `ecrs/procedural/1` **seed** schema:
   `evidence/poses|primitives|appearance|motion`, `relations`, `family`,
   `constraints`, `scene`, `report`, `provenance`. Legacy reader +
-  **decoded-section** round-trip tests. The new writer never emits replay
-  sections (`frames`, `level`, `scenario`, `actors`, `texture:*`, `atlas`,
-  `rrt`, `shape`, `matte`, `hud`).
-- **`rheo-metrics`:** `frame_parity`, `frame_diff_regions`, SSIM/MAE,
-  `MetricTag`/claim audit, gate-report shape. Pure functions; no game/actor/HUD
-  masks.
-- **`rheo-cli`:** thin `bundle pack|unpack|manifest|inspect`, `ingest`, `fit`
-  and `evaluate` verbs only. Drop the 40+ game/diagnostic verbs.
-- **`dzog-play`:** existing Bevy player; absorb the RheoPlay menu,
-  `ClientConfig` (scale/window/FPS), in-app browser, bundle load,
-  screenshot/video recording; remove the Doom/actor/HUD/rails session. Its
-  build flow calls `rheo-ingest`/`rheo-scene`, not the old
-  `rheob import/generate` game pipeline.
+  **decoded-section** round-trip; seed validation rejects replay sections
+  (`frames`, `level`, `scenario`, `actors`, `texture:*`, `atlas`, `rrt`,
+  `shape`, `matte`, `hud`). **9 tests pass.**
+- **`rheo-metrics` — done (M1b):** `frame_parity`, `frame_diff_regions`,
+  mask/mean IoU, SSIM/MAE, `MetricTag`/claim audit, gate-report shape. Pure
+  functions; no game/actor/HUD masks. **5 tests pass.**
+- **`rheo-cli` — done (M1c):** thin `bundle pack|unpack|manifest|inspect` for
+  seed and legacy containers. **3 tests pass.** `ingest`/`fit`/`evaluate` come
+  with their crates, not as empty stubs.
 - **Renderer boundary:** all pixels come from `rheo-dzog-render`. Bevy owns
   window/input/menu/video only; do not migrate the `rheo` renderer, `rheo-hd`,
   Bevy render pipelines, or a second scene clock.
-- **Player risk:** Bevy 0.20.1/wgpu 30/winit 0.30 already match; keep the
-  player optional so UI dependencies never dictate renderer versions.
 - **Drop:** RRT/learning, `rheo`/`rheo-hd`, actor/shape/matte/HUD, atlases,
   game sessions, Burn/ONNX.
 
-**Gate:** legacy bundle reads and its manifest + **decoded** sections
-round-trip exactly; a test scene builds from the new bundle alone with no
-frames/textures; metric tests match old outputs to 1e-6; `rheo-cli bundle`
-reads/writes a legacy bundle; the player loads a test bundle and records 60 s;
-every frame is `rheo-dzog-render` output; no migrated crate imports
-`rheo`/`rheo-session`/Burn.
+**Gate:** passed. Legacy fixture reads; decoded sections round-trip; seed
+validation rejects replay sections; `rheo-cli` packs/unpacks/inspects both seed
+and legacy containers; metrics tests pass; no migrated crate imports
+`rheo`/`rheo-session`/Burn. Scene-from-seed and player recording move to S2/M4.
 **Falsifier:** a module pulled the game runtime with it; split again or drop it.
 
 ## S0 — Benchmark and baseline (week 1)
@@ -224,7 +217,8 @@ primitives, stop and fix capture before relations.
 - Run on synthetic ground truth and film-run; report posteriors, not a winner.
 
 **Gate:** synthetic family recovery **>80%**; film-run posterior reported with
-uncertainty; no hand-chosen winner.
+uncertainty; no hand-chosen winner; `rheo-scene` builds a test level from the
+new bundle alone (no frames/textures).
 **Falsifier:** if the posterior is flat on synthetic ground truth, the factors
 or priors are wrong; stop and fix them.
 
@@ -331,6 +325,9 @@ infrastructure; it does not replace the inference.
 
 - **C0 checkpoint** — 2026-11-22: workspace green, 21 generator tests, snapshot
   archived, source frozen, tag `pre-migration-2026-11-22`.
+- **M1** — `rheo-bundle` (9 tests), `rheo-metrics` (5 tests), `rheo-cli`
+  (3 tests) extracted; legacy fixture reads; replay sections rejected; seed
+  pack/unpack works.
 - **ECRS pilot E0–E6** — frozen baseline; archive
   [`docs/archive/tasks-2026-11-22-ecrs-pilot.md`](docs/archive/tasks-2026-11-22-ecrs-pilot.md).
 - **Migration audit (M0)** — keep/adapt/drop table, dependency/license

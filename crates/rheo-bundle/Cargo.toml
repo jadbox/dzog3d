@@ -1,0 +1,20 @@
+[package]
+name = "rheo-bundle"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Manifest-first .rheob container and ecrs/procedural/1 seed validation"
+
+[features]
+default = ["producer"]
+# zstd encoding is producer-only; the player decodes with ruzstd.
+producer = ["dep:zstd", "dep:serde"]
+
+[dependencies]
+serde = { workspace = true, optional = true }
+serde_json.workspace = true
+sha2.workspace = true
+ruzstd.workspace = true
+zstd = { workspace = true, optional = true }
