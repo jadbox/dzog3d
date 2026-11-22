@@ -10,3 +10,4 @@ description = "Frame, edge, IoU, SSIM and metric-claim measurements for ECRS gat
 [dependencies]
 image.workspace = true
 serde.workspace = true
+rheo-evidence = { path = "../rheo-evidence" }

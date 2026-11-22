@@ -147,8 +147,25 @@ fn ingest_film_run_evidence_when_present() {
     assert_eq!(evidence["schema"], "ecrs/evidence/1");
     assert_eq!(evidence["cameras"].as_array().unwrap().len(), 64);
     assert_eq!(evidence["points"].as_array().unwrap().len(), 19854);
+    let observations: usize = evidence["points"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|point| point["observations"].as_array().map_or(0, Vec::len))
+        .sum();
+    assert_eq!(observations, 111415);
     assert_eq!(evidence["cameras"][0]["name"], "frame_0000.png");
     assert_eq!(evidence["cameras"][32]["name"], "frame_0032.png");
+    let (ok, out, err) = run(&[
+        "evaluate",
+        "reprojection",
+        "--evidence",
+        out.to_str().unwrap(),
+        "--split",
+        "holdout",
+    ]);
+    assert!(ok, "{err}");
+    assert!(out.contains("observations"));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

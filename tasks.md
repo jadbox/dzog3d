@@ -169,7 +169,10 @@ record.
   remove OWDP/game assumptions; deterministic frame names/time.
 - **COLMAP reader + evidence — done:** `rheo-ingest::evidence_from_model`
   sorts frames by name, emits `ecrs/evidence/1`, and splits fit/holdout
-  chronologically (64 cameras, 19,854 points on film-run).
+  chronologically (64 cameras, 19,854 points, 111,415 observations on
+  film-run). `rheo evaluate reprojection` gives fit 0.500 px / holdout
+  0.432 px median; this is **consistency, not independent holdout**, because
+  COLMAP fitted all frames.
 - **Sparse SfM — done:** video → frames → COLMAP feature/match/map → typed
   evidence. Full `sources/film-run.mp4` run: **64/64** registered,
   **19,845** points; fit/holdout sorted. **Dense MVS/BA/covariance next.**
@@ -340,9 +343,12 @@ infrastructure; it does not replace the inference.
   primitives, appearance, motion; Observed/Inferred/Hypothesized/Unknown;
   both fit and holdout required.
 - **M2b (partial)** — `rheo-ingest` COLMAP reader + evidence conversion
-  (6 tests; 64 cameras, 19,854 points; chronological fit/holdout), sparse SfM
-  orchestration, `rheo ingest {evidence,sfm}`. Full video run: 64/64,
-  19,845 points. Dense MVS/BA and covariance remain.
+  (6 tests; 64 cameras, 19,854 points, 111,415 observations; chronological
+  fit/holdout), sparse SfM orchestration, `rheo ingest {evidence,sfm}`,
+  `rheo evaluate reprojection`. Full video run: 64/64, 19,845 points.
+  Reprojection consistency (COLMAP fitted on all frames): fit median 0.500 px,
+  holdout 0.432 px, p90 1.335. Dense MVS, independent BA holdout and covariance
+  remain.
 - **ECRS pilot E0–E6** — frozen baseline; archive
   [`docs/archive/tasks-2026-11-22-ecrs-pilot.md`](docs/archive/tasks-2026-11-22-ecrs-pilot.md).
 - **Migration audit (M0)** — keep/adapt/drop table, dependency/license

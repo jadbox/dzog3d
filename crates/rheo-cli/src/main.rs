@@ -25,6 +25,7 @@ fn run(args: &[String]) -> Result<(), String> {
     match args {
         [command, rest @ ..] if command == "bundle" => bundle(rest),
         [command, rest @ ..] if command == "ingest" => ingest(rest),
+        [command, rest @ ..] if command == "evaluate" => evaluate(rest),
         [command, ..] if command == "--help" || command == "-h" => {
             usage();
             Ok(())
@@ -38,6 +39,52 @@ fn run(args: &[String]) -> Result<(), String> {
             args.first().unwrap_or(&String::new())
         )),
     }
+}
+
+fn evaluate(args: &[String]) -> Result<(), String> {
+    match args {
+        [verb, rest @ ..] if verb == "reprojection" => evaluate_reprojection(rest),
+        _ => {
+            Err("usage: rheo evaluate reprojection --evidence <json> [--split fit|holdout]".into())
+        }
+    }
+}
+
+fn evaluate_reprojection(args: &[String]) -> Result<(), String> {
+    let mut path = None;
+    let mut split = "holdout".to_string();
+    let mut index = 0;
+    while index < args.len() {
+        let value = args.get(index + 1).cloned();
+        match (args[index].as_str(), value) {
+            ("--evidence", Some(value)) => path = Some(PathBuf::from(value)),
+            ("--split", Some(value)) => split = value,
+            (key, _) => return Err(format!("unknown evaluate option {key}")),
+        }
+        index += 2;
+    }
+    let path = path.ok_or("evaluate reprojection needs --evidence")?;
+    let text =
+        std::fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let evidence = rheo_evidence::Evidence::from_json(&text)?;
+    let split = match split.as_str() {
+        "fit" => rheo_evidence::Split::Fit,
+        "holdout" => rheo_evidence::Split::Holdout,
+        other => return Err(format!("unknown split {other}")),
+    };
+    let stats = rheo_metrics::reprojection_stats(&evidence, split)?;
+    println!(
+        "{}: {} observations, median {:.3} px, mean {:.3} px, p90 {:.3} px",
+        match split {
+            rheo_evidence::Split::Fit => "fit",
+            rheo_evidence::Split::Holdout => "holdout",
+        },
+        stats.count,
+        stats.median_px,
+        stats.mean_px,
+        stats.p90_px
+    );
+    Ok(())
 }
 
 fn ingest(args: &[String]) -> Result<(), String> {

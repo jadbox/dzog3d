@@ -29,6 +29,26 @@ impl Camera {
     pub fn focal(&self) -> f64 {
         self.params.first().copied().unwrap_or(0.0)
     }
+
+    /// Pin-hole intrinsics for projection. The common COLMAP models use
+    /// `(f,cx,cy)` or `(fx,fy,cx,cy)`; the distortion terms are not applied
+    /// here because evidence is already in the undistorted dense frame.
+    pub fn intrinsics(&self) -> (f64, f64, f64, f64) {
+        let p = &self.params;
+        match self.model {
+            0 | 2 | 3 | 7 | 8 | 9 => (p[0], p[0], p[1], p[2]),
+            1 | 4 | 5 | 6 | 10 | 11 => (p[0], p[1], p[2], p[3]),
+            _ => (self.focal(), self.focal(), 0.0, 0.0),
+        }
+    }
+}
+
+/// One 2D observation of a 3-D point in a registered image.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ColmapObservation {
+    pub point: i64,
+    pub x: f64,
+    pub y: f64,
 }
 
 /// One registered COLMAP image.
@@ -44,6 +64,8 @@ pub struct ColmapImage {
     pub camera_id: i32,
     /// Source file name.
     pub name: String,
+    /// Point observations in this image.
+    pub observations: Vec<ColmapObservation>,
 }
 
 /// A sparse COLMAP model.
@@ -176,47 +198,76 @@ fn read_images(path: &Path) -> Result<Vec<ColmapImage>, String> {
         let camera_id = read_i32(&mut cursor, path)?;
         let name = read_c_string(&mut cursor, path)?;
         let points = read_u64(&mut cursor, path)?;
-        // Each point2D is two f64 and one i64 (24 bytes).
-        let next = cursor.position() + points * 24;
-        if next > bytes.len() as u64 {
-            return Err(format!("{}: truncated point observations", path.display()));
+        let mut observations = Vec::with_capacity(points as usize);
+        for _ in 0..points {
+            let x = read_f64(&mut cursor, path)?;
+            let y = read_f64(&mut cursor, path)?;
+            let point = read_i64(&mut cursor, path)?;
+            if point > 0 {
+                observations.push(ColmapObservation { point, x, y });
+            }
         }
-        cursor.set_position(next);
         images.push(ColmapImage {
             id,
             qvec,
             tvec,
             camera_id,
             name,
+            observations,
         });
     }
     Ok(images)
 }
 
-/// Read the sparse 3-D point positions from `points3D.bin`. The gauge only
-/// needs positions; the track and color payload are skipped.
-pub fn read_points(dir: &Path) -> Result<Vec<[f64; 3]>, String> {
+/// One sparse COLMAP point with its track and observed colour.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ColmapPoint {
+    pub id: i64,
+    pub xyz: [f64; 3],
+    pub rgb: [u8; 3],
+    pub error: f64,
+    /// `(image_id, point2D_idx)` pairs.
+    pub track: Vec<(i32, i32)>,
+}
+
+/// Read sparse points with tracks, colours and reprojection error.
+pub fn read_points_detailed(dir: &Path) -> Result<Vec<ColmapPoint>, String> {
     let path = dir.join("points3D.bin");
     let bytes = std::fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
     let mut cursor = Cursor::new(bytes.as_slice());
     let count = read_u64(&mut cursor, &path)?;
     let mut points = Vec::with_capacity(count as usize);
     for _ in 0..count {
-        let _id = read_i64(&mut cursor, &path)?;
+        let id = read_i64(&mut cursor, &path)?;
         let x = read_f64(&mut cursor, &path)?;
         let y = read_f64(&mut cursor, &path)?;
         let z = read_f64(&mut cursor, &path)?;
-        points.push([x, y, z]);
-        let _rgb = read_bytes::<3>(&mut cursor, &path)?;
-        let _error = read_f64(&mut cursor, &path)?;
-        let track = read_u64(&mut cursor, &path)?;
-        let next = cursor.position() + track * 8;
-        if next > bytes.len() as u64 {
-            return Err(format!("{}: truncated point track", path.display()));
+        let rgb = read_bytes::<3>(&mut cursor, &path)?;
+        let error = read_f64(&mut cursor, &path)?;
+        let track_len = read_u64(&mut cursor, &path)?;
+        let mut track = Vec::with_capacity(track_len as usize);
+        for _ in 0..track_len {
+            let image_id = read_i32(&mut cursor, &path)?;
+            let point2d_idx = read_i32(&mut cursor, &path)?;
+            track.push((image_id, point2d_idx));
         }
-        cursor.set_position(next);
+        points.push(ColmapPoint {
+            id,
+            xyz: [x, y, z],
+            rgb,
+            error,
+            track,
+        });
     }
     Ok(points)
+}
+
+/// Read only sparse 3-D positions. Kept for gauge and lightweight probes.
+pub fn read_points(dir: &Path) -> Result<Vec<[f64; 3]>, String> {
+    Ok(read_points_detailed(dir)?
+        .into_iter()
+        .map(|point| point.xyz)
+        .collect())
 }
 
 fn params_for_model(model: i32) -> Option<usize> {

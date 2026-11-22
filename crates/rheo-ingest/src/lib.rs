@@ -7,9 +7,13 @@
 pub mod colmap;
 pub mod sfm;
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
-use rheo_evidence::{CameraPose, Evidence, EvidencePoint, Gauge, Provenance, Split};
+use rheo_evidence::{
+    CameraIntrinsics, CameraPose, Evidence, EvidenceObservation, EvidencePoint, Gauge, Provenance,
+    Split,
+};
 
 pub use colmap::{Camera, ColmapImage, ColmapModel};
 
@@ -23,7 +27,7 @@ pub fn evidence_from_model(
     source: impl Into<String>,
 ) -> Result<Evidence, String> {
     let model = ColmapModel::read(model_dir)?;
-    let points = colmap::read_points(model_dir)?;
+    let points = colmap::read_points_detailed(model_dir)?;
     let frames = model.images.len();
     if frames < 2 {
         return Err("ingest: at least two registered frames are required".into());
@@ -33,6 +37,8 @@ pub fn evidence_from_model(
     let mut images = model.images.clone();
     images.sort_by(|a, b| a.name.cmp(&b.name));
     let split_at = frames / 2;
+    let camera = model.single_camera()?;
+    let (fx, fy, cx, cy) = camera.intrinsics();
     let mut evidence = Evidence::new(
         source,
         format!(
@@ -41,6 +47,14 @@ pub fn evidence_from_model(
         ),
         gauge,
     );
+    evidence.intrinsics = Some(CameraIntrinsics {
+        width: camera.width as u32,
+        height: camera.height as u32,
+        fx: fx as f32,
+        fy: fy as f32,
+        cx: cx as f32,
+        cy: cy as f32,
+    });
     for (index, image) in images.iter().enumerate() {
         let rotation = colmap::quaternion_rotation(image.qvec);
         let translation = image.tvec;
@@ -76,11 +90,31 @@ pub fn evidence_from_model(
             provenance: Provenance::Observed,
         });
     }
+    // Observations are keyed by point id; COLMAP's per-point track is the
+    // support that BA and held-out reprojection need.
+    let mut observations: BTreeMap<i64, Vec<EvidenceObservation>> = BTreeMap::new();
+    for image in &images {
+        for observation in &image.observations {
+            observations
+                .entry(observation.point)
+                .or_default()
+                .push(EvidenceObservation {
+                    camera: image.name.clone(),
+                    uv: [observation.x as f32, observation.y as f32],
+                });
+        }
+    }
     for point in points {
         evidence.points.push(EvidencePoint {
-            xyz: [point[0] as f32, point[1] as f32, point[2] as f32],
-            rgb: [0, 0, 0],
+            xyz: [
+                point.xyz[0] as f32,
+                point.xyz[1] as f32,
+                point.xyz[2] as f32,
+            ],
+            rgb: point.rgb,
             covariance: None,
+            observations: observations.remove(&point.id).unwrap_or_default(),
+            reprojection_error: Some(point.error as f32),
             provenance: Provenance::Observed,
         });
     }
@@ -109,6 +143,12 @@ mod tests {
         .unwrap();
         assert_eq!(evidence.cameras.len(), 64);
         assert!(evidence.points.len() > 10_000);
+        let observations: usize = evidence
+            .points
+            .iter()
+            .map(|point| point.observations.len())
+            .sum();
+        assert_eq!(observations, 111_415, "COLMAP point observations");
         assert_eq!(
             evidence
                 .cameras

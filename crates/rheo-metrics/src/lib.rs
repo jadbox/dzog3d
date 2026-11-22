@@ -4,7 +4,10 @@
 //! certify a reconstruction; the progress contract (P0–P4) decides. The gate
 //! report is deliberately small and provenance-aware.
 
+use std::collections::BTreeMap;
+
 use image::RgbImage;
+use rheo_evidence::{Evidence, Split};
 use serde::{Deserialize, Serialize};
 
 /// Pixel colour MAE and a 2-px-tolerant edge IoU over `rows`.
@@ -272,6 +275,90 @@ pub fn ssim_mae(source: &RgbImage, render: &RgbImage, rows: u32) -> (f64, f64) {
     (ssim, mae)
 }
 
+/// Held-out (or fit) reprojection statistics.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ReprojectionStats {
+    pub count: usize,
+    pub mean_px: f64,
+    pub median_px: f64,
+    pub p90_px: f64,
+}
+
+/// Project every evidence observation through its camera and return the
+/// reprojection error distribution for the requested split.
+pub fn reprojection_stats(evidence: &Evidence, split: Split) -> Result<ReprojectionStats, String> {
+    let intrinsics = evidence
+        .intrinsics
+        .ok_or("reprojection: evidence has no camera intrinsics")?;
+    let cameras: BTreeMap<&str, &rheo_evidence::CameraPose> = evidence
+        .cameras
+        .iter()
+        .map(|camera| (camera.name.as_str(), camera))
+        .collect();
+    let mut errors = Vec::new();
+    for point in &evidence.points {
+        for observation in &point.observations {
+            let Some(camera) = cameras.get(observation.camera.as_str()) else {
+                continue;
+            };
+            if camera.split != split {
+                continue;
+            }
+            let rotation = quaternion_rotation(camera.quaternion);
+            let delta = [
+                point.xyz[0] - camera.center[0],
+                point.xyz[1] - camera.center[1],
+                point.xyz[2] - camera.center[2],
+            ];
+            let x =
+                rotation[0][0] * delta[0] + rotation[0][1] * delta[1] + rotation[0][2] * delta[2];
+            let y =
+                rotation[1][0] * delta[0] + rotation[1][1] * delta[1] + rotation[1][2] * delta[2];
+            let z =
+                rotation[2][0] * delta[0] + rotation[2][1] * delta[1] + rotation[2][2] * delta[2];
+            if z <= 1.0e-6 {
+                continue;
+            }
+            let u = intrinsics.fx * x / z + intrinsics.cx;
+            let v = intrinsics.fy * y / z + intrinsics.cy;
+            errors.push((u - observation.uv[0]).hypot(v - observation.uv[1]) as f64);
+        }
+    }
+    if errors.is_empty() {
+        return Err("reprojection: no observations for this split".into());
+    }
+    errors.sort_by(f64::total_cmp);
+    let count = errors.len();
+    let percentile = |fraction: f64| errors[((count - 1) as f64 * fraction).round() as usize];
+    Ok(ReprojectionStats {
+        count,
+        mean_px: errors.iter().sum::<f64>() / count as f64,
+        median_px: percentile(0.5),
+        p90_px: percentile(0.9),
+    })
+}
+
+fn quaternion_rotation(q: [f32; 4]) -> [[f32; 3]; 3] {
+    let [w, x, y, z] = q;
+    [
+        [
+            1.0 - 2.0 * (y * y + z * z),
+            2.0 * (x * y - w * z),
+            2.0 * (x * z + w * y),
+        ],
+        [
+            2.0 * (x * y + w * z),
+            1.0 - 2.0 * (x * x + z * z),
+            2.0 * (y * z - w * x),
+        ],
+        [
+            2.0 * (x * z - w * y),
+            2.0 * (y * z + w * x),
+            1.0 - 2.0 * (x * x + y * y),
+        ],
+    ]
+}
+
 /// What kind of evidence a numeric claim carries.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MetricTag {
@@ -484,6 +571,59 @@ mod tests {
         let (ssim, mae) = ssim_mae(&a, &a, 8);
         assert!((ssim - 1.0).abs() < 1.0e-4);
         assert!(mae < 1.0e-9);
+    }
+
+    #[test]
+    fn reprojection_is_zero_for_a_centered_point() {
+        use rheo_evidence::{
+            CameraIntrinsics, CameraPose, EvidenceObservation, EvidencePoint, Gauge, Provenance,
+        };
+        let mut evidence = Evidence::new(
+            "test",
+            "test",
+            Gauge {
+                scale_m_per_unit: 1.0,
+                camera_height_m: 1.6,
+            },
+        );
+        evidence.intrinsics = Some(CameraIntrinsics {
+            width: 100,
+            height: 100,
+            fx: 100.0,
+            fy: 100.0,
+            cx: 50.0,
+            cy: 50.0,
+        });
+        evidence.cameras.push(CameraPose {
+            name: "fit".into(),
+            split: Split::Fit,
+            center: [0.0; 3],
+            quaternion: [1.0, 0.0, 0.0, 0.0],
+            covariance: None,
+            provenance: Provenance::Observed,
+        });
+        evidence.cameras.push(CameraPose {
+            name: "holdout".into(),
+            split: Split::Holdout,
+            center: [0.0; 3],
+            quaternion: [1.0, 0.0, 0.0, 0.0],
+            covariance: None,
+            provenance: Provenance::Observed,
+        });
+        evidence.points.push(EvidencePoint {
+            xyz: [0.0, 0.0, 10.0],
+            rgb: [0; 3],
+            covariance: None,
+            observations: vec![EvidenceObservation {
+                camera: "fit".into(),
+                uv: [50.0, 50.0],
+            }],
+            reprojection_error: None,
+            provenance: Provenance::Observed,
+        });
+        let stats = reprojection_stats(&evidence, Split::Fit).unwrap();
+        assert_eq!(stats.count, 1);
+        assert!(stats.median_px < 1.0e-4, "{stats:?}");
     }
 
     #[test]

@@ -24,6 +24,7 @@ Rules:
 | 2026-11-22 | Is the workspace green before migration? | C0 checkpoint | `cargo fmt --check`; 21 generator tests | previous commit | `cargo fmt --check`; `cargo test -p rheo-generator --lib` | n/a | fmt clean; 21/21 pass | promote | `a1e5f58`, tag `pre-migration-2026-11-22` | M0 |
 | 2026-11-22 | Can the legacy container be extracted safely? | M0 audit | legacy bundle reads; manifest/section hashes; licenses permissive | replay container | Python header/manifest parser on two `.rheob` fixtures | n/a | header/manifest/section hashes valid; zstd recompression differs | gate corrected to decoded sections + manifest | `migration.md` §M0; `/mnt/storage/opencode/migration_fixtures` | M1 |
 | 2026-11-22 | Does the new bundle seed build a scene without a replay record? | bundle redesign | scene builds from seed alone; no frames/textures | legacy replay bundle | pending M1 | pending | pending | pending | `migration.md` §5 | M1 |
+| 2026-11-22 | Does COLMAP evidence support projection? | `rheo-evidence` + observations + reprojection | median reprojection consistency | all-frame COLMAP | `rheo ingest evidence`; `rheo evaluate reprojection` | film-run | fit 0.500 px / holdout 0.432 px, p90 1.335 | partial: consistency, not independent holdout | `/tmp/opencode/film_eval.json` | BA/refit S1 |
 
 ## P0–P4 dashboard
 

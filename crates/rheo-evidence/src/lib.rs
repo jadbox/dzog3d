@@ -32,6 +32,32 @@ pub enum Split {
     Holdout,
 }
 
+/// Pin-hole intrinsics used for projection and held-out reprojection.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CameraIntrinsics {
+    pub width: u32,
+    pub height: u32,
+    pub fx: f32,
+    pub fy: f32,
+    pub cx: f32,
+    pub cy: f32,
+}
+
+impl CameraIntrinsics {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.width == 0 || self.height == 0 {
+            return Err("intrinsics: zero size".into());
+        }
+        if ![self.fx, self.fy, self.cx, self.cy]
+            .iter()
+            .all(|value| value.is_finite() && *value > 0.0)
+        {
+            return Err("intrinsics: non-finite or non-positive parameter".into());
+        }
+        Ok(())
+    }
+}
+
 /// Metric gauge. The camera height assumption scales every metre.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Gauge {
@@ -113,8 +139,15 @@ impl CameraPose {
     }
 }
 
+/// One 2D observation of an evidence point.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct EvidenceObservation {
+    pub camera: String,
+    pub uv: [f32; 2],
+}
+
 /// One sparse observed point.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct EvidencePoint {
     pub xyz: [f32; 3],
     #[serde(default)]
@@ -122,6 +155,12 @@ pub struct EvidencePoint {
     /// Row-major 3x3 point covariance, when estimated.
     #[serde(default)]
     pub covariance: Option<[f32; 9]>,
+    /// 2D observations, used for BA and held-out reprojection.
+    #[serde(default)]
+    pub observations: Vec<EvidenceObservation>,
+    /// COLMAP mean reprojection error, when available.
+    #[serde(default)]
+    pub reprojection_error: Option<f32>,
     pub provenance: Provenance,
 }
 
@@ -273,6 +312,8 @@ pub struct Evidence {
     pub source: String,
     pub window: String,
     pub gauge: Gauge,
+    #[serde(default)]
+    pub intrinsics: Option<CameraIntrinsics>,
     pub cameras: Vec<CameraPose>,
     #[serde(default)]
     pub points: Vec<EvidencePoint>,
@@ -291,6 +332,7 @@ impl Evidence {
             source: source.into(),
             window: window.into(),
             gauge,
+            intrinsics: None,
             cameras: Vec::new(),
             points: Vec::new(),
             primitives: Vec::new(),
@@ -310,6 +352,9 @@ impl Evidence {
             return Err("evidence: source/window is empty".into());
         }
         self.gauge.validate()?;
+        if let Some(intrinsics) = &self.intrinsics {
+            intrinsics.validate()?;
+        }
         if self.cameras.is_empty() {
             return Err("evidence: no cameras".into());
         }
@@ -332,6 +377,13 @@ impl Evidence {
         for point in &self.points {
             if !point.xyz.iter().all(|value| value.is_finite()) {
                 return Err("evidence: non-finite point".into());
+            }
+            for observation in &point.observations {
+                if observation.camera.is_empty()
+                    || !observation.uv.iter().all(|value| value.is_finite())
+                {
+                    return Err("evidence: malformed point observation".into());
+                }
             }
         }
         for primitive in &self.primitives {
@@ -395,6 +447,11 @@ mod tests {
             xyz: [0.0, 0.0, 1.0],
             rgb: [120, 110, 100],
             covariance: None,
+            observations: vec![EvidenceObservation {
+                camera: "frame_0000.png".into(),
+                uv: [480.0, 270.0],
+            }],
+            reprojection_error: Some(0.4),
             provenance: Provenance::Observed,
         });
         evidence.primitives.push(Primitive::Cylinder {

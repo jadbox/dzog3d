@@ -5612,6 +5612,7 @@ dependencies = [
  "rheo-bundle",
  "rheo-evidence",
  "rheo-ingest",
+ "rheo-metrics",
  "serde_json",
 ]
 
@@ -5679,6 +5680,7 @@ name = "rheo-metrics"
 version = "0.2.0"
 dependencies = [
  "image",
+ "rheo-evidence",
  "serde",
 ]
 
