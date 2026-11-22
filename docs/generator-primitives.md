@@ -27,6 +27,7 @@ already lives in `style_brute.json`; its Rust constructor is now test-only.
 | `player_health` | integer | Doom 3, Wolf 10 |
 | status bar | HP/enemy/bolts/weapon/mission + `HudStyle` colours | Doom amber, Wolf blue |
 | viewmodel placement | `view_side`/`view_height` | Doom side, Wolf centred |
+| door leaf | 9-slat capsule row, state slide | Wolf/Doom doors |
 
 ## Case matrix
 

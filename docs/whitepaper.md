@@ -1300,7 +1300,9 @@ generator as a **probabilistic inverse projection**:
   A modern-port polish makes HUD colours style data, centres the pistol via
   `WeaponSpec.view_side/view_height`, and lightens floor/ceiling/pilasters for
   GI bounce; mission HP3/10, Done, p95 28.38 ms
-  (`out/343_rheoplay_wolf3d_modern.mp4`).
+  (`out/343_rheoplay_wolf3d_modern.mp4`). Doors render a nine-slat leaf that
+  slides sideways with the interactable state; the Wolf mission completes at
+  HP3/10, p95 36.68 ms (`out/344_rheoplay_wolf3d_door.mp4`).
   Held-out replay gives SSIM 0.2163 / edge
   0.135 / RGB MAE 65.95; albedo fitting gives 0.165/0.191. The source camera
   looks away from the observed plane family and no texture/relation ground

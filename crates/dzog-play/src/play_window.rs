@@ -691,7 +691,7 @@ impl WindowState {
                 self.interactables
                     .iter()
                     .filter(|interactable| interactable.visible())
-                    .map(Interactable::capsule),
+                    .flat_map(Interactable::capsules),
             );
             if let Some(combat) = self.combat.as_ref() {
                 dynamic.extend(combat.enemy_capsules(actor.position));

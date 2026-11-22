@@ -1160,6 +1160,33 @@ impl Interactable {
         ]
     }
 
+    /// A door leaf is a row of slats, not one rod. It slides sideways when
+    /// open; the collision plane is the same interactable state.
+    pub fn capsules(&self) -> Vec<Capsule> {
+        if self.action != ActionKind::Door {
+            return vec![self.capsule()];
+        }
+        let open = self.state % 2 == 1;
+        let offset = if open { self.span * 1.3 } else { 0.0 };
+        let color = if open {
+            [0.10, 0.75, 0.55]
+        } else {
+            [0.05, 0.55, 0.65]
+        };
+        (0..9)
+            .map(|slat| {
+                let x = self.position[0] - self.span * 0.5 + slat as f32 * self.span / 8.0 + offset;
+                Capsule::new(
+                    [x, self.position[1] + 0.1, self.position[2]],
+                    [x, self.position[1] + 2.1, self.position[2]],
+                    0.18,
+                    color,
+                    0.25,
+                )
+            })
+            .collect()
+    }
+
     pub fn capsule(&self) -> Capsule {
         let (color, emission) = match self.action {
             ActionKind::Toggle => {
@@ -2399,7 +2426,7 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
                     interactables
                         .iter()
                         .filter(|interactable| interactable.visible())
-                        .map(Interactable::capsule),
+                        .flat_map(Interactable::capsules),
                 );
             }
             if let Some(combat) = combat.as_ref() {
@@ -2744,6 +2771,23 @@ mod tests {
         assert!((scene.panels[0].material.emission - 2.0).abs() < 1.0e-6);
         assert_eq!(scene.lights.len(), 1);
         assert!(parse_scene(b"{}").is_err());
+    }
+
+    #[test]
+    fn a_door_leaf_has_nine_slats_and_slides() {
+        let mut door = Interactable {
+            position: [0.0, 0.0, 2.0],
+            radius: 1.5,
+            action: ActionKind::Door,
+            state: 2,
+            span: 2.2,
+        };
+        let closed = door.capsules();
+        assert_eq!(closed.len(), 9);
+        assert!((closed[4].a[0]).abs() < 1.0e-6);
+        door.state = 1;
+        let open = door.capsules();
+        assert!((open[4].a[0] - 2.86).abs() < 1.0e-4, "{:?}", open[4].a);
     }
 
     #[test]
