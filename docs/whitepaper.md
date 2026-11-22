@@ -1239,7 +1239,9 @@ generator as a **probabilistic inverse projection**:
   PULSE is a 15-frame single bolt; SCATTER is a 36-frame three-pellet spread
   with its own barrel, muzzle and accent. Selection is data (`1`/`2`,
   `--weapon`), not a per-weapon render branch
-  (`out/324_rheoplay_doom_scatter.mp4`). Held-out replay gives SSIM 0.2163 / edge
+  (`out/324_rheoplay_doom_scatter.mp4`). The creature body carries jaw, brow,
+  shoulder spikes and claws; a hit raises a pain flash on skin and eyes, then
+  decays on the combat clock (`out/325_rheoplay_doom_monster.mp4`). Held-out replay gives SSIM 0.2163 / edge
   0.135 / RGB MAE 65.95; albedo fitting gives 0.165/0.191. The source camera
   looks away from the observed plane family and no texture/relation ground
   truth exists, so P4.7 is data-limited, accepted by the user on 2026-11-22. P4.6b is the

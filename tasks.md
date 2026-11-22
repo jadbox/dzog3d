@@ -38,7 +38,7 @@ S5  point 5/8/12                             PASS (7.98% / 2.54%);
 M4  player shell and feature set              complete
 M5  failed-stack retirement                   complete; umbrella archived
 P4  Doom second family                        complete; data limits accepted
-    P4.0/P4.1/P4.4/P4.6/P4.6b/P4.6c/P4.6d/P4.6e/P4.6f/P4.6g/P4.6h/P4.6i/P4.6j PASS; P4.2 aperture PASS,
+    P4.0/P4.1/P4.4/P4.6/P4.6b/P4.6c/P4.6d/P4.6e/P4.6f/P4.6g/P4.6h/P4.6i/P4.6j/P4.6k PASS; P4.2 aperture PASS,
     containment/S3 data-limited; P4.3 mover PASS,
     agency data-limited; P4.5 dense ablation PASS,
     relation F1 data-limited; P4.7 visual F1 data-limited
@@ -356,6 +356,12 @@ Doom-like**, not a pixel/sprite clone.
   active weapon. Scatter clip: **520 frames, luma 54.0–128.25, mean 85.0,
   HP 1/3, enemy 0/3**, `BOLTS 3`, `out/324_rheoplay_doom_scatter.mp4`.
   Cadence/barrel unit test; full workspace **675 passed, 0 failed**.
+- **P4.6k Monster anatomy and pain flash — done.** The body gains a jaw, a
+  brow, shoulder spikes and three claws per hand; a hit raises a pain flash
+  that brightens the skin and eyes, then decays on the combat clock. Clip:
+  **520 frames, luma 53.91–128.11, mean 85.15, HP 1/3, enemy 0/3**,
+  `out/325_rheoplay_doom_monster.mp4`. Pain and silhouette unit tests; full
+  workspace **676 passed, 0 failed**.
 - **P4.7 Visual/relation acceptance — data-limited.** A held-out SfM camera
   (`00059`) replayed against the wall-aligned completion gives **SSIM 0.2163,
   edge IoU 0.135, RGB MAE 65.95** on 480×202, versus 0.203/0.146/63.6 for the

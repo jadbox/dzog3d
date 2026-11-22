@@ -1414,6 +1414,7 @@ pub fn enemy_body(
     phase: f32,
     attack: f32,
     death: f32,
+    pain: f32,
 ) -> Vec<Capsule> {
     let forward = [yaw.sin(), 0.0, yaw.cos()];
     let right = [forward[2], 0.0, -forward[0]];
@@ -1430,7 +1431,12 @@ pub fn enemy_body(
         ]
     };
     let dim = 1.0 - 0.35 * fall;
-    let skin = [0.58 * dim, 0.30 * dim, 0.16 * dim];
+    let flash = pain.clamp(0.0, 1.0) * (1.0 - fall);
+    let skin = [
+        (0.58 * dim * (1.0 - flash) + 1.0 * flash),
+        (0.30 * dim * (1.0 - flash) + 0.22 * flash),
+        (0.16 * dim * (1.0 - flash) + 0.10 * flash),
+    ];
     let dark = [0.30 * dim, 0.15 * dim, 0.09 * dim];
     let bone = [0.82 * dim, 0.76 * dim, 0.60 * dim];
     let swing = phase.sin() * 0.12;
@@ -1477,6 +1483,43 @@ pub fn enemy_body(
             skin,
             0.0,
         ),
+        // jaw and brow
+        Capsule::new(at(0.0, 1.16, 0.12), at(0.0, 1.10, 0.22), 0.085, dark, 0.0),
+        Capsule::new(at(-0.12, 1.34, 0.10), at(0.12, 1.34, 0.10), 0.05, dark, 0.0),
+        // shoulder spikes
+        Capsule::new(
+            at(-0.28, 1.08, 0.0),
+            at(-0.46, 1.26, -0.02),
+            0.04,
+            bone,
+            0.0,
+        ),
+        Capsule::new(at(0.28, 1.08, 0.0), at(0.46, 1.26, -0.02), 0.04, bone, 0.0),
+        // claws: three points per hand
+        Capsule::new(
+            at(-0.38, 0.75, 0.12),
+            at(-0.42, 0.66, 0.22),
+            0.018,
+            bone,
+            0.0,
+        ),
+        Capsule::new(
+            at(-0.38, 0.75, 0.12),
+            at(-0.34, 0.66, 0.25),
+            0.018,
+            bone,
+            0.0,
+        ),
+        Capsule::new(
+            at(-0.38, 0.75, 0.12),
+            at(-0.46, 0.68, 0.18),
+            0.018,
+            bone,
+            0.0,
+        ),
+        Capsule::new(at(0.38, 0.75, 0.12), at(0.42, 0.66, 0.22), 0.018, bone, 0.0),
+        Capsule::new(at(0.38, 0.75, 0.12), at(0.34, 0.66, 0.25), 0.018, bone, 0.0),
+        Capsule::new(at(0.38, 0.75, 0.12), at(0.46, 0.68, 0.18), 0.018, bone, 0.0),
     ];
     // eyes: two small emissive points on the front of the head
     body.push(Capsule::new(
@@ -1484,14 +1527,14 @@ pub fn enemy_body(
         at(-0.07, 1.31, 0.18),
         0.03,
         [1.0, 0.12, 0.06],
-        3.0 * (1.0 - fall),
+        3.0 * (1.0 - fall) + 2.0 * flash,
     ));
     body.push(Capsule::new(
         at(0.07, 1.29, 0.16),
         at(0.07, 1.31, 0.18),
         0.03,
         [1.0, 0.12, 0.06],
-        3.0 * (1.0 - fall),
+        3.0 * (1.0 - fall) + 2.0 * flash,
     ));
     body
 }
@@ -1623,6 +1666,8 @@ pub struct Combat {
     pub enemy_animation: f32,
     /// Remaining collapse time after a lethal hit; 0 is a settled corpse.
     pub enemy_death: f32,
+    /// Hit flash on the same body; decays on the combat clock.
+    pub enemy_pain: f32,
     pub weapon: usize,
     pub attack_cooldown: u32,
     pub damage_cooldown: u32,
@@ -1647,6 +1692,7 @@ impl Combat {
             enemy_distance: 0.0,
             enemy_animation: 0.0,
             enemy_death: 0.0,
+            enemy_pain: 0.0,
             weapon: 0,
             attack_cooldown: 0,
             damage_cooldown: 0,
@@ -1677,6 +1723,7 @@ impl Combat {
             phase,
             self.enemy_animation,
             death,
+            self.enemy_pain,
         )
     }
 
@@ -1691,6 +1738,7 @@ impl Combat {
             return false;
         }
         self.enemy_health -= 1;
+        self.enemy_pain = 1.0;
         if self.enemy_health <= 0 {
             self.enemy_death = 1.0;
         }
@@ -1835,6 +1883,7 @@ impl Combat {
                 }
             } else if self.enemy_health > 0 && bolt.hits(enemy, 0.35) {
                 self.enemy_health = (self.enemy_health - bolt.damage).max(0);
+                self.enemy_pain = 1.0;
                 if self.enemy_health <= 0 {
                     self.enemy_death = 1.0;
                 }
@@ -1846,6 +1895,7 @@ impl Combat {
         self.animation = (self.animation - dt / 0.18).max(0.0);
         self.enemy_animation = (self.enemy_animation - dt / 0.24).max(0.0);
         self.enemy_death = (self.enemy_death - dt / 0.9).max(0.0);
+        self.enemy_pain = (self.enemy_pain - dt / 0.22).max(0.0);
         if self.attack_cooldown > 0 {
             self.attack_cooldown -= 1;
         }
@@ -2737,7 +2787,7 @@ mod enemy_tests {
 
     #[test]
     fn monster_body_has_a_silhouette_and_emissive_eyes() {
-        let body = enemy_body([0.0, 0.0, 0.0], 0.0, 0.0, 0.0, 0.0);
+        let body = enemy_body([0.0, 0.0, 0.0], 0.0, 0.0, 0.0, 0.0, 0.0);
         assert!(body.len() >= 10);
         assert!(body.iter().any(|capsule| capsule.material.emission > 1.0));
         assert!(body.iter().any(|capsule| capsule.radius > 0.2));
@@ -2745,8 +2795,8 @@ mod enemy_tests {
 
     #[test]
     fn death_collapses_the_body_and_dims_the_eyes() {
-        let alive = enemy_body([0.0, 0.0, 0.0], 0.0, 0.0, 0.0, 0.0);
-        let dead = enemy_body([0.0, 0.0, 0.0], 0.0, 0.0, 0.0, 1.0);
+        let alive = enemy_body([0.0, 0.0, 0.0], 0.0, 0.0, 0.0, 0.0, 0.0);
+        let dead = enemy_body([0.0, 0.0, 0.0], 0.0, 0.0, 0.0, 1.0, 0.0);
         let alive_top = alive
             .iter()
             .flat_map(|capsule| [capsule.a[1], capsule.b[1]])
@@ -2757,6 +2807,20 @@ mod enemy_tests {
             .fold(0.0f32, f32::max);
         assert!(dead_top < alive_top * 0.5, "{alive_top} {dead_top}");
         assert!(dead.iter().all(|capsule| capsule.material.emission < 0.1));
+    }
+
+    #[test]
+    fn pain_flashes_the_body_and_eyes() {
+        let calm = enemy_body([0.0, 0.0, 0.0], 0.0, 0.0, 0.0, 0.0, 0.0);
+        let hurt = enemy_body([0.0, 0.0, 0.0], 0.0, 0.0, 0.0, 0.0, 1.0);
+        let eye = |body: &[Capsule]| {
+            body.iter()
+                .filter(|capsule| capsule.material.emission > 0.0)
+                .map(|capsule| capsule.material.emission)
+                .fold(0.0f32, f32::max)
+        };
+        assert!(eye(&hurt) > eye(&calm) + 1.0);
+        assert!(hurt.iter().any(|capsule| capsule.material.albedo[0] > 0.8));
     }
 }
 

@@ -330,7 +330,9 @@ source **57.35–111.52, mean 93.55**. A lethal hit now collapses the monster aw
 from the attacker and leaves a corpse (`out/323_rheoplay_doom_death.mp4`).
 Weapons are data: PULSE is a 15-frame single bolt; SCATTER is a 36-frame
 three-pellet spread with a shorter, wider viewmodel. Select with `1`/`2` or
-`--weapon 1`; the scatter mission is `out/324_rheoplay_doom_scatter.mp4`.
+`--weapon 1`; the scatter mission is `out/324_rheoplay_doom_scatter.mp4`. The
+monster gains a jaw, brow, shoulder spikes and claws, plus a pain flash on the
+same body (`out/325_rheoplay_doom_monster.mp4`).
 Dense evidence is load-bearing: the
 bounded aperture is 0 on sparse and 2.00 m on dense. Held-out replay gives
 SSIM 0.2163 / edge 0.135 / RGB MAE 65.95 (albedo fit 0.165/0.191); the source
