@@ -1281,7 +1281,10 @@ generator as a **probabilistic inverse projection**:
   Creature contrast is data: darker skin, dark steel armor, amber eyes, 35%
   pain flash, 29 sections, clipped at `out/336_rheoplay_doom_creature_contrast.mp4`.
   A stronger blue-sector tuning produced no blue-dominant frame and raised
-  luma, so it is rejected.
+  luma, so it is rejected. The recorded HUD is a compact bottom status bar
+  (procedural face, HP, enemy, bolts, weapon, mission, distance), rasterized
+  after palette quantisation; the windowed menu text is separate
+  (`out/337_rheoplay_doom_statusbar.mp4`).
   Held-out replay gives SSIM 0.2163 / edge
   0.135 / RGB MAE 65.95; albedo fitting gives 0.165/0.191. The source camera
   looks away from the observed plane family and no texture/relation ground

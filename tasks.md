@@ -38,7 +38,7 @@ S5  point 5/8/12                             PASS (7.98% / 2.54%);
 M4  player shell and feature set              complete
 M5  failed-stack retirement                   complete; umbrella archived
 P4  Doom second family                        complete; data limits accepted
-    P4.0/P4.1/P4.4/P4.6/P4.6b/P4.6c/P4.6d/P4.6e/P4.6f/P4.6g/P4.6h/P4.6i/P4.6j/P4.6k/P4.6l/P4.6m/P4.6n/P4.6o PASS; P4.6p free-roam variant; P4.6q/P4.6r/P4.6s/P4.6u/P4.6v PASS; P4.9 PASS; P4.2 aperture PASS,
+    P4.0/P4.1/P4.4/P4.6/P4.6b/P4.6c/P4.6d/P4.6e/P4.6f/P4.6g/P4.6h/P4.6i/P4.6j/P4.6k/P4.6l/P4.6m/P4.6n/P4.6o PASS; P4.6p free-roam variant; P4.6q/P4.6r/P4.6s/P4.6u/P4.6v/P4.6w PASS; P4.9 PASS; P4.2 aperture PASS,
     containment/S3 data-limited; P4.3 mover PASS,
     agency data-limited; P4.5 dense ablation PASS,
     relation F1 data-limited; P4.7 visual F1 data-limited
@@ -471,6 +471,14 @@ Doom-like**, not a pixel/sprite clone.
   1.5× sector lights produced no blue-dominant frame and raised mission luma
   to 56.03–151.85, mean 92.42. Do not ship the contrast mission; `out/335`
   remains the level-variety evidence.
+- **P4.6w Status bar — done.** The recorded HUD is a compact 640×80 bottom
+  bar: procedural face, `HP`, `ENEMY`, `BOLTS`, `WEAPON`, `MISSION`, distance.
+  It is rasterized after palette quantisation with hard glyph edges and a
+  one-pixel shadow, so dither never touches text. Clip
+  `out/337_rheoplay_doom_statusbar.mp4` (320 frames, 10.67 s). Full-frame luma
+  48.57–110.39, mean 71.97; scene-only rows 0–280: 54.30–127.69, mean 81.30;
+  p95 51.16 ms; workspace **692 passed, 0 failed**. The windowed menu text is
+  unchanged; the status bar is the recorded game HUD.
 - **P4.8 Layered generator law — standing.** A procedural geometry generator
   is a **plan** (relations/topology data) plus a **layer table** (detail data)
   projected to sections or records. The renderer never learns a kind. Apply

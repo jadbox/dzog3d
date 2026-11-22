@@ -358,7 +358,9 @@ completes (28.56 m, HP3/3, enemy0/3, Done, `out/335`). Level variety is a
 mission through a second sector; the blue wall is visually weak. Creature
 contrast uses darker skin, dark steel armor, amber eyes and a 35% pain flash
 (`out/336_rheoplay_doom_creature_contrast.mp4`); stronger blue-sector tuning
-was rejected for no visible blue read and higher luma.
+was rejected for no visible blue read and higher luma. The recorded HUD is a
+compact bottom status bar with a procedural face
+(`out/337_rheoplay_doom_statusbar.mp4`).
 Dense evidence is load-bearing: the
 bounded aperture is 0 on sparse and 2.00 m on dense. Held-out replay gives
 SSIM 0.2163 / edge 0.135 / RGB MAE 65.95 (albedo fit 0.165/0.191); the source

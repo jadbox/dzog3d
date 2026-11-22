@@ -276,6 +276,212 @@ pub fn rasterize(lines: &[String]) -> Vec<u8> {
     pixels
 }
 
+/// Compact status-bar data. Presentation only; no scene pixels.
+#[derive(Clone, Debug, Default)]
+pub struct HudStatus {
+    pub hp: i32,
+    pub hp_max: i32,
+    pub enemy: i32,
+    pub enemy_max: i32,
+    pub bolts: i32,
+    pub weapon: String,
+    pub mission: String,
+    pub distance: f32,
+}
+
+fn fill_rect(pixels: &mut [u8], x0: i32, y0: i32, x1: i32, y1: i32, color: [u8; 4]) {
+    for y in y0.max(0)..y1.min(HEIGHT as i32) {
+        for x in x0.max(0)..x1.min(WIDTH as i32) {
+            let index = ((y as u32 * WIDTH + x as u32) * 4) as usize;
+            pixels[index..index + 4].copy_from_slice(&color);
+        }
+    }
+}
+
+fn fill_circle(pixels: &mut [u8], cx: i32, cy: i32, radius: i32, color: [u8; 4]) {
+    for y in cy - radius..=cy + radius {
+        for x in cx - radius..=cx + radius {
+            if (x - cx).pow(2) + (y - cy).pow(2) <= radius * radius {
+                fill_rect(pixels, x, y, x + 1, y + 1, color);
+            }
+        }
+    }
+}
+
+fn fill_line(pixels: &mut [u8], mut x0: i32, mut y0: i32, x1: i32, y1: i32, color: [u8; 4]) {
+    let dx = (x1 - x0).abs();
+    let dy = -(y1 - y0).abs();
+    let sx = if x0 < x1 { 1 } else { -1 };
+    let sy = if y0 < y1 { 1 } else { -1 };
+    let mut err = dx + dy;
+    loop {
+        fill_rect(pixels, x0, y0, x0 + 1, y0 + 1, color);
+        if x0 == x1 && y0 == y1 {
+            break;
+        }
+        let e2 = 2 * err;
+        if e2 >= dy {
+            err += dy;
+            x0 += sx;
+        }
+        if e2 <= dx {
+            err += dx;
+            y0 += sy;
+        }
+    }
+}
+
+fn draw_text(
+    pixels: &mut [u8],
+    font: &FontRef<'_>,
+    text: &str,
+    x: f32,
+    baseline: f32,
+    size: f32,
+    color: [u8; 3],
+) {
+    let scale = PxScale::from(size);
+    let scaled = font.as_scaled(scale);
+    let mut cursor = x;
+    for character in text.chars() {
+        let id = font.glyph_id(character);
+        let glyph = id.with_scale_and_position(scale, point(cursor, baseline));
+        if let Some(outline) = font.outline_glyph(glyph) {
+            let bounds = outline.px_bounds();
+            for (dx, dy, value) in [(1i32, 1i32, [0u8; 3]), (0, 0, color)] {
+                outline.draw(|gx, gy, coverage| {
+                    if coverage < 0.5 {
+                        return;
+                    }
+                    let px = bounds.min.x as i32 + gx as i32 + dx;
+                    let py = bounds.min.y as i32 + gy as i32 + dy;
+                    if px < 0 || py < 0 || px >= WIDTH as i32 || py >= HEIGHT as i32 {
+                        return;
+                    }
+                    let index = ((py as u32 * WIDTH + px as u32) * 4) as usize;
+                    pixels[index..index + 3].copy_from_slice(&value);
+                    pixels[index + 3] = 255;
+                });
+            }
+        }
+        cursor += scaled.h_advance(id);
+    }
+}
+
+/// Rasterize the compact bottom status bar. The texture stays 620x300; the
+/// bar occupies the bottom 72 rows so the same quad can sit at the bottom.
+pub fn rasterize_status(status: &HudStatus) -> Vec<u8> {
+    let mut pixels = vec![0u8; (WIDTH * HEIGHT * 4) as usize];
+    let bar = 228;
+    fill_rect(
+        &mut pixels,
+        0,
+        bar,
+        WIDTH as i32,
+        HEIGHT as i32,
+        [10, 12, 16, 220],
+    );
+    fill_rect(
+        &mut pixels,
+        0,
+        bar,
+        WIDTH as i32,
+        bar + 2,
+        [190, 150, 40, 255],
+    );
+    // Face panel.
+    fill_rect(&mut pixels, 10, 236, 64, 296, [18, 20, 24, 255]);
+    fill_circle(&mut pixels, 37, 266, 22, [70, 74, 80, 255]);
+    let ratio = if status.hp_max > 0 {
+        (status.hp as f32 / status.hp_max as f32).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let eye = [255, 190, 70, 255];
+    if ratio > 0.0 {
+        fill_rect(&mut pixels, 28, 258, 34, 264, eye);
+        fill_rect(&mut pixels, 40, 258, 46, 264, eye);
+    } else {
+        fill_line(&mut pixels, 28, 258, 34, 264, eye);
+        fill_line(&mut pixels, 34, 258, 28, 264, eye);
+        fill_line(&mut pixels, 40, 258, 46, 264, eye);
+        fill_line(&mut pixels, 46, 258, 40, 264, eye);
+    }
+    if ratio > 0.5 {
+        fill_line(&mut pixels, 30, 278, 44, 278, [30, 30, 30, 255]);
+    } else {
+        fill_line(&mut pixels, 30, 280, 44, 274, [30, 30, 30, 255]);
+    }
+    let Ok(data) = std::fs::read("/usr/share/fonts/TTF/DejaVuSans.ttf") else {
+        return pixels;
+    };
+    let Ok(font) = FontRef::try_from_slice(&data) else {
+        return pixels;
+    };
+    let white = [235, 235, 225];
+    let amber = [255, 190, 70];
+    draw_text(&mut pixels, &font, "HP", 76.0, 246.0, 12.0, amber);
+    draw_text(
+        &mut pixels,
+        &font,
+        &format!("{}/{}", status.hp, status.hp_max),
+        74.0,
+        290.0,
+        30.0,
+        white,
+    );
+    draw_text(&mut pixels, &font, "ENEMY", 162.0, 246.0, 12.0, amber);
+    draw_text(
+        &mut pixels,
+        &font,
+        &format!("{}/{}", status.enemy, status.enemy_max),
+        162.0,
+        282.0,
+        20.0,
+        white,
+    );
+    draw_text(&mut pixels, &font, "BOLTS", 250.0, 246.0, 12.0, amber);
+    draw_text(
+        &mut pixels,
+        &font,
+        &format!("{}", status.bolts),
+        250.0,
+        282.0,
+        20.0,
+        white,
+    );
+    draw_text(&mut pixels, &font, "WEAPON", 330.0, 246.0, 12.0, amber);
+    draw_text(
+        &mut pixels,
+        &font,
+        &status.weapon,
+        330.0,
+        282.0,
+        16.0,
+        white,
+    );
+    draw_text(&mut pixels, &font, "MISSION", 452.0, 246.0, 12.0, amber);
+    draw_text(
+        &mut pixels,
+        &font,
+        &status.mission,
+        452.0,
+        282.0,
+        15.0,
+        white,
+    );
+    draw_text(
+        &mut pixels,
+        &font,
+        &format!("{:.1}m", status.distance),
+        552.0,
+        246.0,
+        12.0,
+        amber,
+    );
+    pixels
+}
+
 /// Alpha-composite the rasterized HUD over a finished frame. Used after
 /// palette quantisation so dithering never touches text.
 pub fn composite(frame: &mut [u8], width: u32, height: u32, hud: &[u8], x0: u32, y0: u32) {
@@ -339,5 +545,37 @@ mod tests {
             .filter(|pixel| pixel[0] == 120)
             .count();
         assert!(untouched > 100_000, "{untouched}");
+    }
+
+    #[test]
+    fn status_bar_has_a_face_health_and_transparent_sky() {
+        let status = HudStatus {
+            hp: 1,
+            hp_max: 3,
+            enemy: 0,
+            enemy_max: 3,
+            bolts: 2,
+            weapon: "PULSE".into(),
+            mission: "EXIT OPEN".into(),
+            distance: 22.2,
+        };
+        let image = rasterize_status(&status);
+        let bright = image
+            .chunks_exact(4)
+            .filter(|pixel| pixel[0] > 200 && pixel[1] > 190)
+            .count();
+        assert!(bright > 100, "{bright}");
+        let face = image
+            .chunks_exact(4)
+            .enumerate()
+            .filter(|(index, pixel)| {
+                let x = *index as u32 % WIDTH;
+                let y = *index as u32 / WIDTH;
+                (20..55).contains(&x) && (245..285).contains(&y) && pixel[0] > 60
+            })
+            .count();
+        assert!(face > 200, "{face}");
+        let transparent = image.chunks_exact(4).filter(|pixel| pixel[3] == 0).count();
+        assert!(transparent > 100_000, "{transparent}");
     }
 }

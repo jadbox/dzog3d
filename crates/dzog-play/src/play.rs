@@ -14,7 +14,6 @@ use rheo_relations::{PlaneClass, RelationGraph};
 
 use crate::body::{CreatureSpec, enemy_body};
 use crate::learn;
-use crate::overlay::Overlay;
 use serde::Deserialize;
 
 const GI_DIMS: [usize; 3] = [24, 18, 36];
@@ -2129,7 +2128,6 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
         usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
         mapped_at_creation: false,
     });
-    let mut overlay = Overlay::new(&device, wgpu::TextureFormat::Rgba8UnormSrgb);
     let record_dir = options.record.clone();
     if let Some(dir) = record_dir.as_ref() {
         std::fs::create_dir_all(dir).map_err(|error| format!("{}: {error}", dir.display()))?;
@@ -2349,92 +2347,50 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
             options.height,
             &scene,
         )?;
-        let mut lines = Vec::new();
-        if let Some(combat) = combat.as_ref() {
-            lines.push(format!(
-                "HP {}/3   ENEMY {}/{}   {}   BOLTS {}  IN {}",
+        let (hp, enemy, enemy_max, bolts, weapon) = if let Some(combat) = combat.as_ref() {
+            (
                 combat.actor_health,
                 combat.enemy_health,
                 combat.enemy_max,
-                combat.weapon().label,
                 combat
                     .projectiles
                     .iter()
                     .filter(|bolt| !bolt.hostile)
-                    .count(),
-                combat
-                    .projectiles
-                    .iter()
-                    .filter(|bolt| bolt.hostile)
-                    .count()
-            ));
+                    .count() as i32,
+                combat.weapon().label.clone(),
+            )
         } else if let Some((lf, _)) = learned_actor.as_ref() {
-            lines.push(format!(
-                "HP {}/3   DONE {}/5   ENEMY {}",
+            (
                 lf.hp,
-                lf.done,
-                lf.enemy.map_or(0, |(_, hp)| hp)
-            ));
+                lf.enemy.map_or(0, |(_, hp)| hp),
+                1,
+                0,
+                "LEARNED".to_string(),
+            )
         } else {
-            lines.push("RHEOPLAY".to_string());
-        }
-        let mut status = if let Some(mission) = mission.as_ref() {
+            (3, 3, 3, 0, "NONE".to_string())
+        };
+        let mission_text = if let Some(mission) = mission.as_ref() {
             format!(
-                "MISSION {}   EXIT {}",
+                "{} {}",
                 mission.phase.label(),
                 if mission.done { "OPEN" } else { "LOCKED" }
             )
-        } else {
-            String::new()
-        };
-        if learned_actor.is_none()
-            && let Some(actor) = actor.as_ref()
-        {
-            if !status.is_empty() {
-                status.push_str("   ");
-            }
-            status.push_str(&format!("{:.1} m", actor.distance));
-            if let Some(interactables) = interactables.as_ref()
-                && let Some(ready) = interactables
-                    .iter()
-                    .find(|interactable| interactable.near(actor))
-                    .map(Interactable::label)
-            {
-                status.push_str("   ");
-                status.push_str(ready);
-            }
         } else if let Some((lf, _)) = learned_actor.as_ref() {
-            status = format!("ACTOR {:.2},{:.2}", lf.actor[0], lf.actor[2]);
-        }
-        if !status.is_empty() {
-            lines.push(status);
-        }
-        if palette.is_none() {
-            overlay.update(&queue, &lines, options.width, options.height);
-            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("rheo-play overlay"),
-            });
-            {
-                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("rheo-play overlay pass"),
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: &view,
-                        resolve_target: None,
-                        depth_slice: None,
-                        ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Load,
-                            store: wgpu::StoreOp::Store,
-                        },
-                    })],
-                    depth_stencil_attachment: None,
-                    timestamp_writes: None,
-                    occlusion_query_set: None,
-                    multiview_mask: None,
-                });
-                overlay.draw(&mut pass);
-            }
-            queue.submit(Some(encoder.finish()));
-        }
+            format!("DONE {}/5", lf.done)
+        } else {
+            "FREE".to_string()
+        };
+        let status = crate::overlay::HudStatus {
+            hp,
+            hp_max: 3,
+            enemy,
+            enemy_max,
+            bolts,
+            weapon,
+            mission: mission_text,
+            distance: actor.as_ref().map_or(0.0, |actor| actor.distance),
+        };
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("rheo-play copy"),
         });
@@ -2484,9 +2440,10 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
         readback.unmap();
         if let Some(palette) = palette.as_ref() {
             quantize_rgba(&mut rgba, options.width, options.height, palette);
-            let hud = crate::overlay::rasterize(&lines);
-            crate::overlay::composite(&mut rgba, options.width, options.height, &hud, 8, 8);
         }
+        let hud = crate::overlay::rasterize_status(&status);
+        let hud_y = options.height.saturating_sub(308);
+        crate::overlay::composite(&mut rgba, options.width, options.height, &hud, 8, hud_y);
         if let Some(dir) = record_dir.as_ref() {
             let path = dir.join(format!("frame_{frame:04}.png"));
             image::save_buffer(
