@@ -104,6 +104,8 @@ struct Detection {
     centroid: [f32; 2],
     /// Camera motion at the detection, pixels per frame.
     background: [f32; 2],
+    /// 16x16 grayscale patch at the detection.
+    template: [u8; 256],
 }
 
 #[derive(Clone, Debug)]
@@ -114,6 +116,9 @@ struct Track {
     residuals: Vec<f32>,
     motion: [f32; 2],
     path: f32,
+    velocity: [f32; 2],
+    template: [u8; 256],
+    smoothed: [f32; 2],
 }
 
 /// Track a directory of ordered PNG frames.
@@ -178,11 +183,33 @@ pub fn track_frames(
             .enumerate()
             .filter(|(_, track)| detection.frame == track.last_frame + 1)
             .map(|(index, track)| {
-                let dx = detection.centroid[0] - track.last_centroid[0];
-                let dy = detection.centroid[1] - track.last_centroid[1];
-                (index, (dx * dx + dy * dy).sqrt())
+                let expected = [
+                    track.last_centroid[0] + track.velocity[0],
+                    track.last_centroid[1] + track.velocity[1],
+                ];
+                let dx = detection.centroid[0] - expected[0];
+                let dy = detection.centroid[1] - expected[1];
+                let distance = (dx * dx + dy * dy).sqrt();
+                let speed = (track.velocity[0] * track.velocity[0]
+                    + track.velocity[1] * track.velocity[1])
+                    .sqrt();
+                let gate = 30.0 + 0.8 * speed;
+                let similarity = ncc(&track.template, &detection.template);
+                (index, distance + (1.0 - similarity) * 24.0)
             })
-            .filter(|(_, distance)| *distance < 40.0)
+            .filter(|(index, _)| {
+                let track = &tracks[*index];
+                let expected = [
+                    track.last_centroid[0] + track.velocity[0],
+                    track.last_centroid[1] + track.velocity[1],
+                ];
+                let dx = detection.centroid[0] - expected[0];
+                let dy = detection.centroid[1] - expected[1];
+                let speed = (track.velocity[0] * track.velocity[0]
+                    + track.velocity[1] * track.velocity[1])
+                    .sqrt();
+                (dx * dx + dy * dy).sqrt() < 30.0 + 0.8 * speed
+            })
             .min_by(|left, right| left.1.total_cmp(&right.1));
         match nearest {
             Some((index, _)) => {
@@ -198,15 +225,23 @@ pub fn track_frames(
                 track.samples.push(TrackSample {
                     t: detection.frame as f32 / options.fps,
                     xyz: [
-                        track.motion[0] * options.metres_per_pixel,
-                        track.motion[1] * options.metres_per_pixel,
+                        track.smoothed[0] * options.metres_per_pixel,
+                        track.smoothed[1] * options.metres_per_pixel,
                         0.0,
                     ],
                 });
                 track.motion[0] += residual[0];
                 track.motion[1] += residual[1];
                 track.path += (residual[0] * residual[0] + residual[1] * residual[1]).sqrt();
-
+                let observed = [
+                    detection.centroid[0] - previous[0],
+                    detection.centroid[1] - previous[1],
+                ];
+                track.velocity[0] = 0.7 * track.velocity[0] + 0.3 * observed[0];
+                track.velocity[1] = 0.7 * track.velocity[1] + 0.3 * observed[1];
+                track.template = detection.template;
+                track.smoothed[0] = 0.5 * track.smoothed[0] + 0.5 * track.motion[0];
+                track.smoothed[1] = 0.5 * track.smoothed[1] + 0.5 * track.motion[1];
                 track
                     .residuals
                     .push((residual[0] * residual[0] + residual[1] * residual[1]).sqrt());
@@ -221,6 +256,9 @@ pub fn track_frames(
                 residuals: vec![0.0],
                 motion: [0.0, 0.0],
                 path: 0.0,
+                velocity: [0.0, 0.0],
+                template: detection.template,
+                smoothed: [0.0, 0.0],
             }),
         }
     }
@@ -537,6 +575,7 @@ fn frame_detections(
                 frame,
                 centroid,
                 background: [background.0, background.1],
+                template: template(next, width, height, centroid),
             });
         }
     }
@@ -545,6 +584,46 @@ fn frame_detections(
         residual_sum / motions.len() as f32,
         detections,
     )
+}
+
+fn template(frame: &[u8], width: usize, height: usize, centroid: [f32; 2]) -> [u8; 256] {
+    let mut out = [0u8; 256];
+    let x0 = centroid[0].round() as i32 - 8;
+    let y0 = centroid[1].round() as i32 - 8;
+    for y in 0..16 {
+        for x in 0..16 {
+            let sx = x0 + x as i32;
+            let sy = y0 + y as i32;
+            out[y * 16 + x] = if sx >= 0 && sy >= 0 && sx < width as i32 && sy < height as i32 {
+                frame[sy as usize * width + sx as usize]
+            } else {
+                0
+            };
+        }
+    }
+    out
+}
+
+#[allow(dead_code)]
+/// Appearance similarity evaluated as a gate; at 0.3/0.45 it rejected the
+/// synthetic mover's own links, so the velocity gate is the active rule.
+fn ncc(a: &[u8; 256], b: &[u8; 256]) -> f32 {
+    let mean_a = a.iter().map(|value| *value as f32).sum::<f32>() / 256.0;
+    let mean_b = b.iter().map(|value| *value as f32).sum::<f32>() / 256.0;
+    let mut covariance = 0.0;
+    let mut variance_a = 0.0;
+    let mut variance_b = 0.0;
+    for index in 0..256 {
+        let da = a[index] as f32 - mean_a;
+        let db = b[index] as f32 - mean_b;
+        covariance += da * db;
+        variance_a += da * da;
+        variance_b += db * db;
+    }
+    if variance_a < 1.0e-6 || variance_b < 1.0e-6 {
+        return 0.0;
+    }
+    covariance / (variance_a.sqrt() * variance_b.sqrt())
 }
 
 fn tile_index(
