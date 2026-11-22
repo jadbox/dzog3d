@@ -501,6 +501,10 @@ versions.
   (`Unknown`); UT99 room evidence too sparse (16/40, 419 points). Real S2 is
   accepted data-limited.
 - S4 motion classifier + intervention-gated agency — done on synthetic tracks.
+- Doom second-family pilot — 44–54 s, HUD cropped: 60/60 SfM, 3,737 points,
+  dense 60/60, TSDF 384³; one bounded aperture 2.00 m vs null 0; containment
+  open; active-view gain 0.013; mover [20, −18] px at 3.58× residual. P4.1
+  audit and S2 aperture pass; containment/S3 remain data-limited.
 - S4 video tracker — occlusion-aware piecewise affine attempt; synthetic
   sequence passes; residual-order fix isolates the 20 px/frame patch at 593 px
   path vs 149 real / 157 pan. A Q2 gameplay run admits a real mover at

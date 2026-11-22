@@ -1190,6 +1190,15 @@ generator as a **probabilistic inverse projection**:
   `Unknown`; the class is an animating asset, not an agent. Containment and connectivity are free-space components: a
   component touching the measurement boundary is open and stays `Unknown`,
   never a room.
+- **Doom second family.** A 10 s room→door→enemy slice (44–54 s, HUD
+  cropped) registers **60/60** with 3,737 points and 0.570 px median; dense
+  60/60 and a 384³ TSDF follow. The dense relation null finds **one bounded
+  aperture of 2.00 m vs 0** — the first real S2 aperture pass — while
+  containment/connectivity remain open and data-limited. Occlusion-aware
+  active views give 0.013 at five views, so this segment has no S3 headroom.
+  The Doom tracker admits a mover at [20, −18] px, 7.52 px residual,
+  **3.58×**, confidence 0.909, class `animating_asset`; agency remains
+  observational. This is the P4 second-family pilot, not a Doom clone.
 - **Benchmark.** Synthetic scenes with known relations debug the inference;
   `sources/film-run.mp4` is the real evidence (2–10 s fit, 10–18 s hold-out). The 2D
   game frame is deferred until permitted evidence exists.

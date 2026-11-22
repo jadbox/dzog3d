@@ -281,6 +281,23 @@ frames 8–19, 0.70 m variation, fit on both sides) also passes local-linear
 non-discriminative; an independent varied capture is the remaining
 confirmation.
 
+## 1g. Doom second-family audit (2026-11-22)
+
+`sources/doom_gameplay_raw.webm` (70 s, 854×480) supplies a room→door→enemy
+slice at 44–54 s. Cropping the HUD/weapon to the top 360 rows gives a clean
+SfM run: **60/60** frames, 3,737 points, median 0.570 px / p90 1.544; dense
+60/60 at 854×360; TSDF 384³ at 0.182 m. The dense relation null finds **one
+bounded aperture of 2.00 m against 0 in the structure-preserving null**; this
+is the first real S2 aperture pass. Containment/connectivity remain open
+(data-limited). The occlusion-aware active-view gain is 0.013 at five views,
+so this segment has no S3 headroom. The Doom tracker admits a real mover:
+motion [20, −18] px, residual 7.52 px, **3.58×** > 3×, confidence 0.909,
+`translation`/`animating_asset`. Agency remains observational.
+
+The next Doom gate is a generic room→door→key→enemy level on the one support,
+with no Doom branch, texture or sprite. The source is a second family, not a
+new renderer.
+
 ## 2. The generative pair
 
 Every generator is a composition of two operations:

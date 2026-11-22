@@ -255,13 +255,19 @@ Doom-like**, not a pixel/sprite clone.
   `--first-person` in the headless path. Clip: 240 frames, 8.29 m,
   3 interactions, `out/312_rheoplay_gait.mp4`. No per-object timer, no Doom
   branch.
-- **P4.1 Source audit.** Select a 10–15 s continuous room→door→enemy segment;
-  mask HUD/weapon; SfM → dense → TSDF. If registration/texture support fails,
-  record the Doom source as data-limited and stop.
-- **P4.2 S2/S3 evidence.** Closed-room containment, bounded door aperture, and
-  the structure-preserving null; multi-room occlusion-aware 5-view gain.
-- **P4.3 S4 evidence.** Real enemy tracks above 3× residual; agency remains
-  observational unless an intervention record exists.
+- **P4.1 Source audit — done.** Doom 44–54 s, cropped to the top 360 rows
+  (HUD/weapon removed): **60/60** registered, 3,737 points, median 0.570 px /
+  p90 1.544; dense 60/60 at 854×360; TSDF 384³ at 0.182 m. Four stable sparse
+  planes (three vertical + floor) and six dense planes. Viable second family.
+- **P4.2 S2/S3 evidence — partial.** Dense Doom gives **1 bounded aperture
+  of 2.00 m vs 0 in the structure-preserving null**; this is a real S2
+  aperture PASS. Containment/connectivity remain open (`Unknown`, data-limited).
+  Occlusion-aware active views: 5-view 0.665 vs 0.652, gain 0.013; no S3
+  headroom in this segment.
+- **P4.3 S4 evidence — partial PASS.** Doom tracker: 5 samples,
+  `translation`/`animating_asset`, motion [20, −18] px, residual 7.52 px,
+  **3.58×** > 3×, confidence 0.909. A second real family admits the same mover
+  form; agency remains observational/data-limited.
 - **P4.4 M4 level.** Generic `Door`/`Pickup`/`Combat`/`Projectile` relations;
   bot enters, opens the door, takes the key, defeats an enemy, reaches the
   exit. No Doom-specific branch, texture or sprite.
