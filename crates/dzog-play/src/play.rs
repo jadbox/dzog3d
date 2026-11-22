@@ -295,6 +295,21 @@ struct PanelJson {
     albedo: [f32; 3],
     #[serde(default)]
     emission: f32,
+    #[serde(default)]
+    accent: Option<[f32; 3]>,
+    /// Analytic micro-form: 0 none, 5 sheet-metal ribs, 6 troweled concrete.
+    #[serde(default)]
+    form: u32,
+    #[serde(default)]
+    form_scale: f32,
+    #[serde(default)]
+    form_depth: f32,
+    #[serde(default)]
+    form_anisotropy: f32,
+    #[serde(default)]
+    metallic: f32,
+    #[serde(default)]
+    roughness: Option<f32>,
 }
 
 fn grey() -> [f32; 3] {
@@ -316,6 +331,19 @@ pub fn parse_scene(bytes: &[u8]) -> Result<RoomScene, String> {
             0.0,
         );
         authored.material.emission = panel.emission;
+        if let Some(accent) = panel.accent {
+            authored.material.accent = accent;
+        }
+        authored.material.form = rheo_dzog_render::material::MaterialForm {
+            kind: panel.form,
+            depth: panel.form_depth,
+            scale: panel.form_scale,
+            anisotropy: panel.form_anisotropy,
+        };
+        authored.material.metallic = panel.metallic;
+        if let Some(roughness) = panel.roughness {
+            authored.material.roughness = roughness;
+        }
         panels.push(authored);
     }
     let lights = json
@@ -1378,21 +1406,33 @@ impl Projectile {
 
 /// Procedural monster body: torso, head, horns, eyes, arms and legs on the
 /// one support. Silhouette and colour are a creature family, not a sprite.
-pub fn enemy_body(position: [f32; 3], yaw: f32, phase: f32, attack: f32) -> Vec<Capsule> {
+pub fn enemy_body(
+    position: [f32; 3],
+    yaw: f32,
+    phase: f32,
+    attack: f32,
+    death: f32,
+) -> Vec<Capsule> {
     let forward = [yaw.sin(), 0.0, yaw.cos()];
     let right = [forward[2], 0.0, -forward[0]];
+    let fall = death.clamp(0.0, 1.0);
+    let angle = 1.45 * fall;
+    let (fall_sin, fall_cos) = angle.sin_cos();
     let at = |sx: f32, sy: f32, sz: f32| {
+        let y = sy * fall_cos;
+        let z = sz - sy * fall_sin - 0.10 * fall;
         [
-            position[0] + right[0] * sx + forward[0] * sz,
-            position[1] + sy,
-            position[2] + right[2] * sx + forward[2] * sz,
+            position[0] + right[0] * sx + forward[0] * z,
+            position[1] + y,
+            position[2] + right[2] * sx + forward[2] * z,
         ]
     };
-    let skin = [0.58, 0.30, 0.16];
-    let dark = [0.30, 0.15, 0.09];
-    let bone = [0.82, 0.76, 0.60];
+    let dim = 1.0 - 0.35 * fall;
+    let skin = [0.58 * dim, 0.30 * dim, 0.16 * dim];
+    let dark = [0.30 * dim, 0.15 * dim, 0.09 * dim];
+    let bone = [0.82 * dim, 0.76 * dim, 0.60 * dim];
     let swing = phase.sin() * 0.12;
-    let arm_lift = attack * 0.20;
+    let arm_lift = attack * 0.20 * (1.0 - fall);
     let mut body = vec![
         Capsule::new(at(0.0, 0.55, 0.0), at(0.0, 1.05, 0.0), 0.28, skin, 0.0),
         Capsule::new(at(0.0, 1.20, 0.0), at(0.0, 1.36, 0.0), 0.18, skin, 0.0),
@@ -1442,14 +1482,14 @@ pub fn enemy_body(position: [f32; 3], yaw: f32, phase: f32, attack: f32) -> Vec<
         at(-0.07, 1.31, 0.18),
         0.03,
         [1.0, 0.12, 0.06],
-        3.0,
+        3.0 * (1.0 - fall),
     ));
     body.push(Capsule::new(
         at(0.07, 1.29, 0.16),
         at(0.07, 1.31, 0.18),
         0.03,
         [1.0, 0.12, 0.06],
-        3.0,
+        3.0 * (1.0 - fall),
     ));
     body
 }
@@ -1530,6 +1570,8 @@ pub struct Combat {
     pub enemy_yaw: f32,
     pub enemy_distance: f32,
     pub enemy_animation: f32,
+    /// Remaining collapse time after a lethal hit; 0 is a settled corpse.
+    pub enemy_death: f32,
     pub attack_cooldown: u32,
     pub damage_cooldown: u32,
     pub enemy_fire_cooldown: u32,
@@ -1552,6 +1594,7 @@ impl Combat {
             enemy_yaw: 0.0,
             enemy_distance: 0.0,
             enemy_animation: 0.0,
+            enemy_death: 0.0,
             attack_cooldown: 0,
             damage_cooldown: 0,
             enemy_fire_cooldown: 0,
@@ -1568,16 +1611,19 @@ impl Combat {
     }
 
     pub fn enemy_capsules(&self) -> Vec<Capsule> {
-        if self.enemy_health <= 0 {
-            return Vec::new();
-        }
         let phase =
             (self.enemy_distance / 1.4 * std::f32::consts::TAU).rem_euclid(std::f32::consts::TAU);
+        let death = if self.enemy_health > 0 {
+            0.0
+        } else {
+            1.0 - self.enemy_death
+        };
         enemy_body(
             self.enemy_position,
             self.enemy_yaw,
             phase,
             self.enemy_animation,
+            death,
         )
     }
 
@@ -1592,6 +1638,9 @@ impl Combat {
             return false;
         }
         self.enemy_health -= 1;
+        if self.enemy_health <= 0 {
+            self.enemy_death = 1.0;
+        }
         self.attack_cooldown = 12;
         self.animation = 1.0;
         true
@@ -1714,6 +1763,9 @@ impl Combat {
                 }
             } else if self.enemy_health > 0 && bolt.hits(enemy, 0.35) {
                 self.enemy_health = (self.enemy_health - bolt.damage).max(0);
+                if self.enemy_health <= 0 {
+                    self.enemy_death = 1.0;
+                }
                 return false;
             }
             true
@@ -1721,6 +1773,7 @@ impl Combat {
         self.enemy_step(actor, scene, dt);
         self.animation = (self.animation - dt / 0.18).max(0.0);
         self.enemy_animation = (self.enemy_animation - dt / 0.24).max(0.0);
+        self.enemy_death = (self.enemy_death - dt / 0.9).max(0.0);
         if self.attack_cooldown > 0 {
             self.attack_cooldown -= 1;
         }
@@ -2384,6 +2437,29 @@ mod tests {
         assert_eq!(scene.lights.len(), 1);
         assert!(parse_scene(b"{}").is_err());
     }
+
+    #[test]
+    fn panel_forms_are_data_not_a_second_material() {
+        let json = br#"{
+            "room": {"min":[-6,0,-6], "max":[6,3,6]},
+            "camera": {"position":[0,1.6,4], "yaw":3.14, "fov_deg":60},
+            "lights": [],
+            "panels": [{
+                "min":[-6,0,-6], "max":[-5.95,3,6],
+                "albedo":[0.24,0.27,0.24], "form":5, "form_scale":0.18,
+                "form_depth":0.35, "form_anisotropy":0.45,
+                "accent":[0.30,0.20,0.14], "metallic":0.30, "roughness":0.62
+            }]
+        }"#;
+        let scene = parse_scene(json).unwrap();
+        let material = scene.panels[0].material;
+        assert_eq!(material.form.kind, 5);
+        assert!((material.form.scale - 0.18).abs() < 1.0e-6);
+        assert!((material.form.anisotropy - 0.45).abs() < 1.0e-6);
+        assert_eq!(material.accent, [0.30, 0.20, 0.14]);
+        assert!((material.metallic - 0.30).abs() < 1.0e-6);
+        assert!((material.roughness - 0.62).abs() < 1.0e-6);
+    }
 }
 
 #[cfg(test)]
@@ -2566,10 +2642,26 @@ mod enemy_tests {
 
     #[test]
     fn monster_body_has_a_silhouette_and_emissive_eyes() {
-        let body = enemy_body([0.0, 0.0, 0.0], 0.0, 0.0, 0.0);
+        let body = enemy_body([0.0, 0.0, 0.0], 0.0, 0.0, 0.0, 0.0);
         assert!(body.len() >= 10);
         assert!(body.iter().any(|capsule| capsule.material.emission > 1.0));
         assert!(body.iter().any(|capsule| capsule.radius > 0.2));
+    }
+
+    #[test]
+    fn death_collapses_the_body_and_dims_the_eyes() {
+        let alive = enemy_body([0.0, 0.0, 0.0], 0.0, 0.0, 0.0, 0.0);
+        let dead = enemy_body([0.0, 0.0, 0.0], 0.0, 0.0, 0.0, 1.0);
+        let alive_top = alive
+            .iter()
+            .flat_map(|capsule| [capsule.a[1], capsule.b[1]])
+            .fold(0.0f32, f32::max);
+        let dead_top = dead
+            .iter()
+            .flat_map(|capsule| [capsule.a[1], capsule.b[1]])
+            .fold(0.0f32, f32::max);
+        assert!(dead_top < alive_top * 0.5, "{alive_top} {dead_top}");
+        assert!(dead.iter().all(|capsule| capsule.material.emission < 0.1));
     }
 }
 

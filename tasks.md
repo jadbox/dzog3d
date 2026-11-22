@@ -38,7 +38,7 @@ S5  point 5/8/12                             PASS (7.98% / 2.54%);
 M4  player shell and feature set              complete
 M5  failed-stack retirement                   complete; umbrella archived
 P4  Doom second family                        complete; data limits accepted
-    P4.0/P4.1/P4.4/P4.6/P4.6b/P4.6c/P4.6d/P4.6e/P4.6f/P4.6g PASS; P4.2 aperture PASS,
+    P4.0/P4.1/P4.4/P4.6/P4.6b/P4.6c/P4.6d/P4.6e/P4.6f/P4.6g/P4.6h/P4.6i PASS; P4.2 aperture PASS,
     containment/S3 data-limited; P4.3 mover PASS,
     agency data-limited; P4.5 dense ablation PASS,
     relation F1 data-limited; P4.7 visual F1 data-limited
@@ -333,6 +333,21 @@ Doom-like**, not a pixel/sprite clone.
   Luma 69.49–151.99 (mean 104.78), no dark frames, max delta 19.51; the
   source is 57.35–111.52, so the new sector is somewhat brighter than source.
   Unit tests cover step height and low-panel collision.
+- **P4.6h Analytic panel forms and red sector light — done.** `PanelJson`
+  now carries `form`, `accent`, `metallic` and `roughness`, so a panel's one
+  `MaterialSection` can name corrugated sheet metal (form 5) or troweled
+  concrete (form 6). Ten walls are ribbed metal and five horizontal surfaces
+  are concrete; the patterns come from world position, not a bitmap. Base
+  lights are dimmed and a red light at the hazard door makes a saturated
+  sector. Measured: forms-only **59.45–144.67 luma, mean 93.99**; forms plus
+  red sector **53.79–128.27, mean 85.05**, dark 0, max delta 20.13. The Doom
+  source is **57.35–111.52, mean 93.55**, so the clip is slightly darker and
+  more contrasty than source. Mission: 520 frames, 22.25 m, HP 1/3, enemy 0/3.
+- **P4.6i Monster death collapse — done.** A lethal hit sets a 0.9 s collapse
+  clock. The same body relation rotates about the feet, falls away from the
+  attacker, dims the emissive eyes and remains as a corpse. Unit tests cover
+  the collapsed silhouette and eye fade. Clip `out/323_rheoplay_doom_death.mp4`
+  shows the kill, collapse and corpse. Full workspace: **674 passed, 0 failed**.
 - **P4.7 Visual/relation acceptance — data-limited.** A held-out SfM camera
   (`00059`) replayed against the wall-aligned completion gives **SSIM 0.2163,
   edge IoU 0.135, RGB MAE 65.95** on 480×202, versus 0.203/0.146/63.6 for the

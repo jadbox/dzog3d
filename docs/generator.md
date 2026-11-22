@@ -322,7 +322,13 @@ barrel/receiver/sight viewmodel. Mission: 480 frames, HP1/3
 after quantisation with hard 1-bit glyphs and a 1 px black shadow, so text stays
 crisp. A 2.5D sector pass adds five 0.12 m stairs, a 0.62 m platform, hazard
 nosing and a lit exit door; the actor climbs Y −0.15 → 0.42 and finishes in
-520 frames (`out/322_rheoplay_doom_sectors.mp4`). Dense evidence is load-bearing: the
+520 frames (`out/322_rheoplay_doom_sectors.mp4`). Panels may name analytic
+forms: ten walls use corrugated sheet metal and five floors troweled concrete,
+both sampled from world position with no bitmap. A red light at the hazard door
+adds a saturated sector; measured luma is **53.79–128.27, mean 85.05** against
+source **57.35–111.52, mean 93.55**. A lethal hit now collapses the monster away
+from the attacker and leaves a corpse (`out/323_rheoplay_doom_death.mp4`).
+Dense evidence is load-bearing: the
 bounded aperture is 0 on sparse and 2.00 m on dense. Held-out replay gives
 SSIM 0.2163 / edge 0.135 / RGB MAE 65.95 (albedo fit 0.165/0.191); the source
 camera looks away from the observed plane family and there is no texture,
