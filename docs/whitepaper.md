@@ -1079,7 +1079,10 @@ generator as a **probabilistic inverse projection**:
   at least three fit observers each) reduces the mean to 4.93% and passes the
   5% gate, but p90 is 10.6% and max 14.2%: the metric scale is locally lawful,
   not yet tail-calibrated. Apertures are interval relations on a measured
-  vertical plane; a wall segment with open ends is an edge, not a portal. The
+  vertical plane; a wall segment with open ends is an edge, not a portal. A
+  structure-preserving tangential null fills the sparse wall gap as often as
+  the measured support does (true 5.5 m vs null 1.0–8.25 m), so no portal or
+  closed observer region is admitted; both stay `Unknown`. The
   player shell loads a validated procedural bundle, derives a schematic room
   from its relations when no scene section exists, and records
   `RoomRenderer` frames directly to PNG/MP4; Bevy is not in the render path.

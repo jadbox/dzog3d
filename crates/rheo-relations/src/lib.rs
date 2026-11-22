@@ -538,6 +538,67 @@ pub fn regions(evidence: &Evidence, planes: &[Primitive], options: RegionOptions
     }
 }
 
+/// Structure-preserving null: keep each point's plane and tangential height,
+/// but resample its tangential coordinate uniformly over that plane's measured
+/// extent. The wall keeps its points and density; gaps are filled.
+pub fn plane_support_null(
+    evidence: &Evidence,
+    planes: &[Primitive],
+    distance_m: f32,
+    seed: u64,
+) -> Evidence {
+    let mut shuffled = evidence.clone();
+    let mut state = seed;
+    let mut unit = || {
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+        ((state >> 40) as f32) / ((1u64 << 24) as f32)
+    };
+    for plane in planes {
+        let Primitive::Plane { normal, offset, .. } = plane else {
+            continue;
+        };
+        let helper = if normal[0].abs() < 0.9 {
+            [1.0, 0.0, 0.0]
+        } else {
+            [0.0, 0.0, 1.0]
+        };
+        let u = normalize(cross(*normal, helper));
+        let v = cross(*normal, u);
+        let mut members = Vec::new();
+        let mut min_u = f32::INFINITY;
+        let mut max_u = f32::NEG_INFINITY;
+        let mut min_v = f32::INFINITY;
+        let mut max_v = f32::NEG_INFINITY;
+        for (index, point) in shuffled.points.iter().enumerate() {
+            if (dot(*normal, point.xyz) + offset).abs() > distance_m {
+                continue;
+            }
+            let su = dot(point.xyz, u);
+            let sv = dot(point.xyz, v);
+            min_u = min_u.min(su);
+            max_u = max_u.max(su);
+            min_v = min_v.min(sv);
+            max_v = max_v.max(sv);
+            members.push(index);
+        }
+        if members.len() < 2 || max_u - min_u < 1.0e-3 || max_v - min_v < 1.0e-3 {
+            continue;
+        }
+        for index in members {
+            let point = &mut shuffled.points[index];
+            let new_u = min_u + unit() * (max_u - min_u);
+            let new_v = min_v + unit() * (max_v - min_v);
+            for axis in 0..3 {
+                point.xyz[axis] = u[axis] * new_u + v[axis] * new_v + normal[axis] * (-offset);
+            }
+            point.normal = None;
+            point.observations.clear();
+            point.provenance = Provenance::Inferred;
+        }
+    }
+    shuffled
+}
+
 /// Aperture detection options.
 #[derive(Clone, Copy, Debug)]
 pub struct ApertureOptions {
@@ -825,6 +886,23 @@ fn randomize_points(evidence: &Evidence, seed: u64) -> Evidence {
     randomized
 }
 
+fn normalize(value: [f32; 3]) -> [f32; 3] {
+    let length = dot(value, value).sqrt();
+    if length < 1.0e-9 {
+        [0.0, 0.0, 0.0]
+    } else {
+        [value[0] / length, value[1] / length, value[2] / length]
+    }
+}
+
+fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
 fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
@@ -1062,6 +1140,44 @@ mod tests {
         assert!(!report.connected, "{report:?}");
         assert!(!report.unknown, "{report:?}");
         assert_eq!(report.observer_regions.len(), 2, "{report:?}");
+    }
+
+    #[test]
+    fn plane_support_null_fills_a_wall_gap() {
+        let evidence = wall_evidence();
+        let wall = Primitive::Plane {
+            normal: [0.0, 0.0, 1.0],
+            offset: 0.0,
+            support: 800,
+            residual: 0.0,
+            covariance: None,
+            provenance: Provenance::Inferred,
+        };
+        let options = ApertureOptions {
+            distance_m: 0.05,
+            bin_m: 0.25,
+            min_points: 3,
+            min_aperture_m: 1.0,
+            path_margin_m: 0.5,
+            below_observers_m: 2.0,
+            above_observers_m: 2.0,
+        };
+        let null = plane_support_null(&evidence, &[wall], 0.05, 11);
+        let reports = apertures(
+            &null,
+            &[Primitive::Plane {
+                normal: [0.0, 0.0, 1.0],
+                offset: 0.0,
+                support: 800,
+                residual: 0.0,
+                covariance: None,
+                provenance: Provenance::Inferred,
+            }],
+            [0.0, 1.0, 0.0],
+            options,
+        );
+        assert_eq!(reports.len(), 1);
+        assert!(reports[0].apertures.is_empty(), "{:?}", reports[0]);
     }
 
     #[test]

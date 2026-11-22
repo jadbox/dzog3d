@@ -472,8 +472,9 @@ versions.
   opt-in only.
 - Vertical-axis cylinders — dense: 0 compact posts; sparse: 1 candidate
   (r 0.395 m, support 652), radius ambiguous, uniform null 0. Unconfirmed.
-- Aperture/portal intervals — implemented; synthetic gap detected, real sparse
-  wall has 0 bounded apertures (`Unknown`), dense has no vertical plane.
+- Aperture/portal intervals — implemented; synthetic gap detected. A
+  structure-preserving plane null fills the real gap as often as the evidence
+  (5.5 m vs 1.0–8.25 m); no closed region. `Unknown` stands.
 - S3 observation calibration — harness done; fit-scale prediction fails on
   independent holdout (68/95 coverage 0.264/0.431, NLL 25.9 vs 1.0).
   Split-conformal scale 4.963 gives test 68/95 0.786/0.907, NLL 4.32 vs 4.21;

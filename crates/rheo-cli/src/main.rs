@@ -58,6 +58,7 @@ fn evaluate(args: &[String]) -> Result<(), String> {
         [verb, rest @ ..] if verb == "relations" => evaluate_relations(rest),
         [verb, rest @ ..] if verb == "apertures" => evaluate_apertures(rest),
         [verb, rest @ ..] if verb == "regions" => evaluate_regions(rest),
+        [verb, rest @ ..] if verb == "support-null" => evaluate_support_null(rest),
         [verb, rest @ ..] if verb == "tracks" => evaluate_tracks(rest),
         [verb, rest @ ..] if verb == "active-views" => evaluate_active_views(rest),
         [verb, rest @ ..] if verb == "relation-control" => evaluate_relation_control(rest),
@@ -587,6 +588,126 @@ fn evaluate_tracks(args: &[String]) -> Result<(), String> {
             serde_json::to_vec_pretty(&report).map_err(|error| error.to_string())?,
         )
         .map_err(|error| format!("{}: {error}", out.display()))?;
+    }
+    Ok(())
+}
+
+fn evaluate_support_null(args: &[String]) -> Result<(), String> {
+    let mut evidence_path = None;
+    let mut planes_path = None;
+    let mut out = None;
+    let mut distance = 0.1f32;
+    let mut support = 0.1f32;
+    let mut margin = 6.0f32;
+    let mut shuffles = 5usize;
+    let mut index = 0;
+    while index < args.len() {
+        match (args[index].as_str(), args.get(index + 1).cloned()) {
+            ("--evidence", Some(value)) => evidence_path = Some(PathBuf::from(value)),
+            ("--primitives", Some(value)) => planes_path = Some(PathBuf::from(value)),
+            ("--out", Some(value)) => out = Some(PathBuf::from(value)),
+            ("--distance", Some(value)) => {
+                distance = value.parse().map_err(|_| "--distance must be a number")?
+            }
+            ("--support", Some(value)) => {
+                support = value.parse().map_err(|_| "--support must be a number")?
+            }
+            ("--margin", Some(value)) => {
+                margin = value.parse().map_err(|_| "--margin must be a number")?
+            }
+            ("--shuffles", Some(value)) => {
+                shuffles = value.parse().map_err(|_| "--shuffles must be an integer")?
+            }
+            (key, _) => return Err(format!("unknown support-null option {key}")),
+        }
+        index += 2;
+    }
+    let evidence_path = evidence_path.ok_or("evaluate support-null needs --evidence")?;
+    let planes_path = planes_path.ok_or("evaluate support-null needs --primitives")?;
+    let text = std::fs::read_to_string(&evidence_path)
+        .map_err(|error| format!("{}: {error}", evidence_path.display()))?;
+    let evidence = rheo_evidence::Evidence::from_json(&text)?;
+    let text = std::fs::read_to_string(&planes_path)
+        .map_err(|error| format!("{}: {error}", planes_path.display()))?;
+    let planes: Vec<rheo_evidence::Primitive> = serde_json::from_str(&text)
+        .map_err(|error| format!("{}: {error}", planes_path.display()))?;
+    let gravity = rheo_relations::observer_gravity(&evidence);
+    let aperture_options = rheo_relations::ApertureOptions {
+        distance_m: distance,
+        ..Default::default()
+    };
+    let region_options = rheo_relations::RegionOptions {
+        support_m: support,
+        observer_margin_m: margin,
+        ..Default::default()
+    };
+    let true_apertures = rheo_relations::apertures(&evidence, &planes, gravity, aperture_options);
+    let true_regions = rheo_relations::regions(&evidence, &planes, region_options);
+    let true_width: f32 = true_apertures
+        .iter()
+        .flat_map(|report| report.apertures.iter())
+        .map(|gap| gap[1] - gap[0])
+        .sum();
+    println!(
+        "true: {} bounded aperture(s), total width {:.2} m; regions contained {} connected {} unknown {} observers {:?}",
+        true_apertures
+            .iter()
+            .map(|report| report.apertures.len())
+            .sum::<usize>(),
+        true_width,
+        true_regions.contained,
+        true_regions.connected,
+        true_regions.unknown,
+        true_regions.observer_regions
+    );
+    let mut null_widths = Vec::new();
+    let mut null_regions = Vec::new();
+    for seed in 0..shuffles as u64 {
+        let null = rheo_relations::plane_support_null(&evidence, &planes, distance, seed);
+        let apertures = rheo_relations::apertures(&null, &planes, gravity, aperture_options);
+        let width: f32 = apertures
+            .iter()
+            .flat_map(|report| report.apertures.iter())
+            .map(|gap| gap[1] - gap[0])
+            .sum();
+        let regions = rheo_relations::regions(&null, &planes, region_options);
+        null_widths.push(width);
+        null_regions.push(serde_json::json!({
+            "contained": regions.contained,
+            "connected": regions.connected,
+            "unknown": regions.unknown,
+            "observer_regions": regions.observer_regions.len()
+        }));
+        println!(
+            "null {seed}: {:.2} m aperture; contained {} connected {} unknown {} observer regions {}",
+            width,
+            regions.contained,
+            regions.connected,
+            regions.unknown,
+            regions.observer_regions.len()
+        );
+    }
+    let report = serde_json::json!({
+        "true_aperture_width_m": true_width,
+        "true_apertures": true_apertures.iter().map(|report| report.apertures.clone()).collect::<Vec<_>>(),
+        "true_regions": {
+            "contained": true_regions.contained,
+            "connected": true_regions.connected,
+            "unknown": true_regions.unknown,
+            "observer_regions": true_regions.observer_regions.len()
+        },
+        "null_aperture_widths_m": null_widths,
+        "null_regions": null_regions
+    });
+    if let Some(out) = out {
+        std::fs::write(
+            &out,
+            serde_json::to_vec_pretty(&report).map_err(|error| error.to_string())?,
+        )
+        .map_err(|error| format!("{}: {error}", out.display()))?;
+    }
+    if true_regions.unknown || true_width <= 0.0 {
+        println!("UNKNOWN: no closed observer region or bounded aperture survives");
     }
     Ok(())
 }

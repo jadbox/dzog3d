@@ -531,8 +531,15 @@ infrastructure; it does not replace the inference.
     wall with a 2 m gap: detected `[-1.0, 1.0]`; filled-wall control: none.
     Real sparse vertical plane: support 234 in the observer band, occupied
     `[-1.00, 0.50]`, **0 bounded apertures**, boundary gaps to both extent
-    ends. Dense TSDF has no vertical plane at quorum. A portal cannot be
-    claimed from this evidence.
+    ends. Dense TSDF has no vertical plane at quorum.
+  - **Structure-preserving aperture/region null — `Unknown` stands.** The null
+    keeps each point's plane and resamples its tangential coordinates uniformly
+    over the measured extent, preserving wall points/density but filling gaps.
+    Sparse MDL: true bounded aperture **5.50 m**; null widths
+    **1.00–8.25 m** (null as large or larger), so the gap is not significant.
+    Dense: 0 true, 0 null. Regions: true and null are both open on all axes
+    with one observer region. No closed observer region or bounded portal
+    survives; S2 aperture/containment/connectivity remains **Unknown**.
   - **Cylinders/posts — implemented, unconfirmed:** vertical-axis circle
     RANSAC with radial-normal gating, compact-height constraint and coaxial
     suppression. Dense TSDF: **0** cylinders within 6 m (candidates span
