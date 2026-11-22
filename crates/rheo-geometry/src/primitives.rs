@@ -281,14 +281,13 @@ pub fn fit_planes(evidence: &Evidence, options: PlaneOptions) -> Vec<Primitive> 
             // noisy normal from seeding a plane that its own surface rejects.
             let reference = normals[a].or(normals[b]).or(normals[c]);
             if options.normal_cos > 0.0 {
-                let Some(reference) = reference else {
-                    continue;
-                };
-                let coherent = [a, b, c].iter().all(|&index| {
-                    normals[index].is_none_or(|normal| dot(normal, reference).abs() >= 0.8)
-                });
-                if !coherent {
-                    continue;
+                if let Some(reference) = reference {
+                    let coherent = [a, b, c].iter().all(|&index| {
+                        normals[index].is_none_or(|normal| dot(normal, reference).abs() >= 0.8)
+                    });
+                    if !coherent {
+                        continue;
+                    }
                 }
             }
             let normal = cross(sub(points[b], points[a]), sub(points[c], points[a]));

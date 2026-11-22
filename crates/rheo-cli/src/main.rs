@@ -101,12 +101,16 @@ fn evaluate_relation_control(args: &[String]) -> Result<(), String> {
     let mut residual_scale = 0.03f32;
     let mut shuffles = 5usize;
     let mut max_planes = 8usize;
+    let mut normal_cos = 0.0f32;
     let mut index = 0;
     while index < args.len() {
         match (args[index].as_str(), args.get(index + 1).cloned()) {
             ("--evidence", Some(value)) => path = Some(PathBuf::from(value)),
             ("--tolerance", Some(value)) => {
                 tolerance = value.parse().map_err(|_| "--tolerance must be a number")?
+            }
+            ("--normal-cos", Some(value)) => {
+                normal_cos = value.parse().map_err(|_| "--normal-cos must be a number")?
             }
             ("--residual-scale", Some(value)) => {
                 residual_scale = value
@@ -134,6 +138,7 @@ fn evaluate_relation_control(args: &[String]) -> Result<(), String> {
         rheo_geometry::primitives::PlaneOptions {
             max_planes,
             tolerance_m: tolerance,
+            normal_cos,
             ..Default::default()
         },
         rheo_relations::RelationOptions {
@@ -1113,6 +1118,6 @@ fn usage() {
          rheo evaluate cylinders --evidence <json> [--tolerance 0.05] [--min-support 48] \\\n       [--radius-min 0.05] [--radius-max 0.5] [--max-height 6] [--out <json>]\n  \
          rheo evaluate cylinder-control --evidence <json> [--shuffles 5]\n  \
          rheo evaluate relations --evidence <json> [--primitives <json>] [--residual-scale 0.03] [--out <json>]\n  \
-         rheo evaluate relation-control --evidence <json> [--tolerance 0.05] [--shuffles 5]"
+         rheo evaluate relation-control --evidence <json> [--tolerance 0.05] [--normal-cos 0] [--shuffles 5]"
     );
 }
