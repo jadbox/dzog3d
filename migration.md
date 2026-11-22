@@ -537,9 +537,9 @@ versions.
   two lines with a measured +4.49% armor p95 (`out/332`). A second brute
   family reuses the same 29-segment plan, now loaded from the bundle `style`
   section (`out/334`). Mission anchors are data, but off-axis rooms fail
-  without bot path planning (HP 0). A* navigation now exists and kills the
-  alcoved enemy, but the exit path stalls at a door corner; level variety is
-  still open.
+  without bot path planning (HP 0). A* navigation exists as a tested core, but
+  mission integration regressed the default mission and is reverted; level
+  variety is still open.
   Held-out replay SSIM 0.2163 / edge 0.135 / RGB MAE 65.95; albedo fitting
   0.165/0.191. Doom visual/relation F1 is data-limited and accepted by the user (2026-11-22);
   the source camera looks away from the plane family and no texture/sprite/

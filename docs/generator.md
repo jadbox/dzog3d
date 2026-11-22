@@ -353,8 +353,9 @@ the same 29-segment topology with heavier armor and shorter horns
 the bundle `style` section (`out/334_rheoplay_doom_brute_style.mp4`). Mission
 anchors are scene data; placing an enemy in the alcove failed (HP 0) because
 the bot has no path planning. `nav.rs` now provides an A* occupancy grid over
-panels with step height; core tests pass, and the alcove enemy is reached and
-killed, but the exit path stalls at a door corner. Level variety remains open.
+panels with step height; core tests pass. Mission integration regressed the
+default mission and stalled at a door corner, so it is reverted; level variety
+remains open until the follower passes the default mission first.
 Dense evidence is load-bearing: the
 bounded aperture is 0 on sparse and 2.00 m on dense. Held-out replay gives
 SSIM 0.2163 / edge 0.135 / RGB MAE 65.95 (albedo fit 0.165/0.191); the source

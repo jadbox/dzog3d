@@ -1270,11 +1270,12 @@ generator as a **probabilistic inverse projection**:
   Direct-seek failure is measured: an enemy inside a side alcove or a back
   room ends in HP 0 because the bot has no path planning around panels. Level
   variety is not claimed until a 2-D occupancy/visibility policy lands. That
-  policy now exists in `nav.rs`: a 0.25 m occupancy grid over the same panels,
-  step-height connectivity and A*, tested on doorway, solid-wall and step
-  cases. With it the mission bot reaches key/door and kills an alcoved enemy,
-  but the exit path still stalls at a door corner; mission completion and
-  level variety remain open.
+  policy core exists in `nav.rs`: a 0.25 m occupancy grid over the same
+  panels, step-height connectivity and A*, tested on doorway, solid-wall and
+  step cases. Integrating it into the mission and enemy regressed the default
+  mission (HP 0 at the exit) and the alcove run stalled at the door corner, so
+  the integration is reverted. Level variety remains open until a stuck
+  watchdog and wall-offset waypoints pass the default mission first.
   Held-out replay gives SSIM 0.2163 / edge
   0.135 / RGB MAE 65.95; albedo fitting gives 0.165/0.191. The source camera
   looks away from the observed plane family and no texture/relation ground

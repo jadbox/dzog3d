@@ -442,17 +442,16 @@ Doom-like**, not a pixel/sprite clone.
   failing clips are `out/testing/doom_mission` and `out/testing/doom_backroom`
   (luma 88.2 / 80.2). The main bundle and the shipped style clips are
   unchanged. Do not claim level variety until navigation exists.
-- **P4.9 Bot path planning — partial.** `nav.rs` now has a 0.25 m occupancy
-  grid over the same panels, step-height connectivity and A*. Unit tests pass:
-  a doorway routes through it, a solid wall has no path, a 0.30 m rise passes
-  and 0.50 m blocks. The mission bot follows paths for key/door/enemy/exit;
-  the enemy also paths. With the enemy in the blue alcove the bot now reaches
-  the key and door and kills the enemy (`nav_dbg7`: enemy 0, MISSION EXIT),
-  but the exit path stalls at the door corner: actor `[-2.80, 7.80]`, target
-  exit, forward 0 while turning, no progress. **Level variety is still
-  unproven.** The next fix is the path follower at door corners: waypoints
-  must be offset from wall margins and a stuck watchdog must replan or slide.
-  Full workspace **688 passed, 0 failed**.
+- **P4.9 Bot path planning — core only; integration reverted.** `nav.rs` has
+  a 0.25 m occupancy grid over the same panels, step-height connectivity and
+  A*. Unit tests pass: a doorway routes through it, a solid wall has no path,
+  a 0.30 m rise passes and 0.50 m blocks. Integrating it into the mission and
+  enemy regressed even the default mission (HP 0 at the exit), and the alcove
+  run stalled at the door corner after killing the enemy. The integration is
+  reverted; the default mission is green again (**22.25 m, HP 1/3, enemy 0/3,
+  MISSION DONE**). Level variety remains unproven. The next navigator needs a
+  stuck watchdog and wall-offset waypoints, gated first on the default mission
+  before any room route.
 - **P4.8 Layered generator law — standing.** A procedural geometry generator
   is a **plan** (relations/topology data) plus a **layer table** (detail data)
   projected to sections or records. The renderer never learns a kind. Apply

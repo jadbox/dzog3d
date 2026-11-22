@@ -12,6 +12,41 @@ use rheo_dzog_render::room::Panel;
 
 const CELL: f32 = 0.25;
 
+/// Push a waypoint out of the wall margin. A cell centre can sit exactly on
+/// a margin after quantisation; the follower then presses into the panel and
+/// stops. Two passes handle a corner.
+fn push_out(mut point: [f32; 3], panels: &[Panel], radius: f32) -> [f32; 3] {
+    for _ in 0..2 {
+        for panel in panels {
+            if panel.max[1] - panel.min[1] <= 0.12 {
+                continue;
+            }
+            let min_x = panel.min[0] - radius;
+            let max_x = panel.max[0] + radius;
+            let min_z = panel.min[2] - radius;
+            let max_z = panel.max[2] + radius;
+            if point[0] <= min_x || point[0] >= max_x || point[2] <= min_z || point[2] >= max_z {
+                continue;
+            }
+            let left = point[0] - min_x;
+            let right = max_x - point[0];
+            let back = point[2] - min_z;
+            let front = max_z - point[2];
+            let nearest = left.min(right).min(back).min(front);
+            if nearest == left {
+                point[0] = min_x - 0.01;
+            } else if nearest == right {
+                point[0] = max_x + 0.01;
+            } else if nearest == back {
+                point[2] = min_z - 0.01;
+            } else {
+                point[2] = max_z + 0.01;
+            }
+        }
+    }
+    point
+}
+
 /// Plan a path in the x/z plane. Returns floor points, or an empty path when
 /// no route exists. `radius` keeps the path off walls; `step_height` is the
 /// maximum rise between neighbours.
@@ -194,9 +229,13 @@ pub fn plan(
             [x_at(ix), floor[index], z_at(iz)]
         })
         .collect();
+    for point in &mut path {
+        *point = push_out(*point, panels, radius);
+    }
     if let Some(last) = path.last_mut() {
         last[0] = goal[0];
         last[2] = goal[2];
+        *last = push_out(*last, panels, radius);
     }
     path
 }
@@ -235,6 +274,17 @@ mod tests {
                 .any(|point| (point[0] - 2.1).abs() < 0.4 && (2.5..=3.5).contains(&point[2])),
             "{path:?}"
         );
+        for point in &path {
+            for panel in &panels {
+                assert!(
+                    !(point[0] > panel.min[0] - 0.28
+                        && point[0] < panel.max[0] + 0.28
+                        && point[2] > panel.min[2] - 0.28
+                        && point[2] < panel.max[2] + 0.28),
+                    "waypoint {point:?} inside wall margin"
+                );
+            }
+        }
     }
 
     #[test]
