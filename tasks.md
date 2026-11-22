@@ -424,6 +424,12 @@ or priors are wrong; stop and fix them.
   48-frame path; the selector is validated at 4/3/2 views. The captured
   5-view gate stays open until a pool with more disjoint support, or a budget
   tied to scene complexity, is pre-registered.
+- **Larger multi-room loop — no headroom.** Q2 RTX 12–32 s
+  (50/80 registered, 50/50 dense, TSDF 384³ at 0.530 m, visible fraction
+  0.316): 5-view active **0.674** vs uniform **0.664**, gain **0.009**; 4 views
+  0.019, 3 views 0.028, 2 views 0.034, all FAIL. More rooms did not restore
+  5-view headroom; the uniform sample is already diverse. The 3–13 s 4-view
+  pass (0.224) is a tight-budget regime, not a 5-view resolution.
 - Laplace/MCMC/nested sampling; posterior predictive NLL and coverage.
 - Active keyframe selection by expected information gain.
 - P1: held-out cameras, relation-mask/edge agreement, free-roam path with no

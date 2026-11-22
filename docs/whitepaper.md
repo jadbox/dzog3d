@@ -1079,7 +1079,10 @@ generator as a **probabilistic inverse projection**:
   the per-camera visible fraction to 0.234 (tail) and 0.142 (original), and
   the captured gains become 0.015 and 0.029. On a multi-room Q2 capture the
   5-view budget saturates at 0.894 vs 0.856 (gain 0.038), while 4/3/2 views
-  pass at 0.224 / 0.161 / 0.426. The captured 5-view gate stays open. All of
+  pass at 0.224 / 0.161 / 0.426. A larger 12–32 s cave→outdoor→hall path
+  (50/80 registered, 50/50 dense, 384³ at 0.530 m) gives only 0.009 at five
+  views and 0.019/0.028/0.034 at four/three/two, so more rooms do not restore
+  headroom. The captured 5-view gate stays open. All of
   these projections are the one `CameraPose::project` observer relation, and
   the TSDF is an occlusion field on the same support. A real-geometry orbit
   pool with a 12 m range limit passes
