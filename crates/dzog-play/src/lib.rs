@@ -1,5 +1,6 @@
 //! Playable dzog tech demos: the archery range and the field Breakout player.
 
+pub mod body;
 pub mod demo3d;
 pub mod learn;
 pub mod overlay;

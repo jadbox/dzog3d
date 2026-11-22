@@ -38,7 +38,7 @@ S5  point 5/8/12                             PASS (7.98% / 2.54%);
 M4  player shell and feature set              complete
 M5  failed-stack retirement                   complete; umbrella archived
 P4  Doom second family                        complete; data limits accepted
-    P4.0/P4.1/P4.4/P4.6/P4.6b/P4.6c/P4.6d/P4.6e/P4.6f/P4.6g/P4.6h/P4.6i/P4.6j/P4.6k/P4.6l/P4.6m/P4.6n/P4.6o PASS; P4.6p free-roam variant; P4.2 aperture PASS,
+    P4.0/P4.1/P4.4/P4.6/P4.6b/P4.6c/P4.6d/P4.6e/P4.6f/P4.6g/P4.6h/P4.6i/P4.6j/P4.6k/P4.6l/P4.6m/P4.6n/P4.6o PASS; P4.6p free-roam variant; P4.6q PASS; P4.2 aperture PASS,
     containment/S3 data-limited; P4.3 mover PASS,
     agency data-limited; P4.5 dense ablation PASS,
     relation F1 data-limited; P4.7 visual F1 data-limited
@@ -402,13 +402,35 @@ Doom-like**, not a pixel/sprite clone.
   restored to 83 panels / 6 lights so the mission clip keeps its measured luma
   (53.38–128.23, mean 84.94); the side-variant clip is brighter
   (63.8–144.86, mean 97.39) and is not shipped as the main style evidence.
-- **P4.8 Layered actor body plan — planned.** Decision recorded in
-  `docs/brainstorming/2026-11-22-layered-actor-generator.md`: one `BodyPlan`
-  (segments/joints/markers, closed operator set) plus data `StyleLayer`
-  projections; no part registry. Falsifier: match the current 23-capsule
-  creature silhouette at 2/5/10 m with no more capsules and ≤ +5% p95, and
-  emit one pickup and one anchored torch from the same projector with no
-  renderer branch. Next step is extraction, not more layers.
+- **P4.6q Layered body plan — done.** `crates/dzog-play/src/body.rs` holds a
+  25-segment `BodyPlan` in four data layers: Mass (3), Articulation (8),
+  Surface (12), Marker (2). One `project_plan` applies phase, attack, death,
+  pain, crest colours and angular LOD (0.0016 rad), then emits capsules. At
+  10 m the six claws fall below one pixel (19 sections) while silhouette IoU
+  stays >0.90 at 2/5/10 m. `pickup_plan` and `torch_plan` use the same
+  projector; no renderer branch sees a type. Clip
+  `out/331_rheoplay_doom_plan.mp4` is visually identical to the lean clip
+  (mean RGB difference 0.06), luma 53.37–128.21, mean 84.84. Full workspace
+  **681 passed, 0 failed**. Gate: plan layers, LOD IoU, two non-creature uses.
+- **P4.8 Layered generator law — standing.** A procedural geometry generator
+  is a **plan** (relations/topology data) plus a **layer table** (detail data)
+  projected to sections or records. The renderer never learns a kind. Apply
+  where a generator has repeated parts or several detail scales: actors,
+  items, anchored assets (done); weapon viewmodels, wall bays/trim, foliage
+  (candidates). Do not apply it to a single primitive where one record is
+  enough (a light, one panel, one sphere) — layers without a plan are
+  ceremony. Gate for every new generator:
+  1. plan/layers deserialize from data; default plan is deterministic;
+  2. one projector emits at least two uses (e.g. creature + pickup + torch);
+  3. full vs LOD silhouette/coverage IoU ≥0.90 at 2/5/10 m, with fewer or
+     equal sections at distance;
+  4. no new renderer branch and no `Creature`/`Item`/`Actor` name in the
+     render path;
+  5. section count ≤ the hand-built baseline; p95 measured separately if the
+     count rises.
+  Failure mode: a layer table with no plan becomes a part registry; a plan
+  with no angular gate becomes section bloat.
+
 - **P4.7 Visual/relation acceptance — data-limited.** A held-out SfM camera
   (`00059`) replayed against the wall-aligned completion gives **SSIM 0.2163,
   edge IoU 0.135, RGB MAE 65.95** on 480×202, versus 0.203/0.146/63.6 for the

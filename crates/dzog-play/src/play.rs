@@ -12,6 +12,7 @@ use rheo_dzog_render::room::{
 };
 use rheo_relations::{PlaneClass, RelationGraph};
 
+use crate::body::{CreatureSpec, enemy_body};
 use crate::learn;
 use crate::overlay::Overlay;
 use serde::Deserialize;
@@ -1460,170 +1461,6 @@ pub fn projectile_light(bolt: &Projectile) -> RoomLight {
     }
 }
 
-/// Procedural monster body: torso, head, horns, eyes, arms and legs on the
-/// one support. Silhouette and colour are a creature family, not a sprite.
-pub fn enemy_body(
-    position: [f32; 3],
-    yaw: f32,
-    phase: f32,
-    attack: f32,
-    death: f32,
-    pain: f32,
-    creature: &CreatureSpec,
-) -> Vec<Capsule> {
-    let forward = [yaw.sin(), 0.0, yaw.cos()];
-    let right = [forward[2], 0.0, -forward[0]];
-    let scale = creature.scale.clamp(0.25, 4.0);
-    let fall = death.clamp(0.0, 1.0);
-    let angle = 1.45 * fall;
-    let (fall_sin, fall_cos) = angle.sin_cos();
-    let at = |sx: f32, sy: f32, sz: f32| {
-        let x = sx * scale;
-        let y = sy * scale * fall_cos;
-        let z = sz * scale - sy * scale * fall_sin - 0.10 * fall;
-        [
-            position[0] + right[0] * x + forward[0] * z,
-            position[1] + y,
-            position[2] + right[2] * x + forward[2] * z,
-        ]
-    };
-    let dim = 1.0 - 0.35 * fall;
-    let flash = pain.clamp(0.0, 1.0) * (1.0 - fall);
-    let body_flash = flash * 0.55;
-    let mix = |c: [f32; 3], hot: [f32; 3]| {
-        [
-            c[0] * dim * (1.0 - body_flash) + hot[0] * body_flash,
-            c[1] * dim * (1.0 - body_flash) + hot[1] * body_flash,
-            c[2] * dim * (1.0 - body_flash) + hot[2] * body_flash,
-        ]
-    };
-    let skin = mix(creature.skin, [1.0, 0.22, 0.10]);
-    let dark = mix(creature.dark, [0.55, 0.12, 0.06]);
-    let bone = mix(creature.bone, [1.0, 0.55, 0.30]);
-    let swing = phase.sin() * 0.12;
-    let arm_lift = attack * 0.20 * (1.0 - fall);
-    let mut body = vec![
-        // lean torso, neck and head
-        Capsule::new(at(0.0, 0.55, 0.0), at(0.0, 1.10, 0.0), 0.20, skin, 0.0),
-        Capsule::new(at(0.0, 1.08, 0.0), at(0.0, 1.18, 0.0), 0.08, skin, 0.0),
-        Capsule::new(at(0.0, 1.18, 0.0), at(0.0, 1.34, 0.0), 0.14, skin, 0.0),
-        // horns
-        Capsule::new(
-            at(-0.08, 1.30, 0.0),
-            at(-0.16, 1.45, 0.02),
-            0.028,
-            bone,
-            0.0,
-        ),
-        Capsule::new(at(0.08, 1.30, 0.0), at(0.16, 1.45, 0.02), 0.028, bone, 0.0),
-        // thighs and shins
-        Capsule::new(
-            at(-0.12, 0.55, 0.0),
-            at(-0.15, 0.30, 0.04),
-            0.060,
-            dark,
-            0.0,
-        ),
-        Capsule::new(
-            at(-0.15, 0.30, 0.04),
-            at(-0.15 + swing, 0.05, 0.10),
-            0.050,
-            dark,
-            0.0,
-        ),
-        Capsule::new(at(0.12, 0.55, 0.0), at(0.15, 0.30, 0.04), 0.060, dark, 0.0),
-        Capsule::new(
-            at(0.15, 0.30, 0.04),
-            at(0.15 - swing, 0.05, 0.10),
-            0.050,
-            dark,
-            0.0,
-        ),
-        // upper arms and forearms
-        Capsule::new(
-            at(-0.22, 1.02, 0.0),
-            at(-0.32, 0.88, 0.05),
-            0.050,
-            skin,
-            0.0,
-        ),
-        Capsule::new(
-            at(-0.32, 0.88, 0.05),
-            at(-0.38, 0.72 + arm_lift, 0.12 + swing),
-            0.044,
-            skin,
-            0.0,
-        ),
-        Capsule::new(at(0.22, 1.02, 0.0), at(0.32, 0.88, 0.05), 0.050, skin, 0.0),
-        Capsule::new(
-            at(0.32, 0.88, 0.05),
-            at(0.38, 0.72 + arm_lift, 0.12 - swing),
-            0.044,
-            skin,
-            0.0,
-        ),
-        // jaw and brow
-        Capsule::new(at(0.0, 1.14, 0.10), at(0.0, 1.08, 0.18), 0.060, dark, 0.0),
-        Capsule::new(
-            at(-0.10, 1.33, 0.10),
-            at(0.10, 1.33, 0.10),
-            0.040,
-            dark,
-            0.0,
-        ),
-        // shoulder spikes
-        Capsule::new(
-            at(-0.24, 1.06, 0.0),
-            at(-0.40, 1.22, -0.02),
-            0.032,
-            bone,
-            0.0,
-        ),
-        Capsule::new(at(0.24, 1.06, 0.0), at(0.40, 1.22, -0.02), 0.032, bone, 0.0),
-        // claws: three points per hand
-        Capsule::new(
-            at(-0.38, 0.72, 0.12),
-            at(-0.42, 0.64, 0.21),
-            0.014,
-            bone,
-            0.0,
-        ),
-        Capsule::new(
-            at(-0.38, 0.72, 0.12),
-            at(-0.34, 0.64, 0.24),
-            0.014,
-            bone,
-            0.0,
-        ),
-        Capsule::new(
-            at(-0.38, 0.72, 0.12),
-            at(-0.46, 0.66, 0.17),
-            0.014,
-            bone,
-            0.0,
-        ),
-        Capsule::new(at(0.38, 0.72, 0.12), at(0.42, 0.64, 0.21), 0.014, bone, 0.0),
-        Capsule::new(at(0.38, 0.72, 0.12), at(0.34, 0.64, 0.24), 0.014, bone, 0.0),
-        Capsule::new(at(0.38, 0.72, 0.12), at(0.46, 0.66, 0.17), 0.014, bone, 0.0),
-    ];
-    // eyes: two small emissive points on the front of the head
-    body.push(Capsule::new(
-        at(-0.055, 1.27, 0.12),
-        at(-0.055, 1.29, 0.14),
-        0.018,
-        creature.eye,
-        creature.eye_emission * (1.0 - fall) + 2.0 * flash,
-    ));
-    body.push(Capsule::new(
-        at(0.055, 1.27, 0.12),
-        at(0.055, 1.29, 0.14),
-        0.018,
-        creature.eye,
-        creature.eye_emission * (1.0 - fall) + 2.0 * flash,
-    ));
-    body
-}
-
 /// One weapon family record: viewmodel proportions, fire cadence and shot
 /// relation. The renderer and combat read data, never a per-weapon branch.
 #[derive(Clone, Debug, PartialEq, serde::Deserialize)]
@@ -1672,32 +1509,6 @@ pub fn default_weapons() -> Vec<WeaponSpec> {
             spread: 0.060,
         },
     ]
-}
-
-/// One creature family record: colour and proportion data, not an engine
-/// type. A bundle `style` section may replace it.
-#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
-#[serde(default)]
-pub struct CreatureSpec {
-    pub skin: [f32; 3],
-    pub dark: [f32; 3],
-    pub bone: [f32; 3],
-    pub eye: [f32; 3],
-    pub eye_emission: f32,
-    pub scale: f32,
-}
-
-impl Default for CreatureSpec {
-    fn default() -> Self {
-        Self {
-            skin: [0.58, 0.30, 0.16],
-            dark: [0.30, 0.15, 0.09],
-            bone: [0.82, 0.76, 0.60],
-            eye: [1.0, 0.12, 0.06],
-            eye_emission: 3.0,
-            scale: 1.0,
-        }
-    }
 }
 
 /// Weapon relation: a short hand-to-tip capsule that extends during an attack,
@@ -1826,7 +1637,7 @@ impl Combat {
         combat
     }
 
-    pub fn enemy_capsules(&self) -> Vec<Capsule> {
+    pub fn enemy_capsules(&self, viewer: [f32; 3]) -> Vec<Capsule> {
         let phase =
             (self.enemy_distance / 1.4 * std::f32::consts::TAU).rem_euclid(std::f32::consts::TAU);
         let death = if self.enemy_health > 0 {
@@ -1834,7 +1645,11 @@ impl Combat {
         } else {
             1.0 - self.enemy_death
         };
-        enemy_body(
+        let dx = viewer[0] - self.enemy_position[0];
+        let dz = viewer[2] - self.enemy_position[2];
+        let distance = (dx * dx + dz * dz).sqrt();
+        crate::body::project_plan(
+            &self.creature.plan,
             self.enemy_position,
             self.enemy_yaw,
             phase,
@@ -1842,6 +1657,7 @@ impl Combat {
             death,
             self.enemy_pain,
             &self.creature,
+            distance,
         )
     }
 
@@ -2318,7 +2134,7 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
                 );
             }
             if let Some(combat) = combat.as_ref() {
-                dynamic.extend(combat.enemy_capsules());
+                dynamic.extend(combat.enemy_capsules(actor.position));
                 dynamic.extend(combat.projectile_capsules());
                 if options.first_person {
                     dynamic.extend(combat.viewmodel_capsules(actor));

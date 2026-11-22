@@ -342,7 +342,10 @@ corridor renders a green 0.8-scale creature with LANCE/HAMMER weapons
 (`out/328_rheoplay_doom_altstyle.mp4`), and the default final clip is
 `out/329_rheoplay_doom_final.mp4`. The HUD keeps seven status lines. The creature body is leaner: 0.20 torso,
 0.14 head, 0.018 eyes, split thigh/shin and upper-arm/forearm joints
-(`out/330_rheoplay_doom_lean.mp4`).
+(`out/330_rheoplay_doom_lean.mp4`). Actor geometry is a data `BodyPlan` in
+`body.rs`: 25 segments across Mass, Articulation, Surface and Marker layers,
+projected by one function with angular LOD. `pickup_plan` and `torch_plan` use
+the same projector (`out/331_rheoplay_doom_plan.mp4`).
 Dense evidence is load-bearing: the
 bounded aperture is 0 on sparse and 2.00 m on dense. Held-out replay gives
 SSIM 0.2163 / edge 0.135 / RGB MAE 65.95 (albedo fit 0.165/0.191); the source

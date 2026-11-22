@@ -1253,6 +1253,11 @@ generator as a **probabilistic inverse projection**:
   (`out/328_rheoplay_doom_altstyle.mp4`); no engine branch names a game.
   The default body is leaner: 0.20 torso, 0.14 head, 0.018 eyes, split
   thigh/shin and upper-arm/forearm joints (`out/330_rheoplay_doom_lean.mp4`).
+  Actor geometry is a `BodyPlan`: 25 data segments in Mass, Articulation,
+  Surface and Marker layers, projected to capsules by one function with
+  angular LOD (0.0016 rad). A pickup and an anchored torch are plans through
+  the same projector; the renderer sees sections, never a kind
+  (`out/331_rheoplay_doom_plan.mp4`).
   Held-out replay gives SSIM 0.2163 / edge
   0.135 / RGB MAE 65.95; albedo fitting gives 0.165/0.191. The source camera
   looks away from the observed plane family and no texture/relation ground
