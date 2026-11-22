@@ -145,6 +145,10 @@ and legacy containers; metrics tests pass; no migrated crate imports
   and how ambiguity is marked `Unknown`.
 - One-command harness: predictive NLL, geometry error, relation F1, calibration,
   runtime, deterministic seeds, and median/IQR over at least five seeds.
+- **P0 negative control — done:** `rheo-bench` compares true vs shuffled
+  observations. Film-run holdout: mean **0.605 px** vs shuffled **35.632 px**,
+  p90 **1.335** vs **79.847**; median is not a valid control (0.432 vs 0.537).
+  20 synthetic scenes, annotations and calibration rows still pending.
 - Baseline: the frozen ECRS pilot, fixed-family least squares, and the
   flat-plane 2D baseline.
 - Provenance audit: observed pixels/points never become inferred surfaces;
@@ -342,6 +346,9 @@ infrastructure; it does not replace the inference.
 - **M2a** — `rheo-evidence` typed record (4 tests): poses/covariance, points,
   primitives, appearance, motion; Observed/Inferred/Hypothesized/Unknown;
   both fit and holdout required.
+- **S0a** — `rheo-bench` P0 harness and shuffled-association control (2 tests);
+  film-run holdout mean 0.605 px vs shuffled 35.632 px. Full S0 scenes and
+  annotations remain.
 - **M2b (partial)** — `rheo-ingest` COLMAP reader + evidence conversion
   (6 tests; 64 cameras, 19,854 points, 111,415 observations; chronological
   fit/holdout), sparse SfM orchestration, `rheo ingest {evidence,sfm}`,

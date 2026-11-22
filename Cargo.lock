@@ -5595,6 +5595,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "rheo-bench"
+version = "0.2.0"
+dependencies = [
+ "rheo-evidence",
+ "rheo-metrics",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "rheo-bundle"
 version = "0.2.0"
 dependencies = [

@@ -1,0 +1,18 @@
+[package]
+name = "rheo-bench"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "P0-P4 benchmark harness and negative controls for ECRS"
+
+[[bin]]
+name = "rheo-bench"
+path = "src/main.rs"
+
+[dependencies]
+rheo-evidence = { path = "../rheo-evidence" }
+rheo-metrics = { path = "../rheo-metrics" }
+serde.workspace = true
+serde_json.workspace = true
