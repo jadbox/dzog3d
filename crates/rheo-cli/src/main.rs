@@ -48,6 +48,8 @@ fn evaluate(args: &[String]) -> Result<(), String> {
         [verb, rest @ ..] if verb == "ba-covariance" => evaluate_ba_covariance(rest),
         [verb, rest @ ..] if verb == "primitives" => evaluate_primitives(rest),
         [verb, rest @ ..] if verb == "stable-primitives" => evaluate_stable_primitives(rest),
+        [verb, rest @ ..] if verb == "cylinders" => evaluate_cylinders(rest),
+        [verb, rest @ ..] if verb == "cylinder-control" => evaluate_cylinder_control(rest),
         [verb, rest @ ..] if verb == "relations" => evaluate_relations(rest),
         [verb, rest @ ..] if verb == "relation-control" => evaluate_relation_control(rest),
         _ => {
@@ -239,6 +241,186 @@ fn evaluate_relations(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn evaluate_cylinder_control(args: &[String]) -> Result<(), String> {
+    let mut path = None;
+    let mut tolerance = 0.06f32;
+    let mut min_support = 64usize;
+    let mut shuffles = 5usize;
+    let mut radius_min = 0.05f32;
+    let mut radius_max = 0.4f32;
+    let mut index = 0;
+    while index < args.len() {
+        match (args[index].as_str(), args.get(index + 1).cloned()) {
+            ("--evidence", Some(value)) => path = Some(PathBuf::from(value)),
+            ("--tolerance", Some(value)) => {
+                tolerance = value.parse().map_err(|_| "--tolerance must be a number")?
+            }
+            ("--min-support", Some(value)) => {
+                min_support = value
+                    .parse()
+                    .map_err(|_| "--min-support must be an integer")?
+            }
+            ("--shuffles", Some(value)) => {
+                shuffles = value.parse().map_err(|_| "--shuffles must be an integer")?
+            }
+            ("--radius-min", Some(value)) => {
+                radius_min = value.parse().map_err(|_| "--radius-min must be a number")?
+            }
+            ("--radius-max", Some(value)) => {
+                radius_max = value.parse().map_err(|_| "--radius-max must be a number")?
+            }
+            (key, _) => return Err(format!("unknown cylinder-control option {key}")),
+        }
+        index += 2;
+    }
+    let path = path.ok_or("evaluate cylinder-control needs --evidence")?;
+    let text =
+        std::fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let evidence = rheo_evidence::Evidence::from_json(&text)?;
+    let gravity = rheo_relations::observer_gravity(&evidence);
+    let options = rheo_geometry::primitives::CylinderOptions {
+        radial_tolerance_m: tolerance,
+        min_support,
+        radius_range: [radius_min, radius_max],
+        ..Default::default()
+    };
+    let true_fit = rheo_geometry::primitives::fit_vertical_cylinders(&evidence, gravity, options);
+    let true_support: usize = true_fit
+        .iter()
+        .map(|cylinder| match cylinder {
+            rheo_evidence::Primitive::Cylinder { support, .. } => *support,
+            _ => 0,
+        })
+        .sum();
+    let mut shuffled_supports = Vec::new();
+    for seed in 0..shuffles as u64 {
+        let mut shuffled = evidence.clone();
+        let normals: Vec<Option<[f32; 3]>> =
+            shuffled.points.iter().map(|point| point.normal).collect();
+        let mut state = 0x9e37_79b9_u64 ^ seed;
+        for point in &mut shuffled.points {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let index = (state >> 33) as usize % normals.len();
+            point.normal = normals[index];
+        }
+        let fit = rheo_geometry::primitives::fit_vertical_cylinders(&shuffled, gravity, options);
+        shuffled_supports.push(
+            fit.iter()
+                .map(|cylinder| match cylinder {
+                    rheo_evidence::Primitive::Cylinder { support, .. } => *support,
+                    _ => 0,
+                })
+                .sum::<usize>(),
+        );
+    }
+    println!(
+        "true total cylinder support {}; normal-shuffled {:?}",
+        true_support, shuffled_supports
+    );
+    Ok(())
+}
+
+fn evaluate_cylinders(args: &[String]) -> Result<(), String> {
+    let mut path = None;
+    let mut out = None;
+    let mut tolerance = 0.05f32;
+    let mut min_support = 48usize;
+    let mut max_cylinders = 8usize;
+    let mut iterations = 1200usize;
+    let mut normal_cos = 0.5f32;
+    let mut radius_min = 0.05f32;
+    let mut radius_max = 0.5f32;
+    let mut max_height = 6.0f32;
+    let mut index = 0;
+    while index < args.len() {
+        match (args[index].as_str(), args.get(index + 1).cloned()) {
+            ("--evidence", Some(value)) => path = Some(PathBuf::from(value)),
+            ("--out", Some(value)) => out = Some(PathBuf::from(value)),
+            ("--tolerance", Some(value)) => {
+                tolerance = value.parse().map_err(|_| "--tolerance must be a number")?
+            }
+            ("--radius-min", Some(value)) => {
+                radius_min = value.parse().map_err(|_| "--radius-min must be a number")?
+            }
+            ("--radius-max", Some(value)) => {
+                radius_max = value.parse().map_err(|_| "--radius-max must be a number")?
+            }
+            ("--min-support", Some(value)) => {
+                min_support = value
+                    .parse()
+                    .map_err(|_| "--min-support must be an integer")?
+            }
+            ("--max-cylinders", Some(value)) => {
+                max_cylinders = value
+                    .parse()
+                    .map_err(|_| "--max-cylinders must be an integer")?
+            }
+            ("--iterations", Some(value)) => {
+                iterations = value
+                    .parse()
+                    .map_err(|_| "--iterations must be an integer")?
+            }
+            ("--normal-cos", Some(value)) => {
+                normal_cos = value.parse().map_err(|_| "--normal-cos must be a number")?
+            }
+            ("--max-height", Some(value)) => {
+                max_height = value.parse().map_err(|_| "--max-height must be a number")?
+            }
+            (key, _) => return Err(format!("unknown cylinders option {key}")),
+        }
+        index += 2;
+    }
+    let path = path.ok_or("evaluate cylinders needs --evidence")?;
+    let text =
+        std::fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let evidence = rheo_evidence::Evidence::from_json(&text)?;
+    let gravity = rheo_relations::observer_gravity(&evidence);
+    let cylinders = rheo_geometry::primitives::fit_vertical_cylinders(
+        &evidence,
+        gravity,
+        rheo_geometry::primitives::CylinderOptions {
+            max_cylinders,
+            radial_tolerance_m: tolerance,
+            min_support,
+            iterations,
+            normal_cos,
+            radius_range: [radius_min, radius_max],
+            max_height_m: max_height,
+            ..Default::default()
+        },
+    );
+    println!(
+        "gravity [{:.3}, {:.3}, {:.3}], {} cylinder(s)",
+        gravity[0],
+        gravity[1],
+        gravity[2],
+        cylinders.len()
+    );
+    for cylinder in &cylinders {
+        if let rheo_evidence::Primitive::Cylinder {
+            axis_point,
+            radius,
+            support,
+            residual,
+            ..
+        } = cylinder
+        {
+            println!(
+                "cylinder axis [{:.3}, {:.3}, {:.3}], radius {:.3} m, support {support}, residual {residual:.4}",
+                axis_point[0], axis_point[1], axis_point[2], radius
+            );
+        }
+    }
+    if let Some(out) = out {
+        std::fs::write(
+            &out,
+            serde_json::to_vec_pretty(&cylinders).map_err(|error| error.to_string())?,
+        )
+        .map_err(|error| format!("{}: {error}", out.display()))?;
+    }
+    Ok(())
+}
+
 fn evaluate_stable_primitives(args: &[String]) -> Result<(), String> {
     let mut path = None;
     let mut out = None;
@@ -329,6 +511,8 @@ fn evaluate_primitives(args: &[String]) -> Result<(), String> {
     let mut out = None;
     let mut max_planes = 8usize;
     let mut tolerance = 0.05f32;
+    let mut seed = 0x9e37_79b9u64;
+    let mut normal_cos = 0.0f32;
     let mut index = 0;
     while index < args.len() {
         match (args[index].as_str(), args.get(index + 1).cloned()) {
@@ -341,6 +525,12 @@ fn evaluate_primitives(args: &[String]) -> Result<(), String> {
             }
             ("--tolerance", Some(value)) => {
                 tolerance = value.parse().map_err(|_| "--tolerance must be a number")?
+            }
+            ("--seed", Some(value)) => {
+                seed = value.parse().map_err(|_| "--seed must be an integer")?
+            }
+            ("--normal-cos", Some(value)) => {
+                normal_cos = value.parse().map_err(|_| "--normal-cos must be a number")?
             }
             (key, _) => return Err(format!("unknown primitives option {key}")),
         }
@@ -355,6 +545,8 @@ fn evaluate_primitives(args: &[String]) -> Result<(), String> {
         rheo_geometry::primitives::PlaneOptions {
             max_planes,
             tolerance_m: tolerance,
+            seed,
+            normal_cos,
             ..Default::default()
         },
     );
@@ -916,8 +1108,10 @@ fn usage() {
          rheo evaluate reprojection --evidence <json> [--split fit|holdout]\n  \
          rheo evaluate covariance --evidence <json> [--camera <name> | --split fit|holdout]\n  \
          rheo evaluate ba-covariance --evidence <json>\n  \
-         rheo evaluate primitives --evidence <json> [--tolerance 0.05] [--out <json>]\n  \
+         rheo evaluate primitives --evidence <json> [--tolerance 0.05] [--normal-cos 0] [--out <json>]\n  \
          rheo evaluate stable-primitives --evidence <json> [--seeds 5] [--quorum 3] [--out <json>]\n  \
+         rheo evaluate cylinders --evidence <json> [--tolerance 0.05] [--min-support 48] \\\n       [--radius-min 0.05] [--radius-max 0.5] [--max-height 6] [--out <json>]\n  \
+         rheo evaluate cylinder-control --evidence <json> [--shuffles 5]\n  \
          rheo evaluate relations --evidence <json> [--primitives <json>] [--residual-scale 0.03] [--out <json>]\n  \
          rheo evaluate relation-control --evidence <json> [--tolerance 0.05] [--shuffles 5]"
     );

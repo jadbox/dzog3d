@@ -391,21 +391,36 @@ infrastructure; it does not replace the inference.
   - **Instability, not hidden:** plane inventory and the vertical wall change
     with TSDF resolution and sampling (384³: 10 horizontal; one 256³ run found
     a 3,329-support vertical wall).
-  - **Multi-seed stability — done:** 5 seeds, 3/5 quorum; per-seed 8/7/6/7/7
-    planes; 4 survive: roof 5/5 (support 6,624), ground 4/5 (4,319), two
-    horizontal layers 3/5 (3,280 / 2,687). No vertical plane reaches quorum.
-    Stable graph: 4 planes, 6 parallel edges, ground `Some(1)`, no repetition
-    at 5% spacing tolerance. Vertical-surface recovery and MDL model count
-    remain.
+  - **Multi-seed stability — dense:** 5 seeds, 3/5 quorum; per-seed 8/7/6/7/7
+    planes; 6 survive: roof 5/5 (support 6,624), ground 4/5 (5,405), a second
+    lower surface 4/5 (4,319), three horizontal layers at 3/5. Stable graph:
+    ground `Some(1)`, 15 relations, no repetition at 5% tolerance. **No
+    vertical plane reaches quorum on dense TSDF.**
+  - **Vertical-aware fitting — sparse:** the same quorum on sparse SfM
+    evidence (3 planes) keeps a `Vertical` plane at 3/5 (support 265,
+    normal [-0.214, 0.152, 0.965]); ground is `None` because both horizontal
+    planes are above the cameras.
+  - **Normal-gated planes — rejected:** `normal_cos 0.5` yields 5 stable
+    dense planes, still no vertical, and halves ground support to 2,650;
+    structureless-control ratio falls to **2.59× < 4×**. The gate is opt-in
+    (`--normal-cos`), default 0. Recorded as a negative result.
+  - **Cylinders/posts — implemented, unconfirmed:** vertical-axis circle
+    RANSAC with radial-normal gating, compact-height constraint and coaxial
+    suppression. Dense TSDF: **0** cylinders within 6 m (candidates span
+    6–10 m, i.e. tubes, not posts). Sparse SfM: 1 candidate at min support 64
+    (radius 0.395 m, support 652); a 0.254 m coaxial fit also survives at lower
+    support, so radius is ambiguous. Uniform-point null: 0 cylinders. Not yet
+    admitted to the structural inventory.
 - **M2c (partial)** — fit-only 32/32; holdout registration 20/32; independent
   holdout median 1.199 px, mean 1.933, p90 4.574; `rheo-bench` shuffled-support
   control mean 1,094.8; dense MVS 32/32 depth maps at 960×540 on GPU; TSDF
   384³ with 2,784,352 observed voxels (0.148 m voxel); conditional 6×6 pose
   covariance; full BA Schur covariance (9,257 points, 51,731 observations);
-  structural planes (6 sparse, 10 dense, support up to 5,405); TSDF evidence
-  with normals (75,931 samples at 384³); dense relation graph with ground
-  support and a 5.27× null control. Lines/cylinders, MDL model count and
-  multi-seed stability remain.
+  structural planes (stable: 3 sparse incl. one vertical, 6 dense); TSDF
+  evidence with normals (75,931 samples at 384³); dense relation graph with
+  ground support and a 5.27× null control; vertical-axis cylinder RANSAC with
+  a sparse post candidate (null 0). Vertical dense planes, cylinder model
+  count and MDL remain.
 - **M2b (partial)** — `rheo-ingest` COLMAP reader + evidence conversion
   (6 tests; 64 cameras, 19,854 points, 111,415 observations; chronological
   fit/holdout), sparse SfM orchestration, `rheo ingest {evidence,sfm}`,

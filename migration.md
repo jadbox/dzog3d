@@ -465,9 +465,14 @@ versions.
 - Structural planes — done (6 sparse, 10 dense, support up to 5,405).
 - TSDF evidence/normals — done (75,931 samples at 384³, gradient normals).
 - Dense relation graph — ground `Some(0)` with 5.27× null control.
-- Multi-seed stability — 4 planes survive 3/5 quorum (roof 5/5, ground 4/5);
-  no vertical plane reaches quorum.
-- Lines/cylinders, vertical-surface recovery and MDL model count — next.
+- Multi-seed stability — dense: 6 planes survive 3/5 quorum (roof 5/5,
+  ground 4/5); no vertical plane reaches quorum. Sparse: 3 planes incl. one
+  vertical at 3/5.
+- Normal-gated plane fit — rejected: halves ground support, null ratio 2.59×;
+  opt-in only.
+- Vertical-axis cylinders — dense: 0 compact posts; sparse: 1 candidate
+  (r 0.395 m, support 652), radius ambiguous, uniform null 0. Unconfirmed.
+- MDL model count, dense vertical recovery and post validation — next.
 - Add BA Hessian/covariance and **evidence** output (poses, primitives,
   appearance, motion hypotheses).
 - **Gate:** `sources/film-run.mp4` 2–10 s reproduces the SfM registration;

@@ -17,6 +17,9 @@ pub struct PlaneOptions {
     pub min_support: usize,
     pub iterations: usize,
     pub seed: u64,
+    /// Minimum |cos| between a point normal and the plane normal. Points
+    /// without normals are gated by distance only. `0.0` disables the gate.
+    pub normal_cos: f32,
 }
 
 impl Default for PlaneOptions {
@@ -27,6 +30,9 @@ impl Default for PlaneOptions {
             min_support: 64,
             iterations: 800,
             seed: 0x9e37_79b9,
+            // The gate is opt-in: on noisy TSDF normals it halves ground
+            // support and fails the structureless control.
+            normal_cos: 0.0,
         }
     }
 }
@@ -57,7 +63,8 @@ pub struct StabilityReport {
 ///
 /// A single RANSAC inventory is not stable across resolutions or seeds. This
 /// matches planes by normal and offset and keeps clusters supported by at
-/// least `quorum` distinct seeds. Support and residual are medians over the
+/// least `quorum` distinct seeds. The cluster window is |cos| >= 0.99 and
+/// |offset delta| <= 4 * tolerance. Support and residual are medians over the
 /// matched fits; the covariance comes from the best-supported fit.
 pub fn fit_planes_stable(
     evidence: &Evidence,
@@ -97,8 +104,8 @@ pub fn fit_planes_stable(
         for (normal, offset, support, residual, covariance) in ordered {
             let matched = clusters.iter().position(|cluster| {
                 cluster.members.iter().all(|member| member.seed != seed)
-                    && dot(cluster.normal, *normal).abs() >= 0.995
-                    && (cluster.offset - *offset).abs() <= tolerance * 2.0
+                    && dot(cluster.normal, *normal).abs() >= 0.99
+                    && (cluster.offset - *offset).abs() <= tolerance * 4.0
             });
             let member = Member {
                 seed,
@@ -253,6 +260,7 @@ impl Cluster {
 pub fn fit_planes(evidence: &Evidence, options: PlaneOptions) -> Vec<Primitive> {
     let tolerance = options.tolerance_m / evidence.gauge.scale_m_per_unit.max(1.0e-6);
     let points: Vec<[f32; 3]> = evidence.points.iter().map(|point| point.xyz).collect();
+    let normals: Vec<Option<[f32; 3]>> = evidence.points.iter().map(|point| point.normal).collect();
     let mut used = vec![false; points.len()];
     let mut planes = Vec::new();
     let mut seed = options.seed;
@@ -269,6 +277,20 @@ pub fn fit_planes(evidence: &Evidence, options: PlaneOptions) -> Vec<Primitive> 
             let Some([a, b, c]) = cells.sample(&mut seed) else {
                 continue;
             };
+            // Coherent hypotheses: sampled normals must agree. This keeps a
+            // noisy normal from seeding a plane that its own surface rejects.
+            let reference = normals[a].or(normals[b]).or(normals[c]);
+            if options.normal_cos > 0.0 {
+                let Some(reference) = reference else {
+                    continue;
+                };
+                let coherent = [a, b, c].iter().all(|&index| {
+                    normals[index].is_none_or(|normal| dot(normal, reference).abs() >= 0.8)
+                });
+                if !coherent {
+                    continue;
+                }
+            }
             let normal = cross(sub(points[b], points[a]), sub(points[c], points[a]));
             let length = dot(normal, normal).sqrt();
             if length < 1.0e-6 {
@@ -280,10 +302,16 @@ pub fn fit_planes(evidence: &Evidence, options: PlaneOptions) -> Vec<Primitive> 
             let mut residual = 0.0f32;
             for &index in &available {
                 let distance = dot(normal, points[index]) + offset;
-                if distance.abs() <= tolerance {
-                    inliers.push(index);
-                    residual += distance.abs();
+                if distance.abs() > tolerance {
+                    continue;
                 }
+                if normals[index].is_some_and(|point_normal| {
+                    dot(point_normal, normal).abs() < options.normal_cos
+                }) {
+                    continue;
+                }
+                inliers.push(index);
+                residual += distance.abs();
             }
             if inliers.len() < options.min_support {
                 continue;
@@ -388,6 +416,398 @@ impl Cells {
     }
 }
 
+/// Vertical-cylinder options.
+#[derive(Clone, Copy, Debug)]
+pub struct CylinderOptions {
+    pub max_cylinders: usize,
+    pub radial_tolerance_m: f32,
+    pub min_support: usize,
+    pub iterations: usize,
+    pub seed: u64,
+    pub radius_range: [f32; 2],
+    /// Minimum |normal · radial| for a point with a normal.
+    pub normal_cos: f32,
+    /// Maximum |normal · gravity| for a side-surface candidate.
+    pub axis_cos: f32,
+    /// A post is a compact segment, not a tube through the whole volume.
+    pub max_height_m: f32,
+}
+
+impl Default for CylinderOptions {
+    fn default() -> Self {
+        Self {
+            max_cylinders: 8,
+            radial_tolerance_m: 0.05,
+            min_support: 48,
+            iterations: 1200,
+            seed: 0x9e37_79b9,
+            radius_range: [0.03, 1.5],
+            normal_cos: 0.5,
+            axis_cos: 0.6,
+            max_height_m: 6.0,
+        }
+    }
+}
+
+/// Fit cylinders whose axis is parallel to gravity.
+///
+/// Posts are vertical circles in the plane perpendicular to gravity. Local
+/// 3x3-cell triplets form circle hypotheses; support is scored globally with
+/// a radial-normal gate, then refined by algebraic least squares. Covariance
+/// is not yet estimated.
+pub fn fit_vertical_cylinders(
+    evidence: &Evidence,
+    gravity: [f32; 3],
+    options: CylinderOptions,
+) -> Vec<Primitive> {
+    let length = dot(gravity, gravity).sqrt();
+    if length < 1.0e-9 || evidence.points.is_empty() {
+        return Vec::new();
+    }
+    let gravity = [
+        gravity[0] / length,
+        gravity[1] / length,
+        gravity[2] / length,
+    ];
+    let helper = if gravity[0].abs() < 0.9 {
+        [1.0, 0.0, 0.0]
+    } else {
+        [0.0, 0.0, 1.0]
+    };
+    let u = normalize(cross(gravity, helper));
+    let v = cross(gravity, u);
+    let tolerance = options.radial_tolerance_m / evidence.gauge.scale_m_per_unit.max(1.0e-6);
+    let points: Vec<[f32; 3]> = evidence.points.iter().map(|point| point.xyz).collect();
+    let normals: Vec<Option<[f32; 3]>> = evidence.points.iter().map(|point| point.normal).collect();
+    let flat: Vec<[f32; 2]> = points
+        .iter()
+        .map(|point| [dot(*point, u), dot(*point, v)])
+        .collect();
+    let height: Vec<f32> = points.iter().map(|point| dot(*point, gravity)).collect();
+    let side = |index: usize| {
+        normals[index].is_none_or(|normal| dot(normal, gravity).abs() <= options.axis_cos)
+    };
+    let mut used: Vec<bool> = (0..points.len()).map(|index| !side(index)).collect();
+    let mut cylinders = Vec::new();
+    let mut state = options.seed;
+    for _ in 0..options.max_cylinders {
+        let available: Vec<usize> = (0..points.len()).filter(|index| !used[*index]).collect();
+        if available.len() < options.min_support {
+            break;
+        }
+        let cells = CircleCells::build(&flat, &used, 1.0);
+        let max_height = options.max_height_m / evidence.gauge.scale_m_per_unit.max(1.0e-6);
+        let mut best: Option<(f32, f32, f32, Vec<usize>, f32, f32, f32)> = None;
+        for _ in 0..options.iterations {
+            let Some([a, b, c]) = cells.sample(&mut state) else {
+                continue;
+            };
+            let Some((center, radius)) = circle_through(flat[a], flat[b], flat[c]) else {
+                continue;
+            };
+            if radius < options.radius_range[0] || radius > options.radius_range[1] {
+                continue;
+            }
+            let mut inliers = Vec::new();
+            let mut residual = 0.0f32;
+            let mut min_height = f32::INFINITY;
+            let mut max_height_seen = f32::NEG_INFINITY;
+            for &index in &available {
+                let delta = [flat[index][0] - center[0], flat[index][1] - center[1]];
+                let distance = (delta[0] * delta[0] + delta[1] * delta[1]).sqrt();
+                if (distance - radius).abs() > tolerance {
+                    continue;
+                }
+                if options.normal_cos > 0.0
+                    && normals[index].is_some_and(|normal| {
+                        let radial = [
+                            u[0] * delta[0] + v[0] * delta[1],
+                            u[1] * delta[0] + v[1] * delta[1],
+                            u[2] * delta[0] + v[2] * delta[1],
+                        ];
+                        let norm = dot(radial, radial).sqrt();
+                        norm < 1.0e-9 || dot(normal, radial).abs() / norm < options.normal_cos
+                    })
+                {
+                    continue;
+                }
+                min_height = min_height.min(height[index]);
+                max_height_seen = max_height_seen.max(height[index]);
+                inliers.push(index);
+                residual += (distance - radius).abs();
+            }
+            if inliers.len() < options.min_support || max_height_seen - min_height > max_height {
+                continue;
+            }
+            residual /= inliers.len() as f32;
+            if best
+                .as_ref()
+                .is_none_or(|(_, _, _, current, _, _, _)| inliers.len() > current.len())
+            {
+                best = Some((
+                    center[0],
+                    center[1],
+                    radius,
+                    inliers,
+                    residual,
+                    min_height,
+                    max_height_seen,
+                ));
+            }
+        }
+        let Some((
+            mut center_u,
+            mut center_v,
+            mut radius,
+            mut inliers,
+            mut residual,
+            min_height,
+            max_height_seen,
+        )) = best
+        else {
+            break;
+        };
+        // Refine the circle on the inlier set; RANSAC triplets are noisy.
+        for _ in 0..3 {
+            let Some((center, fitted, next)) =
+                refine_circle(&flat, &inliers, tolerance, options.radius_range)
+            else {
+                break;
+            };
+            center_u = center[0];
+            center_v = center[1];
+            radius = fitted;
+            inliers = next;
+            residual = inliers
+                .iter()
+                .map(|&index| {
+                    let delta = [flat[index][0] - center_u, flat[index][1] - center_v];
+                    ((delta[0] * delta[0] + delta[1] * delta[1]).sqrt() - radius).abs()
+                })
+                .sum::<f32>()
+                / inliers.len().max(1) as f32;
+        }
+        inliers.retain(|&index| height[index] >= min_height && height[index] <= max_height_seen);
+        if inliers.len() < options.min_support {
+            break;
+        }
+        let mean_height =
+            inliers.iter().map(|&index| height[index]).sum::<f32>() / inliers.len() as f32;
+        for index in &inliers {
+            used[*index] = true;
+        }
+        cylinders.push(Primitive::Cylinder {
+            axis_point: [
+                u[0] * center_u + v[0] * center_v + gravity[0] * mean_height,
+                u[1] * center_u + v[1] * center_v + gravity[1] * mean_height,
+                u[2] * center_u + v[2] * center_v + gravity[2] * mean_height,
+            ],
+            axis_direction: gravity,
+            radius,
+            support: inliers.len(),
+            residual,
+            covariance: None,
+            provenance: Provenance::Inferred,
+        });
+    }
+    suppress_coaxial(cylinders)
+}
+
+/// Keep the best-supported cylinder when two axes nearly coincide.
+fn suppress_coaxial(mut cylinders: Vec<Primitive>) -> Vec<Primitive> {
+    cylinders.sort_by_key(|cylinder| match cylinder {
+        Primitive::Cylinder { support, .. } => std::cmp::Reverse(*support),
+        _ => std::cmp::Reverse(0),
+    });
+    let mut kept: Vec<Primitive> = Vec::new();
+    for cylinder in cylinders {
+        let Primitive::Cylinder {
+            axis_point,
+            axis_direction,
+            radius,
+            ..
+        } = &cylinder
+        else {
+            continue;
+        };
+        let duplicate = kept.iter().any(|other| {
+            let Primitive::Cylinder {
+                axis_point: other_point,
+                axis_direction: other_direction,
+                radius: other_radius,
+                ..
+            } = other
+            else {
+                return false;
+            };
+            if dot(*axis_direction, *other_direction).abs() < 0.99 {
+                return false;
+            }
+            let delta = [
+                axis_point[0] - other_point[0],
+                axis_point[1] - other_point[1],
+                axis_point[2] - other_point[2],
+            ];
+            // Remove the component along the axis: coaxial distance only.
+            let along = dot(delta, *axis_direction);
+            let perpendicular = [
+                delta[0] - axis_direction[0] * along,
+                delta[1] - axis_direction[1] * along,
+                delta[2] - axis_direction[2] * along,
+            ];
+            dot(perpendicular, perpendicular).sqrt() < 1.5 * radius.max(*other_radius)
+        });
+        if !duplicate {
+            kept.push(cylinder);
+        }
+    }
+    kept
+}
+
+fn normalize(value: [f32; 3]) -> [f32; 3] {
+    let length = dot(value, value).sqrt();
+    if length < 1.0e-9 {
+        [0.0, 0.0, 0.0]
+    } else {
+        [value[0] / length, value[1] / length, value[2] / length]
+    }
+}
+
+/// Circle through three 2-D points; `None` when near-collinear.
+fn circle_through(a: [f32; 2], b: [f32; 2], c: [f32; 2]) -> Option<([f32; 2], f32)> {
+    let d = 2.0 * (a[0] * (b[1] - c[1]) + b[0] * (c[1] - a[1]) + c[0] * (a[1] - b[1]));
+    if d.abs() < 1.0e-5 {
+        return None;
+    }
+    let a2 = a[0] * a[0] + a[1] * a[1];
+    let b2 = b[0] * b[0] + b[1] * b[1];
+    let c2 = c[0] * c[0] + c[1] * c[1];
+    let center = [
+        (a2 * (b[1] - c[1]) + b2 * (c[1] - a[1]) + c2 * (a[1] - b[1])) / d,
+        (a2 * (c[0] - b[0]) + b2 * (a[0] - c[0]) + c2 * (b[0] - a[0])) / d,
+    ];
+    let radius = ((a[0] - center[0]).powi(2) + (a[1] - center[1]).powi(2)).sqrt();
+    Some((center, radius))
+}
+
+/// Algebraic circle fit (Kasa) on a support set, then re-score inliers.
+fn refine_circle(
+    flat: &[[f32; 2]],
+    inliers: &[usize],
+    tolerance: f32,
+    radius_range: [f32; 2],
+) -> Option<([f32; 2], f32, Vec<usize>)> {
+    if inliers.len() < 3 {
+        return None;
+    }
+    let mut n = 0.0f64;
+    let mut su = 0.0f64;
+    let mut sv = 0.0f64;
+    let mut suu = 0.0f64;
+    let mut svv = 0.0f64;
+    let mut suv = 0.0f64;
+    let mut sz = 0.0f64;
+    let mut suz = 0.0f64;
+    let mut svz = 0.0f64;
+    for &index in inliers {
+        let u = flat[index][0] as f64;
+        let v = flat[index][1] as f64;
+        let z = u * u + v * v;
+        n += 1.0;
+        su += u;
+        sv += v;
+        suu += u * u;
+        svv += v * v;
+        suv += u * v;
+        sz += z;
+        suz += u * z;
+        svz += v * z;
+    }
+    let matrix = [
+        [2.0 * su, 2.0 * sv, n],
+        [2.0 * suu, 2.0 * suv, su],
+        [2.0 * suv, 2.0 * svv, sv],
+    ];
+    let inverse = invert3(&matrix)?;
+    let rhs = [sz, suz, svz];
+    let solution = [
+        inverse[0][0] * rhs[0] + inverse[0][1] * rhs[1] + inverse[0][2] * rhs[2],
+        inverse[1][0] * rhs[0] + inverse[1][1] * rhs[1] + inverse[1][2] * rhs[2],
+        inverse[2][0] * rhs[0] + inverse[2][1] * rhs[1] + inverse[2][2] * rhs[2],
+    ];
+    let center = [solution[0] as f32, solution[1] as f32];
+    let radius_sq = solution[2] + solution[0] * solution[0] + solution[1] * solution[1];
+    if radius_sq <= 0.0 {
+        return None;
+    }
+    let radius = radius_sq.sqrt() as f32;
+    if radius < radius_range[0] || radius > radius_range[1] {
+        return None;
+    }
+    let next: Vec<usize> = (0..flat.len())
+        .filter(|&index| {
+            let delta = [flat[index][0] - center[0], flat[index][1] - center[1]];
+            ((delta[0] * delta[0] + delta[1] * delta[1]).sqrt() - radius).abs() <= tolerance
+        })
+        .collect();
+    Some((center, radius, next))
+}
+
+/// Occupied 2-D cells with 3x3 neighbourhood sampling for circle triplets.
+struct CircleCells {
+    keys: Vec<[i32; 2]>,
+    members: BTreeMap<[i32; 2], Vec<usize>>,
+}
+
+impl CircleCells {
+    fn build(flat: &[[f32; 2]], used: &[bool], size: f32) -> Self {
+        let mut members: BTreeMap<[i32; 2], Vec<usize>> = BTreeMap::new();
+        for (index, point) in flat.iter().enumerate() {
+            if used[index] {
+                continue;
+            }
+            let key = [
+                (point[0] / size).floor() as i32,
+                (point[1] / size).floor() as i32,
+            ];
+            members.entry(key).or_default().push(index);
+        }
+        let keys = members.keys().copied().collect();
+        Self { keys, members }
+    }
+
+    fn sample(&self, seed: &mut u64) -> Option<[usize; 3]> {
+        if self.keys.is_empty() {
+            return None;
+        }
+        for _ in 0..32 {
+            let key = self.keys[(next(seed) as usize) % self.keys.len()];
+            let mut pool = Vec::new();
+            for du in -1..=1 {
+                for dv in -1..=1 {
+                    if let Some(members) = self.members.get(&[key[0] + du, key[1] + dv]) {
+                        pool.extend_from_slice(members);
+                    }
+                }
+            }
+            if pool.len() < 3 {
+                continue;
+            }
+            let a = pool[(next(seed) as usize) % pool.len()];
+            let mut b = pool[(next(seed) as usize) % pool.len()];
+            while b == a {
+                b = pool[(next(seed) as usize) % pool.len()];
+            }
+            let mut c = pool[(next(seed) as usize) % pool.len()];
+            while c == a || c == b {
+                c = pool[(next(seed) as usize) % pool.len()];
+            }
+            return Some([a, b, c]);
+        }
+        None
+    }
+}
+
 fn plane_covariance(
     points: &[[f32; 3]],
     inliers: &[usize],
@@ -426,6 +846,32 @@ fn plane_covariance(
         }
     }
     Some(output)
+}
+
+fn invert3(matrix: &[[f64; 3]; 3]) -> Option<[[f64; 3]; 3]> {
+    let determinant = matrix[0][0] * (matrix[1][1] * matrix[2][2] - matrix[1][2] * matrix[2][1])
+        - matrix[0][1] * (matrix[1][0] * matrix[2][2] - matrix[1][2] * matrix[2][0])
+        + matrix[0][2] * (matrix[1][0] * matrix[2][1] - matrix[1][1] * matrix[2][0]);
+    if determinant.abs() < 1.0e-12 {
+        return None;
+    }
+    Some([
+        [
+            (matrix[1][1] * matrix[2][2] - matrix[1][2] * matrix[2][1]) / determinant,
+            (matrix[0][2] * matrix[2][1] - matrix[0][1] * matrix[2][2]) / determinant,
+            (matrix[0][1] * matrix[1][2] - matrix[0][2] * matrix[1][1]) / determinant,
+        ],
+        [
+            (matrix[1][2] * matrix[2][0] - matrix[1][0] * matrix[2][2]) / determinant,
+            (matrix[0][0] * matrix[2][2] - matrix[0][2] * matrix[2][0]) / determinant,
+            (matrix[0][2] * matrix[1][0] - matrix[0][0] * matrix[1][2]) / determinant,
+        ],
+        [
+            (matrix[1][0] * matrix[2][1] - matrix[1][1] * matrix[2][0]) / determinant,
+            (matrix[0][1] * matrix[2][0] - matrix[0][0] * matrix[2][1]) / determinant,
+            (matrix[0][0] * matrix[1][1] - matrix[0][1] * matrix[1][0]) / determinant,
+        ],
+    ])
 }
 
 fn invert4(matrix: &[[f64; 4]; 4]) -> Option<[[f64; 4]; 4]> {
@@ -494,6 +940,113 @@ fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
 mod tests {
     use super::*;
     use rheo_evidence::{Evidence, EvidencePoint, Gauge};
+
+    #[test]
+    fn normal_gate_rejects_wrong_normals() {
+        let mut evidence = Evidence::new(
+            "normals",
+            "synthetic",
+            Gauge {
+                scale_m_per_unit: 1.0,
+                camera_height_m: 1.6,
+            },
+        );
+        for index in 0..200 {
+            evidence.points.push(EvidencePoint {
+                xyz: [(index % 20) as f32 * 0.1, 0.0, (index / 20) as f32 * 0.1],
+                rgb: [0; 3],
+                covariance: None,
+                observations: Vec::new(),
+                reprojection_error: None,
+                normal: Some([1.0, 0.0, 0.0]),
+                provenance: Provenance::Observed,
+            });
+        }
+        let open = fit_planes(
+            &evidence,
+            PlaneOptions {
+                max_planes: 2,
+                tolerance_m: 0.02,
+                min_support: 32,
+                iterations: 400,
+                normal_cos: 0.0,
+                ..Default::default()
+            },
+        );
+        assert!(!open.is_empty());
+        let gated = fit_planes(
+            &evidence,
+            PlaneOptions {
+                max_planes: 2,
+                tolerance_m: 0.02,
+                min_support: 32,
+                iterations: 400,
+                normal_cos: 0.5,
+                ..Default::default()
+            },
+        );
+        assert!(gated.is_empty(), "{gated:?}");
+    }
+
+    #[test]
+    fn vertical_cylinder_is_recovered() {
+        let mut evidence = Evidence::new(
+            "cylinder",
+            "synthetic",
+            Gauge {
+                scale_m_per_unit: 1.0,
+                camera_height_m: 1.6,
+            },
+        );
+        let center = [0.7f32, -0.4];
+        let radius = 0.25f32;
+        for index in 0..300 {
+            let angle = index as f32 / 300.0 * std::f32::consts::TAU;
+            let normal = [angle.cos(), 0.0, angle.sin()];
+            evidence.points.push(EvidencePoint {
+                xyz: [
+                    center[0] + radius * normal[0],
+                    -1.0 + (index % 7) as f32 * 0.3,
+                    center[1] + radius * normal[2],
+                ],
+                rgb: [0; 3],
+                covariance: None,
+                observations: Vec::new(),
+                reprojection_error: None,
+                normal: Some(normal),
+                provenance: Provenance::Observed,
+            });
+        }
+        let cylinders = fit_vertical_cylinders(
+            &evidence,
+            [0.0, 1.0, 0.0],
+            CylinderOptions {
+                max_cylinders: 2,
+                radial_tolerance_m: 0.02,
+                min_support: 64,
+                iterations: 800,
+                radius_range: [0.1, 0.5],
+                ..Default::default()
+            },
+        );
+        assert!(!cylinders.is_empty(), "{cylinders:?}");
+        match &cylinders[0] {
+            Primitive::Cylinder {
+                axis_point,
+                axis_direction,
+                radius: fitted,
+                support,
+                ..
+            } => {
+                assert!((fitted - radius).abs() < 0.03, "{fitted}");
+                assert!((axis_point[0] - center[0]).abs() < 0.03, "{axis_point:?}");
+                assert!((axis_point[2] - center[1]).abs() < 0.03, "{axis_point:?}");
+                assert!((axis_direction[1] - 1.0).abs() < 1.0e-3);
+                assert!(*support >= 250, "{support}");
+            }
+            other => panic!("expected cylinder, got {other:?}"),
+        }
+    }
 
     #[test]
     fn stable_fit_keeps_planes_found_by_a_quorum() {

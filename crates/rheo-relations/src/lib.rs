@@ -107,7 +107,7 @@ pub fn build_with(
     planes: &[Primitive],
     options: RelationOptions,
 ) -> RelationGraph {
-    let gravity = mean_camera_up(evidence);
+    let gravity = observer_gravity(evidence);
     let camera_centers: Vec<[f32; 3]> = evidence
         .cameras
         .iter()
@@ -281,7 +281,8 @@ fn mean_side(normal: [f32; 3], offset: f32, centers: &[[f32; 3]]) -> f32 {
         / centers.len() as f32
 }
 
-fn mean_camera_up(evidence: &Evidence) -> [f32; 3] {
+/// Gravity from the mean up axis of fit observers, normalized.
+pub fn observer_gravity(evidence: &Evidence) -> [f32; 3] {
     let mut sum = [0.0f32; 3];
     let mut count = 0usize;
     for camera in evidence
