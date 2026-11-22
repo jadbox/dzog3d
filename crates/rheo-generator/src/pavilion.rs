@@ -1021,6 +1021,42 @@ pub fn tune(out: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Render one held-out SfM pose. This is the visual side of the E4 gate: the
+/// walk family can pass on its surfaces while the building interiors remain
+/// outside the family and therefore look wrong.
+pub fn run_holdout(out: &Path, name: &str) -> Result<(), String> {
+    std::fs::create_dir_all(out).map_err(|error| format!("pavilion out: {error}"))?;
+    let evidence = ecrs::evidence();
+    let pose = evidence
+        .poses
+        .iter()
+        .find(|pose| pose.name == name)
+        .ok_or_else(|| format!("no SfM pose named {name}"))?;
+    if pose.split != "holdout" {
+        return Err(format!(
+            "{name} is in the {} split, not holdout",
+            pose.split
+        ));
+    }
+    let mut scene = build();
+    scene.camera.position = pose.c;
+    scene.camera.yaw = pose.yaw_deg.to_radians();
+    scene.camera.pitch = pose.pitch_deg.to_radians();
+    let mut oracle = Oracle::new()?;
+    let pixels = oracle.render_scene(&scene, WIDTH, HEIGHT)?;
+    let file = out.join("pavilion_holdout.png");
+    image::save_buffer(&file, &pixels, WIDTH, HEIGHT, image::ColorType::Rgba8)
+        .map_err(|error| format!("pavilion holdout: {error}"))?;
+    println!(
+        "pavilion holdout {name} camera {:?} yaw {:.1} pitch {:.1} -> {}",
+        pose.c,
+        pose.yaw_deg,
+        pose.pitch_deg,
+        file.display()
+    );
+    Ok(())
+}
+
 pub fn print_gate() {
     let gate = ecrs::holdout_gate();
     println!(

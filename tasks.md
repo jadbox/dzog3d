@@ -82,6 +82,11 @@ angled/segmented. Second family: right facade **x = -0.043 z + 2.003**,
 hold-out median **0.146 m**, p90 **0.277 m** (n 155) → pass; left facade
 **`Unknown`** (only two fit bins). No per-frame tuning. The rejected wall family
 was not hand-tuned; the buildings are separate `Hypothesized` structures.
+**Visual hold-out** (`out/393_pavilion_holdout_compare.png`, pose
+`frame_0032.png`, 10.0 s): the walk surfaces (wall, posts, benches, path)
+render from the held-out pose, but the left meeting-room facade, red maple and
+grasses are absent. That content is outside the walk family and the left facade
+is `Unknown`; adding it would be a new measured family, not a walk constant.
 
 ### E5 — Interactive generator tuning (automatic) — **done**
 `pavilion::tune` is the generator-internal loop: coordinate descent over the
@@ -98,11 +103,13 @@ parameters. The 10–18 s gate still decides. **Falsifier:** not triggered.
 - **First 2D lift slice: done for a photograph.** Frame 2 + the SfM evidence
   lifts to the 3D pavilion and survives a 10.5 m forward walk
   (`out/393_pavilion_ecrs_walk.mp4`) without a sprite cut or a bitmap surface.
-- **Side-view game family (breakout / SMB3 / Pac-Man): not started.** Needs a
+- **Side-view game family (breakout / SMB3 / Pac-Man): blocked.** Needs a
   2D evidence bundle whose sections are observed *relations*, not extracted
-  sprites or textures. The corpus currently holds packed game bundles, not a
-  clean multi-view 2D evidence set; using their texture sections would violate
-  the no-pixel-extraction rule.
+  sprites or textures. The corpus at `/mnt/storage/opencode/corpus` holds
+  packed game bundles (`smb3_layers`, `pacman_general`) with texture atlases;
+  using those sections as surfaces would violate the no-pixel-extraction rule.
+  A clean source frame (or permission to read a display frame as evidence only,
+  never as a texture) is required.
 - **`CORPUS-1`: blocked on the above.** The existing baseline (walkway 0.2367,
   autumn 0.3239, bridge 0.3544, Freedoom 0.2185, 2D breakout 1/49 p95 6.50)
   remains the inherited corpus record, not an ECRS result.

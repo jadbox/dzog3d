@@ -61,6 +61,13 @@ fn main() -> Result<(), String> {
     if args.iter().any(|arg| arg == "--pavilion-still") {
         return rheo_generator::pavilion::run_still(out);
     }
+    if let Some(index) = args.iter().position(|arg| arg == "--pavilion-holdout") {
+        let name = args
+            .get(index + 1)
+            .cloned()
+            .unwrap_or_else(|| "frame_0032.png".to_string());
+        return rheo_generator::pavilion::run_holdout(out, &name);
+    }
     if args.iter().any(|arg| arg == "--pavilion-tune") {
         return rheo_generator::pavilion::tune(out);
     }
