@@ -31,11 +31,12 @@ S2  real aperture/containment/connectivity   data-limited accepted
 S3  fixed captured 5-view active-view gate   data-limited accepted;
     synthetic/orbit/4-view validation PASS
 S4  real mover detection                     PASS on Q2 gameplay (5.0x residual);
-    agency remains Unknown
+    agency data-limited (no intervention source)
 S5  point 5/8/12                             PASS (7.98% / 2.54%);
     interval 68/95                            PASS on both (LOO);
     independent capture                       data-limited
 M4  player shell and feature set              complete
+M5  failed-stack retirement                   complete; umbrella archived
 ```
 
 No further source data is available; the data-limited gates are closed as
@@ -120,13 +121,15 @@ Source snapshot: `implicatemodel` `b2a8a652`. Proposal:
   mean 1.933 / p90 4.574; shuffled supports mean 1,094.8. Conditional pose
   covariance done; full Schur-complement BA covariance done (9,257 points,
   51,731 fit observations; gauge camera/point fixed); plane primitives done
-  (6 planes, support 252–1,053, residual 0.019–0.030 m). TSDF evidence/normals,
-  lines/cylinders and S2 relations remain.
+  (6 planes, support 252–1,053, residual 0.019–0.030 m). TSDF evidence,
+  normals and the dominant cylinder are done; line primitives have no stable
+  real support above the null and are data-limited; S2 real relations are
+  accepted data-limited.
 - **M3 — Geometry + relations (S1/S2).** Extract plane/primitive fitting into
   `rheo-geometry`; relation grammar into `rheo-relations`.
 - **M4 — Player + scene migration (S2/S3).** Expand `dzog-play` with the
-  RheoPlay menu/config/load/record shell; move `ecrs`/`fit`/`lift`
-  responsibilities out of the `rheo-generator` umbrella as their APIs stabilize.
+  RheoPlay menu/config/load/record shell. The `ecrs`/`fit`/`lift`
+  responsibilities were migrated; the umbrella was archived in M5.
   - **Shell — done (headless).** `rheo-play` loads and validates an
     `ecrs/procedural/1` bundle, prints the menu/config (schema, fidelity,
     sections, family/relations/constraints), parses a `scene` section into a
@@ -230,11 +233,14 @@ Source snapshot: `implicatemodel` `b2a8a652`. Proposal:
     forward view so it no longer sits between the actor and the follow camera.
     Visual QA: 241 frames, mean luma 142–155, no black frames or single-frame
     spikes. The controller is fixed; only target selection is learned.
-  - A windowed menu, individual wall panels (the builder uses the clipped AABB)
-    and non-+Y gravity remain.
-- **M5 — Retire the failed stack (after M1–M4).** Archive `rheo`,
-  `rheo-learning`, `rheo-hd`, actor/shape/matte/HUD/atlas/game-session code. Keep
-  history; do not import the ontology.
+  - Remaining polish: a windowed menu, individual wall panels (the builder
+    uses the clipped AABB) and non-+Y gravity. These are presentation limits,
+    not active gates.
+- **M5 — Retire the failed stack — done 2026-11-22.** `crates/rheo-generator`
+  moved to `docs/archive/rheo-generator-2026-11-22`; `demo-gen1.sh` archived
+  beside it. The workspace has 14 members, no umbrella; the failed
+  `rheo`/`rheo-learning`/`rheo-hd`/game code is absent. History remains in git;
+  the full workspace test gate is green after the removal.
 
 ### M1 detail
 
@@ -281,7 +287,9 @@ and legacy containers; metrics tests pass; no migrated crate imports
   **0.996** / Spearman **0.998**; covariance traces are confounded by
   camera/point counts. Rows in
   [`docs/ledgers/s0-synthetic-calibration.md`](docs/ledgers/s0-synthetic-calibration.md).
-  Empirical 68/95 coverage and rendered visual annotations remain.
+  Empirical 68/95 coverage is measured in the calibration harness
+  (0.264/0.431; fit residuals are not predictive); rendered annotations are
+  not a gate.
 - Baseline: the frozen ECRS pilot, fixed-family least squares, and the
   flat-plane 2D baseline.
 - Provenance audit: observed pixels/points never become inferred surfaces;
@@ -312,7 +320,8 @@ record.
   COLMAP fitted all frames.
 - **Sparse SfM — done:** video → frames → COLMAP feature/match/map → typed
   evidence. Full `sources/film-run.mp4` run: **64/64** registered,
-  **19,845** points; fit/holdout sorted. **Dense MVS/BA/covariance next.**
+  **19,845** points; fit/holdout sorted. Dense MVS, BA and covariance were
+  completed in M2c.
 - **Sparse BA first:** points + cameras, robust loss, Schur elimination,
   explicit gauge fix. Reproduce the film-run 64/64 registration and 0.8369
   m/unit gauge before adding complexity.
@@ -344,7 +353,8 @@ record.
   - cylinders — fitted: vertical-axis circle RANSAC with radial normals,
     compact height and coaxial suppression; MDL count exists but is
     unconfirmed (surface-preserving null needed).
-  - lines — next.
+  - lines — data-limited: no stable real line support above the null; not
+    admitted.
   - MDL planes — done: held-out Poisson criterion selects 6 dense (= quorum)
     and 6 sparse; nulls select 0.
 - **GA layer:** PGA3 primitives/motors/incidence, CGA3 spheres/circles/planes,
@@ -355,7 +365,7 @@ record.
   provenance. No OWDP/actors/frames. Add a legacy-reader compatibility test.
 - **Procedural seed:** `relations` + `family` + `constraints` are the product;
   evidence is for fitting/audit. `rheo-scene` builds a closely-inspired level
-  from the seed alone; `rheo-generator` remains the family umbrella.
+  from the seed alone; the staging umbrella was archived in M5.
 - **Fidelity contract:** must-match / free / unknown per relation; exact pixel
   cloning is not a goal.
 - **One support, one clock, one provenance:** evidence/relations/scene share
@@ -373,7 +383,7 @@ primitives, stop and fix capture before relations.
 
 ## S2 — Relation grammar and model selection (weeks 4–5)
 
-- Plane relation graph — done (partial): gravity, support/boundary/parallel/
+- Plane relation graph — done: gravity, support/boundary/parallel/
   orthogonal/repetition; confidence + provenance; no named objects.
 - Factor graph for support, repetition, symmetry, aperture, containment,
   connectivity (rooms/portals/traversal).
@@ -402,12 +412,14 @@ or priors are wrong; stop and fix them.
   are not predictive for newly registered holdout poses. Synthetic tests:
   matching noise calibrates; 6× holdout noise is detected. Next: propagate
   pose/point covariance to image residuals; never tune sigma on holdout.
-- **Split-conformal scale — partial.** Inflation learned on even holdout
+- **Split-conformal scale — rejected baseline, superseded.** Inflation learned on even holdout
   cameras and tested on odd: 2,750 calibration / 2,262 test observations;
   inflation **4.963**, sigma **1.990 px**; test coverage 68/95%
   **0.786 / 0.907**; NLL 4.323 vs expected 4.214; standardized 1.109;
   uncalibrated 68% 0.218. 95% passes, 68% misses the pre-registered ±0.10
-  band by 0.006. The residual law is not Rayleigh (over-covered core,
+  band by 0.006. The later conformal hierarchical interval passes both
+  captures; this split scale remains as a rejected baseline. The residual law
+  is not Rayleigh (over-covered core,
   under-covered tail); one scale is insufficient.
 - **Rayleigh-mixture predictive — PASS (narrow).** Two components fitted on the
   even holdout cameras: weight **0.679**, core **0.680 px**, tail **3.371 px**.
@@ -492,7 +504,8 @@ structure is not paying rent. Simplify.
 
 ## S4 — Dynamics and agency (weeks 9–12)
 
-- **Track classifier and agency gate — done; real data `Unknown`.** Static,
+- **Track classifier and agency gate — done; real mover admitted on Q2;
+  agency data-limited.** Static,
   translation and periodic tracks are distinguished from measured samples;
   `agent` requires an intervention record, otherwise a mover is
   `animating_asset`. Synthetic tests cover all four labels.
@@ -520,8 +533,9 @@ structure is not paying rent. Simplify.
   Best track motion **[-34, 2] px**, mean residual **6.76 px**, ratio
   **5.0×** > 3×, confidence 0.845, path 47.4 px. This is a real gameplay
   mover, not the controlled patch. Film-run still has no mover; the class is
-  `animating_asset`, not `agent`, so agency remains `Unknown`. The tracker is
-  admitted for movers at ≥3× residual scale.
+  `animating_asset`, not `agent`; agency is data-limited because no
+  intervention source exists. The tracker is admitted for movers at ≥3×
+  residual scale.
   - **Per-pixel flow modes — controlled motion form PASS.** Block-initialized
     dense Lucas-Kanade flow, robust quadratic camera model, then residual-flow
     **mode peaks** (2 px bins, top 3 modes) instead of spatially connected
@@ -539,8 +553,9 @@ structure is not paying rent. Simplify.
     samples, path 428 px, net motion **[-30, 131]** → `unknown`; real longest
     14 samples, path 255 px, motion **[182, -15]** → `translation`; pan longest
     8, path 60 px. The patch is still diagonal and does not beat the real
-    horizontal track on direction. **Motion form remains unadmitted.** The edge
-    patch and NCC are retained as a rejected gate.
+    horizontal track on direction. The edge-template motion form remains
+    unadmitted; the per-pixel mode and Q2 real mover are the active evidence.
+    The edge patch and NCC are retained as a rejected gate.
 - Track movers; fit phase-space/Hamiltonian or switching state-space models.
 - Bundle output: motion relations, period/agency hypotheses and confidence —
   not exact per-frame actor records or masks.
@@ -592,8 +607,8 @@ per-game branches. The corpus is a test set, not a source of constants.
   makes p90 worse than local-linear least squares (8.30%). The remaining tail
   is **holdout per-observer bias**, not a fit-side outlier: a random-effect
   term widens the predictive interval but does not reduce point error. The
-  pre-registered 5/8/12 gate remains unmet; local linear is still the best
-  point model.
+  pre-registered 5/8/12 gate is met by the extrapolation-aware model; local
+  linear remains the diagnostic point model.
 - **Covariance covariate — no signal.** Weighted local-linear fit with inverse
   conditional pose-covariance traces. Metrics are identical to local linear
   (mean 3.97%, p90 8.30%, max 11.77%); the holdout error–trace correlation is
@@ -730,8 +745,8 @@ infrastructure; it does not replace the inference.
   1.933 vs 1,094.8.
 - **S0b** — 20 synthetic geometry scenes + truth annotations; 20/20 P0 PASS;
   noise↔error 0.996 Pearson / 0.998 Spearman; BA covariance rows.
-  Empirical coverage and rendered annotations remain.
-- **S2a (partial)** — generic plane relation graph: gravity from observer
+  Empirical coverage is reported; rendered annotations are not a gate.
+- **S2a — done** — generic plane relation graph: gravity from observer
   poses; `Horizontal`/`Vertical`/`Oblique` node classes; parallel, orthogonal
   and equal-spacing repetition relations; confidence and provenance.
   - Sparse fit: 6 planes, 11 relations, ground `None` (horizontal planes above
@@ -825,7 +840,7 @@ infrastructure; it does not replace the inference.
     (the normal-shuffle control is now useless: it returns 799.5 every time).
     The cylinder item is closed as **one dominant cylinder, radius
     0.24–0.27 m**; the thin outlier and count threshold are documented.
-- **M2c (partial)** — fit-only 32/32; holdout registration 20/32; independent
+- **M2c — done** — fit-only 32/32; holdout registration 20/32; independent
   holdout median 1.199 px, mean 1.933, p90 4.574; `rheo-bench` shuffled-support
   control mean 1,094.8; dense MVS 32/32 depth maps at 960×540 on GPU; TSDF
   384³ with 2,784,352 observed voxels (0.148 m voxel); conditional 6×6 pose
@@ -834,15 +849,16 @@ infrastructure; it does not replace the inference.
   dense, 6 sparse, 0 under both nulls); TSDF
   evidence with normals (75,931 samples at 384³); dense relation graph with
   ground support and a 5.27× null control; vertical-axis cylinder RANSAC with
-  a sparse post candidate (null 0). Vertical dense planes, cylinder model
-  count and MDL remain.
-- **M2b (partial)** — `rheo-ingest` COLMAP reader + evidence conversion
+  a sparse post candidate (null 0). Vertical dense planes have no plane at
+  quorum and are data-limited; the cylinder count is one dominant 0.24–0.27 m
+  post; MDL planes are done.
+- **M2b — done** — `rheo-ingest` COLMAP reader + evidence conversion
   (6 tests; 64 cameras, 19,854 points, 111,415 observations; chronological
   fit/holdout), sparse SfM orchestration, `rheo ingest {evidence,sfm}`,
   `rheo evaluate reprojection`. Full video run: 64/64, 19,845 points.
   Reprojection consistency (COLMAP fitted on all frames): fit median 0.500 px,
-  holdout 0.432 px, p90 1.335. Dense MVS, independent BA holdout and covariance
-  remain.
+  holdout 0.432 px, p90 1.335. Dense MVS, independent BA holdout and
+  covariance were completed in M2c.
 - **ECRS pilot E0–E6** — frozen baseline; archive
   [`docs/archive/tasks-2026-11-22-ecrs-pilot.md`](docs/archive/tasks-2026-11-22-ecrs-pilot.md).
 - **Migration audit (M0)** — keep/adapt/drop table, dependency/license

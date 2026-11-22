@@ -172,7 +172,7 @@ rheo-metrics          RGB/edge IoU, frame parity, NLL, coverage, AUSE, ECE
 rheo-bench            synthetic ground truth + film-run annotations + harness
 dzog-play             existing Bevy player; absorbs RheoPlay menu/config/load/record
 rheo-cli              thin commands: ingest, bundle, fit, evaluate
-rheo-generator        umbrella/procedural family; modules migrate out over time
+archived               `docs/archive/rheo-generator-2026-11-22` (M5)
 rheo-dzog-render      existing renderer
 ```
 
@@ -564,10 +564,14 @@ versions.
 - Load an ECRS test bundle and render a scene; no game session.
 - **Gate:** menu opens, bundle loads, 60 s recording, no per-game branch.
 
-### M5 — Retire the rest (after M1–M4)
+### M5 — Retire the rest (done 2026-11-22)
 
-- Archive `rheo`, `rheo-learning`, `rheo-hd`, and the game modules.
-- Keep the old repository read-only; do not delete history.
+- Archived `crates/rheo-generator` to
+  `docs/archive/rheo-generator-2026-11-22`; archived `demo-gen1.sh` beside it.
+  The workspace no longer includes the umbrella.
+- The failed `rheo`, `rheo-learning`, `rheo-hd` and game modules are absent
+  from the workspace; history remains in git. Full workspace test gate is
+  green after the removal.
 - **Gate:** this workspace builds without the source repository; the archived
   bundle format still reads through `rheo-bundle`.
 

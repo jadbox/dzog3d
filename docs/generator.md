@@ -1,6 +1,6 @@
 # Rheo Generator: worlds folded from a photograph
 
-*Status: design paper for the `rheo-generator` crate, updated 2026-11-22.*
+*Status: design paper for the generator. The `rheo-generator` umbrella was archived on 2026-11-22; active code lives in `rheo-evidence`, `rheo-geometry`, `rheo-relations`, `rheo-metrics`, `rheo-bundle` and `dzog-play`.*
 
 > A photograph is a projection of a world. The generator is the inverse
 > projection: a small grammar of lawful distinctions whose composition, when
@@ -46,7 +46,7 @@ a wall: it has no thickness relation, no contact shadow, no response to a new
 light, and it does not survive a new camera. A hand-built model is the opposite
 extreme: expensive, static, and tied to one scene.
 
-`rheo-generator` takes a third path. It treats the image as **evidence of a
+The generator takes a third path. It treats the image as **evidence of a
 Field–Region Complex** and searches for the smallest procedural generator graph
 whose Dzog projection matches that evidence. The output is not a mesh or a
 texture: it is a seed for generators that emit sections, boundaries, materials,
@@ -452,7 +452,7 @@ rheo-metrics          RGB/edge IoU, SSIM, NLL, coverage, AUSE, ECE
 rheo-bench            synthetic ground truth + film-run annotations + harness
 dzog-play             existing Bevy player; absorbs RheoPlay menu/config/load/record
 rheo-cli              thin ingest/bundle/fit/evaluate commands
-rheo-generator        umbrella/procedural family; modules migrate out
+archived               `docs/archive/rheo-generator-2026-11-22` (M5); modules migrated
 rheo-dzog-render      the one renderer
 ```
 
@@ -465,17 +465,15 @@ algebra -> evidence -> geometry -> relations -> inference -> scene/render
 bundle, metrics, player, bench, cli at the edges
 ```
 
-`rheo-generator` is a staging crate: `ecrs`, `pavilion`, `lift`, `fit` and
-`image` move to `rheo-evidence`/`rheo-inference`/`rheo-bench` as their APIs
-stabilize. The corpus and the player depend on the small crates, not on the
+The `rheo-generator` staging crate is archived. Its useful modules were migrated
+or superseded by `rheo-evidence`, `rheo-geometry`, `rheo-relations`,
+`rheo-metrics`, `rheo-bundle` and `dzog-play` as their APIs stabilized. The corpus and player depend on the small crates, not on the
 umbrella.
 
 ## 8. Walking the level
 
-```sh
-./demo-gen1.sh          # walk the last fitted seed (fits first if absent)
-./demo-gen1.sh --fit    # re-fit the photograph, then walk
-```
+The pilot `demo-gen1.sh` is archived with the umbrella. The active player is
+`rheo-play`; the renderer demo is `demo3d`.
 
 The demo writes `out/generator/fitted_seed.txt`, a complete seed record: room
 extent, observed sign segment, colour proposal, and fitted style/light. The
