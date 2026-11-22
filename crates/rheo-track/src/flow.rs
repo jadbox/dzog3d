@@ -139,12 +139,7 @@ fn frame_flow(
         model = solve_global(&kept);
         motions = kept;
     }
-    let cell = 16usize;
-    let grid_width = width / cell;
-    let grid_height = height / cell;
-    let mut totals = vec![0usize; grid_width * grid_height];
-    let mut cells: Vec<(usize, f32, f32, f32, f32)> =
-        vec![(0, 0.0, 0.0, 0.0, 0.0); grid_width * grid_height];
+    let mut residual_points: Vec<(f32, f32, f32, f32)> = Vec::with_capacity(flows.len());
     let mut valid = 0usize;
     let mut residual_total = 0.0f32;
     for (x, y, u, v) in &flows {
@@ -153,81 +148,97 @@ fn frame_flow(
         let ry = v - pv;
         residual_total += (rx * rx + ry * ry).sqrt();
         valid += 1;
-        let gx = (*x as usize / cell).min(grid_width - 1);
-        let gy = (*y as usize / cell).min(grid_height - 1);
-        let index = gy * grid_width + gx;
-        totals[index] += 1;
+        residual_points.push((*x, *y, rx, ry));
+    }
+    // Motion-consistent modes: dense residual-flow peaks, not spatial
+    // connected components. The patch's +20 px/frame forms a strong peak even
+    // when its cells are not adjacent to other flagged cells.
+    let bin_size = 2.0f32;
+    let mut bins: std::collections::BTreeMap<(i32, i32), Vec<usize>> =
+        std::collections::BTreeMap::new();
+    for (index, (_, _, rx, ry)) in residual_points.iter().enumerate() {
         if (rx * rx + ry * ry).sqrt() <= options.min_residual_px {
             continue;
         }
-        let entry = &mut cells[index];
-        entry.0 += 1;
-        entry.1 += *x;
-        entry.2 += *y;
-        entry.3 += rx;
-        entry.4 += ry;
+        let key = (
+            (rx / bin_size).round() as i32,
+            (ry / bin_size).round() as i32,
+        );
+        bins.entry(key).or_default().push(index);
     }
-    let mut flags = vec![false; cells.len()];
-    for index in 0..cells.len() {
-        let (count, _, _, rx, ry) = cells[index];
-        let mean = ((rx / count.max(1) as f32).powi(2) + (ry / count.max(1) as f32).powi(2)).sqrt();
-        flags[index] =
-            count >= 3 && count * 2 >= totals[index].max(1) && mean > options.min_residual_px;
-    }
-    let mut visited = vec![false; cells.len()];
-    let mut detections = Vec::new();
-    for seed in 0..cells.len() {
-        if !flags[seed] || visited[seed] {
-            continue;
+    let mut peaks: Vec<((i32, i32), Vec<usize>)> = bins
+        .into_iter()
+        .filter(|(key, members)| members.len() >= 12 && (key.0 * key.0 + key.1 * key.1) >= 4)
+        .collect();
+    peaks.sort_by_key(|(_, members)| std::cmp::Reverse(members.len()));
+    let mut modes: Vec<((i32, i32), Vec<usize>)> = Vec::new();
+    for peak in peaks {
+        let duplicate = modes.iter().any(|(key, _)| {
+            let du = (peak.0.0 - key.0) as f32 * bin_size;
+            let dv = (peak.0.1 - key.1) as f32 * bin_size;
+            (du * du + dv * dv).sqrt() < 5.0
+        });
+        if !duplicate {
+            modes.push(peak);
         }
-        let mut queue = vec![seed];
-        visited[seed] = true;
-        let mut count = 0usize;
-        let mut sum_x = 0.0f32;
-        let mut sum_y = 0.0f32;
-        let mut sum_rx = 0.0f32;
-        let mut sum_ry = 0.0f32;
-        while let Some(index) = queue.pop() {
-            let (n, x, y, rx, ry) = cells[index];
-            count += n;
-            sum_x += x;
-            sum_y += y;
-            sum_rx += rx;
-            sum_ry += ry;
-            let gx = index % grid_width;
-            let gy = index / grid_width;
-            for (dx, dy) in [(-1i32, 0i32), (1, 0), (0, -1), (0, 1)] {
-                let nx = gx as i32 + dx;
-                let ny = gy as i32 + dy;
-                if nx >= 0 && ny >= 0 && nx < grid_width as i32 && ny < grid_height as i32 {
-                    let neighbour = ny as usize * grid_width + nx as usize;
-                    if flags[neighbour] && !visited[neighbour] {
-                        let (nn, _, _, nrx, nry) = cells[neighbour];
-                        let (cn, _, _, crx, cry) = cells[index];
-                        let dot = (nrx / nn.max(1) as f32) * (crx / cn.max(1) as f32)
-                            + (nry / nn.max(1) as f32) * (cry / cn.max(1) as f32);
-                        let norms = (((nrx / nn.max(1) as f32).powi(2)
-                            + (nry / nn.max(1) as f32).powi(2))
-                        .sqrt())
-                            * (((crx / cn.max(1) as f32).powi(2)
-                                + (cry / cn.max(1) as f32).powi(2))
-                            .sqrt());
-                        if norms < 1.0e-6 || dot > 0.5 * norms {
+        if modes.len() >= 3 {
+            break;
+        }
+    }
+    let cell = 16usize;
+    let grid_width = width / cell;
+    let grid_height = height / cell;
+    let mut detections = Vec::new();
+    for (key, members) in modes {
+        let mode = [key.0 as f32 * bin_size, key.1 as f32 * bin_size];
+        let mut cells: Vec<(usize, f32, f32)> = vec![(0, 0.0, 0.0); grid_width * grid_height];
+        for index in members {
+            let (x, y, _, _) = residual_points[index];
+            let gx = (x as usize / cell).min(grid_width - 1);
+            let gy = (y as usize / cell).min(grid_height - 1);
+            let entry = &mut cells[gy * grid_width + gx];
+            entry.0 += 1;
+            entry.1 += x;
+            entry.2 += y;
+        }
+        let mut visited = vec![false; cells.len()];
+        for seed in 0..cells.len() {
+            if cells[seed].0 == 0 || visited[seed] {
+                continue;
+            }
+            let mut queue = vec![seed];
+            visited[seed] = true;
+            let mut count = 0usize;
+            let mut sum_x = 0.0f32;
+            let mut sum_y = 0.0f32;
+            while let Some(index) = queue.pop() {
+                let (n, x, y) = cells[index];
+                count += n;
+                sum_x += x;
+                sum_y += y;
+                let gx = index % grid_width;
+                let gy = index / grid_width;
+                for (dx, dy) in [(-1i32, 0i32), (1, 0), (0, -1), (0, 1)] {
+                    let nx = gx as i32 + dx;
+                    let ny = gy as i32 + dy;
+                    if nx >= 0 && ny >= 0 && nx < grid_width as i32 && ny < grid_height as i32 {
+                        let neighbour = ny as usize * grid_width + nx as usize;
+                        if cells[neighbour].0 > 0 && !visited[neighbour] {
                             visited[neighbour] = true;
                             queue.push(neighbour);
                         }
                     }
                 }
             }
-        }
-        if count >= 12 {
-            detections.push(Detection {
-                frame,
-                centroid: [sum_x / count as f32, sum_y / count as f32],
-                background: [0.0, 0.0],
-                template: [0u8; 1024],
-                residual: Some([sum_rx / count as f32, sum_ry / count as f32]),
-            });
+            if count >= 12 {
+                detections.push(Detection {
+                    frame,
+                    centroid: [sum_x / count as f32, sum_y / count as f32],
+                    background: [0.0, 0.0],
+                    template: [0u8; 1024],
+                    residual: Some(mode),
+                });
+            }
         }
     }
     (
