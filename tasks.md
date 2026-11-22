@@ -442,16 +442,17 @@ Doom-like**, not a pixel/sprite clone.
   failing clips are `out/testing/doom_mission` and `out/testing/doom_backroom`
   (luma 88.2 / 80.2). The main bundle and the shipped style clips are
   unchanged. Do not claim level variety until navigation exists.
-- **P4.9 Bot path planning — core only; integration reverted twice.**
-  `nav.rs` has a 0.25 m occupancy grid, step-height connectivity, A*,
-  line-of-sight (`clear_segment`) and wall-offset waypoints (`push_out`).
-  Core tests pass: doorway route, solid wall, 0.30/0.50 m steps, line of
-  sight. Two integrations failed: full A* regressed the default mission; the
-  hybrid direct/A* also regressed it (HP 0 at the key, 0.67 m). Both are
-  reverted. The unchanged default mission is green again: **22.25 m, HP 1/3,
-  enemy 0/3, MISSION DONE**. Level variety remains unproven. The next attempt
-  must pass the default mission before any room route; the follower still
-  lacks a reliable corner escape.
+- **P4.9 Bot path planning — field core only; integration reverted.** `nav.rs`
+  now holds a single geodesic potential (`NavField`): one distance field from
+  the target, followed by its negative gradient, with a corner escape for a
+  body inside a wall margin. Core tests pass: doorway route, solid wall,
+  0.30/0.50 m steps, line of sight, potential gradient and no-goal side. The
+  full A*, hybrid and field integrations all failed the default or alcove
+  mission, so all are reverted. The direct mission is green again:
+  **22.25 m, HP 1/3, enemy 0/3, MISSION DONE**. The alcove field run stalled
+  at `[-1.39, 7.81]` with enemy 3/3. Level variety remains unproven. Keep the
+  field as a tested core; do not re-integrate without a follower that passes
+  the default mission first.
 - **P4.8 Layered generator law — standing.** A procedural geometry generator
   is a **plan** (relations/topology data) plus a **layer table** (detail data)
   projected to sections or records. The renderer never learns a kind. Apply
