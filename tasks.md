@@ -592,6 +592,16 @@ checkpoints in `out/`.
    (parallax/occlusion, no billboard collapse); provenance clean. Then
    SMB3/Pac-Man and a 3D photo. `CORPUS-1` follows the first lift slice.
    See `docs/brainstorming/2026-11-21-generator-v2-implicate-lift.md`.
+   **Pavilion family — first 3D film-run scene (landed 2026-11-21).**
+   `pavilion.rs` builds the park pavilion from `film-run.mp4`: tan lap siding,
+   timber posts with iron bands, dark beam roof, concrete walk with joints,
+   benches, hedges/autumn planting, bright open end, fallen leaves. No bitmap
+   textures; every surface is a section relation. Still
+   `out/pavilion/pavilion.png`; 3 s forward walk
+   `out/391_pavilion_walk.mp4` (AV1 Main yuv420p, AAC-LC 44.1 kHz stereo);
+   compare `out/391_pavilion_compare.png`. This is a **hand-fit first pass, no
+   metric score yet**; next is a target fit to the 2 s frame and a free-roam
+   camera.
    **`CORPUS-1` (accepted gate 2026-11-21, after GEN-V2 slice 1).** One analysis
    (`propose_regions`) over four references:
    - **walkway:** total 0.2367, hf 19.8/111.0/53.6/78.7; red within-mask

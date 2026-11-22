@@ -55,11 +55,16 @@ fn main() -> Result<(), String> {
         .unwrap_or_else(|| PathBuf::from("out/generator"));
     let out = out.as_path();
     fs::create_dir_all(out).map_err(|error| format!("out dir: {error}"))?;
+    if args.iter().any(|arg| arg == "--pavilion") {
+        return rheo_generator::pavilion::run_demo(out);
+    }
     if args.iter().any(|arg| arg == "--home") {
         return rheo_generator::home::run_demo(out);
     }
     if args.iter().any(|arg| arg == "--room") {
-        let path = target_arg.as_deref().ok_or("--room requires --target <image>")?;
+        let path = target_arg
+            .as_deref()
+            .ok_or("--room requires --target <image>")?;
         return rheo_generator::room::run_demo(path, out);
     }
     if args.iter().any(|arg| arg == "--room-botwalk") {
@@ -116,9 +121,17 @@ fn main() -> Result<(), String> {
         for (index, region) in proposals.iter().enumerate() {
             println!(
                 "region {index}: bbox [{}, {}, {}, {}] tiles {} class {:?} ridge {:.3} pitch {:.1}px coherence {:.3} fine {:.2} duty {:.2}",
-                region.bbox[0], region.bbox[1], region.bbox[2], region.bbox[3],
-                region.tiles, region.class, region.ridge_angle, region.pitch_px,
-                region.coherence, region.fine_ratio, region.duty
+                region.bbox[0],
+                region.bbox[1],
+                region.bbox[2],
+                region.bbox[3],
+                region.tiles,
+                region.class,
+                region.ridge_angle,
+                region.pitch_px,
+                region.coherence,
+                region.fine_ratio,
+                region.duty
             );
         }
         return Ok(());
@@ -370,7 +383,10 @@ fn main() -> Result<(), String> {
             report.accepted,
             report.attempted
         );
-        println!("generator pursuit images {}/pursuit_final.png pursuit_compare.png", out.display());
+        println!(
+            "generator pursuit images {}/pursuit_final.png pursuit_compare.png",
+            out.display()
+        );
         return Ok(());
     }
     let fitted_score = target.score(&fitted_pixels, WIDTH, HEIGHT);
