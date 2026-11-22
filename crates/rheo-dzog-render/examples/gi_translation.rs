@@ -41,32 +41,50 @@ fn panels() -> Vec<Panel> {
         ([-8.0, 0.0, 24.0], [8.0, 6.0, 24.05]),
         ([-8.0, 6.0, -24.0], [8.0, 6.05, 24.0]),
     ] {
-        panels.push(Panel::new(min, max, PanelKind::Brick, [0.42, 0.22, 0.14], [0.58, 0.32, 0.20], 0.0));
+        panels.push(Panel::new(
+            min,
+            max,
+            PanelKind::Brick,
+            [0.42, 0.22, 0.14],
+            [0.58, 0.32, 0.20],
+            0.0,
+        ));
     }
     for z in [-12.0f32, 0.0, 12.0] {
         for x in [-4.0f32, 4.0] {
-            panels.push(Panel::new([x - 0.2, 0.0, z - 0.2], [x + 0.2, 6.0, z + 0.2], PanelKind::Brick, [0.30, 0.28, 0.26], [0.44, 0.40, 0.36], 0.0));
+            panels.push(Panel::new(
+                [x - 0.2, 0.0, z - 0.2],
+                [x + 0.2, 6.0, z + 0.2],
+                PanelKind::Brick,
+                [0.30, 0.28, 0.26],
+                [0.44, 0.40, 0.36],
+                0.0,
+            ));
         }
     }
     panels
 }
 
 fn scene() -> RoomScene {
-    let lights = [(-8.0f32, [1.0, 0.66, 0.32]), (0.0, [0.55, 0.72, 1.0]), (8.0, [1.0, 0.66, 0.32])]
-        .into_iter()
-        .map(|(z, color)| RoomLight {
-            position: [0.0, 4.0, z],
-            color,
-            intensity: 7.0,
-            radius: 0.10,
-            direction: [0.0; 3],
-            outer_cos: -1.0,
-            inner_cos: -1.0,
-            shadows: true,
-            caustics: false,
-            room: 0,
-        })
-        .collect::<Vec<_>>();
+    let lights = [
+        (-8.0f32, [1.0, 0.66, 0.32]),
+        (0.0, [0.55, 0.72, 1.0]),
+        (8.0, [1.0, 0.66, 0.32]),
+    ]
+    .into_iter()
+    .map(|(z, color)| RoomLight {
+        position: [0.0, 4.0, z],
+        color,
+        intensity: 7.0,
+        radius: 0.10,
+        direction: [0.0; 3],
+        outer_cos: -1.0,
+        inner_cos: -1.0,
+        shadows: true,
+        caustics: false,
+        room: 0,
+    })
+    .collect::<Vec<_>>();
     let spheres = lights
         .iter()
         .map(|light| Sphere {
@@ -257,7 +275,11 @@ fn main() -> Result<(), String> {
             }
         }
     }
-    let mean = if sampled > 0 { sum / sampled as f64 } else { 0.0 };
+    let mean = if sampled > 0 {
+        sum / sampled as f64
+    } else {
+        0.0
+    };
     println!(
         "gi_translation: cells {cells} sampled {sampled} saturated {saturated} differing {differing} ({:.3}%) large {large} worst {worst:?} mean {mean:.6} max {max:.6} step {:.4} offset {:?}",
         100.0 * differing as f64 / sampled as f64,

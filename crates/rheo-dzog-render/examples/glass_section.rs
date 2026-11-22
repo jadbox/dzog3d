@@ -97,9 +97,13 @@ fn main() -> Result<(), String> {
             triangle.corner_normals = [[0.0; 4]; 3];
         }
     }
-    level_frame
-        .field
-        .set_dynamic_capsules(&[Capsule::new([1.2, -0.2, -2.0], [1.2, 0.6, -2.0], 0.14, [1.0, 0.35, 0.2], 0.0)]);
+    level_frame.field.set_dynamic_capsules(&[Capsule::new(
+        [1.2, -0.2, -2.0],
+        [1.2, 0.6, -2.0],
+        0.14,
+        [1.0, 0.35, 0.2],
+        0.0,
+    )]);
     let total = observed_geometry.triangles.len();
     let smoothed = observed_geometry
         .triangles
@@ -138,26 +142,16 @@ fn main() -> Result<(), String> {
             if index != glass {
                 continue;
             }
-            let p0 = [
-                triangle.p0[0], triangle.p0[1], triangle.p0[2],
-            ];
-            let p1 = [
-                triangle.p1[0], triangle.p1[1], triangle.p1[2],
-            ];
-            let p2 = [
-                triangle.p2[0], triangle.p2[1], triangle.p2[2],
-            ];
+            let p0 = [triangle.p0[0], triangle.p0[1], triangle.p0[2]];
+            let p1 = [triangle.p1[0], triangle.p1[1], triangle.p1[2]];
+            let p2 = [triangle.p2[0], triangle.p2[1], triangle.p2[2]];
             let centroid = [
                 (p0[0] + p1[0] + p2[0]) / 3.0,
                 (p0[1] + p1[1] + p2[1]) / 3.0,
                 (p0[2] + p1[2] + p2[2]) / 3.0,
             ];
             let centroid_radial = normalize3(centroid);
-            let mut face = normalize3([
-                triangle.normal[0],
-                triangle.normal[1],
-                triangle.normal[2],
-            ]);
+            let mut face = normalize3([triangle.normal[0], triangle.normal[1], triangle.normal[2]]);
             if dot3(face, centroid_radial) < 0.0 {
                 face = scale3(face, -1.0);
             }
@@ -209,7 +203,11 @@ fn main() -> Result<(), String> {
             "glass normals: tris {glass_count} flat {:.2} deg smooth {:.2} deg edge_flat {:.2} deg",
             flat_error / (glass_count * 3) as f64,
             smooth_error / (glass_count * 3) as f64,
-            if edge_pairs > 0 { edge_sum / edge_pairs as f64 } else { 0.0 },
+            if edge_pairs > 0 {
+                edge_sum / edge_pairs as f64
+            } else {
+                0.0
+            },
         );
     }
     let mut observed_scene = scene(true);
@@ -236,9 +234,7 @@ fn main() -> Result<(), String> {
     let changed = observed
         .chunks_exact(4)
         .zip(observed_mesh.chunks_exact(4))
-        .filter(|(a, b)| {
-            (0..3).any(|c| i32::from(a[c]).abs_diff(i32::from(b[c])) > 6)
-        })
+        .filter(|(a, b)| (0..3).any(|c| i32::from(a[c]).abs_diff(i32::from(b[c])) > 6))
         .count();
     image::save_buffer(
         "out/t3_34_glass_analytic.png",
@@ -317,11 +313,9 @@ fn sub3(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
 
-
 fn scale3(a: [f32; 3], scale: f32) -> [f32; 3] {
     [a[0] * scale, a[1] * scale, a[2] * scale]
 }
-
 
 fn dot3(a: [f32; 3], b: [f32; 3]) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]

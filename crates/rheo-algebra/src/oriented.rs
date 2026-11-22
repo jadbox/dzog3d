@@ -123,8 +123,7 @@ pub fn oriented_stats(
     let coherence = (bivector / trace) as f32;
     let gradient_angle = 0.5 * (2.0 * sxy).atan2(sxx - syy) as f32;
     let ridge_angle = gradient_angle + PI * 0.5;
-    let (pitch_px, duty, asymmetry) =
-        projected_pitch(image, width, height, mask, gradient_angle);
+    let (pitch_px, duty, asymmetry) = projected_pitch(image, width, height, mask, gradient_angle);
     // High-pass variance: the 3x3 residual keeps micro-relief that the
     // projected profile may average away. Fine sheen lives here.
     let mut mean = 0.0f64;
@@ -366,13 +365,7 @@ mod tests {
         mask
     }
 
-    fn seam_train(
-        width: usize,
-        height: usize,
-        pitch: usize,
-        duty: usize,
-        angle: f32,
-    ) -> Vec<f32> {
+    fn seam_train(width: usize, height: usize, pitch: usize, duty: usize, angle: f32) -> Vec<f32> {
         let (sin, cos) = angle.sin_cos();
         let mut image = vec![0.12; width * height];
         for y in 0..height {

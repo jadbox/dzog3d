@@ -72,8 +72,16 @@ fn quad(
         page,
     };
     [
-        corners([(point(0.0, 0.0), [0.0, 0.0]), (point(1.0, 0.0), [1.0, 0.0]), (point(1.0, 1.0), [1.0, 1.0])]),
-        corners([(point(0.0, 0.0), [0.0, 0.0]), (point(1.0, 1.0), [1.0, 1.0]), (point(0.0, 1.0), [0.0, 1.0])]),
+        corners([
+            (point(0.0, 0.0), [0.0, 0.0]),
+            (point(1.0, 0.0), [1.0, 0.0]),
+            (point(1.0, 1.0), [1.0, 1.0]),
+        ]),
+        corners([
+            (point(0.0, 0.0), [0.0, 0.0]),
+            (point(1.0, 1.0), [1.0, 1.0]),
+            (point(0.0, 1.0), [0.0, 1.0]),
+        ]),
     ]
 }
 
@@ -113,7 +121,13 @@ fn level() -> Q2Level {
                 let z = -16.0 + column as f32 * 2.0;
                 let y = 8.0 + row as f32 * 2.0;
                 let material = index as u32;
-                triangles.extend(quad([x, y, z], [0.0, 0.0, 2.0], [0.0, 2.0, 0.0], material, 0));
+                triangles.extend(quad(
+                    [x, y, z],
+                    [0.0, 0.0, 2.0],
+                    [0.0, 2.0, 0.0],
+                    material,
+                    0,
+                ));
             }
         }
     }
@@ -262,7 +276,13 @@ fn main() -> Result<(), String> {
                 .map_err(|error| format!("GPU poll failed: {error}"))?;
             samples.push(start.elapsed().as_secs_f64() * 1000.0);
         }
-        views.push((observed_triangles, upload, percentile(&samples), center, report));
+        views.push((
+            observed_triangles,
+            upload,
+            percentile(&samples),
+            center,
+            report,
+        ));
     }
     let (left, right) = (&views[0], &views[1]);
     println!(

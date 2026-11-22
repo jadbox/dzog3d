@@ -70,8 +70,22 @@ fn scene() -> RoomScene {
             room: 0,
         }],
         panels: vec![
-            Panel::new([0.0, 0.0, 11.9], [8.0, 6.0, 12.0], PanelKind::Plain, [0.10, 0.16, 0.30], [0.10, 0.16, 0.30], 0.0),
-            Panel::new([0.0, 0.0, 4.0], [2.2, 3.0, 4.1], PanelKind::Plain, [0.5, 0.2, 0.1], [0.5, 0.2, 0.1], 0.0),
+            Panel::new(
+                [0.0, 0.0, 11.9],
+                [8.0, 6.0, 12.0],
+                PanelKind::Plain,
+                [0.10, 0.16, 0.30],
+                [0.10, 0.16, 0.30],
+                0.0,
+            ),
+            Panel::new(
+                [0.0, 0.0, 4.0],
+                [2.2, 3.0, 4.1],
+                PanelKind::Plain,
+                [0.5, 0.2, 0.1],
+                [0.5, 0.2, 0.1],
+                0.0,
+            ),
         ],
         optics: None,
         scatter: Some(ParticipatingMedium {

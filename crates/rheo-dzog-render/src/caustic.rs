@@ -436,18 +436,9 @@ impl RefractiveChart {
             }
             for light in &self.lights {
                 let position = light.position;
-                let bins = self.splat_ior(
-                    self.receiver_y,
-                    samples,
-                    ior,
-                    move |q| {
-                        normalize([
-                            position[0] - q[0],
-                            position[1] - q[1],
-                            position[2] - q[2],
-                        ])
-                    },
-                );
+                let bins = self.splat_ior(self.receiver_y, samples, ior, move |q| {
+                    normalize([position[0] - q[0], position[1] - q[1], position[2] - q[2]])
+                });
                 let offset = [
                     light.position[0] - center[0],
                     light.position[1] - center[1],
@@ -476,11 +467,7 @@ impl RefractiveChart {
             return None;
         }
         let luminance = |value: &[f32; 3]| value[0] + value[1] + value[2];
-        let peak = self
-            .caustic
-            .iter()
-            .map(luminance)
-            .fold(0.0f32, f32::max);
+        let peak = self.caustic.iter().map(luminance).fold(0.0f32, f32::max);
         if peak <= 1.0e-4 {
             return None;
         }
@@ -511,10 +498,8 @@ impl RefractiveChart {
         if support_x > sx * 0.25 || support_z > sz * 0.25 {
             return None;
         }
-        let center_x =
-            self.min[0] + (min_x + max_x + 1) as f32 * 0.5 / CAUSTIC_DIMS[0] as f32 * sx;
-        let center_z =
-            self.min[2] + (min_z + max_z + 1) as f32 * 0.5 / CAUSTIC_DIMS[1] as f32 * sz;
+        let center_x = self.min[0] + (min_x + max_x + 1) as f32 * 0.5 / CAUSTIC_DIMS[0] as f32 * sx;
+        let center_z = self.min[2] + (min_z + max_z + 1) as f32 * 0.5 / CAUSTIC_DIMS[1] as f32 * sz;
         let half_x = sx * 0.125;
         let half_z = sz * 0.125;
         let mut fine = self.clone();
@@ -542,7 +527,11 @@ impl RefractiveChart {
         } else {
             1.0
         };
-        let object = length([light[0] - center[0], light[1] - center[1], light[2] - center[2]]);
+        let object = length([
+            light[0] - center[0],
+            light[1] - center[1],
+            light[2] - center[2],
+        ]);
         for z in 0..CAUSTIC_DIMS[1] {
             for x in 0..CAUSTIC_DIMS[0] {
                 let px = self.min[0] + (x as f32 + 0.5) / CAUSTIC_DIMS[0] as f32 * sx;
@@ -565,7 +554,11 @@ impl RefractiveChart {
                 if entry <= 0.0 || entry >= distance {
                     continue;
                 }
-                let p_entry = [p[0] + dir[0] * entry, p[1] + dir[1] * entry, p[2] + dir[2] * entry];
+                let p_entry = [
+                    p[0] + dir[0] * entry,
+                    p[1] + dir[1] * entry,
+                    p[2] + dir[2] * entry,
+                ];
                 let n_entry = normalize([
                     p_entry[0] - center[0],
                     p_entry[1] - center[1],
@@ -575,7 +568,11 @@ impl RefractiveChart {
                 if dot(inside, inside) < 0.5 {
                     continue;
                 }
-                let oc2 = [p_entry[0] - center[0], p_entry[1] - center[1], p_entry[2] - center[2]];
+                let oc2 = [
+                    p_entry[0] - center[0],
+                    p_entry[1] - center[1],
+                    p_entry[2] - center[2],
+                ];
                 let b2 = dot(oc2, inside);
                 let c2 = dot(oc2, oc2) - radius * radius;
                 let disc2 = b2 * b2 - c2;
@@ -600,7 +597,11 @@ impl RefractiveChart {
                 if dot(outside, outside) < 0.5 {
                     continue;
                 }
-                let to_light = [light[0] - p_exit[0], light[1] - p_exit[1], light[2] - p_exit[2]];
+                let to_light = [
+                    light[0] - p_exit[0],
+                    light[1] - p_exit[1],
+                    light[2] - p_exit[2],
+                ];
                 let t_light = dot(to_light, outside);
                 if t_light <= 0.0 {
                     continue;
@@ -676,8 +677,8 @@ impl RefractiveChart {
                 let direction = self.sun_direction;
                 let sun_incident = move |_| direction;
                 for axis in 0..3 {
-                    let sun = self.analytic_from_ior(p, 1.0, &sun_incident, self.ior_rgb[axis])
-                        * form;
+                    let sun =
+                        self.analytic_from_ior(p, 1.0, &sun_incident, self.ior_rgb[axis]) * form;
                     rgb[axis] += self.sun_color[axis] * SUN_CAUSTIC_GAIN * sun;
                 }
                 for light in &self.lights {
@@ -691,15 +692,11 @@ impl RefractiveChart {
                     let position = light.position;
                     let radius = light.radius;
                     let incident = |q: [f32; 3]| {
-                        normalize([
-                            position[0] - q[0],
-                            position[1] - q[1],
-                            position[2] - q[2],
-                        ])
+                        normalize([position[0] - q[0], position[1] - q[1], position[2] - q[2]])
                     };
                     for axis in 0..3 {
-                        let focus = form
-                            * self.analytic_from_ior(p, radius, &incident, self.ior_rgb[axis]);
+                        let focus =
+                            form * self.analytic_from_ior(p, radius, &incident, self.ior_rgb[axis]);
                         rgb[axis] += light.color[axis] * gain * focus;
                     }
                 }
@@ -713,12 +710,9 @@ impl RefractiveChart {
     /// height. It is a measurement; the caustic focus is its physical
     /// projection when a consumer needs it.
     pub fn boundary_form(&self, x: f32, z: f32) -> FormSample {
-        form::sample_at(
-            [x, self.plane_y, z],
-            [0.5, 0.0, 0.5],
-            1.0e-4,
-            |p| self.height(p[0], p[2]),
-        )
+        form::sample_at([x, self.plane_y, z], [0.5, 0.0, 0.5], 1.0e-4, |p| {
+            self.height(p[0], p[2])
+        })
     }
 
     /// The normalized water-normal weight at a surface point. It is the same
@@ -776,8 +770,7 @@ impl RefractiveChart {
         let lz = z - self.min[2];
         if let Some(prism) = self.prism {
             let local = if prism.ridge == 0 { lx } else { lz };
-            return self.plane_y + prism.apex
-                - prism.slope * (local - prism.offset).abs();
+            return self.plane_y + prism.apex - prism.slope * (local - prism.offset).abs();
         }
         self.plane_y
             + self.wave_amplitude * (self.wave_frequency * (lx + 0.7 * lz) + self.phase).sin()
@@ -1047,7 +1040,11 @@ impl RefractiveChart {
                 if t <= 0.0 {
                     continue;
                 }
-                let landing = [px[0] + outside[0] * t, self.receiver_y, px[2] + outside[2] * t];
+                let landing = [
+                    px[0] + outside[0] * t,
+                    self.receiver_y,
+                    px[2] + outside[2] * t,
+                ];
                 if landing[0] < self.min[0]
                     || landing[0] > self.max[0]
                     || landing[2] < self.min[2]
@@ -1418,11 +1415,11 @@ mod tests {
             CAUSTIC_DIMS[0] * CAUSTIC_DIMS[1],
             centroid[0],
             centroid[1],
-            chart
-                .caustic
-                .iter()
-                .copied()
-                .fold([0.0f32; 3], |a, b| [a[0].max(b[0]), a[1].max(b[1]), a[2].max(b[2])])
+            chart.caustic.iter().copied().fold([0.0f32; 3], |a, b| [
+                a[0].max(b[0]),
+                a[1].max(b[1]),
+                a[2].max(b[2])
+            ])
         );
         assert!(lit > 0, "the lens chart baked no caustic");
         assert!(
@@ -1491,22 +1488,14 @@ mod tests {
         assert!(fine.max[0] - fine.min[0] < coarse.max[0] - coarse.min[0]);
         assert!(fine.max[2] - fine.min[2] < coarse.max[2] - coarse.min[2]);
         let luminance = |value: &[f32; 3]| value[0] + value[1] + value[2];
-        let peak = coarse
-            .caustic
-            .iter()
-            .map(luminance)
-            .fold(0.0f32, f32::max);
+        let peak = coarse.caustic.iter().map(luminance).fold(0.0f32, f32::max);
         let threshold = peak * 0.1;
         let coarse_lit = coarse
             .caustic
             .iter()
             .filter(|value| luminance(value) >= threshold)
             .count();
-        let fine_peak = fine
-            .caustic
-            .iter()
-            .map(luminance)
-            .fold(0.0f32, f32::max);
+        let fine_peak = fine.caustic.iter().map(luminance).fold(0.0f32, f32::max);
         let fine_lit = fine
             .caustic
             .iter()
@@ -1522,10 +1511,10 @@ mod tests {
             .map(|value| luminance(value))
             .collect();
         let (px, pz) = peak_bin(&radiance);
-        let wx = coarse.min[0]
-            + (px + 0.5) / CAUSTIC_DIMS[0] as f32 * (coarse.max[0] - coarse.min[0]);
-        let wz = coarse.min[2]
-            + (pz + 0.5) / CAUSTIC_DIMS[1] as f32 * (coarse.max[2] - coarse.min[2]);
+        let wx =
+            coarse.min[0] + (px + 0.5) / CAUSTIC_DIMS[0] as f32 * (coarse.max[0] - coarse.min[0]);
+        let wz =
+            coarse.min[2] + (pz + 0.5) / CAUSTIC_DIMS[1] as f32 * (coarse.max[2] - coarse.min[2]);
         assert!(
             wx >= fine.min[0] && wx <= fine.max[0] && wz >= fine.min[2] && wz <= fine.max[2],
             "coarse peak ({wx}, {wz}) outside fine bounds {:?}..{:?}",
@@ -1537,9 +1526,8 @@ mod tests {
     #[test]
     fn prism_chart_separates_wavelengths() {
         let chart = prism_chart();
-        let channel = |axis: usize| -> Vec<f32> {
-            chart.caustic.iter().map(|value| value[axis]).collect()
-        };
+        let channel =
+            |axis: usize| -> Vec<f32> { chart.caustic.iter().map(|value| value[axis]).collect() };
         let red = support_centroid(&channel(0), 0.01).expect("red support");
         let blue = support_centroid(&channel(2), 0.01).expect("blue support");
         let red_peak = peak_bin(&channel(0));
@@ -1568,9 +1556,8 @@ mod tests {
     #[test]
     fn prism_matches_the_forward_splat() {
         let chart = prism_chart();
-        let channel = |axis: usize| -> Vec<f32> {
-            chart.caustic.iter().map(|value| value[axis]).collect()
-        };
+        let channel =
+            |axis: usize| -> Vec<f32> { chart.caustic.iter().map(|value| value[axis]).collect() };
         for axis in 0..3 {
             let reference = chart.reference_ior(-2.0, 512 * 512, chart.ior_rgb[axis]);
             let chart_peak = peak_bin(&channel(axis));
@@ -1611,18 +1598,9 @@ mod tests {
         ];
         let d2 = offset[0] * offset[0] + offset[1] * offset[1] + offset[2] * offset[2];
         let position = light.position;
-        let reference = chart.splat_ior(
-            chart.receiver_y,
-            512 * 512,
-            chart.ior_rgb[1],
-            move |q| {
-                normalize([
-                    position[0] - q[0],
-                    position[1] - q[1],
-                    position[2] - q[2],
-                ])
-            },
-        );
+        let reference = chart.splat_ior(chart.receiver_y, 512 * 512, chart.ior_rgb[1], move |q| {
+            normalize([position[0] - q[0], position[1] - q[1], position[2] - q[2]])
+        });
         let channel: Vec<f32> = chart.caustic.iter().map(|value| value[1]).collect();
         assert!(channel.iter().any(|value| *value > 0.0), "no light caustic");
         let chart_peak = peak_bin(&channel);

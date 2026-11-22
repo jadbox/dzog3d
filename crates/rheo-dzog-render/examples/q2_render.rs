@@ -83,9 +83,7 @@ fn main() -> Result<(), String> {
     }
     adapter.flush();
     let frame = adapter.prepare(camera);
-    let mut observed = if std::env::var("Q2_PAGES").is_ok()
-        || std::env::var("Q2_DESTROY").is_ok()
-    {
+    let mut observed = if std::env::var("Q2_PAGES").is_ok() || std::env::var("Q2_DESTROY").is_ok() {
         adapter.observed_geometry_pages(&frame)
     } else {
         adapter.observed_geometry(&frame)
@@ -131,10 +129,7 @@ fn main() -> Result<(), String> {
             .map(|(index, _)| index);
         let base = usize::from(observed.base_page);
         let target_key = adapter.scene.key_at(point);
-        let position = active
-            .iter()
-            .position(|key| *key == target_key)
-            .or(nearest);
+        let position = active.iter().position(|key| *key == target_key).or(nearest);
         if let Some(position) = position {
             let page = base + position;
             if page < observed.page_roots.len() && page < observed.page_tri_count.len() {
@@ -284,12 +279,9 @@ fn main() -> Result<(), String> {
             .unwrap_or([camera[0], camera[1], camera[2] - 100.0]);
         let cell_of = |p: [f32; 3]| {
             [
-                (((p[0] - min[0]) / cell).floor() as isize).clamp(0, dims[0] as isize - 1)
-                    as usize,
-                (((p[1] - min[1]) / cell).floor() as isize).clamp(0, dims[1] as isize - 1)
-                    as usize,
-                (((p[2] - min[2]) / cell).floor() as isize).clamp(0, dims[2] as isize - 1)
-                    as usize,
+                (((p[0] - min[0]) / cell).floor() as isize).clamp(0, dims[0] as isize - 1) as usize,
+                (((p[1] - min[1]) / cell).floor() as isize).clamp(0, dims[1] as isize - 1) as usize,
+                (((p[2] - min[2]) / cell).floor() as isize).clamp(0, dims[2] as isize - 1) as usize,
             ]
         };
         let at = cell_of(point);

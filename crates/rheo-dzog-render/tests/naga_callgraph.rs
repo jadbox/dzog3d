@@ -86,5 +86,8 @@ fn mesh_section_route_recursion_repro() {
         "        return empty_hit(1.0e6);",
     );
     let result = naga::front::wgsl::parse_str(&src);
-    assert!(result.is_ok(), "mesh section route must not recurse: {result:?}");
+    assert!(
+        result.is_ok(),
+        "mesh section route must not recurse: {result:?}"
+    );
 }

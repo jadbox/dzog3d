@@ -32,7 +32,11 @@ impl Default for HeatLaw {
 impl HeatLaw {
     pub fn new(tau: f32, diffusivity: f32) -> Self {
         Self {
-            tau: if tau.is_finite() && tau > 0.0 { tau } else { 30.0 },
+            tau: if tau.is_finite() && tau > 0.0 {
+                tau
+            } else {
+                30.0
+            },
             diffusivity: if diffusivity.is_finite() {
                 diffusivity.max(0.0)
             } else {
@@ -56,8 +60,12 @@ pub enum Channel {
 
 impl Channel {
     pub const COUNT: usize = 4;
-    pub const ALL: [Channel; Channel::COUNT] =
-        [Channel::Heat, Channel::Wetness, Channel::Fuel, Channel::Stress];
+    pub const ALL: [Channel; Channel::COUNT] = [
+        Channel::Heat,
+        Channel::Wetness,
+        Channel::Fuel,
+        Channel::Stress,
+    ];
 
     pub fn as_index(self) -> usize {
         self as usize
@@ -294,9 +302,7 @@ mod tests {
         };
         heat.step(5.0, laws);
         let expected = (-5.0f32 / 10.0).exp();
-        assert!(
-            (heat.get(Channel::Heat, [2, 2, 2]) - expected).abs() < 1.0e-6
-        );
+        assert!((heat.get(Channel::Heat, [2, 2, 2]) - expected).abs() < 1.0e-6);
     }
 
     #[test]
@@ -329,7 +335,10 @@ mod tests {
         }
         let a = fast.get(Channel::Heat, [2, 2, 2]);
         let b = slow.get(Channel::Heat, [2, 2, 2]);
-        assert!((a - b).abs() < 0.01 * a.max(1.0e-6), "60 Hz {a} vs 30 Hz {b}");
+        assert!(
+            (a - b).abs() < 0.01 * a.max(1.0e-6),
+            "60 Hz {a} vs 30 Hz {b}"
+        );
     }
 
     #[test]

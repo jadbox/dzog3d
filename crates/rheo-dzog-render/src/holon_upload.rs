@@ -58,10 +58,7 @@ impl HolonBuffer {
 
     /// Byte sizes of the three buffers, for residency accounting.
     pub fn bytes(&self) -> u64 {
-        self.cells.size()
-            + self.headers.size()
-            + self.planes.size()
-            + self.index.size()
+        self.cells.size() + self.headers.size() + self.planes.size() + self.index.size()
     }
 }
 
@@ -128,7 +125,11 @@ impl HolonTable {
             wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         );
         // Empty complex: zero index, zero region count.
-        queue.write_buffer(&index, 0, &vec![0u8; MAX_HOLON_DIMS * MAX_HOLON_DIMS * MAX_HOLON_DIMS * 4]);
+        queue.write_buffer(
+            &index,
+            0,
+            &vec![0u8; MAX_HOLON_DIMS * MAX_HOLON_DIMS * MAX_HOLON_DIMS * 4],
+        );
         queue.write_buffer(&params, 0, &[0u8; 48]);
         Self {
             cells,
@@ -163,7 +164,10 @@ impl HolonTable {
             ));
         }
         if pack.dims.iter().any(|dim| *dim as usize > MAX_HOLON_DIMS) {
-            return Err(format!("holon dims {:?} exceed {MAX_HOLON_DIMS}", pack.dims));
+            return Err(format!(
+                "holon dims {:?} exceed {MAX_HOLON_DIMS}",
+                pack.dims
+            ));
         }
         if !pack.cells.is_empty() {
             queue.write_buffer(&self.cells, 0, &pack.cells);
@@ -225,9 +229,7 @@ impl HolonTable {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rheo_dzog::holon::{
-        HolonComplex, HolonPlane, HolonRegion, HolonSupport,
-    };
+    use rheo_dzog::holon::{HolonComplex, HolonPlane, HolonRegion, HolonSupport};
     use rheo_dzog::provenance::Origin;
 
     fn device() -> (wgpu::Device, wgpu::Queue) {
@@ -292,8 +294,7 @@ mod tests {
         assert_eq!(uploaded.index.size(), 8 * 8 * 8 * 4);
         assert_eq!(
             uploaded.bytes(),
-            (HOLON_CELL_BYTES + HOLON_HEADER_BYTES + HOLON_PLANE_BYTES) as u64
-                + 8 * 8 * 8 * 4
+            (HOLON_CELL_BYTES + HOLON_HEADER_BYTES + HOLON_PLANE_BYTES) as u64 + 8 * 8 * 8 * 4
         );
     }
 }

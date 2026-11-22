@@ -166,14 +166,18 @@ impl Oracle {
         let mut counts = [0usize; 5];
         for row in 0..height as usize {
             let start = row * padded as usize;
-            for pixel in mapped[start..start + (width * 4) as usize].as_chunks::<4>().0 {
-                let index = match decode_provenance([pixel[0], pixel[1], pixel[2], pixel[3]], false).page {
-                    Some(PagePixel::Resident) => 0,
-                    Some(PagePixel::Stale) => 1,
-                    Some(PagePixel::Unknown) => 2,
-                    Some(PagePixel::Base) => 3,
-                    Some(PagePixel::Outside) | None => 4,
-                };
+            for pixel in mapped[start..start + (width * 4) as usize]
+                .as_chunks::<4>()
+                .0
+            {
+                let index =
+                    match decode_provenance([pixel[0], pixel[1], pixel[2], pixel[3]], false).page {
+                        Some(PagePixel::Resident) => 0,
+                        Some(PagePixel::Stale) => 1,
+                        Some(PagePixel::Unknown) => 2,
+                        Some(PagePixel::Base) => 3,
+                        Some(PagePixel::Outside) | None => 4,
+                    };
                 counts[index] += 1;
             }
         }

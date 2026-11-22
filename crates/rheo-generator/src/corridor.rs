@@ -387,7 +387,11 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
                 scale: 5.0,
                 anisotropy: 0.0,
             },
-            [seed.hedge[0] * 0.40, seed.hedge[1] * 0.45, seed.hedge[2] * 0.40],
+            [
+                seed.hedge[0] * 0.40,
+                seed.hedge[1] * 0.45,
+                seed.hedge[2] * 0.40,
+            ],
         )
     };
     let tactile = || {
@@ -570,10 +574,13 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
             ));
             // The gap stops below the cage's upper fifth: the top of the
             // red wall keeps bouncing light to the ceiling.
-            let gap_high =
-                sign_low + 0.04 + (sign_high - sign_low - 0.08) * 0.80f32;
+            let gap_high = sign_low + 0.04 + (sign_high - sign_low - 0.08) * 0.80f32;
             sections.panel(panel(
-                [wall.x(wall.enamel.front + 0.002), sign_low + 0.04, z + 0.068],
+                [
+                    wall.x(wall.enamel.front + 0.002),
+                    sign_low + 0.04,
+                    z + 0.068,
+                ],
                 [wall.x(wall.enamel.front + 0.006), gap_high, z + 0.100],
                 cage_gap(),
             ));
@@ -746,133 +753,127 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
     }
 
     sections.set_activity(seed.open_side);
-        // Hedge: the open edge's low boundary, sectioned along z.
-        let hedge_pitch = 1.35f32;
-        let hedge_count = ((l - 0.4) / hedge_pitch).floor() as usize;
-        for index in 0..hedge_count.min(24) {
-            let z = 0.4 + index as f32 * hedge_pitch;
-            let top = 0.72 + 0.09 * (index % 3) as f32;
-            let scale = 0.72 + 0.07 * (index % 4) as f32;
-            sections.panel(panel(
-                [x0 - 0.42, 0.0, z],
-                [x0 + 0.06, top, z + hedge_pitch - 0.08],
-                section(
-                    [
-                        seed.hedge[0] * scale,
-                        seed.hedge[1] * scale,
-                        seed.hedge[2] * scale,
-                    ],
-                    0.94,
-                    0.0,
-                    MaterialForm {
-                        kind: MaterialForm::WEAVE,
-                        depth: 0.30,
-                        scale: 5.0,
-                        anisotropy: 0.0,
-                    },
-                ),
-            ));
-            if index % 2 == 0 {
-                sections.panel(panel(
-                    [x0 - 0.90, 0.0, z + 0.2],
-                    [x0 - 0.35, top * 0.82, z + hedge_pitch - 0.2],
-                    hedge_mat(),
-                ));
-            }
-        }
-        // People: a capsule chain, not a mesh. Two figures at the path's far
-        // end, where the photograph carries walkers. The gait is a phase; the
-        // pose is static at t = 0.
-        let person = |sections: &mut SectionSet, base: [f32; 3], phase: f32, coat: [f32; 3]| {
-            let (sx, _cx) = phase.sin_cos();
-            let hip = [base[0], 0.92, base[2]];
-            let shoulder = [base[0], 1.48, base[2]];
-            sections.capsule(Capsule::new(hip, shoulder, 0.13, coat, 0.0));
-            sections.sphere(Sphere {
-                center: [base[0], 1.62, base[2]],
-                radius: 0.11,
-                material: PhysicalMaterial {
-                    albedo: [0.32, 0.22, 0.16],
-                    roughness: 0.9,
-                    ..Default::default()
+    // Hedge: the open edge's low boundary, sectioned along z.
+    let hedge_pitch = 1.35f32;
+    let hedge_count = ((l - 0.4) / hedge_pitch).floor() as usize;
+    for index in 0..hedge_count.min(24) {
+        let z = 0.4 + index as f32 * hedge_pitch;
+        let top = 0.72 + 0.09 * (index % 3) as f32;
+        let scale = 0.72 + 0.07 * (index % 4) as f32;
+        sections.panel(panel(
+            [x0 - 0.42, 0.0, z],
+            [x0 + 0.06, top, z + hedge_pitch - 0.08],
+            section(
+                [
+                    seed.hedge[0] * scale,
+                    seed.hedge[1] * scale,
+                    seed.hedge[2] * scale,
+                ],
+                0.94,
+                0.0,
+                MaterialForm {
+                    kind: MaterialForm::WEAVE,
+                    depth: 0.30,
+                    scale: 5.0,
+                    anisotropy: 0.0,
                 },
-                surface: None,
-            });
-            // Legs and arms are the same chain relation, out of phase.
-            for side in [-1.0f32, 1.0] {
-                let swing = sx * 0.12 * side;
-                sections.capsule(Capsule::new(
-                    [base[0] + side * 0.07, 0.90, base[2]],
-                    [base[0] + side * 0.07 + swing, 0.02, base[2] + swing],
-                    0.055,
-                    [0.10, 0.10, 0.12],
-                    0.0,
-                ));
-                sections.capsule(Capsule::new(
-                    [base[0] + side * 0.16, 1.42, base[2]],
-                    [base[0] + side * 0.20 - swing * 0.6, 1.03, base[2] + swing * 0.6],
-                    0.045,
-                    coat,
-                    0.0,
-                ));
-            }
-        };
-        person(
-            &mut sections,
-            [-0.25, 0.0, 16.8],
-            0.4,
-            [0.10, 0.11, 0.14],
-        );
-        person(
-            &mut sections,
-            [0.30, 0.0, 17.3],
-            2.1,
-            [0.55, 0.16, 0.12],
-        );
+            ),
+        ));
+        if index % 2 == 0 {
+            sections.panel(panel(
+                [x0 - 0.90, 0.0, z + 0.2],
+                [x0 - 0.35, top * 0.82, z + hedge_pitch - 0.2],
+                hedge_mat(),
+            ));
+        }
+    }
+    // People: a capsule chain, not a mesh. Two figures at the path's far
+    // end, where the photograph carries walkers. The gait is a phase; the
+    // pose is static at t = 0.
+    let person = |sections: &mut SectionSet, base: [f32; 3], phase: f32, coat: [f32; 3]| {
+        let (sx, _cx) = phase.sin_cos();
+        let hip = [base[0], 0.92, base[2]];
+        let shoulder = [base[0], 1.48, base[2]];
+        sections.capsule(Capsule::new(hip, shoulder, 0.13, coat, 0.0));
+        sections.sphere(Sphere {
+            center: [base[0], 1.62, base[2]],
+            radius: 0.11,
+            material: PhysicalMaterial {
+                albedo: [0.32, 0.22, 0.16],
+                roughness: 0.9,
+                ..Default::default()
+            },
+            surface: None,
+        });
+        // Legs and arms are the same chain relation, out of phase.
+        for side in [-1.0f32, 1.0] {
+            let swing = sx * 0.12 * side;
+            sections.capsule(Capsule::new(
+                [base[0] + side * 0.07, 0.90, base[2]],
+                [base[0] + side * 0.07 + swing, 0.02, base[2] + swing],
+                0.055,
+                [0.10, 0.10, 0.12],
+                0.0,
+            ));
+            sections.capsule(Capsule::new(
+                [base[0] + side * 0.16, 1.42, base[2]],
+                [
+                    base[0] + side * 0.20 - swing * 0.6,
+                    1.03,
+                    base[2] + swing * 0.6,
+                ],
+                0.045,
+                coat,
+                0.0,
+            ));
+        }
+    };
+    person(&mut sections, [-0.25, 0.0, 16.8], 0.4, [0.10, 0.11, 0.14]);
+    person(&mut sections, [0.30, 0.0, 17.3], 2.1, [0.55, 0.16, 0.12]);
 
-        // Trees: recursive branch law, leaf clusters at the tips.
-        for (index, z) in [2.4f32, 6.6, 10.9, 15.1].into_iter().enumerate() {
-            let x = x0 - 2.1 - 0.2 * (index % 2) as f32;
-            tree(&mut sections, [x, 0.0, z], 2.45, 0.14, seed.foliage, index);
-            sections.sphere(Sphere {
-                center: [x - 0.2, 3.55, z + 0.25],
-                radius: 0.95,
-                material: PhysicalMaterial {
-                    albedo: seed.foliage,
-                    roughness: 0.92,
-                    ..Default::default()
+    // Trees: recursive branch law, leaf clusters at the tips.
+    for (index, z) in [2.4f32, 6.6, 10.9, 15.1].into_iter().enumerate() {
+        let x = x0 - 2.1 - 0.2 * (index % 2) as f32;
+        tree(&mut sections, [x, 0.0, z], 2.45, 0.14, seed.foliage, index);
+        sections.sphere(Sphere {
+            center: [x - 0.2, 3.55, z + 0.25],
+            radius: 0.95,
+            material: PhysicalMaterial {
+                albedo: seed.foliage,
+                roughness: 0.92,
+                ..Default::default()
+            },
+            surface: None,
+        });
+    }
+    // A small leaf band over the path: the photograph's overhang.
+    for index in 0..40 {
+        let x = x0 + 0.2 + ((index * 7) % 23) as f32 / 23.0 * (w - 0.4);
+        let z = ((index * 11) % 47) as f32 / 47.0 * (l - 1.0) + 0.2;
+        let y = 4.10 + ((index * 3) % 5) as f32 * 0.09;
+        let sx = 0.34 + 0.12 * (index % 3) as f32;
+        let sz = 0.38 + 0.14 * (index % 4) as f32;
+        let warm = 0.92 + 0.04 * (index % 4) as f32;
+        sections.panel(panel(
+            [x, y, z],
+            [x + sx, y + 0.025, z + sz],
+            section(
+                [
+                    (seed.foliage[0] * warm).min(1.0),
+                    (seed.foliage[1] * warm).min(1.0),
+                    (seed.foliage[2] * warm).min(1.0),
+                ],
+                0.94,
+                0.0,
+                MaterialForm {
+                    kind: MaterialForm::WEAVE,
+                    depth: 0.45,
+                    scale: 7.0,
+                    anisotropy: 0.0,
                 },
-                surface: None,
-            });
-        }
-        // A small leaf band over the path: the photograph's overhang.
-        for index in 0..40 {
-            let x = x0 + 0.2 + ((index * 7) % 23) as f32 / 23.0 * (w - 0.4);
-            let z = ((index * 11) % 47) as f32 / 47.0 * (l - 1.0) + 0.2;
-            let y = 4.10 + ((index * 3) % 5) as f32 * 0.09;
-            let sx = 0.34 + 0.12 * (index % 3) as f32;
-            let sz = 0.38 + 0.14 * (index % 4) as f32;
-            let warm = 0.92 + 0.04 * (index % 4) as f32;
-            sections.panel(panel(
-                [x, y, z],
-                [x + sx, y + 0.025, z + sz],
-                section(
-                    [
-                        (seed.foliage[0] * warm).min(1.0),
-                        (seed.foliage[1] * warm).min(1.0),
-                        (seed.foliage[2] * warm).min(1.0),
-                    ],
-                    0.94,
-                    0.0,
-                    MaterialForm {
-                        kind: MaterialForm::WEAVE,
-                        depth: 0.45,
-                        scale: 7.0,
-                        anisotropy: 0.0,
-                    },
-                ),
-            ));
-        }
+            ),
+        ));
+    }
     sections.set_activity(1.0);
 
     // The street outside the left windows: a ground plane and three simple
@@ -924,40 +925,40 @@ pub fn build(seed: &CorridorSeed) -> RoomScene {
         });
     }
     sections.set_activity(seed.open_side);
-        // Path lamps: posts on the open edge, the photograph's street light.
-        for z in [4.5f32, 11.5] {
-            let x = x1 - 0.35;
-            sections.capsule(Capsule::new(
-                [x, 0.0, z],
-                [x, 3.05, z],
-                0.055,
-                [0.05, 0.05, 0.06],
-                0.0,
-            ));
-            let color = [1.0, 0.86, 0.66];
-            sections.light(RoomLight {
-                position: [x, 3.0, z],
-                color,
-                intensity: 2.4,
-                radius: 0.12,
-                direction: [0.0; 3],
-                outer_cos: -1.0,
-                inner_cos: -1.0,
-                shadows: true,
-                caustics: false,
-                room: 0,
-            });
-            sections.sphere(Sphere {
-                center: [x, 3.05, z],
-                radius: 0.16,
-                material: PhysicalMaterial {
-                    albedo: color,
-                    emission: 4.0,
-                    ..Default::default()
-                },
-                surface: None,
-            });
-        }
+    // Path lamps: posts on the open edge, the photograph's street light.
+    for z in [4.5f32, 11.5] {
+        let x = x1 - 0.35;
+        sections.capsule(Capsule::new(
+            [x, 0.0, z],
+            [x, 3.05, z],
+            0.055,
+            [0.05, 0.05, 0.06],
+            0.0,
+        ));
+        let color = [1.0, 0.86, 0.66];
+        sections.light(RoomLight {
+            position: [x, 3.0, z],
+            color,
+            intensity: 2.4,
+            radius: 0.12,
+            direction: [0.0; 3],
+            outer_cos: -1.0,
+            inner_cos: -1.0,
+            shadows: true,
+            caustics: false,
+            room: 0,
+        });
+        sections.sphere(Sphere {
+            center: [x, 3.05, z],
+            radius: 0.16,
+            material: PhysicalMaterial {
+                albedo: color,
+                emission: 4.0,
+                ..Default::default()
+            },
+            surface: None,
+        });
+    }
     sections.set_activity(1.0);
 
     let sun_direction = [

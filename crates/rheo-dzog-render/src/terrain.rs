@@ -308,10 +308,16 @@ fn smooth_normal(sampler: &TerrainSampler, x: usize, z: usize) -> [f32; 3] {
     let front = terrain_point(sampler, xi, (zi + 1).min(nz - 1));
     let dx = [right[0] - left[0], right[1] - left[1], right[2] - left[2]];
     let dz = [front[0] - back[0], front[1] - back[1], front[2] - back[2]];
-    let n = [dx[1] * dz[2] - dx[2] * dz[1], dx[2] * dz[0] - dx[0] * dz[2], dx[0] * dz[1] - dx[1] * dz[0]];
+    let n = [
+        dx[1] * dz[2] - dx[2] * dz[1],
+        dx[2] * dz[0] - dx[0] * dz[2],
+        dx[0] * dz[1] - dx[1] * dz[0],
+    ];
     let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1.0e-9);
     let mut normal = [-n[0] / l, -n[1] / l, -n[2] / l];
-    if normal[1] < 0.0 { normal = normal.map(|v| -v); }
+    if normal[1] < 0.0 {
+        normal = normal.map(|v| -v);
+    }
     normal
 }
 

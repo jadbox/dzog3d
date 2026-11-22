@@ -37,10 +37,7 @@ pub struct HolonPlane {
 
 impl HolonPlane {
     pub fn new(normal: [f32; 3], offset: f32, aperture: f32, transmission: f32) -> Option<Self> {
-        let length = (normal[0] * normal[0]
-            + normal[1] * normal[1]
-            + normal[2] * normal[2])
-            .sqrt();
+        let length = (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
         if !length.is_finite() || length <= 1.0e-6 {
             return None;
         }
@@ -153,9 +150,8 @@ impl HolonRegion {
         let mut transmission = 1.0f32;
         for plane in self.planes() {
             let normal = plane.normal();
-            let facing = normal[0] * direction[0]
-                + normal[1] * direction[1]
-                + normal[2] * direction[2];
+            let facing =
+                normal[0] * direction[0] + normal[1] * direction[1] + normal[2] * direction[2];
             if facing.abs() > 1.0e-6 {
                 transmission *= plane.transmission;
             }
@@ -267,9 +263,7 @@ impl HolonComplex {
             return Err("a 2D complex uses z = 0".into());
         }
         let dims = self.support.dims;
-        if (0..3).any(|axis| {
-            cell[axis] < 0 || cell[axis] as usize >= dims[axis]
-        }) {
+        if (0..3).any(|axis| cell[axis] < 0 || cell[axis] as usize >= dims[axis]) {
             return Err(format!("cell {cell:?} is outside the support"));
         }
         self.regions.insert(cell, region);
@@ -354,10 +348,8 @@ impl HolonComplex {
                     e1[2] * e2[0] - e1[0] * e2[2],
                     e1[0] * e2[1] - e1[1] * e2[0],
                 ];
-                let length = (normal[0] * normal[0]
-                    + normal[1] * normal[1]
-                    + normal[2] * normal[2])
-                    .sqrt();
+                let length =
+                    (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
                 let normal = if length > 1.0e-6 {
                     [normal[0] / length, normal[1] / length, normal[2] / length]
                 } else {
@@ -393,7 +385,8 @@ impl HolonComplex {
                                 origin[1] + (y as f32 + 0.5) * cell,
                                 origin[2] + (z as f32 + 0.5) * cell,
                             ];
-                            if crate::projection::point_triangle_distance(center, triangle) <= radius
+                            if crate::projection::point_triangle_distance(center, triangle)
+                                <= radius
                             {
                                 let cell_key = [x as i32, y as i32, z as i32];
                                 if self.get(cell_key).is_none() {
@@ -483,7 +476,11 @@ impl HolonComplex {
             pack.index[linear] = region_index + 1;
             region_index += 1;
             let plane_offset = (pack.planes.len() / HOLON_PLANE_BYTES) as u32;
-            let dominant = region.planes().first().map(|plane| plane.plane).unwrap_or([0.0; 4]);
+            let dominant = region
+                .planes()
+                .first()
+                .map(|plane| plane.plane)
+                .unwrap_or([0.0; 4]);
             let residency = self
                 .residency
                 .get(cell)
@@ -519,7 +516,8 @@ impl HolonComplex {
                     pack.planes.extend_from_slice(&value.to_le_bytes());
                 }
                 pack.planes.extend_from_slice(&plane.aperture.to_le_bytes());
-                pack.planes.extend_from_slice(&plane.transmission.to_le_bytes());
+                pack.planes
+                    .extend_from_slice(&plane.transmission.to_le_bytes());
                 pack.planes.extend_from_slice(&[0u8; 8]);
                 pack.plane_count += 1;
             }
@@ -707,8 +705,9 @@ impl HolonComplex {
             self.support.dims[1].div_ceil(2),
             self.support.dims[2].div_ceil(2),
         ];
-        let mut groups: Vec<Vec<&HolonRegion>> =
-            (0..pdims[0] * pdims[1] * pdims[2]).map(|_| Vec::new()).collect();
+        let mut groups: Vec<Vec<&HolonRegion>> = (0..pdims[0] * pdims[1] * pdims[2])
+            .map(|_| Vec::new())
+            .collect();
         for (cell, region) in &self.regions {
             let px = cell[0].max(0) as usize / 2;
             let py = cell[1].max(0) as usize / 2;
@@ -733,8 +732,7 @@ impl HolonComplex {
                     let normal = plane.normal();
                     let duplicate = planes.iter().any(|kept| {
                         let other = kept.normal();
-                        normal[0] * other[0] + normal[1] * other[1] + normal[2] * other[2]
-                            > 0.999
+                        normal[0] * other[0] + normal[1] * other[1] + normal[2] * other[2] > 0.999
                     });
                     if !duplicate && planes.len() < MAX_HOLON_PLANES {
                         planes.push(*plane);
@@ -924,8 +922,7 @@ mod tests {
 
         // A transmissive boundary writes its fraction, not a wall.
         let glass = HolonPlane::new([0.0, 1.0, 0.0], 0.0, 1.0, 0.4).expect("glass");
-        let glass_region =
-            HolonRegion::from_planes(&[glass], 0, Origin::Observed).expect("region");
+        let glass_region = HolonRegion::from_planes(&[glass], 0, Origin::Observed).expect("region");
         complex.insert([0, 5, 0], glass_region).expect("insert");
         let pack = complex.pack();
         let mut cells = vec![1u8; 512];
@@ -985,12 +982,8 @@ mod tests {
     #[test]
     fn a_parent_mip_unions_the_plane_set_and_joins_provenance() {
         let mut complex = HolonComplex::new(support());
-        let opaque = HolonRegion::from_planes(
-            &[wall([0.0, 0.0, 1.0], 0.0)],
-            2,
-            Origin::Observed,
-        )
-        .expect("wall");
+        let opaque = HolonRegion::from_planes(&[wall([0.0, 0.0, 1.0], 0.0)], 2, Origin::Observed)
+            .expect("wall");
         let open = HolonRegion::free_space(3, Origin::Inferred);
         for x in 0..2 {
             for y in 0..2 {
@@ -1011,12 +1004,8 @@ mod tests {
     #[test]
     fn a_cut_updates_the_parent_in_one_pass() {
         let mut complex = HolonComplex::new(support());
-        let walled = HolonRegion::from_planes(
-            &[wall([0.0, 0.0, 1.0], 0.0)],
-            0,
-            Origin::Observed,
-        )
-        .expect("wall");
+        let walled = HolonRegion::from_planes(&[wall([0.0, 0.0, 1.0], 0.0)], 0, Origin::Observed)
+            .expect("wall");
         complex.insert([0, 0, 0], walled).expect("insert");
         let before = complex.build_mip();
         assert_eq!(
@@ -1026,12 +1015,8 @@ mod tests {
                 .transmission_along([0.0, 0.0, 1.0]),
             0.0
         );
-        let cut = HolonRegion::from_planes(
-            &[wall([0.0, 0.0, 1.0], 1.0)],
-            0,
-            Origin::Observed,
-        )
-        .expect("cut");
+        let cut = HolonRegion::from_planes(&[wall([0.0, 0.0, 1.0], 1.0)], 0, Origin::Observed)
+            .expect("cut");
         complex.insert([0, 0, 0], cut).expect("cut insert");
         let after = complex.build_mip();
         assert_eq!(
@@ -1049,12 +1034,8 @@ mod tests {
         use std::time::Instant;
         let support = HolonSupport::new([16, 16, 16], [0.0; 3], 0.25).expect("support");
         let mut complex = HolonComplex::new(support);
-        let region = HolonRegion::from_planes(
-            &[wall([0.0, 0.0, 1.0], 0.0)],
-            0,
-            Origin::Observed,
-        )
-        .expect("region");
+        let region = HolonRegion::from_planes(&[wall([0.0, 0.0, 1.0], 0.0)], 0, Origin::Observed)
+            .expect("region");
         for x in 0..16 {
             for y in 0..16 {
                 for z in 0..16 {

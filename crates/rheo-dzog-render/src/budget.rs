@@ -135,7 +135,12 @@ mod tests {
             let scale = f64::from(budget.scale());
             budget.observe(9.0 * scale * scale);
         }
-        assert!(budget.scale() > lowered, "{} -> {}", lowered, budget.scale());
+        assert!(
+            budget.scale() > lowered,
+            "{} -> {}",
+            lowered,
+            budget.scale()
+        );
         assert!(budget.scale() <= 1.0);
     }
 }

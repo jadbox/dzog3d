@@ -1,9 +1,7 @@
 //! Headless wgpu harness shared by the play demos: device, renderer, image
 //! readback, and the field A/B difference.
 
-use rheo_dzog_render::room::{
-    PagePixel, RenderReport, RoomRenderer, RoomScene, decode_provenance,
-};
+use rheo_dzog_render::room::{PagePixel, RenderReport, RoomRenderer, RoomScene, decode_provenance};
 
 pub fn headless_device() -> Result<(wgpu::Device, wgpu::Queue), String> {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());

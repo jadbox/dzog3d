@@ -322,11 +322,10 @@ fn main() -> Result<(), String> {
                 // runtime has 1:1:1 ratios and cannot match a coloured field.
                 if field_luma > 0.05 && ref_luma > 0.05 {
                     for axis in 0..3 {
-                        let reference_ratio =
-                            f64::from(reference[axis]) / f64::from(ref_luma);
-                        chroma_sum +=
-                            (f64::from(field[axis]) / f64::from(field_luma) - reference_ratio)
-                                .abs();
+                        let reference_ratio = f64::from(reference[axis]) / f64::from(ref_luma);
+                        chroma_sum += (f64::from(field[axis]) / f64::from(field_luma)
+                            - reference_ratio)
+                            .abs();
                         // What a neutral (1:1:1) runtime would score.
                         grey_chroma += (reference_ratio - 1.0).abs();
                     }
@@ -518,21 +517,20 @@ fn main() -> Result<(), String> {
         let mut worst = 0.0f32;
         let mut samples = 0usize;
         for chart in &adapter.caustics {
-        let reference = chart.reference(chart.min[1] - 64.0, 256 * 256);
-        let gain = (0.2126 * chart.sun_color[0]
-            + 0.7152 * chart.sun_color[1]
-            + 0.0722 * chart.sun_color[2])
-            * rheo_dzog_render::caustic::SUN_CAUSTIC_GAIN;
-        for (actual, expected) in chart.caustic.iter().zip(reference.iter()) {
-            let luma =
-                0.2126 * actual[0] + 0.7152 * actual[1] + 0.0722 * actual[2];
-            // The forward splat collapses to a delta on a degenerate chart;
-            // the analytic relation is capped at 8, so the reference is too.
-            let error = (luma / gain.max(1.0e-6) - expected.min(8.0)).abs();
-            total += f64::from(error);
-            worst = worst.max(error);
-            samples += 1;
-        }
+            let reference = chart.reference(chart.min[1] - 64.0, 256 * 256);
+            let gain = (0.2126 * chart.sun_color[0]
+                + 0.7152 * chart.sun_color[1]
+                + 0.0722 * chart.sun_color[2])
+                * rheo_dzog_render::caustic::SUN_CAUSTIC_GAIN;
+            for (actual, expected) in chart.caustic.iter().zip(reference.iter()) {
+                let luma = 0.2126 * actual[0] + 0.7152 * actual[1] + 0.0722 * actual[2];
+                // The forward splat collapses to a delta on a degenerate chart;
+                // the analytic relation is capped at 8, so the reference is too.
+                let error = (luma / gain.max(1.0e-6) - expected.min(8.0)).abs();
+                total += f64::from(error);
+                worst = worst.max(error);
+                samples += 1;
+            }
         }
         let mean = if samples > 0 {
             total / samples as f64

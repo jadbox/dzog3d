@@ -63,7 +63,8 @@ pub fn run(seed: &CorridorSeed, out: &Path) -> Result<(), String> {
             scene.camera.pitch = 0.0;
             let camera = scene.camera;
             let start = Instant::now();
-            let pixels = oracle.render_prepared(&prepared, camera, INTERNAL_WIDTH, INTERNAL_HEIGHT)?;
+            let pixels =
+                oracle.render_prepared(&prepared, camera, INTERNAL_WIDTH, INTERNAL_HEIGHT)?;
             times.push(start.elapsed().as_secs_f64() * 1000.0);
             last = pixels;
             frames += 1;
@@ -89,7 +90,8 @@ pub fn run(seed: &CorridorSeed, out: &Path) -> Result<(), String> {
          camera/observer Simulated(policy)\n",
         seed.width, seed.length
     );
-    std::fs::write(out.join("run.txt"), &report).map_err(|error| format!("botwalk report: {error}"))?;
+    std::fs::write(out.join("run.txt"), &report)
+        .map_err(|error| format!("botwalk report: {error}"))?;
     print!("{report}");
     Ok(())
 }

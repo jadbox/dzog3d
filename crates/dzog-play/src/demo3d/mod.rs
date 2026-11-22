@@ -15,18 +15,18 @@ use std::io::Write as _;
 use std::process::{Command, ExitCode};
 use std::time::Instant;
 
+use self::scene::{GI_DIMS, LOCAL_SCATTER_DIMS, ROOM_MAX, ROOM_MIN, SCATTER_DIMS, Scene};
+use crate::render::{
+    FrameTarget, headless_device, new_renderer, new_renderer_debug, new_renderer_full,
+    optical_difference, page_pixel_counts, read_provenance, render_frame, render_image,
+};
 use rheo_dzog::event::{EventGroupoid, Process, Transition, TransitionRelation};
 use rheo_dzog::provenance::Origin;
 use rheo_dzog_render::budget::FrameBudget;
 use rheo_dzog_render::field_scene::{FieldView, ViewSet};
 use rheo_dzog_render::room::{
-    GI_MAX_BOUNCES, RoomCamera, RoomRenderer, RoomScene, audit_frame,
-    field_chart_order, gi_bounce_count,
-};
-use self::scene::{GI_DIMS, LOCAL_SCATTER_DIMS, ROOM_MAX, ROOM_MIN, SCATTER_DIMS, Scene};
-use crate::render::{
-    headless_device, new_renderer, new_renderer_debug, new_renderer_full, optical_difference,
-    page_pixel_counts, read_provenance, render_frame, render_image, FrameTarget,
+    GI_MAX_BOUNCES, RoomCamera, RoomRenderer, RoomScene, audit_frame, field_chart_order,
+    gi_bounce_count,
 };
 
 fn print_usage() {
@@ -722,12 +722,12 @@ fn run_audit() -> Result<(), String> {
         let start = Instant::now();
         let (_, report) = render_frame(&device, &queue, &mut renderer, &room, width, height)?;
         samples.push(start.elapsed().as_secs_f64() * 1000.0);
-        let projection = scene.projections.audit().map_err(|issues| {
-            format!("field audit failed: {}", issues.join("; "))
-        })?;
-        let frame_audit = audit_frame(&room, &frame.field, &report).map_err(|issues| {
-            format!("frame audit failed: {}", issues.join("; "))
-        })?;
+        let projection = scene
+            .projections
+            .audit()
+            .map_err(|issues| format!("field audit failed: {}", issues.join("; ")))?;
+        let frame_audit = audit_frame(&room, &frame.field, &report)
+            .map_err(|issues| format!("frame audit failed: {}", issues.join("; ")))?;
         dynamic = dynamic.max(frame_audit.dynamic_mesh);
         piece_bounds = frame_audit.dynamic_piece_bounds.clone();
         shadow_strata = report.shadow_lights;
@@ -823,9 +823,7 @@ fn mesh_form_peak(mesh: &Option<rheo_dzog_render::field_scene::DynamicMesh>) -> 
         .map(|mesh| {
             mesh.pieces
                 .iter()
-                .filter(|piece| {
-                    piece.key & 0xF000_0000_0000_0000 == 0x1000_0000_0000_0000
-                })
+                .filter(|piece| piece.key & 0xF000_0000_0000_0000 == 0x1000_0000_0000_0000)
                 .flat_map(|piece| piece.triangles.iter())
                 .map(|triangle| {
                     triangle.uv0[0]
@@ -932,7 +930,11 @@ fn run_cloth(banner: bool, heavy: bool) -> Result<(), String> {
     std::fs::create_dir_all(&dir).map_err(|error| format!("frames dir: {error}"))?;
     let frames = 80u32;
     let mut last = Vec::new();
-    let mut peak: Option<(rheo_dzog_render::room::RoomScene, rheo_dzog_render::field_scene::PreparedFrame, f32)> = None;
+    let mut peak: Option<(
+        rheo_dzog_render::room::RoomScene,
+        rheo_dzog_render::field_scene::PreparedFrame,
+        f32,
+    )> = None;
     for index in 0..frames {
         scene.step(1.0 / 120.0)?;
         let (room, frame) = scene.prepare_room()?;
@@ -1098,7 +1100,11 @@ fn run_cloth(banner: bool, heavy: bool) -> Result<(), String> {
         fragments,
         rim,
         published,
-        cloth.components().iter().filter(|part| part.len() >= 4).count(),
+        cloth
+            .components()
+            .iter()
+            .filter(|part| part.len() >= 4)
+            .count(),
         cloth.max_displacement(2),
         cloth.max_speed(1.0 / 120.0),
         scene.projections.clock.step,
@@ -1129,7 +1135,12 @@ fn run_cloth(banner: bool, heavy: bool) -> Result<(), String> {
         .field
         .dynamic_mesh
         .as_ref()
-        .map(|mesh| mesh.pieces.iter().map(|piece| piece.triangles.len()).sum::<usize>())
+        .map(|mesh| {
+            mesh.pieces
+                .iter()
+                .map(|piece| piece.triangles.len())
+                .sum::<usize>()
+        })
         .unwrap_or(0)
         .saturating_sub(scene.wood_triangles())
         .saturating_sub(scene.ceiling_triangles())
@@ -1924,7 +1935,10 @@ fn run_wood() -> Result<(), String> {
         .dynamic_mesh
         .as_ref()
         .map(|mesh| (mesh.pieces.len(), mesh.provenance))
-        .unwrap_or((0, rheo_dzog_render::field_scene::SectionProvenance::Inferred));
+        .unwrap_or((
+            0,
+            rheo_dzog_render::field_scene::SectionProvenance::Inferred,
+        ));
     println!("demo3d wood sections: {pieces} dynamic pieces, provenance {provenance:?}");
     renderer.update_with_frame(&queue, &room, &frame.field)?;
     for _ in 0..8 {
@@ -2027,12 +2041,8 @@ fn sequence_phase(
         p95(&mut updates),
         p95(&mut renders),
         report.dynamic_mesh_refits.wrapping_sub(base_mesh_refits),
-        report
-            .dynamic_piece_refits
-            .wrapping_sub(base_piece_refits),
-        report
-            .dynamic_piece_reused
-            .wrapping_sub(base_piece_reused),
+        report.dynamic_piece_refits.wrapping_sub(base_piece_refits),
+        report.dynamic_piece_reused.wrapping_sub(base_piece_reused),
     ))
 }
 
@@ -2056,13 +2066,31 @@ fn run_sequence() -> Result<(), String> {
     )?;
     let (width, height) = (1440u32, 900u32);
     println!("demo3d sequence: internal {width}x{height} for 2560x1600 performance");
-    let idle = sequence_phase(&mut scene, &mut renderer, &device, &queue, width, height, 30, false)?;
+    let idle = sequence_phase(
+        &mut scene,
+        &mut renderer,
+        &device,
+        &queue,
+        width,
+        height,
+        30,
+        false,
+    )?;
     println!(
         "  idle: update p95 {:.2} ms render p95 {:.2} ms, mesh refits +{}, pieces +{}/{}",
         idle.0, idle.1, idle.2, idle.3, idle.4
     );
     scene.add_gust();
-    let ripple = sequence_phase(&mut scene, &mut renderer, &device, &queue, width, height, 30, true)?;
+    let ripple = sequence_phase(
+        &mut scene,
+        &mut renderer,
+        &device,
+        &queue,
+        width,
+        height,
+        30,
+        true,
+    )?;
     println!(
         "  ripple: update p95 {:.2} ms render p95 {:.2} ms, mesh refits +{}, pieces +{}/{}",
         ripple.0, ripple.1, ripple.2, ripple.3, ripple.4
@@ -2071,13 +2099,40 @@ fn run_sequence() -> Result<(), String> {
     scene.camera.position = [1.4, 2.1, 10.5];
     scene.aim([3.4, 2.2, 19.2]);
     scene.shoot_heavy();
-    let shot = sequence_phase(&mut scene, &mut renderer, &device, &queue, width, height, 60, true)?;
+    let shot = sequence_phase(
+        &mut scene,
+        &mut renderer,
+        &device,
+        &queue,
+        width,
+        height,
+        60,
+        true,
+    )?;
     println!(
         "  shot: update p95 {:.2} ms render p95 {:.2} ms, mesh refits +{}, pieces +{}/{}",
         shot.0, shot.1, shot.2, shot.3, shot.4
     );
-    let settle = sequence_phase(&mut scene, &mut renderer, &device, &queue, width, height, 120, true)?;
-    let after = sequence_phase(&mut scene, &mut renderer, &device, &queue, width, height, 30, false)?;
+    let settle = sequence_phase(
+        &mut scene,
+        &mut renderer,
+        &device,
+        &queue,
+        width,
+        height,
+        120,
+        true,
+    )?;
+    let after = sequence_phase(
+        &mut scene,
+        &mut renderer,
+        &device,
+        &queue,
+        width,
+        height,
+        30,
+        false,
+    )?;
     println!(
         "  settle: update p95 {:.2} ms render p95 {:.2} ms, mesh refits +{}, pieces +{}/{}",
         settle.0, settle.1, settle.2, settle.3, settle.4
@@ -2181,10 +2236,7 @@ fn run_stress(shots: usize, heavy: bool) -> Result<(), String> {
         );
         shot_p95.push(render_p95);
         if step_p95 > 200.0 || prepare_p95 > 200.0 || upload_p95 > 200.0 || render_p95 > 200.0 {
-            return Err(format!(
-                "a frame over 200 ms after {} shots",
-                shot + 1
-            ));
+            return Err(format!("a frame over 200 ms after {} shots", shot + 1));
         }
     }
     // Item 10's gate: p95 must not grow monotonically with sustained fire, and
@@ -2195,7 +2247,9 @@ fn run_stress(shots: usize, heavy: bool) -> Result<(), String> {
     println!(
         "stress sustained: shots {} warm p95 {:?} worst {worst:.2} ms monotonic_growth {growth} budget_16_7 {}",
         shots,
-        warm.iter().map(|v| (v * 100.0).round() / 100.0).collect::<Vec<_>>(),
+        warm.iter()
+            .map(|v| (v * 100.0).round() / 100.0)
+            .collect::<Vec<_>>(),
         if warm.is_empty() {
             "n/a"
         } else if worst <= 16.7 {
@@ -2439,7 +2493,9 @@ fn run_wear() -> Result<(), String> {
         "demo3d wear: soot+wet delta {residual_delta:.3} mean ({residual_px} px), baseboard delta {base_delta:.3} ({base_px} px)"
     );
     if residual_px < 512 {
-        return Err(format!("residual wear changed too few pixels: {residual_px}"));
+        return Err(format!(
+            "residual wear changed too few pixels: {residual_px}"
+        ));
     }
     if base_px < 512 {
         return Err(format!("baseboard changed too few pixels: {base_px}"));
@@ -2512,7 +2568,13 @@ fn run_cannon_brick() -> Result<(), String> {
     let brick = scene.brick_hole();
     println!(
         "demo3d cannon brick: failed {} intact {} fragments {} hole faces {} hits {} cannon {} flying {} png out/demo3d_cannon_brick.png",
-        brick.0, brick.1, brick.2, brick.3, scene.brick_hits, scene.cannon_hits, scene.flying.is_some()
+        brick.0,
+        brick.1,
+        brick.2,
+        brick.3,
+        scene.brick_hits,
+        scene.cannon_hits,
+        scene.flying.is_some()
     );
     Ok(())
 }
@@ -2697,23 +2759,9 @@ fn run_e1() -> Result<(), String> {
     base_renderer.set_base_only(true);
     base_renderer.update_with_frame(&queue, &room, &frame.field)?;
     for _ in 0..10 {
-        render_image(
-            &device,
-            &queue,
-            &mut base_renderer,
-            &room,
-            width,
-            height,
-        )?;
+        render_image(&device, &queue, &mut base_renderer, &room, width, height)?;
     }
-    let base_rgba = render_image(
-        &device,
-        &queue,
-        &mut base_renderer,
-        &room,
-        width,
-        height,
-    )?;
+    let base_rgba = render_image(&device, &queue, &mut base_renderer, &room, width, height)?;
     image::save_buffer(
         "out/demo3d_e1_base.png",
         &base_rgba,
@@ -3067,8 +3115,7 @@ fn run_corner() -> Result<(), String> {
         HolonPlane::new([0.0, 1.0, 0.0], 0.0, 1.0, 0.0).ok_or("corner floor plane")?;
     let region = HolonRegion::from_planes(&[px, pz], 0, Origin::Observed)?;
     // The wall/floor junction is one 3-plane region at the base.
-    let base_region =
-        HolonRegion::from_planes(&[px, pz, floor_plane], 0, Origin::Observed)?;
+    let base_region = HolonRegion::from_planes(&[px, pz, floor_plane], 0, Origin::Observed)?;
     for y in 0..dims[1] {
         complex.insert([0, y as i32, 0], if y == 0 { base_region } else { region })?;
     }
@@ -3080,8 +3127,14 @@ fn run_corner() -> Result<(), String> {
     }
     rgba = render_image(&device, &queue, &mut renderer, &room, width, height)?;
     std::fs::create_dir_all("out").map_err(|error| format!("out dir: {error}"))?;
-    image::save_buffer("out/demo3d_corner.png", &rgba, width, height, image::ColorType::Rgba8)
-        .map_err(|error| format!("png: {error}"))?;
+    image::save_buffer(
+        "out/demo3d_corner.png",
+        &rgba,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
     println!(
         "demo3d corner: counts {counts:?} cell {cell} planes 2+floor ao {} bevel {} png out/demo3d_corner.png",
         if CONTACT_AO_ON { "on" } else { "off" },
@@ -3157,10 +3210,10 @@ fn run_corner_gate() -> Result<(), String> {
         HolonPlane::new([0.0, 1.0, 0.0], 0.0, 1.0, 0.0).ok_or("corner floor plane")?;
     // A thin diagonal fillet at the wall/floor junction: its two faces are the
     // slab's front and back, so the corner brick holds four planes.
-    let thin = HolonPlane::new([diagonal, diagonal, 0.0], 0.10, 1.0, 0.0)
-        .ok_or("corner thin front")?;
-    let thin_back = HolonPlane::new([-diagonal, -diagonal, 0.0], -0.12, 1.0, 0.0)
-        .ok_or("corner thin back")?;
+    let thin =
+        HolonPlane::new([diagonal, diagonal, 0.0], 0.10, 1.0, 0.0).ok_or("corner thin front")?;
+    let thin_back =
+        HolonPlane::new([-diagonal, -diagonal, 0.0], -0.12, 1.0, 0.0).ok_or("corner thin back")?;
 
     let build = |base: &[HolonPlane], column: &[HolonPlane]| -> Result<HolonComplex, String> {
         let mut complex = HolonComplex::new(HolonSupport::new(dims, room.room_min, cell)?);
@@ -3183,10 +3236,15 @@ fn run_corner_gate() -> Result<(), String> {
         for _ in 0..8 {
             rgba = render_image(&device, &queue, renderer, &room, width, height)?;
         }
-        Ok((counts, render_image(&device, &queue, renderer, &room, width, height)?))
+        Ok((
+            counts,
+            render_image(&device, &queue, renderer, &room, width, height)?,
+        ))
     };
-    let ((counts3, three), (counts4, four)) =
-        (render(&mut renderer, &pack3)?, render(&mut renderer, &pack4)?);
+    let ((counts3, three), (counts4, four)) = (
+        render(&mut renderer, &pack3)?,
+        render(&mut renderer, &pack4)?,
+    );
     std::fs::create_dir_all("out").map_err(|error| format!("out dir: {error}"))?;
     image::save_buffer(
         "out/demo3d_corner4.png",
@@ -3199,12 +3257,13 @@ fn run_corner_gate() -> Result<(), String> {
 
     // The corner brick's projected footprint, dilated by 2 px for raster edges.
     let lo = room.room_min;
-    let hi = [
-        lo[0] + cell,
-        lo[1] + dims[1] as f32 * cell,
-        lo[2] + cell,
+    let hi = [lo[0] + cell, lo[1] + dims[1] as f32 * cell, lo[2] + cell];
+    let mut bbox = [
+        f32::INFINITY,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        f32::NEG_INFINITY,
     ];
-    let mut bbox = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
     for i in 0..8 {
         let point = [
             if i & 1 == 0 { lo[0] } else { hi[0] },
@@ -3253,7 +3312,9 @@ fn run_corner_gate() -> Result<(), String> {
         return Err("4-plane pack was not uploaded".into());
     }
     if smear != 0 {
-        return Err(format!("4-plane region smeared {smear} px outside its footprint"));
+        return Err(format!(
+            "4-plane region smeared {smear} px outside its footprint"
+        ));
     }
     Ok(())
 }
@@ -3263,9 +3324,7 @@ fn run_corner_gate() -> Result<(), String> {
 /// white image isolates the transported wall colour from the neutral bounce.
 fn run_color_bleed() -> Result<(), String> {
     use rheo_dzog_render::level::FieldComplex;
-    use rheo_dzog_render::room::{
-        Panel, PanelKind, RoomCamera, RoomLight, RoomOptions, RoomScene,
-    };
+    use rheo_dzog_render::room::{Panel, PanelKind, RoomCamera, RoomLight, RoomOptions, RoomScene};
 
     let (width, height) = (1280u32, 720u32);
     let room_min = [-2.0, 0.0, -2.0];
@@ -3299,83 +3358,81 @@ fn run_color_bleed() -> Result<(), String> {
         caustics: false,
         room: 0,
     };
-    let build = |wall_color: [f32; 3]| -> Result<
-        (RoomScene, rheo_dzog_render::level::LevelFrame),
-        String,
-    > {
-        let mut floor = Panel::new(
-            [-2.0, 0.0, -2.0],
-            [2.0, 0.01, 2.0],
-            PanelKind::Plain,
-            [0.8, 0.8, 0.8],
-            [0.8, 0.8, 0.8],
-            0.0,
-        );
-        floor.material.roughness = 1.0;
-        floor.material.metallic = 0.0;
-        let mut wall = Panel::new(
-            [-1.5, 0.0, -2.0],
-            [-1.3, 2.0, 2.0],
-            PanelKind::Plain,
-            wall_color,
-            wall_color,
-            0.0,
-        );
-        wall.material.roughness = 1.0;
-        wall.material.metallic = 0.0;
-        let options = RoomOptions {
-            fxaa: false,
-            gi_support: true,
-            // A converging series: 0.999 albedo with a 0.002 threshold asks
-            // for 64 bounces and saturates the 8-bit field to neutral white.
-            gi_albedo: 0.6,
-            gi_threshold: 0.02,
-            metal_reflections: false,
-            field_gain: 1.0,
-            ..RoomOptions::default()
+    let build =
+        |wall_color: [f32; 3]| -> Result<(RoomScene, rheo_dzog_render::level::LevelFrame), String> {
+            let mut floor = Panel::new(
+                [-2.0, 0.0, -2.0],
+                [2.0, 0.01, 2.0],
+                PanelKind::Plain,
+                [0.8, 0.8, 0.8],
+                [0.8, 0.8, 0.8],
+                0.0,
+            );
+            floor.material.roughness = 1.0;
+            floor.material.metallic = 0.0;
+            let mut wall = Panel::new(
+                [-1.5, 0.0, -2.0],
+                [-1.3, 2.0, 2.0],
+                PanelKind::Plain,
+                wall_color,
+                wall_color,
+                0.0,
+            );
+            wall.material.roughness = 1.0;
+            wall.material.metallic = 0.0;
+            let options = RoomOptions {
+                fxaa: false,
+                gi_support: true,
+                // A converging series: 0.999 albedo with a 0.002 threshold asks
+                // for 64 bounces and saturates the 8-bit field to neutral white.
+                gi_albedo: 0.6,
+                gi_threshold: 0.02,
+                metal_reflections: false,
+                field_gain: 1.0,
+                ..RoomOptions::default()
+            };
+            let authored = RoomScene {
+                residual: None,
+                observed: None,
+                camera,
+                room_min,
+                room_max,
+                lights: vec![light],
+                panels: vec![floor, wall],
+                optics: None,
+                scatter: None,
+                local_scatter: None,
+                field_charts: Vec::new(),
+                options: options.clone(),
+                spheres: Vec::new(),
+                capsules: Vec::new(),
+                side_room: None,
+                portal: None,
+                sectors: vec![(room_min, room_max)],
+                portals: Vec::new(),
+                sky: None,
+                terrain: None,
+                page_snapshot: None,
+            };
+            let mut complex = FieldComplex::from_scene_sections(&authored, 16.0, 24, wall_dims)?;
+            complex.update(camera.position, camera.forward(), 64.0);
+            complex.flush();
+            let mut level_frame = complex.prepare(camera.position);
+            level_frame
+                .field
+                .set_lights(&authored.lights, camera.position);
+            // The voxelized support is the boundary authority: the wall cells are
+            // solid, so the GI albedo lands in the lit air cell in front of them.
+            level_frame.field.support_section = None;
+            let observed = complex.observed_geometry_pages(&level_frame);
+            let mut scene = authored;
+            scene.observed = Some(observed);
+            scene.field_charts = complex.field_charts.clone();
+            scene.panels.clear();
+            scene.spheres.clear();
+            scene.capsules.clear();
+            Ok((scene, level_frame))
         };
-        let authored = RoomScene {
-            residual: None,
-            observed: None,
-            camera,
-            room_min,
-            room_max,
-            lights: vec![light],
-            panels: vec![floor, wall],
-            optics: None,
-            scatter: None,
-            local_scatter: None,
-            field_charts: Vec::new(),
-            options: options.clone(),
-            spheres: Vec::new(),
-            capsules: Vec::new(),
-            side_room: None,
-            portal: None,
-            sectors: vec![(room_min, room_max)],
-            portals: Vec::new(),
-            sky: None,
-            terrain: None,
-            page_snapshot: None,
-        };
-        let mut complex = FieldComplex::from_scene_sections(&authored, 16.0, 24, wall_dims)?;
-        complex.update(camera.position, camera.forward(), 64.0);
-        complex.flush();
-        let mut level_frame = complex.prepare(camera.position);
-        level_frame
-            .field
-            .set_lights(&authored.lights, camera.position);
-        // The voxelized support is the boundary authority: the wall cells are
-        // solid, so the GI albedo lands in the lit air cell in front of them.
-        level_frame.field.support_section = None;
-        let observed = complex.observed_geometry_pages(&level_frame);
-        let mut scene = authored;
-        scene.observed = Some(observed);
-        scene.field_charts = complex.field_charts.clone();
-        scene.panels.clear();
-        scene.spheres.clear();
-        scene.capsules.clear();
-        Ok((scene, level_frame))
-    };
 
     let (device, queue) = headless_device()?;
     let mut renderer = rheo_dzog_render::room::RoomRenderer::new(
@@ -3449,9 +3506,7 @@ fn run_color_bleed() -> Result<(), String> {
         control = control.max(excess(&white, p).abs());
     }
     let peak = tints.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
-    let decay = tints
-        .windows(2)
-        .all(|pair| pair[1] <= pair[0] + 0.5);
+    let decay = tints.windows(2).all(|pair| pair[1] <= pair[0] + 0.5);
     let tint_ok = peak >= 1.0;
     let control_ok = control <= 1.0;
     println!(
@@ -3674,20 +3729,36 @@ fn run_emitters() -> Result<(), String> {
             }
         }
     }
-    let ratio = if sum_one > 0.0 { sum_two / sum_one } else { 0.0 };
+    let ratio = if sum_one > 0.0 {
+        sum_two / sum_one
+    } else {
+        0.0
+    };
 
     println!(
         "demo3d emitters: {} key + {emitters} field, key {} {width}x{height} p95 {p95:.2} ms (update {p95_update:.2} + render {p95_render:.2}) | gi {bounces} passes, 2x {bounces_two} passes | field 2x ratio {ratio:.3} | gate p95 {} passes {}",
         authored,
-        if room.options.key_ray_refine { "refined" } else { "exact" },
+        if room.options.key_ray_refine {
+            "refined"
+        } else {
+            "exact"
+        },
         if p95 <= 16.7 { "true" } else { "false" },
-        if bounces == bounces_two { "true" } else { "false" }
+        if bounces == bounces_two {
+            "true"
+        } else {
+            "false"
+        }
     );
     if p95 > 16.7 {
-        return Err(format!("200 emitters p95 {p95:.2} ms > 16.7 ms at {width}x{height}"));
+        return Err(format!(
+            "200 emitters p95 {p95:.2} ms > 16.7 ms at {width}x{height}"
+        ));
     }
     if bounces != bounces_two {
-        return Err(format!("2x emission changed the pass count: {bounces} -> {bounces_two}"));
+        return Err(format!(
+            "2x emission changed the pass count: {bounces} -> {bounces_two}"
+        ));
     }
     Ok(())
 }
@@ -3697,9 +3768,7 @@ fn run_emitters() -> Result<(), String> {
 /// directional term; the floor is the perpendicular control.
 fn run_moment() -> Result<(), String> {
     use rheo_dzog_render::level::{FieldComplex, LevelFrame};
-    use rheo_dzog_render::room::{
-        Panel, PanelKind, RoomCamera, RoomLight, RoomOptions, RoomScene,
-    };
+    use rheo_dzog_render::room::{Panel, PanelKind, RoomCamera, RoomLight, RoomOptions, RoomScene};
 
     let (width, height) = (1280u32, 720u32);
     let room_min = [-2.0, 0.0, -2.0];
@@ -3893,11 +3962,7 @@ fn run_moment() -> Result<(), String> {
     let sample = |camera: &rheo_dzog_render::room::RoomCamera, point: [f32; 3]| {
         project_pixel(camera, point, width as f32, height as f32)
     };
-    let receiver_points = [
-        [0.0, 0.7, -0.4],
-        [0.0, 0.9, 0.0],
-        [0.0, 1.1, 0.4],
-    ];
+    let receiver_points = [[0.0, 0.7, -0.4], [0.0, 0.9, 0.0], [0.0, 1.1, 0.4]];
     let floor_point = [-0.4, 0.02, 0.2];
     let mut recv = (0.0f32, 0.0f32);
     for point in receiver_points {
@@ -3935,9 +4000,7 @@ fn run_moment() -> Result<(), String> {
 /// requires the correct sign on each side, not a global gain.
 fn run_two_sided() -> Result<(), String> {
     use rheo_dzog_render::level::{FieldComplex, LevelFrame};
-    use rheo_dzog_render::room::{
-        Panel, PanelKind, RoomCamera, RoomLight, RoomOptions, RoomScene,
-    };
+    use rheo_dzog_render::room::{Panel, PanelKind, RoomCamera, RoomLight, RoomOptions, RoomScene};
 
     let (width, height) = (1280u32, 720u32);
     let room_min = [-2.0, 0.0, -2.0];
@@ -4057,7 +4120,9 @@ fn run_two_sided() -> Result<(), String> {
     complex.update(left_camera.position, left_camera.forward(), 64.0);
     complex.flush();
     let mut frame: LevelFrame = complex.prepare(left_camera.position);
-    frame.field.set_lights(&authored.lights, left_camera.position);
+    frame
+        .field
+        .set_lights(&authored.lights, left_camera.position);
     frame.field.support_section = None;
     let observed = complex.observed_geometry_pages(&frame);
     let mut room = authored;
@@ -4238,66 +4303,60 @@ fn run_thin_wall(gi: bool) -> Result<(), String> {
         ..RoomOptions::default()
     };
 
-    let build = |include_wall: bool| -> Result<(RoomScene, rheo_dzog_render::level::LevelFrame), String> {
-        let mut panels = vec![floor];
-        if include_wall {
-            panels.push(wall);
-        }
-        let authored = RoomScene {
-            residual: None,
-            observed: None,
-            camera,
-            room_min,
-            room_max,
-            lights: vec![light],
-            panels,
-            optics: None,
-            scatter: None,
-            local_scatter: None,
-            field_charts: Vec::new(),
-            options: options.clone(),
-            spheres: Vec::new(),
-            capsules: Vec::new(),
-            side_room: None,
-            portal: None,
-            sectors: vec![(room_min, room_max)],
-            portals: Vec::new(),
-            sky: None,
-            terrain: None,
-            page_snapshot: None,
+    let build =
+        |include_wall: bool| -> Result<(RoomScene, rheo_dzog_render::level::LevelFrame), String> {
+            let mut panels = vec![floor];
+            if include_wall {
+                panels.push(wall);
+            }
+            let authored = RoomScene {
+                residual: None,
+                observed: None,
+                camera,
+                room_min,
+                room_max,
+                lights: vec![light],
+                panels,
+                optics: None,
+                scatter: None,
+                local_scatter: None,
+                field_charts: Vec::new(),
+                options: options.clone(),
+                spheres: Vec::new(),
+                capsules: Vec::new(),
+                side_room: None,
+                portal: None,
+                sectors: vec![(room_min, room_max)],
+                portals: Vec::new(),
+                sky: None,
+                terrain: None,
+                page_snapshot: None,
+            };
+            let mut complex = FieldComplex::from_scene_sections(&authored, 16.0, 24, wall_dims)?;
+            complex.update(camera.position, camera.forward(), 64.0);
+            complex.flush();
+            let mut level_frame = complex.prepare(camera.position);
+            level_frame
+                .field
+                .set_lights(&authored.lights, camera.position);
+            // The base support is the room domain; the HolonComplex owns every
+            // boundary. The scene's support AABBs are not the GI authority.
+            let base_cells = wall_dims[0] * wall_dims[1] * wall_dims[2];
+            level_frame.field.support = vec![1u8; base_cells];
+            level_frame.field.support_counts = wall_dims;
+            level_frame.field.support_section = None;
+            let observed = complex.observed_geometry_pages(&level_frame);
+            let mut scene = authored;
+            scene.observed = Some(observed);
+            scene.field_charts = complex.field_charts.clone();
+            scene.panels.clear();
+            scene.spheres.clear();
+            scene.capsules.clear();
+            Ok((scene, level_frame))
         };
-        let mut complex = FieldComplex::from_scene_sections(&authored, 16.0, 24, wall_dims)?;
-        complex.update(camera.position, camera.forward(), 64.0);
-        complex.flush();
-        let mut level_frame = complex.prepare(camera.position);
-        level_frame
-            .field
-            .set_lights(&authored.lights, camera.position);
-        // The base support is the room domain; the HolonComplex owns every
-        // boundary. The scene's support AABBs are not the GI authority.
-        let base_cells = wall_dims[0] * wall_dims[1] * wall_dims[2];
-        level_frame.field.support = vec![1u8; base_cells];
-        level_frame.field.support_counts = wall_dims;
-        level_frame.field.support_section = None;
-        let observed = complex.observed_geometry_pages(&level_frame);
-        let mut scene = authored;
-        scene.observed = Some(observed);
-        scene.field_charts = complex.field_charts.clone();
-        scene.panels.clear();
-        scene.spheres.clear();
-        scene.capsules.clear();
-        Ok((scene, level_frame))
-    };
 
     let (device, queue) = headless_device()?;
-    let mut renderer = new_renderer(
-        &device,
-        &queue,
-        wall_dims,
-        [8, 8, 8],
-        [8, 8, 8],
-        [8, 8, 8],
-    )?;
+    let mut renderer = new_renderer(&device, &queue, wall_dims, [8, 8, 8], [8, 8, 8], [8, 8, 8])?;
     let mut render = |renderer: &mut rheo_dzog_render::room::RoomRenderer,
                       scene: &RoomScene,
                       frame: &rheo_dzog_render::level::LevelFrame|
@@ -4320,19 +4379,16 @@ fn run_thin_wall(gi: bool) -> Result<(), String> {
     let plane = HolonPlane::new([0.0, 1.0, 0.0], 0.0, 1.0, 0.0).ok_or("thin-wall plane")?;
     // Both faces of the thin wall live in the one coarse brick: the region is
     // two-sided, so the one-brick thin wall is a real slab, not a half-space.
-    let plane_back = HolonPlane::new([0.0, -1.0, 0.0], -0.1, 1.0, 0.0)
-        .ok_or("thin-wall back plane")?;
+    let plane_back =
+        HolonPlane::new([0.0, -1.0, 0.0], -0.1, 1.0, 0.0).ok_or("thin-wall back plane")?;
     let region = HolonRegion::from_planes(&[plane, plane_back], 0, Origin::Observed)?;
     // The wall's room-corner brick carries four planes: the thin slab's two
     // faces plus the two room walls. This is the V2.2 corner + thin-wall case
     // inside the measured direct/GI leak path.
     let room_x = HolonPlane::new([1.0, 0.0, 0.0], 0.0, 1.0, 0.0).ok_or("room x plane")?;
     let room_z = HolonPlane::new([0.0, 0.0, 1.0], 0.0, 1.0, 0.0).ok_or("room z plane")?;
-    let corner = HolonRegion::from_planes(
-        &[plane, plane_back, room_x, room_z],
-        0,
-        Origin::Observed,
-    )?;
+    let corner =
+        HolonRegion::from_planes(&[plane, plane_back, room_x, room_z], 0, Origin::Observed)?;
     let y = ((1.5 - room_min[1]) / cell).floor() as i32;
     for x in 0..dims[0] {
         for z in 0..dims[2] {
@@ -4460,7 +4516,13 @@ fn run_thin_wall(gi: bool) -> Result<(), String> {
             diff[i + 3] = 255;
         }
     }
-    let mean = |sum: i64| if count == 0 { 0.0 } else { sum as f32 / count as f32 };
+    let mean = |sum: i64| {
+        if count == 0 {
+            0.0
+        } else {
+            sum as f32 / count as f32
+        }
+    };
     let (open_c, obs_c, holon_c, cut_c, first_c) = (
         mean(open_sum),
         mean(obs_sum),
@@ -4479,9 +4541,10 @@ fn run_thin_wall(gi: bool) -> Result<(), String> {
         format!("out/demo3d_thinwall_cut{suffix}.png"),
         format!("out/demo3d_thinwall_leak{suffix}.png"),
     ];
-    for (name, bytes) in names.iter().zip([
-        &open, &observed, &holon, &cut_first, &cut, &diff,
-    ]) {
+    for (name, bytes) in names
+        .iter()
+        .zip([&open, &observed, &holon, &cut_first, &cut, &diff])
+    {
         image::save_buffer(name, bytes, width, height, image::ColorType::Rgba8)
             .map_err(|error| format!("png: {error}"))?;
     }
@@ -4568,15 +4631,13 @@ fn run_holon() -> Result<(), String> {
         (((target[2] - min[2]) / cell).floor() as i32).clamp(0, dims[2] as i32 - 1) as usize,
     ];
     let mut complex = HolonComplex::new(HolonSupport::new(dims, min, cell)?);
-    let wall = HolonPlane::new([0.0, 0.0, 1.0], 0.0, 1.0, 0.0)
-        .ok_or("holon wall plane")?;
+    let wall = HolonPlane::new([0.0, 0.0, 1.0], 0.0, 1.0, 0.0).ok_or("holon wall plane")?;
     let wall_region = HolonRegion::from_planes(&[wall], 0, Origin::Observed)?;
     complex.insert([at[0] as i32, at[1] as i32, at[2] as i32], wall_region)?;
     let counts = renderer.upload_holons(&queue, &complex.pack())?;
     let wall_image = render_image(&device, &queue, &mut renderer, &room, width, height)?;
 
-    let cut = HolonPlane::new([0.0, 0.0, 1.0], 0.0, 1.0, 1.0)
-        .ok_or("holon cut plane")?;
+    let cut = HolonPlane::new([0.0, 0.0, 1.0], 0.0, 1.0, 1.0).ok_or("holon cut plane")?;
     let cut_region = HolonRegion::from_planes(&[cut], 0, Origin::Observed)?;
     complex.insert([at[0] as i32, at[1] as i32, at[2] as i32], cut_region)?;
     let _ = renderer.upload_holons(&queue, &complex.pack())?;
@@ -4611,8 +4672,14 @@ fn run_holon() -> Result<(), String> {
         .zip(cut_image.chunks_exact(4))
         .map(|((a, b), c)| (a, b, c))
     {
-        let wall_delta = (0..3).map(|axis| a[axis].abs_diff(b[axis])).max().unwrap_or(0);
-        let cut_delta = (0..3).map(|axis| a[axis].abs_diff(c[axis])).max().unwrap_or(0);
+        let wall_delta = (0..3)
+            .map(|axis| a[axis].abs_diff(b[axis]))
+            .max()
+            .unwrap_or(0);
+        let cut_delta = (0..3)
+            .map(|axis| a[axis].abs_diff(c[axis]))
+            .max()
+            .unwrap_or(0);
         if wall_delta > 12 && cut_delta > 12 {
             restored_patch += 1;
         }
@@ -4695,7 +4762,10 @@ fn run_fixture(cut: bool, reset: bool) -> Result<(), String> {
         }
         let (room, frame) = scene.prepare_room()?;
         if scene.brick_hits == 0 {
-            return Err(format!("fixture wall did not cut: {:?}", scene.brick_hole()));
+            return Err(format!(
+                "fixture wall did not cut: {:?}",
+                scene.brick_hole()
+            ));
         }
         let (device, queue) = headless_device()?;
         let mut renderer = new_renderer(
@@ -4829,13 +4899,15 @@ fn run_fixture(cut: bool, reset: bool) -> Result<(), String> {
             frame.lights.len(),
             frame.materials.len(),
             frame.dynamic_mesh.is_some(),
-            (
-                frame.resident_pages,
-                frame.pending_pages,
-                frame.stale_pages,
-            ),
-            frame.medium.as_ref().map(|m| (m.pages.len(), m.scatter.is_some())),
-            frame.probes.as_ref().map(|p| (p.pages.len(), p.bricks.len())),
+            (frame.resident_pages, frame.pending_pages, frame.stale_pages),
+            frame
+                .medium
+                .as_ref()
+                .map(|m| (m.pages.len(), m.scatter.is_some())),
+            frame
+                .probes
+                .as_ref()
+                .map(|p| (p.pages.len(), p.bricks.len())),
             frame
                 .dynamic_mesh
                 .as_ref()
@@ -4913,16 +4985,9 @@ fn run_fixture(cut: bool, reset: bool) -> Result<(), String> {
             "width={width}\nheight={height}\nframes=30\np95_ms={:.4}\np95_noise_ms={noise:.2}\nimage={base_png}\n",
             *p95_b
         );
-        std::fs::write(baseline_path, baseline)
-            .map_err(|error| format!("baseline: {error}"))?;
-        image::save_buffer(
-            base_png,
-            rgba_b,
-            width,
-            height,
-            image::ColorType::Rgba8,
-        )
-        .map_err(|error| format!("base png: {error}"))?;
+        std::fs::write(baseline_path, baseline).map_err(|error| format!("baseline: {error}"))?;
+        image::save_buffer(base_png, rgba_b, width, height, image::ColorType::Rgba8)
+            .map_err(|error| format!("base png: {error}"))?;
         wrote_baseline = true;
     } else {
         let text = std::fs::read_to_string(baseline_path)
@@ -5065,8 +5130,7 @@ fn run_fixture(cut: bool, reset: bool) -> Result<(), String> {
 
     println!(
         "demo3d fixture: {width}x{height} p95 {:.2}/{:.2} ms delta {repeat_delta:.2} noise {noise:.2}, parity {parity_px} px chroma {parity_chroma}, base {base_px} px, stream {stream_px} px chroma {stream_chroma}, png out/demo3d_fixture.png",
-        *p95_a,
-        *p95_b
+        *p95_a, *p95_b
     );
     if wrote_baseline {
         println!("demo3d fixture: baseline written {baseline_path} + {base_png}");
@@ -5155,9 +5219,7 @@ fn run_look(performance: bool, native: bool) -> Result<(), String> {
     // panel: 1440x900 max, presented to the native surface. The quality tier
     // renders at the output size.
     let (width, height) = if performance {
-        let scale = (1440.0 / out_w as f32)
-            .min(900.0 / out_h as f32)
-            .min(1.0);
+        let scale = (1440.0 / out_w as f32).min(900.0 / out_h as f32).min(1.0);
         (
             ((out_w as f32 * scale) as u32).max(1),
             ((out_h as f32 * scale) as u32).max(1),
@@ -5192,14 +5254,8 @@ fn run_look(performance: bool, native: bool) -> Result<(), String> {
     } else {
         "out/demo3d_room.png"
     };
-    image::save_buffer(
-        png,
-        &presented,
-        out_w,
-        out_h,
-        image::ColorType::Rgba8,
-    )
-    .map_err(|error| format!("png: {error}"))?;
+    image::save_buffer(png, &presented, out_w, out_h, image::ColorType::Rgba8)
+        .map_err(|error| format!("png: {error}"))?;
     // The relief A/B: the same room and lighting, the pattern's height
     // projection off. One frame; the relief is a per-hit relation.
     let mut no_relief = room.clone();
@@ -5233,7 +5289,11 @@ fn run_look(performance: bool, native: bool) -> Result<(), String> {
     renderer.update_with_frame(&queue, &room, &frame.field)?;
     println!(
         "demo3d look: render p95 {render_ms:.2} ms, capture present {present_ms:.2} ms, internal {width}x{height} output {out_w}x{out_h}, relief {relief_px} px chroma {relief_chroma}, caustic {caustic_px} px chroma {caustic_chroma}, preset {} png {png}",
-        if performance { "performance" } else { "quality" }
+        if performance {
+            "performance"
+        } else {
+            "quality"
+        }
     );
     Ok(())
 }
@@ -5339,7 +5399,11 @@ fn run_qa_fabric() -> Result<(), String> {
             scene.cloth_hits,
             hole,
             cloth.failed_links(),
-            cloth.components().iter().filter(|part| part.len() >= 4).count(),
+            cloth
+                .components()
+                .iter()
+                .filter(|part| part.len() >= 4)
+                .count(),
         );
         if finite > 0 || escaped > 0 {
             return Err(format!(
@@ -5376,27 +5440,26 @@ fn run_charts() -> Result<(), String> {
         LOCAL_SCATTER_DIMS,
     )?;
     let (width, height) = (1280u32, 720u32);
-    let measure = |scene: &mut Scene,
-                   renderer: &mut RoomRenderer|
-     -> Result<(Vec<u8>, f64), String> {
-        let (room, frame) = scene.prepare_room()?;
-        renderer.update_with_frame(&queue, &room, &frame.field)?;
-        for _ in 0..8 {
-            render_image(&device, &queue, renderer, &room, width, height)?;
-        }
-        let mut samples = Vec::with_capacity(20);
-        let mut rgba = Vec::new();
-        for _ in 0..20 {
-            let started = Instant::now();
-            rgba = render_image(&device, &queue, renderer, &room, width, height)?;
-            samples.push(started.elapsed().as_secs_f64() * 1000.0);
-        }
-        samples.sort_by(f64::total_cmp);
-        Ok((
-            rgba,
-            samples[((samples.len() - 1) as f64 * 0.95).round() as usize],
-        ))
-    };
+    let measure =
+        |scene: &mut Scene, renderer: &mut RoomRenderer| -> Result<(Vec<u8>, f64), String> {
+            let (room, frame) = scene.prepare_room()?;
+            renderer.update_with_frame(&queue, &room, &frame.field)?;
+            for _ in 0..8 {
+                render_image(&device, &queue, renderer, &room, width, height)?;
+            }
+            let mut samples = Vec::with_capacity(20);
+            let mut rgba = Vec::new();
+            for _ in 0..20 {
+                let started = Instant::now();
+                rgba = render_image(&device, &queue, renderer, &room, width, height)?;
+                samples.push(started.elapsed().as_secs_f64() * 1000.0);
+            }
+            samples.sort_by(f64::total_cmp);
+            Ok((
+                rgba,
+                samples[((samples.len() - 1) as f64 * 0.95).round() as usize],
+            ))
+        };
     let (on, on_ms) = measure(&mut scene, &mut renderer)?;
     image::save_buffer(
         "out/demo3d_charts.png",
@@ -5627,7 +5690,7 @@ fn run_wall() -> Result<(), String> {
         room.portals.len(),
         delta / count.max(1) as f64
     );
-    if first.0 != 1 || first.1 .0 == 0 || first.1 .3 == 0 {
+    if first.0 != 1 || first.1.0 == 0 || first.1.3 == 0 {
         return Err(format!("the brick wall did not open: {first:?}"));
     }
     if second.0 != 1 {
@@ -5672,7 +5735,11 @@ fn run_breach() -> Result<(), String> {
     );
     // The ceiling is the same relation in XZ: fire up through the slab.
     scene.camera.position = [0.5, 2.0, 10.5];
-    scene.aim([scene::CEIL_MIN[0] + 2.0, scene::CEIL_MIN[1], scene::CEIL_MIN[2] + 1.2]);
+    scene.aim([
+        scene::CEIL_MIN[0] + 2.0,
+        scene::CEIL_MIN[1],
+        scene::CEIL_MIN[2] + 1.2,
+    ]);
     scene.shoot_heavy();
     for _ in 0..240 {
         scene.step(1.0 / 120.0)?;
@@ -5686,7 +5753,9 @@ fn run_breach() -> Result<(), String> {
         scene.debris_bounds().map(|(min, max)| (min[1], max[1]))
     );
     if first.0 != 1 {
-        return Err(format!("the first cannonball did not hit the wood: {first:?}"));
+        return Err(format!(
+            "the first cannonball did not hit the wood: {first:?}"
+        ));
     }
     // The first shot opens the wood; the second passes it and hits the new back
     // brick wall. The wood's tear and pieces must not change: that is the
@@ -5706,7 +5775,7 @@ fn run_breach() -> Result<(), String> {
             "the second cannonball did not reach the back brick wall: {second:?}"
         ));
     }
-    if first.1 .0 == 0 || first.2 < 1 {
+    if first.1.0 == 0 || first.2 < 1 {
         return Err("the first shot did not open the wall".into());
     }
     if ceiling.0 != 1 || ceiling.1 == 0 {
@@ -5756,8 +5825,14 @@ fn run_gust() -> Result<(), String> {
         render_image(&device, &queue, &mut renderer, &room, width, height)?;
     }
     let rgba = render_image(&device, &queue, &mut renderer, &room, width, height)?;
-    image::save_buffer("out/demo3d_gust.png", &rgba, width, height, image::ColorType::Rgba8)
-        .map_err(|error| format!("png: {error}"))?;
+    image::save_buffer(
+        "out/demo3d_gust.png",
+        &rgba,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
     renderer.update_with_frame(&queue, &room, &frame.field)?;
     for _ in 0..4 {
         render_image(&device, &queue, &mut renderer, &room, width, height)?;
@@ -5866,7 +5941,12 @@ fn run_arrows() -> Result<(), String> {
     // 1. A fire arrow ignites the target.
     let impact = cell_of(shoot_and_wait(&mut scene)?);
     let mut field = reset();
-    transitions.apply_charge(&mut field, impact, ArrowCharge::FIRE, ArrowCharge::SPLASH_RADIUS);
+    transitions.apply_charge(
+        &mut field,
+        impact,
+        ArrowCharge::FIRE,
+        ArrowCharge::SPLASH_RADIUS,
+    );
     let fire_peak = advance(&mut field, 180);
     let fire_burning = transitions.is_burning(&field, impact);
     let heat_after_fire = field.max(Channel::Heat);
@@ -5874,25 +5954,50 @@ fn run_arrows() -> Result<(), String> {
     // 2. Water first, then fire: the same shot cannot take.
     let second = cell_of(shoot_and_wait(&mut scene)?);
     let mut field = reset();
-    transitions.apply_charge(&mut field, second, ArrowCharge::WATER, ArrowCharge::SPLASH_RADIUS);
-    transitions.apply_charge(&mut field, second, ArrowCharge::FIRE, ArrowCharge::SPLASH_RADIUS);
+    transitions.apply_charge(
+        &mut field,
+        second,
+        ArrowCharge::WATER,
+        ArrowCharge::SPLASH_RADIUS,
+    );
+    transitions.apply_charge(
+        &mut field,
+        second,
+        ArrowCharge::FIRE,
+        ArrowCharge::SPLASH_RADIUS,
+    );
     let blocked_peak = advance(&mut field, 180);
     let blocked_burning = transitions.is_burning(&field, second);
 
     // 3. Fire first, then water: it burns, then goes out.
     let third = cell_of(shoot_and_wait(&mut scene)?);
     let mut field = reset();
-    transitions.apply_charge(&mut field, third, ArrowCharge::FIRE, ArrowCharge::SPLASH_RADIUS);
+    transitions.apply_charge(
+        &mut field,
+        third,
+        ArrowCharge::FIRE,
+        ArrowCharge::SPLASH_RADIUS,
+    );
     let burn_peak = advance(&mut field, 60);
     let burning_before_water = transitions.is_burning(&field, third);
-    transitions.apply_charge(&mut field, third, ArrowCharge::WATER, ArrowCharge::SPLASH_RADIUS);
+    transitions.apply_charge(
+        &mut field,
+        third,
+        ArrowCharge::WATER,
+        ArrowCharge::SPLASH_RADIUS,
+    );
     let _ = advance(&mut field, 60);
     let burning_after_water = transitions.is_burning(&field, third);
     let heat_after_water = field.max(Channel::Heat);
 
     // 4. A regular arrow deposits nothing.
     let mut field = reset();
-    transitions.apply_charge(&mut field, impact, ArrowCharge::REGULAR, ArrowCharge::SPLASH_RADIUS);
+    transitions.apply_charge(
+        &mut field,
+        impact,
+        ArrowCharge::REGULAR,
+        ArrowCharge::SPLASH_RADIUS,
+    );
     let _ = advance(&mut field, 60);
     let regular_heat = field.max(Channel::Heat);
 
@@ -5957,11 +6062,7 @@ fn run_load() -> Result<(), String> {
         let mut failed_at = None;
         for step in 0..240 {
             field.step(1.0 / 60.0, laws);
-            state.load(
-                &material,
-                field.get(Channel::Stress, at),
-                1.0 / 60.0,
-            );
+            state.load(&material, field.get(Channel::Stress, at), 1.0 / 60.0);
             if state.failed && failed_at.is_none() {
                 failed_at = Some(step);
             }
@@ -6042,9 +6143,7 @@ fn run_support() -> Result<(), String> {
     let before_p95 = render(&mut scene, "out/demo3d_support_before.png")?;
 
     // Cut a horizontal span across the wall at 2.5 m.
-    let severed = scene
-        .brick_mut()
-        .sever([0.0, 2.5, 0.0], [0.0, 1.0, 0.0]);
+    let severed = scene.brick_mut().sever([0.0, 2.5, 0.0], [0.0, 1.0, 0.0]);
     let after = scene.brick().support(&anchors);
     let released = after.released();
     let top_label = released
@@ -6058,7 +6157,10 @@ fn run_support() -> Result<(), String> {
         (
             after.kappa[top_label],
             after.origin[top_label],
-            released.first().map(|component| component.len()).unwrap_or(0),
+            released
+                .first()
+                .map(|component| component.len())
+                .unwrap_or(0),
         )
     };
     let bottom_label = after.labels[anchors[0]];
@@ -6079,10 +6181,8 @@ fn run_support() -> Result<(), String> {
         && after.anchored[bottom_label]
         && after.origin[bottom_label] == Origin::Observed
         && (after.kappa[bottom_label] - 1.0).abs() < 1.0e-4;
-    let collapse = pieces == 1
-        && release_y.is_finite()
-        && current_y <= release_y - 1.0
-        && current_y < 0.5;
+    let collapse =
+        pieces == 1 && release_y.is_finite() && current_y <= release_y - 1.0 && current_y < 0.5;
     let budget = after_p95 <= 16.7;
     let anchor_count = anchors.len();
     let yield_strain = material.damage.yield_strain;
@@ -6197,9 +6297,16 @@ fn run_kappa() -> Result<(), String> {
         .map(|link| link.state.damage)
         .fold(0.0f32, f32::max);
 
-    let in_unit = [brick_patch, wood_patch, cloth_patch, brick_section, wood_section, cloth_section]
-        .iter()
-        .all(|value| (0.0..=1.0).contains(value));
+    let in_unit = [
+        brick_patch,
+        wood_patch,
+        cloth_patch,
+        brick_section,
+        wood_section,
+        cloth_section,
+    ]
+    .iter()
+    .all(|value| (0.0..=1.0).contains(value));
     // The blend runs from the failed/dispersed end (brick) through the torn
     // shell (cloth) to the held continuum (wood). One relation orders them.
     let blend = brick_patch + 0.02 < cloth_patch && cloth_patch + 0.005 < wood_patch;
@@ -6351,14 +6458,14 @@ fn run_debris() -> Result<(), String> {
         && return_p95 <= before_p95 + 1.0;
     // Lighting evolves on the clock, so the image is evidence, not the gate:
     // the promoted spans are in the authored set before and after eviction.
-    let persistence =
-        persisted == 8 && falls_return == 0 && panels_return == panels_final;
+    let persistence = persisted == 8 && falls_return == 0 && panels_return == panels_final;
     println!(
         "demo3d debris: cut severed {severed}+{severed_second} released {released_first}+{released_second} | first falls {} settled {first_settled} floor_y {first_floor:.2} promoted {promoted_first} slots left {after_first} | second falls {} settled {second_settled} floor_y {second_floor:.2} promoted {promoted_second} | settled {settled} dynamic {falls_final} | p95 before {before_p95:.2} settled {settled_p95:.2} final {final_p95:.2} return {return_p95:.2} ms | eviction settled {persisted} dynamic {falls_return} panels {panels_final}->{panels_return} image_diff {diff} px | gate fracture {fractured} settle {settled_ok} no_tunnel {no_tunnel} promoted {promoted_ok} slot_reuse {slot_reuse} p95 {budget} persistence {persistence}",
         first.len(),
         second.len(),
     );
-    if !(fractured && settled_ok && no_tunnel && promoted_ok && slot_reuse && budget && persistence) {
+    if !(fractured && settled_ok && no_tunnel && promoted_ok && slot_reuse && budget && persistence)
+    {
         return Err("debris did not settle, reuse slots, or persist".into());
     }
     Ok(())
@@ -6474,9 +6581,7 @@ fn run_material() -> Result<(), String> {
     let glass_slot = observed
         .synthetic
         .iter()
-        .rposition(|material| {
-            material.transmission > 0.99 && (material.base[0] - 0.9).abs() < 0.01
-        })
+        .rposition(|material| material.transmission > 0.99 && (material.base[0] - 0.9).abs() < 0.01)
         .ok_or_else(|| "probe glass slot missing".to_string())?;
     std::sync::Arc::make_mut(&mut observed.synthetic)[glass_slot].dispersion = 0.0;
     let glass_off = render(&mut renderer, &glass_room, &glass_frame, "glass_0.00")?;
@@ -6487,8 +6592,7 @@ fn run_material() -> Result<(), String> {
     let mut dispersion_peak = 0i32;
     let mut dispersion_sum = 0i64;
     for (left, right) in glass_on.chunks_exact(4).zip(glass_off.chunks_exact(4)) {
-        let delta = (left[0] as i32 - left[2] as i32)
-            - (right[0] as i32 - right[2] as i32);
+        let delta = (left[0] as i32 - left[2] as i32) - (right[0] as i32 - right[2] as i32);
         dispersion_sum += delta.unsigned_abs() as i64;
         dispersion_peak = dispersion_peak.max(delta.abs());
         dispersion_px += usize::from(delta.abs() > 1);
@@ -6760,13 +6864,14 @@ fn run_display() -> Result<(), String> {
         let mut luma = 0.0f64;
         let mut clipped = 0usize;
         for pixel in pixels.chunks_exact(4) {
-            luma += 0.2126 * pixel[0] as f64
-                + 0.7152 * pixel[1] as f64
-                + 0.0722 * pixel[2] as f64;
+            luma += 0.2126 * pixel[0] as f64 + 0.7152 * pixel[1] as f64 + 0.0722 * pixel[2] as f64;
             clipped += usize::from(pixel[0] >= 254 || pixel[1] >= 254 || pixel[2] >= 254);
         }
         let count = pixels.len() / 4;
-        (luma / count.max(1) as f64, clipped as f64 / count.max(1) as f64)
+        (
+            luma / count.max(1) as f64,
+            clipped as f64 / count.max(1) as f64,
+        )
     };
     let mut gate = Vec::new();
     let mut probe = |name: &str, scene: &mut Scene| -> Result<(), String> {
@@ -6790,14 +6895,8 @@ fn run_display() -> Result<(), String> {
                 } else {
                     format!("out/demo3d_display_{name}_bright_{suffix}.png")
                 };
-                image::save_buffer(
-                    &path,
-                    &pixels,
-                    width,
-                    height,
-                    image::ColorType::Rgba8,
-                )
-                .map_err(|error| format!("png {path}: {error}"))?;
+                image::save_buffer(&path, &pixels, width, height, image::ColorType::Rgba8)
+                    .map_err(|error| format!("png {path}: {error}"))?;
                 frames.push(((exposure, bloom), pixels));
             }
         }
@@ -6817,12 +6916,10 @@ fn run_display() -> Result<(), String> {
             let mut glow = 0usize;
             let mut peak = 0.0f64;
             for (left, right) in on.chunks_exact(4).zip(off.chunks_exact(4)) {
-                let luma_on = 0.2126 * left[0] as f64
-                    + 0.7152 * left[1] as f64
-                    + 0.0722 * left[2] as f64;
-                let luma_off = 0.2126 * right[0] as f64
-                    + 0.7152 * right[1] as f64
-                    + 0.0722 * right[2] as f64;
+                let luma_on =
+                    0.2126 * left[0] as f64 + 0.7152 * left[1] as f64 + 0.0722 * left[2] as f64;
+                let luma_off =
+                    0.2126 * right[0] as f64 + 0.7152 * right[1] as f64 + 0.0722 * right[2] as f64;
                 let delta = luma_on - luma_off;
                 glow += usize::from(delta > 1.0);
                 peak = peak.max(delta);
@@ -6944,15 +7041,12 @@ fn run_living() -> Result<(), String> {
     // two cells along that material so the fire must reach water to continue.
     let hot = first_combustible.unwrap_or([dims[0] / 2, 0, dims[2] / 2]);
     field.set(Channel::Heat, hot, 1.0);
-    let wet = [
-        (hot[0] + 2).min(dims[0] - 1),
-        hot[1],
-        hot[2],
-    ];
+    let wet = [(hot[0] + 2).min(dims[0] - 1), hot[1], hot[2]];
     field.set(Channel::Wetness, wet, 1.0);
     field.set(Channel::Fuel, wet, 1.0);
 
-    let appearance = rheo_dzog::appearance::AppearanceLaw::heat([3.2, 1.15, 0.35], [0.95, 0.9, 0.85]);
+    let appearance =
+        rheo_dzog::appearance::AppearanceLaw::heat([3.2, 1.15, 0.35], [0.95, 0.9, 0.85]);
     let projection = |field: &ChannelField| {
         let mut values = Vec::with_capacity(dims[0] * dims[1] * dims[2]);
         for z in 0..dims[2] {
@@ -6996,8 +7090,8 @@ fn run_living() -> Result<(), String> {
     // encoder or the disk.
     // The historical checkpoint keeps its index; a new recording can take the
     // next one without overwriting it.
-    let output = std::env::var("DEMO3D_MP4")
-        .unwrap_or_else(|_| "out/304_demo3d_living.mp4".to_string());
+    let output =
+        std::env::var("DEMO3D_MP4").unwrap_or_else(|_| "out/304_demo3d_living.mp4".to_string());
     let mut encoder = Command::new("ffmpeg")
         .args([
             "-y",
@@ -7473,7 +7567,13 @@ fn run_residual() -> Result<(), String> {
     let pages: Vec<u64> = room
         .observed
         .as_ref()
-        .map(|observed| observed.page_roots.iter().map(|root| u64::from(*root)).collect())
+        .map(|observed| {
+            observed
+                .page_roots
+                .iter()
+                .map(|root| u64::from(*root))
+                .collect()
+        })
         .unwrap_or_default();
     if pages.is_empty() {
         return Err("no active pages to key a residual on".into());
@@ -7657,7 +7757,11 @@ fn run_heat() -> Result<(), String> {
     let far = [hot[0] + 2, hot[1], hot[2]];
     heat.set(Channel::Heat, hot, 1.0);
     // A wet cell beside it, to show the second channel on the same support.
-    heat.set(Channel::Wetness, [hot[0], hot[1] + 1.min(dims[1] - 1), hot[2]], 1.0);
+    heat.set(
+        Channel::Wetness,
+        [hot[0], hot[1] + 1.min(dims[1] - 1), hot[2]],
+        1.0,
+    );
     let wet_hot = [hot[0], (hot[1] + 1).min(dims[1] - 1), hot[2]];
     let wet_neighbour = [wet_hot[0] + 1, wet_hot[1], wet_hot[2]];
     let dry_wet_before = heat.get(Channel::Wetness, wet_neighbour);
@@ -7678,7 +7782,8 @@ fn run_heat() -> Result<(), String> {
 
     // The appearance projection: one relation from a residual to the albedo and
     // emission the renderer already reads. No channel branch anywhere below.
-    let appearance = rheo_dzog::appearance::AppearanceLaw::heat([2.6, 0.9, 0.25], [0.85, 0.8, 0.75]);
+    let appearance =
+        rheo_dzog::appearance::AppearanceLaw::heat([2.6, 0.9, 0.25], [0.85, 0.8, 0.75]);
     let mut observed_hits = 0usize;
     let mut hot_room = room.clone();
     if let Some(observed) = hot_room.observed.as_mut() {
@@ -7733,8 +7838,7 @@ fn run_heat() -> Result<(), String> {
     for _ in 0..6 {
         render_image(&device, &queue, &mut renderer, &hot_room, width, height)?;
     }
-    let hot_px_image =
-        render_image(&device, &queue, &mut renderer, &hot_room, width, height)?;
+    let hot_px_image = render_image(&device, &queue, &mut renderer, &hot_room, width, height)?;
     image::save_buffer(
         "out/demo3d_heat.png",
         &hot_px_image,
@@ -7772,7 +7876,11 @@ fn run_heat() -> Result<(), String> {
         source,
         warmed,
         ambient_neighbour,
-        if warmed > ambient_neighbour { "yes" } else { "no" },
+        if warmed > ambient_neighbour {
+            "yes"
+        } else {
+            "no"
+        },
         two_away,
         heat.total(Channel::Heat),
         wet_spread,
@@ -7828,8 +7936,14 @@ fn run_fire() -> Result<(), String> {
         strong += usize::from(d > 3.0);
         count += 1;
     }
-    image::save_buffer("out/demo3d_fire.png", &with, width, height, image::ColorType::Rgba8)
-        .map_err(|error| format!("png: {error}"))?;
+    image::save_buffer(
+        "out/demo3d_fire.png",
+        &with,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
     renderer.update_with_frame(&queue, &room_on, &frame_on.field)?;
     for _ in 0..4 {
         render_image(&device, &queue, &mut renderer, &room_on, width, height)?;
@@ -7935,8 +8049,14 @@ fn run_mist() -> Result<(), String> {
         strong += usize::from(d > 3.0);
         count += 1;
     }
-    image::save_buffer("out/demo3d_mist.png", &with, width, height, image::ColorType::Rgba8)
-        .map_err(|error| format!("png: {error}"))?;
+    image::save_buffer(
+        "out/demo3d_mist.png",
+        &with,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
     renderer.update_with_frame(&queue, &room_off, &frame_off.field)?;
     for _ in 0..4 {
         render_image(&device, &queue, &mut renderer, &room_off, width, height)?;
@@ -8025,7 +8145,10 @@ fn run_wind() -> Result<(), String> {
     };
     let still = fly(false)?;
     let windy = fly(true)?;
-    println!("demo3d wind: still x {still:.3}, wind x {windy:.3}, drift {:.3}", windy - still);
+    println!(
+        "demo3d wind: still x {still:.3}, wind x {windy:.3}, drift {:.3}",
+        windy - still
+    );
     if (windy - still).abs() < 0.02 {
         return Err("the flow chart did not move the arrow".into());
     }
@@ -8195,11 +8318,9 @@ fn run_glass() -> Result<(), String> {
     println!("  glass caustics option {}", room.options.caustics);
     if let Some(observed) = &room.observed {
         for (index, chart) in observed.caustic.iter().enumerate() {
-            let peak = chart
-                .caustic
-                .iter()
-                .copied()
-                .fold([0.0f32; 3], |a, b| [a[0].max(b[0]), a[1].max(b[1]), a[2].max(b[2])]);
+            let peak = chart.caustic.iter().copied().fold([0.0f32; 3], |a, b| {
+                [a[0].max(b[0]), a[1].max(b[1]), a[2].max(b[2])]
+            });
             println!(
                 "  glass chart {index}: min {:?} max {:?} peak {:?}",
                 chart.min, chart.max, peak
@@ -8282,16 +8403,13 @@ fn run_waterfall() -> Result<(), String> {
     let (mut room, frame) = scene.prepare_room()?;
     room.options.exposure = 0.65;
     if std::env::var("WF_DEBUG").is_ok() {
-        let dyn_count = frame
-            .field.dynamic_mesh
-            .as_ref()
-            .map(|mesh| {
-                (
-                    mesh.generation,
-                    mesh.pieces.len(),
-                    mesh.pieces.iter().map(|p| p.triangles.len()).sum::<usize>(),
-                )
-            });
+        let dyn_count = frame.field.dynamic_mesh.as_ref().map(|mesh| {
+            (
+                mesh.generation,
+                mesh.pieces.len(),
+                mesh.pieces.iter().map(|p| p.triangles.len()).sum::<usize>(),
+            )
+        });
         println!(
             "waterfall debug camera {:?} yaw {:.3} dyn {:?} wood_pieces {} wood_tris {}",
             room.camera.position,
@@ -8545,14 +8663,8 @@ fn run_split() -> Result<(), String> {
     std::fs::create_dir_all("out").map_err(|error| format!("out dir: {error}"))?;
     let split_png = std::env::var("DEMO3D_SPLIT_PNG")
         .unwrap_or_else(|_| "out/295_demo3d_split.png".to_string());
-    image::save_buffer(
-        &split_png,
-        &split,
-        1920,
-        1080,
-        image::ColorType::Rgba8,
-    )
-    .map_err(|error| format!("png: {error}"))?;
+    image::save_buffer(&split_png, &split, 1920, 1080, image::ColorType::Rgba8)
+        .map_err(|error| format!("png: {error}"))?;
     // Render-only split cost: two view renders per sample, no readback. The
     // capture path above is diagnostic and is not the product loop.
     let bench_texture = device.create_texture(&wgpu::TextureDescriptor {
@@ -9028,8 +9140,11 @@ fn run_bot() -> Result<(), String> {
             if provenance_mismatch <= 4 {
                 let x = index as u32 % width;
                 let y = index as u32 / width;
-                println!("prov miss at ({x},{y}) full {:?} base {:?}", 
-                    [full[0], full[1], full[2]], [base[0], base[1], base[2]]);
+                println!(
+                    "prov miss at ({x},{y}) full {:?} base {:?}",
+                    [full[0], full[1], full[2]],
+                    [base[0], base[1], base[2]]
+                );
             }
         }
         let color: [u8; 4] = if bit[1] != 0 {
@@ -9382,8 +9497,6 @@ fn run_bot() -> Result<(), String> {
     );
     Ok(())
 }
-
-
 
 #[cfg(test)]
 mod observer_ledger_tests {

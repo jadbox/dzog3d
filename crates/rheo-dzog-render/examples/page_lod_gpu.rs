@@ -254,7 +254,12 @@ fn render(
 
 fn center_pixel(rgba: &[u8]) -> [u8; 4] {
     let center = ((SIZE / 2 * SIZE + SIZE / 2) * 4) as usize;
-    [rgba[center], rgba[center + 1], rgba[center + 2], rgba[center + 3]]
+    [
+        rgba[center],
+        rgba[center + 1],
+        rgba[center + 2],
+        rgba[center + 3],
+    ]
 }
 
 fn difference(a: &[u8], b: &[u8]) -> (usize, u8, f64) {
@@ -274,11 +279,7 @@ fn difference(a: &[u8], b: &[u8]) -> (usize, u8, f64) {
             dark += 1;
         }
     }
-    (
-        changed,
-        max,
-        dark as f64 / (SIZE * SIZE) as f64 * 100.0,
-    )
+    (changed, max, dark as f64 / (SIZE * SIZE) as f64 * 100.0)
 }
 
 fn device() -> Result<(wgpu::Device, wgpu::Queue), String> {

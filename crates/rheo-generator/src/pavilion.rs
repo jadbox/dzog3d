@@ -466,7 +466,11 @@ pub fn build() -> RoomScene {
                     center: [side * 4.5, 3.15, z + 1.1],
                     radius: 1.05,
                     material: PhysicalMaterial {
-                        albedo: if index % 4 == 0 { [0.32, 0.15, 0.05] } else { [0.24, 0.24, 0.08] },
+                        albedo: if index % 4 == 0 {
+                            [0.32, 0.15, 0.05]
+                        } else {
+                            [0.24, 0.24, 0.08]
+                        },
                         roughness: 0.94,
                         ..Default::default()
                     },

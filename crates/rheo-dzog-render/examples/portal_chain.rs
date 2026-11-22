@@ -50,7 +50,14 @@ fn panels() -> Vec<Panel> {
             ([1.2, 0.0, z - 0.05], [4.0, 5.0, z + 0.05]),
             ([-1.2, 3.0, z - 0.05], [1.2, 5.0, z + 0.05]),
         ] {
-            panels.push(Panel::new(min, max, PanelKind::Brick, [0.42, 0.22, 0.14], [0.58, 0.32, 0.20], 0.0));
+            panels.push(Panel::new(
+                min,
+                max,
+                PanelKind::Brick,
+                [0.42, 0.22, 0.14],
+                [0.58, 0.32, 0.20],
+                0.0,
+            ));
         }
     }
     panels

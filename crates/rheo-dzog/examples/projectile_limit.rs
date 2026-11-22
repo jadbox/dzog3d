@@ -68,10 +68,8 @@ fn main() -> Result<(), String> {
         target,
     );
     let coherent_mass = section.coherent_mass();
-    let naive_mass = section_material.density
-        * (4.0 / 3.0)
-        * std::f32::consts::PI
-        * width[0].powi(3);
+    let naive_mass =
+        section_material.density * (4.0 / 3.0) * std::f32::consts::PI * width[0].powi(3);
     let (rigid_projectile, rigid_target) = section.rigid_prediction();
     let mut clock = SimClock::new(FieldFrame::identity(3)?, section.mode.config.dt)?;
     let support = rheo_dzog::FieldSupport::new([16, 16, 16], [-2.0, -2.0, -2.0], 0.25)?;
@@ -105,9 +103,12 @@ fn main() -> Result<(), String> {
     if (contact.target_after - rigid_target).abs() > 1.0e-3 {
         return Err("the equal-mass rigid limit does not match the contact".into());
     }
-    let naive_error = (naive_target - contact.target_after).abs() / contact.target_after.max(1.0e-9);
+    let naive_error =
+        (naive_target - contact.target_after).abs() / contact.target_after.max(1.0e-9);
     if naive_error < 0.05 {
-        return Err("the naive geometric sphere is indistinguishable; the limit is not measured".into());
+        return Err(
+            "the naive geometric sphere is indistinguishable; the limit is not measured".into(),
+        );
     }
 
     // Coherence survival: the same kick applied to a fresh mode.
@@ -142,7 +143,10 @@ fn main() -> Result<(), String> {
             limit = delta;
         }
     }
-    println!("projectile_limit: measured rigid limit {limit:.1} m/s kick; coherent mass {coherent_mass:.2} kg; naive sphere error {:.1}%", naive_error * 100.0);
+    println!(
+        "projectile_limit: measured rigid limit {limit:.1} m/s kick; coherent mass {coherent_mass:.2} kg; naive sphere error {:.1}%",
+        naive_error * 100.0
+    );
     if limit <= 0.0 {
         return Err("no kick kept the mode coherent".into());
     }

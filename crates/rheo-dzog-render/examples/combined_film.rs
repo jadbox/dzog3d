@@ -111,21 +111,20 @@ fn main() -> Result<(), String> {
         let mut worst = 0.0f32;
         let mut samples = 0usize;
         for chart in &adapter.caustics {
-        let reference = chart.reference(chart.min[1] - 64.0, 256 * 256);
-        let gain = (0.2126 * chart.sun_color[0]
-            + 0.7152 * chart.sun_color[1]
-            + 0.0722 * chart.sun_color[2])
-            * rheo_dzog_render::caustic::SUN_CAUSTIC_GAIN;
-        for (actual, expected) in chart.caustic.iter().zip(reference.iter()) {
-            let luma =
-                0.2126 * actual[0] + 0.7152 * actual[1] + 0.0722 * actual[2];
-            // The forward splat collapses to a delta on a degenerate chart;
-            // the analytic relation is capped at 8, so the reference is too.
-            let error = (luma / gain.max(1.0e-6) - expected.min(8.0)).abs();
-            total += f64::from(error);
-            worst = worst.max(error);
-            samples += 1;
-        }
+            let reference = chart.reference(chart.min[1] - 64.0, 256 * 256);
+            let gain = (0.2126 * chart.sun_color[0]
+                + 0.7152 * chart.sun_color[1]
+                + 0.0722 * chart.sun_color[2])
+                * rheo_dzog_render::caustic::SUN_CAUSTIC_GAIN;
+            for (actual, expected) in chart.caustic.iter().zip(reference.iter()) {
+                let luma = 0.2126 * actual[0] + 0.7152 * actual[1] + 0.0722 * actual[2];
+                // The forward splat collapses to a delta on a degenerate chart;
+                // the analytic relation is capped at 8, so the reference is too.
+                let error = (luma / gain.max(1.0e-6) - expected.min(8.0)).abs();
+                total += f64::from(error);
+                worst = worst.max(error);
+                samples += 1;
+            }
         }
         let mean = if samples > 0 {
             total / samples as f64
@@ -538,7 +537,9 @@ fn main() -> Result<(), String> {
         }
     };
     let p95 = percentile(&times);
-    if capture_frame.is_none() && let Ok(path) = std::env::var("FILM_CAPTURE") {
+    if capture_frame.is_none()
+        && let Ok(path) = std::env::var("FILM_CAPTURE")
+    {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("combined_film capture copy"),
         });
@@ -584,31 +585,31 @@ fn main() -> Result<(), String> {
     }
 
     if !render_only {
-    let status = Command::new("ffmpeg")
-        .args([
-            "-y",
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-framerate",
-            "30",
-            "-i",
-            &format!("{frame_dir}/frame_%04d.png"),
-            "-c:v",
-            "libsvtav1",
-            "-preset",
-            "8",
-            "-crf",
-            "34",
-            "-pix_fmt",
-            "yuv420p",
-            &out,
-        ])
-        .status()
-        .map_err(|error| format!("ffmpeg: {error}"))?;
-    if !status.success() {
-        return Err(format!("ffmpeg exited with {status}"));
-    }
+        let status = Command::new("ffmpeg")
+            .args([
+                "-y",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-framerate",
+                "30",
+                "-i",
+                &format!("{frame_dir}/frame_%04d.png"),
+                "-c:v",
+                "libsvtav1",
+                "-preset",
+                "8",
+                "-crf",
+                "34",
+                "-pix_fmt",
+                "yuv420p",
+                &out,
+            ])
+            .status()
+            .map_err(|error| format!("ffmpeg: {error}"))?;
+        if !status.success() {
+            return Err(format!("ffmpeg exited with {status}"));
+        }
     }
 
     println!(

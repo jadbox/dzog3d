@@ -7,9 +7,7 @@
 //! spawn. Composition is partial and associative, and a failed material is
 //! `Inferred`, never upgraded to `Observed`.
 
-use rheo_dzog::event::{
-    EventGroupoid, Process, Transition, TransitionRelation,
-};
+use rheo_dzog::event::{EventGroupoid, Process, Transition, TransitionRelation};
 use rheo_dzog::provenance::Origin;
 
 fn process(id: u32, material: &str, provenance: Origin) -> Process {
@@ -21,7 +19,13 @@ fn process(id: u32, material: &str, provenance: Origin) -> Process {
     }
 }
 
-fn transition(id: u32, source: u32, target: u32, relation: TransitionRelation, time: f32) -> Transition {
+fn transition(
+    id: u32,
+    source: u32,
+    target: u32,
+    relation: TransitionRelation,
+    time: f32,
+) -> Transition {
     Transition {
         id,
         source,
@@ -89,14 +93,13 @@ fn main() -> Result<(), String> {
             return Err(format!("{name}: debris is {debris:?}, not NewInstance"));
         }
         if room != Origin::Observed {
-            return Err(format!("{name}: the observed room was rewritten to {room:?}"));
+            return Err(format!(
+                "{name}: the observed room was rewritten to {room:?}"
+            ));
         }
         println!(
             "{name}: source {} target {} relations {:?} duration {:.4}s target {target:?} debris {debris:?} room {room:?}",
-            composition.source,
-            composition.target,
-            composition.relations,
-            composition.duration,
+            composition.source, composition.target, composition.relations, composition.duration,
         );
     }
 

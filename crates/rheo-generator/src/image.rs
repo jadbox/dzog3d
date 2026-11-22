@@ -64,9 +64,7 @@ pub fn propose_regions(rgba: &[u8], width: u32, height: u32) -> Vec<RegionPropos
         }
     }
     // Vote bins: 15° ridge angle, plus the relief class.
-    let bin = |angle: f32| -> i32 {
-        (angle / (std::f32::consts::PI / 12.0)).round() as i32
-    };
+    let bin = |angle: f32| -> i32 { (angle / (std::f32::consts::PI / 12.0)).round() as i32 };
     let mut clusters: Vec<((ReliefClass, i32), Vec<usize>)> = Vec::new();
     for (index, tile) in tiles.iter().enumerate() {
         let key = (tile.6.relief_class(), bin(tile.6.ridge_angle));
@@ -107,7 +105,8 @@ pub fn propose_regions(rgba: &[u8], width: u32, height: u32) -> Vec<RegionPropos
                 bbox[1] = bbox[1].min(tile.3);
                 bbox[2] = bbox[2].max(tile.4);
                 bbox[3] = bbox[3].max(tile.5);
-                if tile.6.coherence * tile.6.energy > tiles[best].6.coherence * tiles[best].6.energy {
+                if tile.6.coherence * tile.6.energy > tiles[best].6.coherence * tiles[best].6.energy
+                {
                     best = *index;
                 }
             }
@@ -372,7 +371,11 @@ pub fn surface_probes(
                 plane_height,
             );
             let pitch = stats.pitch_px * scale;
-            if (0.02..=2.5).contains(&pitch) { pitch } else { 0.0 }
+            if (0.02..=2.5).contains(&pitch) {
+                pitch
+            } else {
+                0.0
+            }
         };
         probes.push(SurfaceProbe {
             name,
@@ -543,7 +546,8 @@ mod tests {
     fn horizontal_scale_matches_the_depth_derivative() {
         let params = (540.0f32, 1.17f32, -0.045f32, 70.0f32, 2.6f32);
         for row in [40.0f32, 120.0, 200.0] {
-            let analytic = horizontal_metres_per_pixel(row, params.0, params.1, params.2, params.3, params.4);
+            let analytic =
+                horizontal_metres_per_pixel(row, params.0, params.1, params.2, params.3, params.4);
             let near = plane_depth(row - 0.5, params.0, params.1, params.2, params.3, params.4);
             let far = plane_depth(row + 0.5, params.0, params.1, params.2, params.3, params.4);
             let numeric = (far - near).abs();

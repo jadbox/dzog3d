@@ -94,13 +94,8 @@ struct BreakoutState {
     // `FieldComplex` holds a `RefCell` frame cache, so it is Send but not
     // Sync; the Bevy resource needs both. One mutex, no contention (the main
     // thread is the only writer).
-    cached: std::sync::Mutex<
-        Option<(
-            FieldComplex,
-            rheo_dzog_render::level::LevelFrame,
-            RoomScene,
-        )>,
-    >,
+    cached:
+        std::sync::Mutex<Option<(FieldComplex, rheo_dzog_render::level::LevelFrame, RoomScene)>>,
     cached_key: Option<u64>,
 }
 
@@ -210,10 +205,24 @@ fn room_scene(game: &Breakout, flash: f32, flash_pos: [f32; 2], trail: &[[f32; 2
             continue;
         }
         let color = ROW_COLORS[(index / BRICK_COLS).min(ROW_COLORS.len() - 1)];
-        panels.push(Panel::new([brick.min[0], world_y(brick.max[1]), 19.97], [brick.max[0], world_y(brick.min[1]), 20.03], PanelKind::Plain, color, color, 0.0));
+        panels.push(Panel::new(
+            [brick.min[0], world_y(brick.max[1]), 19.97],
+            [brick.max[0], world_y(brick.min[1]), 20.03],
+            PanelKind::Plain,
+            color,
+            color,
+            0.0,
+        ));
     }
     // Dark board behind the bricks so the field lighting reads.
-    panels.push(Panel::new([0.0, 0.0, 23.9], [WORLD_W, WORLD_H, 24.0], PanelKind::Plain, [0.04, 0.06, 0.14], [0.04, 0.06, 0.14], 0.0));
+    panels.push(Panel::new(
+        [0.0, 0.0, 23.9],
+        [WORLD_W, WORLD_H, 24.0],
+        PanelKind::Plain,
+        [0.04, 0.06, 0.14],
+        [0.04, 0.06, 0.14],
+        0.0,
+    ));
 
     let ball = [game.ball[0], world_y(game.ball[1])];
     let paddle_center = game.paddle_x + PADDLE_W / 2.0;
@@ -309,10 +318,26 @@ fn room_scene(game: &Breakout, flash: f32, flash_pos: [f32; 2], trail: &[[f32; 2
     // The trail is one tapering capsule chain, not a row of sub-pixel
     // spheres: consecutive positions are joined, so the streak stays smooth at
     // any resolution instead of breaking into blocky dots.
-    let mut capsules = vec![Capsule::new([game.paddle_x, paddle_y, 19.7], [game.paddle_x + PADDLE_W, paddle_y, 19.7], 0.18, [0.2, 0.65, 1.0], 0.0)];
+    let mut capsules = vec![Capsule::new(
+        [game.paddle_x, paddle_y, 19.7],
+        [game.paddle_x + PADDLE_W, paddle_y, 19.7],
+        0.18,
+        [0.2, 0.65, 1.0],
+        0.0,
+    )];
     for (index, pair) in trail.windows(2).enumerate() {
         let fade = (index + 1) as f32 / trail.len().max(2) as f32;
-        capsules.push(Capsule::new([pair[0][0], world_y(pair[0][1]), 19.45], [pair[1][0], world_y(pair[1][1]), 19.45], 0.012 + 0.05 * fade, [0.3, 0.75, 1.0], if EMIT.load(std::sync::atomic::Ordering::Relaxed) { 4.0 * fade * fade } else { 0.0 }));
+        capsules.push(Capsule::new(
+            [pair[0][0], world_y(pair[0][1]), 19.45],
+            [pair[1][0], world_y(pair[1][1]), 19.45],
+            0.012 + 0.05 * fade,
+            [0.3, 0.75, 1.0],
+            if EMIT.load(std::sync::atomic::Ordering::Relaxed) {
+                4.0 * fade * fade
+            } else {
+                0.0
+            },
+        ));
     }
     let mut spheres = Vec::with_capacity(2);
     spheres.push(Sphere {
@@ -320,7 +345,11 @@ fn room_scene(game: &Breakout, flash: f32, flash_pos: [f32; 2], trail: &[[f32; 2
         radius: 0.16,
         material: PhysicalMaterial {
             albedo: [0.75, 0.92, 1.0],
-            emission: if EMIT.load(std::sync::atomic::Ordering::Relaxed) { 4.0 } else { 0.0 },
+            emission: if EMIT.load(std::sync::atomic::Ordering::Relaxed) {
+                4.0
+            } else {
+                0.0
+            },
             transmission: 0.0,
             ior: 1.0,
             metallic: 0.0,
@@ -435,7 +464,13 @@ fn static_geometry_hash(scene: &RoomScene) -> u64 {
 fn dynamic_capsules(scene: &RoomScene) -> Vec<Capsule> {
     let mut capsules = scene.capsules.clone();
     for sphere in &scene.spheres {
-        capsules.push(Capsule::new(sphere.center, sphere.center, sphere.radius, sphere.material.albedo, sphere.material.emission));
+        capsules.push(Capsule::new(
+            sphere.center,
+            sphere.center,
+            sphere.radius,
+            sphere.material.albedo,
+            sphere.material.emission,
+        ));
     }
     capsules
 }
@@ -684,9 +719,13 @@ fn update_breakout(
             if let Some(dir) = state.record.as_ref() {
                 let _ = std::fs::create_dir_all(dir);
                 let path = format!("{dir}/frame_{:04}.png", state.frames);
-                if let Err(error) =
-                    ::image::save_buffer(&path, &rgba, state.width, state.height, ::image::ColorType::Rgba8)
-                {
+                if let Err(error) = ::image::save_buffer(
+                    &path,
+                    &rgba,
+                    state.width,
+                    state.height,
+                    ::image::ColorType::Rgba8,
+                ) {
                     eprintln!("breakout record: {error}");
                 }
             }
@@ -698,9 +737,13 @@ fn update_breakout(
                         .parent()
                         .unwrap_or(std::path::Path::new(".")),
                 );
-                if let Err(error) =
-                    ::image::save_buffer(&path, &rgba, state.width, state.height, ::image::ColorType::Rgba8)
-                {
+                if let Err(error) = ::image::save_buffer(
+                    &path,
+                    &rgba,
+                    state.width,
+                    state.height,
+                    ::image::ColorType::Rgba8,
+                ) {
                     eprintln!("breakout capture: {error}");
                 }
                 if std::env::var("BREAKOUT_AB_NEAR").is_ok() {
@@ -1034,7 +1077,11 @@ static EMIT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(
 /// PNG per simulation frame; encode them to MP4 outside the loop.
 fn run_headless(options: &Options) -> Result<(), String> {
     let mut state = new_state(options)?;
-    let frames = if options.frames > 0 { options.frames } else { 300 };
+    let frames = if options.frames > 0 {
+        options.frames
+    } else {
+        300
+    };
     let mut samples = Vec::with_capacity(frames as usize);
     for index in 0..frames {
         let before = state.game.score;
@@ -1069,8 +1116,7 @@ fn run_headless(options: &Options) -> Result<(), String> {
         samples.push(started.elapsed().as_secs_f64() * 1000.0);
         state.last_report = Some(report);
         if let Some(dir) = state.record.as_ref() {
-            std::fs::create_dir_all(dir)
-                .map_err(|error| format!("record dir: {error}"))?;
+            std::fs::create_dir_all(dir).map_err(|error| format!("record dir: {error}"))?;
             let path = format!("{dir}/frame_{index:04}.png");
             ::image::save_buffer(
                 &path,
@@ -1102,12 +1148,7 @@ fn run_headless(options: &Options) -> Result<(), String> {
         .get(((samples.len().saturating_sub(1)) as f64 * 0.95).round() as usize)
         .copied()
         .unwrap_or(0.0);
-    let live = state
-        .game
-        .bricks
-        .iter()
-        .filter(|brick| brick.alive)
-        .count();
+    let live = state.game.bricks.iter().filter(|brick| brick.alive).count();
     println!(
         "breakout headless: frames {} score {} lives {} bricks {} phase {:?} bounces {} p95 {p95:.2} ms {}x{}",
         state.frames + 1,

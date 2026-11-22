@@ -164,11 +164,13 @@ pub fn calibrate_uniaxial(
             .iter()
             .filter(|sample| {
                 sample.stress > 0.0
-                    && (sample.stress - youngs * sample.strain).abs()
-                        <= 0.02 * sample.stress
+                    && (sample.stress - youngs * sample.strain).abs() <= 0.02 * sample.stress
             })
             .fold((0.0f32, 0.0f32), |(n, d), sample| {
-                (n + sample.strain * sample.stress, d + sample.strain * sample.strain)
+                (
+                    n + sample.strain * sample.stress,
+                    d + sample.strain * sample.strain,
+                )
             });
         if denominator <= 0.0 {
             break;
@@ -274,7 +276,12 @@ pub fn calibrate_uniaxial(
         let sum: f32 = values
             .iter()
             .map(|sample| {
-                let predicted = model(prior.youngs, prior.yield_strain, prior.hardening, sample.strain);
+                let predicted = model(
+                    prior.youngs,
+                    prior.yield_strain,
+                    prior.hardening,
+                    sample.strain,
+                );
                 (predicted - sample.stress).powi(2)
             })
             .sum();
@@ -368,8 +375,7 @@ impl ModeCalibration {
     }
 
     pub fn width_after(&self, nonlinearity: f32, norm: f32, kick: f32) -> f32 {
-        self.width(nonlinearity, norm)
-            * (1.0 + self.kick_gain.value * kick * kick)
+        self.width(nonlinearity, norm) * (1.0 + self.kick_gain.value * kick * kick)
     }
 }
 
@@ -479,11 +485,8 @@ pub fn calibrate_mode(samples: &[ModeSample], prior: ModePrior) -> Result<ModeCa
         let sum: f32 = values
             .iter()
             .map(|sample| {
-                let predicted = calibration.width_after(
-                    sample.nonlinearity,
-                    sample.norm,
-                    sample.kick,
-                );
+                let predicted =
+                    calibration.width_after(sample.nonlinearity, sample.norm, sample.kick);
                 let observed = if sample.kick > 0.0 {
                     sample.width * sample.width_ratio
                 } else {
@@ -572,8 +575,7 @@ mod tests {
             material.damage.yield_strain
         );
         assert!(
-            (calibration.hardening() - material.damage.hardening).abs()
-                / material.damage.hardening
+            (calibration.hardening() - material.damage.hardening).abs() / material.damage.hardening
                 < 0.10,
             "hardening {} vs {}",
             calibration.hardening(),
@@ -619,8 +621,7 @@ mod tests {
         let p = if a.abs() < 1.0e-9 {
             energy / yield_stress
         } else {
-            (-yield_stress + (yield_stress * yield_stress + 4.0 * a * energy).sqrt())
-                / (2.0 * a)
+            (-yield_stress + (yield_stress * yield_stress + 4.0 * a * energy).sqrt()) / (2.0 * a)
         };
         p
     }
@@ -783,7 +784,11 @@ mod tests {
             calibration.width_exponent.value
         );
         assert!(calibration.width_scale.value > 0.0);
-        assert!(calibration.kick_gain.value < 0.0, "kick gain {}", calibration.kick_gain.value);
+        assert!(
+            calibration.kick_gain.value < 0.0,
+            "kick gain {}",
+            calibration.kick_gain.value
+        );
         assert!(
             calibration.held_out_rmse < calibration.baseline_rmse,
             "held-out {} vs prior {}",
@@ -810,9 +815,16 @@ mod tests {
 
     #[test]
     fn a_fit_never_writes_observed() {
-        let calibration =
-            calibrate_uniaxial(&samples_from_record(&wood(), 2.0e-2, 16, 0.0), MaterialPrior::default())
-                .unwrap();
-        assert!(calibration.parameters.iter().all(|p| p.origin == Origin::Inferred));
+        let calibration = calibrate_uniaxial(
+            &samples_from_record(&wood(), 2.0e-2, 16, 0.0),
+            MaterialPrior::default(),
+        )
+        .unwrap();
+        assert!(
+            calibration
+                .parameters
+                .iter()
+                .all(|p| p.origin == Origin::Inferred)
+        );
     }
 }

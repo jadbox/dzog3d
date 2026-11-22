@@ -63,11 +63,7 @@ impl SectionSet {
         self.lights.push((self.activity, light));
     }
 
-    pub(crate) fn relations(
-        &mut self,
-        portals: Vec<Portal>,
-        sectors: Vec<([f32; 3], [f32; 3])>,
-    ) {
+    pub(crate) fn relations(&mut self, portals: Vec<Portal>, sectors: Vec<([f32; 3], [f32; 3])>) {
         self.portals = portals;
         self.sectors = sectors;
     }
@@ -186,4 +182,3 @@ pub(crate) fn mirror_scene(scene: &mut RoomScene) {
         sky.sun_direction[0] = -sky.sun_direction[0];
     }
 }
-

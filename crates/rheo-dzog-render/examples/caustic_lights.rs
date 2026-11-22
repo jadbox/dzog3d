@@ -6,9 +6,7 @@
 
 use rheo_dzog_render::level::LevelAdapter;
 use rheo_dzog_render::q2::{LevelMaterial, LevelTriangle, Q2Level};
-use rheo_dzog_render::room::{
-    RoomCamera, RoomLight, RoomOptions, RoomRenderer, RoomScene,
-};
+use rheo_dzog_render::room::{RoomCamera, RoomLight, RoomOptions, RoomRenderer, RoomScene};
 
 const WIDTH: u32 = 640;
 const HEIGHT: u32 = 360;
@@ -63,7 +61,12 @@ fn level() -> Q2Level {
     let mut triangles = Vec::new();
     // Water at y = 0, floor at y = -3 beneath it.
     triangles.extend(quad(
-        [[-8.0, 0.0, -8.0], [8.0, 0.0, -8.0], [8.0, 0.0, 8.0], [-8.0, 0.0, 8.0]],
+        [
+            [-8.0, 0.0, -8.0],
+            [8.0, 0.0, -8.0],
+            [8.0, 0.0, 8.0],
+            [-8.0, 0.0, 8.0],
+        ],
         0,
     ));
     triangles.extend(quad(
@@ -138,7 +141,11 @@ fn main() -> Result<(), String> {
     let camera = [0.0f32, 5.0, 0.0];
     let pitch = -1.2f32;
     let yaw = 0.0f32;
-    let forward = [yaw.sin() * pitch.cos(), pitch.sin(), yaw.cos() * pitch.cos()];
+    let forward = [
+        yaw.sin() * pitch.cos(),
+        pitch.sin(),
+        yaw.cos() * pitch.cos(),
+    ];
     let mut adapter = LevelAdapter::new_with_lod_window(
         level,
         None,

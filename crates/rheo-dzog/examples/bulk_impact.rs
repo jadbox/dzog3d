@@ -10,15 +10,22 @@
 use std::time::Instant;
 
 use rheo_dzog::bulk::{BulkBody, BulkGrid, failed_clusters, step};
-use rheo_dzog::projection::FieldSupport;
 use rheo_dzog::material::{MaterialDamage, MaterialSection};
+use rheo_dzog::projection::FieldSupport;
 
 const CELL: f32 = 0.02;
 const DIMS: [usize; 3] = [48, 32, 32];
 const DT: f32 = 2.0e-5;
 const STEPS: usize = 1000;
 
-fn record(bulk: f32, shear: f32, yield_strain: f32, hardening: f32, energy: f32, density: f32) -> MaterialSection {
+fn record(
+    bulk: f32,
+    shear: f32,
+    yield_strain: f32,
+    hardening: f32,
+    energy: f32,
+    density: f32,
+) -> MaterialSection {
     MaterialSection {
         stiffness: bulk,
         density,
@@ -40,7 +47,8 @@ fn support() -> FieldSupport {
         for y in 0..DIMS[1] {
             for x in 0..DIMS[0] {
                 let floor = y < 2;
-                let wall = x == 0 || x + 1 == DIMS[0] || z == 0 || z + 1 == DIMS[2] || y + 1 == DIMS[1];
+                let wall =
+                    x == 0 || x + 1 == DIMS[0] || z == 0 || z + 1 == DIMS[2] || y + 1 == DIMS[1];
                 if floor || wall {
                     support.set_blocked([x, y, z], true);
                 }
@@ -113,7 +121,12 @@ fn wood_impact(speed: f32) -> WoodImpact {
         .map(|particle| particle.position)
         .collect();
     let mut rod = BulkBody::new(arrow);
-    rod.add_block([0.18, 0.24, 0.30], [0.38, 0.26, 0.32], CELL * 0.5, [speed, 0.0, 0.0]);
+    rod.add_block(
+        [0.18, 0.24, 0.30],
+        [0.38, 0.26, 0.32],
+        CELL * 0.5,
+        [speed, 0.0, 0.0],
+    );
     let mut bodies = [block, rod];
     let support = support();
     let mut grid = BulkGrid::new([0.0; 3], CELL, DIMS);
@@ -126,12 +139,10 @@ fn wood_impact(speed: f32) -> WoodImpact {
         .particles
         .iter()
         .filter(|particle| {
-            front_before
-                .iter()
-                .any(|initial| {
-                    (initial[1] - particle.position[1]).abs() < CELL * 0.5
-                        && (initial[2] - particle.position[2]).abs() < CELL * 0.5
-                })
+            front_before.iter().any(|initial| {
+                (initial[1] - particle.position[1]).abs() < CELL * 0.5
+                    && (initial[2] - particle.position[2]).abs() < CELL * 0.5
+            })
         })
         .map(|particle| particle.position[0])
         .collect();
@@ -152,10 +163,19 @@ fn main() -> Result<(), String> {
     let mut highest_failed = 0.0f32;
     for speed in [20.0f32, 40.0, 60.0] {
         let impact = brick_impact(speed)?;
-        let energy = 0.5 * 4000.0 * (4.0 / 3.0) * std::f32::consts::PI * 0.06f32.powi(3) * speed * speed;
+        let energy =
+            0.5 * 4000.0 * (4.0 / 3.0) * std::f32::consts::PI * 0.06f32.powi(3) * speed * speed;
         println!(
             "brick ball {speed:.0} m/s: penetration {:.4} m plastic_mass {:.3} kg failed_mass {:.3} kg fragments {} residual_ke_ratio {:.3} E {:.1} J active_cells {} memory {:.1} MB step {:.2} ms",
-            impact.penetration, impact.plastic_mass, impact.failed_mass, impact.fragments, impact.energy_ratio, energy, impact.active_cells, impact.memory_bytes as f64 / 1.0e6, impact.step_ms
+            impact.penetration,
+            impact.plastic_mass,
+            impact.failed_mass,
+            impact.fragments,
+            impact.energy_ratio,
+            energy,
+            impact.active_cells,
+            impact.memory_bytes as f64 / 1.0e6,
+            impact.step_ms
         );
         if impact.penetration + 1.0e-3 < previous {
             return Err(format!("penetration fell with energy at {speed} m/s"));
@@ -177,6 +197,8 @@ fn main() -> Result<(), String> {
     if wood.failed_mass > 0.0 {
         return Err("wood fractured instead of denting".into());
     }
-    println!("bulk_impact: one MLS-MPM solver, penetration grows with energy, wood dents without fracture");
+    println!(
+        "bulk_impact: one MLS-MPM solver, penetration grows with energy, wood dents without fracture"
+    );
     Ok(())
 }

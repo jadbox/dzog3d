@@ -4,20 +4,11 @@
 //! or wgpu code yet; the GPU pipeline and `DzogRenderer` arrive in P1. The CPU
 //! reference kernel is a fixture, not a runtime pipeline.
 
+pub mod appearance;
 pub mod audio;
-pub mod flow;
 pub mod breadth;
 pub mod breakout;
 pub mod brick;
-pub mod bulk;
-pub mod calibrate;
-pub mod appearance;
-pub mod burn;
-pub mod damage;
-pub mod heat;
-pub mod holon;
-pub mod residual;
-pub mod transition;
 pub mod brick3;
 #[cfg(feature = "gpu")]
 pub mod brick3_gpu;
@@ -25,19 +16,26 @@ pub mod brick3_gpu;
 pub mod brick3_halo;
 #[cfg(feature = "gpu")]
 pub mod brick_gpu;
+pub mod bulk;
+pub mod burn;
+pub mod calibrate;
 pub mod continuum;
 pub mod corpus;
 pub mod coupling;
+pub mod damage;
 pub mod destruction;
 pub mod equations;
-pub mod form;
 pub mod event;
 pub mod field;
 pub mod fit;
+pub mod flow;
+pub mod form;
 pub mod gi;
 pub mod gpe;
 #[cfg(feature = "gpu")]
 pub mod gpe_gpu;
+pub mod heat;
+pub mod holon;
 pub mod material;
 pub mod multi_view;
 pub mod optics;
@@ -47,6 +45,7 @@ pub mod projection;
 pub mod provenance;
 pub mod radiance;
 pub mod ref_kernel;
+pub mod residual;
 pub mod rom;
 pub mod rrt_fit;
 pub mod shell;
@@ -55,6 +54,7 @@ mod slot_compact;
 pub mod snapshot;
 pub mod teacher;
 pub mod topology;
+pub mod transition;
 pub mod volumetric;
 
 pub use audio::{
@@ -62,7 +62,6 @@ pub use audio::{
 };
 pub use breadth::{BlastOutcome, BreadthReport, TorchDoorOutcome, synthetic_breadth_smoke};
 pub use brick::{BrickField, BrickKey, BrickState, BrickTable};
-pub use bulk::{BulkBody, BulkGrid, BulkParticle, failed_clusters, step as bulk_step};
 #[cfg(feature = "gpu")]
 pub use brick_gpu::{
     BrickCompactGpu, BrickDecayGpu, BrickEvictGpu, BrickFieldGpu, BrickFieldHaloGpu, BrickGpu,
@@ -72,6 +71,8 @@ pub use brick3::{Brick3Field, Brick3Key, Brick3MovingSet, Brick3State, Brick3Tab
 pub use brick3_gpu::{Brick3CompactGpu, Brick3FieldGpu};
 #[cfg(feature = "gpu")]
 pub use brick3_halo::Brick3FieldHaloGpu;
+pub use bulk::{BulkBody, BulkGrid, BulkParticle, failed_clusters, step as bulk_step};
+pub use calibrate::{Calibration, CalibrationSample, MaterialPrior, calibrate_uniaxial};
 pub use continuum::{
     ComplexField, ContinuumSection, MaterialRecord, Potential, PotentialKind, Representation,
     SCHEMA as CONTINUUM_SCHEMA,
@@ -81,7 +82,6 @@ pub use corpus::{
     aggregate_corpus,
 };
 pub use coupling::{ContinuumCoupling, CouplingRole};
-pub use calibrate::{Calibration, CalibrationSample, MaterialPrior, calibrate_uniaxial};
 pub use damage::{UniaxialState, uniaxial};
 pub use destruction::{
     AcousticsGiEvent, DestructionOutcome, DestructionState, DestructionTier,
@@ -90,8 +90,6 @@ pub use destruction::{
 pub use equations::{Material, doppler_shift};
 pub use event::{EventGroupoid, Process, SCHEMA as EVENT_SCHEMA, Transition, TransitionRelation};
 pub use field::{Field, FieldConfig};
-/// The one frame type every projection, section, and renderer share.
-pub use rheo_algebra::FieldFrame;
 pub use fit::{
     FitCache, FitCost, FitResult, GpeFit, GpePhaseSample, GpePrior, SyntheticEvent, fit_damping,
     fit_gpe_nonlinearity, fit_impedance_ratio, fit_synthetic, fit_wave_speed, fit_yield,
@@ -116,6 +114,8 @@ pub use projection::{
 };
 pub use provenance::{Authority, Origin, Role, authority_for};
 pub use radiance::{CliffordRadiance, RadianceError};
+/// The one frame type every projection, section, and renderer share.
+pub use rheo_algebra::FieldFrame;
 pub use rom::{
     AssemblyCertificate, BalancedCertificate, BalancedMode, BalancedPack, BalancedRom,
     BalancedTraining, BundleBudget, BundleLoad, CoefficientDomain, FrequencyOutcome, PodRom,

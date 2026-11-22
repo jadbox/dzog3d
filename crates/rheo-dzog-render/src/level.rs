@@ -13,12 +13,12 @@ use crate::caustic::RefractiveChart;
 use crate::field_scene::{FieldScene, PreparedFrame};
 use crate::pages::PageLod;
 use crate::q2::{LevelMaterial, LevelTriangle, Q2Level};
+use crate::room::RoomScene;
 use crate::room::{
     GiBrickStats, MAX_OBSERVED_LIGHTMAPS, MAX_OBSERVED_NODES, MAX_OBSERVED_TRIS,
     OBSERVED_TEXTURE_SIZE, ObservedGeometry, ObservedNode, ObservedTexture, ObservedTriangle,
     build_gi_brick_table,
 };
-use crate::room::RoomScene;
 use rheo_dzog::projection::FieldSupport;
 
 pub const LIGHTMAP_PAGE: usize = 128;
@@ -650,7 +650,10 @@ impl FieldComplex {
         // bounded while the geometry gets finer.
         let mut added_sections: Vec<crate::material::MaterialSection> = Vec::new();
         let mut add_material = |section: &crate::material::MaterialSection| {
-            if let Some(index) = added_sections.iter().position(|existing| existing == section) {
+            if let Some(index) = added_sections
+                .iter()
+                .position(|existing| existing == section)
+            {
                 return index as u32;
             }
             let index = materials.len() as u32;
@@ -2035,7 +2038,10 @@ mod tests {
         assert_eq!(packed.density, section.optical_density);
         assert_eq!(packed.absorption, section.absorption);
         assert_eq!(packed.roughness, section.roughness);
-        assert_ne!(packed.density, section.density, "mass is not optical density");
+        assert_ne!(
+            packed.density, section.density,
+            "mass is not optical density"
+        );
     }
 
     #[test]
@@ -2291,7 +2297,14 @@ mod tests {
     fn validation_names_the_first_broken_relation() {
         // A panel outside the room is named before upload.
         let mut scene = gi_scene([0.0; 3]);
-        scene.panels.push(crate::room::Panel::new([-200.0, 0.0, -1.0], [-190.0, 4.0, 1.0], crate::room::PanelKind::Plain, [0.5; 3], [0.5; 3], 0.0));
+        scene.panels.push(crate::room::Panel::new(
+            [-200.0, 0.0, -1.0],
+            [-190.0, 4.0, 1.0],
+            crate::room::PanelKind::Plain,
+            [0.5; 3],
+            [0.5; 3],
+            0.0,
+        ));
         let error = scene.validate().expect_err("outside panel");
         assert!(error.contains("outside the room"), "{error}");
 
@@ -2308,7 +2321,14 @@ mod tests {
 
         // An observed triangle with no support relation is named.
         let mut scene = gi_scene([0.0; 3]);
-        scene.panels.push(crate::room::Panel::new([-2.0, 1.0, 0.0], [2.0, 3.0, 0.0], crate::room::PanelKind::Plain, [0.5; 3], [0.5; 3], 0.0));
+        scene.panels.push(crate::room::Panel::new(
+            [-2.0, 1.0, 0.0],
+            [2.0, 3.0, 0.0],
+            crate::room::PanelKind::Plain,
+            [0.5; 3],
+            [0.5; 3],
+            0.0,
+        ));
         let mut complex =
             FieldComplex::from_scene_sections(&scene, 8.0, 8, [16, 16, 16]).expect("projection");
         complex.support.fill(0);
@@ -2539,7 +2559,14 @@ mod tests {
             room_min: [0.0, 0.0, 0.0],
             room_max: [8.0, 6.0, 12.0],
             lights: Vec::new(),
-            panels: vec![crate::room::Panel::new([1.0, 1.0, 3.0], [3.0, 3.0, 3.05], crate::room::PanelKind::Plain, [0.4, 0.6, 0.8], [0.4, 0.6, 0.8], 0.0)],
+            panels: vec![crate::room::Panel::new(
+                [1.0, 1.0, 3.0],
+                [3.0, 3.0, 3.05],
+                crate::room::PanelKind::Plain,
+                [0.4, 0.6, 0.8],
+                [0.4, 0.6, 0.8],
+                0.0,
+            )],
             optics: None,
             scatter: None,
             local_scatter: None,
@@ -2555,7 +2582,13 @@ mod tests {
                 },
                 surface: None,
             }],
-            capsules: vec![crate::room::Capsule::new([2.0, 1.0, 8.0], [6.0, 1.0, 8.0], 0.2, [0.2, 0.7, 1.0], 0.0)],
+            capsules: vec![crate::room::Capsule::new(
+                [2.0, 1.0, 8.0],
+                [6.0, 1.0, 8.0],
+                0.2,
+                [0.2, 0.7, 1.0],
+                0.0,
+            )],
             side_room: None,
             portal: None,
             sectors: Vec::new(),

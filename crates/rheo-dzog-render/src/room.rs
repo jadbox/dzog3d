@@ -12,14 +12,14 @@
 //! The shader is a single combined pass for simplicity; the two layers remain
 //! separable in the API.
 
-use crate::residency::{Residency, Resident, ResidentKind};
 use crate::field_scene::{
     DynamicProvenance, PreparedFrame, SECTION_NORMAL_DERIVATIVE, SECTION_NORMAL_GRADIENT,
     SECTION_NORMAL_WELDED, SECTION_PRIMITIVE_CAPSULE, SECTION_PRIMITIVE_SPHERE, SectionActivity,
     SectionKind, SectionProvenance, SectionStability, SectionTable, SectionTemplate,
 };
-use crate::pages::PageLod;
 use crate::holon_upload::HolonTable;
+use crate::pages::PageLod;
+use crate::residency::{Residency, Resident, ResidentKind};
 use rheo_dzog::optics::OpticalField;
 pub use rheo_dzog::optics::SurfaceDetail;
 use rheo_dzog::volumetric::ParticipatingMedium;
@@ -471,15 +471,9 @@ fn build_gi_albedo(
                 let y = (index / dims[0]) % dims[1];
                 let z = index / (dims[0] * dims[1]);
                 let center = [
-                    room_min[0]
-                        + (x as f32 + 0.5) / dims[0] as f32
-                            * (room_max[0] - room_min[0]),
-                    room_min[1]
-                        + (y as f32 + 0.5) / dims[1] as f32
-                            * (room_max[1] - room_min[1]),
-                    room_min[2]
-                        + (z as f32 + 0.5) / dims[2] as f32
-                            * (room_max[2] - room_min[2]),
+                    room_min[0] + (x as f32 + 0.5) / dims[0] as f32 * (room_max[0] - room_min[0]),
+                    room_min[1] + (y as f32 + 0.5) / dims[1] as f32 * (room_max[1] - room_min[1]),
+                    room_min[2] + (z as f32 + 0.5) / dims[2] as f32 * (room_max[2] - room_min[2]),
                 ];
                 (center[0] - p0[0]) * normal[0]
                     + (center[1] - p0[1]) * normal[1]
@@ -528,8 +522,15 @@ fn build_gi_albedo(
                             targets.push((index, is_back));
                         }
                         if back.is_some()
-                            && let Some(index) =
-                                free_gi_cell(p, normal, Some(-1.0), support, room_min, room_max, dims)
+                            && let Some(index) = free_gi_cell(
+                                p,
+                                normal,
+                                Some(-1.0),
+                                support,
+                                room_min,
+                                room_max,
+                                dims,
+                            )
                         {
                             targets.push((index, true));
                         }
@@ -541,8 +542,11 @@ fn build_gi_albedo(
             let weight = area / targets.len().max(1) as f32;
             for (index, is_back) in targets {
                 let color = if is_back {
-                    back.map(|material| material.back_albedo)
-                        .unwrap_or([triangle.albedo[0], triangle.albedo[1], triangle.albedo[2]])
+                    back.map(|material| material.back_albedo).unwrap_or([
+                        triangle.albedo[0],
+                        triangle.albedo[1],
+                        triangle.albedo[2],
+                    ])
                 } else {
                     [triangle.albedo[0], triangle.albedo[1], triangle.albedo[2]]
                 };
@@ -719,7 +723,8 @@ pub fn splat_gi_capsules(
                     let index = ((z * dims[1] + y) * dims[0] + x) * 4;
                     for axis_index in 0..3 {
                         bytes[index + axis_index] =
-                            (capsule.material.albedo[axis_index].clamp(0.0, 1.0) * 255.0).round() as u8;
+                            (capsule.material.albedo[axis_index].clamp(0.0, 1.0) * 255.0).round()
+                                as u8;
                     }
                     bytes[index + 3] = 255;
                 }
@@ -1161,8 +1166,7 @@ pub fn mark_panel_distinctions(
         let thin = (0..3)
             .min_by(|a, b| size[*a].total_cmp(&size[*b]))
             .unwrap_or(2);
-        let flat = size[thin]
-            <= 0.25 * size.iter().copied().fold(0.0, f32::max).max(1.0e-4);
+        let flat = size[thin] <= 0.25 * size.iter().copied().fold(0.0, f32::max).max(1.0e-4);
         let plane = (panel.min[thin] + panel.max[thin]) * 0.5;
         if flat
             && sectors.iter().any(|(min, max)| {
@@ -1182,25 +1186,19 @@ pub fn mark_panel_distinctions(
                 for x in 0..dims[0] {
                     let p = [
                         room_min[0]
-                            + (x as f32 + 0.5) / dims[0] as f32
-                                * (room_max[0] - room_min[0]),
+                            + (x as f32 + 0.5) / dims[0] as f32 * (room_max[0] - room_min[0]),
                         room_min[1]
-                            + (y as f32 + 0.5) / dims[1] as f32
-                                * (room_max[1] - room_min[1]),
+                            + (y as f32 + 0.5) / dims[1] as f32 * (room_max[1] - room_min[1]),
                         room_min[2]
-                            + (z as f32 + 0.5) / dims[2] as f32
-                                * (room_max[2] - room_min[2]),
+                            + (z as f32 + 0.5) / dims[2] as f32 * (room_max[2] - room_min[2]),
                     ];
                     let tangent = (0..3).all(|axis| {
-                        axis == thin
-                            || (p[axis] >= panel.min[axis] && p[axis] <= panel.max[axis])
+                        axis == thin || (p[axis] >= panel.min[axis] && p[axis] <= panel.max[axis])
                     });
                     let inside = if flat {
                         [x, y, z][thin] as isize == plane_cell && tangent
                     } else {
-                        (0..3).all(|axis| {
-                            p[axis] >= panel.min[axis] && p[axis] <= panel.max[axis]
-                        })
+                        (0..3).all(|axis| p[axis] >= panel.min[axis] && p[axis] <= panel.max[axis])
                     };
                     if inside {
                         let index = (z * dims[1] + y) * dims[0] + x;
@@ -2168,11 +2166,7 @@ fn shader_source_with(source: &str, entries: &[&str]) -> String {
         }
     }
     if !lines.is_empty() {
-        blocks.push(Block {
-            kind,
-            name,
-            lines,
-        });
+        blocks.push(Block { kind, name, lines });
     }
     let mut out = String::new();
     for block in blocks.iter().filter(|block| block.kind == DECL) {
@@ -2250,7 +2244,6 @@ fn diagnostic_shader_source(source: &str) -> String {
         ],
     )
 }
-
 
 /// Time one pipeline creation when `DZOG_PIPELINE_TIME` is set. The label is
 /// the stratum, so a cold run names the expensive part instead of a total.
@@ -2789,9 +2782,7 @@ impl MaterialPool {
                             ));
                         }
                     }
-                    let victim = residency
-                        .lowest()
-                        .map(|resident| resident.key as usize);
+                    let victim = residency.lowest().map(|resident| resident.key as usize);
                     if victim.is_some() {
                         self.evicted = self.evicted.wrapping_add(1);
                     }
@@ -3449,10 +3440,7 @@ fn build_dynamic_node(
 /// The slot identity of one dynamic piece. A minted body key is the identity:
 /// the array ordinal only disambiguates pieces that share a key *and* did not
 /// mint one, so a reordering can never move a body's slot.
-fn dynamic_piece_identity(
-    piece: &crate::field_scene::DynamicPiece,
-    occurrence: u32,
-) -> (u64, u32) {
+fn dynamic_piece_identity(piece: &crate::field_scene::DynamicPiece, occurrence: u32) -> (u64, u32) {
     if piece.body != 0 {
         (piece.body, 0)
     } else {
@@ -3585,7 +3573,10 @@ mod dynamic_cap_tests {
         tearing.triangles.truncate(0);
         tearing.generation = 2;
         let after = dynamic_piece_identity(&intact, 1);
-        assert_eq!(before, after, "the intact body's slot identity is unchanged");
+        assert_eq!(
+            before, after,
+            "the intact body's slot identity is unchanged"
+        );
         assert_ne!(
             dynamic_piece_identity(&tearing, 0),
             before,
@@ -4447,12 +4438,7 @@ pub struct RoomRenderer {
 /// Still-frame 2x lattice: the four subpixel positions of a 2x supersample.
 /// A finite Halton set is not exactly centred; the lattice is, and it is the
 /// same four samples the 2x reference averages.
-const STILL_LATTICE: [[f32; 2]; 4] = [
-    [-0.25, -0.25],
-    [0.25, -0.25],
-    [-0.25, 0.25],
-    [0.25, 0.25],
-];
+const STILL_LATTICE: [[f32; 2]; 4] = [[-0.25, -0.25], [0.25, -0.25], [-0.25, 0.25], [0.25, 0.25]];
 
 fn taa_camera_key(scene: &RoomScene, width: u32, height: u32) -> u64 {
     let mut hash = 1469598103934665603u64;
@@ -5167,14 +5153,17 @@ impl RoomRenderer {
             label: Some("dzog room observed visibility"),
             source: wgpu::ShaderSource::Wgsl(include_str!("room_observed.wgsl").into()),
         });
-        let shadow_pipeline = timed_compute(&device, &wgpu::ComputePipelineDescriptor {
-            label: Some("dzog room shadow field pipeline"),
-            layout: Some(&shadow_pipeline_layout),
-            module: &shadow_module,
-            entry_point: Some("shadow_field"),
-            compilation_options: Default::default(),
-            cache: None,
-        });
+        let shadow_pipeline = timed_compute(
+            &device,
+            &wgpu::ComputePipelineDescriptor {
+                label: Some("dzog room shadow field pipeline"),
+                layout: Some(&shadow_pipeline_layout),
+                module: &shadow_module,
+                entry_point: Some("shadow_field"),
+                compilation_options: Default::default(),
+                cache: None,
+            },
+        );
         let field_gi_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("dzog room field gi layout"),
             entries: &[
@@ -5531,185 +5520,198 @@ impl RoomRenderer {
             immediate_size: 0,
         });
         let pipeline = if diagnostic_pipelines {
-            Some(timed_render(&device, &wgpu::RenderPipelineDescriptor {
-            label: Some("dzog room pipeline"),
-            layout: Some(&room_pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: diagnostic_module.as_ref().unwrap(),
-                entry_point: Some("vs"),
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: diagnostic_module.as_ref().unwrap(),
-                entry_point: Some("fs"),
-                compilation_options: Default::default(),
-                targets: &[
-                    Some(wgpu::ColorTargetState {
-                        format: wgpu::TextureFormat::Rgba16Float,
-                        blend: None,
-                        write_mask: wgpu::ColorWrites::ALL,
+            Some(timed_render(
+                &device,
+                &wgpu::RenderPipelineDescriptor {
+                    label: Some("dzog room pipeline"),
+                    layout: Some(&room_pipeline_layout),
+                    vertex: wgpu::VertexState {
+                        module: diagnostic_module.as_ref().unwrap(),
+                        entry_point: Some("vs"),
+                        compilation_options: Default::default(),
+                        buffers: &[],
+                    },
+                    primitive: wgpu::PrimitiveState::default(),
+                    depth_stencil: None,
+                    multisample: wgpu::MultisampleState::default(),
+                    fragment: Some(wgpu::FragmentState {
+                        module: diagnostic_module.as_ref().unwrap(),
+                        entry_point: Some("fs"),
+                        compilation_options: Default::default(),
+                        targets: &[
+                            Some(wgpu::ColorTargetState {
+                                format: wgpu::TextureFormat::Rgba16Float,
+                                blend: None,
+                                write_mask: wgpu::ColorWrites::ALL,
+                            }),
+                            Some(wgpu::ColorTargetState {
+                                format: wgpu::TextureFormat::Rgba8Uint,
+                                blend: None,
+                                write_mask: wgpu::ColorWrites::ALL,
+                            }),
+                        ],
                     }),
-                    Some(wgpu::ColorTargetState {
-                        format: wgpu::TextureFormat::Rgba8Uint,
-                        blend: None,
-                        write_mask: wgpu::ColorWrites::ALL,
-                    }),
-                ],
-            }),
-            multiview_mask: None,
-            cache: None,
-        }))
+                    multiview_mask: None,
+                    cache: None,
+                },
+            ))
         } else {
             None
         };
 
         let base_pipeline = if diagnostic_pipelines {
-            Some(timed_render(&device, &wgpu::RenderPipelineDescriptor {
-            label: Some("dzog room base pipeline"),
-            layout: Some(&room_pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: diagnostic_module.as_ref().unwrap(),
-                entry_point: Some("vs"),
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: diagnostic_module.as_ref().unwrap(),
-                entry_point: Some("fs_base"),
-                compilation_options: Default::default(),
-                targets: &[
-                    Some(wgpu::ColorTargetState {
-                        format: wgpu::TextureFormat::Rgba16Float,
-                        blend: None,
-                        write_mask: wgpu::ColorWrites::ALL,
+            Some(timed_render(
+                &device,
+                &wgpu::RenderPipelineDescriptor {
+                    label: Some("dzog room base pipeline"),
+                    layout: Some(&room_pipeline_layout),
+                    vertex: wgpu::VertexState {
+                        module: diagnostic_module.as_ref().unwrap(),
+                        entry_point: Some("vs"),
+                        compilation_options: Default::default(),
+                        buffers: &[],
+                    },
+                    primitive: wgpu::PrimitiveState::default(),
+                    depth_stencil: None,
+                    multisample: wgpu::MultisampleState::default(),
+                    fragment: Some(wgpu::FragmentState {
+                        module: diagnostic_module.as_ref().unwrap(),
+                        entry_point: Some("fs_base"),
+                        compilation_options: Default::default(),
+                        targets: &[
+                            Some(wgpu::ColorTargetState {
+                                format: wgpu::TextureFormat::Rgba16Float,
+                                blend: None,
+                                write_mask: wgpu::ColorWrites::ALL,
+                            }),
+                            Some(wgpu::ColorTargetState {
+                                format: wgpu::TextureFormat::Rgba8Uint,
+                                blend: None,
+                                write_mask: wgpu::ColorWrites::ALL,
+                            }),
+                        ],
                     }),
-                    Some(wgpu::ColorTargetState {
-                        format: wgpu::TextureFormat::Rgba8Uint,
-                        blend: None,
-                        write_mask: wgpu::ColorWrites::ALL,
-                    }),
-                ],
-            }),
-            multiview_mask: None,
-            cache: None,
-        }))
+                    multiview_mask: None,
+                    cache: None,
+                },
+            ))
         } else {
             None
         };
 
         let trace_pipeline = if diagnostic_pipelines {
-            Some(timed_render(&device, &wgpu::RenderPipelineDescriptor {
-            label: Some("dzog room trace pipeline"),
-            layout: Some(&room_pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: diagnostic_module.as_ref().unwrap(),
-                entry_point: Some("vs"),
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: diagnostic_module.as_ref().unwrap(),
-                entry_point: Some("fs_trace"),
-                compilation_options: Default::default(),
-                targets: &[
-                    Some(wgpu::ColorTargetState {
-                        format: wgpu::TextureFormat::Rgba16Float,
-                        blend: None,
-                        write_mask: wgpu::ColorWrites::ALL,
+            Some(timed_render(
+                &device,
+                &wgpu::RenderPipelineDescriptor {
+                    label: Some("dzog room trace pipeline"),
+                    layout: Some(&room_pipeline_layout),
+                    vertex: wgpu::VertexState {
+                        module: diagnostic_module.as_ref().unwrap(),
+                        entry_point: Some("vs"),
+                        compilation_options: Default::default(),
+                        buffers: &[],
+                    },
+                    primitive: wgpu::PrimitiveState::default(),
+                    depth_stencil: None,
+                    multisample: wgpu::MultisampleState::default(),
+                    fragment: Some(wgpu::FragmentState {
+                        module: diagnostic_module.as_ref().unwrap(),
+                        entry_point: Some("fs_trace"),
+                        compilation_options: Default::default(),
+                        targets: &[
+                            Some(wgpu::ColorTargetState {
+                                format: wgpu::TextureFormat::Rgba16Float,
+                                blend: None,
+                                write_mask: wgpu::ColorWrites::ALL,
+                            }),
+                            Some(wgpu::ColorTargetState {
+                                format: wgpu::TextureFormat::Rgba8Uint,
+                                blend: None,
+                                write_mask: wgpu::ColorWrites::ALL,
+                            }),
+                        ],
                     }),
-                    Some(wgpu::ColorTargetState {
-                        format: wgpu::TextureFormat::Rgba8Uint,
-                        blend: None,
-                        write_mask: wgpu::ColorWrites::ALL,
-                    }),
-                ],
-            }),
-            multiview_mask: None,
-            cache: None,
-        }))
+                    multiview_mask: None,
+                    cache: None,
+                },
+            ))
         } else {
             None
         };
 
         let raster_pipeline = if diagnostic_pipelines {
-            Some(timed_render(&device, &wgpu::RenderPipelineDescriptor {
-            label: Some("dzog room raster probe pipeline"),
-            layout: Some(&room_pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: diagnostic_module.as_ref().unwrap(),
-                entry_point: Some("vs_observed"),
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: wgpu::TextureFormat::Depth32Float,
-                depth_write_enabled: Some(true),
-                depth_compare: Some(wgpu::CompareFunction::Less),
-                stencil: wgpu::StencilState::default(),
-                bias: wgpu::DepthBiasState::default(),
-            }),
-            multisample: wgpu::MultisampleState::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: diagnostic_module.as_ref().unwrap(),
-                entry_point: Some("fs_probe"),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: wgpu::TextureFormat::Rgba8UnormSrgb,
-                    blend: None,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            multiview_mask: None,
-            cache: None,
-        }))
+            Some(timed_render(
+                &device,
+                &wgpu::RenderPipelineDescriptor {
+                    label: Some("dzog room raster probe pipeline"),
+                    layout: Some(&room_pipeline_layout),
+                    vertex: wgpu::VertexState {
+                        module: diagnostic_module.as_ref().unwrap(),
+                        entry_point: Some("vs_observed"),
+                        compilation_options: Default::default(),
+                        buffers: &[],
+                    },
+                    primitive: wgpu::PrimitiveState::default(),
+                    depth_stencil: Some(wgpu::DepthStencilState {
+                        format: wgpu::TextureFormat::Depth32Float,
+                        depth_write_enabled: Some(true),
+                        depth_compare: Some(wgpu::CompareFunction::Less),
+                        stencil: wgpu::StencilState::default(),
+                        bias: wgpu::DepthBiasState::default(),
+                    }),
+                    multisample: wgpu::MultisampleState::default(),
+                    fragment: Some(wgpu::FragmentState {
+                        module: diagnostic_module.as_ref().unwrap(),
+                        entry_point: Some("fs_probe"),
+                        compilation_options: Default::default(),
+                        targets: &[Some(wgpu::ColorTargetState {
+                            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                            blend: None,
+                            write_mask: wgpu::ColorWrites::ALL,
+                        })],
+                    }),
+                    multiview_mask: None,
+                    cache: None,
+                },
+            ))
         } else {
             None
         };
 
-        let gbuffer_pipeline = timed_render(&device, &wgpu::RenderPipelineDescriptor {
-            label: Some("dzog room gbuffer pipeline"),
-            layout: Some(&room_pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &observed_module,
-                entry_point: Some("vs_observed_gbuffer"),
-                compilation_options: Default::default(),
-                buffers: &[],
+        let gbuffer_pipeline = timed_render(
+            &device,
+            &wgpu::RenderPipelineDescriptor {
+                label: Some("dzog room gbuffer pipeline"),
+                layout: Some(&room_pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &observed_module,
+                    entry_point: Some("vs_observed_gbuffer"),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: wgpu::TextureFormat::Depth32Float,
+                    depth_write_enabled: Some(true),
+                    depth_compare: Some(wgpu::CompareFunction::Less),
+                    stencil: wgpu::StencilState::default(),
+                    bias: wgpu::DepthBiasState::default(),
+                }),
+                multisample: wgpu::MultisampleState::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &observed_module,
+                    entry_point: Some("fs_gbuffer"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: wgpu::TextureFormat::R32Uint,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
             },
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: wgpu::TextureFormat::Depth32Float,
-                depth_write_enabled: Some(true),
-                depth_compare: Some(wgpu::CompareFunction::Less),
-                stencil: wgpu::StencilState::default(),
-                bias: wgpu::DepthBiasState::default(),
-            }),
-            multisample: wgpu::MultisampleState::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &observed_module,
-                entry_point: Some("fs_gbuffer"),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: wgpu::TextureFormat::R32Uint,
-                    blend: None,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
-
-
+        );
 
         let depth_state = wgpu::DepthStencilState {
             format: wgpu::TextureFormat::Depth32Float,
@@ -5718,189 +5720,221 @@ impl RoomRenderer {
             stencil: wgpu::StencilState::default(),
             bias: wgpu::DepthBiasState::default(),
         };
-        let capsule_depth_pipeline = timed_render(&device, &wgpu::RenderPipelineDescriptor {
-            label: Some("dzog room capsule visibility pipeline"),
-            layout: Some(&room_pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &visibility_module,
-                entry_point: Some("vs_capsule_gbuffer"),
-                compilation_options: Default::default(),
-                buffers: &[],
+        let capsule_depth_pipeline = timed_render(
+            &device,
+            &wgpu::RenderPipelineDescriptor {
+                label: Some("dzog room capsule visibility pipeline"),
+                layout: Some(&room_pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &visibility_module,
+                    entry_point: Some("vs_capsule_gbuffer"),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: Some(depth_state.clone()),
+                multisample: wgpu::MultisampleState::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &visibility_module,
+                    entry_point: Some("fs_capsule_depth"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: wgpu::TextureFormat::R32Uint,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
             },
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: Some(depth_state.clone()),
-            multisample: wgpu::MultisampleState::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &visibility_module,
-                entry_point: Some("fs_capsule_depth"),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: wgpu::TextureFormat::R32Uint,
-                    blend: None,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
-        let sphere_depth_pipeline = timed_render(&device, &wgpu::RenderPipelineDescriptor {
-            label: Some("dzog room sphere visibility pipeline"),
-            layout: Some(&room_pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &visibility_module,
-                entry_point: Some("vs_sphere_gbuffer"),
-                compilation_options: Default::default(),
-                buffers: &[],
+        );
+        let sphere_depth_pipeline = timed_render(
+            &device,
+            &wgpu::RenderPipelineDescriptor {
+                label: Some("dzog room sphere visibility pipeline"),
+                layout: Some(&room_pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &visibility_module,
+                    entry_point: Some("vs_sphere_gbuffer"),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: Some(depth_state),
+                multisample: wgpu::MultisampleState::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &visibility_module,
+                    entry_point: Some("fs_sphere_depth"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: wgpu::TextureFormat::R32Uint,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
             },
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: Some(depth_state),
-            multisample: wgpu::MultisampleState::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &visibility_module,
-                entry_point: Some("fs_sphere_depth"),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: wgpu::TextureFormat::R32Uint,
-                    blend: None,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
+        );
 
         let gbuffer_debug_pipeline = if !debug_pipelines {
             None
         } else {
-            Some(timed_render(&device, &wgpu::RenderPipelineDescriptor {
-            label: Some("dzog room gbuffer debug pipeline"),
-            layout: Some(&deferred_layout),
-            vertex: wgpu::VertexState {
-                module: diagnostic_module.as_ref().unwrap(),
-                entry_point: Some("vs"),
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: diagnostic_module.as_ref().unwrap(),
-                entry_point: Some("fs_gbuffer_debug"),
-                compilation_options: Default::default(),
-                targets: &[
-                    Some(wgpu::ColorTargetState {
-                        format: wgpu::TextureFormat::Rgba16Float,
-                        blend: None,
-                        write_mask: wgpu::ColorWrites::ALL,
+            Some(timed_render(
+                &device,
+                &wgpu::RenderPipelineDescriptor {
+                    label: Some("dzog room gbuffer debug pipeline"),
+                    layout: Some(&deferred_layout),
+                    vertex: wgpu::VertexState {
+                        module: diagnostic_module.as_ref().unwrap(),
+                        entry_point: Some("vs"),
+                        compilation_options: Default::default(),
+                        buffers: &[],
+                    },
+                    primitive: wgpu::PrimitiveState::default(),
+                    depth_stencil: None,
+                    multisample: wgpu::MultisampleState::default(),
+                    fragment: Some(wgpu::FragmentState {
+                        module: diagnostic_module.as_ref().unwrap(),
+                        entry_point: Some("fs_gbuffer_debug"),
+                        compilation_options: Default::default(),
+                        targets: &[
+                            Some(wgpu::ColorTargetState {
+                                format: wgpu::TextureFormat::Rgba16Float,
+                                blend: None,
+                                write_mask: wgpu::ColorWrites::ALL,
+                            }),
+                            Some(wgpu::ColorTargetState {
+                                format: wgpu::TextureFormat::Rgba8Uint,
+                                blend: None,
+                                write_mask: wgpu::ColorWrites::ALL,
+                            }),
+                        ],
                     }),
-                    Some(wgpu::ColorTargetState {
-                        format: wgpu::TextureFormat::Rgba8Uint,
-                        blend: None,
-                        write_mask: wgpu::ColorWrites::ALL,
-                    }),
-                ],
-            }),
-            multiview_mask: None,
-            cache: None,
-            }))
+                    multiview_mask: None,
+                    cache: None,
+                },
+            ))
         };
 
-        let deferred_pipeline = timed_render(&device, &wgpu::RenderPipelineDescriptor {
-            label: Some("dzog room deferred pipeline"),
-            layout: Some(&deferred_layout),
-            vertex: wgpu::VertexState {
-                module: &resolve_module,
-                entry_point: Some("vs"),
-                compilation_options: Default::default(),
-                buffers: &[],
+        let deferred_pipeline = timed_render(
+            &device,
+            &wgpu::RenderPipelineDescriptor {
+                label: Some("dzog room deferred pipeline"),
+                layout: Some(&deferred_layout),
+                vertex: wgpu::VertexState {
+                    module: &resolve_module,
+                    entry_point: Some("vs"),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: wgpu::TextureFormat::Depth32Float,
+                    depth_write_enabled: Some(false),
+                    depth_compare: Some(wgpu::CompareFunction::Less),
+                    stencil: wgpu::StencilState::default(),
+                    bias: wgpu::DepthBiasState::default(),
+                }),
+                multisample: wgpu::MultisampleState::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &resolve_module,
+                    entry_point: Some("fs_deferred"),
+                    compilation_options: Default::default(),
+                    targets: &[
+                        Some(wgpu::ColorTargetState {
+                            format: wgpu::TextureFormat::Rgba16Float,
+                            blend: None,
+                            write_mask: wgpu::ColorWrites::ALL,
+                        }),
+                        Some(wgpu::ColorTargetState {
+                            format: wgpu::TextureFormat::Rgba8Uint,
+                            blend: None,
+                            write_mask: wgpu::ColorWrites::ALL,
+                        }),
+                    ],
+                }),
+                multiview_mask: None,
+                cache: None,
             },
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: wgpu::TextureFormat::Depth32Float,
-                depth_write_enabled: Some(false),
-                depth_compare: Some(wgpu::CompareFunction::Less),
-                stencil: wgpu::StencilState::default(),
-                bias: wgpu::DepthBiasState::default(),
-            }),
-            multisample: wgpu::MultisampleState::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &resolve_module,
-                entry_point: Some("fs_deferred"),
-                compilation_options: Default::default(),
-                targets: &[
-                    Some(wgpu::ColorTargetState {
-                        format: wgpu::TextureFormat::Rgba16Float,
-                        blend: None,
-                        write_mask: wgpu::ColorWrites::ALL,
-                    }),
-                    Some(wgpu::ColorTargetState {
-                        format: wgpu::TextureFormat::Rgba8Uint,
-                        blend: None,
-                        write_mask: wgpu::ColorWrites::ALL,
-                    }),
-                ],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
+        );
 
-        let scatter_pipeline = timed_compute(&device, &wgpu::ComputePipelineDescriptor {
-            label: Some("dzog room scatter pipeline"),
-            layout: Some(&pipeline_layout),
-            module: &transport_module,
-            entry_point: Some("scatter_update"),
-            compilation_options: Default::default(),
-            cache: None,
-        });
-        let local_pipeline = timed_compute(&device, &wgpu::ComputePipelineDescriptor {
-            label: Some("dzog room local scatter pipeline"),
-            layout: Some(&pipeline_layout),
-            module: &transport_module,
-            entry_point: Some("scatter_update_local"),
-            compilation_options: Default::default(),
-            cache: None,
-        });
-        let field_pipeline = timed_compute(&device, &wgpu::ComputePipelineDescriptor {
-            label: Some("dzog room field scatter pipeline"),
-            layout: Some(&pipeline_layout),
-            module: &transport_module,
-            entry_point: Some("field_update"),
-            compilation_options: Default::default(),
-            cache: None,
-        });
-        let field_gi_direct_pipeline =
-            timed_compute(&device, &wgpu::ComputePipelineDescriptor {
+        let scatter_pipeline = timed_compute(
+            &device,
+            &wgpu::ComputePipelineDescriptor {
+                label: Some("dzog room scatter pipeline"),
+                layout: Some(&pipeline_layout),
+                module: &transport_module,
+                entry_point: Some("scatter_update"),
+                compilation_options: Default::default(),
+                cache: None,
+            },
+        );
+        let local_pipeline = timed_compute(
+            &device,
+            &wgpu::ComputePipelineDescriptor {
+                label: Some("dzog room local scatter pipeline"),
+                layout: Some(&pipeline_layout),
+                module: &transport_module,
+                entry_point: Some("scatter_update_local"),
+                compilation_options: Default::default(),
+                cache: None,
+            },
+        );
+        let field_pipeline = timed_compute(
+            &device,
+            &wgpu::ComputePipelineDescriptor {
+                label: Some("dzog room field scatter pipeline"),
+                layout: Some(&pipeline_layout),
+                module: &transport_module,
+                entry_point: Some("field_update"),
+                compilation_options: Default::default(),
+                cache: None,
+            },
+        );
+        let field_gi_direct_pipeline = timed_compute(
+            &device,
+            &wgpu::ComputePipelineDescriptor {
                 label: Some("dzog room field gi direct pipeline"),
                 layout: Some(&field_gi_pipeline_layout),
                 module: &transport_module,
                 entry_point: Some("field_gi_direct"),
                 compilation_options: Default::default(),
                 cache: None,
-            });
-        let field_gi_cascade_pipeline =
-            timed_compute(&device, &wgpu::ComputePipelineDescriptor {
+            },
+        );
+        let field_gi_cascade_pipeline = timed_compute(
+            &device,
+            &wgpu::ComputePipelineDescriptor {
                 label: Some("dzog room field gi cascade pipeline"),
                 layout: Some(&field_gi_pipeline_layout),
                 module: &transport_module,
                 entry_point: Some("field_gi_cascade"),
                 compilation_options: Default::default(),
                 cache: None,
-            });
+            },
+        );
         // One GI update entry point per renderer mode; the unused dense/sparse
         // variant is the same pipeline handle, not a second cold compile.
-        let gi_pipeline = timed_compute(&device, &wgpu::ComputePipelineDescriptor {
-            label: Some(if sparse {
-                "dzog room sparse gi pipeline"
-            } else {
-                "dzog room gi pipeline"
-            }),
-            layout: Some(&pipeline_layout),
-            module: &transport_module,
-            entry_point: Some(if sparse { "gi_update_sparse" } else { "gi_update" }),
-            compilation_options: Default::default(),
-            cache: None,
-        });
+        let gi_pipeline = timed_compute(
+            &device,
+            &wgpu::ComputePipelineDescriptor {
+                label: Some(if sparse {
+                    "dzog room sparse gi pipeline"
+                } else {
+                    "dzog room gi pipeline"
+                }),
+                layout: Some(&pipeline_layout),
+                module: &transport_module,
+                entry_point: Some(if sparse {
+                    "gi_update_sparse"
+                } else {
+                    "gi_update"
+                }),
+                compilation_options: Default::default(),
+                cache: None,
+            },
+        );
         let gi_sparse_update_pipeline = gi_pipeline.clone();
         let gi_cascade_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("dzog room gi cascade layout"),
@@ -6121,8 +6155,9 @@ impl RoomRenderer {
             });
         // One cascade entry point per renderer mode, created after both
         // layouts exist; the other field is the same handle.
-        let gi_cascade_pipeline =
-            timed_compute(&device, &wgpu::ComputePipelineDescriptor {
+        let gi_cascade_pipeline = timed_compute(
+            &device,
+            &wgpu::ComputePipelineDescriptor {
                 label: Some(if sparse {
                     "dzog room sparse gi cascade pipeline"
                 } else {
@@ -6141,7 +6176,8 @@ impl RoomRenderer {
                 }),
                 compilation_options: Default::default(),
                 cache: None,
-            });
+            },
+        );
         let gi_sparse_cascade_pipeline = gi_cascade_pipeline.clone();
 
         let fxaa_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -6194,31 +6230,34 @@ impl RoomRenderer {
             bind_group_layouts: &[Some(&fxaa_layout)],
             immediate_size: 0,
         });
-        let fxaa_pipeline = timed_render(&device, &wgpu::RenderPipelineDescriptor {
-            label: Some("dzog room fxaa pipeline"),
-            layout: Some(&fxaa_pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &fxaa_module,
-                entry_point: Some("vs"),
-                compilation_options: Default::default(),
-                buffers: &[],
+        let fxaa_pipeline = timed_render(
+            &device,
+            &wgpu::RenderPipelineDescriptor {
+                label: Some("dzog room fxaa pipeline"),
+                layout: Some(&fxaa_pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &fxaa_module,
+                    entry_point: Some("vs"),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &fxaa_module,
+                    entry_point: Some("fs"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
             },
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &fxaa_module,
-                entry_point: Some("fs"),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format,
-                    blend: None,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
+        );
         let fxaa_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("dzog room fxaa sampler"),
             address_mode_u: wgpu::AddressMode::ClampToEdge,
@@ -6276,56 +6315,62 @@ impl RoomRenderer {
                 bind_group_layouts: &[Some(&bloom_layout)],
                 immediate_size: 0,
             });
-        let bloom_bright_pipeline = timed_render(&device, &wgpu::RenderPipelineDescriptor {
-            label: Some("dzog room bloom bright pipeline"),
-            layout: Some(&bloom_pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &bloom_module,
-                entry_point: Some("vs"),
-                compilation_options: Default::default(),
-                buffers: &[],
+        let bloom_bright_pipeline = timed_render(
+            &device,
+            &wgpu::RenderPipelineDescriptor {
+                label: Some("dzog room bloom bright pipeline"),
+                layout: Some(&bloom_pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &bloom_module,
+                    entry_point: Some("vs"),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &bloom_module,
+                    entry_point: Some("fs_bright"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: wgpu::TextureFormat::Rgba16Float,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
             },
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &bloom_module,
-                entry_point: Some("fs_bright"),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: wgpu::TextureFormat::Rgba16Float,
-                    blend: None,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
-        let bloom_blur_pipeline = timed_render(&device, &wgpu::RenderPipelineDescriptor {
-            label: Some("dzog room bloom blur pipeline"),
-            layout: Some(&bloom_pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &bloom_module,
-                entry_point: Some("vs"),
-                compilation_options: Default::default(),
-                buffers: &[],
+        );
+        let bloom_blur_pipeline = timed_render(
+            &device,
+            &wgpu::RenderPipelineDescriptor {
+                label: Some("dzog room bloom blur pipeline"),
+                layout: Some(&bloom_pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &bloom_module,
+                    entry_point: Some("vs"),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &bloom_module,
+                    entry_point: Some("fs_blur"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: wgpu::TextureFormat::Rgba16Float,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
             },
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &bloom_module,
-                entry_point: Some("fs_blur"),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: wgpu::TextureFormat::Rgba16Float,
-                    blend: None,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
+        );
         let bloom_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("dzog room bloom sampler"),
             address_mode_u: wgpu::AddressMode::ClampToEdge,
@@ -6399,37 +6444,39 @@ impl RoomRenderer {
             label: Some("dzog room taa shader"),
             source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(TAA_SHADER)),
         });
-        let taa_pipeline_layout =
-            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some("dzog room taa pipeline layout"),
-                bind_group_layouts: &[Some(&taa_layout)],
-                immediate_size: 0,
-            });
-        let taa_pipeline = timed_render(&device, &wgpu::RenderPipelineDescriptor {
-            label: Some("dzog room taa pipeline"),
-            layout: Some(&taa_pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &taa_module,
-                entry_point: Some("vs"),
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &taa_module,
-                entry_point: Some("fs"),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: wgpu::TextureFormat::Rgba16Float,
-                    blend: None,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            multiview_mask: None,
-            cache: None,
+        let taa_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("dzog room taa pipeline layout"),
+            bind_group_layouts: &[Some(&taa_layout)],
+            immediate_size: 0,
         });
+        let taa_pipeline = timed_render(
+            &device,
+            &wgpu::RenderPipelineDescriptor {
+                label: Some("dzog room taa pipeline"),
+                layout: Some(&taa_pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &taa_module,
+                    entry_point: Some("vs"),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &taa_module,
+                    entry_point: Some("fs"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: wgpu::TextureFormat::Rgba16Float,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            },
+        );
         let taa_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("dzog room taa sampler"),
             address_mode_u: wgpu::AddressMode::ClampToEdge,
@@ -6487,31 +6534,34 @@ impl RoomRenderer {
                 bind_group_layouts: &[Some(&ldr_fxaa_layout)],
                 immediate_size: 0,
             });
-        let ldr_fxaa_pipeline = timed_render(&device, &wgpu::RenderPipelineDescriptor {
-            label: Some("dzog room ldr fxaa pipeline"),
-            layout: Some(&ldr_fxaa_pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &ldr_fxaa_module,
-                entry_point: Some("vs"),
-                compilation_options: Default::default(),
-                buffers: &[],
+        let ldr_fxaa_pipeline = timed_render(
+            &device,
+            &wgpu::RenderPipelineDescriptor {
+                label: Some("dzog room ldr fxaa pipeline"),
+                layout: Some(&ldr_fxaa_pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &ldr_fxaa_module,
+                    entry_point: Some("vs"),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &ldr_fxaa_module,
+                    entry_point: Some("fs"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
             },
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &ldr_fxaa_module,
-                entry_point: Some("fs"),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format,
-                    blend: None,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
+        );
         let ldr_fxaa_uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("dzog room ldr fxaa uniform"),
             size: 16,
@@ -7540,14 +7590,17 @@ impl RoomRenderer {
                 bind_group_layouts: &[Some(&gi_coarse_layout)],
                 immediate_size: 0,
             });
-        let gi_coarse_pipeline = timed_compute(&device, &wgpu::ComputePipelineDescriptor {
-            label: Some("dzog room gi coarse pipeline"),
-            layout: Some(&gi_coarse_pipeline_layout),
-            module: &transport_module,
-            entry_point: Some("gi_coarse_update"),
-            compilation_options: Default::default(),
-            cache: None,
-        });
+        let gi_coarse_pipeline = timed_compute(
+            &device,
+            &wgpu::ComputePipelineDescriptor {
+                label: Some("dzog room gi coarse pipeline"),
+                layout: Some(&gi_coarse_pipeline_layout),
+                module: &transport_module,
+                entry_point: Some("gi_coarse_update"),
+                compilation_options: Default::default(),
+                cache: None,
+            },
+        );
         let gi_coarse_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("dzog room gi coarse bind"),
             layout: &gi_coarse_layout,
@@ -7666,15 +7719,17 @@ impl RoomRenderer {
                 bind_group_layouts: &[Some(&gi_coarse_cascade_layout)],
                 immediate_size: 0,
             });
-        let gi_coarse_cascade_pipeline =
-            timed_compute(&device, &wgpu::ComputePipelineDescriptor {
+        let gi_coarse_cascade_pipeline = timed_compute(
+            &device,
+            &wgpu::ComputePipelineDescriptor {
                 label: Some("dzog room gi coarse cascade pipeline"),
                 layout: Some(&gi_coarse_cascade_pipeline_layout),
                 module: &transport_module,
                 entry_point: Some("gi_coarse_cascade"),
                 compilation_options: Default::default(),
                 cache: None,
-            });
+            },
+        );
         let gi_coarse_cascade_bind_a = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("dzog room gi coarse cascade a"),
             layout: &gi_coarse_cascade_layout,
@@ -7761,15 +7816,17 @@ impl RoomRenderer {
                 bind_group_layouts: &[Some(&gi_coarse_moment_layout)],
                 immediate_size: 0,
             });
-        let gi_coarse_moment_pipeline =
-            timed_compute(&device, &wgpu::ComputePipelineDescriptor {
+        let gi_coarse_moment_pipeline = timed_compute(
+            &device,
+            &wgpu::ComputePipelineDescriptor {
                 label: Some("dzog room gi coarse moment pipeline"),
                 layout: Some(&gi_coarse_moment_pipeline_layout),
                 module: &transport_module,
                 entry_point: Some("gi_coarse_moment"),
                 compilation_options: Default::default(),
                 cache: None,
-            });
+            },
+        );
         let gi_coarse_moment_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("dzog room gi coarse moment bind"),
             layout: &gi_coarse_moment_layout,
@@ -8004,7 +8061,6 @@ impl RoomRenderer {
                     binding: 7,
                     resource: gi_active.as_entire_binding(),
                 },
-
                 wgpu::BindGroupEntry {
                     binding: 32,
                     resource: wgpu::BindingResource::TextureView(&gi_coarse_sample_view),
@@ -8741,9 +8797,7 @@ impl RoomRenderer {
                         ));
                     }
                 }
-                let victim = residency
-                    .lowest()
-                    .map(|resident| resident.key as usize);
+                let victim = residency.lowest().map(|resident| resident.key as usize);
                 let Some(tile) = victim else {
                     // Every tile is held by a texture at least as important;
                     // any further textures fall back to mean colour.
@@ -9096,40 +9150,38 @@ impl RoomRenderer {
                             _ => {
                                 let capacity = piece.triangles.len().max(1);
                                 let node_capacity = piece_node_capacity(capacity);
-                                if let Some(index) = self.dynamic_free.iter().position(
-                                    |slot| {
-                                        slot.tri_capacity >= capacity
-                                            && slot.node_capacity >= node_capacity
-                                    },
-                                ) {
+                                if let Some(index) = self.dynamic_free.iter().position(|slot| {
+                                    slot.tri_capacity >= capacity
+                                        && slot.node_capacity >= node_capacity
+                                }) {
                                     let mut slot = self.dynamic_free.swap_remove(index);
                                     slot.generation = u64::MAX;
                                     slot
                                 } else {
-                                if self.dynamic_next_tri + capacity > MAX_DYNAMIC_TRIS {
-                                    return Err(format!(
-                                        "dynamic slots exceed {MAX_DYNAMIC_TRIS} triangles (next {next} capacity {capacity} slots {slots} free {free})",
-                                        next = self.dynamic_next_tri,
-                                        slots = self.dynamic_slots.len(),
-                                        free = self.dynamic_free.len(),
-                                    ));
-                                }
-                                if self.dynamic_next_node + node_capacity > MAX_DYNAMIC_NODES {
-                                    return Err(format!(
-                                        "dynamic slots exceed {MAX_DYNAMIC_NODES} nodes"
-                                    ));
-                                }
-                                let slot = DynamicSlot {
-                                    tri_base: self.dynamic_next_tri,
-                                    tri_capacity: capacity,
-                                    node_base: self.dynamic_next_node,
-                                    node_capacity,
-                                    root: 0,
-                                    generation: u64::MAX,
-                                };
-                                self.dynamic_next_tri += capacity;
-                                self.dynamic_next_node += node_capacity;
-                                slot
+                                    if self.dynamic_next_tri + capacity > MAX_DYNAMIC_TRIS {
+                                        return Err(format!(
+                                            "dynamic slots exceed {MAX_DYNAMIC_TRIS} triangles (next {next} capacity {capacity} slots {slots} free {free})",
+                                            next = self.dynamic_next_tri,
+                                            slots = self.dynamic_slots.len(),
+                                            free = self.dynamic_free.len(),
+                                        ));
+                                    }
+                                    if self.dynamic_next_node + node_capacity > MAX_DYNAMIC_NODES {
+                                        return Err(format!(
+                                            "dynamic slots exceed {MAX_DYNAMIC_NODES} nodes"
+                                        ));
+                                    }
+                                    let slot = DynamicSlot {
+                                        tri_base: self.dynamic_next_tri,
+                                        tri_capacity: capacity,
+                                        node_base: self.dynamic_next_node,
+                                        node_capacity,
+                                        root: 0,
+                                        generation: u64::MAX,
+                                    };
+                                    self.dynamic_next_tri += capacity;
+                                    self.dynamic_next_node += node_capacity;
+                                    slot
                                 }
                             }
                         };
@@ -9290,8 +9342,18 @@ impl RoomRenderer {
                     );
                     self.residual_hash = hash;
                 }
-                params[0..4].copy_from_slice(&[projection.min[0], projection.min[1], projection.min[2], 0.0]);
-                params[4..8].copy_from_slice(&[projection.max[0], projection.max[1], projection.max[2], 0.0]);
+                params[0..4].copy_from_slice(&[
+                    projection.min[0],
+                    projection.min[1],
+                    projection.min[2],
+                    0.0,
+                ]);
+                params[4..8].copy_from_slice(&[
+                    projection.max[0],
+                    projection.max[1],
+                    projection.max[2],
+                    0.0,
+                ]);
                 params[8..12].copy_from_slice(&[
                     projection.dims[0] as f32,
                     projection.dims[1] as f32,
@@ -9324,11 +9386,7 @@ impl RoomRenderer {
                 ]);
             }
         }
-        queue.write_buffer(
-            &self.residual_params,
-            0,
-            bytemuck::cast_slice(&params),
-        );
+        queue.write_buffer(&self.residual_params, 0, bytemuck::cast_slice(&params));
         let mut active_lights: Vec<RoomLight> = match frame {
             Some(frame) if frame.lights_active => frame.lights.clone(),
             _ => scene.lights[..scene.lights.len().min(MAX_LIGHTS)].to_vec(),
@@ -9682,8 +9740,7 @@ impl RoomRenderer {
                 self.gi_dims,
             );
         }
-        let (mut support_bytes, support_counts, mut support_aperture) = if let Some(frame) = frame
-        {
+        let (mut support_bytes, support_counts, mut support_aperture) = if let Some(frame) = frame {
             (
                 frame.support.clone(),
                 frame.support_counts,
@@ -9893,12 +9950,17 @@ impl RoomRenderer {
         );
         hash_mix(
             &mut support_upload_hash,
-            u64::from(frame.and_then(|frame| frame.support_section.as_ref()).is_some()),
+            u64::from(
+                frame
+                    .and_then(|frame| frame.support_section.as_ref())
+                    .is_some(),
+            ),
         );
         if support_upload_hash != self.support_upload_hash {
             let one_support = frame.and_then(|frame| frame.support_section.as_deref());
             let (scatter_support_bytes, _, _) = if let Some(one) = one_support {
-                let (cells, counts) = one.project_to(scene.room_min, scene.room_max, self.scatter_dims);
+                let (cells, counts) =
+                    one.project_to(scene.room_min, scene.room_max, self.scatter_dims);
                 (cells, counts, Vec::new())
             } else {
                 build_gi_support(SupportSpec {
@@ -9916,7 +9978,8 @@ impl RoomRenderer {
                 })
             };
             let (optics_support_bytes, _, _) = if let Some(one) = one_support {
-                let (cells, counts) = one.project_to(scene.room_min, scene.room_max, self.optics_dims);
+                let (cells, counts) =
+                    one.project_to(scene.room_min, scene.room_max, self.optics_dims);
                 (cells, counts, Vec::new())
             } else {
                 build_gi_support(SupportSpec {
@@ -10216,12 +10279,7 @@ impl RoomRenderer {
             );
             write_vec4(
                 &mut field_bytes[offset + 112..offset + 128],
-                [
-                    if chart.medium_form { 1.0 } else { 0.0 },
-                    0.0,
-                    0.0,
-                    0.0,
-                ],
+                [if chart.medium_form { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0],
             );
         }
         queue.write_buffer(&self.field_charts, 0, &field_bytes);
@@ -10662,12 +10720,17 @@ impl RoomRenderer {
         // implicit sections, the capsules that pass its radius/emission
         // filter, and every selected light's identity and position. Mesh
         // sections and thin arrows cannot dirty it.
-        let cell = (scene.room_max[0] - scene.room_min[0])
-            / (SHADOW_DIMS[0].max(1) as f32);
+        let cell = (scene.room_max[0] - scene.room_min[0]) / (SHADOW_DIMS[0].max(1) as f32);
         let caster_min_radius = cell * 1.5;
         let mut shadow_hash = 1469598103934665603u64;
-        for value in [scene.room_min[0], scene.room_min[1], scene.room_min[2],
-                      scene.room_max[0], scene.room_max[1], scene.room_max[2]] {
+        for value in [
+            scene.room_min[0],
+            scene.room_min[1],
+            scene.room_min[2],
+            scene.room_max[0],
+            scene.room_max[1],
+            scene.room_max[2],
+        ] {
             hash_f32(&mut shadow_hash, value);
         }
         for dim in SHADOW_DIMS {
@@ -11093,13 +11156,8 @@ impl RoomRenderer {
                 .collect();
         }
         let (min, max) = self.base_room;
-        self.holon_support_cells = pack.project_support(
-            self.gi_dims,
-            min,
-            max,
-            &mut support,
-            &mut aperture,
-        )?;
+        self.holon_support_cells =
+            pack.project_support(self.gi_dims, min, max, &mut support, &mut aperture)?;
         self.upload_gi_support(queue, &support, &aperture);
         Ok(())
     }
@@ -11192,8 +11250,7 @@ impl RoomRenderer {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Depth32Float,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                | wgpu::TextureUsages::TEXTURE_BINDING,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
         });
         let depth_view = depth.create_view(&wgpu::TextureViewDescriptor::default());
@@ -11209,8 +11266,7 @@ impl RoomRenderer {
             dimension: wgpu::TextureDimension::D2,
             // One triangle id per pixel, not a 64-byte packed cell.
             format: wgpu::TextureFormat::R32Uint,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                | wgpu::TextureUsages::TEXTURE_BINDING,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
         });
         let view = visibility.create_view(&wgpu::TextureViewDescriptor::default());
@@ -11595,7 +11651,11 @@ impl RoomRenderer {
                 self.active_light_count
                     .min(scene.options.pixel_lights.max(1) as usize) as f32,
                 self.active_light_count as f32,
-                if scene.options.key_ray_refine { 1.0 } else { 0.0 },
+                if scene.options.key_ray_refine {
+                    1.0
+                } else {
+                    0.0
+                },
                 scene.options.key_refine_band.clamp(0.0, 0.5),
             ],
         );
@@ -11604,7 +11664,11 @@ impl RoomRenderer {
             [
                 if scene.options.gi_moment { 1.0 } else { 0.0 },
                 0.0,
-                if scene.options.relief_reflections { 1.0 } else { 0.0 },
+                if scene.options.relief_reflections {
+                    1.0
+                } else {
+                    0.0
+                },
                 0.0,
             ],
         );
@@ -11841,7 +11905,11 @@ impl RoomRenderer {
                 scene.options.gi_albedo.clamp(0.0, 0.999),
                 scene.options.gi_threshold.clamp(0.0, 1.0),
                 self.gi_bounces.min(8) as f32,
-                if scene.options.observed_glass { 1.0 } else { 0.0 },
+                if scene.options.observed_glass {
+                    1.0
+                } else {
+                    0.0
+                },
             ],
         );
         let triangle_limit = if self.dynamic_mesh_triangles > 0 {
@@ -12005,9 +12073,21 @@ impl RoomRenderer {
                     ],
                 })
             };
-            let bloom_bright_bind = bloom_bind("dzog room glare bright bind", &view, &self.bloom_bright_uniform);
-            let bloom_ab_bind = bloom_bind("dzog room glare horizontal bind", &bloom_a_view, &self.bloom_blur_h_uniform);
-            let bloom_ba_bind = bloom_bind("dzog room glare vertical bind", &bloom_b_view, &self.bloom_blur_v_uniform);
+            let bloom_bright_bind = bloom_bind(
+                "dzog room glare bright bind",
+                &view,
+                &self.bloom_bright_uniform,
+            );
+            let bloom_ab_bind = bloom_bind(
+                "dzog room glare horizontal bind",
+                &bloom_a_view,
+                &self.bloom_blur_h_uniform,
+            );
+            let bloom_ba_bind = bloom_bind(
+                "dzog room glare vertical bind",
+                &bloom_b_view,
+                &self.bloom_blur_v_uniform,
+            );
             let resolved = device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("dzog room resolved"),
                 size: wgpu::Extent3d {
@@ -12627,26 +12707,26 @@ impl RoomRenderer {
                     pass.dispatch_workgroups(field_groups[0], field_groups[1], field_groups[2]);
                 }
                 if refresh_field {
-                encoder.copy_texture_to_texture(
-                    wgpu::TexelCopyTextureInfo {
-                        texture: &self.field_storage,
-                        mip_level: 0,
-                        origin: wgpu::Origin3d::ZERO,
-                        aspect: wgpu::TextureAspect::All,
-                    },
-                    wgpu::TexelCopyTextureInfo {
-                        texture: &self.field_sample,
-                        mip_level: 0,
-                        origin: wgpu::Origin3d::ZERO,
-                        aspect: wgpu::TextureAspect::All,
-                    },
-                    wgpu::Extent3d {
-                        width: FIELD_ATLAS_DIMS[0] as u32,
-                        height: FIELD_ATLAS_DIMS[1] as u32,
-                        depth_or_array_layers: FIELD_ATLAS_DIMS[2] as u32,
-                    },
-                );
-                self.field_source_mask = 0;
+                    encoder.copy_texture_to_texture(
+                        wgpu::TexelCopyTextureInfo {
+                            texture: &self.field_storage,
+                            mip_level: 0,
+                            origin: wgpu::Origin3d::ZERO,
+                            aspect: wgpu::TextureAspect::All,
+                        },
+                        wgpu::TexelCopyTextureInfo {
+                            texture: &self.field_sample,
+                            mip_level: 0,
+                            origin: wgpu::Origin3d::ZERO,
+                            aspect: wgpu::TextureAspect::All,
+                        },
+                        wgpu::Extent3d {
+                            width: FIELD_ATLAS_DIMS[0] as u32,
+                            height: FIELD_ATLAS_DIMS[1] as u32,
+                            depth_or_array_layers: FIELD_ATLAS_DIMS[2] as u32,
+                        },
+                    );
+                    self.field_source_mask = 0;
                 }
             }
         }
@@ -12808,37 +12888,41 @@ impl RoomRenderer {
             );
             if self.deferred && !self.debug_gbuffer {
                 if self.mask_pipeline.is_none() {
-                    self.mask_pipeline = Some(timed_render(&device, &wgpu::RenderPipelineDescriptor {
-                        label: Some("dzog room secondary mask"),
-                        layout: Some(&self.deferred_layout),
-                        vertex: wgpu::VertexState {
-                            module: &self.resolve_module,
-                            entry_point: Some("vs"),
-                            compilation_options: Default::default(),
-                            buffers: &[],
+                    self.mask_pipeline = Some(timed_render(
+                        &device,
+                        &wgpu::RenderPipelineDescriptor {
+                            label: Some("dzog room secondary mask"),
+                            layout: Some(&self.deferred_layout),
+                            vertex: wgpu::VertexState {
+                                module: &self.resolve_module,
+                                entry_point: Some("vs"),
+                                compilation_options: Default::default(),
+                                buffers: &[],
+                            },
+                            primitive: wgpu::PrimitiveState::default(),
+                            depth_stencil: Some(wgpu::DepthStencilState {
+                                format: wgpu::TextureFormat::Depth32Float,
+                                depth_write_enabled: Some(true),
+                                depth_compare: Some(wgpu::CompareFunction::Always),
+                                stencil: wgpu::StencilState::default(),
+                                bias: wgpu::DepthBiasState::default(),
+                            }),
+                            multisample: wgpu::MultisampleState::default(),
+                            fragment: Some(wgpu::FragmentState {
+                                module: &self.resolve_module,
+                                entry_point: Some("fs_secondary_mask"),
+                                compilation_options: Default::default(),
+                                targets: &[],
+                            }),
+                            multiview_mask: None,
+                            cache: None,
                         },
-                        primitive: wgpu::PrimitiveState::default(),
-                        depth_stencil: Some(wgpu::DepthStencilState {
-                            format: wgpu::TextureFormat::Depth32Float,
-                            depth_write_enabled: Some(true),
-                            depth_compare: Some(wgpu::CompareFunction::Always),
-                            stencil: wgpu::StencilState::default(),
-                            bias: wgpu::DepthBiasState::default(),
-                        }),
-                        multisample: wgpu::MultisampleState::default(),
-                        fragment: Some(wgpu::FragmentState {
-                            module: &self.resolve_module,
-                            entry_point: Some("fs_secondary_mask"),
-                            compilation_options: Default::default(),
-                            targets: &[],
-                        }),
-                        multiview_mask: None,
-                        cache: None,
-                    }));
+                    ));
                 }
                 if self.deferred_secondary_pipeline.is_none() {
-                    self.deferred_secondary_pipeline =
-                        Some(timed_render(&device, &wgpu::RenderPipelineDescriptor {
+                    self.deferred_secondary_pipeline = Some(timed_render(
+                        &device,
+                        &wgpu::RenderPipelineDescriptor {
                             label: Some("dzog room deferred secondary pipeline"),
                             layout: Some(&self.deferred_layout),
                             vertex: wgpu::VertexState {
@@ -12875,7 +12959,8 @@ impl RoomRenderer {
                             }),
                             multiview_mask: None,
                             cache: None,
-                        }));
+                        },
+                    ));
                 }
                 let depth = device.create_texture(&wgpu::TextureDescriptor {
                     label: Some("dzog room secondary mask depth"),
@@ -12901,16 +12986,14 @@ impl RoomRenderer {
                         label: Some("dzog room secondary mask pass"),
                         multiview_mask: None,
                         color_attachments: &[],
-                        depth_stencil_attachment: Some(
-                            wgpu::RenderPassDepthStencilAttachment {
-                                view: &depth_view,
-                                depth_ops: Some(wgpu::Operations {
-                                    load: wgpu::LoadOp::Clear(1.0),
-                                    store: wgpu::StoreOp::Store,
-                                }),
-                                stencil_ops: None,
-                            },
-                        ),
+                        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                            view: &depth_view,
+                            depth_ops: Some(wgpu::Operations {
+                                load: wgpu::LoadOp::Clear(1.0),
+                                store: wgpu::StoreOp::Store,
+                            }),
+                            stencil_ops: None,
+                        }),
                         timestamp_writes: None,
                         occlusion_query_set: None,
                     });
@@ -12944,16 +13027,14 @@ impl RoomRenderer {
                                 },
                             }),
                         ],
-                        depth_stencil_attachment: Some(
-                            wgpu::RenderPassDepthStencilAttachment {
-                                view: &depth_view,
-                                depth_ops: Some(wgpu::Operations {
-                                    load: wgpu::LoadOp::Load,
-                                    store: wgpu::StoreOp::Store,
-                                }),
-                                stencil_ops: None,
-                            },
-                        ),
+                        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                            view: &depth_view,
+                            depth_ops: Some(wgpu::Operations {
+                                load: wgpu::LoadOp::Load,
+                                store: wgpu::StoreOp::Store,
+                            }),
+                            stencil_ops: None,
+                        }),
                         timestamp_writes: None,
                         occlusion_query_set: None,
                     });
@@ -12987,16 +13068,14 @@ impl RoomRenderer {
                                 },
                             }),
                         ],
-                        depth_stencil_attachment: Some(
-                            wgpu::RenderPassDepthStencilAttachment {
-                                view: &depth_view,
-                                depth_ops: Some(wgpu::Operations {
-                                    load: wgpu::LoadOp::Load,
-                                    store: wgpu::StoreOp::Store,
-                                }),
-                                stencil_ops: None,
-                            },
-                        ),
+                        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                            view: &depth_view,
+                            depth_ops: Some(wgpu::Operations {
+                                load: wgpu::LoadOp::Load,
+                                store: wgpu::StoreOp::Store,
+                            }),
+                            stencil_ops: None,
+                        }),
                         timestamp_writes: None,
                         occlusion_query_set: None,
                     });
@@ -13064,13 +13143,7 @@ impl RoomRenderer {
             }
         }
         if bloom_strength > 0.0 {
-            if let (
-                Some(bright_bind),
-                Some(ab_bind),
-                Some(ba_bind),
-                Some(a_view),
-                Some(b_view),
-            ) = (
+            if let (Some(bright_bind), Some(ab_bind), Some(ba_bind), Some(a_view), Some(b_view)) = (
                 self.bloom_bright_bind.as_ref(),
                 self.bloom_ab_bind.as_ref(),
                 self.bloom_ba_bind.as_ref(),
@@ -13483,8 +13556,7 @@ mod tests {
             let naga::TypeInner::Struct { members, span } = &ty.inner else {
                 continue;
             };
-            if members.first().and_then(|m| m.name.as_deref()) != Some("min")
-                || members.len() != 11
+            if members.first().and_then(|m| m.name.as_deref()) != Some("min") || members.len() != 11
             {
                 continue;
             }
@@ -13668,11 +13740,25 @@ mod tests {
         assert!(scene.validate().unwrap_err().contains("light 0"));
         scene.lights.clear();
         scene.panels = vec![
-            Panel::new([0.0, 0.0, 19.9], [1.0, 1.0, 20.1], PanelKind::Plain, [0.2; 3], [0.2; 3], 0.0);
+            Panel::new(
+                [0.0, 0.0, 19.9],
+                [1.0, 1.0, 20.1],
+                PanelKind::Plain,
+                [0.2; 3],
+                [0.2; 3],
+                0.0
+            );
             MAX_PANELS + 1
         ];
         assert!(scene.validate().unwrap_err().contains("panels"));
-        scene.panels = vec![Panel::new([-1.0, 0.0, 19.9], [1.0, 1.0, 20.1], PanelKind::Plain, [0.2; 3], [0.2; 3], 0.0)];
+        scene.panels = vec![Panel::new(
+            [-1.0, 0.0, 19.9],
+            [1.0, 1.0, 20.1],
+            PanelKind::Plain,
+            [0.2; 3],
+            [0.2; 3],
+            0.0,
+        )];
         assert!(scene.validate().unwrap_err().contains("outside the room"));
     }
 
@@ -13941,7 +14027,7 @@ mod gi_tests {
             enabled: true,
             aperture: true,
             apertures: &[],
-                fractional_apertures: &[],
+            fractional_apertures: &[],
         });
         let (table, stats) = build_gi_brick_table(&support, dims);
         assert_eq!(counts.iter().sum::<usize>(), dims.iter().product::<usize>());
@@ -13970,7 +14056,7 @@ mod gi_tests {
             enabled: true,
             aperture: true,
             apertures: &[],
-                fractional_apertures: &[],
+            fractional_apertures: &[],
         });
         let (table, _) = build_gi_brick_table(&support, dims);
         let (bricks, index) = build_gi_brick_index(&table, dims);
@@ -13996,7 +14082,7 @@ mod gi_tests {
             enabled: true,
             aperture: true,
             apertures: &[],
-                fractional_apertures: &[],
+            fractional_apertures: &[],
         });
         let (table, _) = build_gi_brick_table(&support, dims);
         let dense: Vec<u8> = (0..dims.iter().product::<usize>() * 4)
@@ -14115,7 +14201,11 @@ mod gi_tests {
         assert_eq!(cells[at(3, 1, 1)], 1, "the other free side remains");
         assert_eq!(cells[at(2, 1, 1)], 0);
         assert_eq!(aperture[at(2, 1, 1)], 0.0);
-        assert_eq!(cells[at(1, 0, 1)], 1, "the shell floor is not a second layer");
+        assert_eq!(
+            cells[at(1, 0, 1)],
+            1,
+            "the shell floor is not a second layer"
+        );
     }
 
     #[test]
@@ -14134,14 +14224,8 @@ mod gi_tests {
             openness: 0.5,
             axis: PortalAxis::X,
         };
-        let fractions = portal_aperture_fractions(
-            &[portal],
-            &aperture,
-            &support,
-            [0.0; 3],
-            [4.0; 3],
-            dims,
-        );
+        let fractions =
+            portal_aperture_fractions(&[portal], &aperture, &support, [0.0; 3], [4.0; 3], dims);
         assert!(
             (fractions[0] - 0.5).abs() < 1.0e-6,
             "field fraction {:?}",
@@ -14211,7 +14295,7 @@ mod gi_tests {
             enabled: true,
             aperture: true,
             apertures: &[],
-                fractional_apertures: &[],
+            fractional_apertures: &[],
         });
         assert_eq!(counts.iter().sum::<usize>(), dims.iter().product::<usize>());
         assert!(counts[0] > 0, "no free cells");
@@ -14231,7 +14315,7 @@ mod gi_tests {
             enabled: false,
             aperture: true,
             apertures: &[],
-                fractional_apertures: &[],
+            fractional_apertures: &[],
         });
         assert!(free.iter().all(|&value| value == 1));
         assert_eq!(all_free[0], dims.iter().product::<usize>());
@@ -14678,7 +14762,13 @@ mod gi_readback_tests {
 
     #[test]
     fn emissive_boundaries_become_lights_once() {
-        let ball = Capsule::new([0.0, 2.0, 1.5], [0.0, 2.0, 1.5], 0.16, [0.75, 0.92, 1.0], 4.0);
+        let ball = Capsule::new(
+            [0.0, 2.0, 1.5],
+            [0.0, 2.0, 1.5],
+            0.16,
+            [0.75, 0.92, 1.0],
+            4.0,
+        );
         let derived = derived_emissive_lights(&[ball], &[]);
         assert_eq!(derived.len(), 1, "the ball is a source");
         assert!(derived[0].intensity > 0.0);
@@ -14829,7 +14919,13 @@ mod gi_readback_tests {
         assert_eq!(lights.len(), 1);
         let radius = (1.0 / std::f32::consts::PI).sqrt();
         let capsule = derived_emissive_lights(
-            &[Capsule::new([0.0, 0.5, 0.0], [0.0, 0.5, 0.0], radius, material.base, 5.0)],
+            &[Capsule::new(
+                [0.0, 0.5, 0.0],
+                [0.0, 0.5, 0.0],
+                radius,
+                material.base,
+                5.0,
+            )],
             &[],
         );
         assert_eq!(capsule.len(), 1);
@@ -14925,7 +15021,13 @@ mod gi_readback_tests {
         // Each region carries one quad's power, not the pair's.
         let radius = (1.0 / std::f32::consts::PI).sqrt();
         let one = derived_emissive_lights(
-            &[Capsule::new([-2.0, 0.5, 0.0], [-2.0, 0.5, 0.0], radius, material.base, 5.0)],
+            &[Capsule::new(
+                [-2.0, 0.5, 0.0],
+                [-2.0, 0.5, 0.0],
+                radius,
+                material.base,
+                5.0,
+            )],
             &[],
         );
         assert_eq!(one.len(), 1);
@@ -15139,10 +15241,7 @@ mod gi_readback_tests {
                 select_shadow_lights_budgeted(&lights, true, 1),
                 [Some(3), None, None, None]
             );
-            assert_eq!(
-                select_shadow_lights_budgeted(&lights, false, 2),
-                [None; 4]
-            );
+            assert_eq!(select_shadow_lights_budgeted(&lights, false, 2), [None; 4]);
         }
     }
 }
@@ -15214,7 +15313,13 @@ mod shadow_slot_tests {
         scene.lights.push(light(2.0, 6.0, 6.0));
         scene.lights.push(light(14.0, 6.0, 5.0));
         scene.lights.push(light(8.0, 10.0, 4.0));
-        scene.capsules.push(Capsule::new([8.0, 6.0, 12.0], [8.0, 6.0, 12.0], 1.5, [0.5; 3], 0.0));
+        scene.capsules.push(Capsule::new(
+            [8.0, 6.0, 12.0],
+            [8.0, 6.0, 12.0],
+            1.5,
+            [0.5; 3],
+            0.0,
+        ));
         // T1: a shadow-only harness. It compiles `shadow_field.wgsl` and
         // creates only the four shadow bindings, not the full room pipeline
         // set. The visibility relation is the same shader the product uses.
@@ -15457,7 +15562,13 @@ mod shadow_slot_tests {
         let capsule = scene.capsules[0];
         let probe = ShadowProbe::new(&device);
         for index in 0..3 {
-            probe.dispatch(&device, &queue, scene.lights[index].position, index as u32, &capsule);
+            probe.dispatch(
+                &device,
+                &queue,
+                scene.lights[index].position,
+                index as u32,
+                &capsule,
+            );
         }
         device
             .poll(wgpu::PollType::wait_indefinitely())
@@ -15470,7 +15581,11 @@ mod shadow_slot_tests {
             .flatten()
             .collect();
         selected.sort_unstable();
-        assert_eq!(selected, vec![0, 1, 2], "the three shadow lights were not selected");
+        assert_eq!(
+            selected,
+            vec![0, 1, 2],
+            "the three shadow lights were not selected"
+        );
         let cells = SHADOW_DIMS[0] as usize * SHADOW_DIMS[1] as usize * SHADOW_DIMS[2] as usize;
         let cell = |p: [f32; 3]| {
             let uv = [p[0] / 16.0, p[1] / 12.0, p[2] / 24.0];
@@ -15485,11 +15600,7 @@ mod shadow_slot_tests {
         let hidden_from_b = cell([6.0, 6.0, 12.0]);
         let hidden_from_c = cell([8.0, 4.0, 12.0]);
         assert_eq!(words[hidden_from_a], 0, "light A misses the shadow");
-        assert_eq!(
-            words[cells + hidden_from_b],
-            0,
-            "light B misses the shadow"
-        );
+        assert_eq!(words[cells + hidden_from_b], 0, "light B misses the shadow");
         assert_eq!(
             words[2 * cells + hidden_from_c],
             0,

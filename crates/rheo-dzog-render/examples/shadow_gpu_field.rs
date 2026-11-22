@@ -71,22 +71,40 @@ fn cpu_mask() -> Vec<u32> {
                     GRID_MIN[2] + (z as f32 + 0.5) / DIMS[2] as f32 * (GRID_MAX[2] - GRID_MIN[2]),
                 ];
                 let offset = [LIGHT[0] - p[0], LIGHT[1] - p[1], LIGHT[2] - p[2]];
-                let distance = (offset[0] * offset[0] + offset[1] * offset[1] + offset[2] * offset[2]).sqrt();
+                let distance =
+                    (offset[0] * offset[0] + offset[1] * offset[1] + offset[2] * offset[2]).sqrt();
                 if distance <= 1.0e-6 {
                     continue;
                 }
-                let dir = [offset[0] / distance, offset[1] / distance, offset[2] / distance];
-                let ba = [CAPSULE_B[0] - CAPSULE_A[0], CAPSULE_B[1] - CAPSULE_A[1], CAPSULE_B[2] - CAPSULE_A[2]];
-                let pa = [p[0] - CAPSULE_A[0], p[1] - CAPSULE_A[1], p[2] - CAPSULE_A[2]];
+                let dir = [
+                    offset[0] / distance,
+                    offset[1] / distance,
+                    offset[2] / distance,
+                ];
+                let ba = [
+                    CAPSULE_B[0] - CAPSULE_A[0],
+                    CAPSULE_B[1] - CAPSULE_A[1],
+                    CAPSULE_B[2] - CAPSULE_A[2],
+                ];
+                let pa = [
+                    p[0] - CAPSULE_A[0],
+                    p[1] - CAPSULE_A[1],
+                    p[2] - CAPSULE_A[2],
+                ];
                 let rba = dir[0] * ba[0] + dir[1] * ba[1] + dir[2] * ba[2];
                 let paba = pa[0] * ba[0] + pa[1] * ba[1] + pa[2] * ba[2];
                 let denom = (ba[0] * ba[0] + ba[1] * ba[1] + ba[2] * ba[2]) - rba * rba;
                 let s = if denom.abs() <= 1.0e-6 {
                     0.0
                 } else {
-                    ((paba - rba * (pa[0] * dir[0] + pa[1] * dir[1] + pa[2] * dir[2])) / denom).clamp(0.0, 1.0)
+                    ((paba - rba * (pa[0] * dir[0] + pa[1] * dir[1] + pa[2] * dir[2])) / denom)
+                        .clamp(0.0, 1.0)
                 };
-                let q = [CAPSULE_A[0] + ba[0] * s, CAPSULE_A[1] + ba[1] * s, CAPSULE_A[2] + ba[2] * s];
+                let q = [
+                    CAPSULE_A[0] + ba[0] * s,
+                    CAPSULE_A[1] + ba[1] * s,
+                    CAPSULE_A[2] + ba[2] * s,
+                ];
                 let d = [q[0] - p[0], q[1] - p[1], q[2] - p[2]];
                 let t = (d[0] * dir[0] + d[1] * dir[1] + d[2] * dir[2]).max(0.0);
                 let closest = [p[0] + dir[0] * t, p[1] + dir[1] * t, p[2] + dir[2] * t];
@@ -164,7 +182,10 @@ fn main() -> Result<(), String> {
     write(0, [GRID_MIN[0], GRID_MIN[1], GRID_MIN[2], 0.0]);
     write(16, [GRID_MAX[0], GRID_MAX[1], GRID_MAX[2], 0.0]);
     write(32, [LIGHT[0], LIGHT[1], LIGHT[2], 0.0]);
-    write(48, [CAPSULE_A[0], CAPSULE_A[1], CAPSULE_A[2], CAPSULE_RADIUS]);
+    write(
+        48,
+        [CAPSULE_A[0], CAPSULE_A[1], CAPSULE_A[2], CAPSULE_RADIUS],
+    );
     write(64, [CAPSULE_B[0], CAPSULE_B[1], CAPSULE_B[2], 0.0]);
     drop(write);
     queue.write_buffer(&params, 0, &bytes);
@@ -172,8 +193,14 @@ fn main() -> Result<(), String> {
         label: Some("shadow_gpu_field bind"),
         layout: &layout,
         entries: &[
-            wgpu::BindGroupEntry { binding: 0, resource: params.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 1, resource: output.as_entire_binding() },
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: params.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: output.as_entire_binding(),
+            },
         ],
     });
     let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -223,7 +250,9 @@ fn main() -> Result<(), String> {
     let shadow = gpu.iter().filter(|value| **value != 0).count();
     println!(
         "shadow_gpu_field: {}x{}x{} gpu shadow {shadow} cpu shadow {} mismatch {mismatch}",
-        DIMS[0], DIMS[1], DIMS[2],
+        DIMS[0],
+        DIMS[1],
+        DIMS[2],
         cpu.iter().filter(|value| **value != 0).count()
     );
     if mismatch != 0 {

@@ -97,7 +97,11 @@ pub fn build(seed: &RoomSeed) -> RoomScene {
     let dark = section([0.02, 0.02, 0.03], 0.98);
     let mut panels = Vec::new();
     // Floor, ceiling, and the shell walls.
-    panels.push(Panel { min: [x0, 0.0, z0], max: [x1, 0.06, z1], material: floor });
+    panels.push(Panel {
+        min: [x0, 0.0, z0],
+        max: [x1, 0.06, z1],
+        material: floor,
+    });
     panels.push(Panel {
         min: [x0, h - 0.06, z0],
         max: [x1, h, z1],
@@ -316,10 +320,19 @@ pub fn run_demo(path: &str, out: &Path) -> Result<(), String> {
          seed: {:.1} x {:.1} x {:.1} m, wall {:?} ceiling {:?} floor {:?}\n\
          provenance: geometry/proportions Observed(frame), style/light Inferred(hand-fit), \
          hostile body Hypothesized(no motion evidence)\n",
-        score.rgb, score.edge, score.chroma, score.total, seed.width, seed.depth, seed.height,
-        seed.wall, seed.ceiling, seed.floor
+        score.rgb,
+        score.edge,
+        score.chroma,
+        score.total,
+        seed.width,
+        seed.depth,
+        seed.height,
+        seed.wall,
+        seed.ceiling,
+        seed.floor
     );
-    std::fs::write(out.join("room.txt"), &report).map_err(|error| format!("room report: {error}"))?;
+    std::fs::write(out.join("room.txt"), &report)
+        .map_err(|error| format!("room report: {error}"))?;
     print!("{report}");
     Ok(())
 }
@@ -382,11 +395,7 @@ pub fn run_botwalk(path: &str, out: &Path) -> Result<(), String> {
         let t = tick as f32 / 60.0;
         let angle = t * 0.32;
         let camera = RoomCamera {
-            position: [
-                1.35 * angle.sin(),
-                1.65,
-                2.7 + 1.75 * angle.cos(),
-            ],
+            position: [1.35 * angle.sin(), 1.65, 2.7 + 1.75 * angle.cos()],
             yaw: angle + std::f32::consts::PI,
             pitch: -0.05,
             fov_deg: 70.0,
@@ -457,8 +466,12 @@ pub fn run_botwalk(path: &str, out: &Path) -> Result<(), String> {
          min distance {:.2} m, attack ticks {attacks}, first at {:?} s\n\
          page provenance [resident, stale, unknown, base, outside] {:?}; \
          unknown+stale {}\n",
-        agent, agent_travel, min_distance, first_attack.map(|value| (value * 10.0).round() / 10.0),
-        counts, counts[1] + counts[2]
+        agent,
+        agent_travel,
+        min_distance,
+        first_attack.map(|value| (value * 10.0).round() / 10.0),
+        counts,
+        counts[1] + counts[2]
     );
     std::fs::write(out.join("botwalk.txt"), &report)
         .map_err(|error| format!("room botwalk report: {error}"))?;

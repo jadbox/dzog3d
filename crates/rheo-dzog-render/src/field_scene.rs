@@ -9,8 +9,8 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use rheo_dzog::optics::OpticalField;
-use rheo_dzog::volumetric::ParticipatingMedium;
 use rheo_dzog::projection::FieldSupport;
+use rheo_dzog::volumetric::ParticipatingMedium;
 
 use crate::pages::{FieldPageTable, PageLod, PageProvenance};
 use crate::room::{
@@ -1467,8 +1467,7 @@ mod tests {
     fn medium_section_carries_the_scatter() {
         let mut room = scene();
         room.optics = Some(
-            rheo_dzog::optics::OpticalField::new([0.0; 3], [4.0; 3], [4, 4, 4])
-                .expect("optics"),
+            rheo_dzog::optics::OpticalField::new([0.0; 3], [4.0; 3], [4, 4, 4]).expect("optics"),
         );
         let scatter = rheo_dzog::volumetric::ParticipatingMedium {
             density: 0.1,
@@ -1477,10 +1476,7 @@ mod tests {
         room.scatter = Some(scatter);
         let field = crate::field_scene::FieldScene::new(4.0, 8).expect("field");
         let frame = field.prepare(&room, [8, 6, 12]);
-        assert_eq!(
-            frame.medium.expect("medium section").scatter,
-            Some(scatter)
-        );
+        assert_eq!(frame.medium.expect("medium section").scatter, Some(scatter));
     }
 
     #[test]
@@ -1743,7 +1739,13 @@ mod tests {
     #[test]
     fn dynamic_section_wakes_when_its_pose_changes() {
         let mut field = FieldScene::new(8.0, 8).unwrap();
-        let still = vec![crate::room::Capsule::new([0.0, 0.0, 0.0], [0.0, 1.0, 0.0], 0.1, [0.5; 3], 0.0)];
+        let still = vec![crate::room::Capsule::new(
+            [0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            0.1,
+            [0.5; 3],
+            0.0,
+        )];
         // First projection establishes the section; the second is stillness.
         let _ = field.update_dynamic(&still);
         let frozen = field.update_dynamic(&still);
@@ -1839,7 +1841,8 @@ mod tests {
 
     #[test]
     fn dynamic_section_freezes_and_wakes() {
-        let capsule = crate::room::Capsule::new([0.0, 0.0, 0.0], [0.0, 1.0, 0.0], 0.2, [1.0, 0.5, 0.2], 0.0);
+        let capsule =
+            crate::room::Capsule::new([0.0, 0.0, 0.0], [0.0, 1.0, 0.0], 0.2, [1.0, 0.5, 0.2], 0.0);
         let mut field = FieldScene::new(4.0, 8).unwrap();
         let first = field.update_dynamic(&[capsule]);
         assert_eq!(first.stability, SectionStability::Dynamic);
@@ -1867,7 +1870,13 @@ mod tests {
         let room = scene();
         let field = FieldScene::new(4.0, 8).unwrap();
         let mut frame = field.prepare(&room, [16, 10, 20]);
-        let capsules = [crate::room::Capsule::new([2.0, 1.0, 3.0], [2.0, 3.0, 3.0], 0.2, [1.0, 0.8, 0.4], 0.0)];
+        let capsules = [crate::room::Capsule::new(
+            [2.0, 1.0, 3.0],
+            [2.0, 3.0, 3.0],
+            0.2,
+            [1.0, 0.8, 0.4],
+            0.0,
+        )];
         frame.set_dynamic_capsules(&capsules);
         let section = frame.dynamic.as_ref().expect("dynamic section");
         assert_eq!(section.provenance, DynamicProvenance::Dynamic);
@@ -2316,7 +2325,13 @@ mod tests {
     #[test]
     fn intermediate_activity_rebakes_at_the_cadence() {
         let capsule = |x: f32| {
-            vec![crate::room::Capsule::new([x, 1.0, 0.0], [x, 1.0, 0.0], 0.1, [0.8, 0.2, 0.2], 0.0)]
+            vec![crate::room::Capsule::new(
+                [x, 1.0, 0.0],
+                [x, 1.0, 0.0],
+                0.1,
+                [0.8, 0.2, 0.2],
+                0.0,
+            )]
         };
         // Slow: below the rebake band but above the freeze tolerance.
         let mut field = FieldScene::new(4.0, 8).unwrap();

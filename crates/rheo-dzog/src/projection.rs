@@ -8,7 +8,7 @@
 
 use rheo_algebra::FieldFrame;
 
-use crate::bulk::{step as bulk_step, BulkBody, BulkGrid};
+use crate::bulk::{BulkBody, BulkGrid, step as bulk_step};
 use crate::flow::VelocityField;
 use crate::projectile::ProjectileSection;
 use crate::provenance::Origin;
@@ -129,10 +129,7 @@ impl FieldSupport {
     pub fn set_aperture(&mut self, cell: [usize; 3], open: bool) {
         if open {
             self.set_aperture_fraction(cell, 1.0);
-        } else if cell[0] < self.dims[0]
-            && cell[1] < self.dims[1]
-            && cell[2] < self.dims[2]
-        {
+        } else if cell[0] < self.dims[0] && cell[1] < self.dims[1] && cell[2] < self.dims[2] {
             let index = (cell[2] * self.dims[1] + cell[1]) * self.dims[0] + cell[0];
             if self.cells[index].is_aperture() {
                 self.cells[index] = Occupancy::Free;
@@ -301,7 +298,10 @@ impl FieldSupport {
     }
 
     pub fn apertures(&self) -> usize {
-        self.cells.iter().filter(|value| value.is_aperture()).count()
+        self.cells
+            .iter()
+            .filter(|value| value.is_aperture())
+            .count()
     }
 }
 
@@ -764,7 +764,10 @@ mod tests {
         ];
         let (once, counts) = support.project_to(origin, max, dims);
         assert_eq!(once.len(), dims[0] * dims[1] * dims[2]);
-        assert_eq!(counts[2], 2, "two blocked cells survive at the same resolution");
+        assert_eq!(
+            counts[2], 2,
+            "two blocked cells survive at the same resolution"
+        );
         assert_eq!(counts[1], 1, "one aperture survives at the same resolution");
 
         // Re-build a support from the projection and project it again: the same
@@ -783,7 +786,10 @@ mod tests {
             }
         }
         let (twice, _) = rebuilt.project_to(origin, max, dims);
-        assert_eq!(once, twice, "project_to twice at the same resolution is unchanged");
+        assert_eq!(
+            once, twice,
+            "project_to twice at the same resolution is unchanged"
+        );
     }
     use super::*;
     use crate::material::{MaterialDamage, MaterialSection};
@@ -869,10 +875,12 @@ mod tests {
         assert_eq!(audit.projections.len(), 3);
         assert_eq!(audit.clock_step, 4);
         assert!(audit.inferred > 0);
-        assert!(audit
-            .projections
-            .iter()
-            .all(|report| report.origin == Origin::Inferred));
+        assert!(
+            audit
+                .projections
+                .iter()
+                .all(|report| report.origin == Origin::Inferred)
+        );
         assert_eq!(audit.support, [32, 32, 32]);
     }
 
@@ -917,9 +925,11 @@ mod tests {
         assert_eq!(projections.clock.step, 4);
         let reports = projections.reports();
         assert_eq!(reports.len(), 2);
-        assert!(reports
-            .iter()
-            .all(|report| report.origin == Origin::Inferred));
+        assert!(
+            reports
+                .iter()
+                .all(|report| report.origin == Origin::Inferred)
+        );
         assert!(reports.iter().all(|report| report.samples > 0));
     }
 
@@ -971,7 +981,10 @@ mod tests {
         support.set_aperture([2, 0, 2], true);
         let (bytes, counts) = support.project_to([0.0; 3], [4.0, 1.0, 4.0], [2, 1, 2]);
         assert_eq!(bytes[0], 0, "a blocked fine cell blocks its coarse cell");
-        assert_eq!(bytes[3], 2, "an aperture fine cell marks the coarse aperture");
+        assert_eq!(
+            bytes[3], 2,
+            "an aperture fine cell marks the coarse aperture"
+        );
         assert_eq!(counts, [2, 1, 1]);
     }
 

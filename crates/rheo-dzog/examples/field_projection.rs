@@ -14,7 +14,14 @@ use rheo_dzog::projection::{FieldProjections, FieldSupport, Projection, SimClock
 use rheo_dzog::provenance::Origin;
 use rheo_dzog::shell::Shell;
 
-fn record(bulk: f32, shear: f32, yield_strain: f32, hardening: f32, energy: f32, density: f32) -> MaterialSection {
+fn record(
+    bulk: f32,
+    shear: f32,
+    yield_strain: f32,
+    hardening: f32,
+    energy: f32,
+    density: f32,
+) -> MaterialSection {
     MaterialSection {
         stiffness: bulk,
         density,
@@ -97,7 +104,10 @@ fn main() -> Result<(), String> {
     if reports.len() != 2 {
         return Err("expected one bulk and one shell projection".into());
     }
-    if reports.iter().any(|report| report.origin != Origin::Inferred) {
+    if reports
+        .iter()
+        .any(|report| report.origin != Origin::Inferred)
+    {
         return Err("a simulated projection wrote evidence".into());
     }
     if reports.iter().any(|report| report.samples == 0) {

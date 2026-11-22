@@ -69,8 +69,7 @@ impl UniaxialState {
             let work = 0.5 * (previous.max(0.0) + self.stress.max(0.0)) * increment;
             self.dissipation += work.max(0.0);
             if material.damage.fracture_energy > 0.0 {
-                self.damage =
-                    (self.dissipation / material.damage.fracture_energy).clamp(0.0, 1.0);
+                self.damage = (self.dissipation / material.damage.fracture_energy).clamp(0.0, 1.0);
             }
         } else {
             self.stress = trial;
@@ -93,7 +92,13 @@ pub fn uniaxial(material: &MaterialSection, strain: f32) -> UniaxialState {
 mod tests {
     use super::*;
 
-    fn solid(bulk: f32, shear: f32, yield_strain: f32, hardening: f32, energy: f32) -> MaterialSection {
+    fn solid(
+        bulk: f32,
+        shear: f32,
+        yield_strain: f32,
+        hardening: f32,
+        energy: f32,
+    ) -> MaterialSection {
         MaterialSection {
             stiffness: bulk,
             damage: crate::material::MaterialDamage {
@@ -184,7 +189,10 @@ mod tests {
         let ductile_state = uniaxial(&ductile, strain);
         assert!(ductile_state.stress > brittle_state.stress);
         assert!(brittle_state.failed, "brittle material did not fail");
-        assert!(!ductile_state.failed, "tough material failed at the same strain");
+        assert!(
+            !ductile_state.failed,
+            "tough material failed at the same strain"
+        );
         assert!(ductile_state.damage < brittle_state.damage);
     }
 }

@@ -194,7 +194,9 @@ impl ResidualStore {
     }
 
     pub fn is_stale(&self, section: u64) -> bool {
-        self.record(section).map(|record| record.stale).unwrap_or(true)
+        self.record(section)
+            .map(|record| record.stale)
+            .unwrap_or(true)
     }
 
     /// One clock step over every record, evicted or not: the analytic decay is
@@ -390,6 +392,9 @@ mod tests {
         store.step(1.0, ChannelLaws::default());
         let heat = store.sample(1, Channel::Heat, 5);
         let wet = store.sample(1, Channel::Wetness, 5);
-        assert!(wet < heat, "wetness ({wet}) must decay faster than heat ({heat})");
+        assert!(
+            wet < heat,
+            "wetness ({wet}) must decay faster than heat ({heat})"
+        );
     }
 }

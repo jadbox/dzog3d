@@ -6,9 +6,9 @@
 use rheo_dzog_render::room::{Panel, RoomCamera, RoomScene};
 
 use crate::corridor::{build, build_with_patches};
-use crate::section::Patch;
 use crate::image::Target;
 use crate::render::Oracle;
+use crate::section::Patch;
 use crate::seed::CorridorSeed;
 
 const COLS: usize = 12;
@@ -41,13 +41,7 @@ pub fn pursue(
     let base_scene = build(seed);
     let base_pixels = oracle.render_scene(&base_scene, width, height)?;
     let initial_total = target.score(&base_pixels, width, height).total;
-    let holdout_before = band_error(
-        &base_pixels,
-        target_rgba,
-        width,
-        height,
-        true,
-    );
+    let holdout_before = band_error(&base_pixels, target_rgba, width, height, true);
     let mut pixels = base_pixels;
     let mut total = initial_total;
     let mut holdout = holdout_before;
@@ -101,13 +95,7 @@ pub fn pursue(
 
 /// Mean absolute RGB error per cell. The held-out band uses every fourth
 /// column, so a proposal can never be accepted by painting its own test set.
-fn cell_error(
-    pixels: &[u8],
-    target: &[u8],
-    width: u32,
-    height: u32,
-    holdout: bool,
-) -> Vec<f64> {
+fn cell_error(pixels: &[u8], target: &[u8], width: u32, height: u32, holdout: bool) -> Vec<f64> {
     let mut errors = vec![0.0f64; COLS * ROWS];
     let mut counts = vec![0u32; COLS * ROWS];
     let w = width as usize;
@@ -138,13 +126,7 @@ fn cell_error(
     errors
 }
 
-fn band_error(
-    pixels: &[u8],
-    target: &[u8],
-    width: u32,
-    height: u32,
-    holdout: bool,
-) -> f64 {
+fn band_error(pixels: &[u8], target: &[u8], width: u32, height: u32, holdout: bool) -> f64 {
     let errors = cell_error(pixels, target, width, height, holdout);
     let mut sum = 0.0;
     let mut count = 0;
@@ -185,7 +167,9 @@ fn propose(
             let up = (((y.saturating_sub(1)) * width as usize + x) * 4) as usize;
             let down = (((y + 1).min(height as usize - 1)) * width as usize + x) * 4;
             let luma = |at: usize| {
-                0.2126 * target[at] as f32 + 0.7152 * target[at + 1] as f32 + 0.0722 * target[at + 2] as f32
+                0.2126 * target[at] as f32
+                    + 0.7152 * target[at + 1] as f32
+                    + 0.0722 * target[at + 2] as f32
             };
             gradient[0] += luma(right) - luma(left);
             gradient[1] += luma(down) - luma(up);
@@ -201,10 +185,7 @@ fn propose(
     gradient[1] /= count as f32 * 255.0;
     let edge = (gradient[0] * gradient[0] + gradient[1] * gradient[1]).sqrt();
     let camera = scene.camera;
-    let centre = [
-        (x0 as f32 + x1 as f32) * 0.5,
-        (y0 as f32 + y1 as f32) * 0.5,
-    ];
+    let centre = [(x0 as f32 + x1 as f32) * 0.5, (y0 as f32 + y1 as f32) * 0.5];
     let (ray, right, up) = camera_ray(&camera, centre, width, height);
     let (distance, axis, normal, panel_index) = hit_scene(scene, camera.position, ray)?;
     let point = [
@@ -260,8 +241,7 @@ fn propose(
                 across[2] * along[0] - across[0] * along[2],
                 across[0] * along[1] - across[1] * along[0],
             ];
-            let perp_len =
-                (perp[0] * perp[0] + perp[1] * perp[1] + perp[2] * perp[2]).sqrt();
+            let perp_len = (perp[0] * perp[0] + perp[1] * perp[1] + perp[2] * perp[2]).sqrt();
             if perp_len > 1.0e-5 {
                 for value in &mut perp {
                     *value /= perp_len;
@@ -309,7 +289,6 @@ fn propose(
     None
 }
 
-
 fn camera_ray(
     camera: &RoomCamera,
     pixel: [f32; 2],
@@ -334,13 +313,16 @@ fn camera_ray(
         forward[1] + right[1] * ndc_x * tan * aspect + up[1] * ndc_y * tan,
         forward[2] + right[2] * ndc_x * tan * aspect + up[2] * ndc_y * tan,
     ];
-    let length = (direction[0] * direction[0]
-        + direction[1] * direction[1]
-        + direction[2] * direction[2])
-        .sqrt()
-        .max(1.0e-6);
+    let length =
+        (direction[0] * direction[0] + direction[1] * direction[1] + direction[2] * direction[2])
+            .sqrt()
+            .max(1.0e-6);
     (
-        [direction[0] / length, direction[1] / length, direction[2] / length],
+        [
+            direction[0] / length,
+            direction[1] / length,
+            direction[2] / length,
+        ],
         right,
         up,
     )
@@ -372,11 +354,7 @@ fn hit_scene(
     }
 }
 
-fn hit_panel(
-    panel: &Panel,
-    origin: [f32; 3],
-    direction: [f32; 3],
-) -> Option<(f32, usize, f32)> {
+fn hit_panel(panel: &Panel, origin: [f32; 3], direction: [f32; 3]) -> Option<(f32, usize, f32)> {
     let mut near = 0.05f32;
     let mut far = 1.0e6f32;
     let mut axis = 0;

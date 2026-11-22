@@ -70,13 +70,7 @@ impl BulkBody {
     }
 
     /// Fill an axis-aligned box with particles at `spacing`.
-    pub fn add_block(
-        &mut self,
-        min: [f32; 3],
-        max: [f32; 3],
-        spacing: f32,
-        velocity: [f32; 3],
-    ) {
+    pub fn add_block(&mut self, min: [f32; 3], max: [f32; 3], spacing: f32, velocity: [f32; 3]) {
         let counts = [
             (((max[0] - min[0]) / spacing).round() as usize).max(1),
             (((max[1] - min[1]) / spacing).round() as usize).max(1),
@@ -208,10 +202,7 @@ impl BulkGrid {
         {
             return None;
         }
-        Some(
-            (cell[2] as usize * self.dims[1] + cell[1] as usize) * self.dims[0]
-                + cell[0] as usize,
-        )
+        Some((cell[2] as usize * self.dims[1] + cell[1] as usize) * self.dims[0] + cell[0] as usize)
     }
 }
 
@@ -251,8 +242,14 @@ pub fn step(
             for z in 0..3 {
                 for y in 0..3 {
                     for x in 0..3 {
-                        let cell = [start[0] + x as isize, start[1] + y as isize, start[2] + z as isize];
-                        let Some(index) = grid.index(cell) else { continue };
+                        let cell = [
+                            start[0] + x as isize,
+                            start[1] + y as isize,
+                            start[2] + z as isize,
+                        ];
+                        let Some(index) = grid.index(cell) else {
+                            continue;
+                        };
                         let weight = weights[0][x] * weights[1][y] * weights[2][z];
                         if weight <= 0.0 {
                             continue;
@@ -333,8 +330,14 @@ pub fn step(
             for z in 0..3 {
                 for y in 0..3 {
                     for x in 0..3 {
-                        let cell = [start[0] + x as isize, start[1] + y as isize, start[2] + z as isize];
-                        let Some(index) = grid.index(cell) else { continue };
+                        let cell = [
+                            start[0] + x as isize,
+                            start[1] + y as isize,
+                            start[2] + z as isize,
+                        ];
+                        let Some(index) = grid.index(cell) else {
+                            continue;
+                        };
                         let weight = weights[0][x] * weights[1][y] * weights[2][z];
                         if weight <= 0.0 {
                             continue;
@@ -348,8 +351,7 @@ pub fn step(
                             for column in 0..3 {
                                 affine[row][column] += weight
                                     * grid_velocity[row]
-                                    * (cell[column] as f32 * grid.cell
-                                        - particle.position[column]);
+                                    * (cell[column] as f32 * grid.cell - particle.position[column]);
                             }
                         }
                     }
@@ -432,9 +434,7 @@ fn mat_mul(left: [[f32; 3]; 3], right: [[f32; 3]; 3]) -> [[f32; 3]; 3] {
     let mut out = [[0.0f32; 3]; 3];
     for row in 0..3 {
         for column in 0..3 {
-            out[row][column] = (0..3)
-                .map(|k| left[row][k] * right[k][column])
-                .sum::<f32>();
+            out[row][column] = (0..3).map(|k| left[row][k] * right[k][column]).sum::<f32>();
         }
     }
     out
@@ -499,14 +499,17 @@ fn return_map(
         .enumerate()
         .map(|(row, value)| {
             (0..3)
-                .map(|column| value[column] * deviator[column][row] * if row == column { 1.0 } else { 1.0 })
+                .map(|column| {
+                    value[column] * deviator[column][row] * if row == column { 1.0 } else { 1.0 }
+                })
                 .sum::<f32>()
         })
         .sum::<f32>())
     .max(0.0)
     .sqrt();
     let von_mises = (1.5f32).sqrt() * magnitude;
-    let yield_stress = material.yield_stress() + material.damage.hardening * particle.plastic_strain;
+    let yield_stress =
+        material.yield_stress() + material.damage.hardening * particle.plastic_strain;
     if von_mises <= yield_stress || von_mises <= 1.0e-9 {
         return (stress, 0.0);
     }
@@ -560,7 +563,13 @@ mod tests {
             .sum::<f32>()
             / mass;
         for _ in 0..40 {
-            step(&mut grid, std::slice::from_mut(&mut body), &support, [0.0; 3], 5.0e-5);
+            step(
+                &mut grid,
+                std::slice::from_mut(&mut body),
+                &support,
+                [0.0; 3],
+                5.0e-5,
+            );
         }
         let moved = body
             .particles
@@ -568,8 +577,15 @@ mod tests {
             .map(|p| p.position[1] * p.mass)
             .sum::<f32>()
             / mass;
-        assert!((moved - center).abs() < 1.0e-4, "block moved {moved} from {center}");
-        assert!(body.particles.iter().all(|p| p.position.iter().all(|v| v.is_finite())));
+        assert!(
+            (moved - center).abs() < 1.0e-4,
+            "block moved {moved} from {center}"
+        );
+        assert!(
+            body.particles
+                .iter()
+                .all(|p| p.position.iter().all(|v| v.is_finite()))
+        );
     }
 
     #[test]
@@ -591,11 +607,18 @@ mod tests {
                 .iter()
                 .map(|row| row.iter().map(|value| value.abs()).fold(0.0f32, f32::max))
                 .fold(0.0f32, f32::max);
-            assert!(affine < 1.0e-2, "affine {affine} at {:?}", particle.position);
+            assert!(
+                affine < 1.0e-2,
+                "affine {affine} at {:?}",
+                particle.position
+            );
             for (row, values) in particle.deformation.iter().enumerate() {
                 for (column, value) in values.iter().enumerate() {
                     let expected = if row == column { 1.0 } else { 0.0 };
-                    assert!((value - expected).abs() < 1.0e-3, "F {row},{column} = {value}");
+                    assert!(
+                        (value - expected).abs() < 1.0e-3,
+                        "F {row},{column} = {value}"
+                    );
                 }
             }
             assert!(particle.velocity[0] > 4.9);
@@ -621,13 +644,17 @@ mod tests {
         });
         ball.add_sphere([0.2, 0.3, 0.3], 0.06, 0.02, [30.0, 0.0, 0.0]);
         let support = support([48, 32, 32]);
-        let start = ball.particles.iter().map(|p| p.position[0]).sum::<f32>()
-            / ball.particles.len() as f32;
+        let start =
+            ball.particles.iter().map(|p| p.position[0]).sum::<f32>() / ball.particles.len() as f32;
         let mut bodies = [wall, ball];
         for _ in 0..200 {
             step(&mut grid, &mut bodies, &support, [0.0; 3], 5.0e-5);
         }
-        let end = bodies[1].particles.iter().map(|p| p.position[0]).sum::<f32>()
+        let end = bodies[1]
+            .particles
+            .iter()
+            .map(|p| p.position[0])
+            .sum::<f32>()
             / bodies[1].particles.len() as f32;
         assert!(end.is_finite());
         assert!(end > start, "ball did not advance: {start} -> {end}");
@@ -670,7 +697,10 @@ pub fn failed_clusters(body: &BulkBody, spacing: f32) -> Vec<usize> {
     let mut buckets: std::collections::HashMap<[i32; 3], Vec<usize>> =
         std::collections::HashMap::new();
     for (slot, index) in failed.iter().enumerate() {
-        buckets.entry(key(body.particles[*index].position)).or_default().push(slot);
+        buckets
+            .entry(key(body.particles[*index].position))
+            .or_default()
+            .push(slot);
     }
     for (slot, index) in failed.iter().enumerate() {
         let cell = key(body.particles[*index].position);
@@ -716,8 +746,7 @@ impl BulkGrid {
     /// Bytes held by the grid arrays.
     pub fn memory_bytes(&self) -> usize {
         (self.mass.len() * std::mem::size_of::<f32>())
-            + (self.momentum.len() + self.velocity.len())
-                * std::mem::size_of::<[f32; 3]>()
+            + (self.momentum.len() + self.velocity.len()) * std::mem::size_of::<[f32; 3]>()
     }
 }
 

@@ -566,11 +566,7 @@ impl Shell {
         let length = (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2])
             .sqrt()
             .max(1.0e-9);
-        let normal = [
-            normal[0] / length,
-            normal[1] / length,
-            normal[2] / length,
-        ];
+        let normal = [normal[0] / length, normal[1] / length, normal[2] / length];
         let offset = point[0] * normal[0] + point[1] * normal[1] + point[2] * normal[2];
         let side = |index: usize| {
             self.positions[index][0] * normal[0]
@@ -1189,11 +1185,7 @@ impl Shell {
                 count += 1;
             }
         }
-        if count == 0 {
-            0.0
-        } else {
-            sum / count as f32
-        }
+        if count == 0 { 0.0 } else { sum / count as f32 }
     }
 
     /// One sparse load/connectivity relation: intact structural links carry
@@ -1565,10 +1557,12 @@ mod tests {
             shell.step(1.0 / 120.0, [0.0, -9.81, 0.0]);
         }
         assert_eq!(shell.failed_links(), 0);
-        assert!(shell
-            .positions
-            .iter()
-            .all(|p| p.iter().all(|v| v.is_finite())));
+        assert!(
+            shell
+                .positions
+                .iter()
+                .all(|p| p.iter().all(|v| v.is_finite()))
+        );
     }
 
     #[test]
@@ -1580,9 +1574,10 @@ mod tests {
             link.state.strain = 0.01 * column * column;
         }
         let a = shell.strain_form();
-        assert!(a
-            .iter()
-            .any(|value| value[0].abs() + value[1].abs() > 1.0e-4));
+        assert!(
+            a.iter()
+                .any(|value| value[0].abs() + value[1].abs() > 1.0e-4)
+        );
         for link in &mut shell.links {
             link.state.strain *= 2.0;
         }
@@ -1599,10 +1594,12 @@ mod tests {
         for link in &mut shell.links {
             link.state.strain = 0.01;
         }
-        assert!(shell
-            .strain_form()
-            .iter()
-            .all(|value| value.iter().all(|axis| axis.abs() < 1.0e-5)));
+        assert!(
+            shell
+                .strain_form()
+                .iter()
+                .all(|value| value.iter().all(|axis| axis.abs() < 1.0e-5))
+        );
     }
 
     #[test]
@@ -1613,9 +1610,10 @@ mod tests {
             link.state.damage = 0.1 + 0.05 * column * column;
         }
         let a = shell.damage_form();
-        assert!(a
-            .iter()
-            .any(|value| value[0].abs() + value[1].abs() > 1.0e-4));
+        assert!(
+            a.iter()
+                .any(|value| value[0].abs() + value[1].abs() > 1.0e-4)
+        );
         for link in &mut shell.links {
             link.state.damage *= 2.0;
         }
@@ -1631,10 +1629,12 @@ mod tests {
         for link in &mut shell.links {
             link.state.damage = 0.4;
         }
-        assert!(shell
-            .damage_form()
-            .iter()
-            .all(|value| value.iter().all(|axis| axis.abs() < 1.0e-5)));
+        assert!(
+            shell
+                .damage_form()
+                .iter()
+                .all(|value| value.iter().all(|axis| axis.abs() < 1.0e-5))
+        );
     }
 
     #[test]
@@ -1643,10 +1643,12 @@ mod tests {
         for _ in 0..400 {
             shell.step(1.0e-3, [0.0, -9.81, 0.0]);
         }
-        assert!(shell
-            .positions
-            .iter()
-            .all(|p| p.iter().all(|v| v.is_finite())));
+        assert!(
+            shell
+                .positions
+                .iter()
+                .all(|p| p.iter().all(|v| v.is_finite()))
+        );
         let bottom = &shell.positions[0];
         assert!(bottom[1] < 0.0, "cloth did not sag: {bottom:?}");
         assert!(bottom[1] > -0.4, "cloth fell through its clamp: {bottom:?}");

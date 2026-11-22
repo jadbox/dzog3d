@@ -127,7 +127,11 @@ mod tests {
             Some(FormAxis::new(0.7, 1.3, 0.1)),
         ];
         let a = sample(1.0, axes, 1.0e-6);
-        let b = sample(7.0, axes.map(|axis| axis.map(|a| FormAxis::new(a.left * 7.0, a.right * 7.0, a.spacing))), 7.0e-6);
+        let b = sample(
+            7.0,
+            axes.map(|axis| axis.map(|a| FormAxis::new(a.left * 7.0, a.right * 7.0, a.spacing))),
+            7.0e-6,
+        );
         assert!((a.curvature - b.curvature).abs() < 1.0e-5);
         assert!((a.direction()[0] - b.direction()[0]).abs() < 1.0e-6);
     }

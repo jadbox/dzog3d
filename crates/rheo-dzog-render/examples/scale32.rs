@@ -413,14 +413,7 @@ fn main() -> Result<(), String> {
     let mut no_lamps = evidence_room.clone();
     no_lamps.spheres.clear();
     renderer.update_with_frame(&queue, &no_lamps, &frame.field)?;
-    let shell_only = render_image(
-        &device,
-        &queue,
-        &mut renderer,
-        &no_lamps,
-        width,
-        height,
-    )?;
+    let shell_only = render_image(&device, &queue, &mut renderer, &no_lamps, width, height)?;
     let lamp_pixels = count_changed(&rgba, &shell_only, 6);
     let bright = rgba
         .chunks_exact(4)

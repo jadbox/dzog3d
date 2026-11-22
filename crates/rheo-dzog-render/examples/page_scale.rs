@@ -44,8 +44,16 @@ fn main() -> Result<(), String> {
         for x in 0..QUADS {
             let x0 = x as f32 - half;
             let z0 = z as f32 - half;
-            let p = [[x0, 0.0, z0], [x0 + 1.0, 0.0, z0], [x0 + 1.0, 0.0, z0 + 1.0]];
-            let q = [[x0, 0.0, z0], [x0 + 1.0, 0.0, z0 + 1.0], [x0, 0.0, z0 + 1.0]];
+            let p = [
+                [x0, 0.0, z0],
+                [x0 + 1.0, 0.0, z0],
+                [x0 + 1.0, 0.0, z0 + 1.0],
+            ];
+            let q = [
+                [x0, 0.0, z0],
+                [x0 + 1.0, 0.0, z0 + 1.0],
+                [x0, 0.0, z0 + 1.0],
+            ];
             for points in [p, q] {
                 triangles.push(LevelTriangle {
                     vertices: None,
@@ -228,7 +236,9 @@ fn main() -> Result<(), String> {
     device
         .poll(wgpu::PollType::wait_indefinitely())
         .map_err(|error| format!("GPU poll failed: {error}"))?;
-    let mapped = slice.get_mapped_range().map_err(|error| format!("map: {error}"))?;
+    let mapped = slice
+        .get_mapped_range()
+        .map_err(|error| format!("map: {error}"))?;
     let at = 32 * 4;
     let center = [mapped[at], mapped[at + 1], mapped[at + 2]];
     drop(mapped);

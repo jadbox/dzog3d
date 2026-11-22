@@ -7,14 +7,18 @@
 //! and the calibration recovers the elastic parameters from a synthetic path;
 //! an elastic-only path leaves the yield at its prior and labels it Inferred.
 
-use rheo_dzog::calibrate::{
-    MaterialPrior, calibrate_uniaxial, samples_from_record,
-};
+use rheo_dzog::calibrate::{MaterialPrior, calibrate_uniaxial, samples_from_record};
 use rheo_dzog::damage::UniaxialState;
 use rheo_dzog::material::{MaterialDamage, MaterialSection};
 use rheo_dzog::provenance::Origin;
 
-fn record(bulk: f32, shear: f32, yield_strain: f32, hardening: f32, energy: f32) -> MaterialSection {
+fn record(
+    bulk: f32,
+    shear: f32,
+    yield_strain: f32,
+    hardening: f32,
+    energy: f32,
+) -> MaterialSection {
     MaterialSection {
         stiffness: bulk,
         density: if bulk > 5.0e9 { 1800.0 } else { 200.0 },
@@ -30,7 +34,11 @@ fn record(bulk: f32, shear: f32, yield_strain: f32, hardening: f32, energy: f32)
 }
 
 /// Sweep one loading path and return (failure strain, peak stress, state).
-fn sweep(material: &MaterialSection, max_strain: f32, steps: usize) -> (Option<f32>, f32, UniaxialState) {
+fn sweep(
+    material: &MaterialSection,
+    max_strain: f32,
+    steps: usize,
+) -> (Option<f32>, f32, UniaxialState) {
     let mut state = UniaxialState::default();
     let mut failure = None;
     let mut peak = 0.0f32;
@@ -68,12 +76,16 @@ fn main() -> Result<(), String> {
     }
     // One law: the brittle material fails first, the shell last.
     if !(failures[0].1 < failures[1].1 && failures[1].1 < failures[2].1) {
-        return Err(format!("failure order is not brick<wood<cloth: {failures:?}"));
+        return Err(format!(
+            "failure order is not brick<wood<cloth: {failures:?}"
+        ));
     }
     // The elastic order at small strain is the modulus order.
     let small = uniaxial_probe(&brick, &wood, &cloth);
     if !(small.0 > small.1 && small.1 > small.2) {
-        return Err(format!("elastic stress order is not brick>wood>cloth: {small:?}"));
+        return Err(format!(
+            "elastic stress order is not brick>wood>cloth: {small:?}"
+        ));
     }
 
     // Calibration recovers a synthetic wood record from one loading path.
@@ -129,7 +141,11 @@ fn main() -> Result<(), String> {
     Ok(())
 }
 
-fn uniaxial_probe(brick: &MaterialSection, wood: &MaterialSection, cloth: &MaterialSection) -> (f32, f32, f32) {
+fn uniaxial_probe(
+    brick: &MaterialSection,
+    wood: &MaterialSection,
+    cloth: &MaterialSection,
+) -> (f32, f32, f32) {
     let strain = 2.0e-4;
     (
         rheo_dzog::damage::uniaxial(brick, strain).stress,
