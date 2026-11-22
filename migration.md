@@ -522,7 +522,8 @@ versions.
   G fires a straight projectile with room-bound despawn
   (`out/309_rheoplay_projectile.mp4`); the weapon extends and flashes on the
   combat phase (`out/310_rheoplay_attack_anim.mp4`); continuous forward/strafe/
-  turn control is recorded in `out/311_rheoplay_analog.mp4`. A tabular Q-learning target selector
+  turn control is recorded in `out/311_rheoplay_analog.mp4`; a distance-driven
+  gait and first-person observer are in `out/312_rheoplay_gait.mp4`. A tabular Q-learning target selector
   over the same relations finishes 5/5 with enemy 0 in 241 steps, HP 2/3
   (`out/308_rheoplay_learned.mp4`); attack animation and continuous control are
   recorded in `out/310` and `out/311`. S5 fit-residual interval fails 0.000/0.150;

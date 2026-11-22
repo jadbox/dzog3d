@@ -1153,6 +1153,8 @@ generator as a **probabilistic inverse projection**:
   forward, strafe and turn; `step_control` applies it, a radial deadzone maps
   gamepad axes, and session mouse motion contributes yaw. Headless `--analog`
   records a smooth 240-frame path (`out/311_rheoplay_analog.mp4`). A
+  distance-driven gait (1.4 m stride) supplies speed-scaled bob/sway and a
+  1.6 m first-person observer (`out/312_rheoplay_gait.mp4`). A
   tabular Q-learning policy over the same relations plus the enemy completes a
   greedy episode in 241 steps (HP 2/3, 5/5, enemy 0) after 2,000 simulated
   episodes; exploration-inclusive training win is 0.79 and a uniform-random

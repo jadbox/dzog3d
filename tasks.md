@@ -242,6 +242,36 @@ Source snapshot: `implicatemodel` `b2a8a652`. Proposal:
   `rheo`/`rheo-learning`/`rheo-hd`/game code is absent. History remains in git;
   the full workspace test gate is green after the removal.
 
+## P4 — Doom second-family pilot (planned)
+
+Source: `sources/doom_gameplay_raw.webm` (70 s, 854×480, 29.97 fps). It has
+rooms, corridors, doors, dark areas, enemies and projectile combat, with HUD
+and weapon overlay. The target is **relationally coherent and procedurally
+Doom-like**, not a pixel/sprite clone.
+
+- **P4.0 Gait / observer locomotion — done.** Distance-driven gait phase
+  (1.4 m stride), speed-scaled bob/sway, and a 1.6 m first-person observer
+  (fov 70°) on the one clock. `V` toggles first person in the window;
+  `--first-person` in the headless path. Clip: 240 frames, 8.29 m,
+  3 interactions, `out/312_rheoplay_gait.mp4`. No per-object timer, no Doom
+  branch.
+- **P4.1 Source audit.** Select a 10–15 s continuous room→door→enemy segment;
+  mask HUD/weapon; SfM → dense → TSDF. If registration/texture support fails,
+  record the Doom source as data-limited and stop.
+- **P4.2 S2/S3 evidence.** Closed-room containment, bounded door aperture, and
+  the structure-preserving null; multi-room occlusion-aware 5-view gain.
+- **P4.3 S4 evidence.** Real enemy tracks above 3× residual; agency remains
+  observational unless an intervention record exists.
+- **P4.4 M4 level.** Generic `Door`/`Pickup`/`Combat`/`Projectile` relations;
+  bot enters, opens the door, takes the key, defeats an enemy, reaches the
+  exit. No Doom-specific branch, texture or sprite.
+- **P4.5 Generalization.** Second-family posterior, ablations, runtime/bundle
+  size, relation F1 and free-roam; fidelity `inspired`.
+
+Negative controls: Quake/UT99 through the same pipeline, shuffled relations,
+synthetic room. The pilot is one bounded attempt; Doom’s repetitive textures,
+HUD and sprites may make it data-limited.
+
 ### M1 detail
 
 - **`rheo-bundle` — done (M1a):** the container (52-byte header, SHA-256,

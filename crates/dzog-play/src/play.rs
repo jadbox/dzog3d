@@ -40,6 +40,7 @@ pub struct PlayOptions {
     pub learned: bool,
     pub projectile: bool,
     pub analog: bool,
+    pub first_person: bool,
 }
 
 impl Default for PlayOptions {
@@ -61,6 +62,7 @@ impl Default for PlayOptions {
             learned: false,
             projectile: false,
             analog: false,
+            first_person: false,
         }
     }
 }
@@ -541,6 +543,7 @@ pub struct SessionActor {
     pub yaw: f32,
     pub radius: f32,
     pub distance: f32,
+    pub speed: f32,
 }
 
 impl SessionActor {
@@ -554,6 +557,7 @@ impl SessionActor {
             yaw: std::f32::consts::PI,
             radius: 0.3,
             distance: 0.0,
+            speed: 0.0,
         }
     }
 
@@ -578,6 +582,11 @@ impl SessionActor {
             position[axis] =
                 position[axis].clamp(scene.room_min[axis] + 0.25, scene.room_max[axis] - 0.25);
         }
+        let (bob, sway) = self.gait_offsets();
+        let right = [forward[2], 0.0, -forward[0]];
+        position[1] += bob;
+        position[0] += right[0] * sway;
+        position[2] += right[2] * sway;
         let target = [self.position[0], self.position[1] + 1.1, self.position[2]];
         let delta = [
             target[0] - position[0],
@@ -590,6 +599,41 @@ impl SessionActor {
             yaw: delta[0].atan2(delta[2]),
             pitch: (delta[1] / horizontal.max(1.0e-3)).atan(),
             fov_deg: 62.0,
+        }
+    }
+
+    /// Gait phase is a function of distance traveled, not a per-object timer.
+    pub fn gait_phase(&self) -> f32 {
+        const STRIDE_M: f32 = 1.4;
+        (self.distance / STRIDE_M * std::f32::consts::TAU).rem_euclid(std::f32::consts::TAU)
+    }
+
+    fn gait_offsets(&self) -> (f32, f32) {
+        let amount = (self.speed / 2.0).clamp(0.0, 1.0);
+        let phase = self.gait_phase();
+        (
+            0.025 * amount * (2.0 * phase).sin(),
+            0.012 * amount * phase.sin(),
+        )
+    }
+
+    /// First-person observer at eye height, with the same gait offsets.
+    pub fn first_person_camera(&self, scene: &RoomScene) -> RoomCamera {
+        let forward = [self.yaw.sin(), 0.0, self.yaw.cos()];
+        let right = [forward[2], 0.0, -forward[0]];
+        let (bob, sway) = self.gait_offsets();
+        let position = [
+            (self.position[0] + right[0] * sway)
+                .clamp(scene.room_min[0] + 0.25, scene.room_max[0] - 0.25),
+            self.position[1] + 1.6 + bob,
+            (self.position[2] + right[2] * sway)
+                .clamp(scene.room_min[2] + 0.25, scene.room_max[2] - 0.25),
+        ];
+        RoomCamera {
+            position,
+            yaw: self.yaw,
+            pitch: -0.03,
+            fov_deg: 70.0,
         }
     }
 
@@ -613,6 +657,7 @@ impl SessionActor {
             strafe: control.strafe.clamp(-1.0, 1.0),
             turn: control.turn,
         };
+        self.speed = (control.forward.hypot(control.strafe) * 2.0).min(2.0);
         let delta = control_delta(self.yaw, control, 2.0, dt);
         let before = self.position;
         swept_move(
@@ -1223,8 +1268,13 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
                 yaw: lf.yaw,
                 radius: 0.3,
                 distance: 0.0,
+                speed: 0.0,
             };
-            scene.camera = actor.follow_camera(&scene);
+            scene.camera = if options.first_person {
+                actor.first_person_camera(&scene)
+            } else {
+                actor.follow_camera(&scene)
+            };
             learned_actor = Some((lf, actor));
         } else if let Some(actor) = actor.as_mut() {
             if let Some(combat) = combat.as_mut() {
@@ -1269,7 +1319,11 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
             if let Some(interactables) = interactables.as_ref() {
                 door_block(actor, interactables);
             }
-            scene.camera = actor.follow_camera(&scene);
+            scene.camera = if options.first_person {
+                actor.first_person_camera(&scene)
+            } else {
+                actor.follow_camera(&scene)
+            };
         } else {
             scene.camera.yaw = base_yaw + frame as f32 * 0.01;
         }
@@ -1277,7 +1331,11 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
         complex.flush();
         let mut level_frame = complex.prepare(scene.camera.position);
         if let Some((lf, actor)) = learned_actor.as_ref() {
-            let mut dynamic = vec![actor.capsule()];
+            let mut dynamic = if options.first_person {
+                Vec::new()
+            } else {
+                vec![actor.capsule()]
+            };
             for (position, kind, done) in &lf.objects {
                 if let Some(capsule) = learn::object_capsule(*position, *kind, *done) {
                     dynamic.push(capsule);
@@ -1294,7 +1352,11 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
             }
             complex.set_dynamic(&mut level_frame, &dynamic);
         } else if let Some(actor) = actor.as_ref() {
-            let mut dynamic = vec![actor.capsule()];
+            let mut dynamic = if options.first_person {
+                Vec::new()
+            } else {
+                vec![actor.capsule()]
+            };
             if let Some(interactables) = interactables.as_ref() {
                 dynamic.extend(
                     interactables
@@ -1308,7 +1370,9 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
                     dynamic.push(enemy);
                 }
                 dynamic.extend(combat.projectile_capsules());
-                dynamic.extend(combat.weapon_capsules(actor));
+                if !options.first_person {
+                    dynamic.extend(combat.weapon_capsules(actor));
+                }
             }
             complex.set_dynamic(&mut level_frame, &dynamic);
         }
@@ -1337,6 +1401,9 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
         let mut lines = lines;
         if options.analog {
             lines.push("ANALOG CONTROL".to_string());
+        }
+        if options.first_person {
+            lines.push("FIRST PERSON".to_string());
         }
         if let Some((lf, _)) = learned_actor.as_ref() {
             lines.push(format!(
@@ -1642,6 +1709,30 @@ mod tests {
 }
 
 #[cfg(test)]
+mod gait_tests {
+    use super::*;
+
+    #[test]
+    fn gait_phase_is_distance_driven_and_speed_scaled() {
+        let mut actor = SessionActor {
+            position: [0.0, 0.0, 0.0],
+            yaw: 0.0,
+            radius: 0.3,
+            distance: 0.0,
+            speed: 2.0,
+        };
+        assert_eq!(actor.gait_phase(), 0.0);
+        actor.distance = 0.7;
+        assert!((actor.gait_phase() - std::f32::consts::PI).abs() < 1.0e-4);
+        let (bob, sway) = actor.gait_offsets();
+        assert!(bob.abs() < 1.0e-5, "{bob}");
+        assert!(sway.abs() > 0.0, "{sway}");
+        actor.speed = 0.0;
+        assert_eq!(actor.gait_offsets(), (0.0, 0.0));
+    }
+}
+
+#[cfg(test)]
 mod control_tests {
     use super::*;
 
@@ -1704,6 +1795,7 @@ mod weapon_tests {
             yaw: std::f32::consts::PI,
             radius: 0.3,
             distance: 0.0,
+            speed: 0.0,
         };
         let rest = weapon_capsules_for(&actor, 0.0);
         let strike = weapon_capsules_for(&actor, 1.0);
@@ -1750,6 +1842,7 @@ mod door_tests {
             yaw: std::f32::consts::PI,
             radius: 0.3,
             distance: 0.0,
+            speed: 0.0,
         };
         let mut door = Interactable {
             position: [0.0, 0.0, -1.0],

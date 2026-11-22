@@ -167,6 +167,9 @@ impl ApplicationHandler for App {
                     PhysicalKey::Code(KeyCode::KeyR) if pressed => {
                         state.toggle_recording();
                     }
+                    PhysicalKey::Code(KeyCode::KeyV) if pressed => {
+                        state.first_person = !state.first_person;
+                    }
                     PhysicalKey::Code(KeyCode::KeyX) if pressed => {
                         if let (Some(combat), Some(actor)) =
                             (state.combat.as_mut(), state.actor.as_ref())
@@ -298,6 +301,7 @@ struct WindowState {
     pad: Control,
     mouse_turn: f32,
     session: bool,
+    first_person: bool,
     playing: bool,
     recording: bool,
     record_dir: Option<PathBuf>,
@@ -449,6 +453,7 @@ impl WindowState {
             pad: Control::default(),
             mouse_turn: 0.0,
             session: options.session,
+            first_person: options.first_person,
             playing: false,
             recording: options.record.is_some(),
             record_dir: options.record.clone(),
@@ -625,7 +630,11 @@ impl WindowState {
                 interactable.apply();
                 self.interactions += 1;
             }
-            self.scene.camera = actor.follow_camera(&self.scene);
+            self.scene.camera = if self.first_person {
+                actor.first_person_camera(&self.scene)
+            } else {
+                actor.follow_camera(&self.scene)
+            };
         } else {
             let move_forward = f32::from(self.keys.forward) - f32::from(self.keys.back);
             let move_right = f32::from(self.keys.right) - f32::from(self.keys.left);
@@ -645,7 +654,11 @@ impl WindowState {
         }
         let mut level_frame = self.complex.prepare(self.scene.camera.position);
         if let Some(actor) = self.actor.as_ref() {
-            let mut dynamic = vec![actor.capsule()];
+            let mut dynamic = if self.first_person {
+                Vec::new()
+            } else {
+                vec![actor.capsule()]
+            };
             dynamic.extend(
                 self.interactables
                     .iter()
@@ -657,7 +670,9 @@ impl WindowState {
                     dynamic.push(enemy);
                 }
                 dynamic.extend(combat.projectile_capsules());
-                dynamic.extend(combat.weapon_capsules(actor));
+                if !self.first_person {
+                    dynamic.extend(combat.weapon_capsules(actor));
+                }
             }
             self.complex.set_dynamic(&mut level_frame, &dynamic);
         }
@@ -709,6 +724,9 @@ impl WindowState {
                 None
             },
         );
+        if self.first_person {
+            lines.push("FIRST PERSON".to_string());
+        }
         if let Some(combat) = self.combat.as_ref() {
             lines.push(format!(
                 "HP {}/3   ENEMY {}/{}   X ATTACK",
