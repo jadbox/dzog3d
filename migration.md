@@ -479,7 +479,9 @@ versions.
   Split-conformal scale 4.963 gives test 68/95 0.786/0.907, NLL 4.32 vs 4.21;
   68% misses the ±0.10 band by 0.006. A two-component Rayleigh mixture
   (0.679 @ 0.680 px + 0.321 @ 3.371 px) gives 0.583/0.951 and NLL 1.756,
-  entering the band with 0.003 margin.
+  entering the band with 0.003 margin; ECE **0.0382** passes the 0.05 gate,
+  overconfident control 0.3472. Active-view coverage fails: 0.537 vs 0.526
+  uniform, gain 0.011 < 0.10.
 - Held-out MDL planes — dense 6 = quorum 6; sparse 6 vs quorum 3; both nulls 0.
 - MDL cylinders — sparse 7, dense 2, nulls 0; coaxial shells and a weak
   volume null leave the cylinder count unconfirmed.

@@ -408,6 +408,160 @@ pub fn predictive_calibration(evidence: &Evidence) -> Result<PredictiveCalibrati
     })
 }
 
+/// Active-view selection over candidate cameras.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ActiveSelection {
+    pub count: usize,
+    pub active: Vec<usize>,
+    pub uniform: Vec<usize>,
+    pub active_coverage: f64,
+    pub uniform_coverage: f64,
+    pub active_weight: f64,
+    pub uniform_weight: f64,
+    pub shuffled_coverage: Vec<f64>,
+    pub coverage_gain: f64,
+}
+
+/// Greedy active-view selection by newly covered points.
+///
+/// A view is scored by the fit-point reprojection weight it sees that no
+/// selected view has covered yet, with a small weight for overlap. The uniform
+/// baseline takes evenly spaced candidates; the shuffled control draws
+/// deterministic random subsets. Coverage is the union of visible points.
+pub fn select_active_views(
+    evidence: &Evidence,
+    candidates: &[rheo_evidence::CameraPose],
+    count: usize,
+) -> Result<ActiveSelection, String> {
+    let intrinsics = evidence
+        .intrinsics
+        .ok_or("active views: evidence has no intrinsics")?;
+    if candidates.len() < count || count == 0 {
+        return Err("active views: not enough candidates".into());
+    }
+    let points: Vec<([f32; 3], f64)> = evidence
+        .points
+        .iter()
+        .map(|point| {
+            let weight = 1.0 / (1.0 + point.reprojection_error.unwrap_or(0.5) as f64);
+            (point.xyz, weight)
+        })
+        .collect();
+    let visible: Vec<Vec<usize>> = candidates
+        .iter()
+        .map(|camera| {
+            points
+                .iter()
+                .enumerate()
+                .filter(|(_, (xyz, _))| visible(camera, *xyz, intrinsics))
+                .map(|(index, _)| index)
+                .collect()
+        })
+        .collect();
+    let mut covered = vec![false; points.len()];
+    let mut active = Vec::new();
+    for _ in 0..count {
+        let mut best: Option<(usize, f64)> = None;
+        for index in 0..candidates.len() {
+            if active.contains(&index) {
+                continue;
+            }
+            let gain: f64 = visible[index]
+                .iter()
+                .map(|point| {
+                    let weight = points[*point].1;
+                    if covered[*point] {
+                        0.25 * weight
+                    } else {
+                        weight
+                    }
+                })
+                .sum();
+            if best.is_none_or(|(_, score)| gain > score) {
+                best = Some((index, gain));
+            }
+        }
+        let Some((index, _)) = best else {
+            break;
+        };
+        active.push(index);
+        for point in &visible[index] {
+            covered[*point] = true;
+        }
+    }
+    let uniform: Vec<usize> = (0..count)
+        .map(|index| index * candidates.len() / count)
+        .collect();
+    let coverage = |selection: &[usize]| {
+        let mut covered = vec![false; points.len()];
+        for index in selection {
+            for point in &visible[*index] {
+                covered[*point] = true;
+            }
+        }
+        covered.iter().filter(|value| **value).count() as f64 / points.len() as f64
+    };
+    let weight = |selection: &[usize]| {
+        let mut covered = vec![false; points.len()];
+        let mut total = 0.0;
+        for index in selection {
+            for point in &visible[*index] {
+                if !covered[*point] {
+                    covered[*point] = true;
+                    total += points[*point].1;
+                }
+            }
+        }
+        total
+    };
+    let active_coverage = coverage(&active);
+    let uniform_coverage = coverage(&uniform);
+    let mut state = 0x9e37_79b9_u64;
+    let mut shuffled_coverage = Vec::new();
+    for _ in 0..5 {
+        let mut pool: Vec<usize> = (0..candidates.len()).collect();
+        for index in (1..pool.len()).rev() {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let swap = (state >> 33) as usize % (index + 1);
+            pool.swap(index, swap);
+        }
+        shuffled_coverage.push(coverage(&pool[..count]));
+    }
+    Ok(ActiveSelection {
+        count,
+        active_coverage,
+        uniform_coverage,
+        active_weight: weight(&active),
+        uniform_weight: weight(&uniform),
+        shuffled_coverage,
+        coverage_gain: active_coverage - uniform_coverage,
+        active,
+        uniform,
+    })
+}
+
+fn visible(
+    camera: &rheo_evidence::CameraPose,
+    xyz: [f32; 3],
+    intrinsics: rheo_evidence::CameraIntrinsics,
+) -> bool {
+    let rotation = quaternion_rotation(camera.quaternion);
+    let delta = [
+        xyz[0] - camera.center[0],
+        xyz[1] - camera.center[1],
+        xyz[2] - camera.center[2],
+    ];
+    let x = rotation[0][0] * delta[0] + rotation[0][1] * delta[1] + rotation[0][2] * delta[2];
+    let y = rotation[1][0] * delta[0] + rotation[1][1] * delta[1] + rotation[1][2] * delta[2];
+    let z = rotation[2][0] * delta[0] + rotation[2][1] * delta[1] + rotation[2][2] * delta[2];
+    if z <= 1.0e-6 {
+        return false;
+    }
+    let u = intrinsics.fx * x / z + intrinsics.cx;
+    let v = intrinsics.fy * y / z + intrinsics.cy;
+    u >= 0.0 && v >= 0.0 && u < intrinsics.width as f32 && v < intrinsics.height as f32
+}
+
 /// Split-conformal calibration of the predictive reprojection scale.
 ///
 /// Half the holdout cameras set the inflation factor; the other half is
@@ -505,7 +659,7 @@ pub fn split_predictive_calibration(evidence: &Evidence) -> Result<SplitCalibrat
 /// The residual law has a sharp core and a heavy tail; one Rayleigh scale
 /// over-covers the core and under-covers the tail. The mixture is fitted on
 /// the even holdout cameras and tested on the odd cameras.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct MixtureCalibration {
     pub calibration_count: usize,
     pub test_count: usize,
@@ -517,6 +671,12 @@ pub struct MixtureCalibration {
     pub test_nll: f64,
     pub single_coverage_68: f64,
     pub single_coverage_95: f64,
+    /// Mean absolute quantile calibration error over 10 predicted quantiles.
+    pub ece: f64,
+    /// `(predicted, observed)` pairs for the reliability curve.
+    pub ece_bins: Vec<[f64; 2]>,
+    /// Same curve under a 4x overconfident mixture; the negative control.
+    pub overconfident_ece: f64,
 }
 
 /// Fit a two-component Rayleigh mixture by EM.
@@ -626,6 +786,50 @@ pub fn split_mixture_calibration(evidence: &Evidence) -> Result<MixtureCalibrati
         .sqrt();
     let single = (rms / (2.0f64).sqrt()).max(1.0e-9);
     let single_radius = |probability: f64| single * (-2.0 * (1.0 - probability).ln()).sqrt();
+    let quantiles = [
+        0.05f64, 0.15, 0.25, 0.35, 0.45, 0.55, 0.65, 0.75, 0.85, 0.95,
+    ];
+    let mut ece_bins = Vec::new();
+    for probability in quantiles {
+        let limit = radius(probability);
+        let observed =
+            test.iter().filter(|value| **value <= limit).count() as f64 / test.len() as f64;
+        ece_bins.push([probability, observed]);
+    }
+    let ece = ece_bins
+        .iter()
+        .map(|[predicted, observed]| (predicted - observed).abs())
+        .sum::<f64>()
+        / ece_bins.len() as f64;
+    let overconfident_cdf = |value: f64| {
+        let core = core / 4.0;
+        let tail = tail / 4.0;
+        weight * (1.0 - (-value * value / (2.0 * core * core)).exp())
+            + (1.0 - weight) * (1.0 - (-value * value / (2.0 * tail * tail)).exp())
+    };
+    let overconfident_radius = |probability: f64| {
+        let mut low = 0.0;
+        let mut high = upper;
+        for _ in 0..80 {
+            let middle = 0.5 * (low + high);
+            if overconfident_cdf(middle) < probability {
+                low = middle;
+            } else {
+                high = middle;
+            }
+        }
+        0.5 * (low + high)
+    };
+    let overconfident_ece = quantiles
+        .iter()
+        .map(|probability| {
+            let limit = overconfident_radius(*probability);
+            let observed =
+                test.iter().filter(|value| **value <= limit).count() as f64 / test.len() as f64;
+            (probability - observed).abs()
+        })
+        .sum::<f64>()
+        / quantiles.len() as f64;
     Ok(MixtureCalibration {
         calibration_count: calibration.len(),
         test_count: test.len(),
@@ -637,6 +841,9 @@ pub fn split_mixture_calibration(evidence: &Evidence) -> Result<MixtureCalibrati
         test_nll: nll,
         single_coverage_68: fraction(&test, single_radius(0.68)),
         single_coverage_95: fraction(&test, single_radius(0.95)),
+        ece,
+        ece_bins,
+        overconfident_ece,
     })
 }
 
@@ -1011,6 +1218,17 @@ mod tests {
         assert!((weight - 0.9).abs() < 0.05, "{weight}");
         assert!((core - 0.5).abs() < 0.08, "{core}");
         assert!((tail - 4.0).abs() < 0.9, "{tail}");
+    }
+
+    #[test]
+    fn mixture_ece_is_small_when_noise_matches() {
+        let evidence = noisy_evidence(0.5, 0.5);
+        let calibration = split_mixture_calibration(&evidence).unwrap();
+        assert!(calibration.ece < 0.08, "{calibration:?}");
+        assert!(
+            calibration.overconfident_ece > calibration.ece,
+            "{calibration:?}"
+        );
     }
 
     #[test]

@@ -290,8 +290,16 @@ or priors are wrong; stop and fix them.
   even holdout cameras: weight **0.679**, core **0.680 px**, tail **3.371 px**.
   Odd-camera test (2,262 observations): 68/95% coverage **0.583 / 0.951**;
   NLL **1.756** (single scale 4.323); single-scale 68/95 0.786/0.907. The 68%
-  point enters the ±0.10 band with 0.003 margin; 95% is inside. ECE, active
-  views and covariance propagation remain.
+  point enters the ±0.10 band with 0.003 margin; 95% is inside.
+- **ECE — PASS.** Quantile calibration over 10 predicted quantiles on the
+  odd-camera test: **ECE 0.0382 < 0.05**; the 4× overconfident mixture gives
+  **0.3472**, so the metric rejects miscalibration. Mixture predictive is
+  admitted for this holdout.
+- **Active views — FAIL.** Greedy new-point coverage selects 5 of 20 holdout
+  cameras: coverage **0.537** vs uniform **0.526**, gain **0.011** against the
+  pre-registered ≥0.10; shuffled coverage 0.197–0.517. The camera pool sees
+  nearly the same points, so there is no coverage headroom. Active-view
+  selection is not claimed; a diverse/occluded candidate pool is required.
 - Laplace/MCMC/nested sampling; posterior predictive NLL and coverage.
 - Active keyframe selection by expected information gain.
 - P1: held-out cameras, relation-mask/edge agreement, free-roam path with no
@@ -302,7 +310,8 @@ or priors are wrong; stop and fix them.
   no GA, no dense evidence.
 
 **Gate:** held-out NLL beats the fixed-family baseline by a pre-registered
-margin; **ECE < 0.05**; active views beat uniform frames at equal compute.
+margin; **ECE < 0.05** (mixture passes at 0.0382); active views beat uniform
+frames at equal compute (fails: gain 0.011 < 0.10).
 **Falsifier:** if the posterior predictive is worse than the baseline, the extra
 structure is not paying rent. Simplify.
 

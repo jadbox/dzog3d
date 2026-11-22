@@ -1067,7 +1067,11 @@ generator as a **probabilistic inverse projection**:
   but the residual law is not Rayleigh. A two-component Rayleigh mixture
   (0.679 at 0.680 px, 0.321 at 3.371 px) reaches 0.583/0.951 with NLL 1.756 on
   the untouched half, entering the 68% band by 0.003. The predictive law is a
-  measured core+tail mixture, not a Gaussian; ECE and active views remain. Apertures are interval relations on a measured
+  measured core+tail mixture, not a Gaussian; its quantile ECE is 0.0382
+  against the 0.05 gate, and a 4× overconfident control reaches 0.3472.
+  Active-view selection by new-point coverage fails on the film-run camera
+  pool (0.537 vs 0.526 uniform, gain 0.011), because every view sees nearly
+  the same points. Apertures are interval relations on a measured
   vertical plane; a wall segment with open ends is an edge, not a portal.
 - **Dynamics.** Static relations are structure; movers are a symplectic/phase-
   space evolution layer. Animating level assets and agents are separated by

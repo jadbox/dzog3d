@@ -57,6 +57,7 @@ fn evaluate(args: &[String]) -> Result<(), String> {
         [verb, rest @ ..] if verb == "apertures" => evaluate_apertures(rest),
         [verb, rest @ ..] if verb == "regions" => evaluate_regions(rest),
         [verb, rest @ ..] if verb == "tracks" => evaluate_tracks(rest),
+        [verb, rest @ ..] if verb == "active-views" => evaluate_active_views(rest),
         [verb, rest @ ..] if verb == "relation-control" => evaluate_relation_control(rest),
         _ => {
             Err("usage: rheo evaluate reprojection --evidence <json> [--split fit|holdout]".into())
@@ -160,6 +161,10 @@ fn evaluate_calibration(args: &[String]) -> Result<(), String> {
                 mixture.test_nll,
                 mixture.single_coverage_68,
                 mixture.single_coverage_95
+            );
+            println!(
+                "  ECE {:.4} (gate < 0.05); overconfident control ECE {:.4}",
+                mixture.ece, mixture.overconfident_ece
             );
             let passed = (mixture.test_coverage_68 - 0.68).abs() <= 0.10
                 && (mixture.test_coverage_95 - 0.95).abs() <= 0.05;
@@ -277,6 +282,67 @@ fn evaluate_relation_control(args: &[String]) -> Result<(), String> {
         Some(axis) => println!("control invalid: axis {axis} has degenerate extent"),
         None if control.ratio >= 4.0 => println!("PASS: ratio >= 4"),
         None => println!("FAIL: ratio < 4"),
+    }
+    Ok(())
+}
+
+fn evaluate_active_views(args: &[String]) -> Result<(), String> {
+    let mut path = None;
+    let mut count = 5usize;
+    let mut out = None;
+    let mut index = 0;
+    while index < args.len() {
+        match (args[index].as_str(), args.get(index + 1).cloned()) {
+            ("--evidence", Some(value)) => path = Some(PathBuf::from(value)),
+            ("--count", Some(value)) => {
+                count = value.parse().map_err(|_| "--count must be an integer")?
+            }
+            ("--out", Some(value)) => out = Some(PathBuf::from(value)),
+            (key, _) => return Err(format!("unknown active-views option {key}")),
+        }
+        index += 2;
+    }
+    let path = path.ok_or("evaluate active-views needs --evidence")?;
+    let text =
+        std::fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let evidence = rheo_evidence::Evidence::from_json(&text)?;
+    let candidates: Vec<rheo_evidence::CameraPose> = evidence
+        .cameras
+        .iter()
+        .filter(|camera| camera.split == rheo_evidence::Split::Holdout)
+        .cloned()
+        .collect();
+    let selection = rheo_metrics::select_active_views(&evidence, &candidates, count)?;
+    println!(
+        "active {} coverage {:.3}, weight {:.1}; uniform {} coverage {:.3}, weight {:.1}; gain {:.3}",
+        count,
+        selection.active_coverage,
+        selection.active_weight,
+        count,
+        selection.uniform_coverage,
+        selection.uniform_weight,
+        selection.coverage_gain
+    );
+    println!(
+        "active {:?}; uniform {:?}; shuffled coverage {:?}",
+        selection.active, selection.uniform, selection.shuffled_coverage
+    );
+    let passed =
+        selection.coverage_gain >= 0.10 && selection.active_weight >= selection.uniform_weight;
+    println!(
+        "{}",
+        if passed {
+            "PASS: active coverage gain >= 0.10"
+        } else {
+            "FAIL: active coverage gain < 0.10"
+        }
+    );
+    if let Some(out) = out {
+        std::fs::write(
+            &out,
+            serde_json::to_vec_pretty(&selection).map_err(|error| error.to_string())?,
+        )
+        .map_err(|error| format!("{}: {error}", out.display()))?;
     }
     Ok(())
 }
@@ -1631,6 +1697,7 @@ fn usage() {
          rheo evaluate apertures --evidence <json> --primitives <json> \\\n       [--bin 0.25] [--min-points 3] [--min-aperture 1.0] [--out <json>]\n  \
          rheo evaluate regions --evidence <json> --primitives <json> \\\n       [--voxel 0.25] [--support 0.08] [--margin 8] [--out <json>]\n  \
          rheo evaluate tracks --frames <dir> [--fps 10] [--inject none|pan|patch] [--out <json>]\n  \
+         rheo evaluate active-views --evidence <json> [--count 5] [--out <json>]\n  \
          rheo evaluate relation-control --evidence <json> [--tolerance 0.05] [--normal-cos 0] [--shuffles 5]"
     );
 }
