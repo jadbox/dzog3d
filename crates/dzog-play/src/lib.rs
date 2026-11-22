@@ -3,6 +3,7 @@
 pub mod body;
 pub mod demo3d;
 pub mod learn;
+pub mod nav;
 pub mod overlay;
 pub mod play;
 pub mod play_window;

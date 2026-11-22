@@ -1,0 +1,283 @@
+//! 2-D occupancy and A* over the one support.
+//!
+//! The grid is a projection of the same panels the renderer and collision use:
+//! a cell is walkable when no vertical panel crosses the body at that cell,
+//! and a neighbour is reachable when its floor rise is within step height.
+//! It knows nothing about actors or games.
+
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
+
+use rheo_dzog_render::room::Panel;
+
+const CELL: f32 = 0.25;
+
+/// Plan a path in the x/z plane. Returns floor points, or an empty path when
+/// no route exists. `radius` keeps the path off walls; `step_height` is the
+/// maximum rise between neighbours.
+pub fn plan(
+    room_min: [f32; 3],
+    room_max: [f32; 3],
+    panels: &[Panel],
+    start: [f32; 3],
+    goal: [f32; 3],
+    radius: f32,
+    step_height: f32,
+) -> Vec<[f32; 3]> {
+    let min_x = room_min[0] + radius;
+    let max_x = room_max[0] - radius;
+    let min_z = room_min[2] + radius;
+    let max_z = room_max[2] - radius;
+    if max_x <= min_x || max_z <= min_z {
+        return Vec::new();
+    }
+    let width = ((max_x - min_x) / CELL).floor() as usize + 1;
+    let height = ((max_z - min_z) / CELL).floor() as usize + 1;
+    let at = |ix: usize, iz: usize| iz * width + ix;
+    let x_at = |ix: usize| min_x + ix as f32 * CELL;
+    let z_at = |iz: usize| min_z + iz as f32 * CELL;
+
+    let mut floor = vec![room_min[1]; width * height];
+    let mut blocked = vec![false; width * height];
+    for iz in 0..height {
+        for ix in 0..width {
+            let x = x_at(ix);
+            let z = z_at(iz);
+            let mut level = room_min[1];
+            for panel in panels {
+                let thin = panel.max[1] - panel.min[1] <= 0.12;
+                if thin
+                    && x >= panel.min[0]
+                    && x <= panel.max[0]
+                    && z >= panel.min[2]
+                    && z <= panel.max[2]
+                {
+                    level = level.max(panel.max[1]);
+                }
+            }
+            let index = at(ix, iz);
+            floor[index] = level;
+            for panel in panels {
+                let thin = panel.max[1] - panel.min[1] <= 0.12;
+                if thin {
+                    continue;
+                }
+                if x >= panel.min[0] - radius
+                    && x <= panel.max[0] + radius
+                    && z >= panel.min[2] - radius
+                    && z <= panel.max[2] + radius
+                    && panel.max[1] > level + 0.2
+                    && panel.min[1] < level + 1.6
+                    && panel.max[1] > level + step_height
+                {
+                    blocked[index] = true;
+                    break;
+                }
+            }
+        }
+    }
+
+    let cell_of = |point: [f32; 3]| {
+        let ix = ((point[0] - min_x) / CELL)
+            .round()
+            .clamp(0.0, (width - 1) as f32) as usize;
+        let iz = ((point[2] - min_z) / CELL)
+            .round()
+            .clamp(0.0, (height - 1) as f32) as usize;
+        at(ix, iz)
+    };
+    // When a cell is blocked, choose the nearest walkable cell on the side
+    // that faces the other endpoint, not the first ring cell. This keeps a
+    // body that grazed a door frame from routing backwards around it.
+    let nearest = |index: usize, toward: usize| -> Option<usize> {
+        if !blocked[index] {
+            return Some(index);
+        }
+        let ix = index % width;
+        let iz = index / width;
+        let tx = toward % width;
+        let tz = toward / width;
+        let mut best: Option<(usize, usize)> = None;
+        for ring in 1..=8usize {
+            for dz in -(ring as i32)..=ring as i32 {
+                for dx in -(ring as i32)..=ring as i32 {
+                    if dx.abs() as usize != ring && dz.abs() as usize != ring {
+                        continue;
+                    }
+                    let nx = ix as i32 + dx;
+                    let nz = iz as i32 + dz;
+                    if nx < 0 || nz < 0 || nx >= width as i32 || nz >= height as i32 {
+                        continue;
+                    }
+                    let candidate = at(nx as usize, nz as usize);
+                    if blocked[candidate] {
+                        continue;
+                    }
+                    let score = (nx as usize).abs_diff(tx) + (nz as usize).abs_diff(tz);
+                    if best.map_or(true, |(best_score, _)| score < best_score) {
+                        best = Some((score, candidate));
+                    }
+                }
+            }
+        }
+        best.map(|(_, candidate)| candidate)
+    };
+    let Some(goal_index) = nearest(cell_of(goal), cell_of(start)) else {
+        return Vec::new();
+    };
+    let Some(start_index) = nearest(cell_of(start), goal_index) else {
+        return Vec::new();
+    };
+
+    let mut best = vec![f32::INFINITY; width * height];
+    let mut came = vec![usize::MAX; width * height];
+    best[start_index] = 0.0;
+    let mut open = BinaryHeap::new();
+    let heuristic = |index: usize| {
+        let ix = index % width;
+        let iz = index / width;
+        let gx = goal_index % width;
+        let gz = goal_index / width;
+        (ix.abs_diff(gx) + iz.abs_diff(gz)) as f32
+    };
+    open.push((Reverse(0u32), start_index));
+    while let Some((_, current)) = open.pop() {
+        if current == goal_index {
+            break;
+        }
+        let ix = current % width;
+        let iz = current / width;
+        let neighbours = [
+            (ix.wrapping_sub(1), iz),
+            (ix + 1, iz),
+            (ix, iz.wrapping_sub(1)),
+            (ix, iz + 1),
+        ];
+        for (nx, nz) in neighbours {
+            if nx >= width || nz >= height {
+                continue;
+            }
+            let next = at(nx, nz);
+            if blocked[next] || floor[next] > floor[current] + step_height {
+                continue;
+            }
+            let cost = best[current] + 1.0;
+            if cost < best[next] {
+                best[next] = cost;
+                came[next] = current;
+                let priority = (cost + heuristic(next)) as u32;
+                open.push((Reverse(priority), next));
+            }
+        }
+    }
+    if start_index != goal_index && came[goal_index] == usize::MAX {
+        return Vec::new();
+    }
+    let mut cells = Vec::new();
+    let mut current = goal_index;
+    loop {
+        cells.push(current);
+        if current == start_index {
+            break;
+        }
+        current = came[current];
+        if current == usize::MAX {
+            return Vec::new();
+        }
+    }
+    cells.reverse();
+    let mut path: Vec<[f32; 3]> = cells
+        .into_iter()
+        .map(|index| {
+            let ix = index % width;
+            let iz = index / width;
+            [x_at(ix), floor[index], z_at(iz)]
+        })
+        .collect();
+    if let Some(last) = path.last_mut() {
+        last[0] = goal[0];
+        last[2] = goal[2];
+    }
+    path
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rheo_dzog_render::room::{Panel, PanelKind};
+
+    fn wall(a: [f32; 3], b: [f32; 3]) -> Panel {
+        Panel::new(a, b, PanelKind::Plain, [0.4; 3], [0.4; 3], 0.0)
+    }
+
+    fn floor_panel(a: [f32; 3], b: [f32; 3]) -> Panel {
+        wall(a, b)
+    }
+
+    #[test]
+    fn a_wall_with_a_doorway_is_routed_through_it() {
+        let panels = [
+            wall([2.0, 0.0, 0.0], [2.2, 2.0, 2.5]),
+            wall([2.0, 0.0, 3.5], [2.2, 2.0, 6.0]),
+        ];
+        let path = plan(
+            [0.0, 0.0, 0.0],
+            [6.0, 2.0, 6.0],
+            &panels,
+            [0.5, 0.0, 3.0],
+            [5.5, 0.0, 3.0],
+            0.28,
+            0.35,
+        );
+        assert!(!path.is_empty());
+        assert!(
+            path.iter()
+                .any(|point| (point[0] - 2.1).abs() < 0.4 && (2.5..=3.5).contains(&point[2])),
+            "{path:?}"
+        );
+    }
+
+    #[test]
+    fn a_solid_wall_has_no_path() {
+        let panels = [wall([2.0, 0.0, 0.0], [2.2, 2.0, 6.0])];
+        let path = plan(
+            [0.0, 0.0, 0.0],
+            [6.0, 2.0, 6.0],
+            &panels,
+            [0.5, 0.0, 3.0],
+            [5.5, 0.0, 3.0],
+            0.28,
+            0.35,
+        );
+        assert!(path.is_empty(), "{path:?}");
+    }
+
+    #[test]
+    fn step_height_gates_a_raised_floor() {
+        let mut panels = vec![
+            floor_panel([0.0, 0.0, 0.0], [6.0, 0.05, 6.0]),
+            floor_panel([3.0, 0.30, 0.0], [6.0, 0.35, 6.0]),
+        ];
+        let low = plan(
+            [0.0, 0.0, 0.0],
+            [6.0, 1.0, 6.0],
+            &panels,
+            [0.5, 0.0, 3.0],
+            [5.5, 0.35, 3.0],
+            0.28,
+            0.35,
+        );
+        assert!(!low.is_empty(), "0.30 rise must pass");
+        panels[1] = floor_panel([3.0, 0.50, 0.0], [6.0, 0.55, 6.0]);
+        let high = plan(
+            [0.0, 0.0, 0.0],
+            [6.0, 1.0, 6.0],
+            &panels,
+            [0.5, 0.0, 3.0],
+            [5.5, 0.55, 3.0],
+            0.28,
+            0.35,
+        );
+        assert!(high.is_empty(), "0.50 rise must fail: {high:?}");
+    }
+}

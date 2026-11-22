@@ -38,7 +38,7 @@ S5  point 5/8/12                             PASS (7.98% / 2.54%);
 M4  player shell and feature set              complete
 M5  failed-stack retirement                   complete; umbrella archived
 P4  Doom second family                        complete; data limits accepted
-    P4.0/P4.1/P4.4/P4.6/P4.6b/P4.6c/P4.6d/P4.6e/P4.6f/P4.6g/P4.6h/P4.6i/P4.6j/P4.6k/P4.6l/P4.6m/P4.6n/P4.6o PASS; P4.6p free-roam variant; P4.6q/P4.6r/P4.6s PASS; P4.2 aperture PASS,
+    P4.0/P4.1/P4.4/P4.6/P4.6b/P4.6c/P4.6d/P4.6e/P4.6f/P4.6g/P4.6h/P4.6i/P4.6j/P4.6k/P4.6l/P4.6m/P4.6n/P4.6o PASS; P4.6p free-roam variant; P4.6q/P4.6r/P4.6s PASS; P4.9 partial; P4.2 aperture PASS,
     containment/S3 data-limited; P4.3 mover PASS,
     agency data-limited; P4.5 dense ablation PASS,
     relation F1 data-limited; P4.7 visual F1 data-limited
@@ -442,12 +442,17 @@ Doom-like**, not a pixel/sprite clone.
   failing clips are `out/testing/doom_mission` and `out/testing/doom_backroom`
   (luma 88.2 / 80.2). The main bundle and the shipped style clips are
   unchanged. Do not claim level variety until navigation exists.
-- **P4.9 Bot path planning — planned.** The negative result above is the
-  falsifier for simple seek: off-axis targets behind a doorway are not
-  reachable by direct steering. The next level gate needs a 2-D occupancy or
-  visibility graph over panels with step height; the same policy must serve
-  2-D and 3-D scenes. Until then, level rooms are visible only from free-look
-  or a valid line of sight.
+- **P4.9 Bot path planning — partial.** `nav.rs` now has a 0.25 m occupancy
+  grid over the same panels, step-height connectivity and A*. Unit tests pass:
+  a doorway routes through it, a solid wall has no path, a 0.30 m rise passes
+  and 0.50 m blocks. The mission bot follows paths for key/door/enemy/exit;
+  the enemy also paths. With the enemy in the blue alcove the bot now reaches
+  the key and door and kills the enemy (`nav_dbg7`: enemy 0, MISSION EXIT),
+  but the exit path stalls at the door corner: actor `[-2.80, 7.80]`, target
+  exit, forward 0 while turning, no progress. **Level variety is still
+  unproven.** The next fix is the path follower at door corners: waypoints
+  must be offset from wall margins and a stuck watchdog must replan or slide.
+  Full workspace **688 passed, 0 failed**.
 - **P4.8 Layered generator law — standing.** A procedural geometry generator
   is a **plan** (relations/topology data) plus a **layer table** (detail data)
   projected to sections or records. The renderer never learns a kind. Apply

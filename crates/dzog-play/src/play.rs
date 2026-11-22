@@ -948,6 +948,7 @@ fn floor_at(base: f32, x: f32, z: f32, panels: &[rheo_dzog_render::room::Panel])
         .iter()
         .filter(|panel| {
             is_floor_panel(panel)
+                && panel.max[1] <= base + 2.0
                 && x >= panel.min[0]
                 && x <= panel.max[0]
                 && z >= panel.min[2]
@@ -1335,6 +1336,10 @@ pub struct MissionBot {
     pub phase: MissionPhase,
     pub interactions: u32,
     pub done: bool,
+    path: Vec<[f32; 3]>,
+    path_goal: Option<[f32; 3]>,
+    path_from: Option<[f32; 3]>,
+    path_step: usize,
 }
 
 impl MissionBot {
@@ -1343,13 +1348,61 @@ impl MissionBot {
             phase: MissionPhase::Key,
             interactions: 0,
             done: false,
+            path: Vec::new(),
+            path_goal: None,
+            path_from: None,
+            path_step: 0,
         }
     }
 
-    fn seek(actor: &mut SessionActor, target: [f32; 3], stop: f32, scene: &RoomScene, dt: f32) {
-        let dx = target[0] - actor.position[0];
-        let dz = target[2] - actor.position[2];
+    fn seek(
+        &mut self,
+        actor: &mut SessionActor,
+        target: [f32; 3],
+        stop: f32,
+        scene: &RoomScene,
+        dt: f32,
+    ) {
+        let stale = self.path_goal.map_or(true, |goal| {
+            (goal[0] - target[0]).hypot(goal[2] - target[2]) > 0.5
+        });
+        if stale || self.path.is_empty() || self.path_step >= self.path.len() {
+            self.path = crate::nav::plan(
+                scene.room_min,
+                scene.room_max,
+                &scene.panels,
+                actor.position,
+                target,
+                0.40,
+                STEP_HEIGHT,
+            );
+            self.path_goal = Some(target);
+            self.path_from = Some(actor.position);
+            self.path_step = 0;
+        }
+        while self.path_step + 1 < self.path.len() {
+            let point = self.path[self.path_step];
+            if (point[0] - actor.position[0]).hypot(point[2] - actor.position[2]) < 0.60 {
+                self.path_step += 1;
+            } else {
+                break;
+            }
+        }
+        let waypoint = self.path.get(self.path_step).copied().unwrap_or(target);
+        if std::env::var("RHEOPLAY_NAV_DEBUG").is_ok() {
+            eprintln!(
+                "nav target {:?} path {} step {} wp {:?} actor {:?}",
+                target,
+                self.path.len(),
+                self.path_step,
+                waypoint,
+                actor.position
+            );
+        }
+        let dx = waypoint[0] - actor.position[0];
+        let dz = waypoint[2] - actor.position[2];
         let distance = (dx * dx + dz * dz).sqrt();
+        let target_distance = (target[0] - actor.position[0]).hypot(target[2] - actor.position[2]);
         let desired = dx.atan2(dz);
         let mut error = desired - actor.yaw;
         while error > std::f32::consts::PI {
@@ -1358,10 +1411,10 @@ impl MissionBot {
         while error < -std::f32::consts::PI {
             error += std::f32::consts::TAU;
         }
-        let forward = if distance > stop && error.abs() < 0.8 {
+        // Turn in place until aligned. Creeping forward while turning makes
+        // a wide arc that can orbit a door frame; a zero-radius turn is stable.
+        let forward = if target_distance > stop && error.abs() < 0.6 {
             1.0
-        } else if distance > stop {
-            0.25
         } else {
             0.0
         };
@@ -1370,10 +1423,16 @@ impl MissionBot {
             Control {
                 forward,
                 strafe: 0.0,
-                turn: (error * 2.5).clamp(-1.0, 1.0),
+                turn: (error * 3.0).clamp(-1.2, 1.2),
             },
             dt,
         );
+        if std::env::var("RHEOPLAY_NAV_DEBUG").is_ok() {
+            eprintln!(
+                "nav yaw {:.2} err {:.2} fwd {:.2} td {:.2} wpd {:.2}",
+                actor.yaw, error, forward, target_distance, distance
+            );
+        }
     }
 
     pub fn step(
@@ -1403,7 +1462,7 @@ impl MissionBot {
                         self.interactions += 1;
                         self.phase = MissionPhase::Door;
                     } else {
-                        Self::seek(actor, target, radius * 0.8, scene, dt);
+                        self.seek(actor, target, radius * 0.8, scene, dt);
                     }
                 } else {
                     self.phase = MissionPhase::Door;
@@ -1424,7 +1483,7 @@ impl MissionBot {
                         }
                     } else {
                         let target = interactables[index].position;
-                        Self::seek(actor, target, 1.2, scene, dt);
+                        self.seek(actor, target, 1.2, scene, dt);
                     }
                 } else {
                     self.phase = MissionPhase::Enemy;
@@ -1432,8 +1491,38 @@ impl MissionBot {
                 combat.tick(actor, scene, dt);
             }
             MissionPhase::Enemy => {
-                combat.bot_step(actor, scene, dt);
+                let target = combat.enemy_position;
+                let distance = combat.distance(actor);
+                if distance > 1.2 {
+                    self.seek(actor, target, 1.2, scene, dt);
+                } else {
+                    let desired =
+                        (target[0] - actor.position[0]).atan2(target[2] - actor.position[2]);
+                    let mut error = desired - actor.yaw;
+                    while error > std::f32::consts::PI {
+                        error -= std::f32::consts::TAU;
+                    }
+                    while error < -std::f32::consts::PI {
+                        error += std::f32::consts::TAU;
+                    }
+                    actor.step_control(
+                        scene,
+                        Control {
+                            forward: 0.0,
+                            strafe: 0.0,
+                            turn: (error * 2.5).clamp(-1.0, 1.0),
+                        },
+                        dt,
+                    );
+                }
+                combat.tick(actor, scene, dt);
+                if distance < 8.0 {
+                    combat.fire(actor);
+                }
                 if combat.enemy_health <= 0 {
+                    self.path.clear();
+                    self.path_goal = None;
+                    self.path_step = 0;
                     self.phase = MissionPhase::Exit;
                 }
             }
@@ -1449,7 +1538,7 @@ impl MissionBot {
                         self.done = true;
                     } else {
                         let target = interactables[index].position;
-                        Self::seek(actor, target, 0.4, scene, dt);
+                        self.seek(actor, target, 0.4, scene, dt);
                     }
                 } else {
                     self.done = true;
@@ -1663,6 +1752,9 @@ pub struct Combat {
     pub projectiles: Vec<Projectile>,
     pub projectile: bool,
     pub animation: f32,
+    nav_path: Vec<[f32; 3]>,
+    nav_goal: Option<[f32; 3]>,
+    nav_step: usize,
 }
 
 impl Combat {
@@ -1690,6 +1782,9 @@ impl Combat {
             projectiles: Vec::new(),
             projectile: false,
             animation: 0.0,
+            nav_path: Vec::new(),
+            nav_goal: None,
+            nav_step: 0,
         }
     }
 
@@ -1832,6 +1927,38 @@ impl Combat {
         if distance > 1.0e-6 {
             self.enemy_yaw = dx.atan2(dz);
         }
+        let stale = self.nav_goal.map_or(true, |goal| {
+            (goal[0] - actor.position[0]).hypot(goal[2] - actor.position[2]) > 0.5
+        });
+        if stale || self.nav_path.is_empty() || self.nav_step >= self.nav_path.len() {
+            self.nav_path = crate::nav::plan(
+                scene.room_min,
+                scene.room_max,
+                &scene.panels,
+                self.enemy_position,
+                actor.position,
+                0.32,
+                STEP_HEIGHT,
+            );
+            self.nav_goal = Some(actor.position);
+            self.nav_step = 0;
+        }
+        while self.nav_step + 1 < self.nav_path.len() {
+            let point = self.nav_path[self.nav_step];
+            if (point[0] - self.enemy_position[0]).hypot(point[2] - self.enemy_position[2]) < 0.40 {
+                self.nav_step += 1;
+            } else {
+                break;
+            }
+        }
+        let waypoint = self
+            .nav_path
+            .get(self.nav_step)
+            .copied()
+            .unwrap_or(actor.position);
+        let wx = waypoint[0] - self.enemy_position[0];
+        let wz = waypoint[2] - self.enemy_position[2];
+        let way = (wx * wx + wz * wz).sqrt();
         if distance < 8.0 && self.enemy_fire_cooldown == 0 && distance > 1.0e-6 {
             let velocity = [dx / distance * 5.0, 0.0, dz / distance * 5.0];
             self.projectiles.push(Projectile::hostile(
@@ -1849,7 +1976,10 @@ impl Combat {
             return;
         }
         let speed = 1.2 * dt;
-        let delta = [dx / distance * speed, 0.0, dz / distance * speed];
+        if way < 1.0e-6 {
+            return;
+        }
+        let delta = [wx / way * speed, 0.0, wz / way * speed];
         let mut position = self.enemy_position;
         swept_move(&mut position, delta, scene.room_min, scene.room_max, 0.25);
         resolve_panels(&mut position, 0.25, self.enemy_position[1], &scene.panels);
@@ -2646,6 +2776,15 @@ mod sector_tests {
         let mut blocked = [1.4, -0.16, 0.0];
         resolve_panels(&mut blocked, 0.3, -0.16, &panels);
         assert!((blocked[0] - 0.7).abs() < 1.0e-6, "{blocked:?}");
+    }
+
+    #[test]
+    fn a_ceiling_is_not_a_floor() {
+        let panels = [
+            floor_panel([-1.0, 0.0, -1.0], [1.0, 0.05, 1.0]),
+            floor_panel([-1.0, 2.95, -1.0], [1.0, 3.0, 1.0]),
+        ];
+        assert!((floor_at(0.0, 0.0, 0.0, &panels) - 0.05).abs() < 1.0e-6);
     }
 
     #[test]
