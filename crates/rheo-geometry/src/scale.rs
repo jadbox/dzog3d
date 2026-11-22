@@ -91,6 +91,252 @@ pub fn estimate_scale(
     })
 }
 
+/// Registration-residual covariate scale report.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ResidualCovariateScale {
+    pub mean_error: f32,
+    pub median_error: f32,
+    pub p90_error: f32,
+    pub max_error: f32,
+    pub single_plane_mean: f32,
+    pub shuffled_means: Vec<f32>,
+    pub rms_correlation: f32,
+    pub neighbors: usize,
+}
+
+/// Local linear height + per-camera RMS reprojection residual as a covariate.
+pub fn estimate_residual_covariate_scale(
+    evidence: &Evidence,
+    normal: [f32; 3],
+    offset: f32,
+    camera_height_m: f32,
+    neighbors: usize,
+) -> Result<ResidualCovariateScale, String> {
+    let (axis, fit, holdout, single_plane_mean) =
+        observer_path(evidence, normal, offset, camera_height_m)?;
+    if fit.len() < 4 || holdout.is_empty() {
+        return Err("residual covariate: not enough observers".into());
+    }
+    let length = (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
+    let normal = [normal[0] / length, normal[1] / length, normal[2] / length];
+    let offset = offset / length;
+    let height = |camera: &rheo_evidence::CameraPose| {
+        (normal[0] * camera.center[0]
+            + normal[1] * camera.center[1]
+            + normal[2] * camera.center[2]
+            + offset)
+            .abs()
+    };
+    let rms =
+        |camera: &rheo_evidence::CameraPose| camera_rms(evidence, &camera.name).unwrap_or(0.0);
+    let mut fit_rows: Vec<(f32, f32, f32)> = evidence
+        .cameras
+        .iter()
+        .filter(|camera| camera.split == Split::Fit)
+        .map(|camera| (dot(camera.center, axis), height(camera), rms(camera)))
+        .filter(|(_, h, _)| *h > 1.0e-6)
+        .collect();
+    fit_rows.sort_by(|left, right| left.0.total_cmp(&right.0));
+    let holdout_rows: Vec<(f32, f32, f32)> = evidence
+        .cameras
+        .iter()
+        .filter(|camera| camera.split == Split::Holdout)
+        .map(|camera| (dot(camera.center, axis), height(camera), rms(camera)))
+        .filter(|(_, h, _)| *h > 1.0e-6)
+        .collect();
+    let rms_mean = fit_rows.iter().map(|(_, _, r)| *r).sum::<f32>() / fit_rows.len().max(1) as f32;
+    let rms_std = (fit_rows
+        .iter()
+        .map(|(_, _, r)| (*r - rms_mean).powi(2))
+        .sum::<f32>()
+        / fit_rows.len().max(1) as f32)
+        .sqrt()
+        .max(1.0e-6);
+    if rms_std < 1.0e-4 {
+        let local = estimate_local_scale(evidence, normal, offset, camera_height_m, neighbors)?;
+        return Ok(ResidualCovariateScale {
+            mean_error: local.mean_error,
+            median_error: local.median_error,
+            p90_error: local.p90_error,
+            max_error: local.max_error,
+            single_plane_mean: local.single_plane_mean,
+            shuffled_means: local.shuffled_means,
+            rms_correlation: 0.0,
+            neighbors: local.neighbors,
+        });
+    }
+    let k = neighbors.clamp(4, fit_rows.len());
+    let predict = |rows: &[(f32, f32, f32)], position: f32, covariate: f32| -> f32 {
+        let mut ordered: Vec<(f32, f32, f32, f32)> = rows
+            .iter()
+            .map(|(s, h, r)| ((s - position).abs(), *s, *h, (*r - rms_mean) / rms_std))
+            .collect();
+        ordered.sort_by(|left, right| left.0.total_cmp(&right.0));
+        let window = &ordered[..k.min(ordered.len())];
+        let radius = window.last().unwrap().0.max(1.0e-4);
+        let z = (covariate - rms_mean) / rms_std;
+        let mut a = [[0.0f64; 3]; 3];
+        let mut b = [0.0f64; 3];
+        for (distance, s, h, r) in window {
+            let scaled = (distance / radius).clamp(0.0, 1.0) as f64;
+            let weight = (1.0 - scaled.powi(3)).powi(3).max(1.0e-6);
+            let row = [1.0, *s as f64, *r as f64];
+            for i in 0..3 {
+                for j in 0..3 {
+                    a[i][j] += weight * row[i] * row[j];
+                }
+                b[i] += weight * row[i] * *h as f64;
+            }
+        }
+        let Some(inverse) = invert3_scale(&a) else {
+            return (window.iter().map(|(_, _, h, _)| *h).sum::<f32>() / window.len() as f32)
+                .max(1.0e-6);
+        };
+        let solution = [
+            inverse[0][0] * b[0] + inverse[0][1] * b[1] + inverse[0][2] * b[2],
+            inverse[1][0] * b[0] + inverse[1][1] * b[1] + inverse[1][2] * b[2],
+            inverse[2][0] * b[0] + inverse[2][1] * b[1] + inverse[2][2] * b[2],
+        ];
+        (solution[0] + solution[1] * position as f64 + solution[2] * z as f64) as f32
+    };
+    let mut errors: Vec<f32> = holdout_rows
+        .iter()
+        .map(|(position, h, residual)| {
+            let fit_height = predict(&fit_rows, *position, *residual).max(1.0e-6);
+            ((h * (camera_height_m / fit_height) - camera_height_m) / camera_height_m).abs()
+        })
+        .collect();
+    errors.sort_by(f32::total_cmp);
+    let mean = errors.iter().sum::<f32>() / errors.len() as f32;
+    let percentile =
+        |fraction: f32| errors[((errors.len() - 1) as f32 * fraction).round() as usize];
+    let unsorted: Vec<f32> = holdout_rows
+        .iter()
+        .map(|(position, h, residual)| {
+            let fit_height = predict(&fit_rows, *position, *residual).max(1.0e-6);
+            ((h * (camera_height_m / fit_height) - camera_height_m) / camera_height_m).abs()
+        })
+        .collect();
+    let residual_mean =
+        holdout_rows.iter().map(|(_, _, r)| *r).sum::<f32>() / holdout_rows.len() as f32;
+    let error_mean = unsorted.iter().sum::<f32>() / unsorted.len() as f32;
+    let mut covariance = 0.0f32;
+    let mut var_e = 0.0f32;
+    let mut var_r = 0.0f32;
+    for ((_, _, residual), error) in holdout_rows.iter().zip(&unsorted) {
+        covariance += (residual - residual_mean) * (error - error_mean);
+        var_e += (error - error_mean).powi(2);
+        var_r += (residual - residual_mean).powi(2);
+    }
+    let rms_correlation = if var_e > 1.0e-12 && var_r > 1.0e-12 {
+        covariance / (var_e.sqrt() * var_r.sqrt())
+    } else {
+        0.0
+    };
+    let mut state = 0x9e37_79b9_u64;
+    let mut shuffled_means = Vec::new();
+    for _ in 0..5 {
+        let mut residuals: Vec<f32> = fit_rows.iter().map(|(_, _, r)| *r).collect();
+        for index in (1..residuals.len()).rev() {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let swap = (state >> 33) as usize % (index + 1);
+            residuals.swap(index, swap);
+        }
+        let shuffled: Vec<(f32, f32, f32)> = fit_rows
+            .iter()
+            .zip(&residuals)
+            .map(|((s, h, _), r)| (*s, *h, *r))
+            .collect();
+        let shuffled_mean = holdout_rows
+            .iter()
+            .map(|(position, h, residual)| {
+                let fit_height = predict(&shuffled, *position, *residual).max(1.0e-6);
+                ((h * (camera_height_m / fit_height) - camera_height_m) / camera_height_m).abs()
+            })
+            .sum::<f32>()
+            / holdout_rows.len() as f32;
+        shuffled_means.push(shuffled_mean);
+    }
+    Ok(ResidualCovariateScale {
+        mean_error: mean,
+        median_error: percentile(0.5),
+        p90_error: percentile(0.9),
+        max_error: *errors.last().unwrap(),
+        single_plane_mean,
+        shuffled_means,
+        rms_correlation,
+        neighbors: k,
+    })
+}
+
+fn camera_rms(evidence: &Evidence, camera_name: &str) -> Option<f32> {
+    let intrinsics = evidence.intrinsics?;
+    let camera = evidence
+        .cameras
+        .iter()
+        .find(|camera| camera.name == camera_name)?;
+    let rotation = crate::quaternion_rotation(camera.quaternion);
+    let mut sum = 0.0f64;
+    let mut count = 0usize;
+    for point in &evidence.points {
+        for observation in &point.observations {
+            if observation.camera != camera_name {
+                continue;
+            }
+            let delta = [
+                point.xyz[0] - camera.center[0],
+                point.xyz[1] - camera.center[1],
+                point.xyz[2] - camera.center[2],
+            ];
+            let p = [
+                rotation[0][0] * delta[0] + rotation[0][1] * delta[1] + rotation[0][2] * delta[2],
+                rotation[1][0] * delta[0] + rotation[1][1] * delta[1] + rotation[1][2] * delta[2],
+                rotation[2][0] * delta[0] + rotation[2][1] * delta[1] + rotation[2][2] * delta[2],
+            ];
+            if p[2] <= 1.0e-6 {
+                continue;
+            }
+            let u = intrinsics.fx * p[0] / p[2] + intrinsics.cx;
+            let v = intrinsics.fy * p[1] / p[2] + intrinsics.cy;
+            let dx = (u - observation.uv[0]) as f64;
+            let dy = (v - observation.uv[1]) as f64;
+            sum += dx * dx + dy * dy;
+            count += 1;
+        }
+    }
+    if count == 0 {
+        None
+    } else {
+        Some((sum / count as f64).sqrt() as f32)
+    }
+}
+
+fn invert3_scale(matrix: &[[f64; 3]; 3]) -> Option<[[f64; 3]; 3]> {
+    let determinant = matrix[0][0] * (matrix[1][1] * matrix[2][2] - matrix[1][2] * matrix[2][1])
+        - matrix[0][1] * (matrix[1][0] * matrix[2][2] - matrix[1][2] * matrix[2][0])
+        + matrix[0][2] * (matrix[1][0] * matrix[2][1] - matrix[1][1] * matrix[2][0]);
+    if determinant.abs() < 1.0e-12 {
+        return None;
+    }
+    Some([
+        [
+            (matrix[1][1] * matrix[2][2] - matrix[1][2] * matrix[2][1]) / determinant,
+            (matrix[0][2] * matrix[2][1] - matrix[0][1] * matrix[2][2]) / determinant,
+            (matrix[0][1] * matrix[1][2] - matrix[0][2] * matrix[1][1]) / determinant,
+        ],
+        [
+            (matrix[1][2] * matrix[2][0] - matrix[1][0] * matrix[2][2]) / determinant,
+            (matrix[0][0] * matrix[2][2] - matrix[0][2] * matrix[2][0]) / determinant,
+            (matrix[0][2] * matrix[1][0] - matrix[0][0] * matrix[1][2]) / determinant,
+        ],
+        [
+            (matrix[1][0] * matrix[2][1] - matrix[1][1] * matrix[2][0]) / determinant,
+            (matrix[0][1] * matrix[2][0] - matrix[0][0] * matrix[2][1]) / determinant,
+            (matrix[0][0] * matrix[1][1] - matrix[0][1] * matrix[1][0]) / determinant,
+        ],
+    ])
+}
+
 /// Covariance-weighted held-out scale report.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CovariateScale {
@@ -911,6 +1157,15 @@ mod tests {
                 .any(|error| *error > estimate.holdout_error_mean),
             "{estimate:?}"
         );
+    }
+
+    #[test]
+    fn residual_covariate_falls_back_to_local_linear() {
+        let evidence = path_evidence();
+        let estimate =
+            estimate_residual_covariate_scale(&evidence, [0.0, 1.0, 0.0], 0.0, 1.6, 4).unwrap();
+        assert!(estimate.mean_error < 0.02, "{estimate:?}");
+        assert!(estimate.p90_error < 0.02, "{estimate:?}");
     }
 
     #[test]

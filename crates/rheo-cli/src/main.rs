@@ -50,6 +50,7 @@ fn evaluate(args: &[String]) -> Result<(), String> {
         [verb, rest @ ..] if verb == "scale-local" => evaluate_scale_local(rest),
         [verb, rest @ ..] if verb == "scale-robust" => evaluate_scale_robust(rest),
         [verb, rest @ ..] if verb == "scale-covariate" => evaluate_scale_covariate(rest),
+        [verb, rest @ ..] if verb == "scale-residual" => evaluate_scale_residual(rest),
         [verb, rest @ ..] if verb == "covariance" => evaluate_covariance(rest),
         [verb, rest @ ..] if verb == "ba-covariance" => evaluate_ba_covariance(rest),
         [verb, rest @ ..] if verb == "primitives" => evaluate_primitives(rest),
@@ -69,6 +70,85 @@ fn evaluate(args: &[String]) -> Result<(), String> {
             Err("usage: rheo evaluate reprojection --evidence <json> [--split fit|holdout]".into())
         }
     }
+}
+
+fn evaluate_scale_residual(args: &[String]) -> Result<(), String> {
+    let mut evidence_path = None;
+    let mut planes_path = None;
+    let mut plane_index = 1usize;
+    let mut camera_height = 1.6f32;
+    let mut neighbors = 8usize;
+    let mut index = 0;
+    while index < args.len() {
+        match (args[index].as_str(), args.get(index + 1).cloned()) {
+            ("--evidence", Some(value)) => evidence_path = Some(PathBuf::from(value)),
+            ("--primitives", Some(value)) => planes_path = Some(PathBuf::from(value)),
+            ("--plane", Some(value)) => {
+                plane_index = value.parse().map_err(|_| "--plane must be an integer")?
+            }
+            ("--camera-height", Some(value)) => {
+                camera_height = value
+                    .parse()
+                    .map_err(|_| "--camera-height must be a number")?
+            }
+            ("--neighbors", Some(value)) => {
+                neighbors = value
+                    .parse()
+                    .map_err(|_| "--neighbors must be an integer")?
+            }
+            (key, _) => return Err(format!("unknown scale-residual option {key}")),
+        }
+        index += 2;
+    }
+    let evidence_path = evidence_path.ok_or("evaluate scale-residual needs --evidence")?;
+    let planes_path = planes_path.ok_or("evaluate scale-residual needs --primitives")?;
+    let text = std::fs::read_to_string(&evidence_path)
+        .map_err(|error| format!("{}: {error}", evidence_path.display()))?;
+    let evidence = rheo_evidence::Evidence::from_json(&text)?;
+    let text = std::fs::read_to_string(&planes_path)
+        .map_err(|error| format!("{}: {error}", planes_path.display()))?;
+    let planes: Vec<rheo_evidence::Primitive> = serde_json::from_str(&text)
+        .map_err(|error| format!("{}: {error}", planes_path.display()))?;
+    let (normal, offset) = match planes.get(plane_index) {
+        Some(rheo_evidence::Primitive::Plane { normal, offset, .. }) => (*normal, *offset),
+        _ => return Err(format!("plane {plane_index} is not a plane")),
+    };
+    let estimate = rheo_geometry::scale::estimate_residual_covariate_scale(
+        &evidence,
+        normal,
+        offset,
+        camera_height,
+        neighbors,
+    )?;
+    println!(
+        "residual covariate k={}: mean {:.2}%, median {:.2}%, p90 {:.2}%, max {:.2}%; single {:.2}%; error-RMS correlation {:.3}",
+        estimate.neighbors,
+        estimate.mean_error * 100.0,
+        estimate.median_error * 100.0,
+        estimate.p90_error * 100.0,
+        estimate.max_error * 100.0,
+        estimate.single_plane_mean * 100.0,
+        estimate.rms_correlation
+    );
+    println!(
+        "shuffled RMS control means {:?}",
+        estimate
+            .shuffled_means
+            .iter()
+            .map(|value| (value * 1000.0).round() / 10.0)
+            .collect::<Vec<_>>()
+    );
+    let passed =
+        estimate.mean_error <= 0.05 && estimate.p90_error <= 0.08 && estimate.max_error <= 0.12;
+    println!(
+        "{}",
+        if passed {
+            "PASS: mean <=5%, p90 <=8%, max <=12%"
+        } else {
+            "FAIL: mean/p90/max outside 5/8/12%"
+        }
+    );
+    Ok(())
 }
 
 fn evaluate_scale_covariate(args: &[String]) -> Result<(), String> {
@@ -2253,6 +2333,7 @@ fn usage() {
          rheo evaluate scale-local --evidence <json> --primitives <json> [--plane 1] [--neighbors 8]\n  \
          rheo evaluate scale-robust --evidence <json> --primitives <json> [--plane 1] [--neighbors 8] [--nu 4]\n  \
          rheo evaluate scale-covariate --evidence <json> --primitives <json> [--plane 1] [--neighbors 8]\n  \
+         rheo evaluate scale-residual --evidence <json> --primitives <json> [--plane 1] [--neighbors 8]\n  \
          rheo evaluate covariance --evidence <json> [--camera <name> | --split fit|holdout]\n  \
          rheo evaluate ba-covariance --evidence <json>\n  \
          rheo evaluate primitives --evidence <json> [--tolerance 0.05] [--normal-cos 0] [--out <json>]\n  \
