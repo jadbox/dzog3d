@@ -322,9 +322,11 @@ structure is not paying rent. Simplify.
   - Real: 17 tracks, longest 11, max path **111.0 px**, valid 0.32, mean
     residual 5.72 px.
   - Structure-preserving pan: 17 tracks, longest 8, max path 87.0 px.
-  - Positive patch (64×64, 12 px/frame, bouncing): 23 tracks, longest 11,
-    max path **105.4 px**. The injected mover is still not isolated; its path
-    is indistinguishable from parallax.
+  - Positive patch (64×64, **20 px/frame**, bouncing; 3.5× the 5.72 px
+    residual): 22 tracks, longest **31**, max path **253.0 px**, max motion
+    176.7 px. Real is 17/11/111; pan 17/8/87. A longer track appears, but its
+    motion is **diagonal [104.7, 142.3]**, not the injected horizontal ~460 px,
+    so it is a merged parallax/patch component, not clean isolation.
   No real-video mover or agency claim; non-static labels remain
   `animating_asset`. The tracker is admitted only as a synthetic-sequence
   instrument.

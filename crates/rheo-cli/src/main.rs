@@ -303,7 +303,7 @@ fn evaluate_tracks(args: &[String]) -> Result<(), String> {
         "pan" => rheo_track::Injection::Pan { px_per_frame: 3.0 },
         "patch" => rheo_track::Injection::Patch {
             size: 64,
-            speed_px: 12.0,
+            speed_px: 20.0,
         },
         other => return Err(format!("unknown injection {other}")),
     };
