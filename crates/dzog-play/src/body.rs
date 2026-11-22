@@ -7,7 +7,7 @@ use rheo_dzog_render::room::Capsule;
 use serde::Deserialize;
 
 /// Ordered detail layers. The plan is primary; a layer is a projection.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, serde::Serialize)]
 pub enum BodyLayer {
     Mass,
     Articulation,
@@ -17,7 +17,7 @@ pub enum BodyLayer {
 }
 
 /// Appearance roles map to the one creature colour pool.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, serde::Serialize)]
 pub enum BodyRole {
     Skin,
     Dark,
@@ -27,7 +27,7 @@ pub enum BodyRole {
 }
 
 /// One capsule in the plan, in body-local coordinates.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, serde::Serialize)]
 pub struct PlanSegment {
     pub layer: BodyLayer,
     pub role: BodyRole,
@@ -58,7 +58,7 @@ impl PlanSegment {
 
 /// A body plan is an ordered segment set. The operator set is closed:
 /// chain, branch, mirror, attach. No per-kind Rust function.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, serde::Serialize)]
 pub struct BodyPlan {
     pub segments: Vec<PlanSegment>,
 }
@@ -325,7 +325,7 @@ pub fn torch_plan() -> BodyPlan {
 
 /// Creature colour and proportion data. A bundle `style` section may replace
 /// the plan, not the renderer.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, serde::Serialize)]
 #[serde(default)]
 pub struct CreatureSpec {
     pub skin: [f32; 3],
@@ -620,6 +620,18 @@ mod tests {
             10.0,
         );
         assert!(far.len() < full.len(), "LOD must drop surface detail");
+    }
+
+    #[test]
+    fn families_round_trip_through_style_json() {
+        for spec in [CreatureSpec::default(), brute_creature()] {
+            let json = serde_json::to_string(&spec).unwrap();
+            let back: CreatureSpec = serde_json::from_str(&json).unwrap();
+            assert_eq!(back, spec);
+            if spec.scale > 1.0 {
+                println!("BRUTE_STYLE_JSON={json}");
+            }
+        }
     }
 
     #[test]

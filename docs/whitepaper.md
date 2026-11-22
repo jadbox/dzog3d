@@ -1262,7 +1262,10 @@ generator as a **probabilistic inverse projection**:
   `out/332_rheoplay_doom_armor.mp4`). A second family, `brute_creature`,
   reuses the same 29-segment topology and projector with wider mass, heavier
   armor and amber markers; p95 54.13 ms vs armor 57.54 ms, IoU >0.90, 23
-  sections at 10 m (`out/333_rheoplay_doom_brute.mp4`).
+  sections at 10 m (`out/333_rheoplay_doom_brute.mp4`). The family plan lives
+  in the bundle `style` section (`style_brute.json` ->
+  `doom_wall_brute.rheob`); the style clip is frame-identical and p95 53.73 ms
+  (`out/334_rheoplay_doom_brute_style.mp4`).
   Held-out replay gives SSIM 0.2163 / edge
   0.135 / RGB MAE 65.95; albedo fitting gives 0.165/0.191. The source camera
   looks away from the observed plane family and no texture/relation ground

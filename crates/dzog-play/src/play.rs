@@ -45,7 +45,6 @@ pub struct PlayOptions {
     pub mission: bool,
     pub weapon: usize,
     pub no_armor: bool,
-    pub brute: bool,
     pub palette: Option<PathBuf>,
 }
 
@@ -72,7 +71,6 @@ impl Default for PlayOptions {
             mission: false,
             weapon: 0,
             no_armor: false,
-            brute: false,
             palette: None,
         }
     }
@@ -1995,9 +1993,6 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
                 .plan
                 .segments
                 .retain(|segment| segment.layer != crate::body::BodyLayer::Armor);
-        }
-        if options.brute {
-            combat.creature = crate::body::brute_creature();
         }
         combat.select_weapon(options.weapon);
     }

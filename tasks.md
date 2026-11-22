@@ -427,9 +427,12 @@ Doom-like**, not a pixel/sprite clone.
   Timed at 640×360: brute p95 **54.13 ms** vs armor **57.54 ms** (noise, not
   a regression). Clip `out/333_rheoplay_doom_brute.mp4`, luma
   51.87–128.07, mean 83.45; side-by-side
-  `out/testing/family_compare.png`. Selected by `--brute`. Full workspace
-  **682 passed, 0 failed**. Caveat: the family plan is still code data; moving
-  it into the bundle `style` section is the next data step.
+  `out/testing/family_compare.png`. The family is now **bundle-driven**:
+  `style_brute.json` carries the 29-segment plan and colours, packed into
+  `doom_wall_brute.rheob`; the `--brute` demo flag is removed. The style clip
+  is frame-identical to the flag clip at 265/275/300, p95 **53.73 ms**, luma
+  51.87–128.07, mean 83.45 (`out/334_rheoplay_doom_brute_style.mp4`). Full
+  workspace **683 passed, 0 failed**.
 - **P4.8 Layered generator law — standing.** A procedural geometry generator
   is a **plan** (relations/topology data) plus a **layer table** (detail data)
   projected to sections or records. The renderer never learns a kind. Apply
