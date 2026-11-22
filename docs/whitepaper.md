@@ -1297,6 +1297,10 @@ generator as a **probabilistic inverse projection**:
   Stone. Wolf coherence adds a 19-segment guard (uniform, helmet, no
   horns/claws), cyan door trim, key plate and ceiling fixtures; mission
   15.51 m, HP3/10, Done, p95 28.49 ms (`out/342_rheoplay_wolf3d_guard.mp4`).
+  A modern-port polish makes HUD colours style data, centres the pistol via
+  `WeaponSpec.view_side/view_height`, and lightens floor/ceiling/pilasters for
+  GI bounce; mission HP3/10, Done, p95 28.38 ms
+  (`out/343_rheoplay_wolf3d_modern.mp4`).
   Held-out replay gives SSIM 0.2163 / edge
   0.135 / RGB MAE 65.95; albedo fitting gives 0.165/0.191. The source camera
   looks away from the observed plane family and no texture/relation ground

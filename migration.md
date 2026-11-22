@@ -544,7 +544,9 @@ versions.
   base/accent, cyan frames, pistol, HP10, green mutant; mission Done, p95
   29.27 ms. No Wolf engine branch. A Blake Stone case adds blue-grey tech
   walls, orange banners, HP100 and a green alien (`out/341`); Wolf coherence
-  adds a 19-segment guard and trim (`out/342`). Three styles, no game branch. Creature contrast: dark armor, amber eyes, 35% pain
+  adds a 19-segment guard and trim (`out/342`); a modern-port pass adds blue
+  HUD style, centred pistol and GI materials (`out/343`). Three styles, no
+  game branch. Creature contrast: dark armor, amber eyes, 35% pain
   (`out/336`); a Detail layer adds teeth/plates (`out/338`); blue-sector tuning
   rejected. The recorded HUD is a 36 px bottom status strip (`out/337`/`out/338`/`out/339`).
   Held-out replay SSIM 0.2163 / edge 0.135 / RGB MAE 65.95; albedo fitting

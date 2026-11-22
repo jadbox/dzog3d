@@ -368,7 +368,9 @@ base/accent), cyan frames, pistol, HP10 and a green mutant
 walls, orange banners, HP100 and a green alien
 (`out/341_rheoplay_blake_stone_style.mp4`). Wolf coherence uses a 19-segment
 guard, cyan trim, key plate and ceiling fixtures
-(`out/342_rheoplay_wolf3d_guard.mp4`).
+(`out/342_rheoplay_wolf3d_guard.mp4`). A modern-port pass adds `HudStyle`
+colours, centred viewmodel placement and lighter GI surfaces
+(`out/343_rheoplay_wolf3d_modern.mp4`).
 Dense evidence is load-bearing: the
 bounded aperture is 0 on sparse and 2.00 m on dense. Held-out replay gives
 SSIM 0.2163 / edge 0.135 / RGB MAE 65.95 (albedo fit 0.165/0.191); the source
