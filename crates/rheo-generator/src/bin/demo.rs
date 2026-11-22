@@ -55,6 +55,22 @@ fn main() -> Result<(), String> {
         .unwrap_or_else(|| PathBuf::from("out/generator"));
     let out = out.as_path();
     fs::create_dir_all(out).map_err(|error| format!("out dir: {error}"))?;
+    if args.iter().any(|arg| arg == "--lift") {
+        return rheo_generator::lift::gate(out).map(|gate| {
+            println!(
+                "lift {} regions, projection {:.3} px, parallax {:.1}/{:.1} px, edge {:.4}/{:.4}",
+                gate.regions,
+                gate.projection_error_px,
+                gate.parallax_lift_px,
+                gate.parallax_plane_px,
+                gate.source_edge_lift,
+                gate.source_edge_plane
+            );
+        });
+    }
+    if args.iter().any(|arg| arg == "--corpus-ecrs") {
+        return rheo_generator::lift::run_corpus(out);
+    }
     if args.iter().any(|arg| arg == "--pavilion") {
         return rheo_generator::pavilion::run_demo(out);
     }

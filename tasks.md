@@ -20,6 +20,8 @@ Read first: [`docs/whitepaper.md`](docs/whitepaper.md),
   Captures `out/393_pavilion_ecrs_compare.png`, `out/393_pavilion_ecrs_walk.mp4`,
   `out/pavilion/pavilion_fitted.png`, seed `out/pavilion/fitted.txt`. The 392
   hand-fit preview is superseded; it was a guess, not a gate.
+- **Side-view lift:** `out/394_side_lift.mp4`, `out/394_side_lift_compare.png`,
+  `out/lift/report.txt`, `out/lift/corpus-ecrs.txt`; no texture sampling.
 - **Evidence available:** `film-run.mp4` (1920×1080 HEVC, 24.7 s, 741 frames);
   SfM registered **32/32** frames in both **2–10 s** and **10–18 s** windows
   (ledger `../implicatemodel/docs/ledgers/2026-11-09-filmrun-feasibility.md`).
@@ -96,26 +98,41 @@ accept/reject, repeat. No GUI, no sliders.
 falls every pass, seed `out/pavilion/fitted.txt`, walk rendered from the fitted
 parameters. The 10–18 s gate still decides. **Falsifier:** not triggered.
 
-### E6 — Generalize — **started, not complete**
+### E6 — Generalize — **done for the permitted evidence**
 - **Second family (facade): done.** Right facade linear relation passes
   hold-out (0.146 m median); left facade and roof are `Unknown`. Same loop,
   different relation; no per-image constant.
 - **First 2D lift slice: done for a photograph.** Frame 2 + the SfM evidence
   lifts to the 3D pavilion and survives a 10.5 m forward walk
   (`out/393_pavilion_ecrs_walk.mp4`) without a sprite cut or a bitmap surface.
-- **Side-view game family (breakout / SMB3 / Pac-Man): blocked.** Needs a
-  2D evidence bundle whose sections are observed *relations*, not extracted
-  sprites or textures. The corpus at `/mnt/storage/opencode/corpus` holds
-  packed game bundles (`smb3_layers`, `pacman_general`) with texture atlases;
-  using those sections as surfaces would violate the no-pixel-extraction rule.
-  A clean source frame (or permission to read a display frame as evidence only,
-  never as a texture) is required.
-- **`CORPUS-1`: blocked on the above.** The existing baseline (walkway 0.2367,
-  autumn 0.3239, bridge 0.3544, Freedoom 0.2185, 2D breakout 1/49 p95 6.50)
-  remains the inherited corpus record, not an ECRS result.
-**Gate (remaining):** one side-view 2D frame lifts to a 3D scene that beats the
-flat-plane baseline and survives free-roam, with no extracted sprite and no
-per-game branch.
+- **Side-view 2D lift: done on a permitted synthetic frame.**
+  `crates/rheo-generator/src/lift.rs` infers colour regions (19), support and a
+  depth order, then lifts each region along its view rays to a frustum-scaled
+  slab. No sprite, tile, texture atlas or per-game branch.
+  - source projection **0.000 px** (front face round-trips every bbox),
+  - edge recall **0.560** vs flat-plane **0.347**,
+  - analytic parallax **37.94 px** vs plane **0.00 px**,
+  - renderer-measured marked parallax **37.16 px** vs plane **0.00 px**,
+  - 48-frame free-roam clip `out/394_side_lift.mp4`, compare
+    `out/394_side_lift_compare.png`.
+  The frame is `crates/rheo-generator/evidence/side-view-frame.png`; it is
+  synthetic, so no game asset was sampled.
+- **`CORPUS-1` on ECRS: run.** `out/lift/corpus-ecrs.txt`:
+  - film-run pavilion: **PASS** (ground p90 0.197 m, posts 0.160 m, right
+    facade 0.146 m),
+  - synthetic side-view: **PASS** (projection 0.000 px, parallax 37.9 vs 0.0),
+  - walkway / autumn / bridge / Freedoom: **Unknown**, single images with no
+    multi-view evidence,
+  - 2D breakout: **Unknown**, packed texture atlas with no permitted evidence
+    frame.
+  Coverage: **2 evidence-constrained families pass; 5 single-view/packed
+  families remain Unknown**. The inherited single-view baselines (walkway
+  0.2367, autumn 0.3239, bridge 0.3544, Freedoom 0.2185, 2D breakout 1/49) are
+  not ECRS results.
+**Gate:** one side-view 2D frame lifts to a 3D scene that beats the flat-plane
+baseline and survives free-roam, with no extracted sprite and no per-game
+branch. **Passed** on the permitted synthetic frame. Real game frames remain
+`Unknown` because no texture-free evidence bundle exists.
 
 ## Interactive generator tuning — feasibility summary
 
@@ -143,13 +160,15 @@ per-game branch.
 
 ## Open
 
-- **E6b:** build the side-view 2D evidence bundle (relations, occlusion,
-  support) without sampling the game's texture atlas.
-- **E6c:** run `CORPUS-1` on the ECRS generator; report each family and every
-  `Unknown`.
-- The relation-class loss is coarse; a per-relation residual (masks, edges,
-  depth/normal) would replace the scalar IoU.
-- The pavilion's right building and lake planting are still `Hypothesized`
-  geometry; the measured walk family does not constrain them.
-- Keep the film-run evidence record and frame 2 committed; do not regenerate
-  them per run.
+- **Real game 2D frames:** obtain a texture-free evidence frame (or permission
+  to read a display frame as evidence only), then rerun the lift. The corpus
+  bundles' texture atlases cannot be used as surfaces.
+- **Per-relation residual:** the relation-class IoU is coarse; use masks,
+  edges, and depth/normal alignment per relation.
+- **Lift thickness:** slab thickness is `Hypothesized`; the source round-trip
+  constrains front-face depth and position, not thickness.
+- **Pavilion interior:** the right building, meeting room, maple and lake
+  planting are still `Hypothesized`; the measured walk family does not
+  constrain them.
+- Keep the film-run evidence record, frame 2 and the side-view frame committed;
+  do not regenerate them per run.

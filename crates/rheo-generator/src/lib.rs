@@ -11,6 +11,7 @@ pub mod ecrs;
 pub mod fit;
 pub mod home;
 pub mod image;
+pub mod lift;
 pub mod pavilion;
 pub mod pursuit;
 pub mod render;

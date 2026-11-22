@@ -48,6 +48,39 @@ relation-class IoU is **0.036 -> 0.062** while RGB residual improves
 **0.485 -> 0.407**; the renderer's material response, not the geometry, now
 dominates the residual. That is the next fit, not a new hand constant.
 
+## 1c. The 2D implicate lift
+
+`lift.rs` is the side-view slice of the same inverse projection. It reads one
+2D frame as evidence, not as a texture:
+
+```text
+colour-connected regions (Observed)
+  -> kind/support/depth order (Inferred: ground, backdrop, platform, mover)
+  -> frustum-scaled relief slabs (thickness Hypothesized)
+  -> render through the source camera (projection) + a moved camera (parallax)
+```
+
+Each region's front face is scaled by `(D+z)/D`, so it re-projects to the
+source bbox at any depth. The depth order is a relation, not a pixel map:
+ground 0, movers supported on the ground or a platform just below, platforms
+farther with screen height, backdrop 1. Ambiguity stays `Unknown`.
+
+The permitted synthetic frame gives:
+
+```text
+regions                     19
+source projection error     0.000 px
+edge recall                 lift 0.560   flat plane 0.347
+analytic parallax           lift 37.94 px  plane 0.00 px
+renderer-marked parallax    lift 37.16 px  plane 0.00 px
+free-roam                   48 frames, 3.2 m lateral sweep
+```
+
+The flat-plane baseline matches the still by construction but has no depth
+parallax; the lift wins the round-trip and the free-roam. No sprite or tile is
+cut, no texture atlas is sampled, and no branch names a game. Real game frames
+remain `Unknown` until a texture-free evidence frame exists.
+
 ## 2. The generative pair
 
 Every generator is a composition of two operations:
