@@ -500,6 +500,146 @@ pub fn split_predictive_calibration(evidence: &Evidence) -> Result<SplitCalibrat
     })
 }
 
+/// Two-component Rayleigh mixture calibration.
+///
+/// The residual law has a sharp core and a heavy tail; one Rayleigh scale
+/// over-covers the core and under-covers the tail. The mixture is fitted on
+/// the even holdout cameras and tested on the odd cameras.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct MixtureCalibration {
+    pub calibration_count: usize,
+    pub test_count: usize,
+    pub core_weight: f64,
+    pub core_sigma_px: f64,
+    pub tail_sigma_px: f64,
+    pub test_coverage_68: f64,
+    pub test_coverage_95: f64,
+    pub test_nll: f64,
+    pub single_coverage_68: f64,
+    pub single_coverage_95: f64,
+}
+
+/// Fit a two-component Rayleigh mixture by EM.
+pub fn fit_rayleigh_mixture(values: &[f64]) -> (f64, f64, f64) {
+    if values.is_empty() {
+        return (0.8, 1.0, 3.0);
+    }
+    let mut sorted = values.to_vec();
+    sorted.sort_by(f64::total_cmp);
+    let median = sorted[sorted.len() / 2];
+    let p90 = sorted[((sorted.len() - 1) as f64 * 0.9).round() as usize];
+    let mut core = (median / (2.0f64 * std::f64::consts::LN_2).sqrt()).max(1.0e-6);
+    let mut tail = (p90 / 2.146).max(core * 2.0);
+    let mut weight = 0.8f64;
+    for _ in 0..200 {
+        let mut core_sum = 0.0;
+        let mut tail_sum = 0.0;
+        let mut core_r2 = 0.0;
+        let mut tail_r2 = 0.0;
+        for value in values {
+            let value = *value;
+            let f_core = (value / (core * core)) * (-value * value / (2.0 * core * core)).exp();
+            let f_tail = (value / (tail * tail)) * (-value * value / (2.0 * tail * tail)).exp();
+            let numerator = weight * f_core;
+            let denominator = numerator + (1.0 - weight) * f_tail;
+            let gamma = if denominator > 0.0 {
+                numerator / denominator
+            } else {
+                0.5
+            };
+            core_sum += gamma;
+            tail_sum += 1.0 - gamma;
+            core_r2 += gamma * value * value;
+            tail_r2 += (1.0 - gamma) * value * value;
+        }
+        if core_sum < 1.0e-6 || tail_sum < 1.0e-6 {
+            break;
+        }
+        weight = (core_sum / values.len() as f64).clamp(0.05, 0.95);
+        core = (core_r2 / (2.0 * core_sum)).sqrt().max(1.0e-6);
+        tail = (tail_r2 / (2.0 * tail_sum)).sqrt().max(core * 1.05);
+    }
+    (weight, core, tail)
+}
+
+/// Split-conformal calibration with a two-component Rayleigh predictive.
+pub fn split_mixture_calibration(evidence: &Evidence) -> Result<MixtureCalibration, String> {
+    let holdout = residuals_by_camera(evidence, Split::Holdout)?;
+    let mut cameras: Vec<String> = holdout.iter().map(|(camera, _)| camera.clone()).collect();
+    cameras.sort();
+    cameras.dedup();
+    if cameras.len() < 2 {
+        return Err("mixture calibration: need at least two holdout cameras".into());
+    }
+    let mut calibration = Vec::new();
+    let mut test = Vec::new();
+    for (index, camera) in cameras.iter().enumerate() {
+        let destination = if index % 2 == 0 {
+            &mut calibration
+        } else {
+            &mut test
+        };
+        destination.extend(
+            holdout
+                .iter()
+                .filter(|(name, _)| name == camera)
+                .map(|(_, value)| *value),
+        );
+    }
+    let (weight, core, tail) = fit_rayleigh_mixture(&calibration);
+    let cdf = |value: f64| {
+        weight * (1.0 - (-value * value / (2.0 * core * core)).exp())
+            + (1.0 - weight) * (1.0 - (-value * value / (2.0 * tail * tail)).exp())
+    };
+    let upper = test.iter().copied().fold(0.0f64, f64::max).max(core) * 10.0 + 1.0;
+    let radius = |probability: f64| {
+        let mut low = 0.0;
+        let mut high = upper;
+        for _ in 0..80 {
+            let middle = 0.5 * (low + high);
+            if cdf(middle) < probability {
+                low = middle;
+            } else {
+                high = middle;
+            }
+        }
+        0.5 * (low + high)
+    };
+    let fraction = |values: &[f64], limit: f64| {
+        values.iter().filter(|value| **value <= limit).count() as f64 / values.len() as f64
+    };
+    let nll = test
+        .iter()
+        .map(|value| {
+            let value = *value;
+            let core_density =
+                (value / (core * core)) * (-value * value / (2.0 * core * core)).exp();
+            let tail_density =
+                (value / (tail * tail)) * (-value * value / (2.0 * tail * tail)).exp();
+            let density = weight * core_density + (1.0 - weight) * tail_density;
+            -density.max(1.0e-300).ln()
+        })
+        .sum::<f64>()
+        / test.len() as f64;
+    let rms = (calibration.iter().map(|value| value * value).sum::<f64>()
+        / calibration.len() as f64)
+        .sqrt();
+    let single = (rms / (2.0f64).sqrt()).max(1.0e-9);
+    let single_radius = |probability: f64| single * (-2.0 * (1.0 - probability).ln()).sqrt();
+    Ok(MixtureCalibration {
+        calibration_count: calibration.len(),
+        test_count: test.len(),
+        core_weight: weight,
+        core_sigma_px: core,
+        tail_sigma_px: tail,
+        test_coverage_68: fraction(&test, radius(0.68)),
+        test_coverage_95: fraction(&test, radius(0.95)),
+        test_nll: nll,
+        single_coverage_68: fraction(&test, single_radius(0.68)),
+        single_coverage_95: fraction(&test, single_radius(0.95)),
+    })
+}
+
 fn residuals_by_camera(evidence: &Evidence, split: Split) -> Result<Vec<(String, f64)>, String> {
     let intrinsics = evidence
         .intrinsics
@@ -852,6 +992,25 @@ mod tests {
             calibration.overconfident_coverage_68 < 0.2,
             "{calibration:?}"
         );
+    }
+
+    #[test]
+    fn rayleigh_mixture_recovers_core_and_tail() {
+        let mut state = 23u64;
+        let mut values = Vec::new();
+        for index in 0..1000 {
+            let sigma = if index < 900 { 0.5 } else { 4.0 };
+            let mut uniform = || {
+                state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+                ((state >> 11) as f64) / ((1u64 << 53) as f64)
+            };
+            let radius = sigma * (-2.0 * uniform().max(1.0e-9).ln()).sqrt();
+            values.push(radius);
+        }
+        let (weight, core, tail) = fit_rayleigh_mixture(&values);
+        assert!((weight - 0.9).abs() < 0.05, "{weight}");
+        assert!((core - 0.5).abs() < 0.08, "{core}");
+        assert!((tail - 4.0).abs() < 0.9, "{tail}");
     }
 
     #[test]

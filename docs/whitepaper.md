@@ -1058,9 +1058,10 @@ generator as a **probabilistic inverse projection**:
   overconfident on independently registered holdout poses (68/95 coverage
   0.264/0.431). A split-conformal scale of 4.963 learned on half the holdout
   cameras reaches 0.786/0.907 on the other half, so one scalar nearly works
-  but the residual law is not Rayleigh. Calibration must either propagate pose
-  and point covariance or use a mixture/Student-t predictive, not reuse fit
-  residuals. Apertures are interval relations on a measured
+  but the residual law is not Rayleigh. A two-component Rayleigh mixture
+  (0.679 at 0.680 px, 0.321 at 3.371 px) reaches 0.583/0.951 with NLL 1.756 on
+  the untouched half, entering the 68% band by 0.003. The predictive law is a
+  measured core+tail mixture, not a Gaussian; ECE and active views remain. Apertures are interval relations on a measured
   vertical plane; a wall segment with open ends is an edge, not a portal.
 - **Dynamics.** Static relations are structure; movers are a symplectic/phase-
   space evolution layer. Animating level assets and agents are separated by

@@ -477,7 +477,9 @@ versions.
 - S3 observation calibration — harness done; fit-scale prediction fails on
   independent holdout (68/95 coverage 0.264/0.431, NLL 25.9 vs 1.0).
   Split-conformal scale 4.963 gives test 68/95 0.786/0.907, NLL 4.32 vs 4.21;
-  68% misses the ±0.10 band by 0.006.
+  68% misses the ±0.10 band by 0.006. A two-component Rayleigh mixture
+  (0.679 @ 0.680 px + 0.321 @ 3.371 px) gives 0.583/0.951 and NLL 1.756,
+  entering the band with 0.003 margin.
 - MDL model count, dense vertical recovery, covariance-aware calibration — next.
 - Add BA Hessian/covariance and **evidence** output (poses, primitives,
   appearance, motion hypotheses).

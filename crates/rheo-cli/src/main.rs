@@ -139,6 +139,37 @@ fn evaluate_calibration(args: &[String]) -> Result<(), String> {
         }
         Err(error) => println!("split-conformal unavailable: {error}"),
     }
+    match rheo_metrics::split_mixture_calibration(&evidence) {
+        Ok(mixture) => {
+            println!(
+                "rayleigh mixture: calibration {} / test {} obs, weight {:.3}, core {:.3} px, tail {:.3} px",
+                mixture.calibration_count,
+                mixture.test_count,
+                mixture.core_weight,
+                mixture.core_sigma_px,
+                mixture.tail_sigma_px
+            );
+            println!(
+                "  test coverage 68% {:.3}, 95% {:.3}; NLL {:.3}; single-scale 68/95 {:.3}/{:.3}",
+                mixture.test_coverage_68,
+                mixture.test_coverage_95,
+                mixture.test_nll,
+                mixture.single_coverage_68,
+                mixture.single_coverage_95
+            );
+            let passed = (mixture.test_coverage_68 - 0.68).abs() <= 0.10
+                && (mixture.test_coverage_95 - 0.95).abs() <= 0.05;
+            println!(
+                "{}",
+                if passed {
+                    "PASS: mixture test coverage within tolerance"
+                } else {
+                    "FAIL: mixture test coverage outside tolerance"
+                }
+            );
+        }
+        Err(error) => println!("mixture calibration unavailable: {error}"),
+    }
     Ok(())
 }
 

@@ -280,8 +280,13 @@ or priors are wrong; stop and fix them.
   **0.786 / 0.907**; NLL 4.323 vs expected 4.214; standardized 1.109;
   uncalibrated 68% 0.218. 95% passes, 68% misses the pre-registered ±0.10
   band by 0.006. The residual law is not Rayleigh (over-covered core,
-  under-covered tail); one scale is insufficient. Next: mixture/Student-t
-  predictive or covariance propagation.
+  under-covered tail); one scale is insufficient.
+- **Rayleigh-mixture predictive — PASS (narrow).** Two components fitted on the
+  even holdout cameras: weight **0.679**, core **0.680 px**, tail **3.371 px**.
+  Odd-camera test (2,262 observations): 68/95% coverage **0.583 / 0.951**;
+  NLL **1.756** (single scale 4.323); single-scale 68/95 0.786/0.907. The 68%
+  point enters the ±0.10 band with 0.003 margin; 95% is inside. ECE, active
+  views and covariance propagation remain.
 - Laplace/MCMC/nested sampling; posterior predictive NLL and coverage.
 - Active keyframe selection by expected information gain.
 - P1: held-out cameras, relation-mask/edge agreement, free-roam path with no
