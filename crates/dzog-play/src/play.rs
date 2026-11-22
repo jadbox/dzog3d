@@ -384,6 +384,18 @@ struct SceneJson {
     /// Coarse rises. The scene lift cuts each into the fewest lawful treads.
     #[serde(default)]
     terraces: Vec<TerraceJson>,
+    #[serde(default)]
+    options: SceneOptionsJson,
+}
+
+/// Presentation data: contrast, medium and filter are scene choices, not a
+/// second renderer path.
+#[derive(Deserialize, Default)]
+struct SceneOptionsJson {
+    gi_albedo: Option<f32>,
+    volumetric: Option<bool>,
+    fxaa: Option<bool>,
+    exposure: Option<f32>,
 }
 
 #[derive(Deserialize)]
@@ -620,9 +632,11 @@ pub fn parse_scene(bytes: &[u8]) -> Result<RoomScene, String> {
         local_scatter: None,
         field_charts: Vec::new(),
         options: RoomOptions {
-            fxaa: true,
-            gi_albedo: 0.7,
+            fxaa: json.options.fxaa.unwrap_or(true),
+            gi_albedo: json.options.gi_albedo.unwrap_or(0.7),
             gi_threshold: 0.002,
+            volumetric: json.options.volumetric.unwrap_or(true),
+            exposure: json.options.exposure.unwrap_or(0.75),
             ..RoomOptions::default()
         },
         spheres: Vec::new(),
@@ -887,13 +901,13 @@ pub struct SessionActor {
 
 impl SessionActor {
     pub fn spawn(scene: &RoomScene) -> Self {
+        // The authored camera is an observer; the body starts under it. One
+        // observer idempotent, not a second spawn point.
+        let x = scene.camera.position[0].clamp(scene.room_min[0] + 0.35, scene.room_max[0] - 0.35);
+        let z = scene.camera.position[2].clamp(scene.room_min[2] + 0.35, scene.room_max[2] - 0.35);
         Self {
-            position: [
-                0.5 * (scene.room_min[0] + scene.room_max[0]),
-                scene.room_min[1],
-                0.5 * (scene.room_min[2] + scene.room_max[2]),
-            ],
-            yaw: std::f32::consts::PI,
+            position: [x, scene_floor_at(scene, x, z), z],
+            yaw: scene.camera.yaw,
             radius: 0.3,
             distance: 0.0,
             speed: 0.0,
@@ -937,7 +951,7 @@ impl SessionActor {
             position,
             yaw: delta[0].atan2(delta[2]),
             pitch: (delta[1] / horizontal.max(1.0e-3)).atan(),
-            fov_deg: 62.0,
+            fov_deg: scene.camera.fov_deg,
         }
     }
 
@@ -971,8 +985,8 @@ impl SessionActor {
         RoomCamera {
             position,
             yaw: self.yaw,
-            pitch: -0.03,
-            fov_deg: 70.0,
+            pitch: scene.camera.pitch,
+            fov_deg: scene.camera.fov_deg,
         }
     }
 
@@ -1314,7 +1328,7 @@ impl Interactable {
             },
             ActionKind::Pickup => {
                 if self.state == 0 {
-                    ([0.95, 0.85, 0.20], 0.8)
+                    ([0.70, 0.50, 0.10], 0.3)
                 } else {
                     ([0.3, 0.3, 0.3], 0.0)
                 }
@@ -1341,18 +1355,25 @@ impl Interactable {
         } else {
             0.0
         };
+        // A pickup is a small object on the floor, not a waist-high monolith.
+        // The shape follows the action relation, not the item name.
+        let (low, high, radius) = if self.action == ActionKind::Pickup {
+            (0.45, 0.72, 0.10)
+        } else {
+            (0.4, 1.1, 0.16)
+        };
         Capsule::new(
             [
                 self.position[0] + offset,
-                self.position[1] + 0.4,
+                self.position[1] + low,
                 self.position[2],
             ],
             [
                 self.position[0] + offset,
-                self.position[1] + 1.1,
+                self.position[1] + high,
                 self.position[2],
             ],
-            0.16,
+            radius,
             color,
             emission,
         )
@@ -1840,6 +1861,34 @@ pub struct WeaponSpec {
     pub view_side: f32,
     #[serde(default = "default_view_height")]
     pub view_height: f32,
+    /// Inward cant of the first-person model, radians. Zero keeps the world
+    /// weapon aligned with the aim.
+    #[serde(default)]
+    pub view_cant: f32,
+    /// Data-only construction parts. Empty keeps the default three-capsule
+    /// relation; a style may shape a stock, barrel, pump and hands.
+    #[serde(default)]
+    pub parts: Vec<WeaponPart>,
+    /// Rounds available when the weapon is equipped. One trigger pull spends
+    /// one round, however many pellets it throws.
+    #[serde(default = "default_ammo")]
+    pub ammo: i32,
+}
+
+fn default_ammo() -> i32 {
+    999
+}
+
+/// One weapon part in hand-local metres: side, up, forward. The capsule spans
+/// `offset` to `offset + extent`; no part names a weapon family.
+#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+pub struct WeaponPart {
+    pub offset: [f32; 3],
+    pub extent: [f32; 3],
+    pub radius: f32,
+    pub color: [f32; 3],
+    #[serde(default)]
+    pub emission: f32,
 }
 
 fn default_view_side() -> f32 {
@@ -1868,6 +1917,9 @@ pub fn default_weapons() -> Vec<WeaponSpec> {
             spread: 0.0,
             view_side: 0.25,
             view_height: 1.2,
+            view_cant: 0.0,
+            parts: Vec::new(),
+            ammo: 999,
         },
         WeaponSpec {
             label: "SCATTER".into(),
@@ -1883,6 +1935,9 @@ pub fn default_weapons() -> Vec<WeaponSpec> {
             spread: 0.060,
             view_side: 0.25,
             view_height: 1.2,
+            view_cant: 0.0,
+            parts: Vec::new(),
+            ammo: 999,
         },
     ]
 }
@@ -1891,12 +1946,21 @@ pub fn default_weapons() -> Vec<WeaponSpec> {
 /// plus a muzzle flash at full extension. Driven by the combat phase, not a
 /// per-object timer.
 pub fn weapon_capsules_for(actor: &SessionActor, phase: f32, spec: &WeaponSpec) -> Vec<Capsule> {
-    weapon_capsules_at(actor, phase, spec, 0.15, 0.5, 1.15)
+    weapon_capsules_at(actor, phase, spec, 0.15, 0.5, 1.15, 0.0)
 }
 
-/// First-person viewmodel: the same weapon relation, closer to the eye.
+/// First-person viewmodel: the same weapon relation, closer to the eye, with
+/// the style's inward cant so the barrel reads in profile.
 pub fn viewmodel_capsules_for(actor: &SessionActor, phase: f32, spec: &WeaponSpec) -> Vec<Capsule> {
-    weapon_capsules_at(actor, phase, spec, 0.8, spec.view_side, spec.view_height)
+    weapon_capsules_at(
+        actor,
+        phase,
+        spec,
+        0.60,
+        spec.view_side,
+        spec.view_height,
+        spec.view_cant,
+    )
 }
 
 fn weapon_capsules_at(
@@ -1906,15 +1970,59 @@ fn weapon_capsules_at(
     forward_offset: f32,
     side_offset: f32,
     height: f32,
+    cant: f32,
 ) -> Vec<Capsule> {
     let phase = phase.clamp(0.0, 1.0);
-    let forward = [actor.yaw.sin(), 0.0, actor.yaw.cos()];
+    let yaw = actor.yaw + cant;
+    let forward = [yaw.sin(), 0.0, yaw.cos()];
     let right = [forward[2], 0.0, -forward[0]];
+    // Recoil is one relation: the whole weapon kicks back and lifts with the
+    // fire phase, whether it is a pistol, a shotgun or a pulse rifle.
+    let kick = 0.06 * phase;
     let hand = [
-        actor.position[0] + right[0] * side_offset + forward[0] * forward_offset,
-        actor.position[1] + height,
-        actor.position[2] + right[2] * side_offset + forward[2] * forward_offset,
+        actor.position[0] + right[0] * side_offset + forward[0] * (forward_offset - kick),
+        actor.position[1] + height + 0.015 * phase,
+        actor.position[2] + right[2] * side_offset + forward[2] * (forward_offset - kick),
     ];
+    if !spec.parts.is_empty() {
+        let mut capsules = Vec::new();
+        let mut muzzle_end = None;
+        let mut furthest = f32::NEG_INFINITY;
+        for part in &spec.parts {
+            let a = [
+                hand[0] + right[0] * part.offset[0] + forward[0] * part.offset[2],
+                hand[1] + part.offset[1],
+                hand[2] + right[2] * part.offset[0] + forward[2] * part.offset[2],
+            ];
+            let b = [
+                a[0] + right[0] * part.extent[0] + forward[0] * part.extent[2],
+                a[1] + part.extent[1],
+                a[2] + right[2] * part.extent[0] + forward[2] * part.extent[2],
+            ];
+            capsules.push(Capsule::new(a, b, part.radius, part.color, part.emission));
+            let end = part.offset[2] + part.extent[2];
+            if end > furthest {
+                furthest = end;
+                muzzle_end = Some(b);
+            }
+        }
+        if phase > 0.0
+            && let Some(tip) = muzzle_end
+        {
+            capsules.push(Capsule::new(
+                tip,
+                [
+                    tip[0] + forward[0] * 0.08,
+                    tip[1],
+                    tip[2] + forward[2] * 0.08,
+                ],
+                spec.muzzle + 0.08 * phase,
+                spec.accent,
+                3.0 * phase,
+            ));
+        }
+        return capsules;
+    }
     let receiver_end = [
         hand[0] + forward[0] * spec.receiver,
         hand[1],
@@ -1980,6 +2088,8 @@ pub struct Combat {
     pub projectiles: Vec<Projectile>,
     pub projectile: bool,
     pub animation: f32,
+    /// Rounds for the equipped weapon; the one resource the trigger spends.
+    pub ammo: i32,
 }
 
 impl Combat {
@@ -2009,6 +2119,7 @@ impl Combat {
             projectiles: Vec::new(),
             projectile: false,
             animation: 0.0,
+            ammo: default_weapons()[0].ammo,
         }
     }
 
@@ -2069,12 +2180,14 @@ impl Combat {
     pub fn select_weapon(&mut self, weapon: usize) {
         if !self.weapons.is_empty() {
             self.weapon = weapon.min(self.weapons.len() - 1);
+            self.ammo = self.weapons[self.weapon].ammo;
         }
     }
 
     pub fn cycle_weapon(&mut self) {
         if !self.weapons.is_empty() {
             self.weapon = (self.weapon + 1) % self.weapons.len();
+            self.ammo = self.weapons[self.weapon].ammo;
         }
     }
 
@@ -2083,15 +2196,17 @@ impl Combat {
         if !weapons.is_empty() {
             self.weapons = weapons;
             self.weapon = self.weapon.min(self.weapons.len() - 1);
+            self.ammo = self.weapons[self.weapon].ammo;
         }
         self.creature = creature;
     }
 
     pub fn fire(&mut self, actor: &SessionActor) -> bool {
-        if self.enemy_health <= 0 || self.attack_cooldown > 0 {
+        if self.enemy_health <= 0 || self.attack_cooldown > 0 || self.ammo <= 0 {
             return false;
         }
         let spec = self.weapon().clone();
+        self.ammo -= 1;
         for pellet in 0..spec.pellets {
             let centered = pellet as f32 - (spec.pellets as f32 - 1.0) * 0.5;
             let angle = actor.yaw + centered * spec.spread;
@@ -2575,17 +2690,13 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
             options.height,
             &scene,
         )?;
-        let (hp, hp_max, enemy, enemy_max, bolts, weapon) = if let Some(combat) = combat.as_ref() {
+        let (hp, hp_max, enemy, enemy_max, ammo, weapon) = if let Some(combat) = combat.as_ref() {
             (
                 combat.actor_health,
                 combat.actor_max,
                 combat.enemy_health,
                 combat.enemy_max,
-                combat
-                    .projectiles
-                    .iter()
-                    .filter(|bolt| !bolt.hostile)
-                    .count() as i32,
+                combat.ammo,
                 combat.weapon().label.clone(),
             )
         } else if let Some((lf, _)) = learned_actor.as_ref() {
@@ -2616,7 +2727,7 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
             hp_max,
             enemy,
             enemy_max,
-            bolts,
+            ammo,
             weapon,
             mission: mission_text,
             distance: actor.as_ref().map_or(0.0, |actor| actor.distance),
@@ -2916,12 +3027,14 @@ mod tests {
         let json = br#"{
             "room": {"min": [0.0, 0.0, 0.0], "max": [10.0, 4.0, 10.0]},
             "camera": {"position": [5.0, 2.0, 9.0]},
+            "options": {"gi_albedo": 0.45, "volumetric": true},
             "terraces": [{
                 "start": [5.0, 8.0], "end": [5.0, 2.0], "width": 2.0,
                 "from": 0.0, "to": 1.2, "albedo": [0.2, 0.18, 0.15]
             }]
         }"#;
         let scene = parse_scene(json).unwrap();
+        assert!((scene.options.gi_albedo - 0.45).abs() < 1.0e-6);
         assert_eq!(scene.panels.len(), 4, "1.2 m takes four 0.3 m treads");
         let mut last = 0.0;
         for panel in &scene.panels {
@@ -3155,6 +3268,44 @@ mod weapon_tests {
         };
         assert!(reach(&strike) > reach(&rest) + 0.1, "{rest:?} {strike:?}");
         assert!(strike[1].radius > rest[0].radius);
+    }
+
+    #[test]
+    fn weapon_parts_shape_the_viewmodel_from_data() {
+        let spec: WeaponSpec = serde_json::from_str(
+            r#"{
+                "label": "SHOTGUN", "receiver": 0.18, "barrel": 0.3,
+                "muzzle": 0.07, "body": [0.2,0.2,0.2], "accent": [0.9,0.5,0.1],
+                "cooldown": 32, "damage": 1, "speed": 9.0, "pellets": 5,
+                "spread": 0.08,
+                "parts": [
+                    {"offset":[0,0,0],"extent":[0,0,0.3],"radius":0.05,
+                     "color":[0.2,0.21,0.23]},
+                    {"offset":[0,-0.05,0.3],"extent":[0,0,0.16],"radius":0.04,
+                     "color":[0.3,0.18,0.09]}
+                ]
+            }"#,
+        )
+        .unwrap();
+        let actor = SessionActor {
+            position: [0.0, 0.0, 0.0],
+            yaw: std::f32::consts::PI,
+            radius: 0.3,
+            distance: 0.0,
+            speed: 0.0,
+        };
+        let rest = viewmodel_capsules_for(&actor, 0.0, &spec);
+        assert_eq!(rest.len(), 2);
+        let reach = (rest[1].b[2] - rest[0].a[2]).abs();
+        assert!((reach - 0.46).abs() < 1.0e-4, "{reach}");
+        let strike = viewmodel_capsules_for(&actor, 1.0, &spec);
+        assert_eq!(strike.len(), 3, "the muzzle flash is one more capsule");
+        // Recoil pulls the hand back toward the observer.
+        assert!(
+            rest[0].a[2] < strike[0].a[2],
+            "{:?}",
+            (rest[0].a, strike[0].a)
+        );
     }
 
     #[test]

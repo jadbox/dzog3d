@@ -1320,6 +1320,21 @@ generator as a **probabilistic inverse projection**:
   the mission completes at 15.37 m, HP93/100, enemy0/3, p95 36.83 ms
   (`out/348_rheoplay_quake1_terraces.mp4`). Slopes, sky, jump/fall policy and
   vertical-only links (ladders) remain gaps.
+
+  Presentation follows the same rule. A status bar is a layout over one
+  `HudStatus`: `Classic` is a centred plaque with big health/ammo and a face;
+  `Compact` is the strip. A weapon is a table of hand-local parts (offset,
+  extent, radius, colour, emission) with an optional view cant; an empty table
+  keeps the three-capsule relation, so a style chooses a silhouette without an
+  engine branch. Stone ashlar is micro-form 7, one scale-driven block law for
+  walls, floors and ceilings. Scene data carries exposure, GI albedo, medium,
+  FOV and pitch, and the body spawns under the authored observer. The Quake
+  crypt pass uses all of these: 12×6×18 m, pillars, beams, a corbel arch, an
+  apse and one terrace dais; mission 15.92 m, HP98/100, enemy0/3, Done, p95
+  31.88 ms, luma 37.08–70.87 (`out/349_rheoplay_quake1_crypt.mp4`). It is a
+  style adaptation, not a Quake map: box geometry cannot produce the source's
+  angled walls, true arches, sky/void and BSP plan variety. A prism/slope
+  section is the next primitive, not more per-game tuning.
   Held-out replay gives SSIM 0.2163 / edge
   0.135 / RGB MAE 65.95; albedo fitting gives 0.165/0.191. The source camera
   looks away from the observed plane family and no texture/relation ground

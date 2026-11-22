@@ -549,7 +549,8 @@ versions.
   door is `out/344`; a guard rifle is `out/345`. A Quake 1 case adds dark
   stone/torch/shotgun/HP100/stairs (`out/346`); a solid-top 3-D
   stair/platform climb is `out/347`; one coarse terrace builds its own treads
-  at `out/348`. Four styles, no game branch. Creature contrast: dark armor, amber eyes, 35% pain
+  at `out/348`; a classic status plaque, data weapon parts and an ashlar crypt
+  are `out/349`. Four styles, no game branch. Creature contrast: dark armor, amber eyes, 35% pain
   (`out/336`); a Detail layer adds teeth/plates (`out/338`); blue-sector tuning
   rejected. The recorded HUD is a 36 px bottom status strip (`out/337`/`out/338`/`out/339`).
   Held-out replay SSIM 0.2163 / edge 0.135 / RGB MAE 65.95; albedo fitting

@@ -276,6 +276,16 @@ pub fn rasterize(lines: &[String]) -> Vec<u8> {
     pixels
 }
 
+/// Bar layout is presentation data: a compact modern strip or a classic
+/// status bar. The engine draws either from the same status record.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HudLayout {
+    #[default]
+    Compact,
+    Classic,
+}
+
 /// HUD palette: presentation data, like the scene palette but for the bar.
 #[derive(Clone, Copy, Debug, serde::Deserialize)]
 #[serde(default)]
@@ -283,6 +293,10 @@ pub struct HudStyle {
     pub accent: [u8; 3],
     pub background: [u8; 4],
     pub text: [u8; 3],
+    pub layout: HudLayout,
+    pub bar_height: u32,
+    pub health: [u8; 3],
+    pub ammo: [u8; 3],
 }
 
 impl Default for HudStyle {
@@ -291,6 +305,10 @@ impl Default for HudStyle {
             accent: [190, 150, 40],
             background: [10, 12, 16, 200],
             text: [235, 235, 225],
+            layout: HudLayout::Compact,
+            bar_height: 52,
+            health: [210, 50, 35],
+            ammo: [235, 150, 40],
         }
     }
 }
@@ -302,7 +320,7 @@ pub struct HudStatus {
     pub hp_max: i32,
     pub enemy: i32,
     pub enemy_max: i32,
-    pub bolts: i32,
+    pub ammo: i32,
     pub weapon: String,
     pub mission: String,
     pub distance: f32,
@@ -388,9 +406,16 @@ fn draw_text(
     }
 }
 
-/// Rasterize the compact bottom status bar. The texture stays 620x300; the
-/// bar occupies the bottom 72 rows so the same quad can sit at the bottom.
+/// Rasterize the bottom status bar. The texture stays 620x300; the bar sits at
+/// the bottom so the same quad can composite over the frame.
 pub fn rasterize_status(status: &HudStatus) -> Vec<u8> {
+    match status.style.layout {
+        HudLayout::Compact => rasterize_compact(status),
+        HudLayout::Classic => rasterize_classic(status),
+    }
+}
+
+fn rasterize_compact(status: &HudStatus) -> Vec<u8> {
     let mut pixels = vec![0u8; (WIDTH * HEIGHT * 4) as usize];
     let style = status.style;
     // One 36 px strip: 10% of a 360 px frame, not a panel.
@@ -450,12 +475,12 @@ pub fn rasterize_status(status: &HudStatus) -> Vec<u8> {
         return pixels;
     };
     let line = format!(
-        "HP {}/{}   ENEMY {}/{}   BOLTS {}   {}   {}   {:.1}m",
+        "HP {}/{}   ENEMY {}/{}   AMMO {}   {}   {}   {:.1}m",
         status.hp,
         status.hp_max,
         status.enemy,
         status.enemy_max,
-        status.bolts,
+        status.ammo,
         status.weapon,
         status.mission,
         status.distance
@@ -470,6 +495,245 @@ pub fn rasterize_status(status: &HudStatus) -> Vec<u8> {
         style.text,
     );
     pixels
+}
+
+/// Classic status bar: big health and ammo, a reacting face, and the mission
+/// line. Every element is status data; no game is named.
+fn rasterize_classic(status: &HudStatus) -> Vec<u8> {
+    let mut pixels = vec![0u8; (WIDTH * HEIGHT * 4) as usize];
+    let style = status.style;
+    let bar_height = (style.bar_height as i32).clamp(40, 88);
+    let bar = HEIGHT as i32 - bar_height;
+    // A centred metal plaque, not a full-width strip: the void stays visible
+    // to either side, as in the classic status bar.
+    let plaque = 460;
+    let left = (WIDTH as i32 - plaque) / 2;
+    let right = left + plaque;
+    fill_rect(
+        &mut pixels,
+        left,
+        bar,
+        right,
+        HEIGHT as i32,
+        style.background,
+    );
+    fill_rect(
+        &mut pixels,
+        left,
+        bar,
+        right,
+        bar + 2,
+        [style.accent[0], style.accent[1], style.accent[2], 255],
+    );
+    fill_rect(
+        &mut pixels,
+        left,
+        bar + 2,
+        right,
+        bar + 3,
+        [
+            style.accent[0] / 3,
+            style.accent[1] / 3,
+            style.accent[2] / 3,
+            255,
+        ],
+    );
+    fill_rect(
+        &mut pixels,
+        left,
+        HEIGHT as i32 - 2,
+        right,
+        HEIGHT as i32,
+        [0, 0, 0, 220],
+    );
+    fill_rect(
+        &mut pixels,
+        left,
+        bar,
+        left + 2,
+        HEIGHT as i32,
+        [0, 0, 0, 220],
+    );
+    fill_rect(
+        &mut pixels,
+        right - 2,
+        bar,
+        right,
+        HEIGHT as i32,
+        [0, 0, 0, 220],
+    );
+    let ratio = if status.hp_max > 0 {
+        (status.hp as f32 / status.hp_max as f32).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let face_size = bar_height - 12;
+    let face_x = left + 10;
+    draw_classic_face(&mut pixels, face_x, bar + 6, face_size, ratio, style);
+    let Ok(data) = std::fs::read("/usr/share/fonts/TTF/DejaVuSans.ttf") else {
+        return pixels;
+    };
+    let Ok(font) = FontRef::try_from_slice(&data) else {
+        return pixels;
+    };
+    let big = (bar_height as f32 * 0.56).clamp(22.0, 34.0);
+    let health_x = (face_x + face_size + 12) as f32;
+    draw_text(
+        &mut pixels,
+        &font,
+        &format!("{}", status.hp),
+        health_x,
+        (HEIGHT as i32 - 9) as f32,
+        big,
+        style.health,
+    );
+    draw_text(
+        &mut pixels,
+        &font,
+        "HEALTH",
+        health_x,
+        (bar + 14) as f32,
+        8.0,
+        style.text,
+    );
+    let center_x = (left + 170) as f32;
+    draw_text(
+        &mut pixels,
+        &font,
+        &format!(
+            "ENEMY {}/{}   AMMO {}",
+            status.enemy, status.enemy_max, status.ammo
+        ),
+        center_x,
+        (bar + 20) as f32,
+        9.0,
+        style.text,
+    );
+    draw_text(
+        &mut pixels,
+        &font,
+        &format!("{}   {:.1} m", status.mission, status.distance),
+        center_x,
+        (bar + 37) as f32,
+        9.0,
+        style.accent,
+    );
+    let ammo_x = (right - 100) as f32;
+    draw_text(
+        &mut pixels,
+        &font,
+        &format!("{}", status.ammo),
+        ammo_x,
+        (HEIGHT as i32 - 9) as f32,
+        big,
+        style.ammo,
+    );
+    draw_text(
+        &mut pixels,
+        &font,
+        &status.weapon,
+        ammo_x,
+        (bar + 14) as f32,
+        8.0,
+        style.text,
+    );
+    fill_rect(
+        &mut pixels,
+        right - 112,
+        bar + 8,
+        right - 110,
+        HEIGHT as i32 - 8,
+        [
+            style.accent[0] / 2,
+            style.accent[1] / 2,
+            style.accent[2] / 2,
+            255,
+        ],
+    );
+    pixels
+}
+
+/// One face from status: alive, hurt, near death. Skin, brow and mouth are
+/// the same few shapes for every game; only the palette differs.
+fn draw_classic_face(pixels: &mut [u8], x0: i32, y0: i32, size: i32, ratio: f32, style: HudStyle) {
+    let skin = [188, 142, 104, 255];
+    let dark = [42, 30, 22, 255];
+    let white = [232, 226, 210, 255];
+    let cx = x0 + size / 2;
+    let cy = y0 + size / 2;
+    fill_circle(pixels, cx, cy, size / 2, skin);
+    // Helmet/hair cap.
+    fill_rect(pixels, x0 + 2, y0 + 2, x0 + size - 2, y0 + size / 3, dark);
+    let eye_y = cy - size / 8;
+    let eye_dx = size / 5;
+    fill_rect(
+        pixels,
+        cx - eye_dx - 3,
+        eye_y,
+        cx - eye_dx + 3,
+        eye_y + 4,
+        white,
+    );
+    fill_rect(
+        pixels,
+        cx + eye_dx - 3,
+        eye_y,
+        cx + eye_dx + 3,
+        eye_y + 4,
+        white,
+    );
+    fill_rect(
+        pixels,
+        cx - eye_dx - 1,
+        eye_y + 1,
+        cx - eye_dx + 1,
+        eye_y + 3,
+        dark,
+    );
+    fill_rect(
+        pixels,
+        cx + eye_dx - 1,
+        eye_y + 1,
+        cx + eye_dx + 1,
+        eye_y + 3,
+        dark,
+    );
+    if ratio < 0.5 {
+        fill_line(
+            pixels,
+            cx - eye_dx - 4,
+            eye_y - 4,
+            cx - eye_dx + 4,
+            eye_y - 2,
+            dark,
+        );
+        fill_line(
+            pixels,
+            cx + eye_dx - 4,
+            eye_y - 2,
+            cx + eye_dx + 4,
+            eye_y - 4,
+            dark,
+        );
+    }
+    let mouth_y = cy + size / 5;
+    if ratio > 0.5 {
+        fill_line(pixels, cx - size / 6, mouth_y, cx + size / 6, mouth_y, dark);
+    } else {
+        fill_line(
+            pixels,
+            cx - size / 6,
+            mouth_y + 2,
+            cx + size / 6,
+            mouth_y - 2,
+            dark,
+        );
+    }
+    if ratio < 0.25 {
+        let blood = [150, 20, 18, 255];
+        fill_line(pixels, cx + 4, cy - 4, cx + 7, cy + 4, blood);
+    }
+    let _ = style;
 }
 
 /// Alpha-composite the rasterized HUD over a finished frame. Used after
@@ -549,13 +813,63 @@ mod tests {
     }
 
     #[test]
+    fn a_classic_bar_is_data_and_reacts_to_damage() {
+        let style = HudStyle {
+            layout: HudLayout::Classic,
+            ..HudStyle::default()
+        };
+        let status = HudStatus {
+            hp: 12,
+            hp_max: 100,
+            enemy: 0,
+            enemy_max: 3,
+            ammo: 25,
+            weapon: "SHOTGUN".into(),
+            mission: "EXIT OPEN".into(),
+            distance: 4.2,
+            style,
+        };
+        let image = rasterize_status(&status);
+        let alpha = |x: u32, y: u32| image[((y * WIDTH + x) * 4 + 3) as usize];
+        assert!(
+            alpha(90, 260) >= 200,
+            "the classic plaque covers its centre"
+        );
+        assert_eq!(alpha(10, 260), 0, "the void beside the plaque stays clear");
+        assert_eq!(alpha(300, 240), 0, "the sky above the bar stays clear");
+        let red = image
+            .chunks_exact(4)
+            .enumerate()
+            .filter(|(index, pixel)| {
+                let x = *index as u32 % WIDTH;
+                let y = *index as u32 / WIDTH;
+                (140..230).contains(&x)
+                    && (260..296).contains(&y)
+                    && pixel[0] > 150
+                    && pixel[1] < 90
+            })
+            .count();
+        assert!(red > 30, "{red} health pixels");
+        let skin = image
+            .chunks_exact(4)
+            .enumerate()
+            .filter(|(index, pixel)| {
+                let x = *index as u32 % WIDTH;
+                let y = *index as u32 / WIDTH;
+                (90..132).contains(&x) && (254..294).contains(&y) && pixel[0] > 120
+            })
+            .count();
+        assert!(skin > 200, "{skin} face pixels");
+    }
+
+    #[test]
     fn status_bar_has_a_face_health_and_transparent_sky() {
         let status = HudStatus {
             hp: 1,
             hp_max: 3,
             enemy: 0,
             enemy_max: 3,
-            bolts: 2,
+            ammo: 2,
             weapon: "PULSE".into(),
             mission: "EXIT OPEN".into(),
             distance: 22.2,

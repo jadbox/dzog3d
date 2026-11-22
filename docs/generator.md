@@ -376,7 +376,10 @@ colours, centred viewmodel placement and lighter GI surfaces
 HP100, brown ogre and a stair/platform (`out/346`). The scene lift takes a
 coarse **terrace** (start/end, width, from/to) and emits
 `ceil(rise / step)` solid treads; the potential then cuts every panel top with
-body headroom, so no staircase is authored tread by tread (`out/348`).
+body headroom, so no staircase is authored tread by tread (`out/348`). A
+presentation pass adds a centred classic status plaque, data weapon parts and a
+scale-driven ashlar form; the crypt is 12×6×18 m with pillars, beams and an
+apse (`out/349`).
 Dense evidence is load-bearing: the
 bounded aperture is 0 on sparse and 2.00 m on dense. Held-out replay gives
 SSIM 0.2163 / edge 0.135 / RGB MAE 65.95 (albedo fit 0.165/0.191); the source

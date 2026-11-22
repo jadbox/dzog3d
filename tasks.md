@@ -38,7 +38,7 @@ S5  point 5/8/12                             PASS (7.98% / 2.54%);
 M4  player shell and feature set              complete
 M5  failed-stack retirement                   complete; umbrella archived
 P4  Doom second family                        complete; data limits accepted
-    P4.0/P4.1/P4.4/P4.6/P4.6b/P4.6c/P4.6d/P4.6e/P4.6f/P4.6g/P4.6h/P4.6i/P4.6j/P4.6k/P4.6l/P4.6m/P4.6n/P4.6o PASS; P4.6p free-roam variant; P4.6q/P4.6r/P4.6s/P4.6u/P4.6v/P4.6w/P4.6x/P4.6y PARTIAL; P4.9/P4.10/P4.11/P4.12/P4.13/P4.14/P4.15/P4.16/P4.17/P4.18/P4.19 PASS; P4.2 aperture PASS,
+    P4.0/P4.1/P4.4/P4.6/P4.6b/P4.6c/P4.6d/P4.6e/P4.6f/P4.6g/P4.6h/P4.6i/P4.6j/P4.6k/P4.6l/P4.6m/P4.6n/P4.6o PASS; P4.6p free-roam variant; P4.6q/P4.6r/P4.6s/P4.6u/P4.6v/P4.6w/P4.6x/P4.6y PARTIAL; P4.9/P4.10/P4.11/P4.12/P4.13/P4.14/P4.15/P4.16/P4.17/P4.18/P4.19/P4.20 PASS; P4.2 aperture PASS,
     containment/S3 data-limited; P4.3 mover PASS,
     agency data-limited; P4.5 dense ablation PASS,
     relation F1 data-limited; P4.7 visual F1 data-limited
@@ -587,6 +587,20 @@ Doom-like**, not a pixel/sprite clone.
   0/3, MISSION DONE**, 520 frames, p95 36.83 ms, luma 15.20–136.74, mean
   55.90 (`out/348_rheoplay_quake1_terraces.mp4`). Slopes, sky, jump/fall
   policy and vertical-only links (ladders) remain gaps.
+- **P4.20 Presentation as data and the crypt pass — done.** The classic
+  status bar is a `HudLayout::Classic` plaque (big health/ammo, face, mission
+  line) over the same status record; the compact strip is unchanged. A weapon
+  may declare hand-local **parts** (offset, extent, radius, colour, emission);
+  empty keeps the three-capsule relation. Ammo is a real resource (one round
+  per trigger pull). Stone ashlar is micro-form 7: one scale-driven block law
+  for floors, walls and ceilings, no cap. Scene data carries `exposure`,
+  `gi_albedo`, `volumetric`; the player uses the authored camera FOV and pitch
+  and starts under the authored observer. Quake's crypt is rebuilt at
+  12×6×18 m with pillars, beams, a corbel arch, an apse and one terrace dais:
+  **15.92 m, HP 98/100, enemy 0/3, MISSION DONE**, 320 frames, p95 31.88 ms,
+  luma 37.08–70.87, mean 49.38 (`out/349_rheoplay_quake1_crypt.mp4`). The
+  geometry is still boxes; slopes, true arches, sky/void and BSP-like plan
+  variety remain the gap to Quake's silhouette.
 - **P4.8 Layered generator law — standing.** A procedural geometry generator
   is a **plan** (relations/topology data) plus a **layer table** (detail data)
   projected to sections or records. The renderer never learns a kind. Apply

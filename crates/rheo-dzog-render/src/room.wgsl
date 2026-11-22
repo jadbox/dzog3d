@@ -2859,6 +2859,55 @@ fn pattern(
     return mix(base, bullseye(uv, scale, accent), select(0.0, amount, scale > 0.0));
 }
 
+/// Quarried ashlar: one block per cell, a beveled arris and a recessed joint.
+/// The pitch is the authored form scale, so crypt blocks and keep blocks are
+/// the same law at different sizes. Walls, floors and ceilings share the UV
+/// choice; no surface type is named.
+fn stone_block_uv(p: vec3<f32>, n: vec3<f32>, pitch: f32) -> vec2<f32> {
+    let a = abs(n);
+    var uv = vec2<f32>(p.x, p.y);
+    if (a.y > 0.5) {
+        uv = vec2<f32>(p.x, p.z);
+    } else if (a.x > 0.5) {
+        uv = vec2<f32>(p.z, p.y);
+    }
+    let row = floor(uv.y / pitch);
+    let offset = fract(row * 0.5);
+    return vec2<f32>(uv.x / (pitch * 2.0) + offset, uv.y / pitch);
+}
+
+fn stone_block_edge(c: vec2<f32>) -> f32 {
+    return min(
+        min(fract(c.x), 1.0 - fract(c.x)),
+        min(fract(c.y), 1.0 - fract(c.y)),
+    );
+}
+
+fn stone_block_color(material: SynthMaterial, p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    let pitch = max(material.form.z, 0.05);
+    let c = stone_block_uv(p, n, pitch);
+    let id = vec2<f32>(floor(c.x), floor(c.y));
+    let edge = stone_block_edge(c);
+    let face = smoothstep(0.010, 0.060, edge);
+    let shade = 0.66 + 0.34 * hash21(id);
+    let warm = hash21(id + vec2<f32>(7.3, 3.1));
+    let tint = mix(vec3<f32>(0.90, 0.95, 1.04), vec3<f32>(1.04, 0.99, 0.92), warm);
+    let mottle = (value_noise2(p.xz * 9.0 + vec2<f32>(p.y * 3.0)) - 0.5) * 0.10;
+    var color = material.base.rgb * shade * tint * (1.0 + mottle);
+    // The joint holds dust and shadow; the face catches the light.
+    color = color * mix(0.62, 1.0, face);
+    // Sparse cells lose a corner, seeded by the same block identity.
+    let chip = smoothstep(0.88, 1.0, hash21(id + vec2<f32>(19.7, 5.9)));
+    color = color * (1.0 - 0.25 * chip * (1.0 - smoothstep(0.0, 0.2, edge)));
+    return color;
+}
+
+fn stone_block_height(form: vec4<f32>, p: vec3<f32>, n: vec3<f32>) -> f32 {
+    let pitch = max(form.z, 0.05);
+    let c = stone_block_uv(p, n, pitch);
+    return smoothstep(0.0, 0.06, stone_block_edge(c));
+}
+
 /// Painted sheet metal: rib crowns catch the light, grooves hold grime, seams
 /// and the base rust. `accent` is the weathered secondary tone.
 fn corrugated_surface(material: SynthMaterial, p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
@@ -2929,6 +2978,9 @@ fn synth_material_color(
     }
     if (form_kind == 6u) {
         base = concrete_surface(material, p);
+    }
+    if (form_kind == 7u) {
+        base = stone_block_color(material, p, n);
     }
     let accent = material.accent.rgb;
     let scale = material.accent.w;
@@ -3394,6 +3446,9 @@ fn material_form_height(form: vec4<f32>, uv: vec2<f32>, p: vec3<f32>, n: vec3<f3
     if (kind == 6u) {
         return concrete_height(p);
     }
+    if (kind == 7u) {
+        return stone_block_height(form, p, n);
+    }
     if (kind == 1u) {
         // Wood grain: a slow wander across the board, then fine lines.
         let across = uv.y * scale;
@@ -3666,7 +3721,7 @@ fn surface_split_mode(hit: Hit, rd: vec3<f32>, cheap: bool) -> Shade {
         let base_n = normal;
         let form_kind = u32(relief_form.x + 0.5);
         let uv_form = form_kind == 1u || form_kind == 2u;
-        let world_form = form_kind == 5u || form_kind == 6u;
+        let world_form = form_kind == 5u || form_kind == 6u || form_kind == 7u;
         var h0 = 0.0;
         var gradient = vec3<f32>(0.0);
         if (uv_form) {
@@ -3902,7 +3957,7 @@ fn boundary_relief_normal(hit: Hit) -> vec3<f32> {
         return base;
     }
     let form_kind = u32(form.x + 0.5);
-    let world_form = form_kind == 5u || form_kind == 6u;
+    let world_form = form_kind == 5u || form_kind == 6u || form_kind == 7u;
     if (!world_form) {
         return base;
     }
