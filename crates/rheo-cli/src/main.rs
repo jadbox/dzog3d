@@ -47,6 +47,7 @@ fn evaluate(args: &[String]) -> Result<(), String> {
         [verb, rest @ ..] if verb == "covariance" => evaluate_covariance(rest),
         [verb, rest @ ..] if verb == "ba-covariance" => evaluate_ba_covariance(rest),
         [verb, rest @ ..] if verb == "primitives" => evaluate_primitives(rest),
+        [verb, rest @ ..] if verb == "relations" => evaluate_relations(rest),
         _ => {
             Err("usage: rheo evaluate reprojection --evidence <json> [--split fit|holdout]".into())
         }
@@ -87,6 +88,52 @@ fn evaluate_reprojection(args: &[String]) -> Result<(), String> {
         stats.mean_px,
         stats.p90_px
     );
+    Ok(())
+}
+
+fn evaluate_relations(args: &[String]) -> Result<(), String> {
+    let mut path = None;
+    let mut out = None;
+    let mut index = 0;
+    while index < args.len() {
+        match (args[index].as_str(), args.get(index + 1).cloned()) {
+            ("--evidence", Some(value)) => path = Some(PathBuf::from(value)),
+            ("--out", Some(value)) => out = Some(PathBuf::from(value)),
+            (key, _) => return Err(format!("unknown relations option {key}")),
+        }
+        index += 2;
+    }
+    let path = path.ok_or("evaluate relations needs --evidence")?;
+    let text =
+        std::fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let evidence = rheo_evidence::Evidence::from_json(&text)?;
+    let planes = rheo_geometry::primitives::fit_planes(
+        &evidence,
+        rheo_geometry::primitives::PlaneOptions::default(),
+    );
+    let graph = rheo_relations::build(&evidence, &planes);
+    println!(
+        "gravity [{:.3}, {:.3}, {:.3}], ground {:?}, {} planes, {} relations",
+        graph.gravity[0],
+        graph.gravity[1],
+        graph.gravity[2],
+        graph.ground,
+        graph.nodes.len(),
+        graph.relations.len()
+    );
+    for relation in &graph.relations {
+        println!(
+            "  {:?} {}--{} value {:.3} conf {:.2}",
+            relation.kind, relation.a, relation.b, relation.value, relation.confidence
+        );
+    }
+    if let Some(out) = out {
+        std::fs::write(
+            &out,
+            serde_json::to_vec_pretty(&graph).map_err(|error| error.to_string())?,
+        )
+        .map_err(|error| format!("{}: {error}", out.display()))?;
+    }
     Ok(())
 }
 

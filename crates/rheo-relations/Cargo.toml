@@ -1,0 +1,14 @@
+[package]
+name = "rheo-relations"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Generic support, boundary, parallel, orthogonal and repetition relations for ECRS"
+
+[dependencies]
+rheo-evidence = { path = "../rheo-evidence" }
+rheo-geometry = { path = "../rheo-geometry" }
+serde.workspace = true
+serde_json.workspace = true

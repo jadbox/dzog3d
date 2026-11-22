@@ -5625,6 +5625,7 @@ dependencies = [
  "rheo-geometry",
  "rheo-ingest",
  "rheo-metrics",
+ "rheo-relations",
  "serde_json",
 ]
 
@@ -5702,6 +5703,16 @@ dependencies = [
  "image",
  "rheo-evidence",
  "serde",
+]
+
+[[package]]
+name = "rheo-relations"
+version = "0.2.0"
+dependencies = [
+ "rheo-evidence",
+ "rheo-geometry",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

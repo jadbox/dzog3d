@@ -13,6 +13,7 @@ members = [
     "crates/rheo-ingest",
     "crates/rheo-bench",
     "crates/rheo-geometry",
+    "crates/rheo-relations",
 ]
 
 [workspace.package]

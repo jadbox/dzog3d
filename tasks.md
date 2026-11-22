@@ -240,6 +240,8 @@ primitives, stop and fix capture before relations.
 
 ## S2 — Relation grammar and model selection (weeks 4–5)
 
+- Plane relation graph — done (partial): gravity, support/boundary/parallel/
+  orthogonal/repetition; confidence + provenance; no named objects.
 - Factor graph for support, repetition, symmetry, aperture, containment,
   connectivity (rooms/portals/traversal).
 - Geometry/light dual: observed albedo, material form and illumination
@@ -372,6 +374,11 @@ infrastructure; it does not replace the inference.
 - **S0b** — 20 synthetic geometry scenes + truth annotations; 20/20 P0 PASS;
   noise↔error 0.996 Pearson / 0.998 Spearman; BA covariance rows.
   Empirical coverage and rendered annotations remain.
+- **S2a (partial)** — generic plane relation graph: gravity from observer
+  poses, support/boundary/parallel/orthogonal/repetition, confidence and
+  provenance. Fit-only result: 6 planes, 11 relations, **ground `None`** (the
+  fitted horizontal planes are above the cameras). Dense TSDF evidence is
+  required before claiming support.
 - **M2c (partial)** — fit-only 32/32; holdout registration 20/32; independent
   holdout median 1.199 px, mean 1.933, p90 4.574; `rheo-bench` shuffled-support
   control mean 1,094.8; dense MVS 32/32 depth maps at 960×540 on GPU; TSDF
