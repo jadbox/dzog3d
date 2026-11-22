@@ -49,6 +49,8 @@ fn evaluate(args: &[String]) -> Result<(), String> {
         [verb, rest @ ..] if verb == "ba-covariance" => evaluate_ba_covariance(rest),
         [verb, rest @ ..] if verb == "primitives" => evaluate_primitives(rest),
         [verb, rest @ ..] if verb == "stable-primitives" => evaluate_stable_primitives(rest),
+        [verb, rest @ ..] if verb == "mdl-planes" => evaluate_mdl_planes(rest),
+        [verb, rest @ ..] if verb == "mdl-cylinders" => evaluate_mdl_cylinders(rest),
         [verb, rest @ ..] if verb == "cylinders" => evaluate_cylinders(rest),
         [verb, rest @ ..] if verb == "cylinder-control" => evaluate_cylinder_control(rest),
         [verb, rest @ ..] if verb == "relations" => evaluate_relations(rest),
@@ -619,6 +621,164 @@ fn evaluate_cylinders(args: &[String]) -> Result<(), String> {
         std::fs::write(
             &out,
             serde_json::to_vec_pretty(&cylinders).map_err(|error| error.to_string())?,
+        )
+        .map_err(|error| format!("{}: {error}", out.display()))?;
+    }
+    Ok(())
+}
+
+fn evaluate_mdl_cylinders(args: &[String]) -> Result<(), String> {
+    let mut path = None;
+    let mut out = None;
+    let mut max_cylinders = 8usize;
+    let mut tolerance = 0.04f32;
+    let mut min_support = 32usize;
+    let mut iterations = 1200usize;
+    let mut radius_min = 0.05f32;
+    let mut radius_max = 0.5f32;
+    let mut max_height = 6.0f32;
+    let mut index = 0;
+    while index < args.len() {
+        match (args[index].as_str(), args.get(index + 1).cloned()) {
+            ("--evidence", Some(value)) => path = Some(PathBuf::from(value)),
+            ("--out", Some(value)) => out = Some(PathBuf::from(value)),
+            ("--max-cylinders", Some(value)) => {
+                max_cylinders = value
+                    .parse()
+                    .map_err(|_| "--max-cylinders must be an integer")?
+            }
+            ("--tolerance", Some(value)) => {
+                tolerance = value.parse().map_err(|_| "--tolerance must be a number")?
+            }
+            ("--min-support", Some(value)) => {
+                min_support = value
+                    .parse()
+                    .map_err(|_| "--min-support must be an integer")?
+            }
+            ("--iterations", Some(value)) => {
+                iterations = value
+                    .parse()
+                    .map_err(|_| "--iterations must be an integer")?
+            }
+            ("--radius-min", Some(value)) => {
+                radius_min = value.parse().map_err(|_| "--radius-min must be a number")?
+            }
+            ("--radius-max", Some(value)) => {
+                radius_max = value.parse().map_err(|_| "--radius-max must be a number")?
+            }
+            ("--max-height", Some(value)) => {
+                max_height = value.parse().map_err(|_| "--max-height must be a number")?
+            }
+            (key, _) => return Err(format!("unknown mdl-cylinders option {key}")),
+        }
+        index += 2;
+    }
+    let path = path.ok_or("evaluate mdl-cylinders needs --evidence")?;
+    let text =
+        std::fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let evidence = rheo_evidence::Evidence::from_json(&text)?;
+    let gravity = rheo_relations::observer_gravity(&evidence);
+    let selection = rheo_geometry::primitives::select_cylinder_count(
+        &evidence,
+        gravity,
+        rheo_geometry::primitives::CylinderOptions {
+            max_cylinders,
+            radial_tolerance_m: tolerance,
+            min_support,
+            iterations,
+            radius_range: [radius_min, radius_max],
+            max_height_m: max_height,
+            ..Default::default()
+        },
+        max_cylinders,
+    );
+    println!(
+        "MDL cylinders: selected {}, bits {:?}",
+        selection.selected, selection.bits
+    );
+    for (index, (support, expected)) in selection
+        .supports
+        .iter()
+        .zip(&selection.expected)
+        .enumerate()
+    {
+        println!("  cylinder {index}: held-out support {support}, background {expected:.1}");
+    }
+    if let Some(out) = out {
+        std::fs::write(
+            &out,
+            serde_json::to_vec_pretty(&selection).map_err(|error| error.to_string())?,
+        )
+        .map_err(|error| format!("{}: {error}", out.display()))?;
+    }
+    Ok(())
+}
+
+fn evaluate_mdl_planes(args: &[String]) -> Result<(), String> {
+    let mut path = None;
+    let mut out = None;
+    let mut max_planes = 10usize;
+    let mut tolerance = 0.05f32;
+    let mut min_support = 64usize;
+    let mut iterations = 800usize;
+    let mut index = 0;
+    while index < args.len() {
+        match (args[index].as_str(), args.get(index + 1).cloned()) {
+            ("--evidence", Some(value)) => path = Some(PathBuf::from(value)),
+            ("--out", Some(value)) => out = Some(PathBuf::from(value)),
+            ("--max-planes", Some(value)) => {
+                max_planes = value
+                    .parse()
+                    .map_err(|_| "--max-planes must be an integer")?
+            }
+            ("--tolerance", Some(value)) => {
+                tolerance = value.parse().map_err(|_| "--tolerance must be a number")?
+            }
+            ("--min-support", Some(value)) => {
+                min_support = value
+                    .parse()
+                    .map_err(|_| "--min-support must be an integer")?
+            }
+            ("--iterations", Some(value)) => {
+                iterations = value
+                    .parse()
+                    .map_err(|_| "--iterations must be an integer")?
+            }
+            (key, _) => return Err(format!("unknown mdl-planes option {key}")),
+        }
+        index += 2;
+    }
+    let path = path.ok_or("evaluate mdl-planes needs --evidence")?;
+    let text =
+        std::fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let evidence = rheo_evidence::Evidence::from_json(&text)?;
+    let selection = rheo_geometry::primitives::select_plane_count(
+        &evidence,
+        rheo_geometry::primitives::PlaneOptions {
+            max_planes,
+            tolerance_m: tolerance,
+            min_support,
+            iterations,
+            ..Default::default()
+        },
+        max_planes,
+    );
+    println!(
+        "MDL planes: selected {}, bits {:?}",
+        selection.selected, selection.bits
+    );
+    for (index, (support, expected)) in selection
+        .supports
+        .iter()
+        .zip(&selection.expected)
+        .enumerate()
+    {
+        println!("  plane {index}: held-out support {support}, background {expected:.1}");
+    }
+    if let Some(out) = out {
+        std::fs::write(
+            &out,
+            serde_json::to_vec_pretty(&selection).map_err(|error| error.to_string())?,
         )
         .map_err(|error| format!("{}: {error}", out.display()))?;
     }
@@ -1313,7 +1473,7 @@ fn usage() {
          rheo evaluate covariance --evidence <json> [--camera <name> | --split fit|holdout]\n  \
          rheo evaluate ba-covariance --evidence <json>\n  \
          rheo evaluate primitives --evidence <json> [--tolerance 0.05] [--normal-cos 0] [--out <json>]\n  \
-         rheo evaluate stable-primitives --evidence <json> [--seeds 5] [--quorum 3] [--out <json>]\n  \
+         rheo evaluate stable-primitives --evidence <json> [--seeds 5] [--quorum 3] [--out <json>]\\n  rheo evaluate mdl-planes --evidence <json> [--tolerance 0.05] [--max-planes 10] [--out <json>]\\n  rheo evaluate mdl-cylinders --evidence <json> [--tolerance 0.04] [--max-cylinders 8] [--out <json>]\n  \
          rheo evaluate cylinders --evidence <json> [--tolerance 0.05] [--min-support 48] \\\n       [--radius-min 0.05] [--radius-max 0.5] [--max-height 6] [--out <json>]\n  \
          rheo evaluate cylinder-control --evidence <json> [--shuffles 5]\n  \
          rheo evaluate relations --evidence <json> [--primitives <json>] [--residual-scale 0.03] [--out <json>]\\n  rheo evaluate apertures --evidence <json> --primitives <json> \\\\n       [--bin 0.25] [--min-points 3] [--min-aperture 1.0] [--out <json>]\n  \

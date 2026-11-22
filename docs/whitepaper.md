@@ -1051,7 +1051,13 @@ generator as a **probabilistic inverse projection**:
   emits parallel/orthogonal/equal-spacing repetition; its confidence ranks
   structure and is not a probability. Every support claim carries a
   structureless null, and single-fit plane inventory is not stable across
-  resolutions — stability is measured, not assumed.
+  resolutions — stability is measured, not assumed. Model count is selected by
+  held-out MDL: planes are fitted on one hashed half and scored on the other
+  against a uniform-volume Poisson background. On the film-run evidence this
+  selects 6 dense planes, matching the seed quorum, and 0 under the null; the
+  sparse split selects 6 against a quorum of 3. Cylinder MDL is null-clean but
+  not yet admissible: a volume null does not preserve surface clustering, and
+  coaxial shells inflate the count.
 - **Calibrated posterior.** Predictive NLL, coverage at 68/95%, ECE and AUSE are
   reported separately from reprojection error. A flat posterior is `Unknown`.
   Observation-level calibration is now measured: a fit-residual scale is

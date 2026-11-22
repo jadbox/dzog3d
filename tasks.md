@@ -218,7 +218,12 @@ record.
     0.019–0.030 m); 10 on dense TSDF evidence (support 1,772–5,405,
     residual 0.114–0.121 m at 0.2 m tolerance). Local-cell RANSAC sampling
     so dense floors do not hide sparse walls.
-  - lines/cylinders + MDL model count — next.
+  - cylinders — fitted: vertical-axis circle RANSAC with radial normals,
+    compact height and coaxial suppression; MDL count exists but is
+    unconfirmed (surface-preserving null needed).
+  - lines — next.
+  - MDL planes — done: held-out Poisson criterion selects 6 dense (= quorum)
+    and 6 sparse; nulls select 0.
 - **GA layer:** PGA3 primitives/motors/incidence, CGA3 spheres/circles/planes,
   Grassmann–Cayley invariants; conventional parameterization is the mandatory
   baseline.
@@ -440,12 +445,28 @@ infrastructure; it does not replace the inference.
     (radius 0.395 m, support 652); a 0.254 m coaxial fit also survives at lower
     support, so radius is ambiguous. Uniform-point null: 0 cylinders. Not yet
     admitted to the structural inventory.
+  - **Held-out MDL model count — planes PASS.** Fit on a hashed point split,
+    score on the other half against a uniform-volume Poisson background.
+    Dense: selected **6** planes, matching the 5-seed quorum (6); held-out
+    supports 1,514–3,456 vs background 239–325. Dense null: **0** (all k>0
+    bits negative). Sparse: selected **6** (supports 145–429 vs background
+    2–6), while the strict quorum kept 3; the extra planes are the two
+    additional vertical walls and one horizontal layer. Sparse null: **0**.
+    MDL is the count criterion; the quorum remains a stability check.
+  - **MDL cylinders — null-clean but inventory unconfirmed.** Sparse: 7
+    selected (supports 439/95/49/39/27/28/24 vs background ≤0.4); dense: 2
+    selected (413/52), one at axis [-6.163, 1.502, 1.026], radius 0.176 m,
+    6.5 m span. Uniform null: 0 in both. The volume null does not preserve
+    surface clustering, and several sparse fits are coaxial shells of the same
+    post, so the cylinder count is not yet admissible. `Primitive::Cylinder`
+    now stores `height_range`.
 - **M2c (partial)** — fit-only 32/32; holdout registration 20/32; independent
   holdout median 1.199 px, mean 1.933, p90 4.574; `rheo-bench` shuffled-support
   control mean 1,094.8; dense MVS 32/32 depth maps at 960×540 on GPU; TSDF
   384³ with 2,784,352 observed voxels (0.148 m voxel); conditional 6×6 pose
   covariance; full BA Schur covariance (9,257 points, 51,731 observations);
-  structural planes (stable: 3 sparse incl. one vertical, 6 dense); TSDF
+  structural planes (stable: 3 sparse incl. one vertical, 6 dense; MDL: 6
+  dense, 6 sparse, 0 under both nulls); TSDF
   evidence with normals (75,931 samples at 384³); dense relation graph with
   ground support and a 5.27× null control; vertical-axis cylinder RANSAC with
   a sparse post candidate (null 0). Vertical dense planes, cylinder model

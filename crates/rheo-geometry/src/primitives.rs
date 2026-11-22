@@ -37,6 +37,335 @@ impl Default for PlaneOptions {
     }
 }
 
+/// Held-out MDL selection of the cylinder count.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CylinderMdlSelection {
+    pub selected: usize,
+    pub bits: Vec<f64>,
+    pub supports: Vec<usize>,
+    pub expected: Vec<f64>,
+    pub cylinders: Vec<Primitive>,
+}
+
+/// Select the vertical-cylinder count by held-out MDL.
+///
+/// The background is a uniform volume; the cylinder shell area is
+/// `2 pi r H` with `H` the full observed height extent, so a compact post is
+/// scored conservatively. Height extent is not stored in the primitive yet.
+pub fn select_cylinder_count(
+    evidence: &Evidence,
+    gravity: [f32; 3],
+    options: CylinderOptions,
+    max_cylinders: usize,
+) -> CylinderMdlSelection {
+    let fit_indices: Vec<usize> = (0..evidence.points.len())
+        .filter(|index| fit_split(*index))
+        .collect();
+    let validation: Vec<[f32; 3]> = evidence
+        .points
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| !fit_split(*index))
+        .map(|(_, point)| point.xyz)
+        .collect();
+    let mut fit_evidence = evidence.clone();
+    fit_evidence.points = fit_indices
+        .iter()
+        .map(|index| evidence.points[*index].clone())
+        .collect();
+    let length = dot(gravity, gravity).sqrt();
+    if length < 1.0e-9 || validation.is_empty() {
+        return CylinderMdlSelection {
+            selected: 0,
+            bits: vec![0.0],
+            supports: Vec::new(),
+            expected: Vec::new(),
+            cylinders: Vec::new(),
+        };
+    }
+    let gravity = [
+        gravity[0] / length,
+        gravity[1] / length,
+        gravity[2] / length,
+    ];
+    let cylinders = fit_vertical_cylinders(
+        &fit_evidence,
+        gravity,
+        CylinderOptions {
+            max_cylinders,
+            min_support: (options.min_support / 2).max(8),
+            ..options
+        },
+    );
+    let tolerance = options.radial_tolerance_m / evidence.gauge.scale_m_per_unit.max(1.0e-6);
+    let n_fit = fit_evidence.points.len().max(1);
+    let parameter_bits = 2.0 * (n_fit as f64).log2();
+    let mut min = [f32::INFINITY; 3];
+    let mut max = [f32::NEG_INFINITY; 3];
+    for point in &validation {
+        for axis in 0..3 {
+            min[axis] = min[axis].min(point[axis]);
+            max[axis] = max[axis].max(point[axis]);
+        }
+    }
+    let volume = (0..3)
+        .map(|axis| (max[axis] - min[axis]).max(tolerance * 2.0) as f64)
+        .product::<f64>();
+    let height = validation
+        .iter()
+        .map(|point| dot(*point, gravity))
+        .fold((f32::INFINITY, f32::NEG_INFINITY), |(low, high), value| {
+            (low.min(value), high.max(value))
+        });
+    let height = (height.1 - height.0).max(tolerance as f32) as f64;
+    let helper = if gravity[0].abs() < 0.9 {
+        [1.0, 0.0, 0.0]
+    } else {
+        [0.0, 0.0, 1.0]
+    };
+    let u = normalize(cross(gravity, helper));
+    let v = cross(gravity, u);
+    let mut bits = vec![0.0f64];
+    let mut supports = vec![0usize; cylinders.len()];
+    let mut expected = vec![0.0f64; cylinders.len()];
+    let mut best = 0usize;
+    let mut best_bits = 0.0f64;
+    for k in 1..=cylinders.len() {
+        let mut assignment = vec![usize::MAX; validation.len()];
+        let mut distances = vec![f32::INFINITY; validation.len()];
+        for (cylinder_index, cylinder) in cylinders.iter().take(k).enumerate() {
+            let Primitive::Cylinder {
+                axis_point, radius, ..
+            } = cylinder
+            else {
+                continue;
+            };
+            let center_u = dot(*axis_point, u);
+            let center_v = dot(*axis_point, v);
+            for (point_index, point) in validation.iter().enumerate() {
+                let du = dot(*point, u) - center_u;
+                let dv = dot(*point, v) - center_v;
+                let distance = ((du * du + dv * dv).sqrt() - radius).abs();
+                if distance <= tolerance && distance < distances[point_index] {
+                    distances[point_index] = distance;
+                    assignment[point_index] = cylinder_index;
+                }
+            }
+        }
+        let mut total = 0.0f64;
+        for cylinder_index in 0..k {
+            let observed = assignment
+                .iter()
+                .filter(|assigned| **assigned == cylinder_index)
+                .count();
+            supports[cylinder_index] = observed;
+            let (radius, span) = match &cylinders[cylinder_index] {
+                Primitive::Cylinder {
+                    radius,
+                    height_range,
+                    ..
+                } => (
+                    *radius as f64,
+                    height_range
+                        .map(|[low, high]| (high - low).abs() as f64)
+                        .unwrap_or(height)
+                        .max(tolerance as f64 * 2.0),
+                ),
+                _ => (0.0, height),
+            };
+            let area = 2.0 * std::f64::consts::PI * radius * span;
+            let background = validation.len() as f64 * 2.0 * tolerance as f64 * area / volume;
+            expected[cylinder_index] = background;
+            let gain = if observed > 0 && background > 0.0 {
+                (observed as f64 * (observed as f64 / background).ln()
+                    - (observed as f64 - background))
+                    / std::f64::consts::LN_2
+            } else {
+                0.0
+            };
+            total += gain - parameter_bits;
+        }
+        bits.push(total);
+        if total > best_bits {
+            best_bits = total;
+            best = k;
+        }
+    }
+    supports.truncate(best);
+    expected.truncate(best);
+    CylinderMdlSelection {
+        selected: best,
+        bits,
+        supports,
+        expected,
+        cylinders: cylinders.into_iter().take(best).collect(),
+    }
+}
+
+/// Held-out MDL selection of the plane count.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct MdlSelection {
+    pub selected: usize,
+    /// Total description length for each prefix, in bits.
+    pub bits: Vec<f64>,
+    /// Validation inliers for each plane in the selected prefix.
+    pub supports: Vec<usize>,
+    /// Poisson background expectation for each of those supports.
+    pub expected: Vec<f64>,
+    /// Fit-half planes; the count is selected on held-out points.
+    pub planes: Vec<Primitive>,
+}
+
+/// Select the plane count by held-out MDL.
+///
+/// Planes are fitted on even-indexed points. Each prefix is scored on the
+/// odd-indexed points against a uniform-volume background:
+/// bits = Poisson KL(observed || expected) - 3/2 log2(N_fit) per plane.
+/// Fitting and scoring on disjoint points removes RANSAC's in-sample
+/// selection bias; a structureless cloud gains nothing.
+pub fn select_plane_count(
+    evidence: &Evidence,
+    options: PlaneOptions,
+    max_planes: usize,
+) -> MdlSelection {
+    let fit_indices: Vec<usize> = (0..evidence.points.len())
+        .filter(|index| fit_split(*index))
+        .collect();
+    let validation: Vec<[f32; 3]> = evidence
+        .points
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| !fit_split(*index))
+        .map(|(_, point)| point.xyz)
+        .collect();
+    let mut fit_evidence = evidence.clone();
+    fit_evidence.points = fit_indices
+        .iter()
+        .map(|index| evidence.points[*index].clone())
+        .collect();
+    let planes = fit_planes(
+        &fit_evidence,
+        PlaneOptions {
+            max_planes,
+            ..options
+        },
+    );
+    let tolerance = options.tolerance_m / evidence.gauge.scale_m_per_unit.max(1.0e-6);
+    let n_fit = fit_evidence.points.len().max(1);
+    let parameter_bits = 1.5 * (n_fit as f64).log2();
+    let volume = if validation.is_empty() {
+        1.0
+    } else {
+        let mut min = [f32::INFINITY; 3];
+        let mut max = [f32::NEG_INFINITY; 3];
+        for point in &validation {
+            for axis in 0..3 {
+                min[axis] = min[axis].min(point[axis]);
+                max[axis] = max[axis].max(point[axis]);
+            }
+        }
+        (0..3)
+            .map(|axis| (max[axis] - min[axis]).max(tolerance * 2.0) as f64)
+            .product::<f64>()
+    };
+    let mut bits = vec![0.0f64];
+    let mut supports = vec![0usize; planes.len()];
+    let mut expected = vec![0.0f64; planes.len()];
+    let mut best = 0usize;
+    let mut best_bits = 0.0f64;
+    for k in 1..=planes.len() {
+        let mut assignment = vec![usize::MAX; validation.len()];
+        let mut distances = vec![f32::INFINITY; validation.len()];
+        for (plane_index, plane) in planes.iter().take(k).enumerate() {
+            let Primitive::Plane { normal, offset, .. } = plane else {
+                continue;
+            };
+            for (point_index, point) in validation.iter().enumerate() {
+                let distance = (dot(*normal, *point) + offset).abs();
+                if distance <= tolerance && distance < distances[point_index] {
+                    distances[point_index] = distance;
+                    assignment[point_index] = plane_index;
+                }
+            }
+        }
+        let mut total = 0.0f64;
+        for plane_index in 0..k {
+            let assigned: Vec<[f32; 3]> = validation
+                .iter()
+                .zip(&assignment)
+                .filter(|(_, assigned)| **assigned == plane_index)
+                .map(|(point, _)| *point)
+                .collect();
+            let observed = assigned.len();
+            supports[plane_index] = observed;
+            let area = match &planes[plane_index] {
+                Primitive::Plane { normal, .. } => plane_area(&assigned, *normal),
+                _ => 0.0,
+            };
+            let background = validation.len() as f64 * 2.0 * tolerance as f64 * area / volume;
+            expected[plane_index] = background;
+            let gain = if observed > 0 && background > 0.0 {
+                (observed as f64 * (observed as f64 / background).ln()
+                    - (observed as f64 - background))
+                    / std::f64::consts::LN_2
+            } else {
+                0.0
+            };
+            total += gain - parameter_bits;
+        }
+        bits.push(total);
+        if total > best_bits {
+            best_bits = total;
+            best = k;
+        }
+    }
+    supports.truncate(best);
+    expected.truncate(best);
+    MdlSelection {
+        selected: best,
+        bits,
+        supports,
+        expected,
+        planes: planes.into_iter().take(best).collect(),
+    }
+}
+
+/// Deterministic pseudo-random split; parity alone aliases with alternating
+/// append order and can place an entire surface in one half.
+fn fit_split(index: usize) -> bool {
+    let mut value = index as u64;
+    value = (value ^ (value >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    value = (value ^ (value >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    (value ^ (value >> 31)) & 1 == 0
+}
+
+/// Bounding-rectangle area of points projected onto the plane.
+fn plane_area(points: &[[f32; 3]], normal: [f32; 3]) -> f64 {
+    if points.len() < 3 {
+        return 0.0;
+    }
+    let helper = if normal[0].abs() < 0.9 {
+        [1.0, 0.0, 0.0]
+    } else {
+        [0.0, 0.0, 1.0]
+    };
+    let u = normalize(cross(normal, helper));
+    let v = cross(normal, u);
+    let mut min_u = f32::INFINITY;
+    let mut max_u = f32::NEG_INFINITY;
+    let mut min_v = f32::INFINITY;
+    let mut max_v = f32::NEG_INFINITY;
+    for point in points {
+        let su = dot(*point, u);
+        let sv = dot(*point, v);
+        min_u = min_u.min(su);
+        max_u = max_u.max(su);
+        min_v = min_v.min(sv);
+        max_v = max_v.max(sv);
+    }
+    ((max_u - min_u) as f64 * (max_v - min_v) as f64).max(0.0)
+}
+
 /// A plane that survives a quorum of independently seeded fits.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct StablePlane {
@@ -605,6 +934,7 @@ pub fn fit_vertical_cylinders(
             radius,
             support: inliers.len(),
             residual,
+            height_range: Some([min_height, max_height_seen]),
             covariance: None,
             provenance: Provenance::Inferred,
         });
@@ -939,6 +1269,158 @@ fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
 mod tests {
     use super::*;
     use rheo_evidence::{Evidence, EvidencePoint, Gauge};
+
+    fn cloud_evidence(count: usize, seed: u64, spread: f32) -> Evidence {
+        let mut evidence = Evidence::new(
+            "mdl",
+            "synthetic",
+            Gauge {
+                scale_m_per_unit: 1.0,
+                camera_height_m: 1.6,
+            },
+        );
+        let mut state = seed;
+        for _ in 0..count {
+            let mut value = || {
+                state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+                ((state >> 40) as f32) / ((1u64 << 24) as f32)
+            };
+            evidence.points.push(EvidencePoint {
+                xyz: [
+                    (value() - 0.5) * spread,
+                    (value() - 0.5) * spread,
+                    (value() - 0.5) * spread,
+                ],
+                rgb: [0; 3],
+                covariance: None,
+                observations: Vec::new(),
+                reprojection_error: None,
+                normal: None,
+                provenance: Provenance::Observed,
+            });
+        }
+        evidence
+    }
+
+    #[test]
+    fn mdl_cylinder_selects_a_post_against_background() {
+        let mut evidence = cloud_evidence(1200, 53, 8.0);
+        let center = [0.7f32, -0.4];
+        let radius = 0.25f32;
+        for index in 0..400 {
+            let angle = index as f32 / 400.0 * std::f32::consts::TAU;
+            let normal = [angle.cos(), 0.0, angle.sin()];
+            evidence.points.push(EvidencePoint {
+                xyz: [
+                    center[0] + radius * normal[0],
+                    -1.0 + (index % 9) as f32 * 0.25,
+                    center[1] + radius * normal[2],
+                ],
+                rgb: [0; 3],
+                covariance: None,
+                observations: Vec::new(),
+                reprojection_error: None,
+                normal: Some(normal),
+                provenance: Provenance::Observed,
+            });
+        }
+        let selection = select_cylinder_count(
+            &evidence,
+            [0.0, 1.0, 0.0],
+            CylinderOptions {
+                max_cylinders: 3,
+                radial_tolerance_m: 0.03,
+                min_support: 32,
+                iterations: 800,
+                radius_range: [0.1, 0.5],
+                ..Default::default()
+            },
+            3,
+        );
+        assert!(selection.selected >= 1, "{selection:?}");
+        assert!(selection.supports[0] > 100, "{selection:?}");
+    }
+
+    #[test]
+    fn mdl_cylinder_rejects_a_structureless_cloud() {
+        let evidence = cloud_evidence(4000, 61, 8.0);
+        let selection = select_cylinder_count(
+            &evidence,
+            [0.0, 1.0, 0.0],
+            CylinderOptions {
+                max_cylinders: 4,
+                radial_tolerance_m: 0.03,
+                min_support: 32,
+                iterations: 600,
+                radius_range: [0.05, 0.5],
+                ..Default::default()
+            },
+            4,
+        );
+        assert_eq!(selection.selected, 0, "{selection:?}");
+    }
+
+    #[test]
+    fn mdl_rejects_a_structureless_cloud() {
+        let evidence = cloud_evidence(4000, 31, 10.0);
+        let selection = select_plane_count(
+            &evidence,
+            PlaneOptions {
+                tolerance_m: 0.05,
+                min_support: 32,
+                iterations: 600,
+                ..Default::default()
+            },
+            5,
+        );
+        assert_eq!(selection.selected, 0, "{selection:?}");
+    }
+
+    #[test]
+    fn mdl_selects_walls_against_background() {
+        let mut evidence = cloud_evidence(1200, 41, 10.0);
+        for index in 0..600 {
+            let x = (index % 25) as f32 * 0.2 - 2.4;
+            let z = (index / 25) as f32 * 0.2;
+            evidence.points.push(EvidencePoint {
+                xyz: [x, 0.0, z],
+                rgb: [0; 3],
+                covariance: None,
+                observations: Vec::new(),
+                reprojection_error: None,
+                normal: None,
+                provenance: Provenance::Observed,
+            });
+            evidence.points.push(EvidencePoint {
+                xyz: [0.0, x, z],
+                rgb: [0; 3],
+                covariance: None,
+                observations: Vec::new(),
+                reprojection_error: None,
+                normal: None,
+                provenance: Provenance::Observed,
+            });
+        }
+        let selection = select_plane_count(
+            &evidence,
+            PlaneOptions {
+                tolerance_m: 0.05,
+                min_support: 32,
+                iterations: 800,
+                ..Default::default()
+            },
+            4,
+        );
+        assert!(selection.selected >= 2, "{selection:?}");
+        assert!(
+            selection
+                .supports
+                .iter()
+                .take(2)
+                .all(|support| *support > 200),
+            "{selection:?}"
+        );
+    }
 
     #[test]
     fn normal_gate_rejects_wrong_normals() {

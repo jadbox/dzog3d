@@ -480,7 +480,11 @@ versions.
   68% misses the ±0.10 band by 0.006. A two-component Rayleigh mixture
   (0.679 @ 0.680 px + 0.321 @ 3.371 px) gives 0.583/0.951 and NLL 1.756,
   entering the band with 0.003 margin.
-- MDL model count, dense vertical recovery, covariance-aware calibration — next.
+- Held-out MDL planes — dense 6 = quorum 6; sparse 6 vs quorum 3; both nulls 0.
+- MDL cylinders — sparse 7, dense 2, nulls 0; coaxial shells and a weak
+  volume null leave the cylinder count unconfirmed.
+- Dense vertical recovery, surface-preserving null, covariance-aware
+  calibration — next.
 - Add BA Hessian/covariance and **evidence** output (poses, primitives,
   appearance, motion hypotheses).
 - **Gate:** `sources/film-run.mp4` 2–10 s reproduces the SfM registration;
