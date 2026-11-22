@@ -38,7 +38,7 @@ S5  point 5/8/12                             PASS (7.98% / 2.54%);
 M4  player shell and feature set              complete
 M5  failed-stack retirement                   complete; umbrella archived
 P4  Doom second family                        complete; data limits accepted
-    P4.0/P4.1/P4.4/P4.6/P4.6b PASS; P4.2 aperture PASS,
+    P4.0/P4.1/P4.4/P4.6/P4.6b/P4.6c PASS; P4.2 aperture PASS,
     containment/S3 data-limited; P4.3 mover PASS,
     agency data-limited; P4.5 dense ablation PASS,
     relation F1 data-limited; P4.7 visual F1 data-limited
@@ -297,6 +297,11 @@ Doom-like**, not a pixel/sprite clone.
   HP 3/3, enemy 0/3**, `out/316_rheoplay_doom_wall.mp4`. This is the generator
   completing unseen closure from seen structure; provenance remains
   `inferred`/`inspired`.
+- **P4.6c Hostile agent chase — done.** The enemy now closes on the actor at
+  1.2 m/s with panel collision and contact damage, all on the combat clock.
+  The wall-frame corridor mission completes in **560 frames, 22.25 m,
+  HP 2/3, enemy 0/3** `out/317_rheoplay_doom_chase.mp4`. The player takes one
+  contact hit before the projectile kill; combat is no longer a static target.
 - **P4.7 Visual/relation acceptance — data-limited.** A held-out SfM camera
   (`00059`) replayed against the wall-aligned completion gives **SSIM 0.2163,
   edge IoU 0.135, RGB MAE 65.95** on 480×202, versus 0.203/0.146/63.6 for the

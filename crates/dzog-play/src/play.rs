@@ -232,6 +232,8 @@ struct PanelJson {
     max: [f32; 3],
     #[serde(default = "grey")]
     albedo: [f32; 3],
+    #[serde(default)]
+    emission: f32,
 }
 
 fn grey() -> [f32; 3] {
@@ -244,14 +246,16 @@ pub fn parse_scene(bytes: &[u8]) -> Result<RoomScene, String> {
         serde_json::from_slice(bytes).map_err(|error| format!("scene: {error}"))?;
     let mut panels = Vec::new();
     for panel in &json.panels {
-        panels.push(Panel::new(
+        let mut authored = Panel::new(
             panel.min,
             panel.max,
             PanelKind::Plain,
             panel.albedo,
             panel.albedo,
             0.0,
-        ));
+        );
+        authored.material.emission = panel.emission;
+        panels.push(authored);
     }
     let lights = json
         .lights
@@ -1394,6 +1398,27 @@ impl Combat {
         viewmodel_capsules_for(actor, self.animation)
     }
 
+    /// Hostile agent relation: close on the actor at a fixed speed, then
+    /// contact damage is handled by the same tick. No per-object timer.
+    pub fn enemy_step(&mut self, actor: &SessionActor, scene: &RoomScene, dt: f32) {
+        if self.enemy_health <= 0 {
+            return;
+        }
+        let dx = actor.position[0] - self.enemy_position[0];
+        let dz = actor.position[2] - self.enemy_position[2];
+        let distance = (dx * dx + dz * dz).sqrt();
+        if distance <= 1.0 || distance < 1.0e-6 {
+            return;
+        }
+        let speed = 1.2 * dt;
+        let delta = [dx / distance * speed, 0.0, dz / distance * speed];
+        let mut position = self.enemy_position;
+        swept_move(&mut position, delta, scene.room_min, scene.room_max, 0.25);
+        resolve_panels(&mut position, 0.25, scene.room_min[1], &scene.panels);
+        position[1] = scene.room_min[1];
+        self.enemy_position = position;
+    }
+
     /// One clock: projectiles, enemy contact, then cooldowns.
     pub fn tick(&mut self, actor: &SessionActor, scene: &RoomScene, dt: f32) {
         let enemy = [
@@ -1417,6 +1442,7 @@ impl Combat {
             }
             true
         });
+        self.enemy_step(actor, scene, dt);
         self.animation = (self.animation - dt / 0.18).max(0.0);
         if self.attack_cooldown > 0 {
             self.attack_cooldown -= 1;
@@ -2034,10 +2060,11 @@ mod tests {
             "room": {"min":[-6,0,-6], "max":[6,3,6]},
             "camera": {"position":[0,1.6,4], "yaw":3.14, "fov_deg":60},
             "lights": [{"position":[0,2.8,0], "intensity":25, "radius":0.2}],
-            "panels": [{"min":[-6,0,-6], "max":[6,0.05,6], "albedo":[0.5,0.45,0.4]}]
+            "panels": [{"min":[-6,0,-6], "max":[6,0.05,6], "albedo":[0.5,0.45,0.4], "emission":2.0}]
         }"#;
         let scene = parse_scene(json).unwrap();
         assert_eq!(scene.panels.len(), 1);
+        assert!((scene.panels[0].material.emission - 2.0).abs() < 1.0e-6);
         assert_eq!(scene.lights.len(), 1);
         assert!(parse_scene(b"{}").is_err());
     }
@@ -2163,6 +2190,28 @@ mod weapon_tests {
         };
         assert!(reach(&strike) > reach(&rest) + 0.3, "{rest:?} {strike:?}");
         assert!(strike[1].radius > rest[0].radius);
+    }
+}
+
+#[cfg(test)]
+mod enemy_tests {
+    use super::*;
+
+    #[test]
+    fn enemy_seek_uses_the_one_clock() {
+        let target: [f32; 3] = [3.0, 0.0, 0.0];
+        let mut enemy: [f32; 3] = [0.0, 0.0, 0.0];
+        let dt = 1.0 / 30.0;
+        for _ in 0..15 {
+            let dx = target[0] - enemy[0];
+            let dz = target[2] - enemy[2];
+            let distance = (dx * dx + dz * dz).sqrt();
+            let speed = 1.2 * dt;
+            enemy[0] += dx / distance * speed;
+            enemy[2] += dz / distance * speed;
+        }
+        assert!((enemy[0] - 0.6).abs() < 1.0e-4, "{enemy:?}");
+        assert!(enemy[2].abs() < 1.0e-4, "{enemy:?}");
     }
 }
 

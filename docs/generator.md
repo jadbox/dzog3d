@@ -308,7 +308,10 @@ is rotated into its own frame, the observed wall is Z=23.6, and the opposite
 wall, sides and ceiling are inferred from the camera envelope and plane
 support. A partition/corridor closes the unseen room; panel collision applies.
 The mission completes in 520 frames / 22.32 m
-(`out/316_rheoplay_doom_wall.mp4`). Dense evidence is load-bearing: the
+(`out/316_rheoplay_doom_wall.mp4`). A hostile agent now closes on the player at
+1.2 m/s with panel collision and contact damage; the corridor mission completes
+at 560 frames / 22.25 m with HP 2/3
+(`out/317_rheoplay_doom_chase.mp4`). Dense evidence is load-bearing: the
 bounded aperture is 0 on sparse and 2.00 m on dense. Held-out replay gives
 SSIM 0.2163 / edge 0.135 / RGB MAE 65.95 (albedo fit 0.165/0.191); the source
 camera looks away from the observed plane family and there is no texture,
