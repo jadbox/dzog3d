@@ -38,7 +38,7 @@ S5  point 5/8/12                             PASS (7.98% / 2.54%);
 M4  player shell and feature set              complete
 M5  failed-stack retirement                   complete; umbrella archived
 P4  Doom second family                        complete; data limits accepted
-    P4.0/P4.1/P4.4/P4.6/P4.6b/P4.6c/P4.6d/P4.6e/P4.6f/P4.6g/P4.6h/P4.6i/P4.6j/P4.6k/P4.6l/P4.6m/P4.6n/P4.6o PASS; P4.6p free-roam variant; P4.6q/P4.6r PASS; P4.2 aperture PASS,
+    P4.0/P4.1/P4.4/P4.6/P4.6b/P4.6c/P4.6d/P4.6e/P4.6f/P4.6g/P4.6h/P4.6i/P4.6j/P4.6k/P4.6l/P4.6m/P4.6n/P4.6o PASS; P4.6p free-roam variant; P4.6q/P4.6r/P4.6s PASS; P4.2 aperture PASS,
     containment/S3 data-limited; P4.3 mover PASS,
     agency data-limited; P4.5 dense ablation PASS,
     relation F1 data-limited; P4.7 visual F1 data-limited
@@ -420,6 +420,16 @@ Doom-like**, not a pixel/sprite clone.
   no-armor p95 **55.07 ms**, **+4.49%**, inside the +5% gate
   (`out/332_rheoplay_doom_armor.mp4`; baseline `--no-armor`). Silhouette
   comparison `out/testing/armor_hud_compare.png`.
+- **P4.6s Second creature family — done.** `brute_creature()` reuses the
+  same 29-segment topology and projector: wider torso, heavier armor,
+  shorter horns, thicker claws, amber markers, scale 1.08. Same full 29
+  sections, 23 at 10 m; silhouette IoU >0.90 and family difference <0.98.
+  Timed at 640×360: brute p95 **54.13 ms** vs armor **57.54 ms** (noise, not
+  a regression). Clip `out/333_rheoplay_doom_brute.mp4`, luma
+  51.87–128.07, mean 83.45; side-by-side
+  `out/testing/family_compare.png`. Selected by `--brute`. Full workspace
+  **682 passed, 0 failed**. Caveat: the family plan is still code data; moving
+  it into the bundle `style` section is the next data step.
 - **P4.8 Layered generator law — standing.** A procedural geometry generator
   is a **plan** (relations/topology data) plus a **layer table** (detail data)
   projected to sections or records. The renderer never learns a kind. Apply

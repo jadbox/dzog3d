@@ -1259,7 +1259,10 @@ generator as a **probabilistic inverse projection**:
   and a belt; its timed p95 is 57.54 ms vs 55.07 ms without (+4.49%). A pickup and an anchored torch are plans through
   the same projector; the renderer sees sections, never a kind
   (`out/331_rheoplay_doom_plan.mp4`; armor/HUD
-  `out/332_rheoplay_doom_armor.mp4`).
+  `out/332_rheoplay_doom_armor.mp4`). A second family, `brute_creature`,
+  reuses the same 29-segment topology and projector with wider mass, heavier
+  armor and amber markers; p95 54.13 ms vs armor 57.54 ms, IoU >0.90, 23
+  sections at 10 m (`out/333_rheoplay_doom_brute.mp4`).
   Held-out replay gives SSIM 0.2163 / edge
   0.135 / RGB MAE 65.95; albedo fitting gives 0.165/0.191. The source camera
   looks away from the observed plane family and no texture/relation ground

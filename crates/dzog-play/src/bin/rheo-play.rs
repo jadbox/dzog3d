@@ -99,6 +99,11 @@ fn parse(args: &[String]) -> Result<PlayOptions, String> {
                 index += 1;
                 continue;
             }
+            ("--brute", _) => {
+                options.brute = true;
+                index += 1;
+                continue;
+            }
             ("--learned", _) => {
                 options.session = true;
                 options.learned = true;

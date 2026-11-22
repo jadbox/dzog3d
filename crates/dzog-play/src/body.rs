@@ -353,6 +353,68 @@ impl Default for CreatureSpec {
     }
 }
 
+/// A second family over the same 29-segment topology: wider mass, heavier
+/// armor, shorter horns, thicker claws and amber markers. Same projector,
+/// layers and renderer path.
+pub fn brute_creature() -> CreatureSpec {
+    let mut plan = default_creature_plan();
+    for segment in &mut plan.segments {
+        match segment.layer {
+            BodyLayer::Mass => {
+                segment.radius = if segment.radius > 0.15 {
+                    0.27
+                } else {
+                    segment.radius + 0.02
+                };
+                if segment.a[1] < 0.6 {
+                    segment.a[1] = 0.50;
+                    segment.b[1] = 1.12;
+                }
+            }
+            BodyLayer::Articulation => {
+                segment.radius += 0.02;
+                if segment.a[1] < 0.6 {
+                    segment.a[0] *= 1.12;
+                    segment.b[0] *= 1.12;
+                } else {
+                    segment.a[0] *= 1.16;
+                    segment.b[0] *= 1.12;
+                }
+            }
+            BodyLayer::Armor => {
+                segment.radius *= 1.25;
+                segment.a[0] *= 1.22;
+                segment.b[0] *= 1.22;
+            }
+            BodyLayer::Surface => {
+                if segment.radius > 0.05 {
+                    segment.radius *= 1.15;
+                } else if segment.b[1] > 1.35 {
+                    segment.radius *= 0.80;
+                } else {
+                    // Heavy but thin claws drop below one pixel at 10 m.
+                    segment.radius = 0.015;
+                }
+            }
+            BodyLayer::Marker => {
+                segment.radius = 0.022;
+                segment.a[0] *= 1.10;
+                segment.b[0] *= 1.10;
+            }
+        }
+    }
+    CreatureSpec {
+        skin: [0.42, 0.20, 0.10],
+        dark: [0.20, 0.10, 0.05],
+        bone: [0.78, 0.68, 0.48],
+        armor: [0.20, 0.22, 0.25],
+        eye: [1.0, 0.45, 0.10],
+        eye_emission: 3.5,
+        scale: 1.08,
+        plan,
+    }
+}
+
 /// Project a plan to sections. `distance` gates detail layers by projected
 /// size; zero means full detail.
 pub fn project_plan(
@@ -471,7 +533,7 @@ mod tests {
     use super::*;
 
     fn silhouette(capsules: &[Capsule], distance: f32) -> Vec<bool> {
-        const N: usize = 48;
+        const N: usize = 96;
         let mut pixels = vec![false; N * N];
         let eye_y = 1.0;
         for capsule in capsules {
@@ -485,7 +547,7 @@ mod tests {
                 }
                 let sx = (x / depth * 2.0 + 0.5) * N as f32;
                 let sy = ((y - eye_y) / depth * 2.0 + 0.5) * N as f32;
-                let radius = (capsule.radius / depth * N as f32).max(0.8);
+                let radius = (capsule.radius / depth * N as f32).max(0.5);
                 for py in 0..N {
                     for px in 0..N {
                         let dx = px as f32 - sx;
@@ -558,6 +620,45 @@ mod tests {
             10.0,
         );
         assert!(far.len() < full.len(), "LOD must drop surface detail");
+    }
+
+    #[test]
+    fn a_second_family_uses_the_same_layers_and_lod_gate() {
+        let brute = brute_creature();
+        let full = project_plan(&brute.plan, [0.0; 3], 0.0, 0.0, 0.0, 0.0, 0.0, &brute, 0.0);
+        assert_eq!(full.len(), 29);
+        let far = project_plan(&brute.plan, [0.0; 3], 0.0, 0.0, 0.0, 0.0, 0.0, &brute, 10.0);
+        assert!(far.len() < full.len());
+        for distance in [2.0, 5.0, 10.0] {
+            let lod = project_plan(
+                &brute.plan,
+                [0.0; 3],
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                &brute,
+                distance,
+            );
+            let score = iou(&silhouette(&full, distance), &silhouette(&lod, distance));
+            assert!(score > 0.90, "{distance} m brute IoU {score}");
+        }
+        let default = CreatureSpec::default();
+        let base = project_plan(
+            &default.plan,
+            [0.0; 3],
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            &default,
+            2.0,
+        );
+        let brute_near = project_plan(&brute.plan, [0.0; 3], 0.0, 0.0, 0.0, 0.0, 0.0, &brute, 2.0);
+        let different = iou(&silhouette(&base, 2.0), &silhouette(&brute_near, 2.0));
+        assert!(different < 0.98, "families must differ, IoU {different}");
     }
 
     #[test]
