@@ -539,7 +539,10 @@ versions.
   section (`out/334`). Mission anchors and a held guard are data. A
   geodesic `NavField` now completes the alcove mission (28.56 m, HP3/3, Done,
   `out/339`); level variety is a mission through a second sector. Free-look
-  shows the blue room; scripted coverage remains partial. Creature contrast: dark armor, amber eyes, 35% pain
+  shows the blue room; scripted coverage remains partial. A Wolf3D case runs
+  through scene/style/palette data (`out/340`): blue brick via material
+  base/accent, cyan frames, pistol, HP10, green mutant; mission Done, p95
+  29.27 ms. No Wolf engine branch. Creature contrast: dark armor, amber eyes, 35% pain
   (`out/336`); a Detail layer adds teeth/plates (`out/338`); blue-sector tuning
   rejected. The recorded HUD is a 36 px bottom status strip (`out/337`/`out/338`/`out/339`).
   Held-out replay SSIM 0.2163 / edge 0.135 / RGB MAE 65.95; albedo fitting
