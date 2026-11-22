@@ -483,9 +483,12 @@ versions.
   entering the band with 0.003 margin; ECE **0.0382** passes the 0.05 gate,
   overconfident control 0.3472. Active-view selector passes a synthetic
   disjoint-visibility pool (1.000 vs 0.250, gain 0.750). The captured pool has
-  no headroom (0.537 vs 0.526, gain 0.011); a real-geometry orbit pool with a
-  12 m range limit passes (0.518 vs 0.386, gain 0.132), as depth diversity
-  rather than captured occlusion.
+  no headroom (0.569 vs 0.526, gain 0.043; 0.011 under the old overlap
+  bonus); a held-out film-run tail (18–24.7 s) gives 0.003, matching
+  diagnostics from film-river and Q2 (0.000 / 0.001), because frustum
+  coverage saturates. A real-geometry orbit pool with a 12 m range limit
+  passes (0.524 vs 0.386, gain 0.138; new tail 0.412 vs 0.132, gain 0.280),
+  as depth diversity rather than captured occlusion.
 - Held-out MDL planes — dense 6 = quorum 6; sparse 6 vs quorum 3; both nulls 0.
 - MDL cylinders — angular coverage + height terms; 60° arcs rejected. With
   the 64-support floor, MDL selects one dominant sparse cylinder, axis 3/5,
@@ -513,8 +516,11 @@ versions.
   Combat adds enemy/actor health and X attack (`out/307_rheoplay_combat.mp4`).
   A tabular Q-learning target selector over the same relations finishes 5/5
   with enemy 0 in 241 steps, HP 2/3 (`out/308_rheoplay_learned.mp4`);
-  projectiles/animation remain. S5 interval coverage fails 0.000/0.150. S5 p90 is explicitly unresolved
-  (8.30%, no observable covariate).
+  projectiles/animation remain. S5 interval coverage fails 0.000/0.150.
+  S5 p90 is unresolved on the original holdout (8.30%). A new held-out
+  film-run window (18–24.7 s) passes absolutely with Student-t (p90 7.29%) and
+  segments (p90 3.53%) but is too flat for the shuffled control; worst-case
+  p90 stays 8.30%.
 - S5 2D/3D lift — floor plan and lifted planes share the relation multiset;
   tilted-plane control breaks the correspondence.
 - S5 scale — synthetic 2.0 passes; film-run single plane 19.71%. Per-segment

@@ -384,17 +384,27 @@ or priors are wrong; stop and fix them.
 - **Active views — selector PASS synthetic, real FAIL.** Greedy new-point
   coverage on a synthetic four-band occluded pool (20 candidates, 5 selected):
   active **1.000**, uniform **0.250**, gain **0.750**; shuffled 0.50–0.75.
-  The selector is validated when visibility is disjoint. On the film-run
-  holdout pool: active 0.537, uniform 0.526, gain **0.011**; shuffled
-  0.197–0.517. Every real camera sees nearly the same points, so no captured
-  active-view gain is claimed.
+  The selector now maximizes **pure new-point gain**; the old 0.25 overlap
+  bonus is removed. On the film-run holdout pool: active **0.569**, uniform
+  0.526, gain **0.043** (0.011 under the old bonus); shuffled 0.197–0.517.
+  Every real camera sees nearly the same points, so no captured 0.10 gain is
+  claimed.
 - **Real-geometry orbit pool — PASS with depth diversity.** Cameras in the
   real evidence frame on a 10 m orbit (12 directions), range-limited to 12 m,
-  scored on the real 3D points: active **0.518** vs uniform **0.386**, gain
-  **0.132**; shuffled 0.319–0.401, active above the best shuffle by 0.117.
+  scored on the real 3D points: active **0.524** vs uniform **0.386**, gain
+  **0.138**; shuffled 0.319–0.401, active above the best shuffle by 0.123.
   This is **range/depth diversity**, not captured occlusion. Sensitivity:
-  8 directions at 8 m gives 0.095 (fail), 12 at 8 m 0.110, 8 at 10 m 0.285
-  but the best shuffle 0.466 nearly matches. The captured pool stays 0.011.
+  8 directions at 8 m gives **0.101** (pass), 12 at 8 m 0.122, 8 at 10 m 0.285
+  but the best shuffle 0.466 nearly matches the active 0.475.
+- **New captured pools — still no gain.** The gate pool is the held-out
+  film-run tail 18–24.7 s (54/54, holdout median 0.331 px, p90 0.938): active
+  0.603 vs uniform 0.600, gain **0.003**. Two diagnostics agree: film-river
+  4–12 s (48/48, 0.368 px) gain 0.000, Q2 RTX 0–10 s (60/60, 0.307 px) gain
+  0.001. Union coverage saturates at 0.60–0.97, shuffled 0.43–0.85. The
+  selector tests frustum visibility only, so captured occlusion is invisible
+  to it. The real-geometry orbit pool on the new tail passes strongly:
+  **0.412 vs 0.132, gain 0.280**, shuffled 0.086–0.367. Captured S3 remains
+  data-limited; occlusion-aware visibility is the next design step.
 - Laplace/MCMC/nested sampling; posterior predictive NLL and coverage.
 - Active keyframe selection by expected information gain.
 - P1: held-out cameras, relation-mask/edge agreement, free-roam path with no
@@ -406,8 +416,8 @@ or priors are wrong; stop and fix them.
 
 **Gate:** held-out NLL beats the fixed-family baseline by a pre-registered
 margin; **ECE < 0.05** (mixture passes at 0.0382); active views beat uniform
-frames at equal compute (synthetic pool passes 0.750; real pool fails at
-0.011).
+frames at equal compute (synthetic pool passes 0.750; captured film-run pool
+fails at 0.043).
 **Falsifier:** if the posterior predictive is worse than the baseline, the extra
 structure is not paying rent. Simplify.
 
@@ -522,10 +532,27 @@ per-game branches. The corpus is a test set, not a source of constants.
   0.0089 m, 95% width 0.029 m, coverage **0.000/0.150**. Holdout-level
   empirical-Bayes interval: sigma 0.165 m, 95% width 0.506 m, coverage
   **0.850/1.000** (68% over-covers by 0.17). Neither meets 0.68/0.95.
+- **New held-out window — absolute pass, worst case unchanged.** Film-run
+  18–24.7 s was unused by fit, holdout and dense runs; 54/54 registered,
+  16,232 points, 53,167 holdout observations, median 0.331 px, p90 0.938.
+  Stable ground plane 5/5 seeds (normal 0.998 Y, residual 0.0236). Single
+  plane **1.98%**; local-linear k=8 mean **4.62%**, median 4.08%, p90
+  **8.19%**, max 10.72% (p90 misses by 0.19); Student-t ν=4 mean **4.02%**,
+  p90 **7.29%**, max **9.80%** **PASS**; 10-segment mean **1.85%**, p90
+  **3.53%**, max **5.05%** **PASS**. But the window is nearly flat (segment
+  scales 0.611–0.616 m/unit); shuffled-height controls give 1.2–6.0% (local)
+  and 1.3–5.8% (robust), and shuffled segment scales give 1.8–2.8%. Each set
+  includes a value below the active model, so
+  spatial order is not discriminated. The original holdout still has local
+  p90 **8.30%**, segment p90 **10.60%**; intervals still fail (0.185/0.370 and
+  0.741/1.000). The tail is capture-dependent; the gate is **not closed**.
 - **Tail status — explicitly unresolved.** Path position, local linear,
   Student-t IRLS, pose covariance, per-camera RMS and both interval variants
-  fail. Point p90 remains **8.30%**; the residual is a holdout per-observer
-  effect with no found predictive covariate. Mark `Unknown`; M4 proceeds.
+  fail on the original holdout. The new held-out window passes absolutely with
+  robust/segmented models, but its flat terrain makes the shuffled control
+  non-discriminative. Worst-case point p90 remains **8.30%**; mark the overall
+  tail `Unknown` until a varied held-out capture and a calibrated interval
+  both pass.
 - **2D/3D unification — PASS.** A 2D floor plan (5 lines) lifted to vertical
   3D planes produces the **same relation multiset** as the 2D grammar
   (parallel, orthogonal, equal-spacing repetition). Control: a horizontal 3D

@@ -524,14 +524,8 @@ pub fn select_active_views(
             }
             let gain: f64 = visible[index]
                 .iter()
-                .map(|point| {
-                    let weight = points[*point].1;
-                    if covered[*point] {
-                        0.25 * weight
-                    } else {
-                        weight
-                    }
-                })
+                .filter(|point| !covered[**point])
+                .map(|point| points[*point].1)
                 .sum();
             if best.is_none_or(|(_, score)| gain > score) {
                 best = Some((index, gain));
@@ -666,14 +660,8 @@ pub fn select_active_views_range(
             }
             let gain: f64 = visible[index]
                 .iter()
-                .map(|point| {
-                    let weight = points[*point].1;
-                    if covered[*point] {
-                        0.25 * weight
-                    } else {
-                        weight
-                    }
-                })
+                .filter(|point| !covered[**point])
+                .map(|point| points[*point].1)
                 .sum();
             if best.is_none_or(|(_, score)| gain > score) {
                 best = Some((index, gain));
@@ -1515,6 +1503,70 @@ mod tests {
                 .all(|coverage| *coverage < selection.active_coverage),
             "{selection:?}"
         );
+    }
+
+    #[test]
+    fn active_views_prefer_new_points_over_a_redundant_camera() {
+        use rheo_evidence::{
+            CameraIntrinsics, CameraPose, EvidencePoint, Gauge, Provenance, Split,
+        };
+        let mut evidence = Evidence::new(
+            "redundant",
+            "synthetic",
+            Gauge {
+                scale_m_per_unit: 1.0,
+                camera_height_m: 1.6,
+            },
+        );
+        evidence.intrinsics = Some(CameraIntrinsics {
+            width: 640,
+            height: 360,
+            fx: 500.0,
+            fy: 500.0,
+            cx: 320.0,
+            cy: 180.0,
+        });
+        for index in 0..1100 {
+            let x = if index < 1000 { 0.0 } else { 8.0 };
+            evidence.points.push(EvidencePoint {
+                xyz: [x, (index % 10) as f32 * 0.1 - 0.5, 5.0],
+                rgb: [0; 3],
+                covariance: None,
+                observations: Vec::new(),
+                reprojection_error: Some(0.5),
+                normal: None,
+                provenance: Provenance::Observed,
+            });
+        }
+        let candidates = [
+            CameraPose {
+                name: "a".into(),
+                split: Split::Holdout,
+                center: [0.0, 0.0, 0.0],
+                quaternion: [1.0, 0.0, 0.0, 0.0],
+                covariance: None,
+                provenance: Provenance::Observed,
+            },
+            CameraPose {
+                name: "duplicate".into(),
+                split: Split::Holdout,
+                center: [0.01, 0.0, 0.0],
+                quaternion: [1.0, 0.0, 0.0, 0.0],
+                covariance: None,
+                provenance: Provenance::Observed,
+            },
+            CameraPose {
+                name: "b".into(),
+                split: Split::Holdout,
+                center: [8.0, 0.0, 0.0],
+                quaternion: [1.0, 0.0, 0.0, 0.0],
+                covariance: None,
+                provenance: Provenance::Observed,
+            },
+        ];
+        let selection = select_active_views(&evidence, &candidates, 2).unwrap();
+        assert!(selection.active_coverage > 0.99, "{selection:?}");
+        assert_eq!(selection.active, vec![0, 2], "{selection:?}");
     }
 
     #[test]

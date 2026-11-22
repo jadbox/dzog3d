@@ -1069,12 +1069,17 @@ generator as a **probabilistic inverse projection**:
   the untouched half, entering the 68% band by 0.003. The predictive law is a
   measured core+tail mixture, not a Gaussian; its quantile ECE is 0.0382
   against the 0.05 gate, and a 4× overconfident control reaches 0.3472.
-  Active-view selection by new-point coverage is validated on a synthetic
+  Active-view selection by pure new-point coverage is validated on a synthetic
   disjoint-visibility pool (1.000 vs 0.250 uniform, gain 0.750) but fails on
-  the captured film-run camera pool (0.537 vs 0.526, gain 0.011), because
-  every view sees nearly the same points. A real-geometry orbit pool with a
-  12 m range limit passes (0.518 vs 0.386, gain 0.132; shuffled 0.319–0.401),
-  but that is synthetic-pose depth diversity, not captured occlusion. A 2D floor plan lifted to vertical 3D planes reproduces the
+  the captured film-run camera pool (0.569 vs 0.526, gain 0.043; 0.011 under
+  the old overlap-weighted score), because every view sees nearly the same
+  points. A held-out film-run tail (18–24.7 s) gives gain 0.003; two
+  diagnostics (film-river 4–12 s, Q2 RTX 0–10 s) give 0.000 / 0.001: union
+  coverage saturates at 0.60–0.97 because the selector tests frustum
+  visibility only, so captured occlusion is invisible to it. A real-geometry
+  orbit pool with a 12 m range limit passes (0.524 vs 0.386, gain 0.138; on
+  the new tail 0.412 vs 0.132, gain 0.280; shuffled 0.086–0.367), but that is
+  synthetic-pose depth diversity, not captured occlusion. A 2D floor plan lifted to vertical 3D planes reproduces the
   same relation multiset, so the grammar is shared. Metric scale from a single
   global ground plane recovers a synthetic 2.0 m/unit but misses the film-run
   holdout by 19.7%. Per-segment observer-height interpolation (10 segments,
@@ -1086,9 +1091,16 @@ generator as a **probabilistic inverse projection**:
   outliers. A random-effect term would widen intervals, not reduce point
   error. Conditioning the local fit on conditional pose-covariance traces leaves
   the metrics identical (p90 8.30%) and the holdout error–trace correlation is
-  0.005: registration covariance does not predict the tail. The metric scale is
-  locally lawful but not yet tail-calibrated; the tail is explicitly
-  unresolved. Apertures are interval relations on a measured
+  0.005: registration covariance does not predict the tail. On a new unused
+  film-run window (18–24.7 s; 54/54 registered, 53,167 holdout observations,
+  median 0.331 px) the absolute gate passes with Student-t (mean 4.02%, p90
+  7.29%, max 9.80%) and 10-segment interpolation (1.85/3.53/5.05%), while
+  local-linear misses p90 at 8.19%. The window is nearly flat (segment scales
+  0.611–0.616 m/unit), so shuffled-height (1.2–6.0%) and shuffled-segment
+  (1.8–2.8%) controls include a value below the active model; spatial order is
+  not discriminated. Worst-case p90 stays 8.30%, and intervals still fail
+  (0.185/0.370 and 0.741/1.000). The metric scale is locally lawful but the
+  tail is capture-dependent and not yet calibrated. Apertures are interval relations on a measured
   vertical plane; a wall segment with open ends is an edge, not a portal. A
   structure-preserving tangential null fills the sparse wall gap as often as
   the measured support does (true 5.5 m vs null 1.0–8.25 m), so no portal or
