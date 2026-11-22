@@ -38,7 +38,7 @@ S5  point 5/8/12                             PASS (7.98% / 2.54%);
 M4  player shell and feature set              complete
 M5  failed-stack retirement                   complete; umbrella archived
 P4  Doom second family                        complete with data limits:
-    P4.0/P4.1/P4.4/P4.6 PASS; P4.2 aperture PASS,
+    P4.0/P4.1/P4.4/P4.6/P4.6b PASS; P4.2 aperture PASS,
     containment/S3 data-limited; P4.3 mover PASS,
     agency data-limited; P4.5 dense ablation PASS,
     relation F1 data-limited; P4.7 visual F1 data-limited
@@ -288,23 +288,22 @@ Doom-like**, not a pixel/sprite clone.
   interactions, HP 3/3, enemy 0/3** `out/315_rheoplay_doom_corridor.mp4`.
   No texture or sprite. The visual pass includes a first-person viewmodel
   (the same weapon relation, closer to the eye).
-- **P4.7 Visual/relation acceptance — data-limited.** The dense shell is
-  six planes: five parallel/antiparallel at 45° plus a floor, with no closed
-  footprint. A plane-derived non-box room therefore needs oriented primitives
-  and a closure that the evidence does not supply; the axis-aligned shell is a
-  design prior. Fitting panel albedos from holdout frame `00059` and
-  re-rendering gives **SSIM 0.165 (fit view) / 0.191 (holdout 00031)**, worse
-  than the unfitted 0.203; RGB MAE 73.8/71.8, edge IoU 0.126/0.198. No
-  texture-free Doom relation ground truth exists. P4.7 and the remaining Doom
-  gates are data-limited; explicit user acceptance is required. A held-out SfM camera
-  (`00059`) was replayed from the same pose against the inspired scene:
-  **SSIM 0.203, edge IoU 0.146, RGB MAE 63.6** on 480×202. The render is dark
-  green/brown and the source is a gray curved room; no texture/sprite is used
-  and no Doom relation ground truth exists, so the metric is a diagnostic, not
-  a pass. Keep fidelity `inspired`; do not claim exact geometry. The two-room
-  mission remains the visual evidence (`out/315_rheoplay_doom_corridor.mp4`).
-  The plane-albedo fit does not improve it (SSIM 0.165/0.191); the shell is
-  not constrained by a closed plane set.
+- **P4.6b Dense-wall completion — done.** The dominant vertical family is a
+  45° plane repeated at offsets −24.5…−22.9 with a floor. Rotating to that wall
+  frame makes the observed wall Z=23.6; the camera envelope and plane support
+  infer the opposite wall at Z=−5.9, sides X=−5.2…4.2 and a 3.2 m ceiling.
+  The room is closed by an inferred partition/corridor, not an explicit box.
+  Panel collision applies. Mission: **520 frames, 22.32 m, 3 interactions,
+  HP 3/3, enemy 0/3**, `out/316_rheoplay_doom_wall.mp4`. This is the generator
+  completing unseen closure from seen structure; provenance remains
+  `inferred`/`inspired`.
+- **P4.7 Visual/relation acceptance — data-limited.** A held-out SfM camera
+  (`00059`) replayed against the wall-aligned completion gives **SSIM 0.2163,
+  edge IoU 0.135, RGB MAE 65.95** on 480×202, versus 0.203/0.146/63.6 for the
+  explicit box. Albedo fitting to holdout `00059` gives 0.165 (fit) / 0.191
+  (holdout 00031). The source camera looks away from the observed plane family
+  and there is no texture/sprite or Doom relation ground truth, so this is a
+  diagnostic, not a pass. P4.7 and the remaining Doom gates are data-limited.
 - **P4.5 Generalization — done; relation F1 data-limited.** Doom is a second family
   (60/60 sparse, 60/60 dense). Dense ablation flips the bounded aperture from
   **0 (sparse) to 1 (2.00 m)**, so dense evidence is doing real work. Cost:
