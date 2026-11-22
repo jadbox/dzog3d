@@ -12,6 +12,7 @@ use rheo_dzog_render::room::{
 };
 use rheo_relations::{PlaneClass, RelationGraph};
 
+use crate::learn;
 use crate::overlay::Overlay;
 use serde::Deserialize;
 
@@ -36,6 +37,7 @@ pub struct PlayOptions {
     pub session: bool,
     pub bot: bool,
     pub combat: bool,
+    pub learned: bool,
 }
 
 impl Default for PlayOptions {
@@ -54,6 +56,7 @@ impl Default for PlayOptions {
             session: false,
             bot: false,
             combat: false,
+            learned: false,
         }
     }
 }
@@ -976,15 +979,47 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
     let mut complex = FieldComplex::from_scene_sections(authored, 16.0, 24, GI_DIMS)?;
     let base_yaw = authored.camera.yaw;
     let mut actor = options.session.then(|| SessionActor::spawn(authored));
-    let mut interactables =
-        (options.session && !options.combat).then(|| Interactable::spawn_all(authored));
+    let mut interactables = (options.session && !options.combat && !options.learned)
+        .then(|| Interactable::spawn_all(authored));
     let mut interactions = 0u32;
     let mut bot = (options.session && options.bot)
         .then(|| SessionBot::new(interactables.as_ref().map_or(0, Vec::len)));
     let mut combat = (options.session && options.combat).then(|| Combat::new(authored));
-    for frame in 0..options.frames.max(1) {
+    let learned = options.learned.then(|| {
+        let spawned = Interactable::spawn_all(authored);
+        learn::train_and_record(&spawned, authored.room_min, authored.room_max, 2000, 7)
+    });
+    if let Some((policy, episode)) = learned.as_ref() {
+        println!(
+            "learned: train win {:.2}, random win {:.2} (median {:.0} steps), episode win {}, hp {}, steps {}, reward {:.1}",
+            policy.train_win_rate,
+            policy.random_win_rate,
+            policy.random_median_steps,
+            episode.win,
+            episode.hp,
+            episode.steps,
+            episode.reward
+        );
+    }
+    let total_frames = learned
+        .as_ref()
+        .map_or(options.frames.max(1), |(_, episode)| {
+            episode.frames.len() as u32
+        });
+    for frame in 0..total_frames {
         let mut scene = authored.clone();
-        if let Some(actor) = actor.as_mut() {
+        let mut learned_actor = None;
+        if let Some((_, episode)) = learned.as_ref() {
+            let lf = &episode.frames[frame as usize];
+            let actor = SessionActor {
+                position: lf.actor,
+                yaw: lf.yaw,
+                radius: 0.3,
+                distance: 0.0,
+            };
+            scene.camera = actor.follow_camera(&scene);
+            learned_actor = Some((lf, actor));
+        } else if let Some(actor) = actor.as_mut() {
             if let Some(combat) = combat.as_mut() {
                 combat.bot_step(actor, &scene, 1.0 / 30.0);
             } else if let (Some(bot), Some(interactables)) = (bot.as_mut(), interactables.as_mut())
@@ -1021,7 +1056,24 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
         complex.update(scene.camera.position, scene.camera.forward(), 64.0);
         complex.flush();
         let mut level_frame = complex.prepare(scene.camera.position);
-        if let Some(actor) = actor.as_ref() {
+        if let Some((lf, actor)) = learned_actor.as_ref() {
+            let mut dynamic = vec![actor.capsule()];
+            for (position, kind, done) in &lf.objects {
+                if let Some(capsule) = learn::object_capsule(*position, *kind, *done) {
+                    dynamic.push(capsule);
+                }
+            }
+            if let Some((enemy, _)) = lf.enemy {
+                dynamic.push(Capsule::new(
+                    [enemy[0], enemy[1] + 0.5, enemy[2]],
+                    [enemy[0], enemy[1] + 1.3, enemy[2]],
+                    0.22,
+                    [0.95, 0.15, 0.15],
+                    0.5,
+                ));
+            }
+            complex.set_dynamic(&mut level_frame, &dynamic);
+        } else if let Some(actor) = actor.as_ref() {
             let mut dynamic = vec![actor.capsule()];
             if let Some(interactables) = interactables.as_ref() {
                 dynamic.extend(
@@ -1059,13 +1111,24 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
             "B BUNDLES   F RESET   ESC QUIT".to_string(),
         ];
         let mut lines = lines;
+        if let Some((lf, _)) = learned_actor.as_ref() {
+            lines.push(format!(
+                "LEARNED  HP {}/3  DONE {}/5  ENEMY {}",
+                lf.hp,
+                lf.done,
+                lf.enemy.map_or(0, |(_, hp)| hp)
+            ));
+            lines.push(format!("ACTOR {:.2},{:.2}", lf.actor[0], lf.actor[2]));
+        }
         if let Some(combat) = combat.as_ref() {
             lines.push(format!(
                 "HP {}/3   ENEMY {}/{}",
                 combat.actor_health, combat.enemy_health, combat.enemy_max
             ));
         }
-        if let Some(actor) = actor.as_ref() {
+        if learned_actor.is_none()
+            && let Some(actor) = actor.as_ref()
+        {
             lines.push(format!(
                 "ACTOR {:.2},{:.2}  DIST {:.2} m",
                 actor.position[0], actor.position[2], actor.distance

@@ -180,8 +180,19 @@ Source snapshot: `implicatemodel` `b2a8a652`. Proposal:
   - **Combat/damage — done.** Enemy capsule with health 3, actor health 3,
     explicit `X` attack in range, contact damage on one clock. Bot closes and
     attacks; session defeats the enemy with actor HP 2/3 in 120 frames,
-    AV1/AAC `out/307_rheoplay_combat.mp4`. No projectiles, animation or
-    learned policy.
+    AV1/AAC `out/307_rheoplay_combat.mp4`. No projectiles or animation.
+  - **Learned policy — done.** Tabular Q-learning over the five relation
+    targets plus the enemy; state is actor HP, enemy alive, door open and
+    completed count; completed targets are masked. 2,000 simulated episodes,
+    train win **0.79** (exploration-inclusive); greedy episode **241 steps**,
+    HP **2/3**, **5/5** relations, enemy **0**, 241 frames AV1/AAC
+    `out/308_rheoplay_learned.mp4`. Negative control: uniform random valid
+    actions win **0.12** at the same 280-step budget (median 272 steps), so the
+    learned gain is completion under a tight budget, not the only way to
+    finish. Deterministic policy path unit-tested; the enemy spawns in the
+    forward view so it no longer sits between the actor and the follow camera.
+    Visual QA: 241 frames, mean luma 142–155, no black frames or single-frame
+    spikes. The controller is fixed; only target selection is learned.
   - A windowed menu, individual wall panels (the builder uses the clipped AABB)
     and non-+Y gravity remain.
 - **M5 — Retire the failed stack (after M1–M4).** Archive `rheo`,

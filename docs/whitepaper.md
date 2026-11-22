@@ -1103,11 +1103,15 @@ generator as a **probabilistic inverse projection**:
   validated bundles, and movement uses a swept AABB test so the camera stops at
   the first wall. A session actor capsule spawns on the floor, moves under one
   fixed clock with a third-person follow camera, and records to AV1/AAC. An
-  three objects carry `Toggle`/`Cycle` actions selected by proximity + `E`, and
-  a goal-seeking bot turns, walks and activates all three under one clock. No
-  combat, doors or learned policy exist yet, but a pickup adds inventory state
-  and the bot activates all five relations, including a door that blocks
-  passage until opened. The S5 tail remains `Unknown`: path,
+  five objects carry `Toggle`/`Cycle`/`Pickup`/`Door` relations selected by
+  proximity + `E`, and a goal-seeking bot turns, walks and activates all five
+  under one clock. A pickup adds inventory, a door blocks passage until opened,
+  and combat adds enemy/actor health. A tabular Q-learning policy over the same
+  relations plus the enemy completes a greedy episode in 241 steps (HP 2/3,
+  5/5, enemy 0) after 2,000 simulated episodes; exploration-inclusive training
+  win is 0.79 and a uniform-random control wins 0.12 at the same 280-step
+  budget, so learning buys completion under a tight budget, not the only
+  viable path. The S5 tail remains `Unknown`: path,
   robust loss, pose covariance, RMS and fit-residual interval all fail. A
   holdout-level random-effect interval (sigma 0.165 m) over-covers at
   0.850/1.000 against 0.68/0.95; the point p90 remains 8.30%. A scripted run switched from `derived.rheob` to
