@@ -91,6 +91,38 @@ pub fn estimate_scale(
     })
 }
 
+/// Weighted local-linear height prediction over the `k` nearest rows.
+fn local_linear_predict(rows: &[(f32, f32)], position: f32, k: usize) -> f32 {
+    let mut ordered: Vec<(f32, f32, f32)> = rows
+        .iter()
+        .map(|(s, h)| ((s - position).abs(), *s, *h))
+        .collect();
+    ordered.sort_by(|left, right| left.0.total_cmp(&right.0));
+    let window = &ordered[..k.min(ordered.len())];
+    let radius = window.last().unwrap().0.max(1.0e-4);
+    let mut sw = 0.0f64;
+    let mut sx = 0.0f64;
+    let mut sy = 0.0f64;
+    let mut sxx = 0.0f64;
+    let mut sxy = 0.0f64;
+    for (distance, s, h) in window {
+        let scaled = (distance / radius).clamp(0.0, 1.0) as f64;
+        let weight = (1.0 - scaled.powi(3)).powi(3).max(1.0e-6);
+        sw += weight;
+        sx += weight * *s as f64;
+        sy += weight * *h as f64;
+        sxx += weight * *s as f64 * *s as f64;
+        sxy += weight * *s as f64 * *h as f64;
+    }
+    let denom = sw * sxx - sx * sx;
+    if denom.abs() < 1.0e-9 {
+        return (sy / sw) as f32;
+    }
+    let slope = (sw * sxy - sx * sy) / denom;
+    let intercept = (sy - slope * sx) / sw;
+    (slope * position as f64 + intercept) as f32
+}
+
 /// Holdout-level random-effect interval.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct HoldoutInterval {
@@ -115,36 +147,7 @@ pub fn estimate_holdout_interval(
 ) -> Result<HoldoutInterval, String> {
     let (_, fit, holdout, _) = observer_path(evidence, normal, offset, camera_height_m)?;
     let k = neighbors.clamp(4, fit.len());
-    let predict = |rows: &[(f32, f32)], position: f32| -> f32 {
-        let mut ordered: Vec<(f32, f32, f32)> = rows
-            .iter()
-            .map(|(s, h)| ((s - position).abs(), *s, *h))
-            .collect();
-        ordered.sort_by(|left, right| left.0.total_cmp(&right.0));
-        let window = &ordered[..k.min(ordered.len())];
-        let radius = window.last().unwrap().0.max(1.0e-4);
-        let mut sw = 0.0f64;
-        let mut sx = 0.0f64;
-        let mut sy = 0.0f64;
-        let mut sxx = 0.0f64;
-        let mut sxy = 0.0f64;
-        for (distance, s, h) in window {
-            let scaled = (distance / radius).clamp(0.0, 1.0) as f64;
-            let weight = (1.0 - scaled.powi(3)).powi(3).max(1.0e-6);
-            sw += weight;
-            sx += weight * *s as f64;
-            sy += weight * *h as f64;
-            sxx += weight * *s as f64 * *s as f64;
-            sxy += weight * *s as f64 * *h as f64;
-        }
-        let denom = sw * sxx - sx * sx;
-        if denom.abs() < 1.0e-9 {
-            return (sy / sw) as f32;
-        }
-        let slope = (sw * sxy - sx * sy) / denom;
-        let intercept = (sy - slope * sx) / sw;
-        (slope * position as f64 + intercept) as f32
-    };
+    let predict = |rows: &[(f32, f32)], position: f32| local_linear_predict(rows, position, k);
     let mut fit_residuals: Vec<f32> = fit
         .iter()
         .map(|(s, h)| (h - predict(&fit, *s)).abs())
@@ -184,6 +187,97 @@ pub fn estimate_holdout_interval(
     })
 }
 
+/// Hierarchical random-effect interval: between-observer variance plus the
+/// local-linear fit variance, calibrated leave-one-out. The point prediction is
+/// unchanged; only the predictive width is calibrated.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct HierarchicalInterval {
+    pub coverage_68: f32,
+    pub coverage_95: f32,
+    pub tau_m: f32,
+    pub fit_sigma_m: f32,
+    pub mean_width_m: f32,
+    pub observers: usize,
+}
+
+pub fn estimate_hierarchical_interval(
+    evidence: &Evidence,
+    normal: [f32; 3],
+    offset: f32,
+    camera_height_m: f32,
+    neighbors: usize,
+) -> Result<HierarchicalInterval, String> {
+    let (_, fit, holdout, _) = observer_path(evidence, normal, offset, camera_height_m)?;
+    if fit.len() < 4 || holdout.len() < 4 {
+        return Err("hierarchical interval: too few observers".into());
+    }
+    let k = neighbors.clamp(4, fit.len());
+    let mut fit_residuals: Vec<f32> = fit
+        .iter()
+        .map(|(position, height)| (height - local_linear_predict(&fit, *position, k)).abs())
+        .collect();
+    fit_residuals.sort_by(f32::total_cmp);
+    let fit_sigma_units = (fit_residuals[fit_residuals.len() / 2] * 1.4826).max(1.0e-5);
+    let stats: Vec<(f32, f32)> = holdout
+        .iter()
+        .map(|(position, height)| {
+            let local = local_linear_predict(&fit, *position, k).max(1.0e-6);
+            let scale = camera_height_m / local;
+            (height * scale - camera_height_m, fit_sigma_units * scale)
+        })
+        .collect();
+    let count = stats.len();
+    let mut sigmas: Vec<f32> = stats.iter().map(|(_, sigma)| *sigma).collect();
+    sigmas.sort_by(f32::total_cmp);
+    let fit_sigma_m = sigmas[sigmas.len() / 2];
+    let tau_m = (stats
+        .iter()
+        .map(|(error, sigma)| error * error - sigma * sigma)
+        .sum::<f32>()
+        / count as f32)
+        .max(0.0)
+        .sqrt();
+    let df = (count - 1) as f32;
+    let t_variance = if df > 2.0 {
+        (df / (df - 2.0)).sqrt()
+    } else {
+        1.0
+    };
+    let mut inside68 = 0usize;
+    let mut inside95 = 0usize;
+    let mut width = 0.0f32;
+    for index in 0..count {
+        let mut sum_sq = 0.0f32;
+        let mut sum_sigma_sq = 0.0f32;
+        for (other, (error, sigma)) in stats.iter().enumerate() {
+            if other != index {
+                sum_sq += error * error;
+                sum_sigma_sq += sigma * sigma;
+            }
+        }
+        let calibration = (count - 1) as f32;
+        let tau_sq = (sum_sq / calibration - sum_sigma_sq / calibration).max(0.0);
+        let sd = (tau_sq + stats[index].1 * stats[index].1).sqrt();
+        let half68 = t_variance * sd;
+        let half95 = 1.96 * t_variance * sd;
+        if stats[index].0.abs() <= half68 {
+            inside68 += 1;
+        }
+        if stats[index].0.abs() <= half95 {
+            inside95 += 1;
+        }
+        width += 2.0 * half95;
+    }
+    Ok(HierarchicalInterval {
+        coverage_68: inside68 as f32 / count as f32,
+        coverage_95: inside95 as f32 / count as f32,
+        tau_m,
+        fit_sigma_m,
+        mean_width_m: width / count as f32,
+        observers: count,
+    })
+}
+
 /// Student-t predictive interval around the local-linear scale.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct ScaleInterval {
@@ -207,36 +301,7 @@ pub fn estimate_scale_interval(
 ) -> Result<ScaleInterval, String> {
     let (_, fit, holdout, _) = observer_path(evidence, normal, offset, camera_height_m)?;
     let k = neighbors.clamp(4, fit.len());
-    let predict = |rows: &[(f32, f32)], position: f32| -> f32 {
-        let mut ordered: Vec<(f32, f32, f32)> = rows
-            .iter()
-            .map(|(s, h)| ((s - position).abs(), *s, *h))
-            .collect();
-        ordered.sort_by(|left, right| left.0.total_cmp(&right.0));
-        let window = &ordered[..k.min(ordered.len())];
-        let radius = window.last().unwrap().0.max(1.0e-4);
-        let mut sw = 0.0f64;
-        let mut sx = 0.0f64;
-        let mut sy = 0.0f64;
-        let mut sxx = 0.0f64;
-        let mut sxy = 0.0f64;
-        for (distance, s, h) in window {
-            let scaled = (distance / radius).clamp(0.0, 1.0) as f64;
-            let weight = (1.0 - scaled.powi(3)).powi(3).max(1.0e-6);
-            sw += weight;
-            sx += weight * *s as f64;
-            sy += weight * *h as f64;
-            sxx += weight * *s as f64 * *s as f64;
-            sxy += weight * *s as f64 * *h as f64;
-        }
-        let denom = sw * sxx - sx * sx;
-        if denom.abs() < 1.0e-9 {
-            return (sy / sw) as f32;
-        }
-        let slope = (sw * sxy - sx * sy) / denom;
-        let intercept = (sy - slope * sx) / sw;
-        (slope * position as f64 + intercept) as f32
-    };
+    let predict = |rows: &[(f32, f32)], position: f32| local_linear_predict(rows, position, k);
     let mut residuals: Vec<f32> = fit
         .iter()
         .map(|(s, h)| (h - predict(&fit, *s)).abs())
@@ -861,36 +926,7 @@ pub fn estimate_local_scale(
         return Err("local scale: not enough observers".into());
     }
     let k = neighbors.clamp(2, fit.len());
-    let predict_height = |position: f32| -> f32 {
-        let mut ordered: Vec<(f32, f32, f32)> = fit
-            .iter()
-            .map(|(s, h)| ((s - position).abs(), *s, *h))
-            .collect();
-        ordered.sort_by(|left, right| left.0.total_cmp(&right.0));
-        let window = &ordered[..k];
-        let radius = window.last().unwrap().0.max(1.0e-4);
-        let mut sw = 0.0f64;
-        let mut sx = 0.0f64;
-        let mut sy = 0.0f64;
-        let mut sxx = 0.0f64;
-        let mut sxy = 0.0f64;
-        for (distance, s, height) in window {
-            let scaled = (distance / radius).clamp(0.0, 1.0) as f64;
-            let weight = (1.0 - scaled.powi(3)).powi(3).max(1.0e-6);
-            sw += weight;
-            sx += weight * *s as f64;
-            sy += weight * *height as f64;
-            sxx += weight * *s as f64 * *s as f64;
-            sxy += weight * *s as f64 * *height as f64;
-        }
-        let denom = sw * sxx - sx * sx;
-        if denom.abs() < 1.0e-9 {
-            return (sy / sw) as f32;
-        }
-        let slope = (sw * sxy - sx * sy) / denom;
-        let intercept = (sy - slope * sx) / sw;
-        (slope * position as f64 + intercept) as f32
-    };
+    let predict_height = |position: f32| local_linear_predict(&fit, position, k);
     let mut errors: Vec<f32> = holdout
         .iter()
         .map(|(position, height)| {
@@ -1346,6 +1382,55 @@ mod tests {
         let interval =
             estimate_holdout_interval(&evidence, [0.0, 1.0, 0.0], 0.0, 1.6, 4, 4.0).unwrap();
         assert!(interval.coverage_68 >= 0.9, "{interval:?}");
+    }
+
+    fn hierarchical_evidence() -> Evidence {
+        let mut evidence = Evidence::new(
+            "hierarchical",
+            "synthetic",
+            Gauge {
+                scale_m_per_unit: 1.0,
+                camera_height_m: 1.6,
+            },
+        );
+        for index in 0..16 {
+            evidence.cameras.push(CameraPose {
+                name: format!("fit_{index}"),
+                split: Split::Fit,
+                center: [-8.0 + index as f32, 0.7, 0.0],
+                quaternion: [1.0, 0.0, 0.0, 0.0],
+                covariance: None,
+                provenance: Provenance::Observed,
+            });
+        }
+        let mut state = 17u64;
+        for index in 0..40 {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let u1 = ((state >> 11) as f32) / ((1u64 << 53) as f32);
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let u2 = ((state >> 11) as f32) / ((1u64 << 53) as f32);
+            let normal =
+                (-2.0 * u1.max(1.0e-9).ln()).sqrt() * (2.0 * std::f32::consts::PI * u2).cos();
+            let height = 0.7 + 0.03 * normal;
+            evidence.cameras.push(CameraPose {
+                name: format!("holdout_{index}"),
+                split: Split::Holdout,
+                center: [-8.0 + index as f32 * 0.4, height, 0.0],
+                quaternion: [1.0, 0.0, 0.0, 0.0],
+                covariance: None,
+                provenance: Provenance::Observed,
+            });
+        }
+        evidence
+    }
+
+    #[test]
+    fn hierarchical_interval_covers_a_synthetic_path() {
+        let evidence = hierarchical_evidence();
+        let interval =
+            estimate_hierarchical_interval(&evidence, [0.0, 1.0, 0.0], 0.0, 1.6, 4).unwrap();
+        assert!(interval.coverage_68 >= 0.6, "{interval:?}");
+        assert!(interval.coverage_95 >= 0.95, "{interval:?}");
     }
 
     #[test]

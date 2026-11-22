@@ -1107,9 +1107,12 @@ generator as a **probabilistic inverse projection**:
   local-linear misses p90 at 8.19%. The window is nearly flat (segment scales
   0.611–0.616 m/unit), so shuffled-height (1.2–6.0%) and shuffled-segment
   (1.8–2.8%) controls include a value below the active model; spatial order is
-  not discriminated. Worst-case p90 stays 8.30%, and intervals still fail
-  (0.185/0.370 and 0.741/1.000). The metric scale is locally lawful but the
-  tail is capture-dependent and not yet calibrated. Apertures are interval relations on a measured
+  not discriminated. Worst-case p90 stays 8.30%. The fit-residual and
+  empirical-Bayes intervals fail (0.185/0.370 and 0.741/1.000). A hierarchical
+  random-effect interval (between-observer tau plus fit sigma, leave-one-out)
+  passes the original holdout at 0.700/0.950 but under-covers the new tail's
+  68% band at 0.556/1.000, so the between-observer law is capture-dependent.
+  The metric scale is locally lawful but not yet calibrated across captures. Apertures are interval relations on a measured
   vertical plane; a wall segment with open ends is an edge, not a portal. A
   structure-preserving tangential null fills the sparse wall gap as often as
   the measured support does (true 5.5 m vs null 1.0–8.25 m), so no portal or

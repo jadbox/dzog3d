@@ -518,11 +518,13 @@ versions.
   Combat adds enemy/actor health and X attack (`out/307_rheoplay_combat.mp4`).
   A tabular Q-learning target selector over the same relations finishes 5/5
   with enemy 0 in 241 steps, HP 2/3 (`out/308_rheoplay_learned.mp4`);
-  projectiles/animation remain. S5 interval coverage fails 0.000/0.150.
-  S5 p90 is unresolved on the original holdout (8.30%). A new held-out
-  film-run window (18–24.7 s) passes absolutely with Student-t (p90 7.29%) and
-  segments (p90 3.53%) but is too flat for the shuffled control; worst-case
-  p90 stays 8.30%.
+  projectiles/animation remain. S5 fit-residual interval fails 0.000/0.150;
+  a hierarchical random-effect interval passes the original holdout
+  0.700/0.950 but under-covers the new tail 68% band at 0.556/1.000. A new
+  held-out film-run window (18–24.7 s) passes absolutely with Student-t
+  (p90 7.29%) and segments (p90 3.53%) but is too flat for the shuffled
+  control; worst-case p90 stays 8.30% and the interval law is
+  capture-dependent.
 - S5 2D/3D lift — floor plan and lifted planes share the relation multiset;
   tilted-plane control breaks the correspondence.
 - S5 scale — synthetic 2.0 passes; film-run single plane 19.71%. Per-segment

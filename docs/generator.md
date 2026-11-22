@@ -266,10 +266,13 @@ required. No per-game branch was added.
 10-segment interpolation (1.85/3.53/5.05%); local-linear misses p90 at 8.19%.
 The original holdout still has local p90 8.30% and segment p90 10.60%. The new
 window is nearly flat (segment scales 0.611–0.616 m/unit), so its shuffled
-controls are non-discriminative. Intervals still fail 0.185/0.370 and
-0.741/1.000. Worst-case scale remains the open gate; a varied held-out capture
-and a calibrated random-effect interval are required before the generator may
-claim metric scale.
+controls are non-discriminative. The fit-residual and empirical-Bayes intervals fail 0.185/0.370 and
+0.741/1.000. A hierarchical random-effect interval (between-observer tau plus
+fit sigma, leave-one-out) passes the original holdout 0.700/0.950 but
+under-covers the new tail 68% band at 0.556/1.000. The between-observer law is
+capture-dependent; worst-case p90 remains 8.30%, and a varied held-out capture
+plus a per-capture variance model are required before the generator may claim
+metric scale.
 
 ## 2. The generative pair
 

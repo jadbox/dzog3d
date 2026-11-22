@@ -557,6 +557,14 @@ per-game branches. The corpus is a test set, not a source of constants.
   0.0089 m, 95% width 0.029 m, coverage **0.000/0.150**. Holdout-level
   empirical-Bayes interval: sigma 0.165 m, 95% width 0.506 m, coverage
   **0.850/1.000** (68% over-covers by 0.17). Neither meets 0.68/0.95.
+- **Hierarchical random-effect interval — split verdict.** Between-observer
+  variance `tau` plus local-fit variance, calibrated leave-one-out. Original
+  film-run holdout: **0.700/0.950 PASS** (tau 0.0788 m, fit sigma 0.0050 m,
+  mean 95% width 0.327 m); point p90 **8.30%**. New held-out tail:
+  **0.556/1.000 FAIL** (68% under-covers by 0.024; tau 0.0895 m, fit sigma
+  0.0127 m, width 0.369 m); point p90 **8.19%**. A single hierarchical interval
+  does not calibrate both captures; the between-observer law is
+  capture-dependent.
 - **New held-out window — absolute pass, worst case unchanged.** Film-run
   18–24.7 s was unused by fit, holdout and dense runs; 54/54 registered,
   16,232 points, 53,167 holdout observations, median 0.331 px, p90 0.938.
@@ -569,8 +577,10 @@ per-game branches. The corpus is a test set, not a source of constants.
   and 1.3–5.8% (robust), and shuffled segment scales give 1.8–2.8%. Each set
   includes a value below the active model, so
   spatial order is not discriminated. The original holdout still has local
-  p90 **8.30%**, segment p90 **10.60%**; intervals still fail (0.185/0.370 and
-  0.741/1.000). The tail is capture-dependent; the gate is **not closed**.
+  p90 **8.30%**, segment p90 **10.60%**; the fit-residual and empirical-Bayes
+  intervals still fail, while the hierarchical interval passes the original
+  0.700/0.950 and fails the tail 0.556/1.000. The tail is capture-dependent;
+  the gate is **not closed**.
 - **Tail status — explicitly unresolved.** Path position, local linear,
   Student-t IRLS, pose covariance, per-camera RMS and both interval variants
   fail on the original holdout. The new held-out window passes absolutely with
