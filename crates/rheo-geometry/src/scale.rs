@@ -91,6 +91,94 @@ pub fn estimate_scale(
     })
 }
 
+/// Student-t predictive interval around the local-linear scale.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct ScaleInterval {
+    pub coverage_68: f32,
+    pub coverage_95: f32,
+    pub mean_half_width_m: f32,
+    pub fit_sigma_m: f32,
+    pub neighbors: usize,
+    pub nu: f32,
+}
+
+/// Local-linear mean with a Student-t predictive interval from fit residuals.
+/// This is an interval calibration test, not a new point predictor.
+pub fn estimate_scale_interval(
+    evidence: &Evidence,
+    normal: [f32; 3],
+    offset: f32,
+    camera_height_m: f32,
+    neighbors: usize,
+    nu: f32,
+) -> Result<ScaleInterval, String> {
+    let (_, fit, holdout, _) = observer_path(evidence, normal, offset, camera_height_m)?;
+    let k = neighbors.clamp(4, fit.len());
+    let predict = |rows: &[(f32, f32)], position: f32| -> f32 {
+        let mut ordered: Vec<(f32, f32, f32)> = rows
+            .iter()
+            .map(|(s, h)| ((s - position).abs(), *s, *h))
+            .collect();
+        ordered.sort_by(|left, right| left.0.total_cmp(&right.0));
+        let window = &ordered[..k.min(ordered.len())];
+        let radius = window.last().unwrap().0.max(1.0e-4);
+        let mut sw = 0.0f64;
+        let mut sx = 0.0f64;
+        let mut sy = 0.0f64;
+        let mut sxx = 0.0f64;
+        let mut sxy = 0.0f64;
+        for (distance, s, h) in window {
+            let scaled = (distance / radius).clamp(0.0, 1.0) as f64;
+            let weight = (1.0 - scaled.powi(3)).powi(3).max(1.0e-6);
+            sw += weight;
+            sx += weight * *s as f64;
+            sy += weight * *h as f64;
+            sxx += weight * *s as f64 * *s as f64;
+            sxy += weight * *s as f64 * *h as f64;
+        }
+        let denom = sw * sxx - sx * sx;
+        if denom.abs() < 1.0e-9 {
+            return (sy / sw) as f32;
+        }
+        let slope = (sw * sxy - sx * sy) / denom;
+        let intercept = (sy - slope * sx) / sw;
+        (slope * position as f64 + intercept) as f32
+    };
+    let mut residuals: Vec<f32> = fit
+        .iter()
+        .map(|(s, h)| (h - predict(&fit, *s)).abs())
+        .collect();
+    residuals.sort_by(f32::total_cmp);
+    let sigma = (residuals[residuals.len() / 2] * 1.4826).max(1.0e-4);
+    let inflation = (1.0 + 1.0 / k as f32).sqrt();
+    let t68 = if nu < 5.0 { 1.13 } else { 1.0 };
+    let t95 = if nu < 5.0 { 2.776 } else { 1.96 };
+    let mut inside68 = 0usize;
+    let mut inside95 = 0usize;
+    let mut width = 0.0f32;
+    for (position, h) in &holdout {
+        let local = predict(&fit, *position).max(1.0e-6);
+        let scale = camera_height_m / local;
+        let error = h * scale - camera_height_m;
+        let half = sigma * inflation * scale;
+        if error.abs() <= t68 * half {
+            inside68 += 1;
+        }
+        if error.abs() <= t95 * half {
+            inside95 += 1;
+        }
+        width += 2.0 * t95 * half;
+    }
+    Ok(ScaleInterval {
+        coverage_68: inside68 as f32 / holdout.len() as f32,
+        coverage_95: inside95 as f32 / holdout.len() as f32,
+        mean_half_width_m: width / holdout.len() as f32,
+        fit_sigma_m: sigma,
+        neighbors: k,
+        nu,
+    })
+}
+
 /// Registration-residual covariate scale report.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ResidualCovariateScale {
@@ -1157,6 +1245,15 @@ mod tests {
                 .any(|error| *error > estimate.holdout_error_mean),
             "{estimate:?}"
         );
+    }
+
+    #[test]
+    fn scale_interval_covers_a_synthetic_path() {
+        let evidence = path_evidence();
+        let interval =
+            estimate_scale_interval(&evidence, [0.0, 1.0, 0.0], 0.0, 1.6, 4, 4.0).unwrap();
+        assert!(interval.coverage_68 >= 0.9, "{interval:?}");
+        assert!(interval.coverage_95 >= 0.9, "{interval:?}");
     }
 
     #[test]

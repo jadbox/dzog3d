@@ -584,6 +584,7 @@ impl SessionActor {
 pub enum ActionKind {
     Toggle,
     Cycle,
+    Pickup,
 }
 
 /// One interactable object: proximity plus an explicit action changes state.
@@ -619,6 +620,12 @@ impl Interactable {
                 action: ActionKind::Toggle,
                 state: 0,
             },
+            Self {
+                position: [cx + 0.8, floor, cz - 2.4],
+                radius: 1.4,
+                action: ActionKind::Pickup,
+                state: 0,
+            },
         ]
     }
 
@@ -636,6 +643,13 @@ impl Interactable {
                 1 => ([0.25, 0.95, 0.45], 0.9),
                 _ => ([1.0, 0.30, 0.55], 1.3),
             },
+            ActionKind::Pickup => {
+                if self.state == 0 {
+                    ([0.95, 0.85, 0.20], 0.8)
+                } else {
+                    ([0.3, 0.3, 0.3], 0.0)
+                }
+            }
         };
         Capsule::new(
             [self.position[0], self.position[1] + 0.4, self.position[2]],
@@ -656,6 +670,7 @@ impl Interactable {
         match self.action {
             ActionKind::Toggle => "TOGGLE",
             ActionKind::Cycle => "CYCLE",
+            ActionKind::Pickup => "PICKUP",
         }
     }
 
@@ -665,6 +680,11 @@ impl Interactable {
 
     pub fn active(&self) -> bool {
         self.state > 0
+    }
+
+    /// Collected pickups leave the rendered set but stay in the relation list.
+    pub fn visible(&self) -> bool {
+        !(self.action == ActionKind::Pickup && self.state > 0)
     }
 }
 
@@ -844,7 +864,12 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
         if let Some(actor) = actor.as_ref() {
             let mut dynamic = vec![actor.capsule()];
             if let Some(interactables) = interactables.as_ref() {
-                dynamic.extend(interactables.iter().map(Interactable::capsule));
+                dynamic.extend(
+                    interactables
+                        .iter()
+                        .filter(|interactable| interactable.visible())
+                        .map(Interactable::capsule),
+                );
             }
             complex.set_dynamic(&mut level_frame, &dynamic);
         }
@@ -886,8 +911,14 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
                     .find(|interactable| interactable.near(actor))
                     .map(Interactable::label)
                     .unwrap_or("");
+                let inventory = interactables
+                    .iter()
+                    .filter(|interactable| {
+                        interactable.action == ActionKind::Pickup && interactable.active()
+                    })
+                    .count();
                 lines.push(format!(
-                    "INTERACT {active}/{}  {ready}",
+                    "INTERACT {active}/{}  INVENTORY {inventory}  {ready}",
                     interactables.len()
                 ));
             }

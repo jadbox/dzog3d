@@ -16,7 +16,7 @@ use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Window, WindowId};
 
 use crate::overlay::Overlay;
-use crate::play::{Interactable, PlayOptions, SessionActor, SessionBot};
+use crate::play::{ActionKind, Interactable, PlayOptions, SessionActor, SessionBot};
 
 const GI_DIMS: [usize; 3] = [24, 18, 36];
 const OPTICS_DIMS: [usize; 3] = [4, 4, 4];
@@ -574,7 +574,12 @@ impl WindowState {
         let mut level_frame = self.complex.prepare(self.scene.camera.position);
         if let Some(actor) = self.actor.as_ref() {
             let mut dynamic = vec![actor.capsule()];
-            dynamic.extend(self.interactables.iter().map(Interactable::capsule));
+            dynamic.extend(
+                self.interactables
+                    .iter()
+                    .filter(|interactable| interactable.visible())
+                    .map(Interactable::capsule),
+            );
             self.complex.set_dynamic(&mut level_frame, &dynamic);
         }
         self.renderer
@@ -642,8 +647,15 @@ impl WindowState {
                     .find(|interactable| interactable.near(actor))
                     .map(Interactable::label)
                     .unwrap_or("");
+                let inventory = self
+                    .interactables
+                    .iter()
+                    .filter(|interactable| {
+                        interactable.action == ActionKind::Pickup && interactable.active()
+                    })
+                    .count();
                 lines.push(format!(
-                    "INTERACT {active}/{}  {ready}",
+                    "INTERACT {active}/{}  INVENTORY {inventory}  {ready}",
                     self.interactables.len()
                 ));
             }

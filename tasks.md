@@ -166,7 +166,12 @@ Source snapshot: `implicatemodel` `b2a8a652`. Proposal:
     Headless bot: **3/3** interactions at frames 5 / 61 / 166, 6.68 m traveled,
     240 frames AV1/AAC `out/304_rheoplay_bot.mp4`. Window bot, 20 frames:
     `INTERACT 1/3 TOGGLE` (walking speed needs ~166 frames for all three).
-    No combat, doors, pickups or learned policy.
+  - **Pickup/inventory — done.** A fourth object carries `Pickup`; applying it
+    removes the object from the rendered set and increments an inventory count.
+    Headless bot: **4/4** interactions at frames 5 / 23 / 87 / 176, 8.25 m
+    traveled, inventory 1, 340 frames AV1/AAC
+    `out/305_rheoplay_pickup.mp4`. Window supports the same nearest-object `E`.
+    No combat, doors or learned policy.
   - A windowed menu, individual wall panels (the builder uses the clipped AABB)
     and non-+Y gravity remain.
 - **M5 — Retire the failed stack (after M1–M4).** Archive `rheo`,

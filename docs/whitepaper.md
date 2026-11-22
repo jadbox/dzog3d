@@ -1103,8 +1103,10 @@ generator as a **probabilistic inverse projection**:
   fixed clock with a third-person follow camera, and records to AV1/AAC. An
   three objects carry `Toggle`/`Cycle` actions selected by proximity + `E`, and
   a goal-seeking bot turns, walks and activates all three under one clock. No
-  combat, pickups, doors or learned policy exist yet. The S5 tail remains `Unknown`: no
-  observable covariate (path, robust loss, pose covariance) moved p90 below 8%. A scripted run switched from `derived.rheob` to
+  combat, doors or learned policy exist yet, but a pickup adds inventory state
+  and the bot activates all four relations. The S5 tail remains `Unknown`: path,
+  robust loss, pose covariance, RMS and a Student-t interval all fail (interval
+  coverage 0.000/0.150). A scripted run switched from `derived.rheob` to
   `control.rheob` and stopped at z 7.75 against a wall at 8.05. Cylindrical structure survives a surface-preserving null on sparse
   evidence; with angular-coverage and height-extent terms, MDL selects one
   dominant cylinder (axis stable in 3/5 seeds, radius 0.242–0.272 m), and the
