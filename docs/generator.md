@@ -381,7 +381,9 @@ presentation pass adds a centred classic status plaque, data weapon parts and a
 scale-driven ashlar form; the crypt is 12×6×18 m with pillars, beams and an
 apse (`out/349`). A modern Doom pass adds tech-panel form 9, scene capsules,
 a full pixel HUD, lift doors and GI (`out/350`); a humanoid skeleton generator
-with parent-following pose replaces the capsule blob (`out/351`).
+with parent-following pose replaces the capsule blob (`out/351`). A monster
+close-up scan (`scripts/monster_scan.py`) isolates a source cacodemon; an
+`orb_plan` generator matches it (`out/354`).
 Dense evidence is load-bearing: the
 bounded aperture is 0 on sparse and 2.00 m on dense. Held-out replay gives
 SSIM 0.2163 / edge 0.135 / RGB MAE 65.95 (albedo fit 0.165/0.191); the source

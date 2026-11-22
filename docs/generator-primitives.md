@@ -19,7 +19,8 @@ already lives in `style_brute.json`; its Rust constructor is now test-only.
 | Field–Region Complex | scene panels, lights, rooms | all |
 | `MaterialSection` + `MaterialForm` | albedo, accent, pattern, form | Doom corrugated/concrete, Wolf brick |
 | palette + dither | colour list | Doom, Wolf |
-| `BodyPlan` + layers | segments, joints, parents, markers; humanoid build generator (45 sections) | creatures, guards, pickups, torches |
+| `BodyPlan` + layers | segments, joints, parents, markers; humanoid and orb generators | creatures, guards, pickups, torches |
+| monster scan | color body segmentation, HUD/weapon/wall rejection, track sheet | source enemy references |
 | `CreatureSpec` | colours, scale, plan | Doom demon, Wolf mutant |
 | `WeaponSpec` | barrel, cadence, pellets, spread | pulse/scatter, pistol |
 | `MissionAnchors` + `hold` | key/door/enemy/exit, guard | Doom, Wolf |

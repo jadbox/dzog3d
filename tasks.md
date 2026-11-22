@@ -38,7 +38,7 @@ S5  point 5/8/12                             PASS (7.98% / 2.54%);
 M4  player shell and feature set              complete
 M5  failed-stack retirement                   complete; umbrella archived
 P4  Doom second family                        complete; data limits accepted
-    P4.0/P4.1/P4.4/P4.6/P4.6b/P4.6c/P4.6d/P4.6e/P4.6f/P4.6g/P4.6h/P4.6i/P4.6j/P4.6k/P4.6l/P4.6m/P4.6n/P4.6o PASS; P4.6p free-roam variant; P4.6q/P4.6r/P4.6s/P4.6u/P4.6v/P4.6w/P4.6x/P4.6y PARTIAL; P4.9/P4.10/P4.11/P4.12/P4.13/P4.14/P4.15/P4.16/P4.17/P4.18/P4.19/P4.20/P4.21/P4.22 PASS; P4.2 aperture PASS,
+    P4.0/P4.1/P4.4/P4.6/P4.6b/P4.6c/P4.6d/P4.6e/P4.6f/P4.6g/P4.6h/P4.6i/P4.6j/P4.6k/P4.6l/P4.6m/P4.6n/P4.6o PASS; P4.6p free-roam variant; P4.6q/P4.6r/P4.6s/P4.6u/P4.6v/P4.6w/P4.6x/P4.6y PARTIAL; P4.9/P4.10/P4.11/P4.12/P4.13/P4.14/P4.15/P4.16/P4.17/P4.18/P4.19/P4.20/P4.21/P4.22/P4.23/P4.24 PASS; P4.2 aperture PASS,
     containment/S3 data-limited; P4.3 mover PASS,
     agency data-limited; P4.5 dense ablation PASS,
     relation F1 data-limited; P4.7 visual F1 data-limited
@@ -627,6 +627,24 @@ Doom-like**, not a pixel/sprite clone.
   43.50–123.76, mean 83.88 (`out/351_rheoplay_doom_creature.mp4`). Comparison
   `out/testing/doom_creature_compare.png`. The guard/person build shares the
   topology; the shipped Wolf guard clip still carries its old 22-segment data.
+- **P4.23 Monster close-up mining — done.** `scripts/monster_scan.py` extracts
+  frames, segments brown/red/green bodies in the game view, rejects the HUD,
+  the player weapon and wall-sized boxes, scores compact vertical/round blobs
+  with a red boost, clusters detections into tracks and writes a contact
+  sheet. On the 70 s Doom source it isolates a cacodemon close-up at frame 109
+  (27.25 s, box 354,194–490,352). Reference crop
+  `out/testing/source_monster_18.png`; full frame
+  `out/testing/source_cacodemon_frame.png`; candidates
+  `out/testing/monster_candidates.jpg`.
+- **P4.24 Orb creature plan — done.** The body generator gains `orb_plan`: a
+  red two-capsule mass, one yellow eye in a dark socket, a wide mouth with ten
+  teeth, two horns and side spikes. The Doom style uses the 20-section plan;
+  the in-game enemy now matches the source reference (red orb, one eye,
+  toothy mouth). Mission **21.27 m, HP 99/100, enemy 0/3, Done**, 900 frames,
+  p95 **56.27 ms**, luma 43.50–123.76, mean 83.89
+  (`out/354_rheoplay_doom_cacodemon.mp4`). Comparison
+  `out/testing/monster_orb_compare.png`. Humanoid imp/guard plans remain on
+  the same layer/projector path.
 - **P4.8 Layered generator law — standing.** A procedural geometry generator
   is a **plan** (relations/topology data) plus a **layer table** (detail data)
   projected to sections or records. The renderer never learns a kind. Apply

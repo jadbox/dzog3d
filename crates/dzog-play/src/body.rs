@@ -93,6 +93,13 @@ pub struct HumanoidBuild {
     pub hip: f32,
     pub head: f32,
     pub horn: f32,
+    /// Forward lean of the upper body, 0..1. The imp is hunched; the guard
+    /// is upright.
+    pub hunch: f32,
+    /// Armor plate coverage, 0..1. The imp is bare; the guard is armored.
+    pub armor: f32,
+    /// Shoulder spike strength, 0..1.
+    pub spikes: f32,
 }
 
 impl Default for HumanoidBuild {
@@ -103,7 +110,10 @@ impl Default for HumanoidBuild {
             shoulder: 0.24,
             hip: 0.11,
             head: 0.13,
-            horn: 0.16,
+            horn: 0.10,
+            hunch: 0.25,
+            armor: 0.5,
+            spikes: 0.5,
         }
     }
 }
@@ -117,6 +127,9 @@ impl HumanoidBuild {
             hip: 0.10,
             head: 0.12,
             horn: 0.0,
+            hunch: 0.0,
+            armor: 1.0,
+            spikes: 0.0,
         }
     }
 
@@ -128,6 +141,24 @@ impl HumanoidBuild {
             hip: 0.14,
             head: 0.14,
             horn: 0.22,
+            hunch: 0.35,
+            armor: 0.8,
+            spikes: 0.8,
+        }
+    }
+
+    /// The source imp: hunched, bare-skinned, spiked, red-eyed.
+    pub fn imp() -> Self {
+        Self {
+            height: 1.80,
+            bulk: 0.95,
+            shoulder: 0.22,
+            hip: 0.10,
+            head: 0.135,
+            horn: 0.12,
+            hunch: 0.55,
+            armor: 0.0,
+            spikes: 1.0,
         }
     }
 }
@@ -168,6 +199,8 @@ pub fn humanoid_plan(build: HumanoidBuild) -> BodyPlan {
     let head1 = h * 0.99;
     let sx = build.shoulder;
     let hx = build.hip;
+    let plate = build.armor.clamp(0.0, 1.0);
+    let spike = build.spikes.clamp(0.0, 1.0);
     let mut segments = Vec::new();
 
     let pelvis = push_bone(
@@ -175,7 +208,7 @@ pub fn humanoid_plan(build: HumanoidBuild) -> BodyPlan {
         BodyLayer::Mass,
         BodyRole::Skin,
         [0.0, hip - 0.10, 0.0],
-        [0.0, hip + 0.10, 0.0],
+        [0.0, hip, 0.0],
         0.155 * b,
         None,
         [0.0; 3],
@@ -185,7 +218,7 @@ pub fn humanoid_plan(build: HumanoidBuild) -> BodyPlan {
         &mut segments,
         BodyLayer::Mass,
         BodyRole::Skin,
-        [0.0, hip + 0.10, 0.0],
+        [0.0, hip, 0.0],
         [0.0, chest, 0.0],
         0.175 * b,
         Some(pelvis),
@@ -203,12 +236,23 @@ pub fn humanoid_plan(build: HumanoidBuild) -> BodyPlan {
         [0.0; 3],
         [0.0; 3],
     );
-    let shoulder_bar = push_bone(
+    let shoulder_l = push_bone(
         &mut segments,
         BodyLayer::Mass,
         BodyRole::Skin,
-        [-sx * 0.90, shoulder, 0.0],
-        [sx * 0.90, shoulder, 0.0],
+        [0.0, shoulder, 0.0],
+        [-sx, shoulder, 0.0],
+        0.095 * b,
+        Some(torso),
+        [0.0; 3],
+        [0.0; 3],
+    );
+    let shoulder_r = push_bone(
+        &mut segments,
+        BodyLayer::Mass,
+        BodyRole::Skin,
+        [0.0, shoulder, 0.0],
+        [sx, shoulder, 0.0],
         0.095 * b,
         Some(torso),
         [0.0; 3],
@@ -236,7 +280,7 @@ pub fn humanoid_plan(build: HumanoidBuild) -> BodyPlan {
         [0.0, 0.15, 0.0],
         [0.0; 3],
     );
-    // The skull is wider than the neck: cheekbones and a brow make a face.
+    // Cheekbones and brow make a face, not a capsule with eyes glued on.
     push_bone(
         &mut segments,
         BodyLayer::Mass,
@@ -296,7 +340,6 @@ pub fn humanoid_plan(build: HumanoidBuild) -> BodyPlan {
             );
         }
     }
-    // Teeth follow the jaw; only Detail, so the far silhouette stays a skull.
     for x in [-0.045f32, -0.015, 0.015, 0.045] {
         push_bone(
             &mut segments,
@@ -311,8 +354,6 @@ pub fn humanoid_plan(build: HumanoidBuild) -> BodyPlan {
         );
     }
 
-    // Legs: one chain per side, phase at the distal joint; the shin and foot
-    // follow the thigh because their parent is the thigh.
     for side in [-1.0f32, 1.0] {
         let thigh = push_bone(
             &mut segments,
@@ -359,9 +400,9 @@ pub fn humanoid_plan(build: HumanoidBuild) -> BodyPlan {
             [0.0; 3],
         );
     }
-    // Arms: shoulder → elbow → wrist → hand, with the attack lift on the
-    // elbow and hand. The pauldron sits on the shoulder bar.
+
     for side in [-1.0f32, 1.0] {
+        let shoulder_bone = if side < 0.0 { shoulder_l } else { shoulder_r };
         let upper = push_bone(
             &mut segments,
             BodyLayer::Articulation,
@@ -369,7 +410,7 @@ pub fn humanoid_plan(build: HumanoidBuild) -> BodyPlan {
             [side * sx, shoulder - 0.02, 0.0],
             [side * (sx + 0.08), shoulder - 0.30, 0.02],
             0.075 * b,
-            Some(shoulder_bar),
+            Some(shoulder_bone),
             [0.0, 0.0, -side],
             [0.0, 0.35, 0.0],
         );
@@ -384,7 +425,7 @@ pub fn humanoid_plan(build: HumanoidBuild) -> BodyPlan {
             [0.0, 0.0, side * 0.35],
             [0.0, 1.0, 0.0],
         );
-        push_bone(
+        let hand = push_bone(
             &mut segments,
             BodyLayer::Articulation,
             BodyRole::Skin,
@@ -395,18 +436,7 @@ pub fn humanoid_plan(build: HumanoidBuild) -> BodyPlan {
             [0.0; 3],
             [0.0, 0.35, 0.0],
         );
-        // Three fingers per hand, following the hand.
-        push_bone(
-            &mut segments,
-            BodyLayer::Surface,
-            BodyRole::Bone,
-            [side * (sx + 0.147), shoulder - 0.25, 0.095],
-            [side * (sx + 0.155), shoulder - 0.33, 0.12],
-            0.020 * b,
-            Some(upper),
-            [0.0; 3],
-            [0.0, 0.4, 0.0],
-        );
+        // Three fingers and a thumb follow the hand.
         for finger in 0..3 {
             let x = side * (sx + 0.12 + finger as f32 * 0.012);
             push_bone(
@@ -416,56 +446,222 @@ pub fn humanoid_plan(build: HumanoidBuild) -> BodyPlan {
                 [x, shoulder - 0.64, 0.10 + finger as f32 * 0.012],
                 [x, shoulder - 0.70, 0.13 + finger as f32 * 0.012],
                 0.010 * b,
-                Some(forearm),
+                Some(hand),
                 [0.0; 3],
                 [0.0, 0.4, 0.0],
             );
         }
         push_bone(
             &mut segments,
+            BodyLayer::Detail,
+            BodyRole::Bone,
+            [side * (sx + 0.10), shoulder - 0.60, 0.09],
+            [side * (sx + 0.07), shoulder - 0.66, 0.16],
+            0.012 * b,
+            Some(hand),
+            [0.0; 3],
+            [0.0, 0.4, 0.0],
+        );
+        if plate > 0.0 {
+            push_bone(
+                &mut segments,
+                BodyLayer::Armor,
+                BodyRole::Armor,
+                [side * sx, shoulder + 0.02, 0.0],
+                [side * (sx + 0.06), shoulder - 0.03, 0.0],
+                0.090 * b * plate,
+                Some(shoulder_bone),
+                [0.0; 3],
+                [0.0; 3],
+            );
+        }
+    }
+
+    if plate > 0.0 {
+        push_bone(
+            &mut segments,
             BodyLayer::Armor,
             BodyRole::Armor,
-            [side * sx, shoulder + 0.02, 0.0],
-            [side * (sx + 0.06), shoulder - 0.03, 0.0],
-            0.090 * b,
-            Some(shoulder_bar),
+            [-sx * 0.62, chest + 0.055, 0.13],
+            [sx * 0.62, chest + 0.055, 0.13],
+            0.060 * b * plate,
+            Some(torso),
+            [0.0; 3],
+            [0.0; 3],
+        );
+        push_bone(
+            &mut segments,
+            BodyLayer::Armor,
+            BodyRole::Armor,
+            [-hx * 1.25, hip + 0.02, 0.095],
+            [hx * 1.25, hip + 0.02, 0.095],
+            0.048 * b * plate,
+            Some(pelvis),
             [0.0; 3],
             [0.0; 3],
         );
     }
-    // Torso armor and belt.
+    if spike > 0.0 {
+        for side in [-1.0f32, 1.0] {
+            let shoulder_bone = if side < 0.0 { shoulder_l } else { shoulder_r };
+            push_bone(
+                &mut segments,
+                BodyLayer::Surface,
+                BodyRole::Bone,
+                [side * (sx + 0.02), shoulder + 0.03, 0.0],
+                [side * (sx + 0.08), shoulder + 0.03 + 0.16 * spike, -0.03],
+                0.024 * b,
+                Some(shoulder_bone),
+                [0.0; 3],
+                [0.0; 3],
+            );
+            push_bone(
+                &mut segments,
+                BodyLayer::Surface,
+                BodyRole::Bone,
+                [side * (sx - 0.05), shoulder + 0.04, -0.07],
+                [side * (sx - 0.11), shoulder + 0.06 + 0.12 * spike, -0.12],
+                0.018 * b,
+                Some(shoulder_bone),
+                [0.0; 3],
+                [0.0; 3],
+            );
+        }
+    }
+
+    // Hunch is a shear of the upper body: hips stay, shoulders and skull lean
+    // forward. One law, no per-build coordinates.
+    let lean = build.hunch * 0.20;
+    if lean != 0.0 {
+        for segment in &mut segments {
+            for point in [&mut segment.a, &mut segment.b] {
+                let t = ((point[1] - hip) / (h - hip)).clamp(0.0, 1.0);
+                point[2] += lean * t;
+            }
+        }
+    }
+    BodyPlan { segments }
+}
+
+/// A floating orb creature: one red mass, one eye, one wide toothy mouth.
+/// The source reference is the Doom cacodemon close-up; the plan is data, not
+/// a named game family.
+pub fn orb_plan() -> BodyPlan {
+    let mut segments = Vec::new();
+    let body = push_bone(
+        &mut segments,
+        BodyLayer::Mass,
+        BodyRole::Skin,
+        [0.0, 0.95, 0.0],
+        [0.0, 1.25, 0.0],
+        0.48,
+        None,
+        [0.0, 0.04, 0.0],
+        [0.0; 3],
+    );
+    // A second fat capsule along z rounds the body without a sphere type.
     push_bone(
         &mut segments,
-        BodyLayer::Armor,
-        BodyRole::Armor,
-        [-sx * 0.62, chest + 0.055, 0.13],
-        [sx * 0.62, chest + 0.055, 0.13],
-        0.060 * b,
-        Some(torso),
+        BodyLayer::Mass,
+        BodyRole::Skin,
+        [0.0, 1.10, -0.16],
+        [0.0, 1.10, 0.16],
+        0.44,
+        Some(body),
+        [0.0, 0.04, 0.0],
         [0.0; 3],
+    );
+    // One yellow eye in a dark socket on the front surface.
+    let socket = push_bone(
+        &mut segments,
+        BodyLayer::Mass,
+        BodyRole::Dark,
+        [0.0, 1.28, 0.43],
+        [0.0, 1.28, 0.50],
+        0.150,
+        Some(body),
+        [0.0, 0.04, 0.0],
         [0.0; 3],
     );
     push_bone(
         &mut segments,
-        BodyLayer::Armor,
-        BodyRole::Armor,
-        [-hx * 1.25, hip + 0.02, 0.095],
-        [hx * 1.25, hip + 0.02, 0.095],
-        0.048 * b,
-        Some(pelvis),
-        [0.0; 3],
+        BodyLayer::Marker,
+        BodyRole::Eye,
+        [0.0, 1.28, 0.50],
+        [0.0, 1.28, 0.54],
+        0.100,
+        Some(socket),
+        [0.0, 0.04, 0.0],
         [0.0; 3],
     );
-    // A shoulder spike is Detail, not mass: it can vanish at distance.
+    // The mouth: a dark red cavity with a tooth ring, opening on attack.
+    let mouth = push_bone(
+        &mut segments,
+        BodyLayer::Surface,
+        BodyRole::Dark,
+        [-0.28, 1.03, 0.45],
+        [0.28, 1.03, 0.45],
+        0.110,
+        Some(body),
+        [0.0; 3],
+        [0.0, -0.07, 0.02],
+    );
+    push_bone(
+        &mut segments,
+        BodyLayer::Surface,
+        BodyRole::Dark,
+        [-0.22, 0.95, 0.43],
+        [0.22, 0.95, 0.43],
+        0.080,
+        Some(mouth),
+        [0.0; 3],
+        [0.0, 0.07, 0.0],
+    );
+    for x in [-0.20f32, -0.10, 0.0, 0.10, 0.20] {
+        push_bone(
+            &mut segments,
+            BodyLayer::Surface,
+            BodyRole::Bone,
+            [x, 1.08, 0.51],
+            [x, 1.01, 0.54],
+            0.014,
+            Some(mouth),
+            [0.0; 3],
+            [0.0, -0.07, 0.02],
+        );
+        push_bone(
+            &mut segments,
+            BodyLayer::Surface,
+            BodyRole::Bone,
+            [x, 0.97, 0.49],
+            [x, 1.01, 0.53],
+            0.012,
+            Some(mouth),
+            [0.0; 3],
+            [0.0, 0.07, 0.0],
+        );
+    }
+    // Two horns and side spikes on the same body.
     for side in [-1.0f32, 1.0] {
         push_bone(
             &mut segments,
             BodyLayer::Detail,
             BodyRole::Bone,
-            [side * (sx + 0.03), shoulder + 0.035, 0.0],
-            [side * (sx + 0.10), shoulder + 0.115, -0.02],
-            0.020 * b,
-            Some(shoulder_bar),
+            [side * 0.24, 1.36, 0.0],
+            [side * 0.36, 1.60, -0.03],
+            0.032,
+            Some(body),
+            [0.0; 3],
+            [0.0; 3],
+        );
+        push_bone(
+            &mut segments,
+            BodyLayer::Detail,
+            BodyRole::Bone,
+            [side * 0.38, 1.10, 0.03],
+            [side * 0.52, 1.16, 0.03],
+            0.020,
+            Some(body),
             [0.0; 3],
             [0.0; 3],
         );
@@ -889,6 +1085,131 @@ mod tests {
         let brute_near = project_plan(&brute.plan, [0.0; 3], 0.0, 0.0, 0.0, 0.0, 0.0, &brute, 2.0);
         let different = iou(&silhouette(&base, 2.0), &silhouette(&brute_near, 2.0));
         assert!(different < 0.98, "families must differ, IoU {different}");
+    }
+
+    #[test]
+    fn a_humanoid_plan_is_connected_and_upright() {
+        let plan = humanoid_plan(HumanoidBuild::default());
+        assert!(
+            plan.segments.len() >= 40,
+            "{} sections",
+            plan.segments.len()
+        );
+        let mut min_y = f32::INFINITY;
+        let mut max_y = f32::NEG_INFINITY;
+        for (index, segment) in plan.segments.iter().enumerate() {
+            if let Some(parent) = segment.parent {
+                assert!(parent < index, "parent {parent} after child {index}");
+                // Limb and armor chains meet at joints. Face features attach
+                // to the skull surface and are allowed to sit forward of its
+                // distal joint.
+                if matches!(segment.layer, BodyLayer::Mass | BodyLayer::Articulation) {
+                    let joint = plan.segments[parent].b;
+                    let gap = ((segment.a[0] - joint[0]).powi(2)
+                        + (segment.a[1] - joint[1]).powi(2)
+                        + (segment.a[2] - joint[2]).powi(2))
+                    .sqrt();
+                    assert!(gap < 0.16, "joint {index} gap {gap} from parent {parent}");
+                }
+            }
+            min_y = min_y.min(segment.a[1]).min(segment.b[1]);
+            max_y = max_y.max(segment.a[1]).max(segment.b[1]);
+        }
+        assert!(min_y < 0.15, "feet reach the ground: {min_y}");
+        assert!(max_y > 1.80, "head/horns stand upright: {max_y}");
+        // A head above a neck above a chest, not a torso with a face glued on.
+        let head = plan
+            .segments
+            .iter()
+            .find(|segment| {
+                segment.layer == BodyLayer::Mass
+                    && segment.a[1] > 1.62
+                    && segment.b[1] > segment.a[1] + 0.10
+            })
+            .expect("a head mass");
+        assert!(head.b[1] > head.a[1] + 0.10);
+    }
+
+    #[test]
+    fn a_child_segment_follows_its_parent_swing() {
+        let mut parent = PlanSegment::new(
+            BodyLayer::Mass,
+            BodyRole::Skin,
+            [0.0, 1.0, 0.0],
+            [0.0, 1.2, 0.0],
+            0.10,
+        );
+        parent.phase = [0.0, 0.0, 1.0];
+        let mut child = PlanSegment::new(
+            BodyLayer::Articulation,
+            BodyRole::Skin,
+            [0.0, 1.2, 0.0],
+            [0.0, 0.8, 0.0],
+            0.05,
+        );
+        child.parent = Some(0);
+        let creature = CreatureSpec {
+            plan: BodyPlan {
+                segments: vec![parent, child],
+            },
+            ..CreatureSpec::default()
+        };
+        let rest = project_plan(
+            &creature.plan,
+            [0.0; 3],
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            &creature,
+            0.0,
+        );
+        let swung = project_plan(
+            &creature.plan,
+            [0.0; 3],
+            0.0,
+            std::f32::consts::FRAC_PI_2,
+            0.0,
+            0.0,
+            0.0,
+            &creature,
+            0.0,
+        );
+        assert!((swung[0].b[2] - rest[0].b[2] - 0.12).abs() < 1.0e-5);
+        assert!(
+            (swung[1].a[2] - rest[1].a[2] - 0.12).abs() < 1.0e-5,
+            "the child proximal joint follows the parent"
+        );
+        assert!((swung[1].b[2] - rest[1].b[2] - 0.12).abs() < 1.0e-5);
+    }
+
+    #[test]
+    fn an_orb_plan_has_one_eye_and_a_toothy_mouth() {
+        let plan = orb_plan();
+        let eyes = plan
+            .segments
+            .iter()
+            .filter(|segment| segment.role == BodyRole::Eye)
+            .count();
+        assert_eq!(eyes, 1, "one eye");
+        let teeth = plan
+            .segments
+            .iter()
+            .filter(|segment| segment.layer == BodyLayer::Surface && segment.role == BodyRole::Bone)
+            .count();
+        assert!(teeth >= 10, "tooth ring, got {teeth}");
+        assert!(
+            plan.segments
+                .iter()
+                .any(|segment| segment.layer == BodyLayer::Mass && segment.radius > 0.4),
+            "a large orb mass"
+        );
+        for (index, segment) in plan.segments.iter().enumerate() {
+            if let Some(parent) = segment.parent {
+                assert!(parent < index, "parent {parent} after child {index}");
+            }
+        }
     }
 
     #[test]
