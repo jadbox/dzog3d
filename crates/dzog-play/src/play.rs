@@ -212,6 +212,57 @@ pub fn load_style(path: &Path) -> Result<StyleData, String> {
     })
 }
 
+/// Optional scene anchors for the generic mission. The generator supplies
+/// positions; the mission policy stays the same.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct MissionAnchors {
+    pub key: Option<[f32; 3]>,
+    pub door: Option<[f32; 3]>,
+    pub enemy: Option<[f32; 3]>,
+    pub exit: Option<[f32; 3]>,
+}
+
+pub fn parse_mission(bytes: &[u8]) -> Result<MissionAnchors, String> {
+    let value: serde_json::Value =
+        serde_json::from_slice(bytes).map_err(|error| format!("mission: {error}"))?;
+    let Some(mission) = value.get("mission") else {
+        return Ok(MissionAnchors::default());
+    };
+    let point = |key: &str| -> Result<Option<[f32; 3]>, String> {
+        let Some(array) = mission.get(key) else {
+            return Ok(None);
+        };
+        let array = array
+            .as_array()
+            .ok_or_else(|| format!("mission.{key} must be [x,y,z]"))?;
+        if array.len() != 3 {
+            return Err(format!("mission.{key} must be [x,y,z]"));
+        }
+        let mut point = [0.0; 3];
+        for (axis, value) in array.iter().enumerate() {
+            point[axis] = value
+                .as_f64()
+                .ok_or_else(|| format!("mission.{key} must be numeric"))?
+                as f32;
+        }
+        Ok(Some(point))
+    };
+    Ok(MissionAnchors {
+        key: point("key")?,
+        door: point("door")?,
+        enemy: point("enemy")?,
+        exit: point("exit")?,
+    })
+}
+
+pub fn load_mission(path: &Path) -> Result<MissionAnchors, String> {
+    let bytes = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let Some(raw) = read_section(&bytes, "scene").ok() else {
+        return Ok(MissionAnchors::default());
+    };
+    parse_mission(&raw)
+}
+
 fn menu_report(
     path: &Path,
     manifest: &serde_json::Value,
@@ -1023,8 +1074,17 @@ impl Interactable {
         }
     }
 
-    pub fn spawn_mission(scene: &RoomScene) -> Vec<Self> {
-        let layout = Self::mission_layout(scene);
+    pub fn spawn_mission(scene: &RoomScene, anchors: &MissionAnchors) -> Vec<Self> {
+        let mut layout = Self::mission_layout(scene);
+        for (slot, anchor) in [
+            (&mut layout.key, anchors.key),
+            (&mut layout.door, anchors.door),
+            (&mut layout.exit, anchors.exit),
+        ] {
+            if let Some(p) = anchor {
+                *slot = [p[0], scene_floor_at(scene, p[0], p[2]), p[2]];
+            }
+        }
         vec![
             Self {
                 position: layout.key,
@@ -1792,8 +1852,8 @@ impl Combat {
         let delta = [dx / distance * speed, 0.0, dz / distance * speed];
         let mut position = self.enemy_position;
         swept_move(&mut position, delta, scene.room_min, scene.room_max, 0.25);
-        resolve_panels(&mut position, 0.25, scene.room_min[1], &scene.panels);
-        position[1] = scene.room_min[1];
+        resolve_panels(&mut position, 0.25, self.enemy_position[1], &scene.panels);
+        position[1] = scene_floor_at(scene, position[0], position[2]);
         let moved = ((position[0] - self.enemy_position[0]).powi(2)
             + (position[2] - self.enemy_position[2]).powi(2))
         .sqrt();
@@ -1923,6 +1983,7 @@ pub(crate) fn swept_move(
 
 fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
     let style = load_style(&options.bundle)?;
+    let anchors = load_mission(&options.bundle)?;
     let (device, queue) = headless_device()?;
     let mut renderer = RoomRenderer::new_sparse(
         &device,
@@ -1964,7 +2025,7 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
     let base_yaw = authored.camera.yaw;
     let mut actor = options.session.then(|| SessionActor::spawn(authored));
     let mut interactables = if options.mission {
-        Some(Interactable::spawn_mission(authored))
+        Some(Interactable::spawn_mission(authored, &anchors))
     } else {
         (options.session && !options.combat && !options.learned)
             .then(|| Interactable::spawn_all(authored))
@@ -1993,6 +2054,9 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
                 .plan
                 .segments
                 .retain(|segment| segment.layer != crate::body::BodyLayer::Armor);
+        }
+        if let Some(enemy) = anchors.enemy {
+            combat.enemy_position = enemy;
         }
         combat.select_weapon(options.weapon);
     }
@@ -2525,6 +2589,17 @@ mod tests {
         assert!((scene.panels[0].material.emission - 2.0).abs() < 1.0e-6);
         assert_eq!(scene.lights.len(), 1);
         assert!(parse_scene(b"{}").is_err());
+    }
+
+    #[test]
+    fn mission_anchors_are_data_and_optional() {
+        let anchors =
+            parse_mission(br#"{"mission":{"enemy":[-2.8,0.12,2.5],"exit":[-0.5,0.42,-4.1]}}"#)
+                .unwrap();
+        assert_eq!(anchors.enemy, Some([-2.8, 0.12, 2.5]));
+        assert_eq!(anchors.exit, Some([-0.5, 0.42, -4.1]));
+        assert_eq!(parse_mission(b"{}").unwrap(), MissionAnchors::default());
+        assert!(parse_mission(br#"{"mission":{"enemy":[1,2]}}"#).is_err());
     }
 
     #[test]

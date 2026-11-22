@@ -433,6 +433,21 @@ Doom-like**, not a pixel/sprite clone.
   is frame-identical to the flag clip at 265/275/300, p95 **53.73 ms**, luma
   51.87–128.07, mean 83.45 (`out/334_rheoplay_doom_brute_style.mp4`). Full
   workspace **683 passed, 0 failed**.
+- **P4.6t Mission anchors and enemy floor — done; level routing failed.**
+  Scene JSON may pin `key`, `door`, `enemy` and `exit`; the enemy now follows
+  `scene_floor_at` instead of the room base. Anchor parsing and floor tests
+  pass. Two level-variety experiments failed: placing the enemy inside the
+  blue alcove and opening a back room both ended at **HP 0, enemy 3,
+  MISSION ENEMY** because the bot has no path planning around panels. The
+  failing clips are `out/testing/doom_mission` and `out/testing/doom_backroom`
+  (luma 88.2 / 80.2). The main bundle and the shipped style clips are
+  unchanged. Do not claim level variety until navigation exists.
+- **P4.9 Bot path planning — planned.** The negative result above is the
+  falsifier for simple seek: off-axis targets behind a doorway are not
+  reachable by direct steering. The next level gate needs a 2-D occupancy or
+  visibility graph over panels with step height; the same policy must serve
+  2-D and 3-D scenes. Until then, level rooms are visible only from free-look
+  or a valid line of sight.
 - **P4.8 Layered generator law — standing.** A procedural geometry generator
   is a **plan** (relations/topology data) plus a **layer table** (detail data)
   projected to sections or records. The renderer never learns a kind. Apply

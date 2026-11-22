@@ -1265,7 +1265,11 @@ generator as a **probabilistic inverse projection**:
   sections at 10 m (`out/333_rheoplay_doom_brute.mp4`). The family plan lives
   in the bundle `style` section (`style_brute.json` ->
   `doom_wall_brute.rheob`); the style clip is frame-identical and p95 53.73 ms
-  (`out/334_rheoplay_doom_brute_style.mp4`).
+  (`out/334_rheoplay_doom_brute_style.mp4`). Scene data may pin mission
+  key/door/enemy/exit anchors, and the enemy floor follows the sector height.
+  Direct-seek failure is measured: an enemy inside a side alcove or a back
+  room ends in HP 0 because the bot has no path planning around panels. Level
+  variety is not claimed until a 2-D occupancy/visibility policy lands.
   Held-out replay gives SSIM 0.2163 / edge
   0.135 / RGB MAE 65.95; albedo fitting gives 0.165/0.191. The source camera
   looks away from the observed plane family and no texture/relation ground

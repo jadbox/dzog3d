@@ -447,7 +447,10 @@ impl WindowState {
             keys: Keys::default(),
             actor: options.session.then(|| SessionActor::spawn(authored)),
             interactables: if options.mission {
-                Interactable::spawn_mission(authored)
+                Interactable::spawn_mission(
+                    authored,
+                    &crate::play::load_mission(&options.bundle).unwrap_or_default(),
+                )
             } else if options.session && !options.combat {
                 Interactable::spawn_all(authored)
             } else {
