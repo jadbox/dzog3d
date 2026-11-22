@@ -1075,10 +1075,11 @@ generator as a **probabilistic inverse projection**:
   track samples (static, translation, periodic); `agent` requires an
   intervention record. The real-video tracker remains unadmitted: after
   occlusion-aware 2×2 piecewise affine compensation and coarse-cell
-  components, a 64×64 checkerboard moving 20 px/frame yields a longer 253 px
-  track, but its motion is diagonal rather than the injected horizontal path;
-  it is a merged parallax/patch component. Synthetic sequences pass, so the
-  instrument works only without camera parallax. S4 therefore remains
+  components, a 64×64 checkerboard moving 20 px/frame is now isolated after a
+  residual-order fix: 593 px of tracked path against 149 px on the unmodified
+  clip and 157 px on the pan control. The path is the injected mover; its net
+  direction is still noisy, so motion form is not claimed. Real-video movers
+  below ~3× the 5.7 px residual remain `Unknown`. S4 therefore remains
   `Unknown`; no mover is admitted. Containment and connectivity are free-space components: a
   component touching the measurement boundary is open and stays `Unknown`,
   never a room.

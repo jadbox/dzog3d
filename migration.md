@@ -487,8 +487,9 @@ versions.
   solid-wall null disconnects; film-run sparse/dense are open (`Unknown`).
 - S4 motion classifier + intervention-gated agency — done on synthetic tracks.
 - S4 video tracker — occlusion-aware piecewise affine attempt; synthetic
-  sequence passes; real 20 px/frame patch gives a longer diagonal 253 px
-  component, not the injected horizontal path; real S4 stays `Unknown`.
+  sequence passes; residual-order fix isolates the 20 px/frame patch at 593 px
+  path vs 149 real / 157 pan, though its direction stays noisy. Real S4 has no
+  mover above the 3× residual threshold, so it stays `Unknown`.
 - Dense vertical recovery, surface-preserving null, covariance-aware
   calibration, video tracking — next.
 - Add BA Hessian/covariance and **evidence** output (poses, primitives,

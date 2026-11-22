@@ -322,14 +322,18 @@ structure is not paying rent. Simplify.
   - Real: 17 tracks, longest 11, max path **111.0 px**, valid 0.32, mean
     residual 5.72 px.
   - Structure-preserving pan: 17 tracks, longest 8, max path 87.0 px.
-  - Positive patch (64×64, **20 px/frame**, bouncing; 3.5× the 5.72 px
-    residual): 22 tracks, longest **31**, max path **253.0 px**, max motion
-    176.7 px. Real is 17/11/111; pan 17/8/87. A longer track appears, but its
-    motion is **diagonal [104.7, 142.3]**, not the injected horizontal ~460 px,
-    so it is a merged parallax/patch component, not clean isolation.
+  - **Residual-order bug found and fixed:** the link branch updated
+    `last_centroid` before subtracting it, so every residual became
+    `-background`. After the fix, the 20 px/frame patch (3.5× the 5.72 px
+    residual) gives longest **31** samples, max path **593.0 px**, against
+    real 11/148.6 and pan 8/157.2. The injected mover is now **isolated by
+    path length (≈4× controls)**.
+  - Trajectory form is still noisy: the long track’s net motion is diagonal,
+    not the injected horizontal, so it classifies `unknown`; isolation is a
+    detection result, not a clean motion-form result.
   No real-video mover or agency claim; non-static labels remain
-  `animating_asset`. The tracker is admitted only as a synthetic-sequence
-  instrument.
+  `animating_asset`. The tracker is admitted for movers at ≥3× residual scale
+  on synthetic and controlled clips.
 - Track movers; fit phase-space/Hamiltonian or switching state-space models.
 - Bundle output: motion relations, period/agency hypotheses and confidence —
   not exact per-frame actor records or masks.

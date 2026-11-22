@@ -187,11 +187,13 @@ pub fn track_frames(
         match nearest {
             Some((index, _)) => {
                 let track = &mut tracks[index];
+                let previous = track.last_centroid;
                 track.last_frame = detection.frame;
                 track.last_centroid = detection.centroid;
+                // Residual must use the centroid before the update.
                 let residual = [
-                    detection.centroid[0] - track.last_centroid[0] - detection.background[0],
-                    detection.centroid[1] - track.last_centroid[1] - detection.background[1],
+                    detection.centroid[0] - previous[0] - detection.background[0],
+                    detection.centroid[1] - previous[1] - detection.background[1],
                 ];
                 track.samples.push(TrackSample {
                     t: detection.frame as f32 / options.fps,
