@@ -469,10 +469,13 @@ checkpoints in `out/`.
    Sheet roughness 0.20/0.90. 0.15/0.95 gives ceiling 80.5 but total 0.2370;
    rejected. Product p95 **15.47 ms** at 0.75 (gate 15.6); full internal
    **22.80 ms** diagnostic. Tests 191 render + 45 algebra + 14 generator.
-   **Current rows:** walkway **0.2367**, hf **19.8 / 111.0 / 53.6 / 78.7** at
-   the relief refit pose; product **15.32 ms** at 0.75; full internal
-   **22.60 ms**. The ceiling remains open: target **111.3**, the 0.164 m fold
-   gains 9.2 but the page projection merges 0.082 m.
+   **`CAL-WALK` — accepted 2026-11-21** at total **0.2367**, hf
+   **19.8 / 111.0 / 53.6 / 78.7**. Red is judged by the region-aware cage
+   mask: fitted **93.2** vs target **78.3**; the fixed rectangle 50.6/76.8 is
+   composition. Ceiling is a documented **support-resolution limit**: 0.164 m
+   folds resolve, 0.082 m does not, and every normal/page lever plateaus
+   78.5–79.6. Product **15.32 ms** at 0.75; full internal **22.60 ms**
+   diagnostic. No further walkway constants.
    **Design review (2026-11-21).** The walkway is frozen as **`CAL-WALK`**:
    total 0.2367, hf 19.8/111.0/53.6/78.7. The remaining red/ceiling gaps are
    recorded as **family limits**, not engine gates; the corridor constants
@@ -570,16 +573,26 @@ checkpoints in `out/`.
    does not resolve even when the occlusion is removed; the limit is the
    support's observed geometry resolution, not the fold profile. The 0.164 m
    folds remain the resolved pitch.
-   **Calibration-limit decision (2026-11-21, proposed).** Review:
-   `docs/brainstorming/2026-11-21-calibration-limit-decision.md`. The rows are
-   measured as **red = fixed-rectangle composition** (within-mask 93.2 fitted
-   vs 78.3 target) and **ceiling = support resolution** (all levers plateau
-   78.5–79.6; 0.082 m folds no effect; finer pages 67.6). Recommendation:
-   **accept `CAL-WALK`** at 0.2367 / 19.8-111.0-53.6-78.7, re-scope red to the
-   region-aware cage mask, and move the engine gate to `CORPUS-1`. **User
-   acceptance required**; the main tree is unchanged meanwhile. If hf is
-   mandatory, authorize support-resolution work (renderer architecture, no
-   guarantee). Micro-form worktree `439f469` stays unmerged.
+   **Calibration-limit decision (accepted 2026-11-21).** Review:
+   `docs/brainstorming/2026-11-21-calibration-limit-decision.md`. `CAL-WALK`
+   is accepted at 0.2367 / 19.8-111.0-53.6-78.7; red is the region-aware cage
+   mask (93.2 fitted vs 78.3 target), ceiling the support-resolution limit.
+   Engine gate moves to `CORPUS-1`. If hf is ever declared mandatory, the only
+   path is support-resolution work (renderer architecture, no guarantee).
+   Micro-form worktree `439f469` stays unmerged.
+   **`CORPUS-1` (accepted next gate 2026-11-21).** One analysis
+   (`propose_regions`) over four references:
+   - **walkway:** total 0.2367, hf 19.8/111.0/53.6/78.7; red within-mask
+     93.2 vs 78.3.
+   - **autumn:** total **0.3239**; dominant region Grain, ridge 0.694, 45 px.
+   - **bridge:** corridor grammar total **0.3544**; the girder is a
+     **horizontal Grain** region (ridge 1.412, 40 px), not a ceiling; water
+     and trees Grain.
+   - **Freedoom room:** total **0.2185** in the room grammar.
+   - **2D:** deterministic breakout **1/49**, p95 **6.50 ms** (existing gate).
+   Falsifier: a general mechanism lifts the ceiling >85 and the bridge
+   classification without per-image constants; or every family shows the same
+   ceiling limit (then the support, not the family, is the limit).
    **Ceiling fine-sheet A/B (rejected):** a 0.08 m corrugation slab gave
    ceiling hf **53.7** vs **54.2** and total **0.2386** vs **0.2388**; no
    gain, reverted.
