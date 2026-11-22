@@ -134,6 +134,14 @@ Source snapshot: `implicatemodel` `b2a8a652`. Proposal:
     Overlay scales down inside small windows. Headless verification:
     `out/testing/overlay3/frame_0000.png`; picker scan and swept-collision tests
     pass.
+  - **End-to-end scripted window — PASS mechanics.** One approved 15 s run:
+    picker opened showing `control / > derived / pavilion`, selected
+    `control.rheob` (different from the loaded `derived.rheob`), rebuilt the
+    wider room, walked +z into the wall, and stopped at **z 7.75 against wall
+    8.05** (0.30 radius). 55 frames recorded, AV1/AAC
+    `out/testing/picker2.mp4`; stills `picker_list.png` and
+    `picker_loaded.png`. The picker list and bundle switch are visible; the
+    first run's missing-list caveat is closed.
   - **Scene-from-relations — done (schematic).** A bundle without `scene`
     derives a room from its `relations` graph: ground is required, the roof is
     the lowest horizontal plane above it, vertical half-spaces clip a 10 m

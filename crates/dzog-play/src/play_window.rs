@@ -236,6 +236,8 @@ struct WindowState {
     picker_open: bool,
     picker_index: usize,
     error: Option<String>,
+    script: bool,
+    script_frame: u32,
     keys: Keys,
     playing: bool,
     recording: bool,
@@ -366,6 +368,8 @@ impl WindowState {
             picker_open: false,
             picker_index,
             error: None,
+            script: std::env::var("RHEOPLAY_SCRIPT").as_deref() == Ok("picker"),
+            script_frame: 0,
             keys: Keys::default(),
             playing: false,
             recording: options.record.is_some(),
@@ -434,6 +438,51 @@ impl WindowState {
     }
 
     fn render(&mut self) -> Result<(), String> {
+        if self.script {
+            self.script_frame += 1;
+            match self.script_frame {
+                10 => {
+                    self.picker_open = true;
+                    eprintln!("rheoplay script: picker open");
+                }
+                25 => {
+                    self.picker_index = self
+                        .bundles
+                        .iter()
+                        .position(|path| path != &self.bundle)
+                        .unwrap_or(0);
+                    eprintln!("rheoplay script: select {}", self.picker_index);
+                }
+                40 => {
+                    if let Some(path) = self.bundles.get(self.picker_index).cloned() {
+                        match self.load_bundle(&path) {
+                            Ok(()) => {
+                                self.picker_open = false;
+                                self.scene.camera.yaw = 0.0;
+                                self.scene.camera.position[2] = self.scene.room_max[2] - 0.31;
+                                self.keys.forward = true;
+                                eprintln!(
+                                    "rheoplay script: loaded {} at z {:.2} (wall {:.2})",
+                                    path.display(),
+                                    self.scene.camera.position[2],
+                                    self.scene.room_max[2]
+                                );
+                            }
+                            Err(error) => self.error = Some(error),
+                        }
+                    }
+                }
+                55 => {
+                    eprintln!(
+                        "rheoplay script: final z {:.2}, wall {:.2}",
+                        self.scene.camera.position[2], self.scene.room_max[2]
+                    );
+                    self.finished = true;
+                }
+                _ => {}
+            }
+            self.update_title();
+        }
         let dt = 1.0 / 60.0;
         if self.playing {
             self.scene.camera.yaw += 0.25 * dt;
@@ -451,12 +500,17 @@ impl WindowState {
         let speed = 2.0 * dt;
         let move_forward = f32::from(self.keys.forward) - f32::from(self.keys.back);
         let move_right = f32::from(self.keys.right) - f32::from(self.keys.left);
+        let mut delta = [0.0f32; 3];
         for axis in 0..3 {
-            self.scene.camera.position[axis] +=
-                (forward[axis] * move_forward + right[axis] * move_right) * speed;
+            delta[axis] = (forward[axis] * move_forward + right[axis] * move_right) * speed;
         }
-        self.scene.camera.position[1] = self.scene.camera.position[1]
-            .clamp(self.scene.room_min[1] + 0.3, self.scene.room_max[1] - 0.3);
+        swept_move(
+            &mut self.scene.camera.position,
+            delta,
+            self.scene.room_min,
+            self.scene.room_max,
+            0.3,
+        );
         self.scene.camera.yaw +=
             (f32::from(self.keys.yaw_right) - f32::from(self.keys.yaw_left)) * 1.2 * dt;
         let level_frame = self.complex.prepare(self.scene.camera.position);
@@ -494,21 +548,20 @@ impl WindowState {
             self.config.height,
             &self.scene,
         )?;
-        let lines = vec![
-            "RHEOPLAY  RELATION ROOM".to_string(),
-            format!(
-                "FRAME {}   {}x{}",
-                self.frame_index, self.config.width, self.config.height
-            ),
-            "WASD/ARROWS MOVE   Q/E YAW".to_string(),
-            "SPACE PLAY/PAUSE   R RECORD".to_string(),
-            "F RESET   ESC QUIT".to_string(),
-            format!(
-                "{}   {}",
-                if self.playing { "PLAY" } else { "PAUSE" },
-                if self.recording { "RECORDING" } else { "IDLE" }
-            ),
-        ];
+        let lines = menu_lines(
+            &self.bundle,
+            self.frame_index,
+            self.config.width,
+            self.config.height,
+            self.playing,
+            self.recording,
+            self.error.as_deref(),
+            if self.picker_open {
+                Some((&self.bundles, self.picker_index))
+            } else {
+                None
+            },
+        );
         self.overlay
             .update(&self.queue, &lines, self.config.width, self.config.height);
         {
@@ -645,6 +698,62 @@ impl WindowState {
     }
 }
 
+fn menu_lines(
+    bundle: &Path,
+    frame: u32,
+    width: u32,
+    height: u32,
+    playing: bool,
+    recording: bool,
+    error: Option<&str>,
+    picker: Option<(&[PathBuf], usize)>,
+) -> Vec<String> {
+    let mut lines = vec![
+        format!(
+            "RHEOPLAY  {}",
+            bundle
+                .file_stem()
+                .and_then(|name| name.to_str())
+                .unwrap_or("bundle")
+        ),
+        format!("FRAME {frame}   {width}x{height}"),
+        "WASD/ARROWS MOVE   Q/E YAW".to_string(),
+        "SPACE PLAY/PAUSE   R RECORD".to_string(),
+        "B BUNDLES   F RESET   ESC QUIT".to_string(),
+        format!(
+            "{}   {}",
+            if playing { "PLAY" } else { "PAUSE" },
+            if recording { "RECORDING" } else { "IDLE" }
+        ),
+    ];
+    if let Some(error) = error {
+        lines.push(format!(
+            "ERROR: {}",
+            error.chars().take(64).collect::<String>()
+        ));
+    }
+    if let Some((bundles, selected)) = picker {
+        lines.push("BUNDLES  UP/DOWN  ENTER LOAD  ESC CLOSE".to_string());
+        for (index, path) in bundles
+            .iter()
+            .enumerate()
+            .skip(selected.saturating_sub(2))
+            .take(7)
+        {
+            let name = path
+                .file_stem()
+                .and_then(|name| name.to_str())
+                .unwrap_or("?");
+            lines.push(format!(
+                "{} {}",
+                if index == selected { ">" } else { " " },
+                name.chars().take(40).collect::<String>()
+            ));
+        }
+    }
+    lines
+}
+
 fn scan_bundles(dir: &Path) -> Vec<PathBuf> {
     let mut bundles: Vec<PathBuf> = std::fs::read_dir(dir)
         .ok()
@@ -681,6 +790,28 @@ fn swept_move(position: &mut [f32; 3], delta: [f32; 3], min: [f32; 3], max: [f32
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn picker_menu_lists_and_marks_the_selected_bundle() {
+        let bundles = vec![
+            PathBuf::from("a.rheob"),
+            PathBuf::from("b.rheob"),
+            PathBuf::from("c.rheob"),
+        ];
+        let lines = menu_lines(
+            Path::new("a.rheob"),
+            3,
+            480,
+            270,
+            false,
+            false,
+            None,
+            Some((&bundles, 1)),
+        );
+        assert!(lines.iter().any(|line| line.contains("BUNDLES")));
+        assert!(lines.iter().any(|line| line == "  a"));
+        assert!(lines.iter().any(|line| line == "> b"));
+    }
 
     #[test]
     fn bundle_picker_scans_only_rheob_files() {

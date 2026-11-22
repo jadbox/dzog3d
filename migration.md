@@ -500,7 +500,8 @@ versions.
   render path. Derived synthetic room and a scaled control pass. Windowed input
   path (WASD/arrows, yaw, play/pause, record, auto-exit after N frames) passes;
   text overlay, in-window bundle picker and swept camera collision are
-  implemented and tested headlessly.
+  implemented and tested headlessly; a scripted window run displayed the picker
+  list, switched bundles and stopped at wall-radius.
 - S5 2D/3D lift — floor plan and lifted planes share the relation multiset;
   tilted-plane control breaks the correspondence.
 - S5 scale — synthetic 2.0 passes; film-run single plane 19.71%. Per-segment
