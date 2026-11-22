@@ -274,7 +274,6 @@ pub fn default_creature_plan() -> BodyPlan {
         [0.055, 1.29, 0.14],
         0.018,
     ));
-
     BodyPlan { segments: seg }
 }
 
@@ -341,12 +340,12 @@ pub struct CreatureSpec {
 impl Default for CreatureSpec {
     fn default() -> Self {
         Self {
-            skin: [0.58, 0.30, 0.16],
-            dark: [0.30, 0.15, 0.09],
-            bone: [0.82, 0.76, 0.60],
-            armor: [0.30, 0.32, 0.34],
-            eye: [1.0, 0.12, 0.06],
-            eye_emission: 3.0,
+            skin: [0.50, 0.26, 0.14],
+            dark: [0.26, 0.13, 0.07],
+            bone: [0.80, 0.72, 0.55],
+            armor: [0.15, 0.17, 0.21],
+            eye: [1.0, 0.35, 0.08],
+            eye_emission: 3.5,
             scale: 1.0,
             plan: default_creature_plan(),
         }
@@ -450,7 +449,7 @@ pub fn project_plan(
 
     let dim = 1.0 - 0.35 * fall;
     let flash = pain.clamp(0.0, 1.0) * (1.0 - fall);
-    let body_flash = flash * 0.55;
+    let body_flash = flash * 0.35;
     let mix = |c: [f32; 3], hot: [f32; 3]| {
         [
             c[0] * dim * (1.0 - body_flash) + hot[0] * body_flash,

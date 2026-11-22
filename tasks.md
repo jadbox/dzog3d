@@ -38,7 +38,7 @@ S5  point 5/8/12                             PASS (7.98% / 2.54%);
 M4  player shell and feature set              complete
 M5  failed-stack retirement                   complete; umbrella archived
 P4  Doom second family                        complete; data limits accepted
-    P4.0/P4.1/P4.4/P4.6/P4.6b/P4.6c/P4.6d/P4.6e/P4.6f/P4.6g/P4.6h/P4.6i/P4.6j/P4.6k/P4.6l/P4.6m/P4.6n/P4.6o PASS; P4.6p free-roam variant; P4.6q/P4.6r/P4.6s/P4.6u PASS; P4.9 PASS; P4.2 aperture PASS,
+    P4.0/P4.1/P4.4/P4.6/P4.6b/P4.6c/P4.6d/P4.6e/P4.6f/P4.6g/P4.6h/P4.6i/P4.6j/P4.6k/P4.6l/P4.6m/P4.6n/P4.6o PASS; P4.6p free-roam variant; P4.6q/P4.6r/P4.6s/P4.6u/P4.6v PASS; P4.9 PASS; P4.2 aperture PASS,
     containment/S3 data-limited; P4.3 mover PASS,
     agency data-limited; P4.5 dense ablation PASS,
     relation F1 data-limited; P4.7 visual F1 data-limited
@@ -457,6 +457,20 @@ Doom-like**, not a pixel/sprite clone.
   reaches the exit. Luma 54.86–145.85, mean 88.92; sections 29; full workspace
   **691 passed, 0 failed**. Caveat: the mission camera enters the sector but
   the blue wall does not read strongly in the shipped frames.
+- **P4.6v Creature contrast — done.** Default skin darkens to `[0.50,0.26,0.14]`,
+  armor to `[0.15,0.17,0.21]`, eyes become amber `[1.0,0.35,0.08]` at 3.5
+  emission, and the body pain flash drops from 55% to 35%. A chest ember was
+  tried and removed: it read as a white pill, not a core. The plan is back to
+  **29 sections**; body tests 8, silhouette IoU >0.90, workspace **691 passed,
+  0 failed**. Close-up: `out/336_rheoplay_doom_creature_contrast.mp4`
+  (320 frames, luma 52.49–128.08, mean 83.10); comparison
+  `out/testing/creature_contrast_compare2.png`. p95 was not separately timed
+  for the 320-frame excerpt; the 30-section mission measured 55.60 ms, so the
+  29-section body does not add cost.
+- **Blue-sector tuning — rejected.** Stronger blue end walls, floor wash and
+  1.5× sector lights produced no blue-dominant frame and raised mission luma
+  to 56.03–151.85, mean 92.42. Do not ship the contrast mission; `out/335`
+  remains the level-variety evidence.
 - **P4.8 Layered generator law — standing.** A procedural geometry generator
   is a **plan** (relations/topology data) plus a **layer table** (detail data)
   projected to sections or records. The renderer never learns a kind. Apply

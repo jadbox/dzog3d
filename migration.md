@@ -539,7 +539,8 @@ versions.
   section (`out/334`). Mission anchors and a held guard are data. A
   geodesic `NavField` now completes the alcove mission (28.56 m, HP3/3, Done,
   `out/335`); level variety is a mission through a second sector, though the
-  blue wall reads weakly.
+  blue wall reads weakly. Creature contrast: dark armor, amber eyes, 35% pain
+  (`out/336`); blue-sector tuning rejected.
   Held-out replay SSIM 0.2163 / edge 0.135 / RGB MAE 65.95; albedo fitting
   0.165/0.191. Doom visual/relation F1 is data-limited and accepted by the user (2026-11-22);
   the source camera looks away from the plane family and no texture/sprite/
