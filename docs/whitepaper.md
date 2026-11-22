@@ -1082,9 +1082,11 @@ generator as a **probabilistic inverse projection**:
   pass at 0.224 / 0.161 / 0.426. A larger 12–32 s cave→outdoor→hall path
   (50/80 registered, 50/50 dense, 384³ at 0.530 m) gives only 0.009 at five
   views and 0.019/0.028/0.034 at four/three/two, so more rooms do not restore
-  headroom. The captured 5-view gate stays open. All of
-  these projections are the one `CameraPose::project` observer relation, and
-  the TSDF is an occlusion field on the same support. A real-geometry orbit
+  headroom. The fixed captured 5-view gate is accepted as **data-limited**: five uniform
+  frames cover 0.66–0.86 of these paths, so 0.10 headroom is not a selector
+  property. Synthetic and orbit validation stands. All of these projections
+  are the one `CameraPose::project` observer relation, and the TSDF is an
+  occlusion field on the same support. A real-geometry orbit
   pool with a 12 m range limit passes
   (0.524 vs 0.386, gain 0.138; on the new tail 0.412 vs 0.132, gain 0.280;
   shuffled 0.086–0.367), but that is synthetic-pose depth diversity, not

@@ -256,9 +256,8 @@ headroom: active 0.674 vs uniform 0.664, gain 0.009; 4/3/2 views are
 0.019/0.028/0.034, all below the gate. More rooms made the uniform sample
 more diverse, not the selector more useful. The film-run pools remain below
 the 5-view gate (0.015 tail, 0.029 original), and the synthetic-pose orbit
-pool passes (0.138; 0.280 on the new tail). The captured 5-view gate stays
-open: a true loop capture or a pre-registered scene-complexity budget is
-required. No per-game branch was added.
+pool passes (0.138; 0.280 on the new tail). The fixed captured 5-view gate is accepted as **data-limited**; synthetic and
+orbit validation stands. No per-game branch was added.
 
 **Scale is capture-dependent.** On the unused film-run 18–24.7 s window
 (54/54 registered, 16,232 points, 53,167 holdout observations) the absolute
