@@ -38,7 +38,7 @@ S5  point 5/8/12                             PASS (7.98% / 2.54%);
 M4  player shell and feature set              complete
 M5  failed-stack retirement                   complete; umbrella archived
 P4  Doom second family                        complete; data limits accepted
-    P4.0/P4.1/P4.4/P4.6/P4.6b/P4.6c/P4.6d/P4.6e/P4.6f/P4.6g/P4.6h/P4.6i/P4.6j/P4.6k/P4.6l/P4.6m/P4.6n/P4.6o PASS; P4.6p free-roam variant; P4.6q/P4.6r/P4.6s/P4.6u/P4.6v/P4.6w/P4.6x/P4.6y PARTIAL; P4.9 PASS; P4.2 aperture PASS,
+    P4.0/P4.1/P4.4/P4.6/P4.6b/P4.6c/P4.6d/P4.6e/P4.6f/P4.6g/P4.6h/P4.6i/P4.6j/P4.6k/P4.6l/P4.6m/P4.6n/P4.6o PASS; P4.6p free-roam variant; P4.6q/P4.6r/P4.6s/P4.6u/P4.6v/P4.6w/P4.6x/P4.6y PARTIAL; P4.9/P4.10 PASS; P4.2 aperture PASS,
     containment/S3 data-limited; P4.3 mover PASS,
     agency data-limited; P4.5 dense ablation PASS,
     relation F1 data-limited; P4.7 visual F1 data-limited
@@ -497,6 +497,17 @@ Doom-like**, not a pixel/sprite clone.
   (`out/testing/blue_debug/frame_0000.png`) shows the cyan screen, blue floor
   and blue-lit walls, proving the second room visually. Treat level variety as
   **geometry + free-look proven**, scripted-camera coverage still open.
+- **P4.10 Wolf3D second style case — done.** A real Wolf3D case from the
+  existing 120/100/120-frame imports: 69-colour Wolf palette, blue brick
+  corridor, cyan door frames, pistol viewmodel, green mutant and HP 10, all
+  scene/style/palette data. No engine branch names Wolf. The case exposed and
+  fixed a real generality bug: `brick_color` hardcoded fired-clay brown and now
+  uses the material base/accent. `PanelJson.pattern` and
+  `style.player_health` are data. Mission: **15.51 m, HP 3/10, enemy 0/3,
+  MISSION DONE**, 520 frames, p95 29.27 ms, luma 39.56–112.10, mean 70.76
+  (`out/340_rheoplay_wolf3d_style.mp4`). Comparison
+  `out/testing/wolf_compare.png`. This is style adaptation, not a Wolf
+  reconstruction; no Wolf relation ground truth.
 - **P4.8 Layered generator law — standing.** A procedural geometry generator
   is a **plan** (relations/topology data) plus a **layer table** (detail data)
   projected to sections or records. The renderer never learns a kind. Apply

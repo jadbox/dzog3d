@@ -181,6 +181,7 @@ pub fn load_scene(path: &Path) -> Result<(serde_json::Value, Option<RoomScene>, 
 pub struct StyleData {
     pub weapons: Vec<WeaponSpec>,
     pub creature: CreatureSpec,
+    pub player_health: Option<i32>,
 }
 
 #[derive(serde::Deserialize, Default)]
@@ -189,6 +190,8 @@ struct StyleJson {
     weapons: Vec<WeaponSpec>,
     #[serde(default)]
     creature: Option<CreatureSpec>,
+    #[serde(default)]
+    player_health: Option<i32>,
 }
 
 pub fn load_style(path: &Path) -> Result<StyleData, String> {
@@ -197,6 +200,7 @@ pub fn load_style(path: &Path) -> Result<StyleData, String> {
         return Ok(StyleData {
             weapons: default_weapons(),
             creature: CreatureSpec::default(),
+            player_health: None,
         });
     };
     let json: StyleJson =
@@ -208,6 +212,7 @@ pub fn load_style(path: &Path) -> Result<StyleData, String> {
             json.weapons
         },
         creature: json.creature.unwrap_or_default(),
+        player_health: json.player_health,
     })
 }
 
@@ -422,6 +427,8 @@ struct PanelJson {
     #[serde(default)]
     accent: Option<[f32; 3]>,
     /// Analytic micro-form: 0 none, 5 sheet-metal ribs, 6 troweled concrete.
+    #[serde(default = "plain_pattern")]
+    pattern: u32,
     #[serde(default)]
     form: u32,
     #[serde(default)]
@@ -438,6 +445,10 @@ struct PanelJson {
 
 fn grey() -> [f32; 3] {
     [0.5; 3]
+}
+
+fn plain_pattern() -> u32 {
+    2
 }
 
 /// Parse the bundle `scene` section into the renderer's scene.
@@ -458,6 +469,7 @@ pub fn parse_scene(bytes: &[u8]) -> Result<RoomScene, String> {
         if let Some(accent) = panel.accent {
             authored.material.accent = accent;
         }
+        authored.material.pattern = panel.pattern;
         authored.material.form = rheo_dzog_render::material::MaterialForm {
             kind: panel.form,
             depth: panel.form_depth,
@@ -1778,6 +1790,7 @@ fn weapon_capsules_at(
 #[derive(Clone, Debug)]
 pub struct Combat {
     pub actor_health: i32,
+    pub actor_max: i32,
     pub enemy_health: i32,
     pub enemy_max: i32,
     pub enemy_position: [f32; 3],
@@ -1805,6 +1818,7 @@ impl Combat {
     pub fn new(scene: &RoomScene) -> Self {
         Self {
             actor_health: 3,
+            actor_max: 3,
             enemy_health: 3,
             enemy_max: 3,
             enemy_position: [
@@ -2198,6 +2212,10 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
             combat.enemy_position = enemy;
         }
         combat.enemy_hold = anchors.hold;
+        if let Some(health) = style.player_health {
+            combat.actor_max = health.max(1);
+            combat.actor_health = combat.actor_max;
+        }
         combat.select_weapon(options.weapon);
     }
     let mut mission = options.mission.then(MissionBot::new);
@@ -2389,9 +2407,10 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
             options.height,
             &scene,
         )?;
-        let (hp, enemy, enemy_max, bolts, weapon) = if let Some(combat) = combat.as_ref() {
+        let (hp, hp_max, enemy, enemy_max, bolts, weapon) = if let Some(combat) = combat.as_ref() {
             (
                 combat.actor_health,
+                combat.actor_max,
                 combat.enemy_health,
                 combat.enemy_max,
                 combat
@@ -2404,13 +2423,14 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
         } else if let Some((lf, _)) = learned_actor.as_ref() {
             (
                 lf.hp,
+                3,
                 lf.enemy.map_or(0, |(_, hp)| hp),
                 1,
                 0,
                 "LEARNED".to_string(),
             )
         } else {
-            (3, 3, 3, 0, "NONE".to_string())
+            (3, 3, 3, 3, 0, "NONE".to_string())
         };
         let mission_text = if let Some(mission) = mission.as_ref() {
             format!(
@@ -2425,7 +2445,7 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
         };
         let status = crate::overlay::HudStatus {
             hp,
-            hp_max: 3,
+            hp_max,
             enemy,
             enemy_max,
             bolts,
@@ -2733,13 +2753,14 @@ mod tests {
             "lights": [],
             "panels": [{
                 "min":[-6,0,-6], "max":[-5.95,3,6],
-                "albedo":[0.24,0.27,0.24], "form":5, "form_scale":0.18,
+                "albedo":[0.24,0.27,0.24], "pattern":3, "form":5, "form_scale":0.18,
                 "form_depth":0.35, "form_anisotropy":0.45,
                 "accent":[0.30,0.20,0.14], "metallic":0.30, "roughness":0.62
             }]
         }"#;
         let scene = parse_scene(json).unwrap();
         let material = scene.panels[0].material;
+        assert_eq!(material.pattern, 3);
         assert_eq!(material.form.kind, 5);
         assert!((material.form.scale - 0.18).abs() < 1.0e-6);
         assert!((material.form.anisotropy - 0.45).abs() < 1.0e-6);
@@ -2949,6 +2970,7 @@ mod weapon_tests {
         let creature = json.creature.unwrap();
         assert!((creature.scale - 0.8).abs() < 1.0e-6);
         assert_eq!(creature.skin, [0.25, 0.45, 0.30]);
+        assert_eq!(json.player_health, None);
     }
 
     #[test]

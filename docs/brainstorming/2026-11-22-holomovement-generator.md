@@ -68,3 +68,26 @@ The BodyPlan is the first working instance of the holomovement idea in the
 generator. Keep it. Do not add quantum machinery. The next generality win is to
 move wall bays and weapon viewmodels onto the same plan/layer/style law, and to
 keep the renderer section-only.
+
+## Fractal detail check
+
+Self-similarity is the generator's quality test. The same relation should
+read at body, part, and pixel scale without a new branch:
+
+- **body**: plan topology and joints;
+- **part**: armor plate, tooth, trim, bay;
+- **pixel**: material pattern and palette.
+
+A detail is lawful when changing its scale changes only its projected size,
+not its code path. A detail is a bug when it needs a named object or a new
+shader branch.
+
+The Wolf3D case exposed one such bug: `brick_color` hardcoded fired-clay
+brown, so a blue-brick wall could not exist. The fix was to pass the
+material's base and accent into the pattern. That is the fractal rule in
+practice: the pattern is a projection of the material, not a fixed object.
+
+The same audit applies to health, weapons and creatures: Wolf supplies
+`player_health: 5`, a pistol and green mutant colours through `style` data.
+No engine branch names Wolf. If a new game needs one, the generator is still
+Cartesian.

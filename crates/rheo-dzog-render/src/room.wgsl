@@ -1112,7 +1112,7 @@ fn brick_cell(p: vec3<f32>, n: vec3<f32>) -> vec2<f32> {
     return vec2<f32>(floor(c.x), floor(c.y));
 }
 
-fn brick_color(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+fn brick_color(base: vec3<f32>, accent: vec3<f32>, p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     var uv = vec2<f32>(p.x, p.y);
     if (abs(n.x) > 0.5) {
         uv = vec2<f32>(p.z, p.y);
@@ -1140,7 +1140,7 @@ fn brick_color(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
         vec3<f32>(1.16, 0.97, 0.84),
         warm,
     );
-    var brick = vec3<f32>(0.34, 0.17, 0.115) * shade * overfired * tint;
+    var brick = base * shade * overfired * tint;
     // Fired clay is not a flat tint: a fine mottle and a sparse dark speckle
     // ride the face, faded when the pixel footprint cannot resolve them.
     let foot = max(fwidth(uv.x), fwidth(uv.y));
@@ -1159,7 +1159,7 @@ fn brick_color(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     // fades out above 2.2 m. The joint keeps its own deeper, darker floor.
     let lower = 1.0 - smoothstep(0.2, 2.2, p.y);
     brick = brick * (1.0 - 0.16 * lower);
-    var mortar_tone = mix(brick * 0.66, brick * 0.30, deep);
+    var mortar_tone = mix(brick * 0.66, accent, deep);
     // Sand grain in the mortar: a fine, low-amplitude mottle in the recess.
     let grain = (value_noise2(uv * 80.0) - 0.5)
         * 0.10
@@ -1172,11 +1172,7 @@ fn brick_color(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     // area mean instead of aliasing the hash; the pattern fades with distance
     // and grazing angle, the material does not change.
     let footprint = max(fwidth(bu), fwidth(bv));
-    let mean = mix(
-        vec3<f32>(0.34, 0.17, 0.115) * 0.69,
-        vec3<f32>(0.12, 0.10, 0.085),
-        0.12,
-    );
+    let mean = mix(base * 0.69, accent, 0.12);
     return mix(color, mean, smoothstep(0.35, 1.0, footprint));
 }
 
@@ -2937,7 +2933,7 @@ fn synth_material_color(
     let accent = material.accent.rgb;
     let scale = material.accent.w;
     if (kind == 3u) {
-        return brick_color(p, n);
+        return brick_color(base, accent, p, n);
     }
     if (kind == 4u) {
         return checker_color(p, n);
@@ -3560,7 +3556,7 @@ fn surface_split_mode(hit: Hit, rd: vec3<f32>, cheap: bool) -> Shade {
         if (abs(normal.y) > 0.5) {
             albedo = checker_color(hit.p, normal);
         } else {
-            albedo = brick_color(hit.p, normal);
+            albedo = brick_color(hit.color, hit.color * 0.5, hit.p, normal);
         }
     } else if (hit.kind == 8u) {
         var albedo = terrain_color(hit.p, normal);
