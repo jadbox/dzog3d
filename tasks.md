@@ -570,6 +570,16 @@ checkpoints in `out/`.
    does not resolve even when the occlusion is removed; the limit is the
    support's observed geometry resolution, not the fold profile. The 0.164 m
    folds remain the resolved pitch.
+   **Calibration-limit decision (2026-11-21, proposed).** Review:
+   `docs/brainstorming/2026-11-21-calibration-limit-decision.md`. The rows are
+   measured as **red = fixed-rectangle composition** (within-mask 93.2 fitted
+   vs 78.3 target) and **ceiling = support resolution** (all levers plateau
+   78.5–79.6; 0.082 m folds no effect; finer pages 67.6). Recommendation:
+   **accept `CAL-WALK`** at 0.2367 / 19.8-111.0-53.6-78.7, re-scope red to the
+   region-aware cage mask, and move the engine gate to `CORPUS-1`. **User
+   acceptance required**; the main tree is unchanged meanwhile. If hf is
+   mandatory, authorize support-resolution work (renderer architecture, no
+   guarantee). Micro-form worktree `439f469` stays unmerged.
    **Ceiling fine-sheet A/B (rejected):** a 0.08 m corrugation slab gave
    ceiling hf **53.7** vs **54.2** and total **0.2386** vs **0.2388**; no
    gain, reverted.

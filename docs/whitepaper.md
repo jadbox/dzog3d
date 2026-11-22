@@ -517,7 +517,12 @@ reference carries the full sheet. **Relief is one support-wide gain.** `terrain_
 is that gain; it must be written even when no terrain layer exists, otherwise
 every `MaterialForm` is invisible. It is a material relation, not a terrain
 child. No shader layout changed.
-**Projective camera evidence (GEN-C1).** `rheo_algebra::pga::{Line2, Point2}`
+A calibration surface metric (hf on a photograph) is a
+**source-resolution diagnostic**, not an engine gate: the walkway's remaining
+red gap is fixed-rectangle composition and its ceiling gap is the observed
+support's resolution. Acceptance of such a limit is explicit; the engine gate
+is the corpus/generalization, not one photo. **Projective camera evidence
+(GEN-C1).** `rheo_algebra::pga::{Line2, Point2}`
 provides homogeneous joins and meets. A Hough transform yields long image
 lines; pair meets become vanishing points. The corridor z VP and an orthogonal
 finite family give `f² = -(vz-c)·(vx-c)`, then yaw/pitch from the z VP. A
