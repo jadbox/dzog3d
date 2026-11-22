@@ -1260,7 +1260,7 @@ generator as a **probabilistic inverse projection**:
   the same projector; the renderer sees sections, never a kind
   (`out/331_rheoplay_doom_plan.mp4`; armor/HUD
   `out/332_rheoplay_doom_armor.mp4`). A second family, `brute_creature`,
-  reuses the same 29-segment topology and projector with wider mass, heavier
+  reuses the same 36-segment topology and projector with wider mass, heavier
   armor and amber markers; p95 54.13 ms vs armor 57.54 ms, IoU >0.90, 23
   sections at 10 m (`out/333_rheoplay_doom_brute.mp4`). The family plan lives
   in the bundle `style` section (`style_brute.json` ->
@@ -1279,7 +1279,9 @@ generator as a **probabilistic inverse projection**:
   `out/335_rheoplay_doom_alcove.mp4`). Level variety is a mission through a
   second sector; the blue wall does not read strongly in the recorded view.
   Creature contrast is data: darker skin, dark steel armor, amber eyes, 35%
-  pain flash, 29 sections, clipped at `out/336_rheoplay_doom_creature_contrast.mp4`.
+  pain flash, 36 sections, clipped at `out/336_rheoplay_doom_creature_contrast.mp4`.
+  A Detail layer adds teeth and shoulder plates (`out/338_rheoplay_doom_detail.mp4`);
+  the recorded HUD is a 36 px one-line status strip.
   A stronger blue-sector tuning produced no blue-dominant frame and raised
   luma, so it is rejected. The recorded HUD is a compact bottom status bar
   (procedural face, HP, enemy, bolts, weapon, mission, distance), rasterized

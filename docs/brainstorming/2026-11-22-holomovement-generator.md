@@ -3,7 +3,7 @@
 ## Context
 
 The renderer already has one support, one clock and one provenance channel.
-Actors are a 29-segment `BodyPlan` in five layers; weapons and pickups are
+Actors are a 36-segment `BodyPlan` in six layers; weapons and pickups are
 data; surfaces use analytic `MaterialForm`; the palette is presentation. The
 remaining generator risk is Cartesian atomism: a new asset becomes a new Rust
 function, a new type name, or a hand-tuned part list.

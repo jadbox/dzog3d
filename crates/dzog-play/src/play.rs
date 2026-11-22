@@ -2442,7 +2442,7 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
             quantize_rgba(&mut rgba, options.width, options.height, palette);
         }
         let hud = crate::overlay::rasterize_status(&status);
-        let hud_y = options.height.saturating_sub(308);
+        let hud_y = options.height.saturating_sub(300);
         crate::overlay::composite(&mut rgba, options.width, options.height, &hud, 8, hud_y);
         if let Some(dir) = record_dir.as_ref() {
             let path = dir.join(format!("frame_{frame:04}.png"));

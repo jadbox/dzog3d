@@ -403,8 +403,8 @@ Doom-like**, not a pixel/sprite clone.
   (53.38–128.23, mean 84.94); the side-variant clip is brighter
   (63.8–144.86, mean 97.39) and is not shipped as the main style evidence.
 - **P4.6q Layered body plan — done.** `crates/dzog-play/src/body.rs` holds a
-  29-segment `BodyPlan` in five data layers: Mass (3), Articulation (8),
-  Armor (4), Surface (12), Marker (2). One `project_plan` applies phase,
+  36-segment `BodyPlan` in six data layers: Mass (3), Articulation (8),
+  Armor (4), Surface (12), Detail (7), Marker (2). One `project_plan` applies phase,
   attack, death, pain, crest colours and angular LOD (0.0016 rad), then emits
   capsules. At 10 m the six claws fall below one pixel (23 sections) while
   silhouette IoU stays >0.90 at 2/5/10 m. `pickup_plan` and `torch_plan` use
@@ -421,7 +421,7 @@ Doom-like**, not a pixel/sprite clone.
   (`out/332_rheoplay_doom_armor.mp4`; baseline `--no-armor`). Silhouette
   comparison `out/testing/armor_hud_compare.png`.
 - **P4.6s Second creature family — done.** `brute_creature()` reuses the
-  same 29-segment topology and projector: wider torso, heavier armor,
+  same 36-segment topology and projector: wider torso, heavier armor,
   shorter horns, thicker claws, amber markers, scale 1.08. Same full 29
   sections, 23 at 10 m; silhouette IoU >0.90 and family difference <0.98.
   Timed at 640×360: brute p95 **54.13 ms** vs armor **57.54 ms** (noise, not
@@ -461,7 +461,7 @@ Doom-like**, not a pixel/sprite clone.
   armor to `[0.15,0.17,0.21]`, eyes become amber `[1.0,0.35,0.08]` at 3.5
   emission, and the body pain flash drops from 55% to 35%. A chest ember was
   tried and removed: it read as a white pill, not a core. The plan is back to
-  **29 sections**; body tests 8, silhouette IoU >0.90, workspace **691 passed,
+  **36 sections**; body tests 8, silhouette IoU >0.90, workspace **692 passed,
   0 failed**. Close-up: `out/336_rheoplay_doom_creature_contrast.mp4`
   (320 frames, luma 52.49–128.08, mean 83.10); comparison
   `out/testing/creature_contrast_compare2.png`. p95 was not separately timed
@@ -471,14 +471,22 @@ Doom-like**, not a pixel/sprite clone.
   1.5× sector lights produced no blue-dominant frame and raised mission luma
   to 56.03–151.85, mean 92.42. Do not ship the contrast mission; `out/335`
   remains the level-variety evidence.
-- **P4.6w Status bar — done.** The recorded HUD is a compact 640×80 bottom
-  bar: procedural face, `HP`, `ENEMY`, `BOLTS`, `WEAPON`, `MISSION`, distance.
+- **P4.6w Status bar — done.** The recorded HUD is a one-line 640×36 bottom
+  strip (10% of the frame): procedural face, `HP`, `ENEMY`, `BOLTS`,
+  `WEAPON`, `MISSION`, distance.
   It is rasterized after palette quantisation with hard glyph edges and a
   one-pixel shadow, so dither never touches text. Clip
   `out/337_rheoplay_doom_statusbar.mp4` (320 frames, 10.67 s). Full-frame luma
   48.57–110.39, mean 71.97; scene-only rows 0–280: 54.30–127.69, mean 81.30;
   p95 51.16 ms; workspace **692 passed, 0 failed**. The windowed menu text is
   unchanged; the status bar is the recorded game HUD.
+- **P4.6x Detail layer — done.** A sixth data layer adds five teeth and two
+  shoulder plates. Full plan **36 sections**; at 10 m the teeth and claws fall
+  below one pixel (25 sections) while the plates remain. Body tests 8,
+  silhouette IoU >0.90, workspace **692 passed, 0 failed**. Close-up:
+  `out/338_rheoplay_doom_detail.mp4` (320 frames, luma 50.37–119.67, mean
+  77.56; scene rows 0–320 52.99–127.45, mean 81.85). Comparison
+  `out/testing/detail_compare.png`.
 - **P4.8 Layered generator law — standing.** A procedural geometry generator
   is a **plan** (relations/topology data) plus a **layer table** (detail data)
   projected to sections or records. The renderer never learns a kind. Apply

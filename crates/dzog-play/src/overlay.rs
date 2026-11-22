@@ -372,45 +372,55 @@ fn draw_text(
 /// bar occupies the bottom 72 rows so the same quad can sit at the bottom.
 pub fn rasterize_status(status: &HudStatus) -> Vec<u8> {
     let mut pixels = vec![0u8; (WIDTH * HEIGHT * 4) as usize];
-    let bar = 228;
+    // One 36 px strip: 10% of a 360 px frame, not a panel.
+    let bar = HEIGHT as i32 - 36;
     fill_rect(
         &mut pixels,
         0,
         bar,
         WIDTH as i32,
         HEIGHT as i32,
-        [10, 12, 16, 220],
+        [10, 12, 16, 200],
     );
     fill_rect(
         &mut pixels,
         0,
         bar,
         WIDTH as i32,
-        bar + 2,
+        bar + 1,
         [190, 150, 40, 255],
     );
-    // Face panel.
-    fill_rect(&mut pixels, 10, 236, 64, 296, [18, 20, 24, 255]);
-    fill_circle(&mut pixels, 37, 266, 22, [70, 74, 80, 255]);
+    // A 24 px procedural face.
+    fill_rect(
+        &mut pixels,
+        4,
+        bar + 4,
+        36,
+        HEIGHT as i32 - 4,
+        [18, 20, 24, 255],
+    );
+    let cx = 20;
+    let cy = bar + 18;
+    fill_circle(&mut pixels, cx, cy, 11, [70, 74, 80, 255]);
+    let eye = [255, 190, 70, 255];
     let ratio = if status.hp_max > 0 {
         (status.hp as f32 / status.hp_max as f32).clamp(0.0, 1.0)
     } else {
         0.0
     };
-    let eye = [255, 190, 70, 255];
     if ratio > 0.0 {
-        fill_rect(&mut pixels, 28, 258, 34, 264, eye);
-        fill_rect(&mut pixels, 40, 258, 46, 264, eye);
+        fill_rect(&mut pixels, 14, cy - 2, 17, cy + 1, eye);
+        fill_rect(&mut pixels, 23, cy - 2, 26, cy + 1, eye);
     } else {
-        fill_line(&mut pixels, 28, 258, 34, 264, eye);
-        fill_line(&mut pixels, 34, 258, 28, 264, eye);
-        fill_line(&mut pixels, 40, 258, 46, 264, eye);
-        fill_line(&mut pixels, 46, 258, 40, 264, eye);
+        fill_line(&mut pixels, 14, cy - 2, 17, cy + 1, eye);
+        fill_line(&mut pixels, 17, cy - 2, 14, cy + 1, eye);
+        fill_line(&mut pixels, 23, cy - 2, 26, cy + 1, eye);
+        fill_line(&mut pixels, 26, cy - 2, 23, cy + 1, eye);
     }
     if ratio > 0.5 {
-        fill_line(&mut pixels, 30, 278, 44, 278, [30, 30, 30, 255]);
+        fill_line(&mut pixels, 15, cy + 6, 25, cy + 6, [30, 30, 30, 255]);
     } else {
-        fill_line(&mut pixels, 30, 280, 44, 274, [30, 30, 30, 255]);
+        fill_line(&mut pixels, 15, cy + 8, 25, cy + 4, [30, 30, 30, 255]);
     }
     let Ok(data) = std::fs::read("/usr/share/fonts/TTF/DejaVuSans.ttf") else {
         return pixels;
@@ -418,66 +428,25 @@ pub fn rasterize_status(status: &HudStatus) -> Vec<u8> {
     let Ok(font) = FontRef::try_from_slice(&data) else {
         return pixels;
     };
-    let white = [235, 235, 225];
-    let amber = [255, 190, 70];
-    draw_text(&mut pixels, &font, "HP", 76.0, 246.0, 12.0, amber);
-    draw_text(
-        &mut pixels,
-        &font,
-        &format!("{}/{}", status.hp, status.hp_max),
-        74.0,
-        290.0,
-        30.0,
-        white,
-    );
-    draw_text(&mut pixels, &font, "ENEMY", 162.0, 246.0, 12.0, amber);
-    draw_text(
-        &mut pixels,
-        &font,
-        &format!("{}/{}", status.enemy, status.enemy_max),
-        162.0,
-        282.0,
-        20.0,
-        white,
-    );
-    draw_text(&mut pixels, &font, "BOLTS", 250.0, 246.0, 12.0, amber);
-    draw_text(
-        &mut pixels,
-        &font,
-        &format!("{}", status.bolts),
-        250.0,
-        282.0,
-        20.0,
-        white,
-    );
-    draw_text(&mut pixels, &font, "WEAPON", 330.0, 246.0, 12.0, amber);
-    draw_text(
-        &mut pixels,
-        &font,
-        &status.weapon,
-        330.0,
-        282.0,
-        16.0,
-        white,
-    );
-    draw_text(&mut pixels, &font, "MISSION", 452.0, 246.0, 12.0, amber);
-    draw_text(
-        &mut pixels,
-        &font,
-        &status.mission,
-        452.0,
-        282.0,
-        15.0,
-        white,
+    let line = format!(
+        "HP {}/{}   ENEMY {}/{}   BOLTS {}   {}   {}   {:.1}m",
+        status.hp,
+        status.hp_max,
+        status.enemy,
+        status.enemy_max,
+        status.bolts,
+        status.weapon,
+        status.mission,
+        status.distance
     );
     draw_text(
         &mut pixels,
         &font,
-        &format!("{:.1}m", status.distance),
-        552.0,
-        246.0,
-        12.0,
-        amber,
+        &line,
+        44.0,
+        HEIGHT as f32 - 12.0,
+        12.5,
+        [235, 235, 225],
     );
     pixels
 }
@@ -571,7 +540,7 @@ mod tests {
             .filter(|(index, pixel)| {
                 let x = *index as u32 % WIDTH;
                 let y = *index as u32 / WIDTH;
-                (20..55).contains(&x) && (245..285).contains(&y) && pixel[0] > 60
+                (10..34).contains(&x) && (270..296).contains(&y) && pixel[0] > 60
             })
             .count();
         assert!(face > 200, "{face}");

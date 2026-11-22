@@ -13,6 +13,7 @@ pub enum BodyLayer {
     Articulation,
     Armor,
     Surface,
+    Detail,
     Marker,
 }
 
@@ -259,6 +260,32 @@ pub fn default_creature_plan() -> BodyPlan {
         }
     }
 
+    // Detail: teeth and shoulder plates, visible only while they project
+    // above one pixel. Same plan, one more data layer.
+    for x in [-0.06f32, -0.03, 0.0, 0.03, 0.06] {
+        seg.push(PlanSegment::new(
+            BodyLayer::Detail,
+            BodyRole::Bone,
+            [x, 1.10, 0.20],
+            [x, 1.08, 0.22],
+            0.012,
+        ));
+    }
+    seg.push(PlanSegment::new(
+        BodyLayer::Detail,
+        BodyRole::Armor,
+        [-0.24, 1.10, 0.02],
+        [-0.40, 1.12, 0.04],
+        0.045,
+    ));
+    seg.push(PlanSegment::new(
+        BodyLayer::Detail,
+        BodyRole::Armor,
+        [0.24, 1.10, 0.02],
+        [0.40, 1.12, 0.04],
+        0.045,
+    ));
+
     // Markers: eyes, the only emissive layer.
     seg.push(PlanSegment::new(
         marker,
@@ -352,7 +379,7 @@ impl Default for CreatureSpec {
     }
 }
 
-/// A second family over the same 29-segment topology: wider mass, heavier
+/// A second family over the same 36-segment topology: wider mass, heavier
 /// armor, shorter horns, thicker claws and amber markers. Same projector,
 /// layers and renderer path.
 pub fn brute_creature() -> CreatureSpec {
@@ -385,7 +412,7 @@ pub fn brute_creature() -> CreatureSpec {
                 segment.a[0] *= 1.22;
                 segment.b[0] *= 1.22;
             }
-            BodyLayer::Surface => {
+            BodyLayer::Detail | BodyLayer::Surface => {
                 if segment.radius > 0.05 {
                     segment.radius *= 1.15;
                 } else if segment.b[1] > 1.35 {
@@ -468,7 +495,7 @@ pub fn project_plan(
     const PIXEL_ANGLE: f32 = 0.0016;
     let visible = |segment: &PlanSegment| match segment.layer {
         BodyLayer::Mass | BodyLayer::Articulation => true,
-        BodyLayer::Armor | BodyLayer::Surface | BodyLayer::Marker => {
+        BodyLayer::Armor | BodyLayer::Surface | BodyLayer::Detail | BodyLayer::Marker => {
             distance <= 0.0 || segment.radius / distance >= PIXEL_ANGLE
         }
     };
@@ -589,7 +616,7 @@ mod tests {
             &creature,
             0.0,
         );
-        assert_eq!(full.len(), 29, "the authored plan is 29 capsules");
+        assert_eq!(full.len(), 36, "the authored plan is 36 capsules");
         for distance in [2.0, 5.0, 10.0] {
             let lod = project_plan(
                 &creature.plan,
@@ -637,7 +664,7 @@ mod tests {
     fn a_second_family_uses_the_same_layers_and_lod_gate() {
         let brute = brute_creature();
         let full = project_plan(&brute.plan, [0.0; 3], 0.0, 0.0, 0.0, 0.0, 0.0, &brute, 0.0);
-        assert_eq!(full.len(), 29);
+        assert_eq!(full.len(), 36);
         let far = project_plan(&brute.plan, [0.0; 3], 0.0, 0.0, 0.0, 0.0, 0.0, &brute, 10.0);
         assert!(far.len() < full.len());
         for distance in [2.0, 5.0, 10.0] {
