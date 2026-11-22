@@ -74,24 +74,16 @@ pub fn run_case(case: &Case) -> Result<CaseResult, String> {
 /// stay real; the 3D supports are wrong. This is the cheapest negative control
 /// that a reprojection metric must reject.
 pub fn shuffle_observations(evidence: &Evidence) -> Evidence {
+    // Rotate the 3-D supports, not the observation order. A within-point
+    // rotation preserves almost every point/camera association and is a weak
+    // control; the support association is what must fail.
     let mut shuffled = evidence.clone();
-    let counts: Vec<usize> = shuffled
-        .points
-        .iter()
-        .map(|point| point.observations.len())
-        .collect();
-    let mut observations: Vec<_> = shuffled
-        .points
-        .iter_mut()
-        .flat_map(|point| std::mem::take(&mut point.observations))
-        .collect();
-    if observations.len() > 1 {
-        observations.rotate_left(1);
+    let mut points: Vec<_> = shuffled.points.iter().map(|point| point.xyz).collect();
+    if points.len() > 1 {
+        points.rotate_left(1);
     }
-    let mut cursor = 0;
-    for (point, count) in shuffled.points.iter_mut().zip(counts) {
-        point.observations = observations[cursor..cursor + count].to_vec();
-        cursor += count;
+    for (point, xyz) in shuffled.points.iter_mut().zip(points) {
+        point.xyz = xyz;
     }
     shuffled
 }

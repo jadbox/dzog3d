@@ -96,10 +96,12 @@ Source snapshot: `implicatemodel` `b2a8a652`. Proposal:
   Source recorded read-only at `b2a8a652`; no code moved.
 - **M1 — Bundle, metrics, CLI — done 2026-11-22.** Extract `rheo-bundle`,
   `rheo-metrics`, and the thin `rheo-cli`. Player migration moves to M4.
-- **M2 — Ingest + numerical BA (S1).** `rheo-evidence` typed record,
-  COLMAP reader + evidence conversion, and sparse SfM orchestration done
-  (full `sources/film-run.mp4` run: 64/64 registered, 19,845 points, sorted
-  fit/holdout). Dense MVS/TSDF, BA covariance and structural primitives next.
+- **M2 — Ingest + numerical BA (S1).** `rheo-evidence`, COLMAP evidence,
+  sparse SfM, true fit-only/registration and dense MVS done. Independent
+  holdout: 32 fit, 20/32 registered, 5,012 observations, median 1.199 px /
+  mean 1.933 / p90 4.574; shuffled supports mean 1,094.8. Conditional pose
+  covariance done. TSDF/evidence sampling, full BA covariance and structural
+  primitives remain.
 - **M3 — Geometry + relations (S1/S2).** Extract plane/primitive fitting into
   `rheo-geometry`; relation grammar into `rheo-relations`.
 - **M4 — Player + scene migration (S2/S3).** Expand `dzog-play` with the
@@ -183,12 +185,18 @@ record.
 - **Sparse BA first:** points + cameras, robust loss, Schur elimination,
   explicit gauge fix. Reproduce the film-run 64/64 registration and 0.8369
   m/unit gauge before adding complexity.
+- **Independent holdout — done:** fit 32 frames, register 32, 20 register;
+  holdout median 1.199 px / mean 1.933 / p90 4.574 on 5,012 observations.
+- **Pose covariance — conditional done:** 6×6 local Hessian at fixed points;
+  full BA Schur covariance remains.
 - **Covariance:** reduced camera Hessian → 6×6 pose covariance (rotation and
   translation blocks separately); propagate to points/planes/posts; report
   empirical coverage, not just residuals.
 - **Dense MVS/TSDF:** COLMAP PatchMatch/CUDA dense depth with confidence; a
   probabilistic surface (TSDF/GP/Laplace SDF) and normals, not sparse points
   alone.
+  - dense MVS — done: 32/32 maps, 960×540, GPU 0, 3.2 min, 340 MB.
+  - TSDF/evidence sampling — next.
 - **Structural BA:** add line/plane/cylinder factors in metres/radians; robust
   losses; compare against points-only BA.
 - **Primitives:** sequential RANSAC / J-Linkage / MDL for planes, lines and
@@ -349,6 +357,11 @@ infrastructure; it does not replace the inference.
 - **S0a** — `rheo-bench` P0 harness and shuffled-association control (2 tests);
   film-run holdout mean 0.605 px vs shuffled 35.632 px. Full S0 scenes and
   annotations remain.
+- **M2c (partial)** — fit-only 32/32; holdout registration 20/32; independent
+  holdout median 1.199 px, mean 1.933, p90 4.574; `rheo-bench` shuffled-support
+  control mean 1,094.8; dense MVS 32/32 depth maps at 960×540 on GPU;
+  conditional 6×6 pose covariance. TSDF, full BA covariance and primitives
+  remain.
 - **M2b (partial)** — `rheo-ingest` COLMAP reader + evidence conversion
   (6 tests; 64 cameras, 19,854 points, 111,415 observations; chronological
   fit/holdout), sparse SfM orchestration, `rheo ingest {evidence,sfm}`,

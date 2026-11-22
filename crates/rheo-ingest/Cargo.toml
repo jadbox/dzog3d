@@ -10,3 +10,4 @@ description = "COLMAP SfM/MVS ingest into typed ECRS evidence"
 [dependencies]
 rheo-evidence = { path = "../rheo-evidence" }
 image.workspace = true
+serde_json.workspace = true

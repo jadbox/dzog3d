@@ -5,6 +5,7 @@
 //! No OWDP, no frame dump, no game record.
 
 pub mod colmap;
+pub mod dense;
 pub mod sfm;
 
 use std::collections::BTreeMap;
@@ -122,9 +123,156 @@ pub fn evidence_from_model(
     Ok(evidence)
 }
 
+/// Convert a registered hold-out model using the fit model's camera set.
+///
+/// The fit model supplies the observed points and the names that are `Fit`;
+/// images newly registered in `model_dir` are `Holdout`. This is the honest
+/// split for a fit-only reconstruction plus image registration.
+pub fn evidence_from_registration(
+    fit_model_dir: &Path,
+    model_dir: &Path,
+    gauge: Gauge,
+    source: impl Into<String>,
+) -> Result<Evidence, String> {
+    let fit_model = ColmapModel::read(fit_model_dir)?;
+    let fit_names: std::collections::BTreeSet<&str> = fit_model
+        .images
+        .iter()
+        .map(|image| image.name.as_str())
+        .collect();
+    let model = ColmapModel::read(model_dir)?;
+    let points = colmap::read_points_detailed(model_dir)?;
+    let mut images = model.images.clone();
+    images.sort_by(|a, b| a.name.cmp(&b.name));
+    let camera = model.single_camera()?;
+    let (fx, fy, cx, cy) = camera.intrinsics();
+    let mut evidence = Evidence::new(
+        source,
+        format!(
+            "{} fit cameras; {} registered holdout cameras",
+            fit_names.len(),
+            images.len().saturating_sub(fit_names.len())
+        ),
+        gauge,
+    );
+    evidence.intrinsics = Some(CameraIntrinsics {
+        width: camera.width as u32,
+        height: camera.height as u32,
+        fx: fx as f32,
+        fy: fy as f32,
+        cx: cx as f32,
+        cy: cy as f32,
+    });
+    for image in &images {
+        let rotation = colmap::quaternion_rotation(image.qvec);
+        let translation = image.tvec;
+        let center = [
+            -(rotation[0][0] * translation[0]
+                + rotation[1][0] * translation[1]
+                + rotation[2][0] * translation[2]) as f32,
+            -(rotation[0][1] * translation[0]
+                + rotation[1][1] * translation[1]
+                + rotation[2][1] * translation[2]) as f32,
+            -(rotation[0][2] * translation[0]
+                + rotation[1][2] * translation[1]
+                + rotation[2][2] * translation[2]) as f32,
+        ];
+        let mut q = image.qvec;
+        let norm = (q.iter().map(|value| value * value).sum::<f64>()).sqrt();
+        if norm > 0.0 {
+            for value in &mut q {
+                *value /= norm;
+            }
+        }
+        evidence.cameras.push(CameraPose {
+            name: image.name.clone(),
+            split: if fit_names.contains(image.name.as_str()) {
+                Split::Fit
+            } else {
+                Split::Holdout
+            },
+            center,
+            quaternion: [q[0] as f32, q[1] as f32, q[2] as f32, q[3] as f32],
+            covariance: None,
+            provenance: Provenance::Observed,
+        });
+    }
+    let mut observations: BTreeMap<i64, Vec<EvidenceObservation>> = BTreeMap::new();
+    for image in &images {
+        for observation in &image.observations {
+            observations
+                .entry(observation.point)
+                .or_default()
+                .push(EvidenceObservation {
+                    camera: image.name.clone(),
+                    uv: [observation.x as f32, observation.y as f32],
+                });
+        }
+    }
+    for point in points {
+        evidence.points.push(EvidencePoint {
+            xyz: [
+                point.xyz[0] as f32,
+                point.xyz[1] as f32,
+                point.xyz[2] as f32,
+            ],
+            rgb: point.rgb,
+            covariance: None,
+            observations: observations.remove(&point.id).unwrap_or_default(),
+            reprojection_error: Some(point.error as f32),
+            provenance: Provenance::Observed,
+        });
+    }
+    evidence.validate()?;
+    Ok(evidence)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fit_model_registers_a_true_holdout_when_present() {
+        let fit = Path::new("/mnt/storage/opencode/migration_fit/sparse/0");
+        let registered = Path::new("/mnt/storage/opencode/migration_fit/holdout_sparse");
+        if !fit.exists() || !registered.exists() {
+            return;
+        }
+        let evidence = evidence_from_registration(
+            fit,
+            registered,
+            Gauge {
+                scale_m_per_unit: 0.8369,
+                camera_height_m: 1.6,
+            },
+            "sources/film-run.mp4",
+        )
+        .unwrap();
+        assert_eq!(
+            evidence
+                .cameras
+                .iter()
+                .filter(|c| c.split == Split::Fit)
+                .count(),
+            32
+        );
+        assert_eq!(
+            evidence
+                .cameras
+                .iter()
+                .filter(|c| c.split == Split::Holdout)
+                .count(),
+            20
+        );
+        let holdout_observations: usize = evidence
+            .points
+            .iter()
+            .flat_map(|point| &point.observations)
+            .filter(|observation| observation.camera.as_str() > "00031.png")
+            .count();
+        assert_eq!(holdout_observations, 5_012);
+        evidence.validate().unwrap();
+    }
 
     #[test]
     fn film_run_sparse_model_becomes_evidence_when_present() {

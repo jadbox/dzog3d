@@ -44,6 +44,7 @@ fn run(args: &[String]) -> Result<(), String> {
 fn evaluate(args: &[String]) -> Result<(), String> {
     match args {
         [verb, rest @ ..] if verb == "reprojection" => evaluate_reprojection(rest),
+        [verb, rest @ ..] if verb == "covariance" => evaluate_covariance(rest),
         _ => {
             Err("usage: rheo evaluate reprojection --evidence <json> [--split fit|holdout]".into())
         }
@@ -87,12 +88,106 @@ fn evaluate_reprojection(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn evaluate_covariance(args: &[String]) -> Result<(), String> {
+    let mut path = None;
+    let mut camera = None;
+    let mut split = None;
+    let mut index = 0;
+    while index < args.len() {
+        let value = args.get(index + 1).cloned();
+        match (args[index].as_str(), value) {
+            ("--evidence", Some(value)) => path = Some(PathBuf::from(value)),
+            ("--camera", Some(value)) => camera = Some(value),
+            ("--split", Some(value)) => split = Some(value),
+            (key, _) => return Err(format!("unknown covariance option {key}")),
+        }
+        index += 2;
+    }
+    let path = path.ok_or("evaluate covariance needs --evidence")?;
+    let text =
+        std::fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let evidence = rheo_evidence::Evidence::from_json(&text)?;
+    let names: Vec<String> = match camera {
+        Some(name) => vec![name],
+        None => {
+            let split = match split.as_deref() {
+                Some("fit") => rheo_evidence::Split::Fit,
+                Some("holdout") | None => rheo_evidence::Split::Holdout,
+                Some(other) => return Err(format!("unknown split {other}")),
+            };
+            evidence
+                .cameras
+                .iter()
+                .filter(|camera| camera.split == split)
+                .map(|camera| camera.name.clone())
+                .collect()
+        }
+    };
+    if names.is_empty() {
+        return Err("evaluate covariance: no cameras".into());
+    }
+    for name in names {
+        match rheo_geometry::pose_covariance(&evidence, &name) {
+            Ok(covariance) => {
+                let rot = covariance.rotation.iter().step_by(4).sum::<f32>();
+                let trans = covariance.translation.iter().step_by(4).sum::<f32>();
+                println!("{name}: rotation trace {rot:.6} rad^2, translation trace {trans:.6} m^2");
+            }
+            Err(error) => println!("{name}: {error}"),
+        }
+    }
+    Ok(())
+}
+
 fn ingest(args: &[String]) -> Result<(), String> {
     match args {
         [verb, rest @ ..] if verb == "evidence" => ingest_evidence(rest),
         [verb, rest @ ..] if verb == "sfm" => ingest_sfm(rest),
+        [verb, rest @ ..] if verb == "dense" => ingest_dense(rest),
         _ => Err("usage: rheo ingest evidence --model <dir> --out <json> --scale <m/unit> --camera-height <m> --source <label>".into()),
     }
+}
+
+fn ingest_dense(args: &[String]) -> Result<(), String> {
+    let mut options = rheo_ingest::dense::DenseOptions::default();
+    let mut out = None;
+    let mut index = 0;
+    while index < args.len() {
+        let value = args.get(index + 1).cloned();
+        match (args[index].as_str(), value) {
+            ("--images", Some(value)) => options.images = PathBuf::from(value),
+            ("--model", Some(value)) => options.model = PathBuf::from(value),
+            ("--dense", Some(value)) => options.dense = PathBuf::from(value),
+            ("--out", Some(value)) => out = Some(PathBuf::from(value)),
+            ("--iterations", Some(value)) => {
+                options.iterations = value
+                    .parse()
+                    .map_err(|_| "--iterations must be an integer")?
+            }
+            ("--gpu", Some(value)) => {
+                options.gpu = value.parse().map_err(|_| "--gpu must be an integer")?
+            }
+            (key, _) => return Err(format!("unknown ingest dense option {key}")),
+        }
+        index += 2;
+    }
+    let out = out.ok_or("ingest dense needs --out")?;
+    let stats = rheo_ingest::dense::run(&options)?;
+    std::fs::write(
+        &out,
+        serde_json::to_vec_pretty(&stats.as_json()).map_err(|error| error.to_string())?,
+    )
+    .map_err(|error| format!("{}: {error}", out.display()))?;
+    println!(
+        "dense: {} images, {} depth maps, {}x{}, gpu {} -> {}",
+        stats.images,
+        stats.depth_maps,
+        stats.width,
+        stats.height,
+        stats.gpu,
+        out.display()
+    );
+    Ok(())
 }
 
 fn ingest_sfm(args: &[String]) -> Result<(), String> {
@@ -171,6 +266,7 @@ fn ingest_sfm(args: &[String]) -> Result<(), String> {
 
 fn ingest_evidence(args: &[String]) -> Result<(), String> {
     let mut model = None;
+    let mut fit_model = None;
     let mut out = None;
     let mut scale = 1.0f32;
     let mut camera_height = 1.6f32;
@@ -180,6 +276,7 @@ fn ingest_evidence(args: &[String]) -> Result<(), String> {
         let value = args.get(index + 1).cloned();
         match (args[index].as_str(), value) {
             ("--model", Some(value)) => model = Some(PathBuf::from(value)),
+            ("--fit-model", Some(value)) => fit_model = Some(PathBuf::from(value)),
             ("--out", Some(value)) => out = Some(PathBuf::from(value)),
             ("--scale", Some(value)) => {
                 scale = value.parse().map_err(|_| "--scale must be a number")?
@@ -196,14 +293,16 @@ fn ingest_evidence(args: &[String]) -> Result<(), String> {
     }
     let model = model.ok_or("ingest evidence needs --model")?;
     let out = out.ok_or("ingest evidence needs --out")?;
-    let evidence = rheo_ingest::evidence_from_model(
-        &model,
-        rheo_evidence::Gauge {
-            scale_m_per_unit: scale,
-            camera_height_m: camera_height,
-        },
-        source,
-    )?;
+    let gauge = rheo_evidence::Gauge {
+        scale_m_per_unit: scale,
+        camera_height_m: camera_height,
+    };
+    let evidence = match fit_model {
+        Some(fit_model) => {
+            rheo_ingest::evidence_from_registration(&fit_model, &model, gauge, source)?
+        }
+        None => rheo_ingest::evidence_from_model(&model, gauge, source)?,
+    };
     std::fs::write(&out, evidence.to_json()?)
         .map_err(|error| format!("{}: {error}", out.display()))?;
     println!(
@@ -376,6 +475,6 @@ fn read(path: &str) -> Result<Vec<u8>, String> {
 
 fn usage() {
     eprintln!(
-        "usage:\n  rheo bundle manifest <file.rheob>\n  rheo bundle inspect <file.rheob>\n  rheo bundle unpack <file.rheob> <dir>\n  rheo bundle pack --manifest <json> --out <file.rheob> [--seed] \\\n       --section <name>=<role>=<path> [--section ...]\n  rheo ingest evidence --model <colmap-model> --out <evidence.json> \\\n       [--scale 0.8369] [--camera-height 1.6] [--source <label>]\n  rheo ingest sfm --video <mp4> --work <dir> --out <evidence.json> \\\n       [--images <dir>] [--start 2] [--duration 16] [--fps 4] [--width 960]\n       [--scale 0.8369] [--camera-height 1.6] [--source <label>]"
+        "usage:\n  rheo bundle manifest <file.rheob>\n  rheo bundle inspect <file.rheob>\n  rheo bundle unpack <file.rheob> <dir>\n  rheo bundle pack --manifest <json> --out <file.rheob> [--seed] \\\n       --section <name>=<role>=<path> [--section ...]\n  rheo ingest evidence --model <colmap-model> --out <evidence.json> \\\n       [--fit-model <fit-model>] [--scale 0.8369] [--camera-height 1.6] \\\n       [--source <label>]\n  rheo ingest sfm --video <mp4> --work <dir> --out <evidence.json> \\\n       [--images <dir>] [--start 2] [--duration 16] [--fps 4] [--width 960]\n       [--scale 0.8369] [--camera-height 1.6] [--source <label>]"
     );
 }

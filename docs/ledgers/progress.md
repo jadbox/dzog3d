@@ -24,6 +24,8 @@ Rules:
 | 2026-11-22 | Is the workspace green before migration? | C0 checkpoint | `cargo fmt --check`; 21 generator tests | previous commit | `cargo fmt --check`; `cargo test -p rheo-generator --lib` | n/a | fmt clean; 21/21 pass | promote | `a1e5f58`, tag `pre-migration-2026-11-22` | M0 |
 | 2026-11-22 | Can the legacy container be extracted safely? | M0 audit | legacy bundle reads; manifest/section hashes; licenses permissive | replay container | Python header/manifest parser on two `.rheob` fixtures | n/a | header/manifest/section hashes valid; zstd recompression differs | gate corrected to decoded sections + manifest | `migration.md` §M0; `/mnt/storage/opencode/migration_fixtures` | M1 |
 | 2026-11-22 | Does the new bundle seed build a scene without a replay record? | bundle redesign | scene builds from seed alone; no frames/textures | legacy replay bundle | pending M1 | pending | pending | pending | `migration.md` §5 | M1 |
+| 2026-11-22 | Does a fit-only model predict independent holdout? | fit 32 → register 32 | independent holdout median/mean/p90; shuffled-support control | all-frame COLMAP | `rheo ingest evidence --fit-model`; `rheo evaluate reprojection`; `rheo-bench` | film-run | 20/32 registered; 5,012 obs; median 1.199, mean 1.933, p90 4.574; shuffled mean 1,094.8 | partial: passes error/control, registration 62.5%; TSDF/full BA pending | `/tmp/opencode/migration_fit/evidence_fit_holdout2.json` | TSDF/full BA |
+| 2026-11-22 | Does dense MVS run on the fit model? | `rheo ingest dense` | 32 images, 32 depth maps, 960×540, GPU | sparse-only fit model | `colmap image_undistorter` + `patch_match_stereo` | 32 fit frames | 3.2 min, 340 MB | pass for MVS; TSDF/evidence sampling pending | `/mnt/storage/opencode/migration_fit/dense.json` | TSDF |
 | 2026-11-22 | Does the reprojection metric reject shuffled associations? | `rheo-bench` P0 control | true mean <= 0.1 * shuffled mean; p90 true <= shuffled | all-frame COLMAP | `rheo-bench run --cases film_bench.json` | film-run | true mean 0.605, shuffled 35.632; p90 1.335 vs 79.847; median 0.432 vs 0.537 (weak) | pass with mean/p90; median rejected as control | `/tmp/opencode/film_bench_report.json` | S0 synthetic cases |
 | 2026-11-22 | Does COLMAP evidence support projection? | `rheo-evidence` + observations + reprojection | median reprojection consistency | all-frame COLMAP | `rheo ingest evidence`; `rheo evaluate reprojection` | film-run | fit 0.500 px / holdout 0.432 px, p90 1.335 | partial: consistency, not independent holdout | `/tmp/opencode/film_eval.json` | BA/refit S1 |
 
@@ -31,7 +33,7 @@ Rules:
 
 | gate | latest | control | verdict |
 | --- | --- | --- | --- |
-| P0 evidence fidelity | partial: film-run holdout mean 0.605 px, median 0.432, p90 1.335 | shuffled observations mean 35.632, p90 79.847 | pass on control; 20 synthetic scenes/calibration pending |
+| P0 evidence fidelity | partial: all-frame holdout mean 0.605 px; independent fit-only holdout mean 1.933, median 1.199, p90 4.574 | shuffled supports mean 1,094.8; all-frame shuffle 35.632 | pass on controls; 20 synthetic scenes/calibration pending |
 | P1 relational visual coherence | pending S1–S3 | replay / textured plane | pending |
 | P2 playable coherence | pending S4 | rail / static demo | pending |
 | P3 dynamics/agency | pending S4 | animated prop | pending |

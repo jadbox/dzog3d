@@ -16,4 +16,5 @@ rheo-bundle = { path = "../rheo-bundle" }
 rheo-evidence = { path = "../rheo-evidence" }
 rheo-ingest = { path = "../rheo-ingest" }
 rheo-metrics = { path = "../rheo-metrics" }
+rheo-geometry = { path = "../rheo-geometry" }
 serde_json.workspace = true

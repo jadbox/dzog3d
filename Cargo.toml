@@ -12,6 +12,7 @@ members = [
     "crates/rheo-evidence",
     "crates/rheo-ingest",
     "crates/rheo-bench",
+    "crates/rheo-geometry",
 ]
 
 [workspace.package]

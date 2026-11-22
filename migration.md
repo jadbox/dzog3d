@@ -453,7 +453,11 @@ versions.
   appearance, motion, provenance) — done.
 - COLMAP reader + evidence conversion — done (sorted fit/holdout).
 - Sparse SfM orchestration — done (full film-run: 64/64, 19,845 points).
-- Dense MVS/TSDF, BA covariance and structural primitives — next.
+- Fit-only reconstruction + holdout registration — done (32 fit, 20/32
+  registered, independent holdout 1.199 px median).
+- Dense MVS — done (32/32 maps, 960×540, GPU).
+- Conditional pose covariance — done; TSDF/evidence sampling and full BA
+  Schur covariance — next.
 - Add BA Hessian/covariance and **evidence** output (poses, primitives,
   appearance, motion hypotheses).
 - **Gate:** `sources/film-run.mp4` 2–10 s reproduces the SfM registration;
