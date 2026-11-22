@@ -1256,6 +1256,84 @@ impl Projectile {
     }
 }
 
+/// Procedural monster body: torso, head, horns, eyes, arms and legs on the
+/// one support. Silhouette and colour are a creature family, not a sprite.
+pub fn enemy_body(position: [f32; 3], yaw: f32, phase: f32, attack: f32) -> Vec<Capsule> {
+    let forward = [yaw.sin(), 0.0, yaw.cos()];
+    let right = [forward[2], 0.0, -forward[0]];
+    let at = |sx: f32, sy: f32, sz: f32| {
+        [
+            position[0] + right[0] * sx + forward[0] * sz,
+            position[1] + sy,
+            position[2] + right[2] * sx + forward[2] * sz,
+        ]
+    };
+    let skin = [0.58, 0.30, 0.16];
+    let dark = [0.30, 0.15, 0.09];
+    let bone = [0.82, 0.76, 0.60];
+    let swing = phase.sin() * 0.12;
+    let arm_lift = attack * 0.20;
+    let mut body = vec![
+        Capsule::new(at(0.0, 0.55, 0.0), at(0.0, 1.05, 0.0), 0.28, skin, 0.0),
+        Capsule::new(at(0.0, 1.20, 0.0), at(0.0, 1.36, 0.0), 0.18, skin, 0.0),
+        // horns
+        Capsule::new(
+            at(-0.10, 1.32, 0.0),
+            at(-0.20, 1.47, 0.02),
+            0.035,
+            bone,
+            0.0,
+        ),
+        Capsule::new(at(0.10, 1.32, 0.0), at(0.20, 1.47, 0.02), 0.035, bone, 0.0),
+        // legs
+        Capsule::new(
+            at(-0.15, 0.55, 0.0),
+            at(-0.15 + swing, 0.12, 0.08),
+            0.07,
+            dark,
+            0.0,
+        ),
+        Capsule::new(
+            at(0.15, 0.55, 0.0),
+            at(0.15 - swing, 0.12, 0.08),
+            0.07,
+            dark,
+            0.0,
+        ),
+        // arms
+        Capsule::new(
+            at(-0.28, 1.0, 0.0),
+            at(-0.38, 0.75 + arm_lift, 0.12 + swing),
+            0.06,
+            skin,
+            0.0,
+        ),
+        Capsule::new(
+            at(0.28, 1.0, 0.0),
+            at(0.38, 0.75 + arm_lift, 0.12 - swing),
+            0.06,
+            skin,
+            0.0,
+        ),
+    ];
+    // eyes: two small emissive points on the front of the head
+    body.push(Capsule::new(
+        at(-0.07, 1.29, 0.16),
+        at(-0.07, 1.31, 0.18),
+        0.03,
+        [1.0, 0.12, 0.06],
+        3.0,
+    ));
+    body.push(Capsule::new(
+        at(0.07, 1.29, 0.16),
+        at(0.07, 1.31, 0.18),
+        0.03,
+        [1.0, 0.12, 0.06],
+        3.0,
+    ));
+    body
+}
+
 /// Weapon relation: a short hand-to-tip capsule that extends during an attack,
 /// plus a muzzle flash at full extension. Driven by the combat phase, not a
 /// per-object timer.
@@ -1283,13 +1361,28 @@ fn weapon_capsules_at(
         actor.position[1] + height,
         actor.position[2] + right[2] * side_offset + forward[2] * forward_offset,
     ];
-    let reach = 0.35 + 0.35 * phase;
-    let tip = [
-        hand[0] + forward[0] * reach,
-        hand[1] + 0.05 * phase,
-        hand[2] + forward[2] * reach,
+    let receiver_end = [
+        hand[0] + forward[0] * 0.22,
+        hand[1],
+        hand[2] + forward[2] * 0.22,
     ];
-    let mut capsules = vec![Capsule::new(hand, tip, 0.05, [0.25, 0.25, 0.28], 0.0)];
+    let reach = 0.18 + 0.35 * phase;
+    let tip = [
+        receiver_end[0] + forward[0] * reach,
+        receiver_end[1] + 0.05 * phase,
+        receiver_end[2] + forward[2] * reach,
+    ];
+    let mut capsules = vec![
+        Capsule::new(receiver_end, tip, 0.035, [0.18, 0.19, 0.21], 0.0),
+        Capsule::new(hand, receiver_end, 0.075, [0.22, 0.20, 0.18], 0.0),
+        Capsule::new(
+            [hand[0], hand[1] + 0.09, hand[2]],
+            [receiver_end[0], receiver_end[1] + 0.09, receiver_end[2]],
+            0.022,
+            [0.10, 0.85, 0.40],
+            0.6,
+        ),
+    ];
     if phase > 0.0 {
         capsules.push(Capsule::new(
             tip,
@@ -1314,6 +1407,9 @@ pub struct Combat {
     pub enemy_health: i32,
     pub enemy_max: i32,
     pub enemy_position: [f32; 3],
+    pub enemy_yaw: f32,
+    pub enemy_distance: f32,
+    pub enemy_animation: f32,
     pub attack_cooldown: u32,
     pub damage_cooldown: u32,
     pub enemy_fire_cooldown: u32,
@@ -1333,6 +1429,9 @@ impl Combat {
                 scene.room_min[1],
                 0.5 * (scene.room_min[2] + scene.room_max[2]) - 2.5,
             ],
+            enemy_yaw: 0.0,
+            enemy_distance: 0.0,
+            enemy_animation: 0.0,
             attack_cooldown: 0,
             damage_cooldown: 0,
             enemy_fire_cooldown: 0,
@@ -1348,24 +1447,18 @@ impl Combat {
         combat
     }
 
-    pub fn enemy_capsule(&self) -> Option<Capsule> {
-        (self.enemy_health > 0).then(|| {
-            Capsule::new(
-                [
-                    self.enemy_position[0],
-                    self.enemy_position[1] + 0.5,
-                    self.enemy_position[2],
-                ],
-                [
-                    self.enemy_position[0],
-                    self.enemy_position[1] + 1.3,
-                    self.enemy_position[2],
-                ],
-                0.22,
-                [0.95, 0.15, 0.15],
-                0.5,
-            )
-        })
+    pub fn enemy_capsules(&self) -> Vec<Capsule> {
+        if self.enemy_health <= 0 {
+            return Vec::new();
+        }
+        let phase =
+            (self.enemy_distance / 1.4 * std::f32::consts::TAU).rem_euclid(std::f32::consts::TAU);
+        enemy_body(
+            self.enemy_position,
+            self.enemy_yaw,
+            phase,
+            self.enemy_animation,
+        )
     }
 
     pub fn distance(&self, actor: &SessionActor) -> f32 {
@@ -1438,6 +1531,9 @@ impl Combat {
         let dx = actor.position[0] - self.enemy_position[0];
         let dz = actor.position[2] - self.enemy_position[2];
         let distance = (dx * dx + dz * dz).sqrt();
+        if distance > 1.0e-6 {
+            self.enemy_yaw = dx.atan2(dz);
+        }
         if distance < 8.0 && self.enemy_fire_cooldown == 0 && distance > 1.0e-6 {
             let velocity = [dx / distance * 5.0, 0.0, dz / distance * 5.0];
             self.projectiles.push(Projectile::hostile(
@@ -1449,6 +1545,7 @@ impl Combat {
                 velocity,
             ));
             self.enemy_fire_cooldown = 90;
+            self.enemy_animation = 1.0;
         }
         if distance <= 1.0 || distance < 1.0e-6 {
             return;
@@ -1459,6 +1556,10 @@ impl Combat {
         swept_move(&mut position, delta, scene.room_min, scene.room_max, 0.25);
         resolve_panels(&mut position, 0.25, scene.room_min[1], &scene.panels);
         position[1] = scene.room_min[1];
+        let moved = ((position[0] - self.enemy_position[0]).powi(2)
+            + (position[2] - self.enemy_position[2]).powi(2))
+        .sqrt();
+        self.enemy_distance += moved;
         self.enemy_position = position;
     }
 
@@ -1499,6 +1600,7 @@ impl Combat {
         });
         self.enemy_step(actor, scene, dt);
         self.animation = (self.animation - dt / 0.18).max(0.0);
+        self.enemy_animation = (self.enemy_animation - dt / 0.24).max(0.0);
         if self.attack_cooldown > 0 {
             self.attack_cooldown -= 1;
         }
@@ -1773,9 +1875,7 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
                 );
             }
             if let Some(combat) = combat.as_ref() {
-                if let Some(enemy) = combat.enemy_capsule() {
-                    dynamic.push(enemy);
-                }
+                dynamic.extend(combat.enemy_capsules());
                 dynamic.extend(combat.projectile_capsules());
                 if options.first_person {
                     dynamic.extend(combat.viewmodel_capsules(actor));
@@ -2249,8 +2349,8 @@ mod weapon_tests {
         };
         let rest = weapon_capsules_for(&actor, 0.0);
         let strike = weapon_capsules_for(&actor, 1.0);
-        assert_eq!(rest.len(), 1);
-        assert_eq!(strike.len(), 2);
+        assert_eq!(rest.len(), 3);
+        assert_eq!(strike.len(), 4);
         let reach = |capsules: &[Capsule]| {
             let capsule = &capsules[0];
             ((capsule.b[0] - capsule.a[0]).powi(2) + (capsule.b[2] - capsule.a[2]).powi(2)).sqrt()
@@ -2279,6 +2379,14 @@ mod enemy_tests {
         }
         assert!((enemy[0] - 0.6).abs() < 1.0e-4, "{enemy:?}");
         assert!(enemy[2].abs() < 1.0e-4, "{enemy:?}");
+    }
+
+    #[test]
+    fn monster_body_has_a_silhouette_and_emissive_eyes() {
+        let body = enemy_body([0.0, 0.0, 0.0], 0.0, 0.0, 0.0);
+        assert!(body.len() >= 10);
+        assert!(body.iter().any(|capsule| capsule.material.emission > 1.0));
+        assert!(body.iter().any(|capsule| capsule.radius > 0.2));
     }
 }
 

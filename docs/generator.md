@@ -312,7 +312,11 @@ The mission completes in 520 frames / 22.32 m
 1.2 m/s with panel collision and contact damage; the corridor mission completes
 at 560 frames / 22.25 m with HP 2/3
 (`out/317_rheoplay_doom_chase.mp4`); hostile ranged bolts give 600 frames,
-HP 1/3 (`out/318_rheoplay_doom_fire.mp4`). Dense evidence is load-bearing: the
+HP 1/3 (`out/318_rheoplay_doom_fire.mp4`). A style pass adds 38 panels with
+wall ribs, hazard strips, slime, screens and emissive ceiling strips; the
+enemy is a procedural torso/head/horns/eyes/limbs body and the weapon is a
+barrel/receiver/sight viewmodel. Mission: 480 frames, HP1/3
+(`out/320_rheoplay_doom_surface.mp4`). Dense evidence is load-bearing: the
 bounded aperture is 0 on sparse and 2.00 m on dense. Held-out replay gives
 SSIM 0.2163 / edge 0.135 / RGB MAE 65.95 (albedo fit 0.165/0.191); the source
 camera looks away from the observed plane family and there is no texture,

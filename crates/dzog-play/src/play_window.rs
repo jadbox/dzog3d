@@ -674,9 +674,7 @@ impl WindowState {
                     .map(Interactable::capsule),
             );
             if let Some(combat) = self.combat.as_ref() {
-                if let Some(enemy) = combat.enemy_capsule() {
-                    dynamic.push(enemy);
-                }
+                dynamic.extend(combat.enemy_capsules());
                 dynamic.extend(combat.projectile_capsules());
                 if self.first_person {
                     dynamic.extend(combat.viewmodel_capsules(actor));
