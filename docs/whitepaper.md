@@ -1137,16 +1137,18 @@ generator as a **probabilistic inverse projection**:
   as a blended quad over the renderer view; an in-window picker switches
   validated bundles, and movement uses a swept AABB test so the camera stops at
   the first wall. A session actor capsule spawns on the floor, moves under one
-  fixed clock with a third-person follow camera, and records to AV1/AAC. An
-  five objects carry `Toggle`/`Cycle`/`Pickup`/`Door` relations selected by
+  fixed clock with a third-person follow camera, and records to AV1/AAC. Five
+  objects carry `Toggle`/`Cycle`/`Pickup`/`Door` relations selected by
   proximity + `E`, and a goal-seeking bot turns, walks and activates all five
   under one clock. A pickup adds inventory, a door blocks passage until opened,
-  and combat adds enemy/actor health. A tabular Q-learning policy over the same
-  relations plus the enemy completes a greedy episode in 241 steps (HP 2/3,
-  5/5, enemy 0) after 2,000 simulated episodes; exploration-inclusive training
-  win is 0.79 and a uniform-random control wins 0.12 at the same 280-step
-  budget, so learning buys completion under a tight budget, not the only
-  viable path. The S5 local-linear diagnostic remains p90 8.30%; the
+  and combat adds enemy/actor health. A straight projectile fires on the same
+  clock (2 s life, 0.35 m hit radius, room-bound despawn); the bot holds range
+  and three hits defeat the enemy (`out/309_rheoplay_projectile.mp4`). A
+  tabular Q-learning policy over the same relations plus the enemy completes a
+  greedy episode in 241 steps (HP 2/3, 5/5, enemy 0) after 2,000 simulated
+  episodes; exploration-inclusive training win is 0.79 and a uniform-random
+  control wins 0.12 at the same 280-step budget, so learning buys completion
+  under a tight budget, not the only viable path. The S5 local-linear diagnostic remains p90 8.30%; the
   extrapolation-aware point model reaches **7.98%**, and the conformal
   hierarchical interval passes 68/95 on both captures. The flat-tail control
   and an independent capture remain caveats. A scripted run switched from `derived.rheob` to

@@ -173,6 +173,13 @@ impl ApplicationHandler for App {
                             combat.attack(actor);
                         }
                     }
+                    PhysicalKey::Code(KeyCode::KeyG) if pressed => {
+                        if let (Some(combat), Some(actor)) =
+                            (state.combat.as_mut(), state.actor.as_ref())
+                        {
+                            combat.fire(actor);
+                        }
+                    }
                     PhysicalKey::Code(KeyCode::KeyB) if pressed => {
                         state.picker_open = true;
                         state.update_title();
@@ -186,8 +193,12 @@ impl ApplicationHandler for App {
                             state.bot = state
                                 .session
                                 .then(|| SessionBot::new(state.interactables.len()));
-                            if state.combat.is_some() {
-                                state.combat = Some(Combat::new(&state.authored));
+                            if let Some(combat) = state.combat.as_ref() {
+                                state.combat = Some(if combat.projectile {
+                                    Combat::projectile(&state.authored)
+                                } else {
+                                    Combat::new(&state.authored)
+                                });
                             }
                         }
                     }
@@ -419,7 +430,13 @@ impl WindowState {
             },
             interactions: 0,
             bot: (options.session && options.bot).then(|| SessionBot::new(3)),
-            combat: (options.session && options.combat).then(|| Combat::new(authored)),
+            combat: (options.session && options.combat).then(|| {
+                if options.projectile {
+                    Combat::projectile(authored)
+                } else {
+                    Combat::new(authored)
+                }
+            }),
             session: options.session,
             playing: false,
             recording: options.record.is_some(),
@@ -561,7 +578,7 @@ impl WindowState {
             }
             door_block(actor, &self.interactables);
             if let Some(combat) = self.combat.as_mut() {
-                combat.tick(actor);
+                combat.tick(actor, &self.scene, dt);
             }
             if std::env::var("RHEOPLAY_SESSION_INTERACT").is_ok()
                 && let Some(interactable) = self
@@ -599,8 +616,11 @@ impl WindowState {
                     .filter(|interactable| interactable.visible())
                     .map(Interactable::capsule),
             );
-            if let Some(enemy) = self.combat.as_ref().and_then(Combat::enemy_capsule) {
-                dynamic.push(enemy);
+            if let Some(combat) = self.combat.as_ref() {
+                if let Some(enemy) = combat.enemy_capsule() {
+                    dynamic.push(enemy);
+                }
+                dynamic.extend(combat.projectile_capsules());
             }
             self.complex.set_dynamic(&mut level_frame, &dynamic);
         }

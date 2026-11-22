@@ -38,6 +38,7 @@ pub struct PlayOptions {
     pub bot: bool,
     pub combat: bool,
     pub learned: bool,
+    pub projectile: bool,
 }
 
 impl Default for PlayOptions {
@@ -57,6 +58,7 @@ impl Default for PlayOptions {
             bot: false,
             combat: false,
             learned: false,
+            projectile: false,
         }
     }
 }
@@ -815,6 +817,40 @@ impl SessionBot {
     }
 }
 
+/// Straight-moving bolt: one support, one clock, no per-game branch.
+#[derive(Clone, Debug)]
+pub struct Projectile {
+    pub position: [f32; 3],
+    pub velocity: [f32; 3],
+    pub life: f32,
+    pub damage: i32,
+}
+
+impl Projectile {
+    pub fn new(position: [f32; 3], velocity: [f32; 3]) -> Self {
+        Self {
+            position,
+            velocity,
+            life: 2.0,
+            damage: 1,
+        }
+    }
+
+    pub fn advance(&mut self, dt: f32) {
+        for axis in 0..3 {
+            self.position[axis] += self.velocity[axis] * dt;
+        }
+        self.life -= dt;
+    }
+
+    pub fn hits(&self, enemy: [f32; 3], radius: f32) -> bool {
+        let dx = self.position[0] - enemy[0];
+        let dy = self.position[1] - enemy[1];
+        let dz = self.position[2] - enemy[2];
+        dx * dx + dy * dy + dz * dz <= radius * radius
+    }
+}
+
 /// Hostile relation: an enemy capsule with health; contact damages the actor,
 /// an explicit attack reduces enemy health.
 #[derive(Clone, Debug)]
@@ -825,6 +861,8 @@ pub struct Combat {
     pub enemy_position: [f32; 3],
     pub attack_cooldown: u32,
     pub damage_cooldown: u32,
+    pub projectiles: Vec<Projectile>,
+    pub projectile: bool,
 }
 
 impl Combat {
@@ -840,7 +878,15 @@ impl Combat {
             ],
             attack_cooldown: 0,
             damage_cooldown: 0,
+            projectiles: Vec::new(),
+            projectile: false,
         }
+    }
+
+    pub fn projectile(scene: &RoomScene) -> Self {
+        let mut combat = Self::new(scene);
+        combat.projectile = true;
+        combat
     }
 
     pub fn enemy_capsule(&self) -> Option<Capsule> {
@@ -878,8 +924,61 @@ impl Combat {
         true
     }
 
-    /// One clock: enemy contact damage, then cooldowns.
-    pub fn tick(&mut self, actor: &SessionActor) {
+    pub fn fire(&mut self, actor: &SessionActor) -> bool {
+        if self.enemy_health <= 0 || self.attack_cooldown > 0 {
+            return false;
+        }
+        let forward = [actor.yaw.sin(), 0.0, actor.yaw.cos()];
+        self.projectiles.push(Projectile::new(
+            [
+                actor.position[0] + forward[0] * 0.6,
+                actor.position[1] + 1.0,
+                actor.position[2] + forward[2] * 0.6,
+            ],
+            [forward[0] * 8.0, 0.0, forward[2] * 8.0],
+        ));
+        self.attack_cooldown = 15;
+        true
+    }
+
+    pub fn projectile_capsules(&self) -> Vec<Capsule> {
+        self.projectiles
+            .iter()
+            .map(|bolt| {
+                Capsule::new(
+                    bolt.position,
+                    [bolt.position[0], bolt.position[1] + 0.08, bolt.position[2]],
+                    0.06,
+                    [1.0, 0.85, 0.25],
+                    2.0,
+                )
+            })
+            .collect()
+    }
+
+    /// One clock: projectiles, enemy contact, then cooldowns.
+    pub fn tick(&mut self, actor: &SessionActor, scene: &RoomScene, dt: f32) {
+        let enemy = [
+            self.enemy_position[0],
+            self.enemy_position[1] + 0.9,
+            self.enemy_position[2],
+        ];
+        self.projectiles.retain_mut(|bolt| {
+            bolt.advance(dt);
+            if bolt.life <= 0.0
+                || bolt.position[0] < scene.room_min[0]
+                || bolt.position[0] > scene.room_max[0]
+                || bolt.position[2] < scene.room_min[2]
+                || bolt.position[2] > scene.room_max[2]
+            {
+                return false;
+            }
+            if self.enemy_health > 0 && bolt.hits(enemy, 0.35) {
+                self.enemy_health = (self.enemy_health - bolt.damage).max(0);
+                return false;
+            }
+            true
+        });
         if self.attack_cooldown > 0 {
             self.attack_cooldown -= 1;
         }
@@ -906,9 +1005,24 @@ impl Combat {
         while error < -std::f32::consts::PI {
             error += std::f32::consts::TAU;
         }
-        actor.step(scene, 1.0, (error * 2.5).clamp(-1.0, 1.0), dt);
-        self.tick(actor);
-        if self.distance(actor) < 1.2 {
+        let distance = self.distance(actor);
+        let approach = if self.projectile {
+            distance > 4.5
+        } else {
+            true
+        };
+        actor.step(
+            scene,
+            if approach { 1.0 } else { 0.0 },
+            (error * 2.5).clamp(-1.0, 1.0),
+            dt,
+        );
+        self.tick(actor, scene, dt);
+        if self.projectile {
+            if distance < 8.0 {
+                self.fire(actor);
+            }
+        } else if distance < 1.2 {
             self.attack(actor);
         }
     }
@@ -984,7 +1098,13 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
     let mut interactions = 0u32;
     let mut bot = (options.session && options.bot)
         .then(|| SessionBot::new(interactables.as_ref().map_or(0, Vec::len)));
-    let mut combat = (options.session && options.combat).then(|| Combat::new(authored));
+    let mut combat = (options.session && options.combat).then(|| {
+        if options.projectile {
+            Combat::projectile(authored)
+        } else {
+            Combat::new(authored)
+        }
+    });
     let learned = options.learned.then(|| {
         let spawned = Interactable::spawn_all(authored);
         learn::train_and_record(&spawned, authored.room_min, authored.room_max, 2000, 7)
@@ -1082,8 +1202,11 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
                         .filter(|interactable| interactable.visible())
                         .map(Interactable::capsule),
                 );
-                if let Some(enemy) = combat.as_ref().and_then(Combat::enemy_capsule) {
-                    dynamic.push(enemy);
+                if let Some(combat) = combat.as_ref() {
+                    if let Some(enemy) = combat.enemy_capsule() {
+                        dynamic.push(enemy);
+                    }
+                    dynamic.extend(combat.projectile_capsules());
                 }
             }
             complex.set_dynamic(&mut level_frame, &dynamic);
@@ -1122,8 +1245,11 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
         }
         if let Some(combat) = combat.as_ref() {
             lines.push(format!(
-                "HP {}/3   ENEMY {}/{}",
-                combat.actor_health, combat.enemy_health, combat.enemy_max
+                "HP {}/3   ENEMY {}/{}   BOLTS {}",
+                combat.actor_health,
+                combat.enemy_health,
+                combat.enemy_max,
+                combat.projectiles.len()
             ));
         }
         if learned_actor.is_none()
@@ -1408,6 +1534,27 @@ mod tests {
         assert_eq!(scene.panels.len(), 1);
         assert_eq!(scene.lights.len(), 1);
         assert!(parse_scene(b"{}").is_err());
+    }
+}
+
+#[cfg(test)]
+mod projectile_tests {
+    use super::*;
+
+    #[test]
+    fn bolt_advances_and_hits() {
+        let mut bolt = Projectile::new([0.0, 1.0, 0.0], [8.0, 0.0, 0.0]);
+        for _ in 0..15 {
+            bolt.advance(1.0 / 30.0);
+        }
+        assert!(
+            (bolt.position[0] - 4.0).abs() < 1.0e-4,
+            "{:?}",
+            bolt.position
+        );
+        assert!(bolt.hits([4.0, 1.0, 0.0], 0.35));
+        assert!(!bolt.hits([4.0, 2.0, 0.0], 0.35));
+        assert!(bolt.life > 1.0);
     }
 }
 

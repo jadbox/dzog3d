@@ -515,10 +515,11 @@ versions.
   activates 3/3 over 240 frames (`out/304_rheoplay_bot.mp4`); a pickup adds
   inventory and the bot reaches 4/4 (`out/305_rheoplay_pickup.mp4`). A door
   blocks passage until opened; the bot reaches 5/5 (`out/306_rheoplay_door.mp4`).
-  Combat adds enemy/actor health and X attack (`out/307_rheoplay_combat.mp4`).
-  A tabular Q-learning target selector over the same relations finishes 5/5
-  with enemy 0 in 241 steps, HP 2/3 (`out/308_rheoplay_learned.mp4`);
-  projectiles/animation remain. S5 fit-residual interval fails 0.000/0.150;
+  Combat adds enemy/actor health and X attack (`out/307_rheoplay_combat.mp4`);
+  G fires a straight projectile with room-bound despawn
+  (`out/309_rheoplay_projectile.mp4`). A tabular Q-learning target selector
+  over the same relations finishes 5/5 with enemy 0 in 241 steps, HP 2/3
+  (`out/308_rheoplay_learned.mp4`); animation/continuous control remain. S5 fit-residual interval fails 0.000/0.150;
   a conformal hierarchical interval (leave-one-out) passes the original holdout
   0.700/0.950 and the new tail 0.704/0.963; independent confirmation pending. A new held-out film-run window (18–24.7 s)
   passes absolutely with Student-t (p90 7.29%) and segments (p90 3.53%) but is
