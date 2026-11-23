@@ -556,8 +556,11 @@ versions.
   (`dzog-play::unfold`) replace HSV heuristics; one morphological
   `HumanoidBuild` projects Wolf3D (`out/357`), Quake 1 (`out/358`), and Doom
   (`out/359`) as sphere-traced **Holographic Field Bodies** (`smin`, taper,
-  carved sockets/maw, 3-D gyroid relief, cavity AO, PBR) with a closed-loop
-  multi-strategy solver (`solve_hologram`). Four styles, no game branch. Creature contrast: dark armor, amber eyes, 35% pain
+  carved sockets/maw, 3-D gyroid relief, cavity AO, PBR), and `dzog-play::sculpt`
+  projects one 4-scale implicate `FormGenome` field via Surface Nets + Clifford
+  PGA motor skinning onto `set_dynamic_mesh` (Wolf3D `out/360` med 8.28 ms,
+  Quake 1 `out/361` med 13.21 ms, Doom `out/362` med 9.28 ms), competing as
+  `SculptedHolon` inside `solve_hologram`. Four styles, no game branch. Creature contrast: dark armor, amber eyes, 35% pain
   (`out/336`); a Detail layer adds teeth/plates (`out/338`); blue-sector tuning
   rejected. The recorded HUD is a 36 px bottom status strip (`out/337`/`out/338`/`out/339`).
   Held-out replay SSIM 0.2163 / edge 0.135 / RGB MAE 65.95; albedo fitting
