@@ -554,8 +554,10 @@ versions.
   creature generator is `out/351`; `orb_plan` is `out/354`. Process-first
   holomovement video discovery (`rheo-track::holo`) and holographic unfolding
   (`dzog-play::unfold`) replace HSV heuristics; one morphological
-  `HumanoidBuild` projects Wolf3D guard (`out/355`), Quake 1 ogre (`out/356`),
-  and Doom imp (`out/352`). Four styles, no game branch. Creature contrast: dark armor, amber eyes, 35% pain
+  `HumanoidBuild` projects Wolf3D (`out/357`), Quake 1 (`out/358`), and Doom
+  (`out/359`) as sphere-traced **Holographic Field Bodies** (`smin`, taper,
+  carved sockets/maw, 3-D gyroid relief, cavity AO, PBR) with a closed-loop
+  multi-strategy solver (`solve_hologram`). Four styles, no game branch. Creature contrast: dark armor, amber eyes, 35% pain
   (`out/336`); a Detail layer adds teeth/plates (`out/338`); blue-sector tuning
   rejected. The recorded HUD is a 36 px bottom status strip (`out/337`/`out/338`/`out/339`).
   Held-out replay SSIM 0.2163 / edge 0.135 / RGB MAE 65.95; albedo fitting
