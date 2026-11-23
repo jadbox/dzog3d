@@ -983,6 +983,24 @@ fn trace_holon_field(
     return hit;
 }
 
+fn trace_implicit_rigid(
+    ro: vec3<f32>,
+    rd: vec3<f32>,
+    tmax: f32,
+    base: u32,
+    count: u32,
+) -> Hit {
+    var hit = empty_hit(tmax);
+    for (var i = 0u; i < count; i = i + 1u) {
+        let c = capsules[base + i];
+        let candidate = implicit_capsule_hit(ro, rd, hit.t, c);
+        if (candidate.valid) {
+            hit = candidate;
+        }
+    }
+    return hit;
+}
+
 fn trace_implicit(
     ro: vec3<f32>,
     rd: vec3<f32>,
@@ -2122,7 +2140,7 @@ fn trace_glass(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
     return hit;
 }
 
-fn trace(ro: vec3<f32>, rd: vec3<f32>) -> Hit {
+fn trace_mode(ro: vec3<f32>, rd: vec3<f32>, primary: bool) -> Hit {
     // One observed-BVH site for every renderer mode. Mesh instances share the
     // same page traversal; a per-instance kind 0 is not a second ray query.
     var hit = trace_observed(ro, rd, 1.0e6);
@@ -2147,8 +2165,10 @@ fn trace(ro: vec3<f32>, rd: vec3<f32>) -> Hit {
         if (section.kind == 1u) {
             if ((section.flags & SECTION_PRIMITIVE_MASK) == SECTION_PRIMITIVE_SPHERE) {
                 candidate = trace_sphere(ro, rd, hit.t, instance.base, instance.count);
-            } else {
+            } else if (primary) {
                 candidate = trace_implicit(ro, rd, hit.t, instance.base, instance.count);
+            } else {
+                candidate = trace_implicit_rigid(ro, rd, hit.t, instance.base, instance.count);
             }
         } else if (section.kind == 3u) {
             candidate = trace_terrain(ro, rd, hit.t);
@@ -2158,6 +2178,14 @@ fn trace(ro: vec3<f32>, rd: vec3<f32>) -> Hit {
         }
     }
     return hit;
+}
+
+fn trace_primary(ro: vec3<f32>, rd: vec3<f32>) -> Hit {
+    return trace_mode(ro, rd, true);
+}
+
+fn trace(ro: vec3<f32>, rd: vec3<f32>) -> Hit {
+    return trace_mode(ro, rd, false);
 }
 
 fn sphere_radius(p: vec3<f32>, sphere: Sphere) -> f32 {
@@ -5681,7 +5709,7 @@ fn primary_ray(frag: vec4<f32>) -> PrimaryRay {
         observed_intersect(&hit, observed_tris[id - 1u], ro, dir);
     }
     if (!hit.valid) {
-        hit = trace(ro, dir);
+        hit = trace_primary(ro, dir);
     }
     return PrimaryRay(ro, dir, hit);
 }

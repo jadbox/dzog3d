@@ -2217,21 +2217,49 @@ fn shader_source_with(source: &str, entries: &[&str]) -> String {
     if !lines.is_empty() {
         blocks.push(Block { kind, name, lines });
     }
+    // Prune unreachable HELPER blocks by BFS from selected ENTRY blocks so
+    // each projected shader module only compiles the call graph it uses.
+    let mut helper_idx: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    for (i, b) in blocks.iter().enumerate() {
+        if b.kind == HELPER && !b.name.is_empty() {
+            helper_idx.insert(b.name.as_str(), i);
+        }
+    }
+    let mut keep = vec![false; blocks.len()];
+    let mut queue: Vec<usize> = Vec::new();
+    for (i, b) in blocks.iter().enumerate() {
+        if b.kind == DECL || (b.kind == ENTRY && entries.contains(&b.name.as_str())) {
+            keep[i] = true;
+            if b.kind == ENTRY {
+                queue.push(i);
+            }
+        }
+    }
+    while let Some(bi) = queue.pop() {
+        for line in &blocks[bi].lines {
+            let mut rest = *line;
+            while let Some(pos) = rest.find(|c: char| c.is_ascii_alphabetic() || c == '_') {
+                rest = &rest[pos..];
+                let end = rest
+                    .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                    .unwrap_or(rest.len());
+                let ident = &rest[..end];
+                if let Some(&hi) = helper_idx.get(ident) {
+                    if !keep[hi] {
+                        keep[hi] = true;
+                        queue.push(hi);
+                    }
+                }
+                rest = &rest[end..];
+            }
+        }
+    }
     let mut out = String::new();
-    for block in blocks.iter().filter(|block| block.kind == DECL) {
-        out.push_str(&block.lines.join("\n"));
-        out.push('\n');
-    }
-    for block in blocks.iter().filter(|block| block.kind == HELPER) {
-        out.push_str(&block.lines.join("\n"));
-        out.push('\n');
-    }
-    for block in blocks
-        .iter()
-        .filter(|block| block.kind == ENTRY && entries.contains(&block.name.as_str()))
-    {
-        out.push_str(&block.lines.join("\n"));
-        out.push('\n');
+    for (i, block) in blocks.iter().enumerate() {
+        if keep[i] {
+            out.push_str(&block.lines.join("\n"));
+            out.push('\n');
+        }
     }
     out
 }
