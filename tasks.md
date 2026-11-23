@@ -38,7 +38,7 @@ S5  point 5/8/12                             PASS (7.98% / 2.54%);
 M4  player shell and feature set              complete
 M5  failed-stack retirement                   complete; umbrella archived
 P4  Doom second family                        complete; data limits accepted
-    P4.0/P4.1/P4.4/P4.6/P4.6b/P4.6c/P4.6d/P4.6e/P4.6f/P4.6g/P4.6h/P4.6i/P4.6j/P4.6k/P4.6l/P4.6m/P4.6n/P4.6o PASS; P4.6p free-roam variant; P4.6q/P4.6r/P4.6s/P4.6u/P4.6v/P4.6w/P4.6x/P4.6y PARTIAL; P4.9/P4.10/P4.11/P4.12/P4.13/P4.14/P4.15/P4.16/P4.17/P4.18/P4.19/P4.20/P4.21/P4.22/P4.24/P4.25/P4.26 PASS (P4.23 falsified); P4.2 aperture PASS,
+    P4.0/P4.1/P4.4/P4.6/P4.6b/P4.6c/P4.6d/P4.6e/P4.6f/P4.6g/P4.6h/P4.6i/P4.6j/P4.6k/P4.6l/P4.6m/P4.6n/P4.6o PASS; P4.6p free-roam variant; P4.6q/P4.6r/P4.6s/P4.6u/P4.6v/P4.6w/P4.6x/P4.6y PARTIAL; P4.9/P4.10/P4.11/P4.12/P4.13/P4.14/P4.15/P4.16/P4.17/P4.18/P4.19/P4.20/P4.21/P4.22/P4.24/P4.25/P4.26/P4.27 PASS (P4.23 falsified); P4.2 aperture PASS,
     containment/S3 data-limited; P4.3 mover PASS,
     agency data-limited; P4.5 dense ablation PASS,
     relation F1 data-limited; P4.7 visual F1 data-limited
@@ -667,6 +667,27 @@ Doom-like**, not a pixel/sprite clone.
   HP 98/100, enemy 0/3, Done**, p95 **30.93 ms**, luma 37.11–70.87 mean 49.53,
   `out/356_rheoplay_quake1_ogre.mp4`). Side-by-side showcase:
   `out/testing/generator_3d_showcase.png`. Full workspace **713 passed, 0 failed**.
+- **P4.27 Holographic Field Bodies & closed-loop solver — done.** Fixed the
+  latent centerline-plane ray-capsule bug in `room.wgsl:implicit_capsule_hit`
+  (true front-surface depth and normals for rigid capsules) and extended the
+  existing `capsules` buffer (`48 B → 64 B`, zero new GPU bindings) with
+  taper (`radius_b`), smooth-minimum superposition / negative carving
+  (`blend`), 3-octave 3-D gyroid holographic relief (`relief`), and PBR
+  `metallic`/`roughness`. Tight-AABB sphere-traced `trace_holon_field` renders
+  blended bodies with 4-tap tetrahedron gradient normals, 3-tap self-field
+  cavity AO, and Fresnel metallic rim highlights. `humanoid_plan` now scales
+  all facial, headgear, and cuirass depth strictly to `head_r`/`chest_r`,
+  carves real 3-D eye sockets and fanged maws, and seats recessed eyes inside
+  them. `dzog-play::unfold::solve_hologram` (`unfold_entity --solve`) competes
+  `MedialUnfold`, coordinate-descent-tuned `HumanoidParametric`, and
+  `OrbParametric` against the observed target (`0.65·IoU + 0.35·(1-MAE)`).
+  Shipped before/after comparison: `out/testing/holon_field_before_after.png`.
+  All three 3-D missions pass: Wolf3D **11.58 m, HP 8/10, Done, p95 35.65 ms**
+  (`out/357_rheoplay_wolf3d_holon.mp4`); Quake 1 **15.92 m, HP 98/100, Done,
+  p95 36.84 ms** (`out/358_rheoplay_quake1_holon.mp4`); Doom **21.27 m,
+  HP 99/100, Done, p95 54.70 ms** (`out/359_rheoplay_doom_holon.mp4`). Full
+  workspace **714 passed, 0 failed**. Design note:
+  `docs/brainstorming/2026-11-22-holographic-field-bodies.md`.
 - **P4.8 Layered generator law — standing.** A procedural geometry generator
   is a **plan** (relations/topology data) plus a **layer table** (detail data)
   projected to sections or records. The renderer never learns a kind. Apply

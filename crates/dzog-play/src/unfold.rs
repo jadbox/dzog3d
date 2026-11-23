@@ -22,7 +22,10 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::body::{BodyLayer, BodyPlan, BodyRole, CreatureSpec, PlanSegment, project_plan};
+use crate::body::{
+    BodyLayer, BodyPlan, BodyRole, CreatureSpec, HumanoidBuild, PlanSegment, humanoid_plan,
+    orb_plan, project_plan,
+};
 
 /// Input foreground hologram (compatible with `rheo_track::holo::EntityHologram`).
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -66,6 +69,243 @@ pub struct UnfoldResult {
     pub segments: usize,
     pub far_lod_segments: usize,
     pub provenance: String,
+}
+
+/// Which generative technique won the closed-loop solver comparison.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GeneratorStrategy {
+    MedialUnfold,
+    HumanoidParametric,
+    OrbParametric,
+}
+
+/// Measured score of one generative hypothesis against the observed hologram.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CandidateScore {
+    pub strategy: GeneratorStrategy,
+    pub silhouette_iou: f32,
+    pub color_mae: f32,
+    pub score: f32,
+    pub segments: usize,
+}
+
+/// Output of the closed-loop multi-strategy solver: winning `UnfoldResult`
+/// plus every competing technique's measured score (honest loser record).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SolveResult {
+    pub winner: GeneratorStrategy,
+    pub score: f32,
+    pub result: UnfoldResult,
+    pub candidates: Vec<CandidateScore>,
+}
+
+fn match_score(iou: f32, color_mae: f32) -> f32 {
+    0.65 * iou + 0.35 * (1.0 - color_mae).clamp(0.0, 1.0)
+}
+
+/// Closed-loop procedural solver: proposes hypotheses across multiple
+/// generative techniques (free-form medial unfolding, parametric humanoid
+/// refinement via coordinate search, and parametric orb field), evaluates each
+/// against the observed target silhouette and colour field, iteratively tunes
+/// parameters when score strictly improves, and selects the verified winner.
+pub fn solve_hologram(input: &HologramInput, options: UnfoldOptions) -> SolveResult {
+    let w = input.grid_w as usize;
+    let h = input.grid_h as usize;
+    let raw_fg: Vec<bool> = input.mask.iter().map(|&v| v >= 0.40).collect();
+    let symmetry = mask_symmetry(&raw_fg, w, h);
+    let target: Vec<bool> = if symmetry >= 0.62 {
+        (0..w * h)
+            .map(|i| raw_fg[i] || raw_fg[(i / w) * w + (w - 1 - (i % w))])
+            .collect()
+    } else {
+        raw_fg
+    };
+    let aspect = input.aspect.clamp(0.45, 3.2);
+    let base_h = if input.is_item {
+        options.item_height_m
+    } else {
+        options.creature_height_m
+    };
+    let max_w = if input.is_item { 0.80 } else { 1.05 };
+    let world_w = (base_h / aspect).min(max_w);
+    let world_h = (world_w * aspect).min(base_h);
+    let sx = world_w / w as f32;
+    let sy = world_h / h as f32;
+    let edt = metric_edt(&target, w, h, sx, sy);
+    let palette = extract_palette(&target, &edt, &input.rgb, w, h, sx.min(sy));
+
+    let eval_spec = |spec: &CreatureSpec| -> (f32, f32, f32, usize) {
+        let proj = project_plan(&spec.plan, [0.0; 3], 0.0, 0.0, 0.0, 0.0, 0.0, spec, 0.0);
+        let far = project_plan(&spec.plan, [0.0; 3], 0.0, 0.0, 0.0, 0.0, 0.0, spec, 10.0);
+        let (pm, pr) = rasterize_projected_capsules(&proj, w, h, world_w, world_h);
+        let iou = bool_iou(&pm, &target);
+        let mae = masked_color_mae(&pm, &pr, &target, &input.rgb);
+        (iou, mae, match_score(iou, mae), far.len())
+    };
+
+    // Strategy 1: Free-form holographic medial unfolding.
+    let medial = unfold_hologram(input, options);
+    let medial_score = match_score(medial.silhouette_iou, medial.color_mae);
+    let mut best_strategy = GeneratorStrategy::MedialUnfold;
+    let mut best_score = medial_score;
+    let mut best_result = medial.clone();
+    let mut candidates = vec![CandidateScore {
+        strategy: GeneratorStrategy::MedialUnfold,
+        silhouette_iou: medial.silhouette_iou,
+        color_mae: medial.color_mae,
+        score: medial_score,
+        segments: medial.segments,
+    }];
+
+    if !input.is_item {
+        // Strategy 2: Parametric humanoid solver with coordinate-descent tuning.
+        let mut best_build = HumanoidBuild::default();
+        best_build.height = world_h;
+        let mut best_h_eval = (0.0f32, 1.0f32, -1.0f32, 0usize);
+        for mut seed in [
+            HumanoidBuild::default(),
+            HumanoidBuild::guard(),
+            HumanoidBuild::imp(),
+            HumanoidBuild::brute(),
+        ] {
+            seed.height = world_h;
+            let spec = CreatureSpec {
+                skin: palette.skin,
+                dark: palette.dark,
+                bone: palette.bone,
+                armor: palette.armor,
+                eye: palette.eye,
+                eye_emission: palette.eye_emission,
+                scale: 1.0,
+                plan: humanoid_plan(seed),
+            };
+            let ev = eval_spec(&spec);
+            if ev.2 > best_h_eval.2 {
+                best_h_eval = ev;
+                best_build = seed;
+            }
+        }
+        // Coordinate refinement: propose perturbations to bulk, shoulder, hip,
+        // head, and armor; keep every suggestion that strictly improves score.
+        let deltas: [(usize, f32); 10] = [
+            (0, 0.14),
+            (0, -0.14),
+            (1, 0.05),
+            (1, -0.05),
+            (2, 0.03),
+            (2, -0.03),
+            (3, 0.025),
+            (3, -0.025),
+            (4, 0.40),
+            (4, -0.40),
+        ];
+        for _round in 0..2 {
+            let mut improved = false;
+            for (param, step) in deltas {
+                let mut trial = best_build;
+                match param {
+                    0 => trial.bulk = (trial.bulk + step).clamp(0.55, 1.65),
+                    1 => trial.shoulder = (trial.shoulder + step).clamp(0.14, 0.42),
+                    2 => trial.hip = (trial.hip + step).clamp(0.06, 0.22),
+                    3 => trial.head = (trial.head + step).clamp(0.08, 0.22),
+                    _ => trial.armor = (trial.armor + step).clamp(0.0, 1.0),
+                }
+                let spec = CreatureSpec {
+                    skin: palette.skin,
+                    dark: palette.dark,
+                    bone: palette.bone,
+                    armor: palette.armor,
+                    eye: palette.eye,
+                    eye_emission: palette.eye_emission,
+                    scale: 1.0,
+                    plan: humanoid_plan(trial),
+                };
+                let ev = eval_spec(&spec);
+                if ev.2 > best_h_eval.2 + 1.0e-4 {
+                    best_h_eval = ev;
+                    best_build = trial;
+                    improved = true;
+                }
+            }
+            if !improved {
+                break;
+            }
+        }
+        let hum_spec = CreatureSpec {
+            skin: palette.skin,
+            dark: palette.dark,
+            bone: palette.bone,
+            armor: palette.armor,
+            eye: palette.eye,
+            eye_emission: palette.eye_emission,
+            scale: 1.0,
+            plan: humanoid_plan(best_build),
+        };
+        let hum_res = UnfoldResult {
+            segments: hum_spec.plan.segments.len(),
+            far_lod_segments: best_h_eval.3,
+            spec: hum_spec,
+            silhouette_iou: best_h_eval.0,
+            color_mae: best_h_eval.1,
+            symmetry,
+            provenance: "inferred".into(),
+        };
+        candidates.push(CandidateScore {
+            strategy: GeneratorStrategy::HumanoidParametric,
+            silhouette_iou: hum_res.silhouette_iou,
+            color_mae: hum_res.color_mae,
+            score: best_h_eval.2,
+            segments: hum_res.segments,
+        });
+        if best_h_eval.2 > best_score {
+            best_score = best_h_eval.2;
+            best_strategy = GeneratorStrategy::HumanoidParametric;
+            best_result = hum_res;
+        }
+
+        // Strategy 3: Parametric orb field solver (for round / floating forms).
+        let orb_scale = (world_w / 1.05).clamp(0.5, 1.4);
+        let orb_spec = CreatureSpec {
+            skin: palette.skin,
+            dark: palette.dark,
+            bone: palette.bone,
+            armor: palette.armor,
+            eye: palette.eye,
+            eye_emission: palette.eye_emission,
+            scale: orb_scale,
+            plan: orb_plan(),
+        };
+        let orb_ev = eval_spec(&orb_spec);
+        let orb_res = UnfoldResult {
+            segments: orb_spec.plan.segments.len(),
+            far_lod_segments: orb_ev.3,
+            spec: orb_spec,
+            silhouette_iou: orb_ev.0,
+            color_mae: orb_ev.1,
+            symmetry,
+            provenance: "inferred".into(),
+        };
+        candidates.push(CandidateScore {
+            strategy: GeneratorStrategy::OrbParametric,
+            silhouette_iou: orb_res.silhouette_iou,
+            color_mae: orb_res.color_mae,
+            score: orb_ev.2,
+            segments: orb_res.segments,
+        });
+        if orb_ev.2 > best_score {
+            best_score = orb_ev.2;
+            best_strategy = GeneratorStrategy::OrbParametric;
+            best_result = orb_res;
+        }
+    }
+
+    SolveResult {
+        winner: best_strategy,
+        score: best_score,
+        result: best_result,
+        candidates,
+    }
 }
 
 /// Extract a `HologramInput` directly from an RGB crop by segmenting against
@@ -354,6 +594,9 @@ pub fn unfold_hologram(input: &HologramInput, options: UnfoldOptions) -> UnfoldR
             a: [wa[0], wa[1], 0.0],
             b: [wb[0], wb[1], 0.0],
             radius,
+            radius_b: radius,
+            blend: (radius * 0.22).clamp(0.008, 0.032),
+            relief: 0.0025,
             phase: [0.0; 3],
             attack: [0.0; 3],
             parent,
@@ -732,6 +975,9 @@ fn unfold_mass_spine(
             a: [wa[0], wa[1], 0.0],
             b: [wb[0], wb[1], 0.0],
             radius,
+            radius_b: radius,
+            blend: (radius * 0.25).clamp(0.015, 0.055),
+            relief: 0.003,
             phase: [0.0; 3],
             attack: [0.0; 3],
             parent,
@@ -909,6 +1155,9 @@ fn unfold_articulation_branches(
                     a: a_w,
                     b: m_w,
                     radius: branch_r,
+                    radius_b: (branch_r * 0.88).max(min_cell),
+                    blend: (branch_r * 0.35).clamp(0.015, 0.045),
+                    relief: 0.003,
                     phase: p_phase,
                     attack: attack_p,
                     parent: Some(attach_parent),
@@ -931,6 +1180,9 @@ fn unfold_articulation_branches(
                     a: m_w,
                     b: t_w,
                     radius: (branch_r * 0.88).max(min_cell),
+                    radius_b: (branch_r * 0.72).max(min_cell),
+                    blend: (branch_r * 0.30).clamp(0.012, 0.038),
+                    relief: 0.003,
                     phase: d_phase,
                     attack: attack_d,
                     parent: Some(prox_idx),
@@ -953,6 +1205,9 @@ fn unfold_articulation_branches(
                     a: a_w,
                     b: t_w,
                     radius: branch_r,
+                    radius_b: (branch_r * 0.80).max(min_cell),
+                    blend: (branch_r * 0.30).clamp(0.012, 0.040),
+                    relief: 0.003,
                     phase: p_phase,
                     attack: attack_p,
                     parent: Some(attach_parent),
@@ -1032,6 +1287,9 @@ fn unfold_markers(
             a: [wp[0], wp[1], z_front],
             b: [wp[0], wp[1] + radius * 0.25, z_front + radius * 0.25],
             radius,
+            radius_b: radius,
+            blend: 0.005,
+            relief: 0.0,
             phase: [0.0; 3],
             attack: [0.0; 3],
             parent,
@@ -1626,6 +1884,36 @@ mod tests {
                 .iter()
                 .all(|s| s.phase == [0.0; 3]),
             "items must have zero gait phase"
+        );
+    }
+
+    #[test]
+    fn closed_loop_solver_competes_strategies_and_selects_best_match() {
+        let solved_humanoid =
+            solve_hologram(&synthetic_humanoid_hologram(), UnfoldOptions::default());
+        assert_eq!(solved_humanoid.candidates.len(), 3);
+        assert!(
+            solved_humanoid.result.silhouette_iou >= 0.80,
+            "humanoid solver IoU {:.3}",
+            solved_humanoid.result.silhouette_iou
+        );
+        let best_candidate = solved_humanoid
+            .candidates
+            .iter()
+            .map(|c| c.score)
+            .fold(f32::NEG_INFINITY, f32::max);
+        assert!((solved_humanoid.score - best_candidate).abs() < 1.0e-5);
+
+        let solved_orb = solve_hologram(&synthetic_orb_hologram(), UnfoldOptions::default());
+        assert!(
+            solved_orb.result.silhouette_iou >= 0.85,
+            "orb solver IoU {:.3}",
+            solved_orb.result.silhouette_iou
+        );
+        assert_ne!(
+            solved_orb.winner,
+            GeneratorStrategy::HumanoidParametric,
+            "orb target must not pick humanoid strategy"
         );
     }
 }

@@ -9,7 +9,9 @@
 use std::path::PathBuf;
 
 use dzog_play::body::project_plan;
-use dzog_play::unfold::{HologramInput, UnfoldOptions, hologram_from_rgb_crop, unfold_hologram};
+use dzog_play::unfold::{
+    HologramInput, UnfoldOptions, hologram_from_rgb_crop, solve_hologram, unfold_hologram,
+};
 
 fn main() -> Result<(), String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -19,6 +21,7 @@ fn main() -> Result<(), String> {
     let mut preview_path: Option<PathBuf> = None;
     let mut entity_id: Option<usize> = None;
     let mut is_item = false;
+    let mut solve = false;
 
     let mut i = 0;
     while i < args.len() {
@@ -50,6 +53,10 @@ fn main() -> Result<(), String> {
             }
             "--item" => {
                 is_item = true;
+                i += 1;
+            }
+            "--solve" => {
+                solve = true;
                 i += 1;
             }
             other => return Err(format!("unknown option {other}")),
@@ -87,7 +94,24 @@ fn main() -> Result<(), String> {
     };
 
     let options = UnfoldOptions::default();
-    let result = unfold_hologram(&input, options);
+    let result = if solve {
+        let solved = solve_hologram(&input, options);
+        println!(
+            "solve: winner {:?} score {:.3} ({} candidates)",
+            solved.winner,
+            solved.score,
+            solved.candidates.len()
+        );
+        for c in &solved.candidates {
+            println!(
+                "  {:?}: score {:.3} (IoU {:.3}, color MAE {:.3}, {} segs)",
+                c.strategy, c.score, c.silhouette_iou, c.color_mae, c.segments
+            );
+        }
+        solved.result
+    } else {
+        unfold_hologram(&input, options)
+    };
     println!(
         "unfold: segments {} (far LOD {}), silhouette IoU {:.3}, color MAE {:.3}, symmetry {:.3}, item={}",
         result.segments,

@@ -27,7 +27,7 @@ pub enum BodyRole {
     Eye,
 }
 
-/// One capsule in the plan, in body-local coordinates.
+/// One field element in the plan, in body-local coordinates.
 #[derive(Clone, Debug, PartialEq, Deserialize, serde::Serialize)]
 pub struct PlanSegment {
     pub layer: BodyLayer,
@@ -35,6 +35,17 @@ pub struct PlanSegment {
     pub a: [f32; 3],
     pub b: [f32; 3],
     pub radius: f32,
+    /// Distal radius at `b`. Zero keeps a uniform capsule (`radius_b == radius`);
+    /// distinct values form a tapered rounded cone.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub radius_b: f32,
+    /// Smooth-minimum field superposition radius (metres). `0` = rigid hit,
+    /// `> 0` = organic/armored smooth blend, `< 0` = smooth cavity carve.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub blend: f32,
+    /// 3-D holographic gyroid surface relief amplitude (metres).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub relief: f32,
     /// Per-axis gain applied to `phase.sin() * 0.12`.
     #[serde(default)]
     pub phase: [f32; 3],
@@ -47,6 +58,10 @@ pub struct PlanSegment {
     pub parent: Option<usize>,
 }
 
+fn is_zero(v: &f32) -> bool {
+    *v == 0.0
+}
+
 impl PlanSegment {
     fn new(layer: BodyLayer, role: BodyRole, a: [f32; 3], b: [f32; 3], radius: f32) -> Self {
         Self {
@@ -55,6 +70,9 @@ impl PlanSegment {
             a,
             b,
             radius,
+            radius_b: 0.0,
+            blend: 0.0,
+            relief: 0.0,
             phase: [0.0; 3],
             attack: [0.0; 3],
             parent: None,
@@ -212,20 +230,46 @@ fn push_bone(
     segments.len() - 1
 }
 
-/// One upright skeleton: pelvis → abdomen → chest → shoulders → neck → skull,
-/// with hip/knee/ankle and shoulder/elbow/wrist chains, feet, hands, jaw, eyes
-/// and a small armor layer. Detail is added over the same joints; nothing is
-/// authored as an isolated blob.
+#[allow(clippy::too_many_arguments)]
+fn push_sculpted(
+    segments: &mut Vec<PlanSegment>,
+    layer: BodyLayer,
+    role: BodyRole,
+    a: [f32; 3],
+    b: [f32; 3],
+    radius_a: f32,
+    radius_b: f32,
+    blend: f32,
+    relief: f32,
+    parent: Option<usize>,
+    phase: [f32; 3],
+    attack: [f32; 3],
+) -> usize {
+    let mut segment = PlanSegment::new(layer, role, a, b, radius_a);
+    segment.radius_b = radius_b;
+    segment.blend = blend;
+    segment.relief = relief;
+    segment.parent = parent;
+    segment.phase = phase;
+    segment.attack = attack;
+    segments.push(segment);
+    segments.len() - 1
+}
+
+/// One upright holographic field body: tapered core (`pelvis -> waist -> chest
+/// -> deltoids -> neck -> cranium`), carved eye sockets & mouth/visor hollows,
+/// smooth-blended articulated limbs, flared headgear/armor, and sharp tapered
+/// surface detail. Every 3-D humanoid across games projects from this one field.
 pub fn humanoid_plan(build: HumanoidBuild) -> BodyPlan {
     let h = build.height;
     let b = build.bulk;
     let hip = h * 0.50;
-    let knee = h * 0.28;
+    let knee = h * 0.27;
     let ankle = h * 0.065;
     let chest = h * 0.72;
     let shoulder = h * 0.82;
-    let neck = h * 0.86;
-    let head0 = h * 0.875;
+    let neck = h * 0.865;
+    let head0 = h * 0.885;
     let head1 = h * 0.99;
     let sx = build.shoulder;
     let hx = build.hip;
@@ -242,262 +286,244 @@ pub fn humanoid_plan(build: HumanoidBuild) -> BodyPlan {
     } else {
         BodyRole::Skin
     };
+    let body_relief = if clothed { 0.0045 } else { 0.0075 };
+    let armor_relief = 0.0055;
+    let head_r = build.head * b;
+    let chest_r = 0.195 * b;
     let mut segments = Vec::new();
 
-    let pelvis = push_bone(
+    // 1. Sculpted Mass: tapered pelvis -> narrow waist -> broad pectoral chest
+    //    -> deltoids -> tapered neck -> cranium. Smooth `smin` merges them
+    //    into one continuous manifold with zero ball-on-stick seams.
+    let pelvis = push_sculpted(
         &mut segments,
         BodyLayer::Mass,
         body_role,
-        [0.0, hip - 0.10, 0.0],
-        [0.0, hip, 0.0],
+        [0.0, hip - 0.08, 0.0],
+        [0.0, hip + 0.06, 0.0],
         0.155 * b,
+        0.130 * b,
+        0.055,
+        body_relief,
         None,
         [0.0; 3],
         [0.0; 3],
     );
-    let abdomen = push_bone(
+    let abdomen = push_sculpted(
         &mut segments,
         BodyLayer::Mass,
         body_role,
-        [0.0, hip, 0.0],
-        [0.0, chest, 0.0],
-        0.175 * b,
+        [0.0, hip + 0.06, 0.0],
+        [0.0, chest, 0.015],
+        0.132 * b,
+        0.190 * b,
+        0.065,
+        body_relief,
         Some(pelvis),
         [0.0; 3],
         [0.0; 3],
     );
-    let torso = push_bone(
+    let torso = push_sculpted(
         &mut segments,
         BodyLayer::Mass,
         body_role,
-        [0.0, chest, 0.0],
+        [0.0, chest, 0.015],
         [0.0, shoulder, 0.0],
-        0.215 * b,
+        0.195 * b,
+        0.165 * b,
+        0.065,
+        body_relief,
         Some(abdomen),
         [0.0; 3],
         [0.0; 3],
     );
-    let shoulder_l = push_bone(
+    let shoulder_l = push_sculpted(
         &mut segments,
         BodyLayer::Mass,
         body_role,
-        [0.0, shoulder, 0.0],
-        [-sx, shoulder, 0.0],
-        0.095 * b,
+        [0.0, shoulder - 0.01, 0.02],
+        [-sx, shoulder - 0.02, 0.0],
+        0.130 * b,
+        0.088 * b,
+        0.060,
+        body_relief,
         Some(torso),
         [0.0; 3],
         [0.0; 3],
     );
-    let shoulder_r = push_bone(
+    let shoulder_r = push_sculpted(
         &mut segments,
         BodyLayer::Mass,
         body_role,
-        [0.0, shoulder, 0.0],
-        [sx, shoulder, 0.0],
-        0.095 * b,
+        [0.0, shoulder - 0.01, 0.02],
+        [sx, shoulder - 0.02, 0.0],
+        0.130 * b,
+        0.088 * b,
+        0.060,
+        body_relief,
         Some(torso),
         [0.0; 3],
         [0.0; 3],
     );
-    let neck_bone = push_bone(
+    let neck_bone = push_sculpted(
         &mut segments,
         BodyLayer::Mass,
         BodyRole::Skin,
         [0.0, shoulder, 0.0],
-        [0.0, neck, 0.0],
-        0.070 * b,
+        [0.0, neck, 0.015],
+        0.075 * b,
+        0.062 * b,
+        0.042,
+        0.003,
         Some(torso),
         [0.0, 0.20, 0.0],
         [0.0; 3],
     );
-    let head = push_bone(
+    let head = push_sculpted(
         &mut segments,
         BodyLayer::Mass,
         BodyRole::Skin,
-        [0.0, head0, 0.02],
-        [0.0, head1, 0.02],
-        build.head * b,
+        [0.0, head0, 0.025],
+        [0.0, head1, 0.015],
+        build.head * 0.78 * b,
+        build.head * 1.05 * b,
+        0.038,
+        0.003,
         Some(neck_bone),
         [0.0, 0.15, 0.0],
         [0.0; 3],
     );
-    // Cheekbones and brow make a face, not a capsule with eyes glued on.
-    push_bone(
+    let face_z = 0.02 + head_r * 0.92;
+    let eye_y = head1 - head_r * 0.62;
+    let eye_x = head_r * 0.36;
+    push_sculpted(
         &mut segments,
         BodyLayer::Mass,
         BodyRole::Skin,
-        [-0.10 * b, head1 - 0.055, 0.045],
-        [0.10 * b, head1 - 0.055, 0.045],
-        0.080 * b,
+        [
+            -head_r * 0.62,
+            eye_y + head_r * 0.28,
+            face_z - head_r * 0.25,
+        ],
+        [head_r * 0.62, eye_y + head_r * 0.28, face_z - head_r * 0.25],
+        head_r * 0.30,
+        head_r * 0.30,
+        0.028,
+        0.004,
         Some(head),
         [0.0; 3],
         [0.0; 3],
     );
-    if build.headgear > 0.0 {
-        let hg = build.headgear.clamp(0.0, 1.0);
-        // Helmet crown & front brim/visor parented directly to the skull.
-        push_bone(
+
+    // 2. Negative Field Carving (`blend < 0`): carve 3-D eye sockets and
+    //    mouth hollows proportionally to `head_r` BEFORE placing eyes/fangs.
+    for side in [-1.0f32, 1.0] {
+        push_sculpted(
             &mut segments,
-            BodyLayer::Armor,
+            BodyLayer::Surface,
             BodyRole::Dark,
-            [0.0, head1 - 0.035, 0.0],
-            [0.0, head1 + 0.035 * hg, -0.01],
-            (build.head * 1.18) * b,
+            [side * eye_x, eye_y, face_z],
+            [side * eye_x, eye_y, face_z + head_r * 0.34],
+            head_r * 0.24,
+            head_r * 0.29,
+            -0.018,
+            0.0,
             Some(head),
             [0.0; 3],
             [0.0; 3],
         );
-        push_bone(
-            &mut segments,
-            BodyLayer::Armor,
-            BodyRole::Dark,
-            [-0.12 * b, head1 - 0.055, 0.095],
-            [0.12 * b, head1 - 0.055, 0.095],
-            (0.028 + 0.022 * hg) * b,
-            Some(head),
-            [0.0; 3],
-            [0.0; 3],
-        );
-        if hg > 0.75 {
-            // Heavy helm cheek guards & crest.
-            for side in [-1.0f32, 1.0] {
-                push_bone(
-                    &mut segments,
-                    BodyLayer::Armor,
-                    BodyRole::Dark,
-                    [side * 0.115 * b, head1 - 0.04, 0.04],
-                    [side * 0.105 * b, head0 + 0.02, 0.08],
-                    0.036 * b,
-                    Some(head),
-                    [0.0; 3],
-                    [0.0; 3],
-                );
-            }
-        }
     }
-    let jaw = if build.jaw > 0.0 {
+    if build.jaw > 0.0 {
         let j = build.jaw.clamp(0.0, 1.0);
-        let jaw_idx = push_bone(
+        let jaw_z = face_z - head_r * 0.15 + head_r * 0.22 * j;
+        let jaw_idx = push_sculpted(
+            &mut segments,
+            BodyLayer::Surface,
+            BodyRole::Skin,
+            [-head_r * 0.48, head0 + 0.01, jaw_z],
+            [head_r * 0.48, head0 + 0.01, jaw_z],
+            head_r * 0.34,
+            head_r * 0.34,
+            0.022,
+            0.005,
+            Some(head),
+            [0.0; 3],
+            [0.0; 3],
+        );
+        push_sculpted(
             &mut segments,
             BodyLayer::Surface,
             BodyRole::Dark,
-            [-0.085 * b, head0 + 0.035, 0.105],
-            [0.085 * b, head0 + 0.015, 0.105 + 0.04 * j],
-            (0.040 + 0.015 * j) * b,
-            Some(head),
+            [-head_r * 0.42, head0 + head_r * 0.22, jaw_z + head_r * 0.14],
+            [head_r * 0.42, head0 + head_r * 0.22, jaw_z + head_r * 0.48],
+            head_r * 0.20,
+            head_r * 0.24,
+            -0.014,
+            0.0,
+            Some(jaw_idx),
             [0.0; 3],
             [0.0; 3],
         );
-        push_bone(
-            &mut segments,
-            BodyLayer::Surface,
-            BodyRole::Bone,
-            [-0.095 * b, head1 - 0.085, 0.105],
-            [0.095 * b, head1 - 0.085, 0.105],
-            0.026 * b,
-            Some(head),
-            [0.0; 3],
-            [0.0; 3],
-        );
-        for x in [-0.045f32, -0.015, 0.015, 0.045] {
-            push_bone(
+        for frac in [-0.30f32, -0.10, 0.10, 0.30] {
+            push_sculpted(
                 &mut segments,
                 BodyLayer::Detail,
                 BodyRole::Bone,
-                [x * b, head0 + 0.055, 0.142],
-                [x * b, head0 + 0.030, 0.150],
-                0.011 * b,
+                [head_r * frac, head0 + head_r * 0.36, jaw_z + head_r * 0.26],
+                [head_r * frac, head0 + head_r * 0.14, jaw_z + head_r * 0.30],
+                head_r * 0.08,
+                head_r * 0.022,
+                0.005,
+                0.0,
                 Some(jaw_idx),
                 [0.0; 3],
                 [0.0; 3],
             );
         }
-        Some(jaw_idx)
-    } else {
-        // Subtle human chin/mouth line.
-        push_bone(
-            &mut segments,
-            BodyLayer::Detail,
-            BodyRole::Dark,
-            [-0.045 * b, head0 + 0.035, 0.125],
-            [0.045 * b, head0 + 0.035, 0.125],
-            0.010 * b,
-            Some(head),
-            [0.0; 3],
-            [0.0; 3],
-        );
-        None
-    };
-    let _ = jaw;
-    for side in [-1.0f32, 1.0] {
-        push_bone(
-            &mut segments,
-            BodyLayer::Marker,
-            BodyRole::Eye,
-            [side * 0.052 * b, head1 - 0.095, 0.132],
-            [side * 0.052 * b, head1 - 0.088, 0.142],
-            0.017 * b,
-            Some(head),
-            [0.0; 3],
-            [0.0; 3],
-        );
-        if build.horn > 0.0 {
-            push_bone(
-                &mut segments,
-                BodyLayer::Surface,
-                BodyRole::Bone,
-                [side * 0.075 * b, head1 - 0.035, 0.0],
-                [side * 0.15 * b, head1 + build.horn, -0.03],
-                0.024 * b,
-                Some(head),
-                [0.0; 3],
-                [0.0; 3],
-            );
-        }
     }
 
+    // 3. Articulated Limbs: tapered thighs -> calves -> boots, tapered biceps
+    //    -> forearms -> hands, smoothly blended across joints.
     for side in [-1.0f32, 1.0] {
-        let thigh = push_bone(
+        let thigh = push_sculpted(
             &mut segments,
             BodyLayer::Articulation,
             body_role,
             [side * hx, hip - 0.02, 0.0],
             [side * (hx + 0.03), knee, 0.02],
-            0.095 * b,
+            0.105 * b,
+            0.072 * b,
+            0.048,
+            body_relief,
             Some(pelvis),
             [0.0, 0.0, side],
             [0.0; 3],
         );
-        let shin = push_bone(
+        let shin = push_sculpted(
             &mut segments,
             BodyLayer::Articulation,
             boot_role,
             [side * (hx + 0.03), knee, 0.02],
-            [side * 0.14, ankle, 0.04],
-            0.070 * b,
+            [side * 0.14, ankle, 0.03],
+            0.076 * b,
+            0.050 * b,
+            0.032,
+            0.003,
             Some(thigh),
             [0.0, 0.0, side * 0.35],
             [0.0; 3],
         );
-        push_bone(
+        push_sculpted(
             &mut segments,
             BodyLayer::Articulation,
             boot_role,
             [side * 0.14, ankle, 0.0],
-            [side * 0.14, ankle - 0.03, 0.18],
-            0.060 * b,
+            [side * 0.14, ankle - 0.025, 0.18],
+            0.062 * b,
+            0.046 * b,
+            0.022,
+            0.002,
             Some(shin),
-            [0.0; 3],
-            [0.0; 3],
-        );
-        push_bone(
-            &mut segments,
-            BodyLayer::Articulation,
-            body_role,
-            [side * 0.14, knee, 0.02],
-            [side * 0.14, knee + 0.01, 0.02],
-            0.075 * b,
-            Some(thigh),
             [0.0; 3],
             [0.0; 3],
         );
@@ -510,84 +536,85 @@ pub fn humanoid_plan(build: HumanoidBuild) -> BodyPlan {
         } else {
             0.06
         };
-        let upper = push_bone(
+        let upper = push_sculpted(
             &mut segments,
             BodyLayer::Articulation,
             body_role,
             [side * sx, shoulder - 0.02, 0.0],
-            [side * (sx + 0.08), shoulder - 0.30, 0.04],
-            0.075 * b,
+            [side * (sx + 0.075), shoulder - 0.29, 0.04],
+            0.082 * b,
+            0.058 * b,
+            0.045,
+            body_relief,
             Some(shoulder_bone),
             [0.0, 0.0, -side],
             [0.0, 0.35, 0.0],
         );
-        let forearm = push_bone(
+        let forearm = push_sculpted(
             &mut segments,
             BodyLayer::Articulation,
             body_role,
-            [side * (sx + 0.08), shoulder - 0.30, 0.04],
+            [side * (sx + 0.075), shoulder - 0.29, 0.04],
             [side * (sx + 0.10), shoulder - 0.54, aim_forward],
-            0.060 * b,
+            0.062 * b,
+            0.042 * b,
+            0.034,
+            body_relief,
             Some(upper),
             [0.0, 0.0, side * 0.35],
             [0.0, 0.85, 0.0],
         );
-        let hand = push_bone(
+        let hand = push_sculpted(
             &mut segments,
             BodyLayer::Articulation,
             BodyRole::Skin,
             [side * (sx + 0.10), shoulder - 0.54, aim_forward],
             [side * (sx + 0.11), shoulder - 0.60, aim_forward + 0.06],
-            0.052 * b,
+            0.048 * b,
+            0.036 * b,
+            0.018,
+            0.002,
             Some(forearm),
             [0.0; 3],
             [0.0, 0.35, 0.0],
         );
         if side > 0.0 && build.held_reach > 0.0 {
-            // Held weapon (rifle, launcher, blade) parented to the right hand:
-            // stock, receiver, and forward barrel/blade follow the arm swing.
             let reach = build.held_reach.clamp(0.2, 1.2);
             let hx_w = sx + 0.10;
             let hy_w = shoulder - 0.56;
             let hz_w = aim_forward + 0.04;
-            push_bone(
+            push_sculpted(
                 &mut segments,
                 BodyLayer::Armor,
                 BodyRole::Dark,
-                [hx_w, hy_w - 0.03, hz_w - 0.24 * reach],
-                [hx_w, hy_w, hz_w + 0.12 * reach],
-                0.040 * b,
+                [hx_w, hy_w - 0.035, hz_w - 0.24 * reach],
+                [hx_w, hy_w, hz_w + 0.14 * reach],
+                0.046 * b,
+                0.034 * b,
+                0.010,
+                0.002,
                 Some(hand),
                 [0.0; 3],
                 [0.0, 0.25, 0.0],
             );
-            push_bone(
+            push_sculpted(
                 &mut segments,
                 BodyLayer::Surface,
                 BodyRole::Bone,
-                [hx_w, hy_w + 0.02, hz_w + 0.10 * reach],
-                [hx_w, hy_w + 0.02, hz_w + 0.68 * reach],
-                (0.026 + 0.014 * reach) * b,
-                Some(hand),
-                [0.0; 3],
-                [0.0, 0.30, 0.0],
-            );
-            push_bone(
-                &mut segments,
-                BodyLayer::Detail,
-                BodyRole::Dark,
-                [hx_w, hy_w - 0.03, hz_w + 0.18 * reach],
-                [hx_w, hy_w - 0.03, hz_w + 0.42 * reach],
-                0.028 * b,
+                [hx_w, hy_w + 0.022, hz_w + 0.10 * reach],
+                [hx_w, hy_w + 0.022, hz_w + 0.72 * reach],
+                (0.032 + 0.012 * reach) * b,
+                (0.018 + 0.008 * reach) * b,
+                0.008,
+                0.002,
                 Some(hand),
                 [0.0; 3],
                 [0.0, 0.30, 0.0],
             );
         } else {
-            // Three fingers and a thumb follow the bare hand.
             for finger in 0..3 {
-                let x = side * (sx + 0.11 + finger as f32 * 0.012);
-                push_bone(
+                let x = side * (sx + 0.105 + finger as f32 * 0.013);
+                push_sculpted(
                     &mut segments,
                     BodyLayer::Detail,
                     BodyRole::Bone,
@@ -598,35 +625,30 @@ pub fn humanoid_plan(build: HumanoidBuild) -> BodyPlan {
                     ],
                     [
                         x,
-                        shoulder - 0.66,
-                        aim_forward + 0.09 + finger as f32 * 0.012,
+                        shoulder - 0.67,
+                        aim_forward + 0.10 + finger as f32 * 0.012,
                     ],
-                    0.010 * b,
+                    0.012 * b,
+                    0.003 * b,
+                    0.006,
+                    0.0,
                     Some(hand),
                     [0.0; 3],
                     [0.0, 0.4, 0.0],
                 );
             }
-            push_bone(
-                &mut segments,
-                BodyLayer::Detail,
-                BodyRole::Bone,
-                [side * (sx + 0.09), shoulder - 0.56, aim_forward + 0.05],
-                [side * (sx + 0.06), shoulder - 0.62, aim_forward + 0.12],
-                0.012 * b,
-                Some(hand),
-                [0.0; 3],
-                [0.0, 0.4, 0.0],
-            );
         }
         if plate > 0.0 {
-            push_bone(
+            push_sculpted(
                 &mut segments,
                 BodyLayer::Armor,
                 BodyRole::Armor,
-                [side * sx, shoulder + 0.02, 0.0],
-                [side * (sx + 0.06), shoulder - 0.03, 0.0],
-                0.090 * b * plate,
+                [side * (sx - 0.02), shoulder + 0.035, 0.0],
+                [side * (sx + 0.085), shoulder - 0.035, 0.0],
+                0.095 * b * plate,
+                0.062 * b * plate,
+                0.020,
+                armor_relief,
                 Some(shoulder_bone),
                 [0.0; 3],
                 [0.0; 3],
@@ -634,8 +656,70 @@ pub fn humanoid_plan(build: HumanoidBuild) -> BodyPlan {
         }
     }
 
+    // 4. Headgear, Armor Plates, Horns, and Spikes (crisp bevel blend).
+    if build.headgear > 0.0 {
+        let hg = build.headgear.clamp(0.0, 1.0);
+        push_sculpted(
+            &mut segments,
+            BodyLayer::Armor,
+            BodyRole::Dark,
+            [0.0, head1 - 0.035, 0.0],
+            [0.0, head1 + 0.045 * hg, -0.01],
+            build.head * 1.24 * b,
+            build.head * 0.96 * b,
+            0.018,
+            armor_relief,
+            Some(head),
+            [0.0; 3],
+            [0.0; 3],
+        );
+        // Helmet front brim sits strictly ABOVE eye_y so it shades the sockets
+        // without burying the eyes at any scale.
+        push_sculpted(
+            &mut segments,
+            BodyLayer::Armor,
+            BodyRole::Dark,
+            [
+                -head_r * 0.92,
+                eye_y + head_r * 0.34,
+                face_z - head_r * 0.05,
+            ],
+            [head_r * 0.92, eye_y + head_r * 0.34, face_z - head_r * 0.05],
+            head_r * (0.18 + 0.10 * hg),
+            head_r * (0.18 + 0.10 * hg),
+            0.012,
+            armor_relief,
+            Some(head),
+            [0.0; 3],
+            [0.0; 3],
+        );
+        if hg > 0.75 {
+            for side in [-1.0f32, 1.0] {
+                push_sculpted(
+                    &mut segments,
+                    BodyLayer::Armor,
+                    BodyRole::Dark,
+                    [
+                        side * head_r * 0.92,
+                        eye_y + head_r * 0.20,
+                        face_z - head_r * 0.45,
+                    ],
+                    [side * head_r * 0.78, head0 + 0.01, face_z - head_r * 0.15],
+                    head_r * 0.28,
+                    head_r * 0.20,
+                    0.014,
+                    armor_relief,
+                    Some(head),
+                    [0.0; 3],
+                    [0.0; 3],
+                );
+            }
+        }
+    }
     if plate > 0.0 {
-        push_bone(
+        // Sculpted cuirass proud of `chest_r` so iron armor reads cleanly over
+        // the tunic/body mass at any bulk.
+        push_sculpted(
             &mut segments,
             BodyLayer::Armor,
             if clothed {
@@ -643,51 +727,84 @@ pub fn humanoid_plan(build: HumanoidBuild) -> BodyPlan {
             } else {
                 BodyRole::Armor
             },
-            [-sx * 0.62, chest + 0.055, 0.13],
-            [sx * 0.62, chest + 0.055, 0.13],
-            0.056 * b * plate,
+            [-sx * 0.56, chest + 0.055, chest_r * 0.78],
+            [sx * 0.56, chest + 0.055, chest_r * 0.78],
+            0.058 * b * plate,
+            0.058 * b * plate,
+            0.016,
+            armor_relief,
             Some(torso),
             [0.0; 3],
             [0.0; 3],
         );
-        push_bone(
+        push_sculpted(
             &mut segments,
             BodyLayer::Armor,
             BodyRole::Dark,
-            [-hx * 1.25, hip + 0.02, 0.095],
-            [hx * 1.25, hip + 0.02, 0.095],
-            0.048 * b * plate,
+            [-hx * 1.25, hip + 0.02, 0.135 * b],
+            [hx * 1.25, hip + 0.02, 0.135 * b],
+            0.044 * b * plate,
+            0.044 * b * plate,
+            0.014,
+            0.002,
             Some(pelvis),
             [0.0; 3],
             [0.0; 3],
         );
     }
-    if spike > 0.0 {
-        for side in [-1.0f32, 1.0] {
-            let shoulder_bone = if side < 0.0 { shoulder_l } else { shoulder_r };
-            push_bone(
+    for side in [-1.0f32, 1.0] {
+        if build.horn > 0.0 {
+            push_sculpted(
                 &mut segments,
                 BodyLayer::Surface,
                 BodyRole::Bone,
-                [side * (sx + 0.02), shoulder + 0.03, 0.0],
-                [side * (sx + 0.08), shoulder + 0.03 + 0.16 * spike, -0.03],
-                0.024 * b,
-                Some(shoulder_bone),
+                [side * 0.075 * b, head1 - 0.030, 0.0],
+                [side * 0.155 * b, head1 + build.horn, -0.035],
+                0.030 * b,
+                0.005 * b,
+                0.016,
+                0.003,
+                Some(head),
                 [0.0; 3],
                 [0.0; 3],
             );
-            push_bone(
+        }
+        if spike > 0.0 {
+            let shoulder_bone = if side < 0.0 { shoulder_l } else { shoulder_r };
+            push_sculpted(
                 &mut segments,
                 BodyLayer::Surface,
                 BodyRole::Bone,
-                [side * (sx - 0.05), shoulder + 0.04, -0.07],
-                [side * (sx - 0.11), shoulder + 0.06 + 0.12 * spike, -0.12],
-                0.018 * b,
+                [side * (sx + 0.01), shoulder + 0.03, 0.0],
+                [side * (sx + 0.09), shoulder + 0.03 + 0.17 * spike, -0.03],
+                0.028 * b,
+                0.004 * b,
+                0.014,
+                0.002,
                 Some(shoulder_bone),
                 [0.0; 3],
                 [0.0; 3],
             );
         }
+    }
+
+    // 5. Eyes seated INSIDE the carved eye sockets (emitted after carves,
+    //    positioned proportionally to `head_r` so they never sink inside).
+    for side in [-1.0f32, 1.0] {
+        push_sculpted(
+            &mut segments,
+            BodyLayer::Marker,
+            BodyRole::Eye,
+            [side * eye_x, eye_y, face_z - head_r * 0.06],
+            [side * eye_x, eye_y, face_z + head_r * 0.04],
+            head_r * 0.145,
+            head_r * 0.145,
+            0.005,
+            0.0,
+            Some(head),
+            [0.0; 3],
+            [0.0; 3],
+        );
     }
 
     // Hunch is a shear of the upper body: hips stay, shoulders and skull lean
@@ -1068,7 +1185,30 @@ pub fn project_plan(
             } else {
                 0.0
             };
-            Capsule::new(at(a), at(b), segment.radius * scale, color, emission)
+            let (metallic, roughness) = match segment.role {
+                BodyRole::Skin => (0.0, 0.72),
+                BodyRole::Dark => (0.30, 0.40),
+                BodyRole::Armor => (0.45, 0.36),
+                BodyRole::Bone => (0.15, 0.38),
+                BodyRole::Eye => (0.0, 0.15),
+            };
+            let r_b = if segment.radius_b > 0.0 {
+                segment.radius_b
+            } else {
+                segment.radius
+            };
+            Capsule::field(
+                at(a),
+                at(b),
+                segment.radius * scale,
+                r_b * scale,
+                segment.blend * scale,
+                segment.relief * scale,
+                color,
+                emission,
+                metallic,
+                roughness,
+            )
         })
         .collect()
 }

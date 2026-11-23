@@ -384,9 +384,12 @@ a full pixel HUD, lift doors and GI (`out/350`); a humanoid skeleton generator
 with parent-following pose replaces the capsule blob (`out/351`). A single-frame HSV scan was falsified on a fireball and replaced by
 process-first discovery (`rheo-track::holo`, `rheo evaluate entities`) plus
 coarse-to-fine holographic unfolding (`dzog-play::unfold`, metric EDT +
-Fourier spine + closed-loop IoU). One `HumanoidBuild` generator with
-`clothing`/`headgear`/`jaw`/`held_reach` now projects Wolf3D (`out/355`),
-Quake 1 (`out/356`), and Doom (`out/352`) 3-D creatures from one skeleton.
+Fourier spine + closed-loop IoU). One `HumanoidBuild` generator with `clothing`/`headgear`/`jaw`/`held_reach`
+projects Wolf3D (`out/357`), Quake 1 (`out/358`), and Doom (`out/359`)
+through a single tight-AABB sphere-traced **Holographic Field Body**
+(`trace_holon_field`: tapered cones, `smin`, negative carving, 3-octave gyroid
+relief, 3-tap cavity AO, PBR metallic/roughness), while `solve_hologram`
+competes multiple generative strategies against the observed target.
 Dense evidence is load-bearing: the
 bounded aperture is 0 on sparse and 2.00 m on dense. Held-out replay gives
 SSIM 0.2163 / edge 0.135 / RGB MAE 65.95 (albedo fit 0.165/0.191); the source

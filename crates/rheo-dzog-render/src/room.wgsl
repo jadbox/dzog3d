@@ -110,9 +110,10 @@ struct Panel {
 };
 
 struct Capsule {
-    a: vec4<f32>, // xyz, radius
-    b: vec4<f32>,
-    color: vec4<f32>,
+    a: vec4<f32>,     // xyz, radius_a
+    b: vec4<f32>,     // xyz, radius_b
+    color: vec4<f32>, // rgb albedo, emission
+    form: vec4<f32>,  // blend (>0 smin, <0 carve, 0 rigid), relief_amp, metallic, roughness
 };
 
 struct Sphere {
@@ -182,6 +183,12 @@ struct Hit {
     glass: u32,
     /// Optical thickness of a thin transmissive section; 0 for a volume.
     thin: f32,
+    /// Self-field cavity ambient occlusion (1 = open, <1 = crevice).
+    ao: f32,
+    /// Per-hit roughness override for implicit field surfaces (<0 uses default).
+    roughness: f32,
+    /// Per-hit metallic weight for implicit field surfaces.
+    metallic: f32,
 };
 
 @group(0) @binding(0) var<uniform> camera: Camera;
@@ -666,9 +673,55 @@ fn empty_hit(tmax: f32) -> Hit {
     hit.emission = 0.0;
     hit.base = 0u;
     hit.glass = 0u;
+    hit.ao = 1.0;
+    hit.roughness = -1.0;
+    hit.metallic = 0.0;
     return hit;
 }
 
+/// Exact distance to a tapered rounded cone from `a` (radius `r1`) to `b`
+/// (radius `r2`). Handles spheres (`a == b`), uniform capsules (`r1 == r2`),
+/// tapered limbs, flared helmets, and sharp horns through one law.
+fn sd_round_cone(p: vec3<f32>, a: vec3<f32>, b: vec3<f32>, r1: f32, r2: f32) -> f32 {
+    let ba = b - a;
+    let l2 = dot(ba, ba);
+    if (l2 < 1.0e-8) {
+        return length(p - a) - max(r1, r2);
+    }
+    let rr = r1 - r2;
+    let a2 = l2 - rr * rr;
+    let il2 = 1.0 / l2;
+    let pa = p - a;
+    let y = dot(pa, ba);
+    let z = y - l2;
+    let x_vec = pa * l2 - ba * y;
+    let x2 = dot(x_vec, x_vec);
+    let y2 = y * y * l2;
+    let z2 = z * z * l2;
+    let k = sign(rr) * rr * rr * x2;
+    if (sign(z) * a2 * z2 > k) {
+        return sqrt(x2 + z2) * il2 - r2;
+    }
+    if (sign(y) * a2 * y2 < k) {
+        return sqrt(x2 + y2) * il2 - r1;
+    }
+    return (sqrt(max(x2 * a2 * il2, 0.0)) + y * rr) * il2 - r1;
+}
+
+/// Three self-similar octaves of 3-D gyroid interference: enfolded holographic
+/// surface detail across body, part, and micro scales with zero UV seams.
+fn holon_gyroid(p: vec3<f32>) -> f32 {
+    return dot(sin(p), cos(p.yzx));
+}
+
+fn holon_relief(p: vec3<f32>) -> f32 {
+    return 0.55 * holon_gyroid(p * 14.0)
+        + 0.30 * holon_gyroid(p * 29.0)
+        + 0.15 * holon_gyroid(p * 61.0);
+}
+
+/// Exact front-surface ray-capsule intersection (replaces the old centerline
+/// plane hit so rigid capsules carry true 3-D curvature and front normals).
 fn implicit_capsule_hit(
     ro: vec3<f32>,
     rd: vec3<f32>,
@@ -676,43 +729,256 @@ fn implicit_capsule_hit(
     capsule: Capsule,
 ) -> Hit {
     var hit = empty_hit(tmax);
-    for (var endpoint = 0u; endpoint < 2u; endpoint = endpoint + 1u) {
-        let center = select(capsule.a.xyz, capsule.b.xyz, endpoint == 1u);
-        let oc = center - ro;
-        let tca = dot(oc, rd);
-        if (tca > 0.05 && tca < hit.t) {
-            let d2 = dot(oc, oc) - tca * tca;
-            if (d2 < capsule.a.w * capsule.a.w) {
+    let pa = capsule.a.xyz;
+    let pb = capsule.b.xyz;
+    let r1 = capsule.a.w;
+    let r2 = select(r1, capsule.b.w, capsule.b.w > 0.0);
+    let ba = pb - pa;
+    let baba = dot(ba, ba);
+    if (abs(r1 - r2) < 1.0e-4) {
+        let oa = ro - pa;
+        let bard = dot(ba, rd);
+        let baoa = dot(ba, oa);
+        let rdoa = dot(rd, oa);
+        let oaoa = dot(oa, oa);
+        let a_q = baba - bard * bard;
+        let b_q = baba * rdoa - baoa * bard;
+        let c_q = baba * oaoa - baoa * baoa - r1 * r1 * baba;
+        let h_q = b_q * b_q - a_q * c_q;
+        if (h_q >= 0.0) {
+            let t = (-b_q - sqrt(h_q)) / max(a_q, 1.0e-9);
+            let y = baoa + t * bard;
+            if (y > 0.0 && y < baba && t > 0.02 && t < hit.t) {
                 hit.valid = true;
-                hit.t = tca;
-                hit.p = ro + rd * tca;
-                let radial = hit.p - center;
+                hit.t = t;
+                hit.p = ro + rd * t;
+                let s = clamp(y / max(baba, 1.0e-9), 0.0, 1.0);
+                let radial = hit.p - (pa + ba * s);
                 hit.n = select(-rd, normalize(radial), length(radial) > 1.0e-6);
-                hit.kind = 6u;
-                hit.color = capsule.color.rgb;
-                hit.emission = capsule.color.w;
+            }
+            // Endpoint sphere caps: true front surface t_cap = -b - sqrt(disc).
+            let oc = select(ro - pb, oa, y <= 0.0);
+            let center = select(pb, pa, y <= 0.0);
+            let bc = dot(rd, oc);
+            let cc = dot(oc, oc) - r1 * r1;
+            let hc = bc * bc - cc;
+            if (hc >= 0.0) {
+                let tc = -bc - sqrt(hc);
+                if (tc > 0.02 && tc < hit.t) {
+                    hit.valid = true;
+                    hit.t = tc;
+                    hit.p = ro + rd * tc;
+                    let radial = hit.p - center;
+                    hit.n = select(-rd, normalize(radial), length(radial) > 1.0e-6);
+                }
+            }
+        }
+    } else {
+        // Tapered rigid cone: bounding sphere + 12-step sphere trace.
+        let center = 0.5 * (pa + pb);
+        let bound = 0.5 * sqrt(baba) + max(r1, r2) + 0.01;
+        let oc = ro - center;
+        let b_s = dot(oc, rd);
+        let c_s = dot(oc, oc) - bound * bound;
+        let disc = b_s * b_s - c_s;
+        if (disc >= 0.0) {
+            let root = sqrt(disc);
+            var t = max(-b_s - root, 0.02);
+            let limit = min(-b_s + root, hit.t);
+            for (var step = 0u; step < 14u; step = step + 1u) {
+                if (t >= limit) {
+                    break;
+                }
+                let p = ro + rd * t;
+                let d = sd_round_cone(p, pa, pb, r1, r2);
+                if (d < 0.0015) {
+                    hit.valid = true;
+                    hit.t = t;
+                    hit.p = p;
+                    let e = 0.003;
+                    let gx = sd_round_cone(p + vec3<f32>(e, 0.0, 0.0), pa, pb, r1, r2)
+                        - sd_round_cone(p - vec3<f32>(e, 0.0, 0.0), pa, pb, r1, r2);
+                    let gy = sd_round_cone(p + vec3<f32>(0.0, e, 0.0), pa, pb, r1, r2)
+                        - sd_round_cone(p - vec3<f32>(0.0, e, 0.0), pa, pb, r1, r2);
+                    let gz = sd_round_cone(p + vec3<f32>(0.0, 0.0, e), pa, pb, r1, r2)
+                        - sd_round_cone(p - vec3<f32>(0.0, 0.0, e), pa, pb, r1, r2);
+                    hit.n = normalize(vec3<f32>(gx, gy, gz));
+                    break;
+                }
+                t += d;
             }
         }
     }
-    let result = segment_distance(ro, rd, capsule.a.xyz, capsule.b.xyz);
-    if (result.x < capsule.a.w && result.y < hit.t) {
-        hit.valid = true;
-        hit.t = result.y;
-        hit.p = ro + rd * result.y;
-        // The analytic capsule normal: from the closest point on the segment to
-        // the hit, not the view ray. A ball then shades as a sphere and the
-        // paddle as a lit capsule.
-        let ba = capsule.b.xyz - capsule.a.xyz;
-        let s = clamp(
-            dot(hit.p - capsule.a.xyz, ba) / max(dot(ba, ba), 1.0e-9),
-            0.0,
-            1.0,
-        );
-        let radial = hit.p - (capsule.a.xyz + ba * s);
-        hit.n = select(-rd, normalize(radial), length(radial) > 1.0e-6);
+    if (hit.valid) {
         hit.kind = 6u;
         hit.color = capsule.color.rgb;
         hit.emission = capsule.color.w;
+        hit.metallic = clamp(capsule.form.z, 0.0, 1.0);
+        if (capsule.form.w > 0.0) {
+            hit.roughness = clamp(capsule.form.w, 0.05, 1.0);
+        }
+    }
+    return hit;
+}
+
+/// Evaluate the signed distance of one Holographic Field Body (`form.x != 0`):
+/// tapered cones superposed by polynomial `smin`, negative cavity carves by
+/// `smax`, and multi-octave 3-D gyroid holographic relief (`form.y`).
+fn holon_field_dist(p: vec3<f32>, base: u32, count: u32) -> f32 {
+    var d = 1.0e5;
+    var relief = 0.0;
+    for (var i = 0u; i < count; i = i + 1u) {
+        let c = capsules[base + i];
+        let k = c.form.x;
+        if (k == 0.0) {
+            continue;
+        }
+        let r1 = c.a.w;
+        let r2 = select(r1, c.b.w, c.b.w > 0.0);
+        let dc = sd_round_cone(p, c.a.xyz, c.b.xyz, r1, r2);
+        if (k > 0.0) {
+            let h = clamp(0.5 + 0.5 * (d - dc) / k, 0.0, 1.0);
+            d = mix(d, dc, h) - k * h * (1.0 - h);
+            relief = mix(relief, c.form.y, h);
+        } else {
+            // Negative `blend` carves a smooth hollow (eye sockets, visors, jaws).
+            let kc = -k;
+            let h = clamp(0.5 - 0.5 * (d + dc) / kc, 0.0, 1.0);
+            d = mix(d, -dc, h) + kc * h * (1.0 - h);
+        }
+    }
+    if (relief > 1.0e-5) {
+        d += relief * holon_relief(p);
+    }
+    return d;
+}
+
+struct HolonMaterial {
+    albedo: vec3<f32>,
+    emission: f32,
+    metallic: f32,
+    roughness: f32,
+};
+
+/// Material superposition at the hit point, sharing the exact same `smin`
+/// weights as `holon_field_dist` so transitions across skin/cloth/armor match
+/// the field envelope.
+fn holon_field_material(p: vec3<f32>, base: u32, count: u32) -> HolonMaterial {
+    var d = 1.0e5;
+    var mat = HolonMaterial(vec3<f32>(0.4), 0.0, 0.0, 0.55);
+    for (var i = 0u; i < count; i = i + 1u) {
+        let c = capsules[base + i];
+        let k = c.form.x;
+        if (k == 0.0) {
+            continue;
+        }
+        let r1 = c.a.w;
+        let r2 = select(r1, c.b.w, c.b.w > 0.0);
+        let dc = sd_round_cone(p, c.a.xyz, c.b.xyz, r1, r2);
+        let rough = select(0.55, clamp(c.form.w, 0.05, 1.0), c.form.w > 0.0);
+        if (k > 0.0) {
+            let h = clamp(0.5 + 0.5 * (d - dc) / k, 0.0, 1.0);
+            d = mix(d, dc, h) - k * h * (1.0 - h);
+            mat.albedo = mix(mat.albedo, c.color.rgb, h);
+            mat.emission = mix(mat.emission, c.color.w, h);
+            mat.metallic = mix(mat.metallic, clamp(c.form.z, 0.0, 1.0), h);
+            mat.roughness = mix(mat.roughness, rough, h);
+        } else {
+            let kc = -k;
+            let h = clamp(0.5 - 0.5 * (d + dc) / kc, 0.0, 1.0);
+            d = mix(d, -dc, h) + kc * h * (1.0 - h);
+            // Carved interior takes the carve's dark tint cleanly.
+            mat.albedo = mix(mat.albedo, c.color.rgb, h * 0.92);
+            mat.roughness = mix(mat.roughness, 0.90, h);
+        }
+    }
+    // Enfolded micro-tonal variation coupled to the same 3-D gyroid relief
+    // field: ridges catch slightly more light, troughs hold grime/shadow.
+    let micro = clamp(holon_relief(p) * 0.14, -0.18, 0.18);
+    mat.albedo = clamp(mat.albedo * (1.0 + micro), vec3<f32>(0.0), vec3<f32>(1.0));
+    return mat;
+}
+
+/// Ray-march a tight-AABB-culled Holographic Field Body: 36-step sphere trace,
+/// 4-tap tetrahedron gradient normal, and 3-tap self-field cavity AO.
+fn trace_holon_field(
+    ro: vec3<f32>,
+    rd: vec3<f32>,
+    tmax: f32,
+    base: u32,
+    count: u32,
+) -> Hit {
+    var hit = empty_hit(tmax);
+    var bmin = vec3<f32>(1.0e9);
+    var bmax = vec3<f32>(-1.0e9);
+    var has_field = false;
+    for (var i = 0u; i < count; i = i + 1u) {
+        let c = capsules[base + i];
+        if (c.form.x <= 0.0) {
+            continue;
+        }
+        has_field = true;
+        let pad = max(c.a.w, c.b.w) + c.form.x * 0.5 + c.form.y * 2.0 + 0.02;
+        bmin = min(bmin, min(c.a.xyz, c.b.xyz) - vec3<f32>(pad));
+        bmax = max(bmax, max(c.a.xyz, c.b.xyz) + vec3<f32>(pad));
+    }
+    if (!has_field) {
+        return hit;
+    }
+    // Single tight AABB slab test: rays outside the body pay ~6 ALU ops.
+    let inv_rd = vec3<f32>(
+        select(1.0e9, 1.0 / rd.x, abs(rd.x) > 1.0e-7),
+        select(1.0e9, 1.0 / rd.y, abs(rd.y) > 1.0e-7),
+        select(1.0e9, 1.0 / rd.z, abs(rd.z) > 1.0e-7),
+    );
+    let t0s = (bmin - ro) * inv_rd;
+    let t1s = (bmax - ro) * inv_rd;
+    let tsmaller = min(t0s, t1s);
+    let tbigger = max(t0s, t1s);
+    let t_enter = max(max(tsmaller.x, max(tsmaller.y, tsmaller.z)), 0.02);
+    let t_exit = min(min(tbigger.x, min(tbigger.y, tbigger.z)), tmax);
+    if (t_exit <= t_enter) {
+        return hit;
+    }
+    var t = t_enter;
+    for (var step = 0u; step < 36u; step = step + 1u) {
+        if (t >= t_exit) {
+            break;
+        }
+        let p = ro + rd * t;
+        let d = holon_field_dist(p, base, count);
+        if (d < 0.0018) {
+            hit.valid = true;
+            hit.t = t;
+            hit.p = p;
+            // 4-tap tetrahedron gradient for exact continuous normal.
+            let e = 0.003;
+            let k0 = vec3<f32>(1.0, -1.0, -1.0);
+            let k1 = vec3<f32>(-1.0, -1.0, 1.0);
+            let k2 = vec3<f32>(-1.0, 1.0, -1.0);
+            let k3 = vec3<f32>(1.0, 1.0, 1.0);
+            let n = normalize(
+                k0 * holon_field_dist(p + k0 * e, base, count)
+                    + k1 * holon_field_dist(p + k1 * e, base, count)
+                    + k2 * holon_field_dist(p + k2 * e, base, count)
+                    + k3 * holon_field_dist(p + k3 * e, base, count),
+            );
+            hit.n = n;
+            let mat = holon_field_material(p, base, count);
+            hit.kind = 6u;
+            hit.color = mat.albedo;
+            hit.emission = mat.emission;
+            hit.metallic = mat.metallic;
+            hit.roughness = mat.roughness;
+            // 3-tap self-field cavity ambient occlusion: darkens carved eye
+            // sockets, helmet undercuts, jawlines, and armor creases.
+            let ao1 = clamp(holon_field_dist(p + n * 0.032, base, count) / 0.032, 0.0, 1.0);
+            let ao2 = clamp(holon_field_dist(p + n * 0.085, base, count) / 0.085, 0.0, 1.0);
+            let ao3 = clamp(holon_field_dist(p + n * 0.180, base, count) / 0.180, 0.0, 1.0);
+            hit.ao = clamp(0.24 + 0.76 * (0.45 * ao1 + 0.35 * ao2 + 0.20 * ao3), 0.22, 1.0);
+            return hit;
+        }
+        t += max(d * 0.85, 0.002);
     }
     return hit;
 }
@@ -725,10 +991,22 @@ fn trace_implicit(
     count: u32,
 ) -> Hit {
     var hit = empty_hit(tmax);
+    var has_field = false;
     for (var i = 0u; i < count; i = i + 1u) {
-        let candidate = implicit_capsule_hit(ro, rd, hit.t, capsules[base + i]);
+        let c = capsules[base + i];
+        if (c.form.x != 0.0) {
+            has_field = true;
+            continue;
+        }
+        let candidate = implicit_capsule_hit(ro, rd, hit.t, c);
         if (candidate.valid) {
             hit = candidate;
+        }
+    }
+    if (has_field) {
+        let field_hit = trace_holon_field(ro, rd, hit.t, base, count);
+        if (field_hit.valid && field_hit.t < hit.t) {
+            hit = field_hit;
         }
     }
     return hit;
@@ -2385,13 +2663,13 @@ fn capsule_shadow(
         let end = min(instance.base + instance.count, instance.base + 64u);
         for (var c = instance.base; c < end; c = c + 1u) {
             let capsule = capsules[c];
-            // An emissive boundary is a source, not an occluder: the same rule
-            // the observed path applies to a glowing surface.
-            if (capsule.color.w > 0.0) {
+            // Emissive sources and negative cavity carves do not cast shadows.
+            if (capsule.color.w > 0.0 || capsule.form.x < 0.0) {
                 continue;
             }
+            let r_max = max(capsule.a.w, capsule.b.w);
             let hit = segment_distance(start, dir, capsule.a.xyz, capsule.b.xyz);
-            if (hit.x < capsule.a.w && hit.y < distance) {
+            if (hit.x < r_max && hit.y < distance) {
                 return 0.0;
             }
         }
@@ -3609,6 +3887,9 @@ fn boundary_roughness(hit: Hit) -> f32 {
     if (hit.kind == 6u && hit.sphere < u32(camera.misc.w)) {
         return clamp(spheres[hit.sphere].absorption.w, 0.02, 1.0);
     }
+    if (hit.kind == 6u && hit.roughness >= 0.0) {
+        return clamp(hit.roughness, 0.05, 1.0);
+    }
     return 0.55;
 }
 
@@ -3706,7 +3987,11 @@ fn surface_split_mode(hit: Hit, rd: vec3<f32>, cheap: bool) -> Shade {
             let rim = pow(1.0 - clamp(dot(normal, -rd), 0.0, 1.0), 2.5);
             albedo = mix(albedo, vec3<f32>(0.18, 0.20, 0.55), rim * 0.65);
         } else {
-            albedo = hit.color;
+            // Apply self-field cavity AO and Fresnel metallic edge highlight
+            // for holographic field bodies; rigid capsules have ao == 1.0.
+            let fresnel = pow(1.0 - clamp(dot(normal, -rd), 0.0, 1.0), 3.0);
+            let metal_rim = hit.metallic * (0.25 + 0.75 * fresnel) * 0.45;
+            albedo = (hit.color * hit.ao) + hit.color * metal_rim;
         }
     } else if (hit.kind == 9u) {
         light = observed_lightmap(hit);
@@ -5264,9 +5549,13 @@ fn vs_capsule_gbuffer(@builtin(vertex_index) index: u32) -> CapsuleVaryings {
     let capsule_index = index / 6u;
     let corner = index % 6u;
     let capsule = capsules[capsule_index];
+    if (capsule.form.x < 0.0) {
+        return CapsuleVaryings(vec4<f32>(2.0, 2.0, 2.0, 1.0), capsule_index);
+    }
     let half = length(capsule.b.xyz - capsule.a.xyz) * 0.5;
     let center = (capsule.a.xyz + capsule.b.xyz) * 0.5;
-    let radius = half + capsule.a.w;
+    let r_max = max(capsule.a.w, capsule.b.w);
+    let radius = half + r_max + max(capsule.form.x, 0.0) * 0.6 + capsule.form.y * 2.0;
     var offsets = array<vec2<f32>, 6>(
         vec2<f32>(-1.0, -1.0),
         vec2<f32>(1.0, -1.0),
@@ -5312,11 +5601,22 @@ fn fs_capsule_depth(in: CapsuleVaryings) -> ImplicitVisOut {
             + camera.right_aspect.xyz * (ndc.x * camera.right_aspect.w * camera.forward_tan.w)
             + camera.up_pad.xyz * (ndc.y * camera.forward_tan.w),
     );
+    var cap = capsules[in.capsule_index];
+    if (cap.form.x < 0.0) {
+        discard;
+    }
+    // Expand the visibility-depth bound by the smooth-min fillet radius so
+    // blended joints always clear the G-buffer and enter `trace_holon_field`.
+    let fillet = max(cap.form.x, 0.0) * 0.55 + cap.form.y * 2.0;
+    cap.a.w += fillet;
+    if (cap.b.w > 0.0) {
+        cap.b.w += fillet;
+    }
     let hit = implicit_capsule_hit(
         camera.position_time.xyz,
         dir,
         1.0e4,
-        capsules[in.capsule_index],
+        cap,
     );
     if (!hit.valid) {
         discard;

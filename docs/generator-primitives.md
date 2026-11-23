@@ -22,7 +22,9 @@ already lives in `style_brute.json`; its Rust constructor is now test-only.
 | `BodyPlan` + layers | segments, joints, parents, markers; humanoid and orb generators | creatures, guards, pickups, torches |
 | `rheo-track::holo` | auto HUD/viewmodel mask, camera-residual + local saliency tracking, transient rejection | 2-D and 3-D video entity discovery |
 | `dzog-play::unfold` | metric EDT, 4-harmonic Fourier spine, residual limbs, $C\ell_{2,0}$ pursuit, IoU gate | video hologram → procedural `BodyPlan` |
-| `HumanoidBuild` | `clothing`, `headgear`, `jaw`, `held_reach`, `hunch`, `armor`, `spikes` on one skeleton | Wolf3D guard, Quake ogre/knight, Doom imp |
+| `HumanoidBuild` | `clothing`, `headgear`, `jaw`, `held_reach`, `hunch`, `armor`, `spikes` scaled to `head_r`/`chest_r` | Wolf3D guard, Quake ogre/knight, Doom imp |
+| `HolonField` (`room.wgsl`) | tapered `sd_round_cone`, `smin` blend, negative cavity carve, 3-octave gyroid relief, 3-tap cavity AO, PBR metallic/roughness | sculpted 3-D creatures & unfolded entities |
+| `solve_hologram` | multi-strategy analysis-by-synthesis (`MedialUnfold` vs tuned `HumanoidParametric` vs `OrbParametric`) | automatic generator strategy selection |
 | `CreatureSpec` | colours, scale, plan | Doom demon, Wolf mutant |
 | `WeaponSpec` | barrel, cadence, pellets, spread | pulse/scatter, pistol |
 | `MissionAnchors` + `hold` | key/door/enemy/exit, guard | Doom, Wolf |

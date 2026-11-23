@@ -1699,7 +1699,15 @@ pub struct Capsule {
     pub a: [f32; 3],
     pub b: [f32; 3],
     pub radius: f32,
-    /// The one material record; colour and emission are its projections.
+    /// Distal radius at `b`. When equal to `radius` (or `<= 0`), forms a
+    /// uniform capsule; otherwise forms a tapered rounded cone.
+    pub radius_b: f32,
+    /// Field superposition radius in metres. `0` = rigid analytic hit,
+    /// `> 0` = smooth-min additive field body, `< 0` = smooth cavity carve.
+    pub blend: f32,
+    /// 3-D holographic / harmonic surface relief amplitude in metres.
+    pub relief: f32,
+    /// The one material record; colour, emission, metallic and roughness live here.
     pub material: MaterialSection,
 }
 
@@ -1710,10 +1718,47 @@ impl Capsule {
             a,
             b,
             radius,
+            radius_b: radius,
+            blend: 0.0,
+            relief: 0.0,
             material: MaterialSection {
                 albedo: color,
                 pattern: 2,
                 emission,
+                ..Default::default()
+            },
+        }
+    }
+
+    /// Authoring helper for a holographic field element: tapered rounded cone,
+    /// smooth-min superposition (or negative carving), 3-D harmonic relief, and
+    /// PBR metallic/roughness on the one material record.
+    #[allow(clippy::too_many_arguments)]
+    pub fn field(
+        a: [f32; 3],
+        b: [f32; 3],
+        radius_a: f32,
+        radius_b: f32,
+        blend: f32,
+        relief: f32,
+        color: [f32; 3],
+        emission: f32,
+        metallic: f32,
+        roughness: f32,
+    ) -> Self {
+        Self {
+            a,
+            b,
+            radius: radius_a,
+            radius_b: if radius_b > 0.0 { radius_b } else { radius_a },
+            blend,
+            relief,
+            material: MaterialSection {
+                albedo: color,
+                pattern: 2,
+                emission,
+                metallic,
+                roughness,
                 ..Default::default()
             },
         }
@@ -6598,7 +6643,7 @@ impl RoomRenderer {
         });
         let capsules = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("dzog room capsules"),
-            size: (MAX_CAPSULES * 48) as u64,
+            size: (MAX_CAPSULES * 64) as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -10151,16 +10196,21 @@ impl RoomRenderer {
             .and_then(|frame| frame.dynamic.as_ref())
             .is_some_and(|section| section.stability == SectionStability::Stable);
         if !frozen || self.capsules_uploaded_count != active_capsules.len() {
-            let mut capsule_bytes = vec![0u8; MAX_CAPSULES * 48];
+            let mut capsule_bytes = vec![0u8; MAX_CAPSULES * 64];
             for (index, capsule) in active_capsules.iter().enumerate() {
-                let offset = index * 48;
+                let offset = index * 64;
+                let r_b = if capsule.radius_b > 0.0 {
+                    capsule.radius_b
+                } else {
+                    capsule.radius
+                };
                 write_vec4(
                     &mut capsule_bytes[offset..offset + 16],
                     [capsule.a[0], capsule.a[1], capsule.a[2], capsule.radius],
                 );
                 write_vec4(
                     &mut capsule_bytes[offset + 16..offset + 32],
-                    [capsule.b[0], capsule.b[1], capsule.b[2], 0.0],
+                    [capsule.b[0], capsule.b[1], capsule.b[2], r_b],
                 );
                 write_vec4(
                     &mut capsule_bytes[offset + 32..offset + 48],
@@ -10169,6 +10219,15 @@ impl RoomRenderer {
                         capsule.material.albedo[1],
                         capsule.material.albedo[2],
                         capsule.material.emission,
+                    ],
+                );
+                write_vec4(
+                    &mut capsule_bytes[offset + 48..offset + 64],
+                    [
+                        capsule.blend,
+                        capsule.relief,
+                        capsule.material.metallic,
+                        capsule.material.roughness,
                     ],
                 );
             }
@@ -15345,7 +15404,7 @@ mod shadow_slot_tests {
                 });
                 let capsules = device.create_buffer(&wgpu::BufferDescriptor {
                     label: Some("shadow probe capsules"),
-                    size: (MAX_CAPSULES * 48) as u64,
+                    size: (MAX_CAPSULES * 64) as u64,
                     usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
                     mapped_at_creation: false,
                 });
@@ -15480,14 +15539,19 @@ mod shadow_slot_tests {
                     ],
                 );
                 queue.write_buffer(&self.params, 0, &params);
-                let mut capsule_bytes = vec![0u8; MAX_CAPSULES * 48];
+                let mut capsule_bytes = vec![0u8; MAX_CAPSULES * 64];
+                let r_b = if capsule.radius_b > 0.0 {
+                    capsule.radius_b
+                } else {
+                    capsule.radius
+                };
                 write_vec4(
                     &mut capsule_bytes[0..16],
                     [capsule.a[0], capsule.a[1], capsule.a[2], capsule.radius],
                 );
                 write_vec4(
                     &mut capsule_bytes[16..32],
-                    [capsule.b[0], capsule.b[1], capsule.b[2], 0.0],
+                    [capsule.b[0], capsule.b[1], capsule.b[2], r_b],
                 );
                 write_vec4(
                     &mut capsule_bytes[32..48],
@@ -15496,6 +15560,15 @@ mod shadow_slot_tests {
                         capsule.material.albedo[1],
                         capsule.material.albedo[2],
                         capsule.material.emission,
+                    ],
+                );
+                write_vec4(
+                    &mut capsule_bytes[48..64],
+                    [
+                        capsule.blend,
+                        capsule.relief,
+                        capsule.material.metallic,
+                        capsule.material.roughness,
                     ],
                 );
                 queue.write_buffer(&self.capsules, 0, &capsule_bytes);

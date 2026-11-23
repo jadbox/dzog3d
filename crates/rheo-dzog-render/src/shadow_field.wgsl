@@ -3,6 +3,7 @@ struct Capsule {
     a: vec4<f32>,
     b: vec4<f32>,
     color: vec4<f32>,
+    form: vec4<f32>,
 };
 
 struct ShadowParams {
@@ -90,20 +91,20 @@ fn shadow_field(@builtin(global_invocation_id) id: vec3<u32>) {
                 let end = instance.base + instance.count;
                 for (var c = instance.base; c < end; c = c + 1u) {
                     let capsule = capsules[c];
-                    // A source is not an occluder: an emissive body does not
-                    // write its (voxel-blocky) silhouette into the field.
-                    if (capsule.color.w > 0.0) {
+                    // Emissive sources and negative cavity carves are not occluders.
+                    if (capsule.color.w > 0.0 || capsule.form.x < 0.0) {
                         continue;
                     }
                     // Small dynamic bodies are below the field's resolution: a
                     // single voxel would print a square. Their analytic
                     // capsule shadow is the correct representation.
                     let cell = (params.grid_max.x - params.grid_min.x) / f32(dims.x);
-                    if (capsule.a.w < cell * 1.5) {
+                    let r_max = max(capsule.a.w, capsule.b.w);
+                    if (r_max < cell * 1.5) {
                         continue;
                     }
                     let hit = ray_segment(p, dir, capsule.a.xyz, capsule.b.xyz);
-                    if (hit.x < capsule.a.w && hit.y < distance) {
+                    if (hit.x < r_max && hit.y < distance) {
                         visible = 0u;
                         break;
                     }

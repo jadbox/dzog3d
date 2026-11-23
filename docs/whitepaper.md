@@ -1383,6 +1383,24 @@ generator as a **probabilistic inverse projection**:
   sections) through the same parent-linked skeleton with zero game branches.
   `orb_plan` (`out/354`) remains on the same projector for non-humanoid
   creatures.
+
+  Rigid hard-union capsules produced flat-shaded balloon-animal silhouettes
+  because `implicit_capsule_hit` intersected at the centerline plane and
+  lacked taper, blending, cavities, relief, and cavity occlusion. Extending
+  the existing `capsules` buffer (`48 B → 64 B`, zero new GPU bindings) fixes
+  exact front-surface hits for rigid elements (`blend == 0`) and adds
+  tight-AABB sphere-traced **Holographic Field Bodies** (`trace_holon_field`,
+  `blend != 0`): tapered rounded cones (`sd_round_cone`), polynomial `smin`
+  superposition (`blend > 0`), negative cavity carving (`blend < 0`: eye
+  sockets, fanged maws), 3-octave 3-D gyroid holographic relief + micro-tonal
+  contrast, 4-tap tetrahedron gradient normals, 3-tap self-field cavity AO,
+  and PBR metallic/roughness. `solve_hologram` (`dzog-play::unfold`) closes
+  the generative loop by competing `MedialUnfold`, coordinate-descent-tuned
+  `HumanoidParametric`, and `OrbParametric` against the observed target. All
+  three 3-D games improve simultaneously from this one field law: Wolf3D
+  (`out/357`, p95 35.65 ms), Quake 1 (`out/358`, p95 36.84 ms), and Doom
+  (`out/359`, p95 54.70 ms); before/after comparison
+  `out/testing/holon_field_before_after.png`; full workspace 714 passed.
   Held-out replay gives SSIM 0.2163 / edge
   0.135 / RGB MAE 65.95; albedo fitting gives 0.165/0.191. The source camera
   looks away from the observed plane family and no texture/relation ground
