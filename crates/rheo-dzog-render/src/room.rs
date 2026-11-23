@@ -2267,7 +2267,11 @@ fn shader_source_with(source: &str, entries: &[&str]) -> String {
 /// The resolve module: the shared declarations/helpers plus the deferred
 /// vertex and fragment.
 fn resolve_shader_source(source: &str) -> String {
-    shader_source_with(source, &["vs", "fs_deferred", "fs_secondary_mask"])
+    shader_source_with(source, &["vs", "fs_deferred_primary", "fs_secondary_mask"])
+}
+
+fn secondary_shader_source(source: &str) -> String {
+    shader_source_with(source, &["vs", "fs_deferred"])
 }
 
 /// The transport module: the same shared declarations/helpers plus the compute
@@ -4238,7 +4242,9 @@ pub struct RoomRenderer {
     capsule_depth_pipeline: wgpu::RenderPipeline,
     sphere_depth_pipeline: wgpu::RenderPipeline,
     deferred_pipeline: wgpu::RenderPipeline,
+    secondary_module: Option<wgpu::ShaderModule>,
     deferred_secondary_pipeline: Option<wgpu::RenderPipeline>,
+    has_secondary_materials: bool,
     mask_pipeline: Option<wgpu::RenderPipeline>,
     resolve_module: wgpu::ShaderModule,
     deferred_layout: wgpu::PipelineLayout,
@@ -5917,7 +5923,7 @@ impl RoomRenderer {
                 multisample: wgpu::MultisampleState::default(),
                 fragment: Some(wgpu::FragmentState {
                     module: &resolve_module,
-                    entry_point: Some("fs_deferred"),
+                    entry_point: Some("fs_deferred_primary"),
                     compilation_options: Default::default(),
                     targets: &[
                         Some(wgpu::ColorTargetState {
@@ -8176,7 +8182,9 @@ impl RoomRenderer {
             capsule_depth_pipeline,
             sphere_depth_pipeline,
             deferred_pipeline,
+            secondary_module: None,
             deferred_secondary_pipeline: None,
+            has_secondary_materials: false,
             mask_pipeline: None,
             resolve_module: resolve_module.clone(),
             deferred_layout: deferred_layout.clone(),
@@ -11002,16 +11010,21 @@ impl RoomRenderer {
             }
             self.material_pool.assign(&used);
             let mut material_bytes = [0u8; MATERIAL_SLOTS * MATERIAL_SLOT_BYTES];
+            let mut has_secondary = false;
             for (slot, logical) in self.material_pool.slots.iter().enumerate() {
                 if *logical < 0 {
                     continue;
                 }
                 if let Some(material) = synthetic.get(*logical as usize) {
+                    if material.transmission > 0.0 || material.metallic > 0.0 {
+                        has_secondary = true;
+                    }
                     let record = material_record_bytes(material);
                     let base = slot * MATERIAL_SLOT_BYTES;
                     material_bytes[base..base + MATERIAL_SLOT_BYTES].copy_from_slice(&record);
                 }
             }
+            self.has_secondary_materials = has_secondary;
             queue.write_buffer(&self.synthetic_materials, 0, &material_bytes);
             self.materials_dropped = self.material_pool.absent;
             self.materials_resident = self.material_pool.resident.len();
@@ -12988,7 +13001,12 @@ impl RoomRenderer {
                 .concat(),
             );
             if self.deferred && !self.debug_gbuffer {
-                if self.mask_pipeline.is_none() {
+                let need_secondary = self.has_secondary_materials
+                    || (scene.options.observed_glass
+                        && scene.spheres.iter().any(|s| s.material.transmission > 0.0))
+                    || (scene.options.metal_reflections
+                        && scene.spheres.iter().any(|s| s.material.metallic > 0.0));
+                if need_secondary && self.mask_pipeline.is_none() {
                     self.mask_pipeline = Some(timed_render(
                         &device,
                         &wgpu::RenderPipelineDescriptor {
@@ -13020,14 +13038,26 @@ impl RoomRenderer {
                         },
                     ));
                 }
-                if self.deferred_secondary_pipeline.is_none() {
+                if need_secondary && self.deferred_secondary_pipeline.is_none() {
+                    let secondary_module = self.secondary_module.get_or_insert_with(|| {
+                        let secondary_source = secondary_shader_source(SHADER);
+                        if std::env::var("DZOG_PIPELINE_TIME").is_ok() {
+                            eprintln!("secondary shader {} bytes", secondary_source.len());
+                        }
+                        device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                            label: Some("dzog room secondary shader"),
+                            source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Owned(
+                                secondary_source,
+                            )),
+                        })
+                    });
                     self.deferred_secondary_pipeline = Some(timed_render(
                         &device,
                         &wgpu::RenderPipelineDescriptor {
                             label: Some("dzog room deferred secondary pipeline"),
                             layout: Some(&self.deferred_layout),
                             vertex: wgpu::VertexState {
-                                module: &self.resolve_module,
+                                module: secondary_module,
                                 entry_point: Some("vs"),
                                 compilation_options: Default::default(),
                                 buffers: &[],
@@ -13042,7 +13072,7 @@ impl RoomRenderer {
                             }),
                             multisample: wgpu::MultisampleState::default(),
                             fragment: Some(wgpu::FragmentState {
-                                module: &self.resolve_module,
+                                module: secondary_module,
                                 entry_point: Some("fs_deferred"),
                                 compilation_options: Default::default(),
                                 targets: &[
@@ -13082,7 +13112,7 @@ impl RoomRenderer {
                     .gbuffer_bind
                     .as_ref()
                     .ok_or_else(|| "gbuffer bind missing".to_string())?;
-                {
+                if need_secondary {
                     let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                         label: Some("dzog room secondary mask pass"),
                         multiview_mask: None,
@@ -13131,7 +13161,11 @@ impl RoomRenderer {
                         depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                             view: &depth_view,
                             depth_ops: Some(wgpu::Operations {
-                                load: wgpu::LoadOp::Load,
+                                load: if need_secondary {
+                                    wgpu::LoadOp::Load
+                                } else {
+                                    wgpu::LoadOp::Clear(1.0)
+                                },
                                 store: wgpu::StoreOp::Store,
                             }),
                             stencil_ops: None,
@@ -13145,46 +13179,50 @@ impl RoomRenderer {
                     pass.set_bind_group(2, bind, &[]);
                     pass.draw(0..3, 0..1);
                 }
-                if let Some(secondary) = &self.deferred_secondary_pipeline {
-                    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                        label: Some("dzog room deferred secondary"),
-                        multiview_mask: None,
-                        color_attachments: &[
-                            Some(wgpu::RenderPassColorAttachment {
-                                view: scene_view,
-                                resolve_target: None,
-                                depth_slice: None,
-                                ops: wgpu::Operations {
-                                    load: wgpu::LoadOp::Load,
-                                    store: wgpu::StoreOp::Store,
+                if need_secondary {
+                    if let Some(secondary) = &self.deferred_secondary_pipeline {
+                        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                            label: Some("dzog room deferred secondary"),
+                            multiview_mask: None,
+                            color_attachments: &[
+                                Some(wgpu::RenderPassColorAttachment {
+                                    view: scene_view,
+                                    resolve_target: None,
+                                    depth_slice: None,
+                                    ops: wgpu::Operations {
+                                        load: wgpu::LoadOp::Load,
+                                        store: wgpu::StoreOp::Store,
+                                    },
+                                }),
+                                Some(wgpu::RenderPassColorAttachment {
+                                    view: provenance_view,
+                                    resolve_target: None,
+                                    depth_slice: None,
+                                    ops: wgpu::Operations {
+                                        load: wgpu::LoadOp::Load,
+                                        store: wgpu::StoreOp::Store,
+                                    },
+                                }),
+                            ],
+                            depth_stencil_attachment: Some(
+                                wgpu::RenderPassDepthStencilAttachment {
+                                    view: &depth_view,
+                                    depth_ops: Some(wgpu::Operations {
+                                        load: wgpu::LoadOp::Load,
+                                        store: wgpu::StoreOp::Store,
+                                    }),
+                                    stencil_ops: None,
                                 },
-                            }),
-                            Some(wgpu::RenderPassColorAttachment {
-                                view: provenance_view,
-                                resolve_target: None,
-                                depth_slice: None,
-                                ops: wgpu::Operations {
-                                    load: wgpu::LoadOp::Load,
-                                    store: wgpu::StoreOp::Store,
-                                },
-                            }),
-                        ],
-                        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                            view: &depth_view,
-                            depth_ops: Some(wgpu::Operations {
-                                load: wgpu::LoadOp::Load,
-                                store: wgpu::StoreOp::Store,
-                            }),
-                            stencil_ops: None,
-                        }),
-                        timestamp_writes: None,
-                        occlusion_query_set: None,
-                    });
-                    pass.set_pipeline(secondary);
-                    pass.set_bind_group(0, &self.bind_group, &[]);
-                    pass.set_bind_group(1, &self.extra_bind, &[]);
-                    pass.set_bind_group(2, bind, &[]);
-                    pass.draw(0..3, 0..1);
+                            ),
+                            timestamp_writes: None,
+                            occlusion_query_set: None,
+                        });
+                        pass.set_pipeline(secondary);
+                        pass.set_bind_group(0, &self.bind_group, &[]);
+                        pass.set_bind_group(1, &self.extra_bind, &[]);
+                        pass.set_bind_group(2, bind, &[]);
+                        pass.draw(0..3, 0..1);
+                    }
                 }
             } else {
                 let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {

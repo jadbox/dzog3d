@@ -1404,8 +1404,13 @@ fn brick_local(p: vec3<f32>, n: vec3<f32>) -> vec2<f32> {
 /// One brick cell key from the world-space course. The same key seeds tint,
 /// brightness, and roughness, so one brick keeps one identity across them.
 fn brick_cell(p: vec3<f32>, n: vec3<f32>) -> vec2<f32> {
-    let c = brick_local(p, n);
-    return vec2<f32>(floor(c.x), floor(c.y));
+    var uv = vec2<f32>(p.x, p.y);
+    if (abs(n.x) > 0.5) {
+        uv = vec2<f32>(p.z, p.y);
+    }
+    let row = floor(uv.y / 0.22);
+    let offset = fract(row * 0.5);
+    return vec2<f32>(floor(uv.x / 0.44 + offset), row);
 }
 
 fn brick_color(base: vec3<f32>, accent: vec3<f32>, p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
@@ -4083,7 +4088,8 @@ fn surface_split_mode(hit: Hit, rd: vec3<f32>, cheap: bool) -> Shade {
         }
     }
     let relief_gain = camera.terrain_near_albedo.w;
-    if (relief_gain > 0.0 && relief_surface) {
+    let relief_fade = 1.0 - smoothstep(2.5, 10.0, hit.t);
+    if (relief_gain * relief_fade > 0.0 && relief_surface) {
         let base_n = normal;
         let form_kind = u32(relief_form.x + 0.5);
         let uv_form = form_kind == 1u || form_kind == 2u;
@@ -4108,7 +4114,7 @@ fn surface_split_mode(hit: Hit, rd: vec3<f32>, cheap: bool) -> Shade {
             gradient = vec3<f32>(hx, hy, hz) / (2.0 * e);
             gradient = gradient - base_n * dot(gradient, base_n);
         }
-        let depth = select(1.0, relief_form.y, uv_form || world_form);
+        let depth = select(1.0, relief_form.y, uv_form || world_form) * relief_fade;
         let tilt = gradient * inverseSqrt(dot(gradient, gradient) + 1.0);
         normal = normalize(base_n - tilt * RELIEF_GAIN * relief_gain * depth);
         let cavity = 1.0 - smoothstep(0.0, 0.55, h0);
@@ -4569,27 +4575,7 @@ fn shade_hit(ro: vec3<f32>, dir: vec3<f32>, hit_in: Hit) -> FsOut {
     }
 
     if (!hit.valid && !glass_valid) {
-        if (camera.sky_sun.w > 0.5 && camera.field_params.x > 0.0) {
-            let sky = sky_color(dir);
-            return FsOut(
-                vec4<f32>(sky * camera.up_pad.w, 1.0),
-                vec4<u32>(
-                    1u,
-                    0u,
-                    select(3u, 0u, camera.field_params.z > 0.5),
-                    0u,
-                ),
-            );
-        }
-        return FsOut(
-            vec4<f32>(0.01, 0.01, 0.015, 1.0),
-            vec4<u32>(
-                0u,
-                0u,
-                select(3u, 0u, camera.field_params.z > 0.5),
-                0u,
-            ),
-        );
+        return sky_miss_out(dir);
     }
 
     var base_color = vec3<f32>(0.0);
@@ -4638,6 +4624,17 @@ fn shade_hit(ro: vec3<f32>, dir: vec3<f32>, hit_in: Hit) -> FsOut {
             field_color = split.field;
         }
     }
+    return resolve_shade_out(ro, dir, hit, base_color, field_color);
+}
+fn resolve_shade_out(
+    ro: vec3<f32>,
+    dir: vec3<f32>,
+    hit: Hit,
+    base_color_in: vec3<f32>,
+    field_color_in: vec3<f32>,
+) -> FsOut {
+    var base_color = base_color_in;
+    var field_color = field_color_in;
     // The channel field at this hit point, not a per-triangle bake.
     if (hit.valid) {
         let terms = residual_appearance(hit.p);
@@ -4705,6 +4702,42 @@ fn shade_hit(ro: vec3<f32>, dir: vec3<f32>, hit_in: Hit) -> FsOut {
             camera.field_params.z > 0.5,
         ),
     );
+}
+
+fn sky_miss_out(dir: vec3<f32>) -> FsOut {
+    if (camera.sky_sun.w > 0.5 && camera.field_params.x > 0.0) {
+        let sky = sky_color(dir);
+        return FsOut(
+            vec4<f32>(sky * camera.up_pad.w, 1.0),
+            vec4<u32>(
+                1u,
+                0u,
+                select(3u, 0u, camera.field_params.z > 0.5),
+                0u,
+            ),
+        );
+    }
+    return FsOut(
+        vec4<f32>(0.01, 0.01, 0.015, 1.0),
+        vec4<u32>(
+            0u,
+            0u,
+            select(3u, 0u, camera.field_params.z > 0.5),
+            0u,
+        ),
+    );
+}
+
+fn shade_primary_hit(ro: vec3<f32>, dir: vec3<f32>, hit_in: Hit) -> FsOut {
+    var hit = hit_in;
+    if (CONTACT_BEVEL == 1u && hit.valid && hit.kind != 7u && hit.kind != 3u) {
+        hit.n = holon_bevel_normal(hit.p, hit.n);
+    }
+    if (!hit.valid) {
+        return sky_miss_out(dir);
+    }
+    let split = surface_split(hit, dir);
+    return resolve_shade_out(ro, dir, hit, split.base, split.field);
 }
 
 
@@ -5790,6 +5823,12 @@ fn needs_secondary(hit: Hit) -> bool {
 struct MaskOut {
     @builtin(frag_depth) depth: f32,
 };
+
+@fragment
+fn fs_deferred_primary(@builtin(position) frag: vec4<f32>) -> FsOut {
+    let ray = primary_ray(frag);
+    return shade_primary_hit(ray.origin, ray.direction, ray.hit);
+}
 
 @fragment
 fn fs_deferred(@builtin(position) frag: vec4<f32>) -> FsOut {
