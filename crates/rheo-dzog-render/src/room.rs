@@ -12524,17 +12524,17 @@ impl RoomRenderer {
         // Sparse GI refreshes an eighth of the active bricks per frame. The
         // active entry's `w` carries the atlas slot (index + 1), so the atlas
         // layout does not move when the batch window slides.
-        let batch_start = if self.gi_sparse {
+        let batch_start = if self.gi_sparse && self.gi_initialized {
             self.gi_update_cursor.min(table_len.saturating_sub(1))
         } else {
             0
         };
-        let batch_size = if self.gi_sparse {
+        let batch_size = if self.gi_sparse && self.gi_initialized {
             table_len.div_ceil(16).max(8)
         } else {
             table_len
         };
-        let batch_end = if self.gi_sparse {
+        let batch_end = if self.gi_sparse && self.gi_initialized {
             (batch_start + batch_size).min(table_len)
         } else {
             table_len

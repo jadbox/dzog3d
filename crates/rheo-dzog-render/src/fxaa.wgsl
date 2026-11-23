@@ -11,7 +11,7 @@ struct Resolution {
 @group(0) @binding(3) var glare: texture_2d<f32>;
 
 fn luma(c: vec3<f32>) -> f32 {
-    return dot(c, vec3<f32>(0.299, 0.587, 0.114));
+    return dot(tonemap(c), vec3<f32>(0.299, 0.587, 0.114));
 }
 
 /// One filmic display curve for every boundary and every field term.
