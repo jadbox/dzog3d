@@ -388,8 +388,12 @@ Fourier spine + closed-loop IoU). One `HumanoidBuild` generator with `clothing`/
 projects Wolf3D (`out/357`), Quake 1 (`out/358`), and Doom (`out/359`)
 through a single tight-AABB sphere-traced **Holographic Field Body**
 (`trace_holon_field`: tapered cones, `smin`, negative carving, 3-octave gyroid
-relief, 3-tap cavity AO, PBR metallic/roughness), while `solve_hologram`
-competes multiple generative strategies against the observed target.
+relief, 3-tap cavity AO, PBR metallic/roughness), and `dzog-play::sculpt` unfolds one 4-scale implicate `FormGenome` field via
+head-concentrated Surface Nets + Clifford PGA ($C\ell_{3,0,1}$) motor skinning
+onto `FieldScene::set_dynamic_mesh` (Wolf3D `out/360`, Quake 1 `out/361`,
+Doom `out/362` — 2–5× faster than raymarched capsules), while `solve_hologram`
+competes `MedialUnfold`, `HumanoidParametric`, `OrbParametric`, and
+coarse-to-fine `SculptedHolon` against the observed target.
 Dense evidence is load-bearing: the
 bounded aperture is 0 on sparse and 2.00 m on dense. Held-out replay gives
 SSIM 0.2163 / edge 0.135 / RGB MAE 65.95 (albedo fit 0.165/0.191); the source

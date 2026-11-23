@@ -9,6 +9,19 @@ use dzog_play::play::{PlayOptions, run};
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("--sculpt-studio") {
+        let out = args
+            .get(1)
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("out/testing/sculpt_studio.png"));
+        return match dzog_play::play::render_sculpt_studio(&out) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("rheo-play: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     match parse(&args).and_then(|options| run(&options)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {

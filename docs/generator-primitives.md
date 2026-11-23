@@ -24,7 +24,8 @@ already lives in `style_brute.json`; its Rust constructor is now test-only.
 | `dzog-play::unfold` | metric EDT, 4-harmonic Fourier spine, residual limbs, $C\ell_{2,0}$ pursuit, IoU gate | video hologram → procedural `BodyPlan` |
 | `HumanoidBuild` | `clothing`, `headgear`, `jaw`, `held_reach`, `hunch`, `armor`, `spikes` scaled to `head_r`/`chest_r` | Wolf3D guard, Quake ogre/knight, Doom imp |
 | `HolonField` (`room.wgsl`) | tapered `sd_round_cone`, `smin` blend, negative cavity carve, 3-octave gyroid relief, 3-tap cavity AO, PBR metallic/roughness | sculpted 3-D creatures & unfolded entities |
-| `solve_hologram` | multi-strategy analysis-by-synthesis (`MedialUnfold` vs tuned `HumanoidParametric` vs `OrbParametric`) | automatic generator strategy selection |
+| `SculptedBody` (`sculpt.rs`) | 4-scale implicate SDF (`FormGenome`, non-uniform Surface Nets, 6-tap SDF AO, curvature wear, $C\ell_{3,0,1}$ PGA motor skinning) | sculpted 3-D soldiers, armored knights/ogres, horned demons |
+| `solve_hologram` | multi-strategy analysis-by-synthesis (`MedialUnfold` vs `HumanoidParametric` vs `OrbParametric` vs coarse-to-fine `SculptedHolon`) | automatic generator strategy selection |
 | `CreatureSpec` | colours, scale, plan | Doom demon, Wolf mutant |
 | `WeaponSpec` | barrel, cadence, pellets, spread | pulse/scatter, pistol |
 | `MissionAnchors` + `hold` | key/door/enemy/exit, guard | Doom, Wolf |

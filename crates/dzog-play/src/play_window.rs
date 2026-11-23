@@ -695,8 +695,14 @@ impl WindowState {
                         object.capsules([0.60, 0.08, 0.06], crate::play::DoorMotion::Slide)
                     }),
             );
-            if let Some(combat) = self.combat.as_ref() {
-                dynamic.extend(combat.enemy_capsules(actor.position));
+            if let Some(combat) = self.combat.as_mut() {
+                let (tris, bmin, bmax) = combat.enemy_mesh();
+                let _ = level_frame.field.set_dynamic_mesh(
+                    tris,
+                    bmin,
+                    bmax,
+                    self.script_frame as u64 + self.frame_index as u64 + 1,
+                );
                 dynamic.extend(combat.projectile_capsules());
                 if self.first_person {
                     dynamic.extend(combat.viewmodel_capsules(actor));

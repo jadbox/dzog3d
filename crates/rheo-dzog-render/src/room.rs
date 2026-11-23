@@ -3334,6 +3334,7 @@ pub struct RenderReport {
 struct DynamicSlot {
     tri_base: usize,
     tri_capacity: usize,
+    tri_count: usize,
     node_base: usize,
     node_capacity: usize,
     root: u32,
@@ -9196,7 +9197,10 @@ impl RoomRenderer {
                         // pieces' tears; only the piece is rebuilt and written.
                         let mut slot = match existing {
                             Some(slot) if piece.triangles.len() <= slot.tri_capacity => slot,
-                            _ => {
+                            other => {
+                                if let Some(old_slot) = other {
+                                    self.dynamic_free.push(old_slot);
+                                }
                                 let capacity = piece.triangles.len().max(1);
                                 let node_capacity = piece_node_capacity(capacity);
                                 if let Some(index) = self.dynamic_free.iter().position(|slot| {
@@ -9223,6 +9227,7 @@ impl RoomRenderer {
                                     let slot = DynamicSlot {
                                         tri_base: self.dynamic_next_tri,
                                         tri_capacity: capacity,
+                                        tri_count: 0,
                                         node_base: self.dynamic_next_node,
                                         node_capacity,
                                         root: 0,
@@ -9286,6 +9291,7 @@ impl RoomRenderer {
                             );
                         }
                         slot.generation = piece.generation;
+                        slot.tri_count = piece.triangles.len();
                         slot.root = root;
                         self.dynamic_slots.insert(identity, slot);
                         roots.push(root);
@@ -11976,7 +11982,7 @@ impl RoomRenderer {
             ],
         );
         let triangle_limit = if self.dynamic_mesh_triangles > 0 {
-            DYNAMIC_TRI_BASE as f32 + self.dynamic_mesh_triangles as f32
+            DYNAMIC_TRI_BASE as f32 + self.dynamic_next_tri as f32
         } else {
             self.observed_triangles as f32
         };
@@ -12910,10 +12916,14 @@ impl RoomRenderer {
                     pass.draw(0..(self.observed_triangles as u32 * 3), 0..1);
                 }
                 if self.dynamic_mesh_triangles > 0 {
-                    let base = DYNAMIC_TRI_BASE as u32;
-                    let end = base + self.dynamic_mesh_triangles as u32;
                     pass.set_pipeline(&self.gbuffer_pipeline);
-                    pass.draw((base * 3)..(end * 3), 0..1);
+                    for slot in self.dynamic_slots.values() {
+                        if slot.tri_count > 0 {
+                            let base = (DYNAMIC_TRI_BASE + slot.tri_base) as u32;
+                            let end = base + slot.tri_count as u32;
+                            pass.draw((base * 3)..(end * 3), 0..1);
+                        }
+                    }
                 }
                 if capsule_count > 0 {
                     pass.set_pipeline(&self.capsule_depth_pipeline);

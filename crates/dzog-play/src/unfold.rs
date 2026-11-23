@@ -78,6 +78,7 @@ pub enum GeneratorStrategy {
     MedialUnfold,
     HumanoidParametric,
     OrbParametric,
+    SculptedHolon,
 }
 
 /// Measured score of one generative hypothesis against the observed hologram.
@@ -297,6 +298,105 @@ pub fn solve_hologram(input: &HologramInput, options: UnfoldOptions) -> SolveRes
             best_score = orb_ev.2;
             best_strategy = GeneratorStrategy::OrbParametric;
             best_result = orb_res;
+        }
+
+        // Strategy 4: Coarse-to-fine Sculpted Holon Field (`sculpt::FormGenome`)
+        // evaluated orthographically on a coarse grid and refined by coordinate
+        // search (bulk, shoulder, clothing/armor) before projecting to explicate mesh.
+        let mut best_genome = crate::sculpt::FormGenome::from_build_and_spec(
+            HumanoidBuild::guard(),
+            &CreatureSpec {
+                skin: palette.skin,
+                dark: palette.dark,
+                bone: palette.bone,
+                armor: palette.armor,
+                eye: palette.eye,
+                eye_emission: palette.eye_emission,
+                scale: 1.0,
+                plan: BodyPlan::default(),
+            },
+        );
+        let eval_genome = |g: crate::sculpt::FormGenome| -> (f32, f32, f32, usize) {
+            let coarse = crate::sculpt::SculptedBody::from_genome_res(g, 18, 28, 16);
+            let (pm, pr) = coarse.project_orthographic(w, h, world_w, world_h);
+            let iou = bool_iou(&pm, &target);
+            let mae = masked_color_mae(&pm, &pr, &target, &input.rgb);
+            (iou, mae, match_score(iou, mae), coarse.triangle_count())
+        };
+        let mut best_s_eval = (0.0f32, 1.0f32, -1.0f32, 0usize);
+        let mut best_s_build = HumanoidBuild::guard();
+        for build_seed in [
+            HumanoidBuild::guard(),
+            HumanoidBuild::brute(),
+            HumanoidBuild::imp(),
+        ] {
+            let mut g = crate::sculpt::FormGenome::from_build_and_spec(
+                build_seed,
+                &CreatureSpec {
+                    skin: palette.skin,
+                    dark: palette.dark,
+                    bone: palette.bone,
+                    armor: palette.armor,
+                    eye: palette.eye,
+                    eye_emission: palette.eye_emission,
+                    scale: 1.0,
+                    plan: BodyPlan::default(),
+                },
+            );
+            g.height = world_h;
+            let ev = eval_genome(g);
+            if ev.2 > best_s_eval.2 {
+                best_s_eval = ev;
+                best_genome = g;
+                best_s_build = build_seed;
+            }
+        }
+        for (axis, step) in [(0usize, 0.14f32), (0, -0.14), (1, 0.04), (1, -0.04)] {
+            let mut trial = best_genome;
+            if axis == 0 {
+                trial.bulk = (trial.bulk + step).clamp(0.70, 1.45);
+            } else {
+                trial.shoulder = (trial.shoulder + step).clamp(0.16, 0.38);
+            }
+            let ev = eval_genome(trial);
+            if ev.2 > best_s_eval.2 + 1.0e-4 {
+                best_s_eval = ev;
+                best_genome = trial;
+            }
+        }
+        best_s_build.height = best_genome.height;
+        best_s_build.bulk = best_genome.bulk;
+        best_s_build.shoulder = best_genome.shoulder;
+        let sc_spec = CreatureSpec {
+            skin: palette.skin,
+            dark: palette.dark,
+            bone: palette.bone,
+            armor: palette.armor,
+            eye: palette.eye,
+            eye_emission: palette.eye_emission,
+            scale: 1.0,
+            plan: humanoid_plan(best_s_build),
+        };
+        let sc_res = UnfoldResult {
+            segments: best_s_eval.3,
+            far_lod_segments: sc_spec.plan.segments.len(),
+            spec: sc_spec,
+            silhouette_iou: best_s_eval.0,
+            color_mae: best_s_eval.1,
+            symmetry,
+            provenance: "inferred".into(),
+        };
+        candidates.push(CandidateScore {
+            strategy: GeneratorStrategy::SculptedHolon,
+            silhouette_iou: sc_res.silhouette_iou,
+            color_mae: sc_res.color_mae,
+            score: best_s_eval.2,
+            segments: sc_res.segments,
+        });
+        if best_s_eval.2 > best_score {
+            best_score = best_s_eval.2;
+            best_strategy = GeneratorStrategy::SculptedHolon;
+            best_result = sc_res;
         }
     }
 
@@ -1891,7 +1991,7 @@ mod tests {
     fn closed_loop_solver_competes_strategies_and_selects_best_match() {
         let solved_humanoid =
             solve_hologram(&synthetic_humanoid_hologram(), UnfoldOptions::default());
-        assert_eq!(solved_humanoid.candidates.len(), 3);
+        assert_eq!(solved_humanoid.candidates.len(), 4);
         assert!(
             solved_humanoid.result.silhouette_iou >= 0.80,
             "humanoid solver IoU {:.3}",

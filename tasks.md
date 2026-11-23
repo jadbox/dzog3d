@@ -38,7 +38,7 @@ S5  point 5/8/12                             PASS (7.98% / 2.54%);
 M4  player shell and feature set              complete
 M5  failed-stack retirement                   complete; umbrella archived
 P4  Doom second family                        complete; data limits accepted
-    P4.0/P4.1/P4.4/P4.6/P4.6b/P4.6c/P4.6d/P4.6e/P4.6f/P4.6g/P4.6h/P4.6i/P4.6j/P4.6k/P4.6l/P4.6m/P4.6n/P4.6o PASS; P4.6p free-roam variant; P4.6q/P4.6r/P4.6s/P4.6u/P4.6v/P4.6w/P4.6x/P4.6y PARTIAL; P4.9/P4.10/P4.11/P4.12/P4.13/P4.14/P4.15/P4.16/P4.17/P4.18/P4.19/P4.20/P4.21/P4.22/P4.24/P4.25/P4.26/P4.27 PASS (P4.23 falsified); P4.2 aperture PASS,
+    P4.0/P4.1/P4.4/P4.6/P4.6b/P4.6c/P4.6d/P4.6e/P4.6f/P4.6g/P4.6h/P4.6i/P4.6j/P4.6k/P4.6l/P4.6m/P4.6n/P4.6o PASS; P4.6p free-roam variant; P4.6q/P4.6r/P4.6s/P4.6u/P4.6v/P4.6w/P4.6x/P4.6y PARTIAL; P4.9/P4.10/P4.11/P4.12/P4.13/P4.14/P4.15/P4.16/P4.17/P4.18/P4.19/P4.20/P4.21/P4.22/P4.24/P4.25/P4.26/P4.27/P4.28 PASS (P4.23 falsified); P4.2 aperture PASS,
     containment/S3 data-limited; P4.3 mover PASS,
     agency data-limited; P4.5 dense ablation PASS,
     relation F1 data-limited; P4.7 visual F1 data-limited
@@ -688,6 +688,29 @@ Doom-like**, not a pixel/sprite clone.
   HP 99/100, Done, p95 54.70 ms** (`out/359_rheoplay_doom_holon.mp4`). Full
   workspace **714 passed, 0 failed**. Design note:
   `docs/brainstorming/2026-11-22-holographic-field-bodies.md`.
+- **P4.28 Implicate Sculpting (`sculpt.rs`) & Explicate Dynamic Mesh Projection — done.**
+  Replaced rigid/blended enemy capsule blobs with one 4-scale implicate
+  `HolonField` (`crates/dzog-play/src/sculpt.rs`: `sd_ellipsoid`,
+  `sd_round_cone`, `sd_bezier_cone`, `sd_oriented_box`, plane-clipped armor
+  offset law, smooth/chamfer/carve algebra, body-local micro-grain, 6-tap SDF
+  cavity AO, Laplacian curvature wear) projected once via non-uniform
+  head-concentrated Surface Nets + Newton zero-set projection into smooth-shaded
+  `ObservedTriangle` meshes (`13k–22k` tris) and skinned per frame (<1.2 ms)
+  via Clifford PGA ($C\ell_{3,0,1}$) motors on `FieldScene::set_dynamic_mesh`.
+  Fixed a general-purpose `DynamicSlot` G-buffer draw-range bug in
+  `crates/rheo-dzog-render/src/room.rs` (draw each live slot's exact
+  `tri_base..tri_base+tri_count`, reclaim replaced slots, extend
+  `triangle_limit` to `dynamic_next_tri`). Added `rheo-play --sculpt-studio`
+  2-second 4-angle turntable (`out/testing/sculpt_studio_v5.png`) and
+  `GeneratorStrategy::SculptedHolon` coarse-to-fine candidate in
+  `unfold::solve_hologram`. Shipped before/after comparison:
+  `out/testing/sculpted_before_after.png`. All three 3-D missions run **2–5×
+  faster** than raymarched capsules with zero dark frames: Wolf3D **median
+  8.28 ms, p95 16.57 ms, HP 8/10, Done** (`out/360_rheoplay_wolf3d_sculpted.mp4`);
+  Quake 1 **median 13.21 ms, p95 41.50 ms, HP 98/100, Done**
+  (`out/361_rheoplay_quake1_sculpted.mp4`); Doom **median 9.28 ms, p95 19.42 ms,
+  HP 99/100, Done** (`out/362_rheoplay_doom_sculpted.mp4`). Full workspace
+  **716 passed, 0 failed**.
 - **P4.8 Layered generator law — standing.** A procedural geometry generator
   is a **plan** (relations/topology data) plus a **layer table** (detail data)
   projected to sections or records. The renderer never learns a kind. Apply

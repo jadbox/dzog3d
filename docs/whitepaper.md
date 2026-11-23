@@ -1401,6 +1401,24 @@ generator as a **probabilistic inverse projection**:
   (`out/357`, p95 35.65 ms), Quake 1 (`out/358`, p95 36.84 ms), and Doom
   (`out/359`, p95 54.70 ms); before/after comparison
   `out/testing/holon_field_before_after.png`; full workspace 714 passed.
+
+  Capsule-only fields still limited anatomy to circular cross-sections.
+  **Implicate Sculpting & Explicate Mesh Projection** (`dzog-play::sculpt`)
+  unfolds one continuous 4-scale `FormGenome` field in body-local pre-space
+  (anisotropic ellipsoids, quadratic-Bezier curved horns/spurs, beveled boxes,
+  and body-offset armor shells) through a head-concentrated non-uniform
+  Surface Nets projection + Newton zero-set snap + 6-tap SDF cavity AO and
+  Laplacian curvature wear into smooth-shaded `ObservedTriangle`s, skinned per
+  frame (<1.2 ms) by Clifford PGA ($C\ell_{3,0,1}$) motors on the existing
+  `FieldScene::set_dynamic_mesh` path (`DynamicSlot` G-buffer draw-range
+  fixed in `room.rs`). `solve_hologram` adds coarse-to-fine `SculptedHolon`
+  as a fourth competing strategy. Across all three 3-D games (zero game
+  branches), characters gain sculpted facial anatomy, helmets, body-hugging
+  armor/uniforms, and angular weapons while cutting median frame time **2–5×**:
+  Wolf3D (`out/360`, med 8.28 ms, p95 16.57 ms), Quake 1 (`out/361`, med
+  13.21 ms, p95 41.50 ms), Doom (`out/362`, med 9.28 ms, p95 19.42 ms);
+  studio & before/after comparisons `out/testing/sculpt_studio_v5.png` and
+  `out/testing/sculpted_before_after.png`; full workspace 716 passed.
   Held-out replay gives SSIM 0.2163 / edge
   0.135 / RGB MAE 65.95; albedo fitting gives 0.165/0.191. The source camera
   looks away from the observed plane family and no texture/relation ground

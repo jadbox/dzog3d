@@ -9,4 +9,5 @@ pub mod play;
 pub mod play_window;
 pub mod profile;
 pub mod render;
+pub mod sculpt;
 pub mod unfold;

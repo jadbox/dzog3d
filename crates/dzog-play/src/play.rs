@@ -2177,6 +2177,9 @@ pub struct Combat {
     pub enemy_hold: bool,
     pub weapons: Vec<WeaponSpec>,
     pub creature: CreatureSpec,
+    /// Cached explicate sculpted mesh projected once from `creature` and
+    /// skinned per frame with Clifford PGA motors.
+    pub sculpted: Option<crate::sculpt::SculptedBody>,
     pub weapon: usize,
     pub attack_cooldown: u32,
     pub damage_cooldown: u32,
@@ -2208,6 +2211,7 @@ impl Combat {
             enemy_hold: false,
             weapons: default_weapons(),
             creature: CreatureSpec::default(),
+            sculpted: None,
             weapon: 0,
             attack_cooldown: 0,
             damage_cooldown: 0,
@@ -2223,6 +2227,44 @@ impl Combat {
         let mut combat = Self::new(scene);
         combat.projectile = true;
         combat
+    }
+
+    /// Skin the explicate sculpted enemy mesh for the current frame using
+    /// Clifford PGA motors (extracts once from `creature`, then <1 ms/frame).
+    pub fn enemy_mesh(
+        &mut self,
+    ) -> (
+        Vec<rheo_dzog_render::room::ObservedTriangle>,
+        [f32; 3],
+        [f32; 3],
+    ) {
+        if self.sculpted.is_none() {
+            let genome = crate::sculpt::FormGenome::infer_from_spec(&self.creature);
+            self.sculpted = Some(crate::sculpt::SculptedBody::from_genome(genome));
+        }
+        let body = self.sculpted.as_ref().unwrap();
+        let phase =
+            (self.enemy_distance / 1.4 * std::f32::consts::TAU).rem_euclid(std::f32::consts::TAU);
+        let death = if self.enemy_health > 0 {
+            0.0
+        } else {
+            1.0 - self.enemy_death
+        };
+        let stride = if self.enemy_health > 0 && !self.enemy_hold {
+            1.0
+        } else {
+            0.15
+        };
+        body.skin_to_triangles(
+            self.enemy_position,
+            self.enemy_yaw,
+            phase,
+            stride,
+            self.enemy_animation,
+            self.enemy_pain,
+            death,
+            1.0,
+        )
     }
 
     pub fn enemy_capsules(&self, viewer: [f32; 3]) -> Vec<Capsule> {
@@ -2295,6 +2337,7 @@ impl Combat {
             self.ammo = self.weapons[self.weapon].ammo;
         }
         self.creature = creature;
+        self.sculpted = None;
     }
 
     pub fn fire(&mut self, actor: &SessionActor) -> bool {
@@ -2762,8 +2805,11 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
                 );
             }
             dynamic.extend(props.iter().cloned());
-            if let Some(combat) = combat.as_ref() {
-                dynamic.extend(combat.enemy_capsules(actor.position));
+            if let Some(combat) = combat.as_mut() {
+                let (tris, bmin, bmax) = combat.enemy_mesh();
+                level_frame
+                    .field
+                    .set_dynamic_mesh(tris, bmin, bmax, frame as u64 + 1)?;
                 dynamic.extend(combat.projectile_capsules());
                 if options.first_person {
                     dynamic.extend(combat.viewmodel_capsules(actor));
@@ -2990,6 +3036,230 @@ fn headless_device() -> Result<(wgpu::Device, wgpu::Queue), String> {
         trace: wgpu::Trace::Off,
     }))
     .map_err(|error| format!("no GPU device: {error}"))
+}
+
+/// Fast 3-point studio turntable rendering Front, 3/4, Side, and Close-Up Bust
+/// views of sculpted `FormGenome` archetypes through `RoomRenderer::new_sparse`.
+pub fn render_sculpt_studio(out_path: &Path) -> Result<(), String> {
+    use crate::sculpt::{FormGenome, SculptedBody};
+    use rheo_dzog_render::level::observe_scene;
+    use std::time::Instant;
+
+    const TILE: u32 = 384;
+    let mut options = RoomOptions::default();
+    options.fxaa = true;
+    let authored = RoomScene {
+        residual: None,
+        observed: None,
+        camera: RoomCamera {
+            position: [0.0, 1.0, 2.6],
+            yaw: std::f32::consts::PI,
+            pitch: 0.0,
+            fov_deg: 46.0,
+        },
+        room_min: [-3.5, 0.0, -3.5],
+        room_max: [3.5, 3.6, 4.5],
+        lights: vec![
+            RoomLight {
+                position: [1.9, 2.7, 2.3],
+                color: [1.0, 0.93, 0.82],
+                intensity: 24.0,
+                radius: 0.65,
+                direction: [0.0; 3],
+                outer_cos: -1.0,
+                inner_cos: -1.0,
+                shadows: true,
+                caustics: false,
+                room: 0,
+            },
+            RoomLight {
+                position: [-2.0, 2.4, -1.8],
+                color: [0.55, 0.74, 1.0],
+                intensity: 22.0,
+                radius: 0.5,
+                direction: [0.0; 3],
+                outer_cos: -1.0,
+                inner_cos: -1.0,
+                shadows: false,
+                caustics: false,
+                room: 0,
+            },
+            RoomLight {
+                position: [-1.8, 1.3, 2.2],
+                color: [0.85, 0.88, 0.96],
+                intensity: 8.5,
+                radius: 0.7,
+                direction: [0.0; 3],
+                outer_cos: -1.0,
+                inner_cos: -1.0,
+                shadows: false,
+                caustics: false,
+                room: 0,
+            },
+        ],
+        panels: Vec::new(),
+        optics: None,
+        scatter: None,
+        local_scatter: None,
+        field_charts: Vec::new(),
+        options,
+        spheres: Vec::new(),
+        capsules: Vec::new(),
+        side_room: None,
+        portal: None,
+        sectors: Vec::new(),
+        portals: Vec::new(),
+        sky: None,
+        terrain: None,
+        page_snapshot: None,
+    };
+    let (mut scene, mut frame) = observe_scene(&authored, 4.0, 16, GI_DIMS)?;
+    let (device, queue) = headless_device()?;
+    let mut renderer = RoomRenderer::new_sparse(
+        &device,
+        &queue,
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        GI_DIMS,
+        OPTICS_DIMS,
+        SCATTER_DIMS,
+        LOCAL_DIMS,
+    )?;
+
+    let target = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("studio target"),
+        size: wgpu::Extent3d {
+            width: TILE,
+            height: TILE,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let view = target.create_view(&wgpu::TextureViewDescriptor::default());
+    let row_bytes = TILE * 4;
+    let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+    let padded = row_bytes.div_ceil(align) * align;
+    let readback = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("studio readback"),
+        size: u64::from(padded * TILE),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+
+    let look_at = |pos: [f32; 3], tgt: [f32; 3], fov_deg: f32| -> RoomCamera {
+        let dx = tgt[0] - pos[0];
+        let dy = tgt[1] - pos[1];
+        let dz = tgt[2] - pos[2];
+        let horiz = (dx * dx + dz * dz).sqrt().max(1.0e-6);
+        RoomCamera {
+            position: pos,
+            yaw: dx.atan2(dz),
+            pitch: dy.atan2(horiz),
+            fov_deg,
+        }
+    };
+
+    let archetypes = [
+        ("soldier", FormGenome::soldier_seed()),
+        ("brute", FormGenome::brute_seed()),
+        ("demon", FormGenome::demon_seed()),
+    ];
+    let cols = 4u32;
+    let rows = archetypes.len() as u32;
+    let sheet_w = TILE * cols;
+    let sheet_h = TILE * rows;
+    let mut sheet = vec![16u8; (sheet_w * sheet_h * 4) as usize];
+    let mut generation = 1u64;
+
+    for (row, (name, genome)) in archetypes.iter().enumerate() {
+        let t0 = Instant::now();
+        let body = SculptedBody::from_genome(*genome);
+        let extract_ms = t0.elapsed().as_secs_f64() * 1000.0;
+        let t1 = Instant::now();
+        let (tris, bmin, bmax) =
+            body.skin_to_triangles([0.0, 0.0, 0.0], 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0);
+        let skin_ms = t1.elapsed().as_secs_f64() * 1000.0;
+        println!(
+            "{name}: {} verts, {} tris, extract {extract_ms:.1} ms, skin {skin_ms:.2} ms, height {:.2} m",
+            body.vertex_count(),
+            body.triangle_count(),
+            bmax[1] - bmin[1]
+        );
+        frame.field.set_dynamic_mesh(tris, bmin, bmax, generation)?;
+        generation += 1;
+
+        let h = body.anchors.h;
+        let head_y = body.anchors.head_c[1];
+        let views = [
+            look_at([0.0, h * 0.54, 2.45], [0.0, h * 0.52, 0.0], 45.0),
+            look_at([1.65, h * 0.58, 1.85], [0.0, h * 0.54, 0.0], 45.0),
+            look_at([2.40, h * 0.54, 0.10], [0.0, h * 0.52, 0.0], 45.0),
+            look_at(
+                [0.24, head_y - 0.01, 0.86],
+                [0.0, head_y - 0.06, 0.05],
+                40.0,
+            ),
+        ];
+
+        for (col, cam) in views.iter().enumerate() {
+            scene.camera = *cam;
+            renderer.update_with_frame(&queue, &scene, &frame.field)?;
+            renderer.render(&device, &queue, &view, TILE, TILE, &scene)?;
+            let mut encoder =
+                device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            encoder.copy_texture_to_buffer(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &target,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &readback,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(padded),
+                        rows_per_image: Some(TILE),
+                    },
+                },
+                wgpu::Extent3d {
+                    width: TILE,
+                    height: TILE,
+                    depth_or_array_layers: 1,
+                },
+            );
+            queue.submit(Some(encoder.finish()));
+            let slice = readback.slice(..);
+            slice.map_async(wgpu::MapMode::Read, |_| {});
+            device
+                .poll(wgpu::PollType::wait_indefinitely())
+                .map_err(|e| format!("GPU poll: {e}"))?;
+            {
+                let mapped = slice.get_mapped_range().map_err(|e| format!("map: {e}"))?;
+                for y in 0..TILE as usize {
+                    let dst_y = row * TILE as usize + y;
+                    let dst_x = col * TILE as usize;
+                    let dst_off = (dst_y * sheet_w as usize + dst_x) * 4;
+                    let src_off = y * padded as usize;
+                    sheet[dst_off..dst_off + row_bytes as usize]
+                        .copy_from_slice(&mapped[src_off..src_off + row_bytes as usize]);
+                }
+            }
+            readback.unmap();
+        }
+    }
+
+    if let Some(parent) = out_path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("mkdir: {e}"))?;
+    }
+    image::save_buffer(out_path, &sheet, sheet_w, sheet_h, image::ColorType::Rgba8)
+        .map_err(|e| format!("save: {e}"))?;
+    println!("saved {} ({sheet_w}x{sheet_h})", out_path.display());
+    Ok(())
 }
 
 #[cfg(test)]
