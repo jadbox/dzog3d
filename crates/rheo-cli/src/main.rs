@@ -73,6 +73,7 @@ fn evaluate(args: &[String]) -> Result<(), String> {
         [verb, rest @ ..] if verb == "regions" => evaluate_regions(rest),
         [verb, rest @ ..] if verb == "support-null" => evaluate_support_null(rest),
         [verb, rest @ ..] if verb == "tracks" => evaluate_tracks(rest),
+        [verb, rest @ ..] if verb == "entities" => evaluate_entities(rest),
         [verb, rest @ ..] if verb == "active-views" => evaluate_active_views(rest),
         [verb, rest @ ..] if verb == "active-views-real" => evaluate_active_views_real(rest),
         [verb, rest @ ..] if verb == "active-views-occluded" => {
@@ -1290,6 +1291,108 @@ fn evaluate_active_views(args: &[String]) -> Result<(), String> {
             serde_json::to_vec_pretty(&selection).map_err(|error| error.to_string())?,
         )
         .map_err(|error| format!("{}: {error}", out.display()))?;
+    }
+    Ok(())
+}
+
+fn evaluate_entities(args: &[String]) -> Result<(), String> {
+    let mut frames: Option<PathBuf> = None;
+    let mut out: Option<PathBuf> = None;
+    let mut crops: Option<PathBuf> = None;
+    let mut fps = 4.0f32;
+    let mut index = 0;
+    while index < args.len() {
+        let value = args.get(index + 1).ok_or("missing value")?;
+        match args[index].as_str() {
+            "--frames" => frames = Some(PathBuf::from(value)),
+            "--out" => out = Some(PathBuf::from(value)),
+            "--crops" => crops = Some(PathBuf::from(value)),
+            "--fps" => fps = value.parse().map_err(|_| format!("invalid fps {value}"))?,
+            key => return Err(format!("unknown entities option {key}")),
+        }
+        index += 2;
+    }
+    let frames = frames.ok_or("evaluate entities needs --frames")?;
+    let options = rheo_track::holo::HoloOptions {
+        fps,
+        ..Default::default()
+    };
+    let report = rheo_track::holo::discover_dir(&frames, options)?;
+    println!(
+        "entities: {} frames ({}x{} @ {:.1} fps), hud {:.1}%, creatures {}, items {}, animating {}, rejected transients {}, projectiles {}",
+        report.frames,
+        report.width,
+        report.height,
+        report.fps,
+        report.hud_fraction * 100.0,
+        report.creatures,
+        report.items,
+        report.animating_assets,
+        report.rejected_transients,
+        report.rejected_projectiles
+    );
+    for entity in &report.entities {
+        println!(
+            "  #{:<2} {:>10?} frames {:>3}..={:<3} ({:>2} hits) best {:>3} area {:.3} div {:.2} exp {:.2} spd {:>5.1} luma {:.2} sym {:.2} ctr {:.2}",
+            entity.id,
+            entity.kind,
+            entity.first_frame,
+            entity.last_frame,
+            entity.samples,
+            entity.best_frame,
+            entity.mean_area_frac,
+            entity.area_divergence,
+            entity.expansion_ratio,
+            entity.residual_speed_px_s,
+            entity.peak_luma,
+            entity.symmetry,
+            entity.chroma_contrast
+        );
+    }
+    if let Some(crop_dir) = crops {
+        std::fs::create_dir_all(&crop_dir)
+            .map_err(|error| format!("{}: {error}", crop_dir.display()))?;
+        let mut paths: Vec<PathBuf> = std::fs::read_dir(&frames)
+            .map_err(|error| format!("{}: {error}", frames.display()))?
+            .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+            .filter(|path| {
+                path.extension()
+                    .and_then(|ext| ext.to_str())
+                    .is_some_and(|ext| matches!(ext, "png" | "jpg" | "jpeg"))
+            })
+            .collect();
+        paths.sort();
+        for entity in &report.entities {
+            let Some(frame_path) = paths.get(entity.best_frame) else {
+                continue;
+            };
+            let Ok(img) = image::open(frame_path) else {
+                continue;
+            };
+            let rgb = img.to_rgb8();
+            let (nw, nh) = rgb.dimensions();
+            let [nx0, ny0, nx1, ny1] = entity.best_bbox_norm;
+            let pad_x = (nw as f32 * 0.025).round() as u32;
+            let pad_y = (nh as f32 * 0.025).round() as u32;
+            let x0 = ((nx0 * nw as f32).floor() as u32).saturating_sub(pad_x);
+            let y0 = ((ny0 * nh as f32).floor() as u32).saturating_sub(pad_y);
+            let x1 = (((nx1 * nw as f32).ceil() as u32) + pad_x).min(nw);
+            let y1 = (((ny1 * nh as f32).ceil() as u32) + pad_y).min(nh);
+            if x1 > x0 && y1 > y0 {
+                let cropped = image::imageops::crop_imm(&rgb, x0, y0, x1 - x0, y1 - y0).to_image();
+                let tag = format!("{:?}", entity.kind).to_lowercase();
+                let out_path = crop_dir.join(format!(
+                    "e{:02}_{}_f{:04}.png",
+                    entity.id, tag, entity.best_frame
+                ));
+                let _ = cropped.save(&out_path);
+            }
+        }
+    }
+    if let Some(out_path) = out {
+        let json = serde_json::to_string_pretty(&report).map_err(|error| error.to_string())?;
+        std::fs::write(&out_path, json)
+            .map_err(|error| format!("{}: {error}", out_path.display()))?;
     }
     Ok(())
 }

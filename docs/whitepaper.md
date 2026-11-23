@@ -1362,16 +1362,27 @@ generator as a **probabilistic inverse projection**:
   guard/person build shares the topology, but the shipped Wolf guard still
   carries its old data; a re-render is owed.
 
-  Content follows the same rule. A source scan mines monster close-ups by
-  segmenting brown/red/green bodies in the game view, rejecting the HUD, the
-  player weapon and wall-sized boxes, and clustering compact vertical/round
-  blobs into tracks; on the Doom source it isolates a cacodemon at 27 s. The
-  body generator now has two forms over one layer/projector path: the humanoid
-  skeleton (imp/guard/brute) and `orb_plan` (red two-capsule mass, one yellow
-  eye in a dark socket, ten teeth, horns). The Doom style uses the 20-section
-  orb and matches the reference crop; its clip is out/354 (21.27 m, HP99/100,
-  enemy0/3, Done, p95 56.27 ms, luma 43.50–123.76). This is similarity by
-  form and palette, not a sprite copy; exact sprite art remains out of scope.
+  Content follows the same rule, and a single-frame HSV heuristic was
+  falsified when it misidentified a Doom fireball explosion as a cacodemon
+  (P4.23). Video entity discovery (`rheo-track::holo`, `rheo evaluate
+  entities`) therefore separates patterns by temporal process and attachment
+  relation, not colour: screen-locked HUD/borders and bobbing viewmodels are
+  masked from zero-drift behaviour under camera flow; explosions and flashes
+  are rejected as `TransientEffect` by area divergence, HSV Value, and high
+  chroma; persistent camera-residual movers become `Creature` tracks; compact
+  world-anchored patterns become `Item` tracks. `dzog-play::unfold` folds each
+  entity's aligned foreground mask and RGB field into a procedural `BodyPlan`
+  using an exact metric 2-D Euclidean distance transform, 4-harmonic Fourier
+  spine smoothing, residual articulation branches, $C\ell_{2,0}$
+  orientation-tensor pursuit, and closed-loop silhouette IoU (e.g. Pac-Man
+  Blinky 0.934 with unfolded eyes, Doom tech lamp 0.984). For 3-D humanoid
+  enemies, one `HumanoidBuild` parameter space (`clothing`, `headgear`, `jaw`,
+  `held_reach`, `hunch`, `armor`, `spikes`) projects the Wolf3D uniformed
+  guard (`out/355`, 38 sections, p95 30.16 ms), Quake 1 armored ogre
+  (`out/356`, 51 sections, p95 30.93 ms), and Doom bare imp (`out/352`, 44
+  sections) through the same parent-linked skeleton with zero game branches.
+  `orb_plan` (`out/354`) remains on the same projector for non-humanoid
+  creatures.
   Held-out replay gives SSIM 0.2163 / edge
   0.135 / RGB MAE 65.95; albedo fitting gives 0.165/0.191. The source camera
   looks away from the observed plane family and no texture/relation ground

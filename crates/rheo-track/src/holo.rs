@@ -1,0 +1,1756 @@
+//! Process-first holomovement entity discovery from video frames.
+//!
+//! Instead of segmenting single frames by game-specific colours, this analyzer
+//! separates patterns by their temporal and attachment relations in phase space:
+//!
+//! - Screen-locked UI / HUD / borders: invariant in screen space while camera
+//!   flow is non-zero.
+//! - Transient effects (explosions, muzzle flashes): short lifetime, high area
+//!   divergence or bright emissive core.
+//! - Projectiles: fast, linear camera-compensated residual motion, small area.
+//! - Animating assets (torches, lamps): world-anchored with periodic change.
+//! - Grounded items (pickups, barrels, keys): persistent, compact, locally
+//!   distinct patterns that move *with* camera flow.
+//! - Creatures / actors: persistent, area-coherent patterns with independent
+//!   world residual motion or articulated dynamic residual.
+//!
+//! Each discovered entity is enfolded into an aligned `EntityHologram`
+//! (temporal consensus foreground mask + RGB field + measured invariants)
+//! ready for coarse-to-fine procedural unfolding into a `BodyPlan`.
+
+use std::path::{Path, PathBuf};
+
+use image::imageops::FilterType;
+use serde::{Deserialize, Serialize};
+
+use crate::{global_motion, solve_global};
+
+/// Resolution of the consensus holographic patch stored per discovered entity.
+pub const HOLO_GRID: usize = 48;
+
+/// Process-derived entity category. Always labelled `inferred`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EntityKind {
+    Creature,
+    Item,
+    AnimatingAsset,
+    Projectile,
+    TransientEffect,
+    Unknown,
+}
+
+/// Options for holomovement video entity discovery.
+#[derive(Clone, Copy, Debug)]
+pub struct HoloOptions {
+    pub width: u32,
+    pub height: u32,
+    pub fps: f32,
+    pub min_creature_frames: usize,
+    pub min_item_frames: usize,
+    pub max_entities: usize,
+}
+
+impl Default for HoloOptions {
+    fn default() -> Self {
+        Self {
+            width: 320,
+            height: 180,
+            fps: 4.0,
+            min_creature_frames: 3,
+            min_item_frames: 3,
+            max_entities: 16,
+        }
+    }
+}
+
+/// Temporally aligned foreground observation of one discovered entity.
+///
+/// The 2-D mask and RGB consensus are observed projections; the entity kind
+/// and any downstream 3-D volume are inferred.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct EntityHologram {
+    pub id: usize,
+    pub kind: EntityKind,
+    pub provenance: String,
+    pub first_frame: usize,
+    pub last_frame: usize,
+    pub best_frame: usize,
+    pub samples: usize,
+    /// Bounding box `[x0, y0, x1, y1]` in analysis-resolution pixels.
+    pub best_bbox: [u32; 4],
+    /// Normalized bounding box `[x0/w, y0/h, x1/w, y1/h]` in `[0, 1]`.
+    pub best_bbox_norm: [f32; 4],
+    pub duration_s: f32,
+    pub mean_area_frac: f32,
+    pub area_divergence: f32,
+    pub expansion_ratio: f32,
+    pub residual_speed_px_s: f32,
+    pub residual_linearity: f32,
+    pub dynamic_fraction: f32,
+    pub peak_luma: f32,
+    pub mean_luma: f32,
+    pub chroma_contrast: f32,
+    pub symmetry: f32,
+    pub aspect: f32,
+    pub grid_w: u32,
+    pub grid_h: u32,
+    /// Consensus foreground mask in `[0, 1]`, row-major `grid_w * grid_h`.
+    pub mask: Vec<f32>,
+    /// Consensus foreground RGB in `[0, 1]`, row-major `grid_w * grid_h`.
+    pub rgb: Vec<[f32; 3]>,
+}
+
+/// Summary of a video entity discovery pass.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct HoloReport {
+    pub frames: usize,
+    pub width: u32,
+    pub height: u32,
+    pub fps: f32,
+    /// Fraction of the frame automatically masked as screen-locked HUD/border.
+    pub hud_fraction: f32,
+    pub creatures: usize,
+    pub items: usize,
+    pub animating_assets: usize,
+    pub rejected_transients: usize,
+    pub rejected_projectiles: usize,
+    pub entities: Vec<EntityHologram>,
+}
+
+/// Analyze a directory of ordered PNG/JPG frames.
+pub fn discover_dir(dir: &Path, options: HoloOptions) -> Result<HoloReport, String> {
+    let mut paths: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map_err(|error| format!("{}: {error}", dir.display()))?
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter(|path| {
+            path.extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| matches!(ext, "png" | "jpg" | "jpeg"))
+        })
+        .collect();
+    paths.sort();
+    discover_frames(&paths, options)
+}
+
+/// Analyze an ordered list of frame paths.
+pub fn discover_frames(paths: &[PathBuf], options: HoloOptions) -> Result<HoloReport, String> {
+    if paths.len() < 2 {
+        return Err("holo: at least two frames are required".into());
+    }
+    let mut frames = Vec::with_capacity(paths.len());
+    for path in paths {
+        let image = image::open(path)
+            .map_err(|error| format!("{}: {error}", path.display()))?
+            .to_rgb8();
+        let small =
+            image::imageops::resize(&image, options.width, options.height, FilterType::Triangle);
+        frames.push(small);
+    }
+    Ok(discover_rgb(&frames, options))
+}
+
+/// Core analyzer over already-decoded RGB frames of uniform dimensions.
+pub fn discover_rgb(frames: &[image::RgbImage], options: HoloOptions) -> HoloReport {
+    let n = frames.len();
+    if n < 2 {
+        return HoloReport {
+            frames: n,
+            width: options.width,
+            height: options.height,
+            fps: options.fps,
+            hud_fraction: 0.0,
+            creatures: 0,
+            items: 0,
+            animating_assets: 0,
+            rejected_transients: 0,
+            rejected_projectiles: 0,
+            entities: Vec::new(),
+        };
+    }
+    let width = frames[0].width() as usize;
+    let height = frames[0].height() as usize;
+    let lumas: Vec<Vec<u8>> = frames.iter().map(rgb_to_luma).collect();
+
+    // 1. Estimate global camera motion per consecutive frame pair.
+    let mut camera_models = Vec::with_capacity(n - 1);
+    let mut camera_speeds = Vec::with_capacity(n - 1);
+    for t in 0..n - 1 {
+        let (model, mean_speed) = estimate_camera_model(&lumas[t], &lumas[t + 1], width, height);
+        camera_models.push(model);
+        camera_speeds.push(mean_speed);
+    }
+
+    // 2. Screen-locked observer mask (HUD, pillarbox borders, static overlays).
+    let hud_mask = detect_hud_mask(frames, &camera_speeds, width, height);
+    let hud_fraction =
+        hud_mask.iter().filter(|&&locked| locked).count() as f32 / (width * height).max(1) as f32;
+
+    // 3. Per-frame candidate extraction from two complementary channels:
+    //    (A) camera-compensated dynamic residual (movers, backlit silhouettes, VFX)
+    //    (B) local spatial distinction (grounded items & stationary props)
+    let mut all_obs: Vec<Vec<Observation>> = vec![Vec::new(); n];
+    for t in 0..n - 1 {
+        let dyn_obs = extract_dynamic_candidates(
+            &frames[t],
+            &frames[t + 1],
+            &camera_models[t],
+            &hud_mask,
+            width,
+            height,
+            t + 1,
+        );
+        let sal_obs = extract_salient_candidates(
+            &frames[t + 1],
+            &camera_models[t],
+            &hud_mask,
+            width,
+            height,
+            t + 1,
+        );
+        // Merge: if a salient box overlaps a dynamic box strongly, keep the dynamic
+        // observation (richer process signal); otherwise keep both so static items survive.
+        let mut merged = dyn_obs;
+        for candidate in sal_obs {
+            let duplicate = merged
+                .iter()
+                .any(|existing| bbox_iou(existing.bbox, candidate.bbox) > 0.35);
+            if !duplicate {
+                merged.push(candidate);
+            }
+        }
+        all_obs[t + 1] = merged;
+    }
+
+    // 4. Temporal association with camera-flow prediction and colour similarity.
+    let raw_tracks = link_tracks(&all_obs, &camera_models, width, height);
+
+    // 5. Process-first classification and consensus hologram extraction.
+    let frame_area = (width * height) as f32;
+    let mut entities = Vec::new();
+    let mut creatures = 0usize;
+    let mut items = 0usize;
+    let mut animating_assets = 0usize;
+    let mut rejected_transients = 0usize;
+    let mut rejected_projectiles = 0usize;
+
+    for track in raw_tracks {
+        let Some(hologram) = summarize_track(
+            &track, frames, &hud_mask, width, height, frame_area, options,
+        ) else {
+            continue;
+        };
+        match hologram.kind {
+            EntityKind::TransientEffect => {
+                rejected_transients += 1;
+            }
+            EntityKind::Projectile => {
+                rejected_projectiles += 1;
+            }
+            EntityKind::Creature => {
+                creatures += 1;
+                entities.push(hologram);
+            }
+            EntityKind::Item => {
+                items += 1;
+                entities.push(hologram);
+            }
+            EntityKind::AnimatingAsset => {
+                animating_assets += 1;
+                entities.push(hologram);
+            }
+            EntityKind::Unknown => {}
+        }
+    }
+
+    // Balance creatures and items so a busy clip surfaces both categories.
+    let score_entity = |e: &EntityHologram| -> f32 {
+        (e.samples as f32).sqrt()
+            * e.mean_area_frac.sqrt()
+            * (0.25 + e.chroma_contrast)
+            * (0.5 + 0.5 * e.symmetry)
+            / (1.0 + e.area_divergence)
+    };
+    let mut creature_list: Vec<EntityHologram> = entities
+        .iter()
+        .filter(|e| e.kind == EntityKind::Creature)
+        .cloned()
+        .collect();
+    let mut item_list: Vec<EntityHologram> = entities
+        .iter()
+        .filter(|e| e.kind == EntityKind::Item)
+        .cloned()
+        .collect();
+    let mut anim_list: Vec<EntityHologram> = entities
+        .iter()
+        .filter(|e| e.kind == EntityKind::AnimatingAsset)
+        .cloned()
+        .collect();
+    creature_list.sort_by(|a, b| score_entity(b).total_cmp(&score_entity(a)));
+    item_list.sort_by(|a, b| score_entity(b).total_cmp(&score_entity(a)));
+    anim_list.sort_by(|a, b| score_entity(b).total_cmp(&score_entity(a)));
+    let half = (options.max_entities / 2).max(1);
+    creature_list.truncate(half);
+    item_list.truncate(half);
+    anim_list.truncate(2);
+    let mut kept = creature_list;
+    kept.extend(item_list);
+    kept.extend(anim_list);
+    kept.truncate(options.max_entities);
+    for (id, entity) in kept.iter_mut().enumerate() {
+        entity.id = id;
+    }
+
+    HoloReport {
+        frames: n,
+        width: width as u32,
+        height: height as u32,
+        fps: options.fps,
+        hud_fraction,
+        creatures,
+        items,
+        animating_assets,
+        rejected_transients,
+        rejected_projectiles,
+        entities: kept,
+    }
+}
+
+#[derive(Clone, Debug)]
+struct Observation {
+    frame: usize,
+    bbox: [usize; 4],
+    centroid: [f32; 2],
+    area: f32,
+    camera_flow: [f32; 2],
+    is_dynamic: bool,
+    mean_rgb: [f32; 3],
+    peak_luma: f32,
+    mean_luma: f32,
+    chroma_contrast: f32,
+    /// Compact foreground mask inside `bbox`, resampled to `HOLO_GRID x HOLO_GRID`.
+    mask: Vec<f32>,
+    /// Masked RGB inside `bbox`, resampled to `HOLO_GRID x HOLO_GRID`.
+    rgb: Vec<[f32; 3]>,
+}
+
+#[derive(Clone, Debug)]
+struct RawTrack {
+    obs: Vec<Observation>,
+    velocity: [f32; 2],
+}
+
+fn rgb_to_luma(frame: &image::RgbImage) -> Vec<u8> {
+    frame
+        .pixels()
+        .map(|p| ((77 * p[0] as u32 + 150 * p[1] as u32 + 29 * p[2] as u32) >> 8) as u8)
+        .collect()
+}
+
+fn estimate_camera_model(
+    prev: &[u8],
+    next: &[u8],
+    width: usize,
+    height: usize,
+) -> ([f32; 12], f32) {
+    let block = 12usize;
+    let stride = 16usize;
+    let search = 12i32;
+    if width <= block + 2 || height <= block + 2 {
+        return ([0.0; 12], 0.0);
+    }
+    let cols = (width - block) / stride + 1;
+    let rows = (height - block) / stride + 1;
+    let mut motions = Vec::with_capacity(cols * rows);
+    for r in 0..rows {
+        for c in 0..cols {
+            let x0 = c * stride;
+            let y0 = r * stride;
+            // Skip flat textureless patches.
+            let mut var = 0i32;
+            let center = prev[(y0 + block / 2) * width + x0 + block / 2] as i32;
+            for dy in (0..block).step_by(4) {
+                for dx in (0..block).step_by(4) {
+                    var += (prev[(y0 + dy) * width + x0 + dx] as i32 - center).abs();
+                }
+            }
+            if var < 40 {
+                continue;
+            }
+            let mut best = (f32::INFINITY, 0i32, 0i32);
+            for dy in (-search..=search).step_by(2) {
+                for dx in (-search..=search).step_by(2) {
+                    let tx = x0 as i32 + dx;
+                    let ty = y0 as i32 + dy;
+                    if tx < 0
+                        || ty < 0
+                        || tx + block as i32 > width as i32
+                        || ty + block as i32 > height as i32
+                    {
+                        continue;
+                    }
+                    let mut total = 0.0f32;
+                    let mut count = 0.0f32;
+                    for y in (0..block).step_by(3) {
+                        for x in (0..block).step_by(3) {
+                            let a = prev[(y0 + y) * width + x0 + x] as f32;
+                            let b = next[(ty as usize + y) * width + (tx as usize + x)] as f32;
+                            total += (a - b).abs();
+                            count += 1.0;
+                        }
+                    }
+                    let sad = total / count;
+                    if sad < best.0 {
+                        best = (sad, dx, dy);
+                    }
+                }
+            }
+            if best.0 < 28.0 {
+                motions.push((
+                    (x0 + block / 2) as f32,
+                    (y0 + block / 2) as f32,
+                    best.1 as f32,
+                    best.2 as f32,
+                    c,
+                    r,
+                ));
+            }
+        }
+    }
+    if motions.len() < 6 {
+        return ([0.0; 12], 0.0);
+    }
+    let mut model = solve_global(&motions);
+    for _ in 0..2 {
+        let residuals: Vec<f32> = motions
+            .iter()
+            .map(|(x, y, u, v, _, _)| {
+                let (pu, pv) = global_motion(&model, *x, *y);
+                (u - pu).hypot(v - pv)
+            })
+            .collect();
+        let mut sorted = residuals.clone();
+        sorted.sort_by(f32::total_cmp);
+        let cutoff = sorted[(sorted.len() as f32 * 0.75) as usize];
+        let kept: Vec<_> = motions
+            .iter()
+            .zip(&residuals)
+            .filter(|(_, r)| **r <= cutoff)
+            .map(|(m, _)| *m)
+            .collect();
+        if kept.len() < 6 {
+            break;
+        }
+        model = solve_global(&kept);
+    }
+    let mean_speed = motions
+        .iter()
+        .map(|(x, y, _, _, _, _)| {
+            let (pu, pv) = global_motion(&model, *x, *y);
+            pu.hypot(pv)
+        })
+        .sum::<f32>()
+        / motions.len().max(1) as f32;
+    (model, mean_speed)
+}
+
+/// Detect screen-locked HUD, status bars, and pillarbox borders without
+/// hardcoded screen-region magic numbers.
+///
+/// When the camera moves (`speed > 0.75 px`), world pixels change while
+/// observer-attached UI pixels stay nearly identical across frames.
+fn detect_hud_mask(
+    frames: &[image::RgbImage],
+    camera_speeds: &[f32],
+    width: usize,
+    height: usize,
+) -> Vec<bool> {
+    let moving_pairs: Vec<usize> = camera_speeds
+        .iter()
+        .enumerate()
+        .filter(|(_, speed)| **speed > 0.75)
+        .map(|(index, _)| index)
+        .collect();
+    if moving_pairs.len() < 2 {
+        // Stationary-camera game (e.g. 2-D arena): no camera motion to separate
+        // HUD from static walls; only truly constant zero-variance outer border
+        // rows/columns (scoreboards/pillarboxes) are locked.
+        let mut locked = vec![false; width * height];
+        let mut static_px = vec![true; width * height];
+        let raw0 = frames[0].as_raw();
+        for frame in &frames[1..] {
+            let raw = frame.as_raw();
+            for i in 0..width * height {
+                if !static_px[i] {
+                    continue;
+                }
+                let p = i * 3;
+                let diff = (raw[p] as i32 - raw0[p] as i32).abs()
+                    + (raw[p + 1] as i32 - raw0[p + 1] as i32).abs()
+                    + (raw[p + 2] as i32 - raw0[p + 2] as i32).abs();
+                if diff > 10 {
+                    static_px[i] = false;
+                }
+            }
+        }
+        // Lock contiguous all-static border bands at top/bottom/left/right.
+        for y in 0..height {
+            let frac = (0..width).filter(|&x| static_px[y * width + x]).count() as f32
+                / width.max(1) as f32;
+            if frac > 0.96 {
+                for x in 0..width {
+                    locked[y * width + x] = true;
+                }
+            } else {
+                break;
+            }
+        }
+        for y in (0..height).rev() {
+            let frac = (0..width).filter(|&x| static_px[y * width + x]).count() as f32
+                / width.max(1) as f32;
+            if frac > 0.96 {
+                for x in 0..width {
+                    locked[y * width + x] = true;
+                }
+            } else {
+                break;
+            }
+        }
+        return locked;
+    }
+
+    let mut stable_count = vec![0u32; width * height];
+    for &t in &moving_pairs {
+        let a = frames[t].as_raw();
+        let b = frames[t + 1].as_raw();
+        for i in 0..width * height {
+            let p = i * 3;
+            let diff = (a[p] as i32 - b[p] as i32).abs()
+                + (a[p + 1] as i32 - b[p + 1] as i32).abs()
+                + (a[p + 2] as i32 - b[p + 2] as i32).abs();
+            if diff <= 12 {
+                stable_count[i] += 1;
+            }
+        }
+    }
+    let threshold = ((moving_pairs.len() as f32) * 0.68).ceil() as u32;
+    let raw_locked: Vec<bool> = stable_count
+        .iter()
+        .map(|&count| count >= threshold)
+        .collect();
+
+    // Lock any full UI strip (top/bottom status bar or left/right pillarbox)
+    // where >= 42% of the row/column is screen-locked. This closes holes for
+    // animated widgets embedded inside the HUD (e.g. face portraits, ammo
+    // counters, radar displays) without hardcoding any screen region.
+    let mut hud = vec![false; width * height];
+    for y in 0..height {
+        let row_locked = (0..width).filter(|&x| raw_locked[y * width + x]).count();
+        if row_locked * 100 >= width * 42 {
+            for x in 0..width {
+                hud[y * width + x] = true;
+            }
+        }
+    }
+    for x in 0..width {
+        let col_locked = (0..height).filter(|&y| raw_locked[y * width + x]).count();
+        if col_locked * 100 >= height * 42 {
+            for y in 0..height {
+                hud[y * width + x] = true;
+            }
+        }
+    }
+    // Also lock large contiguous screen-locked components (e.g. centered status plaque
+    // or static weapon silhouette).
+    let comps = connected_components(&raw_locked, width, height);
+    let min_ui_area = (width * height) / 65;
+    for comp in comps {
+        if comp.pixels.len() >= min_ui_area {
+            for idx in comp.pixels {
+                hud[idx] = true;
+            }
+        }
+    }
+    // 1-pixel dilation for HUD edge cleanliness.
+    let mut dilated = hud.clone();
+    for y in 1..height.saturating_sub(1) {
+        for x in 1..width.saturating_sub(1) {
+            let i = y * width + x;
+            if hud[i - 1] || hud[i + 1] || hud[i - width] || hud[i + width] {
+                dilated[i] = true;
+            }
+        }
+    }
+    dilated
+}
+
+fn extract_dynamic_candidates(
+    prev: &image::RgbImage,
+    next: &image::RgbImage,
+    model: &[f32; 12],
+    hud_mask: &[bool],
+    width: usize,
+    height: usize,
+    frame_index: usize,
+) -> Vec<Observation> {
+    let prev_raw = prev.as_raw();
+    let next_raw = next.as_raw();
+    let mut warped = vec![[0u8; 3]; width * height];
+    let mut valid = vec![false; width * height];
+    for y in 0..height {
+        for x in 0..width {
+            let src = y * width + x;
+            if hud_mask[src] {
+                continue;
+            }
+            let (u, v) = global_motion(model, x as f32, y as f32);
+            let tx = (x as f32 + u).round() as i32;
+            let ty = (y as f32 + v).round() as i32;
+            if tx >= 0 && ty >= 0 && tx < width as i32 && ty < height as i32 {
+                let dst = ty as usize * width + tx as usize;
+                let p = src * 3;
+                warped[dst] = [prev_raw[p], prev_raw[p + 1], prev_raw[p + 2]];
+                valid[dst] = true;
+            }
+        }
+    }
+    let mut mask = vec![false; width * height];
+    for i in 0..width * height {
+        if !valid[i] || hud_mask[i] {
+            continue;
+        }
+        let p = i * 3;
+        let diff = (warped[i][0] as i32 - next_raw[p] as i32).abs()
+            + (warped[i][1] as i32 - next_raw[p + 1] as i32).abs()
+            + (warped[i][2] as i32 - next_raw[p + 2] as i32).abs();
+        if diff > 60 {
+            mask[i] = true;
+        }
+    }
+    // 1-pixel erosion removes thin camera-warp disocclusion edges.
+    let mut eroded = vec![false; width * height];
+    for y in 1..height.saturating_sub(1) {
+        for x in 1..width.saturating_sub(1) {
+            let i = y * width + x;
+            if mask[i] && mask[i - 1] && mask[i + 1] && mask[i - width] && mask[i + width] {
+                eroded[i] = true;
+            }
+        }
+    }
+    // Dilate 1 px back to recover body boundary.
+    let mut clean = eroded.clone();
+    for y in 1..height.saturating_sub(1) {
+        for x in 1..width.saturating_sub(1) {
+            let i = y * width + x;
+            if !hud_mask[i]
+                && (eroded[i - 1] || eroded[i + 1] || eroded[i - width] || eroded[i + width])
+            {
+                clean[i] = true;
+            }
+        }
+    }
+    components_to_observations(
+        &clean,
+        next,
+        model,
+        hud_mask,
+        width,
+        height,
+        frame_index,
+        true,
+    )
+}
+
+/// Extract compact locally-distinct foreground regions (catches world-anchored
+/// items such as pickups, keys, barrels, cherries, and stationary guards).
+fn extract_salient_candidates(
+    frame: &image::RgbImage,
+    model: &[f32; 12],
+    hud_mask: &[bool],
+    width: usize,
+    height: usize,
+    frame_index: usize,
+) -> Vec<Observation> {
+    let raw = frame.as_raw();
+    // Integral image of RGB for O(1) local-ring background mean.
+    let stride = width + 1;
+    let mut integral = vec![[0.0f64; 3]; stride * (height + 1)];
+    for y in 0..height {
+        let mut row = [0.0f64; 3];
+        for x in 0..width {
+            let p = (y * width + x) * 3;
+            row[0] += raw[p] as f64;
+            row[1] += raw[p + 1] as f64;
+            row[2] += raw[p + 2] as f64;
+            let dst = (y + 1) * stride + (x + 1);
+            let above = y * stride + (x + 1);
+            for c in 0..3 {
+                integral[dst][c] = integral[above][c] + row[c];
+            }
+        }
+    }
+    let box_mean = |x0: usize, y0: usize, x1: usize, y1: usize| -> [f32; 3] {
+        let area = ((x1 - x0) * (y1 - y0)).max(1) as f64;
+        let a = y0 * stride + x0;
+        let b = y0 * stride + x1;
+        let c = y1 * stride + x0;
+        let d = y1 * stride + x1;
+        [
+            ((integral[d][0] - integral[b][0] - integral[c][0] + integral[a][0]) / area) as f32,
+            ((integral[d][1] - integral[b][1] - integral[c][1] + integral[a][1]) / area) as f32,
+            ((integral[d][2] - integral[b][2] - integral[c][2] + integral[a][2]) / area) as f32,
+        ]
+    };
+
+    let radius = (width.min(height) / 10).clamp(10, 24);
+    let mut mask = vec![false; width * height];
+    for y in 0..height {
+        let y0 = y.saturating_sub(radius);
+        let y1 = (y + radius + 1).min(height);
+        for x in 0..width {
+            let idx = y * width + x;
+            if hud_mask[idx] {
+                continue;
+            }
+            let x0 = x.saturating_sub(radius);
+            let x1 = (x + radius + 1).min(width);
+            let bg = box_mean(x0, y0, x1, y1);
+            let p = idx * 3;
+            let dr = raw[p] as f32 - bg[0];
+            let dg = raw[p + 1] as f32 - bg[1];
+            let db = raw[p + 2] as f32 - bg[2];
+            let dist = (dr * dr + dg * dg + db * db).sqrt();
+            if dist > 62.0 {
+                mask[idx] = true;
+            }
+        }
+    }
+    components_to_observations(
+        &mask,
+        frame,
+        model,
+        hud_mask,
+        width,
+        height,
+        frame_index,
+        false,
+    )
+}
+
+struct Component {
+    pixels: Vec<usize>,
+    bbox: [usize; 4],
+}
+
+fn connected_components(mask: &[bool], width: usize, height: usize) -> Vec<Component> {
+    let mut seen = vec![false; width * height];
+    let mut out = Vec::new();
+    for seed in 0..width * height {
+        if !mask[seed] || seen[seed] {
+            continue;
+        }
+        seen[seed] = true;
+        let mut stack = vec![seed];
+        let mut pixels = Vec::new();
+        let mut min_x = width;
+        let mut min_y = height;
+        let mut max_x = 0usize;
+        let mut max_y = 0usize;
+        while let Some(idx) = stack.pop() {
+            let x = idx % width;
+            let y = idx / width;
+            pixels.push(idx);
+            min_x = min_x.min(x);
+            max_x = max_x.max(x);
+            min_y = min_y.min(y);
+            max_y = max_y.max(y);
+            if x > 0 && mask[idx - 1] && !seen[idx - 1] {
+                seen[idx - 1] = true;
+                stack.push(idx - 1);
+            }
+            if x + 1 < width && mask[idx + 1] && !seen[idx + 1] {
+                seen[idx + 1] = true;
+                stack.push(idx + 1);
+            }
+            if y > 0 && mask[idx - width] && !seen[idx - width] {
+                seen[idx - width] = true;
+                stack.push(idx - width);
+            }
+            if y + 1 < height && mask[idx + width] && !seen[idx + width] {
+                seen[idx + width] = true;
+                stack.push(idx + width);
+            }
+        }
+        out.push(Component {
+            pixels,
+            bbox: [min_x, min_y, max_x + 1, max_y + 1],
+        });
+    }
+    out
+}
+
+#[allow(clippy::too_many_arguments)]
+fn components_to_observations(
+    mask: &[bool],
+    frame: &image::RgbImage,
+    model: &[f32; 12],
+    hud_mask: &[bool],
+    width: usize,
+    height: usize,
+    frame_index: usize,
+    is_dynamic: bool,
+) -> Vec<Observation> {
+    let raw = frame.as_raw();
+    let frame_area = (width * height) as f32;
+    let mut out = Vec::new();
+    for comp in connected_components(mask, width, height) {
+        let [x0, y0, x1, y1] = comp.bbox;
+        let bw = x1 - x0;
+        let bh = y1 - y0;
+        let area = comp.pixels.len() as f32;
+        if area < (frame_area * 0.0012).max(24.0) || bw < 4 || bh < 4 {
+            continue;
+        }
+        if bw as f32 > width as f32 * 0.48 || bh as f32 > height as f32 * 0.78 {
+            continue;
+        }
+        let fill = area / (bw * bh) as f32;
+        if fill < 0.22 {
+            continue;
+        }
+        let aspect = bh as f32 / bw as f32;
+        if !(0.35..=5.5).contains(&aspect) {
+            continue;
+        }
+        let mut sx = 0.0f32;
+        let mut sy = 0.0f32;
+        let mut rgb_sum = [0.0f32; 3];
+        let mut lumas = Vec::with_capacity(comp.pixels.len());
+        for &idx in &comp.pixels {
+            sx += (idx % width) as f32;
+            sy += (idx / width) as f32;
+            let p = idx * 3;
+            let r = raw[p] as f32 / 255.0;
+            let g = raw[p + 1] as f32 / 255.0;
+            let b = raw[p + 2] as f32 / 255.0;
+            rgb_sum[0] += r;
+            rgb_sum[1] += g;
+            rgb_sum[2] += b;
+            // Use HSV Value `max(R, G, B)` rather than Rec.601 luma so a pure
+            // red explosion/fireball reads at its true peak intensity (~1.0).
+            lumas.push(r.max(g).max(b));
+        }
+        let mean_rgb = [rgb_sum[0] / area, rgb_sum[1] / area, rgb_sum[2] / area];
+        let mean_luma = lumas.iter().sum::<f32>() / lumas.len().max(1) as f32;
+        lumas.sort_by(f32::total_cmp);
+        let peak_luma = lumas[((lumas.len() as f32 * 0.95) as usize).min(lumas.len() - 1)];
+
+        // Compute foreground vs surrounding ring RGB contrast.
+        let pad = 6usize;
+        let rx0 = x0.saturating_sub(pad);
+        let ry0 = y0.saturating_sub(pad);
+        let rx1 = (x1 + pad).min(width);
+        let ry1 = (y1 + pad).min(height);
+        let mut ring_rgb = [0.0f32; 3];
+        let mut ring_n = 0.0f32;
+        for y in ry0..ry1 {
+            for x in rx0..rx1 {
+                let idx = y * width + x;
+                if mask[idx] || hud_mask[idx] {
+                    continue;
+                }
+                let p = idx * 3;
+                ring_rgb[0] += raw[p] as f32 / 255.0;
+                ring_rgb[1] += raw[p + 1] as f32 / 255.0;
+                ring_rgb[2] += raw[p + 2] as f32 / 255.0;
+                ring_n += 1.0;
+            }
+        }
+        let chroma_contrast = if ring_n > 0.0 {
+            let dr = mean_rgb[0] - ring_rgb[0] / ring_n;
+            let dg = mean_rgb[1] - ring_rgb[1] / ring_n;
+            let db = mean_rgb[2] - ring_rgb[2] / ring_n;
+            (dr * dr + dg * dg + db * db).sqrt()
+        } else {
+            0.0
+        };
+
+        let centroid = [sx / area, sy / area];
+        let (cu, cv) = global_motion(model, centroid[0], centroid[1]);
+        let (
+            final_bbox,
+            final_area,
+            final_centroid,
+            final_rgb,
+            final_peak,
+            final_mean,
+            patch_mask,
+            patch_rgb,
+        ) = if is_dynamic {
+            let Some(refined) =
+                refine_dynamic_foreground(raw, hud_mask, width, height, comp.bbox, mask)
+            else {
+                // Pure trailing background ghost or low-contrast noise; keep
+                // raw diff only if it is genuinely bright/contrasting (e.g. a
+                // flash/transient that must still be counted and rejected).
+                if peak_luma < 0.80 {
+                    continue;
+                }
+                let (pm, pr) = resample_patch(mask, raw, width, comp.bbox);
+                out.push(Observation {
+                    frame: frame_index,
+                    bbox: comp.bbox,
+                    centroid,
+                    area,
+                    camera_flow: [cu, cv],
+                    is_dynamic,
+                    mean_rgb,
+                    peak_luma,
+                    mean_luma,
+                    chroma_contrast,
+                    mask: pm,
+                    rgb: pr,
+                });
+                continue;
+            };
+            refined
+        } else {
+            let (pm, pr) = resample_patch(mask, raw, width, comp.bbox);
+            (
+                comp.bbox, area, centroid, mean_rgb, peak_luma, mean_luma, pm, pr,
+            )
+        };
+        // Deduplicate if two motion-edge seeds (e.g. left & right limbs) grew
+        // into the exact same body silhouette.
+        if out.iter().any(|prev| bbox_iou(prev.bbox, final_bbox) > 0.5) {
+            continue;
+        }
+        out.push(Observation {
+            frame: frame_index,
+            bbox: final_bbox,
+            centroid: final_centroid,
+            area: final_area,
+            camera_flow: [cu, cv],
+            is_dynamic,
+            mean_rgb: final_rgb,
+            peak_luma: final_peak,
+            mean_luma: final_mean,
+            chroma_contrast,
+            mask: patch_mask,
+            rgb: patch_rgb,
+        });
+    }
+    out
+}
+
+/// A two-frame motion difference leaves a hollow interior and a trailing
+/// background ghost. Refine the foreground inside `bbox` in the current frame
+/// by comparing pixels against the surrounding background ring, keeping the
+/// dominant connected foreground body.
+#[allow(clippy::type_complexity)]
+fn refine_dynamic_foreground(
+    raw: &[u8],
+    hud_mask: &[bool],
+    width: usize,
+    height: usize,
+    bbox: [usize; 4],
+    diff_mask: &[bool],
+) -> Option<(
+    [usize; 4],
+    f32,
+    [f32; 2],
+    [f32; 3],
+    f32,
+    f32,
+    Vec<f32>,
+    Vec<[f32; 3]>,
+)> {
+    let [sx0, sy0, sx1, sy1] = bbox;
+    if sx1 <= sx0 || sy1 <= sy0 {
+        return None;
+    }
+    // Expand a local search window around the motion seed so flood-fill
+    // recovers the entire body (head, torso, limbs), not just its leading edge.
+    let margin = (width.min(height) / 4).clamp(24, 56);
+    let wx0 = sx0.saturating_sub(margin);
+    let wy0 = sy0.saturating_sub(margin);
+    let wx1 = (sx1 + margin).min(width);
+    let wy1 = (sy1 + margin).min(height);
+    let bw = wx1 - wx0;
+    let bh = wy1 - wy0;
+
+    // Sample the outer border of the search window as the local background model.
+    let mut ring = Vec::new();
+    for y in wy0..wy1 {
+        for x in wx0..wx1 {
+            if x >= wx0 + 4 && x + 4 < wx1 && y >= wy0 + 4 && y + 4 < wy1 {
+                continue;
+            }
+            let idx = y * width + x;
+            if hud_mask[idx] || diff_mask[idx] {
+                continue;
+            }
+            let p = idx * 3;
+            ring.push([raw[p] as f32, raw[p + 1] as f32, raw[p + 2] as f32]);
+        }
+    }
+    if ring.len() < 16 {
+        return None;
+    }
+    let mut bg = [0.0f32; 3];
+    for c in &ring {
+        bg[0] += c[0];
+        bg[1] += c[1];
+        bg[2] += c[2];
+    }
+    let rn = ring.len() as f32;
+    bg = [bg[0] / rn, bg[1] / rn, bg[2] / rn];
+    let var = ring
+        .iter()
+        .map(|c| (c[0] - bg[0]).powi(2) + (c[1] - bg[1]).powi(2) + (c[2] - bg[2]).powi(2))
+        .sum::<f32>()
+        / rn;
+    let thresh = (var.sqrt() * 2.1).clamp(28.0, 95.0);
+
+    // Foreground map inside the window.
+    let mut fg = vec![false; bw * bh];
+    for ly in 0..bh {
+        for lx in 0..bw {
+            let idx = (wy0 + ly) * width + (wx0 + lx);
+            if hud_mask[idx] {
+                continue;
+            }
+            let p = idx * 3;
+            let dist = ((raw[p] as f32 - bg[0]).powi(2)
+                + (raw[p + 1] as f32 - bg[1]).powi(2)
+                + (raw[p + 2] as f32 - bg[2]).powi(2))
+            .sqrt();
+            if dist > thresh {
+                fg[ly * bw + lx] = true;
+            }
+        }
+    }
+
+    // Flood-fill only from foreground pixels that lie inside the motion seed.
+    // A trailing background ghost has no foreground pixels in the current frame
+    // and therefore yields an empty region and disappears cleanly.
+    let mut visited = vec![false; bw * bh];
+    let mut stack = Vec::new();
+    for gy in sy0..sy1 {
+        for gx in sx0..sx1 {
+            let idx = gy * width + gx;
+            if !diff_mask[idx] {
+                continue;
+            }
+            let li = (gy - wy0) * bw + (gx - wx0);
+            if fg[li] && !visited[li] {
+                visited[li] = true;
+                stack.push(li);
+            }
+        }
+    }
+    let mut pixels = Vec::new();
+    let mut lx0 = bw;
+    let mut ly0 = bh;
+    let mut lx1 = 0usize;
+    let mut ly1 = 0usize;
+    while let Some(li) = stack.pop() {
+        let lx = li % bw;
+        let ly = li / bw;
+        pixels.push(li);
+        lx0 = lx0.min(lx);
+        lx1 = lx1.max(lx + 1);
+        ly0 = ly0.min(ly);
+        ly1 = ly1.max(ly + 1);
+        if lx > 0 && fg[li - 1] && !visited[li - 1] {
+            visited[li - 1] = true;
+            stack.push(li - 1);
+        }
+        if lx + 1 < bw && fg[li + 1] && !visited[li + 1] {
+            visited[li + 1] = true;
+            stack.push(li + 1);
+        }
+        if ly > 0 && fg[li - bw] && !visited[li - bw] {
+            visited[li - bw] = true;
+            stack.push(li - bw);
+        }
+        if ly + 1 < bh && fg[li + bw] && !visited[li + bw] {
+            visited[li + bw] = true;
+            stack.push(li + bw);
+        }
+    }
+    if pixels.len() < 24 {
+        return None;
+    }
+    let nbw = (lx1 - lx0).max(1);
+    let nbh = (ly1 - ly0).max(1);
+    if nbw as f32 > width as f32 * 0.48 || nbh as f32 > height as f32 * 0.78 {
+        return None;
+    }
+    let mut best_mask = vec![false; bw * bh];
+    let mut sx = 0.0f32;
+    let mut sy = 0.0f32;
+    let mut rgb_sum = [0.0f32; 3];
+    let mut lumas = Vec::with_capacity(pixels.len());
+    for &pi in &pixels {
+        best_mask[pi] = true;
+        let gx = wx0 + pi % bw;
+        let gy = wy0 + pi / bw;
+        sx += gx as f32;
+        sy += gy as f32;
+        let p = (gy * width + gx) * 3;
+        let r = raw[p] as f32 / 255.0;
+        let g = raw[p + 1] as f32 / 255.0;
+        let b = raw[p + 2] as f32 / 255.0;
+        rgb_sum[0] += r;
+        rgb_sum[1] += g;
+        rgb_sum[2] += b;
+        lumas.push(r.max(g).max(b));
+    }
+    let area = pixels.len() as f32;
+    let mean_rgb = [rgb_sum[0] / area, rgb_sum[1] / area, rgb_sum[2] / area];
+    let mean_luma = lumas.iter().sum::<f32>() / lumas.len().max(1) as f32;
+    lumas.sort_by(f32::total_cmp);
+    let peak_luma = lumas[((lumas.len() as f32 * 0.95) as usize).min(lumas.len() - 1)];
+
+    let mut out_mask = vec![0.0f32; HOLO_GRID * HOLO_GRID];
+    let mut out_rgb = vec![[0.0f32; 3]; HOLO_GRID * HOLO_GRID];
+    for gy in 0..HOLO_GRID {
+        let sy_l = (ly0 as f32 + (gy as f32 + 0.5) / HOLO_GRID as f32 * nbh as f32) as usize;
+        let sy_l = sy_l.min(ly1 - 1);
+        for gx in 0..HOLO_GRID {
+            let sx_l = (lx0 as f32 + (gx as f32 + 0.5) / HOLO_GRID as f32 * nbw as f32) as usize;
+            let sx_l = sx_l.min(lx1 - 1);
+            let dst = gy * HOLO_GRID + gx;
+            out_mask[dst] = if best_mask[sy_l * bw + sx_l] {
+                1.0
+            } else {
+                0.0
+            };
+            let p = ((wy0 + sy_l) * width + (wx0 + sx_l)) * 3;
+            out_rgb[dst] = [
+                raw[p] as f32 / 255.0,
+                raw[p + 1] as f32 / 255.0,
+                raw[p + 2] as f32 / 255.0,
+            ];
+        }
+    }
+    Some((
+        [wx0 + lx0, wy0 + ly0, wx0 + lx1, wy0 + ly1],
+        area,
+        [sx / area, sy / area],
+        mean_rgb,
+        peak_luma,
+        mean_luma,
+        out_mask,
+        out_rgb,
+    ))
+}
+
+fn resample_patch(
+    mask: &[bool],
+    raw: &[u8],
+    width: usize,
+    bbox: [usize; 4],
+) -> (Vec<f32>, Vec<[f32; 3]>) {
+    let [x0, y0, x1, y1] = bbox;
+    let bw = (x1 - x0).max(1) as f32;
+    let bh = (y1 - y0).max(1) as f32;
+    let mut out_mask = vec![0.0f32; HOLO_GRID * HOLO_GRID];
+    let mut out_rgb = vec![[0.0f32; 3]; HOLO_GRID * HOLO_GRID];
+    for gy in 0..HOLO_GRID {
+        let sy = (y0 as f32 + (gy as f32 + 0.5) / HOLO_GRID as f32 * bh) as usize;
+        let sy = sy.min(y1 - 1);
+        for gx in 0..HOLO_GRID {
+            let sx = (x0 as f32 + (gx as f32 + 0.5) / HOLO_GRID as f32 * bw) as usize;
+            let sx = sx.min(x1 - 1);
+            let src = sy * width + sx;
+            let dst = gy * HOLO_GRID + gx;
+            out_mask[dst] = if mask[src] { 1.0 } else { 0.0 };
+            let p = src * 3;
+            out_rgb[dst] = [
+                raw[p] as f32 / 255.0,
+                raw[p + 1] as f32 / 255.0,
+                raw[p + 2] as f32 / 255.0,
+            ];
+        }
+    }
+    (out_mask, out_rgb)
+}
+
+fn link_tracks(
+    all_obs: &[Vec<Observation>],
+    camera_models: &[[f32; 12]],
+    width: usize,
+    height: usize,
+) -> Vec<RawTrack> {
+    let mut tracks: Vec<RawTrack> = Vec::new();
+    let max_gate = (width.min(height) as f32 * 0.24).max(28.0);
+    for (_frame, observations) in all_obs.iter().enumerate() {
+        let mut used = vec![false; tracks.len()];
+        for obs in observations {
+            let mut best: Option<(usize, f32)> = None;
+            for (ti, track) in tracks.iter().enumerate() {
+                if used[ti] {
+                    continue;
+                }
+                let last = track.obs.last().unwrap();
+                let dt = obs.frame.saturating_sub(last.frame);
+                if dt == 0 || dt > 2 {
+                    continue;
+                }
+                let (cu, cv) = if last.frame > 0 && last.frame - 1 < camera_models.len() {
+                    global_motion(
+                        &camera_models[last.frame - 1],
+                        last.centroid[0],
+                        last.centroid[1],
+                    )
+                } else {
+                    (0.0, 0.0)
+                };
+                let pred_x = last.centroid[0] + (cu + track.velocity[0]) * dt as f32;
+                let pred_y = last.centroid[1] + (cv + track.velocity[1]) * dt as f32;
+                let dist = (obs.centroid[0] - pred_x).hypot(obs.centroid[1] - pred_y);
+                let colour_dist = ((obs.mean_rgb[0] - last.mean_rgb[0]).powi(2)
+                    + (obs.mean_rgb[1] - last.mean_rgb[1]).powi(2)
+                    + (obs.mean_rgb[2] - last.mean_rgb[2]).powi(2))
+                .sqrt();
+                let area_ratio = (obs.area / last.area.max(1.0)).max(last.area / obs.area.max(1.0));
+                if dist > max_gate || area_ratio > 8.0 || colour_dist > 0.65 {
+                    continue;
+                }
+                let cost = dist + colour_dist * 30.0 + (area_ratio - 1.0) * 8.0;
+                if best.map_or(true, |(_, best_cost)| cost < best_cost) {
+                    best = Some((ti, cost));
+                }
+            }
+            if let Some((ti, _)) = best {
+                used[ti] = true;
+                let track = &mut tracks[ti];
+                let last = track.obs.last().unwrap();
+                let dt = (obs.frame - last.frame).max(1) as f32;
+                let res_x = (obs.centroid[0] - last.centroid[0]) / dt - obs.camera_flow[0];
+                let res_y = (obs.centroid[1] - last.centroid[1]) / dt - obs.camera_flow[1];
+                track.velocity[0] = 0.6 * track.velocity[0] + 0.4 * res_x;
+                track.velocity[1] = 0.6 * track.velocity[1] + 0.4 * res_y;
+                track.obs.push(obs.clone());
+            } else {
+                tracks.push(RawTrack {
+                    obs: vec![obs.clone()],
+                    velocity: [0.0, 0.0],
+                });
+                used.push(true);
+            }
+        }
+    }
+    tracks
+}
+
+fn summarize_track(
+    track: &RawTrack,
+    frames: &[image::RgbImage],
+    hud_mask: &[bool],
+    width: usize,
+    height: usize,
+    frame_area: f32,
+    options: HoloOptions,
+) -> Option<EntityHologram> {
+    let samples = track.obs.len();
+    if samples < 2 {
+        return None;
+    }
+    let first_frame = track.obs.first()?.frame;
+    let last_frame = track.obs.last()?.frame;
+    let duration_s = (last_frame - first_frame + 1) as f32 / options.fps.max(1.0e-3);
+
+    // Observer-attached (bobbing first-person viewmodel / screen overlay) test:
+    // if the pattern stays glued to the same screen coordinate while the world
+    // moves behind it, or sits directly on the HUD border with small screen
+    // drift, it belongs to the observer idempotent, not the world.
+    let min_cx = track
+        .obs
+        .iter()
+        .map(|o| o.centroid[0])
+        .fold(f32::INFINITY, f32::min);
+    let max_cx = track
+        .obs
+        .iter()
+        .map(|o| o.centroid[0])
+        .fold(f32::NEG_INFINITY, f32::max);
+    let min_cy = track
+        .obs
+        .iter()
+        .map(|o| o.centroid[1])
+        .fold(f32::INFINITY, f32::min);
+    let max_cy = track
+        .obs
+        .iter()
+        .map(|o| o.centroid[1])
+        .fold(f32::NEG_INFINITY, f32::max);
+    let screen_span_x = max_cx - min_cx;
+    let screen_span_y = max_cy - min_cy;
+    let mean_cam_speed = track
+        .obs
+        .iter()
+        .map(|o| o.camera_flow[0].hypot(o.camera_flow[1]))
+        .sum::<f32>()
+        / samples as f32;
+    let hud_touch_frac = track
+        .obs
+        .iter()
+        .filter(|o| {
+            let [x0, y0, x1, y1] = o.bbox;
+            let row = y1.min(height - 1);
+            let touches_bottom_hud = (x0..x1.min(width)).any(|x| hud_mask[row * width + x]);
+            let touches_top = y0 <= 2;
+            touches_bottom_hud || touches_top
+        })
+        .count() as f32
+        / samples as f32;
+    if (hud_touch_frac > 0.35
+        && screen_span_x < width as f32 * 0.12
+        && screen_span_y < height as f32 * 0.12)
+        || (samples >= 5
+            && mean_cam_speed > 1.2
+            && screen_span_x < width as f32 * 0.07
+            && screen_span_y < height as f32 * 0.08)
+    {
+        return None;
+    }
+
+    // Reject horizon/sky/wall parallax bands glued to the top or outer edges.
+    let top_or_side_frac = track
+        .obs
+        .iter()
+        .filter(|o| {
+            let [x0, y0, x1, _] = o.bbox;
+            y0 <= 3 || x0 <= 3 || x1 + 3 >= width
+        })
+        .count() as f32
+        / samples as f32;
+
+    // Area coherence & expansion ratio.
+    let mut min_area = f32::INFINITY;
+    let mut max_area = 0.0f32;
+    let mut area_sum = 0.0f32;
+    let mut divergences = Vec::with_capacity(samples.saturating_sub(1));
+    for (i, obs) in track.obs.iter().enumerate() {
+        min_area = min_area.min(obs.area);
+        max_area = max_area.max(obs.area);
+        area_sum += obs.area;
+        if i > 0 {
+            let prev = track.obs[i - 1].area.max(1.0);
+            divergences.push((obs.area - prev).abs() / prev);
+        }
+    }
+    divergences.sort_by(f32::total_cmp);
+    let area_divergence = if divergences.is_empty() {
+        0.0
+    } else {
+        divergences[divergences.len() / 2]
+    };
+    let expansion_ratio = max_area / min_area.max(1.0);
+    let mean_area_frac = (area_sum / samples as f32) / frame_area.max(1.0);
+
+    // Camera-compensated residual motion trajectory.
+    let mut res_disp = [0.0f32; 2];
+    let mut res_path = 0.0f32;
+    let mut motion_samples = Vec::with_capacity(samples);
+    let mut world_pos = [0.0f32; 2];
+    motion_samples.push(rheo_motion::TrackSample {
+        t: track.obs[0].frame as f32 / options.fps.max(1.0e-3),
+        xyz: [0.0, 0.0, 0.0],
+    });
+    for pair in track.obs.windows(2) {
+        let dt = (pair[1].frame - pair[0].frame).max(1) as f32;
+        let rx = pair[1].centroid[0] - pair[0].centroid[0] - pair[1].camera_flow[0] * dt;
+        let ry = pair[1].centroid[1] - pair[0].centroid[1] - pair[1].camera_flow[1] * dt;
+        res_disp[0] += rx;
+        res_disp[1] += ry;
+        res_path += rx.hypot(ry);
+        world_pos[0] += rx;
+        world_pos[1] += ry;
+        motion_samples.push(rheo_motion::TrackSample {
+            t: pair[1].frame as f32 / options.fps.max(1.0e-3),
+            xyz: [world_pos[0] * 0.01, world_pos[1] * 0.01, 0.0],
+        });
+    }
+    let net_disp = res_disp[0].hypot(res_disp[1]);
+    let residual_speed_px_s = res_path / duration_s.max(1.0e-3);
+    let residual_linearity = if res_path > 1.0e-4 {
+        (net_disp / res_path).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let motion_class = rheo_motion::classify(&motion_samples);
+    let is_periodic = matches!(
+        motion_class.class,
+        rheo_motion::MotionClass::Periodic { .. }
+    );
+
+    let dynamic_fraction =
+        track.obs.iter().filter(|o| o.is_dynamic).count() as f32 / samples as f32;
+    let peak_luma = track.obs.iter().map(|o| o.peak_luma).fold(0.0f32, f32::max);
+    let mean_luma = track.obs.iter().map(|o| o.mean_luma).sum::<f32>() / samples as f32;
+    let chroma_contrast = track.obs.iter().map(|o| o.chroma_contrast).sum::<f32>() / samples as f32;
+
+    let mean_chroma = track
+        .obs
+        .iter()
+        .map(|o| {
+            o.mean_rgb[0].max(o.mean_rgb[1]).max(o.mean_rgb[2])
+                - o.mean_rgb[0].min(o.mean_rgb[1]).min(o.mean_rgb[2])
+        })
+        .sum::<f32>()
+        / samples as f32;
+
+    // Process classification: zero game names, zero HSV rules.
+    let kind = if (duration_s < 1.25 && (expansion_ratio > 2.2 || area_divergence > 0.36))
+        || (samples <= 5 && peak_luma > 0.84 && mean_luma > 0.56 && dynamic_fraction > 0.5)
+        || (samples <= 5 && mean_chroma > 0.45 && dynamic_fraction > 0.6)
+        || (peak_luma > 0.94
+            && mean_chroma > 0.40
+            && expansion_ratio > 2.2
+            && dynamic_fraction > 0.6)
+    {
+        EntityKind::TransientEffect
+    } else if top_or_side_frac > 0.5 || expansion_ratio > 5.0 {
+        // Wall corner or horizon parallax entering/exiting viewport boundary.
+        EntityKind::Unknown
+    } else if dynamic_fraction > 0.6
+        && residual_speed_px_s > 95.0
+        && residual_linearity > 0.78
+        && mean_area_frac < 0.025
+        && duration_s < 1.8
+    {
+        EntityKind::Projectile
+    } else if samples >= options.min_item_frames
+        && dynamic_fraction > 0.45
+        && residual_speed_px_s < 10.0
+        && is_periodic
+    {
+        EntityKind::AnimatingAsset
+    } else if samples >= options.min_creature_frames
+        && mean_area_frac >= 0.0015
+        && mean_area_frac <= 0.25
+        && area_divergence < 0.40
+        && ((dynamic_fraction >= 0.35 && residual_speed_px_s >= 5.0)
+            || (dynamic_fraction >= 0.5 && duration_s >= 0.5))
+    {
+        EntityKind::Creature
+    } else if samples >= options.min_item_frames
+        && dynamic_fraction < 0.35
+        && mean_area_frac >= 0.0015
+        && mean_area_frac <= 0.14
+        && chroma_contrast >= 0.14
+        && area_divergence < 0.35
+    {
+        EntityKind::Item
+    } else {
+        EntityKind::Unknown
+    };
+
+    // Best representative frame: largest area weighted by foreground contrast.
+    let best = track.obs.iter().max_by(|a, b| {
+        let sa = a.area * (0.25 + a.chroma_contrast);
+        let sb = b.area * (0.25 + b.chroma_contrast);
+        sa.total_cmp(&sb)
+    })?;
+    let [bx0, by0, bx1, by1] = best.bbox;
+    let aspect = (by1 - by0).max(1) as f32 / (bx1 - bx0).max(1) as f32;
+
+    // Temporal consensus mask across up to 7 best frames (suppresses noise),
+    // paired with the sharpest best-frame RGB so moving interior features
+    // (eyes, armor trims) do not wash out in the temporal average.
+    let mut ranked: Vec<&Observation> = track.obs.iter().collect();
+    ranked.sort_by(|a, b| {
+        (b.area * (0.25 + b.chroma_contrast)).total_cmp(&(a.area * (0.25 + a.chroma_contrast)))
+    });
+    ranked.truncate(7);
+    let mut mask = vec![0.0f32; HOLO_GRID * HOLO_GRID];
+    let k = ranked.len() as f32;
+    for obs in &ranked {
+        for i in 0..HOLO_GRID * HOLO_GRID {
+            mask[i] += obs.mask[i] / k;
+        }
+    }
+    let rgb = best.rgb.clone();
+    let symmetry = bilateral_symmetry(&mask, HOLO_GRID, HOLO_GRID);
+    let _ = frames;
+
+    Some(EntityHologram {
+        id: 0,
+        kind,
+        provenance: "inferred".into(),
+        first_frame,
+        last_frame,
+        best_frame: best.frame,
+        samples,
+        best_bbox: [bx0 as u32, by0 as u32, bx1 as u32, by1 as u32],
+        best_bbox_norm: [
+            bx0 as f32 / width as f32,
+            by0 as f32 / height as f32,
+            bx1 as f32 / width as f32,
+            by1 as f32 / height as f32,
+        ],
+        duration_s,
+        mean_area_frac,
+        area_divergence,
+        expansion_ratio,
+        residual_speed_px_s,
+        residual_linearity,
+        dynamic_fraction,
+        peak_luma,
+        mean_luma,
+        chroma_contrast,
+        symmetry,
+        aspect,
+        grid_w: HOLO_GRID as u32,
+        grid_h: HOLO_GRID as u32,
+        mask,
+        rgb,
+    })
+}
+
+fn bilateral_symmetry(mask: &[f32], w: usize, h: usize) -> f32 {
+    let mut inter = 0.0f32;
+    let mut union = 0.0f32;
+    for y in 0..h {
+        for x in 0..w {
+            let a = mask[y * w + x] >= 0.4;
+            let b = mask[y * w + (w - 1 - x)] >= 0.4;
+            if a && b {
+                inter += 1.0;
+            }
+            if a || b {
+                union += 1.0;
+            }
+        }
+    }
+    if union <= 0.0 { 1.0 } else { inter / union }
+}
+
+fn bbox_iou(a: [usize; 4], b: [usize; 4]) -> f32 {
+    let ix = a[2].min(b[2]).saturating_sub(a[0].max(b[0]));
+    let iy = a[3].min(b[3]).saturating_sub(a[1].max(b[1]));
+    let inter = (ix * iy) as f32;
+    let area_a = ((a[2] - a[0]) * (a[3] - a[1])) as f32;
+    let area_b = ((b[2] - b[0]) * (b[3] - b[1])) as f32;
+    let union = area_a + area_b - inter;
+    if union <= 0.0 { 0.0 } else { inter / union }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn textured_bg(width: u32, height: u32, pan_x: i32) -> image::RgbImage {
+        let mut img = image::RgbImage::new(width, height);
+        for y in 0..height {
+            for x in 0..width {
+                let wx = x as i32 - pan_x;
+                let tile = ((wx.div_euclid(20) + (y as i32).div_euclid(20)) & 1) as u8;
+                let base = if tile == 0 { 64 } else { 78 };
+                // Gentle micro-variation so block matching locks onto the pan.
+                let fine = (((wx * 13 + y as i32 * 7) & 15) as u8) / 2;
+                img.put_pixel(
+                    x,
+                    y,
+                    image::Rgb([base + fine, base + 4 + fine, base + fine]),
+                );
+            }
+        }
+        img
+    }
+
+    fn draw_hud(img: &mut image::RgbImage, bar_h: u32) {
+        let h = img.height();
+        for y in (h - bar_h)..h {
+            for x in 0..img.width() {
+                img.put_pixel(x, y, image::Rgb([30, 26, 22]));
+            }
+        }
+    }
+
+    #[test]
+    fn expanding_bright_explosion_is_rejected_as_transient_not_creature() {
+        let mut frames = Vec::new();
+        for t in 0..10 {
+            let mut img = textured_bg(320, 180, t * 4);
+            draw_hud(&mut img, 28);
+            // Frames 3..=5: rapidly expanding bright red/yellow fireball explosion.
+            if (3..=5).contains(&t) {
+                let r = (t - 2) * 14;
+                for y in 0..180i32 {
+                    for x in 0..320i32 {
+                        let d2 = (x - 160).pow(2) + (y - 80).pow(2);
+                        if d2 <= r * r {
+                            let core = d2 <= (r / 2).pow(2);
+                            let px = if core { [255, 240, 140] } else { [245, 70, 20] };
+                            img.put_pixel(x as u32, y as u32, image::Rgb(px));
+                        }
+                    }
+                }
+            }
+            frames.push(img);
+        }
+        let report = discover_rgb(
+            &frames,
+            HoloOptions {
+                fps: 4.0,
+                ..Default::default()
+            },
+        );
+        assert!(
+            report.hud_fraction > 0.12,
+            "HUD should be masked: {report:?}"
+        );
+        assert_eq!(
+            report.creatures, 0,
+            "explosion must not classify as creature: {report:?}"
+        );
+        assert!(
+            report.rejected_transients >= 1,
+            "explosion should be counted as transient: {report:?}"
+        );
+    }
+
+    #[test]
+    fn persistent_moving_humanoid_is_discovered_as_creature() {
+        let mut frames = Vec::new();
+        for t in 0..10 {
+            let pan = t * 2;
+            let mut img = textured_bg(320, 180, pan);
+            draw_hud(&mut img, 24);
+            // Humanoid silhouette walking left-to-right faster than the pan.
+            let cx = 70 + pan + t * 8;
+            let cy = 96i32;
+            for y in (cy - 32)..(cy + 28) {
+                for x in (cx - 18)..(cx + 18) {
+                    if x < 0 || y < 0 || x >= 320 || y >= 156 {
+                        continue;
+                    }
+                    let dy = y - cy;
+                    let dx = (x - cx).abs();
+                    let in_head = dy < -16 && dy > -30 && dx < 7;
+                    let in_torso = (-16..=6).contains(&dy) && dx < 12;
+                    let in_arms = (-12..=4).contains(&dy) && (12..=17).contains(&dx);
+                    let in_legs = dy > 6 && dy < 26 && (4..=10).contains(&dx);
+                    if in_head || in_torso || in_arms || in_legs {
+                        img.put_pixel(x as u32, y as u32, image::Rgb([155, 85, 42]));
+                    }
+                }
+            }
+            frames.push(img);
+        }
+        let report = discover_rgb(
+            &frames,
+            HoloOptions {
+                fps: 4.0,
+                ..Default::default()
+            },
+        );
+        assert!(report.hud_fraction > 0.10, "HUD masked: {report:?}");
+        assert!(
+            report.creatures >= 1,
+            "persistent moving humanoid must be discovered as Creature: {report:?}"
+        );
+        let creature = report
+            .entities
+            .iter()
+            .find(|e| e.kind == EntityKind::Creature)
+            .unwrap();
+        assert!(creature.samples >= 4);
+        assert!(creature.symmetry > 0.65, "symmetry {}", creature.symmetry);
+    }
+
+    #[test]
+    fn world_anchored_distinct_pickup_is_discovered_as_item() {
+        let mut frames = Vec::new();
+        for t in 0..10 {
+            let pan = t * 4;
+            let mut img = textured_bg(320, 180, pan);
+            draw_hud(&mut img, 24);
+            // A bright blue armor pickup anchored to the world (moves strictly with pan).
+            let cx = 90 + pan;
+            let cy = 100;
+            for y in (cy - 12)..(cy + 12) {
+                for x in (cx - 10)..(cx + 10) {
+                    if x >= 0 && y >= 0 && x < 320 && y < 156 {
+                        img.put_pixel(x as u32, y as u32, image::Rgb([30, 90, 235]));
+                    }
+                }
+            }
+            frames.push(img);
+        }
+        let report = discover_rgb(
+            &frames,
+            HoloOptions {
+                fps: 4.0,
+                ..Default::default()
+            },
+        );
+        assert!(
+            report.items >= 1,
+            "world-anchored distinct pickup must be discovered as Item: {report:?}"
+        );
+        let item = report
+            .entities
+            .iter()
+            .find(|e| e.kind == EntityKind::Item)
+            .unwrap();
+        assert!(
+            item.residual_speed_px_s < 12.0,
+            "speed {}",
+            item.residual_speed_px_s
+        );
+        assert!(
+            item.chroma_contrast > 0.3,
+            "contrast {}",
+            item.chroma_contrast
+        );
+    }
+
+    #[test]
+    fn bobbing_viewmodel_and_pure_red_flash_are_rejected() {
+        let mut frames = Vec::new();
+        for t in 0..10 {
+            let mut img = textured_bg(320, 180, t * 4);
+            draw_hud(&mut img, 26);
+            // A first-person weapon bobbing by +/- 3 px right above the HUD.
+            let bob = if t % 2 == 0 { 0 } else { 3 };
+            for y in (122 + bob)..154 {
+                for x in 146..174 {
+                    img.put_pixel(x, y, image::Rgb([70, 72, 76]));
+                }
+            }
+            // A pure-red explosion (low Rec.601 luma ~0.29, high HSV Value ~0.98) at t=4..6.
+            if (4..=6).contains(&t) {
+                let r = 18;
+                for y in 0..180i32 {
+                    for x in 0..320i32 {
+                        if (x - 220).pow(2) + (y - 80).pow(2) <= r * r {
+                            img.put_pixel(x as u32, y as u32, image::Rgb([250, 12, 8]));
+                        }
+                    }
+                }
+            }
+            frames.push(img);
+        }
+        let report = discover_rgb(
+            &frames,
+            HoloOptions {
+                fps: 4.0,
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            report.creatures, 0,
+            "bobbing viewmodel and pure-red flash must not classify as Creature: {report:?}"
+        );
+        assert!(
+            report.rejected_transients >= 1,
+            "pure-red flash must be rejected as TransientEffect: {report:?}"
+        );
+    }
+}

@@ -20,7 +20,9 @@ already lives in `style_brute.json`; its Rust constructor is now test-only.
 | `MaterialSection` + `MaterialForm` | albedo, accent, pattern, form | Doom corrugated/concrete, Wolf brick |
 | palette + dither | colour list | Doom, Wolf |
 | `BodyPlan` + layers | segments, joints, parents, markers; humanoid and orb generators | creatures, guards, pickups, torches |
-| monster scan | color body segmentation, HUD/weapon/wall rejection, track sheet | source enemy references |
+| `rheo-track::holo` | auto HUD/viewmodel mask, camera-residual + local saliency tracking, transient rejection | 2-D and 3-D video entity discovery |
+| `dzog-play::unfold` | metric EDT, 4-harmonic Fourier spine, residual limbs, $C\ell_{2,0}$ pursuit, IoU gate | video hologram → procedural `BodyPlan` |
+| `HumanoidBuild` | `clothing`, `headgear`, `jaw`, `held_reach`, `hunch`, `armor`, `spikes` on one skeleton | Wolf3D guard, Quake ogre/knight, Doom imp |
 | `CreatureSpec` | colours, scale, plan | Doom demon, Wolf mutant |
 | `WeaponSpec` | barrel, cadence, pellets, spread | pulse/scatter, pistol |
 | `MissionAnchors` + `hold` | key/door/enemy/exit, guard | Doom, Wolf |

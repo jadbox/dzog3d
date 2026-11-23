@@ -10,6 +10,7 @@
 //! not assume every residual is an actor.
 
 pub mod flow;
+pub mod holo;
 
 use std::path::{Path, PathBuf};
 

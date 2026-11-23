@@ -80,10 +80,12 @@ pub fn default_creature_plan() -> BodyPlan {
     humanoid_plan(HumanoidBuild::default())
 }
 
-/// Proportions for the humanoid skeleton. Every current creature is this one
-/// generator at a different build: guard, demon, brute. The plan is data; the
-/// projector applies the pose; no renderer branch names a family.
-#[derive(Clone, Copy, Debug)]
+/// Proportions and morphological layers for the humanoid skeleton. Every 3-D
+/// humanoid creature across games is this one generator at a different build:
+/// uniformed guard, heavy armored knight/ogre, bare-skinned demon. The plan is
+/// data; the projector applies the pose; no renderer branch names a family.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize, serde::Serialize)]
+#[serde(default)]
 pub struct HumanoidBuild {
     pub height: f32,
     pub bulk: f32,
@@ -93,13 +95,23 @@ pub struct HumanoidBuild {
     pub hip: f32,
     pub head: f32,
     pub horn: f32,
-    /// Forward lean of the upper body, 0..1. The imp is hunched; the guard
-    /// is upright.
+    /// Forward lean of the upper body, 0..1.
     pub hunch: f32,
-    /// Armor plate coverage, 0..1. The imp is bare; the guard is armored.
+    /// Armor plate coverage, 0..1.
     pub armor: f32,
     /// Shoulder spike strength, 0..1.
     pub spikes: f32,
+    /// Uniform/tunic/boots coverage, 0..1. Above 0.5 the torso, sleeves and
+    /// trousers project onto `Armor`, boots onto `Dark`, while face and hands
+    /// remain `Skin`.
+    pub clothing: f32,
+    /// Helmet / visor coverage over the skull, 0..1.
+    pub headgear: f32,
+    /// Monster snout/teeth prominence, 0..1. Zero keeps a clean human face.
+    pub jaw: f32,
+    /// Held weapon length attached to the right hand, 0..1. Follows the arm
+    /// chain and attack lift automatically.
+    pub held_reach: f32,
 }
 
 impl Default for HumanoidBuild {
@@ -114,40 +126,54 @@ impl Default for HumanoidBuild {
             hunch: 0.25,
             armor: 0.5,
             spikes: 0.5,
+            clothing: 0.0,
+            headgear: 0.0,
+            jaw: 1.0,
+            held_reach: 0.0,
         }
     }
 }
 
 impl HumanoidBuild {
+    /// Upright uniformed soldier: tunic, boots, helmet, clean face, rifle.
     pub fn guard() -> Self {
         Self {
-            height: 1.80,
-            bulk: 0.90,
+            height: 1.82,
+            bulk: 0.92,
             shoulder: 0.23,
             hip: 0.10,
-            head: 0.12,
+            head: 0.125,
             horn: 0.0,
             hunch: 0.0,
-            armor: 1.0,
+            armor: 0.55,
             spikes: 0.0,
+            clothing: 1.0,
+            headgear: 0.65,
+            jaw: 0.0,
+            held_reach: 0.70,
         }
     }
 
+    /// Heavy armored ogre / knight: hunched, iron plate, helm/brow, heavy weapon.
     pub fn brute() -> Self {
         Self {
-            height: 2.05,
-            bulk: 1.25,
+            height: 2.02,
+            bulk: 1.24,
             shoulder: 0.30,
             hip: 0.14,
             head: 0.14,
-            horn: 0.22,
-            hunch: 0.35,
-            armor: 0.8,
-            spikes: 0.8,
+            horn: 0.14,
+            hunch: 0.42,
+            armor: 1.0,
+            spikes: 0.65,
+            clothing: 1.0,
+            headgear: 0.85,
+            jaw: 0.85,
+            held_reach: 0.95,
         }
     }
 
-    /// The source imp: hunched, bare-skinned, spiked, red-eyed.
+    /// Bare-skinned hunched demon: horned, spiked, clawed, no armor or weapon.
     pub fn imp() -> Self {
         Self {
             height: 1.80,
@@ -159,6 +185,10 @@ impl HumanoidBuild {
             hunch: 0.55,
             armor: 0.0,
             spikes: 1.0,
+            clothing: 0.0,
+            headgear: 0.0,
+            jaw: 1.0,
+            held_reach: 0.0,
         }
     }
 }
@@ -201,12 +231,23 @@ pub fn humanoid_plan(build: HumanoidBuild) -> BodyPlan {
     let hx = build.hip;
     let plate = build.armor.clamp(0.0, 1.0);
     let spike = build.spikes.clamp(0.0, 1.0);
+    let clothed = build.clothing >= 0.5;
+    let body_role = if clothed {
+        BodyRole::Armor
+    } else {
+        BodyRole::Skin
+    };
+    let boot_role = if clothed {
+        BodyRole::Dark
+    } else {
+        BodyRole::Skin
+    };
     let mut segments = Vec::new();
 
     let pelvis = push_bone(
         &mut segments,
         BodyLayer::Mass,
-        BodyRole::Skin,
+        body_role,
         [0.0, hip - 0.10, 0.0],
         [0.0, hip, 0.0],
         0.155 * b,
@@ -217,7 +258,7 @@ pub fn humanoid_plan(build: HumanoidBuild) -> BodyPlan {
     let abdomen = push_bone(
         &mut segments,
         BodyLayer::Mass,
-        BodyRole::Skin,
+        body_role,
         [0.0, hip, 0.0],
         [0.0, chest, 0.0],
         0.175 * b,
@@ -228,7 +269,7 @@ pub fn humanoid_plan(build: HumanoidBuild) -> BodyPlan {
     let torso = push_bone(
         &mut segments,
         BodyLayer::Mass,
-        BodyRole::Skin,
+        body_role,
         [0.0, chest, 0.0],
         [0.0, shoulder, 0.0],
         0.215 * b,
@@ -239,7 +280,7 @@ pub fn humanoid_plan(build: HumanoidBuild) -> BodyPlan {
     let shoulder_l = push_bone(
         &mut segments,
         BodyLayer::Mass,
-        BodyRole::Skin,
+        body_role,
         [0.0, shoulder, 0.0],
         [-sx, shoulder, 0.0],
         0.095 * b,
@@ -250,7 +291,7 @@ pub fn humanoid_plan(build: HumanoidBuild) -> BodyPlan {
     let shoulder_r = push_bone(
         &mut segments,
         BodyLayer::Mass,
-        BodyRole::Skin,
+        body_role,
         [0.0, shoulder, 0.0],
         [sx, shoulder, 0.0],
         0.095 * b,
@@ -292,28 +333,102 @@ pub fn humanoid_plan(build: HumanoidBuild) -> BodyPlan {
         [0.0; 3],
         [0.0; 3],
     );
-    let jaw = push_bone(
-        &mut segments,
-        BodyLayer::Surface,
-        BodyRole::Dark,
-        [-0.085 * b, head0 + 0.035, 0.105],
-        [0.085 * b, head0 + 0.015, 0.145],
-        0.055 * b,
-        Some(head),
-        [0.0; 3],
-        [0.0; 3],
-    );
-    push_bone(
-        &mut segments,
-        BodyLayer::Surface,
-        BodyRole::Bone,
-        [-0.095 * b, head1 - 0.085, 0.105],
-        [0.095 * b, head1 - 0.085, 0.105],
-        0.026 * b,
-        Some(head),
-        [0.0; 3],
-        [0.0; 3],
-    );
+    if build.headgear > 0.0 {
+        let hg = build.headgear.clamp(0.0, 1.0);
+        // Helmet crown & front brim/visor parented directly to the skull.
+        push_bone(
+            &mut segments,
+            BodyLayer::Armor,
+            BodyRole::Dark,
+            [0.0, head1 - 0.035, 0.0],
+            [0.0, head1 + 0.035 * hg, -0.01],
+            (build.head * 1.18) * b,
+            Some(head),
+            [0.0; 3],
+            [0.0; 3],
+        );
+        push_bone(
+            &mut segments,
+            BodyLayer::Armor,
+            BodyRole::Dark,
+            [-0.12 * b, head1 - 0.055, 0.095],
+            [0.12 * b, head1 - 0.055, 0.095],
+            (0.028 + 0.022 * hg) * b,
+            Some(head),
+            [0.0; 3],
+            [0.0; 3],
+        );
+        if hg > 0.75 {
+            // Heavy helm cheek guards & crest.
+            for side in [-1.0f32, 1.0] {
+                push_bone(
+                    &mut segments,
+                    BodyLayer::Armor,
+                    BodyRole::Dark,
+                    [side * 0.115 * b, head1 - 0.04, 0.04],
+                    [side * 0.105 * b, head0 + 0.02, 0.08],
+                    0.036 * b,
+                    Some(head),
+                    [0.0; 3],
+                    [0.0; 3],
+                );
+            }
+        }
+    }
+    let jaw = if build.jaw > 0.0 {
+        let j = build.jaw.clamp(0.0, 1.0);
+        let jaw_idx = push_bone(
+            &mut segments,
+            BodyLayer::Surface,
+            BodyRole::Dark,
+            [-0.085 * b, head0 + 0.035, 0.105],
+            [0.085 * b, head0 + 0.015, 0.105 + 0.04 * j],
+            (0.040 + 0.015 * j) * b,
+            Some(head),
+            [0.0; 3],
+            [0.0; 3],
+        );
+        push_bone(
+            &mut segments,
+            BodyLayer::Surface,
+            BodyRole::Bone,
+            [-0.095 * b, head1 - 0.085, 0.105],
+            [0.095 * b, head1 - 0.085, 0.105],
+            0.026 * b,
+            Some(head),
+            [0.0; 3],
+            [0.0; 3],
+        );
+        for x in [-0.045f32, -0.015, 0.015, 0.045] {
+            push_bone(
+                &mut segments,
+                BodyLayer::Detail,
+                BodyRole::Bone,
+                [x * b, head0 + 0.055, 0.142],
+                [x * b, head0 + 0.030, 0.150],
+                0.011 * b,
+                Some(jaw_idx),
+                [0.0; 3],
+                [0.0; 3],
+            );
+        }
+        Some(jaw_idx)
+    } else {
+        // Subtle human chin/mouth line.
+        push_bone(
+            &mut segments,
+            BodyLayer::Detail,
+            BodyRole::Dark,
+            [-0.045 * b, head0 + 0.035, 0.125],
+            [0.045 * b, head0 + 0.035, 0.125],
+            0.010 * b,
+            Some(head),
+            [0.0; 3],
+            [0.0; 3],
+        );
+        None
+    };
+    let _ = jaw;
     for side in [-1.0f32, 1.0] {
         push_bone(
             &mut segments,
@@ -340,25 +455,12 @@ pub fn humanoid_plan(build: HumanoidBuild) -> BodyPlan {
             );
         }
     }
-    for x in [-0.045f32, -0.015, 0.015, 0.045] {
-        push_bone(
-            &mut segments,
-            BodyLayer::Detail,
-            BodyRole::Bone,
-            [x * b, head0 + 0.055, 0.142],
-            [x * b, head0 + 0.030, 0.150],
-            0.011 * b,
-            Some(jaw),
-            [0.0; 3],
-            [0.0; 3],
-        );
-    }
 
     for side in [-1.0f32, 1.0] {
         let thigh = push_bone(
             &mut segments,
             BodyLayer::Articulation,
-            BodyRole::Skin,
+            body_role,
             [side * hx, hip - 0.02, 0.0],
             [side * (hx + 0.03), knee, 0.02],
             0.095 * b,
@@ -369,7 +471,7 @@ pub fn humanoid_plan(build: HumanoidBuild) -> BodyPlan {
         let shin = push_bone(
             &mut segments,
             BodyLayer::Articulation,
-            BodyRole::Skin,
+            boot_role,
             [side * (hx + 0.03), knee, 0.02],
             [side * 0.14, ankle, 0.04],
             0.070 * b,
@@ -380,7 +482,7 @@ pub fn humanoid_plan(build: HumanoidBuild) -> BodyPlan {
         push_bone(
             &mut segments,
             BodyLayer::Articulation,
-            BodyRole::Skin,
+            boot_role,
             [side * 0.14, ankle, 0.0],
             [side * 0.14, ankle - 0.03, 0.18],
             0.060 * b,
@@ -391,7 +493,7 @@ pub fn humanoid_plan(build: HumanoidBuild) -> BodyPlan {
         push_bone(
             &mut segments,
             BodyLayer::Articulation,
-            BodyRole::Skin,
+            body_role,
             [side * 0.14, knee, 0.02],
             [side * 0.14, knee + 0.01, 0.02],
             0.075 * b,
@@ -403,12 +505,17 @@ pub fn humanoid_plan(build: HumanoidBuild) -> BodyPlan {
 
     for side in [-1.0f32, 1.0] {
         let shoulder_bone = if side < 0.0 { shoulder_l } else { shoulder_r };
+        let aim_forward = if side > 0.0 && build.held_reach > 0.0 {
+            0.22
+        } else {
+            0.06
+        };
         let upper = push_bone(
             &mut segments,
             BodyLayer::Articulation,
-            BodyRole::Skin,
+            body_role,
             [side * sx, shoulder - 0.02, 0.0],
-            [side * (sx + 0.08), shoulder - 0.30, 0.02],
+            [side * (sx + 0.08), shoulder - 0.30, 0.04],
             0.075 * b,
             Some(shoulder_bone),
             [0.0, 0.0, -side],
@@ -417,51 +524,101 @@ pub fn humanoid_plan(build: HumanoidBuild) -> BodyPlan {
         let forearm = push_bone(
             &mut segments,
             BodyLayer::Articulation,
-            BodyRole::Skin,
-            [side * (sx + 0.08), shoulder - 0.30, 0.02],
-            [side * (sx + 0.12), shoulder - 0.56, 0.06],
+            body_role,
+            [side * (sx + 0.08), shoulder - 0.30, 0.04],
+            [side * (sx + 0.10), shoulder - 0.54, aim_forward],
             0.060 * b,
             Some(upper),
             [0.0, 0.0, side * 0.35],
-            [0.0, 1.0, 0.0],
+            [0.0, 0.85, 0.0],
         );
         let hand = push_bone(
             &mut segments,
             BodyLayer::Articulation,
             BodyRole::Skin,
-            [side * (sx + 0.12), shoulder - 0.56, 0.06],
-            [side * (sx + 0.13), shoulder - 0.64, 0.10],
+            [side * (sx + 0.10), shoulder - 0.54, aim_forward],
+            [side * (sx + 0.11), shoulder - 0.60, aim_forward + 0.06],
             0.052 * b,
             Some(forearm),
             [0.0; 3],
             [0.0, 0.35, 0.0],
         );
-        // Three fingers and a thumb follow the hand.
-        for finger in 0..3 {
-            let x = side * (sx + 0.12 + finger as f32 * 0.012);
+        if side > 0.0 && build.held_reach > 0.0 {
+            // Held weapon (rifle, launcher, blade) parented to the right hand:
+            // stock, receiver, and forward barrel/blade follow the arm swing.
+            let reach = build.held_reach.clamp(0.2, 1.2);
+            let hx_w = sx + 0.10;
+            let hy_w = shoulder - 0.56;
+            let hz_w = aim_forward + 0.04;
+            push_bone(
+                &mut segments,
+                BodyLayer::Armor,
+                BodyRole::Dark,
+                [hx_w, hy_w - 0.03, hz_w - 0.24 * reach],
+                [hx_w, hy_w, hz_w + 0.12 * reach],
+                0.040 * b,
+                Some(hand),
+                [0.0; 3],
+                [0.0, 0.25, 0.0],
+            );
+            push_bone(
+                &mut segments,
+                BodyLayer::Surface,
+                BodyRole::Bone,
+                [hx_w, hy_w + 0.02, hz_w + 0.10 * reach],
+                [hx_w, hy_w + 0.02, hz_w + 0.68 * reach],
+                (0.026 + 0.014 * reach) * b,
+                Some(hand),
+                [0.0; 3],
+                [0.0, 0.30, 0.0],
+            );
+            push_bone(
+                &mut segments,
+                BodyLayer::Detail,
+                BodyRole::Dark,
+                [hx_w, hy_w - 0.03, hz_w + 0.18 * reach],
+                [hx_w, hy_w - 0.03, hz_w + 0.42 * reach],
+                0.028 * b,
+                Some(hand),
+                [0.0; 3],
+                [0.0, 0.30, 0.0],
+            );
+        } else {
+            // Three fingers and a thumb follow the bare hand.
+            for finger in 0..3 {
+                let x = side * (sx + 0.11 + finger as f32 * 0.012);
+                push_bone(
+                    &mut segments,
+                    BodyLayer::Detail,
+                    BodyRole::Bone,
+                    [
+                        x,
+                        shoulder - 0.60,
+                        aim_forward + 0.06 + finger as f32 * 0.012,
+                    ],
+                    [
+                        x,
+                        shoulder - 0.66,
+                        aim_forward + 0.09 + finger as f32 * 0.012,
+                    ],
+                    0.010 * b,
+                    Some(hand),
+                    [0.0; 3],
+                    [0.0, 0.4, 0.0],
+                );
+            }
             push_bone(
                 &mut segments,
                 BodyLayer::Detail,
                 BodyRole::Bone,
-                [x, shoulder - 0.64, 0.10 + finger as f32 * 0.012],
-                [x, shoulder - 0.70, 0.13 + finger as f32 * 0.012],
-                0.010 * b,
+                [side * (sx + 0.09), shoulder - 0.56, aim_forward + 0.05],
+                [side * (sx + 0.06), shoulder - 0.62, aim_forward + 0.12],
+                0.012 * b,
                 Some(hand),
                 [0.0; 3],
                 [0.0, 0.4, 0.0],
             );
         }
-        push_bone(
-            &mut segments,
-            BodyLayer::Detail,
-            BodyRole::Bone,
-            [side * (sx + 0.10), shoulder - 0.60, 0.09],
-            [side * (sx + 0.07), shoulder - 0.66, 0.16],
-            0.012 * b,
-            Some(hand),
-            [0.0; 3],
-            [0.0, 0.4, 0.0],
-        );
         if plate > 0.0 {
             push_bone(
                 &mut segments,
@@ -481,10 +638,14 @@ pub fn humanoid_plan(build: HumanoidBuild) -> BodyPlan {
         push_bone(
             &mut segments,
             BodyLayer::Armor,
-            BodyRole::Armor,
+            if clothed {
+                BodyRole::Dark
+            } else {
+                BodyRole::Armor
+            },
             [-sx * 0.62, chest + 0.055, 0.13],
             [sx * 0.62, chest + 0.055, 0.13],
-            0.060 * b * plate,
+            0.056 * b * plate,
             Some(torso),
             [0.0; 3],
             [0.0; 3],
@@ -492,7 +653,7 @@ pub fn humanoid_plan(build: HumanoidBuild) -> BodyPlan {
         push_bone(
             &mut segments,
             BodyLayer::Armor,
-            BodyRole::Armor,
+            BodyRole::Dark,
             [-hx * 1.25, hip + 0.02, 0.095],
             [hx * 1.25, hip + 0.02, 0.095],
             0.048 * b * plate,
