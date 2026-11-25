@@ -2019,6 +2019,14 @@ holomovement motion stage (~60 s) is a separate, heavier operation reported but
 not budgeted; the quake clip's ingest (19.9 s) is a resolution outlier
 (854×480 native, 7× the tile area).
 
+**Ingest latency closed (2026-11-25).** The S2D estimator's cost was the
+consecutive-pair loop in `panel.rs`, run single-threaded. Pairs are independent,
+so it is now a scoped parallel fold (`fit_pairs`) with results collected in pair
+order: **30.70 s → 1.96 s** on the 80-frame 640x360 clip (**15.6x**, 21 cores),
+two runs byte-identical. V8 median ingest **2.404 s** against the 2.5 s budget
+(IQR 2.179..14.389; the tail is the dense clip's pixel count, not the
+estimator). No algorithm change, so every seed is unchanged.
+
 **Re-run and the container defect (2026-11-25).** The V8 batch on seven clip
 directories completed **6/7**; the failure was `The image format Jpeg is not
 supported` — `image` was built with `png`/`pnm` only. Formats are not game

@@ -189,10 +189,7 @@ pub fn estimate(
         vec![false; pixels]
     };
 
-    let mut observer = Vec::with_capacity(frames.len() - 1);
-    for pair in luma.windows(2) {
-        observer.push(fit_frame(&pair[0], &pair[1], width, tile, options));
-    }
+    let observer = fit_pairs(&luma, width, tile, options);
 
     // Aggregate per tile across the clip: colour and energy from the first
     // frame, stability from the mean residual under each frame's own transform.
@@ -472,6 +469,53 @@ fn warp_cost(
         return f32::INFINITY;
     }
     total / samples as f32
+}
+
+/// Fit every consecutive pair. The pairs are independent, so the corpus-scale
+/// cost is one parallel fold, not a faster estimator: same numbers, one thread
+/// per pair chunk. The result order is the pair order, so the seed is a
+/// function of its frames regardless of how many cores ran it.
+fn fit_pairs(
+    luma: &[Vec<f32>],
+    width: usize,
+    tile: [usize; 2],
+    options: &PanelOptions,
+) -> Vec<FrameFit> {
+    let count = luma.len().saturating_sub(1);
+    if count == 0 {
+        return Vec::new();
+    }
+    let threads = std::thread::available_parallelism()
+        .map(std::num::NonZeroUsize::get)
+        .unwrap_or(1)
+        .min(count)
+        .clamp(1, 32);
+    if threads == 1 {
+        return luma
+            .windows(2)
+            .map(|pair| fit_frame(&pair[0], &pair[1], width, tile, options))
+            .collect();
+    }
+    let chunk = count.div_ceil(threads);
+    let mut parts: Vec<Vec<FrameFit>> = Vec::with_capacity(threads);
+    std::thread::scope(|scope| {
+        let mut handles = Vec::with_capacity(threads);
+        for start in (0..count).step_by(chunk) {
+            let end = (start + chunk).min(count);
+            handles.push(scope.spawn(move || {
+                (start..end)
+                    .map(|index| fit_frame(&luma[index], &luma[index + 1], width, tile, options))
+                    .collect::<Vec<_>>()
+            }));
+        }
+        for handle in handles {
+            match handle.join() {
+                Ok(part) => parts.push(part),
+                Err(_) => parts.push(Vec::new()),
+            }
+        }
+    });
+    parts.into_iter().flatten().collect()
 }
 
 fn fit_frame(
