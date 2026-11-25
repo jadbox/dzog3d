@@ -108,6 +108,10 @@ pub struct PlayOptions {
     /// Clamp the history into the current 3x3 colour range before blending.
     /// On: no trail, less smoothing at edges. Off: stronger smoothing, visible trail.
     pub temporal_clamp: bool,
+    /// Enable the sky as one emitter in the active set (the constant-measure
+    /// case of the one visibility operator). Off by default: a page-carried
+    /// seed already carries the sky it saw.
+    pub sky_emitter: bool,
 }
 
 impl Default for PlayOptions {
@@ -139,6 +143,7 @@ impl Default for PlayOptions {
             ssaa: 1,
             temporal: 0.0,
             temporal_clamp: true,
+            sky_emitter: false,
         }
     }
 }
@@ -156,9 +161,12 @@ pub fn run(options: &PlayOptions) -> Result<(), String> {
         );
         return Ok(());
     }
-    let scene = scene.ok_or(
+    let mut scene = scene.ok_or(
         "play: bundle has neither a usable `scene` section nor a relation graph with a ground plane. Run --menu to inspect.",
     )?;
+    if options.sky_emitter {
+        scene.options.sky_emitter = true;
+    }
     if options.window {
         return crate::play_window::run(options, scene);
     }
@@ -3081,6 +3089,7 @@ fn apply_option_env(options: &mut RoomOptions) {
             .unwrap_or(current)
     };
     options.bloom = flag("RHEO_OPT_bloom", options.bloom);
+    options.sky_debug = flag("RHEO_OPT_sky_debug", options.sky_debug);
     options.metal_reflections = flag("RHEO_OPT_metal_reflections", options.metal_reflections);
     options.relief_reflections = flag("RHEO_OPT_relief_reflections", options.relief_reflections);
     options.caustics = flag("RHEO_OPT_caustics", options.caustics);

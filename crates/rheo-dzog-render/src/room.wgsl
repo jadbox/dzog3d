@@ -47,6 +47,7 @@ struct Camera {
     medium_max: vec4<f32>,    // xyz, present
     light_split: vec4<f32>,   // x, per-pixel key light limit; y, total
     moment_params: vec4<f32>, // x, grade-1 moment enabled
+    sky_params: vec4<f32>,    // x, sky emitter enabled; y, reserved
 };
 
 struct ObservedTri {
@@ -2675,6 +2676,33 @@ fn opaque_occlusion_dir(
     return holon;
 }
 
+/// The fraction of the upper hemisphere the support leaves open, at `p`.
+///
+/// This is not an effect: a lamp is a delta measure on directions, the sky is a
+/// constant one, and both are the same operator summed against the same
+/// ray/segment test. A cosine-weighted quadrature of order N is the measure's
+/// discretisation, not a quality knob; the directions are a fixed lattice in the
+/// surface frame, so the seed stays a function of its inputs.
+const HEMISPHERE_STEPS: u32 = 8u;
+
+fn hemisphere_visibility(p: vec3<f32>, n: vec3<f32>) -> f32 {
+    let up = select(vec3<f32>(0.0, 1.0, 0.0), n, abs(n.y) < 0.999);
+    let t = normalize(cross(up, n));
+    let b = cross(n, t);
+    let reach = max(length(camera.room_max.xyz - camera.room_min.xyz), 0.25);
+    let origin = p + n * SHADOW_EPSILON;
+    var open = 0.0;
+    for (var i = 0u; i < HEMISPHERE_STEPS; i = i + 1u) {
+        // Cosine-weighted: u uniform gives sqrt(u) as the tangent radius.
+        let u = (f32(i) + 0.5) / f32(HEMISPHERE_STEPS);
+        let phi = 6.28318530718 * fract(f32(i) * 0.61803398875);
+        let r = sqrt(u);
+        let d = normalize(t * (r * cos(phi)) + b * (r * sin(phi)) + n * sqrt(max(0.0, 1.0 - u)));
+        open += opaque_occlusion_dir(origin, d, reach, true, 0xFFFFFFFFu, false);
+    }
+    return open / f32(HEMISPHERE_STEPS);
+}
+
 // Dynamic capsules are a boundary section, not a second shadow world. The
 // same ray/segment relation the shadow field validates is queried per pixel
 // for the one light the active set selected. The loop is bounded by the
@@ -3005,24 +3033,6 @@ fn specular_ggx(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, roughness: f32, f0: f3
     return d * g * f / max(4.0 * ndl * ndv, 1.0e-4) * ndl;
 }
 
-/// A surface's style face: how much of the sky its hemisphere admits.
-///
-/// The appearance page's RGB is what the surface *is*; its alpha is the flux it
-/// admits, a per-texel sky-visibility field baked from the reconstruction
-/// (`inferred-occlusion`). One support, two faces, the same uv: geometry and
-/// light are dual explicate faces of one surface. A surface without a page is
-/// open sky (1.0) -- no page is not evidence of shade.
-fn page_visibility(tex: u32, tex_uv: vec2<f32>) -> f32 {
-    if (material_tile(tex) >= 256u) {
-        return 1.0;
-    }
-    let atlas_tile = material_tile(tex);
-    let tile = vec2<f32>(f32(atlas_tile % 16u), f32(atlas_tile / 16u));
-    let inset = (fract(tex_uv) * 126.0 + 1.0) / 128.0;
-    let atlas_uv = (tile + inset) / 16.0;
-    return textureSampleLevel(observed_textures, samp, atlas_uv, 0.0).a;
-}
-
 /// The one appearance function: what a surface *is*, before any light.
 ///
 /// Three records can describe a surface's appearance — an observed page (the
@@ -3035,6 +3045,13 @@ fn page_visibility(tex: u32, tex_uv: vec2<f32>) -> f32 {
 /// observed lightmap (sampled panels rendered at 0.49-0.60 of their unsampled
 /// brightness, costing V1 about 10 MAE), and a page composite carried no form at
 /// all. A page is an appearance like a synthetic colour, never a light.
+/// One appearance record, with its face named. RGB is the colour; A is 1 when
+/// the record already carries the light it saw (a lightmap, a solid observed
+/// sample) and 0 when it is a fitted reflectance. Measured: a page is a broad
+/// multi-view average that still must be lit by the direct measures, so a page
+/// is a broad *reflectance* whose sky is already in it; the face suppresses
+/// only the measure the page already carries, never all light. Geometry and
+/// light are dual faces of one surface; the face names which has been applied.
 fn appearance_albedo(
     tex: u32,
     synth: u32,
@@ -3044,10 +3061,10 @@ fn appearance_albedo(
     color: vec3<f32>,
     light: vec3<f32>,
     atlas_enabled: bool,
-) -> vec3<f32> {
+) -> vec4<f32> {
     if (!atlas_enabled) {
         // Diagnostic: mean colour, no raster sample.
-        return color * light;
+        return vec4<f32>(color * light, 1.0);
     }
     let slot = material_slot(synth);
     if (material_tile(tex) < 256u) {
@@ -3063,14 +3080,14 @@ fn appearance_albedo(
             let pattern = synth_material_color(synth_materials[slot], tex_uv, p, normal);
             page = max(page + (pattern - color), vec3<f32>(0.0));
         }
-        return page;
+        return vec4<f32>(page, 1.0);
     }
     if (synth < 4096u && slot < 256u) {
-        return synth_material_color(synth_materials[slot], tex_uv, p, normal);
+        return vec4<f32>(synth_material_color(synth_materials[slot], tex_uv, p, normal), 0.0);
     }
     // No reflectance was measured for this surface: the baked lightmap is its
     // only appearance, and it is applied here rather than later.
-    return color * light;
+    return vec4<f32>(color * light, 1.0);
 }
 
 fn shade(
@@ -3082,12 +3099,10 @@ fn shade(
     specular_weight: f32,
     sheen_weight: f32,
     sheen_tangent: vec3<f32>,
-    visibility: f32,
+    observed_light: bool,
 ) -> Shade {
     var base = vec3<f32>(0.025, 0.025, 0.03);
-    // The ambient is the sky's flux, so it is the one term a surface's own
-    // visibility scales: direct light already carries its own shadow test.
-    var field = gi_at_surface(p, n) * GI_DISPLAY_GAIN * clamp(visibility, 0.0, 1.0);
+    var field = gi_at_surface(p, n) * GI_DISPLAY_GAIN;
     var specular = vec3<f32>(0.0);
     var specular_field = vec3<f32>(0.0);
     let v = -rd;
@@ -3229,6 +3244,15 @@ fn shade(
                     * camera.sky_sun_color.w * ndotl;
             }
         }
+    }
+    // The sky is one emitter in the active set, not an ambient mode: a constant
+    // measure over the hemisphere. Its irradiance is the sky radiance times the
+    // fraction of that hemisphere the support leaves open -- the lamp's delta
+    // shadow, summed over directions. Only a reflectance is lit here; a page
+    // already carries the sky it saw.
+    if (camera.sky_params.x > 0.5 && camera.sky_sun.w > 0.5 && !observed_light) {
+        let sky = 0.6 * camera.sky_zenith.rgb + 0.4 * camera.sky_horizon.rgb;
+        field += sky * hemisphere_visibility(p, n);
     }
     // A material-level self-ambient: undersides keep their colour without a
     // light-dependent fill that would flatten the GI bounce A/B.
@@ -4062,6 +4086,9 @@ fn shade_cheap(albedo: vec3<f32>, p: vec3<f32>, n: vec3<f32>) -> Shade {
 fn surface_split_mode(hit: Hit, rd: vec3<f32>, cheap: bool) -> Shade {
     var albedo = vec3<f32>(0.2);
     var light = vec3<f32>(1.0);
+    // The face of the appearance: a page or lightmap already carries the light
+    // it saw, a fitted form is a reflectance that the one flux must light.
+    var observed_light = false;
     var normal = hit.n;
     if (hit.water > 0.5) {
         normal = water_form_normal(hit.p, normal);
@@ -4129,7 +4156,7 @@ fn surface_split_mode(hit: Hit, rd: vec3<f32>, cheap: bool) -> Shade {
         // One appearance function: the three records (observed page, synthetic
         // form, bare colour) are selected in one place, under the rule that
         // albedo is reflectance and light applies once, later.
-        albedo = appearance_albedo(
+        let appearance = appearance_albedo(
             hit.tex,
             hit.synth,
             hit.tex_uv,
@@ -4139,6 +4166,8 @@ fn surface_split_mode(hit: Hit, rd: vec3<f32>, cheap: bool) -> Shade {
             light,
             camera.sky_zenith.w >= 0.5,
         );
+        albedo = appearance.rgb;
+        observed_light = appearance.a > 0.5;
         if (hit.water > 0.5) {
             albedo = mix(albedo, vec3<f32>(0.03, 0.10, 0.14), 0.55);
         }
@@ -4154,6 +4183,7 @@ fn surface_split_mode(hit: Hit, rd: vec3<f32>, cheap: bool) -> Shade {
         if (slot < 256u && synth_materials[slot].back.w > 0.5) {
             normal = -normal;
             albedo = synth_materials[slot].back.rgb * light;
+            observed_light = true;
         }
     }
     var relief_surface = hit.kind == 0u;
@@ -4237,7 +4267,11 @@ fn surface_split_mode(hit: Hit, rd: vec3<f32>, cheap: bool) -> Shade {
         albedo = albedo + vec3<f32>(0.045) * edge * vertical;
     }
     var split = Shade(vec3<f32>(0.0), vec3<f32>(0.0));
-    if (cheap) {
+    if (camera.sky_params.y > 0.5) {
+        // Diagnostic lens: the operator itself, as radiance. Monotone under the
+        // display transform, so the panel ordering is the measurement.
+        split = Shade(vec3<f32>(hemisphere_visibility(hit.p, normal)), vec3<f32>(0.0));
+    } else if (cheap) {
         split = shade_cheap(albedo, hit.p, normal);
     } else {
         split = shade(
@@ -4249,7 +4283,7 @@ fn surface_split_mode(hit: Hit, rd: vec3<f32>, cheap: bool) -> Shade {
             boundary_specular_weight(hit),
             sheen_weight,
             sheen_tangent,
-            page_visibility(hit.tex, hit.tex_uv),
+            observed_light,
         );
     }
     // Emission is a property of the boundary record, not of one shading kind:

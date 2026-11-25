@@ -12,6 +12,12 @@ not measured directly. It is the physical answer to a measured failure — the f
 seed renders the ceiling under the pergola at 119 where the footage is 35, because
 its sky is ambient with nothing occluding it.
 
+RETIRED CARRIER. Writing the field into the appearance page's alpha is
+inadmissible under whitepaper §3.3.1: one provenance per record, and an
+appearance page is not a flux record. This module is kept for its *operator*
+(`hemisphere`, `occupancy`, `visibility_field`), which `sky_operator_gate.py`
+uses as the independent CPU reference for the shader's `hemisphere_visibility`.
+
 usage: python3 scripts/sky_visibility.py <bundle> <evidence> <out>
        [--cell 0.12] [--directions 16] [--range 4.0] [--coarse 64]
 """

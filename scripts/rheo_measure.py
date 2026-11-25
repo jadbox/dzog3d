@@ -28,6 +28,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import shlex
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -336,7 +337,7 @@ def render(bundle: Path, pose: dict, out_png: Path, exposure: float,
     result = subprocess.run(
         [PLAY, "--bundle", str(bundle), "--play", "--frames", "1",
          "--width", str(width), "--height", str(height), "--pose", str(pose_path),
-         "--record", str(record)],
+         "--record", str(record), *shlex.split(os.environ.get("RHEO_EXTRA", ""))],
         env={**os.environ, "RHEO_WARMUP": "0", "RHEO_OPT_exposure": str(exposure)},
         capture_output=True, text=True,
     )

@@ -382,6 +382,38 @@ soffit y=2.85 (8+9+10)      5   +0.046   -0.046 [-0.113, +0.032]    -0.010 [-0.0
   must come from the observing cameras (a ceiling is seen from below), and
   everything within one support cell (0.25 m) is the surface, not its occluder.
 
+- **The single transport form has landed (whitepaper §3.3.1) and its first
+  measured split is clean.** `flux(p,n) = ∫ L V cos` is the one law; `L` is an
+  emitter measure (lamp = delta, sky = constant, GI = the field's own
+  radiance), `V` is the one visibility operator, and shadowed ambient is the
+  constant-measure case — not a feature, not a channel. `appearance_albedo`
+  now returns `(rgb, face)`: a page/lightmap is *observed radiance*, a fitted
+  form is *reflectance*. The page-alpha visibility carrier is retired (one
+  provenance per record).
+  - **Confirmed:** with `RHEO_OPT_textures=0` (all observed records are
+    radiance) the sky emitter's delta is exactly **0** over the whole frame —
+    an observed radiance is never relit.
+  - **Falsified:** a page is *not* pure radiance. Not relighting pages costs V1
+    **68.85 / 5/20** and collapses edges (**0/20**), because the page is a broad
+    multi-view average and the form supplies the sharp edge. A page is a broad
+    *reflectance* sample; the face flag must suppress only the emitter the page
+    already carries (the sky), not all light.
+  - **Not yet admissible:** the sky emitter (opt-in, `--sky-emitter`) improves
+    V1 MAE **63.70 → 62.53** and SSIM wins **11 → 17/20** in absolute terms, but
+    the authored control gains more at edges, so styled-beats-authored is
+    **12/20 MAE, 0/20 edge, 17/20 SSIM**. With the emitter off V1 is
+    **bit-identical** (63.70 / 0.081 / 0.2293, 20/20, 17/20, 11/20).
+- **The blocker is the support, not the quadrature.** `RHEO_OPT_sky_debug`
+  renders the operator itself: over the ceiling panels the shader reads
+  **V 0.51–0.78** against the CPU operator's **0.15–0.19** over the point
+  support (Pearson **+0.13**, 8 panels). `trace_mode` adds the implicit room
+  shell only when `level_params.x <= 0.5`, so an observed scene traces the
+  triangle mesh alone — and the pergola slats live only in the points. The next
+  engine task is therefore the one-support rule: build the sky-visibility
+  lattice from the point occupancy on the field, and keep the triangle mesh a
+  projection of the same support. Until then the emitter is a labelled
+  inference, not a measured law.
+
 - **A per-panel ambient factor is not the lever for V1's residual**: the fit points'
   occlusion of the sky predicts a panel's brightness ratio only weakly
   (**r = +0.40 over 9 panels**), so the residual is *within-panel, view-dependent*

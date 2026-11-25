@@ -1445,6 +1445,13 @@ pub struct RoomOptions {
     /// Diagnostic provenance lens: write local-GI coverage/correction into the
     /// provenance target's blue/alpha channels. Off for product frames.
     pub provenance_gi: bool,
+    /// The sky as one emitter in the active set: its constant hemisphere
+    /// measure, visited by the same occlusion operator a lamp's delta uses.
+    /// Off by default because a page-carried seed already carries the sky it
+    /// saw; a reflectance surface is the case that needs it.
+    pub sky_emitter: bool,
+    /// Diagnostic lens: render the sky-visibility operator itself, as radiance.
+    pub sky_debug: bool,
     /// Whether the GI cascade uses the support field. Disable for the leak A/B.
     pub gi_support: bool,
     /// Whether portal cells are active in the GI support. Disable to isolate
@@ -1532,6 +1539,8 @@ impl Default for RoomOptions {
             fxaa: true,
             chart_gi: true,
             provenance_gi: false,
+            sky_emitter: false,
+            sky_debug: false,
             gi_support: true,
             gi_aperture: true,
             outdoor_page: false,
@@ -6694,7 +6703,7 @@ impl RoomRenderer {
         });
         let camera = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("dzog room camera"),
-            size: 768,
+            size: 784,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -11608,7 +11617,7 @@ impl RoomRenderer {
         } else {
             [0.0, 0.0]
         };
-        let mut bytes = [0u8; 768];
+        let mut bytes = [0u8; 784];
         write_vec4(
             &mut bytes[0..16],
             [
@@ -11837,6 +11846,15 @@ impl RoomRenderer {
                 } else {
                     0.0
                 },
+                0.0,
+            ],
+        );
+        write_vec4(
+            &mut bytes[768..784],
+            [
+                if scene.options.sky_emitter { 1.0 } else { 0.0 },
+                if scene.options.sky_debug { 1.0 } else { 0.0 },
+                0.0,
                 0.0,
             ],
         );

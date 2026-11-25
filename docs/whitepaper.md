@@ -793,6 +793,90 @@ The commutator/anticommutator pair is the one generative form; the effective law
 | **Continuum Matter** | GPE $\psi = R e^{iS}$ / MLS-MPM / Thin Shell | Mass & momentum conservation; two-way contact impulse | Bohmian form $Q = -\nabla^2 R/R$; strain principal axis (cloth crease); stress ridge (crack propagation) | Rigid projectile / settled debris slab |
 | **Enfolded Residuals** | Sparse channels `(heat, wetness, fuel, stress, damage)` | Six-neighbor Fourier conduction / diffusion across $C_{ij}$ | Material relaxation spectrum $\tau$ (analytic decay across eviction); degree-0 appearance projection | Permanent scars, settled wet/dry boundaries, collapsed static spans |
 
+#### 3.3.1 The one transport form: `flux(p, n)`
+
+Every lighting phenomenon is one bilinear form over directions, integrated
+against the one support:
+
+$$\Phi(p,n) = \int_{S^2} L(\omega)\, V(p,\omega)\, \max(n\cdot\omega, 0)\; d\omega$$
+
+`V` is **one operator**: the support's visibility, evaluated by the same
+ray/segment test a lamp shadow uses (`opaque_occlusion_dir`). `L` is the
+**emitter measure**. Nothing else exists:
+
+| phenomenon | measure `L(ω)` | stored state |
+|---|---|---|
+| lamp shadow | delta at the lamp direction, finite radius | none (the visibility lattice caches `V`) |
+| sun | delta on the clock's direction | none |
+| sky | constant over the hemisphere (`0.6 zenith + 0.4 horizon`) | none |
+| **shadowed ambient / AO** | `L = 1` | none — it *is* the integral |
+| GI / bounce | the support's own outgoing radiance | the one field |
+| caustic | `V` through transmissive support | transport, not a term |
+
+Two consequences are laws, not preferences:
+
+1. **AO is not a feature and is never stored as a scalar channel.** It is the
+   constant-measure projection of `V`. `CliffordRadiance.horizon_disp` (mean
+   free path to the occluder) is the only place `V` is summarised, and it is a
+   field on the one support. A per-texel AO atlas, a page-alpha bake, or a
+   per-panel ambient factor is a second carrier of the same operator and is
+   therefore inadmissible. Measured: baking sky visibility into the appearance
+   page's alpha and multiplying the ambient by it changed V1 from 63.70 to
+   63.75 — neutral, because the page already carries the light.
+2. **An appearance record names its face.** A fitted form is a pure
+   *reflectance*; a page or lightmap is a broad reflectance **whose observed sky
+   is already in it**. The flux lights a reflectance, and the face names which
+   emitter has already contributed, so *light applies once*:
+   `appearance_albedo` returns `(rgb, face)`. The face suppresses only the
+   measure the record already carries — never all light. Measured: declaring a
+   page pure radiance and not relighting it at all is **falsified** (V1 68.85,
+   5/20; edges 0/20) because the page is a smooth multi-view average and the
+   form supplies the edge.
+
+**Doubling is impossible by construction**, not avoided by a predicate: the
+emitter set is summed once, and the face decides whether a given emitter has
+already contributed. **One active set** is the emitter set; the sky is an entry
+in it, not a mode. **One clock** moves the measures; the operator and the face
+rule never change. **Resolution is a cache, not a law**: the lattice answers the
+global solve, a keyed surface-resolution cache answers within-panel detail, and
+both evaluate the same integral.
+
+Measured on `film` (20 observed poses, styled seed vs authored control):
+
+| build | MAE | edge IoU | SSIM |
+|---|---|---|---|
+| emitter off (baseline) | **63.70** (20/20) | 0.081 (17/20) | 0.2293 (11/20) |
+| sky emitter, reflectance faces only | **62.53** (12/20) | 0.145 (0/20) | 0.2234 (17/20) |
+| pages treated as pure radiance (not relit) | 68.85 (5/20) | 0.137 (0/20) | 0.2059 (10/20) |
+
+The pure-radiance reading is **falsified**: pages are broad multi-view averages
+and the form supplies the sharp edge, so a page must still be lit. The sky
+emitter improves MAE and SSIM in absolute terms but makes the authored control
+relatively better at edges, so V1's styled-beats-authored gate does not admit it
+yet; it ships opt-in (`--sky-emitter`). The remaining gap is the styled seed's
+page smoothness, not the operator.
+
+**The operator must read the reconstruction's own support.** A sky ray is only
+as good as the occluders it meets. The reconstruction measures a *point*
+support (the dense MVS points carry the pergola lattice); the rasterizer traces
+the *triangle* support, which is a coarser projection and does not contain the
+slats. Measured on `film`, ceiling panels: the CPU operator over the point
+support reads **V = 0.15–0.19**, the shader operator over the triangle support
+reads **V = 0.51–0.78**, Pearson **+0.13** across eight panels. The shader
+therefore sees an open sky where the footage was shaded. This is not a
+quadrature error; it is a *support* error, and it is the reason the visibility
+field belongs on the one support (the field lattice built from the points), with
+the triangle mesh as a render projection of it — never as a second, coarser
+world. Until that lattice carries the point occupancy, the sky emitter is a
+labelled inference (`--sky-emitter`), not a measured law.
+
+**Standing falsifiers.** (a) If a per-panel scalar ambient factor explains the
+within-panel residual, the measure law is wrong; measured `r = +0.40 (n = 9)`,
+so it is refuted. (b) If a page-carried seed improves when a second visibility
+carrier is multiplied in, the face rule is wrong; measured neutral. (c) If the
+emitter's per-panel delta does not follow the baked visibility ordering (open >
+occluded), the quadrature or the face rule is wrong.
+
 **Unification of `form` (v1 §15 → v2):**
 Every consumer remains strictly **degree-0 in amplitude** (uniformly scaling radiance, height, stress, or density by $c$ leaves normalized form and `form_gain` invariant). In v2, the native form operator is no longer scattered across ad-hoc helpers:
 - Scalar fields (water height, terrain, damage, medium density, strain): normalized curvature/gradient (`form::sample`).

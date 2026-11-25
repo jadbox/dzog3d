@@ -136,6 +136,11 @@ fn parse(args: &[String]) -> Result<PlayOptions, String> {
                 index += 2;
                 continue;
             }
+            ("--sky-emitter", _) => {
+                options.sky_emitter = true;
+                index += 1;
+                continue;
+            }
             ("--no-armor", _) => {
                 options.no_armor = true;
                 index += 1;
