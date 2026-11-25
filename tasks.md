@@ -97,6 +97,16 @@ emitter added this session needed a new flag (`observed_light`,
    pressure, not correctness; splitting before (1) and (2) means splitting
    twice.
 
+**Dense support measured (2026-11-25).** Loose SfM registers 220/320; dense
+runs at **13 s/image** (960x540, 5 iterations) and 70 depth maps gave a sound
+TSDF (53,694 points). The gauge's holdout passes but its number is invalid: the
+"floor" reads 0.014 units because the depth maps reconstruct the
+camera-attached weapon and a forward-looking camera never sees the floor
+beneath itself. Two fixes, both existing instruments: mask the screen-fixed
+layer before SfM/dense (`overlay_mask.py`), and fit the **local floor plane from
+the visible support ahead** rather than sampling beneath. Cost law: `t = 0.013 s
+x (px/518k) x (iterations/5) x images`.
+
 **Ingest performance is now measured (2026-11-25).** Every stage writes
 `{stage, seconds, detail}` to `RHEO_STAGE_LOG`, and `rheo ingest report`
 totals it. The levers that follow are derived, not tuned: dense resolution from
