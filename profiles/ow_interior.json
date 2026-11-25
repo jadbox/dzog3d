@@ -4,7 +4,12 @@
   "primitives": "/mnt/storage/opencode/ow_int/local/primitives.json",
   "frames": "/mnt/storage/opencode/ow_int/frames",
   "pages": {
-    "panels": [0, 1, 2, 3],
+    "panels": [
+      0,
+      1,
+      2,
+      3
+    ],
     "texels": 512,
     "high_pass_radius": 3.0
   },

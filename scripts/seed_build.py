@@ -255,10 +255,13 @@ def build(profile_path: Path, out: Path, skip_pages=False, skip_exposure=False) 
     if not skip_pages and profile.get("pages"):
         baked = work / "pages.rheob"
         pages = profile["pages"]
-        run(["python3", str(PROJECT / "scripts/panel_pages.py"), str(current),
-             str(evidence_path), str(frames), str(baked), str(pages["texels"]),
-             str(pages["high_pass_radius"]), "none", "--panels",
-             ",".join(str(p) for p in pages["panels"])])
+        page_args = ["python3", str(PROJECT / "scripts/panel_pages.py"), str(current),
+                     str(evidence_path), str(frames), str(baked), str(pages["texels"]),
+                     str(pages["high_pass_radius"]), "none"]
+        if pages.get("smooth"):
+            page_args += ["--smooth", str(pages["smooth"])]
+        page_args += ["--panels", ",".join(str(p) for p in pages["panels"])]
+        run(page_args)
         current = baked
 
     if profile.get("sky_anchor"):

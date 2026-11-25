@@ -72,6 +72,7 @@ def main() -> None:
     # page's content.
     pattern = len(sys.argv) > 7 and sys.argv[7] == "pattern"
     delight = "--delight" in sys.argv
+    smooth_radius = int(sys.argv[sys.argv.index("--smooth") + 1]) if "--smooth" in sys.argv else 0
     flip = "--no-flip" not in sys.argv
     only = None
     if "--panels" in sys.argv:
@@ -251,6 +252,18 @@ def main() -> None:
                 low = np.asarray(layer.filter(ImageFilter.GaussianBlur(page_hp_radius)), dtype=np.float32) / 255.0 * 4
                 kept[..., channel] = page[..., channel] / np.maximum(low, 1e-3)
             page = np.clip(kept, 0.25, 4.0)
+        # A high-pass sharpens the observed microstructure; on a *smooth* surface
+        # it also sharpens the per-texel noise from multi-view sampling, which
+        # flickers under motion (measured: the floor's page shimmer). A median
+        # removes that noise and keeps the structure the high-pass kept. It is a
+        # profile choice because a brick wants the high-pass and no median.
+        if smooth_radius > 0:
+            from PIL import ImageFilter
+            for channel in range(3):
+                layer = Image.fromarray((np.clip(page[..., channel], 0, 1) * 255).astype(np.uint8))
+                page[..., channel] = np.asarray(
+                    layer.filter(ImageFilter.MedianFilter(smooth_radius)), dtype=np.float32
+                ) / 255.0
         if pattern:
             stripe = 0.5 + 0.5 * np.sign(np.sin(np.arange(tu) * (2 * np.pi / 8.0)))
             page = np.repeat(stripe[None, :, None], tv, axis=0)
