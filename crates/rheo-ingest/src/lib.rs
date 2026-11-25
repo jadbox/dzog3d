@@ -9,6 +9,7 @@ pub mod panel;
 pub mod dense;
 pub mod lamp;
 pub mod sfm;
+pub mod stage;
 pub mod sun;
 pub mod tsdf;
 

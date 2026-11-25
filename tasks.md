@@ -97,6 +97,15 @@ emitter added this session needed a new flag (`observed_light`,
    pressure, not correctness; splitting before (1) and (2) means splitting
    twice.
 
+**Ingest performance is now measured (2026-11-25).** Every stage writes
+`{stage, seconds, detail}` to `RHEO_STAGE_LOG`, and `rheo ingest report`
+totals it. The levers that follow are derived, not tuned: dense resolution from
+the support quantum (a 3 mm depth pixel against a 69 mm TSDF voxel is 20x
+finer than needed; half the linear size is 4x faster and still meets it),
+frame count from measured displacement (the panel estimator already has it),
+and iterations from convergence. Rejected: a fixed fps, a fixed dense width,
+and any per-game constant.
+
 **Product SfM threshold (2026-11-25).** `ingest sfm` used COLMAP's strict SIFT
 defaults and registered **4/320** frames of a soft 960x540 game clip; the same
 frames with `peak_threshold 0.002` / `edge_threshold 12` registered **101**.

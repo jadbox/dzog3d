@@ -3101,8 +3101,31 @@ fn ingest(args: &[String]) -> Result<(), String> {
         [verb, rest @ ..] if verb == "dense" => ingest_dense(rest),
         [verb, rest @ ..] if verb == "tsdf" => ingest_tsdf(rest),
         [verb, rest @ ..] if verb == "tsdf-points" => ingest_tsdf_points(rest),
+        [verb, rest @ ..] if verb == "report" => ingest_report(rest),
         _ => Err("usage: rheo ingest evidence --model <dir> --out <json> --scale <m/unit> --camera-height <m> --source <label> | rheo ingest panel --frames <dir> --out <json> [--tiles CxR]".into()),
     }
+}
+
+/// Summarise a stage ledger: per-stage count and total seconds, then the run.
+fn ingest_report(args: &[String]) -> Result<(), String> {
+    let mut path = std::env::var(rheo_ingest::stage::STAGE_LOG).ok().map(PathBuf::from);
+    let mut index = 0;
+    while index < args.len() {
+        match (args[index].as_str(), args.get(index + 1).cloned()) {
+            ("--log", Some(value)) => path = Some(PathBuf::from(value)),
+            (key, _) => return Err(format!("unknown ingest report option {key}")),
+        }
+        index += 2;
+    }
+    let path = path.ok_or("ingest report needs --log or RHEO_STAGE_LOG")?;
+    let totals = rheo_ingest::stage::totals(&path)?;
+    let mut total = 0.0f64;
+    for (stage, count, seconds) in &totals {
+        total += seconds;
+        println!("{stage:10} {count:4} runs {seconds:9.2} s  ({:.2} s/run)", seconds / *count as f64);
+    }
+    println!("{:10} {:4} runs {total:9.2} s", "TOTAL", totals.iter().map(|t| t.1).sum::<usize>());
+    Ok(())
 }
 
 fn ingest_tsdf_points(args: &[String]) -> Result<(), String> {
@@ -3168,7 +3191,17 @@ fn ingest_tsdf(args: &[String]) -> Result<(), String> {
         }
         index += 2;
     }
+    let started = std::time::Instant::now();
     let stats = rheo_ingest::tsdf::run(&options)?;
+    rheo_ingest::stage::record(
+        "tsdf",
+        started.elapsed().as_secs_f64(),
+        serde_json::json!({
+            "frames": stats.frames,
+            "voxels": stats.observed_voxels,
+            "resolution": stats.resolution,
+        }),
+    );
     println!(
         "tsdf: {} frames, {} voxels observed at {}, voxel {:.3} m -> {}",
         stats.frames,
@@ -3204,7 +3237,9 @@ fn ingest_dense(args: &[String]) -> Result<(), String> {
         index += 2;
     }
     let out = out.ok_or("ingest dense needs --out")?;
+    let started = std::time::Instant::now();
     let stats = rheo_ingest::dense::run(&options)?;
+    rheo_ingest::stage::record("dense", started.elapsed().as_secs_f64(), stats.as_json());
     std::fs::write(
         &out,
         serde_json::to_vec_pretty(&stats.as_json()).map_err(|error| error.to_string())?,
@@ -3283,7 +3318,17 @@ fn ingest_sfm(args: &[String]) -> Result<(), String> {
             .map(|path| path.display().to_string())
             .unwrap_or_else(|| "source".into())
     });
+    let started = std::time::Instant::now();
     let stats = rheo_ingest::sfm::run(&options, label)?;
+    rheo_ingest::stage::record(
+        "sfm",
+        started.elapsed().as_secs_f64(),
+        serde_json::json!({
+            "frames": stats.frames,
+            "registered": stats.registered,
+            "points": stats.evidence.points.len(),
+        }),
+    );
     std::fs::write(&out, stats.evidence.to_json()?)
         .map_err(|error| format!("{}: {error}", out.display()))?;
     println!(
