@@ -20,7 +20,7 @@
       },
       "measured": {
         "poses": 20,
-        "styled": 63.7,
+        "styled": 63.75,
         "authored": 76.51,
         "wins": "20/20"
       },
@@ -29,10 +29,10 @@
       "source": "scripts/v1_render_gate.py",
       "seed": "film_expfix2.rheob",
       "artifact": {
-        "path": "/tmp/opencode/v7/film_sky.rheob",
-        "sha256": "92ffbea1b8eb52a8aa8a083f34d386e08948ede6debc8cd69ef738b31542cd72"
+        "path": "/tmp/opencode/v7/film_vis3.rheob",
+        "sha256": "d159af4e98bcd4fc9b3e1db8eeda3d65eceb3a69a415084cb3f733ea227af714"
       },
-      "updated": "2026-11-24"
+      "updated": "2026-11-25"
     },
     {
       "id": "V1.edge",
@@ -111,17 +111,17 @@
         "styled": 0.2293,
         "authored": 0.2341,
         "wins": "11/20",
-        "mean_delta": -0.0002
+        "mean_delta": -0.0003
       },
       "rule": "data requirement: adjacent-frame motion (12.2 px) exceeds the lattice period (10 px). After the sky anchor the mean difference is -0.0002 at 11/20 wins; the median gap is dragged by f_0003/f_0005, where panel 4 renders 119 against a source 35 -- the footage is shaded under the lattice and the seed has no shadowing sun",
       "verdict": "data-requirement",
       "source": "scripts/v1_render_gate.py",
       "seed": "film_expfix2.rheob",
       "artifact": {
-        "path": "/tmp/opencode/v7/film_sky.rheob",
-        "sha256": "92ffbea1b8eb52a8aa8a083f34d386e08948ede6debc8cd69ef738b31542cd72"
+        "path": "/tmp/opencode/v7/film_vis3.rheob",
+        "sha256": "d159af4e98bcd4fc9b3e1db8eeda3d65eceb3a69a415084cb3f733ea227af714"
       },
-      "updated": "2026-11-24"
+      "updated": "2026-11-25"
     },
     {
       "id": "V2.orientation",

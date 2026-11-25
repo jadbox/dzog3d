@@ -368,6 +368,20 @@ soffit y=2.85 (8+9+10)      5   +0.046   -0.046 [-0.113, +0.032]    -0.010 [-0.0
   the *real* defect is that the footage's ceiling carries 3.5× the structure either
   rendering does. `V2.ceiling` is reclassified **inadmissible** with these numbers.
 
+- **The per-texel sky-visibility field is built and measured: neutral on V1, and the
+  reason is the dual-face law.** `scripts/sky_visibility.py` bakes each panel's sky
+  visibility into its appearance page's **alpha** (one support, two faces, the same
+  uv; one support cell of self-shell; the visible side read from the observing
+  cameras), and the shader scales the ambient by it. Baked fields: floor 0.44, wall
+  0.34, ceilings 0.16–0.19. V1 with the field is **63.75 / 0.081 / 0.2293** against
+  63.70 / 0.081 / 0.2293 without — neutral, because a page-carried panel *already*
+  carries the observed light, so the field applies the same physical term twice and
+  the gate's global exposure absorbs the rest. The field belongs to the **relight
+  face** (V7, and panels whose appearance is procedural), not to a static
+  page-carried seed. Two biases were found and fixed on the way: the visible side
+  must come from the observing cameras (a ceiling is seen from below), and
+  everything within one support cell (0.25 m) is the surface, not its occluder.
+
 - **A per-panel ambient factor is not the lever for V1's residual**: the fit points'
   occlusion of the sky predicts a panel's brightness ratio only weakly
   (**r = +0.40 over 9 panels**), so the residual is *within-panel, view-dependent*

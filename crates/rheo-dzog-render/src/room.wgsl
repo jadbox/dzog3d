@@ -3005,6 +3005,24 @@ fn specular_ggx(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, roughness: f32, f0: f3
     return d * g * f / max(4.0 * ndl * ndv, 1.0e-4) * ndl;
 }
 
+/// A surface's style face: how much of the sky its hemisphere admits.
+///
+/// The appearance page's RGB is what the surface *is*; its alpha is the flux it
+/// admits, a per-texel sky-visibility field baked from the reconstruction
+/// (`inferred-occlusion`). One support, two faces, the same uv: geometry and
+/// light are dual explicate faces of one surface. A surface without a page is
+/// open sky (1.0) -- no page is not evidence of shade.
+fn page_visibility(tex: u32, tex_uv: vec2<f32>) -> f32 {
+    if (material_tile(tex) >= 256u) {
+        return 1.0;
+    }
+    let atlas_tile = material_tile(tex);
+    let tile = vec2<f32>(f32(atlas_tile % 16u), f32(atlas_tile / 16u));
+    let inset = (fract(tex_uv) * 126.0 + 1.0) / 128.0;
+    let atlas_uv = (tile + inset) / 16.0;
+    return textureSampleLevel(observed_textures, samp, atlas_uv, 0.0).a;
+}
+
 /// The one appearance function: what a surface *is*, before any light.
 ///
 /// Three records can describe a surface's appearance — an observed page (the
@@ -3064,9 +3082,12 @@ fn shade(
     specular_weight: f32,
     sheen_weight: f32,
     sheen_tangent: vec3<f32>,
+    visibility: f32,
 ) -> Shade {
     var base = vec3<f32>(0.025, 0.025, 0.03);
-    var field = gi_at_surface(p, n) * GI_DISPLAY_GAIN;
+    // The ambient is the sky's flux, so it is the one term a surface's own
+    // visibility scales: direct light already carries its own shadow test.
+    var field = gi_at_surface(p, n) * GI_DISPLAY_GAIN * clamp(visibility, 0.0, 1.0);
     var specular = vec3<f32>(0.0);
     var specular_field = vec3<f32>(0.0);
     let v = -rd;
@@ -4228,6 +4249,7 @@ fn surface_split_mode(hit: Hit, rd: vec3<f32>, cheap: bool) -> Shade {
             boundary_specular_weight(hit),
             sheen_weight,
             sheen_tangent,
+            page_visibility(hit.tex, hit.tex_uv),
         );
     }
     // Emission is a property of the boundary record, not of one shading kind:
