@@ -21,6 +21,11 @@ pub struct TsdfOptions {
     pub resolution: usize,
     pub max_frames: usize,
     pub margin_m: f32,
+    /// Per-image screen-fixed masks (`<image>.png`, non-zero = ignore). The
+    /// depth maps reconstruct the HUD and the weapon as a near surface; without
+    /// the mask they are fused into the volume and become the "floor" under the
+    /// observer, which is a measurement artefact, not geometry.
+    pub mask: Option<PathBuf>,
 }
 
 impl Default for TsdfOptions {
@@ -31,6 +36,7 @@ impl Default for TsdfOptions {
             resolution: 64,
             max_frames: 0,
             margin_m: 0.5,
+            mask: None,
         }
     }
 }
@@ -102,6 +108,13 @@ pub fn run(options: &TsdfOptions) -> Result<TsdfStats, String> {
         if !depth_path.exists() {
             continue;
         }
+        let mask = options.mask.as_ref().and_then(|dir| {
+            let path = dir.join(format!("{}.png", image.name));
+            image::open(&path).ok().map(|image| {
+                let gray = image.to_luma8();
+                (gray.width() as i64, gray.height() as i64, gray.into_raw())
+            })
+        });
         let (width, height, depth) = match read_depth(&depth_path) {
             Ok(value) => value,
             Err(error) => {
@@ -158,6 +171,14 @@ pub fn run(options: &TsdfOptions) -> Result<TsdfStats, String> {
                     let v = (fy * p[1] / p[2] + cy).round() as i64;
                     if u < 0 || v < 0 || u >= width as i64 || v >= height as i64 {
                         continue;
+                    }
+                    if let Some((mask_width, mask_height, ref mask_pixels)) = mask {
+                        if mask_width == width as i64
+                            && mask_height == height as i64
+                            && mask_pixels[(v as usize) * width + u as usize] > 0
+                        {
+                            continue;
+                        }
                     }
                     let observed = depth[(v as usize) * width + u as usize] as f64;
                     if !observed.is_finite() || observed <= 0.0 {

@@ -122,14 +122,56 @@ pub fn estimate_support_scale(
     if !(camera_height_m > 0.0) || !camera_height_m.is_finite() {
         return Err("support scale: camera height must be positive".into());
     }
-    let length = (up[0] * up[0] + up[1] * up[1] + up[2] * up[2]).sqrt();
+    let mut up = up;
+    let mut length = (up[0] * up[0] + up[1] * up[1] + up[2] * up[2]).sqrt();
+    if length < 1.0e-6 {
+        // Gravity from the observers: a camera that does not roll carries its
+        // own up. The mean of the cameras' local up axes is gravity up to the
+        // clip's median pitch, and it needs no plane, no convention, and no
+        // knowledge of the reconstruction's arbitrary frame.
+        let mut sum = [0.0f32; 3];
+        let mut count = 0.0f32;
+        for camera in &evidence.cameras {
+            let [w, x, y, z] = camera.quaternion;
+            let v = [0.0f32, 1.0, 0.0];
+            let t = [
+                2.0 * (y * v[2] - z * v[1]),
+                2.0 * (z * v[0] - x * v[2]),
+                2.0 * (x * v[1] - y * v[0]),
+            ];
+            sum[0] += v[0] + w * t[0] + (y * t[2] - z * t[1]);
+            sum[1] += v[1] + w * t[1] + (z * t[0] - x * t[2]);
+            sum[2] += v[2] + w * t[2] + (x * t[1] - y * t[0]);
+            count += 1.0;
+        }
+        if count > 0.0 {
+            up = [sum[0] / count, sum[1] / count, sum[2] / count];
+            length = (up[0] * up[0] + up[1] * up[1] + up[2] * up[2]).sqrt();
+        }
+    }
     if length < 1.0e-9 {
         return Err("support scale: degenerate up axis".into());
     }
     let up = [up[0] / length, up[1] / length, up[2] / length];
-    // The cone is the column under the observer, wide enough that a sparse
-    // cloud still contains the floor; the *lowest* point in it is the floor.
-    let radius = radius.clamp(0.05, 3.0);
+    // The cone's width cannot be metres: the model has no scale yet, which is
+    // what this function estimates. It is a fraction of the observers' own
+    // path -- the one length the reconstruction does know. 0.4 x the path's
+    // diagonal is about one walking stride each way on every capture measured.
+    let radius = if radius > 0.0 {
+        radius
+    } else {
+        let mut lo = [f32::INFINITY; 3];
+        let mut hi = [f32::NEG_INFINITY; 3];
+        for camera in &evidence.cameras {
+            for axis in 0..3 {
+                lo[axis] = lo[axis].min(camera.center[axis]);
+                hi[axis] = hi[axis].max(camera.center[axis]);
+            }
+        }
+        let extent = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]];
+        let diagonal = (extent[0] * extent[0] + extent[1] * extent[1] + extent[2] * extent[2]).sqrt();
+        (0.4 * diagonal).max(1.0e-3)
+    };
 
     // The floor directly beneath the observer: a narrow vertical cone, and the
     // *lowest* support in it (a table above the floor is not the floor). `order`

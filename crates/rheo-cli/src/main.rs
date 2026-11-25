@@ -812,7 +812,7 @@ fn evaluate_scale_segments(args: &[String]) -> Result<(), String> {
 fn evaluate_scale_observer(args: &[String]) -> Result<(), String> {
     let mut evidence_path = None;
     let mut camera_height = 1.6f32;
-    let mut up = [0.0f32, 1.0, 0.0];
+    let mut up = [0.0f32, 0.0, 0.0];
     let mut radius = 1.5f32;
     let mut planes_path = None;
     let mut plane_index = 0usize;
@@ -826,6 +826,7 @@ fn evaluate_scale_observer(args: &[String]) -> Result<(), String> {
                     .map_err(|_| "--camera-height must be a number")?
             }
             ("--radius", Some(value)) => {
+                // 0 derives the cone from the observers' path: scale-free.
                 radius = value.parse().map_err(|_| "--radius must be a number")?
             }
             ("--primitives", Some(value)) => planes_path = Some(PathBuf::from(value)),
@@ -3187,6 +3188,7 @@ fn ingest_tsdf(args: &[String]) -> Result<(), String> {
             ("--margin", Some(value)) => {
                 options.margin_m = value.parse().map_err(|_| "--margin must be a number")?
             }
+            ("--mask", Some(value)) => options.mask = Some(PathBuf::from(value)),
             (key, _) => return Err(format!("unknown ingest tsdf option {key}")),
         }
         index += 2;

@@ -97,6 +97,17 @@ emitter added this session needed a new flag (`observed_light`,
    pressure, not correctness; splitting before (1) and (2) means splitting
    twice.
 
+**Observer-gauge verdict on FPS footage (2026-11-25).** The mask reached the
+TSDF (2.2 %), gravity came from the observers (a non-rolling camera carries its
+own up), and the cone became scale-free. The film still passes (0.4258 vs plane
+0.3791; holdout 0.05 %). Every Hero evidence variant — sparse, dense, masked —
+reads a **3 cm** near surface and implies a 9.4 km course: a forward-looking FPS
+camera never sees the floor beneath itself, and the body radius cannot exclude
+the near surface without the scale being estimated. **The beneath-observer gauge
+is not identifiable on FPS footage.** Gauge FPS seeds against the floor plane
+the seed builder already constructs (per-segment for slope); the metric gate
+stays a data requirement there.
+
 **Dense support measured (2026-11-25).** Loose SfM registers 220/320; dense
 runs at **13 s/image** (960x540, 5 iterations) and 70 depth maps gave a sound
 TSDF (53,694 points). The gauge's holdout passes but its number is invalid: the
