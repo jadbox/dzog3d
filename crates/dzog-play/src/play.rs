@@ -3107,6 +3107,7 @@ fn apply_option_env(options: &mut RoomOptions) {
             .unwrap_or(current)
     };
     options.bloom = flag("RHEO_OPT_bloom", options.bloom);
+    options.taa = flag("RHEO_OPT_taa", options.taa);
     options.sky_debug = flag("RHEO_OPT_sky_debug", options.sky_debug);
     options.metal_reflections = flag("RHEO_OPT_metal_reflections", options.metal_reflections);
     options.relief_reflections = flag("RHEO_OPT_relief_reflections", options.relief_reflections);

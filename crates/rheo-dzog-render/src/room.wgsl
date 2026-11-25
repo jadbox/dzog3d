@@ -1558,7 +1558,12 @@ fn checker_color(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
             * (1.0 - smoothstep(0.35, 1.0, footprint * 160.0));
         stone = stone * (1.0 + mottle) * (1.0 - speck);
         let grout = min(min(local.x, 1.0 - local.x), min(local.y, 1.0 - local.y));
-        let joint = 1.0 - smoothstep(0.010, 0.032, grout);
+        // The grout is a ~0.01 m hard edge; below a pixel it aliases under
+        // motion (the measured source of the pan's beat). Fade it at its own
+        // rate, the same law the speck and grain use, so the floor is smooth
+        // stone at distance and keeps its joints up close.
+        let joint = (1.0 - smoothstep(0.010, 0.032, grout))
+            * (1.0 - smoothstep(0.30, 0.80, footprint * 40.0));
         let deep = joint * joint;
         var grout_tone = mix(stone * 0.55, stone * 0.30, deep);
         let grain = (value_noise2(p.xz * 80.0) - 0.5)
