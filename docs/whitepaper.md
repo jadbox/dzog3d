@@ -967,6 +967,14 @@ no falloff. Measured on the film: V1 MAE **63.70 → 62.81**, SSIM **0.2293 →
 A visible change that improves the grounded metric is the test an emitter's
 completeness must pass — not the fact that the code compiles.
 
+**The carrier ladder is one ladder.** A visibility query now selects its
+carrier by what the world carries — the field's coarse stratum, the observed
+triangles, the dense point support — and every emitter asks the same question:
+`opaque_occlusion_dir` ends with the point-support march a sky ray already used.
+Measured neutral on the film (lamps rarely meet a coarse support), and inert
+elsewhere because the carrier is gated on the seed publishing one. The ladder
+is a property of the world, not of the emitter that happens to be asking.
+
 **Standing falsifiers.** (a) If a per-panel scalar ambient factor explains the
 within-panel residual, the measure law is wrong; measured `r = +0.40 (n = 9)`,
 so it is refuted. (b) If a page-carried seed improves when a second visibility
