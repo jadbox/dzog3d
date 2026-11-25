@@ -362,6 +362,15 @@ recovers **0.33 → 0.55**, above the receiver gate; production sparse stays
 0.79. The gather normalizer also ignores zero-aperture neighbours, so a
 blocked side is absent rather than black.
 
+**Atlas capacity is the field's, not a cap.** The sparse atlas must hold the
+room's whole field: a 24×18×36 field needs 270 bricks, so the old 256-brick
+budget truncated the table (sorted by z) and dropped **14 bricks — the far
+wall and ceiling — every frame**; their surfaces sampled the coarse grid as
+dark squares that crawled with the camera (measured `bricks_dropped 14`).
+`GI_ATLAS_SLOTS` [8,8,4]→[8,8,8], `MAX_GI_BRICKS`/`GI_BRICK_BUDGET` 256→512,
+and the `active_bricks`/`sparse_active` uniform arrays 256→512. Measured
+`bricks_dropped 14 → 0`. Dropped bricks are still reported, never hidden.
+
 **Chart-cascade moment and per-cell boundary.** The local `FieldChart` cascade
 writes a chart-atlas moment channel with the same chromatic
 direction/magnitude, blended by chart coverage. Its albedo is the per-cell
@@ -592,6 +601,20 @@ landed; V8 props/wear landed. V9 TAA/supersampling is an **accepted
 exclusion**: the exact 2× lattice still supersample measures flat-edge MAE
 1.718 vs FXAA 1.419 and real-edge 1.802 vs 1.802, so it is off and `--taa` is
 the falsifier. V2.6 is met except V9.
+
+**Delivery sampling and encode.** A recorded clip is a measurement of the
+renderer, so the delivery chain may not destroy what the renderer made. Two
+rules. (1) *One footprint law.* Every procedural term fades by the pixel's own
+footprint at two pixels per cycle: `detail_fade(cycles_per_pixel) =
+1 − smoothstep(0.20, 0.40, c)`. Albedo and relief share it, so a brick joint or
+mottle narrower than a pixel is an area average, not a stipple the camera can
+crawl across. (2) *Encode as a constant.* SVT-AV1's default CRF 35 turned brick
+joints into crawling blocks; the player encodes at **CRF 22, preset 6**, and
+`--ssaa 1..4` area-samples the frame (box filter after the render, HUD and
+palette quantiser after the filter). `--record-video` owns its frame directory
+and removes it after the encode (`RHEO_KEEP_FRAMES=1` keeps it for a QA diff).
+Measured on the two-room walk: raw-vs-encode MAE **1.64**, PSNR **39.0**;
+CRF 35 vs 22 on identical frames PSNR **39.51 vs 40.11**.
 
 **Wear as a residual projection (V8).** Soot and a wet floor path are the
 same heat/wetness channels of the one support, applied to the boundary albedo:
@@ -845,6 +868,33 @@ primary tests `Less`, the lazy secondary `Greater`. Bot image diff **0 px**,
 breakout 1/49 p95 6.50; cold **23.85 s** (≤28); warm constructor **211–213 ms**
 (≤250). `gi_update_sparse` compiles in **0.226 s** with six BVH loops; that is
 the target size for the final transport resolve.
+
+#### Measured micro-form law: the pitch is measured, the fallback is authored
+
+The micro-form is one relation with two sources and one precedence. A material
+form is `{kind, depth, scale, anisotropy}`; `scale` is **cycles per metre**, and
+the brick pitch is its reciprocal. So the shader has exactly one pitch function:
+
+```text
+brick_width(form) = clamp(select(authored_pitch, 1 / form.scale, form.scale > 0), 0.08, 2.0)
+```
+
+No branch at a call site, no per-material table. An observed panel whose fit
+declared a scale renders at the measured pitch; a panel with no measurement
+(including every authored pattern-3 panel) keeps the authored pitch. The first
+attempt read `1 / max(form.scale, 0.05)` unconditionally, which silently
+re-sized every **authored** brick wall: the fixture caught it as
+`base image mismatch 545144 px`. With the fallback restored, fixture parity and
+base are **0 px**, and the observed wolf/film seeds keep their measured pitch.
+
+The audit is the shader's own IR, not the driver's JIT: `scripts/timing.sh`
+records `docs/ledgers/timing.tsv` from `examples/shader_cost` (naga module
+lines/functions/expressions/statements + validate ms), the incremental build,
+the fixture p95 and the breakout p95. Threading the pitch through
+`brick_local`/`brick_cell`/`brick_chip`/`room_relief`/`brick_color` costs
+**+42 expressions (+0.27%) and +16 statements (+0.2%)** over `HEAD`, inside the
++2% budget. The driver JIT is reported but never gated: it is a cache property,
+not a code property.
 
 ---
 
@@ -1131,6 +1181,595 @@ generator as a **probabilistic inverse projection**:
   are exhausted: Q2 rooms/loop and UT99 add no bounded portal or closed region
   above the null, so real S2 is accepted data-limited; the synthetic doorway
   and solid-wall controls pass. The
+- **A body is a surface with its own provenance.** A fitted capsule is not a
+  nuisance to be excluded from the shell and forgotten: a point on a post is
+  explained by the post, so the surface face accepts the body, and a point on a
+  body's surface is its own first surface — the body cannot occlude it (the chord
+  to a point on a post is shorter than the ray, so a naive first-hit test calls
+  the post its own occluder). Measured on the pinned Quake seed: surface 0.858 →
+  0.940, visibility 0.827 → 0.879 (268 of 271 "farther" misses lay within 0.06 m
+  of a capsule surface). The same law on film: surface 0.280 → 0.507. The own-body
+  test is the surface (`gap <= 0`), never a depth tolerance — a tolerance-wide
+  version cost film 0.15.
+
+- **A gate is pinned to its seed, and a control is hashed against its evidence.**
+  A number measured on a seed the builder no longer produces is not a measurement
+  of the builder, so the seed is rebuilt and hash-pinned (`scene from-evidence` is
+  deterministic: three builds, one digest). Every null is generated and hashed in
+  the gate harness; a control whose digest equals the evidence is void by
+  construction (the v4 "wrong-pose" file was a byte-identical copy).
+
+- **A gate that no capture can meet is a data requirement, not a failure.** Two
+  gates are closed that way with their numbers rather than left open: V1's film
+  SSIM (lattice period 10 px against 12.2 px of adjacent-frame motion — ratio 1.22,
+  so correspondence is aliased; requirement ≈ half a period per frame) and V7's
+  lamp (film contrast 3.6 against an instrument floor of 4.0; requirement: a
+  capture with the lamps lit). Closing them this way keeps the ledger honest: the
+  engine is not blamed for footage it cannot resolve, and the channel's own pass
+  stands where the condition holds (Quake boxes, 97 % of the bound).
+
+- **Correspondence itself needs motion below the period.** A band can be carried
+  only where the structure's correspondence is unique: if adjacent frames move a
+  periodic structure by more than one period, every carrier — a depth warp, an
+  optical flow, a per-bar matcher — is aliased, and no accuracy in the surface
+  model helps. Measured on the film corpus: lattice period **10 px**, adjacent-frame
+  displacement **12.2 px median** (ratio 1.22), a fit-pair flow carrier registering
+  at **−0.008**, and depth carriers at ≤0.09. A capture carries a periodic
+  structure when the motion per frame is about half a period or less. Below that
+  threshold the box corpus's behaviour returns (0.65–0.74 registration, 97 % of the
+  bound). This is a capture requirement, in the same class as a lamp that is not lit.
+
+- **A band is carryable only up to the structure's spatial period.** Carrying the
+  observed high band through a depth needs the depth within about one pixel of the
+  surface; at 3 m that is ~1 cm. A periodic structure adds a second bound: the
+  lattice that dominates the film corpus has a period of **10 px** (bars and gaps
+  ~5 px), so a depth error of a few pixels does not shift the band, it
+  *phase-scrambles* it. Measured: fit-only MVS, a splat and the room's own panels
+  all put the surface 0.5–1 m (5–20 px) from the truth, and the film carry
+  registers at ≤0.09; the Quake boxes — large uniform surfaces — register at
+  0.65–0.74 and reach 97 % of their bound with the same code. A corpus whose
+  structure is periodic therefore needs a per-bar carrier (alignment or flow), not
+  a finer surface model.
+
+- **Thin structure is a symptom; surface accuracy is the cause.** The film
+  corpus's roof lattice was modelled as a horizontal layer at its measured height
+  (1.95 m, from 7,727 points) with its own coverage mask: it occupies only 8–10 %
+  of the frame and leaves the carry registration unchanged (+0.033/−0.005/+0.069/
+  +0.006). With the room's own *background* surfaces the registration is no better
+  (≤0.09). So no representation of the film seed's surfaces is within the ~2 cm a
+  carried band needs — panels are 1.23 m off in median, the splat over-covers, and
+  the lattice is a tenth of the frame. The requirement is a centimetre
+  reconstruction of the walkway's own surfaces, not a cleverer thin-structure
+  patch. On the box corpus, where the surfaces are exact, the same code reaches
+  0.65–0.74 registration.
+
+- **A trellis is a layer, not a set of patches.** The film corpus's unsupported
+  points (7,422 of 11,954) form four connected clusters whose largest spans the
+  whole walkway (8.0 × 3.2 × 4.9 m), and their heights peak at 1.53–2.06 m with
+  the camera at 1.49 m: the structure is a **roof lattice above the observer**.
+  Patches (boxes) cannot represent it — a per-cluster box is a solid volume. It
+  must be a horizontal *slatted* layer: a per-pixel coverage mask plus a depth.
+  Choosing between the near and far layers by *range* agreement is degenerate
+  (each hypothesis is self-consistent in the reference view; measured corr
+  −0.005…+0.097); the choice has to be photometric.
+
+- **A trellis defeats a single depth per pixel, and the plane fitter cannot see
+  it.** On the film corpus the multi-view carry reaches 0.86 coverage and raises
+  the rendered edge from 0.18 to 0.57 while the composite still loses SSIM: the
+  band is carried to the wrong place. Pushing the depth by a global offset does
+  not rescue it — the registration rises from 0.009 to a plateau of only ~0.07
+  between +50 cm and +140 cm, against 0.65–0.74 on the Quake boxes. And the
+  existing fitter yields **zero planes** on the film evidence when it is not
+  given an inventory, so the thin structure is not recoverable by fitting planes.
+  A corpus of thin structure therefore needs a **thin-structure fit stage** (slat
+  clusters with their own depth) before its band can be carried; until then its
+  SSIM clause is a composition limit, documented with these numbers.
+
+- **One view is not a frame; the carry takes the nearest view that sees each
+  pixel.** A single recorded view cannot cover the frame, because its edges fall
+  outside the pose being rendered. Letting each pixel take the nearest of four
+  recorded views (falling back from the splat's world point to the panel's) raises
+  coverage from 0.88 to 0.96 and the Quake carry to SSIM 0.6966 — 97.1 % of the
+  identity bound — with the carried edge *above* the bound's, so the residual is
+  contrast, not structure. The selector for a panel's micro-form is the fit's own
+  render-free structure tensor (`ReliefClass`), never a render-side score: on a
+  panel where every candidate renders at or below zero agreement, importing that
+  score into the fit would tune the fit to the renderer.
+
+- **The splat refines the panels; it does not replace them.** A surfel buffer
+  covers a quarter of the frame, so the carry's gain is carried by that quarter.
+  Where the samples do not reach, the seed's own surfaces answer, and coverage
+  rises from 0.21 to **0.86–0.95** on the Quake boxes — with registration at
+  0.65–0.74 and SSIM 0.6919 against the shaded render's 0.6517 (96 % of the
+  identity bound 0.7171). Depths are ranges everywhere: comparing an *axial*
+  depth (20 % short at 40° off-axis) against a range buffer rejected 83 % of the
+  frame as inconsistent and was the real coverage blocker.
+
+- **The image-based channel works where the depth is valid, and the depth can be
+  valid.** A normal-culled, footprint-limited oriented splat holds the surface
+  within 2 cm at **0.67** of the observed points on a box corpus (Quake,
+  frame_00001; 0.99 coverage, 10 % nearer), and with that depth the observed high
+  band registers at correlation **0.66** and the composite beats the shaded
+  render on SSIM at every pose (0.6657 vs 0.6517, bound 0.7171). The same code on
+  the film trellis holds only 0.03–0.07 and registers at 0.01–0.48, because the
+  points sit behind the trellis the footage shows. So the channel's precondition
+  is a single-valued surface, and a trellis needs the thin structure modelled
+  before its band can be carried — a composition limit, not a depth-code limit.
+
+- **A point cloud cannot be validated as a depth by its own samples.** The test
+  "does the buffer hold the point's own range at the point's own pixel" is not a
+  depth test: on the film corpus both a normal-culled, footprint-limited splat
+  and an independent photometric sweep put the surface 0.5–1 m *nearer* than the
+  points (the points sit behind the trellis the footage shows), while on the
+  Quake boxes the buffer sits *farther* (the splat misses interior props). What
+  such a test measures is the scene's thin structures and the cloud's sampling,
+  not the buffer's correctness. A depth stage must therefore be validated where
+  the surface is single-valued (a box-like corpus) or against dense MVS with
+  occlusion-aware matching — never against a sparse cloud in a trellis.
+
+- **A splat is not a surface.** Discs sized by the reconstruction's 3-D spacing
+  project large for near surfaces and then pass a 3-D proximity test for pixels
+  whose true surface is metres behind, so a min-z point buffer manufactures
+  nearer surfaces at almost every sample (measured at the points' own pixels:
+  52 % nearer than the point for a plain splat, 100 % for an oriented one, and
+  0–7 % matching within 2 cm). Depths are ranges along the ray, never axial
+  depths (a 3 m point at 47° stores as 2.0 m). A surfel stage must cull by
+  normal, reject edge-on discs, and limit coverage by the *pixel* footprint,
+  otherwise it cannot be a depth at all — and a channel built on it measures
+  the splat, not the seed.
+
+- **A valid frame, not a small baseline, is what registers a carried band.** An
+  oracle two-level plane sweep (<=1 cm depth, reading the scored view) raises the
+  carried edge to 0.558 and registers the observed high band at correlation 0.48
+  on the pose whose frame is fully valid, while poses with half their pixels
+  excluded by the panel occlusion test or surfel holes stay at 0.01-0.03. The
+  pose with the largest baseline (0.217 m, 31 px parallax) registers best; the
+  smallest (0.080 m) does not. So the practical order of work for the image-based
+  channel is: valid per-pixel depth over the whole frame first, then accuracy.
+  Depth stages are labelled oracle until they read only the fit views.
+
+- **Carrying a band through a parallax needs depth finer than the parallax is
+  small.** The footage's high band is nearly view-independent: at the track's own
+  correspondences (596 shared points between two adjacent views) the high-pass
+  correlates **0.949**, while at the same pixels without correspondence it is
+  **0.004**. The warp itself is exact — predicted displacement 12.4 px against
+  the track's 12.2 px, residual 0.28 px, projection 0.3 px, rays 0.6° — and the
+  carry still fails to register, because the depth *between* samples is uncertain
+  by 5.9 cm = **8.5 px** at 3 m while the parallax it must undo is only 12.2 px
+  (SNR ~1.4). Coverage can go 0.43 → 1.00 and the carried edge 0.167 → 0.46 with
+  no change in registration. So this channel requires **depth resolution ≤ ~1 cm
+  at 3 m**, about six times denser than the track, or an explicit 2D
+  correspondence. The earlier "panel depth 1.23 m" reading was one instance of
+  this law, not its cause.
+
+- **Carrying a band costs depth, in millimetres.** The misregistration of a
+  reprojected band is `(depth error / depth) · focal`: at 960×540 and 3 m, a 3-px
+  band needs the surface within **2.1 cm** (1 px: 7 mm). Measured against that
+  budget, the seed's panels are 1.23 m off (177 px) and the reconstruction's own
+  sampling spacing is 5.9 cm (9 px at 3 m, 34 px at 0.75 m); a dense splat of the
+  track raises coverage to 0.81 and the carried edge to 0.482 but leaves the
+  registration at correlation 0.01–0.05. So the image-based channel is bound by
+  **depth accuracy**, not by coverage, and V1's SSIM clause is a
+  geometry-resolution clause until centimetre depth exists.
+
+- **A room-scale seed cannot carry a capture-scale high band.** The seed's
+  surfaces sit a median **1.23 m behind** the observed points on the film walk
+  (p90 2.13 m) — the seed is a room-scale approximation of a detailed pergola, and
+  the render's depth prepass draws those same surfaces. Warping the observed high
+  band through that depth misses by ~170 px at 3 m, so the carried band registers
+  at correlation 0.01–0.08 however the composite is tuned. Per-panel pages, the
+  pose-matched carry and the render's own depth are all measured out; the
+  remaining lever is a **dense per-pixel reconstruction depth** (surfels at
+  capture resolution), and until it exists the V1 SSIM clause is a
+  geometry-resolution gate rather than a shading gate. The sparse points are not
+  that depth: 17 % coverage on a holdout frame.
+
+- **The observed high band transfers only as finely as the depth is known.** A
+  screen-space carry of the observed high-pass — unproject the pixel, project it
+  into the nearest recorded view, replace the render's high band — doubles the
+  rendered edge score at every novel pose (0.167 → 0.351 over eight holdout
+  poses) and adds nothing to SSIM, because the seed's panel boxes place the
+  surface 7-26 px off at 3 m while a 3-px-band high-pass needs about one pixel.
+  The band's *energy* transfers; its *registration* does not. The carrier is
+  therefore the depth prepass (per-pixel surfels), not the panel list — and at a
+  recorded pose the same pass degenerates to the tautological bound (SSIM 0.588),
+  which is observation memorised, not reconstruction: the gate for this channel
+  must be a novel view.
+
+- **A per-panel page cannot carry what the seed has no geometry for.** The seed
+  already accepts an observed page per panel (`Panel.sample` → material texture →
+  atlas tile), and it works: a synthetic stripe page raises the rendered edge IoU
+  from 0.136 to 0.205. Baked from the track, the *observed* page is a measured
+  negative (MAE 68.6 → 79.1, edge 0.127 → 0.081, render high-pass unchanged at
+  12.6) — the footage's high frequency lives on structure the seed has not
+  modelled (the pergola lattice and post edges against the sky), not on the
+  panel's own albedo. The transplant bound (SSIM 0.637) is consequently a
+  **view-level** bound: it is reachable only by screen-space/surfel reprojection
+  of the observed view, which is the renderer's stated mode. A per-panel page
+  stays the right carrier for *panel-local* reflectance form; it is the wrong one
+  for missing geometry.
+
+- **The render's missing channel has a measured bound before it is built.** The
+  render keeps its low-pass and carries the source's high-pass — the upper bound
+  of a source-texture reprojection. On the film gate it scores SSIM 0.637 and
+  high-pass structure 0.844 against the styled seed's 0.246 / 0.317 and the
+  authored control's 0.265 / 0.342, at every pose. So V1's SSIM clause is a
+  capability gap with a stated headroom (+0.39 SSIM), not a metric artefact, and
+  form permutation (2-8 of 20) already showed no form assignment can close it.
+
+- **A patch's rim does not decide a ray.** A support patch's boundary is
+  resolved only to its support quantum, so a ray that enters a patch inside its
+  rim cannot be said to be occluded by it: the surface may end there. Measured on
+  the Quake holdout: of 317 visibility misses, all 262 occlusions land within
+  0.25 m of the occluder's rim (median 0.09 m). The verdict therefore asks two
+  geometric questions — is a published surface (patch, body, or the point's own
+  surface) at the point's own depth along its ray, and does any surface
+  *interior* stand in front of it — and the seed carries each patch's margin.
+  V4 P1 0.917 → 0.985 with the shuffled-xy cloud at 0.001 and the identity pose
+  at 0.000; the film corpus is neutral (0.373 → 0.374). The form claim is
+  separate and survives: the fitted form beats its own *permutation* on edge at
+  every pose (20/19/20), while SSIM cannot be won by any form assignment at all.
+
+- **An unidentifiable form must be reported unresolved, not fitted.** For the
+  two panels that stay negative when flat, every candidate repair was tested and
+  none closes the gap: a global mirror halves one panel's deficit (−0.188 →
+  −0.080) and worsens the other's (−0.193 → −0.228); the renderer's anisotropy
+  moves the statistic by 0.002 across 0.2–1.0; and one panel is *over*-structured
+  (render/source edge energy 1.17) while negatively oriented. With 784 and 1,524
+  pixels in the footage, the honest report is **unresolved**: a gate that keeps a
+  panel fitted because a search returned some kind is measuring the search, not
+  the footage.
+
+- **One convention, one library.** Every gate needs the same frame, ray basis,
+  projection, range-depth and exposure; each had grown its own copy, and the copies
+  drifted. Two drifts were found by consolidating them: a *mirrored* ray basis in
+  one gate (its masks flipped while it sampled evidence frames — which depressed
+  that gate's per-panel numbers for several turns) and an *axial* depth compared
+  against a range (a 3 m point at 47° has axial depth 2.0 m). A single
+  `rheo_measure` module with a self-test that pins the identities (rays→basis,
+  projection→rays, depth→range) prevents the class: the convention is stated once,
+  checked once, and every gate inherits it.
+
+- **A structure statistic is admissible per panel, not frame-wide.** The same
+  doubled-angle orientation agreement that certifies a panel's form (styled +0.0537
+  [+0.0186, +0.0876] against its shuffle, +0.0341 against the authored form) is
+  *inadmissible* frame-wide: there the authored flat seed scores higher (+0.110 vs
+  +0.057–0.092, styled wins 3/20), because the background and the large smooth
+  gradients dominate the statistic. So a structure clause must name its support —
+  panel pixels — or it measures the scene's smooth shading, not the seed's form.
+
+- **A photometric gate is dominated by whatever occupies the frame.** On the film
+  corpus the background is 96 % of the pixels and renders 0.81–0.96 of the source's
+  brightness while the panels — all the fit measures — render 1.09–1.14. The
+  residual SSIM gap is therefore a **regional** exposure split (sky too bright,
+  panels too dark) that no global exposure can fix, and per-panel albedo passes
+  stop paying because they touch the 4 % of the frame the gate barely weighs. The
+  lever is a sky radiance anchor in the seed, calibrated against the observed sky;
+  and a gate's median should be read beside its mean (the seed now wins the mean
+  and a majority of poses).
+
+- **Per-panel exposure and a global exposure are degenerate.** Calibrating each
+  panel's albedo/page by its measured source/render ratio improves SSIM three times
+  in a row (0.2295 → 0.2297 → 0.2310 → 0.2317) and MAE to 66.25, yet the ratios
+  never converge below ~1.1: a per-panel gain and a global exposure trade off, so
+  the loop chases its own re-normalisation. Closing the last 0.0024 of SSIM needs a
+  brightness term that is fixed in the *seed* (a per-panel radiance anchor the gate
+  does not rescale), not another pass of this loop.
+
+- **An edge IoU measures low-frequency shading as much as texture.** On the film
+  corpus the styled seed scores *higher* edge with its procedural relief removed
+  (0.144 vs 0.127, both at 20/20 wins) while losing only 0.2 MAE, and it scores
+  lower still with observed albedo pages that raise MAE and SSIM (0.099, SSIM
+  0.2295). A page × pattern composite is a no-op there because the panels' forms
+  are relief-only. The lesson is an instrument one: an edge gate rewards smooth
+  shading gradients across large surfaces, so a seed that carries observed albedo
+  cannot win it by construction — the gate and the pages measure different things.
+
+- **A multi-view page is smooth by construction; an edge metric rewards
+  sharpness.** Quadrupling a page's texel count (128 → 512) leaves the rendered
+  edge statistic unchanged (0.100 → 0.099) while SSIM improves (0.2245 → 0.2295),
+  because a page averaged over twenty views is smooth and a procedural pattern is
+  sharp but wrong. The edge loss of a page-carried seed is therefore not a
+  resolution defect and cannot be tuned away: restoring it needs a composite (the
+  page's observed low frequency times the pattern's sharp modulation), or an edge
+  gate that credits smooth observed structure.
+
+- **A sampled page is an appearance, not a lightmap.** A panel's observed page is
+  the same kind of record as a synthetic material's own albedo — the observed
+  appearance — so the dynamic light applies to it once, later, exactly as it does
+  to a procedural material. Multiplying the atlas sample by the observed lightmap
+  (a branch the unsampled panels never take) rendered sampled panels at 0.49–0.60×
+  their unsampled brightness, which cost V1 +9.7 MAE; removing that one multiply
+  restores the seed **and** improves it: MAE 67.17 at 20/20 wins (better than the
+  no-page 68.61), SSIM 0.2245, while V2's orientation statistic stays certified
+  (+0.0481 [+0.0124, +0.0812]). One seed now satisfies both certification paths;
+  the residual is V1's edge, the price of observed albedo over procedural edges.
+
+- **Where the footage's structure is albedo, a normal perturbation cannot carry
+  it.** Sweeping a panel's micro-form depth from 0.167 to 0.501 moved its
+  orientation agreement from −0.071 to −0.051 and left the rendered/source edge
+  ratio at **0.19** — the relief does not add the missing energy at all, so that
+  panel's structure is albedo texture. An observed page (labelled `observed-page`)
+  is the right carrier there, and it is chosen **per panel**: on the three panels
+  where the render is under-structured a page lifts the pooled orientation
+  agreement to **+0.0500 [+0.0143, +0.0837]** against the shuffle and +0.0298
+  [+0.0087, +0.0525] against the authored form — the first V2 statistic to exclude
+  zero against both controls — while on two other panels the same page *hurts*.
+  A per-panel gate with a measured resolution floor is therefore not a
+  convenience: it is the only form in which these statements are true.
+
+- **A class→kind mapping must agree with the class it measured.** The fit reads a
+  panel's relief class from its own structure tensor; a mapping that turns a
+  *seam* field into a corrugated one above some coherence contradicts the
+  measurement it just made. Removing that switch (a seam field is a panel field,
+  drawn as brick) left the kinds consistent with their classes and improved the
+  two problematic panels' absolute agreement by 0.06 (−0.107 → −0.042 and
+  −0.168 → −0.106) without regressing any pooled interval. The panels still do not
+  cross their shuffle controls and remain *resolution*-limited at 784 and 1,524
+  pixels — the kind is not the lever there.
+
+- **Instrument first: expose the fit's own measurement.** The fit chooses each
+  panel's micro-form from a render-free structure tensor over the view pixels that
+  the panel covers. When a downstream instrument disagrees, the question is not
+  "which is right" but "are they measuring the same thing": exposing the fit's own
+  `oriented_stats` per panel per view showed that the classifier, the seed and the
+  gate are each self-consistent, and that the loose joint is *which view's
+  classification wins* when a panel is seen in twenty of them (one view says
+  brick, twenty say corrugated). Threshold changes were measured equal-or-worse
+  and reverted, which is what an instrument-first answer looks like.
+
+- **A negative panel with no form is a shading defect, not a form defect.**
+  Selecting each panel's micro-form kind by signed-gradient agreement makes the
+  pooled orientation statistic admissible against its shuffle (CI
+  [+0.0041, +0.0589]) and fixes the panels whose negativity was the form. Panels
+  that stay anti-correlated when set *flat* (measured: −0.19 and −0.23 against the
+  shuffle) are not form defects at all — their shading or placement is wrong, and
+  the kind search is the wrong instrument for them. The kind must be chosen in the
+  fit over every view (a six-pose sample regressed one panel).
+
+- **A pooled panel statistic is a mixture, not a verdict.** With 155 panel-pose
+  samples the pooled orientation mean straddles zero, yet per panel it separates:
+  +0.047 [+0.023, +0.069] and +0.144 [+0.102, +0.183] on two planes, −0.055
+  [−0.136, +0.025] on the dominant plane, and −0.324 [−0.414, −0.246] on another —
+  that form points the wrong way. The pooled edge statistic is admissible only by
+  a hair (CI [+0.0001, +0.0166]). Form gates are therefore reported per panel with
+  an interval, and a panel whose interval excludes zero *downwards* is a defect
+  with a location, not noise to average away.
+
+- **The sky's radiance is an observation, like a panel's albedo.** A regional
+  exposure split — sky too bright, panels too dark, or the reverse — cannot be fixed
+  by any global exposure; it is fixed in the seed by an observed anchor. Measured on
+  the film corpus, the sky rendered **35 % too bright** (anchor 0.742, taken as the
+  median ratio of observed to modelled sky over the fit poses where sky = rays that
+  miss every panel), and correcting it in the seed moved V1's MAE from 67.38 to
+  **63.70** at 20/20 wins and the mean SSIM difference to −0.0002. A smooth sky
+  scores high in SSIM either way, so the residual median gap lives elsewhere.
+
+- **A seed is a function of its inputs, and the instrument writes the record.**
+  `profiles/<name>.json` pins the inputs and the decisions; one command builds the
+  seed (scene → fit → pages → per-panel exposure → validation → assertions → pack)
+  and two runs are byte-identical. The build's provenance carries the digests of
+  evidence, primitives and frames, the code revision and every per-panel decision;
+  a gate writes its own numbers into the registry stamped with the seed's digest,
+  so a record cannot drift from the artifact it measured (a pruned artifact is
+  reported stale, never silently trusted).
+
+- **One appearance function, one rule.** A surface's appearance is one of three
+  records — an observed page, a synthetic form, the bare colour — and the rule is
+  the same for all: *albedo is reflectance; light applies once, later*. Extracting
+  `appearance_albedo()` made the refactor behaviour-preserving (identical gate
+  numbers and mission outcomes) and leaves no branch where a light may be applied
+  twice.
+
+- **A gate is a record with a domain, and its state is derived.** A statistic read
+  as a failure outside its own domain is a category error, and the session paid for
+  that repeatedly: an edge IoU where the seed carries albedo, a pooled correlation
+  with 155 samples where 1000 are needed, a 785-px panel where every candidate form
+  scores ≤ 0, a capture whose inter-frame motion exceeds the structure's period.
+  The registry therefore stores each gate's statistic, controls, domain and measured
+  numbers, and **derives** `pass` / `fail` / `inadmissible` / `data-requirement` from
+  them: 22 gates resolve to 14 pass, 2 fail, 4 inadmissible and 2 data-requirements,
+  each with its reason attached.
+
+- **Assert that a field is drawn, not just packed.** Two silent no-ops in one day
+  were packed fields that never reached the renderer. The standing check stripes
+  every observed page coarsely, repacks, renders and requires the frame to change
+  by at least 2 % — a live appearance channel cannot be a no-op. The probe's own
+  pitfalls are instructive: a page is resampled to a fixed atlas tile, so a fine
+  probe stripe averages away, and a single-panel stripe is ambiguous at one pose
+  (through an aperture or behind a nearer surface); striping all pages changes 44 %
+  of the frame and is decisive.
+
+- **A statistic needs power before it needs tuning.** V2's panel statistics were
+  compared by median and read as separated; under a paired bootstrap on 78
+  panel-pose samples, the edge statistic's shuffle interval straddles zero
+  (CI [−0.0043, +0.0198], wins 43/78) and the orientation statistic straddles zero
+  against both controls (authored [−0.0363, +0.0421]; shuffled [−0.0385,
+  +0.0765]). With paired-difference sds of 0.052 and 0.177, resolving the observed
+  effects needs ≈160 and ≈330 samples — the corpus has 78. So the honest state is
+  *under-powered*, not *certified*, and the largest panel (a real plane at 0.85 m
+  whose inferred form is uncorrelated at these poses) is what drags the pooled
+  mean toward zero. Instruments are reported per panel with an interval, never as
+  a pooled mean.
+
+- **A control must be shown to differ from the evidence before it certifies
+  anything.** The v4 "wrong-pose" evidence file turned out byte-identical to the
+  true evidence (same digest), so every wrong-pose claim resting on it was
+  vacuous. A null that matches is dead — and so is a null that is a copy.
+
+- **A shared-geometry control is not a form control.** When the styled and
+  authored seeds share the same geometry, the authored (flat) panels carry only
+  the geometry's edges in their high-pass, and those edges align with the source
+  *by construction*; every procedural micro-form that the footage does not show at
+  those pixels lowers the correlation. The derived lesson is measurable: the
+  styled render is *flatter* than the footage (observed/rendered high-pass RMS
+  1.0–2.4 on 6/7 panels), so an amplitude calibration cannot win the term, and the
+  term's authored advantage is not evidence that the form is too strong. The
+  per-panel orientation histogram is the form measure that separates them
+  (styled 0.86 vs authored 0.76).
+
+- **SSIM is not a low-frequency excuse: the form join adds structure the footage
+  does not have.** Decomposing the V1 statistic on the same rendered pairs (styled
+  vs the same geometry with authored form) shows the authored grey winning the
+  *high-pass contrast-structure* term at **0/20** poses, not only the standard
+  SSIM (5/20) or MS-SSIM (7/20). The styled seed's procedural micro-forms add
+  high-frequency structure at pixels where the footage has none, so the loss is a
+  **form** mismatch, not a DC-level one. The frame-level edge correlation behaves
+  the same way — it *falls* (0.0126 → 0.0030) when the seed covers more of the
+  frame, so it is a diagnostic, not a coverage instrument. The form measure is the
+  per-panel instrument, whose small panels carry a real positive margin and whose
+  large panels name the composition.
+
+- **A wall bounds the room only at the data edge.** A fitted vertical plane with
+  reconstructed points behind it is a *partition*: clamping the room to it cuts
+  the observed geometry out of the seed (measured: a wall at z 1.41 hid points to
+  z 4.61 and the seed explained 2.4 % of the observed edge energy). Requiring a
+  boundary wall to sit within the seed's own pad of the data edge lifts the
+  coverage from 0.396 to 0.588 of the frame, and the V1 per-pose gate becomes
+  **MAE 20/20 and edge 20/20** against the authored control (absolute MAE 71.7
+  → 68.6). SSIM still favours the authored flat grey: that is the metric's
+  low-frequency bias, not a geometry miss.
+
+- **The seed is the observed walk, not a percentile fragment.** A room clipped
+  to a half-distance neighbourhood around the seed camera cuts away the very
+  structures the footage shows — the walkway's ground, its posts, its soffit and
+  its far wall — and leaves a close wall filling every fit pose. The room spans
+  the observed extent (the trimmed bounds of the reconstruction unioned with the
+  whole observer path), with the wall planes refining the faces and the panels
+  still bounded by support. Measured: the absolute V1 MAE fell 78.0 → 71.7 and
+  all three medians (MAE, edge, SSIM) favour the styled seed over the same
+  geometry with authored form — the SSIM median flips for the first time.
+
+- **Support is assigned by the surface that explains it, cylinders included.**
+  A plane may not claim a point inside a fitted cylinder's radius: a dense post
+  otherwise carries a plane through its tangent and the seed draws a slab where
+  the footage has a post (measured: the cylinder exclusion removed 9 support
+  rectangles and a spurious panel, 72 -> 63 and 11 -> 10). The assignment is the
+  same minimum-residual law the plane set already uses, extended to every fitted
+  primitive; the remaining dominant plane is a genuine one, so the residual there
+  is the fragment's composition against the footage's depth, not a mis-claim.
+
+- **De-lighting is closed against the renderer, not the lamps alone.** A
+  surface's rendered radiance is `albedo × (direct + fill + sun + GI/sky)`, and a
+  fit that divides by the direct lamps only cannot hold the observation: measured
+  1.9–3.0× too bright, varying per panel. One closed-loop iteration — render at
+  the fit views, measure the observed/rendered linear radiance inside each
+  panel's mask, divide the albedo by the median ratio — cuts the photometric
+  error (MAE 78.60 → 74.56, edge 0.099 → 0.138) and raises the per-panel form
+  agreement (+0.094 → +0.105) with the shuffled control still collapsed. The
+  correction is labelled on each panel; a fit-only scale was measured mixed and
+  is not the law. Iterated to a fixed point it exposes the field's own limit: the
+  tone converges where the render is albedo-driven (the floor: ratio 4.3 -> 1.3),
+  but a panel whose rendered radiance is dominated by ambient/GI cannot be
+  darkened by any albedo (ratio stuck at 0.4 with albedo at the physical floor).
+  That is not a tone error but a *composition* error — the renderer is lighting a
+  surface the footage does not show there — and no reflectance law can repair it.
+
+- **A lamp is its pool.** A light's only face on a surface is the compact
+  excess it leaves on that surface's radiance. The seed projects the footage's
+  rays onto the support's own floor plane, removes the floor's smooth shading
+  with a fitted plane, and reads the peak excess (contrast against the map's
+  residual spread), the half-max spill radius and the pool's centre; nothing is
+  read beyond the observed floor, because a ray landing elsewhere is another
+  surface. A pool is admitted only when it stands clear of the dappled field
+  (contrast 4), and a refused pool prints its own numbers. Magnitude is not
+  identified (albedo and exposure are unknown), so the seed carries the pool's
+  *share* of its own illumination, not a wattage. Measured: a synthetic pool
+  recovers its centre and radius (contrast 8.4) and its light changes 5.44% of
+  the rendered pixels with an unlit control of exactly 0.00%; the film's bulbs
+  are off in daylight and its strongest floor excess (contrast 3.6) is refused.
+
+- **A pose is free space.** A fitted surface closer than the observer's body
+  radius to a camera that observed a point cannot occlude that point: the pose
+  stands in free space by construction, so a patch through it is a fit or
+  registration margin, not a wall. Held-out coherence therefore tests two
+  faces, and only one is admissible: the *visibility* face (the first surface
+  along the held-out ray is at the point's depth) certifies against a broken
+  pose (0.791 vs an identity-pose control of exactly 0.000), while the *surface*
+  face (a published patch passes through the point) is pose-blind — it reads
+  0.989 under the same broken control, so it is a dead metric and is not used
+  to certify. Measured cause of the old misses: 1,748 of 4,107 rays crossed a
+  fitted wall within 0.1 m of the eye. The analysis shell is a set of support
+  rectangles, not one box per fitted plane: a plane's support is clustered on
+  its own grid and decomposed into maximal occupied rectangles, so an opening
+  stays a gap and a ray through it finds no surface (measured: 0.791 -> 0.917
+  when the shell stopped spanning the openings, with the identity-pose control
+  still 0.000 and the mission unchanged). The rendered panels are the coarser
+  per-plane surfaces; the shell is the finer analysis bound, and the seed
+  records both.
+
+- **A body is its observation unfolded, placed by the same observer.** An
+  observed actor enters the seed as a track and a silhouette mask; the body is
+  inferred from the mask (no authored family is named), and its placement is the
+  track's pixel mapped through the seed camera's own frustum onto the gaze face
+  the observer looks at. Identity is the silhouette IoU against the carried
+  mask (16 real discovered bodies: median 0.798, range 0.476–1.000), measured on
+  the observation, not on seed screen space: a screen-space placement score
+  would need the source camera's intrinsics, which an S2D seed does not carry.
+
+- **The room box is the observer's domain, not a shell.** A face of the
+  reconstructed box is a *surface* only where the observation put one; a face
+  with no slab on it is an opening to the sky, and the renderer's aperture
+  relation (`Portal`, `room_aperture`) is how light crosses it. Emitting only
+  panels is not enough: the renderer draws the box, so a seed that omitted
+  panels still rendered a sealed room and a moved sun changed 0.00% of its
+  pixels. Measured on the film-run seed: three unsupported vertical faces
+  become apertures, the render opens to the sky, and moving the inferred sun
+  changes 1.75% of pixels at the median pose (max 5.43%) while a closed seed
+  stays at exactly 0.00%. Composition and light are two faces of the same
+  boundary: an unopened boundary cannot be relit.
+
+- **A plane's quotient is a homography, and it must predict held-out tiles.**
+  S2D ingest no longer divides the field by one shared shift. Each tile carries
+  four quadrant correspondences; the plane's `current → previous` map is a
+  homography fitted from them by weighted DLT, admitted only where the data
+  constrains it (the perspective terms take a ridge relative to the translation
+  block, so a fronto-parallel plane stays a translation instead of drifting in
+  the unobservable null space). Tiles are scored on a checkerboard holdout: each
+  tile by the plane fitted on the *other* fold, geometrically (does the plane
+  predict this tile's measured motion) and photometrically (does its warp
+  explain the pixels). A model scored on the points it was fitted to certifies
+  itself; on shuffled frames the held-out fold is unrelated and the plane
+  fails. The observer's own transform is measured once at frame scale by an
+  exhaustive sampled search — a coarse stride can win the wrong cost basin on
+  textured planes — and every tile refines around it. The texture scale is the
+  field's **median** energy, not its brightest tile: a HUD's text otherwise sets
+  the scale and the world reads as untextured. Measured: the world panel doubles
+  (2 → 4 tiles), held-out residual 1.3–1.7 px against 2.1–2.4 for the shuffled
+  control, whose stability collapses from 0.22–0.36 to 0.01–0.06.
+
+- **One C-space for the field and the collision.** A geodesic field is only a
+  route if its free space is the body's free space. The occupancy potential and
+  `resolve_panels` must test the *same* swept box, with the same head quantum:
+  a field that samples a disc, or ignores the vertical finish quantum, routes
+  through jambs and under soffits the body cannot pass. Measured consequence on
+  the dense Quake seed: three mismatches (a height-for-z index in the sight
+  test, a five-point cross in `clear_at`, and a head test without the 0.12 m
+  surface quantum) left only 154 of 957 nodes reachable and stalled the bot at
+  the aperture; unifying them recovers 1029/1050 nodes and the mission
+  completes (13.72 m, 3 interactions). The follower is the potential's first
+  descent step, not a far lookahead: a lookahead can orbit a convex corner and
+  its blocked fallback aims through the wall.
+
+- **Light is a relation; direction is identified, magnitude is not.** The
+  seed's sun is inferred from the capture's own sky, not placed by the author.
+  Sky pixels are the rays the reconstruction left empty above the gravity
+  horizon (an empty ray brighter than the frame's median empty ray is the open
+  hemisphere, so the split self-tunes to exposure and weather); the radiance is
+  modelled `L(d) = A + B·max(0, d·l)^k`, with `l, k` chosen by fit-camera
+  variance and certified on holdout cameras against the dome control
+  (`B = 0`, axis `up`). On film-run (40 frames, 20/20 fit/holdout) the lobe
+  explains **0.31** of the holdout sky variance (16.6 -> 13.8 luma) at
+  az 54.5°/el 43.5° in the gravity frame, directional share 0.19; shuffling the
+  camera quaternions among the frames keeps every pixel and drops the gain to
+  **0.03**, and a uniform synthetic sky makes the estimator refuse rather than
+  invent a sun. Direction is scale-free and survives auto-exposure; absolute
+  intensity does not, so the seed carries a presentation intensity plus the
+  measured directional share, labelled `inferred-sky`. The relight lens moves
+  that sun; on the roofed film fragment direct sun reaches no visible surface
+  (0.00% pixels move), which is a **composition** limit of the recovered
+  fragment, not a light-law limit.
+
   player shell loads a validated procedural bundle, derives a schematic room
   from its relations when no scene section exists, and records
   `RoomRenderer` frames directly to PNG/MP4; Bevy is not in the render path.
@@ -1190,7 +1829,19 @@ generator as a **probabilistic inverse projection**:
   tracker run admits a real mover: best track motion [-34, 2] px, mean
   residual 6.76 px, **5.0×** > 3×, confidence 0.845, class
   `translation`/`animating_asset`. Film-run still has no mover. Agency remains
-  `Unknown`; the class is an animating asset, not an agent. Containment and connectivity are free-space components: a
+  `Unknown`; the class is an animating asset, not an agent.
+
+  **Track space: the observation is field-space; the placement is a
+  projection.** A discovered body's track is recorded in the field's own
+  coordinates — the discovery's frame space, where the body was actually
+  measured. World placement is an *inferred* projection that exists only when a
+  reconstruction supplies the field→world transform; the seed carries the
+  observed field-space track, the observed silhouette mask, and the motion
+  class, never a world position the footage did not measure. The mock's
+  ground-truth world pose (`wolf3d_synth --guard-patrol`) is the test oracle
+  that certifies the projection, not an observed claim. This is the same law as
+  S2D: a mover is a mode on the one support, so its track is a field relation
+  first; a coordinate frame is a later explicate face. Containment and connectivity are free-space components: a
   component touching the measurement boundary is open and stays `Unknown`,
   never a room.
 - **Doom second family.** A 10 s room→door→enemy slice (44–54 s, HUD
@@ -1369,8 +2020,13 @@ generator as a **probabilistic inverse projection**:
   relation, not colour: screen-locked HUD/borders and bobbing viewmodels are
   masked from zero-drift behaviour under camera flow; explosions and flashes
   are rejected as `TransientEffect` by area divergence, HSV Value, and high
-  chroma; persistent camera-residual movers become `Creature` tracks; compact
-  world-anchored patterns become `Item` tracks. `dzog-play::unfold` folds each
+  chroma; a `Creature` is a persistent region whose own displacement explains
+  its patch materially better than the ring-matched local background — motion
+  relative to its surround, not to a global camera model. On a Wolf3D window
+  that removed the wall false positives but also suppressed the guard, because
+  his box is merged with the wall behind him; the rule is held opt-in until the
+  component is segmented (a wall region and a body in one box must not share a
+  score). Compact world-anchored patterns become `Item` tracks. `dzog-play::unfold` folds each
   entity's aligned foreground mask and RGB field into a procedural `BodyPlan`
   using an exact metric 2-D Euclidean distance transform, 4-harmonic Fourier
   spine smoothing, residual articulation branches, $C\ell_{2,0}$
@@ -1383,6 +2039,18 @@ generator as a **probabilistic inverse projection**:
   sections) through the same parent-linked skeleton with zero game branches.
   `orb_plan` (`out/354`) remains on the same projector for non-humanoid
   creatures.
+
+  Two rules keep that fit honest across reports. **Identity is appearance, not
+  the sample set:** a body's canonical digest hashes aspect and masked mean
+  colour; the consensus mask area is reported but not hashed, because it is a
+  sample-count artifact (measured on one body: 0.568 -> 0.003 across a split
+  changed the old digest). **Shape agreement is spatial, not edge density:**
+  edge agreement rewarded a spatially permuted mask (0.655 vs 0.247) because a
+  random field has an edge at every cell; the term is now the correlation of
+  distance-to-foreground fields, so a permuted mask has no interior distance to
+  correlate (0.000 vs 0.111 on the same holdout). The P4 held-out table passes
+  with both controls losing, thin on wolf (0.576 vs 0.548) because its holdout
+  has two samples.
 
   Rigid hard-union capsules produced flat-shaded balloon-animal silhouettes
   because `implicit_capsule_hit` intersected at the centerline plane and
@@ -1457,6 +2125,174 @@ calibration, the relation inference is not working: simplify, do not add another
 hand constant. If the posterior over families is flat on synthetic ground truth,
 the likelihood or priors are wrong.
 
+#### 6b.1 The generative pair at every scale (`HolonTree`, 2026-11-23)
+
+Split and bind are no longer only a scene grammar; they are the unfolder. An
+entity is one recursive `HolonTree` in parent-relative $C\ell_{3,0,1}$ motors —
+scale 0 core mass from the inscribed EDT peak, scale 1 principal-axis residual
+branches, scale 2 `Offset` shells and `Carve` sockets, scale 3 harmonic
+micro-form — evaluated by one continuous `sd_holon_atom` that interpolates
+between a rounded box and a tapered ellipsoid. One primitive spans a plate, a
+limb, a torso and an orb, so no species name reaches the renderer.
+
+Three laws are confirmed by measurement, and each was bought by a regression:
+
+- **Structure before detail, bounded by precision.** The root is fitted before
+  branches exist, and a trial whose own projection leaves the observed
+  silhouette (`precision < 0.96`) is rejected. Fitting the root afterwards
+  inflated it until it covered the limbs; a larger core is not a better core.
+- **Fold the residual under symmetry.** The residual folds onto one half and
+  `mirror_x` supplies the conjugate side. Breaking on the first left-side
+  component meant the arms were never fitted.
+- **Split an elongated branch along its own axis.** A 2-D covariance axis plus
+  the component's inscribed EDT radius gives direction and girth; one stretched
+  ellipsoid smears a bent limb.
+
+Synthetic humanoid: silhouette IoU **0.657 → 0.827**, missed pixels **175 → 11**.
+Against the best of the four older strategies at `--grid 96` the tree wins Doom
+0.724/0.709, Quake 1 0.669/0.663, Pac-Man creature 0.741/0.706 and item
+0.761/0.738, and is within 0.025 on the Wolf3D guard crop at equal edge quality.
+
+#### 6b.2 Style transfer is a provenance join, not an average (2026-11-23)
+
+`rheo theme fit` projects every `scene.panels[i]` through a camera into an
+observed frame and binds the fitted `MaterialForm` and colour pair back to that
+panel, so the style fit changes pixels. Colour accumulates **per provenance
+rank** and a panel reads the highest-confidence rank with evidence. Averaging
+ranks was measured and rejected (`0.0400 → 0.0754`): a stand-in view dragged a
+measured panel. An `Observed` view outranks a `Hypothesized` one; a hypothesized
+view may only fill panels no observed view reached, and those panels are
+labelled `inferred`. `rheo theme score` is the falsifier — pixel-weighted mean
+`|ΔRGB|` against the observed frame — and a bundle styled from the wrong footage
+scores 0.1547, worse than the authored 0.1271.
+
+```text
+Wolf3D  authored 0.1271 -> observed 0.0400 ; multi-view unknown 12 -> 8
+Doom    authored 0.1418 -> observed 0.0393 ; multi-view unknown 62 -> 41
+```
+
+The observed score is unchanged under multi-view fill: added panels are
+`Inferred` and cannot upgrade a measurement.
+
+**Completion is relational, not invented.** A panel no observer reached is
+filled from the panels that share its surface relation — same thin axis, same
+side of the room — taking the best-supported member of that class and recording
+`style_relation`. The result is a provenance partition, not a coverage number:
+Wolf3D reaches 29/29 panels as `{17 observed, 12 inferred-relation}` and Doom
+115/118 as `{56 observed, 59 inferred-relation}`. The three residual Doom panels
+are a class with no observed exemplar and remain authored. A relation can
+complete a surface it has seen; it cannot invent one it has not.
+
+#### 6b.3 Capture is the limit, and it is measured (2026-11-23)
+
+Whether a second *observed* viewpoint can be recovered is a property of
+**surface detail and parallax**, not of medium. `rheo evaluate sfm-health`
+reports registration, camera extent, cloud extent and a degenerate-gauge verdict:
+
+```text
+source                              registered   points   camera span   cloud span   verdict
+film-run 2..12 s (phone)            40/40 100%    12,082        9.39        44.77    usable baseline
+Overwatch 58..70 s (photoreal game) 35/36  97%     3,242       13.72        51.64    usable baseline
+Quake 1 8..22 s  (2.5D game)        25/42  60%       721       31.73       387.34    usable baseline
+Doom 44..56 s                       18/48  38%       207      1.1e7 (!)      1.75    DEGENERATE, gauge blown
+Doom 10..30 s                        7/80   9%       425        9.92         0.00    DEGENERATE, no cloud extent
+Wolf3D 20..38 s / 85..100 s           0/72 / 0/60     -           -            -    no initial image pair
+```
+
+Photographic and photoreal-game footage clear the same bar, so the earlier
+framing of this as a "game footage" limit was wrong and is corrected here. What
+separates the rows is unique high-gradient detail plus real translation:
+sprite-era low-resolution flat-shaded walls give no initial pair, and a
+near-stationary segment gives a blown gauge even when frames match.
+
+HUD and viewmodel are observer-attached: their shape is *measured* from temporal
+stability under camera motion and passed to COLMAP as an ignore mask, never
+guessed as a rectangle. On Doom 44–56 s that mask lifts registration from
+**18/48 (207 points, blown gauge)** to **43/48 (3,171 points, usable gauge)**.
+The same mask leaves Wolf3D at **0/60**, which isolates the remaining cause: the
+overlay is one term, the repeated single-tile texture is the other.
+
+Registration is not reconstruction. That same masked Doom run registers 43/48
+with 3,171 points and a sound scale ratio, yet one plane absorbs all 3,171 points
+at tolerance 0.02 (residual 0.033 over a 30-unit span, normal `[0.10, 0.29, 0.95]`)
+— a near-stationary player looking at one wall reconstructs that wall. Planarity
+`λ_min/λ_max` separates the cases: film-run 0.810, Overwatch 0.651, Quake 1 0.345,
+Doom-masked 0.104. A volumetric reconstruction is the precondition for treating
+recovered poses as `Observed` viewpoints; Overwatch meets it, Doom does not.
+
+Style panels that no observed view reaches stay `Inferred`; relation completion
+fills them and labels them. On footage that does register, the remaining work is
+to build the bundle in the SfM frame so poses apply directly — a
+scene-construction task, not a capture task.
+
+#### 6b.4 A seed built from the reconstruction (2026-11-23)
+
+The generator can now build the scene from evidence rather than from an author.
+`rheo scene from-evidence` turns a metric reconstruction into an
+`ecrs/procedural/1` seed by one chain: cameras give gravity; gravity gives the
+rotation that puts up on +Y; points give quantile extents; planes give the
+support/cover census; one recovered pose becomes the seed camera; and the
+standing-observer prior fixes the metric gauge, which SfM leaves free. The room
+is the observer's own neighbourhood — sized by the median horizontal point
+distance, extended to contain the camera, and left **open** unless a supported
+horizontal plane clears the observer's head. Provenance is split accordingly:
+the pose is `observed`, the completed room is `inferred`, and the frame that
+supplied the pose travels with the seed.
+
+On Overwatch 58–70 s (35/36 registered, 3,242 points) the chain yields a
+20.8 × 4.5 × 30.3 m open room with the camera at 1.60 m, and the subsequent style
+fit reaches **3 observed panels** from a pose it did not assume — the first time
+that label has been earned by a recovered camera rather than a user-supplied one.
+Score `0.1206 → 0.0643` (1.9×); the two remaining walls complete by relation and
+the absent ceiling stays `Unknown`, which is the correct answer for an open space.
+
+One relation refinement fell out: a horizontal normal separates a *support* from
+a *cover*, but a vertical normal separates two walls of one enclosure, which
+share a material family. Treating left and right walls as one class moved that
+seed from 3 fitted / 3 unknown to 5 fitted / 1 unknown without touching the fit.
+
+The shell is not the scene: a room with no interior cannot explain the points
+inside it. The same chain now fits vertical cylinders by the generator's own post
+law and carries them as `inferred` capsules. Cylinders are a relation to the
+observer, not an upgrade: they stay `inferred`, like the completed panels.
+
+Two laws complete the props, and both are physical relations, not thresholds.
+**Gravity is the one support:** a measured vertical segment is a body resting on
+the floor, so its lower end is anchored at 0 and its top clipped to the cover.
+**A body cannot occupy a wall:** if a prop's surface crosses a wall's inner face,
+its axis is shifted tangentially, bounded by its own radius. Measured on the film
+seed: before, four capsules floated 0.95–2.55 m above the floor, two crossed the
+ceiling and one was embedded 0.04 m in a wall; after, every capsule has floor gap
+0, ceiling gap ≥ 0 and wall clearance ≥ radius. Held-out renders are closed (no
+background pixel).
+
+**The build and the evidence are split.** A bundle must be built from the fit
+cameras only (`scene from-evidence --fit`); a held-out camera is only held out if
+the build never saw it. This was violated and then measured: the first film
+bundle chose a holdout seed (`f_0038`), which inflated the held-out relation
+agreement to 0.817. The fit-only build (seed `f_0020`) gives 0.091 over 3
+cameras, and the temporal split's halves do not overlap. An **interleaved
+split** (alternate fit/holdout cameras) fixes the coverage: 9 holdout views
+inside the shell, held-out renders closed, geometry clean. The scorer is then
+anchored to the observation itself: the ray is the one the point's `uv` defines,
+and the point must lie on it at the first surface's depth. True 0.708, shuffled
+0.016 (old proximity 0.694) — the association null is rejected. A wrong session
+still reached 0.795 because a corridor compressed into a six-panel box sits near
+a face by construction. The representation was the limit, and the fix is the
+**bounded shell**: the bundle records each fitted plane with its fit-visible
+patch (centroid, in-plane basis, 1–99% extent), and a point belongs to a surface
+only inside that patch, at the first surface's depth along its observed ray.
+Measured: true **0.657**, shuffled **0.012**, wrong session **0.093** — all three
+conditions hold, and P1 is closed on the film interleaved corpus. The same
+interleaved split and shell on Overwatch (18 fit / 17 holdout) give true
+**26/26**, shuffled **0**, wrong session **0** over 8 cameras; the sample is thin
+because that reconstruction is sparse, but H6's render and geometry gates are met
+there too (closed renders, floor-anchored and wall-tangent props). The shell is
+analysis-only (the renderer still draws the box), and the patch extents are
+fit-visible while the plane normals/offsets share the reconstruction. A split
+leak is a provenance defect: the observed pose must not seed the room it is
+later scored against.
+
 Detail: [`docs/generator.md`](./generator.md),
 [`docs/brainstorming/2026-11-22-scientific-ecrs.md`](./brainstorming/2026-11-22-scientific-ecrs.md).
 
@@ -1489,3 +2325,151 @@ Dzog v2 is rejected or must be revised if **any** of the following falsifiers tr
 1. **Hiley, B. J.** (2012). *Process, Distinction, Groupoids and Clifford Algebras: an Alternative View of the Quantum Formalism*. `arXiv:1211.2107` ([`docs/papers/procress clifford algebra-hiley-paper.pdf`](./papers/procress%20clifford%20algebra-hiley-paper.pdf)).
 2. **Bohm, D. & Hiley, B. J.** (1993). *The Undivided Universe: An Ontological Interpretation of Quantum Theory*. Routledge ([`docs/papers/The_Undivided_universe.pdf`](./papers/The_Undivided_universe.pdf)).
 3. **Dzog3d Engine v1 System Plan & Evidence:** [`README.md`](../README.md), [`docs/dzogplan.md`](./dzogplan.md), [`tasks.md`](../tasks.md), [`docs/philosophy.md`](./philosophy.md), [`docs/brainstorming/2026-11-16-hiley-fieldchart-groupoid-review.md`](./brainstorming/2026-11-16-hiley-fieldchart-groupoid-review.md), [`docs/brainstorming/2026-11-19-hiley-presearch-harmony.md`](./brainstorming/2026-11-19-hiley-presearch-harmony.md).
+
+#### 6b.5 A frame is recorded, not inferred (2026-11-24)
+
+A reconstruction has one frame, and a bundle that came from it must remember the
+transform, not re-derive one per tool. `scene.observed.frame` carries
+`world = scale * (rotation * p - origin)`; placing the frame that seeded a bundle
+reproduces that bundle's camera exactly (measured: delta 0.000 on position, yaw,
+pitch and fov). A pose from the same reconstruction is therefore `Observed` by
+construction, and one from another session cannot be mistaken for it.
+
+Two consequences follow, and both were potholes:
+
+- The camera's `fov_deg` is the renderer's **vertical** half-angle, because the
+  renderer applies the aspect to x. It must come from `fy`; storing the
+  horizontal angle widened every observed projection by the aspect.
+- A flat albedo per panel carries no spatial information, so a colour residual can
+  never police a pose: a wrong session scored *better* (0.1216 against 0.1389).
+  Coherence has to be asked spatially — do predicted panel boundaries land on
+  image edges — which is the same rule the field already obeys: geometry is a
+  distinction, and the image must show its flux.
+
+
+**P0 measurement scope.** Conditional camera covariance ranks reprojection
+residuals on shared observations; its AUSE is a consistency diagnostic, not a
+pose-error measurement. Relation F1 joins independently labelled and predicted
+typed edges on one indexed primitive inventory; it does not join separate fits
+or promote inferred labels to ground truth.
+
+#### 6b.6 Provenance bounds the field's contrast on a material (2026-11-24)
+
+A light pool is a lawful projection of the field; a pool on a surface the footage
+never showed is an invention. The two are separated by one number.
+
+`MaterialSection.evidence` is `1` when a surface's shading was observed and `0`
+when it never was. The level derives, per panel, the contrast the field would give
+it (`p95/p5` of the direct irradiance over its face) and compares it with the
+**median contrast of the scene's observed panels**. An inferred panel is then
+compressed about its own mean irradiance until its contrast matches that class:
+
+```text
+direct' = ref + (direct - ref) * (c_observed - 1) / (c_panel - 1)
+```
+
+The mean is preserved by construction, so the room does not darken — only the
+invented contrast goes. A scene with no observed panel has no class to calibrate
+against and keeps `gain = 1`: the rule refuses to invent a bound, which is the
+same discipline as *observed never upgrades; inference is labelled*.
+
+Measured: Overwatch seed, observed class 6.91, an inferred ceiling at 23.45 gets
+gain 0.263; its rendered contrast falls 0.401 → 0.178 for 38.2% of the frame when
+the camera looks at it. `doom_modern`, which has no observed panel, is unchanged
+to the pixel (max delta 0).
+
+#### 6b.7 A panel is the field's quotient by the observer's own motion (S2D, 2026-11-24)
+
+Sprite-era footage (Wolf3D, Doom, SMB3) carries flat tiles, few features and
+little or no parallax. SfM is the wrong instrument there, and this is now
+measured on a **mock with ground truth**, not only on real footage: the
+Wolf3D-like room rendered from 60 exact poses around its textured brick corner
+registers **0/60** in COLMAP (`no good initial image pair`), with only 234–794
+SIFT features per 320×200 frame and exhaustive matching. The failure is the
+repeating tile, not the capture.
+
+The field-side law replaces the second pipeline. A capture is not a scene: it is
+one field projected through an unknown observer. When parallax is absent the
+depth gauge is unobservable, so the panel is defined by what the observer's own
+motion leaves invariant:
+
+> **A panel is the quotient of the observed field by the observer transform; a
+> mover is the residual. Depth is the part of the field that transform cannot
+> absorb.**
+
+The estimator is whole-field, so tiling cannot alias it: the observer transform
+`G_t` (2D similarity, or homography) is the one that stabilizes frame `t` onto
+the accumulated panel field `P`; `P` is the running robust median of
+`G_t · I_t`; panels are the connected stable regions of `P`, and everything left
+in the residual is either a mover or parallax. This is the same two-face split
+the 3D path uses: geometry (panel layout) and light (radiance) are the explicate
+faces of one field, and the camera is an idempotent (`G_t · G_t⁻¹` is the
+identity on `P`).
+
+Measured boundary condition: a single **translation** per frame is not enough
+when the camera also yaws — on the same 60-frame mock arc, whole-frame phase
+correlation against the true per-frame translation gives only
+`corr 0.06/0.01` (median 2 px). The transform must be allowed to be a similarity
+or homography, and a panel is exactly a region where **one** transform suffices;
+where it does not, the residual is either a mover (feeds the existing motion-form
+classifier unchanged) or real parallax, which is the signal that SfM is now the
+right instrument. That is the single rule that chooses the pipeline — a property
+of the observation, never a game name.
+
+Provenance: panel pixels and the fitted transform are `observed`; depth and any
+completion are `inferred`/`unknown`. The inferred `MaterialForm` is fitted on the
+stabilized radiance with the existing `oriented_stats`, so brick/tile/wood/weave
+inference, provenance joins and the micro-form shader bind identically for 2D and
+3D seeds.
+
+**The estimator (2026-11-24).** `rheo_ingest::panel` is dependency-free: integer
+shift per tile by mean-absolute difference (no features, so a repeating tile
+cannot alias it), the frame transform is the median tile shift, and the search
+bound is a *fraction of the tile* rather than a pixel budget
+(`search_fraction`), because motion scales with the observation. The shift is
+found coarse-to-fine: the **same full-resolution MAD** is sampled on a stride-4
+lattice, then refined ±4 px around the best cell. The stride samples the same
+relation rather than a downsampled field, so a repeating tile cannot alias the
+way a low-res match (or SIFT) does; it is ~7× faster than the exhaustive
+`O(search² · area)` sweep with a bit-identical result (measured on a 120-frame
+Wolf3D clip: 11.7 s → 1.69 s). Unit gates: a repeating 16-px tile translated by
+`[3, -2]` is recovered to ±1 px, and a tile whose content is not explained by
+the shared transform is reported **free**, not as panel. On the 60-pose mock the
+estimator returns one concrete panel (4/12 tiles, stability 0.79) and leaves
+**8/12 tiles free** — the honest answer for a camera that both translates and
+yaws, where one transform cannot absorb the field. A seed never invents a panel
+to fill the frame.
+
+**The seed (2026-11-24).** `rheo scene from-panels` closes the loop: the quotient
+becomes an `ecrs/procedural/1` bundle. Depth is unobservable, so the room's depth
+is the observed field's own extent (a relation), the camera sits at its frame's
+centre, and each observed panel lands on the gaze plane's room-facing side — one
+finish quantum in front of the inferred slab, or the depth tie goes to the slab.
+Observed colour is **radiance**, not albedo, so it is divided by the seed's own
+light field (`oriented::reflectance`, the law `theme fit` already uses). The
+provenance section says exactly what each claim rests on: `panels: observed` (the
+extent), `panel_appearance: fitted-form`, `panel_color: inferred-from-observed`,
+`room: inferred`, `depth: unknown`. An observed panel must never be labelled as
+observed *appearance* when what it shows is a fitted form.
+
+Measured end to end on a flat-tiled Pac-Man clip (24 frames, 2 px/frame pan,
+224×288): the estimator returns **1 panel with 9/12 tiles stable**. **The observed
+field travels with the panel.** A panel may carry an `ObservedSample`
+(display-encoded RGBA8 of the footage's own pixels); the level adapter gives it
+its own atlas tile and texel UVs, and the shader resolves appearance as *sample
+or form, never both* — a resident sample outranks the synthetic material record,
+because the footage gave those pixels and a form may not replace them. A seeded
+scenario with a sample therefore never labels fitted form as observed appearance.
+
+Two measurements fix the mapping. `examples/panel_sample` places a four-colour
+quadrant sample and a single corner marker: the marker lands at the panel's
+top-left and the quadrants read red/green/blue/white in their screen positions,
+so the texel-uv → atlas-tile mapping is single-scaled and upright. The Pac-Man
+seed then renders the observed maze **filling its panel upright** from the seed's
+own camera (`out/399_s2d_panel_seed.mp4`).
+
+One recording convention, not a defect: `rheo-play` applies a default turntable
+(`yaw = seed_yaw + frame * 0.01`) when no session actor exists, so a still of a
+seed must be recorded with `RHEO_WARMUP=0` and few frames. An earlier reading
+called the resulting off-centre framing a seed or UV fault; it was 0.9 rad of
+warm-up yaw.

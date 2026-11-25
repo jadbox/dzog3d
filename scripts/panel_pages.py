@@ -1,0 +1,250 @@
+#!/usr/bin/env python3
+"""Bake each panel's observed page from the SfM track.
+
+The renderer already draws a panel's `sample` (the footage's own pixels) instead
+of a fitted colour when one is present: `Panel.sample` -> material texture ->
+atlas tile -> shaded. This cooks that page.
+
+For every panel the page is sampled by projecting its texel grid into each fit
+camera through the recorded frame, keeping only texels the camera saw first
+(no other panel in front) and weighting by foreshortening and inverse square.
+Each camera's own median on the panel divides out its auto-exposure, so the page
+carries the panel's *form* and not its magnitude: the fitted albedo sets the
+level, the track sets the structure. That is why no de-lighting pass is needed
+here — the ratio removes the mean, and the renderer's light law applies to the
+albedo as before.
+
+usage: python3 scripts/panel_pages.py <bundle> <evidence> <frames> <out> [texels]
+"""
+import json
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+RHEO = "target/fast/rheo"
+
+
+def quat_rotation(q) -> np.ndarray:
+    w, x, y, z = q
+    n = (w * w + x * x + y * y + z * z) ** 0.5
+    w, x, y, z = w / n, x / n, y / n, z / n
+    return np.array([
+        [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+        [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+        [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)],
+    ])
+
+
+def slab_enter(origin, direction, lo, hi):
+    """Ray/AABB entry parameter, inf when it misses or starts inside."""
+    inv = np.where(np.abs(direction) < 1e-9, 1e9, 1.0 / np.where(direction == 0, 1e-9, direction))
+    t0 = (lo - origin) * inv
+    t1 = (hi - origin) * inv
+    near = np.minimum(t0, t1)
+    far = np.maximum(t0, t1)
+    return np.maximum(near.max(axis=-1), 0.0), far.min(axis=-1)
+
+
+def panel_basis(entry):
+    """The renderer's own panel basis: the thin axis is the normal, and the page's
+    u, v are the axes that follow it in order (`level.rs`). The page is stored as
+    the footage framed it: column 0 is the panel's max-u end and row 0 its max-v
+    end, so both page axes run opposite the panel's in-plane axes."""
+    lo = np.array(entry["min"], float)
+    hi = np.array(entry["max"], float)
+    extent = hi - lo
+    normal_axis = int(np.argmin(extent))
+    u_axis, v_axis = (normal_axis + 1) % 3, (normal_axis + 2) % 3
+    return lo, hi, normal_axis, u_axis, v_axis
+
+
+def main() -> None:
+    bundle, evidence_path, frames, out = map(Path, sys.argv[1:5])
+    texels = int(sys.argv[5]) if len(sys.argv) > 5 else 64
+    high_pass = True
+    page_hp_radius = float(sys.argv[6]) if len(sys.argv) > 6 else 3.0
+    # Probe mode: a synthetic stripe page. If the render's own high-pass rises,
+    # the sampling path is live; if not, the plumbing is the blocker, not the
+    # page's content.
+    pattern = len(sys.argv) > 7 and sys.argv[7] == "pattern"
+    delight = "--delight" in sys.argv
+    flip = "--no-flip" not in sys.argv
+    only = None
+    if "--panels" in sys.argv:
+        only = {int(v) for v in sys.argv[sys.argv.index("--panels") + 1].split(",")}
+    work = out.parent / (out.stem + "_pages")
+    if work.exists():
+        shutil.rmtree(work)
+    subprocess.run([RHEO, "bundle", "unpack", str(bundle), str(work)],
+                   check=True, capture_output=True)
+    scene_path = work / "sections/scene.bin"
+    scene = json.loads(scene_path.read_text())
+    evidence = json.loads(evidence_path.read_text())
+
+    frame = scene["observed"]["frame"]
+    rotation = np.array(frame["rotation"], float)
+    scale = float(frame["scale"])
+    origin = np.array(frame["origin"], float)
+    intrinsics = evidence["intrinsics"]
+    fx, fy, cx, cy = (float(intrinsics[k]) for k in ("fx", "fy", "cx", "cy"))
+    width_px = int(intrinsics["width"])
+    height_px = int(intrinsics["height"])
+
+    camera_world = {}
+    for camera in evidence["cameras"]:
+        if camera["split"] != "fit":
+            continue
+        center = np.array(camera["center"], float)
+        camera_world[camera["name"]] = (
+            scale * (rotation @ center - origin),
+            quat_rotation(camera["quaternion"]).T,  # world -> camera
+        )
+    print(f"cameras {len(camera_world)} fit, panels {len(scene['panels'])}")
+
+    boxes = [(np.array(p["min"], float), np.array(p["max"], float)) for p in scene["panels"]]
+    images = {}
+    for name in camera_world:
+        path = frames / name
+        if not path.exists():
+            continue
+        images[name] = np.asarray(Image.open(path).convert("RGB"), dtype=np.float32) / 255.0
+
+    for index, entry in enumerate(scene["panels"]):
+        if only is not None and index not in only:
+            continue
+        lo, hi, normal_axis, u_axis, v_axis = panel_basis(entry)
+        extent_u = hi[u_axis] - lo[u_axis]
+        extent_v = hi[v_axis] - lo[v_axis]
+        long_side = max(extent_u, extent_v)
+        if long_side < 1e-3:
+            continue
+        tu = max(2, int(round(texels * extent_u / long_side)))
+        tv = max(2, int(round(texels * extent_v / long_side)))
+        # `level.rs` gives corner (min u, min v) the texture uv (w, h), so page
+        # column 0 is the panel's max-u end and row 0 its max-v end. `--no-flip`
+        # writes the identity mapping instead, as the ablation.
+        if flip:
+            grid_u = hi[u_axis] - extent_u * (np.arange(tu) + 0.5) / tu
+            grid_v = hi[v_axis] - extent_v * (np.arange(tv) + 0.5) / tv
+        else:
+            grid_u = lo[u_axis] + extent_u * (np.arange(tu) + 0.5) / tu
+            grid_v = lo[v_axis] + extent_v * (np.arange(tv) + 0.5) / tv
+        points = np.zeros((tv, tu, 3))
+        points[:, :, normal_axis] = 0.5 * (lo[normal_axis] + hi[normal_axis])
+        points[:, :, u_axis] = grid_u[None, :]
+        points[:, :, v_axis] = grid_v[:, None]
+        normal = np.zeros(3)
+        normal[normal_axis] = 1.0
+        albedo = np.array(entry.get("albedo", [0.5, 0.5, 0.5]), float)
+        # The page is *reflectance*: divide the observed radiance by the seed's
+        # own irradiance at the texel, using the same law the shader applies
+        # (`intensity * ndotl / (0.6 + d^2)`). Without this the page carries the
+        # fit view's shading as albedo, which is wrong at every other pose
+        # (measured: V1 MAE 68.6 -> 78.3).
+        irradiance = np.ones((tv, tu), dtype=np.float32)
+        if delight and scene.get("lights"):
+            centre = points.reshape(-1, 3)
+            for light in scene["lights"]:
+                lp = np.array(light["position"], float)
+                intensity = float(light["intensity"])
+                d = lp[None, :] - centre
+                dist = np.maximum(np.linalg.norm(d, axis=1), 1e-3)
+                ndotl = np.abs((d / dist[:, None]) @ normal)
+                irradiance += (intensity * ndotl / (0.6 + dist * dist)).reshape(tv, tu)
+
+        total = np.zeros((tv, tu, 3))
+        weight = np.zeros((tv, tu))
+        for name, (position, world_to_camera) in camera_world.items():
+            image = images.get(name)
+            if image is None:
+                continue
+            offset = points - position
+            distance = np.linalg.norm(offset, axis=-1)
+            safe = np.maximum(distance, 1e-6)
+            direction = offset / safe[..., None]
+            camera_direction = direction @ world_to_camera.T
+            depth = camera_direction[..., 2]
+            u = cx + fx * camera_direction[..., 0] / np.where(np.abs(depth) < 1e-6, 1e-6, depth)
+            v = cy + fy * camera_direction[..., 1] / np.where(np.abs(depth) < 1e-6, 1e-6, depth)
+            facing = np.abs(direction @ normal)
+            visible = (
+                (depth > 1e-3)
+                & (u >= 0) & (u < width_px - 1)
+                & (v >= 0) & (v < height_px - 1)
+                & (facing > 0.05)
+            )
+            if visible.sum() < 16:
+                continue
+            # Nothing else may stand between the eye and the texel.
+            for other, (olo, ohi) in enumerate(boxes):
+                if other == index:
+                    continue
+                enter, exit_ = slab_enter(position, direction, olo, ohi)
+                blocks = (enter > 1e-3) & (enter < safe - 0.05) & (exit_ > enter)
+                visible &= ~blocks
+            if visible.sum() < 16:
+                continue
+            ui = np.clip(np.round(u).astype(int), 0, width_px - 1)
+            vi = np.clip(np.round(v).astype(int), 0, height_px - 1)
+            sampled = image[vi, ui]
+            if delight:
+                sampled = sampled / np.maximum(irradiance, 1e-6)[..., None]
+            median = np.median(sampled[visible], axis=0)
+            median = np.maximum(median, 1e-3)
+            # Form, not magnitude: the camera's own mean leaves the sample.
+            relative = sampled / median[None, None, :]
+            w = np.where(visible, facing / (safe * safe), 0.0)
+            total += w[..., None] * relative
+            weight += w
+
+        page = np.where(weight[..., None] > 0, total / np.maximum(weight, 1e-9)[..., None], 1.0)
+        # A texel the track never saw keeps the fitted colour (relative 1).
+        page = np.where(weight[..., None] > 0, page, 1.0)
+        # Form, not magnitude: the page keeps the observed microstructure and
+        # gives the low frequency back to the field. A page that carries the
+        # footage's shading as well double-counts the render's own light law
+        # (measured: +11 MAE, edge 0.127 -> 0.083) — the bound that matters is
+        # "render low-pass + source high-pass", so the page is high-passed.
+        if high_pass:
+            from PIL import ImageFilter
+            kept = np.zeros_like(page)
+            for channel in range(3):
+                layer = Image.fromarray((np.clip(page[..., channel], 0, 4) / 4 * 255).astype(np.uint8))
+                low = np.asarray(layer.filter(ImageFilter.GaussianBlur(page_hp_radius)), dtype=np.float32) / 255.0 * 4
+                kept[..., channel] = page[..., channel] / np.maximum(low, 1e-3)
+            page = np.clip(kept, 0.25, 4.0)
+        if pattern:
+            stripe = 0.5 + 0.5 * np.sign(np.sin(np.arange(tu) * (2 * np.pi / 8.0)))
+            page = np.repeat(stripe[None, :, None], tv, axis=0)
+            page = np.repeat(page, 3, axis=2)
+        rgba = np.concatenate(
+            [np.clip(page * albedo[None, None, :], 0.0, 1.0) * 255.0,
+             np.full((tv, tu, 1), 255.0)],
+            axis=-1,
+        ).astype(np.uint8)
+        entry["sample"] = {
+            "width": tu,
+            "height": tv,
+            "rgba": rgba.reshape(-1).astype(int).tolist(),
+        }
+        entry["sample_provenance"] = "observed-page"
+        seen = float((weight > 0).mean())
+        print(f"  panel {index:2} {tu}x{tv}  seen {seen:.2f}  albedo {np.round(albedo,3)}")
+
+    scene_path.write_text(json.dumps(scene))
+    manifest = work / "manifest.json"
+    spec = []
+    for section in json.loads(manifest.read_text())["sections"]:
+        spec += ["--section",
+                 f"{section['name']}={section['role']}={work / 'sections' / (section['name'] + '.bin')}"]
+    subprocess.run([RHEO, "bundle", "pack", "--manifest", str(manifest), "--seed", *spec,
+                    "--out", str(out)], check=True, capture_output=True)
+    print(f"pages -> {out}")
+
+
+if __name__ == "__main__":
+    main()

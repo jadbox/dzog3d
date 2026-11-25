@@ -32,6 +32,9 @@ The rules:
 - **Frame parity is a diagnostic** for the observed window, not the product.
   A still is one projection; a coherence reel is several; a bot task is the
   world.
+- **Visual review is artifact inspection only.** A reviewer's eye may find tears,
+  seams, flicker, z-fighting, black frames or wrong aspect; it may not certify
+  quality. Quality is the measured vector beside its control.
 - **No new family** until P1 and P2 pass on the current one.
 - **The bot task is the product.** If the body cannot walk, contact, pass an
   aperture and act, the prettiest still is not progress.
@@ -114,6 +117,17 @@ The flat-plane baseline matches the still by construction but has no depth
 parallax; the lift wins the round-trip and the free-roam. No sprite or tile is
 cut, no texture atlas is sampled, and no branch names a game. Real game frames
 remain `Unknown` until a texture-free evidence frame exists.
+
+**Superseded for sprite-era footage (2026-11-24).** A flat tile has no parallax
+to lift, and SfM does not register it (Wolf3D 0/72, Doom 0/60, and a 60-pose
+ground-truth mock 0/60). The instrument is now the field quotient: a panel is
+what the observer's own motion leaves invariant, a mover is the residual, depth
+is what the transform cannot absorb. `rheo ingest panel` estimates it without
+features and `rheo scene from-panels` emits the seed; the law and its measured
+limits are in [`whitepaper.md`](./whitepaper.md) §6b.7. An observed panel carries its
+own field (`Panel.sample` -> atlas tile -> shader); appearance is a field sample
+or a fitted form, never both, and the shader lets the sample win (see
+[`accepted-limits.md`](./accepted-limits.md) for the remaining framing limit).
 
 > **Next program (2026-11-22):** the ECRS pilot is frozen as a baseline. The
 > scientific program — benchmark, covariance, probabilistic relation grammar,
@@ -213,8 +227,8 @@ one support, one provenance channel and one clock.
 | Form not magnitude | NLL, coverage, AUSE, ECE, relation F1 | scale-invariance audit (S3) |
 | One support, no per-object timers | tracks are modes on the support | S4 |
 | Relation, not per-game | relation grammar; migration drops game ontology | — |
-| Identity = provenance | evidence schema/provenance; no actor types | S0/S1 audit |
-| Observed never upgrades | `Observed`/`Inferred`/`Hypothesized` audit | S0/S1 |
+| Identity = provenance | evidence schema/provenance; no actor types; style panels labelled `observed`/`inferred`/`authored` | — |
+| Observed never upgrades | `Observed`/`Inferred`/`Hypothesized` audit; observed outranks hypothesized in the style join (§4b) | — |
 | One renderer | `rheo-dzog-render` only | confirmed |
 
 **Renderer boundary.** The plan exclusively uses `rheo-dzog-render`. The
@@ -401,6 +415,90 @@ camera looks away from the observed plane family and there is no texture,
 sprite or Doom relation ground truth. P4.7 is data-limited and accepted by the
 user on 2026-11-22; P4.6b is the completion pass.
 
+## 1h. Capture viability for observed style (2026-11-23, revised)
+
+Observed style transfer needs a second *viewpoint*. Whether that viewpoint can
+be recovered is a property of **surface detail and parallax**, not of medium:
+photographic footage and photoreal game footage behave alike, and the failure
+mode is sparse or ambiguous texture, not "it is a game". Instrument:
+`rheo evaluate sfm-health --evidence <json> [--frames n]`.
+
+```text
+source                              registered   points   camera span   cloud span   verdict
+film-run 2..12 s (phone)            40/40 100%    12,082        9.39        44.77    usable baseline
+Overwatch 58..70 s (1280x600)       35/36  97%     3,242       13.72        51.64    usable baseline
+Overwatch turn (640x360)           120/120 100%    7,517       11.70        41.57    strips, not usable (below)
+Quake 1 8..22 s  (854x384)          25/42  60%       721       31.73       387.34    usable baseline
+Doom 44..56 s    (854x300)          18/48  38%       207      1.1e7 (!)      1.75    DEGENERATE, gauge blown
+Doom 10..30 s    (854x300)           7/80   9%       425        9.92         0.00    DEGENERATE, no cloud extent
+Wolf3D 20..38 s  (320x150)           0/72   0%         -           -            -    no initial image pair
+Wolf3D 85..100 s (320x150)           0/60   0%         -           -            -    no initial image pair
+```
+
+**The screen-locked silhouette, not a guessed crop.** HUD and viewmodel are
+observer-attached: they hold still while the world moves, so their shape is
+*measured* (`rheo ingest hud-mask`, the same stability law as entity discovery)
+and passed to COLMAP as an ignore mask. A fixed rectangle both over-crops world
+pixels and under-crops the viewmodel. On Doom 44–56 s the difference is decisive:
+
+```text
+Doom 44..56 s   fixed 854x300 crop      18/48   38%      207    gauge blown   DEGENERATE
+Doom 44..56 s   full frame + silhouette 43/48   90%    3,171    span 2.2e6 vs 2.1e6   usable
+```
+
+The mask is not a cure-all, and it isolates the real cause rather than hiding it:
+
+```text
+Wolf3D 85..100 s  fixed 320x150 crop     0/60    0%      -     no initial pair
+Wolf3D 85..100 s  full frame + silhouette 0/60   0%      -     no initial pair
+```
+
+Wolf3D fails with or without the mask, so for that footage the blocker is surface
+texture (one repeated tile), not the overlay. The mask neutralises the overlay
+term; what remains is the texture term.
+
+**What separates the rows.** Unique, high-gradient surface detail plus real
+translation gives a healthy gauge — phone footage and photoreal games both clear
+it, and Quake 1's 2.5D architecture clears it at lower support. Sprite-era
+low-resolution flat-shaded walls (Wolf3D, one repeated tile) yield no initial
+pair at all, and a near-stationary segment (Doom 44–56 s) yields a blown gauge
+even when frames match. The Doom result is a segment and era property, not a
+statement about id Tech: Quake 1 in the same pipeline registers.
+
+**Registration is not reconstruction.** A high registration count on a thin
+cloud still yields no second viewpoint. The decisive test is not the gauge but
+whether one plane absorbs the cloud:
+
+```text
+doom 44..56 s, masked   43/48, 3,171 pts   one plane absorbs 3171/3171 at tolerance 0.02,
+                                          residual 0.033 over a 30-unit span; normal [0.10,0.29,0.95]
+planarity (l_min/l_max) film-run 0.810 | Overwatch 0.651 | Quake 1 0.345 | Doom-masked 0.104
+```
+
+A near-stationary player looking at one wall reconstructs that wall. `sfm-health`
+therefore reports planarity beside the gauge: a cloud collapsed onto a plane has
+a sound-looking scale ratio and no 3-D structure.
+
+**Planarity is necessary, not sufficient (2026-11-24).** A rotation-only capture
+can clear the planarity verdict and still carry no surface. On an Overwatch
+camera turn (120/120 registered, 7,517 points) the planarity is 0.366 — above
+the 0.01 cutoff — yet the plain 0.05 m fit's dominant plane has 2,845 inliers
+that project to a thin band, and the top view shows every plane's support as a
+1-D strip or arc. `stable-primitives` (5 seeds, quorum 3) rejects the dominant
+fit and keeps two car-side strips, a façade strip, the ground, and one building
+edge. The cause is the missing baseline: a turn in place triangulates the same
+features to arcs at arbitrary depth, and a plane is tangent to an arc. The
+discriminator is the shape of each plane's own inlier set (area patch vs strip),
+not the cloud's global eigenvalue ratio. Such a window is unusable for a seed,
+for relation labels, or for a second viewpoint.
+
+**Consequence for the generator.** Where poses exist, `--view <png>@<pose.json>`
+takes them as `Observed`; where they do not, relation completion (§4b) fills the
+residual panels as `Inferred`. Both labels are earned, and neither is invented.
+Building a bundle *in the SfM frame* needs a volumetric reconstruction — Overwatch
+clears it, Doom does not — and an Overwatch seed does not exist yet, so the
+blocker there is scene construction, not capture.
+
 ## 2. The generative pair
 
 Every generator is a composition of two operations:
@@ -437,6 +535,115 @@ Sources   := Sky [Lamp]*
 The same generator can build a Quake corridor, a supermarket aisle, or a
 container walkway. No generator knows a game.
 
+## 2c. Observed scene construction (`scene from-evidence`)
+
+A seed can be built from a reconstruction instead of an author. `rheo scene
+from-evidence` takes a metric evidence record and its fitted planes and emits an
+`ecrs/procedural/1` bundle whose room, panels and camera come from the footage.
+
+The chain is one observer and one prior:
+
+```text
+cameras        -> gravity (mean camera up vector)
+gravity        -> rotation A that puts up on +Y
+points         -> quarter-quantile extents (trim = 0.02 by default)
+planes         -> horizontal / vertical census; support and cover chosen by
+                  largest support on each side of the observer path
+seed camera    -> recovered pose nearest the median eye height, then nearest
+                  the room centre (never a rooftop)
+gauge          -> scale = eye_height / (median camera height above floor)
+room           -> the observer's own neighbourhood, sized by the median
+                  horizontal point distance; the box is extended to contain
+                  the camera and padded by 5% of its extent
+roof           -> only if a supported horizontal plane clears the observer
+                  head; otherwise the open family, as the generator already
+                  models an apertured shell
+lights         -> a grid at the room's own spacing, intensity ∝ spacing²,
+                  radius ∝ spacing: illuminance is held, not the bulb
+```
+
+Provenance is split by what each claim rests on: the camera pose is
+`observed`, the completed room and its six slabs are `inferred`, the frame that
+supplied the pose travels with the seed (`scene.observed.seed_frame`) so a style
+fit can observe it later.
+
+Measured on Overwatch 58–70 s (35/36 registered, 3,242 points):
+
+```text
+rheo scene from-evidence  -> room 20.8 x 4.5 x 30.3 m, camera 1.60 m,
+                             2 horizontal / 4 vertical planes, roofed
+rheo theme fit (seed frame) -> 5 fitted: 3 observed + 2 inferred-relation, 1 unknown
+rheo theme score            -> authored 0.1206 -> observed 0.0643  (1.9x)
+clip                        -> out/375_overwatch_observed_seed.mp4
+```
+
+Three panels earn `observed` from a recovered pose on observed geometry — the
+first time the style fit has been fed a pose it did not assume. The other two
+walls complete by relation; the ceiling stays `Unknown` because the room is
+open, which is the correct answer rather than a gap.
+
+**Relation classes, refined.** A horizontal normal separates a *support* from a
+*cover* — floor and ceiling are different functions and keep their side. A
+vertical normal separates two walls of the same enclosure, which share a
+material family, so left and right walls are one class. That single change took
+the Overwatch seed from 3 fitted / 3 unknown to 5 fitted / 1 unknown without
+touching the fit itself.
+
+**The interior is fitted, not empty (2026-11-24).** A shell alone cannot explain
+the points inside it. `scene from-evidence` therefore fits vertical cylinders
+with the same law and options as `rheo evaluate cylinders` (radial tolerance
+0.05 m, support >= 48, radius 0.05–0.5 m, height <= 6 m) and carries them as
+`inferred` capsules. Cylinders passed in `--primitives` are kept too. On the
+film-run seed (12,082 points, 40 cameras) this finds four posts and moves the
+holdout relation agreement from **0.063 to 0.752** (112/1765 -> 1328/1765) with
+no other change; a shuffled cloud scores 0.618, so the scorer's own tolerance
+(10 cm + 3% of distance) still explains most arbitrary interior points. The
+improvement is real, the P1 gate is not: the cylinders are fitted on all points,
+not fit-split points, and the tolerance is 3–5x the fitted residual. The next
+row is a pre-registered residual-scaled tolerance sweep with the same null.
+
+
+**The frame is recorded, and the fov convention is the renderer's (2026-11-24).**
+The seed has always been built through `world = scale * (A p - [0, y0, 0])` and
+never said so, which is why a camera from the same reconstruction could not be
+placed afterwards. The transform is now written into
+`scene.observed.frame = {rotation, scale, origin}`, and placing the frame that
+seeded a bundle reproduces that bundle's camera **exactly**:
+
+```text
+place: f_0018.png -> pos [1.060,1.600,-0.364] yaw 0.8718 pitch -0.5188 fov 32.25
+       bundle     -> pos [1.060,1.600,-0.364] yaw 0.8718 pitch -0.5188 fov 32.25
+       delta      -> dx 0.000 dy 0.000 dz 0.000 |dyaw| 0.0000 |dpitch| 0.0000 |dfov| 0.00
+```
+
+The stored `fov_deg` was also wrong for any non-square sensor. The renderer's
+`fov_deg` is **vertical** and it applies the aspect to x, so matching intrinsic
+pixel `x` requires `tan(fov/2) * aspect = width/(2 fx)`, i.e.
+`tan(fov/2) = height/(2 fy)`. Storing `width/(2 fx)` put the horizontal angle in a
+vertical slot — 63.3° instead of 32.2° on the 1280x600 Overwatch sensor — which
+widened every observed mask by the aspect.
+
+`rheo theme fit --evidence <json>` now places each `--view` camera by frame name
+through that recorded transform, and is `Observed` when it does.
+
+**The colour score cannot police a pose.** `score_scene_style` is a
+pixel-weighted mean |dRGB| of panel albedo against the pixels that land on it, so
+any projection averages to the frame's global colour and looks fine. Measured on
+Overwatch holdout frames, a fit from a **different session** (Quake 1 poses with
+the same frame names) scored *better* than the correct one:
+
+```text
+ow-session fit   holdout mean |dRGB| 0.1389
+q1-session fit   holdout mean |dRGB| 0.1216     <- wrong session wins
+```
+
+So pose discrimination needs a spatial statistic. `boundary_coherence` asks the
+one question a flat panel can answer: predicted panel boundaries must fall on
+luminance edges. Paired per frame, correct vs wrong session: **4 wins, 1 loss,
+3 frames unpaired** — directionally right and not significant at n = 5, which is
+what a 3,242-point seed fragment can support.
+
+
 ## 3. The image is an observer
 
 A camera is an observer idempotent. The target image supplies:
@@ -451,6 +658,51 @@ A camera is an observer idempotent. The target image supplies:
 Edges are read as boundaries, not as texture. A repeated stripe is a *source
 plus an occluder pitch*, not a painted gradient. A red region is a *material
 bound* to a plane, not a decal.
+
+## 2b. The holographic fractal unfolder (`HolonTree`)
+
+An entity is one recursive **`HolonTree`**: the same Split/Bind pair repeated at
+every scale, in parent-relative $C\ell_{3,0,1}$ motors
+(`crates/dzog-play/src/holon_tree.rs`). There is no species registry and no
+`if actor.kind` anywhere on the path.
+
+```text
+Scale 0  root core      inscribed EDT peak, observed roundness, symmetry
+Scale 1  branches       principal-axis split of the residual
+Scale 2  shells/carves  `Offset` armour, `Carve` sockets, emissive markers
+Scale 3  micro-form     `sd_holon_atom` taper + harmonic relief + PBR
+```
+
+A node is `{motor, scale, shape[roundness, taper, shell], op: Union | Carve |
+Offset, blend_k, mirror_x, material, relief, motion}`. `sd_holon_atom`
+interpolates continuously between a rounded box and an ellipsoid, tapered along
+its own axis, so one primitive spans a plate, a limb, a torso and an orb.
+
+**Three laws, each bought with a measurement.**
+
+1. **Structure before detail, with a precision floor.** The root must be fitted
+   *before* branches exist, and a trial is rejected when its own projection
+   leaves the observed silhouette (`precision < 0.96`). Fitting the root after
+   the limbs inflated it until it covered them and the residual had nothing left
+   to unfold — a bigger core is not a better core.
+2. **Fold the residual under symmetry.** A symmetric target folds its residual
+   onto one half and `mirror_x` supplies the conjugate side. Breaking out of the
+   loop on the first left-side component meant the arms were never fitted.
+3. **Split an elongated branch along its own principal axis.** One stretched
+   ellipsoid smears a bent limb; a 2-D covariance axis plus the component's
+   inscribed EDT radius gives the segment direction and girth, split into
+   `round(half_len / minor)` pieces.
+
+On a synthetic humanoid these three laws took silhouette IoU **0.657 -> 0.827**
+and missed foreground pixels **175 -> 11**.
+
+`GeneratorStrategy::FractalHolon` competes with the older strategies inside
+`solve_hologram`; the winner keeps its tree in `UnfoldResult.holon_tree`, and
+`CreatureSpec.holon_tree` renders it in-engine via `to_sculpted_body` (shared
+Surface Nets + Newton projection + PGA bone binding). Measured against the best
+of the other four strategies at `--grid 96`: Doom creature **0.724 vs 0.709**,
+Quake 1 **0.669 vs 0.663**, Pac-Man creature **0.741 vs 0.706**, Pac-Man item
+**0.761 vs 0.738**, Wolf3D guard crop 0.747 vs 0.772 (fewer nodes, equal edge).
 
 ## 4. Assembly as a search
 
@@ -510,6 +762,85 @@ refinement, not a requirement.
 `Observed` (measured from the image), `Inferred` (a prior chosen to close an
 ambiguity), or `User` (a deliberate choice). The fit never upgrades an
 inference to observation.
+
+## 4b. Observed style transfer and its provenance join
+
+The generator must replicate the *style* of the footage, not only its geometry.
+`rheo theme fit` binds the style fit to the bundle's own scene, so the fit
+changes pixels instead of producing a report.
+
+**One observer per view, one projection.** Every `scene.panels[i]` is projected
+through a camera into an observed frame; the pixels that land on it are its
+observed mask, and `fit_surface_material` returns `albedo`, `accent`, `form`,
+`form_scale`, `form_depth`, `form_anisotropy`, `roughness`, `metallic`. Panels
+with no observed support keep their authored values and are counted `Unknown`.
+
+**The projection is a join, not an average.** Colour accumulates per provenance
+rank and a panel reads the highest-confidence rank with any evidence. Averaging
+the ranks was measured and rejected: a stand-in view dragged a measured panel
+from **0.0400 to 0.0754**. So a view from a reconstruction-grade pose is
+`Observed`; a view from a supplied stand-in pose is `Hypothesized`, and it may
+**only fill panels that no observed view reached** — and those panels are
+labelled `inferred`. Observed never upgrades.
+
+`rheo theme score` is the falsifier: pixel-weighted mean `|ΔRGB|` between each
+panel's stored albedo and the observed mean of the pixels landing on it. A
+bundle styled from the wrong footage must lose, and does:
+
+```text
+Wolf3D  authored 0.1271 | observed 0.0400 (3.2x) | wrong footage 0.1547 (worse than authored)
+Doom    authored 0.1418 | observed 0.0393 (3.6x)
+```
+
+Multi-view fill holds the observed score bit-identical while shrinking the
+unknown set: Wolf3D **12 -> 8** panels, Doom **62 -> 41**. After the Wolf3D
+two-view fit the provenance partition is `{observed: 17, inferred: 4,
+authored: 8}` — each label carrying exactly the evidence it earned.
+
+**Unobserved panels are completed by relation, not by invention.** A panel no
+observer reached still belongs to a surface relation: its thin axis (the normal
+direction) and its side of the room. Panels of the same class share a style, so
+the best-supported member speaks for the class — observed outranks
+hypothesized, then the best-resolved patch wins. The filled panel is labelled
+`inferred` and records `style_relation: "axis<k>:side<±1>"`. A relation with no
+observed exemplar is not a licence: that panel keeps its authored style and
+stays `Unknown`, because a relation cannot invent what no observation supports.
+
+```text
+Wolf3D  29/29 panels   17 observed + 12 inferred-relation + 0 unknown   |dRGB| 0.0400
+Doom   115/118 panels  56 observed + 59 inferred-relation + 3 unknown   |dRGB| 0.0393
+```
+
+The three residual Doom panels are the +Z far wall, a class with no observed
+member. They stay authored, which is the correct answer rather than a gap.
+
+**Reflectance, not radiance — and the limit of a per-panel fit (2026-11-23).**
+`fit_surface_material` returns the observed RGB as the albedo. That is a
+*radiance*, not a *reflectance*: it already contains the source's own
+illumination, and the field then lights it again. The correct relation is
+`albedo = srgb_linear(observed) / E`, with `E` the same direct term the field
+applies. `fit_surface_material_lit(..., Some(E))` implements it and a round-trip
+test holds the identity `shade(fit(observed, E), E) = observed`. The un-de-litted
+variant is retained as the default because the de-lit fit is only usable where a
+reflectance can vary.
+
+It cannot vary here. Panels are one flat albedo each, and the Doom ceiling is a
+single 29 m slab, so an invented light pool lies *inside* one panel and a constant
+reflectance cannot cancel it. Measured on `doom_modern`, applying the exact
+de-lighting transform with the bundle's own lights and re-lighting it:
+
+```text
+                    plume   ceiling away   ratio   frame
+as fitted           131.4       28.8        4.6     60.6
+de-lit per panel     97.6       11.8        8.3     35.5
+```
+
+Worse on every line: the pool survives, the contrast rises, the frame darkens.
+So de-lighting belongs at **per-pixel** granularity — the observed texture pages
+the engine already carries (`page_snapshot`, `room_observed.wgsl`) — not per
+panel. Until the fit returns a spatial albedo, the honest answer for a hot pool
+on a flat dark panel is either that texture path or bounding the source's form in
+the field; a per-panel constant cannot represent it.
 
 ## 5. The corrugated walkway
 
@@ -571,7 +902,8 @@ rheo-bundle           procedural seed container: evidence/relations/family/const
 rheo-metrics          RGB/edge IoU, SSIM, NLL, coverage, AUSE, ECE
 rheo-bench            synthetic ground truth + film-run annotations + harness
 dzog-play             existing Bevy player; absorbs RheoPlay menu/config/load/record
-rheo-cli              thin ingest/bundle/fit/evaluate commands
+rheo-cli              thin ingest/bundle/fit/evaluate commands;
+                      `theme fit|score` (observed style) and `evaluate sfm-health`
 archived               `docs/archive/rheo-generator-2026-11-22` (M5); modules migrated
 rheo-dzog-render      the one renderer
 ```
@@ -614,6 +946,20 @@ observed-window diagnostic, not the product. The bot task is the product. See
 [`docs/brainstorming/2026-11-22-progress-without-frame-parity.md`](./brainstorming/2026-11-22-progress-without-frame-parity.md).
 
 Scientific acceptance (current program):
+
+`rheo evaluate covariance --split fit|holdout` reports discrete normalized AUSE
+against mean per-camera reprojection residual, using conditional translation
+sigma as the ranking score. It averages retained mean-error gaps to the oracle,
+normalized by full-set mean error. Uniform and reversed rankings are controls;
+rescaling sigma does not change AUSE. Covariance uses the same observations, so
+this diagnostic does not certify independent pose accuracy.
+
+`rheo evaluate relations --primitives FIT.json --reference LABELS.json` reports
+typed, undirected edge F1 and TP/FP/FN. Supply an independently labelled,
+exhaustive edge list (`[{"a":0,"b":1,"kind":"orthogonal"}]`) over the exact same
+primitive indices. An index is not a correspondence across separate fits.
+For partial review use `{"pairs":[[0,1]],"labels":[...]}`: only those pairs
+count, and an empty scope has no score. Report the scope alongside F1.
 
 - The automatic evidence pipeline reproduces the film-run SfM/scale and
   synthetic ground-truth primitives within tolerance.

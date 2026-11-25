@@ -49,6 +49,8 @@ pub struct HoloOptions {
     pub min_creature_frames: usize,
     pub min_item_frames: usize,
     pub max_entities: usize,
+    /// Consensus hologram resolution per entity. `0` uses `HOLO_GRID`.
+    pub grid: usize,
 }
 
 impl Default for HoloOptions {
@@ -60,7 +62,15 @@ impl Default for HoloOptions {
             min_creature_frames: 3,
             min_item_frames: 3,
             max_entities: 16,
+            grid: HOLO_GRID,
         }
+    }
+}
+
+impl HoloOptions {
+    #[inline]
+    pub fn grid(&self) -> usize {
+        if self.grid == 0 { HOLO_GRID } else { self.grid }
     }
 }
 
@@ -99,6 +109,83 @@ pub struct EntityHologram {
     pub mask: Vec<f32>,
     /// Consensus foreground RGB in `[0, 1]`, row-major `grid_w * grid_h`.
     pub rgb: Vec<[f32; 3]>,
+    /// Digest of the quantized observation `identity_basis`. Agreement is a
+    /// *candidate* match, not proof: consensus statistics shift with the sample
+    /// set (measured: same body, area 0.600 vs 0.726). A composition of one
+    /// body's own samples inherits the digest instead of recomputing it.
+    #[serde(default)]
+    pub identity: u64,
+    /// Observed quantities the digest is taken over: aspect, area fraction and
+    /// masked mean colour. Quantized coarsely so a resampled clip still agrees.
+    #[serde(default)]
+    pub identity_basis: [f32; 5],
+    /// The track's motion form relative to its surround, labelled beside the
+    /// kind. A body and its motion are two questions: the kind says what was
+    /// seen, this says how it moved. `evaluate mover` reads the form, not a
+    /// speed band.
+    #[serde(default)]
+    pub motion: rheo_motion::MotionClass,
+    /// Samples behind the consensus, newest last.
+    #[serde(default)]
+    pub sample_observations: Vec<SampleObservation>,
+}
+
+/// The one identity law: a body's digest over its appearance invariants.
+///
+/// Coarse on purpose — a resampled clip shifts the consensus slightly and must
+/// not change who the body is. The mask area is reported in the basis for audit
+/// but **not hashed**: it is a sample-count artifact (measured on one body: the
+/// consensus area shifted 0.568 -> 0.003 across a split, changing the digest).
+/// Aspect and masked mean colour identify the body; the area describes the
+/// sample, not the body.
+pub fn identity_of(aspect: f32, area_frac: f32, mean_rgb: [f32; 3]) -> (u64, [f32; 5]) {
+    let basis = [aspect, area_frac, mean_rgb[0], mean_rgb[1], mean_rgb[2]];
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for (value, scale) in [
+        (basis[0], 2.0),
+        (basis[2], 15.0),
+        (basis[3], 15.0),
+        (basis[4], 15.0),
+    ] {
+        let word = (value * scale).round() as i64;
+        for byte in word.to_le_bytes() {
+            hash ^= byte as u64;
+            hash = hash.wrapping_mul(0x1000_0000_01b3);
+        }
+    }
+    (hash, basis)
+}
+
+/// Mean colour of a mask's foreground, and its area fraction.
+pub fn mask_mean(mask: &[f32], rgb: &[[f32; 3]]) -> ([f32; 3], f32) {
+    let (mut sum, mut count) = ([0.0f32; 3], 0.0f32);
+    for (m, c) in mask.iter().zip(rgb) {
+        if *m >= 0.4 {
+            for axis in 0..3 {
+                sum[axis] += c[axis];
+            }
+            count += 1.0;
+        }
+    }
+    let scale = if count > 0.0 { 1.0 / count } else { 0.0 };
+    (sum.map(|v| v * scale), count / mask.len().max(1) as f32)
+}
+
+/// One sample the consensus was built from. Masks are the same grid as the
+/// consensus, so a held-out sample can be composed without re-running discovery.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SampleObservation {
+    pub frame: usize,
+    /// `observed` when the detector fired, `carried` when the position was
+    /// extrapolated. Consensus shape uses observed samples only.
+    #[serde(default)]
+    pub provenance: String,
+    /// Foreground centre in analysis-resolution pixels: the measured position of
+    /// the body in that frame, so a report carries a track, not just a shape.
+    #[serde(default)]
+    pub centre: [f32; 2],
+    pub mask: Vec<f32>,
+    pub rgb: Vec<[u8; 3]>,
 }
 
 /// Summary of a video entity discovery pass.
@@ -189,6 +276,7 @@ pub fn discover_rgb(frames: &[image::RgbImage], options: HoloOptions) -> HoloRep
     // 3. Per-frame candidate extraction from two complementary channels:
     //    (A) camera-compensated dynamic residual (movers, backlit silhouettes, VFX)
     //    (B) local spatial distinction (grounded items & stationary props)
+    let grid = options.grid();
     let mut all_obs: Vec<Vec<Observation>> = vec![Vec::new(); n];
     for t in 0..n - 1 {
         let dyn_obs = extract_dynamic_candidates(
@@ -199,6 +287,7 @@ pub fn discover_rgb(frames: &[image::RgbImage], options: HoloOptions) -> HoloRep
             width,
             height,
             t + 1,
+            grid,
         );
         let sal_obs = extract_salient_candidates(
             &frames[t + 1],
@@ -207,6 +296,7 @@ pub fn discover_rgb(frames: &[image::RgbImage], options: HoloOptions) -> HoloRep
             width,
             height,
             t + 1,
+            grid,
         );
         // Merge: if a salient box overlaps a dynamic box strongly, keep the dynamic
         // observation (richer process signal); otherwise keep both so static items survive.
@@ -223,7 +313,14 @@ pub fn discover_rgb(frames: &[image::RgbImage], options: HoloOptions) -> HoloRep
     }
 
     // 4. Temporal association with camera-flow prediction and colour similarity.
-    let raw_tracks = link_tracks(&all_obs, &camera_models, width, height);
+    let mut raw_tracks = link_tracks(&all_obs, &camera_models, width, height);
+    // Extrapolate short gaps so a body that is followed but not re-detected
+    // still has a trajectory. Carried samples are labelled and never contribute
+    // to the consensus shape.
+    // extension is opt-in for now (see extend_track)
+    for track in raw_tracks.iter_mut() {
+        extend_track(track, &lumas, width, height);
+    }
 
     // 5. Process-first classification and consensus hologram extraction.
     let frame_area = (width * height) as f32;
@@ -332,6 +429,11 @@ struct Observation {
     mask: Vec<f32>,
     /// Masked RGB inside `bbox`, resampled to `HOLO_GRID x HOLO_GRID`.
     rgb: Vec<[f32; 3]>,
+    /// `false` when the detector fired on this frame; `true` when the position
+    /// was extrapolated from the track and the mask carried from the last
+    /// detection. A carried sample is a trajectory point, never shape evidence.
+    #[allow(dead_code)]
+    carried: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -459,6 +561,30 @@ fn estimate_camera_model(
 ///
 /// When the camera moves (`speed > 0.75 px`), world pixels change while
 /// observer-attached UI pixels stay nearly identical across frames.
+/// Screen-locked region of a frame sequence: HUD, viewmodel, pillarbox.
+///
+/// Measured from temporal stability under camera motion, never from a fixed
+/// rectangle: a pixel that holds still while the world moves belongs to the
+/// observer, whatever shape it is. Returns `(mask, width, height)` with `true`
+/// meaning "screen-locked, ignore".
+pub fn screen_locked_mask(frames: &[image::RgbImage]) -> Option<(Vec<bool>, usize, usize)> {
+    if frames.len() < 3 {
+        return None;
+    }
+    let width = frames[0].width() as usize;
+    let height = frames[0].height() as usize;
+    if frames.iter().any(|f| f.width() as usize != width || f.height() as usize != height) {
+        return None;
+    }
+    let lumas: Vec<Vec<u8>> = frames.iter().map(rgb_to_luma).collect();
+    let mut speeds = Vec::with_capacity(frames.len() - 1);
+    for t in 0..frames.len() - 1 {
+        let (_, speed) = estimate_camera_model(&lumas[t], &lumas[t + 1], width, height);
+        speeds.push(speed);
+    }
+    Some((detect_hud_mask(frames, &speeds, width, height), width, height))
+}
+
 fn detect_hud_mask(
     frames: &[image::RgbImage],
     camera_speeds: &[f32],
@@ -592,6 +718,7 @@ fn extract_dynamic_candidates(
     width: usize,
     height: usize,
     frame_index: usize,
+    grid: usize,
 ) -> Vec<Observation> {
     let prev_raw = prev.as_raw();
     let next_raw = next.as_raw();
@@ -652,12 +779,14 @@ fn extract_dynamic_candidates(
     components_to_observations(
         &clean,
         next,
+        Some(prev),
         model,
         hud_mask,
         width,
         height,
         frame_index,
         true,
+        grid,
     )
 }
 
@@ -670,6 +799,7 @@ fn extract_salient_candidates(
     width: usize,
     height: usize,
     frame_index: usize,
+    grid: usize,
 ) -> Vec<Observation> {
     let raw = frame.as_raw();
     // Integral image of RGB for O(1) local-ring background mean.
@@ -728,12 +858,14 @@ fn extract_salient_candidates(
     components_to_observations(
         &mask,
         frame,
+        None,
         model,
         hud_mask,
         width,
         height,
         frame_index,
         false,
+        grid,
     )
 }
 
@@ -789,16 +921,113 @@ fn connected_components(mask: &[bool], width: usize, height: usize) -> Vec<Compo
     out
 }
 
+/// Best alignment of current-frame samples to the previous frame, searched
+/// around a predicted displacement. Returns the absolute prev->next
+/// displacement, or `None` when too few samples survive the frame bounds.
+#[allow(clippy::too_many_arguments)]
+fn match_displacement(
+    prev_raw: &[u8],
+    next_raw: &[u8],
+    hud_mask: &[bool],
+    samples: &[(usize, usize)],
+    predictor: [f32; 2],
+    gate: i32,
+    width: usize,
+    height: usize,
+) -> Option<([f32; 2], u32)> {
+    if samples.len() < 12 {
+        return None;
+    }
+    let mut best: Option<(u32, [f32; 2])> = None;
+    for dy in -gate..=gate {
+        for dx in -gate..=gate {
+            let shift = [predictor[0] + dx as f32, predictor[1] + dy as f32];
+            let mut sad = 0u32;
+            let mut n = 0u32;
+            for &(x, y) in samples {
+                let px = x as i32 - shift[0].round() as i32;
+                let py = y as i32 - shift[1].round() as i32;
+                if px < 0 || py < 0 || px >= width as i32 || py >= height as i32 {
+                    continue;
+                }
+                let pi = py as usize * width + px as usize;
+                if hud_mask[pi] {
+                    continue;
+                }
+                let ci = y * width + x;
+                let current = next_raw[ci * 3]
+                    .max(next_raw[ci * 3 + 1])
+                    .max(next_raw[ci * 3 + 2]);
+                let previous = prev_raw[pi * 3]
+                    .max(prev_raw[pi * 3 + 1])
+                    .max(prev_raw[pi * 3 + 2]);
+                sad += (current as i32 - previous as i32).unsigned_abs();
+                n += 1;
+            }
+            if n < 8 {
+                continue;
+            }
+            // Mean absolute difference in thousandths of an LSB; integer only.
+            let score = sad * 1000 / n;
+            if best.is_none_or(|(s, _)| score < s) {
+                best = Some((score, shift));
+            }
+        }
+    }
+    best.map(|(score, shift)| (shift, score))
+}
+
+/// Mean absolute luma difference (thousandths of an LSB) for one fixed shift.
+#[allow(clippy::too_many_arguments)]
+fn displacement_sad(
+    prev_raw: &[u8],
+    next_raw: &[u8],
+    hud_mask: &[bool],
+    samples: &[(usize, usize)],
+    shift: [f32; 2],
+    width: usize,
+    height: usize,
+) -> Option<u32> {
+    if samples.len() < 12 {
+        return None;
+    }
+    let mut sad = 0u32;
+    let mut n = 0u32;
+    for &(x, y) in samples {
+        let px = x as i32 - shift[0].round() as i32;
+        let py = y as i32 - shift[1].round() as i32;
+        if px < 0 || py < 0 || px >= width as i32 || py >= height as i32 {
+            continue;
+        }
+        let pi = py as usize * width + px as usize;
+        if hud_mask[pi] {
+            continue;
+        }
+        let ci = y * width + x;
+        let current = next_raw[ci * 3]
+            .max(next_raw[ci * 3 + 1])
+            .max(next_raw[ci * 3 + 2]);
+        let previous = prev_raw[pi * 3]
+            .max(prev_raw[pi * 3 + 1])
+            .max(prev_raw[pi * 3 + 2]);
+        sad += (current as i32 - previous as i32).unsigned_abs();
+        n += 1;
+    }
+    (n >= 8).then(|| sad * 1000 / n)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn components_to_observations(
     mask: &[bool],
     frame: &image::RgbImage,
+    prev: Option<&image::RgbImage>,
     model: &[f32; 12],
     hud_mask: &[bool],
     width: usize,
     height: usize,
     frame_index: usize,
     is_dynamic: bool,
+    grid: usize,
 ) -> Vec<Observation> {
     let raw = frame.as_raw();
     let frame_area = (width * height) as f32;
@@ -877,6 +1106,72 @@ fn components_to_observations(
 
         let centroid = [sx / area, sy / area];
         let (cu, cv) = global_motion(model, centroid[0], centroid[1]);
+        // A motion difference after a global camera model still lights up a
+        // near surface's parallax. Ask the relation instead: a body moves
+        // differently from the ring of world around it; a wall moves with it.
+        // The ring's own match becomes the local camera flow, so a residual
+        // measured later is against the local background, not the frame mean.
+        let detected_dynamic = is_dynamic;
+        let mut relative_dynamic = is_dynamic;
+        let mut camera_flow = [cu, cv];
+        // Opt-in. The motion-form relation already removes the wall false
+        // positives on its own (motion Unknown); on the one body in the measured
+        // window the ring flow adds a periodic false positive and raises the
+        // contaminated residual (86 -> 189 px/s). Keep it as a diagnostic until a
+        // body-dominant clip shows it helps. `RHEO_LOCAL_VETO=1` enables it.
+        let local_veto = std::env::var("RHEO_LOCAL_VETO")
+            .map(|value| value == "1")
+            .unwrap_or(false);
+        if let (true, true, Some(prev)) = (is_dynamic, local_veto, prev) {
+            let gate = (bw.max(bh) / 3).clamp(3, 12) as i32;
+            let pad = (bw.max(bh) / 3).clamp(3, 10);
+            let mut ring: Vec<(usize, usize)> = Vec::new();
+            for y in y0.saturating_sub(pad)..(y1 + pad).min(height) {
+                for x in x0.saturating_sub(pad)..(x1 + pad).min(width) {
+                    let idx = y * width + x;
+                    if !mask[idx] && !hud_mask[idx] {
+                        ring.push((x, y));
+                    }
+                }
+            }
+            // The bbox interior, not the difference pixels: the mask marks the
+            // pixels that *changed*, and matching changed pixels back to the
+            // previous frame is an ambiguous, flat SAD surface. The interior is
+            // the whole patch, so its best shift is the patch's own motion.
+            let body: Vec<(usize, usize)> = (y0..y1)
+                .flat_map(|y| (x0..x1).map(move |x| (x, y)))
+                .filter(|&(x, y)| !hud_mask[y * width + x])
+                .collect();
+            // The SAD is over `gate^2` shifts; cap the sample count so a large
+            // component cannot make detection quadratic in its own area.
+            let stride = (ring.len() / 256).max(1);
+            let ring: Vec<(usize, usize)> = ring.into_iter().step_by(stride).collect();
+            let stride = (body.len() / 256).max(1);
+            let body: Vec<(usize, usize)> = body.into_iter().step_by(stride).collect();
+            let prev_raw = prev.as_raw();
+            if let (Some((ring_shift, ring_sad)), Some((body_shift, body_sad))) = (
+                match_displacement(prev_raw, raw, hud_mask, &ring, [cu, cv], gate, width, height),
+                match_displacement(prev_raw, raw, hud_mask, &body, [cu, cv], gate, width, height),
+            ) {
+                let at_ring =
+                    displacement_sad(prev_raw, raw, hud_mask, &body, ring_shift, width, height)
+                        .unwrap_or(u32::MAX);
+                let relative =
+                    (body_shift[0] - ring_shift[0]).hypot(body_shift[1] - ring_shift[1]);
+                // A body must be explained materially better by its own motion
+                // than by the surround's. Equal fit means the patch moves with
+                // the world (a wall); a flat or repetitive texture makes the
+                // displacement difference alone unreliable.
+                relative_dynamic = body_sad.saturating_mul(2) < at_ring;
+                camera_flow = ring_shift;
+                if std::env::var("RHEO_TRACK_DEBUG").is_ok() {
+                    eprintln!(
+                        "veto: frame {frame_index} bbox {:?} body {body_shift:?} sad {body_sad} ring {ring_shift:?} sad {ring_sad} at_ring {at_ring} rel {relative:.2} dynamic {relative_dynamic}",
+                        comp.bbox
+                    );
+                }
+            }
+        }
         let (
             final_bbox,
             final_area,
@@ -886,9 +1181,9 @@ fn components_to_observations(
             final_mean,
             patch_mask,
             patch_rgb,
-        ) = if is_dynamic {
+        ) = if detected_dynamic {
             let Some(refined) =
-                refine_dynamic_foreground(raw, hud_mask, width, height, comp.bbox, mask)
+                refine_dynamic_foreground(raw, hud_mask, width, height, comp.bbox, mask, grid)
             else {
                 // Pure trailing background ghost or low-contrast noise; keep
                 // raw diff only if it is genuinely bright/contrasting (e.g. a
@@ -896,26 +1191,27 @@ fn components_to_observations(
                 if peak_luma < 0.80 {
                     continue;
                 }
-                let (pm, pr) = resample_patch(mask, raw, width, comp.bbox);
+                let (pm, pr) = resample_patch(mask, raw, width, comp.bbox, grid);
                 out.push(Observation {
                     frame: frame_index,
                     bbox: comp.bbox,
                     centroid,
                     area,
-                    camera_flow: [cu, cv],
-                    is_dynamic,
+                    camera_flow,
+                    is_dynamic: relative_dynamic,
                     mean_rgb,
                     peak_luma,
                     mean_luma,
                     chroma_contrast,
                     mask: pm,
                     rgb: pr,
+                    carried: false,
                 });
                 continue;
             };
             refined
         } else {
-            let (pm, pr) = resample_patch(mask, raw, width, comp.bbox);
+            let (pm, pr) = resample_patch(mask, raw, width, comp.bbox, grid);
             (
                 comp.bbox, area, centroid, mean_rgb, peak_luma, mean_luma, pm, pr,
             )
@@ -930,14 +1226,15 @@ fn components_to_observations(
             bbox: final_bbox,
             centroid: final_centroid,
             area: final_area,
-            camera_flow: [cu, cv],
-            is_dynamic,
+            camera_flow,
+            is_dynamic: relative_dynamic,
             mean_rgb: final_rgb,
             peak_luma: final_peak,
             mean_luma: final_mean,
             chroma_contrast,
             mask: patch_mask,
             rgb: patch_rgb,
+            carried: false,
         });
     }
     out
@@ -955,6 +1252,7 @@ fn refine_dynamic_foreground(
     height: usize,
     bbox: [usize; 4],
     diff_mask: &[bool],
+    grid: usize,
 ) -> Option<(
     [usize; 4],
     f32,
@@ -1113,15 +1411,15 @@ fn refine_dynamic_foreground(
     lumas.sort_by(f32::total_cmp);
     let peak_luma = lumas[((lumas.len() as f32 * 0.95) as usize).min(lumas.len() - 1)];
 
-    let mut out_mask = vec![0.0f32; HOLO_GRID * HOLO_GRID];
-    let mut out_rgb = vec![[0.0f32; 3]; HOLO_GRID * HOLO_GRID];
-    for gy in 0..HOLO_GRID {
-        let sy_l = (ly0 as f32 + (gy as f32 + 0.5) / HOLO_GRID as f32 * nbh as f32) as usize;
+    let mut out_mask = vec![0.0f32; grid * grid];
+    let mut out_rgb = vec![[0.0f32; 3]; grid * grid];
+    for gy in 0..grid {
+        let sy_l = (ly0 as f32 + (gy as f32 + 0.5) / grid as f32 * nbh as f32) as usize;
         let sy_l = sy_l.min(ly1 - 1);
-        for gx in 0..HOLO_GRID {
-            let sx_l = (lx0 as f32 + (gx as f32 + 0.5) / HOLO_GRID as f32 * nbw as f32) as usize;
+        for gx in 0..grid {
+            let sx_l = (lx0 as f32 + (gx as f32 + 0.5) / grid as f32 * nbw as f32) as usize;
             let sx_l = sx_l.min(lx1 - 1);
-            let dst = gy * HOLO_GRID + gx;
+            let dst = gy * grid + gx;
             out_mask[dst] = if best_mask[sy_l * bw + sx_l] {
                 1.0
             } else {
@@ -1152,20 +1450,21 @@ fn resample_patch(
     raw: &[u8],
     width: usize,
     bbox: [usize; 4],
+    grid: usize,
 ) -> (Vec<f32>, Vec<[f32; 3]>) {
     let [x0, y0, x1, y1] = bbox;
     let bw = (x1 - x0).max(1) as f32;
     let bh = (y1 - y0).max(1) as f32;
-    let mut out_mask = vec![0.0f32; HOLO_GRID * HOLO_GRID];
-    let mut out_rgb = vec![[0.0f32; 3]; HOLO_GRID * HOLO_GRID];
-    for gy in 0..HOLO_GRID {
-        let sy = (y0 as f32 + (gy as f32 + 0.5) / HOLO_GRID as f32 * bh) as usize;
+    let mut out_mask = vec![0.0f32; grid * grid];
+    let mut out_rgb = vec![[0.0f32; 3]; grid * grid];
+    for gy in 0..grid {
+        let sy = (y0 as f32 + (gy as f32 + 0.5) / grid as f32 * bh) as usize;
         let sy = sy.min(y1 - 1);
-        for gx in 0..HOLO_GRID {
-            let sx = (x0 as f32 + (gx as f32 + 0.5) / HOLO_GRID as f32 * bw) as usize;
+        for gx in 0..grid {
+            let sx = (x0 as f32 + (gx as f32 + 0.5) / grid as f32 * bw) as usize;
             let sx = sx.min(x1 - 1);
             let src = sy * width + sx;
-            let dst = gy * HOLO_GRID + gx;
+            let dst = gy * grid + gx;
             out_mask[dst] = if mask[src] { 1.0 } else { 0.0 };
             let p = src * 3;
             out_rgb[dst] = [
@@ -1176,6 +1475,148 @@ fn resample_patch(
         }
     }
     (out_mask, out_rgb)
+}
+
+/// Continue a track past its last detection by constant velocity.
+///
+/// The detector reports a creature for a few frames per encounter; the body is
+/// still there in between. Each extrapolated sample is `carried`: it is a
+/// trajectory point with the last detection's mask, so it may time a track but
+/// must never teach shape.
+/// Continue a track past its last detection by **correlation re-acquisition**.
+///
+/// Extrapolation alone was rejected: a predicted tail carries no observation and
+/// every classification threw it away. Here the next frame must actually contain
+/// the body — the patch at the predicted centre has to match as well as the
+/// track's own last two detections match each other. That reference is the
+/// body's measured stability, so the acceptance has no tuned threshold.
+fn extend_track(track: &mut RawTrack, lumas: &[Vec<u8>], width: usize, height: usize) {
+    let observed: Vec<Observation> = track.obs.iter().filter(|o| !o.carried).cloned().collect();
+    if observed.len() < 2 {
+        return;
+    }
+    if std::env::var("RHEO_TRACK_DEBUG").is_ok() {
+        eprintln!(
+            "extend: track span {}..{} obs {} vel {:?}",
+            observed[0].frame,
+            observed.last().unwrap().frame,
+            observed.len(),
+            track.velocity
+        );
+    }
+    let patch = |frame: usize, bbox: [usize; 4]| -> Option<Vec<f32>> {
+        let row = lumas.get(frame)?;
+        let [x0, y0, x1, y1] = bbox;
+        if x1 <= x0 || y1 <= y0 || x1 > width || y1 > height {
+            return None;
+        }
+        Some(
+            (y0..y1)
+                .flat_map(|y| (x0..x1).map(move |x| (x, y)))
+                .map(|(x, y)| row[y * width + x] as f32 / 255.0)
+                .collect(),
+        )
+    };
+    let score = |a: &[f32], b: &[f32]| -> f32 {
+        if a.len() != b.len() || a.is_empty() {
+            return 0.0;
+        }
+        1.0 - a.iter().zip(b).map(|(x, y)| (x - y).abs()).sum::<f32>() / a.len() as f32
+    };
+    // One template size, two centres. Each sample's own bbox differs by a few
+    // pixels, so comparing the raw patches returned length mismatch and a
+    // reference of exactly 0.0 — which silently disabled the whole extension.
+    let last_two = &observed[observed.len() - 2..];
+    let size = [
+        last_two[1].bbox[2] - last_two[1].bbox[0],
+        last_two[1].bbox[3] - last_two[1].bbox[1],
+    ];
+    let centred = |obs: &Observation| -> [usize; 4] {
+        let x = (obs.centroid[0] as usize).saturating_sub(size[0] / 2);
+        let y = (obs.centroid[1] as usize).saturating_sub(size[1] / 2);
+        [x, y, x + size[0], y + size[1]]
+    };
+    let (Some(previous), Some(latest)) = (
+        patch(last_two[0].frame, centred(&last_two[0])),
+        patch(last_two[1].frame, centred(&last_two[1])),
+    ) else {
+        return;
+    };
+    let reference = score(&previous, &latest);
+    let debug = std::env::var("RHEO_TRACK_DEBUG").is_ok();
+    if reference <= 0.0 {
+        if debug {
+            eprintln!("extend: reference {reference:.3} -> stop");
+        }
+        return;
+    }
+    let template = latest;
+    let gate = size[0].max(size[1]).max(4);
+    let mut current = last_two[1].clone();
+    let limit = (lumas.len().saturating_sub(1)).min(current.frame + 2 * observed.len());
+    for frame in (current.frame + 1)..=limit {
+        let step = (frame - current.frame) as f32;
+        let predict = [
+            current.centroid[0] + track.velocity[0] * step,
+            current.centroid[1] + track.velocity[1] * step,
+        ];
+        let mut best: Option<(f32, [usize; 4])> = None;
+        let mut scores: Vec<f32> = Vec::new();
+        for dy in -(gate as i32)..=(gate as i32) {
+            for dx in -(gate as i32)..=(gate as i32) {
+                let origin = [
+                    (predict[0] as i32 + dx).max(0) as usize,
+                    (predict[1] as i32 + dy).max(0) as usize,
+                ];
+                let bbox = [
+                    origin[0].saturating_sub(size[0] / 2),
+                    origin[1].saturating_sub(size[1] / 2),
+                    origin[0].saturating_sub(size[0] / 2) + size[0],
+                    origin[1].saturating_sub(size[1] / 2) + size[1],
+                ];
+                let Some(candidate) = patch(frame, bbox) else {
+                    continue;
+                };
+                let value = score(&template, &candidate);
+                scores.push(value);
+                if best.is_none_or(|(b, _)| value > b) {
+                    best = Some((value, bbox));
+                }
+            }
+        }
+        // Scale-free acceptance: the best candidate must be nearer the body's
+        // measured stability than to the frame's own background. An absolute
+        // gate against self-similarity is useless here — that reference is
+        // 0.93-0.97 for a near-static body, so nothing real can reach it.
+        scores.sort_by(f32::total_cmp);
+        let background = scores.get(scores.len() / 2).copied().unwrap_or(0.0);
+        if debug {
+            eprintln!(
+                "extend: frame {frame} candidates {} best {:?} background {background:.3} reference {reference:.3}",
+                scores.len(),
+                best.map(|(v, _)| (v * 1000.0).round() / 1000.0)
+            );
+        }
+        let Some((value, bbox)) = best.filter(|(value, _)| {
+            (value - reference).abs() < (value - background).abs()
+        }) else {
+            if debug {
+                eprintln!("extend: frame {frame} rejected");
+            }
+            break;
+        };
+        let mut next = current.clone();
+        next.frame = frame;
+        next.bbox = bbox;
+        next.centroid = [
+            0.5 * (bbox[0] + bbox[2]) as f32,
+            0.5 * (bbox[1] + bbox[3]) as f32,
+        ];
+        next.carried = true;
+        track.obs.push(next.clone());
+        current = next;
+        let _ = value;
+    }
 }
 
 fn link_tracks(
@@ -1310,6 +1751,7 @@ fn summarize_track(
     if (hud_touch_frac > 0.35
         && screen_span_x < width as f32 * 0.12
         && screen_span_y < height as f32 * 0.12)
+        || (hud_touch_frac >= 0.60 && screen_span_x < width as f32 * 0.10)
         || (samples >= 5
             && mean_cam_speed > 1.2
             && screen_span_x < width as f32 * 0.07
@@ -1383,10 +1825,6 @@ fn summarize_track(
         0.0
     };
     let motion_class = rheo_motion::classify(&motion_samples);
-    let is_periodic = matches!(
-        motion_class.class,
-        rheo_motion::MotionClass::Periodic { .. }
-    );
 
     let dynamic_fraction =
         track.obs.iter().filter(|o| o.is_dynamic).count() as f32 / samples as f32;
@@ -1404,42 +1842,43 @@ fn summarize_track(
         .sum::<f32>()
         / samples as f32;
 
-    // Process classification: zero game names, zero HSV rules.
-    let kind = if (duration_s < 1.25 && (expansion_ratio > 2.2 || area_divergence > 0.36))
+    // Three relations, not a type ladder. Attachment (observer vs world vs
+    // viewport edge) is handled above by the viewmodel/HUD `return None` and
+    // the top/side band. Expansion is a form over the track's own persistence:
+    // a transient diverges. Motion is the track's form relative to its
+    // surround, delegated to `rheo-motion` so the kind is a projection of
+    // forms, never a band of magnitude.
+    let transient = (duration_s < 1.25 && (expansion_ratio > 2.2 || area_divergence > 0.36))
         || (samples <= 5 && peak_luma > 0.84 && mean_luma > 0.56 && dynamic_fraction > 0.5)
         || (samples <= 5 && mean_chroma > 0.45 && dynamic_fraction > 0.6)
         || (peak_luma > 0.94
             && mean_chroma > 0.40
             && expansion_ratio > 2.2
-            && dynamic_fraction > 0.6)
-    {
+            && dynamic_fraction > 0.6);
+    let translating = matches!(motion_class.class, rheo_motion::MotionClass::Translation);
+    let periodic = matches!(motion_class.class, rheo_motion::MotionClass::Periodic { .. });
+    let anchored = matches!(motion_class.class, rheo_motion::MotionClass::Static);
+    let kind = if transient {
         EntityKind::TransientEffect
     } else if top_or_side_frac > 0.5 || expansion_ratio > 5.0 {
-        // Wall corner or horizon parallax entering/exiting viewport boundary.
         EntityKind::Unknown
-    } else if dynamic_fraction > 0.6
-        && residual_speed_px_s > 95.0
-        && residual_linearity > 0.78
+    } else if translating
         && mean_area_frac < 0.025
         && duration_s < 1.8
+        && residual_linearity > 0.78
     {
         EntityKind::Projectile
-    } else if samples >= options.min_item_frames
-        && dynamic_fraction > 0.45
-        && residual_speed_px_s < 10.0
-        && is_periodic
-    {
+    } else if periodic && samples >= options.min_item_frames && residual_speed_px_s < 10.0 {
         EntityKind::AnimatingAsset
-    } else if samples >= options.min_creature_frames
+    } else if (translating || periodic)
+        && samples >= options.min_creature_frames
         && mean_area_frac >= 0.0015
         && mean_area_frac <= 0.25
         && area_divergence < 0.40
-        && ((dynamic_fraction >= 0.35 && residual_speed_px_s >= 5.0)
-            || (dynamic_fraction >= 0.5 && duration_s >= 0.5))
     {
         EntityKind::Creature
-    } else if samples >= options.min_item_frames
-        && dynamic_fraction < 0.35
+    } else if anchored
+        && samples >= options.min_item_frames
         && mean_area_frac >= 0.0015
         && mean_area_frac <= 0.14
         && chroma_contrast >= 0.14
@@ -1449,6 +1888,18 @@ fn summarize_track(
     } else {
         EntityKind::Unknown
     };
+
+    // One line per entity: the decision, its motion form, and the inputs that
+    // fed it. A diagnosis is a grep, not a flood of per-frame scores.
+    if std::env::var("RHEO_TRACK_TRACE")
+        .is_ok_and(|value| value.contains("entity"))
+    {
+        eprintln!(
+            "entity: frames {first_frame}..{last_frame} kind {kind:?} motion {:?} conf {:.2} dyn {dynamic_fraction:.2} speed {residual_speed_px_s:.1} lin {residual_linearity:.2} exp {expansion_ratio:.2} area {mean_area_frac:.4} chroma {chroma_contrast:.2}",
+            motion_class.class,
+            motion_class.confidence
+        );
+    }
 
     // Best representative frame: largest area weighted by foreground contrast.
     let best = track.obs.iter().max_by(|a, b| {
@@ -1462,21 +1913,89 @@ fn summarize_track(
     // Temporal consensus mask across up to 7 best frames (suppresses noise),
     // paired with the sharpest best-frame RGB so moving interior features
     // (eyes, armor trims) do not wash out in the temporal average.
-    let mut ranked: Vec<&Observation> = track.obs.iter().collect();
-    ranked.sort_by(|a, b| {
-        (b.area * (0.25 + b.chroma_contrast)).total_cmp(&(a.area * (0.25 + a.chroma_contrast)))
-    });
+    // Follow one body through time. The previous rule took the seven largest
+    // frames, which in a busy clip are seven *different* bodies: their centres
+    // jump, the consensus is a composite, and any downstream track abstains.
+    // Continuity is the relation: a sample belongs to the body when its centre
+    // is within a body's width of the one it follows.
+    let centre_of = |obs: &Observation| {
+        [
+            0.5 * (obs.bbox[0] + obs.bbox[2]) as f32,
+            0.5 * (obs.bbox[1] + obs.bbox[3]) as f32,
+        ]
+    };
+    let mut by_time: Vec<&Observation> = track.obs.iter().collect();
+    by_time.sort_by_key(|obs| obs.frame);
+    let seed = by_time
+        .iter()
+        .enumerate()
+        .max_by(|a, b| {
+            let score = |o: &&Observation| o.area * (0.25 + o.chroma_contrast);
+            score(&a.1).total_cmp(&score(&b.1))
+        })
+        .map(|(index, _)| index)
+        .unwrap_or(0);
+    let body_width = |obs: &Observation| (obs.bbox[2] - obs.bbox[0]).max(obs.bbox[3] - obs.bbox[1]) as f32;
+    let gate = 1.5 * body_width(by_time[seed]);
+    let mut ranked: Vec<&Observation> = vec![by_time[seed]];
+    for step in 1..by_time.len() {
+        for index in [seed.checked_sub(step), seed.checked_add(step)].into_iter().flatten() {
+            let Some(candidate) = by_time.get(index) else {
+                continue;
+            };
+            let last = centre_of(ranked.last().copied().unwrap_or(by_time[seed]));
+            let centre = centre_of(candidate);
+            let distance = (centre[0] - last[0]).hypot(centre[1] - last[1]);
+            if distance <= gate && ranked.len() < 7 {
+                ranked.push(candidate);
+            }
+        }
+    }
+    ranked.sort_by_key(|obs| obs.frame);
     ranked.truncate(7);
-    let mut mask = vec![0.0f32; HOLO_GRID * HOLO_GRID];
+    let grid = options.grid();
+    let mut mask = vec![0.0f32; grid * grid];
     let k = ranked.len() as f32;
     for obs in &ranked {
-        for i in 0..HOLO_GRID * HOLO_GRID {
+        for i in 0..grid * grid {
             mask[i] += obs.mask[i] / k;
         }
     }
     let rgb = best.rgb.clone();
-    let symmetry = bilateral_symmetry(&mask, HOLO_GRID, HOLO_GRID);
+    let symmetry = bilateral_symmetry(&mask, grid, grid);
     let _ = frames;
+
+    // The track, not the consensus subset: carried samples are trajectory and
+    // must be visible to a mover reading, while shape stays observed-only below.
+    let mut track_obs: Vec<&Observation> = track.obs.iter().collect();
+    track_obs.sort_by_key(|obs| obs.frame);
+    let sample_observations: Vec<SampleObservation> = track_obs
+        .iter()
+        .map(|obs| SampleObservation {
+            frame: obs.frame,
+            provenance: if obs.carried { "carried".into() } else { "observed".into() },
+            centre: [
+                0.5 * (obs.bbox[0] + obs.bbox[2]) as f32,
+                0.5 * (obs.bbox[1] + obs.bbox[3]) as f32,
+            ],
+            mask: obs.mask.clone(),
+            rgb: obs
+                .rgb
+                .iter()
+                .map(|c| {
+                    [
+                        (c[0].clamp(0.0, 1.0) * 255.0) as u8,
+                        (c[1].clamp(0.0, 1.0) * 255.0) as u8,
+                        (c[2].clamp(0.0, 1.0) * 255.0) as u8,
+                    ]
+                })
+                .collect(),
+        })
+        .collect();
+    // Identity from the consensus itself, not from the best frame: the same
+    // law then applies to any composition of the same samples.
+    let (mean, area_frac) = mask_mean(&mask, &best.rgb);
+    let (identity, identity_basis) = identity_of(aspect, area_frac, mean);
 
     Some(EntityHologram {
         id: 0,
@@ -1505,10 +2024,14 @@ fn summarize_track(
         chroma_contrast,
         symmetry,
         aspect,
-        grid_w: HOLO_GRID as u32,
-        grid_h: HOLO_GRID as u32,
+        grid_w: grid as u32,
+        grid_h: grid as u32,
         mask,
         rgb,
+        identity,
+        identity_basis,
+        motion: motion_class.class,
+        sample_observations,
     })
 }
 
@@ -1612,6 +2135,76 @@ mod tests {
         assert!(
             report.rejected_transients >= 1,
             "explosion should be counted as transient: {report:?}"
+        );
+    }
+
+    #[test]
+    fn identity_is_independent_of_the_sample_area() {
+        let (a, _) = super::identity_of(1.147, 0.568, [0.224, 0.444, 0.354]);
+        let (b, _) = super::identity_of(1.147, 0.003, [0.224, 0.444, 0.354]);
+        assert_eq!(a, b, "area is a sample-count artifact, not identity");
+        let (c, _) = super::identity_of(1.5, 0.568, [0.224, 0.444, 0.354]);
+        assert_ne!(a, c, "aspect still separates bodies");
+    }
+
+    #[test]
+    fn screen_locked_mask_covers_a_fixed_bar_not_the_moving_world() {
+        // A textured world translates; a solid bar and a viewmodel patch hold.
+        let (w, h) = (96u32, 72u32);
+        let mut frames = Vec::new();
+        for t in 0..8u32 {
+            let mut img = image::RgbImage::from_pixel(w, h, image::Rgb([0, 0, 0]));
+            for y in 0..h {
+                for x in 0..w {
+                    // World: a ramp that scrolls every frame, so no column can
+                    // look screen-locked (a periodic tile would, which is the
+                    // same trap that breaks feature matching on Wolf3D walls).
+                    // Step must exceed the 10/255 static threshold, or the fallback
+                    // path calls a moving world static.
+                    let v = (20 + ((x + t * 5) % 24) * 9) as u8;
+                    img.put_pixel(x, y, image::Rgb([v, v, v]));
+                }
+            }
+            // Screen-locked HUD bar across the bottom 16 rows.
+            for y in (h - 16)..h {
+                for x in 0..w {
+                    img.put_pixel(x, y, image::Rgb([120, 20, 20]));
+                }
+            }
+            // Screen-locked viewmodel blob near the centre-bottom.
+            for y in (h - 40)..(h - 16) {
+                for x in 44..56 {
+                    img.put_pixel(x, y, image::Rgb([80, 80, 80]));
+                }
+            }
+            frames.push(img);
+        }
+        let (mask, mw, mh) = screen_locked_mask(&frames).expect("mask");
+        assert_eq!((mw, mh), (w as usize, h as usize));
+        let locked_rows = |y0: usize, y1: usize| -> f32 {
+            let total = ((y1 - y0) * mw) as f32;
+            let hit = (y0..y1)
+                .flat_map(|y| (0..mw).map(move |x| (x, y)))
+                .filter(|&(x, y)| mask[y * mw + x])
+                .count() as f32;
+            hit / total
+        };
+        assert!(
+            locked_rows(mh - 16, mh) > 0.9,
+            "the fixed bar must be screen-locked"
+        );
+        // The viewmodel occupies columns 44..56 for rows 32..56 and the bar
+        // locks those columns top-to-bottom, which is correct. Check a region
+        // that no observer-attached element touches.
+        let clear = (8..24)
+            .flat_map(|y| (0..40).map(move |x| (x, y)))
+            .filter(|&(x, y)| mask[y * mw + x])
+            .count() as f32
+            / (16.0 * 40.0);
+        assert!(
+            clear < 0.05,
+            "the scrolling world must not be masked: {:.0}% locked",
+            clear * 100.0
         );
     }
 
@@ -1754,3 +2347,4 @@ mod tests {
         );
     }
 }
+

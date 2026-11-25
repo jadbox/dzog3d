@@ -36,7 +36,7 @@ pub const GI_CASCADE_SHADER: &str = include_str!("gi_cascade.wgsl");
 pub const MAX_LIGHTS: usize = 256;
 pub const MAX_PORTALS: usize = 8;
 pub const MAX_PANELS: usize = 128;
-pub const MAX_CAPSULES: usize = 256;
+pub const MAX_CAPSULES: usize = 512;
 pub const MAX_SPHERES: usize = 32;
 pub const MAX_FIELD_CHARTS: usize = 16;
 /// The outdoor page extends the room field in +z to the terrace. The waterfall
@@ -76,17 +76,20 @@ pub const FIELD_ATLAS_DIMS: [usize; 3] = [64, 64, 16];
 pub const FIELD_INDEX_DIMS: [usize; 3] = [32, 16, 32];
 /// GI active-brick dimensions for the sparse allocation model.
 pub const GI_BRICK_DIMS: [usize; 3] = [4, 4, 4];
-pub const GI_ATLAS_SLOTS: [usize; 3] = [8, 8, 4];
+pub const GI_ATLAS_SLOTS: [usize; 3] = [8, 8, 8];
 pub const GI_ATLAS_DIMS: [usize; 3] = [
     GI_ATLAS_SLOTS[0] * GI_BRICK_DIMS[0],
     GI_ATLAS_SLOTS[1] * GI_BRICK_DIMS[1],
     GI_ATLAS_SLOTS[2] * GI_BRICK_DIMS[2],
 ];
-pub const MAX_GI_BRICKS: usize = 256;
-/// View-priority cap on active GI bricks. The support may reveal more bricks
-/// as the camera moves; the frame budget bounds the solve, and the dropped set
-/// is reported rather than hidden.
-const GI_BRICK_BUDGET: usize = 256;
+/// The atlas holds the room's whole field: 8 x 8 x 8 slots. A 24 x 18 x 36
+/// field needs 270 bricks, so the old 256 budget silently dropped the far
+/// wall's bricks to the coarse grid (measured 14 dropped every frame), which
+/// read as crawling squares under motion. 512 leaves headroom without a second
+/// pass over the one support.
+pub const MAX_GI_BRICKS: usize = 512;
+/// Same cap; the dropped set is reported, never hidden.
+const GI_BRICK_BUDGET: usize = 512;
 /// Fixed heightfield texture size. The terrain is a boundary section, not a
 /// room; its bounds and samples are data.
 pub const TERRAIN_DIMS: [usize; 2] = [256, 256];
@@ -1660,13 +1663,25 @@ impl PanelKind {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Panel {
     pub min: [f32; 3],
     pub max: [f32; 3],
     /// The one material record; appearance pattern, optics, and emission are
     /// its projections.
     pub material: MaterialSection,
+    /// Observed appearance sample: the footage's own pixels for this panel.
+    /// `None` keeps appearance as a fitted form; an observed panel may only be
+    /// called observed when it carries this.
+    pub sample: Option<ObservedSample>,
+}
+
+/// The observed field on one panel: linear RGBA8, row-major.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ObservedSample {
+    pub width: usize,
+    pub height: usize,
+    pub rgba: std::sync::Arc<Vec<u8>>,
 }
 
 impl Panel {
@@ -1683,6 +1698,7 @@ impl Panel {
         Self {
             min,
             max,
+            sample: None,
             material: MaterialSection {
                 albedo: base,
                 accent,
@@ -1957,6 +1973,11 @@ pub struct Sky {
     pub ground_color: [f32; 3],
     /// Aerial-perspective density per metre.
     pub haze: f32,
+    /// Observed radiance anchor: the sky's mean radiance measured from the
+    /// footage relative to this model's own mean. 1.0 keeps the model. Without it
+    /// the rendered sky is 0.81-0.96 of the source on the film corpus while the
+    /// panels are 1.09-1.14 -- a regional exposure split no global exposure fixes.
+    pub radiance_scale: f32,
 }
 
 impl Sky {
@@ -1987,6 +2008,7 @@ impl Sky {
             zenith_color: mix([0.18, 0.38, 0.72], [0.12, 0.16, 0.34], dusk * 0.55),
             ground_color: [0.22, 0.26, 0.20],
             haze: 0.006,
+            radiance_scale: 1.0,
         }
     }
 }
@@ -2001,6 +2023,7 @@ impl Default for Sky {
             zenith_color: [0.18, 0.38, 0.72],
             ground_color: [0.22, 0.26, 0.20],
             haze: 0.004,
+            radiance_scale: 1.0,
         }
     }
 }
@@ -2802,6 +2825,9 @@ pub fn material_record_bytes(
         bytes[80 + axis * 4..80 + axis * 4 + 4].copy_from_slice(&value.to_le_bytes());
     }
     bytes[96..100].copy_from_slice(&material.dispersion.to_le_bytes());
+    // `extra.y` and `extra.z` carry the provenance bound on the direct term.
+    bytes[100..104].copy_from_slice(&material.evidence_gain.to_le_bytes());
+    bytes[104..108].copy_from_slice(&material.evidence_ref.to_le_bytes());
     bytes
 }
 
@@ -4453,6 +4479,14 @@ pub struct RoomRenderer {
     gi_dirty_bricks: usize,
     gi_update_cursor: usize,
     gi_update_batch: usize,
+    /// Convergence key and run for the *field* alone: camera and dynamic frame
+    /// are excluded, because diffuse transport is view-independent.
+    field_key: u64,
+    field_run: u32,
+    /// Frames since the field was last dirtied; settles after a full solve.
+    field_settle: u32,
+    field_any_dirty: bool,
+    gi_last_keys: Vec<[u32; 3]>,
     gi_last_lights: Vec<([f32; 3], f32)>,
     /// A converged static scene does not re-upload or re-solve.
     static_key: u64,
@@ -8346,6 +8380,11 @@ impl RoomRenderer {
             gi_dirty_bricks: 0,
             gi_update_cursor: 0,
             gi_update_batch: 0,
+            field_key: 0,
+            field_run: 0,
+            field_settle: 0,
+            field_any_dirty: false,
+            gi_last_keys: Vec::new(),
             gi_last_lights: Vec::new(),
             static_key: 0,
             static_run: 0,
@@ -9031,18 +9070,30 @@ impl RoomRenderer {
     }
 
     fn scene_static_key(scene: &RoomScene, frame: Option<&PreparedFrame>) -> u64 {
+        Self::scene_key(scene, frame, true)
+    }
+
+    /// `with_camera = false` gives the field key: diffuse transport does not
+    /// depend on where the observer stands, so walking must not restart it.
+    fn scene_key(scene: &RoomScene, frame: Option<&PreparedFrame>, with_camera: bool) -> u64 {
         let mut hash = 1469598103934665603u64;
         let mut mix = |value: u64| {
             hash ^= value;
             hash = hash.wrapping_mul(1099511628211);
         };
+        if with_camera {
+            for value in [
+                scene.camera.position[0],
+                scene.camera.position[1],
+                scene.camera.position[2],
+                scene.camera.yaw,
+                scene.camera.pitch,
+                scene.camera.fov_deg,
+            ] {
+                mix(u64::from(value.to_bits()));
+            }
+        }
         for value in [
-            scene.camera.position[0],
-            scene.camera.position[1],
-            scene.camera.position[2],
-            scene.camera.yaw,
-            scene.camera.pitch,
-            scene.camera.fov_deg,
             scene.room_min[0],
             scene.room_min[1],
             scene.room_min[2],
@@ -9079,12 +9130,17 @@ impl RoomRenderer {
             }
         }
         if let Some(observed) = &scene.observed {
-            mix(observed.generation);
-            mix(observed.geometry_generation);
             mix(observed.texture_hash);
-            mix(observed.page_roots.len() as u64);
-            for root in &observed.page_roots {
-                mix(u64::from(*root));
+            // Page residency follows the camera, so it is not field work: new
+            // bricks are announced by the dirty set, and counting residency here
+            // would restart the solve on every step (measured: 900/900 frames).
+            if with_camera {
+                mix(observed.generation);
+                mix(observed.geometry_generation);
+                mix(observed.page_roots.len() as u64);
+                for root in &observed.page_roots {
+                    mix(u64::from(*root));
+                }
             }
         }
         let lights: &[RoomLight] = match frame {
@@ -9104,8 +9160,10 @@ impl RoomRenderer {
             mix(u64::from(light.outer_cos.to_bits()));
             mix(u64::from(light.inner_cos.to_bits()));
         }
-        if let Some(dynamic) = frame.and_then(|frame| frame.dynamic.as_ref()) {
-            mix(u64::from(dynamic.frame));
+        if with_camera {
+            if let Some(dynamic) = frame.and_then(|frame| frame.dynamic.as_ref()) {
+                mix(u64::from(dynamic.frame));
+            }
         }
         hash
     }
@@ -9923,18 +9981,12 @@ impl RoomRenderer {
         // residency selects and streams pages.
         let (mut brick_table, mut brick_stats) = (brick_table, brick_stats);
         if brick_table.len() > GI_BRICK_BUDGET {
-            let camera = scene.camera.position;
-            brick_table.sort_by(|a, b| {
-                let ca = gi_brick_center(*a, self.gi_dims, scene.room_min, scene.room_max);
-                let cb = gi_brick_center(*b, self.gi_dims, scene.room_min, scene.room_max);
-                let da = (ca[0] - camera[0]).powi(2)
-                    + (ca[1] - camera[1]).powi(2)
-                    + (ca[2] - camera[2]).powi(2);
-                let db = (cb[0] - camera[0]).powi(2)
-                    + (cb[1] - camera[1]).powi(2)
-                    + (cb[2] - camera[2]).powi(2);
-                da.total_cmp(&db)
-            });
+            // Choose the overflow by the room's own layout, never by the camera.
+            // Sorting by camera distance re-selects the support every step, which
+            // marks the whole field dirty and restarts the solve: the field then
+            // never leaves its first passes and every surface drifts (measured
+            // 900 updates in 900 frames, table length oscillating 240..255).
+            brick_table.sort_by_key(|brick| (brick[2], brick[1], brick[0]));
             brick_stats.dropped_bricks += brick_table.len() - GI_BRICK_BUDGET;
             brick_table.truncate(GI_BRICK_BUDGET);
             brick_stats.active_bricks = brick_table.len();
@@ -11019,6 +11071,12 @@ impl RoomRenderer {
                     if material.transmission > 0.0 || material.metallic > 0.0 {
                         has_secondary = true;
                     }
+                    if std::env::var("RHEO_BOUND_DEBUG").is_ok() && material.evidence_gain < 0.999 {
+                        eprintln!(
+                            "upload: logical {} -> slot {} gain {:.3}",
+                            logical, slot, material.evidence_gain
+                        );
+                    }
                     let record = material_record_bytes(material);
                     let base = slot * MATERIAL_SLOT_BYTES;
                     material_bytes[base..base + MATERIAL_SLOT_BYTES].copy_from_slice(&record);
@@ -11867,6 +11925,7 @@ impl RoomRenderer {
             zenith_color: [0.0; 3],
             ground_color: [0.0; 3],
             haze: 0.0,
+            radiance_scale: 1.0,
         });
         write_vec4(
             &mut bytes[432..448],
@@ -11910,7 +11969,7 @@ impl RoomRenderer {
                 sky.ground_color[0],
                 sky.ground_color[1],
                 sky.ground_color[2],
-                0.0,
+                sky.radiance_scale,
             ],
         );
         if let Some(terrain) = &scene.terrain {
@@ -12098,7 +12157,27 @@ impl RoomRenderer {
         // visible at the 8-bit field, so the N/N-1 convergence A/B needs the
         // last pass below one LSB.
         let solve_threshold = (threshold * 0.1).max(1.0e-5);
-        self.gi_bounces = gi_bounce_count(max_chart_albedo.max(cell_albedo), solve_threshold);
+        // Solve depth is a property of the *scene's* materials, not of the
+        // currently resident subset. Deriving it from the uploaded atlas made it
+        // oscillate 53<->16<->64 as pages streamed, so the cascade ran a
+        // different number of passes from one frame to the next and the
+        // converged field stepped visibly.
+        let scene_albedo = scene
+            .panels
+            .iter()
+            .map(|panel| {
+                panel
+                    .material
+                    .albedo
+                    .iter()
+                    .copied()
+                    .fold(0.0f32, f32::max)
+            })
+            .fold(scene.options.gi_albedo.clamp(0.0, 0.9), f32::max);
+        self.gi_bounces = gi_bounce_count(
+            max_chart_albedo.max(cell_albedo).min(scene_albedo.max(0.05)),
+            solve_threshold,
+        );
         let mut gi_bytes = [0u8; 64];
         write_vec4(
             &mut gi_bytes[0..16],
@@ -12491,13 +12570,49 @@ impl RoomRenderer {
         }
         let mut dirty = vec![0u32; MAX_GI_BRICKS];
         if self.gi_sparse {
-            if !self.gi_initialized
-                || table_len != self.gi_last_bricks
-                || light_count_changed
-                || holon_changed
-            {
+            if !self.gi_initialized || holon_changed {
                 for value in dirty.iter_mut().take(table_len) {
                     *value = 1;
+                }
+            } else if table_len != self.gi_last_bricks {
+                // The support extended or contracted with the observed pages.
+                // Only bricks that were not already solved are new work; marking
+                // the whole table restarts the multi-bounce sweep on every step.
+                let previous: std::collections::HashSet<[u32; 3]> =
+                    self.gi_last_keys.iter().copied().collect();
+                for (index, brick) in self.gi_brick_table.iter().enumerate() {
+                    if !previous.contains(brick) {
+                        dirty[index] = 1;
+                    }
+                }
+            } else if light_count_changed {
+                // A source entering or leaving the active set is a *local*
+                // change: mark only the bricks it can reach, in both the current
+                // and the previous set. Dirtying the whole table restarted the
+                // cascade and stepped the shading whenever the camera turned.
+                let floor = 0.05;
+                let sources: Vec<([f32; 3], f32)> = active_lights
+                    .iter()
+                    .map(|light| (light.position, light.intensity))
+                    .chain(self.gi_last_lights.iter().copied())
+                    .collect();
+                for (position, intensity) in sources {
+                    let radius = (intensity.max(0.0) / floor - 0.6).max(0.0).sqrt();
+                    if radius <= 0.0 {
+                        continue;
+                    }
+                    for (index, brick) in self.gi_brick_table.iter().enumerate() {
+                        let center =
+                            gi_brick_center(*brick, self.gi_dims, scene.room_min, scene.room_max);
+                        if ((center[0] - position[0]).powi(2)
+                            + (center[1] - position[1]).powi(2)
+                            + (center[2] - position[2]).powi(2))
+                        .sqrt()
+                            <= radius
+                        {
+                            dirty[index] = 1;
+                        }
+                    }
                 }
             } else {
                 // Only bricks whose reachable direct energy changed can move
@@ -12570,10 +12685,18 @@ impl RoomRenderer {
         } else {
             0
         };
-        let batch_size = if self.gi_sparse && self.gi_initialized {
-            table_len.div_ceil(16).max(8)
-        } else {
+        // Every brick every frame. A 1/16 rotation updates each brick on a
+        // different frame, so neighbouring cells flicker out of phase — a beat
+        // pattern with no single period, which reads as surface shimmer.
+        // All bricks in phase. `gi_period` sets how often the whole field is
+        // refreshed: a uniform step keeps every cell the same age, so the field
+        // never beats cell-against-cell the way the old 1/16 rotation did.
+        let period_now =
+            self.gi_period == 1 || self.gi_frame % u64::from(self.gi_period.max(1)) == 0;
+        let batch_size = if !self.gi_initialized || period_now {
             table_len
+        } else {
+            0
         };
         let batch_end = if self.gi_sparse && self.gi_initialized {
             (batch_start + batch_size).min(table_len)
@@ -12608,7 +12731,50 @@ impl RoomRenderer {
             self.gi_active_count
         };
         self.gi_update_batch = batch_end.saturating_sub(batch_start);
-        let update_gi = if self.gi_sparse {
+        // The field converges on its own clock. Without this the rotating
+        // 1/16-per-frame refresh never completes while the camera moves, and
+        // every surface drifts every frame — the shimmer.
+        // The field key never consults the dynamic frame, so `None` is exact.
+        let field_key = Self::scene_key(scene, None, false);
+        if field_key == self.field_key {
+            self.field_run = self.field_run.saturating_add(1);
+        } else {
+            self.field_key = field_key;
+            self.field_run = 0;
+        }
+        // Settle on work, not on wall-clock: a dirty brick restarts the count,
+        // and a static field stops updating entirely once it has had a full
+        // multi-bounce sweep. This is what stops the perpetual 1/16 refresh that
+        // made every surface drift while the camera moved.
+        // One pass per frame over *all* bricks means convergence takes
+        // `bounces` frames, not `bounces * 16`: the old factor existed only to
+        // cover the 1/16 rotation that has been removed.
+        let solve_frames = self.gi_bounces.max(1);
+        if any_dirty {
+            self.field_settle = 0;
+        } else {
+            self.field_settle = self.field_settle.saturating_add(1);
+        }
+        self.field_any_dirty = any_dirty;
+        if std::env::var("RHEO_GI_DEBUG").is_ok() && (self.gi_frame % 60 == 0 || (45..70).contains(&self.gi_frame)) {
+            eprintln!(
+                "gi: frame {} sparse {} bounces {} period {} table_len {} last {} lights_changed {} holon {} any_dirty {} settle {}",
+                self.gi_frame,
+                self.gi_sparse,
+                self.gi_bounces,
+                self.gi_period,
+                table_len,
+                self.gi_last_bricks,
+                light_count_changed,
+                holon_changed,
+                any_dirty,
+                self.field_settle
+            );
+        }
+        let field_settled = self.gi_sparse && self.field_settle > solve_frames;
+        let update_gi = if field_settled {
+            false
+        } else if self.gi_sparse {
             self.gi_update_batch > 0
         } else {
             period_due && (any_dirty || !self.gi_sparse)
@@ -12624,6 +12790,7 @@ impl RoomRenderer {
         self.gi_frame = self.gi_frame.wrapping_add(1);
         self.gi_initialized = true;
         self.gi_last_bricks = table_len;
+        self.gi_last_keys = self.gi_brick_table.clone();
         self.gi_last_lights = active_lights
             .iter()
             .map(|light| (light.position, light.intensity))
@@ -13225,6 +13392,7 @@ impl RoomRenderer {
                     }
                 }
             } else {
+
                 let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("dzog room pass"),
                     multiview_mask: None,
@@ -13281,6 +13449,17 @@ impl RoomRenderer {
                 pass.draw(0..3, 0..1);
             }
         }
+        if std::env::var("RHEO_GLARE_DEBUG").is_ok() {
+            eprintln!(
+                "glare: strength {bloom_strength:.3} threshold {:.3} binds bright {} ab {} ba {} views {} {}",
+                scene.options.bloom_threshold,
+                self.bloom_bright_bind.is_some(),
+                self.bloom_ab_bind.is_some(),
+                self.bloom_ba_bind.is_some(),
+                self.bloom_a_view.is_some(),
+                self.bloom_b_view.is_some(),
+            );
+        }
         if bloom_strength > 0.0 {
             if let (Some(bright_bind), Some(ab_bind), Some(ba_bind), Some(a_view), Some(b_view)) = (
                 self.bloom_bright_bind.as_ref(),
@@ -13298,7 +13477,7 @@ impl RoomRenderer {
                         (1.0f32 / width as f32).to_le_bytes(),
                         (1.0f32 / height as f32).to_le_bytes(),
                         scene.options.bloom_threshold.max(0.0).to_le_bytes(),
-                        0.0f32.to_le_bytes(),
+                        (width as f32 / bw).to_le_bytes(),
                     ]
                     .concat(),
                 );
@@ -13385,6 +13564,7 @@ impl RoomRenderer {
                 pass.draw(0..3, 0..1);
             }
         }
+
         let display_view = if taa_enabled {
             self.resolved_view
                 .as_ref()
@@ -14592,6 +14772,8 @@ mod gi_tests {
             back_albedo: [0.05, 0.1, 0.9],
             form: [0.0; 4],
             dispersion: 0.0,
+            evidence_gain: 1.0,
+            evidence_ref: 0.0,
         }];
         let dims = [3, 3, 3];
         let mut support = vec![1u8; 27];

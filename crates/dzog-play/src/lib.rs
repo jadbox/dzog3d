@@ -2,6 +2,7 @@
 
 pub mod body;
 pub mod demo3d;
+pub mod holon_tree;
 pub mod learn;
 pub mod nav;
 pub mod overlay;

@@ -21,7 +21,7 @@ pub const STEP_HEIGHT: f32 = 0.35;
 pub const BODY_HEIGHT: f32 = 1.6;
 
 /// A surface closer than this to the level below is a finish, not a floor.
-const SURFACE_QUANTUM: f32 = 0.12;
+pub const SURFACE_QUANTUM: f32 = 0.12;
 
 /// A geodesic potential over the same occupancy grid. The goal is the source;
 /// following the negative gradient is the whole follower. No waypoints, no
@@ -123,6 +123,27 @@ impl NavField {
         if nodes.is_empty() {
             return None;
         }
+        // Clearance per node: the widest body that fits. A geodesic on the bare
+        // cell grid takes the straight diagonal through an opening and grazes
+        // its jamb, where the body then cannot pass; a clearance-weighted cost
+        // makes the centre of the opening the cheapest path, by relation.
+        const CLEAR_SAMPLES: [f32; 6] = [0.44, 0.6, 0.8, 1.0, 1.2, 1.5];
+        const MAX_CLEAR: f32 = 1.5;
+        const CLEAR_WEIGHT: f32 = 10.0;
+        let clearance: Vec<f32> = nodes
+            .iter()
+            .map(|node| {
+                CLEAR_SAMPLES
+                    .iter()
+                    .copied()
+                    .filter(|r| clear_at(node.y, node.x, node.z, *r, panels))
+                    .fold(0.0f32, f32::max)
+            })
+            .collect();
+        let penalty = |index: usize| -> f32 {
+            let slack = (1.0 - clearance[index] / MAX_CLEAR).max(0.0);
+            slack * slack * CLEAR_WEIGHT
+        };
         let goal_node = nodes
             .iter()
             .enumerate()
@@ -162,7 +183,7 @@ impl NavField {
                 let Some(next) = nearest else {
                     continue;
                 };
-                let cost = distance[current] + 1.0 + (nodes[next].y - node.y).abs();
+                let cost = distance[current] + 1.0 + (nodes[next].y - node.y).abs() + penalty(next);
                 if cost < distance[next] {
                     distance[next] = cost;
                     open.push((Reverse((cost * 100.0) as u32), next));
@@ -189,7 +210,7 @@ impl NavField {
                         if rise <= 0.02 || rise > step_height || reach > radius * 2.0 + CELL {
                             continue;
                         }
-                        let cost = distance[current] + 1.0 + rise;
+                        let cost = distance[current] + 1.0 + rise + penalty(next);
                         if cost < distance[next] {
                             distance[next] = cost;
                             open.push((Reverse((cost * 100.0) as u32), next));
@@ -202,7 +223,7 @@ impl NavField {
                 if next == current || (nodes[next].y - node.y).abs() > step_height {
                     continue;
                 }
-                let cost = distance[current] + (nodes[next].y - node.y).abs();
+                let cost = distance[current] + (nodes[next].y - node.y).abs() + penalty(next);
                 if cost < distance[next] {
                     distance[next] = cost;
                     open.push((Reverse((cost * 100.0) as u32), next));
@@ -384,29 +405,36 @@ impl NavField {
     }
 }
 
-/// A body surface is clear when five samples at the body radius do not cross a
-/// panel between knee and head. Thin floors above the node count as ceilings;
-/// that is what keeps the floor under a platform separate from the platform.
+/// A body surface is clear when the body's own box, expanded by its radius,
+/// does not cross a panel between knee and head. Thin floors above the node
+/// count as ceilings; that is what keeps the floor under a platform separate
+/// from the platform.
+///
+/// The box is the *same* one `resolve_panels` resolves: one C-space for the
+/// field and the collision. A five-point cross at the radius misses any panel
+/// thinner than the sample spacing, so the field routed through a jamb the
+/// body could not pass.
 fn clear_at(y: f32, x: f32, z: f32, radius: f32, panels: &[Panel]) -> bool {
-    let samples = [
-        (0.0, 0.0),
-        (radius, 0.0),
-        (-radius, 0.0),
-        (0.0, radius),
-        (0.0, -radius),
-    ];
     for panel in panels {
-        if panel.max[1] < y + 0.2 || panel.min[1] > y + 1.6 {
+        // A panel below the foot (the floor) is walked on, and a panel whose
+        // bottom is at or above the head is overhead — a lintel, a platform top,
+        // never a wall. The strict `>` wrongly fenced the aperture with the
+        // platform's top-edge slabs at exactly the head height.
+        // Head clearance carries the same vertical quantum the floor law uses:
+        // a slab a hair below the head is a soffit the body walks under, not a
+        // wall across the room. Without the quantum a 0.06 m floor finish puts
+        // the head above a 1.6 m platform edge and fences the whole level.
+        if panel.max[1] < y + 0.2
+            || panel.min[1] >= y + BODY_HEIGHT - SURFACE_QUANTUM
+        {
             continue;
         }
-        for (dx, dz) in samples {
-            if x + dx >= panel.min[0]
-                && x + dx <= panel.max[0]
-                && z + dz >= panel.min[2]
-                && z + dz <= panel.max[2]
-            {
-                return false;
-            }
+        if x >= panel.min[0] - radius
+            && x <= panel.max[0] + radius
+            && z >= panel.min[2] - radius
+            && z <= panel.max[2] + radius
+        {
+            return false;
         }
     }
     true
@@ -415,30 +443,46 @@ fn clear_at(y: f32, x: f32, z: f32, radius: f32, panels: &[Panel]) -> bool {
 /// True when the straight x/z segment from `a` to `b` stays clear of every
 /// vertical panel expanded by the body radius.
 pub fn clear_segment(a: [f32; 3], b: [f32; 3], panels: &[Panel], radius: f32) -> bool {
-    let d = [b[0] - a[0], b[2] - a[2]];
     // A panel blocks only where it rises above the lower foot by more than a
     // step and stays below the higher head. Low treads are walked over; high
     // lintels are walked under. 2-D is the one-level slice of the same test.
     let foot = a[1].min(b[1]);
-    let head = a[1].max(b[1]) + BODY_HEIGHT;
+    let head = a[1].max(b[1]) + BODY_HEIGHT - SURFACE_QUANTUM;
+    // The slab test lives in the horizontal plane, so its axes are x and z.
+    // They are *not* the first two components of a position (y sits between
+    // them): indexing `a[axis]` tested the observer's height against a wall's
+    // z extent, which made every z-facing panel transparent to the probe while
+    // collision still stopped the body.
     for panel in panels {
         if panel.max[1] <= foot + STEP_HEIGHT || panel.min[1] >= head {
             continue;
         }
-        let min = [panel.min[0] - radius, panel.min[2] - radius];
-        let max = [panel.max[0] + radius, panel.max[2] + radius];
         let mut enter = 0.0f32;
         let mut exit = 1.0f32;
         let mut hit = true;
-        for axis in 0..2 {
-            if d[axis].abs() < 1.0e-6 {
-                if a[axis] < min[axis] || a[axis] > max[axis] {
+        let slabs = [
+            (
+                a[0],
+                b[0] - a[0],
+                panel.min[0] - radius,
+                panel.max[0] + radius,
+            ),
+            (
+                a[2],
+                b[2] - a[2],
+                panel.min[2] - radius,
+                panel.max[2] + radius,
+            ),
+        ];
+        for (origin, delta, low, high) in slabs {
+            if delta.abs() < 1.0e-6 {
+                if origin < low || origin > high {
                     hit = false;
                     break;
                 }
             } else {
-                let t1 = (min[axis] - a[axis]) / d[axis];
-                let t2 = (max[axis] - a[axis]) / d[axis];
+                let t1 = (low - origin) / delta;
+                let t2 = (high - origin) / delta;
                 enter = enter.max(t1.min(t2));
                 exit = exit.min(t1.max(t2));
                 if enter > exit {
@@ -735,15 +779,20 @@ mod tests {
             wall([2.0, 0.0, 0.0], [2.2, 2.0, 2.5]),
             wall([2.0, 0.0, 3.5], [2.2, 2.0, 6.0]),
         ];
+        // Through the wall: blocked.
         assert!(!clear_segment(
-            [0.5, 0.0, 3.0],
-            [4.0, 0.0, 3.0],
+            [0.5, 0.0, 1.0],
+            [4.0, 0.0, 1.0],
             &panels,
             0.28
         ));
+        // Through the 1.0 m doorway at z 2.5..3.5, with a 0.28 m radius: clear.
+        // The old assertion called this blocked because the slab test indexed
+        // the observer's height as the z coordinate, so it rejected every
+        // z-facing entry.
         assert!(clear_segment(
             [0.5, 0.0, 3.0],
-            [1.0, 0.0, 5.0],
+            [4.0, 0.0, 3.0],
             &panels,
             0.28
         ));

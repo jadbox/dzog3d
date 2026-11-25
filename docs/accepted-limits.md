@@ -6,6 +6,7 @@ contract. `tasks.md` points here; the gates do not depend on these items.
 
 | Item | Status | Why / evidence | Reopen when |
 | --- | --- | --- | --- |
+| Oblique fitted planes as panels | **Accepted limit** | The panel record is an axis-aligned box (min/max + pattern), so 2 of 8 fitted planes (ow2 evidence) cannot be a panel without oriented quads. Measured: with plane-inlier points only, the relational gate agrees 0.054. | A scene needs an oblique surface to occlude or support; then add oriented panels to the record, G-buffer and GI together. |
 | Rigid released-fragment correction | **Accepted design** | A released wall chip is rigid; free-vertex shell integration diverged (y −8, p95 108 ms, recorded loser). Per-vertex support contact prevents a vertex resting in a blocked cell. | A scene needs a fragment to bend or stack with per-vertex deformation; then implement a support-projected deformable component. |
 | Wood close-up p95 (35.5 ms) | **Accepted per camera** | Close-up panel-and-floor camera: room 21.95 + section 13.65. The 26–31 ms band belonged to the wider camera. 60 fps gate remains the room view (`--bot`/`--audit` 16–18 ms at 720p; `--outdoor` 1080p ≈16 ms). | A product scene runs at 60 fps with the close-up target; recover the section share in the chart/fog shading. |
 | Terrain faceting / heightfield LOD | **Accepted LOD** | Terrain detail octave + smooth clump landed; faceting is the 256×256 heightfield's geometric normals. | A terrain-normal smoothing pass is scheduled as asset/LOD work. |

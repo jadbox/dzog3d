@@ -323,7 +323,7 @@ fn rot_z(p: [f32; 3], a: f32) -> [f32; 3] {
 
 /// Even subalgebra motor of $C\ell_{3,0,1}$ (unit rotor + translation) for
 /// artifact-free skeletal skinning of the explicate surface.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Motor {
     /// Unit rotor `[w, x, y, z]`.
     pub r: [f32; 4],
@@ -366,6 +366,15 @@ impl Motor {
         ];
         let t = add(self.rotate_vec(other.t), self.t);
         Self { r, t }
+    }
+
+    #[inline]
+    pub fn inv_transform(self, p: [f32; 3]) -> [f32; 3] {
+        let d = sub(p, self.t);
+        let [w, x, y, z] = self.r;
+        let qv = [-x, -y, -z];
+        let u = cross(qv, d);
+        add(d, add(mul(u, 2.0 * w), mul(cross(qv, u), 2.0)))
     }
 
     #[inline]
@@ -1918,6 +1927,31 @@ impl SculptedBody {
     /// Project the implicate `FormGenome` field into a watertight, smooth-shaded
     /// explicate mesh using non-uniform Surface Nets (high resolution on the
     /// head/face & upper torso) + Newton zero-set projection + 6-tap SDF AO.
+    pub(crate) fn from_surface_nets<FD, FM, FB>(
+        genome: FormGenome,
+        xs: &[f32],
+        ys: &[f32],
+        zs: &[f32],
+        eval_d: FD,
+        eval_mat: FM,
+        eval_bones: FB,
+    ) -> Self
+    where
+        FD: Fn([f32; 3]) -> f32,
+        FM: Fn([f32; 3], [f32; 3]) -> ([f32; 3], f32, f32, f32),
+        FB: Fn([f32; 3]) -> (u8, u8, f32),
+    {
+        let anchors = RigAnchors::from_genome(&genome);
+        let (vertices, indices) =
+            surface_nets_extract(xs, ys, zs, eval_d, eval_mat, eval_bones);
+        Self {
+            genome,
+            anchors,
+            vertices,
+            indices,
+        }
+    }
+
     pub fn from_genome(genome: FormGenome) -> Self {
         Self::from_genome_res(genome, 52, 88, 50)
     }
@@ -1960,199 +1994,14 @@ impl SculptedBody {
             0.22,
             1.9,
         );
-        let (nx, ny, nz) = (xs.len(), ys.len(), zs.len());
-
-        // Narrow-band block skip (4x4x4): skip empty blocks whose center is far
-        // outside the surface, cutting CPU extraction time by ~5x!
-        let mut grid = vec![1.0f32; nx * ny * nz];
-        let idx = |x: usize, y: usize, z: usize| (y * nz + z) * nx + x;
-        const BLK: usize = 4;
-        for by in (0..ny).step_by(BLK) {
-            let y1 = (by + BLK - 1).min(ny - 1);
-            let cy = 0.5 * (ys[by] + ys[y1]);
-            let hy = 0.5 * (ys[y1] - ys[by]);
-            for bz in (0..nz).step_by(BLK) {
-                let z1 = (bz + BLK - 1).min(nz - 1);
-                let cz = 0.5 * (zs[bz] + zs[z1]);
-                let hz = 0.5 * (zs[z1] - zs[bz]);
-                for bx in (0..nx).step_by(BLK) {
-                    let x1 = (bx + BLK - 1).min(nx - 1);
-                    let cx = 0.5 * (xs[bx] + xs[x1]);
-                    let hx = 0.5 * (xs[x1] - xs[bx]);
-                    let diag = (hx * hx + hy * hy + hz * hz).sqrt() * 2.2 + 0.12;
-                    let dc = eval_dist([cx, cy, cz], &genome, &anchors);
-                    if dc > diag {
-                        continue;
-                    }
-                    for y in by..=y1 {
-                        for z in bz..=z1 {
-                            for x in bx..=x1 {
-                                grid[idx(x, y, z)] =
-                                    eval_dist([xs[x], ys[y], zs[z]], &genome, &anchors);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Surface Nets: place ONE vertex inside every sign-changing voxel cell
-        // at the average of its zero-crossing edges, then Newton-project onto phi=0.
-        let (cx, cy, cz) = (nx - 1, ny - 1, nz - 1);
-        let cidx = |x: usize, y: usize, z: usize| (y * cz + z) * cx + x;
-        let mut cell_vert = vec![u32::MAX; cx * cy * cz];
-        let mut vertices = Vec::with_capacity(5000);
-
-        const EDGES: [(usize, usize); 12] = [
-            (0, 1),
-            (2, 3),
-            (4, 5),
-            (6, 7),
-            (0, 2),
-            (1, 3),
-            (4, 6),
-            (5, 7),
-            (0, 4),
-            (1, 5),
-            (2, 6),
-            (3, 7),
-        ];
-
-        for y in 0..cy {
-            for z in 0..cz {
-                for x in 0..cx {
-                    let corners = [
-                        grid[idx(x, y, z)],
-                        grid[idx(x + 1, y, z)],
-                        grid[idx(x, y + 1, z)],
-                        grid[idx(x + 1, y + 1, z)],
-                        grid[idx(x, y, z + 1)],
-                        grid[idx(x + 1, y, z + 1)],
-                        grid[idx(x, y + 1, z + 1)],
-                        grid[idx(x + 1, y + 1, z + 1)],
-                    ];
-                    let mut mask = 0u8;
-                    for (ci, &v) in corners.iter().enumerate() {
-                        if v < 0.0 {
-                            mask |= 1 << ci;
-                        }
-                    }
-                    if mask == 0 || mask == 255 {
-                        continue;
-                    }
-                    let cpos = [
-                        [xs[x], ys[y], zs[z]],
-                        [xs[x + 1], ys[y], zs[z]],
-                        [xs[x], ys[y + 1], zs[z]],
-                        [xs[x + 1], ys[y + 1], zs[z]],
-                        [xs[x], ys[y], zs[z + 1]],
-                        [xs[x + 1], ys[y], zs[z + 1]],
-                        [xs[x], ys[y + 1], zs[z + 1]],
-                        [xs[x + 1], ys[y + 1], zs[z + 1]],
-                    ];
-                    let mut acc = [0.0f32; 3];
-                    let mut count = 0.0f32;
-                    for &(e0, e1) in &EDGES {
-                        let v0 = corners[e0];
-                        let v1 = corners[e1];
-                        if (v0 < 0.0) != (v1 < 0.0) {
-                            let t = (v0 / (v0 - v1)).clamp(0.05, 0.95);
-                            acc = add(acc, lerp3(cpos[e0], cpos[e1], t));
-                            count += 1.0;
-                        }
-                    }
-                    let mut p = mul(acc, 1.0 / count.max(1.0));
-                    // 2-step Newton projection onto exact zero level-set `phi(p) = 0`.
-                    let cell_s = (xs[x + 1] - xs[x])
-                        .min(ys[y + 1] - ys[y])
-                        .min(zs[z + 1] - zs[z]);
-                    let eps = (cell_s * 0.35).clamp(0.002, 0.006);
-                    for _ in 0..2 {
-                        let d = eval_dist(p, &genome, &anchors);
-                        let g_n = sdf_normal(p, &genome, &anchors, eps);
-                        p = sub(p, mul(g_n, d.clamp(-cell_s * 0.75, cell_s * 0.75)));
-                    }
-                    let n = sdf_normal(p, &genome, &anchors, eps);
-                    let (color, roughness, metallic, emission) =
-                        bake_vertex_surface(p, n, &genome, &anchors);
-                    let (bone0, bone1, weight1) = bind_bones(p, &anchors, &genome);
-                    cell_vert[cidx(x, y, z)] = vertices.len() as u32;
-                    vertices.push(SkinnedVertex {
-                        p,
-                        n,
-                        color,
-                        roughness,
-                        metallic,
-                        emission,
-                        bone0,
-                        bone1,
-                        weight1,
-                    });
-                }
-            }
-        }
-
-        // Emit one oriented quad (2 triangles) for every sign-changing interior grid edge.
-        let mut indices = Vec::with_capacity(vertices.len() * 2);
-        let mut push_quad = |v0: u32, v1: u32, v2: u32, v3: u32, flip: bool| {
-            if v0 == u32::MAX || v1 == u32::MAX || v2 == u32::MAX || v3 == u32::MAX {
-                return;
-            }
-            if flip {
-                indices.push([v0, v3, v2]);
-                indices.push([v0, v2, v1]);
-            } else {
-                indices.push([v0, v1, v2]);
-                indices.push([v0, v2, v3]);
-            }
-        };
-
-        for y in 1..cy {
-            for z in 1..cz {
-                for x in 1..cx {
-                    let s0 = grid[idx(x, y, z)] < 0.0;
-                    // X-edge: (x,y,z) -> (x+1,y,z)
-                    if x + 1 < nx {
-                        let s1 = grid[idx(x + 1, y, z)] < 0.0;
-                        if s0 != s1 {
-                            push_quad(
-                                cell_vert[cidx(x, y - 1, z - 1)],
-                                cell_vert[cidx(x, y, z - 1)],
-                                cell_vert[cidx(x, y, z)],
-                                cell_vert[cidx(x, y - 1, z)],
-                                s0,
-                            );
-                        }
-                    }
-                    // Y-edge: (x,y,z) -> (x,y+1,z)
-                    if y + 1 < ny {
-                        let s1 = grid[idx(x, y + 1, z)] < 0.0;
-                        if s0 != s1 {
-                            push_quad(
-                                cell_vert[cidx(x - 1, y, z - 1)],
-                                cell_vert[cidx(x - 1, y, z)],
-                                cell_vert[cidx(x, y, z)],
-                                cell_vert[cidx(x, y, z - 1)],
-                                s0,
-                            );
-                        }
-                    }
-                    // Z-edge: (x,y,z) -> (x,y,z+1)
-                    if z + 1 < nz {
-                        let s1 = grid[idx(x, y, z + 1)] < 0.0;
-                        if s0 != s1 {
-                            push_quad(
-                                cell_vert[cidx(x - 1, y - 1, z)],
-                                cell_vert[cidx(x, y - 1, z)],
-                                cell_vert[cidx(x, y, z)],
-                                cell_vert[cidx(x - 1, y, z)],
-                                s0,
-                            );
-                        }
-                    }
-                }
-            }
-        }
+        let (vertices, indices) = surface_nets_extract(
+            &xs,
+            &ys,
+            &zs,
+            |p| eval_dist(p, &genome, &anchors),
+            |p, n| bake_vertex_surface(p, n, &genome, &anchors),
+            |p| bind_bones(p, &anchors, &genome),
+        );
 
         Self {
             genome,
@@ -2354,6 +2203,286 @@ impl SculptedBody {
         }
         (mask, rgb)
     }
+}
+
+/// Direct orthographic sphere-traced projection of `eval_holon_field` onto a
+/// `(w, h)` lattice for fast, exact analysis-by-synthesis scoring in
+/// `unfold::solve_hologram` without Surface Nets or 3×3 splat bias.
+/// Shared Surface Nets + 2-step Newton zero-set projection over any SDF `eval_d`.
+fn surface_nets_extract<FD, FM, FB>(
+    xs: &[f32],
+    ys: &[f32],
+    zs: &[f32],
+    eval_d: FD,
+    eval_mat: FM,
+    eval_bones: FB,
+) -> (Vec<SkinnedVertex>, Vec<[u32; 3]>)
+where
+    FD: Fn([f32; 3]) -> f32,
+    FM: Fn([f32; 3], [f32; 3]) -> ([f32; 3], f32, f32, f32),
+    FB: Fn([f32; 3]) -> (u8, u8, f32),
+{
+    let (nx, ny, nz) = (xs.len(), ys.len(), zs.len());
+    let mut grid = vec![1.0f32; nx * ny * nz];
+    let idx = |x: usize, y: usize, z: usize| (y * nz + z) * nx + x;
+    const BLK: usize = 4;
+    for by in (0..ny).step_by(BLK) {
+        let y1 = (by + BLK - 1).min(ny - 1);
+        let cy = 0.5 * (ys[by] + ys[y1]);
+        let hy = 0.5 * (ys[y1] - ys[by]);
+        for bz in (0..nz).step_by(BLK) {
+            let z1 = (bz + BLK - 1).min(nz - 1);
+            let cz = 0.5 * (zs[bz] + zs[z1]);
+            let hz = 0.5 * (zs[z1] - zs[bz]);
+            for bx in (0..nx).step_by(BLK) {
+                let x1 = (bx + BLK - 1).min(nx - 1);
+                let cx = 0.5 * (xs[bx] + xs[x1]);
+                let hx = 0.5 * (xs[x1] - xs[bx]);
+                let diag = (hx * hx + hy * hy + hz * hz).sqrt() * 2.2 + 0.12;
+                let dc = eval_d([cx, cy, cz]);
+                if dc > diag {
+                    continue;
+                }
+                for y in by..=y1 {
+                    for z in bz..=z1 {
+                        for x in bx..=x1 {
+                            grid[idx(x, y, z)] = eval_d([xs[x], ys[y], zs[z]]);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let (cx, cy, cz) = (nx - 1, ny - 1, nz - 1);
+    let cidx = |x: usize, y: usize, z: usize| (y * cz + z) * cx + x;
+    let mut cell_vert = vec![u32::MAX; cx * cy * cz];
+    let mut vertices = Vec::with_capacity(5000);
+
+    const EDGES: [(usize, usize); 12] = [
+        (0, 1),
+        (2, 3),
+        (4, 5),
+        (6, 7),
+        (0, 2),
+        (1, 3),
+        (4, 6),
+        (5, 7),
+        (0, 4),
+        (1, 5),
+        (2, 6),
+        (3, 7),
+    ];
+
+    let grad_normal = |p: [f32; 3], eps: f32| -> [f32; 3] {
+        let d0 = eval_d([p[0] + eps, p[1], p[2]]) - eval_d([p[0] - eps, p[1], p[2]]);
+        let d1 = eval_d([p[0], p[1] + eps, p[2]]) - eval_d([p[0], p[1] - eps, p[2]]);
+        let d2 = eval_d([p[0], p[1], p[2] + eps]) - eval_d([p[0], p[1], p[2] - eps]);
+        norm([d0, d1, d2])
+    };
+
+    for y in 0..cy {
+        for z in 0..cz {
+            for x in 0..cx {
+                let corners = [
+                    grid[idx(x, y, z)],
+                    grid[idx(x + 1, y, z)],
+                    grid[idx(x, y + 1, z)],
+                    grid[idx(x + 1, y + 1, z)],
+                    grid[idx(x, y, z + 1)],
+                    grid[idx(x + 1, y, z + 1)],
+                    grid[idx(x, y + 1, z + 1)],
+                    grid[idx(x + 1, y + 1, z + 1)],
+                ];
+                let mut mask = 0u8;
+                for (ci, &v) in corners.iter().enumerate() {
+                    if v < 0.0 {
+                        mask |= 1 << ci;
+                    }
+                }
+                if mask == 0 || mask == 255 {
+                    continue;
+                }
+                let cpos = [
+                    [xs[x], ys[y], zs[z]],
+                    [xs[x + 1], ys[y], zs[z]],
+                    [xs[x], ys[y + 1], zs[z]],
+                    [xs[x + 1], ys[y + 1], zs[z]],
+                    [xs[x], ys[y], zs[z + 1]],
+                    [xs[x + 1], ys[y], zs[z + 1]],
+                    [xs[x], ys[y + 1], zs[z + 1]],
+                    [xs[x + 1], ys[y + 1], zs[z + 1]],
+                ];
+                let mut acc = [0.0f32; 3];
+                let mut count = 0.0f32;
+                for &(e0, e1) in &EDGES {
+                    let v0 = corners[e0];
+                    let v1 = corners[e1];
+                    if (v0 < 0.0) != (v1 < 0.0) {
+                        let t = (v0 / (v0 - v1)).clamp(0.05, 0.95);
+                        acc = add(acc, lerp3(cpos[e0], cpos[e1], t));
+                        count += 1.0;
+                    }
+                }
+                let mut p = mul(acc, 1.0 / count.max(1.0));
+                let cell_s = (xs[x + 1] - xs[x])
+                    .min(ys[y + 1] - ys[y])
+                    .min(zs[z + 1] - zs[z]);
+                let eps = (cell_s * 0.35).clamp(0.002, 0.006);
+                for _ in 0..2 {
+                    let d = eval_d(p);
+                    let g_n = grad_normal(p, eps);
+                    p = sub(p, mul(g_n, d.clamp(-cell_s * 0.75, cell_s * 0.75)));
+                }
+                let n = grad_normal(p, eps);
+                let (color, roughness, metallic, emission) = eval_mat(p, n);
+                let (bone0, bone1, weight1) = eval_bones(p);
+                cell_vert[cidx(x, y, z)] = vertices.len() as u32;
+                vertices.push(SkinnedVertex {
+                    p,
+                    n,
+                    color,
+                    roughness,
+                    metallic,
+                    emission,
+                    bone0,
+                    bone1,
+                    weight1,
+                });
+            }
+        }
+    }
+
+    let mut indices = Vec::with_capacity(vertices.len() * 2);
+    let mut push_quad = |v0: u32, v1: u32, v2: u32, v3: u32, flip: bool| {
+        if v0 == u32::MAX || v1 == u32::MAX || v2 == u32::MAX || v3 == u32::MAX {
+            return;
+        }
+        if flip {
+            indices.push([v0, v3, v2]);
+            indices.push([v0, v2, v1]);
+        } else {
+            indices.push([v0, v1, v2]);
+            indices.push([v0, v2, v3]);
+        }
+    };
+
+    for y in 1..cy {
+        for z in 1..cz {
+            for x in 1..cx {
+                let s0 = grid[idx(x, y, z)] < 0.0;
+                if x + 1 < nx {
+                    let s1 = grid[idx(x + 1, y, z)] < 0.0;
+                    if s0 != s1 {
+                        push_quad(
+                            cell_vert[cidx(x, y - 1, z - 1)],
+                            cell_vert[cidx(x, y, z - 1)],
+                            cell_vert[cidx(x, y, z)],
+                            cell_vert[cidx(x, y - 1, z)],
+                            s0,
+                        );
+                    }
+                }
+                if y + 1 < ny {
+                    let s1 = grid[idx(x, y + 1, z)] < 0.0;
+                    if s0 != s1 {
+                        push_quad(
+                            cell_vert[cidx(x - 1, y, z - 1)],
+                            cell_vert[cidx(x - 1, y, z)],
+                            cell_vert[cidx(x, y, z)],
+                            cell_vert[cidx(x, y, z - 1)],
+                            s0,
+                        );
+                    }
+                }
+                if z + 1 < nz {
+                    let s1 = grid[idx(x, y, z + 1)] < 0.0;
+                    if s0 != s1 {
+                        push_quad(
+                            cell_vert[cidx(x - 1, y - 1, z)],
+                            cell_vert[cidx(x, y - 1, z)],
+                            cell_vert[cidx(x, y, z)],
+                            cell_vert[cidx(x - 1, y, z)],
+                            s0,
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    (vertices, indices)
+}
+
+pub fn project_holon_field_orthographic(
+    genome: &FormGenome,
+    w: usize,
+    h: usize,
+    world_w: f32,
+    world_h: f32,
+) -> (Vec<bool>, Vec<[f32; 3]>) {
+    project_holon_field_orthographic_strided(genome, w, h, world_w, world_h, 1)
+}
+
+/// Strided direct orthographic sphere-traced projection of `eval_holon_field`.
+/// `stride = 2` evaluates a quarter of the pixels and fills 2×2 blocks for fast
+/// coarse-to-fine optimization, then `stride = 1` scores the final candidate.
+pub fn project_holon_field_orthographic_strided(
+    genome: &FormGenome,
+    w: usize,
+    h: usize,
+    world_w: f32,
+    world_h: f32,
+    stride: usize,
+) -> (Vec<bool>, Vec<[f32; 3]>) {
+    let anchors = RigAnchors::from_genome(genome);
+    let mut mask = vec![false; w * h];
+    let mut rgb = vec![[0.0f32; 3]; w * h];
+    let z_start = 0.48 * genome.height;
+    let z_end = -z_start;
+    let x_bound = 0.45 * genome.height;
+    let hit_eps = 0.005f32;
+    let max_steps = 18usize;
+    let step = stride.max(1);
+
+    for y in (0..h).step_by(step) {
+        let wy = (1.0 - (y as f32 + 0.5) / h as f32) * world_h;
+        for x in (0..w).step_by(step) {
+            let wx = ((x as f32 + 0.5) / w as f32 - 0.5) * world_w;
+            if wx.abs() > x_bound {
+                continue;
+            }
+            let mut z = z_start;
+            let mut hit_color = None;
+            for _ in 0..max_steps {
+                let state = eval_holon_field([wx, wy, z], genome, &anchors);
+                if state.d <= hit_eps {
+                    hit_color = Some(state.mat.color);
+                    break;
+                }
+                z -= (state.d * 0.9).max(0.004);
+                if z < z_end {
+                    break;
+                }
+            }
+            if let Some(color) = hit_color {
+                for dy in 0..step {
+                    if y + dy >= h {
+                        break;
+                    }
+                    for dx in 0..step {
+                        if x + dx >= w {
+                            break;
+                        }
+                        let idx = (y + dy) * w + (x + dx);
+                        mask[idx] = true;
+                        rgb[idx] = color;
+                    }
+                }
+            }
+        }
+    }
+    (mask, rgb)
 }
 
 /// Smooth monotonic 1-D grid coordinate generator concentrated around `focus`.

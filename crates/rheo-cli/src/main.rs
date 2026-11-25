@@ -10,6 +10,9 @@ use rheo_bundle::{
     BundleHeader, BundleSection, read_manifest, read_section, seed, write_bundle, write_seed_bundle,
 };
 
+mod scene;
+mod theme;
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match run(&args) {
@@ -24,6 +27,8 @@ fn main() -> ExitCode {
 fn run(args: &[String]) -> Result<(), String> {
     match args {
         [command, rest @ ..] if command == "bundle" => bundle(rest),
+        [command, rest @ ..] if command == "theme" => theme_command(rest),
+        [command, rest @ ..] if command == "scene" => scene_command(rest),
         [command, rest @ ..] if command == "ingest" => ingest(rest),
         [command, rest @ ..] if command == "evaluate" => evaluate(rest),
         [command, ..] if command == "--help" || command == "-h" => {
@@ -74,12 +79,16 @@ fn evaluate(args: &[String]) -> Result<(), String> {
         [verb, rest @ ..] if verb == "support-null" => evaluate_support_null(rest),
         [verb, rest @ ..] if verb == "tracks" => evaluate_tracks(rest),
         [verb, rest @ ..] if verb == "entities" => evaluate_entities(rest),
+        [verb, rest @ ..] if verb == "holo-split" => evaluate_holo_split(rest),
+        [verb, rest @ ..] if verb == "mover" => evaluate_mover(rest),
         [verb, rest @ ..] if verb == "active-views" => evaluate_active_views(rest),
         [verb, rest @ ..] if verb == "active-views-real" => evaluate_active_views_real(rest),
         [verb, rest @ ..] if verb == "active-views-occluded" => {
             evaluate_active_views_occluded(rest)
         }
         [verb, rest @ ..] if verb == "relation-control" => evaluate_relation_control(rest),
+        [verb, rest @ ..] if verb == "surface-material" => evaluate_surface_material(rest),
+        [verb, rest @ ..] if verb == "sfm-health" => evaluate_sfm_health(rest),
         _ => {
             Err("usage: rheo evaluate reprojection --evidence <json> [--split fit|holdout]".into())
         }
@@ -1295,11 +1304,299 @@ fn evaluate_active_views(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// `rheo evaluate holo-split --report R.json --id N --holdout K --fit-out A.json --hold-out B.json`
+///
+/// Compose two holograms from one entity's own samples, so a sample is withheld
+/// without re-running discovery. Identity is printed for both compositions: if
+/// they disagree, they are not the same body and the split is meaningless.
+/// `rheo evaluate mover --trace movers.jsonl [--fps 60]`
+///
+/// Score the agency rule on a measured mover: classify the track, then report
+/// both readings — with the interventions the run recorded, and without them
+/// (the animated-prop control). One rule, two judgements.
+/// `evaluate mover --seed` reads the seed's *own* actor tracks — the `actors`
+/// section the discovery folded in — and classifies each. The seed's track is
+/// the observed claim; the discovery report is not consulted again.
+fn evaluate_seed_movers(
+    seed: &Path,
+    id: Option<usize>,
+    _fps: f32,
+) -> Result<(), String> {
+    let bytes = read(seed.to_str().ok_or("seed path")?)?;
+    let scene: serde_json::Value =
+        serde_json::from_slice(&read_section(&bytes, "scene")?).map_err(|e| format!("scene: {e}"))?;
+    let actors = scene
+        .get("actors")
+        .and_then(|v| v.as_array())
+        .ok_or("seed records no actors")?;
+    if actors.is_empty() {
+        println!("mover(seed): no actors placed in the seed");
+        return Ok(());
+    }
+    let selected: Vec<&serde_json::Value> = match id {
+        Some(id) => actors
+            .iter()
+            .filter(|actor| actor.get("id").and_then(|v| v.as_u64()) == Some(id as u64))
+            .collect(),
+        None => actors.iter().collect(),
+    };
+    for actor in selected {
+        let actor_id = actor.get("id").and_then(|v| v.as_u64()).unwrap_or(0);
+        let samples: Vec<rheo_motion::TrackSample> = actor
+            .get("track")
+            .and_then(|v| v.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|sample| {
+                Some(rheo_motion::TrackSample {
+                    t: sample.get("t").and_then(|v| v.as_f64())? as f32,
+                    xyz: [
+                        sample.get("x").and_then(|v| v.as_f64())? as f32,
+                        sample.get("y").and_then(|v| v.as_f64())? as f32,
+                        sample.get("z").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32,
+                    ],
+                })
+            })
+            .collect();
+        let labelled = actor
+            .get("motion_class")
+            .and_then(|v| serde_json::from_value::<rheo_motion::MotionClass>(v.clone()).ok());
+        let classification = rheo_motion::classify(&samples);
+        let form = labelled.unwrap_or(classification.class);
+        let without = rheo_motion::agency(form, rheo_motion::AgencyEvidence::None);
+        let provenance = actor
+            .get("provenance")
+            .and_then(|v| v.as_str())
+            .unwrap_or("unknown");
+        println!(
+            "mover(seed #{actor_id}): {form:?} (classified {class:?}), {n} samples, provenance {provenance} -> control {without}",
+            class = classification.class,
+            n = samples.len(),
+        );
+    }
+    Ok(())
+}
+
+fn evaluate_mover(args: &[String]) -> Result<(), String> {
+    let mut trace = None;
+    let mut report = None;
+    let mut seed = None;
+    let mut id = 0usize;
+    let mut id_given = false;
+    let mut fps = 60.0f32;
+    let mut index = 0;
+    while index < args.len() {
+        let value = args.get(index + 1).cloned();
+        match (args[index].as_str(), value) {
+            ("--trace", Some(v)) => trace = Some(PathBuf::from(v)),
+            ("--report", Some(v)) => report = Some(PathBuf::from(v)),
+            ("--seed", Some(v)) => seed = Some(PathBuf::from(v)),
+            ("--id", Some(v)) => {
+                id = v.parse().map_err(|_| "--id must be an integer")?;
+                id_given = true;
+            }
+            ("--fps", Some(v)) => fps = v.parse().map_err(|_| "--fps must be a number")?,
+            (key, _) => return Err(format!("unknown mover option {key}")),
+        }
+        index += 2;
+    }
+    if let Some(seed) = seed {
+        return evaluate_seed_movers(&seed, id_given.then_some(id), fps);
+    }
+    let (mut samples, mut interventions) = (Vec::new(), 0usize);
+    if let Some(report) = report {
+        // An observed mover: the body's centre per sample, from the report the
+        // discovery already produced. No session and no intervention ledger
+        // exists for a clip, so the control reading is the one that applies.
+        let value: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(&report).map_err(|e| format!("{}: {e}", report.display()))?,
+        )
+        .map_err(|e| format!("report: {e}"))?;
+        let entity = value
+            .get("entities")
+            .and_then(|v| v.as_array())
+            .and_then(|list| list.iter().find(|e| e.get("id").and_then(|v| v.as_u64()) == Some(id as u64)))
+            .ok_or_else(|| format!("report has no entity {id}"))?;
+        // The discovery already labelled the motion form from the
+        // camera-compensated residual. The raw centre path below re-derives it
+        // without compensation; prefer the label when it is present.
+        let motion_form = entity
+            .get("motion")
+            .and_then(|v| serde_json::from_value::<rheo_motion::MotionClass>(v.clone()).ok());
+        let mut observed_count = 0usize;
+        for sample in entity.get("sample_observations").and_then(|v| v.as_array()).into_iter().flatten() {
+            let frame = sample.get("frame").and_then(|v| v.as_u64()).unwrap_or(0) as f32;
+            if sample.get("provenance").and_then(|v| v.as_str()) == Some("observed") {
+                observed_count += 1;
+            }
+            let centre = sample.get("centre").and_then(|v| v.as_array());
+            let x = centre.and_then(|c| c[0].as_f64()).unwrap_or(0.0) as f32;
+            let y = centre.and_then(|c| c[1].as_f64()).unwrap_or(0.0) as f32;
+            samples.push(rheo_motion::TrackSample { t: frame / fps, xyz: [x, y, 0.0] });
+        }
+        samples.sort_by(|a, b| a.t.total_cmp(&b.t));
+        let observed = observed_count;
+        let carried = samples.len() - observed;
+        let classification = rheo_motion::classify(&samples);
+        let raw = classification.class;
+        let form = motion_form.unwrap_or(raw);
+        // A trajectory built mostly by extrapolation is not a measurement.
+        if carried > observed {
+            println!(
+                "mover(observed): {form:?} (raw centre path {raw:?}) -> abstain ({observed} observed / {carried} carried; carried exceeds observed)"
+            );
+            return Ok(());
+        }
+        let without = rheo_motion::agency(form, rheo_motion::AgencyEvidence::None);
+        println!(
+            "mover(observed): {form:?} (raw centre path {raw:?}), speed {:.3} px/s, confidence {:.2}, {observed} observed / {carried} carried -> control {without}",
+            classification.speed_m_s, classification.confidence
+        );
+        return Ok(());
+    }
+    let trace = trace.ok_or("evaluate mover needs --trace or --report")?;
+    let text = std::fs::read_to_string(&trace).map_err(|e| format!("{}: {e}", trace.display()))?;
+    for line in text.lines().filter(|line| !line.trim().is_empty()) {
+        let row: serde_json::Value = serde_json::from_str(line).map_err(|e| format!("trace: {e}"))?;
+        let frame = row.get("frame").and_then(|v| v.as_u64()).unwrap_or(0) as f32;
+        let position = ["x", "y", "z"]
+            .map(|key| row.get(key).and_then(|v| v.as_f64()).unwrap_or(0.0) as f32);
+        samples.push(rheo_motion::TrackSample { t: frame / fps, xyz: position });
+        if row.get("hit").and_then(|v| v.as_bool()) == Some(true) {
+            interventions += 1;
+        }
+    }
+    let classification = rheo_motion::classify(&samples);
+    let with = rheo_motion::agency(
+        classification.class,
+        rheo_motion::AgencyEvidence::Intervention { count: interventions },
+    );
+    let without = rheo_motion::agency(classification.class, rheo_motion::AgencyEvidence::None);
+    println!(
+        "mover: {:?}, speed {:.3} m/s, confidence {:.2}, {} samples, {} interventions -> with {with}, control (no intervention) {without}",
+        classification.class, classification.speed_m_s, classification.confidence, samples.len(), interventions
+    );
+    Ok(())
+}
+
+fn evaluate_holo_split(args: &[String]) -> Result<(), String> {
+    let mut report = None;
+    let mut id = 0usize;
+    let mut holdout = 1usize;
+    let mut fit_out = None;
+    let mut hold_out = None;
+    let mut index = 0;
+    while index < args.len() {
+        let value = args.get(index + 1).cloned();
+        match (args[index].as_str(), value) {
+            ("--report", Some(v)) => report = Some(PathBuf::from(v)),
+            ("--fit-out", Some(v)) => fit_out = Some(PathBuf::from(v)),
+            ("--hold-out", Some(v)) => hold_out = Some(PathBuf::from(v)),
+            ("--id", Some(v)) => id = v.parse().map_err(|_| "--id must be an integer")?,
+            ("--holdout", Some(v)) => holdout = v.parse().map_err(|_| "--holdout must be an integer")?,
+            (key, _) => return Err(format!("unknown holo-split option {key}")),
+        }
+        index += 2;
+    }
+    let report = report.ok_or("holo-split needs --report")?;
+    let fit_out = fit_out.ok_or("holo-split needs --fit-out")?;
+    let hold_out = hold_out.ok_or("holo-split needs --hold-out")?;
+    let value: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(&report).map_err(|e| format!("{}: {e}", report.display()))?,
+    )
+    .map_err(|e| format!("report: {e}"))?;
+    let entity = value
+        .get("entities")
+        .and_then(|v| v.as_array())
+        .and_then(|list| list.iter().find(|e| e.get("id").and_then(|v| v.as_u64()) == Some(id as u64)))
+        .ok_or_else(|| format!("report has no entity {id}"))?
+        .clone();
+    let samples = entity
+        .get("sample_observations")
+        .and_then(|v| v.as_array())
+        .ok_or("entity carries no per-sample observations")?;
+    if samples.len() <= holdout {
+        return Err(format!("entity has {} samples; cannot withhold {holdout}", samples.len()));
+    }
+    let split = samples.len() - holdout;
+    let compose = |slice: &[serde_json::Value]| -> Result<serde_json::Value, String> {
+        let grid = |key: &str| -> Result<Vec<serde_json::Value>, String> {
+            slice
+                .iter()
+                .map(|s| s.get(key).cloned().ok_or_else(|| format!("sample has no {key}")))
+                .collect()
+        };
+        let masks = grid("mask")?;
+        let rgbs = grid("rgb")?;
+        let cells = masks[0].as_array().ok_or("mask is not an array")?.len();
+        let n = slice.len() as f64;
+        let mut mask = vec![0.0f64; cells];
+        let mut rgb = vec![[0.0f64; 3]; cells];
+        for (m, r) in masks.iter().zip(&rgbs) {
+            for (i, cell) in m.as_array().ok_or("mask cell")?.iter().enumerate() {
+                mask[i] += cell.as_f64().ok_or("mask value")? / n;
+            }
+            for (i, cell) in r.as_array().ok_or("rgb cell")?.iter().enumerate() {
+                let ch = cell.as_array().ok_or("rgb channel")?;
+                for c in 0..3 {
+                    rgb[i][c] += ch[c].as_f64().ok_or("rgb value")? / (n * 255.0);
+                }
+            }
+        }
+        let mut out = entity.clone();
+        out["mask"] = serde_json::json!(mask);
+        out["rgb"] = serde_json::json!(rgb);
+        out["samples"] = serde_json::json!(slice.len());
+        out["sample_observations"] = serde_json::json!(slice);
+        // Identity is inherited by construction: these samples are the same
+        // body's, and a digest over consensus statistics is not stable at 4-7
+        // samples (measured: area 0.600 vs 0.726, colour off by 0.23). The
+        // recomputed digest is still printed so the instability stays visible.
+        let mask32: Vec<f32> = mask.iter().map(|v| *v as f32).collect();
+        let rgb32: Vec<[f32; 3]> = rgb
+            .iter()
+            .map(|c| [c[0] as f32, c[1] as f32, c[2] as f32])
+            .collect();
+        let (mean, area) = rheo_track::holo::mask_mean(&mask32, &rgb32);
+        let aspect = entity.get("aspect").and_then(|v| v.as_f64()).unwrap_or(1.0) as f32;
+        let (digest, basis) = rheo_track::holo::identity_of(aspect, area, mean);
+        out["identity_recomputed"] = serde_json::json!(digest);
+        out["identity_recomputed_basis"] = serde_json::json!(basis);
+        out["identity_provenance"] = serde_json::json!("inherited");
+        Ok(serde_json::json!({"entities": [out]}))
+    };
+    let fit = compose(&samples[..split])?;
+    let hold = compose(&samples[split..])?;
+    let basis = |value: &serde_json::Value| -> Option<(u64, u64)> {
+        let e = value.get("entities")?.get(0)?;
+        Some((
+            e.get("identity")?.as_u64()?,
+            e.get("identity_recomputed")?.as_u64()?,
+        ))
+    };
+    std::fs::write(&fit_out, serde_json::to_vec(&fit).map_err(|e| e.to_string())?)
+        .map_err(|e| format!("{}: {e}", fit_out.display()))?;
+    std::fs::write(&hold_out, serde_json::to_vec(&hold).map_err(|e| e.to_string())?)
+        .map_err(|e| format!("{}: {e}", hold_out.display()))?;
+    match (basis(&fit), basis(&hold)) {
+        (Some((inherited_a, recomputed_a)), Some((inherited_b, recomputed_b))) => println!(
+            "holo-split: {split} fit / {holdout} withheld; inherited identity {inherited_a:016x} vs {inherited_b:016x} {}; recomputed {recomputed_a:016x} vs {recomputed_b:016x} {}",
+            if inherited_a == inherited_b { "AGREE (by construction)" } else { "DIFFER (bug)" },
+            if recomputed_a == recomputed_b { "AGREE" } else { "DIFFER (consensus statistics are not stable at this sample count)" }
+        ),
+        _ => println!("holo-split: {split} fit / {holdout} withheld samples; identity unavailable"),
+    }
+    Ok(())
+}
+
 fn evaluate_entities(args: &[String]) -> Result<(), String> {
     let mut frames: Option<PathBuf> = None;
     let mut out: Option<PathBuf> = None;
     let mut crops: Option<PathBuf> = None;
     let mut fps = 4.0f32;
+    let mut width = 320u32;
+    let mut height = 180u32;
+    let mut grid = 0usize;
     let mut index = 0;
     while index < args.len() {
         let value = args.get(index + 1).ok_or("missing value")?;
@@ -1308,6 +1605,9 @@ fn evaluate_entities(args: &[String]) -> Result<(), String> {
             "--out" => out = Some(PathBuf::from(value)),
             "--crops" => crops = Some(PathBuf::from(value)),
             "--fps" => fps = value.parse().map_err(|_| format!("invalid fps {value}"))?,
+            "--width" => width = value.parse().map_err(|_| format!("invalid width {value}"))?,
+            "--height" => height = value.parse().map_err(|_| format!("invalid height {value}"))?,
+            "--grid" => grid = value.parse().map_err(|_| format!("invalid grid {value}"))?,
             key => return Err(format!("unknown entities option {key}")),
         }
         index += 2;
@@ -1315,6 +1615,9 @@ fn evaluate_entities(args: &[String]) -> Result<(), String> {
     let frames = frames.ok_or("evaluate entities needs --frames")?;
     let options = rheo_track::holo::HoloOptions {
         fps,
+        width,
+        height,
+        grid,
         ..Default::default()
     };
     let report = rheo_track::holo::discover_dir(&frames, options)?;
@@ -1333,7 +1636,7 @@ fn evaluate_entities(args: &[String]) -> Result<(), String> {
     );
     for entity in &report.entities {
         println!(
-            "  #{:<2} {:>10?} frames {:>3}..={:<3} ({:>2} hits) best {:>3} area {:.3} div {:.2} exp {:.2} spd {:>5.1} luma {:.2} sym {:.2} ctr {:.2}",
+            "  #{:<2} {:>10?} frames {:>3}..={:<3} ({:>2} hits) best {:>3} area {:.3} div {:.2} exp {:.2} spd {:>5.1} mot {:?} luma {:.2} sym {:.2} ctr {:.2}",
             entity.id,
             entity.kind,
             entity.first_frame,
@@ -1344,6 +1647,7 @@ fn evaluate_entities(args: &[String]) -> Result<(), String> {
             entity.area_divergence,
             entity.expansion_ratio,
             entity.residual_speed_px_s,
+            entity.motion,
             entity.peak_luma,
             entity.symmetry,
             entity.chroma_contrast
@@ -1807,6 +2111,7 @@ fn evaluate_image(args: &[String]) -> Result<(), String> {
 fn evaluate_relations(args: &[String]) -> Result<(), String> {
     let mut path = None;
     let mut planes_path = None;
+    let mut reference_path = None;
     let mut out = None;
     let mut tolerance = 0.05f32;
     let mut residual_scale = 0.03f32;
@@ -1815,6 +2120,7 @@ fn evaluate_relations(args: &[String]) -> Result<(), String> {
         match (args[index].as_str(), args.get(index + 1).cloned()) {
             ("--evidence", Some(value)) => path = Some(PathBuf::from(value)),
             ("--primitives", Some(value)) => planes_path = Some(PathBuf::from(value)),
+            ("--reference", Some(value)) => reference_path = Some(PathBuf::from(value)),
             ("--out", Some(value)) => out = Some(PathBuf::from(value)),
             ("--tolerance", Some(value)) => {
                 tolerance = value.parse().map_err(|_| "--tolerance must be a number")?
@@ -1829,6 +2135,9 @@ fn evaluate_relations(args: &[String]) -> Result<(), String> {
         index += 2;
     }
     let path = path.ok_or("evaluate relations needs --evidence")?;
+    if reference_path.is_some() && planes_path.is_none() {
+        return Err("evaluate relations --reference requires the labelled --primitives inventory".into());
+    }
     let text =
         std::fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
     let evidence = rheo_evidence::Evidence::from_json(&text)?;
@@ -1877,6 +2186,25 @@ fn evaluate_relations(args: &[String]) -> Result<(), String> {
             "  {:?} {}--{} value {:.3} conf {:.2}",
             relation.kind, relation.a, relation.b, relation.value, relation.confidence
         );
+    }
+    if let Some(reference) = reference_path {
+        let text = std::fs::read_to_string(&reference)
+            .map_err(|error| format!("{}: {error}", reference.display()))?;
+        let labels: rheo_relations::RelationReference = serde_json::from_str(&text)
+            .map_err(|error| format!("{}: {error}", reference.display()))?;
+        let (tp, fp, fn_) = rheo_relations::relation_counts(&graph, &labels)?;
+        if let rheo_relations::RelationReference::Scoped { pairs, .. } = &labels {
+            let judged: std::collections::BTreeSet<_> = pairs.iter().map(|&[a, b]| (a.min(b), a.max(b))).collect();
+            let n = graph.nodes.len();
+            println!("relation scope: {}/{} plane pairs", judged.len(), n * n.saturating_sub(1) / 2);
+        }
+        let denominator = 2 * tp + fp + fn_;
+        if denominator == 0 {
+            println!("relation F1 unavailable (no predicted or reference edges in scope; TP 0, FP 0, FN 0)");
+        } else {
+            let f1 = 2.0 * tp as f64 / denominator as f64;
+            println!("relation F1 {f1:.5} (TP {tp}, FP {fp}, FN {fn_})");
+        }
     }
     if let Some(out) = out {
         std::fs::write(
@@ -2491,16 +2819,179 @@ fn evaluate_covariance(args: &[String]) -> Result<(), String> {
     if names.is_empty() {
         return Err("evaluate covariance: no cameras".into());
     }
-    for name in names {
-        match rheo_geometry::pose_covariance(&evidence, &name) {
+    let selected = evidence.cameras.iter().find(|camera| camera.name == names[0])
+        .ok_or_else(|| format!("evaluate covariance: no camera {}", names[0]))?;
+    let residuals = rheo_metrics::camera_reprojection_means(&evidence, selected.split)?;
+    let mut pairs = Vec::new();
+    for name in &names {
+        match rheo_geometry::pose_covariance(&evidence, name) {
             Ok(covariance) => {
                 let rot = covariance.rotation.iter().step_by(4).sum::<f32>();
                 let trans = covariance.translation.iter().step_by(4).sum::<f32>();
                 println!("{name}: rotation trace {rot:.6} rad^2, translation trace {trans:.6} m^2");
+                if let Some(&(error, _)) = residuals.get(name.as_str()) {
+                    if trans.is_finite() && trans >= 0.0 {
+                        pairs.push((f64::from(trans).sqrt(), error));
+                    }
+                }
             }
             Err(error) => println!("{name}: {error}"),
         }
     }
+    let coverage = format!("{}/{} cameras paired", pairs.len(), names.len());
+    if let Some(ause) = rheo_metrics::sparsification_error(&pairs) {
+        let control = |score: fn(f64) -> f64| {
+            let ranked: Vec<_> = pairs.iter().map(|&(u, e)| (score(u), e)).collect();
+            rheo_metrics::sparsification_error(&ranked).expect("finite control scores")
+        };
+        println!(
+            "translation-trace / mean reprojection AUSE {ause:.5}; reversed {:.5}; uniform {:.5}; overconfident (half sigma) {:.5} ({coverage}; shared observations, not pose ground truth)",
+            control(|u| -u), control(|_| 0.0), control(|u| u / 2.0),
+        );
+    } else {
+        println!("translation-trace / mean reprojection AUSE unavailable ({coverage}; need at least two cameras and nonzero error)");
+    }
+    Ok(())
+}
+
+/// `rheo ingest hud-mask --frames <dir> --out <dir> [--json <path>]`
+///
+/// Writes one ignore-mask PNG per frame (black = screen-locked, exclude) using
+/// the measured screen-locked region, then reports its coverage.
+/// `rheo ingest panel --frames <dir> --out <json> [--tiles CxR] [--search N]
+/// [--stable F] [--px-per-metre N]`
+///
+/// The non-SfM capture instrument: panels are the quotient of the observed
+/// field by the observer's own motion (whitepaper 6b.7). Tiles that keep their
+/// own shift are reported as free — parallax or a mover — never as panel.
+fn ingest_panel(args: &[String]) -> Result<(), String> {
+    let mut frames = None;
+    let mut out = None;
+    let mut options = rheo_ingest::panel::PanelOptions::default();
+    let mut index = 0;
+    while index < args.len() {
+        let value = args.get(index + 1).ok_or("missing value")?;
+        match args[index].as_str() {
+            "--frames" => frames = Some(PathBuf::from(value)),
+            "--out" => out = Some(PathBuf::from(value)),
+            "--tiles" => {
+                let (cols, rows) = value.split_once('x').ok_or("--tiles is CxR")?;
+                options.tiles = [
+                    cols.parse().map_err(|_| "--tiles cols")?,
+                    rows.parse().map_err(|_| "--tiles rows")?,
+                ];
+            }
+            "--search" => options.search_fraction = value.parse().map_err(|_| "--search")?,
+            "--stable" => options.stable = value.parse().map_err(|_| "--stable")?,
+            "--px-per-metre" => options.px_per_metre = value.parse().map_err(|_| "--px-per-metre")?,
+            key => return Err(format!("unknown panel option {key}")),
+        }
+        index += 2;
+    }
+    let frames = frames.ok_or("panel needs --frames")?;
+    let out = out.ok_or("panel needs --out")?;
+    let mut paths: Vec<PathBuf> = std::fs::read_dir(&frames)
+        .map_err(|error| format!("{}: {error}", frames.display()))?
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter(|path| {
+            path.extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| matches!(ext, "png" | "jpg" | "jpeg"))
+        })
+        .collect();
+    paths.sort();
+    let mut images = Vec::with_capacity(paths.len());
+    for path in &paths {
+        let image = image::open(path)
+            .map_err(|error| format!("{}: {error}", path.display()))?
+            .to_rgb8();
+        let rgb: Vec<[f32; 3]> = image
+            .pixels()
+            .map(|p| [p[0] as f32 / 255.0, p[1] as f32 / 255.0, p[2] as f32 / 255.0])
+            .collect();
+        images.push(rgb);
+    }
+    let (width, height) = image::open(&paths[0])
+        .map_err(|error| format!("{}: {error}", paths[0].display()))?
+        .to_rgb8()
+        .dimensions();
+    let seed = rheo_ingest::panel::estimate(&images, width as usize, height as usize, &options)?;
+    std::fs::write(&out, serde_json::to_string_pretty(&seed).map_err(|e| e.to_string())?)
+        .map_err(|error| format!("{}: {error}", out.display()))?;
+    let forms: Vec<u32> = seed.panels.iter().map(|panel| panel.form).collect();
+    println!(
+        "panel: {} frames ({}x{}), {} panels forms {:?}, {} free tiles -> {}",
+        seed.frames,
+        seed.width,
+        seed.height,
+        seed.panels.len(),
+        forms,
+        seed.free_tiles.len(),
+        out.display()
+    );
+    Ok(())
+}
+
+fn ingest_hud_mask(args: &[String]) -> Result<(), String> {
+    let mut frames = None;
+    let mut out = None;
+    let mut index = 0;
+    while index < args.len() {
+        match (args[index].as_str(), args.get(index + 1).cloned()) {
+            ("--frames", Some(v)) => frames = Some(PathBuf::from(v)),
+            ("--out", Some(v)) => out = Some(PathBuf::from(v)),
+            (key, _) => return Err(format!("unknown hud-mask option {key}")),
+        }
+        index += 2;
+    }
+    let frames = frames.ok_or("hud-mask needs --frames")?;
+    let out = out.ok_or("hud-mask needs --out")?;
+    let mut paths: Vec<PathBuf> = std::fs::read_dir(&frames)
+        .map_err(|e| format!("{}: {e}", frames.display()))?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| {
+            p.extension()
+                .and_then(|x| x.to_str())
+                .is_some_and(|x| matches!(x, "png" | "jpg" | "jpeg"))
+        })
+        .collect();
+    paths.sort();
+    let mut images = Vec::with_capacity(paths.len());
+    for path in &paths {
+        images.push(
+            image::open(path)
+                .map_err(|e| format!("{}: {e}", path.display()))?
+                .to_rgb8(),
+        );
+    }
+    let (mask, w, h) = rheo_track::holo::screen_locked_mask(&images)
+        .ok_or("hud-mask: need at least 3 same-size frames")?;
+    std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
+    let locked = mask.iter().filter(|&&m| m).count() as f32 / (w * h) as f32;
+    let pixels: Vec<u8> = mask
+        .iter()
+        .map(|&m| if m { 0u8 } else { 255u8 })
+        .collect();
+    let mask_img = image::GrayImage::from_raw(w as u32, h as u32, pixels)
+        .ok_or("hud-mask: buffer size mismatch")?;
+    let mut written = 0usize;
+    for path in &paths {
+        let name = path
+            .file_name()
+            .ok_or("hud-mask: frame has no name")?
+            .to_string_lossy()
+            .to_string();
+        let target = out.join(format!("{name}.png"));
+        mask_img.save(&target).map_err(|e| e.to_string())?;
+        written += 1;
+    }
+    println!(
+        "hud-mask: {written} masks -> {} ({}x{}, {:.1}% screen-locked)",
+        out.display(),
+        w,
+        h,
+        locked * 100.0
+    );
     Ok(())
 }
 
@@ -2508,10 +2999,12 @@ fn ingest(args: &[String]) -> Result<(), String> {
     match args {
         [verb, rest @ ..] if verb == "evidence" => ingest_evidence(rest),
         [verb, rest @ ..] if verb == "sfm" => ingest_sfm(rest),
+        [verb, rest @ ..] if verb == "hud-mask" => ingest_hud_mask(rest),
+        [verb, rest @ ..] if verb == "panel" => ingest_panel(rest),
         [verb, rest @ ..] if verb == "dense" => ingest_dense(rest),
         [verb, rest @ ..] if verb == "tsdf" => ingest_tsdf(rest),
         [verb, rest @ ..] if verb == "tsdf-points" => ingest_tsdf_points(rest),
-        _ => Err("usage: rheo ingest evidence --model <dir> --out <json> --scale <m/unit> --camera-height <m> --source <label>".into()),
+        _ => Err("usage: rheo ingest evidence --model <dir> --out <json> --scale <m/unit> --camera-height <m> --source <label> | rheo ingest panel --frames <dir> --out <json> [--tiles CxR]".into()),
     }
 }
 
@@ -2670,6 +3163,7 @@ fn ingest_sfm(args: &[String]) -> Result<(), String> {
                 options.overlap = value.parse().map_err(|_| "--overlap must be an integer")?
             }
             ("--matching", Some(value)) => options.matching = value,
+            ("--mask-hud", Some(value)) => options.mask_path = Some(PathBuf::from(value)),
             ("--scale", Some(value)) => {
                 options.gauge.scale_m_per_unit =
                     value.parse().map_err(|_| "--scale must be a number")?
@@ -2915,9 +3409,862 @@ fn read(path: &str) -> Result<Vec<u8>, String> {
     std::fs::read(path).map_err(|error| format!("{path}: {error}"))
 }
 
+/// `rheo theme fit --bundle B.rheob --image frame.png --out B_fit.rheob`
+///
+/// Fits procedural surface materials from one observed frame and binds them to
+/// the bundle's own scene panels. Panels with no observed pixels are left
+/// unchanged and reported `Unknown`.
+/// `rheo scene from-evidence --evidence <json> --primitives <json> --out <rheob>`
+///
+/// Builds a procedural seed whose room, panels and camera come from a metric
+/// reconstruction. The pose is `observed`; the completed room is `inferred`.
+fn scene_command(args: &[String]) -> Result<(), String> {
+    match args {
+        [verb, rest @ ..] if verb == "from-evidence" => scene_from_evidence(rest),
+        [verb, rest @ ..] if verb == "from-panels" => scene_from_panels(rest),
+        _ => Err("usage: rheo scene from-evidence --evidence <json> --primitives <json> --out <rheob> [--trim 0.02] | rheo scene from-panels --seed <panel.json> --out <rheob>".into()),
+    }
+}
+
+/// `rheo scene from-panels --seed <panel.json> --out <rheob>`
+///
+/// The S2D path: a seed whose panels the footage observed directly. Depth is
+/// unobservable there, so the room's depth is the observed field's own extent,
+/// every unobserved claim stays `inferred`, and the panels stay `observed`.
+fn scene_from_panels(args: &[String]) -> Result<(), String> {
+    let mut seed_path = None;
+    let mut out = None;
+    let mut index = 0;
+    while index < args.len() {
+        match (args[index].as_str(), args.get(index + 1).cloned()) {
+            ("--seed", Some(value)) => seed_path = Some(PathBuf::from(value)),
+            ("--out", Some(value)) => out = Some(PathBuf::from(value)),
+            (key, _) => return Err(format!("unknown scene from-panels option {key}")),
+        }
+        index += 2;
+    }
+    let seed_path = seed_path.ok_or("scene from-panels needs --seed")?;
+    let out = out.ok_or("scene from-panels needs --out")?;
+    let text = std::fs::read_to_string(&seed_path)
+        .map_err(|error| format!("{}: {error}", seed_path.display()))?;
+    let seed: rheo_ingest::panel::PanelSeed =
+        serde_json::from_str(&text).map_err(|error| format!("{}: {error}", seed_path.display()))?;
+    let scene = scene::from_panels(&seed);
+    let sections = scene::seed_sections(&scene);
+    let manifest = serde_json::json!({
+        "format": "rheob",
+        "schema": "ecrs/procedural/1",
+        "fidelity": "inspired",
+        "source": format!("panel {}", seed_path.display()),
+        "window": format!("0..{} frames", seed.frames),
+        "sections": sections.iter().map(|(name, bytes)| serde_json::json!({
+            "name": name,
+            "role": if *name == "provenance" { "primary" } else { "inferred" },
+            "codec": "none",
+            "length": bytes.len(),
+            "sha256": ""
+        })).collect::<Vec<_>>()
+    });
+    let payloads: Vec<Vec<u8>> = sections.into_iter().map(|(_, b)| b).collect();
+    let bundle_sections: Vec<BundleSection<'_>> = ["relations", "family", "constraints", "provenance", "scene"]
+        .iter()
+        .zip(payloads.iter())
+        .map(|(name, bytes)| BundleSection {
+            name,
+            role: if *name == "provenance" { "primary" } else { "inferred" },
+            bytes,
+        })
+        .collect();
+    let bytes = write_seed_bundle(manifest, &bundle_sections)?;
+    seed::validate(&read_manifest(&bytes)?)?;
+    std::fs::write(&out, &bytes).map_err(|error| error.to_string())?;
+    println!(
+        "scene: {} -> {} room [{:.2},{:.2},{:.2}]..[{:.2},{:.2},{:.2}] camera [{:.2},{:.2},{:.2}] fov {:.1} ({} observed panels of {} tiles, {} free)",
+        seed_path.display(),
+        out.display(),
+        scene.room_min[0], scene.room_min[1], scene.room_min[2],
+        scene.room_max[0], scene.room_max[1], scene.room_max[2],
+        scene.camera_position[0], scene.camera_position[1], scene.camera_position[2],
+        scene.fov_deg,
+        scene.observed_panels.len(),
+        seed.tiles[0] * seed.tiles[1],
+        seed.free_tiles.len()
+    );
+    Ok(())
+}
+
+/// Fold a discovery report's entities into seed actors. Each actor keeps the
+/// discovery's own record — id, kind, the centre track and its motion class —
+/// labelled `observed`; the seed never re-derives a body it was shown.
+fn actors_from_report(path: &Path) -> Result<Vec<serde_json::Value>, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let report: serde_json::Value =
+        serde_json::from_str(&text).map_err(|e| format!("actors: {e}"))?;
+    let fps = report
+        .get("fps")
+        .and_then(|v| v.as_f64())
+        .unwrap_or(12.0) as f32;
+    let entities = report
+        .get("entities")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let mut actors = Vec::new();
+    for entity in entities {
+        let samples: Vec<rheo_motion::TrackSample> = entity
+            .get("sample_observations")
+            .and_then(|v| v.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|sample| {
+                let frame = sample.get("frame").and_then(|v| v.as_u64())? as f32;
+                let centre = sample.get("centre")?.as_array()?;
+                Some(rheo_motion::TrackSample {
+                    t: frame / fps,
+                    xyz: [
+                        centre.first()?.as_f64()? as f32,
+                        centre.get(1)?.as_f64()? as f32,
+                        0.0,
+                    ],
+                })
+            })
+            .collect();
+        // Prefer the discovery's own motion label; classify the raw centre
+        // track when the label is absent. Observed never upgrades.
+        let motion_class = entity
+            .get("motion")
+            .and_then(|v| serde_json::from_value::<rheo_motion::MotionClass>(v.clone()).ok())
+            .unwrap_or_else(|| rheo_motion::classify(&samples).class);
+        let track: Vec<serde_json::Value> = samples
+            .iter()
+            .map(|sample| {
+                serde_json::json!({
+                    "t": sample.t,
+                    "x": sample.xyz[0],
+                    "y": sample.xyz[1]
+                })
+            })
+            .collect();
+        let mask = entity
+            .get("sample_observations")
+            .and_then(|v| v.as_array())
+            .and_then(|list| list.iter().find(|s| s.get("mask").is_some()))
+            .and_then(|s| s.get("mask").cloned());
+        actors.push(serde_json::json!({
+            "id": entity.get("id").and_then(|v| v.as_u64()).unwrap_or(0),
+            "kind": entity.get("kind").cloned().unwrap_or(serde_json::Value::Null),
+            "motion_class": motion_class,
+            "provenance": "observed",
+            "track": track,
+            "mask": mask
+        }));
+    }
+    Ok(actors)
+}
+
+fn scene_from_evidence(args: &[String]) -> Result<(), String> {
+    let mut evidence_path = None;
+    let mut planes_path = None;
+    let mut out = None;
+    let mut trim = 0.02f32;
+    let mut fit_only = false;
+    let mut frames_path: Option<PathBuf> = None;
+    let mut actors_path: Option<PathBuf> = None;
+    let mut local = false;
+    let mut index = 0;
+    while index < args.len() {
+        match (args[index].as_str(), args.get(index + 1).cloned()) {
+            ("--evidence", Some(v)) => evidence_path = Some(PathBuf::from(v)),
+            ("--primitives", Some(v)) => planes_path = Some(PathBuf::from(v)),
+            ("--out", Some(v)) => out = Some(PathBuf::from(v)),
+            ("--trim", Some(v)) => trim = v.parse().map_err(|_| "--trim must be a number")?,
+            ("--frames", Some(v)) => frames_path = Some(PathBuf::from(v)),
+            ("--actors", Some(v)) => actors_path = Some(PathBuf::from(v)),
+            ("--fit", _) => {
+                fit_only = true;
+                index += 1;
+                continue;
+            }
+            ("--local", _) => {
+                local = true;
+                index += 1;
+                continue;
+            }
+            (key, _) => return Err(format!("unknown scene option {key}")),
+        }
+        index += 2;
+    }
+    let evidence_path = evidence_path.ok_or("scene from-evidence needs --evidence")?;
+    let out = out.ok_or("scene from-evidence needs --out")?;
+    let text = std::fs::read_to_string(&evidence_path)
+        .map_err(|e| format!("{}: {e}", evidence_path.display()))?;
+    let mut evidence = rheo_evidence::Evidence::from_json(&text)?;
+    if fit_only {
+        // The room is still built from the whole observer path (a held-out
+        // camera is a pose of this space, not a foreign room), but the panels
+        // are bounded to fit-visible points only. The split is passed down, not
+        // applied by deleting cameras.
+        let fit = evidence
+            .cameras
+            .iter()
+            .filter(|camera| camera.split == rheo_evidence::Split::Fit)
+            .count();
+        eprintln!("scene: fit-only panels from {fit} fit cameras");
+    }
+    // A seed is the observer's own neighbourhood, not the whole reconstruction.
+    // `--local` keeps the points within the observer's own span, then fits the
+    // planes there: the seed's surfaces are the ones its cameras could see.
+    if local {
+        let n = evidence.cameras.len().max(1) as f32;
+        let centre = evidence.cameras.iter().fold([0.0f32; 3], |sum, camera| {
+            [
+                sum[0] + camera.center[0] / n,
+                sum[1] + camera.center[1] / n,
+                sum[2] + camera.center[2] / n,
+            ]
+        });
+        let radius = evidence
+            .cameras
+            .iter()
+            .map(|camera| {
+                let d = [
+                    camera.center[0] - centre[0],
+                    camera.center[1] - centre[1],
+                    camera.center[2] - centre[2],
+                ];
+                (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
+            })
+            .fold(0.0f32, f32::max)
+            .max(1.0);
+        evidence.points.retain(|point| {
+            let d = [
+                point.xyz[0] - centre[0],
+                point.xyz[1] - centre[1],
+                point.xyz[2] - centre[2],
+            ];
+            (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() <= radius
+        });
+        eprintln!(
+            "scene: local build, {} points within {:.2} m of the observer path",
+            evidence.points.len(),
+            radius
+        );
+    }
+    let planes: Vec<rheo_evidence::Primitive> = match planes_path {
+        Some(path) => {
+            let text =
+                std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?
+        }
+        None if local => rheo_geometry::primitives::fit_planes(
+            &evidence,
+            rheo_geometry::primitives::PlaneOptions::default(),
+        ),
+        None => Vec::new(),
+    };
+    let mut scene = scene::build(&evidence, &planes, trim, frames_path.as_deref(), fit_only)?;
+    match scene.sun {
+        Some(sun) => eprintln!(
+            "scene: sun inferred from the sky, az {:.0} deg el {:.0} deg, directional share {:.2}, holdout gain {:.2} ({:.1} -> {:.1} luma, {} samples)",
+            sun.azimuth_deg,
+            sun.elevation_deg,
+            sun.anisotropy,
+            sun.explained,
+            sun.dome_rmse,
+            sun.sun_rmse,
+            sun.samples
+        ),
+        None => eprintln!("scene: no sky lobe; sun falls back to the mean gaze"),
+    }
+    match scene.lamp {
+        Some(lamp) => eprintln!(
+            "scene: lamp inferred from a floor pool at [{:.2},{:.2}], radius {:.2} m, excess {:.0} luma (contrast {:.1})",
+            lamp.position[0], lamp.position[2], lamp.radius_m, lamp.amplitude, lamp.contrast
+        ),
+        None => eprintln!("scene: no compact floor pool; no lamp inferred"),
+    }
+    if let Some(report_path) = actors_path {
+        scene.actors = actors_from_report(&report_path)?;
+        eprintln!("scene: {} observed bodies placed at their tracks", scene.actors.len());
+    }
+    let sections = scene::seed_sections(&scene);
+    let manifest = serde_json::json!({
+        "format": "rheob",
+        "schema": "ecrs/procedural/1",
+        "fidelity": "inspired",
+        "source": evidence.source,
+        "window": evidence.window,
+        "sections": sections.iter().map(|(name, bytes)| serde_json::json!({
+            "name": name,
+            "role": if *name == "provenance" { "primary" } else { "inferred" },
+            "codec": "none",
+            "length": bytes.len(),
+            "sha256": ""
+        })).collect::<Vec<_>>()
+    });
+    let payloads: Vec<Vec<u8>> = sections.into_iter().map(|(_, b)| b).collect();
+    let bundle_sections: Vec<BundleSection<'_>> = ["relations", "family", "constraints", "provenance", "scene"]
+        .iter()
+        .zip(payloads.iter())
+        .map(|(name, bytes)| BundleSection {
+            name,
+            role: if *name == "provenance" { "primary" } else { "inferred" },
+            bytes,
+        })
+        .collect();
+    let bytes = write_seed_bundle(manifest, &bundle_sections)?;
+    seed::validate(&read_manifest(&bytes)?)?;
+    std::fs::write(&out, &bytes).map_err(|e| e.to_string())?;
+    println!(
+        "scene: {} -> {} room [{:.2},{:.2},{:.2}]..[{:.2},{:.2},{:.2}] camera [{:.2},{:.2},{:.2}] yaw {:.3} pitch {:.3} fov {:.1} ({} horizontal / {} vertical planes, {} capsules, {} points, {} cameras)",
+        evidence_path.display(),
+        out.display(),
+        scene.room_min[0], scene.room_min[1], scene.room_min[2],
+        scene.room_max[0], scene.room_max[1], scene.room_max[2],
+        scene.camera_position[0], scene.camera_position[1], scene.camera_position[2],
+        scene.camera_yaw, scene.camera_pitch, scene.fov_deg,
+        scene.horizontal_planes, scene.vertical_planes, scene.props.len(), scene.points, scene.cameras
+    );
+    Ok(())
+}
+
+fn theme_command(args: &[String]) -> Result<(), String> {
+    match args {
+        [verb, rest @ ..] if verb == "fit" => theme_fit(rest),
+        [verb, rest @ ..] if verb == "score" => theme_score(rest),
+        [verb, rest @ ..] if verb == "place" => theme_place(rest),
+        [verb, rest @ ..] if verb == "relations" => theme_relations(rest),
+        [verb, rest @ ..] if verb == "stats" => theme_stats(rest),
+        _ => Err(
+            "usage: rheo theme fit|score --bundle <rheob> --view <png>[@<pose.json>] --out <rheob> [--evidence <json>] [--px-per-m 64]"
+                .into(),
+        ),
+    }
+}
+
+/// `rheo theme relations --bundle B --evidence E [--split holdout|fit|all]`
+///
+/// P1's texture-free gate: how often the seed's panels are the first surface
+/// along the rays a camera actually observed. Prints per camera so the result can
+/// be paired against a wrong-session control.
+/// `rheo theme stats --bundle B --view <png> [--evidence E]`
+///
+/// Print the fit's own per-panel structure tensor and its `ReliefClass` beside
+/// the kind the seed recorded. The fit's kind choice is render-free; this is the
+/// same measurement, exposed so the two can be compared.
+fn theme_stats(args: &[String]) -> Result<(), String> {
+    let mut bundle = None;
+    let mut view_path = None;
+    let mut evidence_path = None;
+    let mut index = 0;
+    while index < args.len() {
+        match (args[index].as_str(), args.get(index + 1).cloned()) {
+            ("--bundle", Some(v)) => bundle = Some(PathBuf::from(v)),
+            ("--view", Some(v)) => view_path = Some(PathBuf::from(v)),
+            ("--evidence", Some(v)) => evidence_path = Some(PathBuf::from(v)),
+            (key, _) => return Err(format!("unknown theme stats option {key}")),
+        }
+        index += 2;
+    }
+    let bundle = bundle.ok_or("theme stats needs --bundle")?;
+    let view_path = view_path.ok_or("theme stats needs --view")?;
+    let bytes = read(bundle.to_str().ok_or("bundle path")?)?;
+    let scene: serde_json::Value = serde_json::from_slice(&read_section(&bytes, "scene")?)
+        .map_err(|e| format!("scene: {e}"))?;
+    let image = theme::load_frame(&view_path)?;
+    let name = view_path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let camera = match &evidence_path {
+        Some(path) => {
+            let text = std::fs::read_to_string(path)
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+            let evidence: serde_json::Value =
+                serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+            let frame = theme::scene_frame(&scene).ok_or("scene records no frame")?;
+            theme::evidence_camera(&frame, &evidence, &name)
+                .ok_or_else(|| format!("{name} is not a recorded camera"))?
+        }
+        None => theme::bundle_camera(&scene).ok_or("scene has no measurable camera")?,
+    };
+    let view = theme::View::observed(&image, camera);
+    let rows = theme::view_panel_stats(&scene, &view);
+    let kinds: Vec<i32> = scene["panels"]
+        .as_array()
+        .map(|list| {
+            list.iter()
+                .map(|p| p.get("form").and_then(|v| v.as_i64()).unwrap_or(0) as i32)
+                .collect()
+        })
+        .unwrap_or_default();
+    println!("{name}: {} panels measured", rows.len());
+    println!("panel  px     coh   duty  asym  fine  pitch   class         seed kind");
+    for (panel, stats, class, count) in rows {
+        println!(
+            "{panel:5} {count:5}  {:.2}  {:.2}  {:.2}  {:.2}  {:5.1}   {:<12}  {:?}",
+            stats.coherence,
+            stats.duty,
+            stats.asymmetry,
+            stats.fine_ratio,
+            stats.pitch_px,
+            format!("{class:?}"),
+            kinds.get(panel).copied()
+        );
+    }
+    Ok(())
+}
+
+fn theme_relations(args: &[String]) -> Result<(), String> {
+    let mut bundle = None;
+    let mut evidence_path = None;
+    let mut split = "holdout".to_string();
+    let mut primitives_path: Option<PathBuf> = None;
+    let mut primitives_path = None;
+    let mut index = 0;
+    while index < args.len() {
+        match (args[index].as_str(), args.get(index + 1).cloned()) {
+            ("--bundle", Some(v)) => bundle = Some(PathBuf::from(v)),
+            ("--evidence", Some(v)) => evidence_path = Some(PathBuf::from(v)),
+            ("--split", Some(v)) => split = v,
+            ("--primitives", Some(v)) => primitives_path = Some(PathBuf::from(v)),
+            (key, _) => return Err(format!("unknown theme relations option {key}")),
+        }
+        index += 2;
+    }
+    let bundle = bundle.ok_or("theme relations needs --bundle")?;
+    let evidence_path = evidence_path.ok_or("theme relations needs --evidence")?;
+    let bytes = read(bundle.to_str().ok_or("bundle path")?)?;
+    let scene: serde_json::Value =
+        serde_json::from_slice(&read_section(&bytes, "scene")?).map_err(|e| format!("scene: {e}"))?;
+    let frame = theme::scene_frame(&scene).ok_or("bundle records no frame")?;
+    let text = std::fs::read_to_string(&evidence_path)
+        .map_err(|e| format!("{}: {e}", evidence_path.display()))?;
+    let evidence: serde_json::Value =
+        serde_json::from_str(&text).map_err(|e| format!("{}: {e}", evidence_path.display()))?;
+    // Plane inliers only: the fitted planes are the shell's provenance.
+    let planes: Vec<([f32; 3], f32, f32)> = primitives_path
+        .as_ref()
+        .map(|path| {
+            std::fs::read_to_string(path)
+                .ok()
+                .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+                .and_then(|value| value.as_array().cloned())
+                .map(|list| {
+                    list.iter()
+                        .filter_map(|p| {
+                            if p.get("Plane").is_none() && p.get("normal").is_none() {
+                                return None;
+                            }
+                            let body = p.get("Plane").unwrap_or(p);
+                            let n = body.get("normal")?.as_array()?;
+                            Some((
+                                [
+                                    n[0].as_f64()? as f32,
+                                    n[1].as_f64()? as f32,
+                                    n[2].as_f64()? as f32,
+                                ],
+                                body.get("offset")?.as_f64()? as f32,
+                                body.get("residual")?.as_f64()? as f32,
+                            ))
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default()
+        })
+        .unwrap_or_default();
+    let cameras = evidence
+        .get("cameras")
+        .and_then(serde_json::Value::as_array)
+        .ok_or("evidence has no cameras")?;
+    let room = (
+        scene.get("room").and_then(|r| r.get("min")).and_then(|m| {
+            Some([m.get(0)?.as_f64()? as f32, m.get(1)?.as_f64()? as f32, m.get(2)?.as_f64()? as f32])
+        }),
+        scene.get("room").and_then(|r| r.get("max")).and_then(|m| {
+            Some([m.get(0)?.as_f64()? as f32, m.get(1)?.as_f64()? as f32, m.get(2)?.as_f64()? as f32])
+        }),
+    );
+    let (mut agree, mut surface, mut total, mut cameras_scored, mut cameras_outside) =
+        (0usize, 0usize, 0usize, 0usize, 0usize);
+    for camera in cameras {
+        let name = camera
+            .get("name")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default();
+        let camera_split = camera
+            .get("split")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("all");
+        if split != "all" && camera_split != split {
+            continue;
+        }
+        let Some(placed) = theme::evidence_camera(&frame, &evidence, name) else {
+            continue;
+        };
+        // A camera outside the shell sees only its outside: every point inside is
+        // behind a wall. P1 is about coherence *within* the realised space, so a
+        // pose that is not in the room is counted, not scored.
+        if let (Some(lo), Some(hi)) = room {
+            let p = placed.position();
+            let inside = (0..3).all(|i| p[i] >= lo[i] + 0.05 && p[i] <= hi[i] - 0.05);
+            if !inside {
+                cameras_outside += 1;
+                continue;
+            }
+        }
+        let (a, s, t) =
+            theme::point_panel_consistency(&scene, &placed, &frame, &evidence, name, &planes);
+        if t == 0 {
+            continue;
+        }
+        cameras_scored += 1;
+        agree += a;
+        total += t;
+        surface += s;
+        println!(
+            "relations: {name:14} visibility {a:4}/{t:4}  {:.3}  surface {s:4}/{t:4}  {:.3}",
+            a as f32 / t as f32,
+            s as f32 / t as f32
+        );
+    }
+    println!(
+        "relations: split {split} -> visibility {agree}/{total} = {:.3}, surface {surface}/{total} = {:.3} over {cameras_scored} cameras ({cameras_outside} outside the shell, unscored)",
+        agree as f32 / total.max(1) as f32,
+        surface as f32 / total.max(1) as f32
+    );
+    Ok(())
+}
+
+/// `rheo theme place --bundle B --evidence E --frame <name>`
+///
+/// Print where a camera from the reconstruction lands in the bundle, beside the
+/// bundle's own camera. A diagnostic for the frame relation: placing the frame
+/// that seeded the bundle must reproduce the stored camera, or the recorded
+/// transform is wrong.
+fn theme_place(args: &[String]) -> Result<(), String> {
+    let mut bundle = None;
+    let mut evidence_path = None;
+    let mut frame_name = None;
+    let mut out = None;
+    let mut index = 0;
+    while index < args.len() {
+        match (args[index].as_str(), args.get(index + 1).cloned()) {
+            ("--bundle", Some(v)) => bundle = Some(PathBuf::from(v)),
+            ("--evidence", Some(v)) => evidence_path = Some(PathBuf::from(v)),
+            ("--frame", Some(v)) => frame_name = Some(v),
+            ("--out", Some(v)) => out = Some(PathBuf::from(v)),
+            (key, _) => return Err(format!("unknown theme place option {key}")),
+        }
+        index += 2;
+    }
+    let bundle = bundle.ok_or("theme place needs --bundle")?;
+    let evidence_path = evidence_path.ok_or("theme place needs --evidence")?;
+    let frame_name = frame_name.ok_or("theme place needs --frame")?;
+    let bytes = read(bundle.to_str().ok_or("bundle path")?)?;
+    let scene_bytes = read_section(&bytes, "scene")?;
+    let scene: serde_json::Value =
+        serde_json::from_slice(&scene_bytes).map_err(|e| format!("scene: {e}"))?;
+    let frame = theme::scene_frame(&scene).ok_or("bundle records no frame")?;
+    let text = std::fs::read_to_string(&evidence_path)
+        .map_err(|e| format!("{}: {e}", evidence_path.display()))?;
+    let evidence: serde_json::Value =
+        serde_json::from_str(&text).map_err(|e| format!("{}: {e}", evidence_path.display()))?;
+    let placed = theme::evidence_camera(&frame, &evidence, &frame_name)
+        .ok_or_else(|| format!("evidence has no camera {frame_name}"))?;
+    let stored = theme::bundle_camera(&scene).ok_or("bundle has no camera")?;
+    let delta = [
+        placed.position()[0] - stored.position()[0],
+        placed.position()[1] - stored.position()[1],
+        placed.position()[2] - stored.position()[2],
+    ];
+    println!(
+        "place: {frame_name} -> pos [{:.3},{:.3},{:.3}] yaw {:.4} pitch {:.4} fov {:.2}",
+        placed.position()[0], placed.position()[1], placed.position()[2],
+        placed.yaw(), placed.pitch(), placed.fov_deg()
+    );
+    println!(
+        "       bundle   -> pos [{:.3},{:.3},{:.3}] yaw {:.4} pitch {:.4} fov {:.2}",
+        stored.position()[0], stored.position()[1], stored.position()[2],
+        stored.yaw(), stored.pitch(), stored.fov_deg()
+    );
+    println!(
+        "       delta    -> dx {:.3} dy {:.3} dz {:.3} |dyaw| {:.4} |dpitch| {:.4} |dfov| {:.2}",
+        delta[0], delta[1], delta[2],
+        (placed.yaw() - stored.yaw()).abs(),
+        (placed.pitch() - stored.pitch()).abs(),
+        (placed.fov_deg() - stored.fov_deg()).abs()
+    );
+    if let Some(out) = out {
+        // A held-out render needs the bundle's camera at a registered pose and
+        // nothing else changed: no style fit, no new provenance. Copy every
+        // section, replace only the scene's camera.
+        let manifest = read_manifest(&bytes)?;
+        let mut scene = scene;
+        scene["camera"] = serde_json::json!({
+            "position": [
+                placed.position()[0],
+                placed.position()[1],
+                placed.position()[2]
+            ],
+            "yaw": placed.yaw(),
+            "pitch": placed.pitch(),
+            "fov_deg": placed.fov_deg()
+        });
+        let names: Vec<(String, String)> = manifest["sections"]
+            .as_array()
+            .ok_or("manifest has no sections")?
+            .iter()
+            .map(|section| {
+                Ok((
+                    section["name"].as_str().ok_or("section name")?.to_string(),
+                    section["role"].as_str().unwrap_or("inferred").to_string(),
+                ))
+            })
+            .collect::<Result<_, String>>()?;
+        let mut payloads: Vec<Vec<u8>> = Vec::with_capacity(names.len());
+        for (section_name, _) in &names {
+            if section_name == "scene" {
+                payloads.push(serde_json::to_vec(&scene).map_err(|e| e.to_string())?);
+            } else {
+                payloads.push(read_section(&bytes, section_name)?);
+            }
+        }
+        let sections: Vec<BundleSection<'_>> = names
+            .iter()
+            .zip(payloads.iter())
+            .map(|((section_name, role), bytes)| BundleSection {
+                name: section_name,
+                role,
+                bytes,
+            })
+            .collect();
+        let is_seed = manifest["schema"].as_str() == Some("ecrs/procedural/1");
+        let placed_bytes = if is_seed {
+            write_seed_bundle(manifest, &sections)?
+        } else {
+            write_bundle(manifest, &sections)?
+        };
+        std::fs::write(&out, &placed_bytes).map_err(|e| format!("{}: {e}", out.display()))?;
+        println!("wrote {}", out.display());
+    }
+    Ok(())
+}
+
+fn theme_score(args: &[String]) -> Result<(), String> {
+    let mut bundle = None;
+    let mut image = None;
+    let mut evidence_path = None;
+    let mut index = 0;
+    while index < args.len() {
+        match (args[index].as_str(), args.get(index + 1).cloned()) {
+            ("--bundle", Some(v)) => bundle = Some(PathBuf::from(v)),
+            ("--image", Some(v)) => image = Some(PathBuf::from(v)),
+            // Scoring a held-out frame needs that frame's own camera, not the
+            // seed's: the same placement the fit uses.
+            ("--evidence", Some(v)) => evidence_path = Some(PathBuf::from(v)),
+            (key, _) => return Err(format!("unknown theme score option {key}")),
+        }
+        index += 2;
+    }
+    let bundle = bundle.ok_or("theme score needs --bundle")?;
+    let image_path = image.ok_or("theme score needs --image")?;
+    let bytes = read(bundle.to_str().ok_or("bundle path")?)?;
+    let scene_bytes = read_section(&bytes, "scene")?;
+    let scene: serde_json::Value = serde_json::from_slice(&scene_bytes)
+        .map_err(|e| format!("scene section is not JSON: {e}"))?;
+    let frame = theme::load_frame(&image_path)?;
+    // Score through the observation's own camera when the evidence can place it.
+    let mut scored_scene = scene.clone();
+    if let (Some(path), Some(bundle_frame)) = (&evidence_path, theme::scene_frame(&scene)) {
+        let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let evidence: serde_json::Value =
+            serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+        let name = image_path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        if let Some(camera) = theme::evidence_camera(&bundle_frame, &evidence, &name) {
+            if let Some(cam) = scored_scene.get_mut("camera") {
+                *cam = serde_json::json!({
+                    "position": camera.position(),
+                    "yaw": camera.yaw(),
+                    "pitch": camera.pitch(),
+                    "fov_deg": camera.fov_deg(),
+                });
+            }
+        }
+    }
+    let (mae, pixels, scored, total) = theme::score_scene_style(&scored_scene, &frame)?;
+    // Colour alone cannot reject a wrong pose; the boundary gain can.
+    let coherence = theme::parse_camera_public(&scored_scene).map(|camera| {
+        theme::boundary_coherence(&scored_scene, &camera, &frame)
+    });
+    println!(
+        "theme score: {} vs {} -> mean |dRGB| {:.4} over {:.0} px, {scored}/{total} panels visible",
+        bundle.display(),
+        image_path.display(),
+        mae,
+        pixels
+    );
+    if let Some((gain, n, seen)) = coherence {
+        println!(
+            "             boundary gain {gain:.3} over {n} edge px ({seen} panels seen; 1.0 = no better than anywhere else)"
+        );
+    }
+    Ok(())
+}
+
+fn theme_fit(args: &[String]) -> Result<(), String> {
+    let mut bundle = None;
+    let mut views: Vec<PathBuf> = Vec::new();
+    let mut out = None;
+    let mut px_per_m = 64.0f32;
+    let mut evidence_path = None;
+    let mut index = 0;
+    while index < args.len() {
+        match (args[index].as_str(), args.get(index + 1).cloned()) {
+            ("--bundle", Some(v)) => bundle = Some(PathBuf::from(v)),
+            // A view without a pose may still be an observed one: the evidence
+            // names the frame, the bundle's recorded frame places the camera.
+            ("--evidence", Some(v)) => evidence_path = Some(PathBuf::from(v)),
+            // `--view <png>[@<pose.json>]` is repeatable; `--image` is its
+            // single-view spelling. Every view is one observer projection.
+            ("--view", Some(v)) => views.push(PathBuf::from(v)),
+            ("--image", Some(v)) => views.push(PathBuf::from(v)),
+            ("--out", Some(v)) => out = Some(PathBuf::from(v)),
+            ("--px-per-m", Some(v)) => {
+                px_per_m = v.parse().map_err(|_| "--px-per-m must be a number")?
+            }
+            (key, _) => return Err(format!("unknown theme fit option {key}")),
+        }
+        index += 2;
+    }
+    let bundle = bundle.ok_or("theme fit needs --bundle")?;
+    if views.is_empty() {
+        return Err("theme fit needs at least one --view <png>[@<pose.json>]".into());
+    }
+    let out = out.ok_or("theme fit needs --out")?;
+
+    let bytes = read(bundle.to_str().ok_or("bundle path")?)?;
+    let manifest = read_manifest(&bytes)?;
+    let names: Vec<(String, String)> = manifest["sections"]
+        .as_array()
+        .ok_or("manifest has no sections")?
+        .iter()
+        .map(|s| {
+            Ok((
+                s["name"].as_str().ok_or("section name")?.to_string(),
+                s["role"].as_str().unwrap_or("inferred").to_string(),
+            ))
+        })
+        .collect::<Result<_, String>>()?;
+
+    // Load the scene once: its camera is the default observer for a view with
+    // no supplied pose.
+    let scene_bytes = read_section(&bytes, "scene")?;
+    let probe: serde_json::Value = serde_json::from_slice(&scene_bytes)
+        .map_err(|e| format!("scene section is not JSON: {e}"))?;
+    let bundle_camera = theme::bundle_camera(&probe)
+        .ok_or("scene has no usable camera; supply a pose with every --view")?;
+    let evidence: Option<serde_json::Value> = match &evidence_path {
+        Some(path) => {
+            let text = std::fs::read_to_string(path)
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+            Some(serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?)
+        }
+        None => None,
+    };
+    let frame = theme::scene_frame(&probe);
+    let mut frames = Vec::with_capacity(views.len());
+    for spec in &views {
+        let text = spec.to_string_lossy().to_string();
+        let (image_part, pose_part) = match text.split_once('@') {
+            Some((i, p)) => (i.to_string(), Some(PathBuf::from(p))),
+            None => (text, None),
+        };
+        let image = theme::load_frame(Path::new(&image_part))?;
+        let name = Path::new(&image_part)
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let placed = match (&evidence, frame, pose_part.is_some()) {
+            (Some(evidence), Some(frame), false) => theme::evidence_camera(&frame, evidence, &name),
+            _ => None,
+        };
+        let (camera, provenance) = match (pose_part, placed) {
+            // A registered pose is Observed; an ad-hoc pose is only a hypothesis.
+            (None, Some(camera)) => (camera, "observed"),
+            (Some(path), _) => (theme::load_pose(&path)?, "inferred"),
+            (None, None) => (bundle_camera, "observed"),
+        };
+        frames.push((image, camera, provenance));
+    }
+
+    let mut payloads: Vec<Vec<u8>> = Vec::with_capacity(names.len());
+    let mut summary = String::from("unknown");
+    for (name, _) in &names {
+        let mut payload = read_section(&bytes, name)?;
+        if name == "scene" {
+            let mut scene: serde_json::Value = serde_json::from_slice(&payload)
+                .map_err(|e| format!("scene section is not JSON: {e}"))?;
+            let observer_views: Vec<theme::View<'_>> = frames
+                .iter()
+                .map(|(img, cam, prov)| {
+                    if *prov == "observed" {
+                        theme::View::observed(img, *cam)
+                    } else {
+                        theme::View::hypothesized(img, *cam)
+                    }
+                })
+                .collect();
+            let rp = theme::fit_scene_style(&mut scene, &observer_views, px_per_m)?;
+            payload = serde_json::to_vec(&scene).map_err(|e| e.to_string())?;
+            summary = format!(
+                "{} fitted ({} observed, {} inferred-view, {} inferred-relation), {} unknown, {} views",
+                rp.fitted(),
+                rp.observed,
+                rp.hypothesized,
+                rp.propagated,
+                rp.unknown,
+                frames.len()
+            );
+        }
+        payloads.push(payload);
+    }
+    let sections: Vec<BundleSection<'_>> = names
+        .iter()
+        .zip(payloads.iter())
+        .map(|((name, role), bytes)| BundleSection {
+            name,
+            role,
+            bytes,
+        })
+        .collect();
+    let is_seed = manifest["schema"].as_str() == Some("ecrs/procedural/1");
+    let bytes = if is_seed {
+        write_seed_bundle(manifest, &sections)?
+    } else {
+        write_bundle(manifest, &sections)?
+    };
+    if is_seed {
+        seed::validate(&read_manifest(&bytes)?)?;
+    }
+    std::fs::write(&out, &bytes).map_err(|e| e.to_string())?;
+    println!(
+        "theme: {} view(s) -> {} ({}, {} bytes)",
+        frames.len(),
+        out.display(),
+        summary,
+        bytes.len()
+    );    Ok(())
+}
+
 fn usage() {
     eprintln!(
         "usage:\n  \
+         rheo scene from-evidence --evidence <json> [--primitives <json>] --out <rheob> [--trim 0.02]\n  \
+         rheo theme fit --bundle <rheob> --image <png> --out <rheob> [--px-per-m 64]\n  \
          rheo bundle manifest <file.rheob>\n  \
          rheo bundle inspect <file.rheob>\n  \
          rheo bundle unpack <file.rheob> <dir>\n  \
@@ -2943,12 +4290,196 @@ fn usage() {
          rheo evaluate stable-primitives --evidence <json> [--seeds 5] [--quorum 3] [--out <json>]\n  rheo evaluate mdl-planes --evidence <json> [--tolerance 0.05] [--max-planes 10] [--out <json>]\n  rheo evaluate mdl-cylinders --evidence <json> [--tolerance 0.04] [--max-cylinders 8] [--out <json>]\n  \
          rheo evaluate cylinders --evidence <json> [--tolerance 0.05] [--min-support 48] \\n       [--radius-min 0.05] [--radius-max 0.5] [--max-height 6] [--out <json>]\n  \
          rheo evaluate cylinder-control --evidence <json> [--shuffles 5] [--surface] [--band 0.1]\n  \
-         rheo evaluate relations --evidence <json> [--primitives <json>] [--residual-scale 0.03] [--out <json>]\n           rheo evaluate image --source <png> --render <png> [--rows <n>]\n  \
+         rheo evaluate relations --evidence <json> [--primitives <json> [--reference <labels.json>]] [--residual-scale 0.03] [--out <json>]\n           rheo evaluate image --source <png> --render <png> [--rows <n>]\n  \
          rheo evaluate apertures --evidence <json> --primitives <json> \\n       [--bin 0.25] [--min-points 3] [--min-aperture 1.0] [--out <json>]\n  \
          rheo evaluate regions --evidence <json> --primitives <json> \\n       [--voxel 0.25] [--support 0.08] [--margin 8] [--out <json>]\n  \
          rheo evaluate tracks --frames <dir> [--fps 10] [--flow] [--inject none|pan|patch] [--out <json>]\n  \
          rheo evaluate active-views --evidence <json> [--count 5] [--out <json>]\n  rheo evaluate active-views-real --evidence <json> [--count 5] [--directions 8] [--radius 8] [--range 12]\n  rheo evaluate active-views-occluded --evidence <json> --tsdf <bin> [--count 5] [--margin 0.5] [--tsdf-scale 1]\n  \
          rheo evaluate active-views --synthetic\n  \
-         rheo evaluate relation-control --evidence <json> [--tolerance 0.05] [--normal-cos 0] [--shuffles 5]"
+         rheo evaluate relation-control --evidence <json> [--tolerance 0.05] [--normal-cos 0] [--shuffles 5]\n  \
+         rheo evaluate surface-material --image <png> [--px-per-m 64] [--region left-wall|right-wall|floor|all]\n  \
+         rheo evaluate sfm-health --evidence <json> [--frames <n>]"
     );
+}
+
+/// Is this evidence reconstruction-grade, or a degenerate gauge?
+///
+/// Diagnostics, not a gate: a camera path that barely translates cannot give a
+/// second viewpoint, and a cloud with no extent means COLMAP invented a gauge.
+fn evaluate_sfm_health(args: &[String]) -> Result<(), String> {
+    let mut path = None;
+    let mut total_frames = None;
+    let mut index = 0;
+    while index < args.len() {
+        match (args[index].as_str(), args.get(index + 1).cloned()) {
+            ("--evidence", Some(v)) => path = Some(PathBuf::from(v)),
+            ("--frames", Some(v)) => {
+                total_frames = Some(v.parse::<usize>().map_err(|_| "--frames must be an integer")?)
+            }
+            (key, _) => return Err(format!("unknown sfm-health option {key}")),
+        }
+        index += 2;
+    }
+    let path = path.ok_or("evaluate sfm-health needs --evidence")?;
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let evidence = rheo_evidence::Evidence::from_json(&text)?;
+    let cams: Vec<[f32; 3]> = evidence.cameras.iter().map(|c| c.center).collect();
+    let pts: Vec<[f32; 3]> = evidence.points.iter().map(|p| p.xyz).collect();
+    let extent = |values: &[[f32; 3]]| -> [f32; 3] {
+        let mut lo = [f32::INFINITY; 3];
+        let mut hi = [f32::NEG_INFINITY; 3];
+        for v in values {
+            for i in 0..3 {
+                lo[i] = lo[i].min(v[i]);
+                hi[i] = hi[i].max(v[i]);
+            }
+        }
+        if values.is_empty() {
+            [0.0; 3]
+        } else {
+            [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]]
+        }
+    };
+    // Cloud dimensionality: a reconstruction that collapses onto one plane has a
+    // sound-looking scale ratio but carries no 3-D structure. Eigenvalues of the
+    // point covariance are the rank test; planarity is lambda_min / lambda_max.
+    let planarity = {
+        let n = pts.len().max(1) as f32;
+        let mut mean = [0.0f32; 3];
+        for p in &pts {
+            for i in 0..3 {
+                mean[i] += p[i] / n;
+            }
+        }
+        let mut cov = [[0.0f32; 3]; 3];
+        for p in &pts {
+            let d = [p[0] - mean[0], p[1] - mean[1], p[2] - mean[2]];
+            for i in 0..3 {
+                for j in 0..3 {
+                    cov[i][j] += d[i] * d[j] / n;
+                }
+            }
+        }
+        // Symmetric 3x3 eigenvalues (Cardano), then min/max ratio.
+        let p1 = cov[0][1].powi(2) + cov[0][2].powi(2) + cov[1][2].powi(2);
+        if p1 <= 1.0e-20 {
+            let mut e = [cov[0][0], cov[1][1], cov[2][2]];
+            e.sort_by(f32::total_cmp);
+            e[0] / e[2].max(1.0e-20)
+        } else {
+            let q = (cov[0][0] + cov[1][1] + cov[2][2]) / 3.0;
+            let det = cov[0][0] * (cov[1][1] * cov[2][2] - cov[1][2] * cov[2][1])
+                - cov[0][1] * (cov[1][0] * cov[2][2] - cov[1][2] * cov[2][0])
+                + cov[0][2] * (cov[1][0] * cov[2][1] - cov[1][1] * cov[2][0]);
+            let r = (0.5 * (2.0 * q * q * q - 9.0 * q * p1 + 27.0 * det)) / (p1 / 3.0).powf(1.5);
+            let phi = r.clamp(-1.0, 1.0).acos() / 3.0;
+            let e_max = q + 2.0 * (p1 / 3.0).sqrt() * phi.cos();
+            let e_min = q + 2.0 * (p1 / 3.0).sqrt() * (phi + 2.0 * std::f32::consts::PI / 3.0).cos();
+            (e_min / e_max.max(1.0e-20)).abs()
+        }
+    };
+    let cam_ext = extent(&cams);
+    let cloud_ext = extent(&pts);
+    let cam_span = cam_ext.iter().fold(0.0f32, |a, &b| a.max(b));
+    let cloud_span = cloud_ext.iter().fold(0.0f32, |a, &b| a.max(b));
+    // The evidence `window` records only the *registered* frame count, so the
+    // denominator has to be supplied when the registration fraction matters.
+    let frames = total_frames.unwrap_or(evidence.cameras.len()).max(1);
+    let registered = evidence.cameras.len();
+    let fraction = registered as f32 / frames as f32;
+    let degenerate = cloud_span <= 1.0e-6 || cam_span > 50.0 * cloud_span;
+    let planar = planarity < 0.01;
+    println!(
+        "sfm-health: {} -> {registered}/{frames} registered ({:.0}%), {} points",
+        path.display(),
+        fraction * 100.0,
+        pts.len()
+    );
+    println!(
+        "  camera extent [{}] span {cam_span:.3}",
+        cam_ext
+            .iter()
+            .map(|v| format!("{v:.3}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    println!(
+        "  cloud  extent [{}] span {cloud_span:.3}",
+        cloud_ext
+            .iter()
+            .map(|v| format!("{v:.3}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    println!("  planarity {planarity:.4} (min/max covariance eigenvalue)");
+    println!(
+        "  verdict: {}",
+        if degenerate {
+            "DEGENERATE (no usable baseline or gauge) - not reconstruction-grade"
+        } else if planar {
+            "DEGENERATE (cloud is planar, no 3-D structure) - not reconstruction-grade"
+        } else {
+            "usable baseline"
+        }
+    );
+    Ok(())
+}
+
+fn evaluate_surface_material(args: &[String]) -> Result<(), String> {
+    let mut image_path = None;
+    let mut px_per_m = 64.0f32;
+    let mut region = "all".to_string();
+    let mut index = 0;
+    while index < args.len() {
+        match (args[index].as_str(), args.get(index + 1).cloned()) {
+            ("--image", Some(v)) => image_path = Some(PathBuf::from(v)),
+            ("--px-per-m", Some(v)) => {
+                px_per_m = v.parse().map_err(|_| "--px-per-m must be a number")?
+            }
+            ("--region", Some(v)) => region = v,
+            (key, _) => return Err(format!("unknown surface-material option {key}")),
+        }
+        index += 2;
+    }
+    let image_path = image_path.ok_or("evaluate surface-material needs --image")?;
+    let img = image::open(&image_path)
+        .map_err(|e| format!("{}: {e}", image_path.display()))?
+        .to_rgb8();
+    let (w, h) = (img.width() as usize, img.height() as usize);
+    let rgb: Vec<[f32; 3]> = img
+        .pixels()
+        .map(|p| [p[0] as f32 / 255.0, p[1] as f32 / 255.0, p[2] as f32 / 255.0])
+        .collect();
+    let mut mask = vec![false; w * h];
+    let (x0, x1, y0, y1) = match region.as_str() {
+        "left-wall" => (w / 20, w / 3, h / 5, (h * 65) / 100),
+        "right-wall" => ((w * 2) / 3, (w * 19) / 20, h / 5, (h * 65) / 100),
+        "floor" => (w / 4, (w * 3) / 4, (h * 58) / 100, (h * 78) / 100),
+        _ => (1, w.saturating_sub(1), 1, h.saturating_sub(1)),
+    };
+    for y in y0..y1 {
+        for x in x0..x1 {
+            mask[y * w + x] = true;
+        }
+    }
+    let fit = rheo_algebra::fit_surface_material(&rgb, w, h, &mask, px_per_m)
+        .ok_or("surface-material: empty or invalid region")?;
+    println!(
+        "surface-material ({region}): relief {:?}, form kind {}, depth {:.3}, scale {:.2} (pitch {:.3} m), aniso {:.3}, rough {:.2}, metal {:.2}, base [{:.2},{:.2},{:.2}], accent [{:.2},{:.2},{:.2}]",
+        fit.relief,
+        fit.form.kind,
+        fit.form.depth,
+        fit.form.scale,
+        fit.pitch_m,
+        fit.form.anisotropy,
+        fit.roughness,
+        fit.metallic,
+        fit.base[0],
+        fit.base[1],
+        fit.base[2],
+        fit.accent[0],
+        fit.accent[1],
+        fit.accent[2],
+    );
+    Ok(())
 }

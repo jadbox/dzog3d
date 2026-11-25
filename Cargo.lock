@@ -5625,11 +5625,13 @@ name = "rheo-cli"
 version = "0.2.0"
 dependencies = [
  "image",
+ "rheo-algebra",
  "rheo-bundle",
  "rheo-evidence",
  "rheo-geometry",
  "rheo-ingest",
  "rheo-metrics",
+ "rheo-motion",
  "rheo-relations",
  "rheo-track",
  "serde_json",
@@ -5683,7 +5685,9 @@ name = "rheo-ingest"
 version = "0.2.0"
 dependencies = [
  "image",
+ "rheo-algebra",
  "rheo-evidence",
+ "serde",
  "serde_json",
 ]
 

@@ -25,6 +25,12 @@ pub enum MotionClass {
     Unknown,
 }
 
+impl Default for MotionClass {
+    fn default() -> Self {
+        MotionClass::Unknown
+    }
+}
+
 /// Classification result.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Classification {
@@ -120,13 +126,11 @@ pub fn classify(samples: &[TrackSample]) -> Classification {
             }
         }
     }
-    if let Some(period) = best_period {
-        return Classification {
-            class: MotionClass::Periodic { period_s: period },
-            speed_m_s: speed,
-            confidence: best_confidence,
-        };
-    }
+    // A body that makes net linear progress is translating, even if it crosses
+    // its own mean on the way (a guard weaving down a corridor). Periodicity is
+    // reserved for motion that does not go anywhere — a bob, a flicker, a
+    // patrol that returns. Form first; the zero-crossing test is only the
+    // fallback when the path has no net direction.
     let displacement = {
         let first = ordered.first().unwrap().xyz;
         let last = ordered.last().unwrap().xyz;
@@ -143,6 +147,13 @@ pub fn classify(samples: &[TrackSample]) -> Classification {
             class: MotionClass::Translation,
             speed_m_s: speed,
             confidence: linearity.clamp(0.0, 1.0),
+        };
+    }
+    if let Some(period) = best_period {
+        return Classification {
+            class: MotionClass::Periodic { period_s: period },
+            speed_m_s: speed,
+            confidence: best_confidence,
         };
     }
     Classification {

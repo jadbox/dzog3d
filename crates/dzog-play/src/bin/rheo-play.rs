@@ -51,6 +51,15 @@ fn parse(args: &[String]) -> Result<PlayOptions, String> {
             ("--height", Some(value)) => {
                 options.height = value.parse().map_err(|_| "--height must be an integer")?
             }
+            // Area sampling: render `N x` and box-filter to the recorded size.
+            // Detail the pixel cannot resolve is averaged, not aliased, so a
+            // moving shot keeps still surfaces still.
+            ("--ssaa", Some(value)) => {
+                options.ssaa = value
+                    .parse::<u32>()
+                    .map_err(|_| "--ssaa must be an integer")?
+                    .clamp(1, 4)
+            }
             ("--fps", Some(value)) => {
                 options.fps = value.parse().map_err(|_| "--fps must be a number")?
             }
@@ -91,10 +100,30 @@ fn parse(args: &[String]) -> Result<PlayOptions, String> {
                 index += 1;
                 continue;
             }
+            ("--extent", _) => {
+                options.extent = true;
+                index += 1;
+                continue;
+            }
             ("--mission", _) => {
                 options.session = true;
                 options.mission = true;
                 index += 1;
+                continue;
+            }
+            ("--no-temporal-clamp", _) => {
+                options.temporal_clamp = false;
+                index += 1;
+                continue;
+            }
+            ("--temporal", Some(value)) => {
+                options.temporal = value.parse().map_err(|_| "--temporal must be a number")?;
+                index += 2;
+                continue;
+            }
+            ("--ssaa", Some(value)) => {
+                options.ssaa = value.parse().map_err(|_| "--ssaa must be an integer")?;
+                index += 2;
                 continue;
             }
             ("--palette", Some(value)) => {
@@ -120,6 +149,7 @@ fn parse(args: &[String]) -> Result<PlayOptions, String> {
             }
             ("--record", Some(value)) => options.record = Some(PathBuf::from(value)),
             ("--record-video", Some(value)) => options.record_video = Some(PathBuf::from(value)),
+            ("--pose", Some(value)) => options.pose = Some(PathBuf::from(value)),
             ("--window", _) => {
                 options.window = true;
                 options.play = true;

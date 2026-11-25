@@ -13,6 +13,7 @@ use rheo_dzog_render::room::{
 use rheo_relations::{PlaneClass, RelationGraph};
 
 use crate::body::{CreatureSpec, enemy_body};
+use crate::unfold::{HologramInput, UnfoldOptions, unfold_hologram};
 use crate::learn;
 use crate::nav::{BODY_HEIGHT, STEP_HEIGHT};
 use serde::Deserialize;
@@ -21,6 +22,48 @@ const GI_DIMS: [usize; 3] = [24, 18, 36];
 const OPTICS_DIMS: [usize; 3] = [4, 4, 4];
 const SCATTER_DIMS: [usize; 3] = [32, 24, 32];
 const LOCAL_DIMS: [usize; 3] = [4, 4, 4];
+
+/// The seed's playable extent: its own span, not a target.
+///
+/// A mission chain shorter than the body's diameter cannot be walked, only
+/// stood on, so the seed is not a candidate for P2. Everything is measured from
+/// the scene the bundle already carries: the chain the mission would ask for,
+/// the free span of the room, and the clearance at the seed camera.
+fn report_extent(scene: &RoomScene, walked: f32) -> bool {
+    let layout = Interactable::mission_layout(scene);
+    let chain = [layout.key, layout.door, layout.enemy, layout.exit];
+    let span: f32 = chain
+        .windows(2)
+        .map(|w| {
+            let d = [w[1][0] - w[0][0], w[1][2] - w[0][2]];
+            (d[0] * d[0] + d[1] * d[1]).sqrt()
+        })
+        .sum();
+    let (dx, dz) = (
+        scene.room_max[0] - scene.room_min[0],
+        scene.room_max[2] - scene.room_min[2],
+    );
+    let diagonal = (dx * dx + dz * dz).sqrt();
+    let clearance = [
+        scene.camera.position[0] - scene.room_min[0],
+        scene.room_max[0] - scene.camera.position[0],
+        scene.camera.position[2] - scene.room_min[2],
+        scene.room_max[2] - scene.camera.position[2],
+    ]
+    .into_iter()
+    .fold(f32::INFINITY, f32::min);
+    const BODY_RADIUS: f32 = 0.4;
+    // The floor is the body's own width: shorter than that the body stood on the
+    // chain rather than walking it. Nothing above it is a target.
+    let minimum = 2.0 * BODY_RADIUS;
+    let qualified = walked >= minimum && clearance + 1.0e-3 >= BODY_RADIUS;
+    println!(
+        "extent: walked {walked:.2} m of room {dx:.2} x {dz:.2} (diagonal {diagonal:.2}), \
+         mission chain {span:.2} m, camera clearance {clearance:.2} m, floor {minimum:.2} m -> {}",
+        if qualified { "QUALIFIED" } else { "UNQUALIFIED" }
+    );
+    qualified
+}
 
 /// Player options.
 #[derive(Clone, Debug)]
@@ -32,6 +75,10 @@ pub struct PlayOptions {
     pub height: u32,
     pub record: Option<PathBuf>,
     pub record_video: Option<PathBuf>,
+    /// Render a still from this pose instead of the bundle camera. The pose is
+    /// `{position, yaw, pitch, fov_deg}`; it is an observer projection, not a
+    /// second camera type.
+    pub pose: Option<PathBuf>,
     pub fps: f32,
     pub window: bool,
     pub bundles: Option<PathBuf>,
@@ -43,9 +90,24 @@ pub struct PlayOptions {
     pub analog: bool,
     pub first_person: bool,
     pub mission: bool,
+    /// Print the seed's playable extent and stop: the gate that decides whether
+    /// P2 can be asked of this scene at all.
+    pub extent: bool,
     pub weapon: usize,
     pub no_armor: bool,
     pub palette: Option<PathBuf>,
+    /// Supersample factor for the recorded image: render at `ssaa x` and box
+    /// filter down. This is the one measured remedy for edge aliasing; `1`
+    /// keeps the native cost.
+    pub ssaa: u32,
+    /// Temporal blend weight for the recorded image, `0` (off) to `0.9`. The
+    /// recorded frame is `mix(previous, current, 1 - temporal)`, so a sub-pixel
+    /// camera step no longer reaches the file at full amplitude. Presentation
+    /// only; the scene clock is untouched.
+    pub temporal: f32,
+    /// Clamp the history into the current 3x3 colour range before blending.
+    /// On: no trail, less smoothing at edges. Off: stronger smoothing, visible trail.
+    pub temporal_clamp: bool,
 }
 
 impl Default for PlayOptions {
@@ -58,6 +120,7 @@ impl Default for PlayOptions {
             height: 360,
             record: None,
             record_video: None,
+            pose: None,
             fps: 30.0,
             window: false,
             bundles: None,
@@ -69,9 +132,13 @@ impl Default for PlayOptions {
             analog: false,
             first_person: false,
             mission: false,
+            extent: false,
             weapon: 0,
             no_armor: false,
             palette: None,
+            ssaa: 1,
+            temporal: 0.0,
+            temporal_clamp: true,
         }
     }
 }
@@ -412,6 +479,74 @@ struct SceneJson {
     capsules: Vec<CapsuleJson>,
     #[serde(default)]
     options: SceneOptionsJson,
+    /// The environment boundary for an open seed. A closed room omits it; the
+    /// room's own slabs are the boundary then.
+    #[serde(default)]
+    sky: Option<SkyJson>,
+    /// Faces of the room box that no observed surface supports: the box is the
+    /// observer's domain, not a sealed shell. Each is an aperture to the sky.
+    #[serde(default)]
+    apertures: Vec<ApertureJson>,
+    /// Observed bodies at their observed tracks (the V6 seam). Each carries a
+    /// screen track and its silhouette mask; the body is unfolded from the
+    /// mask and placed on the track.
+    #[serde(default)]
+    actors: Vec<ActorJson>,
+    #[serde(default)]
+    observed: Option<ObservedJson>,
+}
+
+#[derive(serde::Deserialize, Default)]
+struct ObservedJson {
+    /// The source frame's pixel size, so a screen track has a frame.
+    #[serde(default)]
+    frame_size: Option<[u32; 2]>,
+}
+
+#[derive(serde::Deserialize, Default)]
+struct ActorJson {
+    #[serde(default)]
+    id: usize,
+    #[serde(default)]
+    kind: Option<String>,
+    #[serde(default)]
+    motion_class: Option<String>,
+    #[serde(default)]
+    track: Vec<TrackJson>,
+    /// The observed silhouette, row-major, `grid x grid` (48 by default).
+    #[serde(default)]
+    mask: Vec<f32>,
+}
+
+#[derive(serde::Deserialize, Default)]
+struct TrackJson {
+    #[serde(default)]
+    t: f32,
+    #[serde(default)]
+    x: f32,
+    #[serde(default)]
+    y: f32,
+}
+
+#[derive(serde::Deserialize)]
+struct ApertureJson {
+    /// `x`, `y` or `z`: the face's normal axis.
+    axis: String,
+    min: [f32; 3],
+    max: [f32; 3],
+}
+
+#[derive(serde::Deserialize, Default)]
+struct SkyJson {
+    sun_direction: Option<[f32; 3]>,
+    sun_color: Option<[f32; 3]>,
+    sun_intensity: Option<f32>,
+    horizon_color: Option<[f32; 3]>,
+    zenith_color: Option<[f32; 3]>,
+    ground_color: Option<[f32; 3]>,
+    haze: Option<f32>,
+    /// Observed sky radiance anchor (1.0 = the model's own mean).
+    radiance_scale: Option<f32>,
 }
 
 #[derive(Deserialize)]
@@ -430,6 +565,9 @@ struct CapsuleJson {
 #[derive(Deserialize, Default)]
 struct SceneOptionsJson {
     gi_albedo: Option<f32>,
+    /// Field contribution gain: the switch that actually removes the GI/field
+    /// term. `gi_albedo` is only the non-resident-brick fallback colour.
+    field_gain: Option<f32>,
     volumetric: Option<bool>,
     fxaa: Option<bool>,
     exposure: Option<f32>,
@@ -500,6 +638,10 @@ struct PanelJson {
     form: u32,
     #[serde(default)]
     form_scale: f32,
+    /// `observed` means the surface's shading came from footage; anything else
+    /// carries no observed shading.
+    #[serde(default)]
+    style_provenance: Option<String>,
     #[serde(default)]
     form_depth: f32,
     #[serde(default)]
@@ -508,6 +650,17 @@ struct PanelJson {
     metallic: f32,
     #[serde(default)]
     roughness: Option<f32>,
+    /// Observed appearance: the footage's own RGBA8 pixels for this panel.
+    /// Absent keeps appearance as a fitted form.
+    #[serde(default)]
+    sample: Option<SampleJson>,
+}
+
+#[derive(serde::Deserialize)]
+struct SampleJson {
+    width: usize,
+    height: usize,
+    rgba: Vec<u8>,
 }
 
 /// A slab that rises from `from` to `to` along its centreline. The lift
@@ -556,6 +709,20 @@ fn panel_from_json(panel: &PanelJson) -> Panel {
         authored.material.accent = accent;
     }
     authored.material.pattern = panel.pattern;
+    // The inferred micro-form selects the micro-form the shader's pattern
+    // dispatch draws: `base.w` branches on this `pattern` for brick/tile/wood/
+    // weave, and on `form.x` for corrugation/concrete. `theme fit` records the
+    // form, not the pattern, so a plain panel that the fit read as brick must
+    // reach the brick branch instead of rendering flat.
+    if panel.pattern == 2 {
+        authored.material.pattern = match panel.form {
+            1 => 0, // wood grain
+            2 => 1, // cloth weave
+            3 => 3, // brick chamfer
+            4 => 4, // checker/tile
+            _ => panel.pattern,
+        };
+    }
     authored.material.form = rheo_dzog_render::material::MaterialForm {
         kind: panel.form,
         depth: panel.form_depth,
@@ -563,10 +730,247 @@ fn panel_from_json(panel: &PanelJson) -> Panel {
         anisotropy: panel.form_anisotropy,
     };
     authored.material.metallic = panel.metallic;
+    authored.material.evidence = f32::from(panel.style_provenance.as_deref() == Some("observed"));
+    if let Some(sample) = &panel.sample {
+        if sample.width > 0
+            && sample.height > 0
+            && sample.rgba.len() == sample.width * sample.height * 4
+        {
+            authored.sample = Some(rheo_dzog_render::room::ObservedSample {
+                width: sample.width,
+                height: sample.height,
+                rgba: std::sync::Arc::new(sample.rgba.clone()),
+            });
+        }
+    }
     if let Some(roughness) = panel.roughness {
         authored.material.roughness = roughness;
     }
     authored
+}
+
+/// One finish quantum. Larger than the worst-case depth-buffer step at the far
+/// edge of a room (about a millimetre at 30 m) and far below any visible offset.
+const LAYER_QUANTUM: f32 = 0.012;
+
+/// Separate coplanar boundaries in depth.
+///
+/// Two surfaces at the same depth are not ordered by geometry; the winner is a
+/// floating-point accident that changes with the camera, which is exactly the
+/// shimmer that appears only in motion. A surface stack must be layered — the
+/// same law the wall stacks already follow — so any pair that shares a plane is
+/// pushed apart by one finish quantum, base outward, in place.
+pub fn layer_coplanar(panels: &mut [Panel], room_min: [f32; 3], room_max: [f32; 3]) {
+    let thin = |p: &Panel| -> (usize, f32) {
+        let e = [
+            p.max[0] - p.min[0],
+            p.max[1] - p.min[1],
+            p.max[2] - p.min[2],
+        ];
+        let axis = (0..3).min_by(|a, b| e[*a].total_cmp(&e[*b])).unwrap_or(0);
+        (axis, e[axis])
+    };
+    let face_overlap = |a: &Panel, b: &Panel, axis: usize| -> f32 {
+        let mut area = 1.0f32;
+        for k in 0..3 {
+            if k == axis {
+                continue;
+            }
+            let ov = a.max[k].min(b.max[k]) - a.min[k].max(b.min[k]);
+            if ov <= 0.0 {
+                return 0.0;
+            }
+            area *= ov;
+        }
+        area
+    };
+    for _ in 0..4 {
+        let mut moved = false;
+        for i in 0..panels.len() {
+            for j in 0..panels.len() {
+                if i == j {
+                    continue;
+                }
+                let (ai, ti) = thin(&panels[i]);
+                let (aj, tj) = thin(&panels[j]);
+                if ai != aj {
+                    continue;
+                }
+                // Only the thinner (detail) surface yields; the base keeps its place.
+                if ti > tj + 1.0e-6 {
+                    continue;
+                }
+                if face_overlap(&panels[i], &panels[j], ai) < 0.02 {
+                    continue;
+                }
+                let gap = panels[i].min[ai].max(panels[j].min[ai])
+                    - panels[i].max[ai].min(panels[j].max[ai]);
+                if gap.abs() >= LAYER_QUANTUM * 0.5 || gap < -LAYER_QUANTUM {
+                    continue;
+                }
+                // A panel that spans its boundary cannot move outward; take the
+                // direction that keeps it inside the room, and skip if neither does.
+                let fits = |p: &Panel, shift: f32| -> bool {
+                    let lo = p.min[ai] + shift;
+                    let hi = p.max[ai] + shift;
+                    lo >= room_min[ai] - 1.0e-5 && hi <= room_max[ai] + 1.0e-5
+                };
+                let preferred = if gap > 0.0 {
+                    LAYER_QUANTUM
+                } else {
+                    -LAYER_QUANTUM
+                };
+                let shift = if fits(&panels[i], preferred) {
+                    preferred
+                } else if fits(&panels[i], -preferred) {
+                    -preferred
+                } else {
+                    continue;
+                };
+                panels[i].min[ai] += shift;
+                panels[i].max[ai] += shift;
+                moved = true;
+            }
+        }
+        if !moved {
+            break;
+        }
+    }
+}
+
+/// Unfold each observed actor from its own silhouette mask and place the body
+/// at its track. The mask is the observation; the body is inferred from it, so
+/// no authored creature family is named here.
+///
+/// The track is in the source frame's pixels. The pixel's ray through the seed
+/// camera meets a plane facing the observer; that point is where the observed
+/// body stood. The silhouette IoU is measured on the mask the body was unfolded
+/// from (identity), not in seed screen space: a screen-space placement score
+/// would need the source camera's intrinsics, which the seed does not carry.
+fn actor_bodies(
+    scene: &RoomScene,
+    actors: &[ActorJson],
+    frame_size: [u32; 2],
+) -> Vec<([f32; 3], CreatureSpec, f32)> {
+    let (width, height) = (frame_size[0].max(1) as f32, frame_size[1].max(1) as f32);
+    // `fov_deg` is the renderer's full vertical field of view.
+    let half = (scene.camera.fov_deg.to_radians() * 0.5).tan();
+    let aspect = width / height;
+    let pitch_cos = scene.camera.pitch.cos();
+    let forward = [
+        scene.camera.yaw.sin() * pitch_cos,
+        scene.camera.pitch.sin(),
+        scene.camera.yaw.cos() * pitch_cos,
+    ];
+    let right = [-scene.camera.yaw.cos(), 0.0, scene.camera.yaw.sin()];
+    let up = [
+        right[1] * forward[2] - right[2] * forward[1],
+        right[2] * forward[0] - right[0] * forward[2],
+        right[0] * forward[1] - right[1] * forward[0],
+    ];
+    // The gaze plane is the room face the observer looks at, perpendicular to
+    // the camera's dominant horizontal axis. One depth, because one
+    // observation: the observed body's depth is unknown, and the surface it
+    // was seen against is the only depth the seed has.
+    let axis = if forward[0].abs() > forward[2].abs() { 0 } else { 2 };
+    let plane = if forward[axis] < 0.0 {
+        scene.room_min[axis]
+    } else {
+        scene.room_max[axis]
+    };
+    let mut bodies = Vec::new();
+    for actor in actors {
+        // The mask is square; its side is the raster's own quantum.
+        let side = (actor.mask.len() as f64).sqrt().round() as u32;
+        if side < 8 || (side * side) as usize != actor.mask.len() {
+            continue;
+        }
+        let mask = actor.mask.clone();
+        // The mask carries the silhouette; the colour is the mask's own
+        // foreground grey, a labelled stand-in for the sampled pixels.
+        let rgb: Vec<[f32; 3]> = mask
+            .iter()
+            .map(|m| if *m > 0.5 { [0.55, 0.50, 0.45] } else { [0.10, 0.10, 0.12] })
+            .collect();
+        let input = HologramInput {
+            grid_w: side,
+            grid_h: side,
+            aspect: 1.0,
+            mask,
+            rgb,
+            is_item: actor.kind.as_deref() == Some("item"),
+            depth: None,
+            depth_provenance: None,
+        };
+        let result = unfold_hologram(&input, UnfoldOptions::default());
+        if actor.track.is_empty() {
+            continue;
+        }
+        // The median sample is the track's own centre: one pixel per actor,
+        // robust to the first frame's detection noise.
+        let mut samples = actor.track.iter().map(|s| [s.x, s.y]).collect::<Vec<_>>();
+        samples.sort_by(|a, b| (a[0] + a[1]).total_cmp(&(b[0] + b[1])));
+        let sample = samples[samples.len() / 2];
+        let u = (sample[0] / width - 0.5) * 2.0 * half * aspect;
+        let v = (0.5 - sample[1] / height) * 2.0 * half;
+        let direction = [
+            forward[0] + right[0] * u + up[0] * v,
+            forward[1] + right[1] * u + up[1] * v,
+            forward[2] + right[2] * u + up[2] * v,
+        ];
+        let length = (direction[0] * direction[0]
+            + direction[1] * direction[1]
+            + direction[2] * direction[2])
+            .sqrt()
+            .max(1.0e-4);
+        let direction = [
+            direction[0] / length,
+            direction[1] / length,
+            direction[2] / length,
+        ];
+        if direction[axis].abs() < 1.0e-4 {
+            continue;
+        }
+        let t = (plane - scene.camera.position[axis]) / direction[axis];
+        if t <= 0.0 || !t.is_finite() {
+            continue;
+        }
+        let hit = [
+            scene.camera.position[0] + direction[0] * t,
+            scene.camera.position[1] + direction[1] * t,
+            scene.camera.position[2] + direction[2] * t,
+        ];
+        // Feet on the floor: a body stands, it does not float on the ray. A
+        // ray that leaves the room lands on the room's face instead.
+        let clamp = |value: f32, axis: usize| {
+            value.clamp(scene.room_min[axis] + 0.3, scene.room_max[axis] - 0.3)
+        };
+        let position = [clamp(hit[0], 0), scene.room_min[1], clamp(hit[2], 2)];
+        bodies.push((position, result.spec, result.silhouette_iou));
+    }
+    if std::env::var("RHEO_ACTOR_IOU").is_ok() && !bodies.is_empty() {
+        let mut ious: Vec<f32> = bodies.iter().map(|(_, _, iou)| *iou).collect();
+        ious.sort_by(f32::total_cmp);
+        let median = ious[ious.len() / 2];
+        eprintln!(
+            "actor: {} placed from masks, silhouette IoU min {:.3} median {:.3} max {:.3}",
+            bodies.len(),
+            ious[0],
+            median,
+            ious[ious.len() - 1]
+        );
+        for (position, spec, iou) in &bodies {
+            eprintln!(
+                "  actor at [{:.2},{:.2}] iou {:.3} scale {:.2} segments {}",
+                position[0],
+                position[2],
+                iou,
+                spec.scale,
+                spec.plan.segments.len()
+            );
+        }
+    }
+    bodies
 }
 
 /// Parse the bundle `scene` section into the renderer's scene.
@@ -574,6 +978,7 @@ pub fn parse_scene(bytes: &[u8]) -> Result<RoomScene, String> {
     let json: SceneJson =
         serde_json::from_slice(bytes).map_err(|error| format!("scene: {error}"))?;
     let mut panels: Vec<Panel> = json.panels.iter().map(panel_from_json).collect();
+    layer_coplanar(&mut panels, json.room.min, json.room.max);
     for terrace in &json.terraces {
         let dx = terrace.end[0] - terrace.start[0];
         let dz = terrace.end[1] - terrace.start[1];
@@ -640,6 +1045,8 @@ pub fn parse_scene(bytes: &[u8]) -> Result<RoomScene, String> {
                 form_anisotropy: 0.0,
                 metallic: 0.0,
                 roughness: None,
+                style_provenance: None,
+                sample: None,
             }));
         }
     }
@@ -655,7 +1062,7 @@ pub fn parse_scene(bytes: &[u8]) -> Result<RoomScene, String> {
             ..Default::default()
         })
         .collect();
-    let scene = RoomScene {
+    let mut scene = RoomScene {
         residual: None,
         observed: None,
         camera: RoomCamera {
@@ -675,6 +1082,7 @@ pub fn parse_scene(bytes: &[u8]) -> Result<RoomScene, String> {
         options: RoomOptions {
             fxaa: json.options.fxaa.unwrap_or(true),
             gi_albedo: json.options.gi_albedo.unwrap_or(0.7),
+            field_gain: json.options.field_gain.unwrap_or(1.0),
             gi_threshold: 0.002,
             volumetric: json.options.volumetric.unwrap_or(true),
             exposure: json.options.exposure.unwrap_or(0.75),
@@ -701,13 +1109,101 @@ pub fn parse_scene(bytes: &[u8]) -> Result<RoomScene, String> {
         side_room: None,
         portal: None,
         sectors: vec![(json.room.min, json.room.max)],
-        portals: Vec::new(),
-        sky: None,
+        portals: json
+            .apertures
+            .iter()
+            .filter_map(|aperture| {
+                let axis = match aperture.axis.as_str() {
+                    "x" => rheo_dzog_render::room::PortalAxis::X,
+                    "y" => rheo_dzog_render::room::PortalAxis::Y,
+                    "z" => rheo_dzog_render::room::PortalAxis::Z,
+                    _ => return None,
+                };
+                Some(rheo_dzog_render::room::Portal {
+                    min: aperture.min,
+                    max: aperture.max,
+                    openness: 1.0,
+                    axis,
+                })
+            })
+            .collect(),
+        sky: json.sky.as_ref().map(|sky| {
+            let default = rheo_dzog_render::room::Sky::default();
+            rheo_dzog_render::room::Sky {
+                sun_direction: sky.sun_direction.unwrap_or(default.sun_direction),
+                sun_color: sky.sun_color.unwrap_or(default.sun_color),
+                sun_intensity: sky.sun_intensity.unwrap_or(default.sun_intensity),
+                radiance_scale: sky.radiance_scale.unwrap_or(1.0),
+                horizon_color: sky.horizon_color.unwrap_or(default.horizon_color),
+                zenith_color: sky.zenith_color.unwrap_or(default.zenith_color),
+                ground_color: sky.ground_color.unwrap_or(default.ground_color),
+                haze: sky.haze.unwrap_or(default.haze),
+            }
+        }),
         terrain: None,
         page_snapshot: None,
     };
+    apply_option_env(&mut scene.options);
+    // V7 relight lens: override the seed's sun so the same scene can be rendered
+    // under a moved sun. `RHEO_SUN_DIR=x,y,z` (world direction) or azimuth+alt
+    // in degrees `RHEO_SUN_AZ`, `RHEO_SUN_ALT` (elevation). A diagnostic, not a
+    // second light law.
+    if let Some(sky) = scene.sky.as_mut() {
+        if let Some(dir) = std::env::var("RHEO_SUN_DIR")
+            .ok()
+            .and_then(|v| parse_vec3(&v))
+        {
+            sky.sun_direction = dir;
+        }
+        let (az, alt) = (
+            std::env::var("RHEO_SUN_AZ")
+                .ok()
+                .and_then(|v| v.parse::<f32>().ok()),
+            std::env::var("RHEO_SUN_ALT")
+                .ok()
+                .and_then(|v| v.parse::<f32>().ok()),
+        );
+        if let (Some(az), Some(alt)) = (az, alt) {
+            let (az, alt) = (az.to_radians(), alt.to_radians());
+            sky.sun_direction = [
+                az.cos() * alt.cos(),
+                alt.sin(),
+                az.sin() * alt.cos(),
+            ];
+        }
+    }
+    // Observed bodies: unfold each from its mask and stand it on its track.
+    // The body joins the scene's capsules, so every render path (still,
+    // session, level) draws the same placed actor.
+    if !json.actors.is_empty() {
+        let frame_size = json
+            .observed
+            .as_ref()
+            .and_then(|observed| observed.frame_size)
+            .unwrap_or([320, 200]);
+        let bodies = actor_bodies(&scene, &json.actors, frame_size);
+        for (position, spec, _) in &bodies {
+            let dx = scene.camera.position[0] - position[0];
+            let dz = scene.camera.position[2] - position[2];
+            let yaw = dx.atan2(dz);
+            scene
+                .capsules
+                .extend(enemy_body(*position, yaw, 0.0, 0.0, 0.0, 0.0, spec));
+        }
+    }
     scene.validate()?;
     Ok(scene)
+}
+
+/// Parse `x,y,z` into a world direction; the relight override and the pose
+/// share the one relation.
+fn parse_vec3(text: &str) -> Option<[f32; 3]> {
+    let mut it = text.split(',');
+    Some([
+        it.next()?.trim().parse().ok()?,
+        it.next()?.trim().parse().ok()?,
+        it.next()?.trim().parse().ok()?,
+    ])
 }
 
 /// Derive a schematic room from a relation graph.
@@ -1078,12 +1574,14 @@ impl SessionActor {
             scene.room_max,
             self.radius + 0.05,
         );
-        resolve_panels(
-            &mut self.position,
-            self.radius + 0.05,
-            current_floor,
-            &scene.panels,
-        );
+        if std::env::var("RHEO_NO_COLLISION").is_err() {
+            resolve_panels(
+                &mut self.position,
+                self.radius + 0.05,
+                current_floor,
+                &scene.panels,
+            );
+        }
         self.position[1] = step_floor(
             scene.room_min[1],
             current_floor,
@@ -1107,12 +1605,18 @@ pub(crate) fn resolve_panels(
     panels: &[rheo_dzog_render::room::Panel],
 ) {
     let body_low = floor + 0.2;
-    let body_high = floor + BODY_HEIGHT;
+    // The same vertical quantum as the field: grazing a soffit at head height
+    // is passing under it, not a wall.
+    let body_high = floor + BODY_HEIGHT - crate::nav::SURFACE_QUANTUM;
     for panel in panels {
+        // Same law as `NavField`'s clearance: a panel whose bottom is at or
+        // above the head is overhead (a lintel, a platform top), never a wall.
+        // The strict `>` let an exactly-head-height slab fence the aperture in
+        // collision while the field already walked through it.
         if is_floor_panel(panel)
             || panel.max[1] <= floor + STEP_HEIGHT
             || panel.max[1] < body_low
-            || panel.min[1] > body_high
+            || panel.min[1] >= body_high
         {
             continue;
         }
@@ -1311,6 +1815,9 @@ impl Interactable {
         for (slot, anchor) in [
             (&mut layout.key, anchors.key),
             (&mut layout.door, anchors.door),
+            // The enemy is evidence too: a bundle that names it places it, and a
+            // bundle that names none has none (see the combat gate below).
+            (&mut layout.enemy, anchors.enemy),
             (&mut layout.exit, anchors.exit),
         ] {
             if let Some(p) = anchor {
@@ -1683,39 +2190,24 @@ impl MissionBot {
                 scene.room_max,
                 &scene.panels,
                 target,
-                actor.radius + 0.04,
+                actor.radius + 0.05,
                 STEP_HEIGHT,
             );
             self.field_goal = Some(target);
         }
-        let mut probe = actor.position;
-        let mut traced = false;
-        if let Some(field) = self.field.as_ref() {
-            // Follow only the part of the trace that is actually reachable in
-            // a straight line. At a concave corner the far probe is across a
-            // wall; steering at it pins the body to the corner.
-            for _ in 0..8 {
-                let Some(dir) = field.direction(probe) else {
-                    break;
-                };
-                let mut next = probe;
-                next[0] += dir[0] * 0.25;
-                next[2] += dir[2] * 0.25;
-                if !crate::nav::clear_segment(
-                    actor.position,
-                    next,
-                    &scene.panels,
-                    actor.radius + 0.04,
-                ) {
-                    break;
-                }
-                probe = next;
-                traced = true;
-            }
-        }
-        if !traced {
-            probe = target;
-        }
+        // Steer along the potential's own descent, not at a far lookahead.
+        // A lookahead point can orbit a convex corner (the body cuts the
+        // corner, the field bends back, the target swings behind it) and its
+        // blocked fallback aims straight through the wall. One descent step is
+        // a local relation the collision can slide along.
+        let probe = match self.field.as_ref().and_then(|field| field.direction(actor.position)) {
+            Some(dir) => [
+                actor.position[0] + dir[0] * 0.6,
+                actor.position[1],
+                actor.position[2] + dir[2] * 0.6,
+            ],
+            None => target,
+        };
         let dx = probe[0] - actor.position[0];
         let dz = probe[2] - actor.position[2];
         let distance = (dx * dx + dz * dz).sqrt();
@@ -1767,14 +2259,16 @@ impl MissionBot {
                     .iter()
                     .position(|object| object.action == ActionKind::Pickup && !object.active())
                 {
-                    let target = interactables[index].position;
                     let radius = interactables[index].radius;
                     if interactables[index].near(actor) {
                         interactables[index].try_apply(true);
                         self.interactions += 1;
                         self.phase = MissionPhase::Door;
                     } else {
-                        self.seek(actor, target, radius * 0.8, scene, dt);
+                        // The potential routes around walls and through an
+                        // aperture; the follower is its own descent step.
+                        let target = interactables[index].position;
+                        self.seek_field(actor, target, radius * 0.8, scene, dt);
                     }
                 } else {
                     self.phase = MissionPhase::Door;
@@ -1795,7 +2289,16 @@ impl MissionBot {
                         }
                     } else {
                         let target = interactables[index].position;
-                        self.seek(actor, target, 1.2, scene, dt);
+                        if crate::nav::clear_segment(
+                            actor.position,
+                            target,
+                            &scene.panels,
+                            actor.radius + 0.04,
+                        ) {
+                            self.seek(actor, target, 1.2, scene, dt);
+                        } else {
+                            self.seek_field(actor, target, 1.2, scene, dt);
+                        }
                     }
                 } else {
                     self.phase = MissionPhase::Enemy;
@@ -2239,8 +2742,13 @@ impl Combat {
         [f32; 3],
     ) {
         if self.sculpted.is_none() {
-            let genome = crate::sculpt::FormGenome::infer_from_spec(&self.creature);
-            self.sculpted = Some(crate::sculpt::SculptedBody::from_genome(genome));
+            self.sculpted = Some(match self.creature.holon_tree.as_ref() {
+                Some(tree) => tree.to_sculpted_body(40, 68, 38),
+                None => {
+                    let genome = crate::sculpt::FormGenome::infer_from_spec(&self.creature);
+                    crate::sculpt::SculptedBody::from_genome(genome)
+                }
+            });
         }
         let body = self.sculpted.as_ref().unwrap();
         let phase =
@@ -2533,6 +3041,68 @@ impl Combat {
     }
 }
 
+
+/// Diagnostic override for a probe grid's dimensions: `RHEO_DIMS_gi=48x36x64`.
+/// One path for every grid so a resolution hypothesis can be tested without a
+/// recompile, and so the shipped dims stay a measured choice, not a guess.
+fn env_dims(name: &str, fallback: [usize; 3]) -> [usize; 3] {
+    let Ok(value) = std::env::var(name) else {
+        return fallback;
+    };
+    let parts: Vec<usize> = value
+        .split('x')
+        .filter_map(|part| part.trim().parse().ok())
+        .collect();
+    if parts.len() == 3 && parts.iter().all(|n| *n > 0) {
+        [parts[0], parts[1], parts[2]]
+    } else {
+        fallback
+    }
+}
+
+/// Runtime ablation of any `RoomOptions` field, by environment: `RHEO_OPT_bloom=0`,
+/// `RHEO_OPT_bloom_strength=0.05`. A diagnostic lens for finding which pass owns a
+/// visible feature, so no per-scene edit and repack is needed. Never a product path.
+fn apply_option_env(options: &mut RoomOptions) {
+    let flag = |name: &str, current: bool| -> bool {
+        std::env::var(name)
+            .ok()
+            .and_then(|v| match v.as_str() {
+                "0" | "off" | "false" => Some(false),
+                "1" | "on" | "true" => Some(true),
+                _ => None,
+            })
+            .unwrap_or(current)
+    };
+    let gain = |name: &str, current: f32| -> f32 {
+        std::env::var(name)
+            .ok()
+            .and_then(|v| v.parse::<f32>().ok())
+            .unwrap_or(current)
+    };
+    options.bloom = flag("RHEO_OPT_bloom", options.bloom);
+    options.metal_reflections = flag("RHEO_OPT_metal_reflections", options.metal_reflections);
+    options.relief_reflections = flag("RHEO_OPT_relief_reflections", options.relief_reflections);
+    options.caustics = flag("RHEO_OPT_caustics", options.caustics);
+    options.structural_shadows = flag("RHEO_OPT_structural_shadows", options.structural_shadows);
+    options.volumetric = flag("RHEO_OPT_volumetric", options.volumetric);
+    options.chart_gi = flag("RHEO_OPT_chart_gi", options.chart_gi);
+    options.gi_support = flag("RHEO_OPT_gi_support", options.gi_support);
+    options.gi_aperture = flag("RHEO_OPT_gi_aperture", options.gi_aperture);
+    options.surface_relief = flag("RHEO_OPT_surface_relief", options.surface_relief);
+    options.terrain_dust = flag("RHEO_OPT_terrain_dust", options.terrain_dust);
+    options.observed_glass = flag("RHEO_OPT_observed_glass", options.observed_glass);
+    options.textures = flag("RHEO_OPT_textures", options.textures);
+    options.fxaa = flag("RHEO_OPT_fxaa", options.fxaa);
+    options.baseboard = flag("RHEO_OPT_baseboard", options.baseboard);
+    options.bloom_strength = gain("RHEO_OPT_bloom_strength", options.bloom_strength);
+    options.bloom_threshold = gain("RHEO_OPT_bloom_threshold", options.bloom_threshold);
+    options.field_gain = gain("RHEO_OPT_field_gain", options.field_gain);
+    options.exposure = gain("RHEO_OPT_exposure", options.exposure);
+    options.surface_relief_gain = gain("RHEO_OPT_surface_relief_gain", options.surface_relief_gain);
+    options.dither = gain("RHEO_OPT_dither", options.dither);
+}
+
 pub(crate) fn swept_move(
     position: &mut [f32; 3],
     delta: [f32; 3],
@@ -2561,20 +3131,36 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
     let style = load_style(&options.bundle)?;
     let anchors = load_mission(&options.bundle)?;
     let (device, queue) = headless_device()?;
+    let gi_period: u32 = std::env::var("RHEO_GI_PERIOD")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(1);
     let mut renderer = RoomRenderer::new_sparse(
         &device,
         &queue,
         wgpu::TextureFormat::Rgba8UnormSrgb,
-        GI_DIMS,
-        OPTICS_DIMS,
-        SCATTER_DIMS,
-        LOCAL_DIMS,
+        env_dims("RHEO_DIMS_gi", GI_DIMS),
+        env_dims("RHEO_DIMS_optics", OPTICS_DIMS),
+        env_dims("RHEO_DIMS_scatter", SCATTER_DIMS),
+        env_dims("RHEO_DIMS_local", LOCAL_DIMS),
     )?;
+    renderer.set_gi_period(gi_period);
+    // Diagnostic: per-frame page residency. A non-zero `pending` or `stale`
+    // count under motion means a surface is sampling a fallback page.
+    let page_stats = std::env::var("RHEO_PAGE_STATS").is_ok();
+    // Diagnostic: `RHEO_OPT_shadow_field=0` drops the coarse shadow stratum so
+    // its contribution can be ablated against the exact rays.
+    if std::env::var("RHEO_OPT_shadow_field").ok().as_deref() == Some("0") {
+        renderer.set_shadow_field(false);
+    }
+    let ssaa = options.ssaa.max(1);
+    let render_w = options.width * ssaa;
+    let render_h = options.height * ssaa;
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("rheo-play output"),
         size: wgpu::Extent3d {
-            width: options.width,
-            height: options.height,
+            width: render_w,
+            height: render_h,
             depth_or_array_layers: 1,
         },
         mip_level_count: 1,
@@ -2585,19 +3171,43 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
         view_formats: &[],
     });
     let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-    let padded = (options.width * 4).div_ceil(256) * 256;
+    let padded = (render_w * 4).div_ceil(256) * 256;
     let readback = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("rheo-play readback"),
-        size: u64::from(padded * options.height),
+        size: u64::from(padded * render_h),
         usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
         mapped_at_creation: false,
     });
-    let record_dir = options.record.clone();
+    let mut previous: Option<Vec<u8>> = None;
+    // `--record-video` owns its frames: an explicit `--record` may name them,
+    // otherwise they live in a sibling `.frames` directory that is removed once
+    // the encode is done (`RHEO_KEEP_FRAMES=1` keeps them for a QA diff).
+    let record_dir = options.record.clone().or_else(|| {
+        options.record_video.as_ref().map(|video| {
+            let mut dir = video.clone().into_os_string();
+            dir.push(".frames");
+            PathBuf::from(dir)
+        })
+    });
     if let Some(dir) = record_dir.as_ref() {
         std::fs::create_dir_all(dir).map_err(|error| format!("{}: {error}", dir.display()))?;
     }
     let mut complex = FieldComplex::from_scene_sections(authored, 16.0, 24, GI_DIMS)?;
     let base_yaw = authored.camera.yaw;
+    let still_pose = options.pose.as_ref().map(|path| {
+        let text = std::fs::read_to_string(path).expect("pose json");
+        let pose: serde_json::Value = serde_json::from_str(&text).expect("pose json");
+        rheo_dzog_render::room::RoomCamera {
+            position: [
+                pose["position"][0].as_f64().unwrap_or(0.0) as f32,
+                pose["position"][1].as_f64().unwrap_or(0.0) as f32,
+                pose["position"][2].as_f64().unwrap_or(0.0) as f32,
+            ],
+            yaw: pose["yaw"].as_f64().unwrap_or(0.0) as f32,
+            pitch: pose["pitch"].as_f64().unwrap_or(0.0) as f32,
+            fov_deg: pose["fov_deg"].as_f64().unwrap_or(60.0) as f32,
+        }
+    });
     let mut actor = options.session.then(|| SessionActor::spawn(authored));
     let mut interactables = if options.mission {
         Some(Interactable::spawn_mission(authored, &anchors))
@@ -2611,6 +3221,13 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
     let mut combat = if options.mission {
         let mut combat = Combat::projectile(authored);
         combat.enemy_position = Interactable::mission_layout(authored).enemy;
+        // A hostile must be declared. On a bundle that names no enemy the
+        // mission's enemy stage is already complete: inventing one at the room
+        // centre killed the body in a room the evidence showed empty.
+        if anchors.enemy.is_none() {
+            combat.enemy_health = 0;
+            combat.enemy_death = 1.0;
+        }
         Some(combat)
     } else {
         (options.session && options.combat).then(|| {
@@ -2670,6 +3287,20 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
     let timing = std::env::var("RHEOPLAY_TIMING").is_ok();
     let mut frame_times = Vec::new();
     let props = authored.capsules.clone();
+    // Pre-roll: the field starts cold, so the first second of a clip is its
+    // convergence, not the scene. Step and render it before recording so the
+    // delivered frames begin converged.
+    let warmup = if record_dir.is_some() || options.record_video.is_some() {
+        std::env::var("RHEO_WARMUP")
+            .ok()
+            .and_then(|v| v.parse::<u32>().ok())
+            .unwrap_or(90)
+    } else {
+        0
+    };
+    let total_frames = total_frames + warmup;
+    let mut mover_trace: Vec<(u32, [f32; 3], bool)> = Vec::new();
+    let mut previous_enemy_health = i32::MAX;
     for frame in 0..total_frames {
         let frame_start = std::time::Instant::now();
         let mut scene = authored.clone();
@@ -2742,6 +3373,8 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
             } else {
                 actor.follow_camera(&scene)
             };
+        } else if let Some(pose) = &still_pose {
+            scene.camera = pose.clone();
         } else {
             scene.camera.yaw = base_yaw + frame as f32 * 0.01;
         }
@@ -2805,7 +3438,14 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
                 );
             }
             dynamic.extend(props.iter().cloned());
-            if let Some(combat) = combat.as_mut() {
+            if let Some(combat) = combat.as_ref() {
+            let hit = combat.enemy_health < previous_enemy_health;
+            previous_enemy_health = combat.enemy_health;
+            if combat.enemy_health > 0 || !mover_trace.is_empty() {
+                mover_trace.push((frame, combat.enemy_position, hit));
+            }
+        }
+        if let Some(combat) = combat.as_mut() {
                 let (tris, bmin, bmax) = combat.enemy_mesh();
                 level_frame
                     .field
@@ -2826,14 +3466,21 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
         scene.spheres.clear();
         scene.capsules.clear();
         renderer.update_with_frame(&queue, &scene, &level_frame.field)?;
-        renderer.render(
-            &device,
-            &queue,
-            &view,
-            options.width,
-            options.height,
-            &scene,
-        )?;
+        let report = renderer.render(&device, &queue, &view, render_w, render_h, &scene)?;
+        if page_stats {
+            eprintln!(
+                "page: frame {frame} pages {}r/{}p/{}s bricks_dropped {} dirty {} obs_stale {} obs_overflow {} mats_dropped {} tex {}ev",
+                complex.scene.resident_count(),
+                complex.scene.pending_count(),
+                complex.scene.stale_count(),
+                report.gi_dropped_bricks,
+                report.gi_dirty_bricks,
+                report.observed_stale as u8,
+                report.observed_overflow as u8,
+                report.materials_dropped,
+                report.textures_evicted
+            );
+        }
         let (hp, hp_max, enemy, enemy_max, ammo, weapon) = if let Some(combat) = combat.as_ref() {
             (
                 combat.actor_health,
@@ -2892,12 +3539,12 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
                 layout: wgpu::TexelCopyBufferLayout {
                     offset: 0,
                     bytes_per_row: Some(padded),
-                    rows_per_image: Some(options.height),
+                    rows_per_image: Some(render_h),
                 },
             },
             wgpu::Extent3d {
-                width: options.width,
-                height: options.height,
+                width: render_w,
+                height: render_h,
                 depth_or_array_layers: 1,
             },
         );
@@ -2917,10 +3564,35 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
         let mapped = slice
             .get_mapped_range()
             .map_err(|error| format!("map range: {error}"))?;
+        // Box filter the supersampled image down to the recorded size. The HUD
+        // and the palette quantiser run after this, so text stays crisp.
         let mut rgba = Vec::with_capacity((options.width * options.height * 4) as usize);
-        for row in 0..options.height {
-            let start = (row * padded) as usize;
-            rgba.extend_from_slice(&mapped[start..start + (options.width * 4) as usize]);
+        if ssaa == 1 {
+            for row in 0..options.height {
+                let start = (row * padded) as usize;
+                rgba.extend_from_slice(&mapped[start..start + (options.width * 4) as usize]);
+            }
+        } else {
+            let n = (ssaa * ssaa) as u32;
+            for y in 0..options.height {
+                for x in 0..options.width {
+                    let mut acc = [0u32; 4];
+                    for sy in 0..ssaa {
+                        let row = (y * ssaa + sy) as usize;
+                        let base = row * padded as usize;
+                        for sx in 0..ssaa {
+                            let col = ((x * ssaa + sx) * 4) as usize;
+                            let p = base + col;
+                            for c in 0..4 {
+                                acc[c] += mapped[p + c] as u32;
+                            }
+                        }
+                    }
+                    for c in 0..4 {
+                        rgba.push((acc[c] / n) as u8);
+                    }
+                }
+            }
         }
         drop(mapped);
         readback.unmap();
@@ -2933,11 +3605,56 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
                 scene.options.dither,
             );
         }
+        if options.temporal > 0.0 {
+            // Temporal filter with neighbourhood clamping — the part of TAA that
+            // does the work without motion vectors. The history sample is first
+            // clamped into the current 3x3 colour range, so a moving edge cannot
+            // trail: only variation *within* the local range (flicker, aliasing)
+            // survives the blend. This is what lets the weight be pushed.
+            let keep = options.temporal.clamp(0.0, 0.95);
+            let (w, h) = (options.width as usize, options.height as usize);
+            if let Some(prev) = previous.as_mut() {
+                if prev.len() == rgba.len() && w > 2 && h > 2 {
+                    let cur = rgba.clone();
+                    let at = |x: usize, y: usize, c: usize| cur[(y * w + x) * 4 + c] as f32;
+                    for y in 0..h {
+                        for x in 0..w {
+                            let i = (y * w + x) * 4;
+                            for c in 0..3 {
+                                let (mut lo, mut hi) = (255.0f32, 0.0f32);
+                                for yy in y.saturating_sub(1)..=(y + 1).min(h - 1) {
+                                    for xx in x.saturating_sub(1)..=(x + 1).min(w - 1) {
+                                        let v = at(xx, yy, c);
+                                        lo = lo.min(v);
+                                        hi = hi.max(v);
+                                    }
+                                }
+                                let history = if options.temporal_clamp {
+                                    (prev[i + c] as f32).clamp(lo, hi)
+                                } else {
+                                    prev[i + c] as f32
+                                };
+                                rgba[i + c] = (cur[i + c] as f32 * (1.0 - keep)
+                                    + history * keep)
+                                    .round()
+                                    .clamp(0.0, 255.0) as u8;
+                            }
+                            rgba[i + 3] = 255;
+                        }
+                    }
+                    prev.copy_from_slice(&rgba);
+                } else {
+                    previous = Some(rgba.clone());
+                }
+            } else {
+                previous = Some(rgba.clone());
+            }
+        }
         let hud = crate::overlay::rasterize_status(&status);
         let hud_y = options.height.saturating_sub(300);
         crate::overlay::composite(&mut rgba, options.width, options.height, &hud, 8, hud_y);
-        if let Some(dir) = record_dir.as_ref() {
-            let path = dir.join(format!("frame_{frame:04}.png"));
+        if let (Some(dir), true) = (record_dir.as_ref(), frame >= warmup) {
+            let path = dir.join(format!("frame_{:04}.png", frame - warmup));
             image::save_buffer(
                 &path,
                 &rgba,
@@ -2947,11 +3664,15 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
             )
             .map_err(|error| format!("{}: {error}", path.display()))?;
         }
-        println!(
-            "rheo-play: frame {frame} {}x{}",
-            options.width, options.height
-        );
-        frame_times.push(frame_start.elapsed().as_secs_f32() * 1000.0);
+        if frame >= warmup {
+            println!(
+                "rheo-play: frame {} {}x{}",
+                frame - warmup,
+                options.width,
+                options.height
+            );
+            frame_times.push(frame_start.elapsed().as_secs_f32() * 1000.0);
+        }
     }
     if timing && !frame_times.is_empty() {
         frame_times.sort_by(f32::total_cmp);
@@ -2965,6 +3686,7 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
             frame_times[frame_times.len() - 1]
         );
     }
+    println!("field: gi_updates {} (settled)", renderer.gi_updates());
     if let Some(actor) = actor.as_ref() {
         println!(
             "session: actor final {:.2},{:.2}, distance {:.2} m, interactions {interactions}, hp {}, enemy {}, mission {}",
@@ -2978,8 +3700,28 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
                 .map_or("none".to_string(), |mission| format!("{:?}", mission.phase))
         );
     }
+    // A scene-level mover trace: what moved, frame by frame, and whether it was
+    // answered. This is the evidence P3 asks for; a bundle carries none today.
+    if let Some(path) = std::env::var_os("RHEO_MOVER_TRACE") {
+        let mut out = String::new();
+        for (frame, xyz, hit) in mover_trace.iter() {
+            out.push_str(&format!(
+                "{{\"frame\":{frame},\"x\":{:.4},\"y\":{:.4},\"z\":{:.4},\"hit\":{hit}}}\n",
+                xyz[0], xyz[1], xyz[2]
+            ));
+        }
+        std::fs::write(&path, out).map_err(|e| format!("mover trace: {e}"))?;
+    }
+    if options.extent {
+        if let Some(actor) = actor.as_ref() {
+            report_extent(&authored, actor.distance);
+        }
+    }
     if let (Some(dir), Some(video)) = (record_dir.as_ref(), options.record_video.as_ref()) {
         encode_video(dir, video, options.fps)?;
+        if std::env::var("RHEO_KEEP_FRAMES").is_err() {
+            let _ = std::fs::remove_dir_all(dir);
+        }
     }
     Ok(())
 }
@@ -3003,6 +3745,13 @@ pub(crate) fn encode_video(dir: &Path, video: &Path, fps: f32) -> Result<(), Str
             "anullsrc=r=44100:cl=stereo",
             "-c:v",
             "libsvtav1",
+            // Quality is a delivery constant: SVT's CRF 35 turns brick joints
+            // and mortar into blocks that crawl with motion. CRF 22 keeps the
+            // rendered detail the engine actually made.
+            "-crf",
+            "22",
+            "-preset",
+            "6",
             "-pix_fmt",
             "yuv420p",
             "-c:a",
@@ -3115,15 +3864,25 @@ pub fn render_sculpt_studio(out_path: &Path) -> Result<(), String> {
     };
     let (mut scene, mut frame) = observe_scene(&authored, 4.0, 16, GI_DIMS)?;
     let (device, queue) = headless_device()?;
+    let gi_period: u32 = std::env::var("RHEO_GI_PERIOD")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(1);
     let mut renderer = RoomRenderer::new_sparse(
         &device,
         &queue,
         wgpu::TextureFormat::Rgba8UnormSrgb,
-        GI_DIMS,
-        OPTICS_DIMS,
-        SCATTER_DIMS,
-        LOCAL_DIMS,
+        env_dims("RHEO_DIMS_gi", GI_DIMS),
+        env_dims("RHEO_DIMS_optics", OPTICS_DIMS),
+        env_dims("RHEO_DIMS_scatter", SCATTER_DIMS),
+        env_dims("RHEO_DIMS_local", LOCAL_DIMS),
     )?;
+    renderer.set_gi_period(gi_period);
+    // Diagnostic: `RHEO_OPT_shadow_field=0` drops the coarse shadow stratum so
+    // its contribution can be ablated against the exact rays.
+    if std::env::var("RHEO_OPT_shadow_field").ok().as_deref() == Some("0") {
+        renderer.set_shadow_field(false);
+    }
 
     let target = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("studio target"),
@@ -3361,6 +4120,33 @@ mod tests {
     #[test]
     fn a_relation_graph_without_ground_is_rejected() {
         assert!(scene_from_relations(&relation_graph(4.0, 5.0, false), None).is_err());
+    }
+
+    #[test]
+    fn coplanar_panels_are_layered_out_of_the_same_depth_plane() {
+        // Two parallel slabs at exactly the same depth, one covering the other.
+        let json = serde_json::json!({
+            "room": {"min": [-4.0, 0.0, -4.0], "max": [4.0, 3.0, 4.0]},
+            "camera": {"position": [0.0, 1.6, 3.0], "yaw": 3.1415927, "fov_deg": 70.0},
+            "panels": [
+                {"min": [-2.0, 0.0, -2.0], "max": [2.0, 0.04, 2.0], "albedo": [0.5, 0.5, 0.5]},
+                {"min": [-1.0, 0.0, -1.0], "max": [1.0, 0.04, 1.0], "albedo": [0.2, 0.6, 0.9]},
+                // Control: a third slab far away in depth must not move.
+                {"min": [-1.0, 1.0, -1.0], "max": [1.0, 1.04, 1.0], "albedo": [0.9, 0.2, 0.2]}
+            ]
+        });
+        let scene = parse_scene(&serde_json::to_vec(&json).unwrap()).expect("scene");
+        assert_eq!(scene.panels.len(), 3);
+        // The thinner (or later, equal-thickness) detail panel leaves the base plane.
+        let a = &scene.panels[0];
+        let b = &scene.panels[1];
+        let gap = (b.min[1] - a.max[1]).abs().max((a.min[1] - b.max[1]).abs());
+        assert!(
+            gap >= LAYER_QUANTUM * 0.5,
+            "coplanar pair must be separated: gap {gap:.4}"
+        );
+        // The distant control keeps its authored depth.
+        assert!((scene.panels[2].min[1] - 1.0).abs() < 1.0e-5);
     }
 
     #[test]
@@ -3951,5 +4737,41 @@ mod door_tests {
             "{:?}",
             actor.position
         );
+    }
+
+    #[test]
+    fn an_observed_actor_unfolds_and_stands_at_its_track() {
+        // A 16x16 silhouette with a head-and-body mass. The mask is the only
+        // observation; the body is inferred from it and placed on the track.
+        let mut mask = vec![0.0f32; 16 * 16];
+        for y in 4..14 {
+            for x in 5..11 {
+                mask[y * 16 + x] = 1.0;
+            }
+        }
+        let scene_json = serde_json::json!({
+            "room": {"min": [-3.0, 0.0, -3.0], "max": [3.0, 3.0, 3.0]},
+            "camera": {"position": [0.0, 1.6, 2.0], "yaw": 3.14159, "pitch": 0.0, "fov_deg": 60.0},
+            "actors": [{
+                "id": 7,
+                "kind": "creature",
+                "motion_class": "translation",
+                "provenance": "observed",
+                "track": [{"t": 0.0, "x": 160.0, "y": 100.0}, {"t": 1.0, "x": 168.0, "y": 104.0}],
+                "mask": mask
+            }],
+            "observed": {"frame_size": [320, 200]}
+        });
+        let scene = parse_scene(scene_json.to_string().as_bytes()).expect("scene");
+        assert!(
+            !scene.capsules.is_empty(),
+            "the unfolded body is a capsule set"
+        );
+        // Feet on the floor and inside the room: a body stands at the track,
+        // it does not float on the ray or leave the seed.
+        for capsule in &scene.capsules {
+            assert!(capsule.a[1] >= -1.0e-4 && capsule.b[1] <= 3.0 + 1.0e-3);
+            assert!(capsule.a[0] >= -3.0 && capsule.a[0] <= 3.0);
+        }
     }
 }

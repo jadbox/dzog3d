@@ -994,6 +994,9 @@ pub fn torch_plan() -> BodyPlan {
 
 /// Creature colour and proportion data. A bundle `style` section may replace
 /// the plan, not the renderer.
+///
+/// `holon_tree` is the optional unified fractal field: when present the
+/// renderer meshes it directly and the capsule `plan` is only the far LOD.
 #[derive(Clone, Debug, PartialEq, Deserialize, serde::Serialize)]
 #[serde(default)]
 pub struct CreatureSpec {
@@ -1005,6 +1008,8 @@ pub struct CreatureSpec {
     pub eye_emission: f32,
     pub scale: f32,
     pub plan: BodyPlan,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub holon_tree: Option<crate::holon_tree::HolonTree>,
 }
 
 impl Default for CreatureSpec {
@@ -1018,6 +1023,7 @@ impl Default for CreatureSpec {
             eye_emission: 3.5,
             scale: 1.0,
             plan: default_creature_plan(),
+            holon_tree: None,
         }
     }
 }
@@ -1053,6 +1059,7 @@ pub fn guard_creature() -> CreatureSpec {
         eye_emission: 0.4,
         scale: 1.0,
         plan,
+        holon_tree: None,
     }
 }
 
@@ -1067,6 +1074,7 @@ pub fn brute_creature() -> CreatureSpec {
         eye_emission: 3.5,
         scale: 1.08,
         plan: humanoid_plan(HumanoidBuild::brute()),
+        holon_tree: None,
     }
 }
 

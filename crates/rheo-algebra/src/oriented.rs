@@ -11,6 +11,178 @@
 
 use std::f32::consts::PI;
 
+use crate::material::MaterialForm;
+
+/// Inverse-fitted procedural surface material from one masked RGB image patch.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SurfaceMaterialFit {
+    pub form: MaterialForm,
+    pub relief: ReliefClass,
+    pub base: [f32; 3],
+    pub accent: [f32; 3],
+    pub roughness: f32,
+    pub metallic: f32,
+    pub pitch_m: f32,
+    pub stats: OrientedStats,
+}
+
+/// sRGB display value to linear radiance. Observed pixels arrive
+/// display-encoded; reflectance is linear. Treating `0.12` sRGB as an albedo
+/// makes a dark surface about six times too reflective and leaves the engine's
+/// own lights free to paint pools the footage never had.
+pub fn srgb_to_linear(channel: f32) -> f32 {
+    let channel = channel.clamp(0.0, 1.0);
+    if channel <= 0.04045 {
+        channel / 12.92
+    } else {
+        ((channel + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// Reflectance bounds. Below the floor is paint no surface has; above the ceil
+/// is a retroreflector. Both would make the field's re-light diverge from the
+/// observation it was fitted to.
+const ALBEDO_FLOOR: f32 = 0.02;
+const ALBEDO_CEIL: f32 = 0.94;
+
+/// Observed display colour -> reflectance under an irradiance.
+///
+/// One law for every path that has an observation and a light field: the
+/// surface is its own reflectance, and re-lighting it must reproduce the
+/// observation. Non-SfM panel seeds have no measured light, so the seed's own
+/// inferred light field is the irradiance; the result is labelled `inferred`
+/// while the pixels stay `observed`.
+pub fn reflectance(observed: [f32; 3], irradiance: f32) -> [f32; 3] {
+    let inverse = 1.0 / irradiance.max(1.0e-3);
+    [
+        (srgb_to_linear(observed[0]) * inverse).clamp(ALBEDO_FLOOR, ALBEDO_CEIL),
+        (srgb_to_linear(observed[1]) * inverse).clamp(ALBEDO_FLOOR, ALBEDO_CEIL),
+        (srgb_to_linear(observed[2]) * inverse).clamp(ALBEDO_FLOOR, ALBEDO_CEIL),
+    ]
+}
+
+/// Fit procedural `MaterialForm` + `(base, accent, roughness, metallic)` from an
+/// observed RGB image region using Clifford structure-tensor `oriented_stats`.
+pub fn fit_surface_material(
+    rgb: &[[f32; 3]],
+    width: usize,
+    height: usize,
+    mask: &[bool],
+    px_per_metre: f32,
+) -> Option<SurfaceMaterialFit> {
+    fit_surface_material_lit(rgb, width, height, mask, px_per_metre, 1.0)
+}
+
+/// The same fit with the irradiance that produced the observation, so the
+/// returned colour is a **reflectance** and not a radiance.
+///
+/// A fit is only self-consistent if re-lighting it reproduces the observation:
+/// `shade(c, E) = observed`. That identity fixes the colour as
+/// `srgb_linear(observed) / E`, with `E` the same direct term the field applies
+/// (`sum_i intensity_i * ndotl_i / (0.6 + d_i^2)`). Fitting colour without
+/// dividing by `E` double-counts light: a surface the footage showed in shade
+/// becomes near-black paint, and the engine's own lights then paint a hot pool
+/// on it that the footage never had — visible as a detached white blur.
+pub fn fit_surface_material_lit(
+    rgb: &[[f32; 3]],
+    width: usize,
+    height: usize,
+    mask: &[bool],
+    px_per_metre: f32,
+    irradiance: f32,
+) -> Option<SurfaceMaterialFit> {
+    if rgb.len() != width * height || mask.len() != width * height || px_per_metre <= 1.0e-4 {
+        return None;
+    }
+    let luma: Vec<f32> = rgb
+        .iter()
+        .map(|c| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2])
+        .collect();
+    let stats = oriented_stats(&luma, width, height, mask).unwrap_or(OrientedStats {
+        energy: 0.0,
+        bivector: [0.0, 0.0],
+        gradient_angle: 0.0,
+        ridge_angle: 0.0,
+        coherence: 0.0,
+        pitch_px: 0.0,
+        duty: 0.0,
+        asymmetry: 0.0,
+        fine_ratio: 0.0,
+        samples: mask.iter().filter(|&&m| m).count(),
+    });
+    let relief = stats.relief_class();
+
+    let mut samples: Vec<(f32, [f32; 3])> = mask
+        .iter()
+        .enumerate()
+        .filter(|&(_, &m)| m)
+        .map(|(i, _)| (luma[i], rgb[i]))
+        .collect();
+    if samples.is_empty() {
+        return None;
+    }
+    samples.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let split = (samples.len() / 4).max(1);
+    let mean_rgb = |slice: &[(f32, [f32; 3])]| -> [f32; 3] {
+        let n = slice.len().max(1) as f32;
+        let mut s = [0.0f32; 3];
+        for &(_, c) in slice {
+            s[0] += c[0];
+            s[1] += c[1];
+            s[2] += c[2];
+        }
+        [s[0] / n, s[1] / n, s[2] / n]
+    };
+    // De-light: reflectance = linear(observed radiance) / irradiance.
+    let inverse_irradiance = 1.0 / irradiance.max(1.0e-3);
+    let albedo = |colour: [f32; 3]| -> [f32; 3] {
+        [
+            (srgb_to_linear(colour[0]) * inverse_irradiance).clamp(ALBEDO_FLOOR, ALBEDO_CEIL),
+            (srgb_to_linear(colour[1]) * inverse_irradiance).clamp(ALBEDO_FLOOR, ALBEDO_CEIL),
+            (srgb_to_linear(colour[2]) * inverse_irradiance).clamp(ALBEDO_FLOOR, ALBEDO_CEIL),
+        ]
+    };
+    let accent = albedo(mean_rgb(&samples[..split]));
+    let base = albedo(mean_rgb(&samples[split..]));
+
+    let pitch_m = if stats.pitch_px > 1.0 {
+        stats.pitch_px / px_per_metre
+    } else {
+        0.5
+    };
+    let scale = (1.0 / pitch_m.max(0.05)).clamp(0.25, 16.0);
+    let depth = (stats.energy.sqrt() * 2.5).clamp(0.0, 1.0);
+    let (kind, roughness, metallic) = match relief {
+        ReliefClass::Flat => (MaterialForm::NONE, 0.70, 0.0),
+        ReliefClass::Corrugation => (MaterialForm::CORRUGATED, 0.42, (0.65 * stats.coherence).clamp(0.0, 0.85)),
+        ReliefClass::Sheen => (MaterialForm::CORRUGATED, 0.26, (0.75 * stats.coherence).clamp(0.15, 0.90)),
+        // A seam field is a *panel* field: its edges are a train of discrete
+        // seams, which is what brick draws. The old coherence switch made a
+        // seam field corrugated above 0.72 coherence, i.e. it contradicted the
+        // class it had just measured (measured: the largest view of the film's
+        // panel 2 is Seams at coherence 0.74 and was drawn corrugated, while the
+        // render-side form instrument prefers brick there by 0.15).
+        ReliefClass::Seams => (MaterialForm::BRICK, 0.78, 0.05),
+        ReliefClass::Grain => (MaterialForm::CONCRETE, 0.84, 0.0),
+    };
+
+    Some(SurfaceMaterialFit {
+        form: MaterialForm {
+            kind,
+            depth: if kind == MaterialForm::NONE { 0.0 } else { depth.max(0.15) },
+            scale,
+            anisotropy: stats.coherence.clamp(0.0, 1.0),
+        },
+        relief,
+        base,
+        accent,
+        roughness,
+        metallic,
+        pitch_m,
+        stats,
+    })
+}
+
 /// One surface's oriented evidence. Angles are radians in image space.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct OrientedStats {
@@ -491,4 +663,135 @@ mod tests {
         let stats = oriented_stats(&image, width, height, &mask).expect("stats");
         assert!(stats.coherence < 0.5, "coherence {}", stats.coherence);
     }
+
+    #[test]
+    fn surface_material_fit_separates_corrugated_concrete_and_flat() {
+        let w = 128;
+        let h = 128;
+        let mask = full_mask(w, h);
+        // Corrugated steel (pitch 8 px at 32 px/m -> 0.25 m -> scale 4.0)
+        let s = stripes(w, h, 8.0, 0.0);
+        let rgb_corr: Vec<[f32; 3]> = s.iter().map(|&v| [v * 0.4, v * 0.5, v * 0.6]).collect();
+        let fit_corr = fit_surface_material(&rgb_corr, w, h, &mask, 32.0).expect("corr fit");
+        assert_eq!(fit_corr.form.kind, MaterialForm::CORRUGATED);
+        assert!((fit_corr.pitch_m - 0.25).abs() < 0.06, "pitch {}", fit_corr.pitch_m);
+        assert!(fit_corr.base[2] > fit_corr.base[0], "blue tint preserved");
+
+        // Flat negative control
+        let rgb_flat = vec![[0.5, 0.5, 0.5]; w * h];
+        let fit_flat = fit_surface_material(&rgb_flat, w, h, &mask, 32.0).expect("flat fit");
+        assert_eq!(fit_flat.form.kind, MaterialForm::NONE);
+        assert_eq!(fit_flat.form.depth, 0.0);
+
+        // Isotropic grain -> concrete
+        let n = noise(w, h);
+        let rgb_conc: Vec<[f32; 3]> = n.iter().map(|&v| [v * 0.5, v * 0.48, v * 0.45]).collect();
+        let fit_conc = fit_surface_material(&rgb_conc, w, h, &mask, 32.0).expect("conc fit");
+        assert_eq!(fit_conc.form.kind, MaterialForm::CONCRETE);
+        assert!(fit_conc.roughness > 0.75);
+    }
+
+    #[test]
+    fn surface_material_fit_negative_controls_lose_on_heldout_parity() {
+        // Fit pitch on even columns, then predict the *measured* pitch of the
+        // odd columns. Describing the pixels you were fitted to is not a fit.
+        let (w, h) = (192usize, 128usize);
+        let mut image = stripes(w, h, 10.0, 0.0);
+        for (i, v) in image.iter_mut().enumerate() {
+            *v += 0.05 * ((i * 7919 % 101) as f32 / 101.0 - 0.5);
+        }
+        let rgb: Vec<[f32; 3]> = image.iter().map(|&v| [v * 0.5, v * 0.5, v * 0.55]).collect();
+        let mut train = vec![false; w * h];
+        let mut test = vec![false; w * h];
+        for y in 1..h - 1 {
+            for x in 1..w - 1 {
+                if x % 2 == 0 {
+                    train[y * w + x] = true;
+                } else {
+                    test[y * w + x] = true;
+                }
+            }
+        }
+        let px_per_m = 40.0f32;
+        let fit = fit_surface_material(&rgb, w, h, &train, px_per_m).expect("fit");
+        let held = oriented_stats(&image, w, h, &test).expect("held-out stats");
+        assert!(
+            held.pitch_px > 2.0,
+            "held-out columns must carry a measurable pitch: {:.2}",
+            held.pitch_px
+        );
+        let fitted_px = fit.pitch_m * px_per_m;
+        let err = |p: f32| (held.pitch_px - p).abs();
+        let fitted = err(fitted_px);
+        let none = err(0.0);
+        let wrong = err(fitted_px * 3.0);
+        assert!(
+            fitted < none,
+            "zero-relief (NONE) control must lose: fitted {fitted:.2} px vs none {none:.2} px"
+        );
+        assert!(
+            fitted < wrong,
+            "wrong-pitch control must lose: fitted {fitted:.2} px vs wrong {wrong:.2} px"
+        );
+    }
+
+    fn linear_to_srgb(channel: f32) -> f32 {
+        if channel <= 0.0031308 {
+            channel * 12.92
+        } else {
+            1.055 * channel.powf(1.0 / 2.4) - 0.055
+        }
+    }
+
+    /// The fit is only meaningful if re-lighting it reproduces the observation.
+    /// Fitting colour without dividing by the irradiance over-counts light by
+    /// that factor, which is what turned a shaded surface into near-black paint
+    /// and let the engine paint a pool the footage never had.
+    #[test]
+    fn de_lit_fit_round_trips_the_observation() {
+        // Keep the observation unclipped: a saturated sample cannot carry a
+        // reflectance, and the fit would legitimately report the ceiling value.
+        let albedo = [0.30f32, 0.26, 0.22];
+        let irradiance = 2.0f32;
+        let width = 8usize;
+        let height = 8usize;
+        let rgb: Vec<[f32; 3]> = (0..width * height)
+            .map(|_| {
+                [
+                    linear_to_srgb(albedo[0] * irradiance),
+                    linear_to_srgb(albedo[1] * irradiance),
+                    linear_to_srgb(albedo[2] * irradiance),
+                ]
+            })
+            .collect();
+        let mask = vec![true; width * height];
+
+        let lit = fit_surface_material_lit(&rgb, width, height, &mask, 32.0, irradiance)
+            .expect("de-lit fit");
+        for k in 0..3 {
+            assert!(
+                (lit.base[k] - albedo[k]).abs() < 0.02,
+                "channel {k}: reflectance {:.3} should recover {:.3}",
+                lit.base[k],
+                albedo[k]
+            );
+            // Re-lighting the fit reproduces the observed radiance.
+            let shaded = linear_to_srgb(lit.base[k] * irradiance);
+            assert!(
+                (shaded - rgb[0][k]).abs() < 0.01,
+                "channel {k}: re-lit {shaded:.3} should reproduce observed {:.3}",
+                rgb[0][k]
+            );
+        }
+
+        // The un-de-lit fit is the old behaviour: brighter by about the irradiance.
+        let naive = fit_surface_material(&rgb, width, height, &mask, 32.0).expect("unit fit");
+        assert!(
+            naive.base[0] > lit.base[0] * 1.5,
+            "unit-irradiance fit should over-estimate reflectance: {:.3} vs {:.3}",
+            naive.base[0],
+            lit.base[0]
+        );
+    }
 }
+

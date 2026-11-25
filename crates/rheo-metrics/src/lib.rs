@@ -284,9 +284,10 @@ pub struct ReprojectionStats {
     pub p90_px: f64,
 }
 
-/// Project every evidence observation through its camera and return the
-/// reprojection error distribution for the requested split.
-pub fn reprojection_stats(evidence: &Evidence, split: Split) -> Result<ReprojectionStats, String> {
+fn reprojection_errors(
+    evidence: &Evidence,
+    split: Split,
+) -> Result<impl Iterator<Item = (&str, f64)>, String> {
     let intrinsics = evidence
         .intrinsics
         .ok_or("reprojection: evidence has no camera intrinsics")?;
@@ -295,21 +296,41 @@ pub fn reprojection_stats(evidence: &Evidence, split: Split) -> Result<Reproject
         .iter()
         .map(|camera| (camera.name.as_str(), camera))
         .collect();
-    let mut errors = Vec::new();
-    for point in &evidence.points {
-        for observation in &point.observations {
-            let Some(camera) = cameras.get(observation.camera.as_str()) else {
-                continue;
-            };
-            if camera.split != split {
-                continue;
-            }
-            let Some([u, v, _]) = camera.project(intrinsics, point.xyz) else {
-                continue;
-            };
-            errors.push((u - observation.uv[0]).hypot(v - observation.uv[1]) as f64);
+    let observations = evidence.points.iter().flat_map(|point| {
+        point.observations.iter().map(move |observation| (point.xyz, observation))
+    });
+    Ok(observations.filter_map(move |(xyz, observation)| {
+        let camera = cameras.get(observation.camera.as_str())?;
+        if camera.split != split {
+            return None;
         }
+        let [u, v, _] = camera.project(intrinsics, xyz)?;
+        let error = f64::from((u - observation.uv[0]).hypot(v - observation.uv[1]));
+        error.is_finite().then_some((camera.name.as_str(), error))
+    }))
+}
+
+/// Mean pixel residual and observation count per camera in the requested split.
+pub fn camera_reprojection_means(
+    evidence: &Evidence,
+    split: Split,
+) -> Result<BTreeMap<&str, (f64, usize)>, String> {
+    let mut rows = BTreeMap::<_, (f64, usize)>::new();
+    for (name, error) in reprojection_errors(evidence, split)? {
+        let (sum, count) = rows.entry(name).or_default();
+        *sum += error;
+        *count += 1;
     }
+    for (sum, count) in rows.values_mut() {
+        *sum /= *count as f64;
+    }
+    Ok(rows)
+}
+
+/// Project every evidence observation through its camera and return the
+/// reprojection error distribution for the requested split.
+pub fn reprojection_stats(evidence: &Evidence, split: Split) -> Result<ReprojectionStats, String> {
+    let mut errors: Vec<_> = reprojection_errors(evidence, split)?.map(|(_, error)| error).collect();
     if errors.is_empty() {
         return Err("reprojection: no observations for this split".into());
     }
@@ -322,6 +343,62 @@ pub fn reprojection_stats(evidence: &Evidence, split: Split) -> Result<Reproject
         median_px: percentile(0.5),
         p90_px: percentile(0.9),
     })
+}
+
+/// Discrete normalized AUSE for `(uncertainty, error)` pairs. Each retained
+/// fraction has equal weight. Ties use the expected curve over random tie
+/// orders, so an uninformative ranking cannot benefit from input order.
+/// Returns `None` when there is no nonzero error or no ranking to evaluate.
+pub fn sparsification_error(samples: &[(f64, f64)]) -> Option<f64> {
+    let n = samples.len();
+    if n < 2 || samples.iter().any(|(u, e)| !u.is_finite() || !e.is_finite() || *e < 0.0) {
+        return None;
+    }
+    let mean = samples.iter().map(|(_, error)| error).sum::<f64>() / n as f64;
+    if mean == 0.0 {
+        return None;
+    }
+    let mut ranked = samples.to_vec();
+    ranked.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let expected_errors = ranked.chunk_by(|a, b| a.0 == b.0).flat_map(|group| {
+        let mean = group.iter().map(|(_, error)| error).sum::<f64>() / group.len() as f64;
+        std::iter::repeat_n(mean, group.len())
+    });
+    let mut oracle: Vec<_> = samples.iter().map(|(_, error)| *error).collect();
+    oracle.sort_by(f64::total_cmp);
+    let mut gap = 0.0;
+    let area: f64 = expected_errors
+        .zip(oracle)
+        .enumerate()
+        .map(|(i, (predicted, best))| {
+            gap += predicted - best;
+            gap / (i + 1) as f64
+        })
+        .sum();
+    Some((area / (mean * n as f64)).max(0.0))
+}
+
+#[cfg(test)]
+mod sparsification_tests {
+    use super::sparsification_error;
+
+    #[test]
+    fn oracle_uniform_and_reversed_have_distinct_areas() {
+        assert_eq!(sparsification_error(&[(1.0, 1.0), (2.0, 3.0)]), Some(0.0));
+        assert_eq!(sparsification_error(&[(2.0, 1.0), (1.0, 3.0)]), Some(0.5));
+        assert_eq!(sparsification_error(&[(1.0, 1.0), (1.0, 3.0)]), Some(0.25));
+        assert_eq!(sparsification_error(&[(1.0, 3.0), (1.0, 1.0)]), Some(0.25));
+    }
+
+    #[test]
+    fn scale_does_not_change_ranking_and_missing_signal_abstains() {
+        let rows = [(3.0, 1.0), (1.0, 2.0), (2.0, 3.0)];
+        let scaled = rows.map(|(u, e)| (u / 2.0, e));
+        assert_eq!(sparsification_error(&rows), sparsification_error(&scaled));
+        assert_eq!(sparsification_error(&rows[..1]), None);
+        assert_eq!(sparsification_error(&[(0.0, 0.0), (1.0, 0.0)]), None);
+        assert_eq!(sparsification_error(&[(0.0, 1.0), (1.0, f64::NAN)]), None);
+    }
 }
 
 /// Held-out predictive calibration of the reprojection noise model.
@@ -1617,6 +1694,15 @@ mod tests {
         let stats = reprojection_stats(&evidence, Split::Fit).unwrap();
         assert_eq!(stats.count, 1);
         assert!(stats.median_px < 1.0e-4, "{stats:?}");
+        evidence.points[0].observations.extend([
+            EvidenceObservation { camera: "fit".into(), uv: [56.0, 50.0] },
+            EvidenceObservation { camera: "holdout".into(), uv: [50.0, 54.0] },
+        ]);
+        for (split, name, expected) in [(Split::Fit, "fit", (3.0, 2)), (Split::Holdout, "holdout", (4.0, 1))] {
+            let means = camera_reprojection_means(&evidence, split).unwrap();
+            assert_eq!(means, BTreeMap::from([(name, expected)]));
+            assert_eq!(reprojection_stats(&evidence, split).unwrap().mean_px, expected.0);
+        }
     }
 
     #[test]

@@ -134,6 +134,12 @@ pub struct SyntheticMaterial {
     pub form: [f32; 4],
     /// Spectral spread of the dielectric IOR.
     pub dispersion: f32,
+    /// Contrast gain on the direct term, derived per frame from the scene's
+    /// observed class. `1` is the identity: an observed material, or any scene
+    /// with no observed class to calibrate against.
+    pub evidence_gain: f32,
+    /// Reference irradiance the gain compresses about, so the mean is kept.
+    pub evidence_ref: f32,
 }
 
 impl SyntheticMaterial {
@@ -156,6 +162,8 @@ impl SyntheticMaterial {
             back_albedo: section.back_albedo,
             form: section.form.packed(),
             dispersion: section.dispersion,
+            evidence_gain: 1.0,
+            evidence_ref: 0.0,
         }
     }
 }
@@ -260,6 +268,67 @@ struct FrameCache {
 
 /// Compatibility alias. New code should name `FieldComplex`.
 pub type LevelAdapter = FieldComplex;
+
+/// Mean and contrast of the direct irradiance over one panel's face, using the
+/// same law the shader applies (`intensity * ndotl / (0.6 + d^2)`).
+///
+/// Returns `(mean, p95/p5)`. The face normal is the panel's thinnest axis: a
+/// slab is one surface, and `|ndotl|` avoids inventing a facing the fit does not
+/// know.
+fn panel_irradiance(scene: &RoomScene, min: [f32; 3], max: [f32; 3]) -> (f32, f32) {
+    let extent = [max[0] - min[0], max[1] - min[1], max[2] - min[2]];
+    let axis = (0..3)
+        .min_by(|a, b| extent[*a].total_cmp(&extent[*b]))
+        .unwrap_or(1);
+    let (u_axis, v_axis) = match axis {
+        0 => (1, 2),
+        1 => (0, 2),
+        _ => (0, 1),
+    };
+    let mut values = Vec::with_capacity(25);
+    for u in 0..5 {
+        for v in 0..5 {
+            let mut p = [0.0f32; 3];
+            p[axis] = (min[axis] + max[axis]) * 0.5;
+            p[u_axis] = min[u_axis] + extent[u_axis] * (u as f32 + 0.5) / 5.0;
+            p[v_axis] = min[v_axis] + extent[v_axis] * (v as f32 + 0.5) / 5.0;
+            let mut e = 0.0f32;
+            for light in &scene.lights {
+                let d = [
+                    light.position[0] - p[0],
+                    light.position[1] - p[1],
+                    light.position[2] - p[2],
+                ];
+                let d2 = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).max(0.25);
+                let ndotl = (d[axis] / d2.sqrt()).abs();
+                e += light.intensity * ndotl / (0.6 + d2);
+            }
+            values.push(e);
+        }
+    }
+    values.sort_by(f32::total_cmp);
+    let n = values.len();
+    let mean = values.iter().sum::<f32>() / n as f32;
+    let lo = values[n / 20].max(1.0e-3);
+    let hi = values[(n * 19) / 20].max(lo);
+    (mean, hi / lo)
+}
+
+/// The contrast the scene's **observed** panels exhibit. `None` when nothing in
+/// the scene was observed: the rule then has no evidence and does nothing.
+fn observed_contrast(scene: &RoomScene) -> Option<f32> {
+    let mut contrasts: Vec<f32> = scene
+        .panels
+        .iter()
+        .filter(|panel| panel.material.evidence >= 0.5)
+        .map(|panel| panel_irradiance(scene, panel.min, panel.max).1)
+        .collect();
+    if contrasts.is_empty() {
+        return None;
+    }
+    contrasts.sort_by(f32::total_cmp);
+    Some(contrasts[contrasts.len() / 2])
+}
 
 impl FieldComplex {
     pub fn new(level: Q2Level) -> Result<Self, String> {
@@ -649,16 +718,25 @@ impl FieldComplex {
         // one material relation, not dozens of copies; the shader table stays
         // bounded while the geometry gets finer.
         let mut added_sections: Vec<crate::material::MaterialSection> = Vec::new();
-        let mut add_material = |section: &crate::material::MaterialSection| {
-            if let Some(index) = added_sections
-                .iter()
-                .position(|existing| existing == section)
-            {
-                return index as u32;
+        // Observed panel samples: the footage's own pixels, one texture per
+        // sampled panel. A sampled panel is its own material slot because its
+        // appearance is a field sample, not the shared section relation.
+        let mut sample_textures: std::collections::BTreeMap<String, crate::q2::WalTexture> =
+            std::collections::BTreeMap::new();
+        let mut add_material = |section: &crate::material::MaterialSection,
+                                bound: Option<(f32, f32)>,
+                                texture: Option<&str>| {
+            if texture.is_none() {
+                if let Some(index) = added_sections
+                    .iter()
+                    .position(|existing| existing == section)
+                {
+                    return index as u32;
+                }
             }
             let index = materials.len() as u32;
             materials.push(LevelMaterial {
-                texture: "synthetic".into(),
+                texture: texture.unwrap_or("synthetic").into(),
                 flags: 0,
                 albedo: section.albedo,
                 watery: false,
@@ -666,6 +744,21 @@ impl FieldComplex {
             });
             emissions.push(section.emission);
             synthetic.push(SyntheticMaterial::from_section(section));
+            // A new section takes the provenance bound of the panel that
+            // introduced it. A shared section keeps the first, because a
+            // section is one relation and one slot.
+            if let Some((gain, reference)) = bound {
+                if let Some(slot) = synthetic.get_mut(index as usize) {
+                    slot.evidence_gain = gain;
+                    slot.evidence_ref = reference;
+                    if std::env::var("RHEO_BOUND_DEBUG").is_ok() {
+                        eprintln!(
+                            "bound: applied slot {} gain {:.3} ref {:.3}",
+                            index, gain, reference
+                        );
+                    }
+                }
+            }
             added_sections.push(*section);
             index
         };
@@ -747,12 +840,16 @@ impl FieldComplex {
                 // shader's kind 3/4 evaluate from world position.
                 let kind = if axis == 1 { 4 } else { 3 };
                 let base = [0.30, 0.30, 0.30];
-                let material = add_material(&crate::material::MaterialSection {
-                    albedo: base,
-                    accent: base,
-                    pattern: kind,
-                    ..Default::default()
-                });
+                let material = add_material(
+                    &crate::material::MaterialSection {
+                        albedo: base,
+                        accent: base,
+                        pattern: kind,
+                        ..Default::default()
+                    },
+                    None,
+                    None,
+                );
                 // Cut open apertures out of the shell face. A portal is a
                 // rectangle on this plane; openness 0 keeps the wall solid.
                 let tolerance = 1.0e-3;
@@ -817,8 +914,60 @@ impl FieldComplex {
         }
 
         primitive.set(primitive.get() + 1);
-        for panel in &scene.panels {
-            let material = add_material(&panel.material);
+        // One bound for the scene, read off the panels that were observed. With
+        // none, nothing is compressed: the rule has no evidence to calibrate.
+        let observed = observed_contrast(scene);
+        if std::env::var("RHEO_BOUND_DEBUG").is_ok() {
+            eprintln!(
+                "bound: observed class {:?}, {} panels ({} observed)",
+                observed,
+                scene.panels.len(),
+                scene.panels.iter().filter(|p| p.material.evidence >= 0.5).count()
+            );
+        }
+        for (panel_index, panel) in scene.panels.iter().enumerate() {
+            // An inferred material may not be painted at a contrast its
+            // evidence never licensed: compress its direct term about its own
+            // mean until its contrast matches the observed class.
+            let force = std::env::var("RHEO_BOUND_FORCE").is_ok();
+            let bound = if panel.material.evidence < 0.5 || force {
+                observed.map(|observed| {
+                    let (mean, contrast) = panel_irradiance(scene, panel.min, panel.max);
+                    let gain = if contrast > observed + 1.0e-4 {
+                        ((observed - 1.0) / (contrast - 1.0)).clamp(0.0, 1.0)
+                    } else {
+                        1.0
+                    };
+                    // Diagnostic: force the extreme so the wire can be seen.
+                    if std::env::var("RHEO_BOUND_FORCE").is_ok() {
+                        (0.0, 0.0)
+                    } else {
+                        (gain, mean)
+                    }
+                })
+            } else {
+                None
+            };
+            if std::env::var("RHEO_BOUND_DEBUG").is_ok() {
+                let (mean, contrast) = panel_irradiance(scene, panel.min, panel.max);
+                eprintln!(
+                    "bound: panel ev {:.0} mean {:.3} contrast {:.2} gain {:?}",
+                    panel.material.evidence, mean, contrast, bound.map(|b| b.0)
+                );
+            }
+            let sample_key = panel.sample.as_ref().map(|sample| {
+                let name = format!("panel-sample/{panel_index}");
+                sample_textures.insert(
+                    name.clone(),
+                    crate::q2::WalTexture {
+                        width: sample.width,
+                        height: sample.height,
+                        rgba: (*sample.rgba).clone(),
+                    },
+                );
+                name
+            });
+            let material = add_material(&panel.material, bound, sample_key.as_deref());
             let min = panel.min;
             let max = panel.max;
             let size = [max[0] - min[0], max[1] - min[1], max[2] - min[2]];
@@ -854,12 +1003,21 @@ impl FieldComplex {
                     }
                     let mut normal = [0.0f32; 3];
                     normal[axis] = if sign == 0 { -1.0 } else { 1.0 };
-                    quad(
-                        corners,
-                        [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
-                        normal,
-                        material,
-                    );
+                    // A sampled panel's uv is in texels: the adapter scales
+                    // by 1/texture size. An inferred panel keeps panel-local
+                    // 0..1, which the shader's form evaluation reads.
+                    // The sample is the field as the footage framed it: image
+                    // row 0 is the top of the view and the viewer stands on the
+                    // panel's +normal side, so both uv axes run opposite the
+                    // panel's in-plane axes. One rotation, no per-face branch.
+                    let uv = match panel.sample.as_ref() {
+                        Some(sample) => {
+                            let (w, h) = (sample.width as f32, sample.height as f32);
+                            [[w, h], [0.0, h], [0.0, 0.0], [w, 0.0]]
+                        }
+                        None => [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
+                    };
+                    quad(corners, uv, normal, material);
                 }
             }
         }
@@ -872,7 +1030,7 @@ impl FieldComplex {
             }
             let mut section = sphere.material;
             section.pattern = if transmissive { 5 } else { 2 };
-            let material = add_material(&section);
+            let material = add_material(&section, None, None);
             // Small lamps and candles do not need the large-prop tessellation.
             let (stacks, slices) = if transmissive {
                 // Refraction reads this surface, not only its shading. A
@@ -950,7 +1108,7 @@ impl FieldComplex {
             if capsule.radius <= 0.0 {
                 return Err("capsule radius must be positive".into());
             }
-            let material = add_material(&capsule.material);
+            let material = add_material(&capsule.material, None, None);
             let axis = [
                 capsule.b[0] - capsule.a[0],
                 capsule.b[1] - capsule.a[1],
@@ -1037,7 +1195,7 @@ impl FieldComplex {
             lighting: Vec::new(),
             entities: String::new(),
             leafs: Vec::new(),
-            textures: std::collections::BTreeMap::new(),
+            textures: sample_textures,
         };
         let mut complex = Self::new_with_lod_window_and_support(
             level,
@@ -1093,7 +1251,14 @@ impl FieldComplex {
         for (index, triangle) in triangles.iter_mut().enumerate() {
             let material = per_triangle.get(index).copied().unwrap_or(u32::MAX) as usize;
             if let Some(slot) = self.synthetic_slots.get(material) {
-                if *slot >= 0 {
+                // Appearance is a field sample or a fitted form. A material
+                // with a resident observed sample keeps its texture encoding;
+                // only an unsampled material is re-encoded as a synthetic form.
+                let textured = self
+                    .texture_slots
+                    .get(material)
+                    .is_some_and(|texture| *texture >= 0);
+                if *slot >= 0 && !textured {
                     triangle.normal[3] = -(*slot as f32 + 2.0);
                     if self.synthetic_materials[*slot as usize].transmission > 0.0 {
                         triangle.p2[3] = -2.0;
@@ -1500,7 +1665,13 @@ impl FieldComplex {
                     triangle.normal[0],
                     triangle.normal[1],
                     triangle.normal[2],
-                    if let Some(synthetic) = self.synthetic_slots.get(material_index) {
+                    // Appearance is a field sample or a fitted form. A material
+                    // with a resident sample names its texture (positive
+                    // material index); only an unsampled material falls through
+                    // to the synthetic form record.
+                    if slot >= 0 {
+                        material_index as f32
+                    } else if let Some(synthetic) = self.synthetic_slots.get(material_index) {
                         if *synthetic >= 0 {
                             -(*synthetic as f32 + 2.0)
                         } else {
@@ -2286,7 +2457,8 @@ mod tests {
                 zenith_color: [0.2, 0.3, 0.5],
                 ground_color: [0.1, 0.1, 0.1],
                 haze: 0.0,
-            }),
+                radiance_scale: 1.0,
+        }),
             terrain: None,
             page_snapshot: None,
             observed: None,
@@ -2383,6 +2555,73 @@ mod tests {
         }
         println!(
             "direct_gi_translation offset {offset:?} max_delta {max_delta:.3e} origin {origin:?} moved {moved:?}"
+        );
+    }
+
+    #[test]
+    fn a_sampled_panel_gets_its_own_texture_slot_and_normalized_uvs() {
+        // An observed panel carries the footage's pixels; the adapter must give
+        // it its own texture slot and fold its texel uv back to 0..1.
+        let mut scene = RoomScene {
+            residual: None,
+            observed: None,
+            camera: crate::room::RoomCamera {
+                position: [1.0, 1.0, 0.0],
+                yaw: std::f32::consts::PI,
+                pitch: 0.0,
+                fov_deg: 70.0,
+            },
+            room_min: [0.0, 0.0, -2.0],
+            room_max: [2.0, 3.0, 0.0],
+            lights: Vec::new(),
+            panels: vec![crate::room::Panel {
+                min: [0.0, 0.0, -2.0],
+                max: [2.0, 3.0, -1.9],
+                material: crate::material::MaterialSection {
+                    albedo: [0.5; 3],
+                    pattern: 2,
+                    evidence: 1.0,
+                    ..Default::default()
+                },
+                sample: Some(crate::room::ObservedSample {
+                    width: 4,
+                    height: 2,
+                    rgba: std::sync::Arc::new(vec![200u8; 4 * 2 * 4]),
+                }),
+            }],
+            optics: None,
+            scatter: None,
+            local_scatter: None,
+            field_charts: Vec::new(),
+            options: crate::room::RoomOptions::default(),
+            spheres: Vec::new(),
+            capsules: Vec::new(),
+            side_room: None,
+            portal: None,
+            sectors: vec![([0.0, 0.0, -2.0], [2.0, 3.0, 0.0])],
+            portals: Vec::new(),
+            sky: None,
+            terrain: None,
+            page_snapshot: None,
+        };
+        let complex = FieldComplex::from_scene_sections(&scene, 4.0, 8, [8, 8, 8]).expect("complex");
+        let frame = complex.prepare([1.0, 1.0, 0.0]);
+        let observed = complex.observed_geometry_pages(&frame);
+        assert_eq!(observed.textures.len(), 1, "the sample must reach the atlas");
+        assert!(
+            observed.material_textures.iter().any(|slot| *slot >= 0),
+            "a sampled panel material must name a texture slot: {:?}",
+            observed.material_textures
+        );
+        let sampled = observed
+            .triangles
+            .iter()
+            .find(|triangle| triangle.uv1[0] > 0.0 || triangle.uv1[1] > 0.0)
+            .expect("a textured triangle");
+        assert!(
+            sampled.uv1[2] <= 1.0 + 1.0e-5 && sampled.uv1[2] >= -1.0e-5,
+            "texel uv must fold to 0..1, got {:?}",
+            sampled.uv1
         );
     }
 

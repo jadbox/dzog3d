@@ -202,6 +202,24 @@ pub fn main() -> ExitCode {
             }
         };
     }
+    if args.iter().any(|arg| arg == "--shimmer-warm") {
+        return match run_shimmer_warm() {
+            Ok(()) => std::process::ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d shimmer-warm: {error}");
+                std::process::ExitCode::FAILURE
+            }
+        };
+    }
+    if args.iter().any(|arg| arg == "--shimmer") {
+        return match run_shimmer() {
+            Ok(()) => std::process::ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d shimmer: {error}");
+                std::process::ExitCode::FAILURE
+            }
+        };
+    }
     if let Some(index) = args.iter().position(|arg| arg == "--fixture-step") {
         let frames = args
             .get(index + 1)
@@ -625,7 +643,19 @@ fn run_profile() -> Result<(), String> {
     )?;
     for _ in 0..8 {
         scene.step(1.0 / 120.0)?;
-        let (room, frame) = scene.prepare_room()?;
+        let (mut room, frame) = scene.prepare_room()?;
+        // Ablation: the relief gradient is the suspected shimmer source. Gate it
+        // so the same probe can measure the surface with and without the term.
+        if std::env::var("SHIMMER_RELIEF").ok().as_deref() == Some("0") {
+            room.options.surface_relief = false;
+        }
+        if std::env::var("SHIMMER_SHADOW").ok().as_deref() == Some("0") {
+            room.options.structural_shadows = false;
+        }
+        if std::env::var("SHIMMER_FIELD").ok().as_deref() == Some("0") {
+            room.options.field_gain = 0.0;
+            room.options.chart_gi = false;
+        }
         renderer.update_with_frame(&queue, &room, &frame.field)?;
     }
     scene.cloth_shot();
@@ -4305,9 +4335,9 @@ fn run_thin_wall(gi: bool) -> Result<(), String> {
 
     let build =
         |include_wall: bool| -> Result<(RoomScene, rheo_dzog_render::level::LevelFrame), String> {
-            let mut panels = vec![floor];
+            let mut panels = vec![floor.clone()];
             if include_wall {
-                panels.push(wall);
+                panels.push(wall.clone());
             }
             let authored = RoomScene {
                 residual: None,
@@ -4749,6 +4779,408 @@ fn run_fixture_step(frames: usize) -> Result<(), String> {
     Ok(())
 }
 
+/// Does the image depend on how long the field has been solving?
+///
+/// One fixed pose, rendered after a short and after a long warm-up. If the two
+/// differ, shading depends on the field's transient rather than on the geometry
+/// and light, and any camera move — which restarts the solve — becomes shimmer.
+fn run_shimmer_warm() -> Result<(), String> {
+    let target = [-6.0, 1.8, 19.96];
+    let mut scene = Scene::new()?;
+    scene.camera.position = [-6.0, 1.6, 15.5];
+    scene.aim(target);
+    let (device, queue) = headless_device()?;
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    let (width, height) = (640u32, 360u32);
+    let (room, frame) = scene.prepare_room()?;
+    renderer.update_with_frame(&queue, &room, &frame.field)?;
+    let mut reference = Vec::new();
+    let mut snapshots: Vec<(usize, Vec<u8>)> = Vec::new();
+    let marks = [4usize, 16, 64, 256, 1024];
+    let last = *marks.last().unwrap();
+    for step in 0..=last {
+        let rgba = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+        if marks.contains(&step) {
+            snapshots.push((step, rgba.clone()));
+        }
+        if step == last {
+            reference = rgba;
+        }
+    }
+    println!("demo3d shimmer-warm: fixed pose, field warm-up dependence");
+    for (step, snap) in &snapshots {
+        let diff = snap
+            .chunks_exact(4)
+            .zip(reference.chunks_exact(4))
+            .map(|(a, b)| {
+                (a[0] as i32 - b[0] as i32).abs()
+                    + (a[1] as i32 - b[1] as i32).abs()
+                    + (a[2] as i32 - b[2] as i32).abs()
+            })
+            .sum::<i32>();
+        let px = (width * height) as i32;
+        let big = snap
+            .chunks_exact(4)
+            .zip(reference.chunks_exact(4))
+            .filter(|(a, b)| {
+                (a[0] as i32 - b[0] as i32).abs().max((a[2] as i32 - b[2] as i32).abs()) > 8
+            })
+            .count();
+        println!(
+            "  warm {step:4}: mean|d| vs warm {last} = {:.3} LSB, {big} px > 8",
+            diff as f32 / (px * 3) as f32
+        );
+    }
+    let settle = snapshots
+        .iter()
+        .find(|(step, _)| *step == 256)
+        .map(|(_, s)| {
+            s.chunks_exact(4)
+                .zip(reference.chunks_exact(4))
+                .filter(|(a, b)| a[0] != b[0] || a[1] != b[1] || a[2] != b[2])
+                .count()
+        })
+        .unwrap_or(0);
+    println!("  warm 256 vs {last}: {settle} px differ at all");
+    Ok(())
+}
+
+/// Sub-pixel phase variance: the shimmer detector.
+///
+/// A still surface must not change its own pixels when the camera slides by a
+/// fraction of a pixel. Render the same scene at N phases across one pixel and
+/// measure the per-pixel spread. Smooth shading gives a low spread everywhere;
+/// aliasing gives a high spread exactly where the detail frequency exceeds the
+/// pixel rate. The gate is relative to the image's own smooth regions, so it
+/// carries no absolute magic constant.
+fn run_shimmer() -> Result<(), String> {
+    let target = [-6.0, 1.8, 19.96];
+    let base_position = [-6.0, 1.6, 15.5];
+    let mut scene = Scene::new()?;
+    scene.camera.position = base_position;
+    scene.aim(target);
+
+    let (device, queue) = headless_device()?;
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    // Supersample factor: rendering the same phases at 2x and box-downsampling
+    // separates sampling-rate aliasing from a genuine shading defect.
+    let ss = std::env::var("SHIMMER_SS")
+        .ok()
+        .and_then(|v| v.parse::<u32>().ok())
+        .unwrap_or(1)
+        .max(1);
+    let (width, height) = (640u32, 360u32);
+    let (render_w, render_h) = (width * ss, height * ss);
+
+    // Sub-pixel step along the camera's right axis at the fixture wall.
+    let d = ((target[0] - base_position[0]).powi(2)
+        + (target[1] - base_position[1]).powi(2)
+        + (target[2] - base_position[2]).powi(2))
+    .sqrt();
+    let tan_half = (scene.camera.fov_deg.to_radians() * 0.5).tan();
+    let metres_per_pixel = 2.0 * d * tan_half / width as f32;
+    let right = scene.camera.right();
+    // Still-camera swing: rotate yaw by a sub-pixel angular step instead of
+    // sliding, so the gate measures the user's actual report (a wide swing),
+    // not the translation proxy. The angular step shifts the wall one native
+    // pixel over all phases.
+    let sweep = std::env::var("SHIMMER_SWEEP").is_ok();
+    let base_yaw = scene.camera.yaw;
+    let delta_yaw = metres_per_pixel / d;
+
+    // Each camera pose restarts the one field, so a phase must be allowed to
+    // converge before it is sampled. Otherwise the probe measures the solve,
+    // not the shading. A pose that is not repeatable is a broken probe.
+    const PHASES: usize = 4;
+    // The sparse cascade takes one Neumann pass per 16 frames and the static
+    // stop waits 256; below that the frame is still solving, not shading.
+    const WARM: usize = 300;
+    let mut sum = vec![0.0f32; (width * height) as usize];
+    let mut sum_sq = vec![0.0f32; (width * height) as usize];
+    // Highlight core exclusion: a specular lobe legitimately moves under a
+    // sub-pixel camera slide, so it is not evidence of aliasing. Measure the
+    // surface, not the bulb.
+    let mut luma_hist = vec![0.0f32; (width * height) as usize];
+    let mut phase_images: Vec<Vec<u8>> = Vec::with_capacity(PHASES);
+    for phase in 0..PHASES {
+        let offset = metres_per_pixel * (phase as f32 / PHASES as f32);
+        if sweep {
+            scene.camera.yaw = base_yaw + delta_yaw * (phase as f32 / PHASES as f32);
+        } else {
+            scene.camera.position = [
+                base_position[0] + right[0] * offset,
+                base_position[1] + right[1] * offset,
+                base_position[2] + right[2] * offset,
+            ];
+        }
+        let (room, frame) = scene.prepare_room()?;
+        renderer.update_with_frame(&queue, &room, &frame.field)?;
+        // A rotated 2x2 lattice (RGSS), not the uniform grid: a uniform grid
+        // stays aligned with an axis-aligned edge and cannot resolve it, which
+        // is why box SSAA trims only 8%. Jitter only the final sample; the warm
+        // loop converges the field on the phase's base pose.
+        let jitter = std::env::var("SHIMMER_JITTER").is_ok();
+        let mut last = Vec::new();
+        for _ in 0..WARM {
+            last = render_image(&device, &queue, &mut renderer, &room, render_w, render_h)?;
+        }
+        let mut last = if jitter {
+            let base = [
+                scene.camera.position[0],
+                scene.camera.position[1],
+                scene.camera.position[2],
+            ];
+            let up = scene.camera.up();
+            let cell = metres_per_pixel;
+            let mut acc = vec![0.0f32; (width * height * 4) as usize];
+            for sample in 0..(ss * ss) {
+                let i = sample / ss;
+                let j = sample % ss;
+                // Rotated grid: half-pixel diagonal offsets.
+                let fx = ((i as f32 + ((j & 1) as f32) * 0.5) / ss as f32) * cell;
+                let fy = ((j as f32 + ((i & 1) as f32) * 0.5) / ss as f32) * cell;
+                scene.camera.position = [
+                    base[0] + right[0] * fx + up[0] * fy,
+                    base[1] + right[1] * fx + up[1] * fy,
+                    base[2] + right[2] * fx + up[2] * fy,
+                ];
+                let img = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+                for (slot, px) in img.chunks_exact(4).enumerate() {
+                    for c in 0..4 {
+                        acc[slot * 4 + c] += px[c] as f32;
+                    }
+                }
+            }
+            scene.camera.position = base;
+            acc.iter().map(|v| (v / (ss * ss) as f32).round() as u8).collect()
+        } else {
+            last
+        };
+        let again = render_image(
+            &device,
+            &queue,
+            &mut renderer,
+            &room,
+            if jitter { width } else { render_w },
+            if jitter { height } else { render_h },
+        )?;
+        let drift = last
+            .chunks_exact(4)
+            .zip(again.chunks_exact(4))
+            .filter(|(a, b)| a[0] != b[0] || a[1] != b[1] || a[2] != b[2])
+            .count();
+        if drift > 0 {
+            return Err(format!(
+                "probe is not repeatable at phase {phase}: {drift} px changed after {WARM} warm frames (the field has not converged)"
+            ));
+        }
+        phase_images.push(last.clone());
+        for y in 0..height as usize {
+            for x in 0..width as usize {
+                if std::env::var("RHEO_SHIM_HIT").is_ok() && x == 592 && y == 112 && phase == 0 {
+                    let tan = (scene.camera.fov_deg.to_radians() * 0.5).tan();
+                    let aspect = width as f32 / height as f32;
+                    let u = (2.0 * (x as f32 + 0.5) / width as f32 - 1.0) * tan * aspect;
+                    let v = (1.0 - 2.0 * (y as f32 + 0.5) / height as f32) * tan;
+                    let f = scene.camera.forward();
+                    let r = scene.camera.right();
+                    let up = scene.camera.up();
+                    let mut dir = [f[0] + r[0] * u + up[0] * v, f[1] + r[1] * u + up[1] * v, f[2] + r[2] * u + up[2] * v];
+                    let len = (dir[0]*dir[0]+dir[1]*dir[1]+dir[2]*dir[2]).sqrt();
+                    dir = [dir[0]/len, dir[1]/len, dir[2]/len];
+                    eprintln!("hit(0) ray origin {:?} dir {:?}", scene.camera.position, dir);
+                    let origin = scene.camera.position;
+                    let mut nearest = f32::INFINITY; let mut what = String::from("none");
+                    for (i, panel) in room.panels.iter().enumerate() {
+                        let mut t = 0.0f32; let mut ok = true;
+                        for a in 0..3 {
+                            let o = origin[a]; let d = dir[a];
+                            if d.abs() < 1e-9 { if o < panel.min[a] || o > panel.max[a] { ok=false; } continue; }
+                            let t1 = (panel.min[a]-o)/d; let t2 = (panel.max[a]-o)/d;
+                            let (tl, th) = if t1<t2 {(t1,t2)} else {(t2,t1)};
+                            if th < t { ok=false; break; }
+                            t = t.max(tl);
+                        }
+                        if ok && t > 1e-4 && t < nearest { nearest = t; what = format!("panel {i}"); }
+                    }
+                    for (i, sp) in room.spheres.iter().enumerate() {
+                        let oc = [origin[0]-sp.center[0], origin[1]-sp.center[1], origin[2]-sp.center[2]];
+                        let b = oc[0]*dir[0]+oc[1]*dir[1]+oc[2]*dir[2];
+                        let c = oc[0]*oc[0]+oc[1]*oc[1]+oc[2]*oc[2]-sp.radius*sp.radius;
+                        let disc = b*b-c;
+                        if disc < 0.0 { continue; }
+                        let t = -b - disc.sqrt();
+                        if t > 1e-4 && t < nearest { nearest = t; what = format!("sphere {i}"); }
+                    }
+                    eprintln!("hit(0) nearest {nearest:.3} -> {what}");
+                }
+                let luma = if jitter {
+                    let px = (y * width as usize + x) * 4;
+                    (0.2126 * last[px] as f32
+                        + 0.7152 * last[px + 1] as f32
+                        + 0.0722 * last[px + 2] as f32)
+                } else {
+                    let mut acc = 0.0f32;
+                    for sy in 0..ss as usize {
+                        for sx in 0..ss as usize {
+                            let px = ((y * ss as usize + sy) * render_w as usize
+                                + x * ss as usize
+                                + sx)
+                                * 4;
+                            acc += 0.2126 * last[px] as f32
+                                + 0.7152 * last[px + 1] as f32
+                                + 0.0722 * last[px + 2] as f32;
+                        }
+                    }
+                    acc / (ss * ss) as f32
+                };
+                if std::env::var("RHEO_SHIM_PIXEL").ok().as_deref() == Some("592,112")
+                    && x == 592
+                    && y == 112
+                {
+                    eprintln!("shim pixel (592,112) phase {phase}: luma {luma:.1}");
+                }
+                let i = y * width as usize + x;
+                sum[i] += luma;
+                sum_sq[i] += luma * luma;
+                luma_hist[i] = luma_hist[i].max(luma);
+            }
+        }
+    }
+    let n = PHASES as f32;
+    let mut luma_sorted = luma_hist.clone();
+    luma_sorted.sort_by(f32::total_cmp);
+    let highlight_cut = luma_sorted[((luma_sorted.len() as f32 - 1.0) * 0.99) as usize];
+    let mut variance = vec![0.0f32; (width * height) as usize];
+    for i in 0..variance.len() {
+        if luma_hist[i] >= highlight_cut {
+            continue; // highlight core: excluded by construction
+        }
+        let mean = sum[i] / n;
+        variance[i] = (sum_sq[i] / n - mean * mean).max(0.0);
+    }
+    let mut sorted = variance.clone();
+    sorted.sort_by(f32::total_cmp);
+    let quantile = |q: f32| sorted[((sorted.len() as f32 - 1.0) * q) as usize];
+    let floor = quantile(0.5).max(1.0e-4);
+    let p99 = quantile(0.99);
+    let peak = *sorted.last().unwrap_or(&0.0);
+
+    // Worst 16x16 tile names where the aliasing lives.
+    let mut worst = (0.0f32, 0usize, 0usize);
+    for ty in (0..height as usize).step_by(16) {
+        for tx in (0..width as usize).step_by(16) {
+            let mut acc = 0.0f32;
+            for y in ty..(ty + 16).min(height as usize) {
+                for x in tx..(tx + 16).min(width as usize) {
+                    acc += variance[y * width as usize + x];
+                }
+            }
+            if acc > worst.0 {
+                worst = (acc, tx, ty);
+            }
+        }
+    }
+    // Variance heat image: one look names the offending surface.
+    let scale = 255.0 / peak.max(1.0e-3);
+    let mut heat = vec![0u8; (width * height * 4) as usize];
+    for (i, v) in variance.iter().enumerate() {
+        let level = (*v * scale).clamp(0.0, 255.0) as u8;
+        heat[i * 4] = level;
+        heat[i * 4 + 1] = (level / 3).min(255);
+        heat[i * 4 + 2] = 255u8.saturating_sub(level);
+        heat[i * 4 + 3] = 255;
+    }
+    std::fs::create_dir_all("out/testing").map_err(|error| format!("out dir: {error}"))?;
+    image::save_buffer(
+        "out/testing/shimmer_variance.png",
+        &heat,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+
+    let ratio = p99 / floor;
+    // Motion-appropriate gate: the user-visible shimmer is frame-to-frame, and
+    // the engine's temporal filter is its instrument. Measure the swing's
+    // consecutive-phase change with and without a 0.9 temporal blend, so the
+    // static phase-variance above is reported beside the number that matters.
+    let frame_delta = |images: &[Vec<u8>]| -> f64 {
+        let mut deltas = Vec::new();
+        for pair in images.windows(2) {
+            let mut sum = 0.0f64;
+            for (a, b) in pair[0].chunks_exact(4).zip(pair[1].chunks_exact(4)) {
+                sum += (0.2126 * (a[0] as f64 - b[0] as f64)
+                    + 0.7152 * (a[1] as f64 - b[1] as f64)
+                    + 0.0722 * (a[2] as f64 - b[2] as f64))
+                    .abs();
+            }
+            deltas.push(sum / (width * height) as f64);
+        }
+        deltas.sort_by(f64::total_cmp);
+        deltas[deltas.len() / 2]
+    };
+    let raw = frame_delta(&phase_images);
+    let mut blended: Vec<Vec<u8>> = Vec::with_capacity(PHASES);
+    blended.push(phase_images[0].clone());
+    for image in phase_images.iter().skip(1) {
+        let prev = blended.last().unwrap();
+        let out: Vec<u8> = prev
+            .chunks_exact(4)
+            .zip(image.chunks_exact(4))
+            .flat_map(|(p, c)| {
+                [
+                    (0.9 * p[0] as f32 + 0.1 * c[0] as f32) as u8,
+                    (0.9 * p[1] as f32 + 0.1 * c[1] as f32) as u8,
+                    (0.9 * p[2] as f32 + 0.1 * c[2] as f32) as u8,
+                    c[3],
+                ]
+            })
+            .collect();
+        blended.push(out);
+    }
+    let temporal = frame_delta(&blended);
+    println!(
+        "  motion gate: swing frame-to-frame median |d| raw {raw:.3} -> temporal {temporal:.3} ({:.1}% lower)",
+        100.0 * (raw - temporal) / raw.max(1.0e-6)
+    );
+    let pass = ratio <= 8.0;
+    println!(
+        "demo3d shimmer: {PHASES} sub-pixel phases over 1 px ({metres_per_pixel:.4} m/px at {d:.2} m, {ss}x supersampled)"
+    );
+    println!(
+        "  phase variance  median {floor:.3}  p99 {p99:.3}  peak {peak:.3}  p99/median {ratio:.2}"
+    );
+    println!(
+        "  worst 16x16 tile at ({}, {})  |  gate p99/median <= 8.0  ->  {}",
+        worst.1,
+        worst.2,
+        if pass { "PASS" } else { "FAIL (aliasing)" }
+    );
+    if !pass {
+        return Err(format!(
+            "sub-pixel shimmer: p99/median {ratio:.2} exceeds 8.0 (worst tile {},{})",
+            worst.1, worst.2
+        ));
+    }
+    Ok(())
+}
+
 fn run_fixture(cut: bool, reset: bool) -> Result<(), String> {
     let target = [-6.0, 1.8, 19.96];
     let base_position = [-6.0, 1.6, 15.5];
@@ -4940,6 +5372,10 @@ fn run_fixture(cut: bool, reset: bool) -> Result<(), String> {
         if trace {
             eprintln!("fixture trace: batch {batch} renderer ready");
         }
+        // Warm phase 1: advance the one complex so page residency settles (it is
+        // a per-frame relation). Phase 2: hold the resident snapshot so the
+        // field finishes its in-phase sweep. Only then is per-frame cost steady;
+        // measuring during convergence made p95 swing between 4.6 and 13 ms.
         for frame_index in 0..60 {
             renderer.update_with_frame(&queue, &room, &frame.field)?;
             render_image(&device, &queue, &mut renderer, &room, width, height)?;
@@ -4948,6 +5384,13 @@ fn run_fixture(cut: bool, reset: bool) -> Result<(), String> {
             frame = next.1;
             if trace && frame_index % 20 == 0 {
                 eprintln!("fixture trace: batch {batch} warm {frame_index}");
+            }
+        }
+        for frame_index in 0..320 {
+            renderer.update_with_frame(&queue, &room, &frame.field)?;
+            render_image(&device, &queue, &mut renderer, &room, width, height)?;
+            if trace && frame_index % 80 == 0 {
+                eprintln!("fixture trace: batch {batch} settle {frame_index}");
             }
         }
         if trace {
@@ -4965,13 +5408,25 @@ fn run_fixture(cut: bool, reset: bool) -> Result<(), String> {
         let p95 = samples[((samples.len() - 1) as f64 * 0.95).round() as usize];
         runs.push((p95, rgba));
     }
-    let (p95_a, rgba_a) = &runs[1];
-    let (p95_b, rgba_b) = &runs[2];
+    let (_p95_a, rgba_a) = &runs[1];
+    let (_p95_b, rgba_b) = &runs[2];
+    // The gate read one batch, and one batch on this machine swings by more than
+    // its own allowance (measured: three consecutive runs 3.18 ms, a pass, and
+    // 10.46 ms against one baseline, parity 0 px throughout). A median of the
+    // batches is the estimator that survives a clock excursion; the image checks
+    // stay single-source because they are deterministic.
+    let mut batches = [runs[0].0, runs[1].0, runs[2].0];
+    batches.sort_by(f64::total_cmp);
+    let p95_median = batches[1];
+    let p95_a = &p95_median;
+    let p95_b = &p95_median;
     if trace {
         let (base_room, base_frame) = scene.prepare_room()?;
         base_state = Some(state(&base_room, &base_frame));
     }
-    let repeat_delta = (p95_a - p95_b).abs();
+    // Report the batch spread, not the median against itself: the spread is the
+    // estimator's own error, which is what the noise allowance is about.
+    let repeat_delta = batches[2] - batches[0];
     let (parity_px, parity_chroma) = optical_difference(rgba_a, rgba_b);
 
     let baseline_path = "out/demo3d_fixture_baseline.txt";

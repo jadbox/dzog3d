@@ -28,7 +28,12 @@ fn bright(c: vec3<f32>, threshold: f32, knee: f32) -> vec3<f32> {
 
 @fragment
 fn fs_bright(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
-    let uv = frag.xy / vec2<f32>(textureDimensions(src));
+    // `frag` is in the *quarter-resolution* target, so it must be scaled by the
+    // target's extent, not the source's. Dividing by the source extent mapped
+    // the whole frame onto the bottom-left quarter, and glare sampled dark floor
+    // and HUD forever — which is why the display response never appeared.
+    // `params.w` is the downsample factor, so one number carries the relation.
+    let uv = frag.xy * bloom.params.xy * bloom.params.w;
     let texel = bloom.params.xy;
     // Four bilinear taps: the downsample and the threshold are one read.
     let c = 0.25 * (

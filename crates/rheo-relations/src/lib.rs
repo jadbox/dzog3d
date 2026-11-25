@@ -70,7 +70,7 @@ pub struct PlaneNode {
 }
 
 /// Relation kind. Names are geometric, never per-game.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RelationKind {
     Parallel,
@@ -96,6 +96,62 @@ pub struct RelationGraph {
     pub ground: Option<usize>,
     pub nodes: Vec<PlaneNode>,
     pub relations: Vec<Relation>,
+}
+
+/// Reference edge over the same indexed primitive inventory as the prediction.
+#[derive(Clone, Copy, Debug, Deserialize)]
+pub struct RelationLabel {
+    pub a: usize,
+    pub b: usize,
+    pub kind: RelationKind,
+}
+
+/// An exhaustive edge list, or labels restricted to explicitly judged pairs.
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+pub enum RelationReference {
+    Exhaustive(Vec<RelationLabel>),
+    Scoped {
+        pairs: Vec<[usize; 2]>,
+        labels: Vec<RelationLabel>,
+    },
+}
+
+/// Count true positives, false positives and false negatives for typed,
+/// undirected edges. Repeated labels do not count as multiple observations.
+pub fn relation_counts(
+    graph: &RelationGraph,
+    reference: &RelationReference,
+) -> Result<(usize, usize, usize), String> {
+    use std::collections::BTreeSet;
+    let nodes: BTreeSet<_> = graph.nodes.iter().map(|node| node.id).collect();
+    let pair = |a: usize, b: usize| [a.min(b), a.max(b)];
+    let checked_pair = |a, b| {
+        if a == b || !nodes.contains(&a) || !nodes.contains(&b) {
+            return Err(format!("relation reference: invalid plane pair {a}--{b}"));
+        }
+        Ok(pair(a, b))
+    };
+    let (scope, labels) = match reference {
+        RelationReference::Exhaustive(labels) => (None, labels),
+        RelationReference::Scoped { pairs, labels } => (
+            Some(pairs.iter().map(|&[a, b]| checked_pair(a, b)).collect::<Result<BTreeSet<_>, _>>()?),
+            labels,
+        ),
+    };
+    let judged = |p| scope.as_ref().is_none_or(|scope| scope.contains(&p));
+    let predicted: BTreeSet<_> = graph.relations.iter().map(|r| (pair(r.a, r.b), r.kind))
+        .filter(|&(p, _)| judged(p)).collect();
+    let mut expected = BTreeSet::new();
+    for &RelationLabel { a, b, kind } in labels {
+        let p = checked_pair(a, b)?;
+        if !judged(p) {
+            return Err(format!("relation reference: label outside scope {a}--{b}"));
+        }
+        expected.insert((p, kind));
+    }
+    let tp = predicted.intersection(&expected).count();
+    Ok((tp, predicted.len() - tp, expected.len() - tp))
 }
 
 /// Build the relation graph from fit-only camera poses and fitted planes.
@@ -956,6 +1012,24 @@ mod tests {
             covariance: None,
             provenance: Provenance::Inferred,
         }
+    }
+
+    #[test]
+    fn relation_counts_distinguish_typed_edges_without_double_counting() {
+        let graph = build(&evidence(), &[
+            plane([0.0, 1.0, 0.0], 0.0, 500),
+            plane([1.0, 0.0, 0.0], 2.0, 300),
+        ]);
+        let matching = RelationLabel { a: 1, b: 0, kind: RelationKind::Orthogonal };
+        let counts = |labels: &[RelationLabel]| relation_counts(&graph, &RelationReference::Exhaustive(labels.to_vec()));
+        assert_eq!(counts(&[matching, matching]).unwrap(), (1, 0, 0));
+        let wrong_kind = RelationLabel { kind: RelationKind::Parallel, ..matching };
+        assert_eq!(counts(&[wrong_kind]).unwrap(), (0, 1, 1));
+        assert!(counts(&[RelationLabel { a: 2, ..matching }]).is_err());
+        let scoped = |pairs, labels| relation_counts(&graph, &RelationReference::Scoped { pairs, labels });
+        assert_eq!(scoped(vec![], vec![]).unwrap(), (0, 0, 0));
+        assert_eq!(scoped(vec![[1, 0]], vec![]).unwrap(), (0, 1, 0));
+        assert!(scoped(vec![], vec![matching]).is_err());
     }
 
     #[test]

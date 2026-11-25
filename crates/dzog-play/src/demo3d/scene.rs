@@ -3341,11 +3341,13 @@ fn panels() -> Vec<Panel> {
             min: [0.0, 1.64, 17.8],
             max: [2.6, 1.70, 20.0],
             material: table_wood_section(),
+            sample: None,
         },
         Panel {
             min: [1.15, 0.0, 18.7],
             max: [1.35, 1.64, 18.95],
             material: table_leg_section(),
+            sample: None,
         },
     ]
 }

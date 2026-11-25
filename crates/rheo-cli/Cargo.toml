@@ -12,10 +12,12 @@ name = "rheo"
 path = "src/main.rs"
 
 [dependencies]
+rheo-algebra = { path = "../rheo-algebra" }
 rheo-bundle = { path = "../rheo-bundle" }
 rheo-evidence = { path = "../rheo-evidence" }
 rheo-ingest = { path = "../rheo-ingest" }
 rheo-metrics = { path = "../rheo-metrics" }
+rheo-motion = { path = "../rheo-motion" }
 rheo-geometry = { path = "../rheo-geometry" }
 rheo-relations = { path = "../rheo-relations" }
 rheo-track = { path = "../rheo-track" }

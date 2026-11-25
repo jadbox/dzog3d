@@ -218,7 +218,7 @@ struct Hit {
 @group(0) @binding(26) var scatter_support: texture_3d<u32>;
 @group(0) @binding(27) var optics_support: texture_3d<u32>;
 @group(0) @binding(28) var brick_index: texture_3d<u32>;
-@group(0) @binding(29) var<uniform> active_bricks: array<vec4<u32>, 256>;
+@group(0) @binding(29) var<uniform> active_bricks: array<vec4<u32>, 512>;
 
 struct PageRecord {
     key: vec4<i32>,
@@ -1381,18 +1381,36 @@ fn trace_terrain(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
     return hit;
 }
 
+/// A pattern needs two pixels per cycle. Below that its cells are not a shape
+/// but a stipple, and a stipple that moves is shimmer. One law, every
+/// frequency: fade a term by the pixel's own footprint in its cycles.
+fn detail_fade(cycles_per_pixel: f32) -> f32 {
+    return 1.0 - smoothstep(0.20, 0.40, cycles_per_pixel);
+}
+
+/// Authored brick pitch, metres.
+const BRICK_PITCH: f32 = 0.44;
+
+/// Brick width: the observed micro-form's own pitch when the fit declared a
+/// scale (cycles per metre), otherwise the authored pitch. One fallback, so a
+/// pattern-3 panel that never saw a fit keeps its authored size.
+fn brick_width(form: vec4<f32>) -> f32 {
+    let observed = 1.0 / max(form.z, 1.0e-4);
+    return clamp(select(BRICK_PITCH, observed, form.z > 0.0), 0.08, 2.0);
+}
+
 /// Local brick coordinates. The joint line wanders by a few millimetres; the
 /// same wobble feeds colour, height, and chips, so the mortar edge is one
 /// relation rather than three masks that disagree.
-fn brick_local(p: vec3<f32>, n: vec3<f32>) -> vec2<f32> {
+fn brick_local(p: vec3<f32>, n: vec3<f32>, bw: f32) -> vec2<f32> {
     var uv = vec2<f32>(p.x, p.y);
     if (abs(n.x) > 0.5) {
         uv = vec2<f32>(p.z, p.y);
     }
-    let row = floor(uv.y / 0.22);
+    let row = floor(uv.y / (bw * 0.5));
     let offset = fract(row * 0.5);
-    let bu = uv.x / 0.44 + offset;
-    let bv = uv.y / 0.22;
+    let bu = uv.x / bw + offset;
+    let bv = uv.y / (bw * 0.5);
     let seed = hash21(vec2<f32>(floor(bv), 1.7));
     let wob = 0.018 * (seed - 0.5) + 0.008 * sin(bu * 5.3 + seed * 6.2831853);
     // A fine 2 cm jitter on top: the mortar edge and the chamfer are not
@@ -1403,22 +1421,22 @@ fn brick_local(p: vec3<f32>, n: vec3<f32>) -> vec2<f32> {
 
 /// One brick cell key from the world-space course. The same key seeds tint,
 /// brightness, and roughness, so one brick keeps one identity across them.
-fn brick_cell(p: vec3<f32>, n: vec3<f32>) -> vec2<f32> {
+fn brick_cell(p: vec3<f32>, n: vec3<f32>, bw: f32) -> vec2<f32> {
     var uv = vec2<f32>(p.x, p.y);
     if (abs(n.x) > 0.5) {
         uv = vec2<f32>(p.z, p.y);
     }
-    let row = floor(uv.y / 0.22);
+    let row = floor(uv.y / (bw * 0.5));
     let offset = fract(row * 0.5);
-    return vec2<f32>(floor(uv.x / 0.44 + offset), row);
+    return vec2<f32>(floor(uv.x / bw + offset), row);
 }
 
-fn brick_color(base: vec3<f32>, accent: vec3<f32>, p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+fn brick_color(base: vec3<f32>, accent: vec3<f32>, p: vec3<f32>, n: vec3<f32>, bw: f32) -> vec3<f32> {
     var uv = vec2<f32>(p.x, p.y);
     if (abs(n.x) > 0.5) {
         uv = vec2<f32>(p.z, p.y);
     }
-    let c = brick_local(p, n);
+    let c = brick_local(p, n, bw);
     let bu = c.x;
     let bv = c.y;
     // The same smooth joint as the relief, not a hard step: the recess has a
@@ -1429,7 +1447,7 @@ fn brick_color(base: vec3<f32>, accent: vec3<f32>, p: vec3<f32>, n: vec3<f32>) -
         1.0,
     );
     let deep = joint * joint;
-    let id = brick_cell(p, n);
+    let id = brick_cell(p, n, bw);
     let shade = 0.40 + 0.55 * hash21(id);
     // A few bricks are overfired and read much darker. The same cell key seeds
     // the hue scatter, so a brick keeps one identity across brightness, hue,
@@ -1447,14 +1465,14 @@ fn brick_color(base: vec3<f32>, accent: vec3<f32>, p: vec3<f32>, n: vec3<f32>) -
     let foot = max(fwidth(uv.x), fwidth(uv.y));
     let mottle = (value_noise2(uv * 30.0) - 0.5)
         * 0.14
-        * (1.0 - smoothstep(0.35, 1.0, foot * 30.0));
+        * detail_fade(foot * 30.0);
     // Pits are sparse and brick-dependent: some faces are pocked, most are
     // nearly clean. The seed is the same cell identity.
     let pit_gain = 0.35 + 0.85 * hash21(id + vec2<f32>(21.3, 11.9));
     let speck = smoothstep(0.96, 0.995, hash21(floor(uv * 170.0)))
         * 0.10
         * pit_gain
-        * (1.0 - smoothstep(0.35, 1.0, foot * 170.0));
+        * detail_fade(foot * 170.0);
     brick = brick * (1.0 + mottle) * (1.0 - speck);
     // Dust settles on the lower courses; it is strongest at the wall base and
     // fades out above 2.2 m. The joint keeps its own deeper, darker floor.
@@ -1464,17 +1482,17 @@ fn brick_color(base: vec3<f32>, accent: vec3<f32>, p: vec3<f32>, n: vec3<f32>) -
     // Sand grain in the mortar: a fine, low-amplitude mottle in the recess.
     let grain = (value_noise2(uv * 80.0) - 0.5)
         * 0.10
-        * (1.0 - smoothstep(0.35, 1.0, foot * 80.0));
+        * detail_fade(foot * 80.0);
     mortar_tone = mortar_tone * (1.0 + grain);
     var color = mix(brick, mortar_tone, joint);
-    let chip = brick_chip(p, n);
+    let chip = brick_chip(p, n, bw);
     color = mix(color, color * 0.48, clamp(chip * 1.2, 0.0, 1.0));
     // One brick per pixel or less carries no resolvable pattern. Sample the
     // area mean instead of aliasing the hash; the pattern fades with distance
     // and grazing angle, the material does not change.
     let footprint = max(fwidth(bu), fwidth(bv));
     let mean = mix(base * 0.69, accent, 0.12);
-    return mix(color, mean, smoothstep(0.35, 1.0, footprint));
+    return mix(mean, color, detail_fade(footprint));
 }
 
 /// Local stone-tile coordinates. The grout line wanders by a few millimetres;
@@ -2987,6 +3005,56 @@ fn specular_ggx(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, roughness: f32, f0: f3
     return d * g * f / max(4.0 * ndl * ndv, 1.0e-4) * ndl;
 }
 
+/// The one appearance function: what a surface *is*, before any light.
+///
+/// Three records can describe a surface's appearance — an observed page (the
+/// footage's own pixels), a synthetic material (the fitted form), or the bare
+/// material colour. They are one function so the rule holds once:
+///
+///   albedo is reflectance; light applies once, later.
+///
+/// That rule was violated twice in one day: the page branch multiplied by the
+/// observed lightmap (sampled panels rendered at 0.49-0.60 of their unsampled
+/// brightness, costing V1 about 10 MAE), and a page composite carried no form at
+/// all. A page is an appearance like a synthetic colour, never a light.
+fn appearance_albedo(
+    tex: u32,
+    synth: u32,
+    tex_uv: vec2<f32>,
+    p: vec3<f32>,
+    normal: vec3<f32>,
+    color: vec3<f32>,
+    light: vec3<f32>,
+    atlas_enabled: bool,
+) -> vec3<f32> {
+    if (!atlas_enabled) {
+        // Diagnostic: mean colour, no raster sample.
+        return color * light;
+    }
+    let slot = material_slot(synth);
+    if (material_tile(tex) < 256u) {
+        let atlas_tile = material_tile(tex);
+        let tile = vec2<f32>(f32(atlas_tile % 16u), f32(atlas_tile / 16u));
+        let inset = (fract(tex_uv) * 126.0 + 1.0) / 128.0;
+        let atlas_uv = (tile + inset) / 16.0;
+        var page = textureSampleLevel(observed_textures, samp, atlas_uv, 0.0).rgb;
+        // The page is a multi-view average and therefore smooth; the fitted form
+        // still knows where the sharp edges are, so its *deviation* from the
+        // fitted albedo is added — appearance plus form, with no weight to tune.
+        if (synth < 4096u && slot < 256u) {
+            let pattern = synth_material_color(synth_materials[slot], tex_uv, p, normal);
+            page = max(page + (pattern - color), vec3<f32>(0.0));
+        }
+        return page;
+    }
+    if (synth < 4096u && slot < 256u) {
+        return synth_material_color(synth_materials[slot], tex_uv, p, normal);
+    }
+    // No reflectance was measured for this surface: the baked lightmap is its
+    // only appearance, and it is applied here rather than later.
+    return color * light;
+}
+
 fn shade(
     albedo: vec3<f32>,
     p: vec3<f32>,
@@ -3346,7 +3414,7 @@ fn synth_material_color(
     let accent = material.accent.rgb;
     let scale = material.accent.w;
     if (kind == 3u) {
-        return brick_color(base, accent, p, n);
+        return brick_color(base, accent, p, n, brick_width(material.form));
     }
     if (kind == 4u) {
         return checker_color(p, n);
@@ -3411,7 +3479,12 @@ fn sky_color(rd: vec3<f32>) -> vec3<f32> {
     let disk = smoothstep(0.9993, 0.9997, cosv);
     let halo = pow(cosv, 48.0) * 0.18;
     color += camera.sky_sun_color.rgb * camera.sky_sun_color.w * (disk + halo);
-    return color;
+    // The observed radiance anchor (1.0 keeps the model): the sky's own mean,
+    // measured against this model at build time. It corrects the regional
+    // exposure split that no global exposure can (measured on film: sky 0.81-0.96
+    // of source while panels are 1.09-1.14).
+    let anchor = select(1.0, camera.sky_ground.w, camera.sky_ground.w > 0.0);
+    return color * anchor;
 }
 
 /// The radiance behind a boundary that refracts or reflects: the sky is a
@@ -3718,8 +3791,8 @@ fn observed_glass(hit: Hit, dir: vec3<f32>) -> GlassResult {
 /// albedo pattern, so there is no second texture and no tessellation pass.
 /// A seeded edge chip on a brick: a shallow pit along the face border for a
 /// subset of the cells. One key, so colour and height agree.
-fn brick_chip(p: vec3<f32>, n: vec3<f32>) -> f32 {
-    let c = brick_local(p, n);
+fn brick_chip(p: vec3<f32>, n: vec3<f32>, bw: f32) -> f32 {
+    let c = brick_local(p, n, bw);
     let bu = c.x;
     let bv = c.y;
     let cell = vec2<f32>(floor(bu), floor(bv));
@@ -3734,7 +3807,7 @@ fn brick_chip(p: vec3<f32>, n: vec3<f32>) -> f32 {
     return edge * 0.45;
 }
 
-fn room_relief(p: vec3<f32>, n: vec3<f32>) -> f32 {
+fn room_relief(p: vec3<f32>, n: vec3<f32>, bw: f32) -> f32 {
     if (n.y > 0.5) {
         let local = tile_local(p);
         let grout = min(min(local.x, 1.0 - local.x), min(local.y, 1.0 - local.y));
@@ -3746,7 +3819,7 @@ fn room_relief(p: vec3<f32>, n: vec3<f32>) -> f32 {
         let bz = min(fract(p.z / 2.0 + fine), 1.0 - fract(p.z / 2.0 + fine));
         return smoothstep(0.0, 0.025, min(bx, bz));
     }
-    let c = brick_local(p, n);
+    let c = brick_local(p, n, bw);
     let bu = c.x;
     let bv = c.y;
     let mortar = clamp(
@@ -3763,7 +3836,7 @@ fn room_relief(p: vec3<f32>, n: vec3<f32>) -> f32 {
         * sin(local.x * 6.2831853 + phase)
         * sin(local.y * 6.2831853 + phase * 1.7);
     let face = (1.0 - mortar) * (1.0 + bow);
-    return clamp(face - brick_chip(p, n), 0.0, 1.0);
+    return clamp(face - brick_chip(p, n, bw), 0.0, 1.0);
 }
 
 /// Sheet-metal corrugation: ribs run with the surface's vertical tangent, and
@@ -3829,7 +3902,7 @@ fn material_form_height(form: vec4<f32>, uv: vec2<f32>, p: vec3<f32>, n: vec3<f3
     }
     if (kind == 3u || kind == 4u) {
         // Brick chamfer/mortar and tile grout are the same world-space form.
-        return room_relief(p, n);
+        return room_relief(p, n, brick_width(form));
     }
     return 0.0;
 }
@@ -3887,10 +3960,10 @@ fn boundary_roughness(hit: Hit) -> f32 {
         if (u32(material.base.w) == 3u) {
             // The same brick key seeds the lobe: one brick is a little
             // glossier or duller, so the wall's specular breaks up.
-            rough *= 0.65 + 0.55 * hash21(brick_cell(hit.p, hit.n) + vec2<f32>(31.0, 17.0));
+            rough *= 0.65 + 0.55 * hash21(brick_cell(hit.p, hit.n, brick_width(material.form)) + vec2<f32>(31.0, 17.0));
             // The joint and the chipped border are abraded and dusty: a matte
             // edge kills the ceramic sheen where the normal turns.
-            let c = brick_local(hit.p, hit.n);
+            let c = brick_local(hit.p, hit.n, brick_width(material.form));
             let d = min(
                 min(fract(c.x), 1.0 - fract(c.x)),
                 min(fract(c.y), 1.0 - fract(c.y)),
@@ -3978,7 +4051,7 @@ fn surface_split_mode(hit: Hit, rd: vec3<f32>, cheap: bool) -> Shade {
         if (abs(normal.y) > 0.5) {
             albedo = checker_color(hit.p, normal);
         } else {
-            albedo = brick_color(hit.color, hit.color * 0.5, hit.p, normal);
+            albedo = brick_color(hit.color, hit.color * 0.5, hit.p, normal, BRICK_PITCH);
         }
     } else if (hit.kind == 8u) {
         var albedo = terrain_color(hit.p, normal);
@@ -4029,35 +4102,22 @@ fn surface_split_mode(hit: Hit, rd: vec3<f32>, cheap: bool) -> Shade {
     } else if (hit.kind == 9u) {
         light = observed_lightmap(hit);
         let synth_slot = material_slot(hit.synth);
-        if (camera.sky_zenith.w < 0.5) {
-            // Diagnostic: mean colour, no texture/lightmap atlas sample.
-            albedo = hit.color * light;
-        } else if (hit.synth < 4096u && synth_slot < 256u) {
-            // Procedural synthetic materials carry their own albedo; no
-            // baked-lightmap fallback applies. An evicted record uses the
-            // mean colour below.
-            albedo = synth_material_color(
-                synth_materials[synth_slot],
-                hit.tex_uv,
-                hit.p,
-                normal,
-            );
-        } else {
-            // No resident tile (material has no texture, or its page left the
-            // active texture budget) falls back to mean colour.
-            if (material_tile(hit.tex) < 256u) {
-                let atlas_tile = material_tile(hit.tex);
-                let tile = vec2<f32>(
-                    f32(atlas_tile % 16u),
-                    f32(atlas_tile / 16u),
-                );
-                let inset = (fract(hit.tex_uv) * 126.0 + 1.0) / 128.0;
-                let atlas_uv = (tile + inset) / 16.0;
-                albedo = textureSampleLevel(observed_textures, samp, atlas_uv, 0.0).rgb * light;
-            } else {
-                albedo = hit.color * light;
-            }
-        }
+        // Appearance is a field sample or a fitted form, never both: a
+        // resident observed sample outranks the form, because the footage
+        // gave those pixels and a form may not replace them.
+        // One appearance function: the three records (observed page, synthetic
+        // form, bare colour) are selected in one place, under the rule that
+        // albedo is reflectance and light applies once, later.
+        albedo = appearance_albedo(
+            hit.tex,
+            hit.synth,
+            hit.tex_uv,
+            hit.p,
+            normal,
+            hit.color,
+            light,
+            camera.sky_zenith.w >= 0.5,
+        );
         if (hit.water > 0.5) {
             albedo = mix(albedo, vec3<f32>(0.03, 0.10, 0.14), 0.55);
         }
@@ -4096,6 +4156,7 @@ fn surface_split_mode(hit: Hit, rd: vec3<f32>, cheap: bool) -> Shade {
         let world_form = form_kind == 5u || form_kind == 6u || form_kind == 7u || form_kind == 9u;
         var h0 = 0.0;
         var gradient = vec3<f32>(0.0);
+        var cavity_detail = 1.0;
         if (uv_form) {
             h0 = material_form_height(relief_form, hit.tex_uv, hit.p, base_n);
             gradient = material_form_gradient(relief_form, hit.tex_uv, hit.p, base_n);
@@ -4104,20 +4165,27 @@ fn surface_split_mode(hit: Hit, rd: vec3<f32>, cheap: bool) -> Shade {
             gradient = material_world_gradient(relief_form, hit.p, base_n);
         } else {
             let e = 0.01;
-            h0 = room_relief(hit.p, base_n);
-            let hx = room_relief(hit.p + vec3<f32>(e, 0.0, 0.0), base_n)
-                - room_relief(hit.p - vec3<f32>(e, 0.0, 0.0), base_n);
-            let hy = room_relief(hit.p + vec3<f32>(0.0, e, 0.0), base_n)
-                - room_relief(hit.p - vec3<f32>(0.0, e, 0.0), base_n);
-            let hz = room_relief(hit.p + vec3<f32>(0.0, 0.0, e), base_n)
-                - room_relief(hit.p - vec3<f32>(0.0, 0.0, e), base_n);
+            let bw = brick_width(relief_form);
+            h0 = room_relief(hit.p, base_n, bw);
+            let hx = room_relief(hit.p + vec3<f32>(e, 0.0, 0.0), base_n, bw)
+                - room_relief(hit.p - vec3<f32>(e, 0.0, 0.0), base_n, bw);
+            let hy = room_relief(hit.p + vec3<f32>(0.0, e, 0.0), base_n, bw)
+                - room_relief(hit.p - vec3<f32>(0.0, e, 0.0), base_n, bw);
+            let hz = room_relief(hit.p + vec3<f32>(0.0, 0.0, e), base_n, bw)
+                - room_relief(hit.p - vec3<f32>(0.0, 0.0, e), base_n, bw);
             gradient = vec3<f32>(hx, hy, hz) / (2.0 * e);
             gradient = gradient - base_n * dot(gradient, base_n);
+            // Mortar and chip are half a brick wide at most; when that falls
+            // below the pixel, the relief is an area mean, not a ledge.
+            let foot_m = max(fwidth(hit.p.x), max(fwidth(hit.p.y), fwidth(hit.p.z)));
+            let detail = detail_fade(foot_m / max(bw * 0.5, 1.0e-3));
+            gradient = gradient * detail;
+            cavity_detail = detail;
         }
         let depth = select(1.0, relief_form.y, uv_form || world_form) * relief_fade;
         let tilt = gradient * inverseSqrt(dot(gradient, gradient) + 1.0);
         normal = normalize(base_n - tilt * RELIEF_GAIN * relief_gain * depth);
-        let cavity = 1.0 - smoothstep(0.0, 0.55, h0);
+        let cavity = (1.0 - smoothstep(0.0, 0.55, h0)) * cavity_detail;
         albedo = albedo * (1.0 - CAVITY_GAIN * relief_gain * cavity * depth);
     }
     // The form's anisotropy is the strand tangent's weight. The tangent is

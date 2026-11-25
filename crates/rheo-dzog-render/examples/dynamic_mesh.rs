@@ -223,6 +223,8 @@ fn main() -> Result<(), String> {
         back_albedo: [0.0; 3],
         form: [0.0; 4],
         dispersion: 0.0,
+        evidence_gain: 1.0,
+        evidence_ref: 0.0,
     });
     frame.field.set_materials(materials);
     // Patch the synth index into the dynamic triangles.

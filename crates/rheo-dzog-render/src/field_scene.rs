@@ -1529,6 +1529,8 @@ mod tests {
             back_albedo: [0.5; 3],
             form: [0.0; 4],
             dispersion: 0.0,
+            evidence_gain: 1.0,
+            evidence_ref: 0.0,
         };
         // One table: the cloth's two materials (intact + debris).
         frame.materials.push(debris_material);
@@ -1972,6 +1974,8 @@ mod tests {
                 back_albedo: [0.0; 3],
                 form: [0.0; 4],
                 dispersion: 0.0,
+                evidence_gain: 1.0,
+                evidence_ref: 0.0,
             })
             .collect();
         frame.set_materials(materials);

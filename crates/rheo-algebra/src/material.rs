@@ -154,6 +154,13 @@ pub struct MaterialSection {
     /// Constitutive/damage state. Bulk, shell, contact, and caustics read the
     /// same record; a dent, tear, or fracture is this state's consequence.
     pub damage: MaterialDamage,
+    /// `1` when the surface's shading was observed, `0` when it was never seen.
+    ///
+    /// A material with no observed shading has no evidence for a strong light
+    /// pool on it: the field may illuminate it, but not at a contrast the
+    /// observation never licensed. The renderer reads this once per material to
+    /// bound that contrast against the scene's observed class.
+    pub evidence: f32,
 }
 
 impl Default for MaterialSection {
@@ -184,6 +191,8 @@ impl Default for MaterialSection {
             restitution: 1.0,
             friction: 2.0,
             damage: MaterialDamage::default(),
+            // Unlabelled is unobserved: a fit has to say so.
+            evidence: 0.0,
         }
     }
 }

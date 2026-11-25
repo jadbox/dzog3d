@@ -5,8 +5,11 @@
 //! No OWDP, no frame dump, no game record.
 
 pub mod colmap;
+pub mod panel;
 pub mod dense;
+pub mod lamp;
 pub mod sfm;
+pub mod sun;
 pub mod tsdf;
 
 use std::collections::BTreeMap;

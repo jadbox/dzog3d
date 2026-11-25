@@ -115,7 +115,7 @@ fn gi_cascade(@builtin(global_invocation_id) id: vec3<u32>) {
 }
 
 @group(0) @binding(6) var sparse_index: texture_3d<u32>;
-@group(0) @binding(7) var<uniform> sparse_active: array<vec4<u32>, 256>;
+@group(0) @binding(7) var<uniform> sparse_active: array<vec4<u32>, 512>;
 
 fn sparse_atlas_coord(slot: u32, local: vec3<u32>) -> vec3<u32> {
     let s = slot - 1u;

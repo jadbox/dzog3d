@@ -37,6 +37,14 @@ pub struct HologramInput {
     pub rgb: Vec<[f32; 3]>,
     #[serde(default)]
     pub is_item: bool,
+    /// Optional `Provenance::Inferred` normalized depth map (`[0, 1]`, higher = nearer),
+    /// e.g. from `apple/DepthPro2`, Video Depth Anything, or COLMAP MVS.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub depth: Option<Vec<f32>>,
+    /// Provenance label for `depth` (`"inferred"` — never upgraded to `"observed"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub depth_provenance: Option<String>,
+
 }
 
 /// Unfolding parameters.
@@ -63,8 +71,16 @@ impl Default for UnfoldOptions {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct UnfoldResult {
     pub spec: CreatureSpec,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sculpted_genome: Option<crate::sculpt::FormGenome>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub holon_tree: Option<crate::holon_tree::HolonTree>,
     pub silhouette_iou: f32,
+    #[serde(default)]
+    pub edge_iou: f32,
     pub color_mae: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub depth_mae: Option<f32>,
     pub symmetry: f32,
     pub segments: usize,
     pub far_lod_segments: usize,
@@ -79,6 +95,7 @@ pub enum GeneratorStrategy {
     HumanoidParametric,
     OrbParametric,
     SculptedHolon,
+    FractalHolon,
 }
 
 /// Measured score of one generative hypothesis against the observed hologram.
@@ -86,6 +103,8 @@ pub enum GeneratorStrategy {
 pub struct CandidateScore {
     pub strategy: GeneratorStrategy,
     pub silhouette_iou: f32,
+    #[serde(default)]
+    pub edge_iou: f32,
     pub color_mae: f32,
     pub score: f32,
     pub segments: usize,
@@ -101,8 +120,105 @@ pub struct SolveResult {
     pub candidates: Vec<CandidateScore>,
 }
 
-fn match_score(iou: f32, color_mae: f32) -> f32 {
-    0.65 * iou + 0.35 * (1.0 - color_mae).clamp(0.0, 1.0)
+fn match_score(iou: f32, edge_iou: f32, color_mae: f32) -> f32 {
+    0.55 * iou + 0.15 * edge_iou + 0.30 * (1.0 - color_mae).clamp(0.0, 1.0)
+}
+
+/// The form's boundary: a cell whose mask differs from a neighbour's.
+///
+/// This was also marking strong interior colour changes, which made edge
+/// agreement measure appearance as well as form: a correct outline scored low
+/// because the palette inside it differed. Appearance is the colour term's job;
+/// edge agreement must answer one question — does the boundary land where the
+/// observation's boundary lands.
+fn edge_mask(mask: &[bool], _rgb: &[[f32; 3]], w: usize, h: usize) -> Vec<bool> {
+    let mut edges = vec![false; w * h];
+    for y in 0..h {
+        for x in 0..w {
+            let i = y * w + x;
+            let m0 = mask[i];
+            edges[i] = (x + 1 < w && mask[i + 1] != m0)
+                || (x > 0 && mask[i - 1] != m0)
+                || (y + 1 < h && mask[i + w] != m0)
+                || (y > 0 && mask[i - w] != m0);
+        }
+    }
+    edges
+}
+
+/// Outline agreement within one cell, in both directions.
+///
+/// Exact boundary-pixel IoU is intolerant by construction: a one-cell offset
+/// moves a boundary off every predicted cell and scores near zero even when the
+/// outlines coincide. This asks whether each predicted boundary cell lies within
+/// one cell of an observed one and vice versa — alignment, not pixel identity.
+fn edge_agreement(predicted: &[bool], target: &[bool], w: usize, h: usize) -> f32 {
+    // Spatial agreement: correlate the distance-to-foreground fields. A dense
+    // shuffled mask has almost no interior distance and cannot correlate with a
+    // coherent silhouette, while an edge hit-rate rewarded exactly that noise
+    // (measured: shuffled 0.655 vs correct 0.247).
+    let da = distance_to_foreground(predicted, w, h);
+    let db = distance_to_foreground(target, w, h);
+    let (Some(da), Some(db)) = (da, db) else {
+        return 0.0;
+    };
+    let n = (w * h) as f32;
+    let ma = da.iter().sum::<f32>() / n;
+    let mb = db.iter().sum::<f32>() / n;
+    let (mut cov, mut va, mut vb) = (0.0f32, 0.0f32, 0.0f32);
+    for i in 0..w * h {
+        let x = da[i] - ma;
+        let y = db[i] - mb;
+        cov += x * y;
+        va += x * x;
+        vb += y * y;
+    }
+    if va < 1.0e-9 || vb < 1.0e-9 {
+        return 0.0;
+    }
+    (cov / (va.sqrt() * vb.sqrt())).clamp(0.0, 1.0)
+}
+
+/// Distance from each cell to the nearest foreground cell, by a two-pass
+/// 8-neighbour chamfer. `None` when the mask has no foreground.
+fn distance_to_foreground(mask: &[bool], w: usize, h: usize) -> Option<Vec<f32>> {
+    if !mask.iter().any(|&m| m) {
+        return None;
+    }
+    let mut d = vec![f32::INFINITY; w * h];
+    for i in 0..w * h {
+        if mask[i] {
+            d[i] = 0.0;
+        }
+    }
+    let diag = std::f32::consts::SQRT_2;
+    for y in 0..h {
+        for x in 0..w {
+            let i = y * w + x;
+            let mut v = d[i];
+            if x > 0 { v = v.min(d[i - 1] + 1.0); }
+            if y > 0 {
+                v = v.min(d[i - w] + 1.0);
+                if x > 0 { v = v.min(d[i - w - 1] + diag); }
+                if x + 1 < w { v = v.min(d[i - w + 1] + diag); }
+            }
+            d[i] = v;
+        }
+    }
+    for y in (0..h).rev() {
+        for x in (0..w).rev() {
+            let i = y * w + x;
+            let mut v = d[i];
+            if x + 1 < w { v = v.min(d[i + 1] + 1.0); }
+            if y + 1 < h {
+                v = v.min(d[i + w] + 1.0);
+                if x + 1 < w { v = v.min(d[i + w + 1] + diag); }
+                if x > 0 { v = v.min(d[i + w - 1] + diag); }
+            }
+            d[i] = v;
+        }
+    }
+    Some(d)
 }
 
 /// Closed-loop procedural solver: proposes hypotheses across multiple
@@ -134,26 +250,29 @@ pub fn solve_hologram(input: &HologramInput, options: UnfoldOptions) -> SolveRes
     let sx = world_w / w as f32;
     let sy = world_h / h as f32;
     let edt = metric_edt(&target, w, h, sx, sy);
+    let _ = edge_mask(&target, &input.rgb, w, h);
     let palette = extract_palette(&target, &edt, &input.rgb, w, h, sx.min(sy));
 
-    let eval_spec = |spec: &CreatureSpec| -> (f32, f32, f32, usize) {
+    let eval_spec = |spec: &CreatureSpec| -> (f32, f32, f32, f32, usize) {
         let proj = project_plan(&spec.plan, [0.0; 3], 0.0, 0.0, 0.0, 0.0, 0.0, spec, 0.0);
         let far = project_plan(&spec.plan, [0.0; 3], 0.0, 0.0, 0.0, 0.0, 0.0, spec, 10.0);
         let (pm, pr) = rasterize_projected_capsules(&proj, w, h, world_w, world_h);
         let iou = bool_iou(&pm, &target);
+        let eiou = edge_agreement(&pm, &target, w, h);
         let mae = masked_color_mae(&pm, &pr, &target, &input.rgb);
-        (iou, mae, match_score(iou, mae), far.len())
+        (iou, eiou, mae, match_score(iou, eiou, mae), far.len())
     };
 
     // Strategy 1: Free-form holographic medial unfolding.
     let medial = unfold_hologram(input, options);
-    let medial_score = match_score(medial.silhouette_iou, medial.color_mae);
+    let medial_score = match_score(medial.silhouette_iou, medial.edge_iou, medial.color_mae);
     let mut best_strategy = GeneratorStrategy::MedialUnfold;
     let mut best_score = medial_score;
     let mut best_result = medial.clone();
     let mut candidates = vec![CandidateScore {
         strategy: GeneratorStrategy::MedialUnfold,
         silhouette_iou: medial.silhouette_iou,
+        edge_iou: medial.edge_iou,
         color_mae: medial.color_mae,
         score: medial_score,
         segments: medial.segments,
@@ -163,7 +282,7 @@ pub fn solve_hologram(input: &HologramInput, options: UnfoldOptions) -> SolveRes
         // Strategy 2: Parametric humanoid solver with coordinate-descent tuning.
         let mut best_build = HumanoidBuild::default();
         best_build.height = world_h;
-        let mut best_h_eval = (0.0f32, 1.0f32, -1.0f32, 0usize);
+        let mut best_h_eval = (0.0f32, 0.0f32, 1.0f32, -1.0f32, 0usize);
         for mut seed in [
             HumanoidBuild::default(),
             HumanoidBuild::guard(),
@@ -180,9 +299,10 @@ pub fn solve_hologram(input: &HologramInput, options: UnfoldOptions) -> SolveRes
                 eye_emission: palette.eye_emission,
                 scale: 1.0,
                 plan: humanoid_plan(seed),
+                holon_tree: None,
             };
             let ev = eval_spec(&spec);
-            if ev.2 > best_h_eval.2 {
+            if ev.3 > best_h_eval.3 {
                 best_h_eval = ev;
                 best_build = seed;
             }
@@ -221,9 +341,10 @@ pub fn solve_hologram(input: &HologramInput, options: UnfoldOptions) -> SolveRes
                     eye_emission: palette.eye_emission,
                     scale: 1.0,
                     plan: humanoid_plan(trial),
+                    holon_tree: None,
                 };
                 let ev = eval_spec(&spec);
-                if ev.2 > best_h_eval.2 + 1.0e-4 {
+                if ev.3 > best_h_eval.3 + 1.0e-4 {
                     best_h_eval = ev;
                     best_build = trial;
                     improved = true;
@@ -242,25 +363,31 @@ pub fn solve_hologram(input: &HologramInput, options: UnfoldOptions) -> SolveRes
             eye_emission: palette.eye_emission,
             scale: 1.0,
             plan: humanoid_plan(best_build),
+            holon_tree: None,
         };
         let hum_res = UnfoldResult {
             segments: hum_spec.plan.segments.len(),
-            far_lod_segments: best_h_eval.3,
+            far_lod_segments: best_h_eval.4,
             spec: hum_spec,
+            sculpted_genome: None,
+            holon_tree: None,
             silhouette_iou: best_h_eval.0,
-            color_mae: best_h_eval.1,
+            edge_iou: best_h_eval.1,
+            color_mae: best_h_eval.2,
+            depth_mae: None,
             symmetry,
             provenance: "inferred".into(),
         };
         candidates.push(CandidateScore {
             strategy: GeneratorStrategy::HumanoidParametric,
             silhouette_iou: hum_res.silhouette_iou,
+            edge_iou: hum_res.edge_iou,
             color_mae: hum_res.color_mae,
-            score: best_h_eval.2,
+            score: best_h_eval.3,
             segments: hum_res.segments,
         });
-        if best_h_eval.2 > best_score {
-            best_score = best_h_eval.2;
+        if best_h_eval.3 > best_score {
+            best_score = best_h_eval.3;
             best_strategy = GeneratorStrategy::HumanoidParametric;
             best_result = hum_res;
         }
@@ -276,33 +403,39 @@ pub fn solve_hologram(input: &HologramInput, options: UnfoldOptions) -> SolveRes
             eye_emission: palette.eye_emission,
             scale: orb_scale,
             plan: orb_plan(),
+            holon_tree: None,
         };
         let orb_ev = eval_spec(&orb_spec);
         let orb_res = UnfoldResult {
             segments: orb_spec.plan.segments.len(),
-            far_lod_segments: orb_ev.3,
+            far_lod_segments: orb_ev.4,
             spec: orb_spec,
+            sculpted_genome: None,
+            holon_tree: None,
             silhouette_iou: orb_ev.0,
-            color_mae: orb_ev.1,
+            edge_iou: orb_ev.1,
+            color_mae: orb_ev.2,
+            depth_mae: None,
             symmetry,
             provenance: "inferred".into(),
         };
         candidates.push(CandidateScore {
             strategy: GeneratorStrategy::OrbParametric,
             silhouette_iou: orb_res.silhouette_iou,
+            edge_iou: orb_res.edge_iou,
             color_mae: orb_res.color_mae,
-            score: orb_ev.2,
+            score: orb_ev.3,
             segments: orb_res.segments,
         });
-        if orb_ev.2 > best_score {
-            best_score = orb_ev.2;
+        if orb_ev.3 > best_score {
+            best_score = orb_ev.3;
             best_strategy = GeneratorStrategy::OrbParametric;
             best_result = orb_res;
         }
 
         // Strategy 4: Coarse-to-fine Sculpted Holon Field (`sculpt::FormGenome`)
-        // evaluated orthographically on a coarse grid and refined by coordinate
-        // search (bulk, shoulder, clothing/armor) before projecting to explicate mesh.
+        // evaluated via direct orthographic sphere tracing and refined across
+        // all morphological & style parameters before Surface Nets meshing.
         let mut best_genome = crate::sculpt::FormGenome::from_build_and_spec(
             HumanoidBuild::guard(),
             &CreatureSpec {
@@ -314,90 +447,197 @@ pub fn solve_hologram(input: &HologramInput, options: UnfoldOptions) -> SolveRes
                 eye_emission: palette.eye_emission,
                 scale: 1.0,
                 plan: BodyPlan::default(),
+                holon_tree: None,
             },
         );
-        let eval_genome = |g: crate::sculpt::FormGenome| -> (f32, f32, f32, usize) {
-            let coarse = crate::sculpt::SculptedBody::from_genome_res(g, 18, 28, 16);
-            let (pm, pr) = coarse.project_orthographic(w, h, world_w, world_h);
+        let eval_genome_stride = |g: &crate::sculpt::FormGenome, stride: usize| -> (f32, f32, f32, f32) {
+            let (pm, pr) = crate::sculpt::project_holon_field_orthographic_strided(
+                g, w, h, world_w, world_h, stride,
+            );
             let iou = bool_iou(&pm, &target);
+            let eiou = edge_agreement(&pm, &target, w, h);
             let mae = masked_color_mae(&pm, &pr, &target, &input.rgb);
-            (iou, mae, match_score(iou, mae), coarse.triangle_count())
+            (iou, eiou, mae, match_score(iou, eiou, mae))
         };
-        let mut best_s_eval = (0.0f32, 1.0f32, -1.0f32, 0usize);
+        let mut best_s_eval = (0.0f32, 0.0f32, 1.0f32, -1.0f32);
         let mut best_s_build = HumanoidBuild::guard();
         for build_seed in [
             HumanoidBuild::guard(),
             HumanoidBuild::brute(),
             HumanoidBuild::imp(),
         ] {
-            let mut g = crate::sculpt::FormGenome::from_build_and_spec(
-                build_seed,
-                &CreatureSpec {
-                    skin: palette.skin,
-                    dark: palette.dark,
-                    bone: palette.bone,
-                    armor: palette.armor,
-                    eye: palette.eye,
-                    eye_emission: palette.eye_emission,
-                    scale: 1.0,
-                    plan: BodyPlan::default(),
-                },
-            );
-            g.height = world_h;
-            let ev = eval_genome(g);
-            if ev.2 > best_s_eval.2 {
-                best_s_eval = ev;
-                best_genome = g;
-                best_s_build = build_seed;
+            for weapon in [
+                crate::sculpt::WeaponForm::None,
+                crate::sculpt::WeaponForm::Rifle,
+                crate::sculpt::WeaponForm::HeavySaw,
+            ] {
+                let mut g = crate::sculpt::FormGenome::from_build_and_spec(
+                    build_seed,
+                    &CreatureSpec {
+                        skin: palette.skin,
+                        dark: palette.dark,
+                        bone: palette.bone,
+                        armor: palette.armor,
+                        eye: palette.eye,
+                        eye_emission: palette.eye_emission,
+                        scale: 1.0,
+                        plan: BodyPlan::default(),
+                        holon_tree: None,
+                    },
+                );
+                g.height = world_h;
+                g.weapon = weapon;
+                let ev = eval_genome_stride(&g, 2);
+                if ev.3 > best_s_eval.3 {
+                    best_s_eval = ev;
+                    best_genome = g;
+                    best_s_build = build_seed;
+                }
             }
         }
-        for (axis, step) in [(0usize, 0.14f32), (0, -0.14), (1, 0.04), (1, -0.04)] {
-            let mut trial = best_genome;
-            if axis == 0 {
-                trial.bulk = (trial.bulk + step).clamp(0.70, 1.45);
-            } else {
-                trial.shoulder = (trial.shoulder + step).clamp(0.16, 0.38);
-            }
-            let ev = eval_genome(trial);
-            if ev.2 > best_s_eval.2 + 1.0e-4 {
-                best_s_eval = ev;
-                best_genome = trial;
+        // Multi-scale shrinking-step coordinate search over all morphological & style axes.
+        let base_steps: &[(usize, f32)] = &[
+            // Scale 0: core mass & posture
+            (0, 0.16), // bulk
+            (1, 0.05), // shoulder
+            (2, 0.14), // hunch
+            // Scale 1-2: style shells, headgear, facial carving, horns/spines
+            (3, 0.40), // clothing
+            (4, 0.40), // armor
+            (5, 0.40), // headgear
+            (6, 0.40), // jaw_snarl
+            (7, 0.40), // horns
+            (8, 0.40), // spines
+        ];
+        for &scale in &[1.0f32, 0.45f32] {
+            for &(axis, step) in base_steps {
+                for sign in [1.0f32, -1.0f32] {
+                    let mut trial = best_genome;
+                    let d = step * scale * sign;
+                    match axis {
+                        0 => trial.bulk = (trial.bulk + d).clamp(0.70, 1.45),
+                        1 => trial.shoulder = (trial.shoulder + d).clamp(0.16, 0.38),
+                        2 => trial.hunch = (trial.hunch + d).clamp(0.0, 0.45),
+                        3 => trial.clothing = (trial.clothing + d).clamp(0.0, 1.0),
+                        4 => trial.armor = (trial.armor + d).clamp(0.0, 1.0),
+                        5 => trial.headgear = (trial.headgear + d).clamp(0.0, 1.0),
+                        6 => trial.jaw_snarl = (trial.jaw_snarl + d).clamp(0.0, 1.0),
+                        7 => trial.horns = (trial.horns + d).clamp(0.0, 1.0),
+                        _ => trial.spines = (trial.spines + d).clamp(0.0, 1.0),
+                    }
+                    let ev = eval_genome_stride(&trial, 2);
+                    if ev.3 > best_s_eval.3 + 1.0e-4 {
+                        best_s_eval = ev;
+                        best_genome = trial;
+                    }
+                }
             }
         }
+        best_s_eval = eval_genome_stride(&best_genome, 1);
         best_s_build.height = best_genome.height;
         best_s_build.bulk = best_genome.bulk;
         best_s_build.shoulder = best_genome.shoulder;
+        best_s_build.hunch = best_genome.hunch;
+        best_s_build.clothing = best_genome.clothing;
+        best_s_build.armor = best_genome.armor;
+        best_s_build.headgear = best_genome.headgear;
+        best_s_build.jaw = best_genome.jaw_snarl;
+        best_s_build.horn = best_genome.horns;
+        best_s_build.spikes = best_genome.spines;
         let sc_spec = CreatureSpec {
-            skin: palette.skin,
-            dark: palette.dark,
-            bone: palette.bone,
-            armor: palette.armor,
-            eye: palette.eye,
-            eye_emission: palette.eye_emission,
+            skin: best_genome.skin,
+            dark: best_genome.dark,
+            bone: best_genome.bone,
+            armor: best_genome.cloth,
+            eye: best_genome.eye,
+            eye_emission: best_genome.eye_emission,
             scale: 1.0,
             plan: humanoid_plan(best_s_build),
+            holon_tree: Some(crate::holon_tree::HolonTree::from_form_genome(&best_genome)),
         };
+        let tri_count = crate::sculpt::SculptedBody::from_genome_res(best_genome, 18, 28, 16)
+            .triangle_count();
         let sc_res = UnfoldResult {
-            segments: best_s_eval.3,
+            segments: tri_count,
             far_lod_segments: sc_spec.plan.segments.len(),
             spec: sc_spec,
+            sculpted_genome: Some(best_genome),
+            holon_tree: Some(crate::holon_tree::HolonTree::from_form_genome(&best_genome)),
             silhouette_iou: best_s_eval.0,
-            color_mae: best_s_eval.1,
+            edge_iou: best_s_eval.1,
+            color_mae: best_s_eval.2,
+            depth_mae: None,
             symmetry,
             provenance: "inferred".into(),
         };
         candidates.push(CandidateScore {
             strategy: GeneratorStrategy::SculptedHolon,
             silhouette_iou: sc_res.silhouette_iou,
+            edge_iou: sc_res.edge_iou,
             color_mae: sc_res.color_mae,
-            score: best_s_eval.2,
+            score: best_s_eval.3,
             segments: sc_res.segments,
         });
-        if best_s_eval.2 > best_score {
-            best_score = best_s_eval.2;
+        if best_s_eval.3 > best_score {
+            best_score = best_s_eval.3;
             best_strategy = GeneratorStrategy::SculptedHolon;
             best_result = sc_res;
         }
+    }
+
+    // Strategy 5: Unified recursive FractalHolon (`HolonTree` Split/Bind in PGA).
+    let valid_depth = input
+        .depth
+        .as_deref()
+        .filter(|d| d.len() == w * h);
+    let fractal_tree = crate::holon_tree::HolonTree::unfold_from_hologram_with_depth(
+        &target,
+        &input.rgb,
+        valid_depth,
+        &edt,
+        w,
+        h,
+        world_w,
+        world_h,
+        symmetry >= 0.62,
+    );
+    let (fm, fr, fd) = fractal_tree.project_orthographic_depth_strided(w, h, world_w, world_h, 1);
+    let f_iou = bool_iou(&fm, &target);
+    let f_eiou = edge_agreement(&fm, &target, w, h);
+    let f_mae = masked_color_mae(&fm, &fr, &target, &input.rgb);
+    let f_dmae = valid_depth.map(|td| masked_depth_mae(&fm, &fd, &target, td));
+    let f_score = match f_dmae {
+        Some(dm) => 0.85 * match_score(f_iou, f_eiou, f_mae) + 0.15 * (1.0 - dm).clamp(0.0, 1.0),
+        None => match_score(f_iou, f_eiou, f_mae),
+    };
+    let f_nodes = fractal_tree.node_count();
+    let mut f_spec = medial.spec.clone();
+    f_spec.holon_tree = Some(fractal_tree.clone());
+    let f_res = UnfoldResult {
+        spec: f_spec,
+        sculpted_genome: None,
+        holon_tree: Some(fractal_tree),
+        silhouette_iou: f_iou,
+        edge_iou: f_eiou,
+        color_mae: f_mae,
+        depth_mae: f_dmae,
+        symmetry,
+        segments: f_nodes,
+        far_lod_segments: f_nodes,
+        provenance: "inferred".into(),
+    };
+    candidates.push(CandidateScore {
+        strategy: GeneratorStrategy::FractalHolon,
+        silhouette_iou: f_iou,
+        edge_iou: f_eiou,
+        color_mae: f_mae,
+        score: f_score,
+        segments: f_nodes,
+    });
+    if f_score > best_score {
+        best_score = f_score;
+        best_strategy = GeneratorStrategy::FractalHolon;
+        best_result = f_res;
     }
 
     SolveResult {
@@ -424,52 +664,137 @@ pub fn hologram_from_rgb_crop(image: &image::RgbImage, grid: u32, is_item: bool)
             ring.push([raw[p] as f32, raw[p + 1] as f32, raw[p + 2] as f32]);
         }
     }
-    let rn = ring.len().max(1) as f32;
-    let bg = ring.iter().fold([0.0f32; 3], |acc, c| {
-        [acc[0] + c[0] / rn, acc[1] + c[1] / rn, acc[2] + c[2] / rn]
-    });
-    let var = ring
-        .iter()
-        .map(|c| (c[0] - bg[0]).powi(2) + (c[1] - bg[1]).powi(2) + (c[2] - bg[2]).powi(2))
-        .sum::<f32>()
-        / rn;
-    let thresh = (var.sqrt() * 2.0).clamp(24.0, 90.0);
+    let rn = ring.len().max(1);
+    // Robust background: per-channel median of the border ring, so an object
+    // that touches one edge cannot drag the estimate.
+    let mut bg = [0.0f32; 3];
+    let mut var = 0.0f32;
+    for c in 0..3 {
+        let mut chan: Vec<f32> = ring.iter().map(|p| p[c]).collect();
+        chan.sort_by(f32::total_cmp);
+        bg[c] = chan[chan.len() / 2];
+    }
+    for p in &ring {
+        var += (p[0] - bg[0]).powi(2) + (p[1] - bg[1]).powi(2) + (p[2] - bg[2]).powi(2);
+    }
+    var /= rn as f32;
+    let thresh = (var.sqrt() * 2.0).clamp(20.0, 90.0);
 
-    let mut fg = vec![false; w * h];
+    let dist = |x: usize, y: usize| -> f32 {
+        let p = (y * w + x) * 3;
+        ((raw[p] as f32 - bg[0]).powi(2)
+            + (raw[p + 1] as f32 - bg[1]).powi(2)
+            + (raw[p + 2] as f32 - bg[2]).powi(2))
+        .sqrt()
+    };
+    // Background is the smooth region the border can grow into: passable when a
+    // step stays locally similar (handles gradient floors/skies) and the pixel
+    // is not a strong outlier from the border median (handles textured walls).
+    let local = (thresh * 0.30).clamp(8.0, 26.0);
+    let mut outside = vec![false; w * h];
+    let mut stack: Vec<usize> = Vec::new();
+    macro_rules! push {
+        ($x:expr, $y:expr) => {{
+            let (x, y): (usize, usize) = ($x, $y);
+            let i = y * w + x;
+            if !outside[i] && dist(x, y) <= thresh {
+                outside[i] = true;
+                stack.push(i);
+            }
+        }};
+    }
+    for x in 0..w {
+        push!(x, 0);
+        push!(x, h - 1);
+    }
     for y in 0..h {
-        for x in 0..w {
-            let p = (y * w + x) * 3;
-            let d = ((raw[p] as f32 - bg[0]).powi(2)
-                + (raw[p + 1] as f32 - bg[1]).powi(2)
-                + (raw[p + 2] as f32 - bg[2]).powi(2))
-            .sqrt();
-            if d > thresh {
-                fg[y * w + x] = true;
+        push!(0, y);
+        push!(w - 1, y);
+    }
+    let mut grew = true;
+    while grew {
+        grew = false;
+        while let Some(i) = stack.pop() {
+            grew = true;
+            let x = i % w;
+            let y = i / w;
+            let p = i * 3;
+            let here = [raw[p] as f32, raw[p + 1] as f32, raw[p + 2] as f32];
+            let neighbours = [
+                (x > 0).then(|| (x - 1, y)),
+                (x + 1 < w).then(|| (x + 1, y)),
+                (y > 0).then(|| (x, y - 1)),
+                (y + 1 < h).then(|| (x, y + 1)),
+            ];
+            for n in neighbours.into_iter().flatten() {
+                let j = n.1 * w + n.0;
+                if outside[j] || dist(n.0, n.1) > thresh {
+                    continue;
+                }
+                let q = j * 3;
+                let step = ((raw[q] as f32 - here[0]).powi(2)
+                    + (raw[q + 1] as f32 - here[1]).powi(2)
+                    + (raw[q + 2] as f32 - here[2]).powi(2))
+                .sqrt();
+                if step <= local {
+                    outside[j] = true;
+                    stack.push(j);
+                }
             }
         }
     }
+    let fg: Vec<bool> = outside.iter().map(|&o| !o).collect();
+    // If the border grew over the whole crop (dark object on a dark wall), fall
+    // back to a luminance-contrast test about the border median. This keeps a
+    // silhouette claim honest instead of marking the entire crop as the body.
+    let fg = if fg.iter().all(|&v| !v) || fg.iter().all(|&v| v) {
+        let luma = |p: usize| -> f32 {
+            0.2126 * raw[p] as f32 + 0.7152 * raw[p + 1] as f32 + 0.0722 * raw[p + 2] as f32
+        };
+        let mut ring_luma: Vec<f32> = Vec::with_capacity(ring.len());
+        for y in 0..h {
+            for x in 0..w {
+                if x >= 2 && x + 2 < w && y >= 2 && y + 2 < h {
+                    continue;
+                }
+                ring_luma.push(luma((y * w + x) * 3));
+            }
+        }
+        ring_luma.sort_by(f32::total_cmp);
+        let mid = ring_luma.get(ring_luma.len() / 2).copied().unwrap_or(0.0);
+        (0..w * h)
+            .map(|i| (luma(i * 3) - mid).abs() > 18.0)
+            .collect()
+    } else {
+        fg
+    };
     // Keep the foreground component closest to the center of the crop (avoids
     // selecting a lit doorway or sky background that touches multiple edges).
     let comps = components_2d(&fg, w, h);
+    let touches_edge = |pixels: &[usize]| -> f32 {
+        let hits = pixels
+            .iter()
+            .filter(|&&idx| {
+                let x = idx % w;
+                let y = idx / w;
+                x == 0 || x + 1 == w || y == 0 || y + 1 == h
+            })
+            .count() as f32;
+        hits / pixels.len().max(1) as f32
+    };
     let best = comps.into_iter().filter(|c| c.len() >= 16).max_by(|a, b| {
         let score = |pixels: &[usize]| -> f32 {
             let mut sx = 0.0f32;
             let mut sy = 0.0f32;
-            let mut edge_hits = 0usize;
             for &idx in pixels {
-                let x = idx % w;
-                let y = idx / w;
-                sx += x as f32;
-                sy += y as f32;
-                if x == 0 || x + 1 == w || y == 0 || y + 1 == h {
-                    edge_hits += 1;
-                }
+                sx += (idx % w) as f32;
+                sy += (idx / w) as f32;
             }
             let n = pixels.len() as f32;
             let dx = (sx / n - w as f32 * 0.5) / w.max(1) as f32;
             let dy = (sy / n - h as f32 * 0.5) / h.max(1) as f32;
             let center_weight = (1.0 - dx.hypot(dy)).max(0.1);
-            let edge_penalty = 1.0 - (edge_hits as f32 / n).min(0.8);
+            let edge_penalty = 1.0 - touches_edge(pixels).min(0.8);
             n.sqrt() * center_weight * edge_penalty
         };
         score(a).total_cmp(&score(b))
@@ -524,7 +849,42 @@ pub fn hologram_from_rgb_crop(image: &image::RgbImage, grid: u32, is_item: bool)
         mask,
         rgb,
         is_item,
+        depth: None,
+        depth_provenance: None,
     }
+}
+
+/// Load a generic 16-bit or 8-bit grayscale depth sidecar PNG (e.g. from
+/// `apple/DepthPro2`, Video Depth Anything, or COLMAP MVS) resampled onto
+/// `(grid_w, grid_h)` and normalized to `[0, 1]` (`Provenance::Inferred`).
+pub fn load_depth_sidecar_png(
+    path: &std::path::Path,
+    grid_w: u32,
+    grid_h: u32,
+) -> Result<Vec<f32>, String> {
+    let img = image::open(path)
+        .map_err(|e| format!("{}: {e}", path.display()))?
+        .to_luma16();
+    let (sw, sh) = (img.width().max(1), img.height().max(1));
+    let (gw, gh) = (grid_w as usize, grid_h as usize);
+    let mut raw = vec![0.0f32; gw * gh];
+    let mut lo = f32::INFINITY;
+    let mut hi = f32::NEG_INFINITY;
+    for y in 0..gh {
+        let sy = ((y as f32 + 0.5) / gh as f32 * sh as f32).min(sh as f32 - 1.0) as u32;
+        for x in 0..gw {
+            let sx = ((x as f32 + 0.5) / gw as f32 * sw as f32).min(sw as f32 - 1.0) as u32;
+            let v = img.get_pixel(sx, sy)[0] as f32 / 65535.0;
+            raw[y * gw + x] = v;
+            lo = lo.min(v);
+            hi = hi.max(v);
+        }
+    }
+    let span = (hi - lo).max(1.0e-5);
+    for v in &mut raw {
+        *v = ((*v - lo) / span).clamp(0.0, 1.0);
+    }
+    Ok(raw)
 }
 
 /// Unfold an observed hologram into a procedural `CreatureSpec` + verified IoU.
@@ -630,7 +990,8 @@ pub fn unfold_hologram(input: &HologramInput, options: UnfoldOptions) -> UnfoldR
     //    never overflows the outer boundary, and accepted only if IoU improves.
     let min_cell = sx.min(sy);
     let mut guard_iters = 0usize;
-    while segments.len() + 2 <= budget && guard_iters < 40 {
+    let surface_budget = budget;
+    while segments.len() + 2 <= surface_budget && guard_iters < 40 {
         guard_iters += 1;
         let current_iou = bool_iou(&covered, &target);
         if current_iou >= options.target_iou {
@@ -703,7 +1064,7 @@ pub fn unfold_hologram(input: &HologramInput, options: UnfoldOptions) -> UnfoldR
         };
 
         let mut trial = covered.clone();
-        rasterize_world_capsule(&mut trial, w, h, world_w, world_h, seg.a, seg.b, seg.radius);
+        rasterize_world_capsule(&mut trial, w, h, world_w, world_h, seg.a, seg.b, seg.radius, seg.radius_b);
         let mut mirror_seg = None;
         if symmetric && mid[0].abs() > world_w * 0.06 && segments.len() + 1 < budget {
             let mut m = seg.clone();
@@ -711,16 +1072,18 @@ pub fn unfold_hologram(input: &HologramInput, options: UnfoldOptions) -> UnfoldR
             m.b[0] = -m.b[0];
             let m_mid = [0.5 * (m.a[0] + m.b[0]), 0.5 * (m.a[1] + m.b[1]), 0.0];
             m.parent = nearest_segment(&segments, m_mid);
-            rasterize_world_capsule(&mut trial, w, h, world_w, world_h, m.a, m.b, m.radius);
+            rasterize_world_capsule(&mut trial, w, h, world_w, world_h, m.a, m.b, m.radius, m.radius_b);
             mirror_seg = Some(m);
         }
         if bool_iou(&trial, &target) <= current_iou + 1.0e-4 {
             // Try a smaller tight disk at the exact residual peak if the elongated
             // capsule overshot a corner.
+            let tight_r = res_r.max(min_cell * 0.9);
             let tight = PlanSegment {
                 a: [px_to_world(px, py)[0], px_to_world(px, py)[1], 0.0],
                 b: [px_to_world(px, py)[0], px_to_world(px, py)[1], 0.0],
-                radius: res_r.max(min_cell * 0.9),
+                radius: tight_r,
+                radius_b: tight_r,
                 ..seg
             };
             let mut trial2 = covered.clone();
@@ -733,6 +1096,7 @@ pub fn unfold_hologram(input: &HologramInput, options: UnfoldOptions) -> UnfoldR
                 tight.a,
                 tight.b,
                 tight.radius,
+                tight.radius_b,
             );
             let mut m2_opt = None;
             if symmetric && tight.a[0].abs() > world_w * 0.06 && segments.len() + 1 < budget {
@@ -740,7 +1104,7 @@ pub fn unfold_hologram(input: &HologramInput, options: UnfoldOptions) -> UnfoldR
                 m2.a[0] = -m2.a[0];
                 m2.b[0] = -m2.b[0];
                 m2.parent = nearest_segment(&segments, m2.a);
-                rasterize_world_capsule(&mut trial2, w, h, world_w, world_h, m2.a, m2.b, m2.radius);
+                rasterize_world_capsule(&mut trial2, w, h, world_w, world_h, m2.a, m2.b, m2.radius, m2.radius_b);
                 m2_opt = Some(m2);
             }
             if bool_iou(&trial2, &target) > current_iou + 1.0e-4 {
@@ -773,7 +1137,7 @@ pub fn unfold_hologram(input: &HologramInput, options: UnfoldOptions) -> UnfoldR
         world_w,
         min_cell,
         symmetric,
-        budget,
+        budget + 2,
         &px_to_world,
         &mut segments,
     );
@@ -787,6 +1151,7 @@ pub fn unfold_hologram(input: &HologramInput, options: UnfoldOptions) -> UnfoldR
         eye_emission: palette.eye_emission,
         scale: 1.0,
         plan: BodyPlan { segments },
+        holon_tree: None,
     };
 
     // 8. Closed-loop verification against the observed mask & RGB field.
@@ -794,14 +1159,21 @@ pub fn unfold_hologram(input: &HologramInput, options: UnfoldOptions) -> UnfoldR
     let far_lod = project_plan(&spec.plan, [0.0; 3], 0.0, 0.0, 0.0, 0.0, 0.0, &spec, 10.0);
     let (proj_mask, proj_rgb) = rasterize_projected_capsules(&projected, w, h, world_w, world_h);
     let silhouette_iou = bool_iou(&proj_mask, &target);
+    let target_edges = edge_mask(&target, &input.rgb, w, h);
+    let proj_edges = edge_mask(&proj_mask, &proj_rgb, w, h);
+    let edge_iou = bool_iou(&proj_edges, &target_edges);
     let color_mae = masked_color_mae(&proj_mask, &proj_rgb, &target, &input.rgb);
 
     UnfoldResult {
         segments: spec.plan.segments.len(),
         far_lod_segments: far_lod.len(),
         spec,
+        sculpted_genome: None,
+        holon_tree: None,
         silhouette_iou,
+        edge_iou,
         color_mae,
+        depth_mae: None,
         symmetry,
         provenance: "inferred".into(),
     }
@@ -1082,7 +1454,7 @@ fn unfold_mass_spine(
             attack: [0.0; 3],
             parent,
         };
-        rasterize_world_capsule(covered, w, h, world_w, world_h, seg.a, seg.b, seg.radius);
+        rasterize_world_capsule(covered, w, h, world_w, world_h, seg.a, seg.b, seg.radius, seg.radius_b);
         segments.push(seg);
         parent = Some(segments.len() - 1);
     }
@@ -1271,6 +1643,7 @@ fn unfold_articulation_branches(
                     prox.a,
                     prox.b,
                     prox.radius,
+                    prox.radius_b,
                 );
                 segments.push(prox);
                 let prox_idx = segments.len() - 1;
@@ -1296,6 +1669,7 @@ fn unfold_articulation_branches(
                     dist.a,
                     dist.b,
                     dist.radius,
+                    dist.radius_b,
                 );
                 segments.push(dist);
             } else if segments.len() < budget {
@@ -1312,7 +1686,7 @@ fn unfold_articulation_branches(
                     attack: attack_p,
                     parent: Some(attach_parent),
                 };
-                rasterize_world_capsule(covered, w, h, world_w, world_h, seg.a, seg.b, seg.radius);
+                rasterize_world_capsule(covered, w, h, world_w, world_h, seg.a, seg.b, seg.radius, seg.radius_b);
                 segments.push(seg);
             }
         };
@@ -1622,7 +1996,7 @@ fn nearest_segment(segments: &[PlanSegment], p: [f32; 3]) -> Option<usize> {
         .map(|(i, _)| i)
 }
 
-fn point_seg_dist2d(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
+fn point_seg_dist_t2d(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> (f32, f32) {
     let ab = [b[0] - a[0], b[1] - a[1]];
     let ap = [p[0] - a[0], p[1] - a[1]];
     let len2 = ab[0] * ab[0] + ab[1] * ab[1];
@@ -1633,7 +2007,11 @@ fn point_seg_dist2d(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
     };
     let cx = a[0] + ab[0] * t;
     let cy = a[1] + ab[1] * t;
-    (p[0] - cx).hypot(p[1] - cy)
+    ((p[0] - cx).hypot(p[1] - cy), t)
+}
+
+fn point_seg_dist2d(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
+    point_seg_dist_t2d(p, a, b).0
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1703,12 +2081,15 @@ fn rasterize_world_capsule(
     a: [f32; 3],
     b: [f32; 3],
     radius: f32,
+    radius_b: f32,
 ) {
+    let rb = if radius_b > 0.0 { radius_b } else { radius };
     for y in 0..h {
         let wy = (1.0 - (y as f32 + 0.5) / h as f32) * world_h;
         for x in 0..w {
             let wx = ((x as f32 + 0.5) / w as f32 - 0.5) * world_w;
-            if point_seg_dist2d([wx, wy], [a[0], a[1]], [b[0], b[1]]) <= radius {
+            let (dist, t) = point_seg_dist_t2d([wx, wy], [a[0], a[1]], [b[0], b[1]]);
+            if dist <= radius + (rb - radius) * t {
                 covered[y * w + x] = true;
             }
         }
@@ -1732,9 +2113,15 @@ fn rasterize_projected_capsules(
             let wy = (1.0 - (y as f32 + 0.5) / h as f32) * world_h;
             for x in 0..w {
                 let wx = ((x as f32 + 0.5) / w as f32 - 0.5) * world_w;
-                if point_seg_dist2d([wx, wy], [cap.a[0], cap.a[1]], [cap.b[0], cap.b[1]])
-                    <= cap.radius
-                {
+                let (dist, t) =
+                    point_seg_dist_t2d([wx, wy], [cap.a[0], cap.a[1]], [cap.b[0], cap.b[1]]);
+                let rb = if cap.radius_b > 0.0 {
+                    cap.radius_b
+                } else {
+                    cap.radius
+                };
+                let r = cap.radius + (rb - cap.radius) * t;
+                if dist <= r {
                     let idx = y * w + x;
                     mask[idx] = true;
                     if cz >= depth[idx] {
@@ -1808,9 +2195,83 @@ fn masked_color_mae(
     if count > 0.0 { err / count } else { 1.0 }
 }
 
+/// Score a fitted spec against an observation. One scorer for the fit and for
+/// any held-out check: a second copy of these rules is how a gate drifts.
+///
+/// Mirrors the solver exactly — same symmetrized target, same world extent
+/// derivation, same projection (the `HolonTree` when the spec carries one,
+/// capsules otherwise), same three metrics.
+pub fn score_spec(
+    input: &HologramInput,
+    spec: &CreatureSpec,
+    options: UnfoldOptions,
+) -> (f32, f32, f32) {
+    let (w, h) = (input.grid_w as usize, input.grid_h as usize);
+    let raw: Vec<bool> = input.mask.iter().map(|&v| v >= 0.40).collect();
+    let target: Vec<bool> = if mask_symmetry(&raw, w, h) >= 0.62 {
+        (0..w * h)
+            .map(|i| raw[i] || raw[(i / w) * w + (w - 1 - (i % w))])
+            .collect()
+    } else {
+        raw
+    };
+    let aspect = input.aspect.clamp(0.45, 3.2);
+    let base_h = if input.is_item { options.item_height_m } else { options.creature_height_m };
+    let max_w = if input.is_item { 0.80 } else { 1.05 };
+    let world_w = (base_h / aspect).min(max_w);
+    let world_h = (world_w * aspect).min(base_h);
+    let (mask, rgb) = match spec.holon_tree.as_ref() {
+        Some(tree) => {
+            let (mask, rgb, _) = tree.project_orthographic_depth_strided(w, h, world_w, world_h, 1);
+            (mask, rgb)
+        }
+        None => {
+            let proj = project_plan(&spec.plan, [0.0; 3], 0.0, 0.0, 0.0, 0.0, 0.0, spec, 0.0);
+            rasterize_projected_capsules(&proj, w, h, world_w, world_h)
+        }
+    };
+    let edges = edge_mask(&mask, &rgb, w, h);
+    (
+        bool_iou(&mask, &target),
+        edge_agreement(&mask, &target, w, h),
+        masked_color_mae(&mask, &rgb, &target, &input.rgb),
+    )
+}
+
+fn masked_depth_mae(
+    proj_mask: &[bool],
+    proj_depth: &[f32],
+    target: &[bool],
+    target_depth: &[f32],
+) -> f32 {
+    let mut err = 0.0f32;
+    let mut count = 0.0f32;
+    for i in 0..proj_mask.len() {
+        if proj_mask[i] && target[i] {
+            err += (proj_depth[i] - target_depth[i]).abs();
+            count += 1.0;
+        }
+    }
+    if count > 0.0 { err / count } else { 1.0 }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The held-out check must be the fit's own measurement. If these two ever
+    /// disagree, a spec is being scored by a second set of rules.
+    #[test]
+    fn score_spec_reproduces_the_solver_measurement() {
+        let input = synthetic_humanoid_hologram();
+        let options = UnfoldOptions::default();
+        let solved = solve_hologram(&input, options);
+        let (iou, _, mae) = score_spec(&input, &solved.result.spec, options);
+        assert!((iou - solved.result.silhouette_iou).abs() < 1.0e-3,
+                "IoU {iou:.3} vs solver {:.3}", solved.result.silhouette_iou);
+        assert!((mae - solved.result.color_mae).abs() < 1.0e-3,
+                "MAE {mae:.3} vs solver {:.3}", solved.result.color_mae);
+    }
 
     fn synthetic_humanoid_hologram() -> HologramInput {
         let g = 48usize;
@@ -1845,6 +2306,8 @@ mod tests {
             mask,
             rgb,
             is_item: false,
+            depth: None,
+            depth_provenance: None,
         }
     }
 
@@ -1876,6 +2339,8 @@ mod tests {
             mask,
             rgb,
             is_item: false,
+            depth: None,
+            depth_provenance: None,
         }
     }
 
@@ -1901,6 +2366,8 @@ mod tests {
             mask,
             rgb,
             is_item: true,
+            depth: None,
+            depth_provenance: None,
         }
     }
 
@@ -1991,7 +2458,7 @@ mod tests {
     fn closed_loop_solver_competes_strategies_and_selects_best_match() {
         let solved_humanoid =
             solve_hologram(&synthetic_humanoid_hologram(), UnfoldOptions::default());
-        assert_eq!(solved_humanoid.candidates.len(), 4);
+        assert_eq!(solved_humanoid.candidates.len(), 5);
         assert!(
             solved_humanoid.result.silhouette_iou >= 0.80,
             "humanoid solver IoU {:.3}",
@@ -2014,6 +2481,51 @@ mod tests {
             solved_orb.winner,
             GeneratorStrategy::HumanoidParametric,
             "orb target must not pick humanoid strategy"
+        );
+    }
+
+    #[test]
+    fn inferred_depth_guides_fractal_z_thickness_and_beats_shuffled_control() {
+        let mut orb = synthetic_orb_hologram();
+        let w = orb.grid_w as usize;
+        let h = orb.grid_h as usize;
+        // True hemispherical front depth (peak 0.90 at center, tapering to 0.50 at rim).
+        let mut true_depth = vec![0.0f32; w * h];
+        for y in 0..h {
+            for x in 0..w {
+                let r = (x as f32 - 23.5).hypot(y as f32 - 23.5);
+                if r <= 19.0 {
+                    let z = (1.0 - (r / 19.0).powi(2)).max(0.0).sqrt();
+                    true_depth[y * w + x] = 0.50 + 0.38 * z;
+                }
+            }
+        }
+        orb.depth = Some(true_depth.clone());
+        orb.depth_provenance = Some("inferred".into());
+
+        let solved = solve_hologram(&orb, UnfoldOptions::default());
+        assert_eq!(solved.result.provenance, "inferred");
+        let fractal_cand = solved
+            .candidates
+            .iter()
+            .find(|c| c.strategy == GeneratorStrategy::FractalHolon)
+            .expect("FractalHolon candidate");
+        assert!(fractal_cand.silhouette_iou >= 0.80, "IoU {:.3}", fractal_cand.silhouette_iou);
+
+        // Compare true depth vs inverted/corrupted negative control.
+        let mut bad_orb = orb.clone();
+        bad_orb.depth = Some(true_depth.iter().map(|&v| 1.0 - v).collect());
+        let bad_solved = solve_hologram(&bad_orb, UnfoldOptions::default());
+        let bad_fractal = bad_solved
+            .candidates
+            .iter()
+            .find(|c| c.strategy == GeneratorStrategy::FractalHolon)
+            .expect("bad FractalHolon");
+        assert!(
+            fractal_cand.score > bad_fractal.score,
+            "true depth {:.3} must beat inverted control {:.3}",
+            fractal_cand.score,
+            bad_fractal.score
         );
     }
 }

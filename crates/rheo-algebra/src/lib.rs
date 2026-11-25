@@ -36,7 +36,10 @@ pub use groupoid::{Arrow, FiniteGroupoid, ObjectId};
 pub use hodge::{ChainComplex, betti_numbers};
 pub use idempotent::Idempotent;
 pub use material::{MaterialSection, fresnel_dielectric, water_section};
-pub use oriented::{OrientedStats, oriented_stats};
+pub use oriented::{
+    OrientedStats, ReliefClass, SurfaceMaterialFit, fit_surface_material, fit_surface_material_lit,
+    oriented_stats, reflectance, srgb_to_linear,
+};
 pub use pga::{Line2, Line3, Pga3, Plane3, Point2, Ray3};
 pub use sparse::CsrMatrix;
 pub use spectral::{DenseOperator, LinearOperator};

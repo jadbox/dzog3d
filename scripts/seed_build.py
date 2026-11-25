@@ -1,0 +1,336 @@
+#!/usr/bin/env python3
+"""One pinned seed pipeline: inputs -> digests -> seed -> assertions -> pack.
+
+Three seed families were hand-patched in the session (margins, pages, exposure),
+one scored 0.985 on its build and 0.879 on a fresh one, and a page branch rendered
+at half brightness for a turn. A seed must be a *function of its inputs*:
+
+    scene from-evidence  ->  theme fit  ->  observed pages  ->  per-panel exposure
+      -> schema validation  ->  seed_assert (fields + the sampled path is drawn)
+      -> pack with a provenance section (digests of every input, every decision)
+
+`profiles/<name>.json` pins the inputs and the decisions. Two runs from the same
+profile must produce a byte-identical bundle; a malformed field must abort with the
+field named.
+
+usage: python3 scripts/seed_build.py --profile profiles/film.json --out <rheob>
+       [--verify]              build twice and require identical digests
+       [--skip-pages] [--skip-exposure]
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import rheo_measure as M
+
+PROJECT = Path(__file__).resolve().parent.parent
+
+
+def digest(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def tree_digest(path: Path) -> str:
+    """Digest of a directory's file names and contents, order-independent."""
+    h = hashlib.sha256()
+    for entry in sorted(path.rglob("*")):
+        if entry.is_file():
+            h.update(entry.relative_to(path).as_posix().encode())
+            h.update(entry.read_bytes())
+    return h.hexdigest()
+
+
+def code_revision() -> str:
+    try:
+        return subprocess.run(["git", "-C", str(PROJECT), "rev-parse", "--short", "HEAD"],
+                              capture_output=True, text=True, check=True).stdout.strip()
+    except Exception:
+        return "unknown"
+
+
+def run(command: list[str]) -> None:
+    result = subprocess.run(command, capture_output=True, text=True)
+    if result.returncode != 0:
+        raise SystemExit(f"{' '.join(command[:3])} failed:\n{result.stderr.strip()}")
+
+
+def validate(scene: dict) -> list[str]:
+    """The fields the renderer consumes must be the right shape, or fail loudly."""
+    problems = []
+    panels = scene.get("panels")
+    if not isinstance(panels, list) or not panels:
+        return ["scene has no panels"]
+    for index, panel in enumerate(panels):
+        for key in ("min", "max", "albedo"):
+            if key not in panel:
+                problems.append(f"panel {index}: missing {key}")
+        for key in ("min", "max"):
+            value = panel.get(key)
+            if not (isinstance(value, list) and len(value) == 3):
+                problems.append(f"panel {index}: {key} is not 3 numbers")
+        albedo = panel.get("albedo")
+        if isinstance(albedo, list) and any(not (0.0 <= float(c) <= 1.0) for c in albedo):
+            problems.append(f"panel {index}: albedo outside [0, 1]")
+        page = panel.get("sample")
+        if page is not None:
+            width, height, rgba = page.get("width"), page.get("height"), page.get("rgba")
+            if not (isinstance(width, int) and isinstance(height, int) and width > 0):
+                problems.append(f"panel {index}: page has no usable size")
+            elif not (isinstance(rgba, list) and len(rgba) == width * height * 4):
+                problems.append(f"panel {index}: page rgba is {len(rgba) if isinstance(rgba, list) else '?'} "
+                                f"entries, expected {width * height * 4}")
+        depth = panel.get("form_depth")
+        if depth is not None and not (0.0 <= float(depth) <= 1.0):
+            problems.append(f"panel {index}: form_depth {depth} outside [0, 1]")
+    if "observed" not in scene or "frame" not in scene.get("observed", {}):
+        problems.append("scene records no observed frame")
+    return problems
+
+
+def fit_views(evidence: dict) -> list[str]:
+    return [camera["name"] for camera in evidence["cameras"] if camera["split"] == "fit"]
+
+
+def measure_exposure(bundle: Path, scene: dict, evidence: dict, frames: Path,
+                     work: Path) -> dict[int, float]:
+    """Per-panel source/render ratio at exposure 1.0 (absorbs each panel's light)."""
+    frame = M.Frame.of(scene)
+    fit = M.cameras(evidence, frame, "fit")
+    fx, fy, cx, cy, width, height = M.intrinsics(evidence)
+    fov = float(scene["camera"]["fov_deg"])
+    panels = [(p["min"], p["max"]) for p in scene["panels"]]
+    collected: dict[int, list[float]] = {}
+    for name, camera in fit.items():
+        source_path = frames / name
+        if not source_path.exists():
+            continue
+        pose = M.pose_of(camera, fov)
+        png = work / f"e_{name}"
+        if not M.render(bundle, pose, png, 1.0, width, height, work / "e"):
+            continue
+        source = np.asarray(Image.open(source_path).convert("L"), dtype=float)
+        drawn = np.asarray(Image.open(png).convert("L"), dtype=float)
+        owner = M.ownership(panels, pose, fov, width, height, stride=4)[0]
+        xs = M.ownership(panels, pose, fov, width, height, stride=4)[1]
+        ys = M.ownership(panels, pose, fov, width, height, stride=4)[2]
+        for index in range(len(panels)):
+            mask = np.zeros((height, width), dtype=bool)
+            mask[ys[owner == index], xs[owner == index]] = True
+            if mask.sum() < 512:
+                continue
+            rendered = float(drawn[mask].mean())
+            if rendered > 1e-6:
+                collected.setdefault(index, []).append(float(source[mask].mean()) / rendered)
+    return {index: float(np.median(values)) for index, values in collected.items() if len(values) >= 4}
+
+
+def measure_sky_anchor(bundle: Path, scene: dict, evidence: dict, frames: Path,
+                       work: Path) -> float | None:
+    """Observed sky radiance relative to the model's own: the anchor.
+
+    Sky pixels are the rays that miss every panel, so the measurement never
+    confuses a surface with the sky. A regional exposure split (sky too bright,
+    panels too dark, or the reverse) cannot be fixed by the gate's global exposure;
+    it is fixed here, in the seed, before any gate sees it.
+    """
+    frame = M.Frame.of(scene)
+    fit = M.cameras(evidence, frame, "fit")
+    fx, fy, cx, cy, width, height = M.intrinsics(evidence)
+    fov = float(scene["camera"]["fov_deg"])
+    panels = [(p["min"], p["max"]) for p in scene["panels"]]
+    ratios = []
+    for name, camera in fit.items():
+        source_path = frames / name
+        if not source_path.exists():
+            continue
+        pose = M.pose_of(camera, fov)
+        rays = M.camera_rays(pose, width, height)
+        hit = M.first_hit(camera.position, rays, panels)
+        sky = ~np.isfinite(hit)
+        if sky.mean() < 0.02:
+            continue
+        png = work / f"sky_{name}"
+        if not M.render(bundle, pose, png, 1.0, width, height, work / "s"):
+            continue
+        source = np.asarray(Image.open(source_path).convert("L"), dtype=float)
+        drawn = np.asarray(Image.open(png).convert("L"), dtype=float)
+        rendered = float(drawn[sky].mean())
+        if rendered > 1e-6:
+            ratios.append(float(source[sky].mean()) / rendered)
+    if len(ratios) < 4:
+        return None
+    return float(np.median(ratios))
+
+
+def apply_exposure(scene: dict, ratios: dict[int, float]) -> None:
+    for key, ratio in ratios.items():
+        panel = scene["panels"][int(key)]
+        panel["albedo"] = [float(min(1.0, max(0.0, c * ratio))) for c in panel["albedo"]]
+        panel["accent"] = [float(min(1.0, max(0.0, c * ratio)))
+                           for c in panel.get("accent", panel["albedo"])]
+        page = panel.get("sample")
+        if page:
+            rgba = np.array(page["rgba"], dtype=float).reshape(page["height"], page["width"], 4)
+            rgba[..., :3] = np.clip(rgba[..., :3] * ratio, 0.0, 255.0)
+            page["rgba"] = rgba.reshape(-1).astype(int).tolist()
+        panel["exposure_provenance"] = "observed-per-panel"
+
+
+def build(profile_path: Path, out: Path, skip_pages=False, skip_exposure=False) -> dict:
+    profile = json.loads(profile_path.read_text())
+    evidence_path = Path(profile["evidence"])
+    primitives = Path(profile["primitives"])
+    frames = Path(profile["frames"])
+    evidence = json.loads(evidence_path.read_text())
+    work = Path(tempfile.mkdtemp(prefix=f"seed_build_{profile['name']}_", dir="/tmp/opencode"))
+
+    raw = work / "raw.rheob"
+    run([str(PROJECT / M.RHEO), "scene", "from-evidence",
+         "--evidence", str(evidence_path), "--primitives", str(primitives),
+         "--frames", str(frames), "--out", str(raw)])
+
+    styled = work / "styled.rheob"
+    views: list[str] = []
+    for name in fit_views(evidence):
+        views += ["--view", str(frames / name)]
+    run([str(PROJECT / M.RHEO), "theme", "fit", "--bundle", str(raw),
+         "--evidence", str(evidence_path), "--out", str(styled), *views])
+
+    current = styled
+    if not skip_pages and profile.get("pages"):
+        baked = work / "pages.rheob"
+        pages = profile["pages"]
+        run(["python3", str(PROJECT / "scripts/panel_pages.py"), str(current),
+             str(evidence_path), str(frames), str(baked), str(pages["texels"]),
+             str(pages["high_pass_radius"]), "none", "--panels",
+             ",".join(str(p) for p in pages["panels"])])
+        current = baked
+
+    if profile.get("sky_anchor"):
+        unpacked = work / "unpack_sky"
+        if unpacked.exists():
+            shutil.rmtree(unpacked)
+        scene = M.bundle_scene(current, unpacked)
+        anchor = measure_sky_anchor(current, scene, evidence, frames, unpacked)
+        if anchor is not None:
+            scene.setdefault("sky", {})["radiance_scale"] = anchor
+            scene["sky"]["radiance_provenance"] = "observed-sky"
+            (unpacked / "sections/scene.bin").write_text(json.dumps(scene))
+            rebuilt = work / "sky.rheob"
+            manifest = json.loads((unpacked / "manifest.json").read_text())
+            spec = []
+            for section in manifest["sections"]:
+                spec += ["--section",
+                         f"{section['name']}={section['role']}={unpacked / 'sections' / (section['name'] + '.bin')}"]
+            run([str(PROJECT / M.RHEO), "bundle", "pack", "--manifest",
+                 str(unpacked / "manifest.json"), "--seed", *spec, "--out", str(rebuilt)])
+            current = rebuilt
+            print(f"seed_build: sky anchor {anchor:.3f}")
+
+    if not skip_exposure:
+        for _ in range(int(profile.get("exposure_passes", 0))):
+            unpacked = work / "unpack"
+            if unpacked.exists():
+                shutil.rmtree(unpacked)
+            scene = M.bundle_scene(current, unpacked)
+            ratios = measure_exposure(current, scene, evidence, frames, unpacked)
+            apply_exposure(scene, ratios)
+            (unpacked / "sections/scene.bin").write_text(json.dumps(scene))
+            rebuilt = work / "exposed.rheob"
+            manifest = json.loads((unpacked / "manifest.json").read_text())
+            spec = []
+            for section in manifest["sections"]:
+                spec += ["--section",
+                         f"{section['name']}={section['role']}={unpacked / 'sections' / (section['name'] + '.bin')}"]
+            run([str(PROJECT / M.RHEO), "bundle", "pack", "--manifest",
+                 str(unpacked / "manifest.json"), "--seed", *spec, "--out", str(rebuilt)])
+            current = rebuilt
+
+    # Validate, then assert the seed's own fields and that pages are drawn.
+    unpacked = work / "final"
+    scene = M.bundle_scene(current, unpacked)
+    problems = validate(scene)
+    if problems:
+        raise SystemExit("seed schema: " + "; ".join(problems))
+    assertion = subprocess.run(["python3", str(PROJECT / "scripts/seed_assert.py"), str(current),
+                                str(evidence_path), str(frames), "--render"],
+                               capture_output=True, text=True)
+    if assertion.returncode != 0:
+        raise SystemExit(assertion.stdout.strip() or assertion.stderr.strip()[-400:])
+
+    provenance = {
+        "profile": profile_path.name,
+        "code": code_revision(),
+        "inputs": {
+            "evidence": {"path": str(evidence_path), "sha256": digest(evidence_path)},
+            "primitives": {"path": str(primitives), "sha256": digest(primitives)},
+            "frames": {"path": str(frames), "sha256": tree_digest(frames)},
+        },
+        "decisions": {
+            "pages": [p.get("index") for p in scene["panels"] if p.get("sample")]
+            and [i for i, p in enumerate(scene["panels"]) if p.get("sample")],
+            "exposure_passes": profile.get("exposure_passes", 0),
+            "sky_radiance_scale": scene.get("sky", {}).get("radiance_scale"),
+            "kinds": [p.get("form") for p in scene["panels"]],
+            "layers": [bool(p.get("sample")) for p in scene["panels"]],
+        },
+    }
+    # The bundle already carries a provenance section: extend it rather than
+    # adding a second one (a bundle has exactly one provenance channel).
+    provenance_path = unpacked / "sections/provenance.bin"
+    existing = {}
+    if provenance_path.exists():
+        try:
+            existing = json.loads(provenance_path.read_text())
+        except json.JSONDecodeError:
+            existing = {"previous": provenance_path.read_text()[:400]}
+    existing["seed_build"] = provenance
+    provenance_path.write_text(json.dumps(existing, indent=1))
+    manifest = json.loads((unpacked / "manifest.json").read_text())
+    spec = []
+    for section in manifest["sections"]:
+        spec += ["--section",
+                 f"{section['name']}={section['role']}={unpacked / 'sections' / (section['name'] + '.bin')}"]
+    run([str(PROJECT / M.RHEO), "bundle", "pack", "--manifest",
+         str(unpacked / "manifest.json"), "--seed", *spec, "--out", str(out)])
+    return provenance
+
+
+def main() -> None:
+    def value(flag: str) -> str | None:
+        if flag in sys.argv:
+            return sys.argv[sys.argv.index(flag) + 1]
+        return None
+
+    profile = value("--profile")
+    out = value("--out")
+    if profile is None or out is None:
+        raise SystemExit("usage: seed_build.py --profile <json> --out <rheob> [--verify]")
+    out = Path(out)
+    skip_pages = "--skip-pages" in sys.argv
+    skip_exposure = "--skip-exposure" in sys.argv
+    provenance = build(Path(profile), out, skip_pages, skip_exposure)
+    print(f"seed_build: {out.name} ({digest(out)[:12]}) from {provenance['profile']} "
+          f"@ {provenance['code']}, pages {len(provenance['decisions']['pages'])}")
+    if "--verify" in sys.argv:
+        twice = out.with_suffix(".verify.rheob")
+        build(Path(profile), twice, skip_pages, skip_exposure)
+        same = digest(out) == digest(twice)
+        print(f"verify: {'byte-identical' if same else 'DIFFERS'} ({digest(twice)[:12]})")
+        twice.unlink(missing_ok=True)
+        if not same:
+            sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

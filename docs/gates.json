@@ -1,0 +1,563 @@
+{
+  "schema": 1,
+  "updated": "2026-11-24",
+  "corpora": {
+    "film": "h5_sfm film interleaved (20 fit / 20 holdout poses, 960x540)",
+    "quake": "V4 dense Quake, pinned build 09edd267 (64 cameras, 960x600)"
+  },
+  "gates": [
+    {
+      "id": "V1.mae",
+      "name": "V1 render vs source: mean absolute error",
+      "corpus": "film",
+      "statistic": "RGB MAE, styled vs authored form, per observed pose",
+      "controls": [
+        "authored form",
+        "tile-shuffled source"
+      ],
+      "domain": {
+        "min_poses": 8
+      },
+      "measured": {
+        "poses": 20,
+        "styled": 63.7,
+        "authored": 76.51,
+        "wins": "20/20"
+      },
+      "rule": "styled < authored at every pose",
+      "verdict": "pass",
+      "source": "scripts/v1_render_gate.py",
+      "seed": "film_expfix2.rheob",
+      "artifact": {
+        "path": "/tmp/opencode/v7/film_sky.rheob",
+        "sha256": "92ffbea1b8eb52a8aa8a083f34d386e08948ede6debc8cd69ef738b31542cd72"
+      },
+      "updated": "2026-11-24"
+    },
+    {
+      "id": "V1.edge",
+      "name": "V1 render vs source: edge IoU (retired instrument)",
+      "corpus": "film",
+      "statistic": "edge-set IoU at 1 px",
+      "controls": [
+        "authored form"
+      ],
+      "domain": {
+        "min_poses": 8,
+        "instrument": "alignment-based"
+      },
+      "measured": {
+        "poses": 20,
+        "styled": 0.083,
+        "authored": 0.075,
+        "wins": "16/20",
+        "relief_off": 0.144,
+        "pages": 0.099
+      },
+      "rule": "retired: a frame-wide IoU rewards smooth shading (relief removal raises it to 0.144, pages lower it to 0.099 while MAE and SSIM improve)",
+      "verdict": "inadmissible",
+      "source": "scripts/v1_edge_structure.py",
+      "seed": "film_expfix2.rheob"
+    },
+    {
+      "id": "V1.structure",
+      "name": "V1 render vs source: per-panel orientation agreement",
+      "corpus": "film",
+      "statistic": "doubled-angle orientation agreement on mutual edges, per panel, paired bootstrap",
+      "controls": [
+        "authored form",
+        "tile-shuffled render"
+      ],
+      "domain": {
+        "min_samples": 64,
+        "min_support_px": 2048
+      },
+      "measured": {
+        "samples": 147,
+        "styled_minus_shuffled": 0.0706,
+        "ci": [
+          0.0346,
+          0.1023
+        ],
+        "wins": "104/147",
+        "styled_minus_authored": 0.0124,
+        "ci_authored": [
+          -0.0101,
+          0.0367
+        ]
+      },
+      "rule": "styled - shuffled > 0 with the 95% interval excluding zero",
+      "verdict": "pass",
+      "source": "scripts/v2_admissibility.py",
+      "seed": "film_expfix2.rheob"
+    },
+    {
+      "id": "V1.ssim",
+      "name": "V1 render vs source: SSIM",
+      "corpus": "film",
+      "statistic": "SSIM median over observed poses",
+      "controls": [
+        "authored form"
+      ],
+      "domain": {
+        "min_poses": 8,
+        "capture": {
+          "motion_px": 12.2,
+          "period_px": 10.0
+        }
+      },
+      "measured": {
+        "poses": 20,
+        "styled": 0.2293,
+        "authored": 0.2341,
+        "wins": "11/20",
+        "mean_delta": -0.0002
+      },
+      "rule": "data requirement: adjacent-frame motion (12.2 px) exceeds the lattice period (10 px), so correspondence is aliased; the residual is also a regional exposure split (sky 0.81-0.96, panels 1.09-1.14 of source)",
+      "verdict": "data-requirement",
+      "source": "scripts/v1_render_gate.py",
+      "seed": "film_expfix2.rheob",
+      "artifact": {
+        "path": "/tmp/opencode/v7/film_sky.rheob",
+        "sha256": "92ffbea1b8eb52a8aa8a083f34d386e08948ede6debc8cd69ef738b31542cd72"
+      },
+      "updated": "2026-11-24"
+    },
+    {
+      "id": "V2.orientation",
+      "name": "V2 form join: pooled per-panel orientation agreement",
+      "corpus": "film",
+      "statistic": "per-panel orientation agreement, paired bootstrap over panel-pose samples",
+      "controls": [
+        "authored form",
+        "tile-shuffled source"
+      ],
+      "domain": {
+        "min_samples": 64,
+        "min_support_px": 2048
+      },
+      "measured": {
+        "samples": 155,
+        "styled_minus_shuffled": 0.0706,
+        "ci": [
+          0.0346,
+          0.1023
+        ],
+        "wins": "104/147",
+        "styled_minus_authored": 0.0124,
+        "ci_authored": [
+          -0.0101,
+          0.0367
+        ]
+      },
+      "rule": "styled - shuffled > 0 with the 95% interval excluding zero (the authored comparison is reported, not gated)",
+      "verdict": "pass",
+      "source": "scripts/v2_admissibility.py",
+      "seed": "film_expfix2.rheob"
+    },
+    {
+      "id": "V2.edge",
+      "name": "V2 form join: pooled edge correlation",
+      "corpus": "film",
+      "statistic": "Pearson correlation of edge magnitudes, per panel",
+      "controls": [
+        "authored form",
+        "tile-shuffled source"
+      ],
+      "domain": {
+        "min_samples": 1000,
+        "min_support_px": 2048
+      },
+      "measured": {
+        "samples": 155,
+        "styled_minus_shuffled": 0.0073,
+        "ci": [
+          -0.0011,
+          0.016
+        ],
+        "wins": "81/155"
+      },
+      "rule": "needs ~1000 paired samples to resolve the observed effect at its variance; the corpus provides 155, so this statistic cannot certify and is reported as a diagnostic",
+      "verdict": "inadmissible",
+      "source": "scripts/v2_admissibility.py",
+      "seed": "film_expfix2.rheob"
+    },
+    {
+      "id": "V2.panel0",
+      "name": "V2 form join: panel 0",
+      "corpus": "film",
+      "statistic": "per-panel orientation agreement",
+      "controls": [
+        "tile-shuffled source"
+      ],
+      "domain": {
+        "min_samples": 8,
+        "min_support_px": 2048
+      },
+      "measured": {
+        "samples": 36,
+        "support_px": 4446,
+        "styled_minus_shuffled": 0.179,
+        "ci": [
+          0.143,
+          0.215
+        ]
+      },
+      "rule": "interval excludes zero and positive",
+      "verdict": "pass",
+      "source": "scripts/v2_admissibility.py",
+      "seed": "film_expfix2.rheob"
+    },
+    {
+      "id": "V2.panel1",
+      "name": "V2 form join: panel 1 (dominant plane)",
+      "corpus": "film",
+      "statistic": "per-panel orientation agreement",
+      "controls": [
+        "tile-shuffled source"
+      ],
+      "domain": {
+        "min_samples": 8,
+        "min_support_px": 2048
+      },
+      "measured": {
+        "samples": 31,
+        "support_px": 8183,
+        "styled_minus_shuffled": 0.0,
+        "ci": [
+          -0.052,
+          0.063
+        ]
+      },
+      "rule": "interval excludes zero and positive",
+      "verdict": "fail",
+      "source": "scripts/v2_admissibility.py",
+      "seed": "film_expfix2.rheob"
+    },
+    {
+      "id": "V2.panel2",
+      "name": "V2 form join: panel 2",
+      "corpus": "film",
+      "statistic": "per-panel orientation agreement",
+      "controls": [
+        "tile-shuffled source"
+      ],
+      "domain": {
+        "min_samples": 8,
+        "min_support_px": 2048
+      },
+      "measured": {
+        "samples": 15,
+        "support_px": 785,
+        "styled_minus_shuffled": -0.033,
+        "ci": [
+          -0.142,
+          0.085
+        ]
+      },
+      "rule": "below the support floor: every candidate kind scores <= 0 on this patch, so the form is unresolved rather than fitted",
+      "verdict": "inadmissible",
+      "source": "scripts/v2_admissibility.py",
+      "seed": "film_expfix2.rheob"
+    },
+    {
+      "id": "V2.panel3",
+      "name": "V2 form join: panel 3",
+      "corpus": "film",
+      "statistic": "per-panel orientation agreement",
+      "controls": [
+        "tile-shuffled source"
+      ],
+      "domain": {
+        "min_samples": 8,
+        "min_support_px": 2048
+      },
+      "measured": {
+        "samples": 40,
+        "support_px": 4248,
+        "styled_minus_shuffled": 0.109,
+        "ci": [
+          0.083,
+          0.135
+        ]
+      },
+      "rule": "interval excludes zero and positive",
+      "verdict": "pass",
+      "source": "scripts/v2_admissibility.py",
+      "seed": "film_expfix2.rheob"
+    },
+    {
+      "id": "V2.panel4",
+      "name": "V2 form join: panel 4",
+      "corpus": "film",
+      "statistic": "per-panel orientation agreement",
+      "controls": [
+        "tile-shuffled source"
+      ],
+      "domain": {
+        "min_samples": 8,
+        "min_support_px": 2048
+      },
+      "measured": {
+        "samples": 18,
+        "support_px": 2052,
+        "styled_minus_shuffled": 0.06,
+        "ci": [
+          -0.003,
+          0.118
+        ]
+      },
+      "rule": "interval excludes zero and positive",
+      "verdict": "fail",
+      "source": "scripts/v2_admissibility.py",
+      "seed": "film_expfix2.rheob"
+    },
+    {
+      "id": "V2.panel5",
+      "name": "V2 form join: panel 5",
+      "corpus": "film",
+      "statistic": "per-panel orientation agreement",
+      "controls": [
+        "tile-shuffled source"
+      ],
+      "domain": {
+        "min_samples": 8,
+        "min_support_px": 2048
+      },
+      "measured": {
+        "samples": 13,
+        "support_px": 1522,
+        "styled_minus_shuffled": -0.087,
+        "ci": [
+          -0.347,
+          0.183
+        ]
+      },
+      "rule": "below the support floor: unresolved, not fitted",
+      "verdict": "inadmissible",
+      "source": "scripts/v2_admissibility.py",
+      "seed": "film_expfix2.rheob"
+    },
+    {
+      "id": "V3.walk",
+      "name": "V3 seed walk: mission and free roam",
+      "corpus": "film",
+      "statistic": "mission reaches Done; free-roam distance and return error",
+      "controls": [
+        "identity-pose control"
+      ],
+      "domain": {
+        "min_poses": 8
+      },
+      "measured": {
+        "mission": "Done",
+        "free_roam_m": 10.17,
+        "return": 0.242
+      },
+      "rule": "mission Done and free roam complete without penetration",
+      "verdict": "pass",
+      "source": "rheo-play mission",
+      "seed": "film seed"
+    },
+    {
+      "id": "V4.mission",
+      "name": "V4 Quake mission",
+      "corpus": "quake",
+      "statistic": "mission reaches Done",
+      "controls": [
+        "none (single mission)"
+      ],
+      "domain": {
+        "min_poses": 8
+      },
+      "measured": {
+        "mission": "Done",
+        "distance_m": 13.72,
+        "interactions": 3
+      },
+      "rule": "mission Done",
+      "verdict": "pass",
+      "source": "rheo-play --mission",
+      "seed": "q1_pinned.rheob"
+    },
+    {
+      "id": "V4.P1",
+      "name": "V4 P1 held-out visibility",
+      "corpus": "quake",
+      "statistic": "held-out points whose observed ray meets the seed's surface first",
+      "controls": [
+        "shuffled-xyz",
+        "identity-pose",
+        "wrong-session (rigid pose transform)"
+      ],
+      "domain": {
+        "min_samples": 1000
+      },
+      "measured": {
+        "samples": 3811,
+        "true": 0.879,
+        "shuffled": 0.002,
+        "identity": 0.0,
+        "wrong_session": 0.0
+      },
+      "rule": "true >= 0.50, true - shuffled >= 0.20, identity <= 0.05, wrong-session <= 0.50",
+      "verdict": "pass",
+      "source": "scripts/p1_gate.py",
+      "seed": "q1_pinned.rheob"
+    },
+    {
+      "id": "V5.panels",
+      "name": "V5 observed panels from footage",
+      "corpus": "Wolf3D",
+      "statistic": "panels recovered per region, plus a shuffled control",
+      "controls": [
+        "shuffled patches"
+      ],
+      "domain": {
+        "min_samples": 1
+      },
+      "measured": {
+        "panels": "2 -> 4 tiles",
+        "shuffled": 0,
+        "ingest_s": 2.09,
+        "samples": 4
+      },
+      "rule": "observed panels recovered and the shuffled control recovers none",
+      "verdict": "pass",
+      "source": "scripts/v5_panel_gate.py",
+      "seed": "film/Wolf3D panels"
+    },
+    {
+      "id": "V6.identity",
+      "name": "V6 actor identity and spawn",
+      "corpus": "film",
+      "statistic": "mask IoU of the unfolded body against the observed mask",
+      "controls": [
+        "identity-pose control"
+      ],
+      "domain": {
+        "min_samples": 1
+      },
+      "measured": {
+        "min_iou": 0.476,
+        "median_iou": 0.798,
+        "max_iou": 1.0,
+        "samples": 3
+      },
+      "rule": "every actor placed at its track with IoU >= 0.4",
+      "verdict": "pass",
+      "source": "rheo-play --unfold",
+      "seed": "film seed"
+    },
+    {
+      "id": "V7.sun",
+      "name": "V7 sun and relight",
+      "corpus": "film",
+      "statistic": "poses that respond to opening an aperture, and a closed control",
+      "controls": [
+        "closed aperture"
+      ],
+      "domain": {
+        "min_poses": 8
+      },
+      "measured": {
+        "poses": 20,
+        "respond": "6/8 tested",
+        "median_px": 0.0175,
+        "closed": 0.0
+      },
+      "rule": "open poses respond, closed control does not",
+      "verdict": "pass",
+      "source": "scripts/v7_relight_gate.py",
+      "seed": "film seed"
+    },
+    {
+      "id": "V7.lamp",
+      "name": "V7 lamp pool",
+      "corpus": "film",
+      "statistic": "floor-pool contrast of the inferred lamp",
+      "controls": [
+        "flat floor"
+      ],
+      "domain": {
+        "min_contrast": 4.0
+      },
+      "measured": {
+        "contrast": 3.6,
+        "synthetic_contrast": 8.4
+      },
+      "rule": "data requirement: the film capture has no lit pool (daylight, bulbs off); the instrument is proven on a synthetic pool (contrast 8.4)",
+      "verdict": "data-requirement",
+      "source": "rheo_ingest::lamp",
+      "seed": "film seed"
+    },
+    {
+      "id": "V7.channel",
+      "name": "Image-based carry: observed high band through recorded views",
+      "corpus": "quake",
+      "statistic": "SSIM of the composite against the source, and the identity bound",
+      "controls": [
+        "identity bound (tautological upper bound)"
+      ],
+      "domain": {
+        "min_poses": 3,
+        "support_px": 200000
+      },
+      "measured": {
+        "poses": 3,
+        "styled": 0.6517,
+        "reprojected": 0.7001,
+        "bound": 0.7171,
+        "coverage": 1.0,
+        "edge": 0.352
+      },
+      "rule": "reprojected > styled at every pose and >= 0.90 x the identity bound",
+      "verdict": "pass",
+      "source": "scripts/reproject_gate.py",
+      "seed": "q1_pinned.rheob"
+    },
+    {
+      "id": "V8.harness",
+      "name": "V8 unattended harness",
+      "corpus": "six clips",
+      "statistic": "clips processed, bundle size, fit/score budgets",
+      "controls": [
+        "budget limits"
+      ],
+      "domain": {
+        "min_samples": 6
+      },
+      "measured": {
+        "clips": 6,
+        "bundle_bytes": 2280,
+        "fit_s": 2.5,
+        "score_s": 0.2,
+        "samples": 6
+      },
+      "rule": "six clips processed within budget",
+      "verdict": "pass",
+      "source": "scripts/v8_harness.py",
+      "seed": "harness bundles"
+    },
+    {
+      "id": "V9.descent",
+      "name": "V9 mission from the seed's own descent",
+      "corpus": "quake",
+      "statistic": "mission reaches Done from the recovered descent step",
+      "controls": [
+        "none"
+      ],
+      "domain": {
+        "min_poses": 8
+      },
+      "measured": {
+        "mission": "Done",
+        "distance_m": 13.72
+      },
+      "rule": "mission Done",
+      "verdict": "pass",
+      "source": "rheo-play --mission",
+      "seed": "q1_pinned.rheob"
+    }
+  ]
+}

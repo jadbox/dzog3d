@@ -39,6 +39,10 @@ pub struct SparseOptions {
     pub overlap: usize,
     /// `sequential` or `exhaustive`.
     pub matching: String,
+    /// Ignore-mask directory: black mask pixels are excluded from matching.
+    /// Screen-locked HUD and viewmodel are excluded this way instead of by
+    /// guessing a crop rectangle.
+    pub mask_path: Option<PathBuf>,
     /// Metric gauge supplied by the caller; S1 will estimate it from ground.
     pub gauge: Gauge,
 }
@@ -58,6 +62,7 @@ impl Default for SparseOptions {
             features: 8192,
             overlap: 10,
             matching: "sequential".into(),
+            mask_path: None,
             gauge: Gauge {
                 scale_m_per_unit: 1.0,
                 camera_height_m: 1.6,
@@ -139,7 +144,12 @@ pub fn run(options: &SparseOptions, source: impl Into<String>) -> Result<SparseS
                 options.threads.to_string(),
                 "--SiftExtraction.max_num_features".into(),
                 options.features.to_string(),
-            ],
+            ]
+            .into_iter()
+            .chain(options.mask_path.as_ref().into_iter().flat_map(|mask| {
+                ["--ImageReader.mask_path".to_string(), path(mask)]
+            }))
+            .collect::<Vec<_>>(),
         )?;
         if options.matching == "exhaustive" {
             run_stage(
