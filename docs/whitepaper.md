@@ -960,6 +960,13 @@ shadow strata, the optical transport and the sun's shadow ray skipped — the
 difference is one predicate, not one function. The engine cannot have two
 lighting laws that disagree, because there is only one.
 
+**A delta emitter carries both faces.** The sun was diffuse-only; as the last
+member of the delta loop it now carries the same specular lobe as a lamp, with
+no falloff. Measured on the film: V1 MAE **63.70 → 62.81**, SSIM **0.2293 →
+0.2313** (wins 11 → 12/20), edges unchanged; the cross-game smoke stays 5/5.
+A visible change that improves the grounded metric is the test an emitter's
+completeness must pass — not the fact that the code compiles.
+
 **Standing falsifiers.** (a) If a per-panel scalar ambient factor explains the
 within-panel residual, the measure law is wrong; measured `r = +0.40 (n = 9)`,
 so it is refuted. (b) If a page-carried seed improves when a second visibility

@@ -20,8 +20,8 @@
       },
       "measured": {
         "poses": 20,
-        "styled": 63.7,
-        "authored": 76.51,
+        "styled": 62.81,
+        "authored": 76.47,
         "wins": "20/20"
       },
       "rule": "styled < authored at every pose",
@@ -108,10 +108,10 @@
       },
       "measured": {
         "poses": 20,
-        "styled": 0.2293,
-        "authored": 0.2341,
-        "wins": "11/20",
-        "mean_delta": -0.0002
+        "styled": 0.2313,
+        "authored": 0.2328,
+        "wins": "12/20",
+        "mean_delta": 0.0026
       },
       "rule": "data requirement: adjacent-frame motion (12.2 px) exceeds the lattice period (10 px). After the sky anchor the mean difference is -0.0002 at 11/20 wins; the median gap is dragged by f_0003/f_0005, where panel 4 renders 119 against a source 35 -- the footage is shaded under the lattice and the seed has no shadowing sun",
       "verdict": "data-requirement",

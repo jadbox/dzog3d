@@ -3261,6 +3261,14 @@ fn shade(
                         if (!shadow.valid) {
                             field += albedo * camera.sky_sun_color.rgb
                                 * camera.sky_sun_color.w * ndotl;
+                            // The same lobe a lamp gets: a delta carries both
+                            // faces of its measure, diffuse and specular.
+                            if (specular_weight > 0.0) {
+                                let spec = specular_ggx(n, v, sun_dir, roughness, 0.04)
+                                    * specular_weight;
+                                specular += camera.sky_sun_color.rgb * spec
+                                    * camera.sky_sun_color.w;
+                            }
                         }
                     } else {
                         field += albedo * camera.sky_sun_color.rgb
