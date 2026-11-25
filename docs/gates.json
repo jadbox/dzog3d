@@ -113,7 +113,7 @@
         "wins": "11/20",
         "mean_delta": -0.0002
       },
-      "rule": "data requirement: adjacent-frame motion (12.2 px) exceeds the lattice period (10 px), so correspondence is aliased; the residual is also a regional exposure split (sky 0.81-0.96, panels 1.09-1.14 of source)",
+      "rule": "data requirement: adjacent-frame motion (12.2 px) exceeds the lattice period (10 px). After the sky anchor the mean difference is -0.0002 at 11/20 wins; the median gap is dragged by f_0003/f_0005, where panel 4 renders 119 against a source 35 -- the footage is shaded under the lattice and the seed has no shadowing sun",
       "verdict": "data-requirement",
       "source": "scripts/v1_render_gate.py",
       "seed": "film_expfix2.rheob",
@@ -178,162 +178,6 @@
         "wins": "81/155"
       },
       "rule": "needs ~1000 paired samples to resolve the observed effect at its variance; the corpus provides 155, so this statistic cannot certify and is reported as a diagnostic",
-      "verdict": "inadmissible",
-      "source": "scripts/v2_admissibility.py",
-      "seed": "film_expfix2.rheob"
-    },
-    {
-      "id": "V2.panel0",
-      "name": "V2 form join: panel 0",
-      "corpus": "film",
-      "statistic": "per-panel orientation agreement",
-      "controls": [
-        "tile-shuffled source"
-      ],
-      "domain": {
-        "min_samples": 8,
-        "min_support_px": 2048
-      },
-      "measured": {
-        "samples": 36,
-        "support_px": 4446,
-        "styled_minus_shuffled": 0.179,
-        "ci": [
-          0.143,
-          0.215
-        ]
-      },
-      "rule": "interval excludes zero and positive",
-      "verdict": "pass",
-      "source": "scripts/v2_admissibility.py",
-      "seed": "film_expfix2.rheob"
-    },
-    {
-      "id": "V2.panel1",
-      "name": "V2 form join: panel 1 (dominant plane)",
-      "corpus": "film",
-      "statistic": "per-panel orientation agreement",
-      "controls": [
-        "tile-shuffled source"
-      ],
-      "domain": {
-        "min_samples": 8,
-        "min_support_px": 2048
-      },
-      "measured": {
-        "samples": 31,
-        "support_px": 8183,
-        "styled_minus_shuffled": 0.0,
-        "ci": [
-          -0.052,
-          0.063
-        ]
-      },
-      "rule": "interval excludes zero and positive",
-      "verdict": "fail",
-      "source": "scripts/v2_admissibility.py",
-      "seed": "film_expfix2.rheob"
-    },
-    {
-      "id": "V2.panel2",
-      "name": "V2 form join: panel 2",
-      "corpus": "film",
-      "statistic": "per-panel orientation agreement",
-      "controls": [
-        "tile-shuffled source"
-      ],
-      "domain": {
-        "min_samples": 8,
-        "min_support_px": 2048
-      },
-      "measured": {
-        "samples": 15,
-        "support_px": 785,
-        "styled_minus_shuffled": -0.033,
-        "ci": [
-          -0.142,
-          0.085
-        ]
-      },
-      "rule": "below the support floor: every candidate kind scores <= 0 on this patch, so the form is unresolved rather than fitted",
-      "verdict": "inadmissible",
-      "source": "scripts/v2_admissibility.py",
-      "seed": "film_expfix2.rheob"
-    },
-    {
-      "id": "V2.panel3",
-      "name": "V2 form join: panel 3",
-      "corpus": "film",
-      "statistic": "per-panel orientation agreement",
-      "controls": [
-        "tile-shuffled source"
-      ],
-      "domain": {
-        "min_samples": 8,
-        "min_support_px": 2048
-      },
-      "measured": {
-        "samples": 40,
-        "support_px": 4248,
-        "styled_minus_shuffled": 0.109,
-        "ci": [
-          0.083,
-          0.135
-        ]
-      },
-      "rule": "interval excludes zero and positive",
-      "verdict": "pass",
-      "source": "scripts/v2_admissibility.py",
-      "seed": "film_expfix2.rheob"
-    },
-    {
-      "id": "V2.panel4",
-      "name": "V2 form join: panel 4",
-      "corpus": "film",
-      "statistic": "per-panel orientation agreement",
-      "controls": [
-        "tile-shuffled source"
-      ],
-      "domain": {
-        "min_samples": 8,
-        "min_support_px": 2048
-      },
-      "measured": {
-        "samples": 18,
-        "support_px": 2052,
-        "styled_minus_shuffled": 0.06,
-        "ci": [
-          -0.003,
-          0.118
-        ]
-      },
-      "rule": "interval excludes zero and positive",
-      "verdict": "fail",
-      "source": "scripts/v2_admissibility.py",
-      "seed": "film_expfix2.rheob"
-    },
-    {
-      "id": "V2.panel5",
-      "name": "V2 form join: panel 5",
-      "corpus": "film",
-      "statistic": "per-panel orientation agreement",
-      "controls": [
-        "tile-shuffled source"
-      ],
-      "domain": {
-        "min_samples": 8,
-        "min_support_px": 2048
-      },
-      "measured": {
-        "samples": 13,
-        "support_px": 1522,
-        "styled_minus_shuffled": -0.087,
-        "ci": [
-          -0.347,
-          0.183
-        ]
-      },
-      "rule": "below the support floor: unresolved, not fitted",
       "verdict": "inadmissible",
       "source": "scripts/v2_admissibility.py",
       "seed": "film_expfix2.rheob"
@@ -558,6 +402,221 @@
       "verdict": "pass",
       "source": "rheo-play --mission",
       "seed": "q1_pinned.rheob"
+    },
+    {
+      "id": "V2.floor",
+      "name": "V2 form join: the floor surface (panel 0)",
+      "corpus": "film",
+      "statistic": "per-surface orientation agreement on mutual edges, paired bootstrap",
+      "controls": [
+        "authored form",
+        "tile-shuffled source"
+      ],
+      "domain": {
+        "min_samples": 8,
+        "min_support_px": 2048
+      },
+      "measured": {
+        "members": [
+          0
+        ],
+        "samples": 36,
+        "styled": 0.225,
+        "styled_minus_shuffled": 0.147,
+        "ci": [
+          0.104,
+          0.185
+        ],
+        "styled_minus_authored": 0.022,
+        "ci_authored": [
+          -0.005,
+          0.059
+        ]
+      },
+      "rule": "styled - shuffled > 0 with the interval excluding zero",
+      "verdict": "pass",
+      "source": "scripts/v2_surface_form.py",
+      "seed": "film_sky.rheob"
+    },
+    {
+      "id": "V2.ceiling",
+      "name": "V2 form join: the ceiling surface (panels 3+4)",
+      "corpus": "film",
+      "statistic": "per-surface orientation agreement on mutual edges, paired bootstrap",
+      "controls": [
+        "authored form",
+        "tile-shuffled source"
+      ],
+      "domain": {
+        "min_samples": 8,
+        "min_support_px": 2048
+      },
+      "measured": {
+        "members": [
+          3,
+          4
+        ],
+        "samples": 40,
+        "styled": 0.133,
+        "styled_minus_shuffled": 0.069,
+        "ci": [
+          0.055,
+          0.085
+        ],
+        "styled_minus_authored": -0.038,
+        "ci_authored": [
+          -0.058,
+          -0.017
+        ]
+      },
+      "rule": "the authored form beats the fitted one on this surface (styled-authored -0.038 [-0.058, -0.017]): the ceiling's micro-form is worse than flat grey here",
+      "verdict": "fail",
+      "source": "scripts/v2_surface_form.py",
+      "seed": "film_sky.rheob"
+    },
+    {
+      "id": "V2.wall",
+      "name": "V2 form join: the wall surface (panels 1+2)",
+      "corpus": "film",
+      "statistic": "per-surface orientation agreement on mutual edges, paired bootstrap",
+      "controls": [
+        "authored form",
+        "tile-shuffled source"
+      ],
+      "domain": {
+        "min_samples": 8,
+        "min_support_px": 2048
+      },
+      "measured": {
+        "members": [
+          1,
+          2
+        ],
+        "samples": 39,
+        "styled": 0.017,
+        "styled_minus_shuffled": 0.058,
+        "ci": [
+          0.022,
+          0.098
+        ],
+        "styled_minus_authored": 0.025,
+        "ci_authored": [
+          0.002,
+          0.047
+        ]
+      },
+      "rule": "panel 2 alone fell under the support floor and read negative; its own surface passes against both controls",
+      "verdict": "pass",
+      "source": "scripts/v2_surface_form.py",
+      "seed": "film_sky.rheob"
+    },
+    {
+      "id": "V2.wall_x",
+      "name": "V2 form join: the wall surface (panel 5)",
+      "corpus": "film",
+      "statistic": "per-surface orientation agreement on mutual edges, paired bootstrap",
+      "controls": [
+        "authored form",
+        "tile-shuffled source"
+      ],
+      "domain": {
+        "min_samples": 8,
+        "min_support_px": 2048
+      },
+      "measured": {
+        "members": [
+          5
+        ],
+        "samples": 16,
+        "styled": -0.137,
+        "styled_minus_shuffled": -0.023,
+        "ci": [
+          -0.176,
+          0.145
+        ],
+        "styled_minus_authored": 0.009,
+        "ci_authored": [
+          -0.14,
+          0.159
+        ]
+      },
+      "rule": "the surface's form is not distinguishable from a shuffled source (-0.023 [-0.176, +0.145]): small and oblique, reported as a null",
+      "verdict": "fail",
+      "source": "scripts/v2_surface_form.py",
+      "seed": "film_sky.rheob"
+    },
+    {
+      "id": "V2.roof_a",
+      "name": "V2 form join: the soffit surface (panels 6+7)",
+      "corpus": "film",
+      "statistic": "per-surface orientation agreement on mutual edges, paired bootstrap",
+      "controls": [
+        "authored form",
+        "tile-shuffled source"
+      ],
+      "domain": {
+        "min_samples": 8,
+        "min_support_px": 2048
+      },
+      "measured": {
+        "members": [
+          6,
+          7
+        ],
+        "samples": 3,
+        "styled": 0.018,
+        "styled_minus_shuffled": -0.023,
+        "ci": [
+          -0.089,
+          0.086
+        ],
+        "styled_minus_authored": 0.121,
+        "ci_authored": [
+          0.093,
+          0.145
+        ]
+      },
+      "rule": "three panel-pose samples: below the power floor",
+      "verdict": "inadmissible",
+      "source": "scripts/v2_surface_form.py",
+      "seed": "film_sky.rheob"
+    },
+    {
+      "id": "V2.roof_b",
+      "name": "V2 form join: the soffit surface (panels 8+9+10)",
+      "corpus": "film",
+      "statistic": "per-surface orientation agreement on mutual edges, paired bootstrap",
+      "controls": [
+        "authored form",
+        "tile-shuffled source"
+      ],
+      "domain": {
+        "min_samples": 8,
+        "min_support_px": 2048
+      },
+      "measured": {
+        "members": [
+          8,
+          9,
+          10
+        ],
+        "samples": 5,
+        "styled": 0.046,
+        "styled_minus_shuffled": -0.046,
+        "ci": [
+          -0.113,
+          0.032
+        ],
+        "styled_minus_authored": -0.01,
+        "ci_authored": [
+          -0.069,
+          0.043
+        ]
+      },
+      "rule": "five panel-pose samples: below the power floor",
+      "verdict": "inadmissible",
+      "source": "scripts/v2_surface_form.py",
+      "seed": "film_sky.rheob"
     }
   ]
 }

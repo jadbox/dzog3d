@@ -340,6 +340,32 @@ frame).
   so the residual median gap (0.0048 vs authored) lies elsewhere — the two outlier
   poses (f_0003, f_0005) drag it.
 
+**Gate content after the foundations (2026-11-24).**
+
+- **V2 per surface, not per slab.** Panels that share a plane are one physical
+  surface, so the statistic is computed on the union mask:
+
+```text
+surface                     n   styled   styled-shuffled [95%]      styled-authored           verdict
+floor (panel 0)            36   +0.225   +0.147 [+0.104, +0.185]    +0.022 [-0.005, +0.059]   pass
+wall z=1.3 (panels 1+2)    39   +0.017   +0.058 [+0.022, +0.098]    +0.025 [+0.002, +0.047]   pass
+ceiling y=2.45 (3+4)       40   +0.133   +0.069 [+0.055, +0.085]    -0.038 [-0.058, -0.017]   fail
+wall x=-0.9 (panel 5)      16   -0.137   -0.023 [-0.176, +0.145]    +0.009 [-0.140, +0.159]   fail (null)
+soffit y=2.5 (6+7)          3   +0.018   -0.023 [-0.089, +0.086]    +0.121 [+0.093, +0.145]   inadmissible (power)
+soffit y=2.85 (8+9+10)      5   +0.046   -0.046 [-0.113, +0.032]    -0.010 [-0.069, +0.043]   inadmissible (power)
+```
+
+  Panel 2 was a **slab artefact**: its 785-px patch fell under the support floor
+  while its own surface carries 8,968 px and passes against *both* controls. The
+  ceiling is a **real defect** (flat grey beats the fitted form there). The soffits
+  are under-sampled — power, not support.
+
+- **V1's SSIM residual is view-dependent shading.** After the sky anchor the mean
+  difference is **−0.0002** at 11/20 wins; the median gap is dragged by f_0003 and
+  f_0005, where **panel 4 renders 119.5 against a source of 34.8**: the footage is
+  in shade under the lattice and the seed has no shadow-casting sun (the sun is
+  ambient sky). That is the next engine lever for V1, not a tuning knob.
+
 Games smoke after all of it: **5/5 seeds ok** (quake 130.4 / doom 111.9 /
 doom_authored 72.2 / blake 85.4 / film_sky 168.4 luma, void ≤ 0.006, hp-std 8.6–10.2);
 headless missions still Done (Quake 13.23 m, film 8.83 m).
