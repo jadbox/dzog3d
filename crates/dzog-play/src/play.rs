@@ -3423,7 +3423,12 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
                 actor.follow_camera(&scene)
             };
         } else if !still_poses.is_empty() {
-            scene.camera = still_poses[(frame as usize).min(still_poses.len() - 1)].clone();
+            // The warmup settles the field at the FIRST pose; the recorded
+            // frames are then poses 0..N-1 in order. Indexing by `frame` alone
+            // shifts every recorded pose by the warmup (a scoring bug measured:
+            // the first recorded frame rendered pose 48, not pose 0).
+            let pose_index = if frame < warmup { 0 } else { frame - warmup } as usize;
+            scene.camera = still_poses[pose_index.min(still_poses.len() - 1)].clone();
         } else if let Some(pose) = &still_pose {
             scene.camera = pose.clone();
         } else {

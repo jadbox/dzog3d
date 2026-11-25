@@ -2252,8 +2252,9 @@ reprojection gate comparing the same world point across two poses.
 
 **Full-coverage rule (2026-11-26).** Overwatch's paged interior seed scored
 **52.38 MAE / 0.448 SSIM over all 125 fit poses** (a 12-pose sample had read
-46.70; the sample was optimistic). Q2 stays the better MAE at **49.01 / 0.341
-over 25 of 25**; OW is the better SSIM. Only full-coverage numbers are
+46.70; the sample was optimistic). Corrected after the pose-alignment fix: **Q2 48.17 / 0.301 (25 of 25)**,
+**OW 55.05 / 0.406 (125 of 125)**. The earlier 49.01 / 52.38 were
+misaligned by the warmup and are withdrawn. Only full-coverage numbers are
 admissible. Clips: `out/422_q2_rtx_room.mp4`, `out/423_ow_interior_mission.mp4`
 (both AV1/AAC 30 s, verified).
 
