@@ -2046,6 +2046,14 @@ crashes in this build). Looser SIFT lifts detections 3.3k→6.1k and maps. The n
 scoreboard, weapons) at 1.6 % of pixels by edge persistence — a general
 instrument for every game capture, no game named.
 
+**The metric gate discriminates (2026-11-25).** Across captures, `evaluate
+scale` passes the film (level floor) at **1.06 %** and fails Doom (4.1e5 %),
+`doom_norm`, the Overwatch range (307 %) and Hero Mastery. The gate is working:
+a game capture has no ground plane in view throughout (looking up, several
+levels, planes that fit walls), so the camera-height prior is not an invariant.
+The requirement is a capture property — a level floor across the sequence, or a
+second metric anchor. Do not lower the gate.
+
 **A translation-rich capture (2026-11-25) — the gauge is the blocker.** A Hero
 Mastery course at 8 fps registers only in fragments (320 frames → 5 models; the
 largest 101 frames / 1941 points / 0.99 px). The engine reprojects it at
