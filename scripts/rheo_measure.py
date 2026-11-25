@@ -320,6 +320,16 @@ def render(bundle: Path, pose: dict, out_png: Path, exposure: float,
            width: int, height: int, work: Path) -> bool:
     out_png.parent.mkdir(parents=True, exist_ok=True)
     pose_path = out_png.with_suffix(".pose.json")
+    # Normalise whatever the caller passes: a pose may carry numpy scalars from
+    # the measurement code, and the player reads JSON.
+    pose = {
+        "position": np.asarray(pose["position"], float).tolist(),
+        "yaw": float(pose["yaw"]),
+        "pitch": float(pose["pitch"]),
+        "fov_deg": float(pose.get("fov_deg", 0.0)),
+    }
+    if pose["fov_deg"] <= 0.0:
+        raise ValueError("render: the pose carries no fov_deg")
     pose_path.write_text(json.dumps(pose))
     record = work / "record"
     record.mkdir(parents=True, exist_ok=True)

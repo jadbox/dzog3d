@@ -467,10 +467,14 @@
         "ci_authored": [
           -0.058,
           -0.017
-        ]
+        ],
+        "ablation_no_form": 0.133,
+        "ablation_no_page": 0.133,
+        "energy_ratio_styled": 0.28,
+        "energy_ratio_authored": 0.22
       },
-      "rule": "the authored form beats the fitted one on this surface (styled-authored -0.038 [-0.058, -0.017]): the ceiling's micro-form is worse than flat grey here",
-      "verdict": "fail",
+      "rule": "the authored control's win is the instrument, not the form: removing the ceiling's form (+0.133) and withholding its page (+0.133) both leave the agreement identical, while both renderings carry only 0.22-0.28x the footage's edge energy -- a smooth wash wins a direction statistic on a huge low-structure surface. The real defect is under-structure (3.5x)",
+      "verdict": "inadmissible",
       "source": "scripts/v2_surface_form.py",
       "seed": "film_sky.rheob"
     },

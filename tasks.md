@@ -360,6 +360,19 @@ soffit y=2.85 (8+9+10)      5   +0.046   -0.046 [-0.113, +0.032]    -0.010 [-0.0
   ceiling is a **real defect** (flat grey beats the fitted form there). The soffits
   are under-sampled — power, not support.
 
+- **The ceiling's defect is under-structure, not its form** (two ablations): removing
+  the ceiling's form and withholding its page both leave the surface agreement at
+  **+0.133**, identical to before; the edge energy on that surface is **0.28× the
+  source (styled) and 0.22× (authored)**. So the authored control's win is a
+  smooth-wash artefact of a direction statistic on a huge low-structure surface, and
+  the *real* defect is that the footage's ceiling carries 3.5× the structure either
+  rendering does. `V2.ceiling` is reclassified **inadmissible** with these numbers.
+
+- **A per-panel ambient factor is not the lever for V1's residual**: the fit points'
+  occlusion of the sky predicts a panel's brightness ratio only weakly
+  (**r = +0.40 over 9 panels**), so the residual is *within-panel, view-dependent*
+  shading. That is an engine feature (shadowed ambient/GI), not a seed constant.
+
 - **V1's SSIM residual is view-dependent shading.** After the sky anchor the mean
   difference is **−0.0002** at 11/20 wins; the median gap is dragged by f_0003 and
   f_0005, where **panel 4 renders 119.5 against a source of 34.8**: the footage is
