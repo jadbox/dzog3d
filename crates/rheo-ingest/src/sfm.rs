@@ -144,6 +144,15 @@ pub fn run(options: &SparseOptions, source: impl Into<String>) -> Result<SparseS
                 options.threads.to_string(),
                 "--SiftExtraction.max_num_features".into(),
                 options.features.to_string(),
+                // Rendered footage is soft and anti-aliased: its corner response
+                // sits below a photograph's. Measured on an Overwatch course,
+                // the strict default registers 4/320 frames and the loose
+                // threshold registers 101, so the threshold is a capture
+                // property, not a quality knob.
+                "--SiftExtraction.peak_threshold".into(),
+                "0.002".into(),
+                "--SiftExtraction.edge_threshold".into(),
+                "12".into(),
             ]
             .into_iter()
             .chain(options.mask_path.as_ref().into_iter().flat_map(|mask| {

@@ -97,6 +97,12 @@ emitter added this session needed a new flag (`observed_light`,
    pressure, not correctness; splitting before (1) and (2) means splitting
    twice.
 
+**Product SfM threshold (2026-11-25).** `ingest sfm` used COLMAP's strict SIFT
+defaults and registered **4/320** frames of a soft 960x540 game clip; the same
+frames with `peak_threshold 0.002` / `edge_threshold 12` registered **101**.
+The loose thresholds are now the product default, with the measurement beside
+them: a render's corner response is a capture property, not a quality knob.
+
 **Recommendation after the first measurement (2026-11-25).** The gauge law is
 in and passes the film; what fails on games is *support density*, and the same
 density blocked the visibility carrier. So the order changes: **make one dense
