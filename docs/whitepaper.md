@@ -916,6 +916,18 @@ one falls back to the triangle-ray operator, so nothing shipped changes. The
 shader and the baker derive the dims from the same rule (`ceil(extent / cell)`),
 so the field has exactly one description.
 
+**One dense support serves the gauge and the field.** The metric scale and the
+visibility carrier are different questions about the same body of evidence, and
+they fail together for one reason: the sparse MVS cloud has no point under the
+observer and no surface in the cell. The law: the seed's support is the **TSDF**
+when the pipeline produced one; the sparse cloud is a projection of it (and its
+fallback). Measured: the observer gauge passes the film at **0.3974 m/unit**
+(plane gauge 0.3791, 4.8 % apart; holdout 0.91 %; shuffled control +6.0 %), and
+fails Hero Mastery and the Overwatch range only on density — **87/101 and 13/33
+cameras have no support point beneath them**. A level floor is no longer the
+requirement; **density** is, and density is a pipeline stage, not a capture
+accident.
+
 **Standing falsifiers.** (a) If a per-panel scalar ambient factor explains the
 within-panel residual, the measure law is wrong; measured `r = +0.40 (n = 9)`,
 so it is refuted. (b) If a page-carried seed improves when a second visibility
