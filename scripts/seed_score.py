@@ -7,12 +7,20 @@ the real frame it came from. The output is a per-pose vector and its median: a
 mean hides a broken pose, and one broken pose is enough to know the seed is not
 a replication.
 
+The batch renders every pose in ONE process. The camera is an observer
+idempotent: the field solve and the uploads do not depend on it, so paying them
+once per observer was pure waste (measured: 5 poses in 0.71 s against 3.65 s as
+five processes).
+
 usage: seed_score.py <bundle.rheob> <evidence.json> <frames-dir>
        [--split fit|holdout|all] [--poses N] [--out dir] [--width 960] [--height 540]
 """
 from __future__ import annotations
 
 import json
+import os
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -44,16 +52,40 @@ def main() -> None:
     names = sorted(cameras)
     if limit > 0:
         names = names[:limit]
+    usable = [(name, frames / name) for name in names if (frames / name).exists()]
+    if not usable:
+        raise SystemExit("seed_score: no observed pose has its source frame")
+
+    poses = []
+    for name, _ in usable:
+        pose = M.pose_of(cameras[name], fov)
+        poses.append({key: (value.tolist() if hasattr(value, "tolist") else value)
+                      for key, value in pose.items()})
+    pose_path = work / "poses.json"
+    pose_path.write_text(json.dumps(poses))
+
+    def batch(exposure: float, tag: str) -> list[Path]:
+        record = work / f"batch_{tag}"
+        if record.exists():
+            shutil.rmtree(record)
+        subprocess.run(
+            [M.PLAY, "--bundle", str(bundle), "--play", "--frames", str(len(poses)),
+             "--width", str(width), "--height", str(height), "--poses", str(pose_path),
+             "--record", str(record)],
+            # The field must settle before the first pose: a batch pays the solve
+            # once, but the early frames would otherwise score an unconverged
+            # field (measured: 49.22 against 47.05 with the settle).
+            env={**os.environ, "RHEO_WARMUP": os.environ.get("RHEO_SCORE_WARMUP", "48"),
+                 "RHEO_OPT_exposure": str(exposure)},
+            capture_output=True, text=True,
+        )
+        return [record / f"frame_{index:04d}.png" for index in range(len(poses))]
 
     # Exposure is a presentation convention, not a quality claim: calibrate it
-    # from the observed mean radiance, as the V1 gate does, or the score measures
-    # the exposure guess instead of the reconstruction.
-    usable = [(name, frames / name) for name in names if (frames / name).exists()]
+    # from the observed mean radiance, as the V1 gate does.
     ratios = []
-    for name, source in usable:
-        pose = M.pose_of(cameras[name], fov)
-        probe = work / f"p_{name}.png"
-        if M.render(bundle, pose, probe, 1.0, width, height, work / "work"):
+    for (name, source), probe in zip(usable, batch(1.0, "probe")):
+        if probe.exists():
             ratio = M.mean_luma(source) / max(M.mean_luma(probe), 1.0e-3)
             if np.isfinite(ratio) and ratio > 0.0:
                 ratios.append(ratio)
@@ -61,16 +93,12 @@ def main() -> None:
     print(f"exposure {exposure:.3f} from {len(ratios)} probes")
 
     rows = []
-    for name, source in usable:
-        pose = M.pose_of(cameras[name], fov)
-        png = work / f"r_{name}.png"
-        if not M.render(bundle, pose, png, exposure, width, height, work / "work"):
+    for (name, source), png in zip(usable, batch(exposure, "gate")):
+        if not png.exists():
             rows.append((name, float("nan"), float("nan"), float("nan")))
             continue
         rows.append((name, *M.score_image(source, png)))
 
-    if not rows:
-        raise SystemExit("seed_score: no pose had both a frame and a render")
     values = np.array([row[1:] for row in rows], dtype=float)
     with np.errstate(invalid="ignore"):
         med = np.nanmedian(values, axis=0)

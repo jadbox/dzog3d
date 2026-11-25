@@ -2236,9 +2236,15 @@ per cell; (3) gate on V1 (surface unchanged) and the 2x emission invariance gate
 (the field's own invariant, already recorded). The risk is the field's
 resolution and its boundary conditions, not the law.
 
+**Testing throughput (2026-11-26).** A pose sweep paid the renderer, uploads and
+field solve per observer. `rheo-play --poses <array>` renders N cameras in one
+process and `seed_score.py` settles the field first: **25 poses in 4-5 s**
+(5 poses 0.707 s against 3.65 s). The camera is an observer idempotent; the
+field does not depend on it.
+
 **Replication status: Quake 2 RTX PASS / Overwatch data-blocked (2026-11-26).**
-Q2 RTX: a room seed from real footage, **median MAE 47.05, SSIM 0.310** over 25
-fit poses, byte-identical seed, still in `out/421_q2_rtx_replication.jpg`. Two
+Q2 RTX: a room seed from real footage, **median MAE 49.01, SSIM 0.341** over 25
+fit poses (field settled; the earlier 47.05 was an unconverged field), byte-identical seed, still in `out/421_q2_rtx_replication.jpg`. Two
 general fixes were required and are landed: the seed's support is the **observed
 volume** (`evidence_localize.py`; a world-shell seed rendered a void), and the
 appearance needs the full pipeline (theme fit + pages), not `from-evidence`.

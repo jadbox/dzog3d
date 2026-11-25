@@ -79,6 +79,10 @@ pub struct PlayOptions {
     /// `{position, yaw, pitch, fov_deg}`; it is an observer projection, not a
     /// second camera type.
     pub pose: Option<PathBuf>,
+    /// A list of poses to render in one process: the renderer, the uploads and
+    /// the field solve are paid once for the batch, not once per observer.
+    /// The camera is an observer idempotent; the field does not depend on it.
+    pub poses: Option<PathBuf>,
     pub fps: f32,
     pub window: bool,
     pub bundles: Option<PathBuf>,
@@ -125,6 +129,7 @@ impl Default for PlayOptions {
             record: None,
             record_video: None,
             pose: None,
+            poses: None,
             fps: 30.0,
             window: false,
             bundles: None,
@@ -3230,6 +3235,28 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
             fov_deg: pose["fov_deg"].as_f64().unwrap_or(60.0) as f32,
         }
     });
+    let still_poses: Vec<rheo_dzog_render::room::RoomCamera> = options
+        .poses
+        .as_ref()
+        .map(|path| {
+            let text = std::fs::read_to_string(path).expect("poses json");
+            let values: Vec<serde_json::Value> =
+                serde_json::from_str(&text).expect("poses json");
+            values
+                .iter()
+                .map(|pose| rheo_dzog_render::room::RoomCamera {
+                    position: [
+                        pose["position"][0].as_f64().unwrap_or(0.0) as f32,
+                        pose["position"][1].as_f64().unwrap_or(0.0) as f32,
+                        pose["position"][2].as_f64().unwrap_or(0.0) as f32,
+                    ],
+                    yaw: pose["yaw"].as_f64().unwrap_or(0.0) as f32,
+                    pitch: pose["pitch"].as_f64().unwrap_or(0.0) as f32,
+                    fov_deg: pose["fov_deg"].as_f64().unwrap_or(60.0) as f32,
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     let mut actor = options.session.then(|| SessionActor::spawn(authored));
     let mut interactables = if options.mission {
         Some(Interactable::spawn_mission(authored, &anchors))
@@ -3395,6 +3422,8 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
             } else {
                 actor.follow_camera(&scene)
             };
+        } else if !still_poses.is_empty() {
+            scene.camera = still_poses[(frame as usize).min(still_poses.len() - 1)].clone();
         } else if let Some(pose) = &still_pose {
             scene.camera = pose.clone();
         } else {
