@@ -116,7 +116,9 @@ camera-attached weapon and a forward-looking camera never sees the floor
 beneath itself. Two fixes, both existing instruments: mask the screen-fixed
 layer before SfM/dense (`overlay_mask.py`), and fit the **local floor plane from
 the visible support ahead** rather than sampling beneath. Cost law: `t = 0.013 s
-x (px/518k) x (iterations/5) x images`.
+x (px/518k) x (iterations/5) x images`. The downscale is measured:
+**13 -> 1.6 s/image (8.1x)** at 480x270 x3, including the undistort, so 220
+images are ~6 min instead of ~48.
 
 **Flux seam, stage 1 (2026-11-25).** `shade` had four paths for light: a
 per-light loop, a sun block, a sky block and the GI field, with one `field`
