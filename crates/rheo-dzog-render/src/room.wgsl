@@ -2740,6 +2740,12 @@ fn opaque_occlusion_dir(
             }
         }
     }
+    // One support for every emitter: a lamp ray meets the same point support a
+    // sky ray does, so the carrier ladder is a property of the world, not of
+    // the emitter that happens to be asking.
+    if (include_panels && camera.sky_params.z > 0.5 && sky_blocked(origin, dir, distance)) {
+        return 0.0;
+    }
     return holon;
 }
 

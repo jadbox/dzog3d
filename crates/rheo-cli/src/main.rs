@@ -3194,16 +3194,20 @@ fn ingest_tsdf(args: &[String]) -> Result<(), String> {
         index += 2;
     }
     let started = std::time::Instant::now();
-    let stats = rheo_ingest::tsdf::run(&options)?;
+    let result = rheo_ingest::tsdf::run(&options);
     rheo_ingest::stage::record(
         "tsdf",
         started.elapsed().as_secs_f64(),
-        serde_json::json!({
-            "frames": stats.frames,
-            "voxels": stats.observed_voxels,
-            "resolution": stats.resolution,
-        }),
+        match &result {
+            Ok(stats) => serde_json::json!({
+                "frames": stats.frames,
+                "voxels": stats.observed_voxels,
+                "resolution": stats.resolution,
+            }),
+            Err(_) => serde_json::json!({"failed": true}),
+        },
     );
+    let stats = result?;
     println!(
         "tsdf: {} frames, {} voxels observed at {}, voxel {:.3} m -> {}",
         stats.frames,
@@ -3249,9 +3253,19 @@ fn ingest_dense(args: &[String]) -> Result<(), String> {
         index += 2;
     }
     let out = out.ok_or("ingest dense needs --out")?;
+    // Record the stage whether it succeeds or fails: a failed stage's time is
+    // still a measurement, and an unrecorded failure looks like a hang.
     let started = std::time::Instant::now();
-    let stats = rheo_ingest::dense::run(&options)?;
-    rheo_ingest::stage::record("dense", started.elapsed().as_secs_f64(), stats.as_json());
+    let result = rheo_ingest::dense::run(&options);
+    rheo_ingest::stage::record(
+        "dense",
+        started.elapsed().as_secs_f64(),
+        match &result {
+            Ok(stats) => stats.as_json(),
+            Err(_) => serde_json::json!({"failed": true}),
+        },
+    );
+    let stats = result?;
     std::fs::write(
         &out,
         serde_json::to_vec_pretty(&stats.as_json()).map_err(|error| error.to_string())?,
@@ -3331,16 +3345,20 @@ fn ingest_sfm(args: &[String]) -> Result<(), String> {
             .unwrap_or_else(|| "source".into())
     });
     let started = std::time::Instant::now();
-    let stats = rheo_ingest::sfm::run(&options, label)?;
+    let result = rheo_ingest::sfm::run(&options, label);
     rheo_ingest::stage::record(
         "sfm",
         started.elapsed().as_secs_f64(),
-        serde_json::json!({
-            "frames": stats.frames,
-            "registered": stats.registered,
-            "points": stats.evidence.points.len(),
-        }),
+        match &result {
+            Ok(stats) => serde_json::json!({
+                "frames": stats.frames,
+                "registered": stats.registered,
+                "points": stats.evidence.points.len(),
+            }),
+            Err(_) => serde_json::json!({"failed": true}),
+        },
     );
+    let stats = result?;
     std::fs::write(&out, stats.evidence.to_json()?)
         .map_err(|error| format!("{}: {error}", out.display()))?;
     println!(
