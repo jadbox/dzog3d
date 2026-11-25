@@ -2046,6 +2046,22 @@ crashes in this build). Looser SIFT lifts detections 3.3k→6.1k and maps. The n
 scoreboard, weapons) at 1.6 % of pixels by edge persistence — a general
 instrument for every game capture, no game named.
 
+**The occupancy carrier is implemented (2026-11-25).** The point support is
+bit-packed (one bit per cell; cell = the support quantum or the budget's
+finest, whichever is coarser), written into the visibility buffer's existing
+sky slot, and marched by the same `V` operator (Amanatides–Woo). One slot, one
+operator, one support — no new binding, no world scalar lattice. `seed_build`
+bakes it from the evidence's points; a seed without one falls back to the
+triangle-ray operator, so nothing shipped changes. Gate: `sky_operator_gate`
+reads GPU V against the CPU operator over the points. **Measured:** gate A
+passes (delta exactly 0); gate B fails (GPU V 0.078-0.684 vs CPU 0.148-0.704,
+rank -0.26), because at **0.07 points per cell** the support must be closed and
+a 1-cell closure self-occludes the surface it marks. V1 with the emitter is a
+wash (62.50 / 0.151 / 0.2198 vs 62.53 / 0.145 / 0.2234). The carrier is
+implemented and opt-in; the surface-resolved answer is the **uv carrier**, and
+the occupancy is lawful only where the density needs no closure (dense
+MVS/TSDF).
+
 **The metric gate discriminates (2026-11-25).** Across captures, `evaluate
 scale` passes the film (level floor) at **1.06 %** and fails Doom (4.1e5 %),
 `doom_norm`, the Overwatch range (307 %) and Hero Mastery. The gate is working:

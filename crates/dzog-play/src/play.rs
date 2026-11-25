@@ -7,7 +7,7 @@ use std::process::Command;
 
 use rheo_bundle::{read_manifest, read_section};
 use rheo_dzog_render::level::FieldComplex;
-use rheo_dzog_render::room::{SkyField, 
+use rheo_dzog_render::room::{Occupancy, 
     Capsule, Panel, PanelKind, RoomCamera, RoomLight, RoomOptions, RoomRenderer, RoomScene,
 };
 use rheo_relations::{PlaneClass, RelationGraph};
@@ -502,15 +502,16 @@ struct SceneJson {
     actors: Vec<ActorJson>,
     #[serde(default)]
     observed: Option<ObservedJson>,
-    /// Sky visibility baked from the point support, on the shadow lattice.
+    /// The point support's occupancy, baked at seed time (one bit per cell).
     #[serde(default)]
-    sky_field: Option<SkyFieldJson>,
+    occupancy: Option<OccupancyJson>,
 }
 
 #[derive(serde::Deserialize)]
-struct SkyFieldJson {
-    dims: [u32; 3],
-    data: Vec<u8>,
+struct OccupancyJson {
+    cell: f32,
+    /// Packed bits, x fastest, then y, then z.
+    words: Vec<u32>,
 }
 
 #[derive(serde::Deserialize, Default)]
@@ -1107,9 +1108,9 @@ pub fn parse_scene(bytes: &[u8]) -> Result<RoomScene, String> {
             bloom_strength: json.options.bloom_strength.unwrap_or(0.35),
             dither: json.options.dither.unwrap_or(1.0),
             shadow_light_budget: json.options.shadow_light_budget.unwrap_or(4),
-            sky_field: json
-                .sky_field
-                .map(|field| SkyField { dims: field.dims, data: field.data }),
+            occupancy: json
+                .occupancy
+                .map(|grid| Occupancy { cell: grid.cell, words: grid.words }),
             ..RoomOptions::default()
         },
         spheres: Vec::new(),

@@ -29,8 +29,8 @@
       "source": "scripts/v1_render_gate.py",
       "seed": "film_expfix2.rheob",
       "artifact": {
-        "path": "/tmp/opencode/v7/film_sky.rheob",
-        "sha256": "92ffbea1b8eb52a8aa8a083f34d386e08948ede6debc8cd69ef738b31542cd72"
+        "path": "/tmp/opencode/v7/film_occ2.rheob",
+        "sha256": "89b08e25eb9ef03aec4711a80358820766d5ab201c672f835949f84cf3ba82ce"
       },
       "updated": "2026-11-25"
     },
@@ -118,8 +118,8 @@
       "source": "scripts/v1_render_gate.py",
       "seed": "film_expfix2.rheob",
       "artifact": {
-        "path": "/tmp/opencode/v7/film_sky.rheob",
-        "sha256": "92ffbea1b8eb52a8aa8a083f34d386e08948ede6debc8cd69ef738b31542cd72"
+        "path": "/tmp/opencode/v7/film_occ2.rheob",
+        "sha256": "89b08e25eb9ef03aec4711a80358820766d5ab201c672f835949f84cf3ba82ce"
       },
       "updated": "2026-11-25"
     },

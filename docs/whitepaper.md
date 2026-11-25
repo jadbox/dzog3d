@@ -906,6 +906,16 @@ robust/local variants fail too. A seed therefore requires either a level floor
 (a capture property) or a second metric anchor. Registration success is not
 metric success, and a gate must report them separately.
 
+**The occupancy carrier is in.** The point support is bit-packed over the room
+box (one bit per cell, cell = the support quantum or the budget's finest,
+whichever is coarser), written into the visibility buffer's sky slot, and
+marched by the same `V` operator the lamp uses (Amanatides–Woo). One slot, one
+operator, one support: no second buffer, no second binding, no world scalar
+lattice. The seed builder bakes it from the evidence's points; a seed without
+one falls back to the triangle-ray operator, so nothing shipped changes. The
+shader and the baker derive the dims from the same rule (`ceil(extent / cell)`),
+so the field has exactly one description.
+
 **Standing falsifiers.** (a) If a per-panel scalar ambient factor explains the
 within-panel residual, the measure law is wrong; measured `r = +0.40 (n = 9)`,
 so it is refuted. (b) If a page-carried seed improves when a second visibility

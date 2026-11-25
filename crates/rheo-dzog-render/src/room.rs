@@ -1416,13 +1416,15 @@ pub fn chart_source_words(chart: &FieldChart, lights: &[RoomLight]) -> [u32; 8] 
     words
 }
 
-/// A sky-visibility field on the one support: one byte per lattice cell, over
-/// the room box, baked from the reconstruction's points. `dims` must match the
-/// shadow lattice so the shader samples the same support for every emitter.
+/// The point support's occupancy, bit-packed over the room box. One bit per
+/// cell, `words` in x-fastest order. The shader derives the cell dims from the
+/// same rule the baker used (`ceil(extent / cell)`), so the field has one
+/// description, and it lives in the visibility buffer's sky slot: no second
+/// buffer, no second binding.
 #[derive(Clone, Debug, PartialEq)]
-pub struct SkyField {
-    pub dims: [u32; 3],
-    pub data: Vec<u8>,
+pub struct Occupancy {
+    pub cell: f32,
+    pub words: Vec<u32>,
 }
 
 /// Per-frame render quality settings. Kept separate from scene geometry so a
@@ -1459,9 +1461,9 @@ pub struct RoomOptions {
     /// Off by default because a page-carried seed already carries the sky it
     /// saw; a reflectance surface is the case that needs it.
     pub sky_emitter: bool,
-    /// The sky-visibility field baked from the point support. When present the
-    /// emitter samples it instead of casting sky rays through the triangles.
-    pub sky_field: Option<SkyField>,
+    /// The point support's occupancy, baked at seed time. When present the sky
+    /// emitter marches it instead of casting rays through the triangle mesh.
+    pub occupancy: Option<Occupancy>,
     /// Diagnostic lens: render the sky-visibility operator itself, as radiance.
     pub sky_debug: bool,
     /// Whether the GI cascade uses the support field. Disable for the leak A/B.
@@ -1552,7 +1554,7 @@ impl Default for RoomOptions {
             chart_gi: true,
             provenance_gi: false,
             sky_emitter: false,
-            sky_field: None,
+            occupancy: None,
             sky_debug: false,
             gi_support: true,
             gi_aperture: true,
@@ -10709,7 +10711,7 @@ impl RoomRenderer {
         // other light keeps the observed ray.
         // Slot 3 carries the sky field when the seed publishes one; the light
         // budget yields it rather than growing a second lattice.
-        let light_budget = if scene.options.sky_field.is_some() {
+        let light_budget = if scene.options.occupancy.is_some() {
             scene.options.shadow_light_budget.min(3)
         } else {
             scene.options.shadow_light_budget
@@ -10906,22 +10908,19 @@ impl RoomRenderer {
         }
         self.shadow_params_base = shadow_bytes;
         queue.write_buffer(&self.shadow_params, 0, &shadow_bytes);
-        if let Some(field) = &scene.options.sky_field {
-            if field.dims == SHADOW_DIMS {
-                let mut digest = 1469598103934665603u64;
-                for value in &field.data {
-                    digest = (digest ^ u64::from(*value)).wrapping_mul(1099511628211);
+        if let Some(occupancy) = &scene.options.occupancy {
+            let mut digest = 1469598103934665603u64;
+            for word in &occupancy.words {
+                digest = (digest ^ u64::from(*word)).wrapping_mul(1099511628211);
+            }
+            if digest != self.sky_field_digest {
+                self.sky_field_digest = digest;
+                let slot_words = 4096usize;
+                let mut slot = vec![0u32; slot_words];
+                for (index, word) in occupancy.words.iter().take(slot_words).enumerate() {
+                    slot[index] = *word;
                 }
-                if digest != self.sky_field_digest {
-                    self.sky_field_digest = digest;
-                    let cells = SHADOW_DIMS[0] * SHADOW_DIMS[1] * SHADOW_DIMS[2];
-                    let mut slot = vec![0u8; cells as usize * 4];
-                    for (index, value) in field.data.iter().take(cells as usize).enumerate() {
-                        slot[index * 4..index * 4 + 4]
-                            .copy_from_slice(&u32::from(*value).to_le_bytes());
-                    }
-                    queue.write_buffer(&self.shadow_visibility, 3 * cells as u64 * 4, &slot);
-                }
+                queue.write_buffer(&self.shadow_visibility, 3 * 4096 * 4, bytemuck::cast_slice(&slot));
             }
         }
         // The visibility field depends on exactly what the kernel reads: the
@@ -11896,8 +11895,8 @@ impl RoomRenderer {
             [
                 if scene.options.sky_emitter { 1.0 } else { 0.0 },
                 if scene.options.sky_debug { 1.0 } else { 0.0 },
-                if scene.options.sky_field.is_some() { 1.0 } else { 0.0 },
-                0.0,
+                if scene.options.occupancy.is_some() { 1.0 } else { 0.0 },
+                scene.options.occupancy.as_ref().map_or(0.0, |o| o.cell),
             ],
         );
         let (local_min, local_max, local_dims) = match &scene.local_scatter {

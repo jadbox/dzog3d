@@ -2434,45 +2434,71 @@ fn field_visibility(p: vec3<f32>, light_index: u32) -> u32 {
     return shadow_visibility[index / 4u][index % 4u];
 }
 
-/// The sky-visibility field, sampled at a world point.
+/// One occupancy bit of the point support, at the lattice the host baked.
 ///
-/// The lattice is the same one the shadow strata use; the host writes the sky
-/// slot from the reconstruction's *point* support (the support that carries the
-/// pergola slats), so the emitter reads the geometry the footage measured, not
-/// the coarser triangle projection. Trilinear, in [0, 1].
-fn sky_field_cell(c: vec3<u32>, base: u32) -> f32 {
-    let dims = section_table.dims;
-    let index = base + c.x + dims.x * (c.y + dims.y * c.z);
-    return f32(shadow_visibility[index / 4u][index % 4u]);
+/// The lattice is the room box divided into `camera.sky_params.w` cells; the
+/// bits live in the sky slot of the visibility buffer, four bytes per vec4.
+/// Both the host packer and this reader derive the dims from the same rule
+/// (`ceil(extent / cell)`), so there is no second description of the field.
+fn sky_bit(p: vec3<u32>, dims: vec3<u32>) -> bool {
+    let index = p.x + dims.x * (p.y + dims.y * p.z);
+    if (index >= 131072u) {
+        return false;
+    }
+    let flat = 3u * 4096u + index / 32u;
+    let word = shadow_visibility[flat / 4u][flat % 4u];
+    return (word & (1u << (index % 32u))) != 0u;
 }
 
-fn sky_field_at(p: vec3<f32>) -> f32 {
-    let dims = section_table.dims;
-    if (dims.x == 0u) {
-        return 1.0;
+/// Does a ray from `p` along `d` meet occupied support before `reach`?
+///
+/// One Amanatides-Woo traversal of the point-support occupancy. The slats the
+/// triangle mesh cannot carry are one or two cells wide, so this is the
+/// operator's honest support: the reconstruction's points, not its projection.
+fn sky_blocked(p: vec3<f32>, d: vec3<f32>, reach: f32) -> bool {
+    let cell = camera.sky_params.w;
+    if (cell <= 0.0) {
+        return false;
     }
-    let uv = clamp(
-        (p - camera.room_min.xyz)
-            / max(camera.room_max.xyz - camera.room_min.xyz, vec3<f32>(1.0e-5)),
-        vec3<f32>(0.0),
-        vec3<f32>(1.0),
-    ) * vec3<f32>(dims) - vec3<f32>(0.5);
-    let cell = floor(uv);
-    let f = fract(uv);
-    let lo = vec3<u32>(clamp(cell, vec3<f32>(0.0), vec3<f32>(dims) - vec3<f32>(1.0)));
-    let hi = vec3<u32>(clamp(cell + vec3<f32>(1.0), vec3<f32>(0.0), vec3<f32>(dims) - vec3<f32>(1.0)));
-    let base = 3u * dims.x * dims.y * dims.z;
-    let s000 = sky_field_cell(vec3<u32>(lo.x, lo.y, lo.z), base);
-    let s100 = sky_field_cell(vec3<u32>(hi.x, lo.y, lo.z), base);
-    let s010 = sky_field_cell(vec3<u32>(lo.x, hi.y, lo.z), base);
-    let s110 = sky_field_cell(vec3<u32>(hi.x, hi.y, lo.z), base);
-    let s001 = sky_field_cell(vec3<u32>(lo.x, lo.y, hi.z), base);
-    let s101 = sky_field_cell(vec3<u32>(hi.x, lo.y, hi.z), base);
-    let s011 = sky_field_cell(vec3<u32>(lo.x, hi.y, hi.z), base);
-    let s111 = sky_field_cell(vec3<u32>(hi.x, hi.y, hi.z), base);
-    let z0 = mix(mix(s000, s100, f.x), mix(s010, s110, f.x), f.y);
-    let z1 = mix(mix(s001, s101, f.x), mix(s011, s111, f.x), f.y);
-    return mix(z0, z1, f.z) / 255.0;
+    let extent = camera.room_max.xyz - camera.room_min.xyz;
+    let dims = vec3<i32>(max(ceil(extent / cell), vec3<f32>(1.0)));
+    // Start one cell out: the surface's own closed cell is not an occluder.
+    let local = (p + d * (cell * 1.5) - camera.room_min.xyz) / cell;
+    let start = floor(local);
+    var voxel = array<i32, 3>(i32(start.x), i32(start.y), i32(start.z));
+    var step = array<i32, 3>(0, 0, 0);
+    var t_max = array<f32, 3>(1.0e30, 1.0e30, 1.0e30);
+    var t_delta = array<f32, 3>(1.0e30, 1.0e30, 1.0e30);
+    let dd = array<f32, 3>(d.x, d.y, d.z);
+    let ll = array<f32, 3>(local.x, local.y, local.z);
+    for (var a = 0u; a < 3u; a = a + 1u) {
+        if (abs(dd[a]) > 1.0e-7) {
+            step[a] = select(-1, 1, dd[a] > 0.0);
+            let forward = select(ll[a] - f32(voxel[a]), f32(voxel[a]) + 1.0 - ll[a],
+                                  dd[a] > 0.0);
+            t_max[a] = forward / abs(dd[a]);
+            t_delta[a] = 1.0 / abs(dd[a]);
+        }
+    }
+    let limit = reach / cell;
+    for (var i = 0u; i < 256u; i = i + 1u) {
+        let axis = select(select(2u, 1u, t_max[1] < t_max[2]), 0u,
+                          t_max[0] < min(t_max[1], t_max[2]));
+        if (t_max[axis] > limit) {
+            return false;
+        }
+        voxel[axis] = voxel[axis] + step[axis];
+        t_max[axis] = t_max[axis] + t_delta[axis];
+        if (voxel[0] < 0 || voxel[1] < 0 || voxel[2] < 0
+            || voxel[0] >= dims.x || voxel[1] >= dims.y || voxel[2] >= dims.z) {
+            return false;
+        }
+        if (sky_bit(vec3<u32>(u32(voxel[0]), u32(voxel[1]), u32(voxel[2])),
+                    vec3<u32>(dims))) {
+            return true;
+        }
+    }
+    return false;
 }
 
 /// The support cell's open fraction at a world point. The aperture texture is
@@ -2726,7 +2752,7 @@ fn opaque_occlusion_dir(
 /// surface frame, so the seed stays a function of its inputs.
 const HEMISPHERE_STEPS: u32 = 8u;
 
-fn hemisphere_visibility(p: vec3<f32>, n: vec3<f32>) -> f32 {
+fn hemisphere_visibility(p: vec3<f32>, n: vec3<f32>, occupied: bool) -> f32 {
     let up = select(vec3<f32>(0.0, 1.0, 0.0), n, abs(n.y) < 0.999);
     let t = normalize(cross(up, n));
     let b = cross(n, t);
@@ -2739,7 +2765,11 @@ fn hemisphere_visibility(p: vec3<f32>, n: vec3<f32>) -> f32 {
         let phi = 6.28318530718 * fract(f32(i) * 0.61803398875);
         let r = sqrt(u);
         let d = normalize(t * (r * cos(phi)) + b * (r * sin(phi)) + n * sqrt(max(0.0, 1.0 - u)));
-        open += opaque_occlusion_dir(origin, d, reach, true, 0xFFFFFFFFu, false);
+        if (occupied) {
+            open += select(1.0, 0.0, sky_blocked(origin, d, reach));
+        } else {
+            open += opaque_occlusion_dir(origin, d, reach, true, 0xFFFFFFFFu, false);
+        }
     }
     return open / f32(HEMISPHERE_STEPS);
 }
@@ -2749,10 +2779,10 @@ fn hemisphere_visibility(p: vec3<f32>, n: vec3<f32>) -> f32 {
 /// that field is the operator's sampled value; otherwise the ray operator over
 /// the triangle support answers.
 fn sky_occlusion(p: vec3<f32>, n: vec3<f32>) -> f32 {
-    if (camera.sky_params.z > 0.5) {
-        return sky_field_at(p);
-    }
-    return hemisphere_visibility(p, n);
+    // One operator; the carrier is chosen by what the seed measured. The
+    // occupancy (points) carries the slats; without it the triangle ray
+    // operator answers.
+    return hemisphere_visibility(p, n, camera.sky_params.z > 0.5);
 }
 
 // Dynamic capsules are a boundary section, not a second shadow world. The

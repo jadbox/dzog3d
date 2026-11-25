@@ -186,6 +186,51 @@ def apply_exposure(scene: dict, ratios: dict[int, float]) -> None:
         panel["exposure_provenance"] = "observed-per-panel"
 
 
+def build_occupancy(scene: dict, evidence: dict, budget_bits: int = 131072,
+                    quantum: float = 0.08) -> dict:
+    """The point support's occupancy, one bit per cell.
+
+    The cell is the support quantum (the reconstruction's own sampling) or the
+    finest the bit budget allows, whichever is coarser: form, not a tuned
+    magnitude. The shader derives the same dims from `ceil(extent / cell)`, so
+    the field has one description. The points are the support the footage
+    measured; the triangle mesh is its projection and cannot carry the slats.
+    """
+    lo = np.array(scene["room"]["min"], float)
+    hi = np.array(scene["room"]["max"], float)
+    extent = np.maximum(hi - lo, 1.0e-3)
+    cell = max(quantum, float(np.prod(extent) / budget_bits) ** (1.0 / 3.0))
+    while True:
+        dims = np.maximum(np.ceil(extent / (cell * 1.001)).astype(int), 1)
+        if int(np.prod(dims)) <= budget_bits:
+            break
+        cell *= 1.05
+    cell *= 1.001
+    frame = M.Frame.of(scene)
+    # A surface sampled sparsely must be *closed* at the lattice's resolution:
+    # one point per 0.07 cells would let a ray slip between cells, so each point
+    # marks its cell and its 26 neighbours. The closure is the sampling law, not
+    # a thickness knob.
+    words = np.zeros(budget_bits // 32, dtype=np.uint32)
+    offsets = [(dx, dy, dz) for dx in (-1, 0, 1) for dy in (-1, 0, 1) for dz in (-1, 0, 1)]
+    for point in evidence["points"]:
+        world = frame.to_world(point["xyz"])
+        index = np.floor((world - lo) / cell).astype(int)
+        for dx, dy, dz in offsets:
+            cell_index = index + np.array([dx, dy, dz])
+            if np.any(cell_index < 0) or np.any(cell_index >= dims):
+                continue
+            flat = int(cell_index[0] + dims[0] * (cell_index[1] + dims[1] * cell_index[2]))
+            words[flat >> 5] |= np.uint32(1) << np.uint32(flat & 31)
+    return {
+        "cell": float(cell),
+        "dims": [int(v) for v in dims],
+        "words": [int(w) for w in words],
+        "provenance": "inferred-occlusion",
+        "support": "points",
+    }
+
+
 def build(profile_path: Path, out: Path, skip_pages=False, skip_exposure=False) -> dict:
     profile = json.loads(profile_path.read_text())
     evidence_path = Path(profile["evidence"])
@@ -259,6 +304,8 @@ def build(profile_path: Path, out: Path, skip_pages=False, skip_exposure=False) 
     # Validate, then assert the seed's own fields and that pages are drawn.
     unpacked = work / "final"
     scene = M.bundle_scene(current, unpacked)
+    scene["occupancy"] = build_occupancy(scene, evidence)
+    (unpacked / "sections/scene.bin").write_text(json.dumps(scene))
     problems = validate(scene)
     if problems:
         raise SystemExit("seed schema: " + "; ".join(problems))
