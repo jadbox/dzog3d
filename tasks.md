@@ -97,6 +97,16 @@ emitter added this session needed a new flag (`observed_light`,
    pressure, not correctness; splitting before (1) and (2) means splitting
    twice.
 
+**Recommendation after the first measurement (2026-11-25).** The gauge law is
+in and passes the film; what fails on games is *support density*, and the same
+density blocked the visibility carrier. So the order changes: **make one dense
+support (the TSDF) the thing both read**, then do the `flux` collapse on top of
+a stable support, then the visibility ladder, then the shader split. Concretely:
+`ingest dense` on a game fragment -> `ingest tsdf` -> `ingest tsdf-points` ->
+`evaluate scale-observer`; if the gauge passes, the seed's occupancy bake reads
+the same TSDF (one support, two readers). The flux refactor touches every light
+path, so it wants the support settled first.
+
 **Top next task: the observer is the gauge.** SfM fixes the shape; the metric
 scale needs one length. The engine's prior is "camera 1.6 m above one global
 floor plane", which fails on ramps, corridors and multi-level courses (measured
