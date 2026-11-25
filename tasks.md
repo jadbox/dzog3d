@@ -2242,6 +2242,13 @@ process and `seed_score.py` settles the field first: **25 poses in 4-5 s**
 (5 poses 0.707 s against 3.65 s). The camera is an observer idempotent; the
 field does not depend on it.
 
+**Full-coverage rule (2026-11-26).** Overwatch's paged interior seed scored
+**52.38 MAE / 0.448 SSIM over all 125 fit poses** (a 12-pose sample had read
+46.70; the sample was optimistic). Q2 stays the better MAE at **49.01 / 0.341
+over 25 of 25**; OW is the better SSIM. Only full-coverage numbers are
+admissible. Clips: `out/422_q2_rtx_room.mp4`, `out/423_ow_interior_mission.mp4`
+(both AV1/AAC 30 s, verified).
+
 **Replication status: Quake 2 RTX PASS / Overwatch data-blocked (2026-11-26).**
 Q2 RTX: a room seed from real footage, **median MAE 49.01, SSIM 0.341** over 25
 fit poses (field settled; the earlier 47.05 was an unconverged field), byte-identical seed, still in `out/421_q2_rtx_replication.jpg`. Two
