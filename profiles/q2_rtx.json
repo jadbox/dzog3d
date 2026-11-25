@@ -11,6 +11,6 @@
     "high_pass_radius": 3.0
   },
   "exposure_passes": 2,
-  "notes": "Quake 2 RTX loop capture, localized to the observed volume. Pages are pinned so the build is a function of its inputs.",
+  "notes": "Quake 2 RTX loop capture, localized. Floor page only: paging the four walls measured 48.09 against 47.05, because the pages are observed radiance under a weak inferred sun and the calibrated exposure darkens them.",
   "sky_anchor": true
 }
