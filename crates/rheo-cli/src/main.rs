@@ -3231,6 +3231,11 @@ fn ingest_dense(args: &[String]) -> Result<(), String> {
                     .parse()
                     .map_err(|_| "--iterations must be an integer")?
             }
+            ("--keyframe-ratio", Some(value)) => {
+                options.keyframe_ratio = value
+                    .parse()
+                    .map_err(|_| "--keyframe-ratio must be a number")?
+            }
             ("--max-image-size", Some(value)) => {
                 options.max_image_size = value
                     .parse()

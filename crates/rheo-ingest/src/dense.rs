@@ -13,6 +13,10 @@ pub struct DenseOptions {
     pub model: PathBuf,
     pub dense: PathBuf,
     pub iterations: u32,
+    /// Keyframe spacing as a fraction of the observers' path diagonal; `0`
+    /// keeps every registered image. The model itself is subset, so the
+    /// undistorted images, the sparse model and every track agree.
+    pub keyframe_ratio: f32,
     /// Undistort at no more than this linear size; `0` keeps the capture's own.
     /// The dense pass only needs the support's own resolution, not the frame's.
     pub max_image_size: i32,
@@ -27,6 +31,7 @@ impl Default for DenseOptions {
             model: PathBuf::new(),
             dense: PathBuf::new(),
             iterations: 5,
+            keyframe_ratio: 0.0,
             max_image_size: 0,
             gpu: 0,
         }
@@ -82,12 +87,19 @@ pub fn run(options: &DenseOptions) -> Result<DenseStats, String> {
         .map_err(|error| format!("{}: {error}", options.dense.display()))?;
     let dense_images = options.dense.join("images");
     if !dense_images.is_dir() {
+        // A keyframed run subsets the model, not just the image list: COLMAP's
+        // workspace requires the two to agree, and a list alone aborts it.
+        let model_path = if options.keyframe_ratio > 0.0 {
+            subset_model(options)?
+        } else {
+            options.model.clone()
+        };
         let mut args = vec![
             "image_undistorter".into(),
             "--image_path".into(),
             path(&options.images),
             "--input_path".into(),
-            path(&options.model),
+            path(&model_path),
             "--output_path".into(),
             path(&options.dense),
             "--output_type".into(),
@@ -179,6 +191,53 @@ pub fn run(options: &DenseOptions) -> Result<DenseStats, String> {
         depth_maps,
         gpu,
     })
+}
+
+/// Subset the sparse model to keyframes spaced by a fraction of the observers'
+/// own path, and return the subset's directory. The spacing is a distance in
+/// the model's units, so it comes from the one length the model has: its path.
+fn subset_model(options: &DenseOptions) -> Result<std::path::PathBuf, String> {
+    let model = crate::colmap::ColmapModel::read(&options.model)?;
+    let points = crate::colmap::read_points_detailed(&options.model)?;
+    let mut images: Vec<(&str, [f64; 3])> = model
+        .images
+        .iter()
+        .map(|image| (image.name.as_str(), image.center()))
+        .collect();
+    images.sort_by(|left, right| left.0.cmp(right.0));
+    if images.len() < 2 {
+        return Ok(options.model.clone());
+    }
+    let mut lo = [f64::INFINITY; 3];
+    let mut hi = [f64::NEG_INFINITY; 3];
+    for (_, center) in &images {
+        for axis in 0..3 {
+            lo[axis] = lo[axis].min(center[axis]);
+            hi[axis] = hi[axis].max(center[axis]);
+        }
+    }
+    let extent = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]];
+    let diagonal = (extent[0] * extent[0] + extent[1] * extent[1] + extent[2] * extent[2]).sqrt();
+    let spacing = options.keyframe_ratio as f64 * diagonal.max(1.0e-9);
+    let mut keep: std::collections::HashSet<String> = Default::default();
+    let mut last: Option<[f64; 3]> = None;
+    for (name, center) in &images {
+        let spaced = match last {
+            None => true,
+            Some(previous) => {
+                let d = [center[0] - previous[0], center[1] - previous[1], center[2] - previous[2]];
+                (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() >= spacing
+            }
+        };
+        if spaced {
+            keep.insert((*name).to_string());
+            last = Some(*center);
+        }
+    }
+    let dir = options.dense.join("sparse_subset");
+    let stats = crate::colmap::write_subset(&dir, &model, &points, &keep)?;
+    eprintln!("dense: {} keyframes of {} images", stats[1], images.len());
+    Ok(dir)
 }
 
 fn run_tool(tool: &str, stage: &str, args: &[String]) -> Result<(), String> {

@@ -276,6 +276,138 @@ pub fn read_points_detailed(dir: &Path) -> Result<Vec<ColmapPoint>, String> {
     Ok(points)
 }
 
+/// Write a COLMAP model restricted to `keep`, returning `[cameras, images, points]`.
+///
+/// A dense stage pays per image, and COLMAP's workspace contract requires the
+/// image list, the undistorted images and the sparse model to agree. Naming a
+/// subset without subsetting the model breaks that contract (measured: COLMAP
+/// aborts), so this is the one writer that makes them agree. Each image's 2-D
+/// list is compacted, and every point's track is rebuilt from the compacted
+/// indices, so nothing dangles.
+pub fn write_subset(
+    dir: &Path,
+    model: &ColmapModel,
+    points: &[ColmapPoint],
+    keep: &std::collections::HashSet<String>,
+) -> Result<[usize; 3], String> {
+    let images: Vec<&ColmapImage> = model
+        .images
+        .iter()
+        .filter(|image| keep.contains(&image.name))
+        .collect();
+    if images.is_empty() {
+        return Err("subset: no images selected".into());
+    }
+    let by_id: std::collections::HashMap<i64, &ColmapPoint> =
+        points.iter().map(|point| (point.id, point)).collect();
+    let mut observed: std::collections::HashSet<i64> = Default::default();
+    for image in &images {
+        for observation in &image.observations {
+            observed.insert(observation.point);
+        }
+    }
+    let mut compacted: Vec<Vec<(f64, f64, i64)>> = Vec::with_capacity(images.len());
+    let mut camera_ids: std::collections::BTreeSet<i32> = Default::default();
+    for image in &images {
+        camera_ids.insert(image.camera_id);
+        let mut rows = Vec::new();
+        for observation in &image.observations {
+            if observed.contains(&observation.point) && by_id.contains_key(&observation.point) {
+                rows.push((observation.x, observation.y, observation.point));
+            }
+        }
+        compacted.push(rows);
+    }
+    let mut tracks: std::collections::BTreeMap<i64, Vec<(i32, i32)>> = Default::default();
+    for (index, image) in images.iter().enumerate() {
+        for (point_index, (_, _, point)) in compacted[index].iter().enumerate() {
+            tracks
+                .entry(*point)
+                .or_default()
+                .push((image.id, point_index as i32));
+        }
+    }
+    std::fs::create_dir_all(dir).map_err(|error| format!("{}: {error}", dir.display()))?;
+
+    let mut bytes = Vec::new();
+    write_u64(&mut bytes, camera_ids.len() as u64);
+    for id in &camera_ids {
+        let camera = model
+            .cameras
+            .get(id)
+            .ok_or_else(|| format!("subset: camera {id} is missing"))?;
+        write_i32(&mut bytes, camera.id);
+        write_i32(&mut bytes, camera.model);
+        write_u64(&mut bytes, camera.width);
+        write_u64(&mut bytes, camera.height);
+        for value in &camera.params {
+            write_f64(&mut bytes, *value);
+        }
+    }
+    write_bin(&dir.join("cameras.bin"), &bytes)?;
+
+    let mut bytes = Vec::new();
+    write_u64(&mut bytes, images.len() as u64);
+    for (index, image) in images.iter().enumerate() {
+        write_i32(&mut bytes, image.id);
+        for value in image.qvec {
+            write_f64(&mut bytes, value);
+        }
+        for value in image.tvec {
+            write_f64(&mut bytes, value);
+        }
+        write_i32(&mut bytes, image.camera_id);
+        write_c_string(&mut bytes, &image.name);
+        write_u64(&mut bytes, compacted[index].len() as u64);
+        for (x, y, point) in &compacted[index] {
+            write_f64(&mut bytes, *x);
+            write_f64(&mut bytes, *y);
+            write_i64(&mut bytes, *point);
+        }
+    }
+    write_bin(&dir.join("images.bin"), &bytes)?;
+
+    let mut bytes = Vec::new();
+    write_u64(&mut bytes, tracks.len() as u64);
+    for (id, track) in &tracks {
+        let point = by_id[id];
+        write_i64(&mut bytes, point.id);
+        for value in point.xyz {
+            write_f64(&mut bytes, value);
+        }
+        bytes.extend_from_slice(&point.rgb);
+        write_f64(&mut bytes, point.error);
+        write_u64(&mut bytes, track.len() as u64);
+        for (image_id, point2d) in track {
+            write_i32(&mut bytes, *image_id);
+            write_i32(&mut bytes, *point2d);
+        }
+    }
+    write_bin(&dir.join("points3D.bin"), &bytes)?;
+    Ok([camera_ids.len(), images.len(), tracks.len()])
+}
+
+fn write_bin(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    std::fs::write(path, bytes).map_err(|error| format!("{}: {error}", path.display()))
+}
+
+fn write_u64(bytes: &mut Vec<u8>, value: u64) {
+    bytes.extend_from_slice(&value.to_le_bytes());
+}
+fn write_i32(bytes: &mut Vec<u8>, value: i32) {
+    bytes.extend_from_slice(&value.to_le_bytes());
+}
+fn write_i64(bytes: &mut Vec<u8>, value: i64) {
+    bytes.extend_from_slice(&value.to_le_bytes());
+}
+fn write_f64(bytes: &mut Vec<u8>, value: f64) {
+    bytes.extend_from_slice(&value.to_le_bytes());
+}
+fn write_c_string(bytes: &mut Vec<u8>, value: &str) {
+    bytes.extend_from_slice(value.as_bytes());
+    bytes.push(0);
+}
+
 /// Read only sparse 3-D positions. Kept for gauge and lightweight probes.
 pub fn read_points(dir: &Path) -> Result<Vec<[f64; 3]>, String> {
     Ok(read_points_detailed(dir)?
@@ -341,6 +473,68 @@ fn read_c_string(cursor: &mut Cursor<&[u8]>, path: &Path) -> Result<String, Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_subset_round_trips_and_keeps_track_indices_valid() {
+        use std::collections::{BTreeMap, HashSet};
+        let mut cameras = BTreeMap::new();
+        cameras.insert(
+            1,
+            Camera {
+                id: 1,
+                model: 0,
+                width: 64,
+                height: 48,
+                params: vec![50.0, 32.0, 24.0],
+            },
+        );
+        let image = |id: i32, name: &str, points: Vec<(f64, f64, i64)>| ColmapImage {
+            id,
+            qvec: [1.0, 0.0, 0.0, 0.0],
+            tvec: [0.0; 3],
+            camera_id: 1,
+            name: name.into(),
+            observations: points
+                .into_iter()
+                .map(|(x, y, point)| ColmapObservation { point, x, y })
+                .collect(),
+        };
+        let model = ColmapModel {
+            cameras,
+            images: vec![
+                image(1, "a.png", vec![(1.0, 2.0, 10), (3.0, 4.0, 11)]),
+                image(2, "b.png", vec![(5.0, 6.0, 11), (7.0, 8.0, 12)]),
+            ],
+        };
+        let points = vec![
+            ColmapPoint { id: 10, xyz: [0.0; 3], rgb: [1, 2, 3], error: 0.5, track: vec![] },
+            ColmapPoint { id: 11, xyz: [1.0; 3], rgb: [4, 5, 6], error: 0.6, track: vec![] },
+            ColmapPoint { id: 12, xyz: [2.0; 3], rgb: [7, 8, 9], error: 0.7, track: vec![] },
+        ];
+        let dir = std::env::temp_dir().join("rheo_colmap_subset_test");
+        let _ = std::fs::remove_dir_all(&dir);
+        let keep: HashSet<String> = ["b.png".to_string()].into_iter().collect();
+        let stats = write_subset(&dir, &model, &points, &keep).unwrap();
+        assert_eq!(stats, [1, 1, 2], "one camera, one image, its two points");
+        let read = ColmapModel::read(&dir).unwrap();
+        assert_eq!(read.images.len(), 1);
+        assert_eq!(read.images[0].name, "b.png");
+        let read_points = read_points_detailed(&dir).unwrap();
+        assert_eq!(read_points.len(), 2);
+        let track_of = |id: i64| {
+            read_points
+                .iter()
+                .find(|point| point.id == id)
+                .unwrap()
+                .track
+                .clone()
+        };
+        assert_eq!(track_of(11), vec![(2, 0)], "the first compacted observation");
+        assert_eq!(track_of(12), vec![(2, 1)], "the second compacted observation");
+        // Point 10 was only seen by the dropped image, so it is gone.
+        assert!(read_points.iter().all(|point| point.id != 10));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn identity_quaternion_is_identity_rotation() {
