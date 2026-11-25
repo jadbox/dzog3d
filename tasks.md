@@ -403,6 +403,15 @@ soffit y=2.85 (8+9+10)      5   +0.046   -0.046 [-0.113, +0.032]    -0.010 [-0.0
     the authored control gains more at edges, so styled-beats-authored is
     **12/20 MAE, 0/20 edge, 17/20 SSIM**. With the emitter off V1 is
     **bit-identical** (63.70 / 0.081 / 0.2293, 20/20, 17/20, 11/20).
+- **The point-support bake is implemented and the carrier is falsified at 16³.**
+  `scripts/sky_field.py` bakes the operator from the reconstruction's points onto
+  the shadow lattice, slot 3; `sky_field_at` samples it; the light budget yields
+  the slot. Result: GPU **V 0.77–0.86** against the surface-projected CPU
+  **0.15–0.48** (rank +0.07), median field 1.00. The world lattice at 0.2–0.4 m
+  cannot carry a ~0.1 m slat period, so the field reads open. Next: the carrier
+  must be **surface-parameterised** — a per-receiver uv field stored as its own
+  record (one provenance, keyed to the support digest) — not a world lattice.
+
 - **The blocker is the support, not the quadrature.** `RHEO_OPT_sky_debug`
   renders the operator itself: over the ceiling panels the shader reads
   **V 0.51–0.78** against the CPU operator's **0.15–0.19** over the point

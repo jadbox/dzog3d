@@ -140,7 +140,7 @@ def main() -> None:
         gap = float(np.mean([abs(r[1] - r[2]) for r in rows]))
         print(f"   rank corr {rho:+.2f}, mean |gap| {gap:.3f} over {len(rows)} panels")
         print("   " + ("PASS" if rho > 0.5 and gap < 0.15 else
-                       "FAIL (support defect: the ray meets a coarser geometry than the footage)"))
+                       "FAIL (support defect: the carrier is coarser than the footage's occluders)"))
     else:
         print(f"   only {len(rows)} panels carry both operators; need 3")
 

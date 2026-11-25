@@ -870,6 +870,17 @@ the triangle mesh as a render projection of it — never as a second, coarser
 world. Until that lattice carries the point occupancy, the sky emitter is a
 labelled inference (`--sky-emitter`), not a measured law.
 
+**The carrier's resolution is the remaining open problem.** Baking the same
+operator from the point support onto the shadow lattice (16³ world cells) was
+implemented and measured: the shader then reads **V = 0.77–0.86** against the
+surface-projected CPU operator's **0.15–0.48** (rank +0.07, 8 panels). A world
+lattice at 0.2–0.4 m dilutes the pergola slats, whose period is ~0.1 m, and the
+cell centres fall in free space. The law is untouched; the *cache* is wrong: a
+visibility field must be **surface-parameterised** (the receiver's own uv), not
+a world lattice, because the quantity varies at the surface's texel scale. The
+shadow lattice remains the right carrier for *elliptical* emitters whose
+variation is smooth over a cell (a distant lamp), not for a nearby lattice.
+
 **Standing falsifiers.** (a) If a per-panel scalar ambient factor explains the
 within-panel residual, the measure law is wrong; measured `r = +0.40 (n = 9)`,
 so it is refuted. (b) If a page-carried seed improves when a second visibility

@@ -1416,6 +1416,15 @@ pub fn chart_source_words(chart: &FieldChart, lights: &[RoomLight]) -> [u32; 8] 
     words
 }
 
+/// A sky-visibility field on the one support: one byte per lattice cell, over
+/// the room box, baked from the reconstruction's points. `dims` must match the
+/// shadow lattice so the shader samples the same support for every emitter.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SkyField {
+    pub dims: [u32; 3],
+    pub data: Vec<u8>,
+}
+
 /// Per-frame render quality settings. Kept separate from scene geometry so a
 /// diagnostic control can disable one transport path without rebuilding it.
 #[derive(Clone, Debug, PartialEq)]
@@ -1450,6 +1459,9 @@ pub struct RoomOptions {
     /// Off by default because a page-carried seed already carries the sky it
     /// saw; a reflectance surface is the case that needs it.
     pub sky_emitter: bool,
+    /// The sky-visibility field baked from the point support. When present the
+    /// emitter samples it instead of casting sky rays through the triangles.
+    pub sky_field: Option<SkyField>,
     /// Diagnostic lens: render the sky-visibility operator itself, as radiance.
     pub sky_debug: bool,
     /// Whether the GI cascade uses the support field. Disable for the leak A/B.
@@ -1540,6 +1552,7 @@ impl Default for RoomOptions {
             chart_gi: true,
             provenance_gi: false,
             sky_emitter: false,
+            sky_field: None,
             sky_debug: false,
             gi_support: true,
             gi_aperture: true,
@@ -4314,6 +4327,8 @@ pub struct RoomRenderer {
     /// Key of the last dispatched shadow visibility relation.
     shadow_hash: u64,
     shadow_dispatched: u64,
+    /// The sky slot's content digest: the host writes it once per support.
+    sky_field_digest: u64,
     /// The v2 sparse Field–Region Complex, when a caller uploads one.
     holons: HolonTable,
     holons_source: Option<std::sync::Arc<rheo_dzog::holon::HolonPack>>,
@@ -5204,7 +5219,8 @@ impl RoomRenderer {
             size: (SHADOW_DIMS[0] * SHADOW_DIMS[1] * SHADOW_DIMS[2] * 16) as u64,
             usage: wgpu::BufferUsages::STORAGE
                 | wgpu::BufferUsages::UNIFORM
-                | wgpu::BufferUsages::COPY_SRC,
+                | wgpu::BufferUsages::COPY_SRC
+                | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
         let extra_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -8260,6 +8276,7 @@ impl RoomRenderer {
             shadow_params_base: [0u8; 80],
             shadow_hash: 0,
             shadow_dispatched: 0,
+            sky_field_digest: 0,
             holons,
             holons_source: None,
             base_support: Vec::new(),
@@ -10690,10 +10707,17 @@ impl RoomRenderer {
         }
         // Two shadow strata: the two strongest shadow-casting lights. Every
         // other light keeps the observed ray.
+        // Slot 3 carries the sky field when the seed publishes one; the light
+        // budget yields it rather than growing a second lattice.
+        let light_budget = if scene.options.sky_field.is_some() {
+            scene.options.shadow_light_budget.min(3)
+        } else {
+            scene.options.shadow_light_budget
+        };
         let shadow_selection = select_shadow_lights_budgeted(
             &active_lights,
             self.shadow_field_enabled,
-            scene.options.shadow_light_budget,
+            light_budget,
         );
         let frame_key = frame
             .map(|frame| frame.active.frame_epoch.min(u64::from(u32::MAX)) as u32)
@@ -10882,6 +10906,24 @@ impl RoomRenderer {
         }
         self.shadow_params_base = shadow_bytes;
         queue.write_buffer(&self.shadow_params, 0, &shadow_bytes);
+        if let Some(field) = &scene.options.sky_field {
+            if field.dims == SHADOW_DIMS {
+                let mut digest = 1469598103934665603u64;
+                for value in &field.data {
+                    digest = (digest ^ u64::from(*value)).wrapping_mul(1099511628211);
+                }
+                if digest != self.sky_field_digest {
+                    self.sky_field_digest = digest;
+                    let cells = SHADOW_DIMS[0] * SHADOW_DIMS[1] * SHADOW_DIMS[2];
+                    let mut slot = vec![0u8; cells as usize * 4];
+                    for (index, value) in field.data.iter().take(cells as usize).enumerate() {
+                        slot[index * 4..index * 4 + 4]
+                            .copy_from_slice(&u32::from(*value).to_le_bytes());
+                    }
+                    queue.write_buffer(&self.shadow_visibility, 3 * cells as u64 * 4, &slot);
+                }
+            }
+        }
         // The visibility field depends on exactly what the kernel reads: the
         // implicit sections, the capsules that pass its radius/emission
         // filter, and every selected light's identity and position. Mesh
@@ -11854,7 +11896,7 @@ impl RoomRenderer {
             [
                 if scene.options.sky_emitter { 1.0 } else { 0.0 },
                 if scene.options.sky_debug { 1.0 } else { 0.0 },
-                0.0,
+                if scene.options.sky_field.is_some() { 1.0 } else { 0.0 },
                 0.0,
             ],
         );

@@ -267,7 +267,7 @@ struct SectionTable {
 };
 
 @group(1) @binding(0) var<storage, read> section_table: SectionTable;
-@group(1) @binding(1) var<uniform> shadow_visibility: array<vec4<u32>, 2048>;
+@group(1) @binding(1) var<uniform> shadow_visibility: array<vec4<u32>, 4096>;
 
 struct SynthMaterial {
     base: vec4<f32>,      // rgb, kind
@@ -2434,6 +2434,47 @@ fn field_visibility(p: vec3<f32>, light_index: u32) -> u32 {
     return shadow_visibility[index / 4u][index % 4u];
 }
 
+/// The sky-visibility field, sampled at a world point.
+///
+/// The lattice is the same one the shadow strata use; the host writes the sky
+/// slot from the reconstruction's *point* support (the support that carries the
+/// pergola slats), so the emitter reads the geometry the footage measured, not
+/// the coarser triangle projection. Trilinear, in [0, 1].
+fn sky_field_cell(c: vec3<u32>, base: u32) -> f32 {
+    let dims = section_table.dims;
+    let index = base + c.x + dims.x * (c.y + dims.y * c.z);
+    return f32(shadow_visibility[index / 4u][index % 4u]);
+}
+
+fn sky_field_at(p: vec3<f32>) -> f32 {
+    let dims = section_table.dims;
+    if (dims.x == 0u) {
+        return 1.0;
+    }
+    let uv = clamp(
+        (p - camera.room_min.xyz)
+            / max(camera.room_max.xyz - camera.room_min.xyz, vec3<f32>(1.0e-5)),
+        vec3<f32>(0.0),
+        vec3<f32>(1.0),
+    ) * vec3<f32>(dims) - vec3<f32>(0.5);
+    let cell = floor(uv);
+    let f = fract(uv);
+    let lo = vec3<u32>(clamp(cell, vec3<f32>(0.0), vec3<f32>(dims) - vec3<f32>(1.0)));
+    let hi = vec3<u32>(clamp(cell + vec3<f32>(1.0), vec3<f32>(0.0), vec3<f32>(dims) - vec3<f32>(1.0)));
+    let base = 3u * dims.x * dims.y * dims.z;
+    let s000 = sky_field_cell(vec3<u32>(lo.x, lo.y, lo.z), base);
+    let s100 = sky_field_cell(vec3<u32>(hi.x, lo.y, lo.z), base);
+    let s010 = sky_field_cell(vec3<u32>(lo.x, hi.y, lo.z), base);
+    let s110 = sky_field_cell(vec3<u32>(hi.x, hi.y, lo.z), base);
+    let s001 = sky_field_cell(vec3<u32>(lo.x, lo.y, hi.z), base);
+    let s101 = sky_field_cell(vec3<u32>(hi.x, lo.y, hi.z), base);
+    let s011 = sky_field_cell(vec3<u32>(lo.x, hi.y, hi.z), base);
+    let s111 = sky_field_cell(vec3<u32>(hi.x, hi.y, hi.z), base);
+    let z0 = mix(mix(s000, s100, f.x), mix(s010, s110, f.x), f.y);
+    let z1 = mix(mix(s001, s101, f.x), mix(s011, s111, f.x), f.y);
+    return mix(z0, z1, f.z) / 255.0;
+}
+
 /// The support cell's open fraction at a world point. The aperture texture is
 /// the one Occupancy::Aperture record the GI probes already read; the direct
 /// shadow ray reads the same record, so a partial cell is not binary twice.
@@ -2701,6 +2742,17 @@ fn hemisphere_visibility(p: vec3<f32>, n: vec3<f32>) -> f32 {
         open += opaque_occlusion_dir(origin, d, reach, true, 0xFFFFFFFFu, false);
     }
     return open / f32(HEMISPHERE_STEPS);
+}
+
+/// The sky measure's occlusion. The law is one operator; the *carrier* is a
+/// cache. When the host has published a field baked from the point support,
+/// that field is the operator's sampled value; otherwise the ray operator over
+/// the triangle support answers.
+fn sky_occlusion(p: vec3<f32>, n: vec3<f32>) -> f32 {
+    if (camera.sky_params.z > 0.5) {
+        return sky_field_at(p);
+    }
+    return hemisphere_visibility(p, n);
 }
 
 // Dynamic capsules are a boundary section, not a second shadow world. The
@@ -3252,7 +3304,7 @@ fn shade(
     // already carries the sky it saw.
     if (camera.sky_params.x > 0.5 && camera.sky_sun.w > 0.5 && !observed_light) {
         let sky = 0.6 * camera.sky_zenith.rgb + 0.4 * camera.sky_horizon.rgb;
-        field += sky * hemisphere_visibility(p, n);
+        field += sky * sky_occlusion(p, n);
     }
     // A material-level self-ambient: undersides keep their colour without a
     // light-dependent fill that would flatten the GI bounce A/B.
@@ -4270,7 +4322,7 @@ fn surface_split_mode(hit: Hit, rd: vec3<f32>, cheap: bool) -> Shade {
     if (camera.sky_params.y > 0.5) {
         // Diagnostic lens: the operator itself, as radiance. Monotone under the
         // display transform, so the panel ordering is the measurement.
-        split = Shade(vec3<f32>(hemisphere_visibility(hit.p, normal)), vec3<f32>(0.0));
+        split = Shade(vec3<f32>(sky_occlusion(hit.p, normal)), vec3<f32>(0.0));
     } else if (cheap) {
         split = shade_cheap(albedo, hit.p, normal);
     } else {
