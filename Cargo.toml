@@ -28,7 +28,9 @@ authors = ["Jonathan Dunlap <https://www.linkedin.com/in/jonathandunlap/>"]
 # The engine's algebra: one frame, material, and groupoid record. Vendored so
 # the algebra can grow with the engine.
 rheo-algebra = { path = "crates/rheo-algebra" }
-image = { version = "0.25", default-features = false, features = ["png", "pnm"] }
+# Game frame captures arrive as png, jpeg, bmp, tga, webp and gif. A clip
+# must not fail on its container: the format is not game knowledge.
+image = { version = "0.25", default-features = false, features = ["png", "pnm", "jpeg", "bmp", "tga", "webp", "gif"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 bytemuck = { version = "1.25", features = ["derive"] }

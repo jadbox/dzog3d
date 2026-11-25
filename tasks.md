@@ -2019,6 +2019,23 @@ holomovement motion stage (~60 s) is a separate, heavier operation reported but
 not budgeted; the quake clip's ingest (19.9 s) is a resolution outlier
 (854×480 native, 7× the tile area).
 
+**Re-run and the container defect (2026-11-25).** The V8 batch on seven clip
+directories completed **6/7**; the failure was `The image format Jpeg is not
+supported` — `image` was built with `png`/`pnm` only. Formats are not game
+knowledge, so `jpeg`, `bmp`, `tga`, `webp`, `gif` are enabled and
+`every_capture_container_loads` pins all six. The failed clip now completes
+(1/1). Honest budget reading: S2D ingest ran **30.7 s** on that clip against the
+2.5 s budget (the batch spanned 12–267 s per clip), so the P4 ingest budget does
+not hold on this set; bundle 2.27 KB and score 0.074 s stay inside budget.
+
+**A fresh game with no name (2026-11-25).** An Overwatch 2 practice-range
+walkthrough was taken through the same path. Default SfM settings do not
+register it (2 fps and 4 fps both "no initial pair"; 4.1k features; ALIKED
+crashes in this build). Looser SIFT lifts detections 3.3k→6.1k and maps. The new
+`scripts/overlay_mask.py` isolates the screen-fixed layer (HUD, crosshair,
+scoreboard, weapons) at 1.6 % of pixels by edge persistence — a general
+instrument for every game capture, no game named.
+
 ## 9. V9 — the product reel
 
 For each seed: free-roam and the bot mission, recorded to `out/<index>_<task>.mp4`
