@@ -2209,6 +2209,20 @@ screen-fixed HUD/weapon, stylised low texture. Two general instruments landed:
 distorted-camera warning. A metric game seed needs a translation-rich, HUD-free,
 focal-constrained capture.
 
+**What the GI injection really is (measured by reading the code, 2026-11-25).**
+The field *does* read the sun (`sky_sun` at the chart source, the chart sun and
+the page source) and the sky — so it is not duplicate code. It carries its own
+directional coefficients (`0.35` at the chart source) and it has **no receiver
+normal**, because a cell is a hemisphere, not a surface. The unification is
+therefore a *design* statement, not a refactor: both readers are the same law
+`flux(receiver) = Sigma L * V(omega) * cos`, with the surface's receiver a normal
+and the cell's a hemisphere (its space-angle buffer). Until that is written as
+one accessor with two receiver projections, the field keeps its coefficients and
+the surface keeps `surface_flux`; the risk of merging them is a display-gain
+change disguised as a unification. The bounded first step is to express the
+chart sun source through the surface's delta definition and measure the 2x
+emission invariance gate, not to move code.
+
 **GI injection: the same emitter set, applied to a cell (next).** The final
 lighting unification is the field's own injection. Today the global cascade
 reads `lights` and the sky boundary with its own code (`field_gi_direct`,
