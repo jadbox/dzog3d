@@ -108,6 +108,15 @@ is not identifiable on FPS footage.** Gauge FPS seeds against the floor plane
 the seed builder already constructs (per-segment for slope); the metric gate
 stays a data requirement there.
 
+**Dense keyframes are consistent and measured (2026-11-25).** The image-list
+path was replaced by a **model subsetter** (`colmap::write_subset`: compacted
+2-D lists and rebuilt tracks, round-trip tested), so model, images and tracks
+agree and COLMAP no longer aborts. Spacing is a **parallax fraction of scene
+depth**, not of the path: a path fraction gave 30 views, 5 % parallax gave 21
+on this far-pointed course. Cost: **dense 29 s, TSDF 10 s** at 480 px x3
+iterations, against a projected ~48 min for 220 views at 960 px x5. The count
+is depth-driven; a near scene would keep more views at the same parallax.
+
 **Dense support measured (2026-11-25).** Loose SfM registers 220/320; dense
 runs at **13 s/image** (960x540, 5 iterations) and 70 depth maps gave a sound
 TSDF (53,694 points). The gauge's holdout passes but its number is invalid: the
