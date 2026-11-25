@@ -43,6 +43,19 @@ pub fn evidence_from_model(
     images.sort_by(|a, b| a.name.cmp(&b.name));
     let split_at = frames / 2;
     let camera = model.single_camera()?;
+    // The engine's one projection is a pinhole. A model that carries lens
+    // distortion states a different camera; its observations will reproject
+    // with a bias that is not geometry (measured: 34.8 px median on a k1 of
+    // -0.041). Rendered footage -- a game, a screen capture -- has no lens, so
+    // the honest model is PINHOLE. Warn rather than seed a distorted camera.
+    if camera.model != 0 && camera.model != 1 {
+        eprintln!(
+            "ingest: camera model {} carries lens distortion; the engine projects a \
+             pinhole, so the seed will inherit a projection bias. Re-run COLMAP with \
+             --ImageReader.camera_model PINHOLE for rendered footage.",
+            camera.model
+        );
+    }
     let (fx, fy, cx, cy) = camera.intrinsics();
     let mut evidence = Evidence::new(
         source,
