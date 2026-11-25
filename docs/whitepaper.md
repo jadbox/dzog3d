@@ -952,6 +952,14 @@ luma, because the film's transmission is zero and the sun keeps its exact
 mathematics. The next increment is to give the sun the loop's specular and
 glass blocks (an appearance change to measure), not to add another path.
 
+**One shading law, one mode.** `shade_cheap` was a second, cruder lighting law
+for secondary rays, and it had drifted: it omitted albedo on the transmitted
+light and applied the sun to the base instead of the flux. It is deleted.
+`shade` now takes `cast_shadows`; a secondary ray uses the same law with the
+shadow strata, the optical transport and the sun's shadow ray skipped — the
+difference is one predicate, not one function. The engine cannot have two
+lighting laws that disagree, because there is only one.
+
 **Standing falsifiers.** (a) If a per-panel scalar ambient factor explains the
 within-panel residual, the measure law is wrong; measured `r = +0.40 (n = 9)`,
 so it is refuted. (b) If a page-carried seed improves when a second visibility

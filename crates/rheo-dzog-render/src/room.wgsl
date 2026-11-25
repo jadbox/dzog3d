@@ -3202,6 +3202,9 @@ fn shade(
     sheen_weight: f32,
     sheen_tangent: vec3<f32>,
     observed_light: bool,
+    // A secondary ray pays no shadow rays: the same law, one mode. A separate
+    // cheap law drifted from this one (it dropped albedo on transmitted light).
+    cast_shadows: bool,
 ) -> Shade {
     var base = vec3<f32>(0.025, 0.025, 0.03);
     var field = ambient_field(p, n, albedo);
@@ -3253,8 +3256,13 @@ fn shade(
                 let sun_dir = normalize(camera.sky_sun.xyz);
                 let ndotl = max(dot(n, sun_dir), 0.0);
                 if (ndotl > 0.0) {
-                    let shadow = trace(p + n * SHADOW_EPSILON, sun_dir);
-                    if (!shadow.valid) {
+                    if (cast_shadows) {
+                        let shadow = trace(p + n * SHADOW_EPSILON, sun_dir);
+                        if (!shadow.valid) {
+                            field += albedo * camera.sky_sun_color.rgb
+                                * camera.sky_sun_color.w * ndotl;
+                        }
+                    } else {
                         field += albedo * camera.sky_sun_color.rgb
                             * camera.sky_sun_color.w * ndotl;
                     }
@@ -3291,7 +3299,7 @@ fn shade(
         for (var slot = 0u; slot < section_table.shadow_light_count; slot = slot + 1u) {
             shadowed = shadowed || i == section_table.shadow_lights[slot];
         }
-        if (camera.options.y > 0.5 && light_i.spot_inner.y > 0.5 && shadowed) {
+        if (cast_shadows && camera.options.y > 0.5 && light_i.spot_inner.y > 0.5 && shadowed) {
             // One structural ray, for the strongest light: that is where the
             // sharper shadow changes the image. The other shadowed lights keep
             // the field's coarse stratum and the capsule boundary.
@@ -3331,7 +3339,7 @@ fn shade(
         // not a fixed light index. Caustics are the receiver chart's radiance,
         // not a second per-light trace.
         var transport = vec3<f32>(occlusion);
-        if (i == shadow0) {
+        if (cast_shadows && i == shadow0) {
             transport = optical_transmittance(p, light_i.position.xyz, n) * occlusion;
         }
         base += light_color * (direct * occlusion + fill * occlusion);
@@ -4162,31 +4170,6 @@ fn boundary_specular_weight(hit: Hit) -> f32 {
 /// The green marble's transmitted/reflected base: direct light only, no
 /// secondary shadow, GI, or caustic. The glass body/rim tint carries the look;
 /// the room behind stays visible without a second full shade.
-fn shade_cheap(albedo: vec3<f32>, p: vec3<f32>, n: vec3<f32>) -> Shade {
-    var base = vec3<f32>(0.025, 0.025, 0.03);
-    let count = u32(camera.light_split.x);
-    for (var i = 0u; i < count; i = i + 1u) {
-        let li = lights[i];
-        if (portal_visible(p, li.position.xyz) <= 0.5) {
-            continue;
-        }
-        let offset = li.position.xyz - p;
-        let d2 = max(dot(offset, offset), 0.25);
-        let l = offset * inverseSqrt(d2);
-        let ndotl = max(dot(n, l), 0.0);
-        let spot = spot_factor(li, p);
-        let direct = li.color.w * ndotl / (0.6 + d2) * DIRECT_GAIN * spot;
-        let fill = li.color.w * 0.01 / (0.2 + d2) * spot;
-        base += li.color.rgb * (direct + fill);
-    }
-    if (camera.sky_sun.w > 0.5) {
-        let sun_dir = normalize(camera.sky_sun.xyz);
-        let ndotl = max(dot(n, sun_dir), 0.0);
-        base += albedo * camera.sky_sun_color.rgb * camera.sky_sun_color.w * ndotl;
-    }
-    return Shade(base, vec3<f32>(0.0));
-}
-
 fn surface_split_mode(hit: Hit, rd: vec3<f32>, cheap: bool) -> Shade {
     var albedo = vec3<f32>(0.2);
     var light = vec3<f32>(1.0);
@@ -4375,8 +4358,6 @@ fn surface_split_mode(hit: Hit, rd: vec3<f32>, cheap: bool) -> Shade {
         // Diagnostic lens: the operator itself, as radiance. Monotone under the
         // display transform, so the panel ordering is the measurement.
         split = Shade(vec3<f32>(sky_occlusion(hit.p, normal)), vec3<f32>(0.0));
-    } else if (cheap) {
-        split = shade_cheap(albedo, hit.p, normal);
     } else {
         split = shade(
             albedo,
@@ -4388,6 +4369,7 @@ fn surface_split_mode(hit: Hit, rd: vec3<f32>, cheap: bool) -> Shade {
             sheen_weight,
             sheen_tangent,
             observed_light,
+            !cheap,
         );
     }
     // Emission is a property of the boundary record, not of one shading kind:
