@@ -2036,6 +2036,19 @@ crashes in this build). Looser SIFT lifts detections 3.3k→6.1k and maps. The n
 scoreboard, weapons) at 1.6 % of pixels by edge persistence — a general
 instrument for every game capture, no game named.
 
+**Overwatch 2 practice range (2026-11-25) — registration split from metric.**
+A fresh 3D game, no name in the path. Registration: **180/180** at 10 fps with
+loose SIFT (defaults and 2/4 fps fail; ALIKED crashes in this build). Metric
+seed: **fails**, and the cause is named. COLMAP's `SIMPLE_RADIAL k1=-0.041`
+reprojects at **34.8 px** through the engine's pinhole (now warned at ingest);
+`PINHOLE` registers 180 but returns `fx/fy = 634/294` and a 1e10-unit world;
+`SIMPLE_PINHOLE` drops registration to 51/180; fixing `f=763` and re-adjusting
+diverges. The clip is focal/scale degenerate — too little translation, a
+screen-fixed HUD/weapon, stylised low texture. Two general instruments landed:
+`scripts/overlay_mask.py` (HUD/weapon at 1.6 % by edge persistence) and the
+distorted-camera warning. A metric game seed needs a translation-rich, HUD-free,
+focal-constrained capture.
+
 ## 9. V9 — the product reel
 
 For each seed: free-roam and the bot mission, recorded to `out/<index>_<task>.mp4`
