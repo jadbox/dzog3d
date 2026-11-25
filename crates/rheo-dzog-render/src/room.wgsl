@@ -3172,6 +3172,38 @@ fn appearance_albedo(
     return vec4<f32>(color * light, 1.0);
 }
 
+/// The surface's ambient flux: every term that is not a direct light.
+///
+/// The GI field, the receiver caustic, the sun's diffuse lobe and the sky
+/// emitter are one quantity with four measures, so they meet here instead of
+/// being scattered through `shade`. The face decides once: an observed radiance
+/// already carries the sky it saw, so the sky measure is skipped for it.
+fn surface_flux(
+    albedo: vec3<f32>,
+    p: vec3<f32>,
+    n: vec3<f32>,
+    observed_light: bool,
+) -> vec3<f32> {
+    var flux = gi_at_surface(p, n) * GI_DISPLAY_GAIN;
+    flux += albedo * receiver_caustic(p);
+    if (camera.sky_sun.w > 0.5) {
+        let sun_dir = normalize(camera.sky_sun.xyz);
+        let ndotl = max(dot(n, sun_dir), 0.0);
+        if (ndotl > 0.0) {
+            let shadow = trace(p + n * SHADOW_EPSILON, sun_dir);
+            if (!shadow.valid) {
+                flux += albedo * camera.sky_sun_color.rgb
+                    * camera.sky_sun_color.w * ndotl;
+            }
+        }
+    }
+    if (camera.sky_params.x > 0.5 && camera.sky_sun.w > 0.5 && !observed_light) {
+        let sky = 0.6 * camera.sky_zenith.rgb + 0.4 * camera.sky_horizon.rgb;
+        flux += sky * sky_occlusion(p, n);
+    }
+    return flux;
+}
+
 fn shade(
     albedo: vec3<f32>,
     p: vec3<f32>,
@@ -3184,11 +3216,14 @@ fn shade(
     observed_light: bool,
 ) -> Shade {
     var base = vec3<f32>(0.025, 0.025, 0.03);
-    var field = gi_at_surface(p, n) * GI_DISPLAY_GAIN;
+    var field = surface_flux(albedo, p, n, observed_light);
     var specular = vec3<f32>(0.0);
     var specular_field = vec3<f32>(0.0);
+    // Light that reaches the surface through the field (a transmitted lobe) is
+    // the light's contribution, not the ambient's: it accumulates here and
+    // joins the flux once, after the loop.
+    var transmitted = vec3<f32>(0.0);
     let v = -rd;
-    field += albedo * receiver_caustic(p);
     let count = u32(camera.light_split.x);
     // Two shadow rays per pixel, chosen by attenuated ndotl. Remaining
     // lights are unshadowed and rely on the field; this is a light-importance
@@ -3312,30 +3347,11 @@ fn shade(
             let radiance = light_i.color.w / (0.6 + d2) * DIRECT_GAIN * spot;
             base += light_color * sheen_color * strand * 0.25 * radiance * occlusion;
         }
-        field += light_color * (
+        transmitted += light_color * (
             direct * (transport - occlusion) + fill * (transport - occlusion)
         );
     }
-    if (camera.sky_sun.w > 0.5) {
-        let sun_dir = normalize(camera.sky_sun.xyz);
-        let ndotl = max(dot(n, sun_dir), 0.0);
-        if (ndotl > 0.0) {
-            let shadow = trace(p + n * SHADOW_EPSILON, sun_dir);
-            if (!shadow.valid) {
-                field += albedo * camera.sky_sun_color.rgb
-                    * camera.sky_sun_color.w * ndotl;
-            }
-        }
-    }
-    // The sky is one emitter in the active set, not an ambient mode: a constant
-    // measure over the hemisphere. Its irradiance is the sky radiance times the
-    // fraction of that hemisphere the support leaves open -- the lamp's delta
-    // shadow, summed over directions. Only a reflectance is lit here; a page
-    // already carries the sky it saw.
-    if (camera.sky_params.x > 0.5 && camera.sky_sun.w > 0.5 && !observed_light) {
-        let sky = 0.6 * camera.sky_zenith.rgb + 0.4 * camera.sky_horizon.rgb;
-        field += sky * sky_occlusion(p, n);
-    }
+    field += transmitted;
     // A material-level self-ambient: undersides keep their colour without a
     // light-dependent fill that would flatten the GI bounce A/B.
     // A dielectric's specular lobe is the boundary's, not the albedo's.

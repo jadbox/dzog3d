@@ -118,6 +118,17 @@ layer before SfM/dense (`overlay_mask.py`), and fit the **local floor plane from
 the visible support ahead** rather than sampling beneath. Cost law: `t = 0.013 s
 x (px/518k) x (iterations/5) x images`.
 
+**Flux seam, stage 1 (2026-11-25).** `shade` had four paths for light: a
+per-light loop, a sun block, a sky block and the GI field, with one `field`
+accumulator shared between ambient terms and the loop's transmission. Stage 1
+gives the ambient one accessor, `surface_flux(p, n, albedo, observed_light)` —
+GI field, receiver caustic, sun lobe, sky emitter, in their historical order —
+and moves the loop's transmitted term to its own accumulator, added once after
+the loop. Stage 2 is the real collapse: the direct lights become entries in the
+same emitter set (they carry specular, spot and glass), which retires the
+`observed_light` and `sky_params.x` predicates. Stage 1 must pass V1 before it
+lands.
+
 **Ingest performance is now measured (2026-11-25).** Every stage writes
 `{stage, seconds, detail}` to `RHEO_STAGE_LOG`, and `rheo ingest report`
 totals it. The levers that follow are derived, not tuned: dense resolution from

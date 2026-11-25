@@ -928,6 +928,17 @@ cameras have no support point beneath them**. A level floor is no longer the
 requirement; **density** is, and density is a pipeline stage, not a capture
 accident.
 
+**The code's ambient terms now meet in one accessor.** `shade` had four light
+paths and one `field` accumulator shared between the ambient terms and the
+per-light transmission term — the reason every emitter needed a flag. Stage 1
+extracts `surface_flux(p, n, albedo, observed_light)` (GI field, receiver
+caustic, sun lobe, sky emitter) and gives the transmission its own accumulator,
+which joins the flux once after the loop. V1 is **bit-identical** (63.70 /
+0.081 / 0.2293, 20/20) and the cross-game smoke is 5/5, because the film seed
+carries no transmission and the ambient order is unchanged. Stage 2 is the real
+collapse: the direct lights become entries in the same emitter set (they carry
+specular, spot and glass), retiring `observed_light` and `sky_params.x`.
+
 **Standing falsifiers.** (a) If a per-panel scalar ambient factor explains the
 within-panel residual, the measure law is wrong; measured `r = +0.40 (n = 9)`,
 so it is refuted. (b) If a page-carried seed improves when a second visibility
