@@ -3231,6 +3231,11 @@ fn ingest_dense(args: &[String]) -> Result<(), String> {
                     .parse()
                     .map_err(|_| "--iterations must be an integer")?
             }
+            ("--max-image-size", Some(value)) => {
+                options.max_image_size = value
+                    .parse()
+                    .map_err(|_| "--max-image-size must be an integer")?
+            }
             ("--gpu", Some(value)) => {
                 options.gpu = value.parse().map_err(|_| "--gpu must be an integer")?
             }

@@ -13,6 +13,9 @@ pub struct DenseOptions {
     pub model: PathBuf,
     pub dense: PathBuf,
     pub iterations: u32,
+    /// Undistort at no more than this linear size; `0` keeps the capture's own.
+    /// The dense pass only needs the support's own resolution, not the frame's.
+    pub max_image_size: i32,
     /// `-1` CPU, `>=0` GPU index; verified with nvidia-smi.
     pub gpu: i32,
 }
@@ -24,6 +27,7 @@ impl Default for DenseOptions {
             model: PathBuf::new(),
             dense: PathBuf::new(),
             iterations: 5,
+            max_image_size: 0,
             gpu: 0,
         }
     }
@@ -78,21 +82,22 @@ pub fn run(options: &DenseOptions) -> Result<DenseStats, String> {
         .map_err(|error| format!("{}: {error}", options.dense.display()))?;
     let dense_images = options.dense.join("images");
     if !dense_images.is_dir() {
-        run_tool(
-            "colmap",
-            "undistort",
-            &[
-                "image_undistorter".into(),
-                "--image_path".into(),
-                path(&options.images),
-                "--input_path".into(),
-                path(&options.model),
-                "--output_path".into(),
-                path(&options.dense),
-                "--output_type".into(),
-                "COLMAP".into(),
-            ],
-        )?;
+        let mut args = vec![
+            "image_undistorter".into(),
+            "--image_path".into(),
+            path(&options.images),
+            "--input_path".into(),
+            path(&options.model),
+            "--output_path".into(),
+            path(&options.dense),
+            "--output_type".into(),
+            "COLMAP".into(),
+        ];
+        if options.max_image_size > 0 {
+            args.push("--max_image_size".into());
+            args.push(options.max_image_size.to_string());
+        }
+        run_tool("colmap", "undistort", &args)?;
     }
     let depth_maps = options.dense.join("stereo").join("depth_maps");
     let complete = std::fs::read_dir(&dense_images)

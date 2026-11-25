@@ -128,18 +128,7 @@ pub fn run(options: &TsdfOptions) -> Result<TsdfStats, String> {
             .ok_or("tsdf: missing camera")?;
         let (fx, fy, cx, cy) = camera.intrinsics();
         let rotation = quaternion_rotation(image.qvec);
-        let translation = image.tvec;
-        let center = [
-            -(rotation[0][0] * translation[0]
-                + rotation[1][0] * translation[1]
-                + rotation[2][0] * translation[2]),
-            -(rotation[0][1] * translation[0]
-                + rotation[1][1] * translation[1]
-                + rotation[2][1] * translation[2]),
-            -(rotation[0][2] * translation[0]
-                + rotation[1][2] * translation[1]
-                + rotation[2][2] * translation[2]),
-        ];
+        let center = image.center();
         for z_index in 0..resolution {
             for y_index in 0..resolution {
                 for x_index in 0..resolution {

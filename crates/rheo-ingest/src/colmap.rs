@@ -43,6 +43,20 @@ impl Camera {
     }
 }
 
+impl ColmapImage {
+    /// The camera centre in world coordinates. COLMAP stores world-to-camera,
+    /// so the centre is `-R^T t`; one definition for every consumer.
+    pub fn center(&self) -> [f64; 3] {
+        let rotation = quaternion_rotation(self.qvec);
+        let t = self.tvec;
+        [
+            -(rotation[0][0] * t[0] + rotation[1][0] * t[1] + rotation[2][0] * t[2]),
+            -(rotation[0][1] * t[0] + rotation[1][1] * t[1] + rotation[2][1] * t[2]),
+            -(rotation[0][2] * t[0] + rotation[1][2] * t[1] + rotation[2][2] * t[2]),
+        ]
+    }
+}
+
 /// One 2D observation of a 3-D point in a registered image.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ColmapObservation {
