@@ -91,6 +91,142 @@ pub fn estimate_scale(
     })
 }
 
+/// The observer is the unit.
+///
+/// SfM fixes the world's shape, never its scale. One length is enough: each
+/// observer's height above the *support beneath it* -- the reconstruction's own
+/// points, not a fitted plane. A level floor and a ramp both answer, because
+/// the height is local, so a multi-level course stops being a special case.
+/// The metric is the median over fit observers; a holdout split must agree, and
+/// a shuffled support pairing (each camera measured against some other point
+/// below it) must give a different scale -- otherwise the rule is not reading
+/// the support at all.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct SupportScale {
+    pub scale_m_per_unit: f32,
+    pub fit_median_height: f32,
+    pub holdout_median_height: f32,
+    pub holdout_error: f32,
+    pub fit_count: usize,
+    pub holdout_count: usize,
+    pub skipped: usize,
+    pub shuffled_scale: f32,
+}
+
+pub fn estimate_support_scale(
+    evidence: &Evidence,
+    up: [f32; 3],
+    radius: f32,
+    camera_height_m: f32,
+) -> Result<SupportScale, String> {
+    if !(camera_height_m > 0.0) || !camera_height_m.is_finite() {
+        return Err("support scale: camera height must be positive".into());
+    }
+    let length = (up[0] * up[0] + up[1] * up[1] + up[2] * up[2]).sqrt();
+    if length < 1.0e-9 {
+        return Err("support scale: degenerate up axis".into());
+    }
+    let up = [up[0] / length, up[1] / length, up[2] / length];
+    // The cone is the column under the observer, wide enough that a sparse
+    // cloud still contains the floor; the *lowest* point in it is the floor.
+    let radius = radius.clamp(0.05, 3.0);
+
+    // The floor directly beneath the observer: a narrow vertical cone, and the
+    // *lowest* support in it (a table above the floor is not the floor). `order`
+    // 0 is that floor; >0 is a shuffled pick among the same cone, the control.
+    let height = |center: [f32; 3], order: u32| -> Option<f32> {
+        let mut candidates: Vec<f32> = Vec::new();
+        for point in &evidence.points {
+            let delta = [
+                center[0] - point.xyz[0],
+                center[1] - point.xyz[1],
+                center[2] - point.xyz[2],
+            ];
+            let along = delta[0] * up[0] + delta[1] * up[1] + delta[2] * up[2];
+            if along <= 1.0e-3 {
+                continue;
+            }
+            let horizontal = [
+                delta[0] - up[0] * along,
+                delta[1] - up[1] * along,
+                delta[2] - up[2] * along,
+            ];
+            if (horizontal[0] * horizontal[0]
+                + horizontal[1] * horizontal[1]
+                + horizontal[2] * horizontal[2])
+                .sqrt()
+                > radius
+            {
+                continue;
+            }
+            candidates.push(along);
+        }
+        if candidates.is_empty() {
+            return None;
+        }
+        candidates.sort_by(f32::total_cmp);
+        // The floor is the deepest cluster in the cone. A 95th percentile is
+        // the max with a single stray point rejected; a ramp biases it toward
+        // the downhill edge by the cone's slope, which a dense support removes
+        // (the cone can then be narrow).
+        let floor = candidates[(candidates.len() * 95 / 100).min(candidates.len() - 1)];
+        if order == 0 {
+            return Some(floor);
+        }
+        // The control must not pick the floor, or it is not a control: shuffle
+        // among the points above the floor's quartile.
+        let below = (candidates.len() * 95 / 100).min(candidates.len() - 1);
+        if below == 0 {
+            return Some(floor);
+        }
+        let pick = (order as usize).wrapping_mul(2_654_435_761) % below;
+        Some(candidates[pick])
+    };
+
+    let collect = |split: Split, order: u32| -> Vec<f32> {
+        evidence
+            .cameras
+            .iter()
+            .filter(|camera| camera.split == split)
+            .filter_map(|camera| height(camera.center, order))
+            .collect()
+    };
+    let median = |mut values: Vec<f32>| -> Option<f32> {
+        values.retain(|value| value.is_finite() && *value > 0.0);
+        if values.is_empty() {
+            return None;
+        }
+        values.sort_by(f32::total_cmp);
+        Some(values[values.len() / 2])
+    };
+
+    let fit = collect(Split::Fit, 0);
+    let holdout = collect(Split::Holdout, 0);
+    let skipped = evidence
+        .cameras
+        .iter()
+        .filter(|camera| height(camera.center, 0).is_none())
+        .count();
+    let fit_median = median(fit.clone())
+        .ok_or("support scale: no fit observer has support beneath it")?;
+    let holdout_median = median(holdout.clone())
+        .ok_or("support scale: no holdout observer has support beneath it")?;
+    let scale_m_per_unit = camera_height_m / fit_median;
+    let predicted = holdout_median * scale_m_per_unit;
+    let shuffled_median = median(collect(Split::Fit, 1))
+        .ok_or("support scale: shuffled control found no support")?;
+    Ok(SupportScale {
+        scale_m_per_unit,
+        fit_median_height: fit_median,
+        holdout_median_height: holdout_median,
+        holdout_error: ((predicted - camera_height_m) / camera_height_m).abs(),
+        fit_count: fit.len(),
+        holdout_count: holdout.len(),
+        skipped,
+        shuffled_scale: camera_height_m / shuffled_median,
+    })
+}
+
 /// Weighted local-linear height prediction over the `k` nearest rows.
 fn local_linear_predict(rows: &[(f32, f32)], position: f32, k: usize) -> f32 {
     let mut ordered: Vec<(f32, f32, f32)> = rows
@@ -1472,6 +1608,79 @@ mod tests {
             });
         }
         evidence
+    }
+
+    /// A floor sampled in a grid, with observers 1.6 units above it. The ramp
+    /// form is the same law: each observer is gauged against the floor beneath
+    /// it, so a slope is not a special case.
+    fn support_evidence(floor: impl Fn(f32) -> f32) -> Evidence {
+        let mut evidence = Evidence::new(
+            "scale",
+            "synthetic floor",
+            Gauge {
+                scale_m_per_unit: 1.0,
+                camera_height_m: 1.6,
+            },
+        );
+        let mut x = -2.0f32;
+        while x <= 4.0 {
+            let mut z = -2.0f32;
+            while z <= 2.0 {
+                evidence.points.push(rheo_evidence::EvidencePoint {
+                    xyz: [x, floor(x), z],
+                    rgb: [128; 3],
+                    covariance: None,
+                    observations: Vec::new(),
+                    reprojection_error: None,
+                    normal: None,
+                    provenance: Provenance::Observed,
+                });
+                z += 0.2;
+            }
+            x += 0.2;
+        }
+        let mut position = 0.0f32;
+        let mut index = 0usize;
+        while position <= 3.0 {
+            evidence.cameras.push(CameraPose {
+                name: format!("camera_{index}"),
+                split: if index % 2 == 0 { Split::Fit } else { Split::Holdout },
+                center: [position, floor(position) + 1.6, 0.0],
+                quaternion: [1.0, 0.0, 0.0, 0.0],
+                covariance: None,
+                provenance: Provenance::Observed,
+            });
+            position += 0.5;
+            index += 1;
+        }
+        evidence
+    }
+
+    #[test]
+    fn the_observer_is_the_gauge_on_a_flat_floor() {
+        let evidence = support_evidence(|_| 0.0);
+        let estimate = estimate_support_scale(&evidence, [0.0, 1.0, 0.0], 1.5, 1.6).unwrap();
+        assert!(
+            (estimate.scale_m_per_unit - 1.0).abs() < 0.02,
+            "{estimate:?}"
+        );
+        assert!(estimate.holdout_error < 0.02, "{estimate:?}");
+        // No vertical structure in the cone, so the shuffled control cannot
+        // separate here by construction; it is meaningful on a furnished scene.
+    }
+
+    #[test]
+    fn the_observer_is_the_gauge_on_a_ramp() {
+        // A 10 % grade. A wide cone takes the downhill edge, so the local
+        // estimate carries that bias; the law still holds to within the cone's
+        // slope, and a dense support lets the cone narrow.
+        let evidence = support_evidence(|x| 0.1 * x);
+        let estimate = estimate_support_scale(&evidence, [0.0, 1.0, 0.0], 1.5, 1.6).unwrap();
+        assert!(
+            (estimate.scale_m_per_unit - 1.0).abs() < 0.12,
+            "{estimate:?}"
+        );
+        assert!(estimate.holdout_error < 0.12, "{estimate:?}");
     }
 
     #[test]

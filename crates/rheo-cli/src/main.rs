@@ -55,6 +55,7 @@ fn evaluate(args: &[String]) -> Result<(), String> {
         [verb, rest @ ..] if verb == "scale-local" => evaluate_scale_local(rest),
         [verb, rest @ ..] if verb == "scale-extrapolation" => evaluate_scale_extrapolation(rest),
         [verb, rest @ ..] if verb == "scale-robust" => evaluate_scale_robust(rest),
+        [verb, rest @ ..] if verb == "scale-observer" => evaluate_scale_observer(rest),
         [verb, rest @ ..] if verb == "scale-covariate" => evaluate_scale_covariate(rest),
         [verb, rest @ ..] if verb == "scale-residual" => evaluate_scale_residual(rest),
         [verb, rest @ ..] if verb == "scale-interval" => evaluate_scale_interval(rest),
@@ -802,6 +803,102 @@ fn evaluate_scale_segments(args: &[String]) -> Result<(), String> {
             "FAIL: segmented held-out error > 5% or not below single-plane"
         }
     );
+    Ok(())
+}
+
+/// The observer is the unit: each camera's height above the support beneath
+/// it, medians over the fit split, checked on holdout, with a shuffled support
+/// pairing as the negative control.
+fn evaluate_scale_observer(args: &[String]) -> Result<(), String> {
+    let mut evidence_path = None;
+    let mut camera_height = 1.6f32;
+    let mut up = [0.0f32, 1.0, 0.0];
+    let mut radius = 1.5f32;
+    let mut planes_path = None;
+    let mut plane_index = 0usize;
+    let mut index = 0;
+    while index < args.len() {
+        match (args[index].as_str(), args.get(index + 1).cloned()) {
+            ("--evidence", Some(value)) => evidence_path = Some(PathBuf::from(value)),
+            ("--camera-height", Some(value)) => {
+                camera_height = value
+                    .parse()
+                    .map_err(|_| "--camera-height must be a number")?
+            }
+            ("--radius", Some(value)) => {
+                radius = value.parse().map_err(|_| "--radius must be a number")?
+            }
+            ("--primitives", Some(value)) => planes_path = Some(PathBuf::from(value)),
+            ("--plane", Some(value)) => {
+                plane_index = value.parse().map_err(|_| "--plane must be an integer")?
+            }
+            ("--up", Some(value)) => {
+                let parts: Vec<f32> = value
+                    .split(',')
+                    .map(|part| part.parse::<f32>())
+                    .collect::<Result<_, _>>()
+                    .map_err(|_| "--up must be x,y,z")?;
+                if parts.len() != 3 {
+                    return Err("--up must be x,y,z".into());
+                }
+                up = [parts[0], parts[1], parts[2]];
+            }
+            (key, _) => return Err(format!("unknown scale-observer option {key}")),
+        }
+        index += 2;
+    }
+    let evidence_path = evidence_path.ok_or("evaluate scale-observer needs --evidence")?;
+    let text = std::fs::read_to_string(&evidence_path)
+        .map_err(|error| format!("{}: {error}", evidence_path.display()))?;
+    let evidence = rheo_evidence::Evidence::from_json(&text)?;
+    if let Some(planes_path) = planes_path {
+        let text = std::fs::read_to_string(&planes_path)
+            .map_err(|error| format!("{}: {error}", planes_path.display()))?;
+        let planes: Vec<rheo_evidence::Primitive> = serde_json::from_str(&text)
+            .map_err(|error| format!("{}: {error}", planes_path.display()))?;
+        match planes.get(plane_index) {
+            Some(rheo_evidence::Primitive::Plane { normal, offset, .. }) => {
+                // The up axis is the dominant plane's normal, oriented toward
+                // the observers: gravity is a relation, not an axis convention.
+                let mean = evidence.cameras.iter().fold([0.0f32; 3], |acc, camera| {
+                    [acc[0] + camera.center[0], acc[1] + camera.center[1], acc[2] + camera.center[2]]
+                });
+                let count = evidence.cameras.len().max(1) as f32;
+                let side = normal[0] * mean[0] / count
+                    + normal[1] * mean[1] / count
+                    + normal[2] * mean[2] / count
+                    + offset;
+                let sign = if side < 0.0 { -1.0 } else { 1.0 };
+                up = [normal[0] * sign, normal[1] * sign, normal[2] * sign];
+            }
+            _ => return Err(format!("plane {plane_index} is not a plane")),
+        }
+    }
+    let estimate =
+        rheo_geometry::scale::estimate_support_scale(&evidence, up, radius, camera_height)?;
+    let gap = (estimate.shuffled_scale / estimate.scale_m_per_unit - 1.0).abs();
+    println!(
+        "observer scale {:.4} m/unit from {} fit observers (median floor {:.3} units, {} skipped); \
+         holdout median {:.3} -> error {:.2}%",
+        estimate.scale_m_per_unit,
+        estimate.fit_count,
+        estimate.fit_median_height,
+        estimate.skipped,
+        estimate.holdout_median_height,
+        estimate.holdout_error * 100.0
+    );
+    println!(
+        "shuffled support scale {:.4} ({:+.1}% from the nearest-support rule)",
+        estimate.shuffled_scale,
+        (estimate.shuffled_scale / estimate.scale_m_per_unit - 1.0) * 100.0
+    );
+    // The holdout decides; the shuffled gap is the diagnostic that the rule
+    // reads vertical structure (a uniform floor has none, by construction).
+    if estimate.holdout_error <= 0.05 {
+        println!("PASS: holdout <= 5% (shuffled gap {:.1}%)", gap * 100.0);
+    } else {
+        println!("FAIL: holdout {:.2}% (shuffled gap {:.1}%)", estimate.holdout_error * 100.0, gap * 100.0);
+    }
     Ok(())
 }
 

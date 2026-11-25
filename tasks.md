@@ -73,6 +73,47 @@ preference.
 Do not schedule: more P4 holdout samples, denser ow2 capture, and any new
 material class — they are thin-margin follow-ups, not gates.
 
+## Architecture debt and the next task (2026-11-25, ranked)
+
+The engine has **four lighting paths where the whitepaper has one**
+(`shade`: a per-light loop, a sun block, a sky block, the GI field), and every
+emitter added this session needed a new flag (`observed_light`,
+`sky_params.x/.z`) to avoid double counting. Ranked by leverage per line:
+
+1. **One `flux(p, n)` accessor.** Lamps, sun, sky and GI become entries in one
+   emitter set; the appearance face (radiance | reflectance) decides once. The
+   opt-ins and the double-count arguments disappear by construction. This is
+   the measured cause of every flag added this session — a refactor, not new
+   physics.
+2. **One visibility module with a carrier ladder.** Ray, lattice, occupancy and
+   uv are four implementations of one `V`; today each is its own code path in a
+   6,000-line shader. `V(p, ω, carrier)` makes the ladder a parameter and stops
+   the fifth dialect from being a fifth path. The occupancy experiment showed
+   the carrier is a *data* question.
+3. **The seed is a function of its inputs, extended.** Pages, sky and exposure
+   already carry digests; the occupancy/uv bakes must be keyed the same way so
+   a stale carrier can never be read.
+4. **Shader split (whitepaper V2.0) last.** It buys compile time and register
+   pressure, not correctness; splitting before (1) and (2) means splitting
+   twice.
+
+**Top next task: the observer is the gauge.** SfM fixes the shape; the metric
+scale needs one length. The engine's prior is "camera 1.6 m above one global
+floor plane", which fails on ramps, corridors and multi-level courses (measured
+307 % and 4.1e5 %). The law: for each camera, measure the distance to the
+**support below it** (the reconstruction's own points, not a fitted plane), take
+the robust median, and set `scale = 1.6 m / median`. Ramps stop mattering
+because each observer is gauged against its own local floor. Controls: film must
+reproduce its plane gauge, Doom and Hero Mastery must pass 5 %, and a shuffled
+support pairing must differ. **Measured (2026-11-25):** film **0.3974 m/unit**
+against the plane gauge's 0.3791 (**4.8 %** apart), holdout **0.91 %**, shuffled
+**+6.0 %** -> PASS; synthetic flat-floor and 10 %-ramp tests pass. Hero
+Mastery and the Overwatch range **FAIL** on density, not geometry: 87/101 and
+13/33 cameras have no support beneath them. The gauge and the visibility
+carrier therefore share one requirement — **a dense support** — which is the
+pipeline's `ingest dense`/`tsdf` stage. Next: make the TSDF the support both
+read.
+
 ## Recommended next order (2026-11-24)
 
 Status: **V3, V8 PASS; V9 PASS on substance.** Close the capability gates with a
