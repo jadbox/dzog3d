@@ -1,0 +1,16 @@
+{
+  "name": "q2_rtx",
+  "evidence": "/mnt/storage/opencode/q2_local/evidence.json",
+  "primitives": "/mnt/storage/opencode/q2_local/primitives.json",
+  "frames": "/mnt/storage/opencode/q2_loop_sfm/frames",
+  "pages": {
+    "panels": [
+      0
+    ],
+    "texels": 512,
+    "high_pass_radius": 3.0
+  },
+  "exposure_passes": 2,
+  "notes": "Quake 2 RTX loop capture, localized to the observed volume. Pages are pinned so the build is a function of its inputs.",
+  "sky_anchor": true
+}

@@ -2236,6 +2236,18 @@ per cell; (3) gate on V1 (surface unchanged) and the 2x emission invariance gate
 (the field's own invariant, already recorded). The risk is the field's
 resolution and its boundary conditions, not the law.
 
+**Replication status: Quake 2 RTX PASS / Overwatch data-blocked (2026-11-26).**
+Q2 RTX: a room seed from real footage, **median MAE 47.05, SSIM 0.310** over 25
+fit poses, byte-identical seed, still in `out/421_q2_rtx_replication.jpg`. Two
+general fixes were required and are landed: the seed's support is the **observed
+volume** (`evidence_localize.py`; a world-shell seed rendered a void), and the
+appearance needs the full pipeline (theme fit + pages), not `from-evidence`.
+Overwatch: the Hero Mastery reconstruction is an elevated beam course (points
+span 0.07 units at the observers' height) — no floor beneath the camera, no
+walls; the practice-range capture is rotation-dominated. OW needs an interior
+capture before a room seed can be measured. Instruments: `seed_score.py`,
+`evidence_localize.py`, `evidence_upright.py`.
+
 ## 9. V9 — the product reel
 
 For each seed: free-roam and the bot mission, recorded to `out/<index>_<task>.mp4`
