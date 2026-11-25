@@ -2209,6 +2209,19 @@ screen-fixed HUD/weapon, stylised low texture. Two general instruments landed:
 distorted-camera warning. A metric game seed needs a translation-rich, HUD-free,
 focal-constrained capture.
 
+**GI injection: the same emitter set, applied to a cell (next).** The final
+lighting unification is the field's own injection. Today the global cascade
+reads `lights` and the sky boundary with its own code (`field_gi_direct`,
+`gi_update`), while the surface reads `ambient_field` + the delta loop +
+`sky_flux`. The law is the same at a cell as at a surface — `L * V(ω)` summed
+over the emitter measure — so the transport module should call the *same*
+emitter definition (lamps and the sun as deltas, the sky as the constant) rather
+than restating it. Bounded plan: (1) extract the emitter table construction into
+one function both modules call; (2) make the field's direct injection call it
+per cell; (3) gate on V1 (surface unchanged) and the 2x emission invariance gate
+(the field's own invariant, already recorded). The risk is the field's
+resolution and its boundary conditions, not the law.
+
 ## 9. V9 — the product reel
 
 For each seed: free-roam and the bot mission, recorded to `out/<index>_<task>.mp4`
