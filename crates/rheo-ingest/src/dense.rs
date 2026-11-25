@@ -13,10 +13,11 @@ pub struct DenseOptions {
     pub model: PathBuf,
     pub dense: PathBuf,
     pub iterations: u32,
-    /// Keyframe spacing as a fraction of the observers' path diagonal; `0`
-    /// keeps every registered image. The model itself is subset, so the
-    /// undistorted images, the sparse model and every track agree.
-    pub keyframe_ratio: f32,
+    /// Keyframe spacing as a **parallax fraction**: a frame is kept when its
+    /// baseline over the scene's median depth reaches this value. `0` keeps
+    /// every registered image. The model itself is subset, so the undistorted
+    /// images, the sparse model and every track agree.
+    pub keyframe_parallax: f32,
     /// Undistort at no more than this linear size; `0` keeps the capture's own.
     /// The dense pass only needs the support's own resolution, not the frame's.
     pub max_image_size: i32,
@@ -31,7 +32,7 @@ impl Default for DenseOptions {
             model: PathBuf::new(),
             dense: PathBuf::new(),
             iterations: 5,
-            keyframe_ratio: 0.0,
+            keyframe_parallax: 0.0,
             max_image_size: 0,
             gpu: 0,
         }
@@ -89,7 +90,7 @@ pub fn run(options: &DenseOptions) -> Result<DenseStats, String> {
     if !dense_images.is_dir() {
         // A keyframed run subsets the model, not just the image list: COLMAP's
         // workspace requires the two to agree, and a list alone aborts it.
-        let model_path = if options.keyframe_ratio > 0.0 {
+        let model_path = if options.keyframe_parallax > 0.0 {
             subset_model(options)?
         } else {
             options.model.clone()
@@ -208,30 +209,54 @@ fn subset_model(options: &DenseOptions) -> Result<std::path::PathBuf, String> {
     if images.len() < 2 {
         return Ok(options.model.clone());
     }
-    let mut lo = [f64::INFINITY; 3];
-    let mut hi = [f64::NEG_INFINITY; 3];
-    for (_, center) in &images {
-        for axis in 0..3 {
-            lo[axis] = lo[axis].min(center[axis]);
-            hi[axis] = hi[axis].max(center[axis]);
+    // The parallax fraction is scale-free: a baseline relative to the scene's
+    // own depth, not to the path length. Dense stereo needs overlap, and 5 % is
+    // the classic keyframe spacing.
+    let mut depth_by_image: std::collections::HashMap<String, f64> = Default::default();
+    let point_by_id: std::collections::HashMap<i64, [f64; 3]> =
+        points.iter().map(|point| (point.id, point.xyz)).collect();
+    for image in &model.images {
+        let rotation = crate::colmap::quaternion_rotation(image.qvec);
+        let center = image.center();
+        let forward = [
+            rotation[0][2],
+            rotation[1][2],
+            rotation[2][2],
+        ];
+        let mut depths: Vec<f64> = image
+            .observations
+            .iter()
+            .filter_map(|observation| point_by_id.get(&observation.point))
+            .map(|point| {
+                (point[0] - center[0]) * forward[0]
+                    + (point[1] - center[1]) * forward[1]
+                    + (point[2] - center[2]) * forward[2]
+            })
+            .filter(|depth| depth.is_finite() && *depth > 1.0e-6)
+            .collect();
+        if depths.is_empty() {
+            continue;
         }
+        depths.sort_by(f64::total_cmp);
+        depth_by_image.insert(image.name.clone(), depths[depths.len() / 2]);
     }
-    let extent = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]];
-    let diagonal = (extent[0] * extent[0] + extent[1] * extent[1] + extent[2] * extent[2]).sqrt();
-    let spacing = options.keyframe_ratio as f64 * diagonal.max(1.0e-9);
     let mut keep: std::collections::HashSet<String> = Default::default();
     let mut last: Option<[f64; 3]> = None;
+    let mut last_depth = 1.0f64;
     for (name, center) in &images {
+        let depth = depth_by_image.get(*name).copied().unwrap_or(last_depth);
         let spaced = match last {
             None => true,
             Some(previous) => {
                 let d = [center[0] - previous[0], center[1] - previous[1], center[2] - previous[2]];
-                (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() >= spacing
+                let baseline = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+                baseline >= options.keyframe_parallax as f64 * depth.max(1.0e-9)
             }
         };
         if spaced {
             keep.insert((*name).to_string());
             last = Some(*center);
+            last_depth = depth;
         }
     }
     let dir = options.dense.join("sparse_subset");
