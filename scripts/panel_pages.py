@@ -106,6 +106,14 @@ def main() -> None:
     print(f"cameras {len(camera_world)} fit, panels {len(scene['panels'])}")
 
     boxes = [(np.array(p["min"], float), np.array(p["max"], float)) for p in scene["panels"]]
+    # The reconstruction's own support is the occluder the panel boxes cannot be:
+    # a foreground actor is not a box, and baking its pixels into the wall is the
+    # measured cause of a salmon slab that sweeps as the camera moves.
+    support = np.array([q["xyz"] for q in evidence.get("points", [])], float)
+    if len(support):
+        support = scale * (support @ rotation.T) - scale * origin
+    else:
+        support = np.zeros((0, 3))
     images = {}
     for name in camera_world:
         path = frames / name
@@ -179,7 +187,33 @@ def main() -> None:
             )
             if visible.sum() < 16:
                 continue
-            # Nothing else may stand between the eye and the texel.
+            # Nothing else may stand between the eye and the texel: the panel
+            # boxes, and the reconstruction's own points (the actor, the weapon).
+            if len(support):
+                off_s = support - position
+                dist_s = np.linalg.norm(off_s, axis=1)
+                dir_s = off_s / np.maximum(dist_s, 1e-6)[:, None]
+                cam_s = dir_s @ world_to_camera.T
+                z_s = cam_s[:, 2]
+                u_s = cx + fx * cam_s[:, 0] / np.where(np.abs(z_s) < 1e-6, 1e-6, z_s)
+                v_s = cy + fy * cam_s[:, 1] / np.where(np.abs(z_s) < 1e-6, 1e-6, z_s)
+                ok_s = ((z_s > 1e-3) & (u_s >= 0) & (u_s < width_px - 1)
+                        & (v_s >= 0) & (v_s < height_px - 1))
+                if ok_s.any():
+                    step = 4
+                    bh = height_px // step + 1
+                    bw = width_px // step + 1
+                    buffer_ = np.full((bh, bw), np.inf)
+                    np.minimum.at(
+                        buffer_,
+                        (np.minimum((v_s[ok_s] / step).astype(int), bh - 1),
+                         np.minimum((u_s[ok_s] / step).astype(int), bw - 1)),
+                        dist_s[ok_s],
+                    )
+                    occ_u = np.minimum((u / step).astype(int), bw - 1)
+                    occ_v = np.minimum((v / step).astype(int), bh - 1)
+                    nearest = buffer_[occ_v, occ_u]
+                    visible &= ~(nearest < safe - 0.08)
             for other, (olo, ohi) in enumerate(boxes):
                 if other == index:
                     continue
