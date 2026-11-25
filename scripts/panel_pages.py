@@ -210,8 +210,8 @@ def main() -> None:
                          np.minimum((u_s[ok_s] / step).astype(int), bw - 1)),
                         dist_s[ok_s],
                     )
-                    occ_u = np.minimum((u / step).astype(int), bw - 1)
-                    occ_v = np.minimum((v / step).astype(int), bh - 1)
+                    occ_u = np.clip((u / step).astype(int), 0, bw - 1)
+                    occ_v = np.clip((v / step).astype(int), 0, bh - 1)
                     nearest = buffer_[occ_v, occ_u]
                     visible &= ~(nearest < safe - 0.08)
             for other, (olo, ohi) in enumerate(boxes):

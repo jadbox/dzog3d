@@ -2242,6 +2242,14 @@ process and `seed_score.py` settles the field first: **25 poses in 4-5 s**
 (5 poses 0.707 s against 3.65 s). The camera is an observer idempotent; the
 field does not depend on it.
 
+**The temporal-stability gate (2026-11-26).** `scripts/temporal_stability.py`
+renders N frames at a fixed pose and reports the consecutive-frame diff: a
+surface's appearance is a function of the surface point, so a converged render
+is zero. Measured on OW: warmup 0 has a **29.3** first-frame jump then 0.000;
+warmup 256 is 0.000 everywhere. Record settled clips from now on. The
+view-dependent shimmer (page seams, light pools) is the next instrument: a
+reprojection gate comparing the same world point across two poses.
+
 **Full-coverage rule (2026-11-26).** Overwatch's paged interior seed scored
 **52.38 MAE / 0.448 SSIM over all 125 fit poses** (a 12-pose sample had read
 46.70; the sample was optimistic). Q2 stays the better MAE at **49.01 / 0.341
