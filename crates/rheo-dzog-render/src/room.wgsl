@@ -1452,7 +1452,10 @@ fn brick_color(base: vec3<f32>, accent: vec3<f32>, p: vec3<f32>, n: vec3<f32>, b
     );
     let deep = joint * joint;
     let id = brick_cell(p, n, bw);
-    let shade = 0.40 + 0.55 * hash21(id);
+    // Per-brick identity fades with the footprint: a constant shade per
+    // cell jumps at the cell boundary and glimmers under motion, so the
+    // variation itself must resolve, not just the mortar line.
+    let shade = 0.40 + 0.55 * hash21(id) * detail_fade(footprint * 2.0);
     // A few bricks are overfired and read much darker. The same cell key seeds
     // the hue scatter, so a brick keeps one identity across brightness, hue,
     // and roughness.
@@ -1543,7 +1546,8 @@ fn checker_color(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     if (n.y > 0.5) {
         let cell = floor(p.xz);
         let local = tile_local(p);
-        let shade = 0.82 + 0.30 * hash21(cell + vec2<f32>(3.1, 1.7));
+        let shade = 0.82 + 0.30 * hash21(cell + vec2<f32>(3.1, 1.7))
+            * detail_fade(footprint * 2.0);
         let warm = hash21(cell + vec2<f32>(17.3, 9.1));
         let tint = mix(
             vec3<f32>(0.94, 1.00, 1.04),
