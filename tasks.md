@@ -2242,6 +2242,14 @@ process and `seed_score.py` settles the field first: **25 poses in 4-5 s**
 (5 poses 0.707 s against 3.65 s). The camera is an observer idempotent; the
 field does not depend on it.
 
+**Procedural-edge aliasing (2026-11-26).** The wall/floor shimmer under
+translation is the procedural brick/checker shell's fixed-width edges (the OW
+pages are baked but unused: sparse SfM gives no triangles, so `scene.observed`
+is empty and the pages never upload). The brick mortar, floor grout and ceiling
+beam now widen their transition by the pixel footprint (`fwidth`) -- the same
+law as the pattern fade. demo3d `--shimmer` p99/median **12534 -> 6938**, the
+box pan stays SMOOTH, smoke 5/5. The remaining FAIL is specular aliasing.
+
 **The temporal-stability gate (2026-11-26).** `scripts/temporal_stability.py`
 renders N frames at a fixed pose and reports the consecutive-frame diff: a
 surface's appearance is a function of the surface point, so a converged render

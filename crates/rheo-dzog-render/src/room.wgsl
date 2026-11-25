@@ -1440,10 +1440,13 @@ fn brick_color(base: vec3<f32>, accent: vec3<f32>, p: vec3<f32>, n: vec3<f32>, b
     let c = brick_local(p, n, bw);
     let bu = c.x;
     let bv = c.y;
-    // The same smooth joint as the relief, not a hard step: the recess has a
-    // graded floor and the brick's own dust in the transition.
+    // The footprint in brick space: the joint's transition must be at least a
+    // pixel wide or it aliases under motion (the measured wall shimmer). The
+    // same smooth joint as the relief, widened by the footprint.
+    let footprint = max(fwidth(bu), fwidth(bv));
     let joint = clamp(
-        smoothstep(0.90, 0.96, fract(bu)) + smoothstep(0.84, 0.90, fract(bv)),
+        smoothstep(0.90 - footprint, 0.96 + footprint, fract(bu))
+            + smoothstep(0.84 - footprint, 0.90 + footprint, fract(bv)),
         0.0,
         1.0,
     );
@@ -1491,7 +1494,6 @@ fn brick_color(base: vec3<f32>, accent: vec3<f32>, p: vec3<f32>, n: vec3<f32>, b
     // One brick per pixel or less carries no resolvable pattern. Sample the
     // area mean instead of aliasing the hash; the pattern fades with distance
     // and grazing angle, the material does not change.
-    let footprint = max(fwidth(bu), fwidth(bv));
     let mean = mix(base * 0.69, accent, 0.12);
     return mix(mean, color, detail_fade(footprint));
 }
@@ -1515,7 +1517,7 @@ fn checker_color(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
         let fine = 0.004 * (value_noise2(p.xz * 18.0) - 0.5);
         let beam_x = min(fract(p.x / 2.0 + fine), 1.0 - fract(p.x / 2.0 + fine));
         let beam_z = min(fract(p.z / 2.0 + fine), 1.0 - fract(p.z / 2.0 + fine));
-        let beam = smoothstep(0.0, 0.025, min(beam_x, beam_z));
+        let beam = smoothstep(0.0, 0.025 + footprint, min(beam_x, beam_z));
         let cell = floor(p.xz / 2.0);
         let shade = 0.88 + 0.24 * hash21(cell + vec2<f32>(7.1, 2.3));
         let warm = hash21(cell + vec2<f32>(23.7, 13.1));
@@ -1562,8 +1564,7 @@ fn checker_color(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
         // motion (the measured source of the pan's beat). Fade it at its own
         // rate, the same law the speck and grain use, so the floor is smooth
         // stone at distance and keeps its joints up close.
-        let joint = (1.0 - smoothstep(0.010, 0.032, grout))
-            * (1.0 - smoothstep(0.30, 0.80, footprint * 40.0));
+        let joint = 1.0 - smoothstep(0.010 - footprint, 0.032 + footprint, grout);
         let deep = joint * joint;
         var grout_tone = mix(stone * 0.55, stone * 0.30, deep);
         let grain = (value_noise2(p.xz * 80.0) - 0.5)
