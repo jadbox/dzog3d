@@ -2044,6 +2044,16 @@ crashes in this build). Looser SIFT lifts detections 3.3k→6.1k and maps. The n
 scoreboard, weapons) at 1.6 % of pixels by edge persistence — a general
 instrument for every game capture, no game named.
 
+**A translation-rich capture (2026-11-25) — the gauge is the blocker.** A Hero
+Mastery course at 8 fps registers only in fragments (320 frames → 5 models; the
+largest 101 frames / 1941 points / 0.99 px). The engine reprojects it at
+**0.42 px**, so the geometry is self-consistent. Every gauge fails on it:
+`scale` holdout 307 %, `scale-robust`, `scale-local` — because the course has
+ramps (the camera-height-above-one-plane prior is not an invariant) and the
+fragmented reconstruction under-supports the floor plane. SfM's similarity gauge
+is unobservable without a metric anchor. The capture requirement is now precise:
+**level floor, slow translation, one continuous reconstruction**.
+
 **Overwatch 2 practice range (2026-11-25) — registration split from metric.**
 A fresh 3D game, no name in the path. Registration: **180/180** at 10 fps with
 loose SIFT (defaults and 2/4 fps fail; ALIKED crashes in this build). Metric

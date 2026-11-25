@@ -881,6 +881,31 @@ a world lattice, because the quantity varies at the surface's texel scale. The
 shadow lattice remains the right carrier for *elliptical* emitters whose
 variation is smooth over a cell (a distant lamp), not for a nearby lattice.
 
+**Two lawful carriers, one law.** The resolution measurement leaves two
+implementations, and the choice is a trade, not a doctrine:
+
+1. **Per-receiver uv field** — a visibility atlas keyed to the support digest,
+   sampled by the receiver's own uv. Resolves the surface's texel (the slats),
+   static, one provenance (`inferred-occlusion`), one record. The right carrier
+   for a captured surface.
+2. **Occupancy field of the point support** — one 64³ bit field (0.5 MB at
+   0.1 m cells) marched by the same `V` operator the lamp uses. Dynamic (a door,
+   a moving sun), support-parameterised, and no bake. The right carrier for
+   inference about geometry the triangles do not carry.
+
+Both leave `V` unchanged; only the cache differs. A world *scalar* lattice is
+excluded by measurement (16³ reads 0.77–0.86 against the surface's 0.15–0.48):
+the quantity varies below the world cell, so the cache must be indexed by the
+receiver or by a fine occupancy, never by a coarse world cell.
+
+**The gauge is not observability.** SfM recovers a world only up to a similarity;
+the metric scale is a separate inference. The engine's prior is the camera's
+height above the dominant floor plane, which is an invariant only on a level
+floor. Measured on a multi-level course: `scale` holdout error 307 %, and the
+robust/local variants fail too. A seed therefore requires either a level floor
+(a capture property) or a second metric anchor. Registration success is not
+metric success, and a gate must report them separately.
+
 **Standing falsifiers.** (a) If a per-panel scalar ambient factor explains the
 within-panel residual, the measure law is wrong; measured `r = +0.40 (n = 9)`,
 so it is refuted. (b) If a page-carried seed improves when a second visibility
