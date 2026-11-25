@@ -939,6 +939,19 @@ carries no transmission and the ambient order is unchanged. Stage 2 is the real
 collapse: the direct lights become entries in the same emitter set (they carry
 specular, spot and glass), retiring `observed_light` and `sky_params.x`.
 
+**The collapse is in: one delta transport over the active set.** `shade` now
+reads ambient through two measures and directional light through one loop:
+`ambient_field(p, n, albedo)` (the GI boundary and receiver caustic — a field
+needs no direction), `sky_flux(p, n, observed_light)` (the constant measure over
+the hemisphere, its membership decided by the face), and a single loop over the
+**active set** whose last member is the sun — a delta at infinity, no falloff,
+one exact shadow ray. A face that already carries the sky is expressed as the
+sky emitter's absence, not as a shading branch. Measured: V1 **bit-identical**
+(63.70 / 0.081 / 0.2293, 20/20) and the cross-game smoke **5/5** with unchanged
+luma, because the film's transmission is zero and the sun keeps its exact
+mathematics. The next increment is to give the sun the loop's specular and
+glass blocks (an appearance change to measure), not to add another path.
+
 **Standing falsifiers.** (a) If a per-panel scalar ambient factor explains the
 within-panel residual, the measure law is wrong; measured `r = +0.40 (n = 9)`,
 so it is refuted. (b) If a page-carried seed improves when a second visibility

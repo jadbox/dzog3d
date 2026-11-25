@@ -129,6 +129,13 @@ x (px/518k) x (iterations/5) x images`. The downscale is measured:
 **13 -> 1.6 s/image (8.1x)** at 480x270 x3, including the undistort, so 220
 images are ~6 min instead of ~48.
 
+**Flux stage 2 — landed (2026-11-25).** The sun is now the last member of the
+same delta loop as the lamps (no falloff, one exact shadow ray), the ambient is
+split into `ambient_field` (the field measure) and `sky_flux` (the constant
+measure), and the face decides the sky's membership instead of a branch.
+V1 **bit-identical** and smoke **5/5**. Remaining increment: route the sun
+through the loop's specular/glass blocks, which is a visible change to measure.
+
 **Flux seam, stage 1 (2026-11-25).** `shade` had four paths for light: a
 per-light loop, a sun block, a sky block and the GI field, with one `field`
 accumulator shared between ambient terms and the loop's transmission. Stage 1

@@ -3172,36 +3172,24 @@ fn appearance_albedo(
     return vec4<f32>(color * light, 1.0);
 }
 
-/// The surface's ambient flux: every term that is not a direct light.
-///
-/// The GI field, the receiver caustic, the sun's diffuse lobe and the sky
-/// emitter are one quantity with four measures, so they meet here instead of
-/// being scattered through `shade`. The face decides once: an observed radiance
-/// already carries the sky it saw, so the sky measure is skipped for it.
-fn surface_flux(
-    albedo: vec3<f32>,
-    p: vec3<f32>,
-    n: vec3<f32>,
-    observed_light: bool,
-) -> vec3<f32> {
+/// The field's contribution, before any emitter: the GI boundary and the
+/// receiver caustic. A field is the one measure that needs no direction, so it
+/// is not an entry in the delta loop.
+fn ambient_field(p: vec3<f32>, n: vec3<f32>, albedo: vec3<f32>) -> vec3<f32> {
     var flux = gi_at_surface(p, n) * GI_DISPLAY_GAIN;
     flux += albedo * receiver_caustic(p);
-    if (camera.sky_sun.w > 0.5) {
-        let sun_dir = normalize(camera.sky_sun.xyz);
-        let ndotl = max(dot(n, sun_dir), 0.0);
-        if (ndotl > 0.0) {
-            let shadow = trace(p + n * SHADOW_EPSILON, sun_dir);
-            if (!shadow.valid) {
-                flux += albedo * camera.sky_sun_color.rgb
-                    * camera.sky_sun_color.w * ndotl;
-            }
-        }
-    }
+    return flux;
+}
+
+/// The sky is the constant measure: one emitter over the hemisphere, not a
+/// direction. A face that already carries the sky it saw does not receive it
+/// twice, so the face is the emitter's membership, not a shading branch.
+fn sky_flux(p: vec3<f32>, n: vec3<f32>, observed_light: bool) -> vec3<f32> {
     if (camera.sky_params.x > 0.5 && camera.sky_sun.w > 0.5 && !observed_light) {
         let sky = 0.6 * camera.sky_zenith.rgb + 0.4 * camera.sky_horizon.rgb;
-        flux += sky * sky_occlusion(p, n);
+        return sky * sky_occlusion(p, n);
     }
-    return flux;
+    return vec3<f32>(0.0);
 }
 
 fn shade(
@@ -3216,7 +3204,7 @@ fn shade(
     observed_light: bool,
 ) -> Shade {
     var base = vec3<f32>(0.025, 0.025, 0.03);
-    var field = surface_flux(albedo, p, n, observed_light);
+    var field = ambient_field(p, n, albedo);
     var specular = vec3<f32>(0.0);
     var specular_field = vec3<f32>(0.0);
     // Light that reaches the surface through the field (a transmitted lobe) is
@@ -3256,7 +3244,24 @@ fn shade(
     // The two strongest caustic lights are a property of the active set, not of
     // this surface: the CPU resolves them once per frame.
 
-    for (var i = 0u; i < count; i = i + 1u) {
+    for (var i = 0u; i <= count; i = i + 1u) {
+        // The last member of the active set is the sun: a delta measure at
+        // infinity. It carries no falloff and its shadow is one exact ray, so
+        // it is an entry in the same transport as a lamp, not a second block.
+        if (i == count) {
+            if (camera.sky_sun.w > 0.5) {
+                let sun_dir = normalize(camera.sky_sun.xyz);
+                let ndotl = max(dot(n, sun_dir), 0.0);
+                if (ndotl > 0.0) {
+                    let shadow = trace(p + n * SHADOW_EPSILON, sun_dir);
+                    if (!shadow.valid) {
+                        field += albedo * camera.sky_sun_color.rgb
+                            * camera.sky_sun_color.w * ndotl;
+                    }
+                }
+            }
+            continue;
+        }
         let light_i = lights[i];
         if (portal_visible(p, light_i.position.xyz) <= 0.5) {
             continue;
@@ -3352,6 +3357,7 @@ fn shade(
         );
     }
     field += transmitted;
+    field += sky_flux(p, n, observed_light);
     // A material-level self-ambient: undersides keep their colour without a
     // light-dependent fill that would flatten the GI bounce A/B.
     // A dielectric's specular lobe is the boundary's, not the albedo's.
