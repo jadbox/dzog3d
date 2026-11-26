@@ -2022,6 +2022,22 @@ generator as a **probabilistic inverse projection**:
   off: enabling it measured fit 34.23 / 0.353 → 34.29 / 0.330 and holdout
   61.10 → 62.55, a cost with no body worth showing.
 
+- **A lifted body's depth is only as good as the observer's parallax.** A
+  floor/support lift is an assumption about which surface the body stands on;
+  the assumption is *tested* only when the observer translates across the ray.
+  The witness is the baseline perpendicular to the mean ray over the support
+  distance, expressed in analysis pixels (`support_parallax_px`). A gauge
+  rescales both lengths, so the ratio is scale-free; the pixel is the footage's
+  own unit. Q2's two pickups measure **4.70 / 4.34 px** against a 6 px gate and
+  are fragments: the 0.41 m baseline at 10.5 / 11.6 m cannot resolve a body.
+  The earlier `0.25 m` world span was tuned to the wrong gauge and accepted
+  them, and the earlier `0.00 px` reprojection was circular — a sample projected
+  through the ray it was built from returns its own pixel by construction.
+  Leave-one-out reprojection is the honest check: Q2's lifted samples read
+  **13.0 / 25.2 px** median through the other cameras. Rotation-only motion, or
+  translation along the ray, has zero perpendicular baseline and therefore no
+  depth, whatever the absolute span.
+
 - **A reconstruction can be written back from its evidence.** The evidence is
   the claim: cameras with poses, points with tracks and colours. Recovery writes
   that claim as a COLMAP model — every keypoint of each registered image (COLMAP
