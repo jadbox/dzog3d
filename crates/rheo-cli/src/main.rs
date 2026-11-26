@@ -3824,6 +3824,7 @@ fn lift_actors(
             continue;
         };
         let mut hits: Vec<[f32; 3]> = Vec::new();
+        let mut hit_cameras: Vec<[f32; 3]> = Vec::new();
         let mut distance = 0.0f32;
         let mut with_camera = 0usize;
         let mut upward = 0usize;
@@ -3888,6 +3889,7 @@ fn lift_actors(
                 continue;
             }
             hits.push(hit);
+            hit_cameras.push(p);
             distance = t;
         }
         if std::env::var("RHEO_LIFT_DEBUG").is_ok() {
@@ -3899,19 +3901,45 @@ fn lift_actors(
                 hits.len()
             );
         }
-        // The 3-D verdict for every discovery, not only the bodies: a track
-        // whose rays never meet the floor, or leave the room, is a screen-space
-        // fragment; two registered floor hits are the minimum claim for a body.
-        // The verdict is the lift's geometry, not the silhouette's shape.
+        // The 3-D verdict: the floor hits must be one body in 3-D, not a
+        // screen-locked element. The test is the camera-ride ratio: a static
+        // world point's floor lift stays put while the camera translates
+        // (ratio ~0); a HUD/overlay element's lift rides the camera (ratio ~1).
+        // The separation is between those two laws, not a per-game speed.
+        let mut rides: Vec<f32> = Vec::new();
+        for index in 1..hits.len() {
+            let dh = {
+                let d = [hits[index][0] - hits[index - 1][0], hits[index][2] - hits[index - 1][2]];
+                (d[0] * d[0] + d[1] * d[1]).sqrt()
+            };
+            let dc = {
+                let d = [
+                    hit_cameras[index][0] - hit_cameras[index - 1][0],
+                    hit_cameras[index][2] - hit_cameras[index - 1][2],
+                ];
+                (d[0] * d[0] + d[1] * d[1]).sqrt()
+            };
+            if dc > 0.05 {
+                rides.push(dh / dc);
+            }
+        }
+        let camera_ride = if rides.is_empty() {
+            0.0
+        } else {
+            rides.sort_by(f32::total_cmp);
+            rides[rides.len() / 2]
+        };
+        let coherent = hits.len() >= 2 && camera_ride < 0.5;
         actor["world_test"] = serde_json::json!({
             "cameras": with_camera,
             "floor_hits": hits.len(),
             "upward": upward,
             "outside": outside,
-            "verdict": if hits.len() >= 2 { "body" } else { "fragment" },
+            "camera_ride": camera_ride,
+            "verdict": if coherent { "body" } else { "fragment" },
             "provenance": "inferred-floor"
         });
-        if hits.len() < 2 {
+        if !coherent {
             continue;
         }
         let Some(position) = hits.last().copied() else {

@@ -270,7 +270,11 @@ def build(profile_path: Path, out: Path, skip_pages=False, skip_exposure=False) 
     # seed carries each one's observed track, kind and provenance. The screen
     # track is the claim; the world lift is a separate, labelled inference.
     actor_args: list[str] = []
-    if profile.get("discovery"):
+    # A precomputed discovery report is the same claim and avoids re-running the
+    # detector on a long capture; the path is pinned in the profile.
+    if profile.get("actors_report"):
+        actor_args = ["--actors", profile["actors_report"]]
+    elif profile.get("discovery"):
         find = profile["discovery"]
         report = work / "entities.json"
         run([str(PROJECT / M.RHEO), "evaluate", "entities",

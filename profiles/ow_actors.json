@@ -1,0 +1,20 @@
+{
+  "name": "ow_actors",
+  "evidence": "/mnt/storage/opencode/ow_int/local/evidence.json",
+  "primitives": "/mnt/storage/opencode/ow_int/local/primitives.json",
+  "frames": "/mnt/storage/opencode/ow_int/frames",
+  "pages": {
+    "panels": [
+      0,
+      1,
+      2,
+      3
+    ],
+    "texels": 512,
+    "high_pass_radius": 0.0
+  },
+  "exposure_passes": 2,
+  "notes": "Overwatch practice range, 250/250 registered. The pinned discovery report (5 creatures, 0 items, 40 projectiles) is lifted by the floor test: 2 3-D-consistent bodies, 3 fragments. Pages are the full observed radiance.",
+  "sky_anchor": true,
+  "actors_report": "/mnt/storage/opencode/ow_int/ow_entities.json"
+}

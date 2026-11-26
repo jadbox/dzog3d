@@ -250,6 +250,22 @@ The remaining body's crop is a wall edge, not a clear enemy/item. The footage's
 six "creatures" are parallax texture patches; the engine must not invent a body
 from them.
 
+## Task 7 — Source bodies on a capture that has them
+
+**Measured 2026-11-26.** The Q2 loop has no grounded bodies (1 body, 5 fragments
+with 79/80 poses). The OW practice-range capture (250 frames, 250 poses) finds
+5 creatures; the floor lift gives **2 bodies**: #0 (frames 242-247, 7.9 % area;
+world r 1.5 m, h 3.9 m at 6.7 m) and #3 (frames 1-33, 0.2 %; r 0.17 m, h 0.42 m
+at 2.9 m). The new camera-ride test (a screen-locked lift rides the camera,
+ratio ~1) reads 0.0 for both. #3's crop is a hero-select emblem and that segment
+has a static camera, so motion cannot separate it from a static body.
+
+| # | task | gate |
+|---|---|---|
+| 7.1 | Score the OW actor seed (the 2 bodies rendered as capsules) | fit not worse than 42.10 / 0.455; the bodies visible at their tracks |
+| 7.2 | A static-overlay appearance test (a UI emblem vs a world body): the crop's symmetry/edge/scale against the reconstructed surface | #3 refused, #0 kept or refused with a reason |
+| 7.3 | If #0 is the practice-range bot, animate it along its observed track (the actor record already carries it) | the body's screen track reprojects within 2 px |
+
 ## Working rules (short)
 
 - **Measure first, then edit.** One diagnostic render names the target; do not
