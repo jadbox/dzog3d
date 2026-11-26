@@ -3773,6 +3773,54 @@ fn actors_from_report(path: &Path) -> Result<Vec<serde_json::Value>, String> {
 /// is `inferred-floor` and labelled per actor; the body, its track and its kind
 /// stay the discovery's `observed` claim. An entity whose frames carry no
 /// registered camera is left unlifted rather than guessed.
+
+/// The support parallax: the observer's baseline perpendicular to the mean ray,
+/// the support distance, and the angle between them in analysis pixels.
+///
+/// A gauge rescales the baseline and the support distance together, so their
+/// ratio is scale-free; the focal length carries it into the footage's own unit.
+/// A camera that only rotates, or that translates along the ray, has no
+/// perpendicular baseline: the support point is then an assumption, not a
+/// measurement.
+fn support_parallax_px(
+    hit_dirs: &[[f32; 3]],
+    hit_cameras: &[[f32; 3]],
+    hit_distances: &[f32],
+    focal: f32,
+) -> (f32, f32, f32) {
+    let mut mean = [0.0f32; 3];
+    for ray in hit_dirs {
+        for axis in 0..3 {
+            mean[axis] += ray[axis];
+        }
+    }
+    let length = (mean[0] * mean[0] + mean[1] * mean[1] + mean[2] * mean[2]).sqrt();
+    let mean = if length > 1.0e-6 {
+        [mean[0] / length, mean[1] / length, mean[2] / length]
+    } else {
+        [0.0, 0.0, 1.0]
+    };
+    let mut baseline = 0.0f32;
+    for a in hit_cameras {
+        for b in hit_cameras {
+            let d = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+            let along = d[0] * mean[0] + d[1] * mean[1] + d[2] * mean[2];
+            let perpendicular = [d[0] - along * mean[0], d[1] - along * mean[1], d[2] - along * mean[2]];
+            baseline = baseline.max(
+                (perpendicular[0] * perpendicular[0]
+                    + perpendicular[1] * perpendicular[1]
+                    + perpendicular[2] * perpendicular[2])
+                    .sqrt(),
+            );
+        }
+    }
+    let mut distances = hit_distances.to_vec();
+    distances.sort_by(f32::total_cmp);
+    let distance = distances.get(distances.len() / 2).copied().unwrap_or(0.0);
+    let parallax = if distance > 1.0e-3 { baseline / distance } else { 0.0 };
+    (baseline, distance, parallax * focal)
+}
+
 fn lift_actors(
     actors: &mut [serde_json::Value],
     evidence: &rheo_evidence::Evidence,
@@ -3825,6 +3873,8 @@ fn lift_actors(
         };
         let mut hits: Vec<[f32; 3]> = Vec::new();
         let mut supports: Vec<&'static str> = Vec::new();
+        let mut hit_dirs: Vec<[f32; 3]> = Vec::new();
+        let mut hit_distances: Vec<f32> = Vec::new();
         let mut hit_cameras: Vec<[f32; 3]> = Vec::new();
         let mut hit_times: Vec<f32> = Vec::new();
         let mut hit_frames: Vec<u64> = Vec::new();
@@ -3921,6 +3971,8 @@ fn lift_actors(
             };
             hits.push(hit);
             supports.push(support);
+            hit_dirs.push(ray);
+            hit_distances.push(t);
             hit_cameras.push(p);
             hit_times.push(sample.get("t").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32);
             hit_frames.push(sample.get("frame").and_then(|v| v.as_u64()).unwrap_or(0));
@@ -3977,9 +4029,18 @@ fn lift_actors(
             }
             reach
         };
+        // The translation witness is the parallax, not a metre count: the
+        // observer's baseline perpendicular to the mean ray, divided by the
+        // support distance, is the angle the support point swings through the
+        // image. A gauge rescales both lengths, so this ratio is scale-free;
+        // expressed in analysis pixels it is the footage's own unit. Below the
+        // track's own wobble, the support is an assumption, not a measurement.
+        let focal = intrinsics.fx * aw / (intrinsics.width.max(1) as f32);
+        let parallax_px = support_parallax_px(&hit_dirs, &hit_cameras, &hit_distances, focal);
+        let (perpendicular_baseline, support_distance, parallax_px) = parallax_px;
         if std::env::var("RHEO_LIFT_DEBUG").is_ok() {
             eprintln!(
-                "lift3d: actor {} hits {} cameras {} span {camera_span:.3} ride {camera_ride:.3}",
+                "lift3d: actor {} hits {} cameras {} span {camera_span:.3} ride {camera_ride:.3} parallax {parallax_px:.2}px (baseline {perpendicular_baseline:.3}, support {support_distance:.2})",
                 actor.get("id").and_then(|v| v.as_u64()).unwrap_or(0),
                 hits.len(),
                 hit_cameras.len()
@@ -3994,8 +4055,9 @@ fn lift_actors(
             .and_then(|value| value.as_str())
             .map(|value| value == "periodic")
             .unwrap_or(false);
+        const MIN_PARALLAX_PX: f32 = 6.0;
         let coherent = hits.len() >= 2
-            && camera_span >= 0.25
+            && parallax_px >= MIN_PARALLAX_PX
             && (camera_ride < 0.5 || periodic);
         actor["world_test"] = serde_json::json!({
             "cameras": with_camera,
@@ -4003,6 +4065,9 @@ fn lift_actors(
             "outside": outside,
             "camera_ride": camera_ride,
             "camera_span": camera_span,
+            "parallax_px": parallax_px,
+            "perpendicular_baseline": perpendicular_baseline,
+            "support_distance": support_distance,
             "verdict": if coherent {
                 "body"
             } else if hits.len() >= 2 {
@@ -5151,5 +5216,35 @@ mod lift_tests {
         assert_eq!(lifted, 0);
         assert!(actors[0].get("world").is_none());
         let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[cfg(test)]
+mod parallax_tests {
+    use super::support_parallax_px;
+
+    /// A camera translating perpendicular to the ray sees the support point
+    /// swing by baseline / distance; the focal names that angle in pixels.
+    #[test]
+    fn a_perpendicular_baseline_gives_a_parallax() {
+        let dirs = [[0.0, 0.0, 1.0], [0.0, 0.0, 1.0]];
+        let cameras = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]];
+        let distances = [10.0, 10.0];
+        let (baseline, distance, pixels) = support_parallax_px(&dirs, &cameras, &distances, 100.0);
+        assert!((baseline - 1.0).abs() < 1.0e-5, "baseline {baseline}");
+        assert!((distance - 10.0).abs() < 1.0e-5, "distance {distance}");
+        assert!((pixels - 10.0).abs() < 1.0e-3, "parallax {pixels}");
+    }
+
+    /// A camera translating *along* the ray, or only rotating, has no
+    /// perpendicular baseline: the support point is not measured.
+    #[test]
+    fn a_forward_or_rotation_only_observer_has_no_parallax() {
+        let dirs = [[0.0, 0.0, 1.0], [0.0, 0.0, 1.0]];
+        let cameras = [[0.0, 0.0, 0.0], [0.0, 0.0, 5.0]];
+        let distances = [5.0, 5.0];
+        let (baseline, _, pixels) = support_parallax_px(&dirs, &cameras, &distances, 100.0);
+        assert!(baseline < 1.0e-5, "baseline {baseline}");
+        assert!(pixels < 1.0e-5, "parallax {pixels}");
     }
 }
