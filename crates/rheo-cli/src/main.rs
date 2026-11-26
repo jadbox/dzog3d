@@ -3899,9 +3899,18 @@ fn lift_actors(
                 hits.len()
             );
         }
-        // A body needs a track, not a fluke: one floor hit is a point, not a
-        // motion, and a single frame's silhouette cannot separate a body from a
-        // wall edge. Two registered samples are the minimum claim.
+        // The 3-D verdict for every discovery, not only the bodies: a track
+        // whose rays never meet the floor, or leave the room, is a screen-space
+        // fragment; two registered floor hits are the minimum claim for a body.
+        // The verdict is the lift's geometry, not the silhouette's shape.
+        actor["world_test"] = serde_json::json!({
+            "cameras": with_camera,
+            "floor_hits": hits.len(),
+            "upward": upward,
+            "outside": outside,
+            "verdict": if hits.len() >= 2 { "body" } else { "fragment" },
+            "provenance": "inferred-floor"
+        });
         if hits.len() < 2 {
             continue;
         }
@@ -4076,8 +4085,16 @@ fn scene_from_evidence(args: &[String]) -> Result<(), String> {
                 scene.room_min,
                 scene.room_max,
             );
+            let fragments = scene
+                .actors
+                .iter()
+                .filter(|actor| {
+                    actor.get("world_test").and_then(|test| test.get("verdict"))
+                        .and_then(|v| v.as_str()) == Some("fragment")
+                })
+                .count();
             eprintln!(
-                "scene: {} discovered bodies carried, {lifted} lifted to the floor by their registered poses",
+                "scene: {} discovered tracks: {lifted} 3-D-consistent bodies, {fragments} fragments by the floor test",
                 scene.actors.len()
             );
         }

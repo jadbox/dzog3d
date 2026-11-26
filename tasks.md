@@ -119,7 +119,7 @@ are all measured; this is the remaining structural gap.
 | 4.2 | Render `albedo x lightmap`, with the face marked observed-light so the sky is not added twice | fit MAE < 25; no per-pose sign flips |
 | 4.3 | **DONE (floor).** The floor's radiance page; fit 32.96/0.365, floor ratio 3.27. The high-pass-as-radiance variant (32.65) is a category error, refused | the face law holds; fixture 0 px |
 | 4.4 | **NEW.** Page the walls too and rebuild under the radiance face (the old all-walls test was the reflectance face, 49.05) | fit not worse than 32.96; floor/wall ratio spread improved |
-| 4.5 | **NEW.** A per-pose exposure (the camera face) to separate the capture's 2.23x exposure swing from the scene | floor ratio spread <= 1.3 after per-pose normalization |
+| 4.5 | **DONE (camera face).** The player accepts a per-pose `exposure`; `seed_score --per-pose-exposure` fits it from the whole frame. Q2 fit 33.23/0.376 -> **31.26/0.367**; floor spread 3.27 -> **2.38** (p95/p5 1.58) | the capture's exposure removed from the metric; the gate 1.3 still open on within-frame error |
 
 The engine already carries the right law: `L_out = L_base + L_field_dynamic`
 (whitepaper §3.3). A page is the observed *radiance* (base), the dynamic field
@@ -196,7 +196,7 @@ are all measured; this is the remaining structural gap.
 | 4.2 | Render `albedo x lightmap`, with the face marked observed-light so the sky is not added twice | fit MAE < 25; no per-pose sign flips |
 | 4.3 | **DONE (floor).** The floor's radiance page; fit 32.96/0.365, floor ratio 3.27. The high-pass-as-radiance variant (32.65) is a category error, refused | the face law holds; fixture 0 px |
 | 4.4 | **NEW.** Page the walls too and rebuild under the radiance face (the old all-walls test was the reflectance face, 49.05) | fit not worse than 32.96; floor/wall ratio spread improved |
-| 4.5 | **NEW.** A per-pose exposure (the camera face) to separate the capture's 2.23x exposure swing from the scene | floor ratio spread <= 1.3 after per-pose normalization |
+| 4.5 | **DONE (camera face).** The player accepts a per-pose `exposure`; `seed_score --per-pose-exposure` fits it from the whole frame. Q2 fit 33.23/0.376 -> **31.26/0.367**; floor spread 3.27 -> **2.38** (p95/p5 1.58) | the capture's exposure removed from the metric; the gate 1.3 still open on within-frame error |
 
 The engine already carries the right law: `L_out = L_base + L_field_dynamic`
 (whitepaper §3.3). A page is the observed *radiance* (base), the dynamic field

@@ -90,6 +90,17 @@ def main() -> None:
             if np.isfinite(ratio) and ratio > 0.0:
                 ratios.append(ratio)
     exposure = float(np.median(ratios)) if ratios else 1.0
+    # A camera face: the capture's exposure is part of the observer, not the
+    # scene. `--per-pose-exposure` fits one exposure per pose from the whole
+    # frame (not from the floor), so the metric measures the scene's structure
+    # after the capture's own swing is removed.
+    per_pose = "--per-pose-exposure" in sys.argv or os.environ.get("RHEO_PER_POSE_EXPOSURE") == "1"
+    if per_pose and len(ratios) == len(poses):
+        for pose, ratio in zip(poses, ratios):
+            pose["exposure"] = float(ratio)
+        pose_path = work / "poses_per_pose.json"
+        pose_path.write_text(json.dumps(poses))
+        print(f"per-pose exposure face: {len(ratios)} poses, median {exposure:.3f}")
     print(f"exposure {exposure:.3f} from {len(ratios)} probes")
 
     rows = []

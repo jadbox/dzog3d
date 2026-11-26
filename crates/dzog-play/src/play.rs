@@ -3236,14 +3236,17 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
             fov_deg: pose["fov_deg"].as_f64().unwrap_or(60.0) as f32,
         }
     });
-    let still_poses: Vec<rheo_dzog_render::room::RoomCamera> = options
+    // A pose may carry its own exposure: the camera's exposure is part of the
+    // observation (a capture's auto-exposure), not the scene's light. The
+    // evaluation fits it per pose; the player leaves it to the seed by default.
+    let (still_poses, still_exposures): (Vec<rheo_dzog_render::room::RoomCamera>, Vec<Option<f32>>) = options
         .poses
         .as_ref()
         .map(|path| {
             let text = std::fs::read_to_string(path).expect("poses json");
             let values: Vec<serde_json::Value> =
                 serde_json::from_str(&text).expect("poses json");
-            values
+            let poses = values
                 .iter()
                 .map(|pose| rheo_dzog_render::room::RoomCamera {
                     position: [
@@ -3255,7 +3258,12 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
                     pitch: pose["pitch"].as_f64().unwrap_or(0.0) as f32,
                     fov_deg: pose["fov_deg"].as_f64().unwrap_or(60.0) as f32,
                 })
-                .collect()
+                .collect();
+            let exposures = values
+                .iter()
+                .map(|pose| pose.get("exposure").and_then(|v| v.as_f64()).map(|v| v as f32))
+                .collect();
+            (poses, exposures)
         })
         .unwrap_or_default();
     let mut actor = options.session.then(|| SessionActor::spawn(authored));
@@ -3430,6 +3438,9 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
             // the first recorded frame rendered pose 48, not pose 0).
             let pose_index = if frame < warmup { 0 } else { frame - warmup } as usize;
             scene.camera = still_poses[pose_index.min(still_poses.len() - 1)].clone();
+            if let Some(exposure) = still_exposures.get(pose_index).copied().flatten() {
+                scene.options.exposure = exposure;
+            }
         } else if let Some(pose) = &still_pose {
             scene.camera = pose.clone();
         } else {

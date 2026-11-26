@@ -2070,6 +2070,25 @@ generator as a **probabilistic inverse projection**:
   (a 2.23x swing) across the fit poses, so a static lightmap cannot reach the
   1.3 gate without a per-pose exposure (a camera face, not a scene light).
 
+- **The observer's exposure is a face; the scene's light is not.** A capture's
+  auto-exposure is part of the observation: one scalar per pose, fitted from the
+  whole frame, not from the floor. The player accepts a per-pose `exposure` and
+  the evaluator fits it (`seed_score --per-pose-exposure`), so the metric reads
+  the scene after the capture's own swing is removed. Measured on Q2: fit
+  **33.23 / 0.376 -> 31.26 / 0.367** at the per-pose face, and the floor's
+  source/render spread **3.27 -> 2.38** (p95/p5 1.96 -> 1.58). The remaining
+  2.38 is the scene's within-frame floor error (the page's spatial/UV match and
+  per-cell view variance), not the capture exposure; the 1.3 gate is still open.
+
+- **A world body is a 3-D track, not a silhouette.** The lift already asks
+  whether a track's rays meet the floor; that test is now the discovery's
+  verdict, persisted per entity (`world_test`: cameras, floor hits, upward,
+  outside, `body`/`fragment`). A fragment is a screen-space event that cannot
+  stand in the room, whatever its silhouette looks like. With 79/80 registered
+  frames and all six tracks posed, the verdict is **1 body, 5 fragments** — the
+  enemy/item/weapon the footage was hoped to contain is not there as a grounded
+  body.
+
 - **Triangulation strictness is the support filter, not a parallax cut.** A
   post-hoc "< 1 degree" observation-ray filter is inert on Q2: it removes **0 of
   5628** points, because the far points are not low-parallax (p1 1.70 degrees,
