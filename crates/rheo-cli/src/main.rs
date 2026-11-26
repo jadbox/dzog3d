@@ -3824,10 +3824,10 @@ fn lift_actors(
             continue;
         };
         let mut hits: Vec<[f32; 3]> = Vec::new();
+        let mut supports: Vec<&'static str> = Vec::new();
         let mut hit_cameras: Vec<[f32; 3]> = Vec::new();
         let mut distance = 0.0f32;
         let mut with_camera = 0usize;
-        let mut upward = 0usize;
         let mut outside = 0usize;
         let mut dy_sum = 0.0f32;
         for sample in &track {
@@ -3866,8 +3866,7 @@ fn lift_actors(
             let d = apply(&frame_rotation, d_evidence);
             let length = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
             dy_sum += d[1] / length;
-            if length < 1.0e-6 || d[1] > -1.0e-3 {
-                upward += 1;
+            if length < 1.0e-6 {
                 continue;
             }
             let center = apply(&frame_rotation, camera.center);
@@ -3876,25 +3875,56 @@ fn lift_actors(
                 (center[1] - frame_origin[1]) * frame_scale,
                 (center[2] - frame_origin[2]) * frame_scale,
             ];
-            let t = -p[1] * length / d[1];
             let ray = [d[0] / length, d[1] / length, d[2] / length];
-            let hit = [p[0] + ray[0] * t, 0.0, p[2] + ray[2] * t];
-            if !(0.2..=80.0).contains(&t)
-                || hit[0] < room_min[0]
-                || hit[0] > room_max[0]
-                || hit[2] < room_min[2]
-                || hit[2] > room_max[2]
-            {
+            // The support: the floor for a grounded body, or the first observed
+            // room surface (a wall/ceiling) for an elevated one — a shelf item
+            // has no floor contact, but it still stands on *a* surface the
+            // footage showed. The screen ray is the same; the support differs.
+            let mut support = "floor";
+            let mut chosen: Option<([f32; 3], f32)> = None;
+            if d[1] < -1.0e-3 {
+                let t = -p[1] * length / d[1];
+                let hit = [p[0] + ray[0] * t, 0.0, p[2] + ray[2] * t];
+                if (0.2..=80.0).contains(&t)
+                    && hit[0] >= room_min[0]
+                    && hit[0] <= room_max[0]
+                    && hit[2] >= room_min[2]
+                    && hit[2] <= room_max[2]
+                {
+                    chosen = Some((hit, t));
+                }
+            }
+            if chosen.is_none() {
+                let mut best = f32::INFINITY;
+                for axis in 0..3 {
+                    for face in [room_min[axis], room_max[axis]] {
+                        if ray[axis].abs() < 1.0e-6 {
+                            continue;
+                        }
+                        let t = (face - p[axis]) / ray[axis];
+                        if t > 0.2 && t < best {
+                            best = t;
+                        }
+                    }
+                }
+                if best <= 80.0 {
+                    let hit = [p[0] + ray[0] * best, p[1] + ray[1] * best, p[2] + ray[2] * best];
+                    support = "surface";
+                    chosen = Some((hit, best));
+                }
+            }
+            let Some((hit, t)) = chosen else {
                 outside += 1;
                 continue;
-            }
+            };
             hits.push(hit);
+            supports.push(support);
             hit_cameras.push(p);
             distance = t;
         }
         if std::env::var("RHEO_LIFT_DEBUG").is_ok() {
             eprintln!(
-                "lift: actor {} track {} with-camera {with_camera} mean-dy {:.3} upward {upward} outside {outside} hits {}",
+                "lift: actor {} track {} with-camera {with_camera} mean-dy {:.3} outside {outside} hits {}",
                 actor.get("id").and_then(|v| v.as_u64()).unwrap_or(0),
                 track.len(),
                 dy_sum / with_camera.max(1) as f32,
@@ -3951,11 +3981,21 @@ fn lift_actors(
                 hit_cameras.len()
             );
         }
-        let coherent = hits.len() >= 2 && camera_ride < 0.5 && camera_span >= 0.25;
+        // An animating body (a rotating pickup) has a silhouette centre that
+        // moves without the body moving; the ride test assumes a static
+        // silhouette. The periodic class is the footage's own statement of that
+        // animation, so it exempts the ride but not the translation witness.
+        let periodic = actor
+            .get("motion_class")
+            .and_then(|value| value.as_str())
+            .map(|value| value == "periodic")
+            .unwrap_or(false);
+        let coherent = hits.len() >= 2
+            && camera_span >= 0.25
+            && (camera_ride < 0.5 || periodic);
         actor["world_test"] = serde_json::json!({
             "cameras": with_camera,
             "floor_hits": hits.len(),
-            "upward": upward,
             "outside": outside,
             "camera_ride": camera_ride,
             "camera_span": camera_span,
@@ -3966,6 +4006,7 @@ fn lift_actors(
             } else {
                 "fragment"
             },
+            "support": supports.last().copied().unwrap_or("floor"),
             "provenance": "inferred-floor"
         });
         if !coherent {
@@ -3994,14 +4035,31 @@ fn lift_actors(
             .and_then(|v| v.as_f64())
             .unwrap_or(0.4) as f32;
         let albedo = luma.clamp(0.03, 1.0);
+        let support = supports.last().copied().unwrap_or("floor");
+        // A vertical capsule at the support: on the floor it stands from y=0;
+        // on a wall/ceiling it is centred on the measured hit.
+        let (a, b) = if support == "floor" {
+            (
+                [position[0], 0.0, position[2]],
+                [position[0], height, position[2]],
+            )
+        } else {
+            let mid = (position[1] - 0.5 * height).max(0.0);
+            (
+                [position[0], mid, position[2]],
+                [position[0], (mid + height).min(room_max[1]), position[2]],
+            )
+        };
         actor["world"] = serde_json::json!({
             "position": position,
+            "capsule": {"a": a, "b": b},
+            "support": support,
             "radius": radius,
             "height": height,
             "color": [albedo, albedo, albedo],
             "distance_m": distance,
             "samples": hits.len(),
-            "provenance": "inferred-floor"
+            "provenance": if support == "floor" { "inferred-floor" } else { "inferred-surface" }
         });
         lifted += 1;
     }
@@ -4045,6 +4103,14 @@ fn scene_from_evidence(args: &[String]) -> Result<(), String> {
     let text = std::fs::read_to_string(&evidence_path)
         .map_err(|e| format!("{}: {e}", evidence_path.display()))?;
     let mut evidence = rheo_evidence::Evidence::from_json(&text)?;
+    let pruned = scene::prune_outlier_observers(&mut evidence);
+    if !pruned.is_empty() {
+        eprintln!(
+            "scene: dropped {} observer(s) with an impossible pose step: {}",
+            pruned.len(),
+            pruned.join(", ")
+        );
+    }
     if fit_only {
         // The room is still built from the whole observer path (a held-out
         // camera is a pose of this space, not a foreign room), but the panels

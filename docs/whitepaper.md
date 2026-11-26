@@ -2085,6 +2085,22 @@ generator as a **probabilistic inverse projection**:
   not reachable by a static page; the measured floor view-dependence is the
   limit. The walls (diffuse) are the pages the radiance face can carry.
 
+- **A body's support is the surface the footage showed; a silhouette's motion
+  is not the body's.** An elevated item has no floor contact, so the lift takes
+  the first observed surface along the ray (a wall, a shelf's plane, the room's
+  face). The observer-translation witness still applies: the support hits must
+  move with the *world*, not with the camera. But an animating body (a rotating
+  pickup) has a silhouette centre that moves without the body; the discovery's
+  periodic class is the footage's own statement of that animation, so it exempts
+  the camera-ride test while keeping the translation witness. A registered pose
+  whose consecutive step exceeds 50x the path's median step is a registration
+  error, not an observation: both endpoints are dropped (Q2's 60-70 s window
+  loses five cameras and its room becomes 11.3 x 6.7 x 8.4 m instead of 2.8 m).
+  Measured: the two Q2 periodic pickups lift with 9/8 surface samples, camera
+  spans 0.49/0.77 m and scene-like crops - the first confirmed game bodies from
+  a translating capture. Their sizes are the support distance, not the pickup;
+  the absolute size waits for a support (or prior) that knows the item's scale.
+
 - **The observer's exposure is a face; the scene's light is not.** A capture's
   auto-exposure is part of the observation: one scalar per pose, fitted from the
   whole frame, not from the floor. The player accepts a per-pose `exposure` and

@@ -264,8 +264,9 @@ has a static camera, so motion cannot separate it from a static body.
 |---|---|---|
 | 7.1 | **DONE 2026-11-26.** The OW actor seed (2 capsules) scored **44.44 / 0.444** against **42.10 / 0.455** without them: the bodies are projections and cost fidelity | refused; the OW canonical stands |
 | 7.2 | **DONE 2026-11-26.** `entity_appearance.py` + the translation witness: the hit samples' observers are static in both captures, so the floor lifts are projections, not bodies. #0 is a smooth bright projection (edge 1.0, 41 colours), #3 a hero-select UI emblem (edge 7.8, 91 colours) | the earlier body counts are corrected to 0; no animation |
-| 7.4 | **NEW.** An elevated-body lift: intersect the screen ray with the first observed surface (wall/ceiling/shelf), not only the floor, so a pickup on a shelf is a body | the Q2 60-70 s pickups lift with the camera-span witness |
-| 7.5 | **NEW.** A pose-outlier gate at the SfM window: reject a camera whose interpolated speed is implausible (the 887 m step) | the window's scale/room stable |
+| 7.4 | **DONE 2026-11-26.** The lift intersects the first room surface when the floor does not answer; the two Q2 pickups lift with 9/8 surface samples and camera span 0.49/0.77 m -> **2 bodies** | witness passes; sizes inflated by the support distance |
+| 7.5 | **DONE 2026-11-26.** `prune_outlier_observers` (step > 50x median) drops the 5 q2_win outlier cameras; the room is 11.3 x 6.7 x 8.4 m (was 2.8 m) | the window scale/room is plausible |
+| 7.6 | **NEW.** Animate a confirmed body along its observed track: the actor record carries the track; the player must move the capsule with it, not leave it at the last sample | the pickup's screen track reprojects within 2 px; no new body type |
 | 7.3 | **OPEN — acquisition.** No tried segment has both witnesses (Q2 item static/upward; HD2 32/60; Doom SfM fails). The next step is a fast segment scan of the source videos for camera translation + creature density, or a user-supplied timestamp/clip | a segment with both witnesses; then confirm/animate |
 
 ## Working rules (short)

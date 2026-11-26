@@ -176,6 +176,55 @@ fn percentile(values: &mut [f32], q: f32) -> f32 {
 /// it is a genuine generalization test, and a point outside it is not explained
 /// by this scene. The plane normals/offsets come from the supplied inventory
 /// (which shares the reconstruction, as recorded); the extents do not.
+/// Drop observers whose consecutive pose step is an impossible jump.
+///
+/// A registered camera can land far from its neighbours (a failed registration
+/// in a cut, a repeated view). The step distribution has its own scale — the
+/// walking step — so the gate is relative: a step beyond 50x the median is not
+/// a move. Scale-free, because the model has no metres yet. Both endpoints of
+/// such a step are dropped, and their point observations with them; the caller
+/// sees the names that were removed.
+pub fn prune_outlier_observers(evidence: &mut Evidence) -> Vec<String> {
+    if evidence.cameras.len() < 5 {
+        return Vec::new();
+    }
+    let centers: Vec<[f32; 3]> = evidence.cameras.iter().map(|camera| camera.center).collect();
+    let steps: Vec<f32> = centers
+        .windows(2)
+        .map(|pair| {
+            let d = [
+                pair[1][0] - pair[0][0],
+                pair[1][1] - pair[0][1],
+                pair[1][2] - pair[0][2],
+            ];
+            (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
+        })
+        .collect();
+    let mut sorted = steps.clone();
+    sorted.sort_by(f32::total_cmp);
+    let median = sorted[sorted.len() / 2].max(1.0e-6);
+    let limit = 50.0 * median;
+    let mut dropped = std::collections::BTreeSet::new();
+    for (index, step) in steps.iter().enumerate() {
+        if *step > limit {
+            dropped.insert(index);
+            dropped.insert(index + 1);
+        }
+    }
+    if dropped.is_empty() {
+        return Vec::new();
+    }
+    let names: std::collections::BTreeSet<String> = dropped
+        .iter()
+        .filter_map(|index| evidence.cameras.get(*index).map(|camera| camera.name.clone()))
+        .collect();
+    evidence.cameras.retain(|camera| !names.contains(&camera.name));
+    for point in &mut evidence.points {
+        point.observations.retain(|observation| !names.contains(&observation.camera));
+    }
+    names.into_iter().collect()
+}
+
 /// True when the observed upper field is a surface, not open sky.
 ///
 /// Two faces of the same distinction. A markedly dark upper field is a cover
@@ -1568,20 +1617,30 @@ pub fn seed_sections(scene: &ObservedScene) -> Vec<(&'static str, Vec<u8>)> {
             // The body is the discovery's; only the placement is inferred.
             .chain(scene.actors.iter().filter_map(|actor| {
                 let world = actor.get("world")?;
-                let position = world.get("position")?.as_array()?;
                 let color = world.get("color")?.as_array()?;
                 let radius = world.get("radius")?.as_f64()? as f32;
-                let height = world.get("height")?.as_f64()? as f32;
-                let x = position.first()?.as_f64()? as f32;
-                let z = position.get(2)?.as_f64()? as f32;
+                let (a, b) = if let Some(capsule) = world.get("capsule") {
+                    let a = capsule.get("a")?.as_array()?;
+                    let b = capsule.get("b")?.as_array()?;
+                    (
+                        [a.first()?.as_f64()? as f32, a.get(1)?.as_f64()? as f32, a.get(2)?.as_f64()? as f32],
+                        [b.first()?.as_f64()? as f32, b.get(1)?.as_f64()? as f32, b.get(2)?.as_f64()? as f32],
+                    )
+                } else {
+                    let position = world.get("position")?.as_array()?;
+                    let height = world.get("height")?.as_f64()? as f32;
+                    let x = position.first()?.as_f64()? as f32;
+                    let z = position.get(2)?.as_f64()? as f32;
+                    ([x, 0.0, z], [x, height, z])
+                };
                 let c = [
                     color.first()?.as_f64()? as f32,
                     color.get(1)?.as_f64()? as f32,
                     color.get(2)?.as_f64()? as f32,
                 ];
                 Some(serde_json::json!({
-                    "a": [x, 0.0, z],
-                    "b": [x, height, z],
+                    "a": a,
+                    "b": b,
                     "radius": radius,
                     "color": c,
                     "provenance": "inferred-track",
