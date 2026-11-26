@@ -1716,6 +1716,9 @@ fn evaluate_entities(args: &[String]) -> Result<(), String> {
         width,
         height,
         grid,
+        // The held weapon is the observer's own appearance; mask it so it cannot
+        // merge with a body it overlaps on screen.
+        observer_mask: true,
         ..Default::default()
     };
     let report = rheo_track::holo::discover_dir(&frames, options)?;

@@ -1659,60 +1659,11 @@ fn filter_components(mask: &mut [bool], width: usize, height: usize, min_area: u
     }
 }
 
-/// Screen-locked pixels in a *slow* capture.
-///
-/// The shared HUD mask gates on a camera-speed estimate and therefore finds
-/// nothing in a slow walkthrough, where the world still changes by a few pixels
-/// per frame. The scale-free statement is the same: a pair is a motion pair when
-/// enough of the frame changes, and a pixel is locked when it stays put across
-/// those pairs. The fraction is the frame's own, so no capture speed is assumed.
+/// Screen-locked pixels in a *slow* capture (the shared law in `rheo-track`).
 fn observer_locked_mask(images: &[image::RgbImage]) -> Option<(Vec<bool>, usize, usize)> {
-    if images.len() < 3 {
-        return None;
-    }
-    let width = images[0].width() as usize;
-    let height = images[0].height() as usize;
-    if images
-        .iter()
-        .any(|image| image.width() as usize != width || image.height() as usize != height)
-    {
-        return None;
-    }
-    let pixels = width * height;
-    let moving: Vec<usize> = (0..images.len() - 1)
-        .filter(|&t| {
-            let (a, b) = (images[t].as_raw(), images[t + 1].as_raw());
-            let mut changed = 0usize;
-            for index in 0..pixels {
-                let p = index * 3;
-                let diff = (a[p] as i32 - b[p] as i32).abs()
-                    + (a[p + 1] as i32 - b[p + 1] as i32).abs()
-                    + (a[p + 2] as i32 - b[p + 2] as i32).abs();
-                if diff > 12 {
-                    changed += 1;
-                }
-            }
-            changed as f32 > 0.10 * pixels as f32
-        })
-        .collect();
-    if moving.len() < 3 {
-        return None;
-    }
-    let mut stable = vec![0u32; pixels];
-    for &t in &moving {
-        let (a, b) = (images[t].as_raw(), images[t + 1].as_raw());
-        for index in 0..pixels {
-            let p = index * 3;
-            let diff = (a[p] as i32 - b[p] as i32).abs()
-                + (a[p + 1] as i32 - b[p + 1] as i32).abs()
-                + (a[p + 2] as i32 - b[p + 2] as i32).abs();
-            if diff <= 12 {
-                stable[index] += 1;
-            }
-        }
-    }
-    let threshold = ((moving.len() as f32) * 0.6).ceil() as u32;
-    let mask = stable.iter().map(|&count| count >= threshold).collect();
+    let mask = rheo_track::holo::observer_stability_mask(images)?;
+    let width = images.first()?.width() as usize;
+    let height = images.first()?.height() as usize;
     Some((mask, width, height))
 }
 

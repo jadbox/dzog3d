@@ -51,6 +51,10 @@ pub struct HoloOptions {
     pub max_entities: usize,
     /// Consensus hologram resolution per entity. `0` uses `HOLO_GRID`.
     pub grid: usize,
+    /// Also mask the observer's own screen-locked appearance (the held weapon)
+    /// with the slow-capture stability law. Without it, a first-person viewmodel
+    /// merges with a body that overlaps it on screen.
+    pub observer_mask: bool,
 }
 
 impl Default for HoloOptions {
@@ -63,6 +67,7 @@ impl Default for HoloOptions {
             min_item_frames: 3,
             max_entities: 16,
             grid: HOLO_GRID,
+            observer_mask: false,
         }
     }
 }
@@ -188,6 +193,54 @@ pub struct SampleObservation {
     pub rgb: Vec<[u8; 3]>,
 }
 
+/// A track the classifier refused, kept as a measured sample.
+///
+/// A sprite-era enemy animates between frames, so its colour and silhouette
+/// change faster than a static-object track; the transient rules can refuse a
+/// real body. Recording *why* a track was refused (its duration, area form,
+/// luma and motion) is the instrument that separates a muzzle flash from a
+/// billboard, without guessing a type.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RejectedTrack {
+    pub kind: EntityKind,
+    pub first_frame: usize,
+    pub last_frame: usize,
+    pub samples: usize,
+    pub best_bbox: [u32; 4],
+    pub mean_area_frac: f32,
+    pub expansion_ratio: f32,
+    pub area_divergence: f32,
+    pub peak_luma: f32,
+    pub mean_luma: f32,
+    pub chroma_contrast: f32,
+    pub dynamic_fraction: f32,
+    pub residual_speed_px_s: f32,
+    pub residual_linearity: f32,
+    pub motion: rheo_motion::MotionClass,
+}
+
+impl RejectedTrack {
+    fn of(hologram: &EntityHologram) -> Self {
+        Self {
+            kind: hologram.kind,
+            first_frame: hologram.first_frame,
+            last_frame: hologram.last_frame,
+            samples: hologram.samples,
+            best_bbox: hologram.best_bbox,
+            mean_area_frac: hologram.mean_area_frac,
+            expansion_ratio: hologram.expansion_ratio,
+            area_divergence: hologram.area_divergence,
+            peak_luma: hologram.peak_luma,
+            mean_luma: hologram.mean_luma,
+            chroma_contrast: hologram.chroma_contrast,
+            dynamic_fraction: hologram.dynamic_fraction,
+            residual_speed_px_s: hologram.residual_speed_px_s,
+            residual_linearity: hologram.residual_linearity,
+            motion: hologram.motion.clone(),
+        }
+    }
+}
+
 /// Summary of a video entity discovery pass.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct HoloReport {
@@ -202,6 +255,9 @@ pub struct HoloReport {
     pub animating_assets: usize,
     pub rejected_transients: usize,
     pub rejected_projectiles: usize,
+    /// Refused tracks, as measured samples (bounded; no masks).
+    #[serde(default)]
+    pub rejected: Vec<RejectedTrack>,
     pub entities: Vec<EntityHologram>,
 }
 
@@ -252,6 +308,7 @@ pub fn discover_rgb(frames: &[image::RgbImage], options: HoloOptions) -> HoloRep
             animating_assets: 0,
             rejected_transients: 0,
             rejected_projectiles: 0,
+            rejected: Vec::new(),
             entities: Vec::new(),
         };
     }
@@ -269,7 +326,17 @@ pub fn discover_rgb(frames: &[image::RgbImage], options: HoloOptions) -> HoloRep
     }
 
     // 2. Screen-locked observer mask (HUD, pillarbox borders, static overlays).
-    let hud_mask = detect_hud_mask(frames, &camera_speeds, width, height);
+    let mut hud_mask = detect_hud_mask(frames, &camera_speeds, width, height);
+    // A slow capture has no camera-speed pairs, so the internal mask misses the
+    // held weapon and it merges with a body behind it. The slow stability mask
+    // is the same law without the speed gate; OR it in when asked.
+    if options.observer_mask {
+        if let Some(observer) = observer_stability_mask(frames) {
+            for (masked, locked) in hud_mask.iter_mut().zip(observer) {
+                *masked |= locked;
+            }
+        }
+    }
     let hud_fraction =
         hud_mask.iter().filter(|&&locked| locked).count() as f32 / (width * height).max(1) as f32;
 
@@ -330,6 +397,7 @@ pub fn discover_rgb(frames: &[image::RgbImage], options: HoloOptions) -> HoloRep
     let mut animating_assets = 0usize;
     let mut rejected_transients = 0usize;
     let mut rejected_projectiles = 0usize;
+    let mut rejected: Vec<RejectedTrack> = Vec::new();
 
     for track in raw_tracks {
         let Some(hologram) = summarize_track(
@@ -340,9 +408,15 @@ pub fn discover_rgb(frames: &[image::RgbImage], options: HoloOptions) -> HoloRep
         match hologram.kind {
             EntityKind::TransientEffect => {
                 rejected_transients += 1;
+                if rejected.len() < 40 {
+                    rejected.push(RejectedTrack::of(&hologram));
+                }
             }
             EntityKind::Projectile => {
                 rejected_projectiles += 1;
+                if rejected.len() < 40 {
+                    rejected.push(RejectedTrack::of(&hologram));
+                }
             }
             EntityKind::Creature => {
                 creatures += 1;
@@ -356,7 +430,11 @@ pub fn discover_rgb(frames: &[image::RgbImage], options: HoloOptions) -> HoloRep
                 animating_assets += 1;
                 entities.push(hologram);
             }
-            EntityKind::Unknown => {}
+            EntityKind::Unknown => {
+                if rejected.len() < 40 {
+                    rejected.push(RejectedTrack::of(&hologram));
+                }
+            }
         }
     }
 
@@ -409,6 +487,7 @@ pub fn discover_rgb(frames: &[image::RgbImage], options: HoloOptions) -> HoloRep
         animating_assets,
         rejected_transients,
         rejected_projectiles,
+        rejected,
         entities: kept,
     }
 }
@@ -583,6 +662,63 @@ pub fn screen_locked_mask(frames: &[image::RgbImage]) -> Option<(Vec<bool>, usiz
         speeds.push(speed);
     }
     Some((detect_hud_mask(frames, &speeds, width, height), width, height))
+}
+
+/// The observer's own screen-locked silhouette in a slow capture.
+///
+/// The internal HUD mask gates on a camera-speed estimate and finds nothing in
+/// a slow walkthrough. The scale-free statement is the same: a pair is a motion
+/// pair when enough of the frame changes, and a pixel is locked when it stays
+/// put across those pairs. The fraction is the frame's own, so no capture speed
+/// is assumed. Used both by discovery (to separate the viewmodel from a body)
+/// and by the seed's observed-overlay channel.
+pub fn observer_stability_mask(frames: &[image::RgbImage]) -> Option<Vec<bool>> {
+    if frames.len() < 3 {
+        return None;
+    }
+    let width = frames[0].width() as usize;
+    let height = frames[0].height() as usize;
+    if frames
+        .iter()
+        .any(|frame| frame.width() as usize != width || frame.height() as usize != height)
+    {
+        return None;
+    }
+    let pixels = width * height;
+    let moving: Vec<usize> = (0..frames.len() - 1)
+        .filter(|&t| {
+            let (a, b) = (frames[t].as_raw(), frames[t + 1].as_raw());
+            let mut changed = 0usize;
+            for index in 0..pixels {
+                let p = index * 3;
+                let diff = (a[p] as i32 - b[p] as i32).abs()
+                    + (a[p + 1] as i32 - b[p + 1] as i32).abs()
+                    + (a[p + 2] as i32 - b[p + 2] as i32).abs();
+                if diff > 12 {
+                    changed += 1;
+                }
+            }
+            changed as f32 > 0.10 * pixels as f32
+        })
+        .collect();
+    if moving.len() < 3 {
+        return None;
+    }
+    let mut stable = vec![0u32; pixels];
+    for &t in &moving {
+        let (a, b) = (frames[t].as_raw(), frames[t + 1].as_raw());
+        for index in 0..pixels {
+            let p = index * 3;
+            let diff = (a[p] as i32 - b[p] as i32).abs()
+                + (a[p + 1] as i32 - b[p + 1] as i32).abs()
+                + (a[p + 2] as i32 - b[p + 2] as i32).abs();
+            if diff <= 12 {
+                stable[index] += 1;
+            }
+        }
+    }
+    let threshold = ((moving.len() as f32) * 0.6).ceil() as u32;
+    Some(stable.iter().map(|&count| count >= threshold).collect())
 }
 
 fn detect_hud_mask(
@@ -1848,19 +1984,52 @@ fn summarize_track(
     // a transient diverges. Motion is the track's form relative to its
     // surround, delegated to `rheo-motion` so the kind is a projection of
     // forms, never a band of magnitude.
-    let transient = (duration_s < 1.25 && (expansion_ratio > 2.2 || area_divergence > 0.36))
-        || (samples <= 5 && peak_luma > 0.84 && mean_luma > 0.56 && dynamic_fraction > 0.5)
-        || (samples <= 5 && mean_chroma > 0.45 && dynamic_fraction > 0.6)
-        || (peak_luma > 0.94
-            && mean_chroma > 0.40
-            && expansion_ratio > 2.2
-            && dynamic_fraction > 0.6);
+    // A sprite-era enemy (a Q2 billboard) is a compact, coloured, humanoid
+    // silhouette that grows *smoothly* as the player approaches. A muzzle flash
+    // or explosion grows chaotically and is white-hot. The distinction is form —
+    // smooth perspective growth, a tall aspect and colour — not a brightness
+    // band. Measure the aspect over the track's own boxes, not the best frame.
+    let mut median_aspects: Vec<f32> = track
+        .obs
+        .iter()
+        .map(|obs| {
+            (obs.bbox[3] - obs.bbox[1]).max(1) as f32 / (obs.bbox[2] - obs.bbox[0]).max(1) as f32
+        })
+        .collect();
+    median_aspects.sort_by(f32::total_cmp);
+    let track_aspect = median_aspects
+        .get(median_aspects.len() / 2)
+        .copied()
+        .unwrap_or(1.0);
+    let growing_body = samples >= 4
+        && duration_s <= 2.5
+        && mean_area_frac < 0.03
+        && expansion_ratio <= 8.0
+        && area_divergence < 0.30
+        && (1.0..=3.5).contains(&track_aspect)
+        && chroma_contrast >= 0.15
+        && mean_luma > 0.08
+        && mean_luma < 0.85;
+    let transient = !growing_body
+        && ((duration_s < 1.25 && (expansion_ratio > 2.2 || area_divergence > 0.36))
+            || (samples <= 5 && peak_luma > 0.84 && mean_luma > 0.56 && dynamic_fraction > 0.5)
+            || (samples <= 5 && mean_chroma > 0.45 && dynamic_fraction > 0.6)
+            || (peak_luma > 0.94
+                && mean_chroma > 0.40
+                && expansion_ratio > 2.2
+                && dynamic_fraction > 0.6));
     let translating = matches!(motion_class.class, rheo_motion::MotionClass::Translation);
     let periodic = matches!(motion_class.class, rheo_motion::MotionClass::Periodic { .. });
     let anchored = matches!(motion_class.class, rheo_motion::MotionClass::Static);
-    let kind = if transient {
+    let kind = if top_or_side_frac > 0.5 {
+        // A band glued to the viewport top or side is the horizon, a wall edge
+        // or a UI strip, whatever its growth form.
+        EntityKind::Unknown
+    } else if growing_body {
+        EntityKind::Creature
+    } else if transient {
         EntityKind::TransientEffect
-    } else if top_or_side_frac > 0.5 || expansion_ratio > 5.0 {
+    } else if expansion_ratio > 5.0 {
         EntityKind::Unknown
     } else if translating
         && mean_area_frac < 0.025
