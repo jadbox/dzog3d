@@ -3522,19 +3522,31 @@ fn corrugated_surface(material: SynthMaterial, p: vec3<f32>, n: vec3<f32>) -> ve
     let axis = corrugation_axis(n);
     let u = dot(p.xz, axis);
     let q = u / pitch;
+    // One footprint law for every corrugation octave. The broad ridge is the
+    // measured form; the streak, fine-rib and paint grain (q·4, q·13, q·31) and
+    // the 9-10 mm panel seams are sub-pixel at range and alias under motion —
+    // each resolves to its mean (the region integral), the same law as concrete.
+    let foot = fwidth(q);
     let ridge = smoothstep(-0.6, 0.6, sin(q * 6.2831853));
-    let streak = value_noise2(vec2<f32>(q * 4.0, p.y * 0.7)) - 0.5;
+    let streak = (value_noise2(vec2<f32>(q * 4.0, p.y * 0.7)) - 0.5)
+        * detail_fade(foot * 4.0);
     let grime = (1.0 - smoothstep(0.05, 0.75, p.y))
         * (0.35 + 0.65 * value_noise2(vec2<f32>(q * 1.7, p.y * 1.3)));
-    // Vertical and horizontal panel joints: one bolted techbase sheet.
+    // Vertical and horizontal panel joints: one bolted techbase sheet. A joint is
+    // a line — widen by the footprint and fade its darkening when sub-pixel.
+    let seam_foot = fwidth(u / 2.4);
     let seam_d = min(fract(u / 2.4), 1.0 - fract(u / 2.4));
-    let seam = 1.0 - smoothstep(0.0, 0.009, seam_d);
+    let seam = 1.0 - smoothstep(0.0, 0.009 + seam_foot, seam_d);
+    let panel_foot = fwidth(p.y / 1.25);
     let panel_d = min(fract(p.y / 1.25), 1.0 - fract(p.y / 1.25));
-    let hseam = 1.0 - smoothstep(0.0, 0.010, panel_d);
-    let joint = max(seam, hseam);
-    let bevel = 1.0 - smoothstep(0.0, 0.026, abs(panel_d - 0.022));
+    let hseam = 1.0 - smoothstep(0.0, 0.010 + panel_foot, panel_d);
+    let joint = max(seam, hseam)
+        * (1.0 - smoothstep(0.5, 1.2, max(seam_foot / 0.009, panel_foot / 0.010)));
+    let bevel = (1.0 - smoothstep(0.0, 0.026, abs(panel_d - 0.022)))
+        * detail_fade(panel_foot * 40.0);
     let wear = clamp(material.form.w, 0.0, 1.0);
-    let scuff = smoothstep(0.74, 0.92, value_noise2(vec2<f32>(q * 2.2, p.y * 0.8)));
+    let scuff = smoothstep(0.74, 0.92, value_noise2(vec2<f32>(q * 2.2, p.y * 0.8)))
+        * detail_fade(foot * 2.2);
     var color = material.base.rgb * (0.84 + 0.18 * ridge + 0.06 * streak);
     color = mix(
         color,
@@ -3544,11 +3556,15 @@ fn corrugated_surface(material: SynthMaterial, p: vec3<f32>, n: vec3<f32>) -> ve
     color = color * (1.0 - 0.18 * joint);
     color = mix(color, color * 1.30 + vec3<f32>(0.02), bevel * 0.35);
     color = mix(color, color * 1.22 + vec3<f32>(0.02), scuff * wear * 0.20);
-    // Paint/aggregate micro-texture rides on the measured broad pitch. The
-    // form's scale sets the corrugation; these octaves set the surface grain.
-    let fine_rib = smoothstep(-0.6, 0.6, sin(q * 4.0 * 6.2831853));
-    let fine = value_noise2(vec2<f32>(q * 13.0, p.y * 3.1)) - 0.5;
-    let micro = value_noise2(vec2<f32>(q * 31.0, p.y * 9.0)) - 0.5;
+    // Paint/aggregate micro-texture rides on the measured broad pitch. The form's
+    // scale sets the corrugation; these octaves set the surface grain, each faded
+    // at its own rate so no sub-pixel octave survives to alias.
+    let fine_rib = mix(0.5, smoothstep(-0.6, 0.6, sin(q * 4.0 * 6.2831853)),
+                       detail_fade(foot * 4.0));
+    let fine = (value_noise2(vec2<f32>(q * 13.0, p.y * 3.1)) - 0.5)
+        * detail_fade(foot * 13.0);
+    let micro = (value_noise2(vec2<f32>(q * 31.0, p.y * 9.0)) - 0.5)
+        * detail_fade(foot * 31.0);
     color = color * (1.0 + 0.08 * fine_rib + 0.08 * fine + 0.04 * micro);
     return color;
 }

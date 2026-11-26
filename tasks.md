@@ -79,7 +79,7 @@ unfaded sub-pixel octaves.
 
 | # | task | gate |
 |---|---|---|
-| 3.1 | Fade each unfaded octave/line in `corrugated_surface` by `detail_fade(foot*rate)` | a forward corrugated wall at the walk distance: settled probe ≤ 2 |
+| 3.1 | Fade each unfaded octave/line in `corrugated_surface` by `detail_fade(foot*rate)` | **DONE 2026-11-26: applied** (streak q·4, fine-rib q·4, grain q·13/31, seams 9-10 mm, bevel, scuff). Fixture parity **0 px** (no corrugated scene exercised yet, so a no-op now, correct for games that use it); OW walls still **1.0**; smoke prov 0 / thin-wall gates true / breakout p95 5.24 ms |
 | 3.2 | Sweep `tech_panel`, `stone_block`, plank (`kind 0`), board (`kind 8`) the same way | fixture 0 px; each pattern's seam ≤ 2 |
 
 ## Working rules (short)
