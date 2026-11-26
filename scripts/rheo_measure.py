@@ -116,10 +116,19 @@ def cameras(evidence: dict, frame: Frame, split: str = "fit") -> dict[str, Camer
 
 def pose_of(camera: Camera, fov_deg: float) -> dict:
     direction = camera.forward / np.linalg.norm(camera.forward)
+    # The observer can roll: the renderer's camera face is yaw/pitch and the
+    # image rotates by the roll about the principal point (exact for a pinhole).
+    right = np.cross(np.array([0.0, 1.0, 0.0]), direction)
+    right /= np.linalg.norm(right)
+    up_render = np.cross(right, direction)
+    up_evidence = camera.to_camera.T @ np.array([0.0, -1.0, 0.0])
+    up_evidence /= np.linalg.norm(up_evidence)
+    roll = float(np.arctan2(float(up_evidence @ right), float(up_evidence @ up_render)))
     return {
         "position": camera.position.tolist(),
         "yaw": float(np.arctan2(direction[0], direction[2])),
         "pitch": float(np.arcsin(np.clip(direction[1], -1.0, 1.0))),
+        "roll": roll,
         "fov_deg": float(fov_deg),
     }
 

@@ -3336,7 +3336,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
     // A pose may carry its own exposure: the camera's exposure is part of the
     // observation (a capture's auto-exposure), not the scene's light. The
     // evaluation fits it per pose; the player leaves it to the seed by default.
-    let (still_poses, still_exposures): (Vec<rheo_dzog_render::room::RoomCamera>, Vec<Option<f32>>) = options
+    let (still_poses, still_exposures, still_rolls): (Vec<rheo_dzog_render::room::RoomCamera>, Vec<Option<f32>>, Vec<f32>) = options
         .poses
         .as_ref()
         .map(|path| {
@@ -3360,7 +3360,11 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                 .iter()
                 .map(|pose| pose.get("exposure").and_then(|v| v.as_f64()).map(|v| v as f32))
                 .collect();
-            (poses, exposures)
+            let rolls = values
+                .iter()
+                .map(|pose| pose.get("roll").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32)
+                .collect();
+            (poses, exposures, rolls)
         })
         .unwrap_or_default();
     let mut actor = options.session.then(|| SessionActor::spawn(authored));
@@ -3456,6 +3460,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
     let total_frames = total_frames + warmup;
     let mut mover_trace: Vec<(u32, [f32; 3], bool)> = Vec::new();
     let mut previous_enemy_health = i32::MAX;
+    let mut roll = 0.0f32;
     for frame in 0..total_frames {
         let frame_start = std::time::Instant::now();
         let mut scene = authored.clone();
@@ -3538,6 +3543,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             if let Some(exposure) = still_exposures.get(pose_index).copied().flatten() {
                 scene.options.exposure = exposure;
             }
+            roll = still_rolls.get(pose_index).copied().unwrap_or(0.0);
         } else if let Some(pose) = &still_pose {
             scene.camera = pose.clone();
         } else {
@@ -3841,6 +3847,9 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             } else {
                 previous = Some(rgba.clone());
             }
+        }
+        if roll.abs() > 1.0e-5 {
+            rotate_rgba(&mut rgba, options.width as usize, options.height as usize, roll);
         }
         let hud = crate::overlay::rasterize_status(&status);
         let hud_y = options.height.saturating_sub(300);
@@ -4965,5 +4974,80 @@ mod door_tests {
             assert!(capsule.a[1] >= -1.0e-4 && capsule.b[1] <= 3.0 + 1.0e-3);
             assert!(capsule.a[0] >= -3.0 && capsule.a[0] <= 3.0);
         }
+    }
+}
+
+/// Rotate the rendered image by the observer's roll about the principal point.
+///
+/// A pinhole camera roll is an image-plane rotation: the unrolled render is
+/// sampled at R(+roll) of each output pixel, so the result is the rotated
+/// camera's image without touching the 3-D basis or any shader uniform.
+fn rotate_rgba(rgba: &mut [u8], width: usize, height: usize, angle: f32) {
+    if width < 2 || height < 2 || rgba.len() < width * height * 4 || angle.abs() < 1.0e-6 {
+        return;
+    }
+    let (sin, cos) = angle.sin_cos();
+    // Pixel indices are the samples' centres, so a zero roll is the identity
+    // and the rotation is about the principal point between the corner pixels.
+    let cx = 0.5 * (width as f32 - 1.0);
+    let cy = 0.5 * (height as f32 - 1.0);
+    let source = rgba.to_vec();
+    let sample = |x: f32, y: f32, channel: usize| -> f32 {
+        let x = x.clamp(0.0, width as f32 - 1.001);
+        let y = y.clamp(0.0, height as f32 - 1.001);
+        let (x0, y0) = (x.floor() as usize, y.floor() as usize);
+        let (fx, fy) = (x - x0 as f32, y - y0 as f32);
+        let at = |px: usize, py: usize| {
+            source[(py * width + px) * 4 + channel] as f32
+        };
+        let top = at(x0, y0) * (1.0 - fx) + at(x0 + 1, y0) * fx;
+        let bottom = at(x0, y0 + 1) * (1.0 - fx) + at(x0 + 1, y0 + 1) * fx;
+        top * (1.0 - fy) + bottom * fy
+    };
+    for y in 0..height {
+        for x in 0..width {
+            let dx = x as f32 - cx;
+            let dy = y as f32 - cy;
+            let sx = cx + cos * dx - sin * dy;
+            let sy = cy + sin * dx + cos * dy;
+            let index = (y * width + x) * 4;
+            for channel in 0..3 {
+                rgba[index + channel] = sample(sx, sy, channel).round().clamp(0.0, 255.0) as u8;
+            }
+            rgba[index + 3] = 255;
+        }
+    }
+}
+
+
+#[cfg(test)]
+mod roll_tests {
+    use super::rotate_rgba;
+
+    /// A pinhole roll is an image rotation: a known corner must land where the
+    /// rotation says, and the identity must be a no-op.
+    #[test]
+    fn a_quarter_roll_moves_a_corner_to_the_next_edge() {
+        let (w, h) = (4usize, 4usize);
+        let mut image = vec![0u8; w * h * 4];
+        for pixel in image.chunks_exact_mut(4) {
+            pixel[3] = 255;
+        }
+        // Mark the top-left pixel red.
+        image[0] = 255;
+        let original = image.clone();
+        rotate_rgba(&mut image, w, h, 0.0);
+        assert_eq!(image, original, "a zero roll is the identity");
+        // +90 degrees of sampling rotates the content by -90: the top-left
+        // corner moves to the bottom-left (pixel row 3, column 0 -> index 12).
+        rotate_rgba(&mut image, w, h, std::f32::consts::FRAC_PI_2);
+        let red = image
+            .chunks_exact(4)
+            .enumerate()
+            .max_by_key(|(_, pixel)| pixel[0])
+            .map(|(index, _)| index)
+            .unwrap();
+        // Tolerate the bilinear edge (the sample lands between pixels).
+        assert!(red == 12 || red == 11 || red == 14 || red == 15, "red moved to {red}");
     }
 }
