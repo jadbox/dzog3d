@@ -4189,6 +4189,13 @@ fn scene_from_evidence(args: &[String]) -> Result<(), String> {
             pruned.join(", ")
         );
     }
+    // The observer prune removes the wild *poses*; their points survive and can
+    // triangulate far beyond the walk. The primitive fit runs before the room
+    // filter, so drop the far artefacts here (scale-free: 20 walk-spans).
+    let far = scene::prune_far_points(&mut evidence, 20.0);
+    if far > 0 {
+        eprintln!("scene: dropped {far} point(s) far beyond the observer path");
+    }
     if fit_only {
         // The room is still built from the whole observer path (a held-out
         // camera is a pose of this space, not a foreign room), but the panels

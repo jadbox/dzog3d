@@ -231,6 +231,47 @@ pub fn prune_outlier_observers(evidence: &mut Evidence) -> Vec<String> {
     names.into_iter().collect()
 }
 
+/// Drop triangulated points that lie many walk-spans from the observer path.
+///
+/// A low-parallax ray pair can triangulate to 1e16; that point is an artefact of
+/// the intersection, not a surface of this space, and it blows every extent and
+/// voxel size downstream. The gate is scale-free: the observer path's own
+/// diagonal is the unit, and `factor` walk-spans is far beyond the room a
+/// capture of that path can see.
+pub fn prune_far_points(evidence: &mut Evidence, factor: f32) -> usize {
+    if evidence.cameras.len() < 4 || evidence.points.is_empty() {
+        return 0;
+    }
+    let (mut lo, mut hi) = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
+    let mut centre = [0.0f32; 3];
+    for camera in &evidence.cameras {
+        for axis in 0..3 {
+            lo[axis] = lo[axis].min(camera.center[axis]);
+            hi[axis] = hi[axis].max(camera.center[axis]);
+            centre[axis] += camera.center[axis];
+        }
+    }
+    let count = evidence.cameras.len() as f32;
+    for axis in 0..3 {
+        centre[axis] /= count;
+    }
+    let span = ((hi[0] - lo[0]).powi(2) + (hi[1] - lo[1]).powi(2) + (hi[2] - lo[2]).powi(2))
+        .sqrt()
+        .max(1.0e-3);
+    let limit = factor.max(1.0) * span;
+    let before = evidence.points.len();
+    evidence.points.retain(|point| {
+        let d = [
+            point.xyz[0] - centre[0],
+            point.xyz[1] - centre[1],
+            point.xyz[2] - centre[2],
+        ];
+        let distance = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+        distance.is_finite() && distance <= limit
+    });
+    before - evidence.points.len()
+}
+
 /// True when the observed upper field is a surface, not open sky.
 ///
 /// Two faces of the same distinction. A markedly dark upper field is a cover
@@ -2101,6 +2142,45 @@ mod tests {
         assert!(probe(80, 100, 0.0), "matter overhead under a lobe-free sky is a cover");
         assert!(!probe(80, 100, 0.5), "an explained sky keeps the field open");
         assert!(probe(20, 100, 0.9), "a dark overhead field is a cover");
+    }
+
+    /// A triangulated point at 1e12 is a low-parallax artefact, not a surface:
+    /// the gate is a multiple of the observer path's own span.
+    #[test]
+    fn a_point_far_beyond_the_walk_is_dropped() {
+        use rheo_evidence::{CameraPose, Evidence, EvidencePoint, Gauge, Provenance, Split};
+        let mut evidence = Evidence::new(
+            "far artefact",
+            "0..1 s",
+            Gauge {
+                scale_m_per_unit: 1.0,
+                camera_height_m: 1.6,
+            },
+        );
+        for index in 0..5 {
+            evidence.cameras.push(CameraPose {
+                name: format!("f_{index:04}.png"),
+                split: Split::Fit,
+                center: [index as f32 * 0.25, 0.0, 0.0],
+                quaternion: [1.0, 0.0, 0.0, 0.0],
+                covariance: None,
+                provenance: Provenance::Observed,
+            });
+        }
+        for xyz in [[0.5, 0.5, 0.5], [1.0e12, 0.0, 0.0]] {
+            evidence.points.push(EvidencePoint {
+                xyz,
+                rgb: [128, 128, 128],
+                covariance: None,
+                observations: Vec::new(),
+                reprojection_error: None,
+                normal: None,
+                provenance: Provenance::Observed,
+            });
+        }
+        let dropped = prune_far_points(&mut evidence, 20.0);
+        assert_eq!(dropped, 1, "only the far artefact is dropped");
+        assert_eq!(evidence.points.len(), 1);
     }
 
     /// A static observer with a bad registration jump must keep the static

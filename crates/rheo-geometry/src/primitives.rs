@@ -1224,7 +1224,10 @@ impl CircleCells {
             let mut pool = Vec::new();
             for du in -1..=1 {
                 for dv in -1..=1 {
-                    if let Some(members) = self.members.get(&[key[0] + du, key[1] + dv]) {
+                    if let Some(members) = self
+                        .members
+                        .get(&[key[0].saturating_add(du), key[1].saturating_add(dv)])
+                    {
                         pool.extend_from_slice(members);
                     }
                 }
