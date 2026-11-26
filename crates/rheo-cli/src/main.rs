@@ -3882,6 +3882,12 @@ fn lift_actors(
             hits.push(hit);
             distance = t;
         }
+        // A body needs a track, not a fluke: one floor hit is a point, not a
+        // motion, and a single frame's silhouette cannot separate a body from a
+        // wall edge. Two registered samples are the minimum claim.
+        if hits.len() < 2 {
+            continue;
+        }
         let Some(position) = hits.last().copied() else {
             continue;
         };
@@ -4870,9 +4876,11 @@ mod lift_tests {
     fn a_centre_pixel_lifts_to_the_floor_along_the_camera_axis() {
         let dir = std::env::temp_dir().join(format!("rheo_lift_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        image::RgbImage::from_fn(4, 4, |_, _| image::Rgb([40, 40, 40]))
-            .save(dir.join("00000.png"))
-            .unwrap();
+        for name in ["00000.png", "00001.png"] {
+            image::RgbImage::from_fn(4, 4, |_, _| image::Rgb([40, 40, 40]))
+                .save(dir.join(name))
+                .unwrap();
+        }
         let mut evidence = Evidence::new(
             "synthetic lift",
             "analytic",
@@ -4889,17 +4897,22 @@ mod lift_tests {
             cx: 160.0,
             cy: 90.0,
         });
-        evidence.cameras.push(CameraPose {
-            name: "00000.png".into(),
-            split: Split::Fit,
-            center: [0.0, 1.6, 5.0],
-            quaternion: [0.0, 0.0, 0.0, 1.0],
-            covariance: None,
-            provenance: Provenance::Observed,
-        });
+        for name in ["00000.png", "00001.png"] {
+            evidence.cameras.push(CameraPose {
+                name: name.into(),
+                split: Split::Fit,
+                center: [0.0, 1.6, 5.0],
+                quaternion: [0.0, 0.0, 0.0, 1.0],
+                covariance: None,
+                provenance: Provenance::Observed,
+            });
+        }
         let mut actors = vec![serde_json::json!({
             "id": 0,
-            "track": [{"frame": 0, "x": 160.0, "y": 170.0}],
+            "track": [
+                {"frame": 0, "x": 160.0, "y": 170.0},
+                {"frame": 1, "x": 160.0, "y": 170.0}
+            ],
             "frame_size": [320, 180],
             "bbox_norm": [0.45, 0.4, 0.55, 0.6],
             "mean_luma": 0.5

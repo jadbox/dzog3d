@@ -631,11 +631,52 @@ pub fn build(
         },
     ));
 
+    // The room is the observer's neighbourhood, not the universe. A triangulated
+    // point far beyond the camera path is a low-parallax artefact (measured: a
+    // triangulated cloud put 2 % of its points 150-340 units out and blew the
+    // box to 218 x 122 x 224 m). Support within a few path diagonals of the
+    // camera centroid is the observed space; anything beyond is not clamped to
+    // the room either (it is simply another point, not this space's surface).
+    let camera_centroid = {
+        let (mut sum, mut n) = ([0.0f32; 3], 0.0f32);
+        for camera in &evidence.cameras {
+            let p = apply(&align, camera.center);
+            for axis in 0..3 {
+                sum[axis] += p[axis];
+            }
+            n += 1.0;
+        }
+        let n = n.max(1.0);
+        [sum[0] / n, sum[1] / n, sum[2] / n]
+    };
+    let camera_span = {
+        let (mut lo, mut hi) = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
+        for camera in &evidence.cameras {
+            let p = apply(&align, camera.center);
+            for axis in 0..3 {
+                lo[axis] = lo[axis].min(p[axis]);
+                hi[axis] = hi[axis].max(p[axis]);
+            }
+        }
+        let extent = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]];
+        (extent[0] * extent[0] + extent[1] * extent[1] + extent[2] * extent[2])
+            .sqrt()
+            .max(1.0)
+    };
+    let support_radius = 4.0 * camera_span;
     let mut xs = Vec::with_capacity(evidence.points.len());
     let mut ys = Vec::with_capacity(evidence.points.len());
     let mut zs = Vec::with_capacity(evidence.points.len());
     for p in &evidence.points {
         let q = apply(&align, p.xyz);
+        let d = [
+            q[0] - camera_centroid[0],
+            q[1] - camera_centroid[1],
+            q[2] - camera_centroid[2],
+        ];
+        if (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() > support_radius {
+            continue;
+        }
         xs.push(q[0]);
         ys.push(q[1]);
         zs.push(q[2]);
@@ -925,6 +966,20 @@ pub fn build(
     // The observer's eye height above the recovered floor *is* the unit.
     let observer_h = (cam_median - y0).max(1.0e-3);
     let scale = EYE_HEIGHT_M / observer_h;
+    // The gauge is the one number every length inherits. Name its inputs so a
+    // collapsed gauge (a floor plane through the observers) is visible in the
+    // log, not inferred from a room that is suddenly 200 m wide.
+    let mut cam_ys: Vec<f32> = evidence
+        .cameras
+        .iter()
+        .map(|camera| apply(&align, camera.center)[1])
+        .collect();
+    cam_ys.sort_by(f32::total_cmp);
+    let cam_p05 = cam_ys.get(cam_ys.len() / 20).copied().unwrap_or(cam_median);
+    eprintln!(
+        "scene: gauge floor {y0:.4}, camera median {cam_median:.4}, p05 {cam_p05:.4}, \
+         observer {observer_h:.4} -> scale {scale:.3}"
+    );
     let height = ((y1 - y0) * scale).max(EYE_HEIGHT_M);
     // Floor at y = 0: a room is described from its floor, not the SfM origin.
     let room_min = [x0 * scale, 0.0, z0 * scale];

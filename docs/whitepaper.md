@@ -2022,6 +2022,32 @@ generator as a **probabilistic inverse projection**:
   off: enabling it measured fit 34.23 / 0.353 → 34.29 / 0.330 and holdout
   61.10 → 62.55, a cost with no body worth showing.
 
+- **A reconstruction can be written back from its evidence.** The evidence is
+  the claim: cameras with poses, points with tracks and colours. Recovery writes
+  that claim as a COLMAP model — every keypoint of each registered image (COLMAP
+  checks the model's 2D count against the database), each tracked observation
+  mapped to its keypoint index, duplicate claims resolved with the first kept,
+  and the legacy binary written directly (`model_converter` crashes on this
+  build). Measured round trip on Q2: 50 cameras recovered with identical centres
+  and quaternions (max difference 0.0), 3448 points, 11812 tracked observations,
+  mean reprojection 0.487 px; `model_analyzer` certifies 50 images / 3448 points.
+  With the model valid, exhaustive matching (3160 pairs) and three
+  register/triangulate passes recovered **72 of 80** poses; only frames 50–57
+  remain unmatched. The metric gauge is the observer height above the observed
+  floor, and the seed prints its inputs (floor, camera median, p05, scale): a
+  gauge that collapses must be named by its numbers, not inferred from a room
+  that is suddenly 200 m wide.
+
+- **A triangulated point beyond the observer path is not a wall.** Registering
+  frames triangulates new points, and a low-parallax triangulation can place
+  support arbitrarily far. On Q2, 2 % of the 5628 points sat 150–340 units out
+  and inflated the seed's box to 218 × 122 × 224 m. The room is measured from
+  support within four camera-path diagonals of the camera centroid, so a point
+  that far is not this space's surface. That bound is necessary but not
+  sufficient: the remaining far points still made the 72-frame room 24 × 42 ×
+  11.5 m, so that model is rejected for the seed and the 60-frame registered
+  model (the original 3448 points) is the one that scores.
+
 - **The light scale is the fitted panels' median — a room-centre variant was
   refused.** The style fit holds unit illuminance so a fitted albedo is a
   reflectance. A panel grid makes the panel-population median move (3x3 tiles

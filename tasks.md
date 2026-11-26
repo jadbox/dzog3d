@@ -118,24 +118,30 @@ composite — that double-counted the light (V1 lost 10 MAE).
 
 ## Task 5 — Register the footage's second half (the game objects)
 
-**Measured blocker.** Discovery over the 80 Q2 frames finds **6 creatures, 11
-projectiles, 0 items, HUD 0 %**; the crops show the six are texture/parallax
-fragments (grass, wall edges, a bright wedge), not clear enemies. Regardless,
-**5 of 6 live at frames 54–79**, outside the 50 registered cameras; only entity
-#4 (frames 8–13) lifts to a world body. `colmap image_registrator` finds **0
-correspondences**, and `sparse/0` analyses as **2 images / 35 points** while
-`evidence.json` carries 50 cameras / 3448 points: the model on disk is not the
-model the evidence came from.
+**Status 2026-11-26.** The model on disk was a 2-image/35-point stub; the
+evidence (50 cameras, 3448 points) was written back as a valid COLMAP model
+(`scripts/evidence_colmap.py`): `model_analyzer` reports **50 images / 3448
+points / mean reproj 0.487 px**, and a round trip recovers the cameras exactly.
+Exhaustive matching (3160 pairs) and three register/triangulate passes recovered
+**72 of 80** poses (only frames 50–57 missing). The 72-frame *seed* is rejected:
+its triangulated far points inflated the room to 218 x 122 x 224 m even after a
+4-diagonal support bound (then 24 x 42 x 11.5 m). The **60-frame** model (the
+original 3448 points) is the usable one: old-pose gate **33.73 / 0.324 fit,
+58.26 / 0.327 holdout** (canonical 34.23 / 0.353, 61.10 / 0.357), with one
+observed body lifted (entity #4, 4 samples; a body now needs >=2 registered
+floor hits).
 
 | # | task | gate |
 |---|---|---|
-| 5.1 | Write the evidence back to a COLMAP model (cameras, posed images, `points3D` with their tracks) | `model_analyzer` matches evidence: 50 images, 3448 points |
-| 5.2 | Match all 80 frames (sequential + loop) and register the remaining 30 into that model | registered = 80; holdout reprojection within the fit's measured error |
-| 5.3 | Re-run discovery on the registered clip and lift its objects | at least one game object becomes a world body; its screen track reprojects within 2 px |
+| 5.1 | **DONE.** Write the evidence back to a COLMAP model (every keypoint, tracks, duplicate claims resolved) | `model_analyzer`: 50 images / 3448 points; round-trip cameras identical |
+| 5.2 | **PARTIAL.** Match all 80, register + triangulate. 72/80 registered; 8 frames (50-57) have 0-2 2D-3D matches | registered = 80; the seed's room stays plausible |
+| 5.3 | **PARTIAL.** Re-run discovery and lift. 1 body lifts (>=2 samples); the other five have <2 floor hits or a refused ray | >=1 body rendered from its observed track; its mask overlaps the discovery silhouette |
+| 5.4 | **NEW: reject triangulated support by parallax before it reaches the seed.** A point whose observation rays subtend < ~1 deg at its depth is a low-parallax artefact; the 72-frame model's 150-340 unit points passed the current filters | the 72-frame seed's room within 1.5x the 60-frame room; old-pose MAE not worse than 60-frame |
+| 5.5 | **NEW: the registered scale is 14 % larger** (camera median shift -> 1.06 -> 1.21). The observer-height gauge is doing its job, but the 50- vs 60-camera estimates disagree; decide which median is the claim | scale stable within 5 % under a frame subset; SSIM not worse than 0.353 |
 
-Schema lesson: the actor's `motion_class` was written as a serde enum (a map) and
-the player reads a string; the scene failed to parse only once actors existed.
-A shared section is a schema, not a Rust struct — labels are strings.
+The remaining body's crop is a wall edge, not a clear enemy/item. The footage's
+six "creatures" are parallax texture patches; the engine must not invent a body
+from them.
 
 ## Working rules (short)
 
