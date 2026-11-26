@@ -2077,8 +2077,16 @@ generator as a **probabilistic inverse projection**:
   strict seed's holdout **53.59 -> 59.16**. OW is ambiguous (88.5 / 90.3, 0.02)
   and keeps its axis, avoiding the forced flip's collapse (55.22 -> 78.14). The
   flip moves the gauge (Q2 scale 1.058 -> 0.866), so the sign is not separable
-  from the scale; the current axis stands and the question is Task 6 (separate
-  the gauge from the orientation, then re-test both seeds).
+  from the scale. Three decoupling attempts were measured and refused: the
+  support scale (Q2 1.91 / holdout 46.7 % under the current axis, 3.92 / 27.1 %
+  under the physical axis; gate 5 %), the fitted plane's perpendicular distance
+  (Q2 0.654; the OW planes span 0.17-4.49), and the per-camera plane height (Q2
+  0.486 -> a 1.76 m room, implausible; OW 0.838). The confounder is the floor
+  plane itself: the Q2 fit's normal is 0.863 in y, i.e. tilted ~30 degrees, so
+  "the height above the floor" depends on where it is measured. The sign and
+  scale are therefore blocked on a **horizontal-constrained floor fit** (the
+  plane normal fixed to the physical up), after which the eye height is
+  unambiguous and the flip re-testable. The current axis stands.
 
 - **The light scale is the fitted panels' median — a room-centre variant was
   refused.** The style fit holds unit illuminance so a fitted albedo is a

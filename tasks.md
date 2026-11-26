@@ -153,7 +153,8 @@ OW (55.22 -> 78.14). The code was reverted; the measurements stand.
 | # | task | gate |
 |---|---|---|
 | 6.1 | **DONE.** Measure the vertical field and test the footage-chosen sign on Q2 and OW | the sign choice and its scores are recorded above |
-| 6.2 | **OPEN.** Decouple the gauge from the orientation: derive the metric scale from the *observed floor plane height under the physical up*, independent of the floor/ceiling assignment; then re-test the flip | the flip changes orientation only (scale within 2 %); Q2 and OW holdout both improve |
+| 6.2 | **OPEN, blocked on the floor fit.** Measured three sign-independent gauges: support scale (Q2 1.91/46.7 % holdout, 3.92/27.1 %; gate 5 %), plane perpendicular distance (Q2 0.654; OW 0.17-4.49), per-camera plane height (Q2 0.486 -> 1.76 m room, implausible). The fitted Q2 floor plane is tilted (~30 deg: normal y 0.863), so "height above the floor" is ambiguous | a horizontal-constrained floor fit (normal = physical up) |
+| 6.2a | **NEW.** Fit the floor plane with its normal fixed to the physical up, and its offset from the support below the observers; then recompute the eye height and the scale | Q2 and OW scales stable within 2 % between the physical and flipped alignments |
 | 6.3 | **OPEN.** Re-run the strict/registered seeds under the decoupled gauge and pick the canonical | best fit and holdout both better than 34.23 / 61.10 |
 
 ## Task 4 — Panel lightmaps (baked light where the footage has it)

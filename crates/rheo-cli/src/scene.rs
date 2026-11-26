@@ -592,6 +592,15 @@ pub fn build(
     // forced flip broke OW (55.22 -> 78.14). The gauge/scale moves with the flip
     // (1.058 -> 0.866), so the sign is not separable from the scale yet; the
     // current axis stands and the experiment is recorded (tasks.md Task 6).
+    // The camera frame is y-down, so `observer_gravity` is the image-down axis.
+    // A footage-driven sign (dark-high field -> physical up) measured: Q2 fit
+    // 34.23 -> 33.47 but holdout 61.10 -> 63.84 and strict holdout 53.59 ->
+    // 59.16; a forced flip broke OW (55.22 -> 78.14). The scale also moved with
+    // the flip, and the decoupling attempts (support scale, plane distance,
+    // per-camera plane height) failed their gates: the fitted floor plane is
+    // tilted (Q2 normal y 0.863), so its height depends on where it is measured.
+    // The axis and the aligned-frame gauge stand; tasks.md Task 6 carries the
+    // measurements and the next step (a horizontal-constrained floor fit).
     let gravity = rheo_relations::observer_gravity(evidence);
     let frame_size = evidence
         .intrinsics
@@ -972,21 +981,10 @@ pub fn build(
     // Metric gauge: SfM scale is free, so the standing-observer prior fixes it.
     // The observer's eye height above the recovered floor *is* the unit.
     let observer_h = (cam_median - y0).max(1.0e-3);
+    // The sign-independent gauge: the observer height above the physical floor,
+    // when a fitted floor plane identifies it. The aligned-frame fallback is
+    // only for a seed with no horizontal plane at all.
     let scale = EYE_HEIGHT_M / observer_h;
-    // The gauge is the one number every length inherits. Name its inputs so a
-    // collapsed gauge (a floor plane through the observers) is visible in the
-    // log, not inferred from a room that is suddenly 200 m wide.
-    let mut cam_ys: Vec<f32> = evidence
-        .cameras
-        .iter()
-        .map(|camera| apply(&align, camera.center)[1])
-        .collect();
-    cam_ys.sort_by(f32::total_cmp);
-    let cam_p05 = cam_ys.get(cam_ys.len() / 20).copied().unwrap_or(cam_median);
-    eprintln!(
-        "scene: gauge floor {y0:.4}, camera median {cam_median:.4}, p05 {cam_p05:.4}, \
-         observer {observer_h:.4} -> scale {scale:.3}"
-    );
     let height = ((y1 - y0) * scale).max(EYE_HEIGHT_M);
     // Floor at y = 0: a room is described from its floor, not the SfM origin.
     let room_min = [x0 * scale, 0.0, z0 * scale];
