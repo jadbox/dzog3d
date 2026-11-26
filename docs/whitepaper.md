@@ -2048,6 +2048,29 @@ generator as a **probabilistic inverse projection**:
   11.5 m, so that model is rejected for the seed and the 60-frame registered
   model (the original 3448 points) is the one that scores.
 
+- **Triangulation strictness is the support filter, not a parallax cut.** A
+  post-hoc "< 1 degree" observation-ray filter is inert on Q2: it removes **0 of
+  5628** points, because the far points are not low-parallax (p1 1.70 degrees,
+  median 2.8 degrees) — they are mis-matched at a shallow but nonzero angle with
+  1.0-1.8 px error. The discriminator is the triangulation itself. Strict
+  triangulation (1 px reprojection, 4 degree minimum angle) yields 3444 points
+  at a **0.289 px** mean error; the extra 12 poses that a loose triangulation
+  (4 px, 1.5 degrees, 0.73 px) had registered do not survive it. A registered
+  pose that rests on rejected support is not a pose: the 60-frame model is the
+  claim, and the 72-frame seed built on the loose points inflated the room to
+  218 x 122 x 224 m.
+
+- **The camera-up sign is an open question, and it is measurable.** COLMAP's
+  camera frame is y-down: projecting the evidence points through the written
+  model reproduces their stored pixels at **0.29 px** with y-down and 182 px with
+  y-up, so the physical up is `R^T(0,-1,0)`. `observer_gravity` uses the opposite
+  sign. Flipping it improved Q2's fit (34.23 / 0.353 -> 33.47 / 0.365) and
+  reduced its vertical band error, but broke the OW seed (55.22 -> 78.14 MAE),
+  so the sign is not the whole story: the scene's vertical convention must be
+  inferred from the footage (the floor is the bright low field, the ceiling the
+  dark high field), not assumed from a camera axis. Until then the current sign
+  stands and the question is recorded.
+
 - **The light scale is the fitted panels' median — a room-centre variant was
   refused.** The style fit holds unit illuminance so a fitted albedo is a
   reflectance. A panel grid makes the panel-population median move (3x3 tiles

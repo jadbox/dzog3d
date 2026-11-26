@@ -339,7 +339,11 @@ fn mean_side(normal: [f32; 3], offset: f32, centers: &[[f32; 3]]) -> f32 {
         / centers.len() as f32
 }
 
-/// Gravity from the mean up axis of fit observers, normalized.
+/// Gravity from the mean camera axis of fit observers, normalized.
+///
+/// Open question (Task 6): the camera frame is y-down, so the physical up is
+/// `R^T (0,-1,0)`; the scene currently uses `R^T (0,1,0)` and its vertical
+/// orientation is not proven. See the sign note below.
 pub fn observer_gravity(evidence: &Evidence) -> [f32; 3] {
     let mut sum = [0.0f32; 3];
     let mut count = 0usize;
@@ -349,7 +353,14 @@ pub fn observer_gravity(evidence: &Evidence) -> [f32; 3] {
         .filter(|camera| camera.split == Split::Fit)
     {
         let [w, x, y, z] = camera.quaternion;
-        // R^T * (0,1,0): the camera's up vector in world coordinates.
+        // R^T * (0,1,0): the camera's image-up axis in world coordinates.
+        //
+        // Measured open question: the projection of the evidence points matches
+        // COLMAP's y-down camera frame (median 0.29 px) and not a y-up frame
+        // (182 px), so the physical up is R^T(0,-1,0). Flipping this sign
+        // improved the Q2 fit (34.23 -> 33.47) but broke the OW seed
+        // (55.22 -> 78.14), so the scene's vertical convention is not settled by
+        // this sign alone; see tasks.md Task 6 (infer the up from the footage).
         let up = [
             2.0 * (x * y + w * z),
             1.0 - 2.0 * (x * x + z * z),

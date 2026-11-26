@@ -3825,6 +3825,10 @@ fn lift_actors(
         };
         let mut hits: Vec<[f32; 3]> = Vec::new();
         let mut distance = 0.0f32;
+        let mut with_camera = 0usize;
+        let mut upward = 0usize;
+        let mut outside = 0usize;
+        let mut dy_sum = 0.0f32;
         for sample in &track {
             let index = sample.get("frame").and_then(|v| v.as_u64()).unwrap_or(u64::MAX) as usize;
             let Some(name) = names.get(index) else {
@@ -3833,6 +3837,7 @@ fn lift_actors(
             let Some(camera) = cameras.get(name.as_str()) else {
                 continue;
             };
+            with_camera += 1;
             let x = sample.get("x").and_then(|v| v.as_f64()).unwrap_or(-1.0) as f32;
             let y = sample.get("y").and_then(|v| v.as_f64()).unwrap_or(-1.0) as f32;
             if x < 0.0 || y < 0.0 {
@@ -3859,7 +3864,9 @@ fn lift_actors(
             ];
             let d = apply(&frame_rotation, d_evidence);
             let length = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+            dy_sum += d[1] / length;
             if length < 1.0e-6 || d[1] > -1.0e-3 {
+                upward += 1;
                 continue;
             }
             let center = apply(&frame_rotation, camera.center);
@@ -3877,10 +3884,20 @@ fn lift_actors(
                 || hit[2] < room_min[2]
                 || hit[2] > room_max[2]
             {
+                outside += 1;
                 continue;
             }
             hits.push(hit);
             distance = t;
+        }
+        if std::env::var("RHEO_LIFT_DEBUG").is_ok() {
+            eprintln!(
+                "lift: actor {} track {} with-camera {with_camera} mean-dy {:.3} upward {upward} outside {outside} hits {}",
+                actor.get("id").and_then(|v| v.as_u64()).unwrap_or(0),
+                track.len(),
+                dy_sum / with_camera.max(1) as f32,
+                hits.len()
+            );
         }
         // A body needs a track, not a fluke: one floor hit is a point, not a
         // motion, and a single frame's silhouette cannot separate a body from a

@@ -136,8 +136,23 @@ floor hits).
 | 5.1 | **DONE.** Write the evidence back to a COLMAP model (every keypoint, tracks, duplicate claims resolved) | `model_analyzer`: 50 images / 3448 points; round-trip cameras identical |
 | 5.2 | **PARTIAL.** Match all 80, register + triangulate. 72/80 registered; 8 frames (50-57) have 0-2 2D-3D matches | registered = 80; the seed's room stays plausible |
 | 5.3 | **PARTIAL.** Re-run discovery and lift. 1 body lifts (>=2 samples); the other five have <2 floor hits or a refused ray | >=1 body rendered from its observed track; its mask overlaps the discovery silhouette |
-| 5.4 | **NEW: reject triangulated support by parallax before it reaches the seed.** A point whose observation rays subtend < ~1 deg at its depth is a low-parallax artefact; the 72-frame model's 150-340 unit points passed the current filters | the 72-frame seed's room within 1.5x the 60-frame room; old-pose MAE not worse than 60-frame |
-| 5.5 | **NEW: the registered scale is 14 % larger** (camera median shift -> 1.06 -> 1.21). The observer-height gauge is doing its job, but the 50- vs 60-camera estimates disagree; decide which median is the claim | scale stable within 5 % under a frame subset; SSIM not worse than 0.353 |
+| 5.4 | **DONE (refuted as stated).** A post-hoc <1 degree parallax filter removes **0 of 5628** points (p1 1.70 deg; far points 2.8 deg median). Replaced by triangulation strictness: 1 px reprojection + 4 deg minimum angle -> 3444 points / 0.289 px; the loose 5261-point model and its 12 extra poses do not survive | strict model keeps the support; the 72-frame seed is refused |
+| 5.5 | **OPEN.** The registered scale shifts 1.06 -> 1.21 (60 frames) -> 0.866 or 0.499 under a flipped vertical sign. The observer-height gauge is doing its job, but the estimate is not stable across frame subsets | scale stable within 5 % under a frame subset; SSIM not worse than 0.353 |
+| 5.6 | **OPEN.** Frames 50-57: matches exist (169-689), but the 3D support does not; frame 52 has 0 matches (168 keypoints). Triangulate the 54-57<->59-61 overlap strictly, or build a second-half model and merge | frames 50-57 registered; holdout not worse |
+
+## Task 6 — Infer the vertical convention from the footage
+
+**Measured.** COLMAP's camera frame is y-down: projecting the evidence points
+through the written model matches at **0.29 px** with y-down, **182 px** with
+y-up. `observer_gravity` uses `R^T(0,+1,0)` (image-down) as up. Flipping the sign
+improved Q2's fit (34.23/0.353 -> 33.47/0.365) but broke OW (55.22 -> 78.14) and
+changed the gauge (Q2 scale 1.058 -> 0.866) and the lift (0 bodies). The sign is
+not the law; the *observed* vertical field is.
+
+| # | task | gate |
+|---|---|---|
+| 6.1 | Choose the up sign by the footage: the floor is the bright low field (the source's lower third, or the point support below the cameras), the ceiling the dark high field | the chosen sign matches the source's low/high luma on both Q2 and OW |
+| 6.2 | Rebuild both seeds under the inferred sign and re-score; keep the gauge/scale as a separate measured quantity | Q2 and OW fit both improve; no seed's holdout regresses by more than 1 MAE |
 
 The remaining body's crop is a wall edge, not a clear enemy/item. The footage's
 six "creatures" are parallax texture patches; the engine must not invent a body
