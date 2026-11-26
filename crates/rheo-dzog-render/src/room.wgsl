@@ -3556,14 +3556,20 @@ fn corrugated_surface(material: SynthMaterial, p: vec3<f32>, n: vec3<f32>) -> ve
 /// Troweled concrete: broad mottle, aggregate speckle, stains, sparse pits,
 /// and a wandering hairline crack. `accent` is the stain tone.
 fn concrete_surface(material: SynthMaterial, p: vec3<f32>) -> vec3<f32> {
-    let mottle = value_noise2(p.xz * 2.6) - 0.5;
-    let fine = value_noise2(p.xz * 33.0) - 0.5;
-    let micro = value_noise2(p.xz * 80.0) - 0.5;
+    // One footprint law for every concrete feature. The fine/micro grain (33 &
+    // 80 per metre), the hard pit cells (42 per metre) and the 12 mm crack are
+    // all sub-pixel at the wall distance and alias under motion; each resolves
+    // to its mean (the region integral) instead of glimmering.
+    let foot = max(fwidth(p.x), fwidth(p.z));
+    let mottle = (value_noise2(p.xz * 2.6) - 0.5) * detail_fade(foot * 2.6);
+    let fine = (value_noise2(p.xz * 33.0) - 0.5) * detail_fade(foot * 33.0);
+    let micro = (value_noise2(p.xz * 80.0) - 0.5) * detail_fade(foot * 80.0);
     let stain = smoothstep(0.55, 0.82, value_noise2(p.xz * 0.85 + vec2<f32>(3.1, 7.7)));
-    let pit = step(0.94, hash21(floor(p.xz * 42.0)));
+    let pit = mix(0.06, step(0.94, hash21(floor(p.xz * 42.0))), detail_fade(foot * 42.0));
     let warp = 0.10 * (value_noise2(p.xz * 1.1) - 0.5);
     let line = abs(fract(p.z * 0.37 + warp) - 0.5);
-    let crack = 1.0 - smoothstep(0.0, 0.012, line);
+    let crack = (1.0 - smoothstep(0.0, 0.012, line))
+        * (1.0 - smoothstep(0.010, 0.030, foot));
     var color = material.base.rgb * (1.0 + 0.14 * mottle + 0.12 * fine + 0.06 * micro);
     color = mix(color, material.accent.rgb, stain * 0.32);
     color = color * (1.0 - 0.22 * pit);
