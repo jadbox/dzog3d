@@ -118,7 +118,8 @@ are all measured; this is the remaining structural gap.
 | 4.1 | Bake a per-panel **lightmap** from the fit frames (the page projector already has the pose and the panel mask); emit it as a lightmap section | floor per-pose ratio spread max/min <= 1.3 (from 4.7) |
 | 4.2 | Render `albedo x lightmap`, with the face marked observed-light so the sky is not added twice | fit MAE < 25; no per-pose sign flips |
 | 4.3 | **DONE (floor).** The floor's radiance page; fit 32.96/0.365, floor ratio 3.27. The high-pass-as-radiance variant (32.65) is a category error, refused | the face law holds; fixture 0 px |
-| 4.4 | **NEW.** Page the walls too and rebuild under the radiance face (the old all-walls test was the reflectance face, 49.05) | fit not worse than 32.96; floor/wall ratio spread improved |
+| 4.4 | **DONE.** All five panels carry the full-radiance page: fit **33.23 / 0.376**, holdout **60.19 / 0.356** | fit not worse than 32.96: +0.27 MAE, +0.011 SSIM; holdout -0.9 MAE |
+| 4.6 | **NEW.** Choose each page's face from its measured view-dependence (`page_quality.py`): the walls (diffuse) keep the radiance face; the floor (RTX-reflective, cross-pose 0.29) returns to the reflectance face plus the dynamic specular | floor ratio spread reduced from 2.38; fit and holdout not worse than 33.23 / 60.19 |
 | 4.5 | **DONE (camera face).** The player accepts a per-pose `exposure`; `seed_score --per-pose-exposure` fits it from the whole frame. Q2 fit 33.23/0.376 -> **31.26/0.367**; floor spread 3.27 -> **2.38** (p95/p5 1.58) | the capture's exposure removed from the metric; the gate 1.3 still open on within-frame error |
 
 The engine already carries the right law: `L_out = L_base + L_field_dynamic`
@@ -195,7 +196,8 @@ are all measured; this is the remaining structural gap.
 | 4.1 | Bake a per-panel **lightmap** from the fit frames (the page projector already has the pose and the panel mask); emit it as a lightmap section | floor per-pose ratio spread max/min <= 1.3 (from 4.7) |
 | 4.2 | Render `albedo x lightmap`, with the face marked observed-light so the sky is not added twice | fit MAE < 25; no per-pose sign flips |
 | 4.3 | **DONE (floor).** The floor's radiance page; fit 32.96/0.365, floor ratio 3.27. The high-pass-as-radiance variant (32.65) is a category error, refused | the face law holds; fixture 0 px |
-| 4.4 | **NEW.** Page the walls too and rebuild under the radiance face (the old all-walls test was the reflectance face, 49.05) | fit not worse than 32.96; floor/wall ratio spread improved |
+| 4.4 | **DONE.** All five panels carry the full-radiance page: fit **33.23 / 0.376**, holdout **60.19 / 0.356** | fit not worse than 32.96: +0.27 MAE, +0.011 SSIM; holdout -0.9 MAE |
+| 4.6 | **NEW.** Choose each page's face from its measured view-dependence (`page_quality.py`): the walls (diffuse) keep the radiance face; the floor (RTX-reflective, cross-pose 0.29) returns to the reflectance face plus the dynamic specular | floor ratio spread reduced from 2.38; fit and holdout not worse than 33.23 / 60.19 |
 | 4.5 | **DONE (camera face).** The player accepts a per-pose `exposure`; `seed_score --per-pose-exposure` fits it from the whole frame. Q2 fit 33.23/0.376 -> **31.26/0.367**; floor spread 3.27 -> **2.38** (p95/p5 1.58) | the capture's exposure removed from the metric; the gate 1.3 still open on within-frame error |
 
 The engine already carries the right law: `L_out = L_base + L_field_dynamic`

@@ -2070,6 +2070,21 @@ generator as a **probabilistic inverse projection**:
   (a 2.23x swing) across the fit poses, so a static lightmap cannot reach the
   1.3 gate without a per-pose exposure (a camera face, not a scene light).
 
+- **A page's face is the surface's measured view-dependence.** `page_quality.py`
+  samples a panel's page and the source at the *same reconstructed points*, over
+  the eight u/v orientations, and compares poses with each other at the same
+  floor cells. Q2's floor is view-dependent: adjacent poses correlate only
+  **0.29** (0 vs 3: 0.14) at the same floor cells, the multi-view page correlates
+  **+0.12** at best with any pose (no orientation explains it — the UV is not
+  transposed), and the rendered floor correlates **0.00** with the source. The
+  floor is an RTX-reflective surface: its radiance depends on the view, so a
+  single static page cannot reproduce it. The face law's content is therefore a
+  *measurement*, not a preference: a surface whose views agree can carry the
+  radiance face (unlit); a surface whose views disagree needs the reflectance
+  face plus the dynamic light/specular (the field's delta). The 1.3 floor gate is
+  not reachable by a static page; the measured floor view-dependence is the
+  limit. The walls (diffuse) are the pages the radiance face can carry.
+
 - **The observer's exposure is a face; the scene's light is not.** A capture's
   auto-exposure is part of the observation: one scalar per pose, fitted from the
   whole frame, not from the floor. The player accepts a per-pose `exposure` and
