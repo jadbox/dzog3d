@@ -913,7 +913,7 @@ impl WindowState {
     }
 
     fn load_bundle(&mut self, path: &Path) -> Result<(), String> {
-        let (_, scene, _) = crate::play::load_scene(path)?;
+        let (_, scene, _, _) = crate::play::load_scene(path)?;
         let Some(mut scene) = scene else {
             return Err("bundle has no scene or ground relation".into());
         };

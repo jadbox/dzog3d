@@ -158,7 +158,7 @@ pub fn run(options: &PlayOptions) -> Result<(), String> {
     if options.bundle.as_os_str().is_empty() {
         return Err("play: --bundle is required".into());
     }
-    let (manifest, scene, derived) = load_scene(&options.bundle)?;
+    let (manifest, scene, derived, bodies) = load_scene(&options.bundle)?;
     if !options.play {
         println!(
             "{}",
@@ -175,7 +175,7 @@ pub fn run(options: &PlayOptions) -> Result<(), String> {
     if options.window {
         return crate::play_window::run(options, scene);
     }
-    record(&scene, options)
+    record(&scene, &bodies, options)
 }
 
 #[derive(serde::Deserialize)]
@@ -240,12 +240,51 @@ pub fn quantize_rgba(rgba: &mut [u8], width: u32, height: u32, palette: &[[u8; 3
 
 /// Validate a bundle and return its manifest, scene (explicit or derived), and
 /// whether the scene was derived from relations.
-pub fn load_scene(path: &Path) -> Result<(serde_json::Value, Option<RoomScene>, bool), String> {
+/// The bodies the player animates: a discovered capsule plus its observed
+/// world track. Built from the same scene section the renderer loads.
+fn parse_bodies(bytes: &[u8]) -> Result<Vec<BodyTrack>, String> {
+    let json: SceneJson = serde_json::from_slice(bytes)
+        .map_err(|error| format!("scene bodies: {error}"))?;
+    let mut bodies = Vec::new();
+    for actor in &json.actors {
+        let Some(world) = actor.world.as_ref() else {
+            continue;
+        };
+        let Some(capsule) = json
+            .capsules
+            .iter()
+            .position(|capsule| capsule.body == Some(actor.id))
+        else {
+            continue;
+        };
+        let track: Vec<(f32, [f32; 3])> = world
+            .track
+            .iter()
+            .map(|point| (point.t, point.position))
+            .collect();
+        if track.len() < 2 {
+            continue;
+        }
+        bodies.push(BodyTrack {
+            capsule,
+            height: world.height.max(0.05),
+            floor: world.support.as_deref() != Some("surface"),
+            track,
+        });
+    }
+    Ok(bodies)
+}
+
+pub fn load_scene(path: &Path) -> Result<(serde_json::Value, Option<RoomScene>, bool, Vec<BodyTrack>), String> {
     let bytes = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
     let manifest = read_manifest(&bytes)?;
     rheo_bundle::seed::validate(&manifest)?;
     let scene_json = read_section(&bytes, "scene").ok();
     let derived = scene_json.is_none();
+    let bodies = match &scene_json {
+        Some(bytes) => parse_bodies(bytes)?,
+        None => Vec::new(),
+    };
     let scene = match &scene_json {
         Some(bytes) => Some(parse_scene(bytes)?),
         None => {
@@ -254,7 +293,7 @@ pub fn load_scene(path: &Path) -> Result<(serde_json::Value, Option<RoomScene>, 
             scene_from_relations(&relations, poses.as_deref()).ok()
         }
     };
-    Ok((manifest, scene, derived))
+    Ok((manifest, scene, derived, bodies))
 }
 
 /// Optional bundle `style` section: weapons and creature family. Absent
@@ -539,6 +578,60 @@ struct ActorJson {
     /// The observed silhouette, row-major, `grid x grid` (48 by default).
     #[serde(default)]
     mask: Vec<f32>,
+    /// The confirmed 3-D body: its support and the observed world track.
+    #[serde(default)]
+    world: Option<ActorWorldJson>,
+}
+
+#[derive(serde::Deserialize, Default)]
+struct ActorWorldJson {
+    #[serde(default)]
+    height: f32,
+    #[serde(default)]
+    support: Option<String>,
+    #[serde(default)]
+    track: Vec<WorldPointJson>,
+}
+
+#[derive(serde::Deserialize, Default)]
+struct WorldPointJson {
+    #[serde(default)]
+    t: f32,
+    #[serde(default)]
+    position: [f32; 3],
+}
+
+/// A body the player animates along its observed track: the capsule to move and
+/// the samples. Composition by the actor's own record, not a second body type.
+pub struct BodyTrack {
+    capsule: usize,
+    height: f32,
+    floor: bool,
+    track: Vec<(f32, [f32; 3])>,
+}
+
+impl BodyTrack {
+    fn at(&self, time: f32) -> Option<[f32; 3]> {
+        if self.track.is_empty() {
+            return None;
+        }
+        if time <= self.track[0].0 {
+            return Some(self.track[0].1);
+        }
+        for pair in self.track.windows(2) {
+            let (t0, p0) = pair[0];
+            let (t1, p1) = pair[1];
+            if time <= t1 && t1 > t0 {
+                let f = ((time - t0) / (t1 - t0)).clamp(0.0, 1.0);
+                return Some([
+                    p0[0] + (p1[0] - p0[0]) * f,
+                    p0[1] + (p1[1] - p0[1]) * f,
+                    p0[2] + (p1[2] - p0[2]) * f,
+                ]);
+            }
+        }
+        Some(self.track[self.track.len() - 1].1)
+    }
 }
 
 #[derive(serde::Deserialize, Default)]
@@ -581,6 +674,10 @@ struct CapsuleJson {
     color: [f32; 3],
     #[serde(default)]
     emission: f32,
+    /// The discovered body this capsule represents, when it is one. The
+    /// player animates it from the actor's world track; a prop has none.
+    #[serde(default)]
+    body: Option<usize>,
 }
 
 /// Presentation data: contrast, medium and filter are scene choices, not a
@@ -3155,7 +3252,7 @@ pub(crate) fn swept_move(
     }
 }
 
-fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
+fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> Result<(), String> {
     let style = load_style(&options.bundle)?;
     let anchors = load_mission(&options.bundle)?;
     let (device, queue) = headless_device()?;
@@ -3445,6 +3542,33 @@ fn record(authored: &RoomScene, options: &PlayOptions) -> Result<(), String> {
             scene.camera = pose.clone();
         } else {
             scene.camera.yaw = base_yaw + frame as f32 * 0.01;
+        }
+        // Confirmed bodies move along their observed world tracks: the capsule
+        // is the body's own primitive, and the track is the footage's claim.
+        if !bodies.is_empty() {
+            let time = frame as f32 / options.fps.max(1.0);
+            for body in bodies {
+                let Some(point) = body.at(time) else {
+                    continue;
+                };
+                let Some(capsule) = scene.capsules.get_mut(body.capsule) else {
+                    continue;
+                };
+                let (a, b) = if body.floor {
+                    (
+                        [point[0], 0.0, point[2]],
+                        [point[0], point[1].max(body.height), point[2]],
+                    )
+                } else {
+                    let mid = (point[1] - 0.5 * body.height).max(0.0);
+                    (
+                        [point[0], mid, point[2]],
+                        [point[0], (mid + body.height).min(authored.room_max[1]), point[2]],
+                    )
+                };
+                capsule.a = a;
+                capsule.b = b;
+            }
         }
         if let Some(combat) = combat.as_ref() {
             // A bolt is a moving emitter: the same light record as a lamp,

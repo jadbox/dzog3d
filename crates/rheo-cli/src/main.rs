@@ -3826,6 +3826,8 @@ fn lift_actors(
         let mut hits: Vec<[f32; 3]> = Vec::new();
         let mut supports: Vec<&'static str> = Vec::new();
         let mut hit_cameras: Vec<[f32; 3]> = Vec::new();
+        let mut hit_times: Vec<f32> = Vec::new();
+        let mut hit_frames: Vec<u64> = Vec::new();
         let mut distance = 0.0f32;
         let mut with_camera = 0usize;
         let mut outside = 0usize;
@@ -3920,6 +3922,8 @@ fn lift_actors(
             hits.push(hit);
             supports.push(support);
             hit_cameras.push(p);
+            hit_times.push(sample.get("t").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32);
+            hit_frames.push(sample.get("frame").and_then(|v| v.as_u64()).unwrap_or(0));
             distance = t;
         }
         if std::env::var("RHEO_LIFT_DEBUG").is_ok() {
@@ -4050,9 +4054,18 @@ fn lift_actors(
                 [position[0], (mid + height).min(room_max[1]), position[2]],
             )
         };
+        let world_track: Vec<serde_json::Value> = hits
+            .iter()
+            .zip(&hit_times)
+            .zip(&hit_frames)
+            .map(|((hit, time), frame)| {
+                serde_json::json!({"t": time, "frame": frame, "position": hit})
+            })
+            .collect();
         actor["world"] = serde_json::json!({
             "position": position,
             "capsule": {"a": a, "b": b},
+            "track": world_track,
             "support": support,
             "radius": radius,
             "height": height,

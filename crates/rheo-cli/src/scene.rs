@@ -1643,6 +1643,7 @@ pub fn seed_sections(scene: &ObservedScene) -> Vec<(&'static str, Vec<u8>)> {
                     "b": b,
                     "radius": radius,
                     "color": c,
+                    "body": actor.get("id").and_then(|v| v.as_u64()).unwrap_or(0),
                     "provenance": "inferred-track",
                     "appearance_provenance": "inferred-crop"
                 }))
