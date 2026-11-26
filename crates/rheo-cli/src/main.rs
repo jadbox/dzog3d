@@ -4083,7 +4083,14 @@ fn lift_actors(
         // noise); 6 px is ~17 %, the order of a body's own radial extent, so
         // below it the body's *depth* is no better known than its *width*.
         const MIN_PARALLAX_PX: f32 = 6.0;
+        // A body is supported by the *floor*, not by a wall. A ray that lands on
+        // the room's side or top surface has found a surface feature (a
+        // doorway, a poster, a shelf edge), not a grounded silhouette; only a
+        // floor contact is a body the footage can carry. (A wall-mounted or
+        // flying body needs a triangulated track, which the support lift is not.)
+        let support_kind = supports.last().copied().unwrap_or("floor");
         let coherent = hits.len() >= 2
+            && support_kind == "floor"
             && parallax_px >= MIN_PARALLAX_PX
             && (camera_ride < 0.5 || rotating);
         actor["world_test"] = serde_json::json!({
@@ -4105,7 +4112,7 @@ fn lift_actors(
             } else {
                 "fragment"
             },
-            "support": supports.last().copied().unwrap_or("floor"),
+            "support": support_kind,
             "provenance": "inferred-floor"
         });
         if !coherent {

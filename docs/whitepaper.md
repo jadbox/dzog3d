@@ -2036,7 +2036,11 @@ generator as a **probabilistic inverse projection**:
   Leave-one-out reprojection is the honest check: Q2's lifted samples read
   **13.0 / 25.2 px** median through the other cameras. Rotation-only motion, or
   translation along the ray, has zero perpendicular baseline and therefore no
-  depth, whatever the absolute span.
+  depth, whatever the absolute span. A support-lifted body must also stand on the **floor**: a ray that lands on a
+  wall or ceiling face has found a surface feature (a doorway, a poster, a shelf
+  edge), not a grounded silhouette. Measured: an Overwatch doorway passed the
+  ride and parallax tests (0.37 ride, 8.1 px) but its crop is a portico and its
+  support track leaves 20–23 px leave-one-out; the floor rule refuses it.
 
 - **A reconstruction can be written back from its evidence.** The evidence is
   the claim: cameras with poses, points with tracks and colours. Recovery writes
