@@ -5,12 +5,16 @@
   "frames": "/mnt/storage/opencode/q2_loop_sfm/frames",
   "pages": {
     "panels": [
-      0
+      0,
+      1,
+      2,
+      3,
+      4
     ],
     "texels": 512,
     "high_pass_radius": 0.0
   },
   "exposure_passes": 2,
-  "notes": "Quake 2 RTX loop capture. The floor page is the full observed radiance (high_pass_radius 0): the renderer's observed-radiance face draws it unlit, so the page carries the light it saw and the seed's light is not applied twice. Tiling 3x3 measured 44.27; refused.",
+  "notes": "Quake 2 RTX loop capture. Every panel is a full-radiance page (high_pass_radius 0) drawn by the observed-radiance face: the walls and floor are the footage's own surfaces, not procedural stand-ins. Fit 33.23 / 0.376, holdout 60.19 / 0.356 (old reflectance face: 34.23 / 0.353, 61.10 / 0.357). Floor ratio spread 4.7 -> 3.27; the residual is the capture's per-pose exposure.",
   "sky_anchor": true
 }
