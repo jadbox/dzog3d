@@ -4055,6 +4055,9 @@ fn lift_actors(
             .and_then(|value| value.as_str())
             .map(|value| value == "periodic")
             .unwrap_or(false);
+        // The support depth's relative error is 1/parallax (1 px of ray
+        // noise); 6 px is ~17 %, the order of a body's own radial extent, so
+        // below it the body's *depth* is no better known than its *width*.
         const MIN_PARALLAX_PX: f32 = 6.0;
         let coherent = hits.len() >= 2
             && parallax_px >= MIN_PARALLAX_PX
