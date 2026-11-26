@@ -263,7 +263,7 @@ has a static camera, so motion cannot separate it from a static body.
 | # | task | gate |
 |---|---|---|
 | 7.1 | Score the OW actor seed (the 2 bodies rendered as capsules) | fit not worse than 42.10 / 0.455; the bodies visible at their tracks |
-| 7.2 | A static-overlay appearance test (a UI emblem vs a world body): the crop's symmetry/edge/scale against the reconstructed surface | #3 refused, #0 kept or refused with a reason |
+| 7.2 | **DONE 2026-11-26.** `entity_appearance.py` + the translation witness: the hit samples' observers are static in both captures, so the floor lifts are projections, not bodies. #0 is a smooth bright projection (edge 1.0, 41 colours), #3 a hero-select UI emblem (edge 7.8, 91 colours) | the earlier body counts are corrected to 0; no animation |
 | 7.3 | If #0 is the practice-range bot, animate it along its observed track (the actor record already carries it) | the body's screen track reprojects within 2 px |
 
 ## Working rules (short)

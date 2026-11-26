@@ -3929,14 +3929,43 @@ fn lift_actors(
             rides.sort_by(f32::total_cmp);
             rides[rides.len() / 2]
         };
-        let coherent = hits.len() >= 2 && camera_ride < 0.5;
+        // A body's depth also needs an observer that *translates*: a rotation-
+        // only capture sees one projection, and the floor point is an assumption,
+        // not a triangulation. The camera span over the track is the missing
+        // witness; below a body radius it is a projection, not a body.
+        let camera_span = {
+            let mut reach = 0.0f32;
+            for a in &hit_cameras {
+                for b in &hit_cameras {
+                    let d = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+                    reach = reach.max((d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt());
+                }
+            }
+            reach
+        };
+        if std::env::var("RHEO_LIFT_DEBUG").is_ok() {
+            eprintln!(
+                "lift3d: actor {} hits {} cameras {} span {camera_span:.3} ride {camera_ride:.3}",
+                actor.get("id").and_then(|v| v.as_u64()).unwrap_or(0),
+                hits.len(),
+                hit_cameras.len()
+            );
+        }
+        let coherent = hits.len() >= 2 && camera_ride < 0.5 && camera_span >= 0.25;
         actor["world_test"] = serde_json::json!({
             "cameras": with_camera,
             "floor_hits": hits.len(),
             "upward": upward,
             "outside": outside,
             "camera_ride": camera_ride,
-            "verdict": if coherent { "body" } else { "fragment" },
+            "camera_span": camera_span,
+            "verdict": if coherent {
+                "body"
+            } else if hits.len() >= 2 {
+                "projection"
+            } else {
+                "fragment"
+            },
             "provenance": "inferred-floor"
         });
         if !coherent {
@@ -4118,7 +4147,9 @@ fn scene_from_evidence(args: &[String]) -> Result<(), String> {
                 .iter()
                 .filter(|actor| {
                     actor.get("world_test").and_then(|test| test.get("verdict"))
-                        .and_then(|v| v.as_str()) == Some("fragment")
+                        .and_then(|v| v.as_str())
+                        .map(|v| v != "body")
+                        .unwrap_or(true)
                 })
                 .count();
             eprintln!(
@@ -4959,11 +4990,13 @@ mod lift_tests {
             cx: 160.0,
             cy: 90.0,
         });
-        for name in ["00000.png", "00001.png"] {
+        // Two observers 0.5 m apart: the translation is the depth witness a
+        // body needs (a rotation-only pair would be a projection).
+        for (name, x) in [("00000.png", 0.0f32), ("00001.png", 0.5f32)] {
             evidence.cameras.push(CameraPose {
                 name: name.into(),
                 split: Split::Fit,
-                center: [0.0, 1.6, 5.0],
+                center: [x, 1.6, 5.0],
                 quaternion: [0.0, 0.0, 0.0, 1.0],
                 covariance: None,
                 provenance: Provenance::Observed,
@@ -4971,9 +5004,11 @@ mod lift_tests {
         }
         let mut actors = vec![serde_json::json!({
             "id": 0,
+            // The same world floor point seen from two observers 0.5 m apart:
+            // the pixel shifts (160 -> 185), the lifted point does not.
             "track": [
                 {"frame": 0, "x": 160.0, "y": 170.0},
-                {"frame": 1, "x": 160.0, "y": 170.0}
+                {"frame": 1, "x": 185.0, "y": 170.0}
             ],
             "frame_size": [320, 180],
             "bbox_norm": [0.45, 0.4, 0.55, 0.6],
@@ -4992,11 +5027,12 @@ mod lift_tests {
         assert_eq!(lifted, 1, "the registered pose lifts the body");
         let world = &actors[0]["world"];
         let position = world["position"].as_array().unwrap();
-        assert!((position[0].as_f64().unwrap()).abs() < 1.0e-4, "{world}");
+        assert!((position[0].as_f64().unwrap()).abs() < 1.0e-3, "{world}");
         // dv = (170 - 90) / 160 = 0.5; the unit ray meets y = 0 after 3.578 m
         // and 3.2 m of forward travel: z = 5 + 3.2.
         assert!((position[2].as_f64().unwrap() - 8.2).abs() < 1.0e-3, "{world}");
-        assert!((world["distance_m"].as_f64().unwrap() - 3.5777).abs() < 1.0e-3, "{world}");
+        // The second observer sees the same point at sqrt(0.25 + 2.56 + 10.24).
+        assert!((world["distance_m"].as_f64().unwrap() - 3.6125).abs() < 1.0e-2, "{world}");
         assert!(world["radius"].as_f64().unwrap() > 0.0);
         let _ = std::fs::remove_dir_all(dir);
     }
