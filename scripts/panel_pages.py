@@ -80,6 +80,12 @@ def main() -> None:
     only = None
     if "--panels" in sys.argv:
         only = {int(v) for v in sys.argv[sys.argv.index("--panels") + 1].split(",")}
+    # The face is a measurement of the surface, per panel: a reflectance panel
+    # (A=0) is a detail whose light the renderer applies; every other page is
+    # the observed radiance (A=1).
+    reflectance = set()
+    if "--reflectance" in sys.argv:
+        reflectance = {int(v) for v in sys.argv[sys.argv.index("--reflectance") + 1].split(",") if v}
     work = out.parent / (out.stem + "_pages")
     if work.exists():
         shutil.rmtree(work)
@@ -274,7 +280,7 @@ def main() -> None:
         # The page's alpha names the face: 255 when the page is the full
         # observed radiance (it carries the light), 0 when it is a high-passed
         # reflectance detail (the light must be applied). One record, one face.
-        face = 0.0 if high_pass else 255.0
+        face = 0.0 if (high_pass or index in reflectance) else 255.0
         rgba = np.concatenate(
             [np.clip(page * albedo[None, None, :], 0.0, 1.0) * 255.0,
              np.full((tv, tu, 1), face)],

@@ -303,6 +303,8 @@ def build(profile_path: Path, out: Path, skip_pages=False, skip_exposure=False) 
         if pages.get("smooth"):
             page_args += ["--smooth", str(pages["smooth"])]
         page_args += ["--panels", ",".join(str(p) for p in pages["panels"])]
+        if pages.get("reflectance"):
+            page_args += ["--reflectance", ",".join(str(p) for p in pages["reflectance"])]
         run(page_args)
         current = baked
 
