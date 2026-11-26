@@ -2095,6 +2095,14 @@ generator as a **probabilistic inverse projection**:
   and the ceiling's position); the baseline's y = 0 plane is the physical
   ceiling. The current axis stands, and the sign/scale is blocked on a floor
   observation — photometric (the footage's bright low field) or denser support.
+  The photometric instrument exists (`scripts/floor_photo.py`): it projects the
+  room box's wall-base perimeter through every fit camera and scores the
+  bright-below / dark-above luma step over a floor-height search. It is
+  **invariant to the up convention** (physical and flipped up both read scale
+  0.640) but its score is multi-peaked (0.640 at y -2.47, 0.924 at y -1.70)
+  against the baseline 1.058, so the wall-base step alone does not identify the
+  floor within the 5 % gate. The bright-floor mask's own boundary is the next
+  objective.
 
 - **The light scale is the fitted panels' median — a room-centre variant was
   refused.** The style fit holds unit illuminance so a fitted albedo is a
