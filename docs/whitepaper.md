@@ -1970,6 +1970,20 @@ generator as a **probabilistic inverse projection**:
   seed records `light_color` with provenance `observed-chroma`, or
   `unmeasured-white` when no frame could be read.
 
+- **A body's reflectance is inferred from the space, not invented.** A fitted
+  cylinder is geometry without an observed surface: no view masks it and no
+  track states its material. The seed's former constant (0.45 beige) is brighter
+  than every fitted surface in the Q2 room (panel albedo 0.016–0.094) and
+  measured 48.15 MAE, while the same geometry with the room's own reflectance
+  measured 36.80 under the same white light. The law is the per-channel median
+  panel albedo, reapplied after the exposure calibration so a body follows the
+  panels' final calibration; a body is a surface of the room, not a separate
+  material. Labelled `inferred-space-reflectance`; a body that already carries
+  an observed appearance is never overwritten. On the Q2 seed the law and the
+  measured chroma together read 35.03 / 0.340 (from 39.49 / 0.320); the dimmer
+  bodies also change the exposure and sky calibration, so the win includes that
+  coupling rather than being a pure pixel tint.
+
 - **A pose is free space.** A fitted surface closer than the observer's body
   radius to a camera that observed a point cannot occlude that point: the pose
   stands in free space by construction, so a patch through it is a fit or

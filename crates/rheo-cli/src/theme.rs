@@ -513,10 +513,56 @@ pub fn fit_scene_style(
     } else {
         "inferred_frame"
     };
+    fit_body_colors(scene);
     if let Some(obj) = scene.as_object_mut() {
         obj.insert("style_provenance".into(), Value::from(summary));
     }
     Ok(report)
+}
+
+/// A body's reflectance is not observed: no view masks a cylinder's surface and
+/// no track states its material. It takes the space's own fitted reflectance —
+/// the per-channel median panel albedo — because a body is a surface of the same
+/// room, not a separate material. The alternative is an invented constant, and
+/// a beige one measured 14 MAE worse than the room it stands in. A body that
+/// already carries an observed appearance is never overwritten.
+fn fit_body_colors(scene: &mut Value) {
+    let Some(panels) = scene.get("panels").and_then(Value::as_array) else {
+        return;
+    };
+    let mut channels: [Vec<f32>; 3] = [Vec::new(), Vec::new(), Vec::new()];
+    for panel in panels {
+        let Some(albedo) = panel.get("albedo").and_then(Value::as_array) else {
+            continue;
+        };
+        for (channel, value) in channels.iter_mut().zip(albedo) {
+            if let Some(value) = value.as_f64() {
+                channel.push(value as f32);
+            }
+        }
+    }
+    let mut color = [0.0f32; 3];
+    for (values, channel) in channels.iter_mut().zip(color.iter_mut()) {
+        if values.is_empty() {
+            return;
+        }
+        values.sort_by(f32::total_cmp);
+        *channel = values[values.len() / 2];
+    }
+    let Some(bodies) = scene.get_mut("capsules").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for body in bodies {
+        if body.get("appearance_provenance").and_then(Value::as_str) == Some("observed") {
+            continue;
+        }
+        body["color"] = Value::Array(vec![
+            Value::from(round3(color[0])),
+            Value::from(round3(color[1])),
+            Value::from(round3(color[2])),
+        ]);
+        body["appearance_provenance"] = Value::from("inferred-space-reflectance");
+    }
 }
 
 /// Which surface relation a panel belongs to, read from its own geometry and

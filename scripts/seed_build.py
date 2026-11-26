@@ -172,6 +172,25 @@ def measure_sky_anchor(bundle: Path, scene: dict, evidence: dict, frames: Path,
     return float(np.median(ratios))
 
 
+def apply_body_reflectance(scene: dict) -> None:
+    """A body's reflectance is not observed; it takes the space's own.
+
+    The same law `theme fit` applies before exposure: the per-channel median
+    panel albedo, so an invented body is a surface of the room rather than a
+    separate beige material (which measured 14 MAE worse). Re-derived after the
+    exposure passes so the body follows the panels' final calibration.
+    """
+    albedos = [panel["albedo"] for panel in scene.get("panels", []) if panel.get("albedo")]
+    if not albedos:
+        return
+    color = [float(np.median([albedo[k] for albedo in albedos])) for k in range(3)]
+    for body in scene.get("capsules", []):
+        if body.get("appearance_provenance") == "observed":
+            continue
+        body["color"] = color
+        body["appearance_provenance"] = "inferred-space-reflectance"
+
+
 def apply_exposure(scene: dict, ratios: dict[int, float]) -> None:
     for key, ratio in ratios.items():
         panel = scene["panels"][int(key)]
@@ -293,6 +312,7 @@ def build(profile_path: Path, out: Path, skip_pages=False, skip_exposure=False) 
             scene = M.bundle_scene(current, unpacked)
             ratios = measure_exposure(current, scene, evidence, frames, unpacked)
             apply_exposure(scene, ratios)
+            apply_body_reflectance(scene)
             (unpacked / "sections/scene.bin").write_text(json.dumps(scene))
             rebuilt = work / "exposed.rheob"
             manifest = json.loads((unpacked / "manifest.json").read_text())
@@ -307,6 +327,7 @@ def build(profile_path: Path, out: Path, skip_pages=False, skip_exposure=False) 
     # Validate, then assert the seed's own fields and that pages are drawn.
     unpacked = work / "final"
     scene = M.bundle_scene(current, unpacked)
+    apply_body_reflectance(scene)
     scene["occupancy"] = build_occupancy(scene, evidence)
     (unpacked / "sections/scene.bin").write_text(json.dumps(scene))
     problems = validate(scene)

@@ -39,6 +39,10 @@ Q2 light colour        — generated sources were white; the footage's mid-luma 
                         is now measured (rheo_ingest::illuminant) and every source
                         carries it. Seed fit 48.15 -> 39.49 MAE, 0.303 -> 0.320
                         SSIM; holdout 69.65 -> 66.80. Whitepaper §6b.
+Q2 body reflectance    — fitted cylinders carried an invented beige 0.45; they now
+                        take the space's median fitted albedo, re-applied after
+                        exposure. 39.49 -> 35.03 MAE, 0.320 -> 0.340 SSIM; white
+                        control with 0.45 props 48.15. Whitepaper §6b.
 ```
 
 ---
