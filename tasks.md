@@ -94,6 +94,28 @@ unfaded sub-pixel octaves.
 | 3.1 | Fade each unfaded octave/line in `corrugated_surface` by `detail_fade(foot*rate)` | **DONE 2026-11-26: applied** (streak q·4, fine-rib q·4, grain q·13/31, seams 9-10 mm, bevel, scuff). Fixture parity **0 px** (no corrugated scene exercised yet, so a no-op now, correct for games that use it); OW walls still **1.0**; smoke prov 0 / thin-wall gates true / breakout p95 5.24 ms |
 | 3.2 | Sweep `tech_panel`, `stone_block`, plank (`kind 0`), board (`kind 8`) the same way | fixture 0 px; each pattern's seam ≤ 2 |
 
+## Task 4 — Panel lightmaps (baked light where the footage has it)
+
+**Measured limit (do not guess).** On the Q2 seed the same panel needs a
+different brightness at every pose: floor source/render ratio **0.46–2.15**,
+walls **0.62–1.75**, ceiling **0.46–1.80** over the 25 fit poses. One flat albedo
+per panel is one mean and cannot hold a baked gradient that changes with the
+view. Exposure, albedo scale, pages, light colour, body colour and light height
+are all measured; this is the remaining structural gap.
+
+| # | task | gate |
+|---|---|---|
+| 4.0 | **Cheap precursor, no shader:** split each panel into a coarse `n x n` reflectance field from the page projector (the pages already hold the footage's pixels at 512x306). The fit then holds a spatial gradient, not one mean | floor per-pose ratio spread max/min <= 2.0; no tile seams at a fixed pose |
+| 4.1 | Bake a per-panel **lightmap** from the fit frames (the page projector already has the pose and the panel mask); emit it as a lightmap section | floor per-pose ratio spread max/min <= 1.3 (from 4.7) |
+| 4.2 | Render `albedo x lightmap`, with the face marked observed-light so the sky is not added twice | fit MAE < 25; no per-pose sign flips |
+| 4.3 | Holdout with the same pages | holdout MAE improves; a shuffled control loses |
+
+The engine already carries the right law: `L_out = L_base + L_field_dynamic`
+(whitepaper §3.3). A page is the observed *radiance* (base), the dynamic field
+is the delta; the current seed has no lightmap page, so its base is a flat albedo
+that the direct lights must re-create. Do not revive the old "page x lightmap"
+composite — that double-counted the light (V1 lost 10 MAE).
+
 ## Working rules (short)
 
 - **Measure first, then edit.** One diagnostic render names the target; do not
