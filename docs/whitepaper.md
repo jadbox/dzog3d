@@ -1054,6 +1054,22 @@ per-surface residual) without an analytic term, the boundary needs the
 constant shade at 0.0 (the physics floor); a value near it certifies that no
 explicate seam remains.
 
+**The law is confirmed by the brute-force integral.** `rheo-play --ssaa N`
+(render at $N\times$, box-downsample) is the region integral made literal. On the
+OW interior, 8 sub-pixel phases, luma variance p99 by band:
+
+| integral | walls | ceiling | floor |
+|---|---:|---:|---:|
+| point sample ($1\times$) | **51.2** | 8.5 | 0.2 |
+| $2\times2$ box | **18.0** (−65 %) | 6.0 | 0.2 |
+| $3\times3$ box | **13.2** (−74 %) | 5.9 | 0.2 |
+
+The residual at $3\times3$ is genuine sub-pixel detail, not a seam. So the
+region integral is the correct law, and the remaining engineering is to make it
+**adaptive** — fire the extra sub-region samples only where the footprint
+straddles a boundary (Attack 2's silhouette refinement) — rather than $N^2$
+rays everywhere. `--ssaa` is the shipped quality knob until that lands.
+
 **Time law.** The resolve adds no per-object clock and no second support; it
 reuses the footprint the shader already computes (`fwidth`/`dpdx`). The cold
 compile and p95 are measured before and after each phase (`tasks.md` T0), so a

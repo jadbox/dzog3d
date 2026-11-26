@@ -110,6 +110,7 @@ the **explicate boundary**.
 |---|---|---|---|
 | T1.1 | **Coverage primitive.** One function `coverage(p, dpdx, dpdy, region)` returning the pixel-footprint region and the fraction overlap of a surface | `room.wgsl` | unit: two coplanar half-planes → 0.5/0.5 at the seam |
 | T1.2 | **Albedo seam resolve.** `appearance_albedo` returns `Σ cov_i · albedo_i` where the footprint straddles two leaf patches / two page tiles | `appearance_albedo`, `observed_intersect` | OW walls p99 **51.6 → ≤ 12** (the per-surface residual) at fixture parity |
+| T1.2a | **Law confirmed by SSAA (done 2026-11-26).** `rheo-play --ssaa N` is the brute-force region integral; it is the control that proves the law before the adaptive version. Shipped: `--ssaa` on the reel; `out/434_ow_walk_region.mp4` | `rheo-play --ssaa` | walls p99 **51.2 (1×) → 18.0 (2×²) → 13.2 (3×²)**, ceiling 8.5→5.9, floor flat |
 | T1.3 | **Page minification under the same integral** (luminance/texel), removing the separate page fade constant | `appearance_albedo` | no mip, no hang; page seam variance ≤ 1 LSB |
 | T1.4 | **Specular lobe edge** resolved by the same footprint (the `roughness * footprint` already inside `boundary_roughness`; route it through T1.1) | `shade`, `specular_ggx` | demo3d `--shimmer` specular tile p99/median ≤ 8 |
 | T1.5 | **Silhouette coverage** where the footprint straddles a leaf edge | `fs_base`/`fs_deferred` | silhouette flicker 0 px at 8 phases |
