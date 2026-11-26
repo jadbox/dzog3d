@@ -1955,6 +1955,21 @@ generator as a **probabilistic inverse projection**:
   the rendered pixels with an unlit control of exactly 0.00%; the film's bulbs
   are off in daylight and its strongest floor excess (contrast 3.6) is refused.
 
+- **A light has a colour, and the footage names it; the magnitude stays
+  unidentified.** A generated white source greys a warm capture: the same room,
+  geometry and albedo rendered under white lamps measured MAE 48.15 / SSIM
+  0.303, while the footage's own chroma measured 39.49 / 0.320 on the fit poses
+  and 66.80 / 0.309 on the holdout (white: 69.65 / 0.289). The estimate is one
+  ratio, `rheo_ingest::illuminant::chroma`: the mean RGB of the lit mid-luma band
+  (display-luma quantiles 0.20–0.90) over every readable fit frame, normalized so
+  the brightest channel is 1. The band is the substance of the choice: the whole
+  frame is pulled grey by sky, speculars and the HUD, and the brightest pixels
+  are those faces, not the light; the dark tail carries no colour. Only a ratio
+  is claimed — albedo and exposure are unidentifiable from an auto-exposed video
+  — so every generated source inherits the hue and none inherits a wattage. The
+  seed records `light_color` with provenance `observed-chroma`, or
+  `unmeasured-white` when no frame could be read.
+
 - **A pose is free space.** A fitted surface closer than the observer's body
   radius to a camera that observed a point cannot occlude that point: the pose
   stands in free space by construction, so a patch through it is a fit or

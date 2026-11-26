@@ -35,6 +35,10 @@ Instrument            — scripts/shimmer_phase.py; the --poses warmup settles o
 Startup attribution    — 3 min = cold compile after each shader edit; driver caches
                         across runs (warm 12.7 s). Big-shading pipelines `deferred`
                         and `deferred secondary` each compile the whole `shade`.
+Q2 light colour        — generated sources were white; the footage's mid-luma chroma
+                        is now measured (rheo_ingest::illuminant) and every source
+                        carries it. Seed fit 48.15 -> 39.49 MAE, 0.303 -> 0.320
+                        SSIM; holdout 69.65 -> 66.80. Whitepaper §6b.
 ```
 
 ---

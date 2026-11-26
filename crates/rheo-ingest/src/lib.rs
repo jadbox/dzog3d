@@ -7,6 +7,7 @@
 pub mod colmap;
 pub mod panel;
 pub mod dense;
+pub mod illuminant;
 pub mod lamp;
 pub mod sfm;
 pub mod stage;

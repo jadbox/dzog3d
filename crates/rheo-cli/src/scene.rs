@@ -70,6 +70,12 @@ pub struct ObservedScene {
     /// so the *illuminance* at the observed surface is the observation itself:
     /// illuminance is held, not the bulb.
     pub light_gain: f32,
+    /// Hue of the generated sources: the footage's own mid-luma chroma
+    /// (`rheo_ingest::illuminant`), normalized so the brightest channel is 1.
+    /// `None` when no frame could be read, and the sources stay white. The
+    /// magnitude never comes from an auto-exposed video, so only the ratio is
+    /// carried.
+    pub light_color: Option<[f32; 3]>,
     /// Bodies placed at their observed tracks. Each actor is the discovery's
     /// own record (`id`, `kind`, `motion_class`, the track, and the observed
     /// silhouette `mask`), not a re-derived body: the seed carries what the
@@ -583,6 +589,10 @@ pub fn build(
     // inventing a light. Direction is scale-free; the seed never claims an
     // absolute intensity from an auto-exposed video.
     let sun = frames.and_then(|dir| rheo_ingest::sun::infer(evidence, dir, gravity).ok());
+    // The footage's light has a colour; a generated white source would grey a
+    // warm capture. The hue is measured once over the fit frames; only the
+    // ratio is identified, so a failed read falls back to white.
+    let light_color = frames.and_then(|dir| rheo_ingest::illuminant::chroma(evidence, dir).ok());
     // A lamp's only face on a surface is its pool; the floor plane is known
     // after the support's own floor is measured (below).
     let mut lamp = None;
@@ -1050,6 +1060,7 @@ pub fn build(
         shell,
         observed_panels: Vec::new(),
         light_gain: 1.0,
+        light_color,
         actors: Vec::new(),
     })
 }
@@ -1186,7 +1197,7 @@ fn room_lights(scene: &ObservedScene) -> Vec<serde_json::Value> {
         .map(|(position, intensity, radius)| {
             serde_json::json!({
                 "position": position,
-                "color": [1.0, 1.0, 1.0],
+                "color": scene.light_color.unwrap_or([1.0, 1.0, 1.0]),
                 "intensity": intensity,
                 "radius": radius
             })
@@ -1408,7 +1419,7 @@ pub fn seed_sections(scene: &ObservedScene) -> Vec<(&'static str, Vec<u8>)> {
         let share = (lamp.amplitude / 255.0).clamp(0.0, 1.0);
         lights.push(serde_json::json!({
             "position": [world[0], mount, world[2]],
-            "color": [1.0, 0.92, 0.80],
+            "color": scene.light_color.unwrap_or([1.0, 1.0, 1.0]),
             "intensity": share * total,
             "radius": lamp.radius_m,
             "provenance": "inferred-pool",
@@ -1424,6 +1435,14 @@ pub fn seed_sections(scene: &ObservedScene) -> Vec<(&'static str, Vec<u8>)> {
             "fov_deg": scene.fov_deg
         },
         "lights": lights,
+        // The sources' hue is the footage's own mid-luma chroma; its magnitude
+        // is not identified, so the record names the ratio and nothing more.
+        "light_color": scene.light_color,
+        "light_color_provenance": if scene.light_color.is_some() {
+            "observed-chroma"
+        } else {
+            "unmeasured-white"
+        },
         // An open space is bounded by sky, not by a slab the evidence never
         // showed. The sun's direction is the sky's own directional mode when
         // the frames carry one; the mean gaze is only the fallback. Either way
@@ -1683,6 +1702,7 @@ mod tests {
             sun: None,
             lamp: None,
             light_gain: 1.0,
+            light_color: None,
             cameras: 10,
             actors: Vec::new(),
             shell: Vec::new(),
@@ -1857,6 +1877,14 @@ mod tests {
             lights.iter().any(|light| light["provenance"] == "inferred-pool"),
             "the seed carries the lamp it inferred: {lights:?}"
         );
+        // One light hue for the whole seed: the footage's measured chroma, not
+        // a white constant per source.
+        assert_eq!(json["light_color_provenance"], "observed-chroma", "{json}");
+        let hue = json["light_color"].clone();
+        assert!(hue.is_array(), "the measured chroma is recorded: {json}");
+        for light in lights {
+            assert_eq!(light["color"], hue, "every source carries the hue: {light}");
+        }
         let provenance = sections
             .iter()
             .find(|(name, _)| *name == "provenance")
@@ -1917,6 +1945,7 @@ pub fn from_panels(seed: &rheo_ingest::panel::PanelSeed) -> ObservedScene {
         sun: None,
         lamp: None,
         light_gain: 1.0,
+        light_color: None,
         actors: Vec::new(),
     };
     // Hold the illuminance, not the bulb: scale the generated sources so the
