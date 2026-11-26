@@ -154,7 +154,8 @@ OW (55.22 -> 78.14). The code was reverted; the measurements stand.
 |---|---|---|
 | 6.1 | **DONE.** Measure the vertical field and test the footage-chosen sign on Q2 and OW | the sign choice and its scores are recorded above |
 | 6.2 | **OPEN, blocked on the floor fit.** Measured three sign-independent gauges: support scale (Q2 1.91/46.7 % holdout, 3.92/27.1 %; gate 5 %), plane perpendicular distance (Q2 0.654; OW 0.17-4.49), per-camera plane height (Q2 0.486 -> 1.76 m room, implausible). The fitted Q2 floor plane is tilted (~30 deg: normal y 0.863), so "height above the floor" is ambiguous | a horizontal-constrained floor fit (normal = physical up) |
-| 6.2a | **NEW.** Fit the floor plane with its normal fixed to the physical up, and its offset from the support below the observers; then recompute the eye height and the scale | Q2 and OW scales stable within 2 % between the physical and flipped alignments |
+| 6.2a | **REFUSED 2026-11-26.** The constrained fit (normal = physical up) shows Q2's one fitted horizontal plane (support 1032) is **above** the observers — the ceiling. A support-density peak locks onto the walls (49 x 20 x 82 m room); the support-scale holdout is 27-47 %. Q2's floor is not observed; the scale is the 1.6 m prior on a sparse support (~30 %) | the 2 % stability gate fails for a data reason |
+| 6.2b | **NEW.** Estimate the floor photometrically: the footage's bright low field is the floor; intersect its horizon with the camera rays to place a horizontal floor at the observed height, then recompute the scale | Q2 scale agrees with the green baseline within 5 % and is invariant to the up sign |
 | 6.3 | **OPEN.** Re-run the strict/registered seeds under the decoupled gauge and pick the canonical | best fit and holdout both better than 34.23 / 61.10 |
 
 ## Task 4 — Panel lightmaps (baked light where the footage has it)

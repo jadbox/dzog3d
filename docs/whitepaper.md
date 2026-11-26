@@ -2083,10 +2083,18 @@ generator as a **probabilistic inverse projection**:
   (Q2 0.654; the OW planes span 0.17-4.49), and the per-camera plane height (Q2
   0.486 -> a 1.76 m room, implausible; OW 0.838). The confounder is the floor
   plane itself: the Q2 fit's normal is 0.863 in y, i.e. tilted ~30 degrees, so
-  "the height above the floor" depends on where it is measured. The sign and
-  scale are therefore blocked on a **horizontal-constrained floor fit** (the
-  plane normal fixed to the physical up), after which the eye height is
-  unambiguous and the flip re-testable. The current axis stands.
+  "the height above the floor" depends on where it is measured. A
+  normal-constrained fit was then run: the fitted plane's inliers (support 1032)
+  sit **above** the observers along the physical up (median up-coordinate 0.15
+  against the cameras' 0.075), so the one horizontal plane Q2 reconstructed is
+  the **ceiling**, not the floor. A support-density floor peak instead locks onto
+  the walls near the camera height (a 49 x 20 x 82 m room), and the support-scale
+  law's holdout error is 27-47 %. Q2's floor is **not observed**: the metric
+  scale is the 1.6 m prior applied to a sparse support, uncertain by ~30 %, and
+  the 2 % stability gate cannot be met. The physical up is confirmed (projection
+  and the ceiling's position); the baseline's y = 0 plane is the physical
+  ceiling. The current axis stands, and the sign/scale is blocked on a floor
+  observation — photometric (the footage's bright low field) or denser support.
 
 - **The light scale is the fitted panels' median — a room-centre variant was
   refused.** The style fit holds unit illuminance so a fitted albedo is a
