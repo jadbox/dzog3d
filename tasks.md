@@ -105,7 +105,7 @@ are all measured; this is the remaining structural gap.
 
 | # | task | gate |
 |---|---|---|
-| 4.0 | **Cheap precursor, no shader:** split each panel into a coarse `n x n` reflectance field from the page projector (the pages already hold the footage's pixels at 512x306). The fit then holds a spatial gradient, not one mean | floor per-pose ratio spread max/min <= 2.0; no tile seams at a fixed pose |
+| 4.0 | **REFUTED 2026-11-26.** Split each panel into a coarse `n x n` reflectance field and fit each cell. 3x3 measured **44.27 / 0.299** against 34.23 / 0.353; albedo saturates on over-corrected cells. The room-centre light scale tried to protect the grid is also refused (fit +0.6, holdout +3.2) | measured loser; a spatial albedo cannot carry a view-dependent light |
 | 4.1 | Bake a per-panel **lightmap** from the fit frames (the page projector already has the pose and the panel mask); emit it as a lightmap section | floor per-pose ratio spread max/min <= 1.3 (from 4.7) |
 | 4.2 | Render `albedo x lightmap`, with the face marked observed-light so the sky is not added twice | fit MAE < 25; no per-pose sign flips |
 | 4.3 | Holdout with the same pages | holdout MAE improves; a shuffled control loses |
@@ -115,6 +115,27 @@ The engine already carries the right law: `L_out = L_base + L_field_dynamic`
 is the delta; the current seed has no lightmap page, so its base is a flat albedo
 that the direct lights must re-create. Do not revive the old "page x lightmap"
 composite — that double-counted the light (V1 lost 10 MAE).
+
+## Task 5 — Register the footage's second half (the game objects)
+
+**Measured blocker.** Discovery over the 80 Q2 frames finds **6 creatures, 11
+projectiles, 0 items, HUD 0 %**; the crops show the six are texture/parallax
+fragments (grass, wall edges, a bright wedge), not clear enemies. Regardless,
+**5 of 6 live at frames 54–79**, outside the 50 registered cameras; only entity
+#4 (frames 8–13) lifts to a world body. `colmap image_registrator` finds **0
+correspondences**, and `sparse/0` analyses as **2 images / 35 points** while
+`evidence.json` carries 50 cameras / 3448 points: the model on disk is not the
+model the evidence came from.
+
+| # | task | gate |
+|---|---|---|
+| 5.1 | Write the evidence back to a COLMAP model (cameras, posed images, `points3D` with their tracks) | `model_analyzer` matches evidence: 50 images, 3448 points |
+| 5.2 | Match all 80 frames (sequential + loop) and register the remaining 30 into that model | registered = 80; holdout reprojection within the fit's measured error |
+| 5.3 | Re-run discovery on the registered clip and lift its objects | at least one game object becomes a world body; its screen track reprojects within 2 px |
+
+Schema lesson: the actor's `motion_class` was written as a serde enum (a map) and
+the player reads a string; the scene failed to parse only once actors existed.
+A shared section is a schema, not a Rust struct — labels are strings.
 
 ## Working rules (short)
 

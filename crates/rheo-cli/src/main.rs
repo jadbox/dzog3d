@@ -3681,18 +3681,22 @@ fn actors_from_report(path: &Path) -> Result<Vec<serde_json::Value>, String> {
         .and_then(|v| v.as_array())
         .cloned()
         .unwrap_or_default();
+    let width = report.get("width").and_then(|v| v.as_u64()).unwrap_or(320);
+    let height = report.get("height").and_then(|v| v.as_u64()).unwrap_or(180);
     let mut actors = Vec::new();
     for entity in entities {
+        let mut frames: Vec<u64> = Vec::new();
         let samples: Vec<rheo_motion::TrackSample> = entity
             .get("sample_observations")
             .and_then(|v| v.as_array())
             .into_iter()
             .flatten()
             .filter_map(|sample| {
-                let frame = sample.get("frame").and_then(|v| v.as_u64())? as f32;
+                let frame = sample.get("frame").and_then(|v| v.as_u64())?;
                 let centre = sample.get("centre")?.as_array()?;
+                frames.push(frame);
                 Some(rheo_motion::TrackSample {
-                    t: frame / fps,
+                    t: frame as f32 / fps,
                     xyz: [
                         centre.first()?.as_f64()? as f32,
                         centre.get(1)?.as_f64()? as f32,
@@ -3709,11 +3713,13 @@ fn actors_from_report(path: &Path) -> Result<Vec<serde_json::Value>, String> {
             .unwrap_or_else(|| rheo_motion::classify(&samples).class);
         let track: Vec<serde_json::Value> = samples
             .iter()
-            .map(|sample| {
+            .zip(&frames)
+            .map(|(sample, frame)| {
                 serde_json::json!({
                     "t": sample.t,
                     "x": sample.xyz[0],
-                    "y": sample.xyz[1]
+                    "y": sample.xyz[1],
+                    "frame": frame
                 })
             })
             .collect();
@@ -3722,16 +3728,195 @@ fn actors_from_report(path: &Path) -> Result<Vec<serde_json::Value>, String> {
             .and_then(|v| v.as_array())
             .and_then(|list| list.iter().find(|s| s.get("mask").is_some()))
             .and_then(|s| s.get("mask").cloned());
+        // The discovery's own provenance travels with the entity. A creature or
+        // item label is an inference from a silhouette, not a measurement of the
+        // body; upgrading it here would be the one thing the mission forbids.
+        let provenance = entity
+            .get("provenance")
+            .and_then(|v| v.as_str())
+            .unwrap_or("inferred");
+        // The actor schema's motion class is a label, not a tagged enum: the
+        // player reads it as a string. The parameter (a period) travels beside
+        // it, so nothing is lost and no consumer has to know a serde shape.
+        let motion_label = match motion_class {
+            rheo_motion::MotionClass::Static => "static",
+            rheo_motion::MotionClass::Translation => "translation",
+            rheo_motion::MotionClass::Periodic { .. } => "periodic",
+            rheo_motion::MotionClass::Unknown => "unknown",
+        };
+        let motion_period = match motion_class {
+            rheo_motion::MotionClass::Periodic { period_s } => serde_json::json!(period_s),
+            _ => serde_json::Value::Null,
+        };
         actors.push(serde_json::json!({
             "id": entity.get("id").and_then(|v| v.as_u64()).unwrap_or(0),
             "kind": entity.get("kind").cloned().unwrap_or(serde_json::Value::Null),
-            "motion_class": motion_class,
-            "provenance": "observed",
+            "motion_class": motion_label,
+            "motion_period_s": motion_period,
+            "provenance": provenance,
             "track": track,
-            "mask": mask
+            "mask": mask,
+            "frame_size": [width, height],
+            "report_fps": fps,
+            "bbox_norm": entity.get("best_bbox_norm").cloned().unwrap_or(serde_json::Value::Null),
+            "mean_luma": entity.get("mean_luma").cloned().unwrap_or(serde_json::Value::Null)
         }));
     }
     Ok(actors)
+}
+
+/// A screen track is a ray; the seed knows the camera and the floor.
+///
+/// The footage gives a body's screen centre and silhouette, never its depth.
+/// The reconstruction's pose turns that centre into a world ray, and the gauge
+/// floor (`y = 0`, the plane the cameras stand on) fixes the distance. The lift
+/// is `inferred-floor` and labelled per actor; the body, its track and its kind
+/// stay the discovery's `observed` claim. An entity whose frames carry no
+/// registered camera is left unlifted rather than guessed.
+fn lift_actors(
+    actors: &mut [serde_json::Value],
+    evidence: &rheo_evidence::Evidence,
+    frames: &Path,
+    frame_rotation: [[f32; 3]; 3],
+    frame_scale: f32,
+    frame_origin: [f32; 3],
+    room_min: [f32; 3],
+    room_max: [f32; 3],
+) -> usize {
+    let Some(intrinsics) = evidence.intrinsics else {
+        return 0;
+    };
+    let mut names: Vec<String> = std::fs::read_dir(frames)
+        .map(|entries| {
+            entries
+                .filter_map(|entry| entry.ok())
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    let cameras: std::collections::HashMap<&str, &rheo_evidence::CameraPose> = evidence
+        .cameras
+        .iter()
+        .map(|camera| (camera.name.as_str(), camera))
+        .collect();
+    let apply = |a: &[[f32; 3]; 3], p: [f32; 3]| -> [f32; 3] {
+        [
+            a[0][0] * p[0] + a[0][1] * p[1] + a[0][2] * p[2],
+            a[1][0] * p[0] + a[1][1] * p[1] + a[1][2] * p[2],
+            a[2][0] * p[0] + a[2][1] * p[1] + a[2][2] * p[2],
+        ]
+    };
+    // tan(half-fov) is the sensor half-extent over the focal length: no angle
+    // is needed anywhere in the lift.
+    let tan_v = intrinsics.height as f32 / (2.0 * intrinsics.fy.max(1.0));
+    let tan_h = intrinsics.width as f32 / (2.0 * intrinsics.fx.max(1.0));
+    let mut lifted = 0;
+    for actor in actors.iter_mut() {
+        let frame_size = actor
+            .get("frame_size")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+        let aw = frame_size.first().and_then(|v| v.as_f64()).unwrap_or(320.0) as f32;
+        let ah = frame_size.get(1).and_then(|v| v.as_f64()).unwrap_or(180.0) as f32;
+        let Some(track) = actor.get("track").and_then(|v| v.as_array()).cloned() else {
+            continue;
+        };
+        let mut hits: Vec<[f32; 3]> = Vec::new();
+        let mut distance = 0.0f32;
+        for sample in &track {
+            let index = sample.get("frame").and_then(|v| v.as_u64()).unwrap_or(u64::MAX) as usize;
+            let Some(name) = names.get(index) else {
+                continue;
+            };
+            let Some(camera) = cameras.get(name.as_str()) else {
+                continue;
+            };
+            let x = sample.get("x").and_then(|v| v.as_f64()).unwrap_or(-1.0) as f32;
+            let y = sample.get("y").and_then(|v| v.as_f64()).unwrap_or(-1.0) as f32;
+            if x < 0.0 || y < 0.0 {
+                continue;
+            }
+            // Analysis pixels -> the evidence image's pixels.
+            let u = x * intrinsics.width as f32 / aw.max(1.0);
+            let v = y * intrinsics.height as f32 / ah.max(1.0);
+            let d_cam = [
+                (u - intrinsics.cx) / intrinsics.fx.max(1.0),
+                (v - intrinsics.cy) / intrinsics.fy.max(1.0),
+                1.0,
+            ];
+            let q = camera.quaternion;
+            let rotation = rheo_ingest::colmap::quaternion_rotation([
+                q[0] as f64, q[1] as f64, q[2] as f64, q[3] as f64,
+            ])
+            .map(|row| row.map(|value| value as f32));
+            // COLMAP projects `x_cam = R (X - C)`, so the pixel ray is R^T d.
+            let d_evidence = [
+                rotation[0][0] * d_cam[0] + rotation[1][0] * d_cam[1] + rotation[2][0] * d_cam[2],
+                rotation[0][1] * d_cam[0] + rotation[1][1] * d_cam[1] + rotation[2][1] * d_cam[2],
+                rotation[0][2] * d_cam[0] + rotation[1][2] * d_cam[1] + rotation[2][2] * d_cam[2],
+            ];
+            let d = apply(&frame_rotation, d_evidence);
+            let length = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+            if length < 1.0e-6 || d[1] > -1.0e-3 {
+                continue;
+            }
+            let center = apply(&frame_rotation, camera.center);
+            let p = [
+                (center[0] - frame_origin[0]) * frame_scale,
+                (center[1] - frame_origin[1]) * frame_scale,
+                (center[2] - frame_origin[2]) * frame_scale,
+            ];
+            let t = -p[1] * length / d[1];
+            let ray = [d[0] / length, d[1] / length, d[2] / length];
+            let hit = [p[0] + ray[0] * t, 0.0, p[2] + ray[2] * t];
+            if !(0.2..=80.0).contains(&t)
+                || hit[0] < room_min[0]
+                || hit[0] > room_max[0]
+                || hit[2] < room_min[2]
+                || hit[2] > room_max[2]
+            {
+                continue;
+            }
+            hits.push(hit);
+            distance = t;
+        }
+        let Some(position) = hits.last().copied() else {
+            continue;
+        };
+        // The silhouette's angular size at the lifted distance is its world
+        // size: the footage measured the body, the pose measures the range.
+        let bbox = actor.get("bbox_norm").and_then(|v| v.as_array());
+        let (width_frac, height_frac) = bbox
+            .and_then(|b| {
+                Some((
+                    b.get(2)?.as_f64()? - b.get(0)?.as_f64()?,
+                    b.get(3)?.as_f64()? - b.get(1)?.as_f64()?,
+                ))
+            })
+            .unwrap_or((0.08, 0.16));
+        let world_width = 2.0 * distance * tan_h * width_frac as f32;
+        let world_height = 2.0 * distance * tan_v * height_frac as f32;
+        let radius = (0.5 * world_width.min(world_height)).clamp(0.04, 1.5);
+        let height = world_height.clamp(0.2, room_max[1] - room_min[1]);
+        let luma = actor
+            .get("mean_luma")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.4) as f32;
+        let albedo = luma.clamp(0.03, 1.0);
+        actor["world"] = serde_json::json!({
+            "position": position,
+            "radius": radius,
+            "height": height,
+            "color": [albedo, albedo, albedo],
+            "distance_m": distance,
+            "samples": hits.len(),
+            "provenance": "inferred-floor"
+        });
+        lifted += 1;
+    }
+    lifted
 }
 
 fn scene_from_evidence(args: &[String]) -> Result<(), String> {
@@ -3857,7 +4042,22 @@ fn scene_from_evidence(args: &[String]) -> Result<(), String> {
     }
     if let Some(report_path) = actors_path {
         scene.actors = actors_from_report(&report_path)?;
-        eprintln!("scene: {} observed bodies placed at their tracks", scene.actors.len());
+        if let Some(dir) = frames_path.as_deref() {
+            let lifted = lift_actors(
+                &mut scene.actors,
+                &evidence,
+                dir,
+                scene.frame_rotation,
+                scene.frame_scale,
+                scene.frame_origin,
+                scene.room_min,
+                scene.room_max,
+            );
+            eprintln!(
+                "scene: {} discovered bodies carried, {lifted} lifted to the floor by their registered poses",
+                scene.actors.len()
+            );
+        }
     }
     let sections = scene::seed_sections(&scene);
     let manifest = serde_json::json!({
@@ -4654,4 +4854,112 @@ fn evaluate_surface_material(args: &[String]) -> Result<(), String> {
         fit.accent[2],
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod lift_tests {
+    use super::*;
+    use rheo_evidence::{CameraIntrinsics, CameraPose, Evidence, Gauge, Provenance, Split};
+
+    /// One observer at (0, 1.6, 5) looking along +z, camera +y pointing down
+    /// (COLMAP's image convention: `q = [0, 0, 0, 1]` is a 180 deg roll from the
+    /// identity, so image-down is world-down). An entity below the principal
+    /// point must land on the floor where its ray meets `y = 0`: the pose is
+    /// the depth the footage never gave.
+    #[test]
+    fn a_centre_pixel_lifts_to_the_floor_along_the_camera_axis() {
+        let dir = std::env::temp_dir().join(format!("rheo_lift_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        image::RgbImage::from_fn(4, 4, |_, _| image::Rgb([40, 40, 40]))
+            .save(dir.join("00000.png"))
+            .unwrap();
+        let mut evidence = Evidence::new(
+            "synthetic lift",
+            "analytic",
+            Gauge {
+                scale_m_per_unit: 1.0,
+                camera_height_m: 1.6,
+            },
+        );
+        evidence.intrinsics = Some(CameraIntrinsics {
+            width: 320,
+            height: 180,
+            fx: 160.0,
+            fy: 160.0,
+            cx: 160.0,
+            cy: 90.0,
+        });
+        evidence.cameras.push(CameraPose {
+            name: "00000.png".into(),
+            split: Split::Fit,
+            center: [0.0, 1.6, 5.0],
+            quaternion: [0.0, 0.0, 0.0, 1.0],
+            covariance: None,
+            provenance: Provenance::Observed,
+        });
+        let mut actors = vec![serde_json::json!({
+            "id": 0,
+            "track": [{"frame": 0, "x": 160.0, "y": 170.0}],
+            "frame_size": [320, 180],
+            "bbox_norm": [0.45, 0.4, 0.55, 0.6],
+            "mean_luma": 0.5
+        })];
+        let lifted = lift_actors(
+            &mut actors,
+            &evidence,
+            &dir,
+            [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            1.0,
+            [0.0, 0.0, 0.0],
+            [-10.0, 0.0, -10.0],
+            [10.0, 3.0, 10.0],
+        );
+        assert_eq!(lifted, 1, "the registered pose lifts the body");
+        let world = &actors[0]["world"];
+        let position = world["position"].as_array().unwrap();
+        assert!((position[0].as_f64().unwrap()).abs() < 1.0e-4, "{world}");
+        // dv = (170 - 90) / 160 = 0.5; the unit ray meets y = 0 after 3.578 m
+        // and 3.2 m of forward travel: z = 5 + 3.2.
+        assert!((position[2].as_f64().unwrap() - 8.2).abs() < 1.0e-3, "{world}");
+        assert!((world["distance_m"].as_f64().unwrap() - 3.5777).abs() < 1.0e-3, "{world}");
+        assert!(world["radius"].as_f64().unwrap() > 0.0);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A track with no registered camera is refused, not guessed.
+    #[test]
+    fn an_unregistered_frame_is_not_lifted() {
+        let dir = std::env::temp_dir().join(format!("rheo_lift_none_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        image::RgbImage::from_fn(4, 4, |_, _| image::Rgb([40, 40, 40]))
+            .save(dir.join("00000.png"))
+            .unwrap();
+        let evidence = Evidence::new(
+            "no cameras",
+            "analytic",
+            Gauge {
+                scale_m_per_unit: 1.0,
+                camera_height_m: 1.6,
+            },
+        );
+        let mut actors = vec![serde_json::json!({
+            "id": 0,
+            "track": [{"frame": 0, "x": 160.0, "y": 90.0}],
+            "frame_size": [320, 180],
+            "mean_luma": 0.5
+        })];
+        let lifted = lift_actors(
+            &mut actors,
+            &evidence,
+            &dir,
+            [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            1.0,
+            [0.0, 0.0, 0.0],
+            [-10.0, 0.0, -10.0],
+            [10.0, 3.0, 10.0],
+        );
+        assert_eq!(lifted, 0);
+        assert!(actors[0].get("world").is_none());
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

@@ -11,6 +11,6 @@
     "high_pass_radius": 3.0
   },
   "exposure_passes": 2,
-  "notes": "Quake 2 RTX loop capture, localized. Floor page only: paging the four walls measured 48.09 against 47.05, because the pages are observed radiance under a weak inferred sun and the calibrated exposure darkens them.",
+  "notes": "Quake 2 RTX loop capture. Floor page only: paging the four walls measured 48.09 against 47.05. Tiling the panels (3x3) measured 44.27, refused. The footage's own entities are carried only when a profile sets `discovery`; on Q2 the carry measured fit SSIM -0.02 / holdout MAE +3.2 (the six finds are parallax texture patches, not clear game objects).",
   "sky_anchor": true
 }

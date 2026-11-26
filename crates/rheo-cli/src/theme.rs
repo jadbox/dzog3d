@@ -252,6 +252,11 @@ pub fn fit_scene_style(
     // observed panel class receives unit irradiance. The fit then writes a
     // reflectance near the observed radiance, and re-lighting reproduces the
     // observation instead of adding a second exposure.
+    //
+    // The measure is the median over the fitted panels. A room-centre variant
+    // was tried to make the scale invariant to a panel grid; it measured fit
+    // 34.23 -> 34.81 and holdout 61.10 -> 64.32, so the panel median is the
+    // measured law and the tile grid it would have protected is refuted.
     if !lights.is_empty() && !panels.is_empty() {
         let mut values: Vec<f32> = panels
             .iter()
@@ -553,8 +558,12 @@ fn fit_body_colors(scene: &mut Value) {
         return;
     };
     for body in bodies {
-        if body.get("appearance_provenance").and_then(Value::as_str) == Some("observed") {
-            continue;
+        // A body that states its own appearance (an observed crop) is never
+        // overwritten by the room's fallback. The fallback itself is re-derived
+        // on every pass, so a body follows the panels' final calibration.
+        match body.get("appearance_provenance").and_then(Value::as_str) {
+            None | Some("inferred-space-reflectance") => {}
+            Some(_) => continue,
         }
         body["color"] = Value::Array(vec![
             Value::from(round3(color[0])),

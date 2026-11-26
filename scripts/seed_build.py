@@ -185,7 +185,7 @@ def apply_body_reflectance(scene: dict) -> None:
         return
     color = [float(np.median([albedo[k] for albedo in albedos])) for k in range(3)]
     for body in scene.get("capsules", []):
-        if body.get("appearance_provenance") == "observed":
+        if body.get("appearance_provenance") not in (None, "inferred-space-reflectance"):
             continue
         body["color"] = color
         body["appearance_provenance"] = "inferred-space-reflectance"
@@ -258,10 +258,25 @@ def build(profile_path: Path, out: Path, skip_pages=False, skip_exposure=False) 
     evidence = json.loads(evidence_path.read_text())
     work = Path(tempfile.mkdtemp(prefix=f"seed_build_{profile['name']}_", dir="/tmp/opencode"))
 
+    # The footage's own bodies: discovery finds the moving entities, and the
+    # seed carries each one's observed track, kind and provenance. The screen
+    # track is the claim; the world lift is a separate, labelled inference.
+    actor_args: list[str] = []
+    if profile.get("discovery"):
+        find = profile["discovery"]
+        report = work / "entities.json"
+        run([str(PROJECT / M.RHEO), "evaluate", "entities",
+             "--frames", str(frames), "--out", str(report),
+             "--crops", str(work / "crops"),
+             "--fps", str(find.get("fps", 4.0)),
+             "--width", str(find.get("width", 320)),
+             "--height", str(find.get("height", 180))])
+        actor_args = ["--actors", str(report)]
+
     raw = work / "raw.rheob"
     run([str(PROJECT / M.RHEO), "scene", "from-evidence",
          "--evidence", str(evidence_path), "--primitives", str(primitives),
-         "--frames", str(frames), "--out", str(raw)])
+         "--frames", str(frames), *actor_args, "--out", str(raw)])
 
     styled = work / "styled.rheob"
     views: list[str] = []
@@ -348,6 +363,8 @@ def build(profile_path: Path, out: Path, skip_pages=False, skip_exposure=False) 
             "frames": {"path": str(frames), "sha256": tree_digest(frames)},
         },
         "decisions": {
+            "actors": len(scene.get("actors", [])),
+            "discovery": bool(profile.get("discovery")),
             "pages": [p.get("index") for p in scene["panels"] if p.get("sample")]
             and [i for i, p in enumerate(scene["panels"]) if p.get("sample")],
             "exposure_passes": profile.get("exposure_passes", 0),

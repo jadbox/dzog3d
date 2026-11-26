@@ -1998,6 +1998,41 @@ generator as a **probabilistic inverse projection**:
   footage shows. The completion runs after the fitted-wall fallback, so adding a
   cover can never drop the walls the fit did produce.
 
+- **An observed body is lifted by its pose, not invented in 3D.** The footage
+  gives a body's screen centre and silhouette, never its depth. Discovery folds
+  each entity's track, kind, mask and **its own provenance** into the seed (a
+  silhouette-classified creature is `inferred`, not upgraded to `observed`); a
+  registered pose turns a track sample into a world ray, and the gauge floor
+  (`y = 0`, the plane the cameras stand on) fixes the distance, so the body
+  stands where the footage showed it. The lift is `inferred-floor`, the body and
+  its appearance stay the discovery's claim, and a track whose frames carry no
+  registered camera is left unlifted rather than guessed. The body becomes the same capsule primitive a
+  prop uses, with its observed height and mean-luma reflectance, so the renderer
+  has one body path. Measured on Q2: discovery found 6 creatures and 11
+  projectiles over 80 frames (HUD 0 %, items 0); 1 of the 6 has registered
+  frames (the fit split), and that one lifts to the floor at 5.93 m with a 0.10 m
+  radius — the other five live in frames 50–79, which the reconstruction never
+  registered. The lift is unit-tested on a synthetic pose: a below-centre pixel
+  lands at `z = 8.2` from a camera at `(0, 1.6, 5)`, and a frame with no
+  registered camera is refused. The crops are the check on the discovery's own
+  claim: Q2's six "creatures" crop to texture patches (grass, a wall edge, a
+  bright wedge), i.e. parallax fragments, not a clear enemy or item. The seed
+  carries them labelled `inferred`; a montage's motion is not an actor, and the
+  engine must not invent one. The carry is profile-gated, and on Q2 it is left
+  off: enabling it measured fit 34.23 / 0.353 → 34.29 / 0.330 and holdout
+  61.10 → 62.55, a cost with no body worth showing.
+
+- **The light scale is the fitted panels' median — a room-centre variant was
+  refused.** The style fit holds unit illuminance so a fitted albedo is a
+  reflectance. A panel grid makes the panel-population median move (3x3 tiles
+  shifted the lights 16.0 → 19.3), which suggested normalising on the room's
+  centre instead. Measured: fit 34.23 → 34.81 and holdout 61.10 → 64.32, so the
+  invariance is not worth the photometric cost and the panel median stays the
+  measured law. The tile grid is refuted independently: with either scale, 3x3
+  tiles measured 44.27 / 0.299, so a per-tile reflectance is the wrong
+  separation — a wall's baked light changes with the view, and only a lightmap
+  (Task 4.1) can carry that.
+
 - **A pose is free space.** A fitted surface closer than the observer's body
   radius to a camera that observed a point cannot occlude that point: the pose
   stands in free space by construction, so a patch through it is a fit or

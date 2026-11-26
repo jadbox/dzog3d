@@ -1504,6 +1504,30 @@ pub fn seed_sections(scene: &ObservedScene) -> Vec<(&'static str, Vec<u8>)> {
                     "color": [0.45, 0.42, 0.38]
                 })
             })
+            // Observed bodies whose screen track the poses lifted to the floor.
+            // The body is the discovery's; only the placement is inferred.
+            .chain(scene.actors.iter().filter_map(|actor| {
+                let world = actor.get("world")?;
+                let position = world.get("position")?.as_array()?;
+                let color = world.get("color")?.as_array()?;
+                let radius = world.get("radius")?.as_f64()? as f32;
+                let height = world.get("height")?.as_f64()? as f32;
+                let x = position.first()?.as_f64()? as f32;
+                let z = position.get(2)?.as_f64()? as f32;
+                let c = [
+                    color.first()?.as_f64()? as f32,
+                    color.get(1)?.as_f64()? as f32,
+                    color.get(2)?.as_f64()? as f32,
+                ];
+                Some(serde_json::json!({
+                    "a": [x, 0.0, z],
+                    "b": [x, height, z],
+                    "radius": radius,
+                    "color": c,
+                    "provenance": "inferred-track",
+                    "appearance_provenance": "inferred-crop"
+                }))
+            }))
             .collect::<Vec<_>>(),
         "panels": room_panels(scene),
         // The box's unsupported faces are openings, not invented walls.
