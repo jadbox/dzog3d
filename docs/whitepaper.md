@@ -2060,16 +2060,21 @@ generator as a **probabilistic inverse projection**:
   claim, and the 72-frame seed built on the loose points inflated the room to
   218 x 122 x 224 m.
 
-- **The camera-up sign is an open question, and it is measurable.** COLMAP's
-  camera frame is y-down: projecting the evidence points through the written
-  model reproduces their stored pixels at **0.29 px** with y-down and 182 px with
-  y-up, so the physical up is `R^T(0,-1,0)`. `observer_gravity` uses the opposite
-  sign. Flipping it improved Q2's fit (34.23 / 0.353 -> 33.47 / 0.365) and
-  reduced its vertical band error, but broke the OW seed (55.22 -> 78.14 MAE),
-  so the sign is not the whole story: the scene's vertical convention must be
-  inferred from the footage (the floor is the bright low field, the ceiling the
-  dark high field), not assumed from a camera axis. Until then the current sign
-  stands and the question is recorded.
+- **The world's up is measurable, and the footage-based choice is not yet a
+  win.** COLMAP's camera frame is y-down: projecting the evidence points through
+  the written model reproduces their pixels at **0.29 px** with y-down and 182 px
+  with y-up, so the camera's physical up is `R^T(0,-1,0)`. The seed's
+  `observer_gravity` uses the opposite axis. A footage rule was implemented and
+  measured: take the world up opposite the image-down when the frame's low-high
+  luma contrast exceeds 0.10 (the floor is the bright low field, the ceiling the
+  dark high field), else keep the camera axis. Q2 is decisive (43.0 upper /
+  59.4 lower, contrast 0.28) and flipped: fit **34.23 / 0.353 -> 33.47 / 0.365**,
+  vertical band error reduced, but canonical holdout **61.10 -> 63.84** and the
+  strict seed's holdout **53.59 -> 59.16**. OW is ambiguous (88.5 / 90.3, 0.02)
+  and keeps its axis, avoiding the forced flip's collapse (55.22 -> 78.14). The
+  flip moves the gauge (Q2 scale 1.058 -> 0.866), so the sign is not separable
+  from the scale; the current axis stands and the question is Task 6 (separate
+  the gauge from the orientation, then re-test both seeds).
 
 - **The light scale is the fitted panels' median — a room-centre variant was
   refused.** The style fit holds unit illuminance so a fitted albedo is a

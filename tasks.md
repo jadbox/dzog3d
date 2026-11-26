@@ -142,6 +142,68 @@ floor hits).
 
 ## Task 6 — Infer the vertical convention from the footage
 
+**Measured 2026-11-26.** Projection proves COLMAP y-down (0.29 px vs 182 px).
+The footage rule (dark-high field = world up when the low-high contrast > 0.10)
+was implemented and tested: Q2 0.28 decisive -> flip; OW 0.02 ambiguous -> keep.
+The flip improved Q2's fit (34.23/0.353 -> 33.47/0.365) and its band error, but
+worsened the canonical holdout (61.10 -> 63.84) and the strict seed's holdout
+(53.59 -> 59.16), and moved the gauge (1.058 -> 0.866). A forced flip collapsed
+OW (55.22 -> 78.14). The code was reverted; the measurements stand.
+
+| # | task | gate |
+|---|---|---|
+| 6.1 | **DONE.** Measure the vertical field and test the footage-chosen sign on Q2 and OW | the sign choice and its scores are recorded above |
+| 6.2 | **OPEN.** Decouple the gauge from the orientation: derive the metric scale from the *observed floor plane height under the physical up*, independent of the floor/ceiling assignment; then re-test the flip | the flip changes orientation only (scale within 2 %); Q2 and OW holdout both improve |
+| 6.3 | **OPEN.** Re-run the strict/registered seeds under the decoupled gauge and pick the canonical | best fit and holdout both better than 34.23 / 61.10 |
+
+## Task 4 — Panel lightmaps (baked light where the footage has it)
+
+**Measured limit (do not guess).** On the Q2 seed the same panel needs a
+different brightness at every pose: floor source/render ratio **0.46–2.15**,
+walls **0.62–1.75**, ceiling **0.46–1.80** over the 25 fit poses. One flat albedo
+per panel is one mean and cannot hold a baked gradient that changes with the
+view. Exposure, albedo scale, pages, light colour, body colour and light height
+are all measured; this is the remaining structural gap.
+
+| # | task | gate |
+|---|---|---|
+| 4.0 | **REFUTED 2026-11-26.** Split each panel into a coarse `n x n` reflectance field and fit each cell. 3x3 measured **44.27 / 0.299** against 34.23 / 0.353; albedo saturates on over-corrected cells. The room-centre light scale tried to protect the grid is also refused (fit +0.6, holdout +3.2) | measured loser; a spatial albedo cannot carry a view-dependent light |
+| 4.1 | Bake a per-panel **lightmap** from the fit frames (the page projector already has the pose and the panel mask); emit it as a lightmap section | floor per-pose ratio spread max/min <= 1.3 (from 4.7) |
+| 4.2 | Render `albedo x lightmap`, with the face marked observed-light so the sky is not added twice | fit MAE < 25; no per-pose sign flips |
+| 4.3 | Holdout with the same pages | holdout MAE improves; a shuffled control loses |
+
+The engine already carries the right law: `L_out = L_base + L_field_dynamic`
+(whitepaper §3.3). A page is the observed *radiance* (base), the dynamic field
+is the delta; the current seed has no lightmap page, so its base is a flat albedo
+that the direct lights must re-create. Do not revive the old "page x lightmap"
+composite — that double-counted the light (V1 lost 10 MAE).
+
+## Task 5 — Register the footage's second half (the game objects)
+
+**Status 2026-11-26.** The model on disk was a 2-image/35-point stub; the
+evidence (50 cameras, 3448 points) was written back as a valid COLMAP model
+(`scripts/evidence_colmap.py`): `model_analyzer` reports **50 images / 3448
+points / mean reproj 0.487 px**, and a round trip recovers the cameras exactly.
+Exhaustive matching (3160 pairs) and three register/triangulate passes recovered
+**72 of 80** poses (only frames 50–57 missing). The 72-frame *seed* is rejected:
+its triangulated far points inflated the room to 218 x 122 x 224 m even after a
+4-diagonal support bound (then 24 x 42 x 11.5 m). The **60-frame** model (the
+original 3448 points) is the usable one: old-pose gate **33.73 / 0.324 fit,
+58.26 / 0.327 holdout** (canonical 34.23 / 0.353, 61.10 / 0.357), with one
+observed body lifted (entity #4, 4 samples; a body now needs >=2 registered
+floor hits).
+
+| # | task | gate |
+|---|---|---|
+| 5.1 | **DONE.** Write the evidence back to a COLMAP model (every keypoint, tracks, duplicate claims resolved) | `model_analyzer`: 50 images / 3448 points; round-trip cameras identical |
+| 5.2 | **PARTIAL.** Match all 80, register + triangulate. 72/80 registered; 8 frames (50-57) have 0-2 2D-3D matches | registered = 80; the seed's room stays plausible |
+| 5.3 | **PARTIAL.** Re-run discovery and lift. 1 body lifts (>=2 samples); the other five have <2 floor hits or a refused ray | >=1 body rendered from its observed track; its mask overlaps the discovery silhouette |
+| 5.4 | **DONE (refuted as stated).** A post-hoc <1 degree parallax filter removes **0 of 5628** points (p1 1.70 deg; far points 2.8 deg median). Replaced by triangulation strictness: 1 px reprojection + 4 deg minimum angle -> 3444 points / 0.289 px; the loose 5261-point model and its 12 extra poses do not survive | strict model keeps the support; the 72-frame seed is refused |
+| 5.5 | **OPEN.** The registered scale shifts 1.06 -> 1.21 (60 frames) -> 0.866 or 0.499 under a flipped vertical sign. The observer-height gauge is doing its job, but the estimate is not stable across frame subsets | scale stable within 5 % under a frame subset; SSIM not worse than 0.353 |
+| 5.6 | **OPEN.** Frames 50-57: matches exist (169-689), but the 3D support does not; frame 52 has 0 matches (168 keypoints). Triangulate the 54-57<->59-61 overlap strictly, or build a second-half model and merge | frames 50-57 registered; holdout not worse |
+
+## Task 6 — Infer the vertical convention from the footage
+
 **Measured.** COLMAP's camera frame is y-down: projecting the evidence points
 through the written model matches at **0.29 px** with y-down, **182 px** with
 y-up. `observer_gravity` uses `R^T(0,+1,0)` (image-down) as up. Flipping the sign

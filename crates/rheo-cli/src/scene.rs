@@ -585,6 +585,13 @@ pub fn build(
     if evidence.cameras.is_empty() {
         return Err("observed scene needs at least one camera".into());
     }
+    // The camera frame is y-down, so `observer_gravity` is the image-down axis.
+    // A footage-driven sign (dark-high field -> physical up) was measured: it
+    // improved Q2's fit (34.23 -> 33.47) but worsened the canonical holdout
+    // (61.10 -> 63.84) and the strict seed's holdout (53.59 -> 59.16), while a
+    // forced flip broke OW (55.22 -> 78.14). The gauge/scale moves with the flip
+    // (1.058 -> 0.866), so the sign is not separable from the scale yet; the
+    // current axis stands and the experiment is recorded (tasks.md Task 6).
     let gravity = rheo_relations::observer_gravity(evidence);
     let frame_size = evidence
         .intrinsics
