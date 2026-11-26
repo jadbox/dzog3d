@@ -2101,8 +2101,17 @@ generator as a **probabilistic inverse projection**:
   **invariant to the up convention** (physical and flipped up both read scale
   0.640) but its score is multi-peaked (0.640 at y -2.47, 0.924 at y -1.70)
   against the baseline 1.058, so the wall-base step alone does not identify the
-  floor within the 5 % gate. The bright-floor mask's own boundary is the next
-  objective.
+  floor within the 5 % gate. The bright-floor mask's own upper boundary was then
+  scored (2-means bright split, the bottom-connected run, and the boundary rays
+  intersected with the candidate floor plane): the best is a floor 0.24 units
+  below the cameras, i.e. the mask's boundary is the **lit walls**, not the
+  floor base; the score falls monotonically toward the camera and has no floor
+  peak. Q2's floor is **not photometrically separable by luma** in this footage
+  (a bright floor, bright-lit walls, and a lit floor pool). The metric scale is
+  therefore the 1.6 m prior with a measured band: photometric candidates
+  0.64-0.92, baseline 1.058 — call it 0.6-1.1 m/unit. A 5 % decision is not
+  available from these cues; the relative per-panel calibration (the lightmap)
+  does not depend on the absolute scale and is the productive next step.
 
 - **The light scale is the fitted panels' median — a room-centre variant was
   refused.** The style fit holds unit illuminance so a fitted albedo is a
