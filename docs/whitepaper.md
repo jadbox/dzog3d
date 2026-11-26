@@ -988,6 +988,77 @@ Every consumer remains strictly **degree-0 in amplitude** (uniformly scaling rad
 - Refractive transport: curvature-derived inverse ray-bundle Jacobian $|\det D\Phi|^{-1}$, regularized by finite emitter solid angle and optical form $Q_{\text{opt}}$.
 - Radiance cascade: directional coherence $|\mathbf{J}| / L_0$ and relative spectral contraction $a_{\max}^n < \varepsilon_{\text{rel}}$.
 
+#### 3.3.2 The Region-Integral Resolve Law: the pixel is a p-set
+
+**The law.** The render's fundamental observable is not a point value; it is the
+**p-set** of Bohm–Hiley (§15.10, eqs. 15.21–15.25): the integral of the
+appearance field over an extended region, invariant under dual enfoldment of
+field and region. A camera is an idempotent $P$ ($P^2=P$); the pixel is a
+region $R$; its value is the Clifford trace
+
+$$L_{\text{pixel}} = \frac{1}{|R|}\int_{R}\phi_{\text{appearance}}
+   = \sum_i \text{cov}_i\,\phi_i, \qquad \text{cov}_i = \frac{|R \cap \text{surface}_i|}{|R|},$$
+
+where $\text{cov}_i$ is the **fraction of the pixel footprint covered by
+appearance $i$**. A boundary between two appearances is a **partition of
+unity** — a pixel straddling a seam renders $f\,\phi_A + (1-f)\,\phi_B$ — not
+a jump. The point sample is the degenerate limit $\text{cov}\in\{0,1\}$; the
+sub-pixel shimmer is the error of that degenerate approximation at
+discontinuities.
+
+**In the algebra.** $\text{cov}$ is the grade-0 contraction of the projected
+boundary wedge with the pixel cell — the projective *area* of the surface's
+footprint $\cap$ the pixel region. It is the same object the trace extracts
+(§2.3): grade 0 = fluence/coverage, grade 1 = flux/direction, grade 2 =
+concentration/orientation. Form, not magnitude: the coverage is scale-invariant
+exactly as $Q=-\nabla^2R/R$ is; and it is the **form term $Q_{\text{opt}}$ at
+the resolve stage** — a seam is a miniature caustic fold, regularized by
+coverage precisely as $Q_{\text{opt}}$ regularizes $1/J\to\infty$.
+
+**Why one law suffices.** The measured decomposition of the OW interior wall
+(sub-pixel phase variance, p99 over 8 phases) is:
+
+| render | walls p99 |
+|---|---:|
+| constant shade (no lighting) | **0.0** |
+| constant albedo 0.5 + lighting | 3.8 |
+| constant albedo 0.1 + lighting | 12.1 |
+| per-patch fitted albedo + lighting | **51.6** |
+
+The physics is clean; the **discontinuity of the explicate representation** is
+the artifact. The same law resolves every source at once, because they are one
+source — a point projection of a discontinuous explicate:
+
+| artifact | what it is | resolved by |
+|---|---|---|
+| page minification | sub-region texel detail | integral over $R$ |
+| procedural micro-form | sub-pixel form | integral over $R$ (`detail_fade` is its scalar case) |
+| patch-albedo seam | contact-matrix boundary jump | coverage blend over $R$ |
+| specular lobe edge | high-$Q$ caustic fold | integral over $R$ |
+| silhouette | geometric boundary | coverage over $R$ |
+
+**Generator and render are the one generative pair.** The reconstruction *fits*
+the field (implicate); the render *projects* it onto regions (explicate). The
+seam exists only because the generator emits a **per-triangle mean** (a
+piecewise-constant explicate) and the render **point-samples** it. The
+unification is not a patch to either side; it is both sides speaking the
+field–region duality: the generator emits a **continuous appearance field on the
+one support**, keeping the patch identity as **provenance** (a contact-matrix
+row, addressable for join/relight), never as a shading step; the render resolves
+it by the region integral. Identity is provenance, not type.
+
+**Falsifier.** If coverage-weighted resolve cannot reach walls p99 ≤ 12 (the
+per-surface residual) without an analytic term, the boundary needs the
+**projective area of the projected edge** — the full $C_{ij}$ contraction, not a
+2–4 tap bundle. Measuring which was required is the test. The control is
+constant shade at 0.0 (the physics floor); a value near it certifies that no
+explicate seam remains.
+
+**Time law.** The resolve adds no per-object clock and no second support; it
+reuses the footprint the shader already computes (`fwidth`/`dpdx`). The cold
+compile and p95 are measured before and after each phase (`tasks.md` T0), so a
+slow shader is caught at the change, not at the gate.
+
 ---
 
 ### 3.4 Modular Explication & Micro-Form (Solving CAD-Flatness & Shader Bloat)
