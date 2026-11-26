@@ -1,0 +1,21 @@
+{
+  "name": "q2_mapper",
+  "evidence": "/mnt/storage/opencode/q2_local/evidence_mapper.json",
+  "primitives": "/mnt/storage/opencode/q2_local/primitives.json",
+  "frames": "/mnt/storage/opencode/q2_loop_sfm/frames",
+  "pages": {
+    "panels": [
+      0
+    ],
+    "texels": 512,
+    "high_pass_radius": 3.0
+  },
+  "exposure_passes": 2,
+  "notes": "Q2 reconstructed by a fresh colmap mapper over all 80 frames: 79/80 registered (only frame 52, textureless, missing), 6196 points, 0.768 px. The seed scores 37.20 / 0.361 fit and 76.39 / 0.262 holdout on the original poses: full coverage is not a better replica for those poses. The lift still finds no grounded body beyond the wall-edge strip.",
+  "sky_anchor": true,
+  "discovery": {
+    "fps": 4.0,
+    "width": 320,
+    "height": 180
+  }
+}

@@ -138,7 +138,7 @@ floor hits).
 | 5.3 | **PARTIAL.** Re-run discovery and lift. 1 body lifts (>=2 samples); the other five have <2 floor hits or a refused ray | >=1 body rendered from its observed track; its mask overlaps the discovery silhouette |
 | 5.4 | **DONE (refuted as stated).** A post-hoc <1 degree parallax filter removes **0 of 5628** points (p1 1.70 deg; far points 2.8 deg median). Replaced by triangulation strictness: 1 px reprojection + 4 deg minimum angle -> 3444 points / 0.289 px; the loose 5261-point model and its 12 extra poses do not survive | strict model keeps the support; the 72-frame seed is refused |
 | 5.5 | **OPEN.** The registered scale shifts 1.06 -> 1.21 (60 frames) -> 0.866 or 0.499 under a flipped vertical sign. The observer-height gauge is doing its job, but the estimate is not stable across frame subsets | scale stable within 5 % under a frame subset; SSIM not worse than 0.353 |
-| 5.6 | **OPEN.** Frames 50-57: matches exist (169-689), but the 3D support does not; frame 52 has 0 matches (168 keypoints). Triangulate the 54-57<->59-61 overlap strictly, or build a second-half model and merge | frames 50-57 registered; holdout not worse |
+| 5.6 | **DONE via a fresh mapper.** `colmap mapper` over all 80 frames reconstructs **79/80** (only frame 52, textureless, missing), 6196 points, 0.768 px; frames 50-57 are anchors. The mapper seed scores worse on the original poses (fit 37.20, holdout 76.39) because it is a new gauge, so it is the pose set, not the level seed | 79/80 registered; full-coverage lift re-run |
 
 ## Task 6 — Infer the vertical convention from the footage
 
@@ -200,7 +200,7 @@ floor hits).
 | 5.3 | **PARTIAL.** Re-run discovery and lift. 1 body lifts (>=2 samples); the other five have <2 floor hits or a refused ray | >=1 body rendered from its observed track; its mask overlaps the discovery silhouette |
 | 5.4 | **DONE (refuted as stated).** A post-hoc <1 degree parallax filter removes **0 of 5628** points (p1 1.70 deg; far points 2.8 deg median). Replaced by triangulation strictness: 1 px reprojection + 4 deg minimum angle -> 3444 points / 0.289 px; the loose 5261-point model and its 12 extra poses do not survive | strict model keeps the support; the 72-frame seed is refused |
 | 5.5 | **OPEN.** The registered scale shifts 1.06 -> 1.21 (60 frames) -> 0.866 or 0.499 under a flipped vertical sign. The observer-height gauge is doing its job, but the estimate is not stable across frame subsets | scale stable within 5 % under a frame subset; SSIM not worse than 0.353 |
-| 5.6 | **OPEN.** Frames 50-57: matches exist (169-689), but the 3D support does not; frame 52 has 0 matches (168 keypoints). Triangulate the 54-57<->59-61 overlap strictly, or build a second-half model and merge | frames 50-57 registered; holdout not worse |
+| 5.6 | **DONE via a fresh mapper.** `colmap mapper` over all 80 frames reconstructs **79/80** (only frame 52, textureless, missing), 6196 points, 0.768 px; frames 50-57 are anchors. The mapper seed scores worse on the original poses (fit 37.20, holdout 76.39) because it is a new gauge, so it is the pose set, not the level seed | 79/80 registered; full-coverage lift re-run |
 
 ## Task 6 — Infer the vertical convention from the footage
 

@@ -2032,8 +2032,12 @@ generator as a **probabilistic inverse projection**:
   and quaternions (max difference 0.0), 3448 points, 11812 tracked observations,
   mean reprojection 0.487 px; `model_analyzer` certifies 50 images / 3448 points.
   With the model valid, exhaustive matching (3160 pairs) and three
-  register/triangulate passes recovered **72 of 80** poses; only frames 50–57
-  remain unmatched. The metric gauge is the observer height above the observed
+  register/triangulate passes recovered **72 of 80** poses; a fresh mapper over
+  all matches then recovered **79 of 80** (only frame 52, which has no matches),
+  with 6196 points at 0.768 px. The mapper is a new reconstruction with its own
+  gauge: as a pose set it is the full-coverage claim, as a level seed it scores
+  worse on the original poses (fit 37.20, holdout 76.39), so it is not the same
+  room and is not adopted. The metric gauge is the observer height above the observed
   floor, and the seed prints its inputs (floor, camera median, p05, scale): a
   gauge that collapses must be named by its numbers, not inferred from a room
   that is suddenly 200 m wide.
