@@ -43,6 +43,10 @@ Q2 body reflectance    — fitted cylinders carried an invented beige 0.45; they
                         take the space's median fitted albedo, re-applied after
                         exposure. 39.49 -> 35.03 MAE, 0.320 -> 0.340 SSIM; white
                         control with 0.45 props 48.15. Whitepaper §6b.
+Q2 cover               — the box was open to a sky the footage never showed; a lit
+                        ceiling is read from the upper field under a lobe-free sky.
+                        35.03 -> 34.23 MAE, 0.340 -> 0.353 SSIM (calibrated);
+                        31.79 at the seed's own exposure. Whitepaper §6b.
 ```
 
 ---

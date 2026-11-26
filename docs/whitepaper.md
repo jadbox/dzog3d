@@ -1984,6 +1984,20 @@ generator as a **probabilistic inverse projection**:
   bodies also change the exposure and sky calibration, so the win includes that
   coupling rather than being a pure pixel tint.
 
+- **A cover is read from the upper field, not assumed.** SfM cannot fit a lit
+  ceiling: it is a large, untextured overhead plane, so the cloud leaves the box
+  open and the render shows no roof where the footage has one. The frames carry
+  the face. A cover is present when the upper field is markedly dark (under 0.6
+  of the frame), or when the sky inference found no lobe (`explained < 0.2`) and
+  the upper field's luma sits in `0.5-1.05` of the frame: a lit ceiling reflects
+  the room, an overcast sky is brighter than the scene, and a night sky is under
+  half of it. Q2's upper field is 0.856 of the frame with a lobe-free sky, so the
+  seed completes one slab at the room's top and the style fit paints it from the
+  footage. Measured: MAE 35.03 -> 34.23, SSIM 0.340 -> 0.353 at the calibrated
+  exposure (31.79 at the seed's own), and the box now has the six faces the
+  footage shows. The completion runs after the fitted-wall fallback, so adding a
+  cover can never drop the walls the fit did produce.
+
 - **A pose is free space.** A fitted surface closer than the observer's body
   radius to a camera that observed a point cannot occlude that point: the pose
   stands in free space by construction, so a patch through it is a fit or

@@ -176,9 +176,15 @@ fn percentile(values: &mut [f32], q: f32) -> f32 {
 /// it is a genuine generalization test, and a point outside it is not explained
 /// by this scene. The plane normals/offsets come from the supplied inventory
 /// (which shares the reconstruction, as recorded); the extents do not.
-/// True when the observed upper field is markedly darker than the frame: the
-/// footage is looking at a cover, not open sky.
-fn observed_cover(evidence: &Evidence, frames: &std::path::Path) -> bool {
+/// True when the observed upper field is a surface, not open sky.
+///
+/// Two faces of the same distinction. A markedly dark upper field is a cover
+/// whatever the sky does. Otherwise the upper field is matter when the sky
+/// inference found no lobe and the field's luma is neither a void nor brighter
+/// than the room: a lit ceiling reflects the room, it does not read as sky,
+/// while an overcast sky is brighter than the scene and a night sky is darker
+/// than half of it.
+fn observed_cover(evidence: &Evidence, frames: &std::path::Path, sky_explained: Option<f32>) -> bool {
     let mut upper = Vec::new();
     let mut whole = Vec::new();
     for camera in evidence.cameras.iter().filter(|c| c.split == rheo_evidence::Split::Fit) {
@@ -214,7 +220,12 @@ fn observed_cover(evidence: &Evidence, frames: &std::path::Path) -> bool {
     }
     upper.sort_by(f64::total_cmp);
     whole.sort_by(f64::total_cmp);
-    upper[upper.len() / 2] < 0.6 * whole[whole.len() / 2]
+    let upper = upper[upper.len() / 2];
+    let whole = whole[whole.len() / 2];
+    let dark = upper < 0.6 * whole;
+    let material = sky_explained.is_some_and(|explained| explained < 0.2)
+        && (0.5 * whole..=1.05 * whole).contains(&upper);
+    dark || material
 }
 
 /// Split each fitted plane into its connected support patches and express them
@@ -583,12 +594,14 @@ pub fn build(
     // A cover is a distinction the points cannot make: it is overhead, dark and
     // untextured, so SfM leaves it out. The frames can: a dark upper field over
     // a brighter surround is a cover. Geometry inferred, colour left to the fit.
-    let cover = frames.is_some_and(|dir| observed_cover(evidence, dir));
     // The sun is the sky's own directional mode. It is labelled `inferred-sky`
     // in the seed; a flat or absent sky keeps the gaze fallback rather than
     // inventing a light. Direction is scale-free; the seed never claims an
     // absolute intensity from an auto-exposed video.
     let sun = frames.and_then(|dir| rheo_ingest::sun::infer(evidence, dir, gravity).ok());
+    let cover = frames.is_some_and(|dir| {
+        observed_cover(evidence, dir, sun.as_ref().map(|sun| sun.explained))
+    });
     // The footage's light has a colour; a generated white source would grey a
     // warm capture. The hue is measured once over the fit frames; only the
     // ratio is identified, so a failed read falls back to white.
@@ -1142,16 +1155,6 @@ fn room_panels(scene: &ObservedScene) -> Vec<serde_json::Value> {
         }
         panels.push(slab(min, max));
     }
-    // A cover the fit could not see: a dark overhead field is a roof. One slab
-    // at the observed height, colour left authored for the style fit.
-    if scene.cover
-        && !scene
-            .planes
-            .iter()
-            .any(|plane| plane.normal[1].abs() > 0.6 && plane.offset / plane.normal[1] > 0.6 * y1)
-    {
-        panels.push(slab([x0, y1 - t, z0], [x1, y1, z1]));
-    }
     if panels.len() == 1 {
         panels = vec![
             slab([x0, y0, z0], [x1, y0 + t, z1]),
@@ -1163,6 +1166,17 @@ fn room_panels(scene: &ObservedScene) -> Vec<serde_json::Value> {
         if scene.roofed {
             panels.insert(1, slab([x0, y1 - t, z0], [x1, y1, z1]));
         }
+    }
+    // A cover the fit could not see: a dark overhead field is a roof. One slab
+    // at the observed height, colour left authored for the style fit.
+    if scene.cover
+        && !scene.roofed
+        && !scene
+            .planes
+            .iter()
+            .any(|plane| plane.normal[1].abs() > 0.6 && plane.offset / plane.normal[1] > 0.6 * y1)
+    {
+        panels.push(slab([x0, y1 - t, z0], [x1, y1, z1]));
     }
     // The footage's own panel: the one surface the seed observed rather than
     // inferred. It sits one finish quantum in front of the slab behind it, and
@@ -1892,6 +1906,51 @@ mod tests {
             .expect("provenance section");
         assert_eq!(provenance["lamp"], "inferred-pool");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The cover is a distinction the frames make, not a constant: a bright
+    /// upper field is sky, a field that reads as matter under a sky with no
+    /// lobe is a lit ceiling, and a dark upper field is a cover either way.
+    #[test]
+    fn the_cover_is_read_from_the_upper_field_and_the_sky() {
+        use rheo_evidence::{CameraPose, Gauge, Provenance, Split};
+        let probe = |top: u8, rest: u8, explained: f32| {
+            let dir = std::env::temp_dir().join(format!(
+                "rheo_cover_{}_{}_{}", top, rest, std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let mut evidence = Evidence::new(
+                "synthetic cover",
+                "analytic",
+                Gauge {
+                    scale_m_per_unit: 1.0,
+                    camera_height_m: 1.6,
+                },
+            );
+            for name in ["00000.png", "00001.png", "00002.png"] {
+                let frame = image::RgbImage::from_fn(32, 32, |_, y| {
+                    let level = if y < 10 { top } else { rest };
+                    image::Rgb([level, level, level])
+                });
+                frame.save(dir.join(name)).unwrap();
+                evidence.cameras.push(CameraPose {
+                    name: name.into(),
+                    split: Split::Fit,
+                    center: [0.0, 1.6, 0.0],
+                    quaternion: [1.0, 0.0, 0.0, 0.0],
+                    covariance: None,
+                    provenance: Provenance::Observed,
+                });
+            }
+            let covered = observed_cover(&evidence, &dir, Some(explained));
+            let _ = std::fs::remove_dir_all(&dir);
+            covered
+        };
+        assert!(!probe(200, 100, 0.0), "a bright upper field is sky, not a cover");
+        assert!(probe(80, 100, 0.0), "matter overhead under a lobe-free sky is a cover");
+        assert!(!probe(80, 100, 0.5), "an explained sky keeps the field open");
+        assert!(probe(20, 100, 0.9), "a dark overhead field is a cover");
     }
 
 }
