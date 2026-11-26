@@ -200,10 +200,16 @@ pub fn prune_outlier_observers(evidence: &mut Evidence) -> Vec<String> {
             (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
         })
         .collect();
-    let mut sorted = steps.clone();
+    // A static observer has many zero steps; the walking scale is the nonzero
+    // median, not zero. With no nonzero step there is no motion to gate, and a
+    // degenerate SfM (all cameras at one point, then a wild jump) must keep its
+    // duplicates rather than pruning every camera.
+    let mut sorted: Vec<f32> = steps.iter().copied().filter(|step| *step > 1.0e-5).collect();
     sorted.sort_by(f32::total_cmp);
-    let median = sorted[sorted.len() / 2].max(1.0e-6);
-    let limit = 50.0 * median;
+    let Some(median) = sorted.get(sorted.len() / 2).copied() else {
+        return Vec::new();
+    };
+    let limit = 50.0 * median.max(1.0e-4);
     let mut dropped = std::collections::BTreeSet::new();
     for (index, step) in steps.iter().enumerate() {
         if *step > limit {
@@ -2097,6 +2103,38 @@ mod tests {
         assert!(probe(20, 100, 0.9), "a dark overhead field is a cover");
     }
 
+    /// A static observer with a bad registration jump must keep the static
+    /// cameras: the gate's scale is the nonzero step, not the many zeros. Eight
+    /// zero steps make the all-steps median zero (the old gate then pruned
+    /// everything); the nonzero median is the walking step.
+    #[test]
+    fn a_static_observer_keeps_its_cameras_when_one_pose_jumps() {
+        use rheo_evidence::{CameraPose, Evidence, Gauge, Provenance, Split};
+        let mut evidence = Evidence::new(
+            "static with a jump",
+            "0..1 s",
+            Gauge {
+                scale_m_per_unit: 1.0,
+                camera_height_m: 1.6,
+            },
+        );
+        let centers = [
+            0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.1, 0.2, 1000.2,
+        ];
+        for (index, x) in centers.into_iter().enumerate() {
+            evidence.cameras.push(CameraPose {
+                name: format!("f_{index:04}.png"),
+                split: Split::Fit,
+                center: [x, 0.0, 0.0],
+                quaternion: [1.0, 0.0, 0.0, 0.0],
+                covariance: None,
+                provenance: Provenance::Observed,
+            });
+        }
+        let dropped = prune_outlier_observers(&mut evidence);
+        assert_eq!(dropped.len(), 2, "the jump and its neighbour are dropped: {dropped:?}");
+        assert!(evidence.cameras.len() >= 10, "the static cameras stay");
+    }
 }
 
 
