@@ -275,6 +275,101 @@ fn parse_bodies(bytes: &[u8]) -> Result<Vec<BodyTrack>, String> {
     Ok(bodies)
 }
 
+/// The observer's own screen-locked appearance (the held weapon or hands).
+///
+/// It is not a world body: the seed carries it in its own section with the
+/// `observed-overlay` relation, and the player composites it as the observer's
+/// face after the 3-D render (and after the roll) and before the HUD.
+pub struct PlayOverlay {
+    /// Normalized `[x0, y0, x1, y1]` in the source frame.
+    pub rect: [f32; 4],
+    pub width: usize,
+    pub height: usize,
+    pub rgba: Vec<u8>,
+}
+
+/// Load the overlay section, if the seed carries one. A seed without it (every
+/// world-only reconstruction) is unchanged.
+pub fn load_overlay(path: &Path) -> Result<Option<PlayOverlay>, String> {
+    let bytes = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let Some(png) = read_section(&bytes, "overlay").ok() else {
+        return Ok(None);
+    };
+    let Some(scene_bytes) = read_section(&bytes, "scene").ok() else {
+        return Ok(None);
+    };
+    let scene: serde_json::Value =
+        serde_json::from_slice(&scene_bytes).map_err(|error| format!("scene: {error}"))?;
+    let Some(rect) = scene
+        .get("overlay")
+        .and_then(|overlay| overlay.get("rect"))
+        .and_then(|rect| rect.as_array())
+    else {
+        return Ok(None);
+    };
+    if rect.len() != 4 {
+        return Err("overlay: rect needs four numbers".into());
+    }
+    let mut values = [0.0f32; 4];
+    for (index, value) in rect.iter().enumerate() {
+        values[index] = value
+            .as_f64()
+            .ok_or("overlay: rect needs four numbers")? as f32;
+    }
+    let image = image::load_from_memory(&png)
+        .map_err(|error| format!("overlay: {error}"))?
+        .to_rgba8();
+    let (width, height) = image.dimensions();
+    Ok(Some(PlayOverlay {
+        rect: values,
+        width: width as usize,
+        height: height as usize,
+        rgba: image.into_raw(),
+    }))
+}
+
+/// Composite the observer's own appearance into the rendered frame.
+///
+/// The rect is normalized to the output frame, so one seed serves every output
+/// size. The overlay is screen-fixed by definition; it must not be rolled with
+/// the world.
+fn composite_overlay(frame: &mut [u8], width: usize, height: usize, overlay: &PlayOverlay) {
+    if width == 0 || height == 0 || overlay.width == 0 || overlay.height == 0 {
+        return;
+    }
+    let x0 = (overlay.rect[0] * width as f32).round().clamp(0.0, width as f32) as usize;
+    let y0 = (overlay.rect[1] * height as f32).round().clamp(0.0, height as f32) as usize;
+    let x1 = (overlay.rect[2] * width as f32).round().clamp(0.0, width as f32) as usize;
+    let y1 = (overlay.rect[3] * height as f32).round().clamp(0.0, height as f32) as usize;
+    if x1 <= x0 || y1 <= y0 {
+        return;
+    }
+    for y in y0..y1 {
+        let sy = ((y - y0) as f32 / (y1 - y0) as f32 * overlay.height as f32) as usize;
+        if sy >= overlay.height {
+            continue;
+        }
+        for x in x0..x1 {
+            let sx = ((x - x0) as f32 / (x1 - x0) as f32 * overlay.width as f32) as usize;
+            if sx >= overlay.width {
+                continue;
+            }
+            let source = (sy * overlay.width + sx) * 4;
+            let alpha = overlay.rgba[source + 3] as u32;
+            if alpha == 0 {
+                continue;
+            }
+            let target = (y * width + x) * 4;
+            for channel in 0..3 {
+                let under = frame[target + channel] as u32;
+                let over = overlay.rgba[source + channel] as u32;
+                frame[target + channel] = ((over * alpha + under * (255 - alpha)) / 255) as u8;
+            }
+            frame[target + 3] = 255;
+        }
+    }
+}
+
 pub fn load_scene(path: &Path) -> Result<(serde_json::Value, Option<RoomScene>, bool, Vec<BodyTrack>), String> {
     let bytes = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
     let manifest = read_manifest(&bytes)?;
@@ -3254,6 +3349,7 @@ pub(crate) fn swept_move(
 
 fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> Result<(), String> {
     let style = load_style(&options.bundle)?;
+    let overlay = load_overlay(&options.bundle)?;
     let anchors = load_mission(&options.bundle)?;
     let (device, queue) = headless_device()?;
     let gi_period: u32 = std::env::var("RHEO_GI_PERIOD")
@@ -3850,6 +3946,19 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         }
         if roll.abs() > 1.0e-5 {
             rotate_rgba(&mut rgba, options.width as usize, options.height as usize, roll);
+        }
+        // The observer's own appearance is screen-fixed, so it composites after
+        // the world's roll and before the HUD. RHEO_NO_OVERLAY is the A/B
+        // control: the same seed with the channel ablated.
+        if std::env::var("RHEO_NO_OVERLAY").is_err() {
+            if let Some(overlay) = overlay.as_ref() {
+                composite_overlay(
+                    &mut rgba,
+                    options.width as usize,
+                    options.height as usize,
+                    overlay,
+                );
+            }
         }
         let hud = crate::overlay::rasterize_status(&status);
         let hud_y = options.height.saturating_sub(300);
@@ -5049,5 +5158,32 @@ mod roll_tests {
             .unwrap();
         // Tolerate the bilinear edge (the sample lands between pixels).
         assert!(red == 12 || red == 11 || red == 14 || red == 15, "red moved to {red}");
+    }
+}
+
+#[cfg(test)]
+mod overlay_tests {
+    use super::{composite_overlay, PlayOverlay};
+
+    /// An opaque overlay pixel replaces the frame; a transparent one is a no-op.
+    #[test]
+    fn only_the_silhouette_composites() {
+        let overlay = PlayOverlay {
+            rect: [0.0, 0.0, 0.5, 0.5],
+            width: 2,
+            height: 2,
+            // Top-left opaque red; the rest transparent.
+            rgba: vec![
+                255, 0, 0, 255, 0, 0, 0, 0,
+                0, 0, 0, 0, 0, 0, 0, 0,
+            ],
+        };
+        let mut frame = vec![0u8; 4 * 4 * 4];
+        for pixel in frame.chunks_exact_mut(4) {
+            pixel[3] = 255;
+        }
+        composite_overlay(&mut frame, 4, 4, &overlay);
+        assert_eq!(&frame[0..4], &[255, 0, 0, 255], "the opaque pixel lands");
+        assert_eq!(&frame[4..8], &[0, 0, 0, 255], "transparent leaves the frame");
     }
 }

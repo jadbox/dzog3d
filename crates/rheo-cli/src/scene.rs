@@ -81,6 +81,26 @@ pub struct ObservedScene {
     /// silhouette `mask`), not a re-derived body: the seed carries what the
     /// footage measured, labelled `observed`.
     pub actors: Vec<serde_json::Value>,
+    /// The observer's own screen-locked appearance: the held weapon or hands in
+    /// a first-person capture. It is not a world body (it holds still while the
+    /// world moves), so it travels in its own channel labelled
+    /// `observed-overlay`; the renderer composites it as the observer's face.
+    pub overlay: Option<ObserverOverlay>,
+}
+
+/// A screen-locked appearance the observer carries.
+#[derive(Clone, Debug)]
+pub struct ObserverOverlay {
+    /// Normalized `[x0, y0, x1, y1]` in the source frame.
+    pub rect: [f32; 4],
+    pub width: u32,
+    pub height: u32,
+    /// PNG RGBA8: the footage's own pixels inside the measured silhouette, with
+    /// the silhouette as alpha. This is an observed appearance, not a fitted one.
+    pub png: Vec<u8>,
+    pub source_frame: String,
+    /// Fraction of the whole frame the silhouette covers.
+    pub coverage: f32,
 }
 
 /// One fitted plane in the seed's world frame, bounded by its measured patch.
@@ -1162,6 +1182,9 @@ pub fn build(
             room_max[axis] = plane.max[axis];
         }
     }
+    // The observer's own body, measured from the frames: a screen-locked
+    // lower-middle silhouette is the held object, not a world surface.
+    let overlay = frames.and_then(|dir| extract_observer_overlay(dir, &camera_frame));
     Ok(ObservedScene {
         props: props
             .iter()
@@ -1231,6 +1254,7 @@ pub fn build(
         light_gain: 1.0,
         light_color,
         actors: Vec::new(),
+        overlay,
     })
 }
 
@@ -1575,6 +1599,257 @@ fn open_faces(scene: &ObservedScene, panels: &[serde_json::Value]) -> Vec<serde_
 
 /// Build the bundle sections for an observed scene. Every derived value carries
 /// its provenance; the camera pose is the only observed claim.
+/// The observer's own body: the screen-locked silhouette in the lower-middle
+/// field of a moving capture.
+///
+/// A held weapon holds still while the world moves. That is a measured relation,
+/// not a guessed crop: the temporal-stability mask is the same law the HUD mask
+/// uses, and the component is selected by its place (the observer's own body is
+/// bottom-centred, not a corner scoreboard). The appearance is the footage's own
+/// pixels inside that silhouette; the provenance is `observed-overlay`.
+/// Keep the components of a mask that are larger than `min_area` pixels.
+///
+/// The stability law admits low-contrast specks (a dark wall pixel that did not
+/// change) alongside the held object. A component filter is the measured
+/// distinction between a body-sized silhouette and noise; it changes no pixel
+/// of a real component's interior.
+fn filter_components(mask: &mut [bool], width: usize, height: usize, min_area: usize) {
+    if mask.len() != width * height {
+        return;
+    }
+    let mut visited = vec![false; mask.len()];
+    let mut stack = Vec::new();
+    let mut component = Vec::new();
+    for start in 0..mask.len() {
+        if !mask[start] || visited[start] {
+            continue;
+        }
+        visited[start] = true;
+        stack.push(start);
+        component.clear();
+        while let Some(index) = stack.pop() {
+            component.push(index);
+            let x = index % width;
+            let y = index / width;
+            let mut push = |nx: usize, ny: usize, stack: &mut Vec<usize>, visited: &mut Vec<bool>| {
+                let next = ny * width + nx;
+                if mask[next] && !visited[next] {
+                    visited[next] = true;
+                    stack.push(next);
+                }
+            };
+            if x > 0 {
+                push(x - 1, y, &mut stack, &mut visited);
+            }
+            if x + 1 < width {
+                push(x + 1, y, &mut stack, &mut visited);
+            }
+            if y > 0 {
+                push(x, y - 1, &mut stack, &mut visited);
+            }
+            if y + 1 < height {
+                push(x, y + 1, &mut stack, &mut visited);
+            }
+        }
+        if component.len() < min_area {
+            for index in &component {
+                mask[*index] = false;
+            }
+        }
+    }
+}
+
+/// Screen-locked pixels in a *slow* capture.
+///
+/// The shared HUD mask gates on a camera-speed estimate and therefore finds
+/// nothing in a slow walkthrough, where the world still changes by a few pixels
+/// per frame. The scale-free statement is the same: a pair is a motion pair when
+/// enough of the frame changes, and a pixel is locked when it stays put across
+/// those pairs. The fraction is the frame's own, so no capture speed is assumed.
+fn observer_locked_mask(images: &[image::RgbImage]) -> Option<(Vec<bool>, usize, usize)> {
+    if images.len() < 3 {
+        return None;
+    }
+    let width = images[0].width() as usize;
+    let height = images[0].height() as usize;
+    if images
+        .iter()
+        .any(|image| image.width() as usize != width || image.height() as usize != height)
+    {
+        return None;
+    }
+    let pixels = width * height;
+    let moving: Vec<usize> = (0..images.len() - 1)
+        .filter(|&t| {
+            let (a, b) = (images[t].as_raw(), images[t + 1].as_raw());
+            let mut changed = 0usize;
+            for index in 0..pixels {
+                let p = index * 3;
+                let diff = (a[p] as i32 - b[p] as i32).abs()
+                    + (a[p + 1] as i32 - b[p + 1] as i32).abs()
+                    + (a[p + 2] as i32 - b[p + 2] as i32).abs();
+                if diff > 12 {
+                    changed += 1;
+                }
+            }
+            changed as f32 > 0.10 * pixels as f32
+        })
+        .collect();
+    if moving.len() < 3 {
+        return None;
+    }
+    let mut stable = vec![0u32; pixels];
+    for &t in &moving {
+        let (a, b) = (images[t].as_raw(), images[t + 1].as_raw());
+        for index in 0..pixels {
+            let p = index * 3;
+            let diff = (a[p] as i32 - b[p] as i32).abs()
+                + (a[p + 1] as i32 - b[p + 1] as i32).abs()
+                + (a[p + 2] as i32 - b[p + 2] as i32).abs();
+            if diff <= 12 {
+                stable[index] += 1;
+            }
+        }
+    }
+    let threshold = ((moving.len() as f32) * 0.6).ceil() as u32;
+    let mask = stable.iter().map(|&count| count >= threshold).collect();
+    Some((mask, width, height))
+}
+
+fn extract_observer_overlay(frames: &std::path::Path, seed_frame: &str) -> Option<ObserverOverlay> {
+    let mut paths: Vec<std::path::PathBuf> = std::fs::read_dir(frames)
+        .ok()?
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter(|path| {
+            path.extension()
+                .and_then(|extension| extension.to_str())
+                .is_some_and(|extension| matches!(extension, "png" | "jpg" | "jpeg"))
+        })
+        .collect();
+    paths.sort();
+    if paths.len() < 3 {
+        return None;
+    }
+    // The stability law is temporal; a strided sample covers the capture without
+    // paying the mask on every frame.
+    let stride = (paths.len() / 36).max(1);
+    let mut images = Vec::new();
+    for path in paths.iter().step_by(stride) {
+        images.push(image::open(path).ok()?.to_rgb8());
+    }
+    let (mask, width, height) = observer_locked_mask(&images)?;
+    if width < 16 || height < 16 {
+        return None;
+    }
+    // The observer's body is anchored to the lower-middle field; a corner
+    // counter or a top banner is not the held object.
+    let band_x0 = (width as f32 * 0.10) as usize;
+    let band_x1 = (width as f32 * 0.90) as usize;
+    let band_y0 = (height as f32 * 0.55) as usize;
+    let (mut x0, mut y0, mut x1, mut y1) = (width, height, 0usize, 0usize);
+    let mut count = 0usize;
+    for y in band_y0..height {
+        for x in band_x0..band_x1 {
+            if mask[y * width + x] {
+                count += 1;
+                x0 = x0.min(x);
+                y0 = y0.min(y);
+                x1 = x1.max(x + 1);
+                y1 = y1.max(y + 1);
+            }
+        }
+    }
+    // The bottom status strip is HUD, not the held object: a row that is
+    // mostly locked across the band is a bar, not a silhouette. Removing those
+    // rows leaves the viewmodel above it (the synthetic HUD paints the strip).
+    let mut band = vec![false; width * height];
+    for y in band_y0..height {
+        let mut row = 0usize;
+        for x in band_x0..band_x1 {
+            if mask[y * width + x] {
+                row += 1;
+            }
+        }
+        if row * 10 < (band_x1 - band_x0) * 6 {
+            for x in band_x0..band_x1 {
+                band[y * width + x] = mask[y * width + x];
+            }
+        }
+    }
+    // Specks are not the observer's body; a component must have body area.
+    filter_components(&mut band, width, height, (width * height / 2000).max(48));
+    let (mut x0, mut y0, mut x1, mut y1) = (width, height, 0usize, 0usize);
+    count = 0;
+    for y in band_y0..height {
+        for x in band_x0..band_x1 {
+            if band[y * width + x] {
+                count += 1;
+                x0 = x0.min(x);
+                y0 = y0.min(y);
+                x1 = x1.max(x + 1);
+                y1 = y1.max(y + 1);
+            }
+        }
+    }
+    let coverage = count as f32 / (width * height) as f32;
+    if std::env::var("RHEO_OVERLAY_DEBUG").is_ok() {
+        let locked = mask.iter().filter(|&&m| m).count() as f32 / (width * height) as f32;
+        eprintln!(
+            "overlay: {} frames, mask {:.2}% locked, band count {count} bbox [{x0},{y0},{x1},{y1}] coverage {:.2}%",
+            images.len(),
+            locked * 100.0,
+            coverage * 100.0
+        );
+    }
+    // A few pixels are noise, not a held object; a third of the frame is not a
+    // viewmodel either (that is the world or a full-screen menu).
+    if count < (width * height / 500).max(128) || x1 <= x0 || y1 <= y0 || coverage > 0.35 {
+        return None;
+    }
+    let pad = 2usize;
+    let x0 = x0.saturating_sub(pad);
+    let y0 = y0.saturating_sub(pad);
+    let x1 = (x1 + pad).min(width);
+    let y1 = (y1 + pad).min(height);
+    let seed = image::open(frames.join(seed_frame)).ok()?.to_rgb8();
+    if seed.width() as usize != width || seed.height() as usize != height {
+        return None;
+    }
+    let (crop_w, crop_h) = (x1 - x0, y1 - y0);
+    let mut rgba = vec![0u8; crop_w * crop_h * 4];
+    let raw = seed.as_raw();
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let source = (y * width + x) * 3;
+            let target = ((y - y0) * crop_w + (x - x0)) * 4;
+            rgba[target] = raw[source];
+            rgba[target + 1] = raw[source + 1];
+            rgba[target + 2] = raw[source + 2];
+            // The silhouette is measured at the sampled frames; the seed frame
+            // is one of them, so its own screen-locked pixels carry the alpha.
+            rgba[target + 3] = if band[y * width + x] { 255 } else { 0 };
+        }
+    }
+    let image = image::RgbaImage::from_raw(crop_w as u32, crop_h as u32, rgba)?;
+    let mut png = Vec::new();
+    image
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .ok()?;
+    Some(ObserverOverlay {
+        rect: [
+            x0 as f32 / width as f32,
+            y0 as f32 / height as f32,
+            x1 as f32 / width as f32,
+            y1 as f32 / height as f32,
+        ],
+        width: crop_w as u32,
+        height: crop_h as u32,
+        png,
+        source_frame: seed_frame.to_string(),
+        coverage,
+    })
+}
+
 pub fn seed_sections(scene: &ObservedScene) -> Vec<(&'static str, Vec<u8>)> {
     let camera_height = scene.camera_position[1];
     let mut lights = room_lights(scene);
@@ -1612,6 +1887,19 @@ pub fn seed_sections(scene: &ObservedScene) -> Vec<(&'static str, Vec<u8>)> {
             "observed-chroma"
         } else {
             "unmeasured-white"
+        },
+        // The observer's own screen-locked appearance. It is carried in its own
+        // section as the footage's pixels; the record names the rect and the
+        // relation so no consumer mistakes it for a world body.
+        "overlay": match &scene.overlay {
+            Some(overlay) => serde_json::json!({
+                "rect": overlay.rect,
+                "source_frame": overlay.source_frame,
+                "coverage": overlay.coverage,
+                "provenance": "observed-overlay",
+                "relation": "observer-attached"
+            }),
+            None => serde_json::Value::Null,
         },
         // An open space is bounded by sky, not by a slab the evidence never
         // showed. The sun's direction is the sky's own directional mode when
@@ -1787,13 +2075,17 @@ pub fn seed_sections(scene: &ObservedScene) -> Vec<(&'static str, Vec<u8>)> {
         "panel_color": "inferred-from-observed",
         "lamp": if scene.lamp.is_some() { "inferred-pool" } else { "none" }
     });
-    vec![
+    let mut sections = vec![
         ("relations", serde_json::to_vec_pretty(&relations).unwrap_or_default()),
         ("family", serde_json::to_vec_pretty(&family).unwrap_or_default()),
         ("constraints", serde_json::to_vec_pretty(&constraints).unwrap_or_default()),
         ("provenance", serde_json::to_vec_pretty(&provenance).unwrap_or_default()),
         ("scene", serde_json::to_vec_pretty(&scene_json).unwrap_or_default()),
-    ]
+    ];
+    if let Some(overlay) = &scene.overlay {
+        sections.push(("overlay", overlay.png.clone()));
+    }
+    sections
 }
 
 #[cfg(test)]
@@ -1911,6 +2203,7 @@ mod tests {
             cameras: 10,
             actors: Vec::new(),
             shell: Vec::new(),
+            overlay: None,
         };
         let panels = room_panels(&scene);
         assert_eq!(panels.len(), 6);
@@ -2144,6 +2437,24 @@ mod tests {
         assert!(probe(20, 100, 0.9), "a dark overhead field is a cover");
     }
 
+    /// The overlay's stability mask admits specks; a component below body area
+    /// is removed and a real component is untouched.
+    #[test]
+    fn overlay_specks_are_smaller_than_a_body() {
+        let (width, height) = (7usize, 7usize);
+        let mut mask = vec![false; width * height];
+        // A 2-pixel speck.
+        mask[1 * width + 1] = true;
+        mask[1 * width + 2] = true;
+        // A 5-pixel body.
+        for x in 3..6 {
+            mask[4 * width + x] = true;
+        }
+        filter_components(&mut mask, width, height, 3);
+        assert!(!mask[1 * width + 1] && !mask[1 * width + 2], "the speck is gone");
+        assert!((3..6).all(|x| mask[4 * width + x]), "the body stays");
+    }
+
     /// A triangulated point at 1e12 is a low-parallax artefact, not a surface:
     /// the gate is a multiple of the observer path's own span.
     #[test]
@@ -2268,6 +2579,7 @@ pub fn from_panels(seed: &rheo_ingest::panel::PanelSeed) -> ObservedScene {
         light_gain: 1.0,
         light_color: None,
         actors: Vec::new(),
+        overlay: None,
     };
     // Hold the illuminance, not the bulb: scale the generated sources so the
     // gaze plane receives unit irradiance. Then the observed sample renders at

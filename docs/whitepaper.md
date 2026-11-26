@@ -2741,6 +2741,20 @@ guessed as a rectangle. On Doom 44–56 s that mask lifts registration from
 The same mask leaves Wolf3D at **0/60**, which isolates the remaining cause: the
 overlay is one term, the repeated single-tile texture is the other.
 
+**The observer's own body is an observed overlay, not a world body.** The held
+weapon holds still while the world moves; that observation is the whole
+distinction. It travels in its own seed section (`overlay`) as the footage's
+own pixels inside the measured screen-locked silhouette, labelled
+`observed-overlay` / `observer-attached`, and the player composites it after
+the 3-D render and the camera roll, before the HUD. The silhouette uses a
+scale-free stability law (a pair moves when enough of the frame changes; a
+pixel is locked when it stays put across the moving pairs), with full-width HUD
+rows and sub-body specks removed. Measured on Q2: in the 9,037-px weapon
+silhouette the observed overlay reads **0.26 MAE** against the source where the
+same seed without it reads **57.36** (the world render is 81.4 mean against the
+weapon's 24.9). The lift's refusal of the same element as a body is correct,
+not a bug: one element, two lawful faces.
+
 Registration is not reconstruction. That same masked Doom run registers 43/48
 with 3,171 points and a sound scale ratio, yet one plane absorbs all 3,171 points
 at tolerance 0.02 (residual 0.033 over a 30-unit span, normal `[0.10, 0.29, 0.95]`)

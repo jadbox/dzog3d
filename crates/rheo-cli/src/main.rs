@@ -4049,19 +4049,43 @@ fn lift_actors(
         // An animating body (a rotating pickup) has a silhouette centre that
         // moves without the body moving; the ride test assumes a static
         // silhouette. The periodic class is the footage's own statement of that
-        // animation, so it exempts the ride but not the translation witness.
+        // animation, so it exempts the ride — but only within the body's own
+        // size. A rotating body's lifted point stays inside its diameter; a
+        // screen-locked UI element's support point swings across the room, and
+        // an unbounded exemption would admit it.
         let periodic = actor
             .get("motion_class")
             .and_then(|value| value.as_str())
             .map(|value| value == "periodic")
             .unwrap_or(false);
+        let bbox = actor.get("bbox_norm").and_then(|v| v.as_array());
+        let (width_frac, height_frac) = bbox
+            .and_then(|b| {
+                Some((
+                    b.get(2)?.as_f64()? - b.get(0)?.as_f64()?,
+                    b.get(3)?.as_f64()? - b.get(1)?.as_f64()?,
+                ))
+            })
+            .unwrap_or((0.08, 0.16));
+        let hit_spread = {
+            let mut reach = 0.0f32;
+            for a in &hits {
+                for b in &hits {
+                    let d = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+                    reach = reach.max((d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt());
+                }
+            }
+            reach
+        };
+        let body_width = 2.0 * support_distance * tan_h * width_frac as f32;
+        let rotating = periodic && hit_spread <= (2.0 * body_width).max(0.05);
         // The support depth's relative error is 1/parallax (1 px of ray
         // noise); 6 px is ~17 %, the order of a body's own radial extent, so
         // below it the body's *depth* is no better known than its *width*.
         const MIN_PARALLAX_PX: f32 = 6.0;
         let coherent = hits.len() >= 2
             && parallax_px >= MIN_PARALLAX_PX
-            && (camera_ride < 0.5 || periodic);
+            && (camera_ride < 0.5 || rotating);
         actor["world_test"] = serde_json::json!({
             "cameras": with_camera,
             "floor_hits": hits.len(),
@@ -4071,6 +4095,9 @@ fn lift_actors(
             "parallax_px": parallax_px,
             "perpendicular_baseline": perpendicular_baseline,
             "support_distance": support_distance,
+            "hit_spread": hit_spread,
+            "body_width": body_width,
+            "rotating": rotating,
             "verdict": if coherent {
                 "body"
             } else if hits.len() >= 2 {
@@ -4089,15 +4116,6 @@ fn lift_actors(
         };
         // The silhouette's angular size at the lifted distance is its world
         // size: the footage measured the body, the pose measures the range.
-        let bbox = actor.get("bbox_norm").and_then(|v| v.as_array());
-        let (width_frac, height_frac) = bbox
-            .and_then(|b| {
-                Some((
-                    b.get(2)?.as_f64()? - b.get(0)?.as_f64()?,
-                    b.get(3)?.as_f64()? - b.get(1)?.as_f64()?,
-                ))
-            })
-            .unwrap_or((0.08, 0.16));
         let world_width = 2.0 * distance * tan_h * width_frac as f32;
         let world_height = 2.0 * distance * tan_v * height_frac as f32;
         let radius = (0.5 * world_width.min(world_height)).clamp(0.04, 1.5);
@@ -4283,6 +4301,20 @@ fn scene_from_evidence(args: &[String]) -> Result<(), String> {
         ),
         None => eprintln!("scene: no compact floor pool; no lamp inferred"),
     }
+    match scene.overlay.as_ref() {
+        Some(overlay) => eprintln!(
+            "scene: observer overlay {}x{} rect [{:.2},{:.2},{:.2},{:.2}] coverage {:.1}% from {}",
+            overlay.width,
+            overlay.height,
+            overlay.rect[0],
+            overlay.rect[1],
+            overlay.rect[2],
+            overlay.rect[3],
+            overlay.coverage * 100.0,
+            overlay.source_frame
+        ),
+        None => eprintln!("scene: no screen-locked observer overlay in the frames"),
+    }
     if let Some(report_path) = actors_path {
         scene.actors = actors_from_report(&report_path)?;
         if let Some(dir) = frames_path.as_deref() {
@@ -4313,6 +4345,7 @@ fn scene_from_evidence(args: &[String]) -> Result<(), String> {
         }
     }
     let sections = scene::seed_sections(&scene);
+    let role = |name: &str| if name == "provenance" { "primary" } else { "inferred" };
     let manifest = serde_json::json!({
         "format": "rheob",
         "schema": "ecrs/procedural/1",
@@ -4321,19 +4354,19 @@ fn scene_from_evidence(args: &[String]) -> Result<(), String> {
         "window": evidence.window,
         "sections": sections.iter().map(|(name, bytes)| serde_json::json!({
             "name": name,
-            "role": if *name == "provenance" { "primary" } else { "inferred" },
+            "role": role(name),
             "codec": "none",
             "length": bytes.len(),
             "sha256": ""
         })).collect::<Vec<_>>()
     });
-    let payloads: Vec<Vec<u8>> = sections.into_iter().map(|(_, b)| b).collect();
-    let bundle_sections: Vec<BundleSection<'_>> = ["relations", "family", "constraints", "provenance", "scene"]
+    // The section list is data: a channel the generator carries (the observer's
+    // overlay) must reach the bundle without a hard-coded name table.
+    let bundle_sections: Vec<BundleSection<'_>> = sections
         .iter()
-        .zip(payloads.iter())
         .map(|(name, bytes)| BundleSection {
             name,
-            role: if *name == "provenance" { "primary" } else { "inferred" },
+            role: role(name),
             bytes,
         })
         .collect();

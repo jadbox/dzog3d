@@ -28,11 +28,12 @@ pub mod seed {
     /// Accepted fidelity profiles. There is no exact-replay profile.
     pub const FIDELITIES: [&str; 2] = ["inspired", "constrained"];
     /// Sections the seed writer may emit.
-    pub const ALLOWED: [&str; 12] = [
+    pub const ALLOWED: [&str; 13] = [
         "relations",
         "family",
         "constraints",
         "scene",
+        "overlay",
         "style",
         "report",
         "provenance",
