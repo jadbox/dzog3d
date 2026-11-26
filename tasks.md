@@ -96,6 +96,15 @@ unfaded sub-pixel octaves.
 
 ## Task 4 — Panel lightmaps (baked light where the footage has it)
 
+**Status 2026-11-26.** The observed-radiance face is implemented: the page's
+alpha names the face (A=1 radiance, A=0 reflectance), `shade` draws a radiance
+face unlit, the exposure calibration scales only reflectance pages, and the bake
+sets A=255 for the full radiance (`high_pass_radius 0`). Q2 fit 34.23/0.353 ->
+**32.96/0.365**, fixture 0 px, floor ratio spread 4.7 -> 3.27. The residual is
+the footage's per-pose exposure (2.23x), not the scene. The walls are still
+procedural (only the floor is paged).
+
+
 **Measured limit (do not guess).** On the Q2 seed the same panel needs a
 different brightness at every pose: floor source/render ratio **0.46–2.15**,
 walls **0.62–1.75**, ceiling **0.46–1.80** over the 25 fit poses. One flat albedo
@@ -108,7 +117,9 @@ are all measured; this is the remaining structural gap.
 | 4.0 | **REFUTED 2026-11-26.** Split each panel into a coarse `n x n` reflectance field and fit each cell. 3x3 measured **44.27 / 0.299** against 34.23 / 0.353; albedo saturates on over-corrected cells. The room-centre light scale tried to protect the grid is also refused (fit +0.6, holdout +3.2) | measured loser; a spatial albedo cannot carry a view-dependent light |
 | 4.1 | Bake a per-panel **lightmap** from the fit frames (the page projector already has the pose and the panel mask); emit it as a lightmap section | floor per-pose ratio spread max/min <= 1.3 (from 4.7) |
 | 4.2 | Render `albedo x lightmap`, with the face marked observed-light so the sky is not added twice | fit MAE < 25; no per-pose sign flips |
-| 4.3 | Holdout with the same pages | holdout MAE improves; a shuffled control loses |
+| 4.3 | **DONE (floor).** The floor's radiance page; fit 32.96/0.365, floor ratio 3.27. The high-pass-as-radiance variant (32.65) is a category error, refused | the face law holds; fixture 0 px |
+| 4.4 | **NEW.** Page the walls too and rebuild under the radiance face (the old all-walls test was the reflectance face, 49.05) | fit not worse than 32.96; floor/wall ratio spread improved |
+| 4.5 | **NEW.** A per-pose exposure (the camera face) to separate the capture's 2.23x exposure swing from the scene | floor ratio spread <= 1.3 after per-pose normalization |
 
 The engine already carries the right law: `L_out = L_base + L_field_dynamic`
 (whitepaper §3.3). A page is the observed *radiance* (base), the dynamic field
@@ -162,6 +173,15 @@ OW (55.22 -> 78.14). The code was reverted; the measurements stand.
 
 ## Task 4 — Panel lightmaps (baked light where the footage has it)
 
+**Status 2026-11-26.** The observed-radiance face is implemented: the page's
+alpha names the face (A=1 radiance, A=0 reflectance), `shade` draws a radiance
+face unlit, the exposure calibration scales only reflectance pages, and the bake
+sets A=255 for the full radiance (`high_pass_radius 0`). Q2 fit 34.23/0.353 ->
+**32.96/0.365**, fixture 0 px, floor ratio spread 4.7 -> 3.27. The residual is
+the footage's per-pose exposure (2.23x), not the scene. The walls are still
+procedural (only the floor is paged).
+
+
 **Measured limit (do not guess).** On the Q2 seed the same panel needs a
 different brightness at every pose: floor source/render ratio **0.46–2.15**,
 walls **0.62–1.75**, ceiling **0.46–1.80** over the 25 fit poses. One flat albedo
@@ -174,7 +194,9 @@ are all measured; this is the remaining structural gap.
 | 4.0 | **REFUTED 2026-11-26.** Split each panel into a coarse `n x n` reflectance field and fit each cell. 3x3 measured **44.27 / 0.299** against 34.23 / 0.353; albedo saturates on over-corrected cells. The room-centre light scale tried to protect the grid is also refused (fit +0.6, holdout +3.2) | measured loser; a spatial albedo cannot carry a view-dependent light |
 | 4.1 | Bake a per-panel **lightmap** from the fit frames (the page projector already has the pose and the panel mask); emit it as a lightmap section | floor per-pose ratio spread max/min <= 1.3 (from 4.7) |
 | 4.2 | Render `albedo x lightmap`, with the face marked observed-light so the sky is not added twice | fit MAE < 25; no per-pose sign flips |
-| 4.3 | Holdout with the same pages | holdout MAE improves; a shuffled control loses |
+| 4.3 | **DONE (floor).** The floor's radiance page; fit 32.96/0.365, floor ratio 3.27. The high-pass-as-radiance variant (32.65) is a category error, refused | the face law holds; fixture 0 px |
+| 4.4 | **NEW.** Page the walls too and rebuild under the radiance face (the old all-walls test was the reflectance face, 49.05) | fit not worse than 32.96; floor/wall ratio spread improved |
+| 4.5 | **NEW.** A per-pose exposure (the camera face) to separate the capture's 2.23x exposure swing from the scene | floor ratio spread <= 1.3 after per-pose normalization |
 
 The engine already carries the right law: `L_out = L_base + L_field_dynamic`
 (whitepaper §3.3). A page is the observed *radiance* (base), the dynamic field

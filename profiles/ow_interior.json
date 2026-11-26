@@ -11,7 +11,7 @@
       3
     ],
     "texels": 512,
-    "high_pass_radius": 3.0
+    "high_pass_radius": 0.0
   },
   "exposure_passes": 2,
   "notes": "Overwatch practice-range spawn hall, 250/250 registered at 10 fps. Uprighted from the observers' own up, localized to 0.6 of the path diagonal.",

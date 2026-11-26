@@ -3170,7 +3170,8 @@ fn appearance_albedo(
         let tile = vec2<f32>(f32(atlas_tile % 16u), f32(atlas_tile / 16u));
         let inset = (fract(tex_uv) * 126.0 + 1.0) / 128.0;
         let atlas_uv = (tile + inset) / 16.0;
-        var page = textureSampleLevel(observed_textures, samp, atlas_uv, 0.0).rgb;
+        let sampled = textureSampleLevel(observed_textures, samp, atlas_uv, 0.0);
+        var page = sampled.rgb;
         // The page is a multi-view average and therefore smooth; the fitted form
         // still knows where the sharp edges are, so its *deviation* from the
         // fitted albedo is added — appearance plus form, with no weight to tune.
@@ -3178,7 +3179,9 @@ fn appearance_albedo(
             let pattern = synth_material_color(synth_materials[slot], tex_uv, p, normal);
             page = max(page + (pattern - color), vec3<f32>(0.0));
         }
-        return vec4<f32>(page, 1.0);
+        // The page's alpha is its face: 1 = the page carries the light it saw
+        // (the radiance), 0 = a reflectance detail whose light applies later.
+        return vec4<f32>(page, sampled.a);
     }
     if (synth < 4096u && slot < 256u) {
         return vec4<f32>(synth_material_color(synth_materials[slot], tex_uv, p, normal), 0.0);
@@ -3222,6 +3225,14 @@ fn shade(
     // cheap law drifted from this one (it dropped albedo on transmitted light).
     cast_shadows: bool,
 ) -> Shade {
+    // An appearance face that already carries the light it saw (a page, a
+    // lightmap sample) *is* the radiance. The one generative pair is not applied
+    // twice: the face's alpha named which side of the pair the record holds.
+    // Dynamic excitation is a later delta (L_out = L_base + L_field_dynamic),
+    // not a second application of the seed's static light.
+    if (observed_light) {
+        return Shade(albedo, vec3<f32>(0.0));
+    }
     var base = vec3<f32>(0.025, 0.025, 0.03);
     var field = ambient_field(p, n, albedo);
     var specular = vec3<f32>(0.0);

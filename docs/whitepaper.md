@@ -2052,6 +2052,24 @@ generator as a **probabilistic inverse projection**:
   11.5 m, so that model is rejected for the seed and the 60-frame registered
   model (the original 3448 points) is the one that scores.
 
+- **A record that carries the light it saw is the radiance; the face names it.**
+  A page is one appearance record and its alpha is its face: `A = 1` means the
+  page already carries the light (the observed radiance), `A = 0` means it is a
+  high-passed reflectance detail whose light must be applied later. The shader
+  applies the seed's light exactly to the reflectance face and returns the
+  radiance face directly — one law, no material or panel-type branch. The seed's
+  per-panel exposure calibration scales only reflectance pages; a radiance page
+  is the observation and is left raw. The bake that makes a radiance page is the
+  full observed radiance (`high_pass_radius = 0`); the high-pass page is the
+  reflectance detail. Measured on Q2: the floor's radiance face reads fit
+  **34.23 / 0.353 -> 32.96 / 0.365**, and the floor's per-pose source/render
+  ratio spread falls **4.7 -> 3.27**. The high-pass page used as a radiance face
+  scores slightly better (32.65 / 0.361) but is a category error — a detail
+  without its light labelled as the light — and is refused. The residual floor
+  spread is the footage's own per-pose exposure: its floor mean runs 34.5-76.8
+  (a 2.23x swing) across the fit poses, so a static lightmap cannot reach the
+  1.3 gate without a per-pose exposure (a camera face, not a scene light).
+
 - **Triangulation strictness is the support filter, not a parallax cut.** A
   post-hoc "< 1 degree" observation-ray filter is inert on Q2: it removes **0 of
   5628** points, because the far points are not low-parallax (p1 1.70 degrees,

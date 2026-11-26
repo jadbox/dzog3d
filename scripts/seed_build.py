@@ -194,6 +194,14 @@ def apply_body_reflectance(scene: dict) -> None:
 def apply_exposure(scene: dict, ratios: dict[int, float]) -> None:
     for key, ratio in ratios.items():
         panel = scene["panels"][int(key)]
+        # A page is the observed radiance, not a reflectance: the renderer's
+        # observed-light face draws it directly, so scaling it by a render ratio
+        # would darken the very pixels it carries. Leave the page raw.
+        # Only a radiance page (alpha 255) is the observed light; a reflectance
+        # page (alpha 0) is scaled like any fitted albedo.
+        if panel.get("sample") and panel["sample"]["rgba"][3] == 255:
+            panel["exposure_provenance"] = "observed-radiance"
+            continue
         panel["albedo"] = [float(min(1.0, max(0.0, c * ratio))) for c in panel["albedo"]]
         panel["accent"] = [float(min(1.0, max(0.0, c * ratio)))
                            for c in panel.get("accent", panel["albedo"])]

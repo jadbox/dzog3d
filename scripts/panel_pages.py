@@ -65,8 +65,11 @@ def panel_basis(entry):
 def main() -> None:
     bundle, evidence_path, frames, out = map(Path, sys.argv[1:5])
     texels = int(sys.argv[5]) if len(sys.argv) > 5 else 64
-    high_pass = True
+    # A high-pass keeps the microstructure and gives the low frequency back to
+    # the light. Radius 0 is a lightmap page: the full observed radiance, for
+    # the observed-radiance face (Task 4.1).
     page_hp_radius = float(sys.argv[6]) if len(sys.argv) > 6 else 3.0
+    high_pass = page_hp_radius > 0
     # Probe mode: a synthetic stripe page. If the render's own high-pass rises,
     # the sampling path is live; if not, the plumbing is the blocker, not the
     # page's content.
@@ -268,9 +271,13 @@ def main() -> None:
             stripe = 0.5 + 0.5 * np.sign(np.sin(np.arange(tu) * (2 * np.pi / 8.0)))
             page = np.repeat(stripe[None, :, None], tv, axis=0)
             page = np.repeat(page, 3, axis=2)
+        # The page's alpha names the face: 255 when the page is the full
+        # observed radiance (it carries the light), 0 when it is a high-passed
+        # reflectance detail (the light must be applied). One record, one face.
+        face = 0.0 if high_pass else 255.0
         rgba = np.concatenate(
             [np.clip(page * albedo[None, None, :], 0.0, 1.0) * 255.0,
-             np.full((tv, tu, 1), 255.0)],
+             np.full((tv, tu, 1), face)],
             axis=-1,
         ).astype(np.uint8)
         entry["sample"] = {
