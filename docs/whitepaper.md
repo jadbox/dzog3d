@@ -2045,9 +2045,13 @@ generator as a **probabilistic inverse projection**:
   samples itself in the previous frame. The correct detector is a per-block flow
   field, where the viewmodel's flow is zero while the world carries the camera
   flow; it is implemented (`viewmodel_flow_mask`) and recovers a static textured
-  square's interior. Measured on Q2 RTX the animated weapon's blocks fail the
-  block match (5/57 votes), so the weapon needs a regularised per-pixel flow;
-  the non-RTX overlay stays on the global stability mask.
+  square's interior. The regularisation is a **modal flow per block over the
+  capture**: a block whose successful matches are at zero while the global flow
+  is >1 votes, tolerating the weapon's animation. Measured on Q2 RTX it finds
+  264 blocks / 14.7 %, but the crop is the blaster **plus scattered near-world
+  tiles** (the near world's modal flow is also ~0). The mask passes the loose
+  bbox gate and is still not a body silhouette, so the RTX overlay remains
+  declined; the non-RTX overlay stays on the global stability mask.
 
   The complementary gate for a translating body is the **trajectory witness**:
   fit a constant-velocity 3-D track to the support points, hold each sample out,

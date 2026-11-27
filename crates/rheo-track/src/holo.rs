@@ -346,17 +346,6 @@ pub fn discover_rgb(frames: &[image::RgbImage], options: HoloOptions) -> HoloRep
     // Motion decomposition: the viewmodel is screen-stable *and* inconsistent
     // with the camera flow. This is a global mask (the weapon persists), and it
     // is the primary observer mask when its coverage is body-like.
-    // The per-block flow field is the strongest viewmodel statement: its blocks
-    // do not carry the global flow. Fall back to the warped-residual mask.
-    let viewmodel_flow = if options.observer_mask {
-        viewmodel_flow_mask(frames).filter(|mask| {
-            let fraction = mask.iter().filter(|&&locked| locked).count() as f32
-                / (width * height).max(1) as f32;
-            (0.002..=0.40).contains(&fraction)
-        })
-    } else {
-        None
-    };
     let viewmodel = if options.observer_mask {
         viewmodel_mask(frames).filter(|mask| {
             let fraction = mask.iter().filter(|&&locked| locked).count() as f32
@@ -388,11 +377,6 @@ pub fn discover_rgb(frames: &[image::RgbImage], options: HoloOptions) -> HoloRep
         None
     };
     let mut hud_mask = internal_hud.clone();
-    if let Some(viewmodel) = viewmodel_flow.as_ref() {
-        for (masked, locked) in hud_mask.iter_mut().zip(viewmodel) {
-            *masked |= *locked;
-        }
-    }
     if let Some(viewmodel) = viewmodel.as_ref() {
         for (masked, locked) in hud_mask.iter_mut().zip(viewmodel) {
             *masked |= *locked;
@@ -435,11 +419,6 @@ pub fn discover_rgb(frames: &[image::RgbImage], options: HoloOptions) -> HoloRep
         // not the union over the capture (a union can mask pixels that were only
         // locally still in some unrelated pair).
         let mut frame_mask = internal_hud.clone();
-        if let Some(viewmodel) = viewmodel_flow.as_ref() {
-            for (masked, locked) in frame_mask.iter_mut().zip(viewmodel) {
-                *masked |= *locked;
-            }
-        }
         if let Some(viewmodel) = viewmodel.as_ref() {
             for (masked, locked) in frame_mask.iter_mut().zip(viewmodel) {
                 *masked |= *locked;
@@ -837,8 +816,24 @@ pub fn viewmodel_flow_mask(frames: &[image::RgbImage]) -> Option<Vec<bool>> {
         return None;
     }
     let pixels = width * height;
+    let block = 12usize;
+    let stride = 16usize;
+    if width <= block + 2 || height <= block + 2 {
+        return None;
+    }
+    let cols = (width - block) / stride + 1;
+    let rows = (height - block) / stride + 1;
+    let blocks = cols * rows;
+    // Per-block flow *mode over the capture*: the weapon's animation makes a
+    // block fail to match on many pairs, but when it does match it matches at
+    // zero. The world's blocks match at the camera flow in most pairs. A mode
+    // over the successful matches is the temporal regulariser that tolerates the
+    // animation; a single-pair vote does not (measured: 5/57).
+    let mut hist: Vec<std::collections::HashMap<(i32, i32), u32>> =
+        vec![std::collections::HashMap::new(); blocks];
+    let mut global_sum = vec![0.0f32; blocks];
+    let mut global_count = vec![0u32; blocks];
     let lumas: Vec<Vec<u8>> = frames.iter().map(rgb_to_luma).collect();
-    let mut votes = vec![0u16; pixels];
     let mut used = 0u16;
     for t in 0..frames.len() - 1 {
         let motions = block_motions(&lumas[t], &lumas[t + 1], width, height);
@@ -858,24 +853,23 @@ pub fn viewmodel_flow_mask(frames: &[image::RgbImage]) -> Option<Vec<bool>> {
             continue;
         }
         used += 1;
-        for (x, y, u, v, _, _) in &motions {
-            let flow = u.hypot(*v);
-            let (pu, pv) = global_motion(&model, *x, *y);
-            let global = pu.hypot(pv);
-            if flow >= 0.6 || global <= 1.0 {
+        for r in 0..rows {
+            for c in 0..cols {
+                let x = (c * stride + block / 2) as f32;
+                let y = (r * stride + block / 2) as f32;
+                let (pu, pv) = global_motion(&model, x, y);
+                let index = r * cols + c;
+                global_sum[index] += pu.hypot(pv);
+                global_count[index] += 1;
+            }
+        }
+        for (_, _, u, v, c, r) in &motions {
+            let index = (*r) * cols + (*c);
+            if index >= blocks {
                 continue;
             }
-            let cx = *x as isize;
-            let cy = *y as isize;
-            for dy in -6..=6 {
-                for dx in -6..=6 {
-                    let px = cx + dx;
-                    let py = cy + dy;
-                    if px >= 0 && py >= 0 && (px as usize) < width && (py as usize) < height {
-                        votes[py as usize * width + px as usize] += 1;
-                    }
-                }
-            }
+            let key = (u.round() as i32, v.round() as i32);
+            *hist[index].entry(key).or_insert(0) += 1;
         }
     }
     if used < 2 {
@@ -884,16 +878,45 @@ pub fn viewmodel_flow_mask(frames: &[image::RgbImage]) -> Option<Vec<bool>> {
         }
         return None;
     }
-    let vote_fraction: f32 = std::env::var("RHEO_FLOW_VOTE")
+    let min_matches: u32 = std::env::var("RHEO_FLOW_MATCHES")
         .ok()
         .and_then(|value| value.parse().ok())
-        .unwrap_or(0.5);
-    let threshold = ((used as f32) * vote_fraction).ceil().max(1.0) as u16;
-    let mask: Vec<bool> = votes.iter().map(|&vote| vote >= threshold).collect();
+        .unwrap_or(3)
+        .min(used as u32);
+    let mut mask = vec![false; pixels];
+    let mut voted = 0usize;
+    for r in 0..rows {
+        for c in 0..cols {
+            let index = r * cols + c;
+            let Some((&(mu, mv), &count)) = hist[index].iter().max_by_key(|(_, value)| **value)
+            else {
+                continue;
+            };
+            if count < min_matches {
+                continue;
+            }
+            let modal = ((mu * mu + mv * mv) as f32).sqrt();
+            let global = if global_count[index] > 0 {
+                global_sum[index] / global_count[index] as f32
+            } else {
+                0.0
+            };
+            if modal >= 0.6 || global <= 1.0 {
+                continue;
+            }
+            voted += 1;
+            let x0 = c * stride;
+            let y0 = r * stride;
+            for y in y0..(y0 + block).min(height) {
+                for x in x0..(x0 + block).min(width) {
+                    mask[y * width + x] = true;
+                }
+            }
+        }
+    }
     if std::env::var("RHEO_VM_FLOW_DEBUG").is_ok() {
-        let max = votes.iter().copied().max().unwrap_or(0);
         eprintln!(
-            "flow: used {used} pairs, max votes {max}, mask {:.2}%",
+            "flow: used {used} pairs, {voted} viewmodel blocks, mask {:.2}%",
             mask.iter().filter(|&&m| m).count() as f32 * 100.0 / pixels as f32
         );
     }

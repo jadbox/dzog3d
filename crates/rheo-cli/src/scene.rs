@@ -1772,9 +1772,12 @@ fn extract_observer_overlay(frames: &std::path::Path, seed_frame: &str) -> Optio
     // fallbacks. Either way the candidate must be a body-like silhouette; none
     // is invented when all are implausible.
     let mut best: Option<(Vec<bool>, usize, usize, usize, usize, usize, u8)> = None;
+    // The temporal-mode flow mask finds a *mixed* region on Q2 RTX (the weapon
+    // plus near-world blocks whose flow is also ~0); it is reported as a
+    // diagnostic, not used as the appearance. The stability masks certify.
+    let _ = flow_candidate;
     for (rank, candidate) in [
-        (0u8, flow_candidate),
-        (1, viewmodel_candidate),
+        (1u8, viewmodel_candidate),
         (2, global_candidate),
         (3, local_candidate),
     ] {
