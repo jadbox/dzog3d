@@ -884,7 +884,11 @@ pub fn viewmodel_flow_mask(frames: &[image::RgbImage]) -> Option<Vec<bool>> {
         }
         return None;
     }
-    let threshold = ((used as f32) * 0.5).ceil() as u16;
+    let vote_fraction: f32 = std::env::var("RHEO_FLOW_VOTE")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(0.5);
+    let threshold = ((used as f32) * vote_fraction).ceil().max(1.0) as u16;
     let mask: Vec<bool> = votes.iter().map(|&vote| vote >= threshold).collect();
     if std::env::var("RHEO_VM_FLOW_DEBUG").is_ok() {
         let max = votes.iter().copied().max().unwrap_or(0);
