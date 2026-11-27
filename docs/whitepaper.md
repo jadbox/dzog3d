@@ -2105,6 +2105,15 @@ generator as a **probabilistic inverse projection**:
   The one-command window audit (`scripts/window_audit.py`) runs the whole
   pipeline and, with `--vlm`, prints the crop labels beside the lift verdicts.
 
+- **A gait model cannot repair a depth that is not observed.** A periodic term
+  (period searched 0.35-1.6 s) on the walking Ogre's centroid leaves the
+  leave-one-out at **10.1 px** against the line's 9.2 px. The residual is the
+  depth conditioning: the observer span over the track is 0.29 units and the
+  parallax 12 px, so one pixel of ray noise is ~8 % depth. The body gate needs a
+  larger perpendicular baseline, not a gait fit. A VLM sweep of the source frames
+  locates the enemies (a Grunt at 39 s, Ogres at 8/21/30/36 s), so the missing
+  piece is a reconstruction at the right instant with the observer translating.
+
 - **The local support is a plane fitted near the foot rays.** The lift
   histograms the physical-up coordinate of the SfM points within 0.25 units of
   the foot rays and takes the strongest slab (>=24 inliers); its median is the
