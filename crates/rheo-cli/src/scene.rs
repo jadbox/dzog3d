@@ -1931,13 +1931,14 @@ fn extract_observer_overlay(frames: &std::path::Path, seed_frame: &str) -> Optio
     // fallbacks. Either way the candidate must be a body-like silhouette; none
     // is invented when all are implausible.
     let mut best: Option<(Vec<bool>, usize, usize, usize, usize, usize, u8)> = None;
-    // The flow mask's block lattice is narrowed to a bottom-anchored, compact
-    // cluster (the weapon) before it is used; when no such cluster exists the
-    // stability masks certify instead.
+    // Preference: the global stability mask when the camera moves enough (it
+    // carries the weapon's full silhouette on Q2 non-RTX), then the flow mask's
+    // compact bottom cluster (Q2 RTX, where the global mask is empty), then the
+    // local/warped masks.
     for (rank, candidate) in [
-        (0u8, flow_candidate),
-        (1, viewmodel_candidate),
-        (2, global_candidate),
+        (0u8, global_candidate),
+        (1, flow_candidate),
+        (2, viewmodel_candidate),
         (3, local_candidate),
     ] {
         if let Some(mut candidate) = candidate {
