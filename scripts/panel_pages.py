@@ -111,7 +111,12 @@ def main() -> None:
         center = np.array(camera["center"], float)
         camera_world[camera["name"]] = (
             scale * (rotation @ center - origin),
-            quat_rotation(camera["quaternion"]).T,  # world -> camera
+            # world -> camera: the quaternion is evidence -> camera, so the
+            # frame rotation (evidence <- world) must precede it. Without the
+            # frame factor the pose is transposed: measured, panel centres fall
+            # in-frame 0/30 cameras instead of 25-28/30 and the pages bake the
+            # wrong pixels.
+            quat_rotation(camera["quaternion"]) @ rotation.T,
         )
     print(f"cameras {len(camera_world)} fit, panels {len(scene['panels'])}")
 

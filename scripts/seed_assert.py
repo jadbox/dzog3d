@@ -31,8 +31,10 @@ from PIL import Image
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import rheo_measure as M
 
-# A page flatter than this is a colour, not an observation.
-PAGE_VARIANCE_FLOOR = 0.004
+# A dead page is exactly constant (std 0): the sampler never wrote it. A dark
+# observed wall is low-contrast but not dead (measured: Quake 1 high-pass pages
+# 0.0033-0.0039), so the floor separates "no observation" from "quiet surface".
+PAGE_VARIANCE_FLOOR = 0.0015
 # Striping every page must change at least this fraction of the frame: a live
 # observed-appearance channel cannot be a no-op.
 PAGE_LIVE_FLOOR = 0.02

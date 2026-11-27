@@ -2105,6 +2105,30 @@ generator as a **probabilistic inverse projection**:
   The one-command window audit (`scripts/window_audit.py`) runs the whole
   pipeline and, with `--vlm`, prints the crop labels beside the lift verdicts.
 
+- **A page is sampled through the observer's own frame map.** The observed page
+  is the footage's appearance only if the ray that samples it is the ray the
+  observer saw. The camera quaternion is evidence -> camera, so the world ->
+  camera map is `quat @ frame.rotation.T`. With the transposed map
+  (`quat.T`, no frame factor) panel centres fell in-frame for **0/30** fit
+  cameras instead of **25-28/30**, and **82-100 %** of page texels were never
+  written: the level was a flat plane box. After the fix the seen fraction is
+  **0.32-1.00** and the sampled pages carry the source's brick and trim.
+  Measured on the Quake 1 longplay (60 poses): edge IoU **0.050 -> 0.060**,
+  and the render now shows the footage's own surfaces, not stand-in colours.
+  A dead page is exactly constant (std 0); a dark observed wall is low-contrast
+  but alive (0.0033-0.0039), so the page assert's floor is **0.0015**, not a
+  contrast threshold on the scene.
+
+- **A sky the capture never saw is not a sky.** The scene builder infers a
+  dome from the rays that miss the panels. When that dome explains none of them
+  (`explained` ~ 0) the space is enclosed and the dome is a failed inference:
+  drawing it turns every opening into daylight. The seed drops it and the
+  renderer's room background closes the unobserved exterior. Measured on the
+  Quake 1 longplay (30-40 s, 60 poses): median MAE **30.0 -> 18.98**, SSIM
+  **0.445 -> 0.484** with the dome dropped. The canonical Q2 RTX seed is
+  unchanged because its rays never miss a panel, so the law is a per-capture
+  fact, not a global switch.
+
 - **A gait model cannot repair a depth that is not observed.** A periodic term
   (period searched 0.35-1.6 s) on the walking Ogre's centroid leaves the
   leave-one-out at **10.1 px** against the line's 9.2 px. The residual is the

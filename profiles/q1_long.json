@@ -1,0 +1,22 @@
+{
+  "name": "q1_long",
+  "evidence": "/mnt/storage/opencode/q1long_w30/evidence.json",
+  "primitives": "/tmp/opencode/q1_primitives.json",
+  "frames": "/mnt/storage/opencode/q1long_w30/frames",
+  "pages": {
+    "panels": [
+      0,
+      1,
+      2,
+      3,
+      5,
+      6,
+      7
+    ],
+    "texels": 512,
+    "high_pass_radius": 0.0
+  },
+  "exposure_passes": 2,
+  "notes": "Quake 1 longplay 30-40 s window. 60/60 registered, 25,331 points, step 1.14. Observed pages (corrected camera map), full radiance (high_pass_radius 0). The inferred sky explains 0.000 and is dropped (enclosed space). Fit 19.95 / 0.068 / 0.478, holdout 19.73 / 0.050 / 0.461 (MAE / edge IoU / SSIM); all 60 poses 19.91 / 0.060 / 0.469. The buggy page map scored 18.98 MAE but 0.050 IoU: flat stand-ins, not the footage's surfaces.",
+  "sky_anchor": false
+}

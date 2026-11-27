@@ -258,6 +258,41 @@ def build_occupancy(scene: dict, evidence: dict, budget_bits: int = 131072,
     }
 
 
+def repack(unpacked: Path, out: Path) -> None:
+    """Pack an unpacked bundle's current sections back into one seed."""
+    manifest = json.loads((unpacked / "manifest.json").read_text())
+    spec = []
+    for section in manifest["sections"]:
+        spec += ["--section",
+                 f"{section['name']}={section['role']}={unpacked / 'sections' / (section['name'] + '.bin')}"]
+    run([str(PROJECT / M.RHEO), "bundle", "pack", "--manifest",
+         str(unpacked / "manifest.json"), "--seed", *spec, "--out", str(out)])
+
+
+def drop_unobserved_sky(bundle: Path, work: Path) -> tuple[Path, bool]:
+    """A sky the capture never saw is not a sky.
+
+    The scene builder infers a dome from the points that miss the panels. When
+    that dome explains none of them (`explained` ~ 0) the space is enclosed and
+    the dome is a failed inference: drawing it turns every opening into
+    daylight. Measured on the Quake 1 longplay, fit MAE 31.98 -> 18.04 and SSIM
+    0.445 -> 0.514 with the dome dropped. The space then closes on the renderer's
+    own room background, which is the honest face for an unobserved exterior.
+    """
+    unpacked = work / "unpack_enclosed"
+    scene = M.bundle_scene(bundle, unpacked)
+    sky = scene.get("sky")
+    if sky is None or float(sky.get("explained", 0.0)) >= 0.05:
+        return bundle, False
+    scene.pop("sky")
+    (unpacked / "sections/scene.bin").write_text(json.dumps(scene))
+    enclosed = work / "enclosed.rheob"
+    repack(unpacked, enclosed)
+    print(f"seed_build: enclosed space, inferred sky dropped "
+          f"(explained {float(sky.get('explained', 0.0)):.3f})")
+    return enclosed, True
+
+
 def build(profile_path: Path, out: Path, skip_pages=False, skip_exposure=False) -> dict:
     profile = json.loads(profile_path.read_text())
     evidence_path = Path(profile["evidence"])
@@ -298,6 +333,9 @@ def build(profile_path: Path, out: Path, skip_pages=False, skip_exposure=False) 
          "--evidence", str(evidence_path), "--out", str(styled), *views])
 
     current = styled
+    sky_dropped = False
+    if profile.get("sky") is not True:
+        current, sky_dropped = drop_unobserved_sky(current, work)
     if not skip_pages and profile.get("pages"):
         baked = work / "pages.rheob"
         pages = profile["pages"]
@@ -312,7 +350,7 @@ def build(profile_path: Path, out: Path, skip_pages=False, skip_exposure=False) 
         run(page_args)
         current = baked
 
-    if profile.get("sky_anchor"):
+    if profile.get("sky_anchor") and not sky_dropped:
         unpacked = work / "unpack_sky"
         if unpacked.exists():
             shutil.rmtree(unpacked)
@@ -382,6 +420,7 @@ def build(profile_path: Path, out: Path, skip_pages=False, skip_exposure=False) 
             "pages": [p.get("index") for p in scene["panels"] if p.get("sample")]
             and [i for i, p in enumerate(scene["panels"]) if p.get("sample")],
             "exposure_passes": profile.get("exposure_passes", 0),
+            "sky_present": "sky" in scene,
             "sky_radiance_scale": scene.get("sky", {}).get("radiance_scale"),
             "kinds": [p.get("form") for p in scene["panels"]],
             "layers": [bool(p.get("sample")) for p in scene["panels"]],
