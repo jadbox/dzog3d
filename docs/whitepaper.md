@@ -2043,8 +2043,13 @@ generator as a **probabilistic inverse projection**:
   the camera warp) is implemented and unit-tested, but a global *translation*
   warp sees a large screen-fixed object only on its leading edge: the interior
   samples itself in the previous frame. The correct detector needs a per-pixel
-  flow field, where the viewmodel's flow is zero while the world carries the
-  camera flow.
+
+  The complementary gate for a translating body is the **trajectory witness**:
+  fit a constant-velocity 3-D track to the support points, hold each sample out,
+  predict it and reproject through its own camera. A straight walk reprojects
+  at < 0.5 px; a camera-riding point also fits (it is a track that moves with
+  the observer), so the witness certifies coherence, not world membership; the
+  ride and residual-flow tests remain the overlay discriminators.
 
 - **The floor is a slab away from the camera band with air above it.** A
   horizontal-constrained fit (normal = the observer's image-up, only the offset

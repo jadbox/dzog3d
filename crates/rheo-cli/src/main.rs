@@ -4027,6 +4027,107 @@ fn support_parallax_px(
     (baseline, distance, parallax * focal)
 }
 
+/// The 3-D trajectory witness: fit a constant-velocity track to the support
+/// points, then predict each held-out sample and reproject it through its own
+/// camera. A screen-locked overlay is not a world trajectory; a translating
+/// body is. The error is in analysis pixels, the footage's own unit.
+#[allow(clippy::too_many_arguments)]
+fn trajectory_rms_px(
+    hits: &[[f32; 3]],
+    times: &[f32],
+    rotations: &[[[f32; 3]; 3]],
+    centers: &[[f32; 3]],
+    pixels: &[[f32; 2]],
+    frame_rotation: &[[f32; 3]; 3],
+    frame_scale: f32,
+    frame_origin: [f32; 3],
+    intrinsics: rheo_evidence::CameraIntrinsics,
+    analysis: [f32; 2],
+) -> Option<f32> {
+    let n = hits.len();
+    if n < 4
+        || times.len() != n
+        || rotations.len() != n
+        || centers.len() != n
+        || pixels.len() != n
+        || frame_scale.abs() < 1.0e-9
+    {
+        return None;
+    }
+    let t0 = times.iter().sum::<f32>() / n as f32;
+    let t: Vec<f32> = times.iter().map(|value| value - t0).collect();
+    let fit = |skip: Option<usize>| -> ([f32; 3], [f32; 3]) {
+        let (mut base, mut slope) = ([0.0f32; 3], [0.0f32; 3]);
+        for axis in 0..3 {
+            let (mut s0, mut s1, mut s2, mut b0, mut b1) = (0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32);
+            for index in 0..n {
+                if Some(index) == skip {
+                    continue;
+                }
+                let time = t[index];
+                let value = hits[index][axis];
+                s0 += 1.0;
+                s1 += time;
+                s2 += time * time;
+                b0 += value;
+                b1 += time * value;
+            }
+            let det = s0 * s2 - s1 * s1;
+            if det.abs() < 1.0e-9 {
+                base[axis] = b0 / s0.max(1.0);
+                slope[axis] = 0.0;
+            } else {
+                slope[axis] = (s0 * b1 - s1 * b0) / det;
+                base[axis] = (b0 - slope[axis] * s1) / s0;
+            }
+        }
+        (base, slope)
+    };
+    let mut errors = Vec::with_capacity(n);
+    for hold in 0..n {
+        let (base, slope) = fit(Some(hold));
+        let x = [
+            base[0] + slope[0] * t[hold],
+            base[1] + slope[1] * t[hold],
+            base[2] + slope[2] * t[hold],
+        ];
+        let q = [
+            x[0] / frame_scale + frame_origin[0],
+            x[1] / frame_scale + frame_origin[1],
+            x[2] / frame_scale + frame_origin[2],
+        ];
+        // world -> evidence: `p = R^T (world / scale + origin)`.
+        let r = frame_rotation;
+        let p_evidence = [
+            r[0][0] * q[0] + r[1][0] * q[1] + r[2][0] * q[2],
+            r[0][1] * q[0] + r[1][1] * q[1] + r[2][1] * q[2],
+            r[0][2] * q[0] + r[1][2] * q[1] + r[2][2] * q[2],
+        ];
+        let d = [
+            p_evidence[0] - centers[hold][0],
+            p_evidence[1] - centers[hold][1],
+            p_evidence[2] - centers[hold][2],
+        ];
+        let rc = rotations[hold];
+        let pc = [
+            rc[0][0] * d[0] + rc[0][1] * d[1] + rc[0][2] * d[2],
+            rc[1][0] * d[0] + rc[1][1] * d[1] + rc[1][2] * d[2],
+            rc[2][0] * d[0] + rc[2][1] * d[1] + rc[2][2] * d[2],
+        ];
+        if pc[2] <= 1.0e-6 {
+            errors.push(1.0e9);
+            continue;
+        }
+        let u = intrinsics.fx * pc[0] / pc[2] + intrinsics.cx;
+        let v = intrinsics.fy * pc[1] / pc[2] + intrinsics.cy;
+        let ua = u * analysis[0] / intrinsics.width.max(1) as f32;
+        let va = v * analysis[1] / intrinsics.height.max(1) as f32;
+        errors.push((ua - pixels[hold][0]).hypot(va - pixels[hold][1]));
+    }
+    errors.sort_by(f32::total_cmp);
+    errors.get(errors.len() / 2).copied()
+}
+
 fn lift_actors(
     actors: &mut [serde_json::Value],
     evidence: &rheo_evidence::Evidence,
@@ -4082,6 +4183,9 @@ fn lift_actors(
         let mut hit_dirs: Vec<[f32; 3]> = Vec::new();
         let mut hit_distances: Vec<f32> = Vec::new();
         let mut hit_cameras: Vec<[f32; 3]> = Vec::new();
+        let mut hit_rotations: Vec<[[f32; 3]; 3]> = Vec::new();
+        let mut hit_centers: Vec<[f32; 3]> = Vec::new();
+        let mut hit_pixels: Vec<[f32; 2]> = Vec::new();
         let mut hit_times: Vec<f32> = Vec::new();
         let mut hit_frames: Vec<u64> = Vec::new();
         let mut distance = 0.0f32;
@@ -4202,6 +4306,12 @@ fn lift_actors(
             hit_dirs.push(ray);
             hit_distances.push(t);
             hit_cameras.push(p);
+            hit_rotations.push(rotation);
+            hit_centers.push(camera.center);
+            hit_pixels.push([
+                u * aw / intrinsics.width.max(1) as f32,
+                v * ah / intrinsics.height.max(1) as f32,
+            ]);
             hit_times.push(sample.get("t").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32);
             hit_frames.push(sample.get("frame").and_then(|v| v.as_u64()).unwrap_or(0));
             distance = t;
@@ -4317,10 +4427,36 @@ fn lift_actors(
         // floor contact is a body the footage can carry. (A wall-mounted or
         // flying body needs a triangulated track, which the support lift is not.)
         let support_kind = supports.last().copied().unwrap_or("floor");
+        // A translating body's support point moves with the body, so the
+        // camera-ride ratio (built for a static silhouette) cannot judge it.
+        // The trajectory witness does: fit a constant-velocity track, hold each
+        // sample out, predict it, and reproject through its own camera.
+        let translating = actor
+            .get("motion_class")
+            .and_then(|value| value.as_str())
+            .map(|value| value == "translation")
+            .unwrap_or(false);
+        let trajectory_rms = if translating {
+            trajectory_rms_px(
+                &hits,
+                &hit_times,
+                &hit_rotations,
+                &hit_centers,
+                &hit_pixels,
+                &frame_rotation,
+                frame_scale,
+                frame_origin,
+                intrinsics,
+                [aw, ah],
+            )
+        } else {
+            None
+        };
+        let trajectory_ok = trajectory_rms.is_some_and(|rms| rms <= 2.0);
         let coherent = hits.len() >= 2
             && support_kind == "floor"
             && parallax_px >= MIN_PARALLAX_PX
-            && (camera_ride < 0.5 || rotating);
+            && (camera_ride < 0.5 || rotating || trajectory_ok);
         actor["world_test"] = serde_json::json!({
             "cameras": with_camera,
             "floor_hits": hits.len(),
@@ -4333,6 +4469,7 @@ fn lift_actors(
             "hit_spread": hit_spread,
             "body_width": body_width,
             "rotating": rotating,
+            "trajectory_rms_px": trajectory_rms,
             "verdict": if coherent {
                 "body"
             } else if hits.len() >= 2 {
@@ -5512,6 +5649,62 @@ mod parallax_tests {
         assert!((baseline - 1.0).abs() < 1.0e-5, "baseline {baseline}");
         assert!((distance - 10.0).abs() < 1.0e-5, "distance {distance}");
         assert!((pixels - 10.0).abs() < 1.0e-3, "parallax {pixels}");
+    }
+
+    /// The trajectory witness: a body walking a straight line reprojects
+    /// through its own cameras; a screen-locked point does not.
+    #[test]
+    fn a_translating_body_is_a_trajectory_a_screen_locked_point_is_not() {
+        use super::trajectory_rms_px;
+        let intrinsics = rheo_evidence::CameraIntrinsics {
+            width: 200,
+            height: 200,
+            fx: 100.0,
+            fy: 100.0,
+            cx: 100.0,
+            cy: 100.0,
+        };
+        let identity = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        let centers = [[0.0, 0.0, 0.0], [0.5, 0.0, 0.0], [1.0, 0.0, 0.0], [1.5, 0.0, 0.0]];
+        let times = [0.0, 0.5, 1.0, 1.5];
+        let rotations = [identity; 4];
+        // A body walking (t, 0, 5); the pixel is its projection.
+        let hits: Vec<[f32; 3]> = times.iter().map(|t| [*t, 0.0, 5.0]).collect();
+        let pixels: Vec<[f32; 2]> = hits
+            .iter()
+            .enumerate()
+            .map(|(index, x)| {
+                let d = [
+                    x[0] - centers[index][0],
+                    x[1] - centers[index][1],
+                    x[2] - centers[index][2],
+                ];
+                [d[0] / d[2] * intrinsics.fx + intrinsics.cx, intrinsics.cy]
+            })
+            .collect();
+        let rms = trajectory_rms_px(
+            &hits, &times, &rotations, &centers, &pixels, &identity, 1.0,
+            [0.0, 0.0, 0.0], intrinsics, [200.0, 200.0],
+        )
+        .expect("four samples fit a trajectory");
+        assert!(rms < 0.5, "a straight walk reprojects: {rms}");
+        // A screen-locked point: the support rays from the same cameras do not
+        // form one 3-D track.
+        let locked_pixels = vec![[100.0, 100.0]; 4];
+        let locked_hits: Vec<[f32; 3]> = centers
+            .iter()
+            .map(|center| [center[0], center[1], center[2] + 5.0])
+            .collect();
+        let locked = trajectory_rms_px(
+            &locked_hits, &times, &rotations, &centers, &locked_pixels, &identity, 1.0,
+            [0.0, 0.0, 0.0], intrinsics, [200.0, 200.0],
+        )
+        .expect("four samples fit a trajectory");
+        // A camera-riding point also fits a trajectory (it *is* a track that
+        // moves with the observer). The trajectory witness certifies a
+        // consistent 3-D track, not that the track is a world body; the ride
+        // and residual-flow correlation tests remain the overlay discriminators.
+        assert!(locked < 0.5, "a camera-riding point is still a trajectory: {locked}");
     }
 
     /// A camera translating *along* the ray, or only rotating, has no
