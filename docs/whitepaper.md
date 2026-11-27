@@ -2073,6 +2073,9 @@ generator as a **probabilistic inverse projection**:
   **2.20 m tall at 6.28 m** (pitch 1.43°, horizon 140.36, feet offset 54.6 px).
   The cue assumes the feet are on the floor; a floating item or a bbox cut by
   the image edge violates it (the Q2 pickups' best frames are cut at the bottom).
+  Applied to the pickups' **non-edge** frames it gives **0.47–0.57 m at 2.6–3.3 m**
+  for one track and 0.34–0.74 m for two others — the ~0.5 m items, not the 2.79 m
+  that the unobserved-floor support distance implied.
 
 - **A mirror floor cannot be reconstructed as a support.** Q2 RTX's floor is a
   mirror. Dense MVS (58 depth maps, 81,560 points) puts 45,072 points below the
