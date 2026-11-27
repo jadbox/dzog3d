@@ -2038,7 +2038,13 @@ generator as a **probabilistic inverse projection**:
   uses only the intersection core, and the overlay falls back to the global mask
   when the local one is a wall line. The consensus silhouette's lowest row is
   the foot (a transient flash is averaged out), but a standing fight gives the
-  foot no parallax either: the Q2 Berserker's 6-frame track spans 0.054 m.
+
+  The motion-decomposition viewmodel mask (screen-stable AND inconsistent with
+  the camera warp) is implemented and unit-tested, but a global *translation*
+  warp sees a large screen-fixed object only on its leading edge: the interior
+  samples itself in the previous frame. The correct detector needs a per-pixel
+  flow field, where the viewmodel's flow is zero while the world carries the
+  camera flow.
 
 - **The floor is a slab away from the camera band with air above it.** A
   horizontal-constrained fit (normal = the observer's image-up, only the offset

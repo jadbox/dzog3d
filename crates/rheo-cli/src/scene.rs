@@ -1695,10 +1695,17 @@ fn extract_observer_overlay(frames: &std::path::Path, seed_frame: &str) -> Optio
         .position(|path| path.file_name().and_then(|name| name.to_str()) == Some(seed_frame))
         .unwrap_or(paths.len() / 2);
     let sampled = (seed_index / stride).min(images.len().saturating_sub(1));
+    let viewmodel = rheo_track::holo::viewmodel_mask(&images);
+    if std::env::var("RHEO_OVERLAY_DEBUG").is_ok() {
+        let fraction = viewmodel.as_ref().map(|mask| {
+            mask.iter().filter(|&&locked| locked).count() as f32 / (width * height).max(1) as f32
+        });
+        eprintln!("overlay: viewmodel mask fraction {fraction:?}");
+    }
     let global = rheo_track::holo::observer_stability_mask(&images);
     let local = rheo_track::holo::observer_stability_masks(&images)
         .and_then(|masks| masks.get(sampled).cloned());
-    let candidates = |mask: &[bool]| -> Option<(Vec<bool>, usize, usize, usize, usize, usize)> {
+    let candidates = |mask: &[bool]| -> Option<(Vec<bool>, usize, usize, usize, usize, usize, u8)> {
         if mask.len() != width * height {
             return None;
         }
@@ -1741,25 +1748,43 @@ fn extract_observer_overlay(frames: &std::path::Path, seed_frame: &str) -> Optio
             && coverage <= 0.35
             && bw as f32 >= width as f32 * 0.06
             && bh as f32 >= height as f32 * 0.04;
-        if plausible { Some((band, x0, y0, x1, y1, count)) } else { None }
+        if plausible { Some((band, x0, y0, x1, y1, count, 0)) } else { None }
     };
+    let viewmodel_candidate = viewmodel.as_deref().and_then(candidates);
     let global_candidate = global.as_deref().and_then(candidates);
     let local_candidate = local.as_deref().and_then(candidates);
     if std::env::var("RHEO_OVERLAY_DEBUG").is_ok() {
         eprintln!(
-            "overlay: {} frames, global {:?} local {:?}",
+            "overlay: {} frames, viewmodel {:?} global {:?} local {:?}",
             images.len(),
+            viewmodel_candidate.as_ref().map(|c| c.5),
             global_candidate.as_ref().map(|c| c.5),
             local_candidate.as_ref().map(|c| c.5)
         );
     }
-    // Prefer the mask with the larger body-like silhouette; either is a
-    // measurement, neither is invented when both are implausible.
-    let (band, x0, y0, x1, y1, count) = match (global_candidate, local_candidate) {
-        (Some(a), Some(b)) => if a.5 >= b.5 { a } else { b },
-        (Some(a), None) => a,
-        (None, Some(b)) => b,
-        (None, None) => return None,
+    // Prefer the motion-decomposed viewmodel; the stability masks are
+    // fallbacks. Either way the candidate must be a body-like silhouette; none
+    // is invented when all are implausible.
+    let mut best: Option<(Vec<bool>, usize, usize, usize, usize, usize, u8)> = None;
+    for (rank, candidate) in [
+        (0u8, viewmodel_candidate),
+        (1, global_candidate),
+        (2, local_candidate),
+    ] {
+        if let Some(mut candidate) = candidate {
+            let score = (rank, std::cmp::Reverse(candidate.5));
+            if best
+                .as_ref()
+                .is_none_or(|current| (current.6, std::cmp::Reverse(current.5)) > score)
+            {
+                candidate.6 = rank;
+                best = Some(candidate);
+            }
+        }
+    }
+    let (band, x0, y0, x1, y1, count) = match best {
+        Some((band, x0, y0, x1, y1, count, _)) => (band, x0, y0, x1, y1, count),
+        None => return None,
     };
     let coverage = count as f32 / (width * height) as f32;
     let pad = 2usize;

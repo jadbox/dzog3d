@@ -343,6 +343,18 @@ pub fn discover_rgb(frames: &[image::RgbImage], options: HoloOptions) -> HoloRep
     // held weapon and it merges with a body behind it. The *local* pair stability
     // is the law without the speed gate; a long capture's weapon animates, so a
     // per-frame mask is used for the candidates and the union for the track test.
+    // Motion decomposition: the viewmodel is screen-stable *and* inconsistent
+    // with the camera flow. This is a global mask (the weapon persists), and it
+    // is the primary observer mask when its coverage is body-like.
+    let viewmodel = if options.observer_mask {
+        viewmodel_mask(frames).filter(|mask| {
+            let fraction = mask.iter().filter(|&&locked| locked).count() as f32
+                / (width * height).max(1) as f32;
+            (0.002..=0.40).contains(&fraction)
+        })
+    } else {
+        None
+    };
     let observer_frames: Option<Vec<Vec<bool>>> = if options.observer_mask {
         observer_stability_masks(frames).map(|masks| {
             // A viewmodel silhouette is a small part of the frame. A "stable"
@@ -365,6 +377,11 @@ pub fn discover_rgb(frames: &[image::RgbImage], options: HoloOptions) -> HoloRep
         None
     };
     let mut hud_mask = internal_hud.clone();
+    if let Some(viewmodel) = viewmodel.as_ref() {
+        for (masked, locked) in hud_mask.iter_mut().zip(viewmodel) {
+            *masked |= *locked;
+        }
+    }
     if let Some(per_frame) = observer_frames.as_ref() {
         // The union of 60 local masks covers most of the frame (the world is
         // locally still somewhere); the *intersection* is the screen-locked core
@@ -402,6 +419,11 @@ pub fn discover_rgb(frames: &[image::RgbImage], options: HoloOptions) -> HoloRep
         // not the union over the capture (a union can mask pixels that were only
         // locally still in some unrelated pair).
         let mut frame_mask = internal_hud.clone();
+        if let Some(viewmodel) = viewmodel.as_ref() {
+            for (masked, locked) in frame_mask.iter_mut().zip(viewmodel) {
+                *masked |= *locked;
+            }
+        }
         if let Some(per_frame) = observer_frames.as_ref() {
             if let Some(local) = per_frame.get(t + 1).or_else(|| per_frame.get(t)) {
                 for (masked, locked) in frame_mask.iter_mut().zip(local) {
@@ -725,6 +747,95 @@ pub fn screen_locked_mask(frames: &[image::RgbImage]) -> Option<(Vec<bool>, usiz
         speeds.push(speed);
     }
     Some((detect_hud_mask(frames, &speeds, width, height), width, height))
+}
+
+/// The viewmodel mask by motion decomposition.
+///
+/// A held weapon is the one surface that is *screen-stable* while the world
+/// moves: warp the previous frame by the estimated camera motion and the world
+/// lines up (small residual), while the weapon does not (large residual). The
+/// two together — screen-stable AND inconsistent with the camera flow — are the
+/// observer's own body, not a wall that happens to drift slowly.
+pub fn viewmodel_mask(frames: &[image::RgbImage]) -> Option<Vec<bool>> {
+    if frames.len() < 3 {
+        return None;
+    }
+    let width = frames[0].width() as usize;
+    let height = frames[0].height() as usize;
+    if frames
+        .iter()
+        .any(|frame| frame.width() as usize != width || frame.height() as usize != height)
+    {
+        return None;
+    }
+    let pixels = width * height;
+    let lumas: Vec<Vec<u8>> = frames.iter().map(rgb_to_luma).collect();
+    let raw_limit: i32 = std::env::var("RHEO_VM_RAW")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(12);
+    let warp_limit: i32 = std::env::var("RHEO_VM_WARP")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(60);
+    let vote_fraction: f32 = std::env::var("RHEO_VM_VOTE")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(0.35);
+    let mut votes = vec![0u16; pixels];
+    let mut used = 0u16;
+    for t in 0..frames.len() - 1 {
+        let (model, _speed) = estimate_camera_model(&lumas[t], &lumas[t + 1], width, height);
+        let prev = frames[t].as_raw();
+        let next = frames[t + 1].as_raw();
+        let mut warped = vec![[0u8; 3]; pixels];
+        let mut valid = vec![false; pixels];
+        for y in 0..height {
+            for x in 0..width {
+                let (u, v) = global_motion(&model, x as f32, y as f32);
+                let tx = (x as f32 + u).round() as i32;
+                let ty = (y as f32 + v).round() as i32;
+                if tx >= 0 && ty >= 0 && tx < width as i32 && ty < height as i32 {
+                    let dst = ty as usize * width + tx as usize;
+                    let src = y * width + x;
+                    let p = src * 3;
+                    warped[dst] = [prev[p], prev[p + 1], prev[p + 2]];
+                    valid[dst] = true;
+                }
+            }
+        }
+        used += 1;
+        for index in 0..pixels {
+            if !valid[index] {
+                continue;
+            }
+            let p = index * 3;
+            let raw = (prev[p] as i32 - next[p] as i32).abs()
+                + (prev[p + 1] as i32 - next[p + 1] as i32).abs()
+                + (prev[p + 2] as i32 - next[p + 2] as i32).abs();
+            let warped_diff = (warped[index][0] as i32 - next[p] as i32).abs()
+                + (warped[index][1] as i32 - next[p + 1] as i32).abs()
+                + (warped[index][2] as i32 - next[p + 2] as i32).abs();
+            if raw <= raw_limit && warped_diff > warp_limit {
+                votes[index] += 1;
+            }
+        }
+    }
+    if used == 0 {
+        return None;
+    }
+    let threshold = ((used as f32) * vote_fraction).ceil() as u16;
+    let mask: Vec<bool> = votes.iter().map(|&vote| vote >= threshold).collect();
+    if std::env::var("RHEO_VIEWMODEL_DEBUG").is_ok() {
+        let max = votes.iter().copied().max().unwrap_or(0);
+        let above: usize = votes.iter().filter(|&&v| v > 0).count();
+        eprintln!(
+            "viewmodel: {used} pairs, max votes {max}, pixels with any vote {above} ({:.2}%), mask {:.2}%",
+            above as f32 * 100.0 / pixels as f32,
+            mask.iter().filter(|&&m| m).count() as f32 * 100.0 / pixels as f32
+        );
+    }
+    Some(mask)
 }
 
 /// Per-frame observer silhouettes from *local* pair stability.
@@ -2695,6 +2806,57 @@ mod tests {
             report.rejected_transients >= 1,
             "pure-red flash must be rejected as TransientEffect: {report:?}"
         );
+    }
+
+    /// The viewmodel is screen-fixed while the world follows the camera model:
+    /// its pixels vote, the drifting background does not.
+    #[test]
+    fn a_screen_fixed_square_is_a_viewmodel() {
+        use image::{Rgb, RgbImage};
+        let (w, h) = (96usize, 64usize);
+        let mut seed = 0x1234_5678_9abc_def0u64;
+        let mut noise = |index: usize| -> u8 {
+            let mut x = seed ^ (index as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+            x ^= x >> 33;
+            x = x.wrapping_mul(0xff51_afd7_ed55_8ccd);
+            x ^= x >> 33;
+            (x & 0xff) as u8
+        };
+        let background = |shift: i32, x: usize, y: usize| -> u8 {
+            let sx = (x as i32 - shift).rem_euclid(w as i32) as usize;
+            noise(y * w + sx)
+        };
+        let make = |shift: i32| -> RgbImage {
+            let mut image = RgbImage::new(w as u32, h as u32);
+            for y in 0..h {
+                for x in 0..w {
+                    let value = background(shift, x, y);
+                    let in_square = (40..56).contains(&x) && (44..60).contains(&y);
+                    image.put_pixel(
+                        x as u32,
+                        y as u32,
+                        if in_square {
+                            Rgb([120, 120, 120])
+                        } else {
+                            Rgb([value, value, value])
+                        },
+                    );
+                }
+            }
+            image
+        };
+        let frames = [make(0), make(4), make(8)];
+        let mask = viewmodel_mask(&frames).expect("a three-frame capture has a mask");
+        let at = |x: usize, y: usize| mask[y * w + x];
+        // Under a global *translation* warp, a screen-fixed square is
+        // inconsistent with the camera flow only on its leading edge (the
+        // interior samples itself in the previous frame). The mechanism is
+        // therefore an edge detector for large viewmodels; the interior needs a
+        // per-pixel flow field (zero flow while the world carries the global
+        // flow). The test pins the mechanism, including its limit.
+        assert!(at(41, 52), "the viewmodel's leading edge is inconsistent");
+        assert!(!at(48, 52), "the interior samples itself; a translation warp cannot see it");
+        assert!(!at(4, 4), "the drifting background is not the viewmodel");
     }
 }
 
