@@ -2094,6 +2094,17 @@ generator as a **probabilistic inverse projection**:
   no offset and the gauge stays on the standing prior. A dense reconstruction
   does not repair an unobserved support.
 
+- **A body's support is the nearest observed local surface, not the room's
+  bottom floor.** A Quake 1 Ogre stands on a raised stone plinth. The foot rays
+  miss the plinth (it is not a fitted room plane) and hit a room face, so the
+  support lift reads surface, the support point moves 4× the camera and the
+  body is refused — even though the crop is an unambiguous Ogre. The plinth is
+  a *local* support: it must be fitted from the points near the foot ray (the
+  same support law as a shelf or a table), not from the room's floor plane. The
+  0-16 s window of the same footage is static and the flythrough's large
+  candidates are level geometry, so this is the support law's gap, not a
+  detection gap.
+
 - **The floor is a slab away from the camera band with air above it.** A
   horizontal-constrained fit (normal = the observer's image-up, only the offset
   free) must reject the wall/ceiling band that hugs the cameras and require the
