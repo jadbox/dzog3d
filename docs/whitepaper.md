@@ -2063,6 +2063,15 @@ generator as a **probabilistic inverse projection**:
   the observer), so the witness certifies coherence, not world membership; the
   ride and residual-flow tests remain the overlay discriminators.
 
+- **A mirror floor cannot be reconstructed as a support.** Q2 RTX's floor is a
+  mirror. Dense MVS (58 depth maps, 81,560 points) puts 45,072 points below the
+  cameras, but they form a volume, not a plane: the strongest slab's density
+  continues upward (above-ratio 0.92), and a mirror-symmetry scan over candidate
+  floor heights shows no peak (match 0.29–0.38, maximum at the lowest height).
+  The reflected room is not recovered as a coherent mirror, so the floor offers
+  no offset and the gauge stays on the standing prior. A dense reconstruction
+  does not repair an unobserved support.
+
 - **The floor is a slab away from the camera band with air above it.** A
   horizontal-constrained fit (normal = the observer's image-up, only the offset
   free) must reject the wall/ceiling band that hugs the cameras and require the
