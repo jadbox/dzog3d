@@ -919,6 +919,17 @@ pub fn viewmodel_flow_mask(frames: &[image::RgbImage]) -> Option<Vec<bool>> {
             "flow: used {used} pairs, {voted} viewmodel blocks, mask {:.2}%",
             mask.iter().filter(|&&m| m).count() as f32 * 100.0 / pixels as f32
         );
+        if std::env::var("RHEO_VM_BLOCKS").is_ok() {
+            let mut blocks_list = Vec::new();
+            for r in 0..rows {
+                for c in 0..cols {
+                    if mask[(r * stride + block / 2) * width + c * stride + block / 2] {
+                        blocks_list.push((c, r));
+                    }
+                }
+            }
+            eprintln!("flow blocks {blocks_list:?}");
+        }
     }
     Some(mask)
 }

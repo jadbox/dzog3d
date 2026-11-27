@@ -2048,10 +2048,13 @@ generator as a **probabilistic inverse projection**:
   square's interior. The regularisation is a **modal flow per block over the
   capture**: a block whose successful matches are at zero while the global flow
   is >1 votes, tolerating the weapon's animation. Measured on Q2 RTX it finds
-  264 blocks / 14.7 %, but the crop is the blaster **plus scattered near-world
-  tiles** (the near world's modal flow is also ~0). The mask passes the loose
-  bbox gate and is still not a body silhouette, so the RTX overlay remains
-  declined; the non-RTX overlay stays on the global stability mask.
+  264 blocks / 14.7 %. The near world's modal flow is also ~0, so the raw mask
+  is a lattice; its **largest component spans the frame**. The weapon is the
+  **bottom-anchored compact cluster** (12 blocks, 80x64 px): selecting by place
+  and size (`flow_block_candidate`, ≤ half the frame) recovers it, and the
+  observed overlay is certified on Q2 RTX (silhouette **MAE 4.36 with vs 80.87
+  without**, 3,072 px; `out/442`). The non-RTX overlay stays on the global
+  stability mask (9,037 px).
 
   The complementary gate for a translating body is the **trajectory witness**:
   fit a constant-velocity 3-D track to the support points, hold each sample out,

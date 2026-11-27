@@ -1607,6 +1607,159 @@ fn open_faces(scene: &ObservedScene, panels: &[serde_json::Value]) -> Vec<serde_
 /// uses, and the component is selected by its place (the observer's own body is
 /// bottom-centred, not a corner scoreboard). The appearance is the footage's own
 /// pixels inside that silhouette; the provenance is `observed-overlay`.
+/// Select the viewmodel from the flow mask's block lattice.
+///
+/// The flow mask is a 12-px block per 16-px cell. Its largest component is the
+/// near-world lattice (it spans the frame); the weapon is a **bottom-anchored,
+/// compact** cluster (measured on Q2 RTX: 12 blocks, 80x64 px, at the bottom
+/// centre). Select by place and size, then fill the block cells into one
+/// silhouette.
+fn flow_block_candidate(
+    mask: &[bool],
+    width: usize,
+    height: usize,
+) -> Option<(Vec<bool>, usize, usize, usize, usize, usize, u8)> {
+    const BLOCK: usize = 12;
+    const STRIDE: usize = 16;
+    if width <= BLOCK + 2 || height <= BLOCK + 2 || mask.len() != width * height {
+        return None;
+    }
+    let cols = (width - BLOCK) / STRIDE + 1;
+    let rows = (height - BLOCK) / STRIDE + 1;
+    let mut grid = vec![false; cols * rows];
+    for r in 0..rows {
+        for c in 0..cols {
+            grid[r * cols + c] = mask[(r * STRIDE + BLOCK / 2) * width + c * STRIDE + BLOCK / 2];
+        }
+    }
+    // Block components.
+    let mut visited = vec![false; cols * rows];
+    let mut clusters: Vec<(Vec<(usize, usize)>, [usize; 4])> = Vec::new();
+    for start in 0..cols * rows {
+        if !grid[start] || visited[start] {
+            continue;
+        }
+        visited[start] = true;
+        let mut stack = vec![start];
+        let mut cells = Vec::new();
+        let (mut c0, mut r0, mut c1, mut r1) = (cols, rows, 0usize, 0usize);
+        while let Some(index) = stack.pop() {
+            let c = index % cols;
+            let r = index / cols;
+            cells.push((c, r));
+            c0 = c0.min(c);
+            r0 = r0.min(r);
+            c1 = c1.max(c + 1);
+            r1 = r1.max(r + 1);
+            for (nc, nr) in [
+                (c.wrapping_sub(1), r),
+                (c + 1, r),
+                (c, r.wrapping_sub(1)),
+                (c, r + 1),
+            ] {
+                if nc < cols && nr < rows && grid[nr * cols + nc] && !visited[nr * cols + nc] {
+                    visited[nr * cols + nc] = true;
+                    stack.push(nr * cols + nc);
+                }
+            }
+        }
+        clusters.push((cells, [c0, r0, c1, r1]));
+    }
+    // The weapon: bottom-anchored, compact, a few blocks. The near world spans
+    // the frame and is rejected by the half-frame size limit.
+    let mut best: Option<(Vec<(usize, usize)>, [usize; 4])> = None;
+    for (cells, bbox) in clusters {
+        let [c0, r0, c1, r1] = bbox;
+        let (w, h) = (c1 - c0, r1 - r0);
+        let bottom_anchored = r1 >= rows.saturating_sub(3);
+        let compact = w <= cols / 2 + 1 && h <= rows / 2 + 1;
+        if !bottom_anchored || !compact || cells.len() < 4 {
+            continue;
+        }
+        if best
+            .as_ref()
+            .is_none_or(|(current, _)| cells.len() > current.len())
+        {
+            best = Some((cells, bbox));
+        }
+    }
+    let (cells, [c0, r0, c1, r1]) = best?;
+    let mut band = vec![false; width * height];
+    for (c, r) in cells {
+        let x0 = c * STRIDE;
+        let y0 = r * STRIDE;
+        // Close the 4-px gap to the neighbouring block: a 2-px halo.
+        for y in y0.saturating_sub(2)..(y0 + BLOCK + 2).min(height) {
+            for x in x0.saturating_sub(2)..(x0 + BLOCK + 2).min(width) {
+                band[y * width + x] = true;
+            }
+        }
+    }
+    let x0 = c0 * STRIDE;
+    let y0 = r0 * STRIDE;
+    let x1 = ((c1.saturating_sub(1)) * STRIDE + BLOCK).min(width);
+    let y1 = ((r1.saturating_sub(1)) * STRIDE + BLOCK).min(height);
+    let mut count = 0usize;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            if band[y * width + x] {
+                count += 1;
+            }
+        }
+    }
+    Some((band, x0, y0, x1, y1, count, 0))
+}
+
+/// The largest 4-connected component of a mask: pixel count, bbox, fill.
+fn largest_component(mask: &[bool], width: usize, height: usize) -> Option<(usize, [usize; 4], f32)> {
+    if mask.len() != width * height {
+        return None;
+    }
+    let mut visited = vec![false; mask.len()];
+    let mut stack = Vec::new();
+    let mut best: Option<(Vec<usize>, [usize; 4])> = None;
+    for start in 0..mask.len() {
+        if !mask[start] || visited[start] {
+            continue;
+        }
+        visited[start] = true;
+        stack.push(start);
+        let mut pixels = Vec::new();
+        let (mut x0, mut y0, mut x1, mut y1) = (width, height, 0usize, 0usize);
+        while let Some(index) = stack.pop() {
+            pixels.push(index);
+            let x = index % width;
+            let y = index / width;
+            x0 = x0.min(x);
+            y0 = y0.min(y);
+            x1 = x1.max(x + 1);
+            y1 = y1.max(y + 1);
+            for (nx, ny) in [
+                (x.wrapping_sub(1), y),
+                (x + 1, y),
+                (x, y.wrapping_sub(1)),
+                (x, y + 1),
+            ] {
+                if nx < width && ny < height {
+                    let next = ny * width + nx;
+                    if mask[next] && !visited[next] {
+                        visited[next] = true;
+                        stack.push(next);
+                    }
+                }
+            }
+        }
+        if best.as_ref().is_none_or(|(current, _)| pixels.len() > current.len()) {
+            best = Some((pixels, [x0, y0, x1, y1]));
+        }
+    }
+    best.map(|(pixels, bbox)| {
+        let area = ((bbox[2] - bbox[0]).max(1) * (bbox[3] - bbox[1]).max(1)) as f32;
+        let fill = pixels.len() as f32 / area;
+        (pixels.len(), bbox, fill)
+    })
+}
+
 /// Keep the components of a mask that are larger than `min_area` pixels.
 ///
 /// The stability law admits low-contrast specks (a dark wall pixel that did not
@@ -1750,11 +1903,17 @@ fn extract_observer_overlay(frames: &std::path::Path, seed_frame: &str) -> Optio
             && bw as f32 >= width as f32 * 0.06
             && bh as f32 >= height as f32 * 0.04;
         if std::env::var("RHEO_OVERLAY_DEBUG").is_ok() {
-            eprintln!("candidate: count {count} bbox [{x0},{y0},{x1},{y1}] coverage {:.3} plausible {plausible}", coverage);
+            let largest = largest_component(&band, width, height);
+            eprintln!(
+                "candidate: count {count} bbox [{x0},{y0},{x1},{y1}] coverage {:.3} plausible {plausible} largest {largest:?}",
+                coverage
+            );
         }
         if plausible { Some((band, x0, y0, x1, y1, count, 0)) } else { None }
     };
-    let flow_candidate = flow_viewmodel.as_deref().and_then(candidates);
+    let flow_candidate = flow_viewmodel
+        .as_deref()
+        .and_then(|mask| flow_block_candidate(mask, width, height));
     let viewmodel_candidate = viewmodel.as_deref().and_then(candidates);
     let global_candidate = global.as_deref().and_then(candidates);
     let local_candidate = local.as_deref().and_then(candidates);
@@ -1772,12 +1931,12 @@ fn extract_observer_overlay(frames: &std::path::Path, seed_frame: &str) -> Optio
     // fallbacks. Either way the candidate must be a body-like silhouette; none
     // is invented when all are implausible.
     let mut best: Option<(Vec<bool>, usize, usize, usize, usize, usize, u8)> = None;
-    // The temporal-mode flow mask finds a *mixed* region on Q2 RTX (the weapon
-    // plus near-world blocks whose flow is also ~0); it is reported as a
-    // diagnostic, not used as the appearance. The stability masks certify.
-    let _ = flow_candidate;
+    // The flow mask's block lattice is narrowed to a bottom-anchored, compact
+    // cluster (the weapon) before it is used; when no such cluster exists the
+    // stability masks certify instead.
     for (rank, candidate) in [
-        (1u8, viewmodel_candidate),
+        (0u8, flow_candidate),
+        (1, viewmodel_candidate),
         (2, global_candidate),
         (3, local_candidate),
     ] {
@@ -2426,6 +2585,34 @@ mod tests {
         assert!(probe(80, 100, 0.0), "matter overhead under a lobe-free sky is a cover");
         assert!(!probe(80, 100, 0.5), "an explained sky keeps the field open");
         assert!(probe(20, 100, 0.9), "a dark overhead field is a cover");
+    }
+
+    /// The flow mask's lattice: the compact bottom cluster is the viewmodel;
+    /// a frame-spanning near-world lattice is rejected by the half-frame limit.
+    #[test]
+    fn the_flow_lattice_selects_the_compact_bottom_cluster() {
+        let (width, height) = (64usize, 64usize);
+        let mut mask = vec![false; width * height];
+        let mut block = |c: usize, r: usize| {
+            for y in r * 16..(r * 16 + 12).min(height) {
+                for x in c * 16..(c * 16 + 12).min(width) {
+                    mask[y * width + x] = true;
+                }
+            }
+        };
+        // A frame-spanning near-world lattice (top rows).
+        for c in 0..4 {
+            block(c, 0);
+        }
+        block(0, 1);
+        block(3, 1);
+        // A compact bottom cluster (the weapon).
+        for (c, r) in [(1, 2), (2, 2), (1, 3), (2, 3)] {
+            block(c, r);
+        }
+        let (_, x0, y0, x1, y1, _, _) =
+            flow_block_candidate(&mask, width, height).expect("a compact bottom cluster exists");
+        assert_eq!((x0, y0, x1, y1), (16, 32, 44, 60), "the weapon cluster, not the lattice");
     }
 
     /// The overlay's stability mask admits specks; a component below body area
