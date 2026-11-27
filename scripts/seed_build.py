@@ -316,7 +316,7 @@ def write_observed_views(scene: dict, evidence: dict, frames: Path, out: Path) -
     blob += struct.pack("<I", len(views))
     for pose, width, height, png in views:
         blob += struct.pack("<3f", *pose["position"])
-        blob += struct.pack("<3f", pose["yaw"], pose["pitch"], pose["fov_deg"])
+        blob += struct.pack("<4f", pose["yaw"], pose["pitch"], pose["fov_deg"], pose["roll"])
         blob += struct.pack("<3I", width, height, len(png))
         blob += png
     out.write_bytes(bytes(blob))

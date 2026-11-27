@@ -341,6 +341,7 @@ pub struct ObservedView {
     pub yaw: f32,
     pub pitch: f32,
     pub fov_deg: f32,
+    pub roll: f32,
     pub width: usize,
     pub height: usize,
     pub rgba: Vec<u8>,
@@ -392,10 +393,11 @@ fn parse_observed_views(bytes: &[u8]) -> Option<Vec<ObservedView>> {
         let yaw = f(offset + 12);
         let pitch = f(offset + 16);
         let fov_deg = f(offset + 20);
-        let width = u(offset + 24);
-        let height = u(offset + 28);
-        let length = u(offset + 32);
-        offset += 36;
+        let roll = f(offset + 24);
+        let width = u(offset + 28);
+        let height = u(offset + 32);
+        let length = u(offset + 36);
+        offset += 40;
         if offset + length > bytes.len() {
             return None;
         }
@@ -408,6 +410,7 @@ fn parse_observed_views(bytes: &[u8]) -> Option<Vec<ObservedView>> {
             yaw,
             pitch,
             fov_deg,
+            roll,
             width,
             height,
             rgba: image.into_raw(),
@@ -417,16 +420,202 @@ fn parse_observed_views(bytes: &[u8]) -> Option<Vec<ObservedView>> {
     Some(views)
 }
 
-/// Load the observed views, if the seed carries them. A seed without the
-/// section is unchanged: the proxy render is the only face.
-pub fn load_observed_views(path: &Path) -> Vec<ObservedView> {
+/// The observed radiance plus the seed's own proxy boxes. The renderer layers
+/// and extends its panels for the raster pass; the reprojection must use the
+/// seed's original fitted boxes, or it walks a different surface than the one
+/// the pages were baked on (measured: holdout edge IoU 0.056 vs the raw-box
+/// probe's 0.100).
+pub struct ObservedField {
+    pub views: Vec<ObservedView>,
+    pub panels: Vec<([f32; 3], [f32; 3])>,
+}
+
+/// Load the observed views and the seed's fitted panel boxes. A seed without
+/// the section is unchanged: the proxy render is the only face.
+pub fn load_observed_field(path: &Path) -> ObservedField {
+    let empty = ObservedField { views: Vec::new(), panels: Vec::new() };
     let Ok(bytes) = std::fs::read(path) else {
-        return Vec::new();
+        return empty;
     };
-    let Ok(section) = read_section(&bytes, "evidence/appearance") else {
-        return Vec::new();
+    let views = read_section(&bytes, "evidence/appearance")
+        .ok()
+        .and_then(|section| parse_observed_views(&section))
+        .unwrap_or_default();
+    let panels = read_section(&bytes, "scene")
+        .ok()
+        .and_then(|section| serde_json::from_slice::<serde_json::Value>(&section).ok())
+        .and_then(|scene| {
+            let boxes = scene.get("panels")?.as_array()?;
+            let mut out = Vec::with_capacity(boxes.len());
+            for panel in boxes {
+                let min = panel.get("min")?.as_array()?;
+                let max = panel.get("max")?.as_array()?;
+                if min.len() < 3 || max.len() < 3 {
+                    continue;
+                }
+                let at = |v: &[serde_json::Value], i: usize| v[i].as_f64().unwrap_or(0.0) as f32;
+                out.push((
+                    [at(min, 0), at(min, 1), at(min, 2)],
+                    [at(max, 0), at(max, 1), at(max, 2)],
+                ));
+            }
+            Some(out)
+        })
+        .unwrap_or_default();
+    ObservedField { views, panels }
+}
+
+/// Novel-pose reprojection: the proxy is the depth instrument, the observed
+/// views are the radiance. For each output ray, intersect the proxy panels,
+/// project the hit point into the nearest observed view, and sample that view's
+/// own pixels (through the view's roll). Pixels with no hit or no view sample
+/// keep the proxy render: the inferred fill. The result is unrolled; the
+/// caller's roll rotation then applies the current camera's face.
+fn reproject_observed(
+    rgba: &mut [u8],
+    width: usize,
+    height: usize,
+    panels: &[([f32; 3], [f32; 3])],
+    camera: &rheo_dzog_render::room::RoomCamera,
+    views: &[ObservedView],
+) {
+    if views.is_empty() || panels.is_empty() || width < 2 || height < 2 {
+        return;
+    }
+    if rgba.len() < width * height * 4 {
+        return;
+    }
+    let cross = |a: [f32; 3], b: [f32; 3]| {
+        [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
     };
-    parse_observed_views(&section).unwrap_or_default()
+    let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let unit = |a: [f32; 3]| {
+        let n = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt().max(1e-9);
+        [a[0] / n, a[1] / n, a[2] / n]
+    };
+    let mut best = 0usize;
+    let mut best_d = f32::INFINITY;
+    for (index, view) in views.iter().enumerate() {
+        let d = [
+            view.position[0] - camera.position[0],
+            view.position[1] - camera.position[1],
+            view.position[2] - camera.position[2],
+        ];
+        let distance = dot(d, d);
+        if distance < best_d {
+            best_d = distance;
+            best = index;
+        }
+    }
+    let view = &views[best];
+    let forward = [
+        camera.yaw.sin() * camera.pitch.cos(),
+        camera.pitch.sin(),
+        camera.yaw.cos() * camera.pitch.cos(),
+    ];
+    let right = unit(cross([0.0, 1.0, 0.0], forward));
+    let up = cross(right, forward);
+    let tan_half = (0.5 * camera.fov_deg.to_radians()).tan();
+    let aspect = width as f32 / height as f32;
+    let view_forward = [
+        view.yaw.sin() * view.pitch.cos(),
+        view.pitch.sin(),
+        view.yaw.cos() * view.pitch.cos(),
+    ];
+    let view_right = unit(cross([0.0, 1.0, 0.0], view_forward));
+    let view_up = cross(view_right, view_forward);
+    let view_f = (view.height as f32 * 0.5) / (0.5 * view.fov_deg.to_radians()).tan().max(1e-6);
+    let vcx = view.width as f32 * 0.5;
+    let vcy = view.height as f32 * 0.5;
+    let (roll_sin, roll_cos) = view.roll.sin_cos();
+    for y in 0..height {
+        let gy = (1.0 - 2.0 * (y as f32 + 0.5) / height as f32) * tan_half;
+        for x in 0..width {
+            let gx = (2.0 * (x as f32 + 0.5) / width as f32 - 1.0) * tan_half * aspect;
+            let dir = unit([
+                forward[0] + gx * right[0] + gy * up[0],
+                forward[1] + gx * right[1] + gy * up[1],
+                forward[2] + gx * right[2] + gy * up[2],
+            ]);
+            // Nearest proxy panel along the ray (slab intersection).
+            let mut hit = f32::INFINITY;
+            for (panel_min, panel_max) in panels {
+                let mut near = 0.0f32;
+                let mut far = f32::INFINITY;
+                let mut misses = false;
+                for axis in 0..3 {
+                    let d = dir[axis];
+                    let o = camera.position[axis];
+                    if d.abs() < 1e-9 {
+                        if o < panel_min[axis] || o > panel_max[axis] {
+                            misses = true;
+                            break;
+                        }
+                        continue;
+                    }
+                    let inv = 1.0 / d;
+                    let t0 = (panel_min[axis] - o) * inv;
+                    let t1 = (panel_max[axis] - o) * inv;
+                    near = near.max(t0.min(t1));
+                    far = far.min(t0.max(t1));
+                    if far < near {
+                        misses = true;
+                        break;
+                    }
+                }
+                if !misses && near > 1e-4 && near < hit {
+                    hit = near;
+                }
+            }
+            if !hit.is_finite() {
+                continue;
+            }
+            let point = [
+                camera.position[0] + hit * dir[0],
+                camera.position[1] + hit * dir[1],
+                camera.position[2] + hit * dir[2],
+            ];
+            let offset = [
+                point[0] - view.position[0],
+                point[1] - view.position[1],
+                point[2] - view.position[2],
+            ];
+            let depth = dot(offset, view_forward);
+            if depth <= 1e-3 {
+                continue;
+            }
+            let u = vcx + view_f * dot(offset, view_right) / depth;
+            let v = vcy + view_f * dot(offset, view_up) / depth;
+            if u < 0.0 || v < 0.0 || u >= view.width as f32 - 1.0 || v >= view.height as f32 - 1.0 {
+                continue;
+            }
+            let (su, sv) = if view.roll.abs() < 1e-6 {
+                (u, v)
+            } else {
+                let dx = u - vcx;
+                let dy = v - vcy;
+                (vcx + roll_cos * dx - roll_sin * dy, vcy + roll_sin * dx + roll_cos * dy)
+            };
+            if su < 0.0 || sv < 0.0 || su >= view.width as f32 - 1.0 || sv >= view.height as f32 - 1.0 {
+                continue;
+            }
+            let x0 = su.floor() as usize;
+            let y0 = sv.floor() as usize;
+            let fx = su - x0 as f32;
+            let fy = sv - y0 as f32;
+            let at = |px: usize, py: usize, channel: usize| {
+                view.rgba[(py * view.width + px) * 4 + channel] as f32
+            };
+            let target = (y * width + x) * 4;
+            for channel in 0..3 {
+                let top = at(x0, y0, channel) * (1.0 - fx) + at(x0 + 1, y0, channel) * fx;
+                let bottom = at(x0, y0 + 1, channel) * (1.0 - fx) + at(x0 + 1, y0 + 1, channel) * fx;
+                rgba[target + channel] = (top * (1.0 - fy) + bottom * fy)
+                    .round()
+                    .clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
 }
 
 /// Composite the observer's own appearance into the rendered frame.
@@ -3451,7 +3640,8 @@ pub(crate) fn swept_move(
 fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> Result<(), String> {
     let style = load_style(&options.bundle)?;
     let overlay = load_overlay(&options.bundle)?;
-    let observed_views = load_observed_views(&options.bundle);
+    let observed_field = load_observed_field(&options.bundle);
+    let observed_views = &observed_field.views;
     let anchors = load_mission(&options.bundle)?;
     let (device, queue) = headless_device()?;
     let gi_period: u32 = std::env::var("RHEO_GI_PERIOD")
@@ -4046,18 +4236,31 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                 previous = Some(rgba.clone());
             }
         }
+        // At a registered pose the observed frame is the truth; at a novel pose
+        // the observed radiance is reprojected through the proxy depth, with the
+        // proxy render as the inferred fill. The source radiance already carries
+        // its own weapon and HUD, so the synthetic faces are skipped when the
+        // observation is used directly.
+        let observed = observed_views
+            .iter()
+            .find(|view| view.matches(&scene.camera));
+        if observed.is_none() && !observed_views.is_empty() {
+            reproject_observed(
+                &mut rgba,
+                options.width as usize,
+                options.height as usize,
+                &observed_field.panels,
+                &scene.camera,
+                observed_views,
+            );
+        }
         if roll.abs() > 1.0e-5 {
             rotate_rgba(&mut rgba, options.width as usize, options.height as usize, roll);
         }
-        // At a registered pose the observed frame is the truth. The source
-        // radiance already carries its own weapon and HUD, so the synthetic
-        // faces are skipped; a held-out pose keeps the proxy render.
-        let observed = observed_views
-            .iter()
-            .find(|view| view.matches(&scene.camera))
-            .map(|view| view.blit(&mut rgba, options.width as usize, options.height as usize))
-            .is_some();
-        if !observed {
+        if let Some(view) = observed {
+            view.blit(&mut rgba, options.width as usize, options.height as usize);
+        }
+        if observed.is_none() {
             // The observer's own appearance is screen-fixed, so it composites
             // after the world's roll and before the HUD. RHEO_NO_OVERLAY is the
             // A/B control: the same seed with the channel ablated.

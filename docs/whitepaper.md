@@ -2105,6 +2105,18 @@ generator as a **probabilistic inverse projection**:
   The one-command window audit (`scripts/window_audit.py`) runs the whole
   pipeline and, with `--vlm`, prints the crop labels beside the lift verdicts.
 
+- **A novel pose is a projection of observed radiance through measured
+  depth.** The player intersects the seed's raw fitted panel boxes (not the
+  renderer's layered panels), projects the hit point into the nearest
+  observed view, samples that view's pixels through its roll, and keeps the
+  proxy render as the inferred fill. Measured on the Q1 holdout (30 poses):
+  edge IoU **0.052 -> 0.081** median (**0.108** mean), MAE 20.38 -> 21.24,
+  SSIM 0.457 -> 0.405. Edge structure comes from the observation; the
+  photometric loss is the proxy depth (the arch is not in the panels) and
+  the screen-fixed HUD. A reference probe with the exact per-frame
+  intrinsics read 18.61 / 0.100 / 0.435, so the engine's remaining gap is
+  plumbing, not the law. Per-view measured depth is the next rung.
+
 - **At a registered pose the observed frame is the truth.** The seed carries
   the fit poses' source frames (`evidence/appearance`: pose + PNG). The
   player matches a registered pose and reproduces that frame exactly; a
