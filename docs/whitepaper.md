@@ -2124,8 +2124,9 @@ generator as a **probabilistic inverse projection**:
   (`explained` ~ 0) the space is enclosed and the dome is a failed inference:
   drawing it turns every opening into daylight. The seed drops it and the
   renderer's room background closes the unobserved exterior. Measured on the
-  Quake 1 longplay (30-40 s, 60 poses): median MAE **30.0 -> 18.98**, SSIM
-  **0.445 -> 0.484** with the dome dropped. The canonical Q2 RTX seed is
+  Quake 1 longplay (30-40 s): fit median MAE **31.98**, holdout **28.45** with
+  the dome, against **18.98** over all 60 poses without it; SSIM **0.445 /
+  0.439 -> 0.484**. The canonical Q2 RTX seed is
   unchanged because its rays never miss a panel, so the law is a per-capture
   fact, not a global switch.
 

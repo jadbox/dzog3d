@@ -136,6 +136,39 @@ def main() -> None:
             continue
         images[name] = np.asarray(Image.open(path).convert("RGB"), dtype=np.float32) / 255.0
 
+    # The support's depth buffer is per *camera*, not per panel: a panel only
+    # reads it. Computing it inside the panel loop made a 33-panel bake
+    # quadratic in the panel count (33 x 30 reprojections of 25k points).
+    step = 4
+    bh = height_px // step + 1
+    bw = width_px // step + 1
+    support_buffers: dict[str, np.ndarray] = {}
+
+    def support_buffer(name: str, position, world_to_camera) -> np.ndarray:
+        cached = support_buffers.get(name)
+        if cached is not None:
+            return cached
+        buffer_ = np.full((bh, bw), np.inf)
+        if len(support):
+            off_s = support - position
+            dist_s = np.linalg.norm(off_s, axis=1)
+            dir_s = off_s / np.maximum(dist_s, 1e-6)[:, None]
+            cam_s = dir_s @ world_to_camera.T
+            z_s = cam_s[:, 2]
+            u_s = cx + fx * cam_s[:, 0] / np.where(np.abs(z_s) < 1e-6, 1e-6, z_s)
+            v_s = cy + fy * cam_s[:, 1] / np.where(np.abs(z_s) < 1e-6, 1e-6, z_s)
+            ok_s = ((z_s > 1e-3) & (u_s >= 0) & (u_s < width_px - 1)
+                    & (v_s >= 0) & (v_s < height_px - 1))
+            if ok_s.any():
+                np.minimum.at(
+                    buffer_,
+                    (np.minimum((v_s[ok_s] / step).astype(int), bh - 1),
+                     np.minimum((u_s[ok_s] / step).astype(int), bw - 1)),
+                    dist_s[ok_s],
+                )
+        support_buffers[name] = buffer_
+        return buffer_
+
     for index, entry in enumerate(scene["panels"]):
         if only is not None and index not in only:
             continue
@@ -205,30 +238,11 @@ def main() -> None:
             # Nothing else may stand between the eye and the texel: the panel
             # boxes, and the reconstruction's own points (the actor, the weapon).
             if len(support):
-                off_s = support - position
-                dist_s = np.linalg.norm(off_s, axis=1)
-                dir_s = off_s / np.maximum(dist_s, 1e-6)[:, None]
-                cam_s = dir_s @ world_to_camera.T
-                z_s = cam_s[:, 2]
-                u_s = cx + fx * cam_s[:, 0] / np.where(np.abs(z_s) < 1e-6, 1e-6, z_s)
-                v_s = cy + fy * cam_s[:, 1] / np.where(np.abs(z_s) < 1e-6, 1e-6, z_s)
-                ok_s = ((z_s > 1e-3) & (u_s >= 0) & (u_s < width_px - 1)
-                        & (v_s >= 0) & (v_s < height_px - 1))
-                if ok_s.any():
-                    step = 4
-                    bh = height_px // step + 1
-                    bw = width_px // step + 1
-                    buffer_ = np.full((bh, bw), np.inf)
-                    np.minimum.at(
-                        buffer_,
-                        (np.minimum((v_s[ok_s] / step).astype(int), bh - 1),
-                         np.minimum((u_s[ok_s] / step).astype(int), bw - 1)),
-                        dist_s[ok_s],
-                    )
-                    occ_u = np.clip((u / step).astype(int), 0, bw - 1)
-                    occ_v = np.clip((v / step).astype(int), 0, bh - 1)
-                    nearest = buffer_[occ_v, occ_u]
-                    visible &= ~(nearest < safe - 0.08)
+                buffer_ = support_buffer(name, position, world_to_camera)
+                occ_u = np.clip((u / step).astype(int), 0, bw - 1)
+                occ_v = np.clip((v / step).astype(int), 0, bh - 1)
+                nearest = buffer_[occ_v, occ_u]
+                visible &= ~(nearest < safe - 0.08)
             for other, (olo, ohi) in enumerate(boxes):
                 if other == index:
                     continue
@@ -298,6 +312,14 @@ def main() -> None:
         }
         entry["sample_provenance"] = "observed-page"
         seen = float((weight > 0).mean())
+        if seen <= 0.0:
+            # A panel the track never saw carries no page: the fitted albedo is
+            # its honest face. A flat stand-in would be a page claim without an
+            # observation, and it also hides the difference in the gate.
+            entry.pop("sample", None)
+            entry.pop("sample_provenance", None)
+            print(f"  panel {index:2} {tu}x{tv}  unseen: no page")
+            continue
         print(f"  panel {index:2} {tu}x{tv}  seen {seen:.2f}  albedo {np.round(albedo,3)}")
 
     scene_path.write_text(json.dumps(scene))
