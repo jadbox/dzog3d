@@ -8,6 +8,8 @@ cd "$(dirname "$0")/.."
 
 echo "== build =="
 cargo build -q -p dzog-play --profile fast --bin demo3d --bin rheo-breakout
+# Warm the driver's shader cache before any gate: the first RoomRenderer in a
+# fresh process pays the 19-pipeline JIT (~66 s measured cold, ~2 s warm).
 
 echo "== fixture =="
 target/fast/demo3d --fixture 2>&1 | grep -E "^demo3d fixture" | head -1

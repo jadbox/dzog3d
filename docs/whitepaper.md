@@ -2094,6 +2094,17 @@ generator as a **probabilistic inverse projection**:
   no offset and the gauge stays on the standing prior. A dense reconstruction
   does not repair an unobserved support.
 
+- **A semantic label is an inference face, and the crop is the evidence.** The
+  discovery's `creature`/`item` kind is inferred from 2-D form; a local
+  vision-language model's label is a second inference, recorded as
+  `vlm-inference`. Neither upgrades the observed crop. Measured with a local
+  Qwen3VL-8B: the Q2 "pickups" are a **health bar** and a **flickering light
+  effect**, and the Q2 RTX full-window "creatures" are a gun, walls, a green
+  display, a red ball, a cross and a bird. The earlier item-size claim is
+  withdrawn; entity crops must be triaged before an item or enemy is stated.
+  The one-command window audit (`scripts/window_audit.py`) runs the whole
+  pipeline and, with `--vlm`, prints the crop labels beside the lift verdicts.
+
 - **A body's support is the nearest observed local surface, not the room's
   bottom floor.** A Quake 1 Ogre stands on a raised stone plinth. The foot rays
   miss the plinth (it is not a fitted room plane) and hit a room face, so the
