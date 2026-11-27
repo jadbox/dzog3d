@@ -1901,7 +1901,10 @@ fn extract_observer_overlay(frames: &std::path::Path, seed_frame: &str) -> Optio
         let plausible = count >= (width * height / 500).max(128)
             && coverage <= 0.35
             && bw as f32 >= width as f32 * 0.06
-            && bh as f32 >= height as f32 * 0.04;
+            && bh as f32 >= height as f32 * 0.04
+            // A viewmodel is a body-like silhouette, not a full-width status
+            // strip (measured: a Quake 1 HUD row is 707x37, aspect 19).
+            && (bw as f32 / bh.max(1) as f32) <= 10.0;
         if std::env::var("RHEO_OVERLAY_DEBUG").is_ok() {
             let largest = largest_component(&band, width, height);
             eprintln!(

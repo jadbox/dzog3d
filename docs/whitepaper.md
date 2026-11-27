@@ -2056,6 +2056,11 @@ generator as a **probabilistic inverse projection**:
   without**, 3,072 px; `out/442`). The non-RTX overlay stays on the global
   stability mask (9,037 px).
 
+  A candidate must be body-like: the aspect gate (width/height ≤ 10) rejects a
+  full-width status strip (measured: a Quake 1 HUD row is 707×37, aspect 19)
+  while the Q2 overlays (80×64 and 473×105) pass. Without it the HUD replaced
+  the viewmodel.
+
   The complementary gate for a translating body is the **trajectory witness**:
   fit a constant-velocity 3-D track to the support points, hold each sample out,
   predict it and reproject through its own camera. A straight walk reprojects
@@ -2073,6 +2078,9 @@ generator as a **probabilistic inverse projection**:
   **2.20 m tall at 6.28 m** (pitch 1.43°, horizon 140.36, feet offset 54.6 px).
   The cue assumes the feet are on the floor; a floating item or a bbox cut by
   the image edge violates it (the Q2 pickups' best frames are cut at the bottom).
+  Applied to the pickups' **non-edge** frames it gives **0.47–0.57 m at 2.6–3.3 m**
+  for one track and 0.34–0.74 m for two others — the ~0.5 m items, not the
+  2.79 m that the unobserved-floor support distance implied.
   Applied to the pickups' **non-edge** frames it gives **0.47–0.57 m at 2.6–3.3 m**
   for one track and 0.34–0.74 m for two others — the ~0.5 m items, not the 2.79 m
   that the unobserved-floor support distance implied.
