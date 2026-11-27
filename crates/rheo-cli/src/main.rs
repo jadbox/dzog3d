@@ -4222,6 +4222,93 @@ fn trajectory_rms_px(
     errors.get(errors.len() / 2).copied()
 }
 
+/// The local support: a horizontal plane fitted to the SfM points near the
+/// foot rays (a plinth, a shelf, a table). The room floor is only the largest
+/// case; a raised body has no lift without its own support. Returns the plane
+/// height along the physical up, the ray indices that meet it, their hits and
+/// the inlier count.
+fn local_support_plane(
+    hit_dirs: &[[f32; 3]],
+    hit_cameras: &[[f32; 3]],
+    points: &[[f32; 3]],
+    up: [f32; 3],
+) -> Option<(f32, Vec<usize>, Vec<[f32; 3]>, usize)> {
+    if hit_dirs.is_empty() || points.is_empty() {
+        return None;
+    }
+    let mut near = vec![false; points.len()];
+    for (index, point) in points.iter().enumerate() {
+        // The point is near *some* foot ray: the same t window as the lift.
+        'rays: for (dir, camera) in hit_dirs.iter().zip(hit_cameras) {
+            let v = [point[0] - camera[0], point[1] - camera[1], point[2] - camera[2]];
+            let t = v[0] * dir[0] + v[1] * dir[1] + v[2] * dir[2];
+            if t <= 0.3 || t >= 15.0 {
+                continue;
+            }
+            let d = [v[0] - t * dir[0], v[1] - t * dir[1], v[2] - t * dir[2]];
+            if (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() < 0.25 {
+                near[index] = true;
+                break 'rays;
+            }
+        }
+    }
+    let heights: Vec<f32> = points
+        .iter()
+        .zip(&near)
+        .filter(|(_, is_near)| **is_near)
+        .map(|(point, _)| up[0] * point[0] + up[1] * point[1] + up[2] * point[2])
+        .collect();
+    if heights.len() < 32 {
+        return None;
+    }
+    let mut lo = f32::INFINITY;
+    let mut hi = f32::NEG_INFINITY;
+    for value in &heights {
+        lo = lo.min(*value);
+        hi = hi.max(*value);
+    }
+    let width = ((hi - lo) / 48.0).max(1.0e-4);
+    let mut counts = vec![0usize; 48];
+    for value in &heights {
+        let bin = (((value - lo) / width) as usize).min(47);
+        counts[bin] += 1;
+    }
+    let peak = (0..48).max_by_key(|bin| counts[*bin])?;
+    let centre = lo + (peak as f32 + 0.5) * width;
+    let mut inliers: Vec<f32> = heights
+        .iter()
+        .copied()
+        .filter(|value| (value - centre).abs() <= width)
+        .collect();
+    if inliers.len() < 24 {
+        return None;
+    }
+    inliers.sort_by(f32::total_cmp);
+    let plane = inliers[inliers.len() / 2];
+    let mut indices = Vec::new();
+    let mut hits = Vec::new();
+    for (index, (dir, camera)) in hit_dirs.iter().zip(hit_cameras).enumerate() {
+        let denom = up[0] * dir[0] + up[1] * dir[1] + up[2] * dir[2];
+        if denom.abs() < 1.0e-6 {
+            continue;
+        }
+        let origin = up[0] * camera[0] + up[1] * camera[1] + up[2] * camera[2];
+        let t = (plane - origin) / denom;
+        if t > 0.2 && t < 15.0 {
+            indices.push(index);
+            hits.push([
+                camera[0] + t * dir[0],
+                camera[1] + t * dir[1],
+                camera[2] + t * dir[2],
+            ]);
+        }
+    }
+    if indices.len() < 4 {
+        return None;
+    }
+    Some((plane, indices, hits, inliers.len()))
+}
+
 fn lift_actors(
     actors: &mut [serde_json::Value],
     evidence: &rheo_evidence::Evidence,
@@ -4260,6 +4347,27 @@ fn lift_actors(
     // is needed anywhere in the lift.
     let tan_v = intrinsics.height as f32 / (2.0 * intrinsics.fy.max(1.0));
     let tan_h = intrinsics.width as f32 / (2.0 * intrinsics.fx.max(1.0));
+    // The physical up in the seed's world frame and the world points: the local
+    // support fit needs both. The down axis is the observer's image-down; the
+    // world up is its negation through the one recorded frame.
+    let down = rheo_relations::observer_gravity(evidence);
+    let up_world = {
+        let up = apply(&frame_rotation, [-down[0], -down[1], -down[2]]);
+        let length = (up[0] * up[0] + up[1] * up[1] + up[2] * up[2]).sqrt().max(1.0e-9);
+        [up[0] / length, up[1] / length, up[2] / length]
+    };
+    let world_points: Vec<[f32; 3]> = evidence
+        .points
+        .iter()
+        .map(|point| {
+            let q = apply(&frame_rotation, point.xyz);
+            [
+                (q[0] - frame_origin[0]) * frame_scale,
+                (q[1] - frame_origin[1]) * frame_scale,
+                (q[2] - frame_origin[2]) * frame_scale,
+            ]
+        })
+        .collect();
     let mut lifted = 0;
     for actor in actors.iter_mut() {
         let frame_size = actor
@@ -4419,21 +4527,52 @@ fn lift_actors(
                 hits.len()
             );
         }
-        // The 3-D verdict: the floor hits must be one body in 3-D, not a
-        // screen-locked element. The test is the camera-ride ratio: a static
-        // world point's floor lift stays put while the camera translates
-        // (ratio ~0); a HUD/overlay element's lift rides the camera (ratio ~1).
-        // The separation is between those two laws, not a per-game speed.
+        // The support: the room floor, or a *local* horizontal plane fitted to
+        // the SfM points near the foot rays (a plinth/shelf the room floor does
+        // not carry). A raised body has no lift without its own support.
+        let local_support = local_support_plane(&hit_dirs, &hit_cameras, &world_points, up_world);
+        let (support_kind, gate_hits, gate_indices) = match &local_support {
+            Some((_, indices, local_hits, _)) => ("local-plane", local_hits.clone(), indices.clone()),
+            None => (
+                supports.last().copied().unwrap_or("floor"),
+                hits.clone(),
+                (0..hits.len()).collect::<Vec<usize>>(),
+            ),
+        };
+        let gate_dirs: Vec<[f32; 3]> = gate_indices.iter().map(|i| hit_dirs[*i]).collect();
+        let gate_cameras: Vec<[f32; 3]> = gate_indices.iter().map(|i| hit_cameras[*i]).collect();
+        // The support distance is the measured camera-to-hit length; for a
+        // local plane this is the plane intersection, not the room-face t.
+        let gate_distances: Vec<f32> = gate_hits
+            .iter()
+            .zip(&gate_cameras)
+            .map(|(hit, camera)| {
+                let d = [hit[0] - camera[0], hit[1] - camera[1], hit[2] - camera[2]];
+                (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
+            })
+            .collect();
+        let gate_times: Vec<f32> = gate_indices.iter().map(|i| hit_times[*i]).collect();
+        let gate_frames: Vec<u64> = gate_indices.iter().map(|i| hit_frames[*i]).collect();
+        let gate_rotations: Vec<[[f32; 3]; 3]> =
+            gate_indices.iter().map(|i| hit_rotations[*i]).collect();
+        let gate_centers: Vec<[f32; 3]> = gate_indices.iter().map(|i| hit_centers[*i]).collect();
+        let gate_pixels: Vec<[f32; 2]> = gate_indices.iter().map(|i| hit_pixels[*i]).collect();
+        // The 3-D verdict: the support hits must be one body in 3-D, not a
+        // screen-locked element. The camera-ride ratio is the static-silhouette
+        // test; the trajectory witness covers a moving one.
         let mut rides: Vec<f32> = Vec::new();
-        for index in 1..hits.len() {
+        for index in 1..gate_hits.len() {
             let dh = {
-                let d = [hits[index][0] - hits[index - 1][0], hits[index][2] - hits[index - 1][2]];
+                let d = [
+                    gate_hits[index][0] - gate_hits[index - 1][0],
+                    gate_hits[index][2] - gate_hits[index - 1][2],
+                ];
                 (d[0] * d[0] + d[1] * d[1]).sqrt()
             };
             let dc = {
                 let d = [
-                    hit_cameras[index][0] - hit_cameras[index - 1][0],
-                    hit_cameras[index][2] - hit_cameras[index - 1][2],
+                    gate_cameras[index][0] - gate_cameras[index - 1][0],
+                    gate_cameras[index][2] - gate_cameras[index - 1][2],
                 ];
                 (d[0] * d[0] + d[1] * d[1]).sqrt()
             };
@@ -4447,44 +4586,28 @@ fn lift_actors(
             rides.sort_by(f32::total_cmp);
             rides[rides.len() / 2]
         };
-        // A body's depth also needs an observer that *translates*: a rotation-
-        // only capture sees one projection, and the floor point is an assumption,
-        // not a triangulation. The camera span over the track is the missing
-        // witness; below a body radius it is a projection, not a body.
         let camera_span = {
             let mut reach = 0.0f32;
-            for a in &hit_cameras {
-                for b in &hit_cameras {
+            for a in &gate_cameras {
+                for b in &gate_cameras {
                     let d = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
                     reach = reach.max((d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt());
                 }
             }
             reach
         };
-        // The translation witness is the parallax, not a metre count: the
-        // observer's baseline perpendicular to the mean ray, divided by the
-        // support distance, is the angle the support point swings through the
-        // image. A gauge rescales both lengths, so this ratio is scale-free;
-        // expressed in analysis pixels it is the footage's own unit. Below the
-        // track's own wobble, the support is an assumption, not a measurement.
         let focal = intrinsics.fx * aw / (intrinsics.width.max(1) as f32);
-        let parallax_px = support_parallax_px(&hit_dirs, &hit_cameras, &hit_distances, focal);
-        let (perpendicular_baseline, support_distance, parallax_px) = parallax_px;
+        let (perpendicular_baseline, support_distance, parallax_px) =
+            support_parallax_px(&gate_dirs, &gate_cameras, &gate_distances, focal);
         if std::env::var("RHEO_LIFT_DEBUG").is_ok() {
             eprintln!(
-                "lift3d: actor {} hits {} cameras {} span {camera_span:.3} ride {camera_ride:.3} parallax {parallax_px:.2}px (baseline {perpendicular_baseline:.3}, support {support_distance:.2})",
+                "lift3d: actor {} hits {} cameras {} support {} span {camera_span:.3} ride {camera_ride:.3} parallax {parallax_px:.2}px (baseline {perpendicular_baseline:.3}, support {support_distance:.2})",
                 actor.get("id").and_then(|v| v.as_u64()).unwrap_or(0),
-                hits.len(),
-                hit_cameras.len()
+                gate_hits.len(),
+                gate_cameras.len(),
+                support_kind,
             );
         }
-        // An animating body (a rotating pickup) has a silhouette centre that
-        // moves without the body moving; the ride test assumes a static
-        // silhouette. The periodic class is the footage's own statement of that
-        // animation, so it exempts the ride — but only within the body's own
-        // size. A rotating body's lifted point stays inside its diameter; a
-        // screen-locked UI element's support point swings across the room, and
-        // an unbounded exemption would admit it.
         let periodic = actor
             .get("motion_class")
             .and_then(|value| value.as_str())
@@ -4501,8 +4624,8 @@ fn lift_actors(
             .unwrap_or((0.08, 0.16));
         let hit_spread = {
             let mut reach = 0.0f32;
-            for a in &hits {
-                for b in &hits {
+            for a in &gate_hits {
+                for b in &gate_hits {
                     let d = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
                     reach = reach.max((d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt());
                 }
@@ -4511,32 +4634,22 @@ fn lift_actors(
         };
         let body_width = 2.0 * support_distance * tan_h * width_frac as f32;
         let rotating = periodic && hit_spread <= (2.0 * body_width).max(0.05);
-        // The support depth's relative error is 1/parallax (1 px of ray
-        // noise); 6 px is ~17 %, the order of a body's own radial extent, so
-        // below it the body's *depth* is no better known than its *width*.
         const MIN_PARALLAX_PX: f32 = 6.0;
-        // A body is supported by the *floor*, not by a wall. A ray that lands on
-        // the room's side or top surface has found a surface feature (a
-        // doorway, a poster, a shelf edge), not a grounded silhouette; only a
-        // floor contact is a body the footage can carry. (A wall-mounted or
-        // flying body needs a triangulated track, which the support lift is not.)
-        let support_kind = supports.last().copied().unwrap_or("floor");
-        // A translating body's support point moves with the body, so the
-        // camera-ride ratio (built for a static silhouette) cannot judge it.
-        // The trajectory witness does: fit a constant-velocity track, hold each
-        // sample out, predict it, and reproject through its own camera.
         let translating = actor
             .get("motion_class")
             .and_then(|value| value.as_str())
             .map(|value| value == "translation")
             .unwrap_or(false);
-        let trajectory_rms = if translating {
+        // The trajectory witness is data, not a label: run it whenever the
+        // support gives at least four samples, including a local plane (the
+        // discovery's motion class can miss a walk when the camera is panning).
+        let trajectory_rms = if translating || local_support.is_some() {
             trajectory_rms_px(
-                &hits,
-                &hit_times,
-                &hit_rotations,
-                &hit_centers,
-                &hit_pixels,
+                &gate_hits,
+                &gate_times,
+                &gate_rotations,
+                &gate_centers,
+                &gate_pixels,
                 &frame_rotation,
                 frame_scale,
                 frame_origin,
@@ -4547,13 +4660,19 @@ fn lift_actors(
             None
         };
         let trajectory_ok = trajectory_rms.is_some_and(|rms| rms <= 2.0);
-        let coherent = hits.len() >= 2
-            && support_kind == "floor"
+        let supported = support_kind == "floor" || support_kind == "local-plane";
+        let coherent = gate_hits.len() >= 2
+            && supported
             && parallax_px >= MIN_PARALLAX_PX
             && (camera_ride < 0.5 || rotating || trajectory_ok);
+        let near_body = !coherent
+            && supported
+            && local_support.is_some()
+            && parallax_px >= MIN_PARALLAX_PX
+            && trajectory_rms.is_some_and(|rms| rms <= 12.0);
         actor["world_test"] = serde_json::json!({
             "cameras": with_camera,
-            "floor_hits": hits.len(),
+            "floor_hits": gate_hits.len(),
             "outside": outside,
             "camera_ride": camera_ride,
             "camera_span": camera_span,
@@ -4564,16 +4683,30 @@ fn lift_actors(
             "body_width": body_width,
             "rotating": rotating,
             "trajectory_rms_px": trajectory_rms,
+            "local_support": local_support.as_ref().map(|(height, _, _, inliers)| {
+                serde_json::json!({"height": height, "inliers": inliers})
+            }),
             "verdict": if coherent {
                 "body"
-            } else if hits.len() >= 2 {
+            } else if near_body {
+                "near-body"
+            } else if gate_hits.len() >= 2 {
                 "projection"
             } else {
                 "fragment"
             },
             "support": support_kind,
-            "provenance": "inferred-floor"
+            "provenance": if support_kind == "local-plane" {
+                "inferred-local-support"
+            } else {
+                "inferred-floor"
+            }
         });
+        let hits = gate_hits;
+        let hit_times = gate_times;
+        let hit_frames = gate_frames;
+        let distance = gate_distances.last().copied().unwrap_or(distance);
+        let support = support_kind;
         if !coherent {
             continue;
         }
@@ -4591,13 +4724,18 @@ fn lift_actors(
             .and_then(|v| v.as_f64())
             .unwrap_or(0.4) as f32;
         let albedo = luma.clamp(0.03, 1.0);
-        let support = supports.last().copied().unwrap_or("floor");
-        // A vertical capsule at the support: on the floor it stands from y=0;
-        // on a wall/ceiling it is centred on the measured hit.
+        // A vertical capsule at the support: on the room floor it stands from
+        // y=0; on a local plane (a plinth) from the plane's own height; on a
+        // wall/ceiling it is centred on the measured hit.
         let (a, b) = if support == "floor" {
             (
                 [position[0], 0.0, position[2]],
                 [position[0], height, position[2]],
+            )
+        } else if support == "local-plane" {
+            (
+                [position[0], position[1], position[2]],
+                [position[0], (position[1] + height).min(room_max[1]), position[2]],
             )
         } else {
             let mid = (position[1] - 0.5 * height).max(0.0);
@@ -4624,7 +4762,13 @@ fn lift_actors(
             "color": [albedo, albedo, albedo],
             "distance_m": distance,
             "samples": hits.len(),
-            "provenance": if support == "floor" { "inferred-floor" } else { "inferred-surface" }
+            "provenance": if support == "floor" {
+                "inferred-floor"
+            } else if support == "local-plane" {
+                "inferred-local-support"
+            } else {
+                "inferred-surface"
+            }
         });
         lifted += 1;
     }

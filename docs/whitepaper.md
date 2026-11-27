@@ -2105,6 +2105,17 @@ generator as a **probabilistic inverse projection**:
   The one-command window audit (`scripts/window_audit.py`) runs the whole
   pipeline and, with `--vlm`, prints the crop labels beside the lift verdicts.
 
+- **The local support is a plane fitted near the foot rays.** The lift
+  histograms the physical-up coordinate of the SfM points within 0.25 units of
+  the foot rays and takes the strongest slab (>=24 inliers); its median is the
+  plane offset. The support hit is the ray-plane intersection. Measured on the
+  Quake 1 Ogre's plinth: **825 inliers, height -2.087**, support distance 2.64,
+  parallax 11.97 px; the trajectory leave-one-out drops from **57.9 px** (room
+  floor support) to **9.31 px**. The residual is the walking sprite's feet, so
+  the track is a **near-body** (support + parallax + trajectory <=12 px), not a
+  body; only `body` is placed and animated. The semantic crop remains the second
+  face: a Q2 near-body whose crop the VLM calls a UI display is not a body.
+
 - **A body's support is the nearest observed local surface, not the room's
   bottom floor.** A Quake 1 Ogre stands on a raised stone plinth. The foot rays
   miss the plinth (it is not a fitted room plane) and hit a room face, so the
