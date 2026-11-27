@@ -270,6 +270,12 @@ pub struct HoloReport {
     /// Refused tracks, as measured samples (bounded; no masks).
     #[serde(default)]
     pub rejected: Vec<RejectedTrack>,
+    /// Tracks the kind ladder left Unknown. They are not entities, but a body
+    /// can be missed when its camera-compensated motion cancels the camera's
+    /// (a monster walking toward the observer); the lift/VLM triage can test
+    /// them. Kept with their samples, capped.
+    #[serde(default)]
+    pub candidates: Vec<EntityHologram>,
     pub entities: Vec<EntityHologram>,
 }
 
@@ -321,6 +327,7 @@ pub fn discover_rgb(frames: &[image::RgbImage], options: HoloOptions) -> HoloRep
             rejected_transients: 0,
             rejected_projectiles: 0,
             rejected: Vec::new(),
+            candidates: Vec::new(),
             entities: Vec::new(),
         };
     }
@@ -483,6 +490,7 @@ pub fn discover_rgb(frames: &[image::RgbImage], options: HoloOptions) -> HoloRep
     let mut rejected_transients = 0usize;
     let mut rejected_projectiles = 0usize;
     let mut rejected: Vec<RejectedTrack> = Vec::new();
+    let mut candidates: Vec<EntityHologram> = Vec::new();
 
     for track in raw_tracks {
         let Some(hologram) = summarize_track(
@@ -518,6 +526,9 @@ pub fn discover_rgb(frames: &[image::RgbImage], options: HoloOptions) -> HoloRep
             EntityKind::Unknown => {
                 if rejected.len() < 40 {
                     rejected.push(RejectedTrack::of(&hologram));
+                }
+                if candidates.len() < 16 {
+                    candidates.push(hologram);
                 }
             }
         }
@@ -560,6 +571,11 @@ pub fn discover_rgb(frames: &[image::RgbImage], options: HoloOptions) -> HoloRep
     for (id, entity) in kept.iter_mut().enumerate() {
         entity.id = id;
     }
+    candidates.sort_by(|a, b| score_entity(b).total_cmp(&score_entity(a)));
+    candidates.truncate(16);
+    for (index, candidate) in candidates.iter_mut().enumerate() {
+        candidate.id = 1000 + index;
+    }
 
     HoloReport {
         frames: n,
@@ -573,6 +589,7 @@ pub fn discover_rgb(frames: &[image::RgbImage], options: HoloOptions) -> HoloRep
         rejected_transients,
         rejected_projectiles,
         rejected,
+        candidates,
         entities: kept,
     }
 }

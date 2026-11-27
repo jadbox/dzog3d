@@ -159,6 +159,21 @@ def main() -> None:
                 label = " | vlm: " + " ".join(answer.split())[:90]
         print(f"    #{entity['id']:<2} {entity.get('kind','?'):<8} {entity.get('motion','?'):<14} "
               f"f{entity.get('first_frame')}-{entity.get('last_frame')} bbox {entity.get('best_bbox')}{label}")
+    candidates = entities.get("candidates", [])
+    if candidates:
+        print(f"  candidates (unknown kind, lift-tested): {len(candidates)}")
+        for entity in candidates:
+            label = ""
+            if vlm is not None:
+                crop = work / "crops" / f"e{entity['id']:02d}_{entity.get('kind','unknown')}_f{entity.get('best_frame',0):04d}.png"
+                if not crop.exists():
+                    crop = work / "crops" / f"e{entity['id']}_{entity.get('kind','unknown')}_f{entity.get('best_frame',0):04d}.png"
+                if crop.exists():
+                    answer = vlm.ask(crop, vlm.MODEL, vlm.MMPROJ, vlm.PROMPT, args.vlm_tokens)
+                    entity["vlm"] = answer
+                    label = " | vlm: " + " ".join(answer.split())[:90]
+            print(f"    #{entity['id']:<4} {entity.get('kind','?'):<8} {entity.get('motion','?'):<14} "
+                  f"f{entity.get('first_frame')}-{entity.get('last_frame')} bbox {entity.get('best_bbox')}{label}")
     bodies = 0
     print("  lift:")
     for actor in actors:
@@ -176,6 +191,7 @@ def main() -> None:
         "reconstruction": camera_stats(evidence),
         "floor": floor,
         "entities": entities.get("entities", []),
+        "candidates": entities.get("candidates", []),
         "actors": actors,
         "bodies": bodies,
     }

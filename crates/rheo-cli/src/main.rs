@@ -1769,7 +1769,7 @@ fn evaluate_entities(args: &[String]) -> Result<(), String> {
             })
             .collect();
         paths.sort();
-        for entity in &report.entities {
+        for entity in report.entities.iter().chain(report.candidates.iter()) {
             let Some(frame_path) = paths.get(entity.best_frame) else {
                 continue;
             };
@@ -3955,11 +3955,22 @@ fn actors_from_report(path: &Path) -> Result<Vec<serde_json::Value>, String> {
         .get("fps")
         .and_then(|v| v.as_f64())
         .unwrap_or(12.0) as f32;
-    let entities = report
+    let mut entities = report
         .get("entities")
         .and_then(|v| v.as_array())
         .cloned()
         .unwrap_or_default();
+    // A body can be missed when its motion cancels the camera's. The discovery
+    // keeps those Unknown tracks as candidates; carry them into the lift with a
+    // marker, so the geometry gates (not the kind) decide. The kind stays
+    // unknown; a VLM label is a separate inference.
+    if let Some(candidates) = report.get("candidates").and_then(|v| v.as_array()) {
+        for candidate in candidates {
+            let mut candidate = candidate.clone();
+            candidate["candidate"] = serde_json::Value::Bool(true);
+            entities.push(candidate);
+        }
+    }
     let width = report.get("width").and_then(|v| v.as_u64()).unwrap_or(320);
     let height = report.get("height").and_then(|v| v.as_u64()).unwrap_or(180);
     let mut actors = Vec::new();
