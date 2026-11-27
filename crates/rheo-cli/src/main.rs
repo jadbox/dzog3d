@@ -3872,6 +3872,7 @@ fn actors_from_report(path: &Path) -> Result<Vec<serde_json::Value>, String> {
     for entity in entities {
         let mut frames: Vec<u64> = Vec::new();
         let mut boxes: Vec<Option<[f32; 4]>> = Vec::new();
+        let mut feet: Vec<Option<[f32; 2]>> = Vec::new();
         let samples: Vec<rheo_motion::TrackSample> = entity
             .get("sample_observations")
             .and_then(|v| v.as_array())
@@ -3888,6 +3889,9 @@ fn actors_from_report(path: &Path) -> Result<Vec<serde_json::Value>, String> {
                         b.get(2)?.as_f64()? as f32,
                         b.get(3)?.as_f64()? as f32,
                     ])
+                }));
+                feet.push(sample.get("foot").and_then(|f| f.as_array()).and_then(|f| {
+                    Some([f.first()?.as_f64()? as f32, f.get(1)?.as_f64()? as f32])
                 }));
                 Some(rheo_motion::TrackSample {
                     t: frame as f32 / fps,
@@ -3918,6 +3922,9 @@ fn actors_from_report(path: &Path) -> Result<Vec<serde_json::Value>, String> {
                 });
                 if let Some(bbox) = boxes.get(index).copied().flatten() {
                     record["bbox"] = serde_json::json!(bbox);
+                }
+                if let Some(foot) = feet.get(index).copied().flatten() {
+                    record["foot"] = serde_json::json!(foot);
                 }
                 record
             })
@@ -4105,7 +4112,15 @@ fn lift_actors(
                 x * intrinsics.width as f32 / aw.max(1.0),
                 y * intrinsics.height as f32 / ah.max(1.0),
             );
-            if let Some(bbox) = sample.get("bbox").and_then(|value| value.as_array()) {
+            if let Some(foot) = sample.get("foot").and_then(|value| value.as_array()) {
+                if let (Some(x), Some(y)) = (
+                    foot.first().and_then(|value| value.as_f64()),
+                    foot.get(1).and_then(|value| value.as_f64()),
+                ) {
+                    u = x as f32 * intrinsics.width as f32 / aw.max(1.0);
+                    v = y as f32 * intrinsics.height as f32 / ah.max(1.0);
+                }
+            } else if let Some(bbox) = sample.get("bbox").and_then(|value| value.as_array()) {
                 let pick = |index: usize| bbox.get(index).and_then(|value| value.as_f64());
                 if let (Some(x0), Some(x1), Some(y1)) = (pick(0), pick(2), pick(3)) {
                     u = (0.5 * (x0 + x1)) as f32 * intrinsics.width as f32 / aw.max(1.0);

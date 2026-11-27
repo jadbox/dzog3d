@@ -2031,9 +2031,14 @@ generator as a **probabilistic inverse projection**:
   body-height above the floor. The held weapon is the observer's own
   appearance and is masked by the same slow stability law the overlay uses;
   an unmasked viewmodel merges with an enemy behind it (measured: the full Q2
-  RTX window's tracks merged, the 14-frame window with the mask detected the
-  Berserker). A sprite track is still not a 3-D body: its bbox bottom jitters
-  with its attack flash, so the leave-one-out track reads 250-585 px.
+
+  The observer mask is **local**: a weapon bobs and fires, so no pixel is stable
+  across a long capture (measured: 7 % per windowed frame, empty intersection
+  over 60 frames). Each frame's local mask masks its candidates; the track test
+  uses only the intersection core, and the overlay falls back to the global mask
+  when the local one is a wall line. The consensus silhouette's lowest row is
+  the foot (a transient flash is averaged out), but a standing fight gives the
+  foot no parallax either: the Q2 Berserker's 6-frame track spans 0.054 m.
 
 - **The floor is a slab away from the camera band with air above it.** A
   horizontal-constrained fit (normal = the observer's image-up, only the offset

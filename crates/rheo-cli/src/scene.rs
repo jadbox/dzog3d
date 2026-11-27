@@ -1659,14 +1659,6 @@ fn filter_components(mask: &mut [bool], width: usize, height: usize, min_area: u
     }
 }
 
-/// Screen-locked pixels in a *slow* capture (the shared law in `rheo-track`).
-fn observer_locked_mask(images: &[image::RgbImage]) -> Option<(Vec<bool>, usize, usize)> {
-    let mask = rheo_track::holo::observer_stability_mask(images)?;
-    let width = images.first()?.width() as usize;
-    let height = images.first()?.height() as usize;
-    Some((mask, width, height))
-}
-
 fn extract_observer_overlay(frames: &std::path::Path, seed_frame: &str) -> Option<ObserverOverlay> {
     let mut paths: Vec<std::path::PathBuf> = std::fs::read_dir(frames)
         .ok()?
@@ -1688,75 +1680,88 @@ fn extract_observer_overlay(frames: &std::path::Path, seed_frame: &str) -> Optio
     for path in paths.iter().step_by(stride) {
         images.push(image::open(path).ok()?.to_rgb8());
     }
-    let (mask, width, height) = observer_locked_mask(&images)?;
+    let width = images.first()?.width() as usize;
+    let height = images.first()?.height() as usize;
     if width < 16 || height < 16 {
         return None;
     }
-    // The observer's body is anchored to the lower-middle field; a corner
-    // counter or a top banner is not the held object.
-    let band_x0 = (width as f32 * 0.10) as usize;
-    let band_x1 = (width as f32 * 0.90) as usize;
-    let band_y0 = (height as f32 * 0.55) as usize;
-    let (mut x0, mut y0, mut x1, mut y1) = (width, height, 0usize, 0usize);
-    let mut count = 0usize;
-    for y in band_y0..height {
-        for x in band_x0..band_x1 {
-            if mask[y * width + x] {
-                count += 1;
-                x0 = x0.min(x);
-                y0 = y0.min(y);
-                x1 = x1.max(x + 1);
-                y1 = y1.max(y + 1);
-            }
+    // Two lawful masks, one appearance. The *global* mask (stable across most
+    // moving pairs) is clean when the camera moves enough; the *local window*
+    // mask survives an animating viewmodel but admits the drifting wall. A
+    // candidate is plausible only as a body-sized silhouette in the lower-middle
+    // field: enough pixels, not a full frame, and not a thin wall line.
+    let seed_index = paths
+        .iter()
+        .position(|path| path.file_name().and_then(|name| name.to_str()) == Some(seed_frame))
+        .unwrap_or(paths.len() / 2);
+    let sampled = (seed_index / stride).min(images.len().saturating_sub(1));
+    let global = rheo_track::holo::observer_stability_mask(&images);
+    let local = rheo_track::holo::observer_stability_masks(&images)
+        .and_then(|masks| masks.get(sampled).cloned());
+    let candidates = |mask: &[bool]| -> Option<(Vec<bool>, usize, usize, usize, usize, usize)> {
+        if mask.len() != width * height {
+            return None;
         }
-    }
-    // The bottom status strip is HUD, not the held object: a row that is
-    // mostly locked across the band is a bar, not a silhouette. Removing those
-    // rows leaves the viewmodel above it (the synthetic HUD paints the strip).
-    let mut band = vec![false; width * height];
-    for y in band_y0..height {
-        let mut row = 0usize;
-        for x in band_x0..band_x1 {
-            if mask[y * width + x] {
-                row += 1;
-            }
-        }
-        if row * 10 < (band_x1 - band_x0) * 6 {
+        let band_x0 = (width as f32 * 0.10) as usize;
+        let band_x1 = (width as f32 * 0.90) as usize;
+        let band_y0 = (height as f32 * 0.55) as usize;
+        // A mostly-locked row across the band is the HUD status strip, not the
+        // held object; the synthetic HUD paints that strip.
+        let mut band = vec![false; width * height];
+        for y in band_y0..height {
+            let mut row = 0usize;
             for x in band_x0..band_x1 {
-                band[y * width + x] = mask[y * width + x];
+                if mask[y * width + x] {
+                    row += 1;
+                }
+            }
+            if row * 10 < (band_x1 - band_x0) * 6 {
+                for x in band_x0..band_x1 {
+                    band[y * width + x] = mask[y * width + x];
+                }
             }
         }
-    }
-    // Specks are not the observer's body; a component must have body area.
-    filter_components(&mut band, width, height, (width * height / 2000).max(48));
-    let (mut x0, mut y0, mut x1, mut y1) = (width, height, 0usize, 0usize);
-    count = 0;
-    for y in band_y0..height {
-        for x in band_x0..band_x1 {
-            if band[y * width + x] {
-                count += 1;
-                x0 = x0.min(x);
-                y0 = y0.min(y);
-                x1 = x1.max(x + 1);
-                y1 = y1.max(y + 1);
+        filter_components(&mut band, width, height, (width * height / 2000).max(48));
+        let (mut x0, mut y0, mut x1, mut y1) = (width, height, 0usize, 0usize);
+        let mut count = 0usize;
+        for y in band_y0..height {
+            for x in band_x0..band_x1 {
+                if band[y * width + x] {
+                    count += 1;
+                    x0 = x0.min(x);
+                    y0 = y0.min(y);
+                    x1 = x1.max(x + 1);
+                    y1 = y1.max(y + 1);
+                }
             }
         }
-    }
-    let coverage = count as f32 / (width * height) as f32;
+        let (bw, bh) = (x1.saturating_sub(x0), y1.saturating_sub(y0));
+        let coverage = count as f32 / (width * height) as f32;
+        let plausible = count >= (width * height / 500).max(128)
+            && coverage <= 0.35
+            && bw as f32 >= width as f32 * 0.06
+            && bh as f32 >= height as f32 * 0.04;
+        if plausible { Some((band, x0, y0, x1, y1, count)) } else { None }
+    };
+    let global_candidate = global.as_deref().and_then(candidates);
+    let local_candidate = local.as_deref().and_then(candidates);
     if std::env::var("RHEO_OVERLAY_DEBUG").is_ok() {
-        let locked = mask.iter().filter(|&&m| m).count() as f32 / (width * height) as f32;
         eprintln!(
-            "overlay: {} frames, mask {:.2}% locked, band count {count} bbox [{x0},{y0},{x1},{y1}] coverage {:.2}%",
+            "overlay: {} frames, global {:?} local {:?}",
             images.len(),
-            locked * 100.0,
-            coverage * 100.0
+            global_candidate.as_ref().map(|c| c.5),
+            local_candidate.as_ref().map(|c| c.5)
         );
     }
-    // A few pixels are noise, not a held object; a third of the frame is not a
-    // viewmodel either (that is the world or a full-screen menu).
-    if count < (width * height / 500).max(128) || x1 <= x0 || y1 <= y0 || coverage > 0.35 {
-        return None;
-    }
+    // Prefer the mask with the larger body-like silhouette; either is a
+    // measurement, neither is invented when both are implausible.
+    let (band, x0, y0, x1, y1, count) = match (global_candidate, local_candidate) {
+        (Some(a), Some(b)) => if a.5 >= b.5 { a } else { b },
+        (Some(a), None) => a,
+        (None, Some(b)) => b,
+        (None, None) => return None,
+    };
+    let coverage = count as f32 / (width * height) as f32;
     let pad = 2usize;
     let x0 = x0.saturating_sub(pad);
     let y0 = y0.saturating_sub(pad);

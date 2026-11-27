@@ -195,6 +195,12 @@ pub struct SampleObservation {
     /// half-height above the floor).
     #[serde(default)]
     pub bbox: [f32; 4],
+    /// The body's contact in this sample, normalized to `bbox`: the consensus
+    /// silhouette's lowest row and its horizontal centre. A transient flash at
+    /// the box bottom is suppressed by the consensus, so the foot stays on the
+    /// body, not on the effect.
+    #[serde(default)]
+    pub foot: [f32; 2],
     pub mask: Vec<f32>,
     pub rgb: Vec<[u8; 3]>,
 }
@@ -332,14 +338,54 @@ pub fn discover_rgb(frames: &[image::RgbImage], options: HoloOptions) -> HoloRep
     }
 
     // 2. Screen-locked observer mask (HUD, pillarbox borders, static overlays).
-    let mut hud_mask = detect_hud_mask(frames, &camera_speeds, width, height);
+    let internal_hud = detect_hud_mask(frames, &camera_speeds, width, height);
     // A slow capture has no camera-speed pairs, so the internal mask misses the
-    // held weapon and it merges with a body behind it. The slow stability mask
-    // is the same law without the speed gate; OR it in when asked.
-    if options.observer_mask {
-        if let Some(observer) = observer_stability_mask(frames) {
-            for (masked, locked) in hud_mask.iter_mut().zip(observer) {
-                *masked |= locked;
+    // held weapon and it merges with a body behind it. The *local* pair stability
+    // is the law without the speed gate; a long capture's weapon animates, so a
+    // per-frame mask is used for the candidates and the union for the track test.
+    let observer_frames: Option<Vec<Vec<bool>>> = if options.observer_mask {
+        observer_stability_masks(frames).map(|masks| {
+            // A viewmodel silhouette is a small part of the frame. A "stable"
+            // set covering most of the frame is the world drifting slowly, not
+            // the observer's body; discard it rather than mask the room.
+            masks
+                .into_iter()
+                .map(|mask| {
+                    let fraction = mask.iter().filter(|&&locked| locked).count() as f32
+                        / (width * height).max(1) as f32;
+                    if (0.002..=0.40).contains(&fraction) {
+                        mask
+                    } else {
+                        vec![false; width * height]
+                    }
+                })
+                .collect::<Vec<Vec<bool>>>()
+        })
+    } else {
+        None
+    };
+    let mut hud_mask = internal_hud.clone();
+    if let Some(per_frame) = observer_frames.as_ref() {
+        // The union of 60 local masks covers most of the frame (the world is
+        // locally still somewhere); the *intersection* is the screen-locked core
+        // the track test should use. Candidate extraction uses each frame's mask.
+        let mut intersection: Option<Vec<bool>> = None;
+        for mask in per_frame {
+            if !mask.iter().any(|locked| *locked) {
+                continue;
+            }
+            intersection = Some(match intersection {
+                None => mask.clone(),
+                Some(current) => current
+                    .iter()
+                    .zip(mask)
+                    .map(|(a, b)| *a && *b)
+                    .collect(),
+            });
+        }
+        if let Some(core) = intersection {
+            for (masked, locked) in hud_mask.iter_mut().zip(&core) {
+                *masked |= *locked;
             }
         }
     }
@@ -352,11 +398,22 @@ pub fn discover_rgb(frames: &[image::RgbImage], options: HoloOptions) -> HoloRep
     let grid = options.grid();
     let mut all_obs: Vec<Vec<Observation>> = vec![Vec::new(); n];
     for t in 0..n - 1 {
+        // The candidate extraction is local: mask this frame's own silhouette,
+        // not the union over the capture (a union can mask pixels that were only
+        // locally still in some unrelated pair).
+        let mut frame_mask = internal_hud.clone();
+        if let Some(per_frame) = observer_frames.as_ref() {
+            if let Some(local) = per_frame.get(t + 1).or_else(|| per_frame.get(t)) {
+                for (masked, locked) in frame_mask.iter_mut().zip(local) {
+                    *masked |= *locked;
+                }
+            }
+        }
         let dyn_obs = extract_dynamic_candidates(
             &frames[t],
             &frames[t + 1],
             &camera_models[t],
-            &hud_mask,
+            &frame_mask,
             width,
             height,
             t + 1,
@@ -365,7 +422,7 @@ pub fn discover_rgb(frames: &[image::RgbImage], options: HoloOptions) -> HoloRep
         let sal_obs = extract_salient_candidates(
             &frames[t + 1],
             &camera_models[t],
-            &hud_mask,
+            &frame_mask,
             width,
             height,
             t + 1,
@@ -668,6 +725,88 @@ pub fn screen_locked_mask(frames: &[image::RgbImage]) -> Option<(Vec<bool>, usiz
         speeds.push(speed);
     }
     Some((detect_hud_mask(frames, &speeds, width, height), width, height))
+}
+
+/// Per-frame observer silhouettes from *local* pair stability.
+///
+/// A held weapon bobs, fires and reloads, so over a long capture no pixel is
+/// stable across most of it (measured on Q2 RTX: the global mask finds 0 % over
+/// 60 frames but 2 % over a 14-frame span). The weapon is stable across the
+/// *local* pair, which is exactly what a viewmodel is: screen-attached from one
+/// frame to the next. Each frame's mask is the stable set of a moving
+/// neighbouring pair.
+pub fn observer_stability_masks(frames: &[image::RgbImage]) -> Option<Vec<Vec<bool>>> {
+    if frames.len() < 3 {
+        return None;
+    }
+    let width = frames[0].width() as usize;
+    let height = frames[0].height() as usize;
+    if frames
+        .iter()
+        .any(|frame| frame.width() as usize != width || frame.height() as usize != height)
+    {
+        return None;
+    }
+    let pixels = width * height;
+    // Pair masks: the pixels stable from t to t+1, only for a *moving* pair.
+    let mut pairs: Vec<Option<Vec<bool>>> = Vec::with_capacity(frames.len().saturating_sub(1));
+    let mut moving_pairs = 0usize;
+    for t in 0..frames.len() - 1 {
+        let (a, b) = (frames[t].as_raw(), frames[t + 1].as_raw());
+        let mut changed = 0usize;
+        let mut locked = vec![false; pixels];
+        for index in 0..pixels {
+            let p = index * 3;
+            let diff = (a[p] as i32 - b[p] as i32).abs()
+                + (a[p + 1] as i32 - b[p + 1] as i32).abs()
+                + (a[p + 2] as i32 - b[p + 2] as i32).abs();
+            if diff > 12 {
+                changed += 1;
+            } else {
+                locked[index] = true;
+            }
+        }
+        if changed as f32 > 0.10 * pixels as f32 {
+            moving_pairs += 1;
+            pairs.push(Some(locked));
+        } else {
+            pairs.push(None);
+        }
+    }
+    if moving_pairs < 2 {
+        return None;
+    }
+    // A single pair cannot separate a screen-locked weapon from a slowly
+    // drifting wall: much of the frame is stable in any one pair (measured:
+    // 65 %). The local *window* is the right unit — still short enough for an
+    // animating weapon, long enough for the world to drift.
+    // A viewmodel bobs and fires: it is stable in only part of a window, while
+    // a drifting wall is stable in much of one. The window and the fraction are
+    // measured on Q2 RTX: 5 pairs / 35 % keeps the weapon and loses most of the
+    // wall (a 60 % global threshold lost the weapon entirely over 60 frames).
+    const HALF_WINDOW: usize = 2;
+    let mut masks = Vec::with_capacity(frames.len());
+    for t in 0..frames.len() {
+        let lo = t.saturating_sub(HALF_WINDOW);
+        let hi = (t + HALF_WINDOW).min(pairs.len().saturating_sub(1));
+        let mut counts = vec![0u16; pixels];
+        let mut used = 0u16;
+        for pair in pairs.iter().take(hi + 1).skip(lo).flatten() {
+            used += 1;
+            for index in 0..pixels {
+                if pair[index] {
+                    counts[index] += 1;
+                }
+            }
+        }
+        if used == 0 {
+            masks.push(vec![false; pixels]);
+            continue;
+        }
+        let threshold = ((used as f32) * 0.35).ceil() as u16;
+        masks.push(counts.iter().map(|&count| count >= threshold).collect());
+    }
+    Some(masks)
 }
 
 /// The observer's own screen-locked silhouette in a slow capture.
@@ -2136,6 +2275,30 @@ fn summarize_track(
             mask[i] += obs.mask[i] / k;
         }
     }
+    // The contact is the consensus silhouette's lowest foreground row; a flash
+    // that only some frames show is averaged out, so the foot is the body's.
+    let mut foot_row = None;
+    for row in (0..grid).rev() {
+        if (0..grid).any(|col| mask[row * grid + col] >= 0.4) {
+            foot_row = Some(row);
+            break;
+        }
+    }
+    let (foot_frac, foot_x_frac) = match foot_row {
+        Some(row) => {
+            let cols: Vec<f32> = (0..grid)
+                .filter(|col| mask[row * grid + *col] >= 0.4)
+                .map(|col| col as f32 + 0.5)
+                .collect();
+            let x = if cols.is_empty() {
+                0.5
+            } else {
+                cols.iter().sum::<f32>() / cols.len() as f32 / grid as f32
+            };
+            ((row as f32 + 1.0) / grid as f32, x)
+        }
+        None => (1.0, 0.5),
+    };
     let rgb = best.rgb.clone();
     let symmetry = bilateral_symmetry(&mask, grid, grid);
     let _ = frames;
@@ -2158,6 +2321,12 @@ fn summarize_track(
                 obs.bbox[1] as f32,
                 obs.bbox[2] as f32,
                 obs.bbox[3] as f32,
+            ],
+            foot: [
+                obs.bbox[0] as f32
+                    + foot_x_frac * (obs.bbox[2] - obs.bbox[0]) as f32,
+                obs.bbox[1] as f32
+                    + foot_frac * (obs.bbox[3] - obs.bbox[1]) as f32,
             ],
             mask: obs.mask.clone(),
             rgb: obs
