@@ -293,6 +293,36 @@ def drop_unobserved_sky(bundle: Path, work: Path) -> tuple[Path, bool]:
     return enclosed, True
 
 
+def write_observed_views(scene: dict, evidence: dict, frames: Path, out: Path) -> int:
+    """The observed radiance of every fit pose: the source frame itself.
+
+    This is the idempotence face. At a registered pose the player draws the
+    observed frame; at a held-out pose it draws the proxy. One binary: `OBSV`,
+    count, then per view (position[3], yaw, pitch, fov, width, height, PNG
+    length) and the PNG bytes.
+    """
+    import struct
+    frame = M.Frame.of(scene)
+    fov = float(scene["camera"]["fov_deg"])
+    views = []
+    for name, camera in M.cameras(evidence, frame, "fit").items():
+        path = frames / name
+        if not path.exists():
+            continue
+        with Image.open(path) as image:
+            width, height = image.size
+        views.append((M.pose_of(camera, fov), width, height, path.read_bytes()))
+    blob = bytearray(b"OBSV")
+    blob += struct.pack("<I", len(views))
+    for pose, width, height, png in views:
+        blob += struct.pack("<3f", *pose["position"])
+        blob += struct.pack("<3f", pose["yaw"], pose["pitch"], pose["fov_deg"])
+        blob += struct.pack("<3I", width, height, len(png))
+        blob += png
+    out.write_bytes(bytes(blob))
+    return len(views)
+
+
 def build(profile_path: Path, out: Path, skip_pages=False, skip_exposure=False) -> dict:
     profile = json.loads(profile_path.read_text())
     evidence_path = Path(profile["evidence"])
@@ -442,6 +472,13 @@ def build(profile_path: Path, out: Path, skip_pages=False, skip_exposure=False) 
     for section in manifest["sections"]:
         spec += ["--section",
                  f"{section['name']}={section['role']}={unpacked / 'sections' / (section['name'] + '.bin')}"]
+    observed_views = 0
+    if profile.get("observed_views"):
+        appearance = unpacked / "sections/appearance.bin"
+        observed_views = write_observed_views(scene, evidence, frames, appearance)
+        spec += ["--section", f"evidence/appearance=inferred={appearance}"]
+        provenance["decisions"]["observed_views"] = observed_views
+        provenance_path.write_text(json.dumps(existing, indent=1))
     run([str(PROJECT / M.RHEO), "bundle", "pack", "--manifest",
          str(unpacked / "manifest.json"), "--seed", *spec, "--out", str(out)])
     return provenance

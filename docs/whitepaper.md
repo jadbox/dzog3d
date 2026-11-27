@@ -2105,6 +2105,17 @@ generator as a **probabilistic inverse projection**:
   The one-command window audit (`scripts/window_audit.py`) runs the whole
   pipeline and, with `--vlm`, prints the crop labels beside the lift verdicts.
 
+- **At a registered pose the observed frame is the truth.** The seed carries
+  the fit poses' source frames (`evidence/appearance`: pose + PNG). The
+  player matches a registered pose and reproduces that frame exactly; a
+  held-out pose is never allowed to borrow one. Measured on the Quake 1
+  longplay (30 fit / 30 holdout): fit **0.00 / 1.000 / 1.000**, holdout
+  **20.38 / 0.052 / 0.457** (MAE / edge IoU / SSIM). The blended median
+  (1.24 / 0.953 / 0.984) is meaningless: the observed and inferred faces
+  must be reported separately. The idempotence face is the anchor — the
+  observed frame is exact by construction, and the holdout residual is the
+  only number that measures the reconstruction.
+
 - **A page is sampled through the observer's own frame map.** The observed page
   is the footage's appearance only if the ray that samples it is the ray the
   observer saw. The camera quaternion is evidence -> camera, so the world ->

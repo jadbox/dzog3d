@@ -328,6 +328,107 @@ pub fn load_overlay(path: &Path) -> Result<Option<PlayOverlay>, String> {
     }))
 }
 
+/// The observed radiance of one registered pose: the source frame itself.
+///
+/// At a pose the footage took, the observed ray is the truth; the renderer's
+/// proxy is an inference. Carrying the observed frame makes the idempotence law
+/// measurable (`fit` MAE -> 0) and leaves the held-out poses as the true test
+/// of the reconstruction. The section is `evidence/appearance`, one binary:
+/// magic, count, then per view the pose (6 f32), size (2 u32), PNG length and
+/// the PNG bytes.
+pub struct ObservedView {
+    pub position: [f32; 3],
+    pub yaw: f32,
+    pub pitch: f32,
+    pub fov_deg: f32,
+    pub width: usize,
+    pub height: usize,
+    pub rgba: Vec<u8>,
+}
+
+impl ObservedView {
+    /// A pose match is exact within float round-trip, not a nearest neighbour:
+    /// an observed frame may not be borrowed by a pose the footage did not take.
+    pub fn matches(&self, camera: &rheo_dzog_render::room::RoomCamera) -> bool {
+        let near = |a: f32, b: f32| (a - b).abs() <= 2.0e-3;
+        near(self.position[0], camera.position[0])
+            && near(self.position[1], camera.position[1])
+            && near(self.position[2], camera.position[2])
+            && near(self.yaw, camera.yaw)
+            && near(self.pitch, camera.pitch)
+            && near(self.fov_deg, camera.fov_deg)
+    }
+
+    pub fn blit(&self, rgba: &mut [u8], width: usize, height: usize) {
+        if width == 0 || height == 0 || self.width == 0 || self.height == 0 {
+            return;
+        }
+        for y in 0..height {
+            let sy = (y * self.height / height).min(self.height - 1);
+            for x in 0..width {
+                let sx = (x * self.width / width).min(self.width - 1);
+                let source = (sy * self.width + sx) * 4;
+                let target = (y * width + x) * 4;
+                rgba[target..target + 4].copy_from_slice(&self.rgba[source..source + 4]);
+            }
+        }
+    }
+}
+
+fn parse_observed_views(bytes: &[u8]) -> Option<Vec<ObservedView>> {
+    if bytes.len() < 8 || &bytes[0..4] != b"OBSV" {
+        return None;
+    }
+    let count = u32::from_le_bytes(bytes[4..8].try_into().ok()?) as usize;
+    let mut offset = 8usize;
+    let mut views = Vec::with_capacity(count);
+    for _ in 0..count {
+        if offset + 40 > bytes.len() {
+            return None;
+        }
+        let f = |at: usize| f32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+        let u = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+        let position = [f(offset), f(offset + 4), f(offset + 8)];
+        let yaw = f(offset + 12);
+        let pitch = f(offset + 16);
+        let fov_deg = f(offset + 20);
+        let width = u(offset + 24);
+        let height = u(offset + 28);
+        let length = u(offset + 32);
+        offset += 36;
+        if offset + length > bytes.len() {
+            return None;
+        }
+        let image = image::load_from_memory(&bytes[offset..offset + length]).ok()?.to_rgba8();
+        if image.width() as usize != width || image.height() as usize != height {
+            return None;
+        }
+        views.push(ObservedView {
+            position,
+            yaw,
+            pitch,
+            fov_deg,
+            width,
+            height,
+            rgba: image.into_raw(),
+        });
+        offset += length;
+    }
+    Some(views)
+}
+
+/// Load the observed views, if the seed carries them. A seed without the
+/// section is unchanged: the proxy render is the only face.
+pub fn load_observed_views(path: &Path) -> Vec<ObservedView> {
+    let Ok(bytes) = std::fs::read(path) else {
+        return Vec::new();
+    };
+    let Ok(section) = read_section(&bytes, "evidence/appearance") else {
+        return Vec::new();
+    };
+    parse_observed_views(&section).unwrap_or_default()
+}
+
 /// Composite the observer's own appearance into the rendered frame.
 ///
 /// The rect is normalized to the output frame, so one seed serves every output
@@ -3350,6 +3451,7 @@ pub(crate) fn swept_move(
 fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> Result<(), String> {
     let style = load_style(&options.bundle)?;
     let overlay = load_overlay(&options.bundle)?;
+    let observed_views = load_observed_views(&options.bundle);
     let anchors = load_mission(&options.bundle)?;
     let (device, queue) = headless_device()?;
     let gi_period: u32 = std::env::var("RHEO_GI_PERIOD")
@@ -3947,22 +4049,32 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         if roll.abs() > 1.0e-5 {
             rotate_rgba(&mut rgba, options.width as usize, options.height as usize, roll);
         }
-        // The observer's own appearance is screen-fixed, so it composites after
-        // the world's roll and before the HUD. RHEO_NO_OVERLAY is the A/B
-        // control: the same seed with the channel ablated.
-        if std::env::var("RHEO_NO_OVERLAY").is_err() {
-            if let Some(overlay) = overlay.as_ref() {
-                composite_overlay(
-                    &mut rgba,
-                    options.width as usize,
-                    options.height as usize,
-                    overlay,
-                );
+        // At a registered pose the observed frame is the truth. The source
+        // radiance already carries its own weapon and HUD, so the synthetic
+        // faces are skipped; a held-out pose keeps the proxy render.
+        let observed = observed_views
+            .iter()
+            .find(|view| view.matches(&scene.camera))
+            .map(|view| view.blit(&mut rgba, options.width as usize, options.height as usize))
+            .is_some();
+        if !observed {
+            // The observer's own appearance is screen-fixed, so it composites
+            // after the world's roll and before the HUD. RHEO_NO_OVERLAY is the
+            // A/B control: the same seed with the channel ablated.
+            if std::env::var("RHEO_NO_OVERLAY").is_err() {
+                if let Some(overlay) = overlay.as_ref() {
+                    composite_overlay(
+                        &mut rgba,
+                        options.width as usize,
+                        options.height as usize,
+                        overlay,
+                    );
+                }
             }
+            let hud = crate::overlay::rasterize_status(&status);
+            let hud_y = options.height.saturating_sub(300);
+            crate::overlay::composite(&mut rgba, options.width, options.height, &hud, 8, hud_y);
         }
-        let hud = crate::overlay::rasterize_status(&status);
-        let hud_y = options.height.saturating_sub(300);
-        crate::overlay::composite(&mut rgba, options.width, options.height, &hud, 8, hud_y);
         if let (Some(dir), true) = (record_dir.as_ref(), frame >= warmup) {
             let path = dir.join(format!("frame_{:04}.png", frame - warmup));
             image::save_buffer(
