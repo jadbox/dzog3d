@@ -2063,6 +2063,17 @@ generator as a **probabilistic inverse projection**:
   the observer), so the witness certifies coherence, not world membership; the
   ride and residual-flow tests remain the overlay discriminators.
 
+- **The eye-height horizon is an in-shot ruler.** A body standing on the floor
+  has its feet on the floor at the camera's eye-height horizon. With camera
+  height `h` and focal `fy`, a floor point at distance `D` projects `fy*h/D`
+  pixels below the horizon, so a body's metric height is
+  `H = h*(v_feet-v_head)/(v_feet-v_horizon)` and its distance is
+  `fy*h/(v_feet-v_horizon)`. Only the standing prior and the pose are needed —
+  no SfM floor, no external game size. Measured on the Q2 RTX Berserker:
+  **2.20 m tall at 6.28 m** (pitch 1.43°, horizon 140.36, feet offset 54.6 px).
+  The cue assumes the feet are on the floor; a floating item or a bbox cut by
+  the image edge violates it (the Q2 pickups' best frames are cut at the bottom).
+
 - **A mirror floor cannot be reconstructed as a support.** Q2 RTX's floor is a
   mirror. Dense MVS (58 depth maps, 81,560 points) puts 45,072 points below the
   cameras, but they form a volume, not a plane: the strongest slab's density

@@ -68,6 +68,7 @@ fn evaluate(args: &[String]) -> Result<(), String> {
         [verb, rest @ ..] if verb == "covariance" => evaluate_covariance(rest),
         [verb, rest @ ..] if verb == "ba-covariance" => evaluate_ba_covariance(rest),
         [verb, rest @ ..] if verb == "floor" => evaluate_floor(rest),
+        [verb, rest @ ..] if verb == "floor-cue" => evaluate_floor_cue(rest),
         [verb, rest @ ..] if verb == "primitives" => evaluate_primitives(rest),
         [verb, rest @ ..] if verb == "stable-primitives" => evaluate_stable_primitives(rest),
         [verb, rest @ ..] if verb == "mdl-planes" => evaluate_mdl_planes(rest),
@@ -2935,6 +2936,99 @@ fn evaluate_floor(args: &[String]) -> Result<(), String> {
         std::fs::write(&path, serde_json::to_vec_pretty(&report).unwrap_or_default())
             .map_err(|e| format!("{}: {e}", path.display()))?;
     }
+    println!("{report}");
+    Ok(())
+}
+
+/// `rheo evaluate floor-cue --evidence <json> --frame <name> --bbox x0,y0,x1,y1
+///                           [--camera-height 1.6]`
+///
+/// The in-shot known-size cue: a body standing on the floor has its feet on the
+/// floor at the camera's eye-height horizon. For a camera of height `h` and
+/// focal `fy`, a floor point at distance `D` projects `fy*h/D` pixels below the
+/// horizon; the body's projected height over that offset is its height over the
+/// camera height. So the body's metric height is `h * (v_feet - v_head) /
+/// (v_feet - v_horizon)` — no SfM scale and no observed floor needed, only the
+/// standing prior and the horizon from the pose.
+fn evaluate_floor_cue(args: &[String]) -> Result<(), String> {
+    let mut evidence_path = None;
+    let mut frame = None;
+    let mut bbox = None;
+    let mut camera_height = 1.6f32;
+    let mut index = 0;
+    while index < args.len() {
+        match (args[index].as_str(), args.get(index + 1).cloned()) {
+            ("--evidence", Some(v)) => evidence_path = Some(PathBuf::from(v)),
+            ("--frame", Some(v)) => frame = Some(v),
+            ("--bbox", Some(v)) => {
+                let values: Vec<f32> = v
+                    .split(',')
+                    .map(|part| part.parse::<f32>())
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|_| "--bbox must be x0,y0,x1,y1")?;
+                if values.len() != 4 {
+                    return Err("--bbox must be x0,y0,x1,y1".into());
+                }
+                bbox = Some([values[0], values[1], values[2], values[3]]);
+            }
+            ("--camera-height", Some(v)) => {
+                camera_height = v.parse().map_err(|_| "--camera-height must be a number")?
+            }
+            (key, _) => return Err(format!("unknown floor-cue option {key}")),
+        }
+        index += 2;
+    }
+    let evidence_path = evidence_path.ok_or("floor-cue needs --evidence")?;
+    let frame = frame.ok_or("floor-cue needs --frame")?;
+    let [x0, y0, x1, y1] = bbox.ok_or("floor-cue needs --bbox")?;
+    let text = std::fs::read_to_string(&evidence_path)
+        .map_err(|e| format!("{}: {e}", evidence_path.display()))?;
+    let evidence = rheo_evidence::Evidence::from_json(&text)?;
+    let intrinsics = evidence.intrinsics.ok_or("floor-cue: no intrinsics")?;
+    let camera = evidence
+        .cameras
+        .iter()
+        .find(|camera| camera.name == frame)
+        .ok_or_else(|| format!("floor-cue: no camera {frame}"))?;
+    let down = rheo_relations::observer_gravity(&evidence);
+    let up = [-down[0], -down[1], -down[2]];
+    let q = camera.quaternion;
+    let rotation = rheo_ingest::colmap::quaternion_rotation([
+        q[0] as f64, q[1] as f64, q[2] as f64, q[3] as f64,
+    ])
+    .map(|row| row.map(|value| value as f32));
+    // Camera forward = R^T (0,0,1).
+    let forward = [
+        rotation[0][2], rotation[1][2], rotation[2][2],
+    ];
+    let pitch = (forward[0] * up[0] + forward[1] * up[1] + forward[2] * up[2])
+        .clamp(-1.0, 1.0)
+        .asin();
+    // Looking up moves the horizon down in a y-down image.
+    let horizon = intrinsics.cy + intrinsics.fy * pitch.tan();
+    let feet = y1;
+    let head = y0;
+    let below = feet - horizon;
+    if below <= 1.0 {
+        return Err(format!(
+            "floor-cue: bbox bottom {feet:.1} is at/above the horizon {horizon:.1}; no floor contact"
+        ));
+    }
+    let distance = intrinsics.fy * camera_height / below;
+    let height = camera_height * (feet - head) / below;
+    let width = camera_height * (x1 - x0) / below;
+    let report = serde_json::json!({
+        "frame": frame,
+        "camera_height_m": camera_height,
+        "pitch_deg": pitch.to_degrees(),
+        "horizon": horizon,
+        "bbox": [x0, y0, x1, y1],
+        "feet_offset_px": below,
+        "distance_m": distance,
+        "height_m": height,
+        "width_m": width,
+        "provenance": "known-size-camera-height"
+    });
     println!("{report}");
     Ok(())
 }
