@@ -2042,7 +2042,12 @@ generator as a **probabilistic inverse projection**:
   The motion-decomposition viewmodel mask (screen-stable AND inconsistent with
   the camera warp) is implemented and unit-tested, but a global *translation*
   warp sees a large screen-fixed object only on its leading edge: the interior
-  samples itself in the previous frame. The correct detector needs a per-pixel
+  samples itself in the previous frame. The correct detector is a per-block flow
+  field, where the viewmodel's flow is zero while the world carries the camera
+  flow; it is implemented (`viewmodel_flow_mask`) and recovers a static textured
+  square's interior. Measured on Q2 RTX the animated weapon's blocks fail the
+  block match (5/57 votes), so the weapon needs a regularised per-pixel flow;
+  the non-RTX overlay stays on the global stability mask.
 
   The complementary gate for a translating body is the **trajectory witness**:
   fit a constant-velocity 3-D track to the support points, hold each sample out,

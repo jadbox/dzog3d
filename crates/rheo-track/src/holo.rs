@@ -346,6 +346,17 @@ pub fn discover_rgb(frames: &[image::RgbImage], options: HoloOptions) -> HoloRep
     // Motion decomposition: the viewmodel is screen-stable *and* inconsistent
     // with the camera flow. This is a global mask (the weapon persists), and it
     // is the primary observer mask when its coverage is body-like.
+    // The per-block flow field is the strongest viewmodel statement: its blocks
+    // do not carry the global flow. Fall back to the warped-residual mask.
+    let viewmodel_flow = if options.observer_mask {
+        viewmodel_flow_mask(frames).filter(|mask| {
+            let fraction = mask.iter().filter(|&&locked| locked).count() as f32
+                / (width * height).max(1) as f32;
+            (0.002..=0.40).contains(&fraction)
+        })
+    } else {
+        None
+    };
     let viewmodel = if options.observer_mask {
         viewmodel_mask(frames).filter(|mask| {
             let fraction = mask.iter().filter(|&&locked| locked).count() as f32
@@ -377,6 +388,11 @@ pub fn discover_rgb(frames: &[image::RgbImage], options: HoloOptions) -> HoloRep
         None
     };
     let mut hud_mask = internal_hud.clone();
+    if let Some(viewmodel) = viewmodel_flow.as_ref() {
+        for (masked, locked) in hud_mask.iter_mut().zip(viewmodel) {
+            *masked |= *locked;
+        }
+    }
     if let Some(viewmodel) = viewmodel.as_ref() {
         for (masked, locked) in hud_mask.iter_mut().zip(viewmodel) {
             *masked |= *locked;
@@ -419,6 +435,11 @@ pub fn discover_rgb(frames: &[image::RgbImage], options: HoloOptions) -> HoloRep
         // not the union over the capture (a union can mask pixels that were only
         // locally still in some unrelated pair).
         let mut frame_mask = internal_hud.clone();
+        if let Some(viewmodel) = viewmodel_flow.as_ref() {
+            for (masked, locked) in frame_mask.iter_mut().zip(viewmodel) {
+                *masked |= *locked;
+            }
+        }
         if let Some(viewmodel) = viewmodel.as_ref() {
             for (masked, locked) in frame_mask.iter_mut().zip(viewmodel) {
                 *masked |= *locked;
@@ -718,6 +739,161 @@ fn estimate_camera_model(
         .sum::<f32>()
         / motions.len().max(1) as f32;
     (model, mean_speed)
+}
+
+/// Per-block motion field between two luma frames.
+///
+/// The same 12-px block matcher the camera model uses, but the field is kept:
+/// the viewmodel is the region whose blocks do **not** carry the global flow.
+fn block_motions(
+    prev: &[u8],
+    next: &[u8],
+    width: usize,
+    height: usize,
+) -> Vec<(f32, f32, f32, f32, usize, usize)> {
+    let block = 12usize;
+    let stride = 16usize;
+    let search = 12i32;
+    if width <= block + 2 || height <= block + 2 {
+        return Vec::new();
+    }
+    let cols = (width - block) / stride + 1;
+    let rows = (height - block) / stride + 1;
+    let mut motions = Vec::with_capacity(cols * rows);
+    for r in 0..rows {
+        for c in 0..cols {
+            let x0 = c * stride;
+            let y0 = r * stride;
+            let mut var = 0i32;
+            let center = prev[(y0 + block / 2) * width + x0 + block / 2] as i32;
+            for dy in (0..block).step_by(4) {
+                for dx in (0..block).step_by(4) {
+                    var += (prev[(y0 + dy) * width + x0 + dx] as i32 - center).abs();
+                }
+            }
+            if var < 40 {
+                continue;
+            }
+            let mut best = (f32::INFINITY, 0i32, 0i32);
+            for dy in (-search..=search).step_by(2) {
+                for dx in (-search..=search).step_by(2) {
+                    let tx = x0 as i32 + dx;
+                    let ty = y0 as i32 + dy;
+                    if tx < 0
+                        || ty < 0
+                        || tx + block as i32 > width as i32
+                        || ty + block as i32 > height as i32
+                    {
+                        continue;
+                    }
+                    let mut total = 0.0f32;
+                    let mut count = 0.0f32;
+                    for y in (0..block).step_by(3) {
+                        for x in (0..block).step_by(3) {
+                            let a = prev[(y0 + y) * width + x0 + x] as f32;
+                            let b = next[(ty as usize + y) * width + (tx as usize + x)] as f32;
+                            total += (a - b).abs();
+                            count += 1.0;
+                        }
+                    }
+                    let sad = total / count;
+                    if sad < best.0 {
+                        best = (sad, dx, dy);
+                    }
+                }
+            }
+            if best.0 < 28.0 {
+                motions.push((
+                    (x0 + block / 2) as f32,
+                    (y0 + block / 2) as f32,
+                    best.1 as f32,
+                    best.2 as f32,
+                    c,
+                    r,
+                ));
+            }
+        }
+    }
+    motions
+}
+
+/// The viewmodel mask by a per-block flow field.
+///
+/// The viewmodel's blocks have flow ~0 while the world's blocks carry the
+/// global camera flow. Unlike a warped-residual test (which sees only the
+/// leading edge of a large screen-fixed object), this sees its **interior**:
+/// the block simply does not move. Pairs with no meaningful global flow are
+/// skipped — without camera motion the two are indistinguishable.
+pub fn viewmodel_flow_mask(frames: &[image::RgbImage]) -> Option<Vec<bool>> {
+    if frames.len() < 3 {
+        return None;
+    }
+    let width = frames[0].width() as usize;
+    let height = frames[0].height() as usize;
+    if frames
+        .iter()
+        .any(|frame| frame.width() as usize != width || frame.height() as usize != height)
+    {
+        return None;
+    }
+    let pixels = width * height;
+    let lumas: Vec<Vec<u8>> = frames.iter().map(rgb_to_luma).collect();
+    let mut votes = vec![0u16; pixels];
+    let mut used = 0u16;
+    for t in 0..frames.len() - 1 {
+        let motions = block_motions(&lumas[t], &lumas[t + 1], width, height);
+        if motions.len() < 6 {
+            continue;
+        }
+        let model = solve_global(&motions);
+        let speed = motions
+            .iter()
+            .map(|(x, y, _, _, _, _)| {
+                let (pu, pv) = global_motion(&model, *x, *y);
+                pu.hypot(pv)
+            })
+            .sum::<f32>()
+            / motions.len() as f32;
+        if speed < 0.5 {
+            continue;
+        }
+        used += 1;
+        for (x, y, u, v, _, _) in &motions {
+            let flow = u.hypot(*v);
+            let (pu, pv) = global_motion(&model, *x, *y);
+            let global = pu.hypot(pv);
+            if flow >= 0.6 || global <= 1.0 {
+                continue;
+            }
+            let cx = *x as isize;
+            let cy = *y as isize;
+            for dy in -6..=6 {
+                for dx in -6..=6 {
+                    let px = cx + dx;
+                    let py = cy + dy;
+                    if px >= 0 && py >= 0 && (px as usize) < width && (py as usize) < height {
+                        votes[py as usize * width + px as usize] += 1;
+                    }
+                }
+            }
+        }
+    }
+    if used < 2 {
+        if std::env::var("RHEO_VM_FLOW_DEBUG").is_ok() {
+            eprintln!("flow: used {used} pairs (need 2 with global speed >= 0.5)");
+        }
+        return None;
+    }
+    let threshold = ((used as f32) * 0.5).ceil() as u16;
+    let mask: Vec<bool> = votes.iter().map(|&vote| vote >= threshold).collect();
+    if std::env::var("RHEO_VM_FLOW_DEBUG").is_ok() {
+        let max = votes.iter().copied().max().unwrap_or(0);
+        eprintln!(
+            "flow: used {used} pairs, max votes {max}, mask {:.2}%",
+            mask.iter().filter(|&&m| m).count() as f32 * 100.0 / pixels as f32
+        );
+    }
+    Some(mask)
 }
 
 /// Detect screen-locked HUD, status bars, and pillarbox borders without
@@ -2806,6 +2982,48 @@ mod tests {
             report.rejected_transients >= 1,
             "pure-red flash must be rejected as TransientEffect: {report:?}"
         );
+    }
+
+    /// The per-block flow mask sees the viewmodel's *interior*: its blocks do
+    /// not carry the global flow, while the world's blocks do.
+    #[test]
+    fn a_screen_fixed_square_has_zero_block_flow() {
+        use image::{Rgb, RgbImage};
+        let (w, h) = (96usize, 64usize);
+        let mut seed = 0x0bad_c0de_dead_beefu64;
+        let mut noise = |index: usize| -> u8 {
+            let mut x = seed ^ (index as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+            x ^= x >> 33;
+            x = x.wrapping_mul(0xff51_afd7_ed55_8ccd);
+            x ^= x >> 33;
+            (x & 0xff) as u8
+        };
+        let make = |shift: i32| -> RgbImage {
+            let mut image = RgbImage::new(w as u32, h as u32);
+            for y in 0..h {
+                for x in 0..w {
+                    let sx = (x as i32 - shift).rem_euclid(w as i32) as usize;
+                    let background = noise(y * w + sx);
+                    // A 32-px square, aligned with the 16-px block grid so at
+                    // least one block lies wholly inside it (the flow field is
+                    // sampled per block).
+                    let in_square = (32..64).contains(&x) && (32..64).contains(&y);
+                    // The square is textured but static frame to frame.
+                    let value = if in_square {
+                        noise(0xabcd_ef01 ^ (y * w + x))
+                    } else {
+                        background
+                    };
+                    image.put_pixel(x as u32, y as u32, Rgb([value, value, value]));
+                }
+            }
+            image
+        };
+        let frames = [make(0), make(4), make(8)];
+        let mask = viewmodel_flow_mask(&frames).expect("a moving capture has a flow mask");
+        let at = |x: usize, y: usize| mask[y * w + x];
+        assert!(at(40, 40), "the screen-fixed square's interior has zero flow");
+        assert!(!at(4, 4), "the drifting background carries the global flow");
     }
 
     /// The viewmodel is screen-fixed while the world follows the camera model:

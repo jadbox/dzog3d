@@ -1696,6 +1696,7 @@ fn extract_observer_overlay(frames: &std::path::Path, seed_frame: &str) -> Optio
         .unwrap_or(paths.len() / 2);
     let sampled = (seed_index / stride).min(images.len().saturating_sub(1));
     let viewmodel = rheo_track::holo::viewmodel_mask(&images);
+    let flow_viewmodel = rheo_track::holo::viewmodel_flow_mask(&images);
     if std::env::var("RHEO_OVERLAY_DEBUG").is_ok() {
         let fraction = viewmodel.as_ref().map(|mask| {
             mask.iter().filter(|&&locked| locked).count() as f32 / (width * height).max(1) as f32
@@ -1748,15 +1749,20 @@ fn extract_observer_overlay(frames: &std::path::Path, seed_frame: &str) -> Optio
             && coverage <= 0.35
             && bw as f32 >= width as f32 * 0.06
             && bh as f32 >= height as f32 * 0.04;
+        if std::env::var("RHEO_OVERLAY_DEBUG").is_ok() {
+            eprintln!("candidate: count {count} bbox [{x0},{y0},{x1},{y1}] coverage {:.3} plausible {plausible}", coverage);
+        }
         if plausible { Some((band, x0, y0, x1, y1, count, 0)) } else { None }
     };
+    let flow_candidate = flow_viewmodel.as_deref().and_then(candidates);
     let viewmodel_candidate = viewmodel.as_deref().and_then(candidates);
     let global_candidate = global.as_deref().and_then(candidates);
     let local_candidate = local.as_deref().and_then(candidates);
     if std::env::var("RHEO_OVERLAY_DEBUG").is_ok() {
         eprintln!(
-            "overlay: {} frames, viewmodel {:?} global {:?} local {:?}",
+            "overlay: {} frames, flow {:?} viewmodel {:?} global {:?} local {:?}",
             images.len(),
+            flow_candidate.as_ref().map(|c| c.5),
             viewmodel_candidate.as_ref().map(|c| c.5),
             global_candidate.as_ref().map(|c| c.5),
             local_candidate.as_ref().map(|c| c.5)
@@ -1767,9 +1773,10 @@ fn extract_observer_overlay(frames: &std::path::Path, seed_frame: &str) -> Optio
     // is invented when all are implausible.
     let mut best: Option<(Vec<bool>, usize, usize, usize, usize, usize, u8)> = None;
     for (rank, candidate) in [
-        (0u8, viewmodel_candidate),
-        (1, global_candidate),
-        (2, local_candidate),
+        (0u8, flow_candidate),
+        (1, viewmodel_candidate),
+        (2, global_candidate),
+        (3, local_candidate),
     ] {
         if let Some(mut candidate) = candidate {
             let score = (rank, std::cmp::Reverse(candidate.5));
