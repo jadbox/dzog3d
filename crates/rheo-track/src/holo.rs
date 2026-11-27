@@ -189,6 +189,12 @@ pub struct SampleObservation {
     /// the body in that frame, so a report carries a track, not just a shape.
     #[serde(default)]
     pub centre: [f32; 2],
+    /// The sample's bounding box `[x0, y0, x1, y1]` in analysis pixels. The
+    /// bottom edge is the body's contact with its support, so a floor lift uses
+    /// the bottom-centre ray, not the silhouette centre (which floats a body's
+    /// half-height above the floor).
+    #[serde(default)]
+    pub bbox: [f32; 4],
     pub mask: Vec<f32>,
     pub rgb: Vec<[u8; 3]>,
 }
@@ -2146,6 +2152,12 @@ fn summarize_track(
             centre: [
                 0.5 * (obs.bbox[0] + obs.bbox[2]) as f32,
                 0.5 * (obs.bbox[1] + obs.bbox[3]) as f32,
+            ],
+            bbox: [
+                obs.bbox[0] as f32,
+                obs.bbox[1] as f32,
+                obs.bbox[2] as f32,
+                obs.bbox[3] as f32,
             ],
             mask: obs.mask.clone(),
             rgb: obs

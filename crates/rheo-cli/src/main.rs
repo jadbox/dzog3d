@@ -67,6 +67,7 @@ fn evaluate(args: &[String]) -> Result<(), String> {
         }
         [verb, rest @ ..] if verb == "covariance" => evaluate_covariance(rest),
         [verb, rest @ ..] if verb == "ba-covariance" => evaluate_ba_covariance(rest),
+        [verb, rest @ ..] if verb == "floor" => evaluate_floor(rest),
         [verb, rest @ ..] if verb == "primitives" => evaluate_primitives(rest),
         [verb, rest @ ..] if verb == "stable-primitives" => evaluate_stable_primitives(rest),
         [verb, rest @ ..] if verb == "mdl-planes" => evaluate_mdl_planes(rest),
@@ -2757,6 +2758,187 @@ fn evaluate_stable_primitives(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// `rheo evaluate floor --evidence <json> [--out <json>]`
+///
+/// The horizontal-constrained floor: the normal is the observer's own image-up
+/// (observed from the camera quaternions), so only the offset is fitted. The
+/// floor is the densest horizontal slab *below* the cameras, with a horizontal
+/// extent around the observer; if no slab has support, the floor is unobserved
+/// and the percentile gauge is the honest fallback (never a fitted lie).
+/// Report that no horizontal floor slab was identified: the percentile gauge
+/// stands, labelled unobserved rather than replaced by a fitted lie.
+fn floor_unobserved(
+    evidence: &rheo_evidence::Evidence,
+    up: [f32; 3],
+    camera_low: f32,
+    camera_median: f32,
+    out_path: Option<PathBuf>,
+) -> Result<(), String> {
+    let report = serde_json::json!({
+        "up": up,
+        "camera_low": camera_low,
+        "camera_median": camera_median,
+        "floor_height": serde_json::Value::Null,
+        "support": 0,
+        "support_fraction": 0.0,
+        "extent": 0.0,
+        "observer_height_units": serde_json::Value::Null,
+        "scale_m_per_unit": serde_json::Value::Null,
+        "verdict": "unobserved-floor",
+        "provenance": "unobserved-percentile",
+        "points": evidence.points.len()
+    });
+    if let Some(path) = out_path {
+        std::fs::write(&path, serde_json::to_vec_pretty(&report).unwrap_or_default())
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+    }
+    println!("{report}");
+    Ok(())
+}
+
+fn evaluate_floor(args: &[String]) -> Result<(), String> {
+    let mut evidence_path = None;
+    let mut out_path = None;
+    let mut index = 0;
+    while index < args.len() {
+        match (args[index].as_str(), args.get(index + 1).cloned()) {
+            ("--evidence", Some(v)) => evidence_path = Some(PathBuf::from(v)),
+            ("--out", Some(v)) => out_path = Some(PathBuf::from(v)),
+            (key, _) => return Err(format!("unknown floor option {key}")),
+        }
+        index += 2;
+    }
+    let evidence_path = evidence_path.ok_or("evaluate floor needs --evidence")?;
+    let text = std::fs::read_to_string(&evidence_path)
+        .map_err(|e| format!("{}: {e}", evidence_path.display()))?;
+    let evidence = rheo_evidence::Evidence::from_json(&text)?;
+    let down = rheo_relations::observer_gravity(&evidence);
+    let up = [-down[0], -down[1], -down[2]];
+    let height = |p: [f32; 3]| up[0] * p[0] + up[1] * p[1] + up[2] * p[2];
+    let mut camera_heights: Vec<f32> = evidence.cameras.iter().map(|c| height(c.center)).collect();
+    camera_heights.sort_by(f32::total_cmp);
+    if camera_heights.is_empty() || evidence.points.is_empty() {
+        return Err("evaluate floor needs cameras and points".into());
+    }
+    // A robust lower camera: 10th percentile, so one wild registration cannot
+    // define the floor's ceiling.
+    let low_index = ((camera_heights.len() - 1) as f32 * 0.10).round() as usize;
+    let camera_low = camera_heights[low_index];
+    let camera_median = camera_heights[camera_heights.len() / 2];
+    let mut below: Vec<[f32; 3]> = evidence
+        .points
+        .iter()
+        .map(|point| point.xyz)
+        .filter(|point| height(*point) < camera_low)
+        .collect();
+    if below.len() < 16 {
+        below.clear();
+    }
+    let candidate = if below.is_empty() {
+        None
+    } else {
+        let heights: Vec<f32> = below.iter().map(|point| height(*point)).collect();
+        let lo = heights.iter().copied().fold(f32::INFINITY, f32::min);
+        let hi = heights.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        let bins = 64usize;
+        let width = ((hi - lo) / bins as f32).max(1.0e-4);
+        let mut counts = vec![0usize; bins];
+        for value in &heights {
+            let bin = (((value - lo) / width) as usize).min(bins - 1);
+            counts[bin] += 1;
+        }
+        // The bins next to the camera boundary are the wall/ceiling band the
+        // cameras stand beside, not a floor. A floor is a slab *away* from the
+        // boundary with air above it: the support one to three bins above must be
+        // thinner than the slab itself.
+        let candidates: Vec<usize> = (0..bins.saturating_sub(4)).collect();
+        let mut chosen = None;
+        let mut ranked = candidates
+            .into_iter()
+            .map(|bin| {
+                let centre = lo + (bin as f32 + 0.5) * width;
+                let inliers = below
+                    .iter()
+                    .filter(|point| (height(**point) - centre).abs() <= width)
+                    .count();
+                let above = below
+                    .iter()
+                    .filter(|point| {
+                        let h = height(**point);
+                        h > centre + width && h <= centre + 3.0 * width
+                    })
+                    .count();
+                (inliers, above, centre)
+            })
+            .collect::<Vec<_>>();
+        ranked.sort_by(|a, b| b.0.cmp(&a.0));
+        for (support, above, centre) in ranked {
+            if support < 32 {
+                continue;
+            }
+            // A floor is open above; a wall band continues upward.
+            if above as f32 > 0.70 * support as f32 {
+                continue;
+            }
+            chosen = Some((centre, support, above));
+            break;
+        }
+        let Some((centre, support, _)) = chosen else {
+            // No slab away from the boundary: the floor is not observed.
+            return floor_unobserved(&evidence, up, camera_low, camera_median, out_path);
+        };
+        let inliers: Vec<&[f32; 3]> = below
+            .iter()
+            .filter(|point| (height(**point) - centre).abs() <= width)
+            .collect();
+        let centroid = inliers.iter().fold([0.0f32; 3], |mut sum, point| {
+            for axis in 0..3 {
+                sum[axis] += point[axis];
+            }
+            sum
+        });
+        let centroid = centroid.map(|value| value / support.max(1) as f32);
+        let extent = inliers
+            .iter()
+            .map(|point| {
+                let d = [point[0] - centroid[0], point[1] - centroid[1], point[2] - centroid[2]];
+                (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
+            })
+            .fold(0.0f32, f32::max);
+        Some((centre, support, extent, width))
+    };
+    let observer_height = candidate.map(|(centre, _, _, _)| camera_median - centre);
+    let (support, extent) = candidate.map(|(_, support, extent, _)| (support, extent)).unwrap_or((0, 0.0));
+    let fraction = support as f32 / evidence.points.len().max(1) as f32;
+    // A floor is a support under and around the observer: enough points and a
+    // horizontal reach at least as large as the observer's own height above it.
+    let observed = candidate.is_some()
+        && support >= 64
+        && fraction >= 0.02
+        && observer_height.is_some_and(|height| height > 0.0)
+        && extent >= 1.5 * observer_height.unwrap_or(0.0).abs().max(1.0e-3);
+    let scale = observer_height.map(|height| 1.6 / height.max(1.0e-3));
+    let report = serde_json::json!({
+        "up": up,
+        "camera_low": camera_low,
+        "camera_median": camera_median,
+        "floor_height": candidate.map(|(centre, _, _, _)| centre),
+        "support": support,
+        "support_fraction": fraction,
+        "extent": extent,
+        "observer_height_units": observer_height,
+        "scale_m_per_unit": scale,
+        "verdict": if observed { "observed-floor" } else { "unobserved-floor" },
+        "provenance": if observed { "observed-floor" } else { "unobserved-percentile" }
+    });
+    if let Some(path) = out_path {
+        std::fs::write(&path, serde_json::to_vec_pretty(&report).unwrap_or_default())
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+    }
+    println!("{report}");
+    Ok(())
+}
+
 fn evaluate_primitives(args: &[String]) -> Result<(), String> {
     let mut path = None;
     let mut out = None;
@@ -3689,6 +3871,7 @@ fn actors_from_report(path: &Path) -> Result<Vec<serde_json::Value>, String> {
     let mut actors = Vec::new();
     for entity in entities {
         let mut frames: Vec<u64> = Vec::new();
+        let mut boxes: Vec<Option<[f32; 4]>> = Vec::new();
         let samples: Vec<rheo_motion::TrackSample> = entity
             .get("sample_observations")
             .and_then(|v| v.as_array())
@@ -3698,6 +3881,14 @@ fn actors_from_report(path: &Path) -> Result<Vec<serde_json::Value>, String> {
                 let frame = sample.get("frame").and_then(|v| v.as_u64())?;
                 let centre = sample.get("centre")?.as_array()?;
                 frames.push(frame);
+                boxes.push(sample.get("bbox").and_then(|b| b.as_array()).and_then(|b| {
+                    Some([
+                        b.first()?.as_f64()? as f32,
+                        b.get(1)?.as_f64()? as f32,
+                        b.get(2)?.as_f64()? as f32,
+                        b.get(3)?.as_f64()? as f32,
+                    ])
+                }));
                 Some(rheo_motion::TrackSample {
                     t: frame as f32 / fps,
                     xyz: [
@@ -3717,13 +3908,18 @@ fn actors_from_report(path: &Path) -> Result<Vec<serde_json::Value>, String> {
         let track: Vec<serde_json::Value> = samples
             .iter()
             .zip(&frames)
-            .map(|(sample, frame)| {
-                serde_json::json!({
+            .enumerate()
+            .map(|(index, (sample, frame))| {
+                let mut record = serde_json::json!({
                     "t": sample.t,
                     "x": sample.xyz[0],
                     "y": sample.xyz[1],
                     "frame": frame
-                })
+                });
+                if let Some(bbox) = boxes.get(index).copied().flatten() {
+                    record["bbox"] = serde_json::json!(bbox);
+                }
+                record
             })
             .collect();
         let mask = entity
@@ -3899,9 +4095,23 @@ fn lift_actors(
             if x < 0.0 || y < 0.0 {
                 continue;
             }
-            // Analysis pixels -> the evidence image's pixels.
-            let u = x * intrinsics.width as f32 / aw.max(1.0);
-            let v = y * intrinsics.height as f32 / ah.max(1.0);
+            // Analysis pixels -> the evidence image's pixels. The support ray is
+            // the body's contact, not its silhouette centre: a floor body's
+            // bottom edge lies on the support, while its centre floats half a
+            // body-height above it. The centre's ray would place the body too far
+            // away (measured on a Q2 sprite: the centroid ray read 4.4 m for a
+            // body whose feet were much nearer).
+            let (mut u, mut v) = (
+                x * intrinsics.width as f32 / aw.max(1.0),
+                y * intrinsics.height as f32 / ah.max(1.0),
+            );
+            if let Some(bbox) = sample.get("bbox").and_then(|value| value.as_array()) {
+                let pick = |index: usize| bbox.get(index).and_then(|value| value.as_f64());
+                if let (Some(x0), Some(x1), Some(y1)) = (pick(0), pick(2), pick(3)) {
+                    u = (0.5 * (x0 + x1)) as f32 * intrinsics.width as f32 / aw.max(1.0);
+                    v = y1 as f32 * intrinsics.height as f32 / ah.max(1.0);
+                }
+            }
             let d_cam = [
                 (u - intrinsics.cx) / intrinsics.fx.max(1.0),
                 (v - intrinsics.cy) / intrinsics.fy.max(1.0),

@@ -2022,6 +2022,27 @@ generator as a **probabilistic inverse projection**:
   off: enabling it measured fit 34.23 / 0.353 → 34.29 / 0.330 and holdout
   61.10 → 62.55, a cost with no body worth showing.
 
+- **A sprite is a body by its growth form, and its contact is the support.**
+  Q2 enemies are billboards: a compact, coloured, humanoid silhouette that
+  grows smoothly as the player approaches (perspective), not a white-hot flash
+  that grows chaotically. Discovery classifies that form as a Creature; the
+  viewport top/side bands stay vetoed. The support ray is the body's **bottom
+  edge** (its contact), not its silhouette centre, which floats half a
+  body-height above the floor. The held weapon is the observer's own
+  appearance and is masked by the same slow stability law the overlay uses;
+  an unmasked viewmodel merges with an enemy behind it (measured: the full Q2
+  RTX window's tracks merged, the 14-frame window with the mask detected the
+  Berserker). A sprite track is still not a 3-D body: its bbox bottom jitters
+  with its attack flash, so the leave-one-out track reads 250-585 px.
+
+- **The floor is a slab away from the camera band with air above it.** A
+  horizontal-constrained fit (normal = the observer's image-up, only the offset
+  free) must reject the wall/ceiling band that hugs the cameras and require the
+  support above the slab to be thinner than the slab. Q2 has no such slab: the
+  floor is unobserved and the percentile gauge stands, labelled
+  `unobserved-floor`. A weak outdoor ground candidate (82 points, 1.1 %) is
+  below the support gate; a floor that sparse is not a measurement.
+
 - **A lifted body's depth is only as good as the observer's parallax.** A
   floor/support lift is an assumption about which surface the body stands on;
   the assumption is *tested* only when the observer translates across the ray.
