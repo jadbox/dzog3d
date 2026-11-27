@@ -2115,7 +2115,18 @@ generator as a **probabilistic inverse projection**:
   photometric loss is the proxy depth (the arch is not in the panels) and
   the screen-fixed HUD. A reference probe with the exact per-frame
   intrinsics read 18.61 / 0.100 / 0.435, so the engine's remaining gap is
-  plumbing, not the law. Per-view measured depth is the next rung.
+  plumbing, not the law.
+
+- **Measured depth, not the plane proxy, is the reprojection depth.** With
+  a per-view COLMAP PatchMatch depth map (Q1: 60 maps, 960x540, 6.1 min),
+  the nearest three fit views are unprojected and forward-splatted into the
+  held-out camera; the proxy render fills the disocclusions. Measured on the
+  Q1 holdout (30 poses): **17.33 / 0.282 / 0.402** median (17.41 / 0.279 /
+  0.411 mean) against the proxy **20.38 / 0.052 / 0.457**. MAE **-3.05** and
+  edge IoU **0.052 -> 0.282 (5.4x)** both beat the proxy; SSIM is 0.055
+  lower. The plane-proxy reprojection could not do this: it walked the wrong
+  surface exactly where the arch is. The depth is measured, so it must be
+  carried with the observed view, not re-derived from the form.
 
 - **At a registered pose the observed frame is the truth.** The seed carries
   the fit poses' source frames (`evidence/appearance`: pose + PNG). The
