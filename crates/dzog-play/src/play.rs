@@ -680,7 +680,13 @@ fn forward_warp_observed(
         dot(da, da).total_cmp(&dot(db, db))
     });
     let mut zbuf = vec![f32::INFINITY; width * height];
-    for &index in order.iter().take(3) {
+    let coverage_priority = std::env::var("RHEO_WARP_COVERAGE").is_ok();
+    let view_count: usize = std::env::var("RHEO_WARP_VIEWS")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(3)
+        .max(1);
+    for &index in order.iter().take(view_count) {
         let view = &views[index];
         let (dw, dh) = (view.depth_width, view.depth_height);
         if dw == 0 || dh == 0 || view.depth.len() != dw * dh {
@@ -755,7 +761,15 @@ fn forward_warp_observed(
                         let xx = (sx0 + ox).min(width - 1);
                         let yy = (sy0 + oy).min(height - 1);
                         let at_pixel = yy * width + xx;
-                        if zc < zbuf[at_pixel] {
+                        // Coverage priority keeps the nearest view's appearance
+                        // and lets farther views only fill its holes; depth
+                        // priority lets any view win per pixel (interleaves).
+                        let take = if coverage_priority {
+                            !zbuf[at_pixel].is_finite()
+                        } else {
+                            zc < zbuf[at_pixel]
+                        };
+                        if take {
                             zbuf[at_pixel] = zc;
                             let target = at_pixel * 4;
                             rgba[target..target + 3].copy_from_slice(&colour);
@@ -765,6 +779,14 @@ fn forward_warp_observed(
                 }
             }
         }
+    }
+    if std::env::var("RHEO_WARP_DEBUG").is_ok() {
+        let filled = zbuf.iter().filter(|value| value.is_finite()).count();
+        eprintln!(
+            "warp: {} views, filled {:.3}",
+            view_count.min(order.len()),
+            filled as f32 / (width * height).max(1) as f32
+        );
     }
     zbuf
 }
