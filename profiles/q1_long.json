@@ -19,5 +19,6 @@
   "exposure_passes": 2,
   "notes": "Quake 1 longplay 30-40 s window. 60/60 registered, 25,331 points, step 1.14. Observed pages (corrected camera map), full radiance; the inferred sky is dropped. The seed also carries the 30 fit source frames (evidence/appearance): the observed face is exact. Proxy: fit 19.95 / 0.068 / 0.478, holdout 19.73 / 0.050 / 0.461, all 19.91 / 0.060 / 0.469. Idempotence: fit 0.00 / 1.000 / 1.000, holdout 20.38 / 0.052 / 0.457 (MAE / edge IoU / SSIM).",
   "sky_anchor": false,
-  "observed_views": true
+  "observed_views": true,
+  "dense": "/mnt/storage/opencode/q1long_w30/dense"
 }

@@ -337,6 +337,7 @@ pub fn load_overlay(path: &Path) -> Result<Option<PlayOverlay>, String> {
 /// magic, count, then per view the pose (6 f32), size (2 u32), PNG length and
 /// the PNG bytes.
 pub struct ObservedView {
+    pub name: String,
     pub position: [f32; 3],
     pub yaw: f32,
     pub pitch: f32,
@@ -345,6 +346,10 @@ pub struct ObservedView {
     pub width: usize,
     pub height: usize,
     pub rgba: Vec<u8>,
+    /// Measured dense depth (PatchMatch), downsampled. Empty when absent.
+    pub depth_width: usize,
+    pub depth_height: usize,
+    pub depth: Vec<f32>,
 }
 
 impl ObservedView {
@@ -384,7 +389,7 @@ fn parse_observed_views(bytes: &[u8]) -> Option<Vec<ObservedView>> {
     let mut offset = 8usize;
     let mut views = Vec::with_capacity(count);
     for _ in 0..count {
-        if offset + 40 > bytes.len() {
+        if offset + 32 > bytes.len() {
             return None;
         }
         let f = |at: usize| f32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
@@ -394,18 +399,25 @@ fn parse_observed_views(bytes: &[u8]) -> Option<Vec<ObservedView>> {
         let pitch = f(offset + 16);
         let fov_deg = f(offset + 20);
         let roll = f(offset + 24);
-        let width = u(offset + 28);
-        let height = u(offset + 32);
-        let length = u(offset + 36);
-        offset += 40;
-        if offset + length > bytes.len() {
+        let name_len = u(offset + 28);
+        let name_start = offset + 32;
+        if name_start + name_len + 12 > bytes.len() {
             return None;
         }
-        let image = image::load_from_memory(&bytes[offset..offset + length]).ok()?.to_rgba8();
+        let name = String::from_utf8_lossy(&bytes[name_start..name_start + name_len]).to_string();
+        let width = u(name_start + name_len);
+        let height = u(name_start + name_len + 4);
+        let length = u(name_start + name_len + 8);
+        let png_start = name_start + name_len + 12;
+        if png_start + length > bytes.len() {
+            return None;
+        }
+        let image = image::load_from_memory(&bytes[png_start..png_start + length]).ok()?.to_rgba8();
         if image.width() as usize != width || image.height() as usize != height {
             return None;
         }
         views.push(ObservedView {
+            name,
             position,
             yaw,
             pitch,
@@ -414,10 +426,49 @@ fn parse_observed_views(bytes: &[u8]) -> Option<Vec<ObservedView>> {
             width,
             height,
             rgba: image.into_raw(),
+            depth_width: 0,
+            depth_height: 0,
+            depth: Vec::new(),
         });
-        offset += length;
+        offset = png_start + length;
     }
     Some(views)
+}
+
+fn parse_dense(bytes: &[u8]) -> Vec<(String, usize, usize, Vec<f32>)> {
+    if bytes.len() < 8 || &bytes[0..4] != b"DNSV" {
+        return Vec::new();
+    }
+    let count = u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize;
+    let mut offset = 8usize;
+    let mut views = Vec::with_capacity(count);
+    for _ in 0..count {
+        if offset + 4 > bytes.len() {
+            break;
+        }
+        let name_len = u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap()) as usize;
+        offset += 4;
+        if offset + name_len + 8 > bytes.len() {
+            break;
+        }
+        let name = String::from_utf8_lossy(&bytes[offset..offset + name_len]).to_string();
+        offset += name_len;
+        let width = u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap()) as usize;
+        let height = u32::from_le_bytes(bytes[offset + 4..offset + 8].try_into().unwrap()) as usize;
+        offset += 8;
+        let count = width * height;
+        if offset + count * 4 > bytes.len() {
+            break;
+        }
+        let mut depth = Vec::with_capacity(count);
+        for index in 0..count {
+            let at = offset + index * 4;
+            depth.push(f32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()));
+        }
+        offset += count * 4;
+        views.push((name, width, height, depth));
+    }
+    views
 }
 
 /// The observed radiance plus the seed's own proxy boxes. The renderer layers
@@ -437,10 +488,20 @@ pub fn load_observed_field(path: &Path) -> ObservedField {
     let Ok(bytes) = std::fs::read(path) else {
         return empty;
     };
-    let views = read_section(&bytes, "evidence/appearance")
+    let mut views = read_section(&bytes, "evidence/appearance")
         .ok()
         .and_then(|section| parse_observed_views(&section))
         .unwrap_or_default();
+    // Measured depth travels beside the appearance, keyed by the observed view.
+    if let Ok(section) = read_section(&bytes, "evidence/dense") {
+        for (name, depth_width, depth_height, depth) in parse_dense(&section) {
+            if let Some(view) = views.iter_mut().find(|view| view.name == name) {
+                view.depth_width = depth_width;
+                view.depth_height = depth_height;
+                view.depth = depth;
+            }
+        }
+    }
     let panels = read_section(&bytes, "scene")
         .ok()
         .and_then(|section| serde_json::from_slice::<serde_json::Value>(&section).ok())
@@ -465,6 +526,142 @@ pub fn load_observed_field(path: &Path) -> ObservedField {
     ObservedField { views, panels }
 }
 
+/// Forward warp from measured per-view depth. Each valid depth texel is a
+/// measured 3-D point; its observed colour is splatted into the novel camera
+/// with a z-buffer. The `rgba` already holds the proxy render, which stays as
+/// the inferred fill where no measured point lands.
+fn forward_warp_observed(
+    rgba: &mut [u8],
+    width: usize,
+    height: usize,
+    camera: &rheo_dzog_render::room::RoomCamera,
+    views: &[ObservedView],
+) {
+    if width < 2 || height < 2 || rgba.len() < width * height * 4 {
+        return;
+    }
+    let cross = |a: [f32; 3], b: [f32; 3]| {
+        [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+    };
+    let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let unit = |a: [f32; 3]| {
+        let n = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt().max(1e-9);
+        [a[0] / n, a[1] / n, a[2] / n]
+    };
+    let basis = |yaw: f32, pitch: f32| {
+        let forward = [yaw.sin() * pitch.cos(), pitch.sin(), yaw.cos() * pitch.cos()];
+        let right = unit(cross([0.0, 1.0, 0.0], forward));
+        let up = cross(right, forward);
+        (forward, right, up)
+    };
+    let (nf, nr, nu) = basis(camera.yaw, camera.pitch);
+    let ntan = (0.5 * camera.fov_deg.to_radians()).tan();
+    let nfx = (height as f32 * 0.5) / ntan.max(1e-6);
+    let ncx = width as f32 * 0.5;
+    let ncy = height as f32 * 0.5;
+    let mut order: Vec<usize> = (0..views.len()).collect();
+    order.sort_by(|&a, &b| {
+        let da = [
+            views[a].position[0] - camera.position[0],
+            views[a].position[1] - camera.position[1],
+            views[a].position[2] - camera.position[2],
+        ];
+        let db = [
+            views[b].position[0] - camera.position[0],
+            views[b].position[1] - camera.position[1],
+            views[b].position[2] - camera.position[2],
+        ];
+        dot(da, da).total_cmp(&dot(db, db))
+    });
+    let mut zbuf = vec![f32::INFINITY; width * height];
+    for &index in order.iter().take(3) {
+        let view = &views[index];
+        let (dw, dh) = (view.depth_width, view.depth_height);
+        if dw == 0 || dh == 0 || view.depth.len() != dw * dh {
+            continue;
+        }
+        let vw = view.width as f32;
+        let vh = view.height as f32;
+        let vtan = (0.5 * view.fov_deg.to_radians()).tan();
+        let vfx = (vh * 0.5) / vtan.max(1e-6);
+        let vcx = vw * 0.5;
+        let vcy = vh * 0.5;
+        let (vf, vr, vu) = basis(view.yaw, view.pitch);
+        let (roll_sin, roll_cos) = view.roll.sin_cos();
+        for dy in 0..dh {
+            for dx in 0..dw {
+                let z = view.depth[dy * dw + dx];
+                if !(z > 0.05) {
+                    continue;
+                }
+                let u = (dx as f32 + 0.5) * vw / dw as f32;
+                let v = (dy as f32 + 0.5) * vh / dh as f32;
+                // The source image is rolled; the depth pixel is in it. Sample
+                // the colour at (u,v) and unproject through the unrolled basis.
+                let (uu, vv) = if view.roll.abs() < 1e-6 {
+                    (u, v)
+                } else {
+                    let rx = u - vcx;
+                    let ry = v - vcy;
+                    (vcx + roll_cos * rx - roll_sin * ry, vcy + roll_sin * rx + roll_cos * ry)
+                };
+                let x = (uu - vcx) / vfx;
+                let y = -(vv - vcy) / vfx;
+                let point = [
+                    view.position[0] + z * (vr[0] * x + vu[0] * y + vf[0]),
+                    view.position[1] + z * (vr[1] * x + vu[1] * y + vf[1]),
+                    view.position[2] + z * (vr[2] * x + vu[2] * y + vf[2]),
+                ];
+                let off = [
+                    point[0] - camera.position[0],
+                    point[1] - camera.position[1],
+                    point[2] - camera.position[2],
+                ];
+                let zc = dot(off, nf);
+                if zc <= 0.05 {
+                    continue;
+                }
+                let sx = ncx + nfx * dot(off, nr) / zc;
+                let sy = ncy - nfx * dot(off, nu) / zc;
+                if sx < 0.0 || sy < 0.0 || sx >= width as f32 - 1.0 || sy >= height as f32 - 1.0 {
+                    continue;
+                }
+                // Bilinear colour at the observed pixel.
+                let su = u.clamp(0.0, vw - 1.001);
+                let sv = v.clamp(0.0, vh - 1.001);
+                let x0 = su.floor() as usize;
+                let y0 = sv.floor() as usize;
+                let fx = su - x0 as f32;
+                let fy = sv - y0 as f32;
+                let at = |px: usize, py: usize, channel: usize| {
+                    view.rgba[(py * view.width + px) * 4 + channel] as f32
+                };
+                let mut colour = [0u8; 3];
+                for channel in 0..3 {
+                    let top = at(x0, y0, channel) * (1.0 - fx) + at(x0 + 1, y0, channel) * fx;
+                    let bottom = at(x0, y0 + 1, channel) * (1.0 - fx) + at(x0 + 1, y0 + 1, channel) * fx;
+                    colour[channel] = (top * (1.0 - fy) + bottom * fy).round().clamp(0.0, 255.0) as u8;
+                }
+                let sx0 = sx.round() as usize;
+                let sy0 = sy.round() as usize;
+                for ox in 0..2 {
+                    for oy in 0..2 {
+                        let xx = (sx0 + ox).min(width - 1);
+                        let yy = (sy0 + oy).min(height - 1);
+                        let at_pixel = yy * width + xx;
+                        if zc < zbuf[at_pixel] {
+                            zbuf[at_pixel] = zc;
+                            let target = at_pixel * 4;
+                            rgba[target..target + 3].copy_from_slice(&colour);
+                            rgba[target + 3] = 255;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Novel-pose reprojection: the proxy is the depth instrument, the observed
 /// views are the radiance. For each output ray, intersect the proxy panels,
 /// project the hit point into the nearest observed view, and sample that view's
@@ -479,10 +676,23 @@ fn reproject_observed(
     camera: &rheo_dzog_render::room::RoomCamera,
     views: &[ObservedView],
 ) {
-    if views.is_empty() || panels.is_empty() || width < 2 || height < 2 {
+    if views.is_empty() || width < 2 || height < 2 {
         return;
     }
     if rgba.len() < width * height * 4 {
+        return;
+    }
+    // Measured depth travels with the views; when present it is the reprojection
+    // depth and the proxy boxes are only the fallback.
+    if views.iter().any(|view| {
+        view.depth_width > 0
+            && view.depth_height > 0
+            && view.depth.len() == view.depth_width * view.depth_height
+    }) {
+        forward_warp_observed(rgba, width, height, camera, views);
+        return;
+    }
+    if panels.is_empty() {
         return;
     }
     let cross = |a: [f32; 3], b: [f32; 3]| {

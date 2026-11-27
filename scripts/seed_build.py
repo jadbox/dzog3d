@@ -298,8 +298,8 @@ def write_observed_views(scene: dict, evidence: dict, frames: Path, out: Path) -
 
     This is the idempotence face. At a registered pose the player draws the
     observed frame; at a held-out pose it draws the proxy. One binary: `OBSV`,
-    count, then per view (position[3], yaw, pitch, fov, width, height, PNG
-    length) and the PNG bytes.
+    count, then per view (position[3], yaw, pitch, fov, roll, name, width,
+    height, PNG length) and the PNG bytes.
     """
     import struct
     frame = M.Frame.of(scene)
@@ -311,14 +311,54 @@ def write_observed_views(scene: dict, evidence: dict, frames: Path, out: Path) -
             continue
         with Image.open(path) as image:
             width, height = image.size
-        views.append((M.pose_of(camera, fov), width, height, path.read_bytes()))
+        views.append((name, M.pose_of(camera, fov), width, height, path.read_bytes()))
     blob = bytearray(b"OBSV")
     blob += struct.pack("<I", len(views))
-    for pose, width, height, png in views:
+    for name, pose, width, height, png in views:
         blob += struct.pack("<3f", *pose["position"])
         blob += struct.pack("<4f", pose["yaw"], pose["pitch"], pose["fov_deg"], pose["roll"])
+        encoded = name.encode()
+        blob += struct.pack("<I", len(encoded)) + encoded
         blob += struct.pack("<3I", width, height, len(png))
         blob += png
+    out.write_bytes(bytes(blob))
+    return len(views)
+
+
+def read_dense_depth(path: Path) -> np.ndarray:
+    """COLMAP's photometric depth map: a text `w&h&c&` header, then float32 z."""
+    raw = path.read_bytes()
+    position = 0
+    for _ in range(3):
+        position = raw.index(b"&", position) + 1
+    width, height, _ = map(int, raw[:position].rstrip(b"&").split(b"&")[:3])
+    return np.frombuffer(raw[position:position + width * height * 4], dtype=np.float32).reshape(height, width)
+
+
+def write_observed_depth(scene: dict, evidence: dict, dense: Path, out: Path, stride: int = 4) -> int:
+    """Carry the measured per-view PatchMatch depth (`DNSV`): name, grid, float32.
+
+    The depth is downsampled by `stride` (4 px cells); the colour stays at the
+    observed view's full resolution, so the warp carries the footage's radiance
+    on the measured surface. A missing map skips the view, never invents one.
+    """
+    import struct
+    frame = M.Frame.of(scene)
+    views = []
+    for name in M.cameras(evidence, frame, "fit"):
+        path = dense / "stereo/depth_maps" / (name + ".photometric.bin")
+        if not path.exists():
+            continue
+        depth = read_dense_depth(path)[::stride, ::stride].astype(np.float32)
+        depth[~np.isfinite(depth)] = 0.0
+        views.append((name, depth))
+    blob = bytearray(b"DNSV")
+    blob += struct.pack("<I", len(views))
+    for name, depth in views:
+        encoded = name.encode()
+        blob += struct.pack("<I", len(encoded)) + encoded
+        blob += struct.pack("<2I", depth.shape[1], depth.shape[0])
+        blob += depth.astype("<f4").tobytes()
     out.write_bytes(bytes(blob))
     return len(views)
 
@@ -478,6 +518,11 @@ def build(profile_path: Path, out: Path, skip_pages=False, skip_exposure=False) 
         observed_views = write_observed_views(scene, evidence, frames, appearance)
         spec += ["--section", f"evidence/appearance=inferred={appearance}"]
         provenance["decisions"]["observed_views"] = observed_views
+        if profile.get("dense"):
+            depth_section = unpacked / "sections/dense.bin"
+            depth_views = write_observed_depth(scene, evidence, Path(profile["dense"]), depth_section)
+            spec += ["--section", f"evidence/dense=inferred={depth_section}"]
+            provenance["decisions"]["dense_views"] = depth_views
         provenance_path.write_text(json.dumps(existing, indent=1))
     run([str(PROJECT / M.RHEO), "bundle", "pack", "--manifest",
          str(unpacked / "manifest.json"), "--seed", *spec, "--out", str(out)])

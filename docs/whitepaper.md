@@ -2128,6 +2128,16 @@ generator as a **probabilistic inverse projection**:
   surface exactly where the arch is. The depth is measured, so it must be
   carried with the observed view, not re-derived from the form.
 
+  The seed now does carry it: `evidence/dense`, the 30 fit views' PatchMatch
+  maps at 240x135, beside `evidence/appearance`. The player forward-splats
+  the nearest three views' measured points into the novel camera with a
+  z-buffer and keeps the proxy render as the fill. Measured in the engine
+  (Q1 holdout, 30 poses): **19.22 / 0.275 / 0.382** median (18.93 / 0.283 /
+  0.380 mean) against the proxy **20.38 / 0.052 / 0.457**; MAE -1.16 and
+  edge IoU **5.3x** both beat it, SSIM is 0.075 lower. At the nearest-held-out
+  pose the warp reaches MAE 2.5. The remaining error is the splat's sparse
+  coverage and the inferred fill, not the depth.
+
 - **At a registered pose the observed frame is the truth.** The seed carries
   the fit poses' source frames (`evidence/appearance`: pose + PNG). The
   player matches a registered pose and reproduces that frame exactly; a
