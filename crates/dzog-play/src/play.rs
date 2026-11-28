@@ -291,18 +291,23 @@ pub struct PlayOverlay {
 /// Load the overlay section, if the seed carries one. A seed without it (every
 /// world-only reconstruction) is unchanged.
 /// The baked per-plane material atlas (floor, wall, ceiling tiles).
-fn load_field_texture(path: &Path) -> Option<(Vec<u8>, f32)> {
+fn load_field_texture(path: &Path) -> Option<(Vec<u8>, [f32; 2])> {
     let bytes = std::fs::read(path).ok()?;
     let png = read_section(&bytes, "field_texture").ok()?;
     let image = image::load_from_memory(&png).ok()?.to_rgba8();
-    let image = image::imageops::resize(&image, 512, 128, image::imageops::FilterType::Triangle);
-    let threshold = read_section(&bytes, "field_materials")
+    let image = image::imageops::resize(&image, 640, 128, image::imageops::FilterType::Triangle);
+    let meta = read_section(&bytes, "field_materials")
         .ok()
-        .and_then(|raw| serde_json::from_slice::<serde_json::Value>(&raw).ok())
-        .and_then(|value| value.get("threshold")?.as_f64())
-        .map(|value| value as f32)
-        .unwrap_or(0.1);
-    Some((image.into_raw(), threshold))
+        .and_then(|raw| serde_json::from_slice::<serde_json::Value>(&raw).ok());
+    let thresholds = meta
+        .as_ref()
+        .and_then(|value| value.get("thresholds")?.as_array().cloned())
+        .map(|values| {
+            let at = |index: usize| values.get(index).and_then(|v| v.as_f64()).unwrap_or(0.1) as f32;
+            [at(0), at(1)]
+        })
+        .unwrap_or([0.08, 0.16]);
+    Some((image.into_raw(), thresholds))
 }
 
 pub fn load_overlay(path: &Path) -> Result<Option<PlayOverlay>, String> {
@@ -4769,8 +4774,8 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
     )?;
     renderer.set_gi_period(gi_period);
     // The observed material atlas, carried onto the generated surfaces.
-    if let Some((texture, threshold)) = load_field_texture(&options.bundle) {
-        renderer.set_field_texture(&queue, &texture, threshold);
+    if let Some((texture, thresholds)) = load_field_texture(&options.bundle) {
+        renderer.set_field_texture(&queue, &texture, thresholds);
     }
     // The observed crops are drawn by the renderer's own depth-tested pass.
     // Appearance is observed; the support remains a labelled inference.

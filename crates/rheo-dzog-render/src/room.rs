@@ -4459,8 +4459,8 @@ pub struct RoomRenderer {
     material_tile_base: Vec<u32>,
     /// A baked observed material atlas is resident (tiles 0-3).
     field_texture_enabled: bool,
-    /// The wall-material albedo split, in the deconvolved albedo space.
-    field_threshold: f32,
+    /// The wall-material albedo splits, in the deconvolved albedo space.
+    field_thresholds: [f32; 2],
     textures_active: usize,
     textures_evicted: usize,
     textures_uploaded: usize,
@@ -8413,7 +8413,7 @@ impl RoomRenderer {
             material_tile_map: Vec::new(),
             material_tile_base: Vec::new(),
             field_texture_enabled: false,
-            field_threshold: 0.1,
+            field_thresholds: [0.08, 0.16],
             textures_active: 0,
             textures_evicted: 0,
             textures_uploaded: 0,
@@ -8892,9 +8892,9 @@ impl RoomRenderer {
     /// Upload the baked per-plane material atlas (384x128: floor, wall, ceiling)
     /// into atlas tiles 0-2 and enable the surface-local sample. The generated
     /// level has no observed geometry; this is its carried appearance.
-    pub fn set_field_texture(&mut self, queue: &wgpu::Queue, rgba: &[u8], threshold: f32) {
+    pub fn set_field_texture(&mut self, queue: &wgpu::Queue, rgba: &[u8], thresholds: [f32; 2]) {
         let tile = OBSERVED_TEXTURE_SIZE as u32;
-        let width = tile * 4;
+        let width = tile * 5;
         let height = tile;
         if rgba.len() != (width * height * 4) as usize {
             return;
@@ -8919,7 +8919,7 @@ impl RoomRenderer {
             },
         );
         self.field_texture_enabled = true;
-        self.field_threshold = threshold;
+        self.field_thresholds = thresholds;
     }
 
     /// Consume the one active set prepared by `FieldScene`; the renderer does
@@ -12213,8 +12213,8 @@ impl RoomRenderer {
             [
                 if self.field_texture_enabled { 1.0 } else { 0.0 },
                 1.0,
-                self.field_threshold,
-                0.0,
+                self.field_thresholds[0],
+                self.field_thresholds[1],
             ],
         );
         let (local_min, local_max, local_dims) = match &scene.local_scatter {

@@ -3274,13 +3274,19 @@ fn shade(
         } else {
             uv = select(vec2<f32>(p.x, p.y), vec2<f32>(p.z, p.y), abs(n.x) > abs(n.z));
             let lum = dot(albedo, vec3<f32>(0.2126, 0.7152, 0.0722));
-            tile = select(1.0, 3.0, lum > camera.field_tex.z);
+            if (lum > camera.field_tex.w) {
+                tile = 4.0;
+            } else if (lum > camera.field_tex.z) {
+                tile = 3.0;
+            } else {
+                tile = 1.0;
+            }
         }
         let tiled = fract(uv * camera.field_tex.y);
         let tile_origin = vec2<f32>(tile, 0.0);
         let atlas_uv = (tile_origin + (tiled * 126.0 + 1.0) / 128.0) / 16.0;
         let page = textureSampleLevel(observed_textures, samp, atlas_uv, 0.0).rgb;
-        albedo = clamp(albedo * page * 2.0, vec3<f32>(0.02), vec3<f32>(1.6));
+        albedo = clamp(albedo * (0.6 + page * 0.8), vec3<f32>(0.02), vec3<f32>(1.6));
     }
     // The measured grain: the observed radiance's high-frequency residual,
     // carried onto the reflectance surface as a neutral tonal texture.
