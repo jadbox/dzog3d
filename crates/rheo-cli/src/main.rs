@@ -5414,6 +5414,12 @@ fn generate_field(args: &[String]) -> Result<(), String> {
             }
         }
     }
+    // The observer's face is a record, not only a section: its rect, coverage and
+    // provenance travel with the observer. Without the record the renderer has a
+    // PNG with nowhere to put it.
+    if let Some(overlay) = scene.get("overlay") {
+        generated["overlay"] = overlay.clone();
+    }
     let scene_bytes = serde_json::to_vec(&generated).map_err(|error| error.to_string())?;
     let mut payloads: Vec<Vec<u8>> = Vec::with_capacity(names.len());
     for (name, _) in &names {

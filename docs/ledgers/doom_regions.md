@@ -337,3 +337,33 @@ Doom's held weapon has not been recovered. Two measured reasons:
 Fixing (2) is a small change -- compose both, the overlay after the field. Fixing
 (1) needs the weapon to be separable from the status bar, which the current
 stability rule does not do.
+
+## The observer channel now composites, and it is gated
+
+Two defects kept the observer's face out of the generated world:
+
+1. the composite was guarded by `if observed.is_none()`, so a seed carrying the
+   observed field (every frames-enabled seed) never drew the overlay;
+2. `generate field` rebuilt the scene JSON without the `overlay` record, so the
+   renderer had a PNG and no rect -- `load_overlay` found nothing to place.
+
+Both are fixed: the overlay composes *on top of* the observed field (one is the
+level's appearance, the other the observer's face), and the record travels with the
+section.
+
+Gate, measured on the norm seed, same pose, channel ablated:
+
+```
+MAE inside the overlay rect against source frame f_0006
+  with overlay   73.57
+  without        87.75
+  changed pixels 1086
+```
+
+So the channel contributes 14.2 MAE (16 %). Weak compared with Q1's weapon gate
+(1.15 vs 38.66) because the region covers only 0.3 % of the frame and the world
+underneath it is a different room.
+
+Identity, independent read: this region is the **status bar**, not the weapon
+(Qwen3VL: "part of the status bar / HUD ... health, armor, or ammo indicators").
+The mechanism is therefore proven; the weapon itself has not been recovered.

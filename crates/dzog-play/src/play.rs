@@ -5529,20 +5529,21 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         if let Some(view) = observed {
             view.blit(&mut rgba, options.width as usize, options.height as usize);
         }
-        if observed.is_none() {
-            // The observer's own appearance is screen-fixed, so it composites
-            // after the world's roll and before the HUD. RHEO_NO_OVERLAY is the
-            // A/B control: the same seed with the channel ablated.
-            if std::env::var("RHEO_NO_OVERLAY").is_err() {
-                if let Some(overlay) = overlay.as_ref() {
-                    composite_overlay(
-                        &mut rgba,
-                        options.width as usize,
-                        options.height as usize,
-                        overlay,
-                    );
-                }
+        // The observer's own appearance is screen-fixed, so it composites after
+        // the world's roll and *on top of* the observed field: one is the
+        // level's appearance, the other is the observer's face, and neither
+        // replaces the other. RHEO_NO_OVERLAY is the A/B control.
+        if std::env::var("RHEO_NO_OVERLAY").is_err() {
+            if let Some(overlay) = overlay.as_ref() {
+                composite_overlay(
+                    &mut rgba,
+                    options.width as usize,
+                    options.height as usize,
+                    overlay,
+                );
             }
+        }
+        if observed.is_none() {
             let hud = crate::overlay::rasterize_status(&status);
             let hud_y = options.height.saturating_sub(300);
             crate::overlay::composite(&mut rgba, options.width, options.height, &hud, 8, hud_y);
