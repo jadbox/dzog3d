@@ -790,3 +790,30 @@ the wall with the texture the footage has -- which is the same failure signature
 
 `out/533` is the render: pale brick courses on both walls and the frame, the teal room
 beyond, the guard and the pistol.
+
+## The blocky wall texture is back -- VLM, verbatim
+
+Read of `out/533`:
+
+> - Walls are **textured brick with varied earth-tone colors, arranged in a classic
+>   staggered pattern**.
+> - A narrow doorway leads into a dimly lit room with a teal-colored wall and purple floor.
+> - Yes, it **strongly** resembles a Wolfenstein 3D level with its isometric perspective,
+>   pixelated textures, and HUD elements.
+
+Against the source baseline (`big/f_0001`):
+
+| subject | source | render `out/533` | verdict |
+| --- | --- | --- | --- |
+| walls | "blue, blocky, **textured**" | "**textured brick**, varied earth-tone, **classic staggered pattern**" | **texture recovered**; colour still warm vs blue |
+| doorway | "a small glowing green door" | "a narrow doorway into a dimly lit room with a teal wall" | **agrees** |
+| floor | plain gray | purple floor | roughly agrees |
+| genre | "strongly resembles Wolfenstein 3D" | "**strongly** resembles Wolfenstein 3D" | **agrees** |
+
+The blockiness was never going to come from the pages -- they are a blurred average of
+3.9 % coverage. It came from the *form*: a brick pattern at the measured 0.157 m pitch,
+which is geometry-and-shading, not colour, and therefore does not need observations of the
+surface to be plausible.
+
+That is the motto's own line made real: **form, not magnitude.** The pages carried colour
+and helped chroma; the form carried structure and restored the blockiness.
