@@ -4082,22 +4082,27 @@ fn observed_glass(hit: Hit, dir: vec3<f32>) -> GlassResult {
 /// The room surface's own relief relation: stone grout, brick mortar, ceiling
 /// beam. It is a height in [0, 1] derived from the same coordinates as the
 /// albedo pattern, so there is no second texture and no tessellation pass.
-/// A seeded edge chip on a brick: a shallow pit along the face border for a
-/// subset of the cells. One key, so colour and height agree.
+/// A seeded edge chip on a brick: a shallow pit that eats into the mortar line
+/// for a subset of the *lines* -- not of the cells on one side of them. A mortar
+/// line is shared by the two bricks it separates, so a per-cell key makes them
+/// disagree about the same border: the height steps by the pit depth there,
+/// and the finite-difference normal turns that cliff into a one-pixel bright
+/// line that has no appearance of its own. Key the boundary by the boundary.
 fn brick_chip(p: vec3<f32>, n: vec3<f32>, bw: f32) -> f32 {
     let c = brick_local(p, n, bw);
     let bu = c.x;
     let bv = c.y;
-    let cell = vec2<f32>(floor(bu), floor(bv));
-    if (hash21(cell + vec2<f32>(7.7, 3.1)) < 0.70) {
-        return 0.0;
-    }
-    let d = min(
-        min(fract(bu), 1.0 - fract(bu)),
-        min(fract(bv), 1.0 - fract(bv)),
-    );
-    let edge = 1.0 - smoothstep(0.0, 0.10, d);
-    return edge * 0.45;
+    // One key per vertical mortar line, one per horizontal one; each is
+    // shared by both sides, so the two faces meet exactly.
+    let vertical = hash21(vec2<f32>(floor(bu), 7.7)) > 0.70;
+    let horizontal = hash21(vec2<f32>(floor(bv), 3.1)) > 0.70;
+    // A pit is half a pixel wide at minimum, or it is an area mean.
+    let reach = 0.10 + 2.0 * pixel_footprint(p, n) / max(bw, 1.0e-3);
+    let dv = min(fract(bu), 1.0 - fract(bu));
+    let dh = min(fract(bv), 1.0 - fract(bv));
+    let vpit = select(0.0, 1.0 - smoothstep(0.0, reach, dv), vertical);
+    let hpit = select(0.0, 1.0 - smoothstep(0.0, reach, dh), horizontal);
+    return max(vpit, hpit) * 0.45;
 }
 
 fn room_relief(p: vec3<f32>, n: vec3<f32>, bw: f32) -> f32 {
@@ -4115,8 +4120,12 @@ fn room_relief(p: vec3<f32>, n: vec3<f32>, bw: f32) -> f32 {
     let c = brick_local(p, n, bw);
     let bu = c.x;
     let bv = c.y;
+    // The same aperture-widened joint as the albedo: colour and height are one
+    // material seen two ways, so they must not disagree about the joint width.
+    let fp = pixel_footprint(p, n) / max(bw, 1.0e-3);
     let mortar = clamp(
-        smoothstep(0.90, 0.96, fract(bu)) + smoothstep(0.84, 0.90, fract(bv)),
+        smoothstep(0.90 - fp, 0.96 + fp, fract(bu))
+            + smoothstep(0.84 - fp, 0.90 + fp, fract(bv)),
         0.0,
         1.0,
     );

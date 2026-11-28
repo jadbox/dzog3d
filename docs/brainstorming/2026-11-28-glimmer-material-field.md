@@ -239,3 +239,32 @@ projected onto the surface — replaces `fwidth` in the brick joint, mottle,
 speckle, mortar grain, and the plaster grid. The material is now a function of
 the surface point, not of the sample grid; measured −5 % on the brick and the
 render gate holds (coherence 0.576, contrast 0.626, distance 0.297).
+
+## The joint's shared boundary (2026-11-28)
+
+The brick chip was keyed by the *cell*: `hash21(floor(bu), floor(bv))`. A mortar
+line is shared by the two bricks it separates, so one side chipped and the other
+did not, and the height field stepped by the pit depth (0.45) exactly on the
+border. The finite-difference normal turns that cliff into a one-pixel bright
+line which has no appearance of its own. Keying the chips by the **line**
+(`floor(bu)` for vertical, `floor(bv)` for horizontal) makes the two faces meet
+exactly. The brick height field also had un-widened `smoothstep` joints while the
+albedo joint was aperture-widened; both now use `pixel_footprint`, so colour and
+height are one material seen two ways.
+
+| | second difference |
+| --- | --- |
+| brick cube, before | 0.458 |
+| brick cube, boundary-keyed chip + aperture joint in the height | **0.427** |
+| plank cube (control) | 0.118 (unchanged) |
+| generated world | 0.547 → **0.519** |
+
+Render gate: coherence 0.576, contrast 0.625, distance 0.296 (was 0.297) — PASS.
+
+**Independent image check (Qwen3VL-8B, CPU).** On `out/498`: "Narrow corridor
+with 3 openings … right wall has horizontal brick pattern (light brown, gray,
+tan bricks); far wall is dark wood paneling. Ceiling: brown wood grain … with a
+central light source. Lighting: single warm ceiling light casting downward glow
+and shadows." Artifacts named: smearing near edges and in dark areas, repeated
+wood grain and brick patterns, banding in the darker areas. The next three
+targets are therefore: tiled repetition, banding, edge smear.
