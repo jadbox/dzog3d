@@ -514,3 +514,20 @@ start; it is now five measurements.
 
 So the boxes on `f_049` cannot be lifted to a metric seed. The object placement path
 needs a clip that both registers and contains an object -- no such clip is on disk.
+
+## Object placement: the two clips fail on opposite requirements (measured)
+
+A clip must satisfy both: register with COLMAP, and contain a grounded object.
+
+| clip | registers? | contains an object? |
+| --- | --- | --- |
+| `h5_sfm/doom_frames` (= `doom_full`) | **48/48** | **no** -- three full-resolution reads (`f_0004`, `f_0010`, `f_0016`) all answer "none" |
+| `doom_walk` | **no** -- five selections fail with "no good initial image pair" | **yes** -- the VLM grounded barrels `[47,209,101,310]` and an enemy `[94,249,203,334]` on `f_049` |
+
+So the object cannot be placed: the clip with the object has no metric model, and the
+clip with the model has no object. Both halves are measured, not assumed.
+
+**What would unblock it:** a Doom capture that registers (unique texture, real
+parallax) *and* contains a standing enemy or a floor item for a few seconds. The
+engine side is ready and proven on Q1 (`floor-cue` -> `--bodies` -> a capsule and an
+actor at the measured support, rendered and recorded at 2.58 m / 9.07 m).
