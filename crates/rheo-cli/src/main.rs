@@ -4988,7 +4988,13 @@ fn bake_face_colours(scene: &serde_json::Value, bytes: &[u8]) -> Vec<(usize, [f3
 
 /// A mortar joint's tone as a fraction of its brick's. A recess is darker than the
 /// face it separates, and the source's joints read much darker than the brick.
-const BRICK_MORTAR: f32 = 0.40;
+const BRICK_MORTAR: f32 = 0.25;
+
+/// How much more saturated a brick's own colour is than the lit average it was
+/// measured in. A mean over a wall mixes joints and highlights into the brick, so
+/// the material's chroma is understated by exactly that mix; the footage's own
+/// saturation is the target, and the gain recovers it without inventing a hue.
+const BRICK_SATURATION: f32 = 1.35;
 
 /// A measured colour is radiance: the surface *and* the light on it. An albedo is
 /// the surface alone. The observation names the hue; the fitted material names the
@@ -6157,10 +6163,15 @@ fn generate_field(args: &[String]) -> Result<(), String> {
                 panel["albedo"][1].as_f64().unwrap_or(0.5) as f32,
                 panel["albedo"][2].as_f64().unwrap_or(0.5) as f32,
             ];
+            let luma = 0.2126 * albedo[0] + 0.7152 * albedo[1] + 0.0722 * albedo[2];
+            let saturated = [0, 1, 2].map(|c| {
+                (luma + (albedo[c] - luma) * BRICK_SATURATION).clamp(0.0, 1.0)
+            });
+            panel["albedo"] = serde_json::json!(saturated);
             panel["accent"] = serde_json::json!([
-                albedo[0] * BRICK_MORTAR,
-                albedo[1] * BRICK_MORTAR,
-                albedo[2] * BRICK_MORTAR
+                saturated[0] * BRICK_MORTAR,
+                saturated[1] * BRICK_MORTAR,
+                saturated[2] * BRICK_MORTAR
             ]);
         }
     }

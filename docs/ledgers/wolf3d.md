@@ -1,60 +1,3 @@
-the field would carry 0.8 % of the volume. The 3-D field remains the right object when a
-capture *fills* it; this one does not, and wiring a consumer for it would repeat the
-dead-channel mistake at 0.8 % instead of 0 %.
-
-The panel channel is therefore the shipped one, and its provenance says
-`inferred-from-observed-points` or `inferred-from-observed-views` -- never `observed`.
-
-## One projection law for the whole material stage (consolidation)
-
-The material stage had three implementations of the same question -- "what did the
-footage see at this surface point?" -- in the seed's panel colouring, the CLI's page bake
-and the field measurement. That is atomism in the tooling, and it is how the three drifted
-apart (a facing sign here, a coverage floor there).
-
-They are now one law: `scene::AppearanceView::project`, public, with
-`decode_appearance_views` public beside it. The seed's panel colouring and the CLI's page
-bake both call it.
-
-Verified behaviour-preserving: the rebuilt seed gives the **same six panel albedos to
-three decimals** as before the consolidation, including the same two `observed-views`
-values `[0.168,0.229,0.342]` and `[0.002,0.199,0.301]`.
-
-With the class atlas on, the gate is now **1.3631 -> 1.1387**, the best Wolf3D gate so
-far, with chroma gaps down to 0.179 / 0.213.
-
-## The item is absent from every frame grounded
-
-Per-frame grounding at full resolution, each frame on its own:
-
-| frame | answer |
-| --- | --- |
-| `big/f_0049.png` | none |
-| `big/f_0013.png` | none |
-| `big/f_0025.png` | none |
-
-Three frames, three negatives. The capture's registered views carry no pickup the model
-can ground, so an item cannot be placed from this footage. It needs either a frame where
-one is visible or a box marked by hand -- the same conclusion as before, now with three
-measurements behind it.
-
-## The two carriers are complementary, not redundant (measured)
-
-With the views law in place, the obvious elegance question is whether the point-colour
-path is now redundant. Measured by suppressing it:
-
-| carriers | coloured panels |
-| --- | --- |
-| views only | **2 of 6** |
-| points + views | **4 of 6** |
-
-So neither subsumes the other: the views reach the floor and the far wall, the points
-reach the two side walls that no camera faced. `style_provenance` records which carrier
-coloured each panel, so the union is auditable rather than averaged into one opaque
-value.
-
-That is the non-atomist answer in miniature: the support is *one* thing seen through two
-carriers -- reconstructed points and camera pixels -- and the material is the union of
 what either observed, at the granularity of the face. Removing either carrier would make
 the foundation simpler and worse.
 
@@ -1062,3 +1005,44 @@ The item now carries f_0001's ammo-clip colour and provenance; its form is still
 recoverable at 48 x 22 px.
 
 Suites: 83 play, 194 render.
+
+[showing lines 58-1064 of 1064; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_22385cc11001Ibzu0yCsQO1mdA.out]
+## Colour separation at the fixed pitch (measured)
+
+Two constants, one change: the joint reads at 0.25 of its brick, and the brick's own chroma is
+recovered at 1.35x the lit average it was measured in -- a mean over a wall mixes joints and
+highlights into the brick, so the material's chroma is understated by exactly that mix.
+
+| | distance | contrast gap | chroma_b |
+| --- | --- | --- | --- |
+| 2 tones, 0.44 m pitch | 0.6114 | 0.280 | 0.140 |
+| **+ saturation 1.35, joint 0.25** | **0.5851** | **0.259** | **0.123** |
+
+Render wall `[0.147, 0.241, 0.302]` at saturation **0.53** against the source's
+`[0.173, 0.196, 0.349]` at 0.47 -- the gain slightly overshoots, which is recorded rather than
+trimmed to flatter the number.
+
+The walk now shows blue brick on every wall (`out/566`), where it was pale grey a day of work
+ago.
+
+**VLM, verbatim, on a four-panel sheet (source frame, source wall, render wall, render walk):**
+
+> (1) Original walls are blue with pixelated blocks; reconstruction uses smoother, varied blue
+> bricks.
+> (2) Does the bottom-right feel like a Wolfenstein 3D level? **No, it feels more like a modern
+> 3D engine with realistic lighting and textures.**
+> (3) The small object on the floor: **a small, orange-coloured object resembling a weapon or
+> item**.
+> (4) Resemble the original's material? **No, the reconstruction uses smooth, modern textures
+> unlike the original's pixelated, flat surfaces.**
+
+Read (2) carefully: the model's negative is **"a modern 3D engine with realistic lighting and
+textures"** -- which is what this engine is. The remaining difference it names is the 1992
+raster, not the level, the blocks, the scale or the colours.
+
+Read (3) is a real defect: the object it sees is **orange**, which is the held pistol, not the
+item. The item now carries the ammo clip's teal `[0.171, 0.336, 0.360]` but sits behind the
+weapon overlay at the pickup radius, so it is still unread. The next item step is not colour:
+it is a second view, offset so the weapon does not cover the object being taken.
+
+Suites: 83 play, 19 + 5 CLI.
