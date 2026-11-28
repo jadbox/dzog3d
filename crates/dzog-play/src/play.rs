@@ -498,7 +498,25 @@ pub struct Surfel {
     pub agreement: u32,
 }
 
-/// Load the observed views and the seed's fitted panel boxes. A seed without
+/// Write the fused support for the generator: `SURF`, cell, count, then per
+/// surfel position (3 f32), normal (3 f32), count (u32), agreement (u32).
+fn dump_surfels(path: &Path, field: &ObservedField) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut out = std::io::BufWriter::new(std::fs::File::create(path)?);
+    out.write_all(b"SURF")?;
+    out.write_all(&field.cell.to_le_bytes())?;
+    out.write_all(&(field.surfels.len() as u32).to_le_bytes())?;
+    for surfel in &field.surfels {
+        for value in surfel.position.iter().chain(surfel.normal.iter()) {
+            out.write_all(&value.to_le_bytes())?;
+        }
+        out.write_all(&surfel.count.to_le_bytes())?;
+        out.write_all(&surfel.agreement.to_le_bytes())?;
+    }
+    out.flush()
+}
+
+/// Load the observed views and the seed's fitted panel boxes. A seed without/// Load the observed views and the seed's fitted panel boxes. A seed without
 /// the section is unchanged: the proxy render is the only face.
 pub fn load_observed_field(path: &Path) -> ObservedField {
     let empty = ObservedField {
@@ -4580,6 +4598,13 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
     let style = load_style(&options.bundle)?;
     let overlay = load_overlay(&options.bundle)?;
     let observed_field = load_observed_field(&options.bundle);
+    // The field is camera-independent; a dump lets the generator segment the
+    // live support outside the player (measurement, not eyesight).
+    if let Ok(path) = std::env::var("RHEO_DUMP_SURFELS") {
+        if let Err(error) = dump_surfels(Path::new(&path), &observed_field) {
+            eprintln!("surfel dump: {error}");
+        }
+    }
     let observed_views = &observed_field.views;
     let anchors = load_mission(&options.bundle)?;
     let (device, queue) = headless_device()?;

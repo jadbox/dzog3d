@@ -2168,11 +2168,13 @@ generator as a **probabilistic inverse projection**:
   opening. The generative gate is scale-free: the dihedral-cosine signature,
   the log-proportions (with the horizontal pair sorted, so a mirror is not
   novelty), the class-conditioned palette, and the composition. Measured on
-  Q1 -> generated seed 7: relation **0.0185**, proportions **0.0000**,
-  palette **0.0044**, composition **0.3333**; source vs itself fails
-  composition **0.0000** (the negative control). The segmentation is wired to
-  synthetic support and the witness to a synthetic wall so far; the live
-  surfel path is next.
+  On the **live** support (410,159 surfels, cell 0.064 m, 24 planes after
+  robust extents and duplicate merge) the gate reads **plane-relation 0.1047
+  FAIL** (limit 0.10) and proportions 0.0000 PASS. The source carries oblique
+  facets — arch walls about 40 degrees off the axes — that the generator's
+  axis-aligned box grammar does not produce; the earlier 0.0185 passed
+  circularly because both sides used the same fitted boxes. A split grammar
+  that admits oblique and curved facets is the next refinement.
 
 - **A level is re-seeded from its own relations, not its vertices.** The
   field program carries the level's generative seed: room proportions, the

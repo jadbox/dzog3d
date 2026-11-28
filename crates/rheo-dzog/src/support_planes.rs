@@ -137,16 +137,33 @@ pub fn segment(surfels: &[([f32; 3], [f32; 3], u32)], cell: f32) -> Vec<Plane> {
             };
             let basis_u = unit(cross(*mode, reference));
             let basis_v = cross(*mode, basis_u);
-            let mut half_u: f32 = 0.0;
-            let mut half_v: f32 = 0.0;
+            // Robust extents: the support's own 95th percentile, not an
+            // outlier's reach. A plane covers the region its surfels witness.
+            let mut u_values: Vec<f32> = Vec::with_capacity(inliers.len());
+            let mut v_values: Vec<f32> = Vec::with_capacity(inliers.len());
             for (position, _) in &inliers {
                 let rel = [
                     position[0] - centre[0],
                     position[1] - centre[1],
                     position[2] - centre[2],
                 ];
-                half_u = half_u.max(dot(rel, basis_u).abs());
-                half_v = half_v.max(dot(rel, basis_v).abs());
+                u_values.push(dot(rel, basis_u).abs());
+                v_values.push(dot(rel, basis_v).abs());
+            }
+            u_values.sort_by(f32::total_cmp);
+            v_values.sort_by(f32::total_cmp);
+            let quantile = |values: &[f32]| {
+                values[(0.95 * (values.len() - 1) as f32) as usize]
+            };
+            let half_u = quantile(&u_values);
+            let half_v = quantile(&v_values);
+            // Merge duplicates: the same distinction claimed twice (sub-degree
+            // normal drift, sub-cell offset drift) is one plane.
+            if planes.iter().any(|plane: &Plane| {
+                dot(plane.normal, *mode) > 0.995
+                    && (plane.offset - offset).abs() < 2.0 * cell
+            }) {
+                continue;
             }
             planes.push(Plane {
                 normal: *mode,
@@ -160,6 +177,8 @@ pub fn segment(surfels: &[([f32; 3], [f32; 3], u32)], cell: f32) -> Vec<Plane> {
             });
         }
     }
+    planes.sort_by(|a, b| b.support.cmp(&a.support));
+    planes.truncate(24);
     planes
 }
 

@@ -70,6 +70,7 @@ fn evaluate(args: &[String]) -> Result<(), String> {
         [verb, rest @ ..] if verb == "ba-covariance" => evaluate_ba_covariance(rest),
         [verb, rest @ ..] if verb == "floor" => evaluate_floor(rest),
         [verb, rest @ ..] if verb == "floor-cue" => evaluate_floor_cue(rest),
+        [verb, rest @ ..] if verb == "support" => evaluate_support(rest),
         [verb, rest @ ..] if verb == "primitives" => evaluate_primitives(rest),
         [verb, rest @ ..] if verb == "stable-primitives" => evaluate_stable_primitives(rest),
         [verb, rest @ ..] if verb == "mdl-planes" => evaluate_mdl_planes(rest),
@@ -3032,6 +3033,187 @@ fn evaluate_floor_cue(args: &[String]) -> Result<(), String> {
     });
     println!("{report}");
     Ok(())
+}
+
+/// Segment the live fused support into boundary planes and witness each
+/// plane's occupancy from the observers' measured depths. With `--compare`,
+/// run the scale-free generative gate against a generated level.
+fn evaluate_support(args: &[String]) -> Result<(), String> {
+    let mut bundle: Option<PathBuf> = None;
+    let mut field: Option<PathBuf> = None;
+    let mut compare: Option<PathBuf> = None;
+    let mut index = 0;
+    while index < args.len() {
+        match (args[index].as_str(), args.get(index + 1)) {
+            ("--bundle", Some(value)) => bundle = Some(PathBuf::from(value)),
+            ("--field", Some(value)) => field = Some(PathBuf::from(value)),
+            ("--compare", Some(value)) => compare = Some(PathBuf::from(value)),
+            (key, _) => return Err(format!("unknown evaluate support option {key}")),
+        }
+        index += 2;
+    }
+    let bundle = bundle.ok_or("evaluate support needs --bundle")?;
+    let field = field.ok_or("evaluate support needs --field")?;
+    let bytes = std::fs::read(&field).map_err(|error| format!("{}: {error}", field.display()))?;
+    if bytes.len() < 12 || &bytes[0..4] != b"SURF" {
+        return Err("support: not a SURF dump".into());
+    }
+    let cell = f32::from_le_bytes(bytes[4..8].try_into().unwrap());
+    let count = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
+    let record = |index: usize| -> Option<([f32; 3], [f32; 3], u32)> {
+        let at = 12 + index * 32;
+        let f = |offset: usize| f32::from_le_bytes(bytes[at + offset..at + offset + 4].try_into().unwrap());
+        Some((
+            [f(0), f(4), f(8)],
+            [f(12), f(16), f(20)],
+            u32::from_le_bytes(bytes[at + 24..at + 28].try_into().unwrap()),
+        ))
+    };
+    let surfels: Vec<([f32; 3], [f32; 3], u32)> =
+        (0..count).filter_map(record).collect();
+    let planes = rheo_dzog::support_planes::segment(&surfels, cell);
+    let views = parse_depth_views(&bundle)?;
+    println!(
+        "support: {} surfels, cell {cell:.3} m, {} boundary planes ({} views witness)",
+        surfels.len(),
+        planes.len(),
+        views.len()
+    );
+    for plane in &planes {
+        let occupancy = rheo_dzog::support_planes::witness(plane, &views, cell);
+        let (solid, open, unknown) = occupancy.shares();
+        println!(
+            "  n [{:+.2},{:+.2},{:+.2}] d {:+.2}  support {:5}  extent {:.1}x{:.1}  SOLID {:.2} OPEN {:.2} UNKNOWN {:.2}",
+            plane.normal[0],
+            plane.normal[1],
+            plane.normal[2],
+            plane.offset,
+            plane.support,
+            plane.half_u * 2.0,
+            plane.half_v * 2.0,
+            solid,
+            open,
+            unknown
+        );
+    }
+    let signature = rheo_dzog::support_planes::relation_signature(&planes);
+    println!("  relation signature {:?}", signature.map(|value| (value * 1000.0).round() / 1000.0));
+    if let Some(compare) = compare {
+        let generated_bytes =
+            std::fs::read(&compare).map_err(|error| format!("{}: {error}", compare.display()))?;
+        let scene: serde_json::Value =
+            serde_json::from_slice(&read_section(&generated_bytes, "scene")?)
+                .map_err(|error| format!("scene: {error}"))?;
+        let generated = rheo_dzog::field_program::extract(&scene)?;
+        let source_scene: serde_json::Value = serde_json::from_slice(&read_section(
+            &std::fs::read(&bundle).map_err(|error| error.to_string())?,
+            "scene",
+        )?)
+        .map_err(|error| format!("scene: {error}"))?;
+        let source = rheo_dzog::field_program::extract(&source_scene)?;
+        let relation = rheo_dzog::support_planes::signature_distance(
+            &signature,
+            &rheo_dzog::support_planes::relation_signature(&rheo_dzog::support_planes::program_planes(&generated)),
+        );
+        let extents = |room: [f32; 6]| [room[3] - room[0], room[4] - room[1], room[5] - room[2]];
+        let proportions = rheo_dzog::support_planes::proportion_signature(extents(source.room));
+        let generated_proportions =
+            rheo_dzog::support_planes::proportion_signature(extents(generated.room));
+        let proportion = proportions
+            .iter()
+            .zip(generated_proportions.iter())
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0f32, f32::max);
+        println!(
+            "  gate: plane-relation {relation:.4} {}   proportions {proportion:.4} {}",
+            if relation <= 0.10 { "PASS" } else { "FAIL" },
+            if proportion <= 0.25 { "PASS" } else { "FAIL" },
+        );
+    }
+    Ok(())
+}
+
+/// The seed's fit views with their measured depths: the occupancy witnesses.
+fn parse_depth_views(bundle: &Path) -> Result<Vec<rheo_dzog::support_planes::DepthView>, String> {
+    let bytes = std::fs::read(bundle).map_err(|error| format!("{}: {error}", bundle.display()))?;
+    let appearance = read_section(&bytes, "evidence/appearance")?;
+    let dense = read_section(&bytes, "evidence/dense")?;
+    let u = |data: &[u8], at: usize| -> usize {
+        data.get(at..at + 4)
+            .and_then(|value| value.try_into().ok())
+            .map(u32::from_le_bytes)
+            .unwrap_or(0) as usize
+    };
+    let f = |data: &[u8], at: usize| -> f32 {
+        data.get(at..at + 4)
+            .and_then(|value| value.try_into().ok())
+            .map(f32::from_le_bytes)
+            .unwrap_or(0.0)
+    };
+    let mut views: Vec<rheo_dzog::support_planes::DepthView> = Vec::new();
+    if appearance.len() >= 8 && &appearance[0..4] == b"OBSV" {
+        let count = u(&appearance, 4);
+        let mut offset = 8usize;
+        for _ in 0..count {
+            let name_len = u(&appearance, offset + 28);
+            let name_start = offset + 32;
+            let name = String::from_utf8_lossy(
+                &appearance[name_start..(name_start + name_len).min(appearance.len())],
+            )
+            .to_string();
+            let width = u(&appearance, name_start + name_len);
+            let height = u(&appearance, name_start + name_len + 4);
+            let length = u(&appearance, name_start + name_len + 8);
+            let png_start = name_start + name_len + 12;
+            views.push(rheo_dzog::support_planes::DepthView {
+                position: [f(&appearance, offset), f(&appearance, offset + 4), f(&appearance, offset + 8)],
+                yaw: f(&appearance, offset + 12),
+                pitch: f(&appearance, offset + 16),
+                fov_deg: f(&appearance, offset + 20),
+                width,
+                height,
+                depth_width: 0,
+                depth_height: 0,
+                depth: Vec::new(),
+            });
+            offset = png_start + length;
+        }
+    }
+    if dense.len() >= 8 && &dense[0..4] == b"DNSV" {
+        let count = u(&dense, 4);
+        let mut offset = 8usize;
+        for _ in 0..count {
+            let name_len = u(&dense, offset);
+            offset += 4;
+            let name = String::from_utf8_lossy(&dense[offset..(offset + name_len).min(dense.len())])
+                .to_string();
+            offset += name_len;
+            let width = u(&dense, offset);
+            let height = u(&dense, offset + 4);
+            offset += 8;
+            let length = width * height;
+            let depth: Vec<f32> = (0..length)
+                .map(|index| f(&dense, offset + index * 4))
+                .collect();
+            offset += length * 4;
+            if let Some(view) = views.iter_mut().find(|view| view.position.len() == 3 && name.is_empty()) {
+                let _ = view;
+            }
+            for view in views.iter_mut() {
+                if view.depth.is_empty() && view.depth_width == 0 {
+                    // Names are not retained across the two sections; the
+                    // appearance order and the dense order are the same.
+                }
+            }
+            if let Some(slot) = views.iter_mut().find(|view| view.depth_width == 0 && view.depth.is_empty()) {
+                slot.depth_width = width;
+                slot.depth_height = height;
+                slot.depth = depth;
+            }
+            let _ = name;
+        }
+    }
+    Ok(views)
 }
 
 fn evaluate_primitives(args: &[String]) -> Result<(), String> {
