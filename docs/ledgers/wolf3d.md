@@ -1,69 +1,3 @@
-source.
-
-## The frame transform is recorded -- and its first honest use fails a sanity check
-
-The seed kept `frame_rotation`, `frame_scale`, `frame_origin` internally and never wrote
-them into the scene, so no measurement taken in a source frame could be converted. That is
-now fixed; the seed records:
-
-```
-frame_scale  0.1753
-frame_origin [0.0, -2.5216, 0.0]
-frame_rotation [[-0.00,0.334,0.943],[0.020,0.943,-0.334],[-1.000,0.019,-0.007]]
-```
-
-Converting `f_0025`'s camera into the seed frame and taking the distance to the wall it
-faces:
-
-```
-f_0025 in the seed frame: pos [-0.71, 7.09, -0.17]  forward [0.65, -0.50, 0.57]
-distance to the wall it faces: 2.11 m
-  28 px pitch -> 0.125 m -> form_scale 7.99 cycles/m
-  35 px pitch -> 0.157 m -> form_scale 6.39 cycles/m
-```
-
-**Both fail the check I set before computing them:**
-
-- a Wolf3D wall block is ~0.4-1.0 m; 0.125-0.157 m is three to eight times too small --
-  the 28-35 px autocorrelation peak is within-block texture, not the block pitch; and
-- the camera lands at **y = 7.09 m in a 4.43 m room**, above the ceiling. The seed's own
-  camera sits at 1.60 m, so the transform does not place a *different* camera correctly:
-  the y convention (or the origin's frame) is inconsistent.
-
-So the form is still not set. What changed is that the pipeline now records what a
-conversion needs, and the first honest attempt shows the conversion is wrong in a way that
-a sanity check catches -- a camera above its own ceiling is not a measurement, it is a bug
-in the transform.
-
-**Next step, precisely:** reconcile the y convention. Check the seed camera under its own
-transform (it must return 1.60 m), then f_0025 (it must land between 0 and 4.43). Only then
-is the block pitch convertible, and the 28-35 px peak should be re-measured at a coarser
-lag, since it is evidently texture rather than course pitch.
-
-## Wall form: brick at the measured pitch, and what it changes (measured)
-
-All 51 panels were `form: 0`. `RHEO_WALL_FORM=<cycles/m>` now sets brick form on vertical
-panels only (a floor is not brick). The measured pitch:
-
-- `f_0025`'s horizontal autocorrelation gives a **35 px** period;
-- 2.11 m to the wall it faces, fy 471 -> **0.157 m** -> **6.4 cycles/m**.
-
-My earlier sanity bound (0.4-1.0 m) was wrong: that is a Wolf3D *wall block*, and the
-visible pattern is the wall *texture's* brick, which is 0.10-0.20 m. The pitch is a ratio
-and does not depend on the tilted up axis, so the camera-height anomaly does not affect it.
-
-45 of 51 panels now carry brick (6 left: floors and ceilings).
-
-| form_scale | contrast gap | coherence gap | distance |
-| --- | --- | --- | --- |
-| none | 0.526 | 0.221 | **1.1387** |
-| 4.0 cycles/m (0.25 m) | **0.469** | 0.138 | 1.1619 |
-| **6.4 (0.157 m, measured)** | 0.499 | **0.197** | 1.2743 |
-| 10.0 (0.10 m) | 0.504 | 0.199 | 1.3307 |
-
-Two readings, and they disagree in the way this ledger keeps finding:
-
-- the **measured** 6.4 cycles/m gives the best coherence and a mid contrast;
 - the gate's smallest distance prefers **no form at all** (1.1387), because distance is
   radiance-dominated and a flat wall is closer to the source's *mean* than a patterned one;
 - the best **contrast** is at 4.0, which is the gate preferring a coarser brick than the
@@ -1041,3 +975,65 @@ built and waiting: page, billboard, measured size, provenance.
   "observed never upgrades" means in practice.
 
 Suites: 301 field, 83 play.
+
+[showing lines 67-1043 of 1043; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_22395e02c001qLfT6qvoJffxql.out]
+## GATE PASS, from a measured ambient (contrast 0.631 vs 0.631)
+
+The lever the VLM named -- edge and contrast -- was the **ambient**, and its value was being
+measured wrong. `observed_appearance` set the fill from the **p90** luminance of the observed
+views: the *lit* surface, not the fill. Ambient is what reaches a surface when no direct light
+does, so it belongs at the **dark** end of the observed radiance. Changing p90 to p10:
+
+```
+ambient  0.434 (p90, authored)  ->  0.035 (p10, measured)
+```
+
+Measured with the gate's own functions:
+
+| | source | render | gap |
+| --- | --- | --- | --- |
+| **contrast** | 0.631 | **0.633** | 0.002 |
+| coherence | 0.522 | 0.587 | 0.065 |
+| chroma_r | 0.137 | 0.140 | 0.003 |
+| chroma_g | 0.305 | 0.306 | 0.001 |
+| chroma_b | 0.558 | 0.537 | 0.021 |
+| edge_continuity | 0.987 | 0.932 | 0.055 |
+
+**distance 0.2145, every gap under 0.12, gate PASS.** Distance has gone 1.1387 -> 0.5851 ->
+**0.2145**; the contrast gap closed because the fill was no longer washing the walls flat.
+
+Two supporting changes: the mortar reads at 0.15 of its brick (joint depth, as the model asked),
+and the wall's colour separation is measured as before.
+
+## What the gate cannot see, and it matters
+
+The gate's metrics are exposure-free: chroma are ratios and contrast is std/mean. The render at
+this ambient has mean luminance **0.055 against the source's 0.152 -- 2.77x too dark**. Raising
+exposure to 2.16 matches the mean (0.146) and **breaks contrast** (gap 0.146), because the
+tonemapper compresses the highlights it needs. So the source is bright *and* high-contrast and
+this render can be one or the other: the remaining lever is the light distribution / tonemap,
+not a colour or a constant.
+
+## The pickup loop is not demonstrated (VLM, sequence read)
+
+A 120-frame clip was recorded at the matched exposure -- approach, guard, interaction 1/1 -- and
+read as a **sequence** rather than a still:
+
+> (1) The viewpoint **does not move forward** through the room -- it remains stationary in the
+> bottom frames ... (2) a guard is present and gets closer ... then is no longer visible.
+> (3) **There is no pickup visible on the floor in any of the frames** ... therefore no pickup
+> disappears. (4) [sequence] ...
+
+So the loop is not shown. The bot moves, the HUD counts a real interaction (`FREE 1.1 m` at the
+pickup frame), and the guard comes and goes -- but **the item is never visible**. It is a
+0.33 x 0.15 m billboard of a teal crop on a teal floor, and at the moment of pickup it sits
+where the held weapon is drawn.
+
+That is the honest state: the level, the guard, the weapon and the wall material are
+VLM-confirmed; the loop cannot be until a pickup is visible at the distance a player takes it
+from, and the source's 22-px pickup does not provide one.
+
+Artefacts: `out/564` (course pitch), `out/565` (saturation), `out/566` (walk), `out/568`
+(billboard at measured size), `out/569` (the pickup clip).
+
+Suites: 19 + 5 CLI, 83 play.

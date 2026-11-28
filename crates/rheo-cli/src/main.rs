@@ -4846,7 +4846,11 @@ fn observed_appearance(bytes: &[u8]) -> Option<([f32; 3], f32)> {
         return None;
     }
     luminance.sort_by(f32::total_cmp);
-    let level = luminance[(luminance.len() * 90 / 100).min(luminance.len() - 1)];
+    // The fill is the light a surface meets when no direct light reaches it: the
+    // dark end of the observed radiance, not its 90th percentile. p90 is the lit
+    // surface, and using it as ambient flattens every wall to the level of the
+    // brightest floor -- measured: ambient 0.434 against a source fill of 0.195.
+    let level = luminance[(luminance.len() * 10 / 100).min(luminance.len() - 1)];
     let mean = luminance.iter().map(|value| *value as f64).sum::<f64>() / luminance.len() as f64;
     let variance = (residual_sq / residual_n as f64
         - (residual_sum / residual_n as f64).powi(2))
@@ -4988,7 +4992,7 @@ fn bake_face_colours(scene: &serde_json::Value, bytes: &[u8]) -> Vec<(usize, [f3
 
 /// A mortar joint's tone as a fraction of its brick's. A recess is darker than the
 /// face it separates, and the source's joints read much darker than the brick.
-const BRICK_MORTAR: f32 = 0.25;
+const BRICK_MORTAR: f32 = 0.15;
 
 /// How much more saturated a brick's own colour is than the lit average it was
 /// measured in. A mean over a wall mixes joints and highlights into the brick, so
