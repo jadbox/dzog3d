@@ -734,7 +734,9 @@ pub fn build(
     // in the seed; a flat or absent sky keeps the gaze fallback rather than
     // inventing a light. Direction is scale-free; the seed never claims an
     // absolute intensity from an auto-exposed video.
-    let sun = frames.and_then(|dir| rheo_ingest::sun::infer(evidence, dir, gravity).ok());
+    let sun = frames
+        .filter(|_| std::env::var("RHEO_NO_SUN").is_err())
+        .and_then(|dir| rheo_ingest::sun::infer(evidence, dir, gravity).ok());
     let cover = frames.is_some_and(|dir| {
         observed_cover(evidence, dir, sun.as_ref().map(|sun| sun.explained))
     });

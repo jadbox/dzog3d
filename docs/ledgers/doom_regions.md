@@ -180,3 +180,30 @@ flash, the HUD) read as a world light.
 Both feature switches are now explicit: `RHEO_MATERIAL_ATLAS=1` for the atlas,
 `RHEO_NO_LAMP=1` to skip the lamp. The best-measured Doom world is still the
 frame-less seed (0.2700 / 0.2127), and it is what the checked-in loop produces.
+
+## The sun is exonerated; the regression rides with the OBSV section itself
+
+`RHEO_NO_SUN=1` (the same isolation the lamp got) leaves the frame-enabled build
+*exactly* unchanged:
+
+| build | render mean luma | gate distance |
+| --- | --- | --- |
+| frames, sun inferred | 182.7 | 0.6725 |
+| frames, `RHEO_NO_SUN=1` | **182.7** | **0.6725** |
+| no frames | 140.2 | 0.2700 |
+
+So the added light is not the sun. Diffing the two seed scenes:
+
+| seed | lights | sky | panel albedo |
+| --- | --- | --- | --- |
+| no frames | 1 | inferred-gaze, 2.4 | 0.5 |
+| frames | **2** | identical | 0.5 |
+
+Two differences remain, and they are the OBSV section itself: the seed gains a
+second light (the floor-pool lamp) **and** carries `evidence/appearance`, which the
+player loads as the observed field. `RHEO_NO_LAMP=1` was measured earlier and left
+the render at 182.7, so the lamp alone is not it either -- the observed field is
+what the OBSV adds to the render path, independently of the atlas.
+
+That is the next isolation: load the seed with the section present but the observed
+field *not* consumed.
