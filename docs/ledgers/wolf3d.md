@@ -95,3 +95,32 @@ Placement is therefore blocked on the sign, not on the source. The engine side i
 - `out/520` still: the coloured generated world (teal floor, warm walls, two doorways)
 - `out/522` annotated source: guard and weapon grounded
 - `out/523` 180-frame tour of the coloured world (1280x600)
+
+## The pitch is not a sign error -- it is a 32-degree error (measured)
+
+`--flip-up` was added to the cue (the up axis is the one sign a reconstruction leaves
+ambiguous). Both settings fail, and the failure is informative:
+
+| setting | pitch | horizon (450-px frame) |
+| --- | --- | --- |
+| gravity as extracted | **+35.8 deg** | 564.9 (below the frame) |
+| `--flip-up` | **-35.8 deg** | -114.9 (above the frame) |
+
+The footage's horizon is visible: the wall/floor line converges near y = 260, i.e.
+about **-4 deg** for fy 471 at cy 225. So the gravity-derived pitch is wrong by ~32
+degrees, not by a sign. A flip cannot repair it.
+
+That is `tasks.md` Task 6 (the up-axis is inferred from accumulated camera up vectors,
+which a cube-corner capture does not constrain). It is now a concrete number rather
+than a suspicion, and it blocks placement independently of the object.
+
+A second, independent obstruction: the guard's box `[432,216,480,252]` is 36 px tall
+and its bottom sits at y = 252, essentially on the measured horizon. That is a
+**head-and-torso** box, not a floor-standing silhouette; the cue needs the feet. The
+model's box is the limitation there, not the geometry.
+
+## Status
+
+- The cue's tooling is complete (`--flip-up` for the ambiguity, `--camera-height`).
+- Placement is blocked on the up-axis estimate (~32 deg) and on a box that reaches the
+  floor. Both are named, measured, and neither is a source-material problem.

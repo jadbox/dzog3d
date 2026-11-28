@@ -2959,6 +2959,10 @@ fn evaluate_floor_cue(args: &[String]) -> Result<(), String> {
     let mut frame = None;
     let mut bbox = None;
     let mut camera_height = 1.6f32;
+    // The up axis is the one sign a reconstruction leaves ambiguous (tasks Task 6).
+    // A cube-corner capture cannot resolve it; the operator can, and the cue's own
+    // horizon is the check: a level camera puts it near the principal point.
+    let mut flip_up = false;
     let mut index = 0;
     while index < args.len() {
         match (args[index].as_str(), args.get(index + 1).cloned()) {
@@ -2974,6 +2978,11 @@ fn evaluate_floor_cue(args: &[String]) -> Result<(), String> {
                     return Err("--bbox must be x0,y0,x1,y1".into());
                 }
                 bbox = Some([values[0], values[1], values[2], values[3]]);
+            }
+            ("--flip-up", _) => {
+                flip_up = true;
+                index += 1;
+                continue;
             }
             ("--camera-height", Some(v)) => {
                 camera_height = v.parse().map_err(|_| "--camera-height must be a number")?
@@ -2995,7 +3004,8 @@ fn evaluate_floor_cue(args: &[String]) -> Result<(), String> {
         .find(|camera| camera.name == frame)
         .ok_or_else(|| format!("floor-cue: no camera {frame}"))?;
     let down = rheo_relations::observer_gravity(&evidence);
-    let up = [-down[0], -down[1], -down[2]];
+    let sign = if flip_up { -1.0 } else { 1.0 };
+    let up = [-sign * down[0], -sign * down[1], -sign * down[2]];
     let q = camera.quaternion;
     let rotation = rheo_ingest::colmap::quaternion_rotation([
         q[0] as f64, q[1] as f64, q[2] as f64, q[3] as f64,
