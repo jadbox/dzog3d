@@ -2181,7 +2181,11 @@ generator as a **probabilistic inverse projection**:
   0.0048 PASS** and proportions 0.0000; the box grammar's 0.1047 is the
   negative control. The facet complex travels in `program.facets`; the
   renderable panels remain the AABB proxy until the renderer admits rotated
-  facets.
+  facets. The render path is a triangle store, not a plane store: the level
+  complex triangulates panels, and the holon plane table is shadow-only, so a
+  facet is drawn only once it is clipped into triangles. `plane_box_polygon`
+  and `facet_triangles` perform that exact clip and fan; wiring them into the
+  level builder is the next render step.
 
 - **A level is re-seeded from its own relations, not its vertices.** The
   field program carries the level's generative seed: room proportions, the

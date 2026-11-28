@@ -3644,3 +3644,131 @@ mod producer_id_tests {
         );
     }
 }
+
+/// The polygon a boundary plane cuts through the room box: the facet's
+/// visible extent. Exact edge-plane intersections, ordered around the
+/// centroid, so a generated oblique distinction can be triangulated into the
+/// level's one triangle store.
+pub fn plane_box_polygon(
+    normal: [f32; 3],
+    offset: f32,
+    min: [f32; 3],
+    max: [f32; 3],
+) -> Vec<[f32; 3]> {
+    let length = (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
+    if length <= 1.0e-6 {
+        return Vec::new();
+    }
+    let normal = [normal[0] / length, normal[1] / length, normal[2] / length];
+    let offset = offset / length;
+    let mut points: Vec<[f32; 3]> = Vec::new();
+    // The 12 box edges: vary one axis, fix the other two at either bound.
+    for axis in 0..3 {
+        let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
+        for i in 0..2 {
+            for j in 0..2 {
+                let mut a = [0.0f32; 3];
+                let mut b = [0.0f32; 3];
+                a[axis] = min[axis];
+                b[axis] = max[axis];
+                a[u] = if i == 0 { min[u] } else { max[u] };
+                b[u] = a[u];
+                a[v] = if j == 0 { min[v] } else { max[v] };
+                b[v] = a[v];
+                let da = normal[0] * a[0] + normal[1] * a[1] + normal[2] * a[2] + offset;
+                let db = normal[0] * b[0] + normal[1] * b[1] + normal[2] * b[2] + offset;
+                if da == 0.0 && db == 0.0 {
+                    points.push(a);
+                    points.push(b);
+                } else if da * db < 0.0 {
+                    let t = da / (da - db);
+                    points.push([
+                        a[0] + (b[0] - a[0]) * t,
+                        a[1] + (b[1] - a[1]) * t,
+                        a[2] + (b[2] - a[2]) * t,
+                    ]);
+                }
+            }
+        }
+    }
+    // Deduplicate and order around the centroid in the plane.
+    points.dedup_by(|a, b| {
+        (a[0] - b[0]).abs() < 1.0e-5 && (a[1] - b[1]).abs() < 1.0e-5 && (a[2] - b[2]).abs() < 1.0e-5
+    });
+    if points.len() < 3 {
+        return Vec::new();
+    }
+    let centroid = points.iter().fold([0.0f32; 3], |sum, point| {
+        [sum[0] + point[0], sum[1] + point[1], sum[2] + point[2]]
+    });
+    let centroid = [
+        centroid[0] / points.len() as f32,
+        centroid[1] / points.len() as f32,
+        centroid[2] / points.len() as f32,
+    ];
+    let reference = if normal[2].abs() < 0.9 {
+        [0.0, 0.0, 1.0]
+    } else {
+        [1.0, 0.0, 0.0]
+    };
+    let cross = |a: [f32; 3], b: [f32; 3]| {
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
+    };
+    let unit = |a: [f32; 3]| {
+        let n = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt().max(1e-9);
+        [a[0] / n, a[1] / n, a[2] / n]
+    };
+    let basis_u = unit(cross(normal, reference));
+    let basis_v = cross(normal, basis_u);
+    points.sort_by(|a, b| {
+        let angle = |point: &[f32; 3]| {
+            let rel = [point[0] - centroid[0], point[1] - centroid[1], point[2] - centroid[2]];
+            (rel[0] * basis_v[0] + rel[1] * basis_v[1] + rel[2] * basis_v[2])
+                .atan2(rel[0] * basis_u[0] + rel[1] * basis_u[1] + rel[2] * basis_u[2])
+        };
+        angle(a).total_cmp(&angle(b))
+    });
+    points
+}
+
+/// Fan-triangulate a facet polygon into the level's triangle store.
+pub fn facet_triangles(
+    facets: &[[f32; 4]],
+    min: [f32; 3],
+    max: [f32; 3],
+) -> Vec<([f32; 3], [f32; 3], [f32; 3])> {
+    let mut triangles = Vec::new();
+    for facet in facets {
+        let polygon = plane_box_polygon([facet[0], facet[1], facet[2]], facet[3], min, max);
+        for index in 1..polygon.len().saturating_sub(1) {
+            triangles.push((polygon[0], polygon[index], polygon[index + 1]));
+        }
+    }
+    triangles
+}
+
+
+#[cfg(test)]
+mod facet_geometry_tests {
+    use super::*;
+
+    #[test]
+    fn a_plane_through_the_box_cuts_its_polygon() {
+        let min = [-1.0, -1.0, -1.0];
+        let max = [1.0, 1.0, 1.0];
+        let axis = plane_box_polygon([0.0, 0.0, 1.0], 0.0, min, max);
+        assert_eq!(axis.len(), 4);
+        // A corner-to-corner diagonal cuts four edges; an offset diagonal
+        // cuts more. The polygon is planar and convex, so a fan is exact.
+        let diagonal = plane_box_polygon([1.0, 0.0, 1.0], 0.0, min, max);
+        assert_eq!(diagonal.len(), 4);
+        let oblique = plane_box_polygon([1.0, 0.0, 1.0], -0.5, min, max);
+        assert!(oblique.len() >= 4, "polygon {}", oblique.len());
+        let triangles = facet_triangles(&[[1.0, 0.0, 1.0, -0.5]], min, max);
+        assert_eq!(triangles.len(), oblique.len() - 2);
+    }
+}
