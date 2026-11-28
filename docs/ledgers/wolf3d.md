@@ -1,55 +1,4 @@
 
-The two reconstruction cues disagree with each other by 53 degrees and with the
-footage by 32-52. That is not noise: **Wolf3D has no vertical parallax.** Every wall
-is vertical, the floor and ceiling are horizontal, and the camera never changes height,
-so any rotation about a horizontal axis fits the tie points equally well. The vertical
-direction is simply not constrained by the geometry -- the same reason the room's
-gravity has needed a separate fix (tasks Task 6).
-
-So the up axis must come from the *footage*, and the measurable thing there is the
-horizon, which is the vanishing point of the horizontal lines (wall/floor and
-ceiling/wall boundaries).
-
-**A first detector was tried and failed informatively**: thresholding saturated pixels
-and taking the lowest per column picks the frame's bottom row, because the player's
-weapon is the most saturated object in the lower frame. Zero line points survived the
-filter. The detector needs to bound its search to rows 45-80 % and look for the
-*saturation transition* (wall to floor), not the lowest saturated pixel.
-
-That is the next concrete step, and it is bounded: two lines, their intersection, one
-number -- the horizon y -- which then gives the pitch for the cue and unblocks the
-guard placement.
-
-## The horizon, from the footage (measured), and the guard placed
-
-A bounded vanishing-line detector on `big/f_0001.png` (search rows 42-86 %, saturation
-drop from wall to floor, two robust line fits, intersection):
-
-```
-boundary points 447
-left  y = -0.3184 x + 394.1   (108 points)
-right y =  0.0845 x + 233.0   ( 80 points)
-vanishing point (400, 267) -> horizon y 267 of 450
-pitch from horizon: 5.1 deg  (fy 470.7, cy 225)
-```
-
-**5.1 deg**, against the 4.2 deg read from the wall/floor line by hand and against
-+35.8 (gravity) and -47.6 (least camera variance). The footage settles what the
-geometry cannot.
-
-`floor-cue --pitch <deg>` now takes that measured pitch, and the cue reports the
-correct horizon for the first time:
-
-```
-floor-cue --frame f_0001 --bbox 432,216,480,252 --pitch 5.1
-  floor-cue: bbox bottom 252.0 is at/above the horizon 267.0; no floor contact
-```
-
-The box is a head-and-torso at 26x24 px; its bottom is 15 px *above* the horizon, which
-no floor-standing body can be. At that size the cue is past its precision.
-
-## The guard is placed, as a labelled inference
-
 Rather than dress a 26-px box as a measurement, the guard is placed with provenance:
 
 ```
@@ -1074,5 +1023,57 @@ Blue now, where it was teal; still lighter and more mottled than the source's fl
 because the level of each face is the fit's and the hue is one wall's.
 
 `out/553_wolf3d_walk_family.mp4` -- the 90-frame walk on this build.
+
+Suites: 19 + 5 CLI, 83 play, 301 field, 194 render.
+
+[showing lines 52-1078 of 1078; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_2234aeb6c0011l4c7oFeW1hubx.out]
+## Per-face coverage, measured on the faces that render (and why it was 0 %)
+
+The bake was colouring the **seed's six planes** and applying the results to the
+**generated fifty** by index -- an index-to-index mapping that means nothing. Re-run on the
+generated faces, with interior coverage measured per face:
+
+```
+face 28  1.6 x 5.0 x 0.2   35.0%      face 48  4.7 x 4.4 x 0.2   36.1%
+face 33  3.3 x 5.9 x 0.2   33.4%      face 49  4.7 x 4.4 x 0.2   32.0%
+face 29  9.7 x 2.8 x 0.2   25.8%      face 25  0.2 x 2.8 x 2.2   23.7%
+face 21  9.7 x 2.8 x 0.2   19.7%      face 46  4.1 x 4.4 x 0.2   18.3%
+face 34  9.7 x 3.6 x 0.2   13.6%      face 45  4.1 x 4.4 x 0.2   12.0%
+```
+
+**Fifteen faces clear 5 %; several clear a third.** The earlier 0-4.2 % was an artefact of
+my own occlusion test: `segment_blocked` was run against **all fifty faces**, and in a
+generated room the small interior panels intersect almost any segment. The room's shell --
+the six largest faces -- is the right occluder. That is the correction this turn.
+
+**The colours are still wrong, and the VLM says so.** Sampling 33 % of a face gives a
+median of `[0.0, 0.85, 1.0]` -- saturated cyan -- because the pixels those faces see are the
+doorway's and the sky's, not wall brick. The mean gave the same, so it is not an outlier
+problem. Which build is closer:
+
+> (1) Original: **deep blue**
+> (2) Middle: **light blue**
+> (3) Bottom: beige; **middle is closer to original**
+
+Middle is the family build, bottom the per-face build. The face build does pass chroma_r
+(it drops out of the over-0.12 list) and improves distance to 1.0876 -- and whitens the
+walls. The gate has rewarded a defect before; the VLM names identity. So:
+
+- the per-face bake stays, as a **diagnostic** (`RHEO_FACE_COLOUR`), with its coverage table
+  printed under `RHEO_BAKE_COVERAGE`;
+- the shipped wall colour is the **family chromaticity of the seed's measured wall faces**,
+  applied to generated faces by orientation. No index is mapped to an index: the two wall
+  means are aggregated into one wall chromaticity, and every vertical face takes it at its
+  own fitted level.
+
+| | family (shipped) | per-face (diagnostic) |
+| --- | --- | --- |
+| distance | 1.1024 | **1.0876** |
+| chroma_r gap | 0.131 | **<= 0.12** |
+| chroma_b gap | **0.170** | 0.188 |
+| contrast gap | 0.513 | 0.463 |
+| coherence gap | 0.184 | 0.169 |
+
+`out/554_wolf3d_walk_face.mp4` -- the shipped walk, 90 frames, 1/1 interaction at frame 36.
 
 Suites: 19 + 5 CLI, 83 play, 301 field, 194 render.

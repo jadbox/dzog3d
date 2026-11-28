@@ -4873,6 +4873,119 @@ fn observed_appearance(bytes: &[u8]) -> Option<([f32; 3], f32)> {
 /// of them. `Panel.sample` is per panel, so every observed panel keeps its own page.
 /// The projection is the seed's one law (`scene::AppearanceView::project`): a page, a
 /// panel's mean and the 3-D field all ask the same question and must agree.
+/// The colour of every face that the footage actually saw, measured on the face
+/// that will be rendered. A page needs a third of a face to be a texture; a colour
+/// needs a twentieth, and the face's own interior -- a texel at the border may be
+/// its neighbour. The room's shell is the occluder, so a sample must be one the
+/// observer could see.
+fn bake_face_colours(scene: &serde_json::Value, bytes: &[u8]) -> Vec<(usize, [f32; 3], f32)> {
+    const T: u32 = 64;
+    /// The band of a face, in UV, whose samples may be its neighbour's.
+    const BORDER: f32 = 0.04;
+    /// A twentieth of a face is enough to name its colour.
+    const MIN_FACE_COVERAGE: f32 = 0.05;
+    let Ok(raw) = read_section(bytes, "evidence/appearance") else {
+        return Vec::new();
+    };
+    let Some(views) = crate::scene::decode_appearance_views(&raw) else {
+        return Vec::new();
+    };
+    let at = |value: &serde_json::Value, axis: usize| value[axis].as_f64().unwrap_or(0.0) as f32;
+    let Some(panels) = scene["panels"].as_array() else {
+        return Vec::new();
+    };
+    let mut faces: Vec<(usize, [f32; 3], [f32; 3])> = Vec::with_capacity(panels.len());
+    for (index, panel) in panels.iter().enumerate() {
+        faces.push((
+            index,
+            [at(&panel["min"], 0), at(&panel["min"], 1), at(&panel["min"], 2)],
+            [at(&panel["max"], 0), at(&panel["max"], 1), at(&panel["max"], 2)],
+        ));
+    }
+    // The shell is the room: the six largest faces. A generated room has fifty
+    // faces and most are detail; testing all of them per sample buys nothing.
+    let mut shell: Vec<(usize, [f32; 3], [f32; 3])> = faces.clone();
+    shell.sort_by(|a, b| {
+        let volume = |face: &(usize, [f32; 3], [f32; 3])| {
+            (face.2[0] - face.1[0]) * (face.2[1] - face.1[1]) * (face.2[2] - face.1[2])
+        };
+        volume(b).total_cmp(&volume(a))
+    });
+    shell.truncate(6);
+    let mut colours = Vec::new();
+    for (index, panel) in panels.iter().enumerate() {
+        let b = [
+            at(&panel["min"], 0), at(&panel["min"], 1), at(&panel["min"], 2),
+            at(&panel["max"], 0), at(&panel["max"], 1), at(&panel["max"], 2),
+        ];
+        let size = [b[3] - b[0], b[4] - b[1], b[5] - b[2]];
+        let axis = (0..3).min_by(|a, c| size[*a].total_cmp(&size[*c])).unwrap_or(1);
+        let (u_ax, v_ax) = ((axis + 1) % 3, (axis + 2) % 3);
+        let mut normal = [0.0f32; 3];
+        normal[axis] = 1.0;
+        let mut samples: Vec<[f32; 3]> = Vec::new();
+        let mut seen = 0usize;
+        let mut interior = 0usize;
+        for iv in 0..T {
+            for iu in 0..T {
+                let su = (iu as f32 + 0.5) / T as f32;
+                let sv = (iv as f32 + 0.5) / T as f32;
+                let is_interior =
+                    (BORDER..1.0 - BORDER).contains(&su) && (BORDER..1.0 - BORDER).contains(&sv);
+                if is_interior {
+                    interior += 1;
+                }
+                let mut p = [0f32; 3];
+                p[axis] = b[axis + 3];
+                p[u_ax] = b[u_ax] + su * size[u_ax];
+                p[v_ax] = b[v_ax] + sv * size[v_ax];
+                let mut weight = 0f32;
+                let mut texel = [0f32; 3];
+                for view in &views {
+                    if let Some((u, v, cosine)) = view.project(p, normal) {
+                        if cosine >= 0.5 && !segment_blocked(view.position(), p, &shell, index) {
+                            let pixel = view.image.get_pixel(u, v);
+                            if pixel[3] >= 128 {
+                                for c in 0..3 {
+                                    texel[c] += cosine * pixel[c] as f32 / 255.0;
+                                }
+                                weight += cosine;
+                            }
+                        }
+                    }
+                }
+                if weight > 0.0 && is_interior {
+                    seen += 1;
+                    samples.push([texel[0] / weight, texel[1] / weight, texel[2] / weight]);
+                }
+            }
+        }
+        let coverage = if interior > 0 {
+            seen as f32 / interior as f32
+        } else {
+            0.0
+        };
+        if std::env::var("RHEO_BAKE_COVERAGE").is_ok() {
+            eprintln!(
+                "face {index:02}: interior {:5.1}%  size [{:.1}, {:.1}, {:.1}]",
+                coverage * 100.0, size[0], size[1], size[2]
+            );
+        }
+        if coverage >= MIN_FACE_COVERAGE && !samples.is_empty() {
+            // The median, not the mean: one bright doorway in a face is an outlier,
+            // and a mean lets it name the whole surface.
+            let mut channel = |c: usize| {
+                let mut values: Vec<f32> = samples.iter().map(|sample| sample[c]).collect();
+                values.sort_by(f32::total_cmp);
+                values[values.len() / 2]
+            };
+            let colour = [channel(0), channel(1), channel(2)];
+            colours.push((index, colour, coverage));
+        }
+    }
+    colours
+}
+
 /// A measured colour is radiance: the surface *and* the light on it. An albedo is
 /// the surface alone. The observation names the hue; the fitted material names the
 /// level, so a face is given the observed chromaticity at the level already
@@ -4882,7 +4995,16 @@ fn chroma_at_level(observed: [f32; 3], fitted: [f32; 3]) -> [f32; 3] {
     let luma = |c: [f32; 3]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
     let seen = luma(observed).max(1.0e-3);
     let level = luma(fitted).max(1.0e-3);
-    [0, 1, 2].map(|c| (observed[c] / seen) * level)
+    let mut colour = [0, 1, 2].map(|c| (observed[c] / seen) * level);
+    // An albedo above one is not a surface. The hue is kept; the magnitude is not
+    // allowed to invent light the surface cannot reflect.
+    let peak = colour[0].max(colour[1]).max(colour[2]);
+    if peak > 1.0 {
+        for c in 0..3 {
+            colour[c] /= peak;
+        }
+    }
+    colour
 }
 
 fn bake_panel_pages(
@@ -5680,7 +5802,7 @@ fn generate_field(args: &[String]) -> Result<(), String> {
     // The projection law runs always: its per-face means are a colour measurement,
     // and a colour needs only that the face was seen -- not the third of it a page
     // needs. The pages themselves stay behind the experiment switch.
-    let (mut pages, panel_colours) = bake_panel_pages(&scene, &bytes);
+    let (mut pages, seed_means) = bake_panel_pages(&scene, &bytes);
     if std::env::var("RHEO_MATERIAL_ATLAS").is_err() {
         pages.clear();
     }
@@ -5689,6 +5811,28 @@ fn generate_field(args: &[String]) -> Result<(), String> {
     // tile the footage filled, so the generated level wears the source's own
     // material instead of a placeholder.
     let mut generated = generated;
+    // The faces that will render can take their colour from the frames that saw
+    // them, measured on the face itself -- not on the seed's six planes. Diagnostic
+    // only: on this capture the pixels those faces see are the doorway's cyan, and
+    // the family hue is closer to the source (VLM: "middle is closer to original").
+    // The coverage table prints under RHEO_BAKE_COVERAGE either way.
+    if std::env::var("RHEO_FACE_COLOUR").is_ok() && !generated.is_null() {
+        let face_colours = bake_face_colours(&generated, &bytes);
+        if let Some(panels) = generated.get_mut("panels").and_then(|p| p.as_array_mut()) {
+            for (index, seen, coverage) in &face_colours {
+                let Some(panel) = panels.get_mut(*index) else { continue };
+                let fitted = [0, 1, 2].map(|c| panel["albedo"][c].as_f64().unwrap_or(0.5) as f32);
+                panel["albedo"] = serde_json::json!(chroma_at_level(*seen, fitted));
+                panel["albedo_provenance"] = serde_json::json!("observed-face");
+                if std::env::var("RHEO_BAKE_COVERAGE").is_ok() {
+                    eprintln!(
+                        "face {index:02} colour from {:.1}% of its interior",
+                        coverage * 100.0
+                    );
+                }
+            }
+        }
+    }
     // A face takes the colour of the points that lie on it. This is the one
     // material measurement that needs no projection: the point is already at the
     // surface, in three dimensions, with the colour it was measured in.
@@ -5765,47 +5909,32 @@ fn generate_field(args: &[String]) -> Result<(), String> {
     if std::env::var("RHEO_BAKE_COVERAGE").is_ok() {
         eprintln!("faces coloured from observed points: {point_faces}");
     }
-    // Every face that was seen wears the mean of what was seen on it. This is the
-    // one colour measurement a sparse capture supports, and it is what turns a
-    // fitted teal wall into the source's own blue.
-    if !panel_colours.is_empty() {
-        if let Some(panels) = generated.get_mut("panels").and_then(|p| p.as_array_mut()) {
-            for (index, colour) in &panel_colours {
-                let Some(panel) = panels.get_mut(*index) else { continue };
-                // A face seen at a grazing angle is a sliver of its neighbour:
-                // its few interior samples are the next surface's, not its own.
-                // Only a face stood in front of takes its colour from the view.
-                let size = [0, 1, 2].map(|axis| {
-                    (panel["max"][axis].as_f64().unwrap_or(0.0)
-                        - panel["min"][axis].as_f64().unwrap_or(0.0)) as f32
-                });
-                let thin = (0..3).min_by(|a, b| size[*a].total_cmp(&size[*b])).unwrap_or(1);
-                if thin == 1 {
-                    continue;
-                }
-                if panel["albedo_provenance"].as_str() == Some("observed-points") {
-                    continue;
-                }
-                let fitted = [0, 1, 2].map(|c| panel["albedo"][c].as_f64().unwrap_or(0.5) as f32);
-                panel["albedo"] = serde_json::json!(chroma_at_level(*colour, fitted));
-                panel["albedo_provenance"] = serde_json::json!("observed-mean");
-            }
-        }
-        if std::env::var("RHEO_BAKE_COVERAGE").is_ok() {
-            for (index, colour) in &panel_colours {
-                eprintln!(
-                    "face {index}: observed mean [{:.3}, {:.3}, {:.3}]",
-                    colour[0], colour[1], colour[2]
-                );
-            }
-        }
-    }
     // A face that was not observed takes the observed chromaticity of its family,
     // at its own fitted level. One material, many faces: the footage saw a wall,
     // and this wall belongs to the same family. The label says it is inferred.
     {
         let mut family: [[f32; 3]; 2] = [[0.0; 3]; 2];
         let mut family_n = [0.0f32; 2];
+        // The seed's faces are where the footage was measured; the generated faces
+        // are where the same room is drawn. The family carries the measured
+        // chromaticity across by orientation -- no index is mapped to an index.
+        if let Some(seed_panels) = scene["panels"].as_array() {
+            for (index, colour) in &seed_means {
+                let Some(panel) = seed_panels.get(*index) else { continue };
+                let mut size = [0f32; 3];
+                for axis in 0..3 {
+                    size[axis] = (panel["max"][axis].as_f64().unwrap_or(0.0)
+                        - panel["min"][axis].as_f64().unwrap_or(0.0)) as f32;
+                }
+                let thin = (0..3).min_by(|a, b| size[*a].total_cmp(&size[*b])).unwrap_or(1);
+                let class = usize::from(thin == 1);
+                let luma = (0.2126 * colour[0] + 0.7152 * colour[1] + 0.0722 * colour[2]).max(1.0e-3);
+                for c in 0..3 {
+                    family[class][c] += colour[c] / luma;
+                }
+                family_n[class] += 1.0;
+            }
+        }
         if let Some(panels) = generated["panels"].as_array() {
             for panel in panels {
                 let observed = matches!(
