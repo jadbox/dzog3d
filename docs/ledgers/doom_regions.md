@@ -556,3 +556,37 @@ The gate is neutral-to-slightly-worse, which is the expected result: the render 
 grey box either way, and the gate measures broad radiance statistics that a
 partially-observed grey wall does not move. The engine-side limit is closed; the
 remaining limit is 6.3 % room coverage from a single-view capture.
+
+## One plate per class discards the second wall (measured)
+
+`RHEO_BAKE_COVERAGE=1` now prints the chosen plate and its facing:
+
+```
+bake class 4: chosen plate centre [-0.37, 0.72, 0.0] facing 7.4
+bake class 0/1/2/3: 0.0%  plane none
+bake coverage: class 4 13.2%
+```
+
+The chosen plate is the z-min wall. The panel census says the room has **two**
+frontally observed walls:
+
+| panel | frontal coverage |
+| --- | --- |
+| z-min wall | 15.3 % <- chosen |
+| x-min wall | 11.6 % <- **discarded**, same class |
+
+Both walls are class 4 (wall luminance falls in the same third), so only one plate is
+baked and the other's 11.6 % of observed surface is thrown away. That is the
+"one plane per class" limit the reviewer named, and it is now a number.
+
+**Why it is not a one-line fix.** The shader selects the atlas tile by *class* from
+the surface's albedo luminance, so a per-panel tile needs a per-panel index to reach
+the surface. The codebase already has that channel -- `Panel.sample`, the observed
+appearance sample the level builder threads into `hit.tex` -- so the correct next
+step is to bake the per-panel page into `panel.sample` rather than widening the class
+atlas. That is a bake-side producer plus the panel JSON, not a shader change.
+
+**Ranked by what it would buy:** the x-min wall's 11.6 % is the whole of the gain
+available from this capture, and it would make one wall of the generated Doom room
+wear the footage instead of grey. Everything else needs a capture that observes more
+than two walls.

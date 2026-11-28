@@ -5101,6 +5101,13 @@ fn bake_material_tiles(scene: &serde_json::Value, bytes: &[u8]) -> Option<(Vec<u
         }
         if chosen.1 > best[class] {
             best[class] = chosen.1;
+            if std::env::var("RHEO_BAKE_COVERAGE").is_ok() {
+                eprintln!(
+                    "bake class {class}: chosen plate centre {:?} facing {:.1} (a second plate of this class is discarded)",
+                    chosen.0.map(|v| (v * 100.0).round() / 100.0),
+                    chosen.1
+                );
+            }
             planes[class] = Some(Plane {
                 centre: chosen.0,
                 u_dir,
