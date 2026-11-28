@@ -4986,6 +4986,10 @@ fn bake_face_colours(scene: &serde_json::Value, bytes: &[u8]) -> Vec<(usize, [f3
     colours
 }
 
+/// A mortar joint's tone as a fraction of its brick's. A recess is darker than the
+/// face it separates, and the source's joints read much darker than the brick.
+const BRICK_MORTAR: f32 = 0.40;
+
 /// A measured colour is radiance: the surface *and* the light on it. An albedo is
 /// the surface alone. The observation names the hue; the fitted material names the
 /// level, so a face is given the observed chromaticity at the level already
@@ -5915,6 +5919,7 @@ fn generate_field(args: &[String]) -> Result<(), String> {
     {
         let mut family: [[f32; 3]; 2] = [[0.0; 3]; 2];
         let mut family_n = [0.0f32; 2];
+        let mut family_luma = [0.0f32; 2];
         // The seed's faces are where the footage was measured; the generated faces
         // are where the same room is drawn. The family carries the measured
         // chromaticity across by orientation -- no index is mapped to an index.
@@ -5932,6 +5937,7 @@ fn generate_field(args: &[String]) -> Result<(), String> {
                 for c in 0..3 {
                     family[class][c] += colour[c] / luma;
                 }
+                family_luma[class] += luma;
                 family_n[class] += 1.0;
             }
         }
@@ -5981,12 +5987,18 @@ fn generate_field(args: &[String]) -> Result<(), String> {
                     continue;
                 }
                 let hue = [0, 1, 2].map(|c| family[class][c] / family_n[class]);
+                // The level is the observed one, not the fit's: the footage measured
+                // how bright this material was, and the fit's brighter default is
+                // what washed the walls out.
+                let level = family_luma[class] / family_n[class];
                 let fitted = [
                     panel["albedo"][0].as_f64().unwrap_or(0.5) as f32,
                     panel["albedo"][1].as_f64().unwrap_or(0.5) as f32,
                     panel["albedo"][2].as_f64().unwrap_or(0.5) as f32,
                 ];
-                panel["albedo"] = serde_json::json!(chroma_at_level(hue, fitted));
+                panel["albedo"] =
+                    serde_json::json!(chroma_at_level(hue, [level; 3].map(|v| v / 0.5 * 0.5)));
+                let _ = fitted;
                 panel["albedo_provenance"] =
                     serde_json::json!("inferred-from-observed-family");
             }
@@ -6146,9 +6158,9 @@ fn generate_field(args: &[String]) -> Result<(), String> {
                 panel["albedo"][2].as_f64().unwrap_or(0.5) as f32,
             ];
             panel["accent"] = serde_json::json!([
-                albedo[0] * 0.55,
-                albedo[1] * 0.55,
-                albedo[2] * 0.55
+                albedo[0] * BRICK_MORTAR,
+                albedo[1] * BRICK_MORTAR,
+                albedo[2] * BRICK_MORTAR
             ]);
         }
     }

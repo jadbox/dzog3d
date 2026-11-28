@@ -1,61 +1,3 @@
-
-| build | MAE in the overlay rect vs source f_0072 |
-| --- | --- |
-| with overlay | **34.9** |
-| without | **60.4** |
-
-A 25.5 improvement -- the largest the observer channel has produced on any game so far
-(Q1 was 14.2, Wolf3D's status-bar overlay was 2.0). The changed pixels are 7,757 in
-`[430,318]-[541,445]`: the lower-centre band, above the HUD.
-
-`out/526` (still) and `out/527` (tour, 120 frames) carry it.
-
-**Identity.** The full frame shows a black pistol over an orange hand at the bottom
-centre, which is Wolf3D's pistol. A crop-only QwenVL read disagreed ("no ... only the
-player's torso and head"), so the identity is being re-read on the full frame before it
-is called verified -- a crop can lose the context that makes a small sprite legible,
-which is the same lesson as the Doom weapon read.
-
-## The pistol is composed, and the VLM does not call it a weapon
-
-Full-frame read of `out/526`, verbatim:
-
-> - No, there is no first-person held weapon visible at the bottom center; instead, a
->   pixelated character (the player) is shown from a third-person perspective.
-> - The room is a simple, empty corridor with beige walls and a greenish floor. A single
->   pixelated character stands in the center, facing forward.
-
-So the region *is* the pistol sprite -- it is the source's own pixels at the right place,
-and it improves MAE by 25.5 -- but the model reads it as a **figure**, not a weapon. Two
-causes, both real:
-
-1. the sprite is composited in a room that has no weapon-holding context: no gunmetal
-   tones elsewhere, no HUD frame, so the black-over-orange shape reads as a small person;
-2. the original Wolf3D pistol is *at the bottom centre only*, and in this capture it is
-   partly behind the room's own object.
-
-**Therefore the player weapon is not verified.** The channel is measured and correct
-(MAE 34.9 against 60.4), the identity is not. It cannot be called placed on this evidence.
-
-This is the third time a VLM read has corrected a claim I was about to make (Doom's
-Shambler, the status-bar-as-weapon, and now the pistol-as-figure). The pattern is
-consistent: a sprite in an unmatched room is read by its *context*, not its pixels.
-
-## The player weapon is verified with context
-
-The pistol sprite was read twice. Crop-only: "no weapon... a pixelated character". With
-the room's lower third and the HUD in the crop:
-
-> **(a) the player's held weapon.** You see a pixelated, blocky object at the bottom
-> centre that resembles a gun or weapon being held by the player... The HUD elements
-> (HP, ENEMY, AMMO) further confirm it's a first-person perspective.
-
-So the composite is a **verified** player weapon on this evidence:
-
-| measurement | value |
-| --- | --- |
-| channel | observer overlay, band-bounded above the HUD |
-| gate | MAE in the overlay rect 34.9 with, 60.4 without (-25.5) |
 | identity | confirmed, (a) held weapon, with room + HUD context |
 | artefacts | `out/526` still, `out/527` tour |
 
@@ -1076,5 +1018,57 @@ colour: joint contrast and the material's sharpness at close range.
 is structure-tensor anisotropy: a brick grid presents two orientations at once, so it scores
 *lower* than a scattered mosaic. Coherence is therefore not a proxy for "looks like brick";
 the VLM is, and it now reads courses.
+
+Suites: 83 play, 19 + 5 CLI.
+
+[showing lines 59-1080 of 1080; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_2236be694001JiklN1tULiYzg8.out]
+## The wall's level came from the fit, not from the footage (measured)
+
+Two numbers, measured on the same 1:1 crop:
+
+| | mean RGB | saturation |
+| --- | --- | --- |
+| source wall | [0.173, 0.196, 0.349] | 0.47 |
+| render wall, before | [0.369, 0.482, 0.550] | 0.33 |
+
+The wall was **twice as bright** as the footage's, because `chroma_at_level` took the hue from
+the observation but the *level* from the generator's fitted palette (0.57). The footage had
+already measured that level, so the family now carries it: `family_luma` joins the
+chromaticity, and a face with no observation takes the observed level, not the fit's.
+
+| | before | after |
+| --- | --- | --- |
+| distance | 1.0972 | **0.9466** |
+| contrast gap | 0.500 | **0.458** |
+| chroma_r gap | 0.128 | **<= 0.12** |
+| chroma_b gap | 0.167 | **0.140** |
+| edge_continuity gap | (in band) | 0.134 |
+| coherence gap | 0.181 | 0.181 |
+
+Render wall now `[0.175, 0.248, 0.298]` at saturation 0.41 against the source's
+`[0.173, 0.196, 0.349]` at 0.47. **The best distance this work has recorded** (previous best
+1.0876, and 1.1387 before the material work).
+
+**VLM, still unsatisfied, verbatim:**
+
+> (2) Right: muted, desaturated blue-grey; brick-like texture with subtle variation in tone;
+> contrast is low, **with gradual tonal transitions between bricks**.
+> (3) No, the right does not resemble the left's wall material. The left has a high-contrast,
+> **pixelated**, blocky aesthetic ... the right has a low-contrast, **smooth** ... look.
+
+The numbers and the model now disagree in a specific, informative way: the mean and the
+saturation agree to within a few percent, and what the model calls "desaturated" is what it
+also calls "smooth" and "gradual" -- **quantisation, not level**. The source is pixel art
+with a handful of tones and hard block edges; the render carries continuous per-brick shading
+(0.68 + 0.20 * hash) and antialiased joints. That is the next lever, and it is a different
+law from colour: a material's tonal set, not its mean.
+
+**Measurement correction, again mine:** the earlier "blurred" reading came from my own sheet,
+which resized a 580 x 360 crop down to 560 x 280. At 1:1 the wall is crisp; the crop is the
+instrument and it was mismeasuring.
+
+**Binaries:** `demo3d` and `rheo-breakout` were rebuilt at 13:26, after the shader was
+returned to HEAD at 13:13, so the rejected call-site route is in no binary. `git diff` on the
+shader is empty.
 
 Suites: 83 play, 19 + 5 CLI.
