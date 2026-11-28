@@ -1,56 +1,3 @@
-pitch for every camera in this set is **+12..+24 deg**, and the cue places the horizon
-*below* the frame for a camera looking up. Wolf3D's player looks slightly *down*, so
-the sign is inverted for this capture: the same global up-axis ambiguity recorded as
-Task 6 in `tasks.md`, now with a concrete failure.
-
-Placement is therefore blocked on the sign, not on the source. The engine side is ready
-(`floor-cue` -> `--bodies` -> capsule + actor, proven on Q1 at 2.58 m / 9.07 m).
-
-## Artifacts
-
-- `out/520` still: the coloured generated world (teal floor, warm walls, two doorways)
-- `out/522` annotated source: guard and weapon grounded
-- `out/523` 180-frame tour of the coloured world (1280x600)
-
-## The pitch is not a sign error -- it is a 32-degree error (measured)
-
-`--flip-up` was added to the cue (the up axis is the one sign a reconstruction leaves
-ambiguous). Both settings fail, and the failure is informative:
-
-| setting | pitch | horizon (450-px frame) |
-| --- | --- | --- |
-| gravity as extracted | **+35.8 deg** | 564.9 (below the frame) |
-| `--flip-up` | **-35.8 deg** | -114.9 (above the frame) |
-
-The footage's horizon is visible: the wall/floor line converges near y = 260, i.e.
-about **-4 deg** for fy 471 at cy 225. So the gravity-derived pitch is wrong by ~32
-degrees, not by a sign. A flip cannot repair it.
-
-That is `tasks.md` Task 6 (the up-axis is inferred from accumulated camera up vectors,
-which a cube-corner capture does not constrain). It is now a concrete number rather
-than a suspicion, and it blocks placement independently of the object.
-
-A second, independent obstruction: the guard's box `[432,216,480,252]` is 36 px tall
-and its bottom sits at y = 252, essentially on the measured horizon. That is a
-**head-and-torso** box, not a floor-standing silhouette; the cue needs the feet. The
-model's box is the limitation there, not the geometry.
-
-## Status
-
-- The cue's tooling is complete (`--flip-up` for the ambiguity, `--camera-height`).
-- Placement is blocked on the up-axis estimate (~32 deg) and on a box that reaches the
-  floor. Both are named, measured, and neither is a source-material problem.
-
-## The up axis is not recoverable from a Wolf3D reconstruction (measured)
-
-Two independent geometric cues were measured against the horizon the footage shows
-(y ~ 260 of 450, which is a pitch of **+4.2 deg** for fy 471, cy 225):
-
-| cue | axis | pitch it implies |
-| --- | --- | --- |
-| gravity from accumulated camera up vectors | -- | **+35.8 deg** |
-| least camera-position variance (a level walk) | [0.80, -0.30, -0.51] | **-47.6 deg** |
-| the footage's own horizon | -- | **+4.2 deg** |
 
 The two reconstruction cues disagree with each other by 53 degrees and with the
 footage by 32-52. That is not noise: **Wolf3D has no vertical parallax.** Every wall
@@ -1074,5 +1021,58 @@ Gate: contrast gap 0.485 (was 0.492), coherence 0.187, distance **1.2453** (was 
 The next colour source is already measured and not yet placed: the seed's **570 world
 points with their colours** are a direct 3-D observation, immune to projection ambiguity, and
 they are not carried into the scene JSON yet.
+
+Suites: 19 + 5 CLI, 83 play, 301 field, 194 render.
+
+[showing lines 54-1078 of 1078; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_22346a8330013tK28CeE2AW2WZ.out]
+## The point cloud is a floor cloud; the walls take their family's colour (measured)
+
+The 570 coloured world points are now carried in the scene JSON (`points`, six floats each).
+Where they lie is the whole story:
+
+| face | points within 0.2 m |
+| --- | --- |
+| floor (34.5 x 58.8 m) | **206** |
+| every vertical face | **0-1** |
+| vertical faces with at least 4 | **0** |
+
+So the SfM cloud is a *floor* cloud. The requested step works exactly where the data is and
+has nothing to say about walls.
+
+**Two rules came out of using it.** An observed colour is radiance -- the surface *and* the
+light on it -- while an albedo is the surface alone. Applied raw, the 206 floor points gave
+a cyan floor, because the room is lit blue. `chroma_at_level` keeps the observed hue at the
+level already fitted for that face, so the light is not counted twice.
+
+**What colours the walls.** Two vertical faces carry an observed mean
+(`[0.417,0.628,0.787]`, `[0.488,0.596,0.894]`). A face with no observation now inherits the
+observed chromaticity of its orientation family at its own fitted level, labelled
+`inferred-from-observed-family` -- 47 faces. One material, many faces; the inference is
+named.
+
+**Gate, on this build:**
+
+| | before | after |
+| --- | --- | --- |
+| distance | 1.2453 | **1.0902** |
+| chroma_r gap | 0.215 | **0.136** |
+| chroma_b gap | 0.254 | **0.173** |
+| contrast gap | 0.489 | 0.506 |
+| coherence gap | 0.189 | 0.180 |
+
+The distance is now better than any earlier build (previous best 1.1387), and the two chroma
+gaps are near the 0.12 band for the first time -- the wall colour was the chroma.
+
+**VLM, verbatim:**
+
+> (1) In the original ... the walls are a **solid, deep blue** with a subtle, repeating
+> grid-like texture.
+> (2) In the reconstructions, the walls are rendered as a **flat, light blue-grey** color
+> with a visible, blocky texture ... a mosaic of small, dark, and light patches.
+
+Blue now, where it was teal; still lighter and more mottled than the source's flat deep blue,
+because the level of each face is the fit's and the hue is one wall's.
+
+`out/553_wolf3d_walk_family.mp4` -- the 90-frame walk on this build.
 
 Suites: 19 + 5 CLI, 83 play, 301 field, 194 render.

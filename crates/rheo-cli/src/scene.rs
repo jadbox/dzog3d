@@ -2390,6 +2390,17 @@ pub fn seed_sections(scene: &ObservedScene) -> Vec<(&'static str, Vec<u8>)> {
         // coordinates and the seed's: `world = scale * (R p - origin)` on y. A
         // measurement taken in a source frame (a brick pitch, an object's depth)
         // is only convertible with it, so the seed must not throw it away.
+        // The observed points with their colours: the only material evidence a
+        // surface carries that does not depend on being seen head-on. Carried in
+        // the scene so a generated face can take its colour from the points lying
+        // on it -- a direct 3-D observation, no projection to be wrong.
+        "points": scene
+            .world_points
+            .iter()
+            .map(|(point, colour)| {
+                serde_json::json!([point[0], point[1], point[2], colour[0], colour[1], colour[2]])
+            })
+            .collect::<Vec<_>>(),
         "frame_rotation": scene.frame_rotation,
         "frame_scale": scene.frame_scale,
         "frame_origin": scene.frame_origin,
