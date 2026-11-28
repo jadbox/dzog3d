@@ -326,8 +326,68 @@ pub fn generate(program: &FieldProgram, seed: u64) -> Value {
     // the bays, and the bay count comes from that wall's own aspect, not a
     // hand-set pitch. Each bay binds the wall material, weathered.
     let bay_wall = stream.pick(4);
+    // The doorway is composed on the far wall (z+) so the observer faces it:
+    // two flanks, a lintel, and a niche behind the opening. The niche is the
+    // second region; the aperture is its threshold.
+    let door_extent = width;
+    let door_centre = 0.2 * door_extent * (stream.unit() - 0.5);
+    let door_half = (0.25 * height).min(0.25 * width);
+    let door_lift = min_y + 0.65 * height;
+    let niche = (0.5 * height).min(0.3 * depth);
+    let door_reveal = 0.15 * height.min(0.5 * width);
     let mut wall_panels: Vec<[f32; 3]> = Vec::new();
     for wall in 0..4 {
+        if wall == 3 {
+            // The far wall is split around the opening; the gap reveals the
+            // niche rather than a closed face.
+            let albedo = wall_albedos[3 % wall_albedos.len()];
+            let (z0, z1) = (hz - thickness, hz);
+            panel(
+                [-hx, min_y, z0],
+                [door_centre - door_half, max_y, z1],
+                albedo,
+                wall_form,
+                "inferred-from-field",
+            );
+            panel(
+                [door_centre + door_half, min_y, z0],
+                [hx, max_y, z1],
+                albedo,
+                wall_form,
+                "inferred-from-field",
+            );
+            panel(
+                [door_centre - door_half, door_lift, z0],
+                [door_centre + door_half, max_y, z1],
+                albedo,
+                wall_form,
+                "inferred-from-field",
+            );
+            // The second region: a niche behind the opening.
+            let nz = hz - niche;
+            panel(
+                [door_centre - door_half, min_y, nz - thickness],
+                [door_centre + door_half, max_y, nz],
+                albedo,
+                wall_form,
+                "inferred-from-field",
+            );
+            panel(
+                [door_centre - door_half - thickness, min_y, nz],
+                [door_centre - door_half, max_y, z1],
+                albedo,
+                wall_form,
+                "inferred-from-field",
+            );
+            panel(
+                [door_centre + door_half, min_y, nz],
+                [door_centre + door_half + thickness, max_y, z1],
+                albedo,
+                wall_form,
+                "inferred-from-field",
+            );
+            continue;
+        }
         let along_x = wall < 2;
         let length = if along_x { depth } else { width };
         let bays = ((length / height).round() as usize).max(2);
@@ -433,40 +493,25 @@ pub fn generate(program: &FieldProgram, seed: u64) -> Value {
     // plane. Its three facets carry local bounds, so each frames the opening.
     let mut aperture: Vec<(Facet, [f32; 4])> = Vec::new();
     {
-        let along_x = width >= depth;
-        let far = if along_x { hx } else { hz };
-        let extent = width.max(depth);
-        let half = (0.25 * pitch).min(0.3 * extent);
-        let centre = 0.2 * extent * (stream.unit() - 0.5);
-        let reveal = 0.15 * height.min(pitch.max(0.2));
-        let lift = min_y + 0.65 * height;
-        if along_x {
-            aperture.push((
-                Facet { normal: [0.0, 1.0, 0.0], offset: -lift, support: 1 },
-                [centre - half, centre + half, -far - reveal, -far + reveal],
-            ));
-            aperture.push((
-                Facet { normal: [1.0, 0.0, 0.0], offset: -(centre - half), support: 1 },
-                [-lift, -min_y, -far - reveal, -far + reveal],
-            ));
-            aperture.push((
-                Facet { normal: [-1.0, 0.0, 0.0], offset: centre + half, support: 1 },
-                [min_y, lift, -far - reveal, -far + reveal],
-            ));
-        } else {
-            aperture.push((
-                Facet { normal: [0.0, 1.0, 0.0], offset: -lift, support: 1 },
-                [centre - half, centre + half, -far - reveal, -far + reveal],
-            ));
-            aperture.push((
-                Facet { normal: [1.0, 0.0, 0.0], offset: -(centre - half), support: 1 },
-                [-lift, -min_y, -far - reveal, -far + reveal],
-            ));
-            aperture.push((
-                Facet { normal: [-1.0, 0.0, 0.0], offset: centre + half, support: 1 },
-                [min_y, lift, -far - reveal, -far + reveal],
-            ));
-        }
+        let far = hz;
+        let half = door_half;
+        let centre = door_centre;
+        let reveal = door_reveal;
+        let lift = door_lift;
+        let z0 = -far - reveal;
+        let z1 = -far + reveal;
+        aperture.push((
+            Facet { normal: [0.0, 1.0, 0.0], offset: -lift, support: 1 },
+            [centre - half, centre + half, z0, z1],
+        ));
+        aperture.push((
+            Facet { normal: [1.0, 0.0, 0.0], offset: -(centre - half), support: 1 },
+            [-lift, -min_y, z0, z1],
+        ));
+        aperture.push((
+            Facet { normal: [-1.0, 0.0, 0.0], offset: centre + half, support: 1 },
+            [min_y, lift, z0, z1],
+        ));
     }
     let mut facets_json: Vec<Value> = facet_world
         .iter()

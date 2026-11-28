@@ -2217,9 +2217,12 @@ generator as a **probabilistic inverse projection**:
   aperture frames an opening instead of slicing the room. The aperture is
   composed on the generated room's own far wall at the measured pitch (lintel
   plus two jambs), each with local bounds: it is a local relation, not a
-  copied source plane. The live gate reads plane-relation 0.0457, proportions
-  0.0000; novelty 0.2854 / IQR 0.3273. A plane is unbounded; an opening needs
-  a boundary in the plane.
+  copied source plane. The far wall is split into two flanks and a lintel, and
+  a niche behind the opening is the second region, so the doorway is a
+  threshold into space rather than a frame on a closed face. The live gate
+  reads plane-relation 0.0457, proportions 0.0000; novelty 0.2938 / IQR
+  0.2329. A plane is unbounded; an opening needs a boundary in the plane, and
+  a portal needs a region beyond it.
 
 - **A level is re-seeded from its own relations, not its vertices.** The
   field program carries the level's generative seed: room proportions, the
