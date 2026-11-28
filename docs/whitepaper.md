@@ -2203,7 +2203,12 @@ generator as a **probabilistic inverse projection**:
   uses the Q2 seed: in-family Q1 -> generated passes all four gates; Q2 ->
   Q1-generated fails proportions (0.6287) and palette (0.8065) while the
   plane-relation signature passes (0.0296). A histogram of dihedral cosines is
-  family-blind between box families; the gate is the conjunction. The facet set is now a split hierarchy, not
+  family-blind between box families; the gate is the conjunction. On the
+  **live support** the control is decisive: a Q2 dense seed built from
+  `t6137_q2fast` (20 views, 20 measured depth maps, 7 primitives) reads
+  plane-relation **0.1247 FAIL** and proportions **0.4915 FAIL** against the
+  Q1 generated level, while the in-family Q1 support reads 0.0457 / 0.0000.
+  The recipe is pinned in `profiles/q2fast.json`. The facet set is now a split hierarchy, not
   an overlay: a six-plane orientation-diverse shell, an aperture (two jambs and
   a lintel) at the measured pitch, and a rim — ten facets. The live gate reads
   plane-relation 0.0440 and proportions 0.0000; novelty 0.2727 / IQR 0.2544.

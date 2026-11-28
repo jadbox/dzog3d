@@ -1,0 +1,11 @@
+{
+  "name": "q2fast",
+  "evidence": "/tmp/opencode/q2fast_evidence1.json",
+  "primitives": "/tmp/opencode/q2fast_primitives.json",
+  "frames": "/mnt/storage/opencode/t6137_q2fast/dense/images",
+  "exposure_passes": 2,
+  "sky_anchor": false,
+  "observed_views": true,
+  "dense": "/mnt/storage/opencode/t6137_q2fast/dense",
+  "notes": "Q2 fast 20-view dense reconstruction (t6137_q2fast). Build: rheo ingest evidence --model <t6137_q2fast>/sparse/1 --out /tmp/opencode/q2fast_evidence1.json; rheo evaluate primitives --evidence ... --out /tmp/opencode/q2fast_primitives.json; seed_build.py --profile profiles/q2fast.json --out /tmp/opencode/q2fast_seed.rheob. Cross-family control for the generative gate; pages 0 (no page bake)."
+}
