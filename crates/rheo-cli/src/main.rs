@@ -4841,7 +4841,7 @@ fn observed_appearance(bytes: &[u8]) -> Option<([f32; 3], f32)> {
 /// tiles. Each class keeps its sharpest plane; the tile is mirror-tiled and
 /// normalised to unit mean. This is the source material flattened to its
 /// plane, not a crop and not a blur of many views.
-fn bake_material_tiles(scene: &serde_json::Value, bytes: &[u8]) -> Option<Vec<u8>> {
+fn bake_material_tiles(scene: &serde_json::Value, bytes: &[u8]) -> Option<(Vec<u8>, [f32; 3], [f32; 3])> {
     let raw = read_section(bytes, "evidence/appearance").ok()?;
     if raw.len() < 8 || &raw[0..4] != b"OBSV" {
         return None;
@@ -4934,67 +4934,56 @@ fn bake_material_tiles(scene: &serde_json::Value, bytes: &[u8]) -> Option<Vec<u8
     let at = |value: &serde_json::Value, axis: usize| value[axis].as_f64().unwrap_or(0.0) as f32;
     let rmin = [at(&room["min"], 0), at(&room["min"], 1), at(&room["min"], 2)];
     let rmax = [at(&room["max"], 0), at(&room["max"], 1), at(&room["max"], 2)];
-    const T: usize = 64;
-    const PATCH: f32 = 0.5;
-    // The best plane per class, already baked from its single best view.
-    let mut tiles = vec![[[0f32; 3]; T * T]; 3];
-    let mut best = [0f32; 3];
+    const T: usize = 128;
+    const PATCH: f32 = 1.0;
+    // Class walls into two materials by albedo luminance; floor and ceiling
+    // are their own classes. Four tiles: floor(0), wallA(1), ceiling(2), wallB(3).
+    let mut wall_lums: Vec<f32> = Vec::new();
+    for panel in scene["panels"].as_array()? {
+        let size = [
+            at(&panel["max"], 0) - at(&panel["min"], 0),
+            at(&panel["max"], 1) - at(&panel["min"], 1),
+            at(&panel["max"], 2) - at(&panel["min"], 2),
+        ];
+        let mut axis = 0usize;
+        if size[1] < size[axis] { axis = 1; }
+        if size[2] < size[axis] { axis = 2; }
+        if axis != 1 {
+            let albedo = [at(&panel["albedo"], 0), at(&panel["albedo"], 1), at(&panel["albedo"], 2)];
+            wall_lums.push(0.2126 * albedo[0] + 0.7152 * albedo[1] + 0.0722 * albedo[2]);
+        }
+    }
+    wall_lums.sort_by(f32::total_cmp);
+    let wall_split = wall_lums.get(wall_lums.len() / 2).copied().unwrap_or(0.1);
+    let mut tiles = vec![[[0f32; 3]; T * T]; 4];
+    let mut best = [0f32; 4];
+    let mut reps = [[0f32; 3]; 4];
     for panel in scene["panels"].as_array()? {
         let b = [
-            at(&panel["min"], 0),
-            at(&panel["min"], 1),
-            at(&panel["min"], 2),
-            at(&panel["max"], 0),
-            at(&panel["max"], 1),
-            at(&panel["max"], 2),
+            at(&panel["min"], 0), at(&panel["min"], 1), at(&panel["min"], 2),
+            at(&panel["max"], 0), at(&panel["max"], 1), at(&panel["max"], 2),
         ];
         let size = [b[3] - b[0], b[4] - b[1], b[5] - b[2]];
         let mut axis = 0usize;
-        if size[1] < size[axis] {
-            axis = 1;
-        }
-        if size[2] < size[axis] {
-            axis = 2;
-        }
+        if size[1] < size[axis] { axis = 1; }
+        if size[2] < size[axis] { axis = 2; }
         let centre_y = 0.5 * (b[1] + b[4]);
+        let albedo = [at(&panel["albedo"], 0), at(&panel["albedo"], 1), at(&panel["albedo"], 2)];
+        let albedo_lum = 0.2126 * albedo[0] + 0.7152 * albedo[1] + 0.0722 * albedo[2];
         let (centre, u_dir, v_dir, normal, class) = if axis == 1 {
-            let class = if (centre_y - rmin[1]) < (rmax[1] - centre_y) {
-                0
-            } else {
-                2
-            };
-            (
-                [0.5 * (b[0] + b[3]), centre_y, 0.5 * (b[2] + b[5])],
-                [1.0, 0.0, 0.0],
-                [0.0, 0.0, 1.0],
-                [0.0, 1.0, 0.0],
-                class,
-            )
+            let class = if (centre_y - rmin[1]) < (rmax[1] - centre_y) { 0 } else { 2 };
+            ([0.5 * (b[0] + b[3]), centre_y, 0.5 * (b[2] + b[5])],
+             [1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0], class)
         } else if axis == 0 {
-            (
-                [0.5 * (b[0] + b[3]), 0.5 * (b[1] + b[4]), 0.5 * (b[2] + b[5])],
-                [0.0, 0.0, 1.0],
-                [0.0, 1.0, 0.0],
-                [1.0, 0.0, 0.0],
-                1,
-            )
+            let class = if albedo_lum > wall_split { 3 } else { 1 };
+            ([0.5 * (b[0] + b[3]), 0.5 * (b[1] + b[4]), 0.5 * (b[2] + b[5])],
+             [0.0, 0.0, 1.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0], class)
         } else {
-            (
-                [0.5 * (b[0] + b[3]), 0.5 * (b[1] + b[4]), 0.5 * (b[2] + b[5])],
-                [1.0, 0.0, 0.0],
-                [0.0, 1.0, 0.0],
-                [0.0, 0.0, 1.0],
-                1,
-            )
+            let class = if albedo_lum > wall_split { 3 } else { 1 };
+            ([0.5 * (b[0] + b[3]), 0.5 * (b[1] + b[4]), 0.5 * (b[2] + b[5])],
+             [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], class)
         };
-        let albedo = [
-            at(&panel["albedo"], 0),
-            at(&panel["albedo"], 1),
-            at(&panel["albedo"], 2),
-        ];
-        // Pick the single view that faces this patch best (average facing over
-        // a coarse sample), then bake the whole patch from it: one view, no
-        // cross-view blur.
+        // One best-facing view, then bake the whole patch from it.
         let mut best_view: Option<&View> = None;
         let mut best_score = 0.0f32;
         for view in &views {
@@ -5020,13 +5009,10 @@ fn bake_material_tiles(scene: &serde_json::Value, bytes: &[u8]) -> Option<Vec<u8
                 best_view = Some(view);
             }
         }
-        let Some(view) = best_view else {
-            continue;
-        };
-        if best_score <= best[class] {
-            continue;
-        }
+        let Some(view) = best_view else { continue; };
+        if best_score <= best[class] { continue; }
         best[class] = best_score;
+        reps[class] = albedo;
         for iv in 0..T {
             for iu in 0..T {
                 let s0 = (iu as f32 + 0.5) / T as f32 - 0.5;
@@ -5053,8 +5039,35 @@ fn bake_material_tiles(scene: &serde_json::Value, bytes: &[u8]) -> Option<Vec<u8
             }
         }
     }
-    let mut out = image::RgbImage::new(384, 128);
-    for class in 0..3 {
+    // Make each tile seamless by cross-fading the opposite edges: no mirror
+    // symmetry, no hard seam.
+    let band = 16usize;
+    for class in 0..4 {
+        for x in 0..band {
+            let w = 0.5 * (1.0 - x as f32 / band as f32);
+            for y in 0..T {
+                let a = tiles[class][y * T + x];
+                let b = tiles[class][y * T + (T - band + x)];
+                for c in 0..3 {
+                    tiles[class][y * T + x][c] = (1.0 - w) * a[c] + w * b[c];
+                    tiles[class][y * T + (T - band + x)][c] = (1.0 - w) * b[c] + w * a[c];
+                }
+            }
+        }
+        for y in 0..band {
+            let w = 0.5 * (1.0 - y as f32 / band as f32);
+            for x in 0..T {
+                let a = tiles[class][y * T + x];
+                let b = tiles[class][(T - band + y) * T + x];
+                for c in 0..3 {
+                    tiles[class][y * T + x][c] = (1.0 - w) * a[c] + w * b[c];
+                    tiles[class][(T - band + y) * T + x][c] = (1.0 - w) * b[c] + w * a[c];
+                }
+            }
+        }
+    }
+    let mut out = image::RgbImage::new(512, 128);
+    for class in 0..4 {
         let mut mean = [0f64; 3];
         for idx in 0..T * T {
             for channel in 0..3 {
@@ -5066,9 +5079,7 @@ fn bake_material_tiles(scene: &serde_json::Value, bytes: &[u8]) -> Option<Vec<u8
         }
         for y in 0..128usize {
             for x in 0..128usize {
-                let sx = if x < 64 { x } else { 127 - x };
-                let sy = if y < 64 { y } else { 127 - y };
-                let v = tiles[class][sy * T + sx];
+                let v = tiles[class][y * 128 + x];
                 let mut rgb = [0u8; 3];
                 for channel in 0..3 {
                     let value = (v[channel] as f64 / mean[channel] * 0.5).clamp(0.0, 1.0);
@@ -5081,7 +5092,7 @@ fn bake_material_tiles(scene: &serde_json::Value, bytes: &[u8]) -> Option<Vec<u8
     let mut png = Vec::new();
     out.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
         .ok()?;
-    Some(png)
+    Some((png, reps[1], reps[3]))
 }
 
 fn generate_field(args: &[String]) -> Result<(), String> {
@@ -5173,13 +5184,35 @@ fn generate_field(args: &[String]) -> Result<(), String> {
         .zip(payloads.iter())
         .map(|((name, role), bytes)| BundleSection { name, role, bytes })
         .collect();
-    let material_png = bake_material_tiles(&scene, &bytes);
-    if let Some(png) = material_png.as_ref() {
+    let material = bake_material_tiles(&scene, &bytes);
+    let mut material_meta: Option<Vec<u8>> = None;
+    if let Some((png, wall_a, wall_b)) = material.as_ref() {
         sections.push(BundleSection {
             name: "field_texture",
             role: "observed",
             bytes: png,
         });
+        // The shader picks the wall tile by the surface albedo; the split is
+        // the midpoint of the two baked wall materials, in the deconvolved
+        // space the shader sees.
+        let light = program.light.as_ref().map(|light| light.color).unwrap_or([1.0; 3]);
+        let deconvolve = |colour: [f32; 3]| -> [f32; 3] {
+            [0, 1, 2].map(|axis| (colour[axis] / light[axis].max(0.05)).min(1.0))
+        };
+        let luminance = |colour: [f32; 3]| {
+            0.2126 * colour[0] + 0.7152 * colour[1] + 0.0722 * colour[2]
+        };
+        let threshold =
+            0.5 * (luminance(deconvolve(*wall_a)) + luminance(deconvolve(*wall_b)));
+        let meta = serde_json::json!({ "threshold": threshold }).to_string().into_bytes();
+        material_meta = Some(meta);
+        if let Some(meta) = material_meta.as_ref() {
+            sections.push(BundleSection {
+                name: "field_materials",
+                role: "observed",
+                bytes: meta,
+            });
+        }
     }
     if let Some(object) = manifest.as_object_mut() {
         let name = object

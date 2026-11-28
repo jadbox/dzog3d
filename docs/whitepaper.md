@@ -2301,10 +2301,14 @@ generator as a **probabilistic inverse projection**:
   the tile by the surface's own orientation (floor/ceiling in xz, walls in zy or
   xy), so a floor never wears a wall's projection. The patch is baked from the
   single view that faces it best, not averaged across views, so the tile keeps
-  the source's brick and stone detail; five seeds read coherence 0.551-0.562
-  against 0.564 (the value noise read 0.651), with every statistic within 0.12
-  and the distance 0.216-0.351; the holdout stays 19.10 / 0.206 / 0.411 because
-  observed faces return before the texture. The level's trade-off is measured,
+  the source's brick and stone detail. The atlas carries four material tiles --
+  floor, two wall materials split by albedo, ceiling -- made seamless by
+  cross-fading opposite edges rather than mirroring, so the tile no longer
+  kaleidoscopes. The shader picks floor and ceiling by orientation and the wall
+  tile by the surface albedo. Five seeds read coherence 0.556-0.658 against
+  0.564 (the value noise read 0.651), every statistic within 0.12, with the
+  distance 0.208-0.287; the holdout stays 19.10 / 0.206 / 0.411 because observed
+  faces return before the texture. The level's trade-off is measured,
   not assumed: multi-scale SSIM (5 scales) is 0.445 for the fused surface and
   0.455 for the three-view warp, so the three-view still wins edge IoU and
   MS-SSIM while the fused surface wins MAE and single-scale SSIM. No structural

@@ -291,12 +291,18 @@ pub struct PlayOverlay {
 /// Load the overlay section, if the seed carries one. A seed without it (every
 /// world-only reconstruction) is unchanged.
 /// The baked per-plane material atlas (floor, wall, ceiling tiles).
-fn load_field_texture(path: &Path) -> Option<Vec<u8>> {
+fn load_field_texture(path: &Path) -> Option<(Vec<u8>, f32)> {
     let bytes = std::fs::read(path).ok()?;
     let png = read_section(&bytes, "field_texture").ok()?;
     let image = image::load_from_memory(&png).ok()?.to_rgba8();
-    let image = image::imageops::resize(&image, 384, 128, image::imageops::FilterType::Triangle);
-    Some(image.into_raw())
+    let image = image::imageops::resize(&image, 512, 128, image::imageops::FilterType::Triangle);
+    let threshold = read_section(&bytes, "field_materials")
+        .ok()
+        .and_then(|raw| serde_json::from_slice::<serde_json::Value>(&raw).ok())
+        .and_then(|value| value.get("threshold")?.as_f64())
+        .map(|value| value as f32)
+        .unwrap_or(0.1);
+    Some((image.into_raw(), threshold))
 }
 
 pub fn load_overlay(path: &Path) -> Result<Option<PlayOverlay>, String> {
@@ -4763,8 +4769,8 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
     )?;
     renderer.set_gi_period(gi_period);
     // The observed material atlas, carried onto the generated surfaces.
-    if let Some(texture) = load_field_texture(&options.bundle) {
-        renderer.set_field_texture(&queue, &texture);
+    if let Some((texture, threshold)) = load_field_texture(&options.bundle) {
+        renderer.set_field_texture(&queue, &texture, threshold);
     }
     // The observed crops are drawn by the renderer's own depth-tested pass.
     // Appearance is observed; the support remains a labelled inference.
