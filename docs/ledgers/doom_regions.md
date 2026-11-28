@@ -80,3 +80,29 @@ selections of `doom_walk` (every 3rd, first 60 consecutive, courtyard every 2nd)
 all returned **No good initial image pair found**. The 48-frame `doom_frames` set
 does register 48/48, which is why it is the Doom testbed; a capture with more
 unique texture and real parallax would reconstruct better.
+
+## OBSV: the appearance section now has a writer (measured)
+
+Nothing in the tree wrote `evidence/appearance`, so every generated level had
+structure and no material. `scene.rs` now packs the registered fit frames into
+`OBSV` when `--frames` is given: position in the seed frame, yaw/pitch from the
+aligned forward, the vertical fov, and the PNG bytes. The Doom seed gains
+`evidence__appearance.bin` (3.5 MB, 33 fit views) and the build now infers a lamp
+from a floor pool ("excess 74 luma").
+
+`bake_material_tiles` also searched only a 1 m patch at each plane's *geometric
+centre*. For a room whose only camera faces one wall, that patch is behind the
+camera, and every tile fell back to flat grey. It now searches a 5x5 lattice over
+the panel and bakes the patch the views actually see.
+
+| | before | after |
+| --- | --- | --- |
+| `field_texture` section | absent | present |
+| tiles with footage | 0 / 5 | 1 / 5 (wallC: the green tech wall) |
+| panel albedo | default 0.5 | bound to the atlas mean |
+
+**Still not source material for the whole room.** This clip sees one wall
+frontally; the floor, ceiling and the other walls have no frontal observation in
+33 views, so their tiles stay the fallback. The generated Doom world therefore
+still renders as a light grey room. A capture that walks the room (so every face
+is frontal at some time) is what fills the atlas; the machinery now exists.

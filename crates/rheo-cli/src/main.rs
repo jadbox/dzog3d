@@ -5032,40 +5032,71 @@ fn bake_material_tiles(scene: &serde_json::Value, bytes: &[u8]) -> Option<(Vec<u
         let centre_y = 0.5 * (b[1] + b[4]);
         let albedo = [at(&panel["albedo"], 0), at(&panel["albedo"], 1), at(&panel["albedo"], 2)];
         let lum = 0.2126 * albedo[0] + 0.7152 * albedo[1] + 0.0722 * albedo[2];
-        let (centre, u_dir, v_dir, normal, class) = if axis == 1 {
+        // The patch is a *disc* on the plane: its tangent directions and its
+        // half-extents. Where the patch sits is decided below, by the views.
+        let (centre, u_dir, v_dir, normal, class, half_u, half_v) = if axis == 1 {
             let class = if (centre_y - rmin[1]) < (rmax[1] - centre_y) { 0 } else { 2 };
             ([0.5 * (b[0] + b[3]), centre_y, 0.5 * (b[2] + b[5])],
-             [1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0], class)
+             [1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0], class,
+             0.5 * size[0], 0.5 * size[2])
         } else if axis == 0 {
             ([0.5 * (b[0] + b[3]), 0.5 * (b[1] + b[4]), 0.5 * (b[2] + b[5])],
-             [0.0, 0.0, 1.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0], wall_class(lum))
+             [0.0, 0.0, 1.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0], wall_class(lum),
+             0.5 * size[2], 0.5 * size[1])
         } else {
             ([0.5 * (b[0] + b[3]), 0.5 * (b[1] + b[4]), 0.5 * (b[2] + b[5])],
-             [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], wall_class(lum))
+             [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], wall_class(lum),
+             0.5 * size[0], 0.5 * size[1])
         };
-        // Total facing: the sum over a coarse patch of the best facing per point.
-        let mut total = 0.0f32;
-        for iv in 0..8u32 {
-            for iu in 0..8u32 {
-                let s0 = (iu as f32 + 0.5) / 8.0 - 0.5;
-                let t0 = (iv as f32 + 0.5) / 8.0 - 0.5;
-                let p = [
-                    centre[0] + u_dir[0] * s0 * PATCH + v_dir[0] * t0 * PATCH,
-                    centre[1] + u_dir[1] * s0 * PATCH + v_dir[1] * t0 * PATCH,
-                    centre[2] + u_dir[2] * s0 * PATCH + v_dir[2] * t0 * PATCH,
-                ];
-                let mut best_facing = 0.0f32;
-                for view in &views {
-                    if let Some((_, _, weight)) = view.project(p, normal) {
-                        best_facing = best_facing.max(weight);
+        // The patch may stand anywhere on the panel; the footage decides where.
+        // A plane's geometric centre can be behind the only camera that saw it,
+        // which is how a room's whole material atlas came out empty. Search the
+        // panel on a coarse lattice and take the patch the views see most.
+        let facing = |p: [f32; 3]| -> f32 {
+            let mut total = 0.0f32;
+            for iv in 0..4u32 {
+                for iu in 0..4u32 {
+                    let s0 = (iu as f32 + 0.5) / 4.0 - 0.5;
+                    let t0 = (iv as f32 + 0.5) / 4.0 - 0.5;
+                    let q = [
+                        p[0] + u_dir[0] * s0 * PATCH + v_dir[0] * t0 * PATCH,
+                        p[1] + u_dir[1] * s0 * PATCH + v_dir[1] * t0 * PATCH,
+                        p[2] + u_dir[2] * s0 * PATCH + v_dir[2] * t0 * PATCH,
+                    ];
+                    let mut best_facing = 0.0f32;
+                    for view in &views {
+                        if let Some((_, _, weight)) = view.project(q, normal) {
+                            best_facing = best_facing.max(weight);
+                        }
                     }
+                    total += best_facing;
                 }
-                total += best_facing;
+            }
+            total
+        };
+        const LATTICE: u32 = 5;
+        let mut chosen = (centre, facing(centre));
+        for iv in 0..LATTICE {
+            for iu in 0..LATTICE {
+                let s0 = (iu as f32 + 0.5) / LATTICE as f32 - 0.5;
+                let t0 = (iv as f32 + 0.5) / LATTICE as f32 - 0.5;
+                // Stay a patch-radius inside the panel so the patch is on it.
+                let su = s0 * (half_u - 0.5 * PATCH).max(0.0) * 2.0;
+                let sv = t0 * (half_v - 0.5 * PATCH).max(0.0) * 2.0;
+                let candidate = [
+                    centre[0] + u_dir[0] * su + v_dir[0] * sv,
+                    centre[1] + u_dir[1] * su + v_dir[1] * sv,
+                    centre[2] + u_dir[2] * su + v_dir[2] * sv,
+                ];
+                let total = facing(candidate);
+                if total > chosen.1 {
+                    chosen = (candidate, total);
+                }
             }
         }
-        if total > best[class] {
-            best[class] = total;
-            planes[class] = Some(Plane { centre, u_dir, v_dir, normal, albedo });
+        if chosen.1 > best[class] {
+            best[class] = chosen.1;
+            planes[class] = Some(Plane { centre: chosen.0, u_dir, v_dir, normal, albedo });
         }
     }
     // Pass 2: bake each class tile, each texel from its most frontal view.
@@ -5290,6 +5321,52 @@ fn generate_field(args: &[String]) -> Result<(), String> {
         None => Vec::new(),
     };
     let generated = rheo_dzog::field_program::generate_with_bodies(&program, seed, &bodies);
+    let material = bake_material_tiles(&scene, &bytes);
+    // The atlas *is* the source's reflectance. A shell fitted from planes with no
+    // observed colour carries a default grey; bind each panel to the mean of the
+    // tile the footage filled, so the generated level wears the source's own
+    // material instead of a placeholder.
+    let mut generated = generated;
+    if let Some((png, _, _, _)) = material.as_ref() {
+        if let Ok(image) = image::load_from_memory(png) {
+            let atlas = image.to_rgb8();
+            let mean = |tile: u32| -> [f32; 3] {
+                let mut sum = [0f64; 3];
+                for y in 0..128 {
+                    for x in 0..128 {
+                        let pixel = atlas.get_pixel(tile * 128 + x, y);
+                        for c in 0..3 {
+                            sum[c] += pixel[c] as f64 / 255.0;
+                        }
+                    }
+                }
+                let n = (128.0 * 128.0) as f64;
+                [0, 1, 2].map(|c| (sum[c] / n) as f32)
+            };
+            let floor = mean(0);
+            let ceiling = mean(2);
+            let wall = [0, 1, 2].map(|c| (mean(1)[c] + mean(3)[c] + mean(4)[c]) / 3.0);
+            let lo = generated["room"]["min"][1].as_f64().unwrap_or(0.0) as f32;
+            let hi = generated["room"]["max"][1].as_f64().unwrap_or(0.0) as f32;
+            if let Some(panels) = generated.get_mut("panels").and_then(|p| p.as_array_mut()) {
+                for panel in panels.iter_mut() {
+                    let size = [0, 1, 2].map(|axis| {
+                        (panel["max"][axis].as_f64().unwrap_or(0.0)
+                            - panel["min"][axis].as_f64().unwrap_or(0.0)) as f32
+                    });
+                    let axis = (0..3).min_by(|a, b| size[*a].total_cmp(&size[*b])).unwrap_or(1);
+                    let mid = 0.5 * (panel["min"][1].as_f64().unwrap_or(0.0)
+                        + panel["max"][1].as_f64().unwrap_or(0.0)) as f32;
+                    let colour = match axis {
+                        1 if mid <= lo + 1.0e-3 => floor,
+                        1 if mid >= hi - 1.0e-3 => ceiling,
+                        _ => wall,
+                    };
+                    panel["albedo"] = serde_json::json!(colour);
+                }
+            }
+        }
+    }
     let scene_bytes = serde_json::to_vec(&generated).map_err(|error| error.to_string())?;
     let mut payloads: Vec<Vec<u8>> = Vec::with_capacity(names.len());
     for (name, _) in &names {
@@ -5304,7 +5381,6 @@ fn generate_field(args: &[String]) -> Result<(), String> {
         .zip(payloads.iter())
         .map(|((name, role), bytes)| BundleSection { name, role, bytes })
         .collect();
-    let material = bake_material_tiles(&scene, &bytes);
     let mut material_meta: Option<Vec<u8>> = None;
     if let Some((png, wall_a, wall_b, wall_c)) = material.as_ref() {
         sections.push(BundleSection {

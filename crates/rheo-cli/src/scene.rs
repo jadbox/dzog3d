@@ -33,6 +33,10 @@ pub struct ObservedScene {
     pub frame_rotation: [[f32; 3]; 3],
     pub frame_scale: f32,
     pub frame_origin: [f32; 3],
+    /// The observed appearance: every registered fit frame with its own camera,
+    /// packed as the `OBSV` section. The material bake reads this and nothing
+    /// else; a seed without it has structure and no source pixels.
+    pub observed_appearance: Option<Vec<u8>>,
     /// The space is roofed only when a supported horizontal plane clears the
     /// observer's head. An awning the observer cannot stand under is not a roof
     /// of the space; the generator already has an open family for this case.
@@ -1156,6 +1160,10 @@ pub fn build(
             (2.0 * half.atan()).to_degrees()
         })
         .unwrap_or(70.0);
+    // The footage's own pixels, in the seed's frame. Without this section the
+    // generated level has structure and no material: the bake reads it and only it.
+    let observed_appearance =
+        frames.and_then(|dir| observed_appearance(evidence, dir, &align, scale, y0, fov_deg));
 
     let shell = shell_from_planes(evidence, &primitives, fit_only);
     // Panels are built per *plane*, not per support rectangle: the shell's
@@ -1200,6 +1208,7 @@ pub fn build(
     // lower-middle silhouette is the held object, not a world surface.
     let overlay = frames.and_then(|dir| extract_observer_overlay(dir, &camera_frame));
     Ok(ObservedScene {
+        observed_appearance,
         props: props
             .iter()
             .map(|(a, b, radius)| {
@@ -2018,6 +2027,94 @@ fn extract_observer_overlay(frames: &std::path::Path, seed_frame: &str) -> Optio
     })
 }
 
+/// Pack the observed views into the `OBSV` appearance section.
+///
+/// `OBSV` | count, then per view: position (3f), yaw/pitch/fov/roll (4f), name
+/// length (u32), name, width/height/png length (3*u32), PNG RGBA8. Positions are
+/// in the seed's own frame, because the bake projects *the seed's planes* into
+/// each view and compares pixels with the depth measured there.
+fn observed_appearance(
+    evidence: &Evidence,
+    frames: &std::path::Path,
+    align: &[[f32; 3]; 3],
+    scale: f32,
+    floor: f32,
+    fov_deg: f32,
+) -> Option<Vec<u8>> {
+    struct View {
+        name: String,
+        position: [f32; 3],
+        yaw: f32,
+        pitch: f32,
+        png: Vec<u8>,
+        width: u32,
+        height: u32,
+    }
+    let mut views = Vec::new();
+    for camera in evidence
+        .cameras
+        .iter()
+        .filter(|camera| camera.split == rheo_evidence::Split::Fit)
+    {
+        let Ok(bytes) = std::fs::read(frames.join(&camera.name)) else {
+            continue;
+        };
+        let Ok(image) = image::load_from_memory(&bytes) else {
+            continue;
+        };
+        let image = image.to_rgba8();
+        let (width, height) = image.dimensions();
+        let mut png = Vec::new();
+        image
+            .write_to(
+                &mut std::io::Cursor::new(&mut png),
+                image::ImageFormat::Png,
+            )
+            .ok()?;
+        // The camera looks along +Z in its own frame: forward is R^T (0,0,1).
+        let [w, x, y, z] = camera.quaternion;
+        let forward = apply(
+            align,
+            [
+                2.0 * (x * z + w * y),
+                2.0 * (y * z - w * x),
+                1.0 - 2.0 * (x * x + y * y),
+            ],
+        );
+        let p = apply(align, camera.center);
+        views.push(View {
+            name: camera.name.clone(),
+            position: [p[0] * scale, (p[1] - floor) * scale, p[2] * scale],
+            yaw: forward[0].atan2(forward[2]),
+            pitch: forward[1].clamp(-1.0, 1.0).asin(),
+            png,
+            width,
+            height,
+        });
+    }
+    if views.is_empty() {
+        return None;
+    }
+    let mut out = Vec::new();
+    out.extend_from_slice(b"OBSV");
+    out.extend_from_slice(&(views.len() as u32).to_le_bytes());
+    for view in views {
+        for value in view.position {
+            out.extend_from_slice(&value.to_le_bytes());
+        }
+        for value in [view.yaw, view.pitch, fov_deg, 0.0] {
+            out.extend_from_slice(&value.to_le_bytes());
+        }
+        out.extend_from_slice(&(view.name.len() as u32).to_le_bytes());
+        out.extend_from_slice(view.name.as_bytes());
+        for value in [view.width, view.height, view.png.len() as u32] {
+            out.extend_from_slice(&value.to_le_bytes());
+        }
+        out.extend_from_slice(&view.png);
+    }
+    Some(out)
+}
+
 pub fn seed_sections(scene: &ObservedScene) -> Vec<(&'static str, Vec<u8>)> {
     let camera_height = scene.camera_position[1];
     let mut lights = room_lights(scene);
@@ -2252,6 +2349,9 @@ pub fn seed_sections(scene: &ObservedScene) -> Vec<(&'static str, Vec<u8>)> {
     ];
     if let Some(overlay) = &scene.overlay {
         sections.push(("overlay", overlay.png.clone()));
+    }
+    if let Some(appearance) = &scene.observed_appearance {
+        sections.push(("evidence/appearance", appearance.clone()));
     }
     sections
 }
@@ -2748,6 +2848,7 @@ pub fn from_panels(seed: &rheo_ingest::panel::PanelSeed) -> ObservedScene {
     let fov_deg = (2.0 * (0.5 * span_y / depth).atan()).to_degrees();
 
     let mut scene = ObservedScene {
+        observed_appearance: None,
         room_min,
         room_max,
         camera_position,
