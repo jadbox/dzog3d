@@ -2304,11 +2304,14 @@ generator as a **probabilistic inverse projection**:
   the source's brick and stone detail. The atlas carries four material tiles --
   floor, ceiling and three wall materials split by albedo -- made seamless by
   cross-fading opposite edges rather than mirroring, so the tile no longer
-  kaleidoscopes. Each texel is sampled from **its most frontal view** (max
-  facing), so an oblique view cannot smear the patch. The shader picks floor and
-  ceiling by orientation and the wall tile by the surface albedo against two
-  thresholds. Five seeds read coherence 0.566-0.603 against 0.564 (the value
-  noise read 0.651), every statistic within 0.12, with the distance 0.196-0.311;
+  kaleidoscopes. Each texel is sampled from **its most frontal view**, and only
+  when that view is within 60 degrees of the plane normal: the bake returns the
+  view/surface cosine and rejects a grazing sample, so the patch cannot smear;
+  where no frontal view exists the flat material albedo stands. The shader picks
+  floor and ceiling by orientation and the wall tile by the surface albedo
+  against two thresholds. Five seeds read coherence 0.570-0.623 against 0.564
+  (the value noise read 0.651), every statistic within 0.12, with the distance
+  0.206-0.340;
   the holdout stays 19.10 / 0.206 / 0.411 because observed faces return before
   the texture. The level's trade-off is measured,
   not assumed: multi-scale SSIM (5 scales) is 0.445 for the fused surface and
