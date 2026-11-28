@@ -1,33 +1,3 @@
-| before (smooth, 6.4 cycles/m) | 0.9466 | 0.458 | 0.140 | 0.134 |
-| 5 discrete tones | 0.9382 | 0.450 | 0.140 | 0.135 |
-| 2 discrete tones | 0.9314 | 0.445 | 0.140 | 0.132 |
-| **2 tones at the 0.44 m pitch** | **0.6114** | **0.280** | 0.140 | in band |
-
-The last step is the large one, and it settles an old doubt: the 35-px autocorrelation peak
-from `f_0025` that gave 6.4 cycles/m was **within-block texture**, not the course pitch -- the
-ledger suspected this and the gate now agrees. At the shader's authored 0.44 m the contrast gap
-halves and the distance falls by a third.
-
-**VLM, verbatim:**
-
-> (1) Left: very low-resolution, pixelated texture with a uniform bright blue colour and
-> **black outlines** defining each block.
-> (2) Right: higher-resolution texture with a variety of blue and grey tones, arranged in a
-> **more realistic brick pattern** ... subtle shading.
-> (3) Resemble the left's material? **No.**
-
-So the structure now matches -- large blocks, courses, a small tone set -- and what the model
-still sees is the difference between **320 x 150 pixel art with black outlines** and a GI
-render with shading. That is the remaster's own position, not a defect to be removed: the
-objective asks for a game that *feels like* the source, not for its 1992 raster.
-
-The item now carries f_0001's ammo-clip colour and provenance; its form is still not
-recoverable at 48 x 22 px.
-
-Suites: 83 play, 194 render.
-
-[showing lines 58-1064 of 1064; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_22385cc11001Ibzu0yCsQO1mdA.out]
-## Colour separation at the fixed pitch (measured)
 
 Two constants, one change: the joint reads at 0.25 of its brick, and the brick's own chroma is
 recovered at 1.35x the lit average it was measured in -- a mean over a wall mixes joints and
@@ -1034,5 +1004,42 @@ generator relation, not a HUD or a count, and it is the next content item.
 **Also not done, and not claimed:** the qualified level-feel read on this build was cut off by
 the model before its first line, so the standing `Yes` remains the one on `out/578`. I am not
 treating a truncated answer as a confirmation.
+
+Suites: 83 play, 19 + 5 CLI.
+
+[showing lines 31-1038 of 1038; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_223dffba4001muleSloNhD5d1p.out]
+## Level feel on the current build: a clean Yes
+
+`out/580` (two enemies, ITEMS slot) read with the qualified wording and a one-line answer, so it
+cannot be truncated:
+
+> "Ignoring pixel art versus modern shading: does this read as a Wolfenstein 3D style level?"
+> -- **Yes**.
+
+That replaces the cut-off read from the previous turn. The plain wording still says No; the
+qualified one is the question this project asks, and it is now answered on the build that has the
+content additions.
+
+## The door: there is no doorway to put it in (measured, and a correction)
+
+The ledger has said "4 portals, brick-framed doorways" since the seed verification. Scanning the
+generated room's wall geometry for gaps:
+
+```
+21 wall planes, panels grouped by plane
+gaps between 0.5 and 2.0 m:  0
+the only gap found: 17.59 m  (the room's open side)
+```
+
+So the "brick-framed doorways" are **the page and form pattern on a continuous wall**, not
+openings. Anything that looked like a doorway in a render is painted, not cut. The ledger's
+"4 portals" was wrong, and that is worth correcting explicitly because a door was about to be
+placed in a hole that does not exist.
+
+A door therefore cannot be attached to an aperture. It requires the generator to **cut** one:
+split a wall panel into two panels around a 1.0-1.2 m opening, register that opening as a
+boundary relation, and put the leaf in it. That is a generator feature -- one split, one
+relation, one leaf -- and it is the honest next step rather than a free-standing door dropped in
+the middle of a wall to satisfy a checklist.
 
 Suites: 83 play, 19 + 5 CLI.
