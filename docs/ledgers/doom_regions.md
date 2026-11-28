@@ -433,3 +433,28 @@ than image content.
 
 So the sheet result is rejected, and object grounding is done per frame at full
 resolution only. Contact sheets are for *candidate finding*, never for evidence.
+
+## No grounded object in the registered frames (two full-resolution reads)
+
+Per-frame grounding at full resolution, asked specifically for a barrel or a floor
+pickup:
+
+| frame | answer |
+| --- | --- |
+| `f_0010.png` | none |
+| `f_0016.png` | none |
+
+Both are fit views of the `doom_norm` model, 854x480, read on their own. So the
+floor-cue + `--bodies` path -- built, tested and rendered on Q1, where it placed a
+2.58 m body at 9.07 m -- has **nothing to place from this capture**. Enemy and item
+placement are blocked by the source, not by the engine.
+
+The engine side of placement is ready:
+
+```
+rheo generate field --bodies bodies.json
+  one capsule + one actor (capsules[].body == actors[].id)
+  distance clamped to 0.8 of the region along the gaze
+  the observed angular size preserved; the fit recorded
+  provenance "inference: known-size-camera-height"
+```
