@@ -32,6 +32,7 @@ pub struct PlaneSeed {
     pub form: u32,
     pub form_depth: f32,
     pub form_scale: f32,
+    pub form_anisotropy: f32,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -93,6 +94,7 @@ pub fn extract(scene: &Value) -> Result<FieldProgram, String> {
                 form: panel.get("form").and_then(|value| value.as_u64()).unwrap_or(0) as u32,
                 form_depth: number(panel.get("form_depth"), 0.0),
                 form_scale: number(panel.get("form_scale"), 0.0),
+                form_anisotropy: number(panel.get("form_anisotropy"), 0.0),
             });
         }
     }
@@ -191,11 +193,27 @@ pub fn generate(program: &FieldProgram, seed: u64) -> Value {
     let mut floor_albedo = [0.5f32; 3];
     let mut ceiling_albedo = [0.5f32; 3];
     let mut wall_albedos = Vec::new();
+    // The surface form is bound by the same plane relation as the material.
+    let mut floor_form = (0u32, 0.0f32, 0.0f32, 0.0f32);
+    let mut ceiling_form = (0u32, 0.0f32, 0.0f32, 0.0f32);
+    let mut wall_form = (0u32, 0.0f32, 0.0f32, 0.0f32);
     for plane in &program.planes {
+        let form = (plane.form, plane.form_depth, plane.form_scale, plane.form_anisotropy);
         match plane_kind(plane, program.room) {
-            0 => floor_albedo = plane.albedo,
-            1 => ceiling_albedo = plane.albedo,
-            _ => wall_albedos.push(plane.albedo),
+            0 => {
+                floor_albedo = plane.albedo;
+                floor_form = form;
+            }
+            1 => {
+                ceiling_albedo = plane.albedo;
+                ceiling_form = form;
+            }
+            _ => {
+                wall_albedos.push(plane.albedo);
+                if form.0 != 0 {
+                    wall_form = form;
+                }
+            }
         }
     }
     if wall_albedos.is_empty() {
@@ -207,14 +225,19 @@ pub fn generate(program: &FieldProgram, seed: u64) -> Value {
     }
 
     let mut panels = Vec::new();
-    let mut panel = |min: [f32; 3], max: [f32; 3], albedo: [f32; 3], provenance: &str| {
+    let mut panel = |min: [f32; 3],
+                     max: [f32; 3],
+                     albedo: [f32; 3],
+                     form: (u32, f32, f32, f32),
+                     provenance: &str| {
         panels.push(json!({
             "min": min,
             "max": max,
             "albedo": albedo,
-            "form": 0,
-            "form_depth": 0.0,
-            "form_scale": 0.0,
+            "form": form.0,
+            "form_depth": form.1,
+            "form_scale": form.2,
+            "form_anisotropy": form.3,
             "provenance": provenance,
         }));
     };
@@ -223,12 +246,14 @@ pub fn generate(program: &FieldProgram, seed: u64) -> Value {
         [-hx, min_y, -hz],
         [hx, min_y + thickness, hz],
         floor_albedo,
+        floor_form,
         "inferred-from-field",
     );
     panel(
         [-hx, max_y - thickness, -hz],
         [hx, max_y, hz],
         ceiling_albedo,
+        ceiling_form,
         "inferred-from-field",
     );
     // One Split/Bind pair on the walls: the seed chooses which wall carries
@@ -271,7 +296,7 @@ pub fn generate(program: &FieldProgram, seed: u64) -> Value {
             }
             let min = wall_panels[wall_panels.len() - 2];
             let max = wall_panels[wall_panels.len() - 1];
-            panel(min, max, bound, "inferred-from-field");
+            panel(min, max, bound, wall_form, "inferred-from-field");
         }
     }
 

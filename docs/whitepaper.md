@@ -2163,7 +2163,10 @@ generator as a **probabilistic inverse projection**:
   boundary planes with their materials, the light relation, the observer. The
   unfold applies one Split/Bind pair — mirror the horizontal extents, permute
   the wall materials, split a wall at the golden relation, reflect the light
-  through the room centre — with a seed. The source's observed pixels are
+  through the room centre — with a seed. The form is bound by the same plane
+  relation as the material: `form/form_depth/form_scale/form_anisotropy` per
+  plane kind, so a generated wall carries the source's relief (Q1: kind 6,
+  depth 0.15, scales 1.0/3.37/2.0) without borrowing its pixels. The source's observed pixels are
   dropped: a generated level must not wear another room's appearance.
   Measured on the Q1 source: 6.60 x 2.10 x 3.74 -> 3.74 x 2.10 x 6.60, seven
   panels, floor albedo distance 0.0000, palette 0.0000-0.0007, light chroma

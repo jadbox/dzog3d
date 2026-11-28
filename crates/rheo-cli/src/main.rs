@@ -3750,7 +3750,7 @@ fn generate_field(args: &[String]) -> Result<(), String> {
         .collect();
     let scene: serde_json::Value = serde_json::from_slice(&read_section(&bytes, "scene")?)
         .map_err(|error| format!("scene: {error}"))?;
-    let program = rheo_dzog::field_program::extract(&scene)?;
+    let mut program = rheo_dzog::field_program::extract(&scene)?;
     let generated = rheo_dzog::field_program::generate(&program, seed);
     let scene_bytes = serde_json::to_vec(&generated).map_err(|error| error.to_string())?;
     let mut payloads: Vec<Vec<u8>> = Vec::with_capacity(names.len());
