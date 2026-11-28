@@ -1967,10 +1967,18 @@ fn extract_observer_overlay(frames: &std::path::Path, seed_frame: &str) -> Optio
         let band_x0 = (width as f32 * 0.10) as usize;
         let band_x1 = (width as f32 * 0.90) as usize;
         let band_y0 = (height as f32 * 0.55) as usize;
+        // The status strip is a *display convention*, not a measurement: this HUD
+        // animates, so no stability rule separates it (four were tried and all
+        // failed). Bounding the search above it is labelled as authored.
+        let hud = std::env::var("RHEO_HUD_BAND")
+            .ok()
+            .and_then(|v| v.parse::<f32>().ok())
+            .unwrap_or(0.17);
+        let band_y1 = ((height as f32 * (1.0 - hud)) as usize).min(height);
         // A mostly-locked row across the band is the HUD status strip, not the
         // held object; the synthetic HUD paints that strip.
         let mut band = vec![false; width * height];
-        for y in band_y0..height {
+        for y in band_y0..band_y1 {
             let mut row = 0usize;
             for x in band_x0..band_x1 {
                 if mask[y * width + x] {
@@ -1986,7 +1994,7 @@ fn extract_observer_overlay(frames: &std::path::Path, seed_frame: &str) -> Optio
         filter_components(&mut band, width, height, (width * height / 2000).max(48));
         let (mut x0, mut y0, mut x1, mut y1) = (width, height, 0usize, 0usize);
         let mut count = 0usize;
-        for y in band_y0..height {
+        for y in band_y0..band_y1 {
             for x in band_x0..band_x1 {
                 if band[y * width + x] {
                     count += 1;

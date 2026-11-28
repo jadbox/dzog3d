@@ -287,3 +287,34 @@ Bounding the overlay above the HUD was tried four ways on this capture:
 So the status bar cannot be located by these statistics either. The remaining options are
 an authored band (a display convention, not a measurement) or a capture whose HUD
 differs from its playfield in a way these statistics can see.
+
+## The authored band finds the pistol (measured)
+
+`RHEO_HUD_BAND` (default 0.17) bounds the overlay search above the status strip. It is
+explicitly a *display convention*, not a measurement -- four statistical detectors were
+tried first and all failed, because this HUD animates.
+
+```
+candidate: count 38014 bbox [148,247,864,373] coverage 0.088 plausible true
+           largest Some((26510, [412, 271, 710, 373], 0.872))
+overlay: 112x128 rect [0.45,0.71,0.56,0.99] coverage 2.2%
+```
+
+Gate, same pose, channel ablated:
+
+| build | MAE in the overlay rect vs source f_0072 |
+| --- | --- |
+| with overlay | **34.9** |
+| without | **60.4** |
+
+A 25.5 improvement -- the largest the observer channel has produced on any game so far
+(Q1 was 14.2, Wolf3D's status-bar overlay was 2.0). The changed pixels are 7,757 in
+`[430,318]-[541,445]`: the lower-centre band, above the HUD.
+
+`out/526` (still) and `out/527` (tour, 120 frames) carry it.
+
+**Identity.** The full frame shows a black pistol over an orange hand at the bottom
+centre, which is Wolf3D's pistol. A crop-only QwenVL read disagreed ("no ... only the
+player's torso and head"), so the identity is being re-read on the full frame before it
+is called verified -- a crop can lose the context that makes a small sprite legible,
+which is the same lesson as the Doom weapon read.
