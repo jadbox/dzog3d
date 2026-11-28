@@ -517,3 +517,32 @@ the source must show one close enough for its silhouette to have shape. This cap
 not.
 
 That is the same wall as the material: the *footage*, not the engine, sets the limit.
+
+## The 3-D field on Wolf3D: 0.8 % fill, and the panel is the better granularity
+
+The field fill had been measured on Doom (0.7 %) and never on Wolf3D's 69 views and 570
+points. Measured with the same instrument (32^3 over the room box, panels sampled through
+the views, absolute facing, 24^2 per panel):
+
+```
+32768 voxels, 269 filled (0.8 %)          [Doom: 0.7 %]
+filled voxel mean RGB [20.9, 53.3, 76.9]  std [43.8, 34.0, 27.9]
+```
+
+Two facts:
+
+1. **The fill is the same as Doom's** -- 0.8 % -- so sampling the field at the surface
+   point would paint under one percent of the room. It cannot restore blocky wall colour,
+   because it does not have the wall.
+2. **What it does have is right**: the mean is deep Wolf3D blue and the spread is large
+   (std 44/34/28), so the observations that exist are the walls' own colours.
+
+That settles the design question with numbers rather than preference. For a
+single-corridor capture the **panel is the correct granularity**: a face observed as a
+face colours the whole face, which is why four of six panels carry the wall colour and
+the field would carry 0.8 % of the volume. The 3-D field remains the right object when a
+capture *fills* it; this one does not, and wiring a consumer for it would repeat the
+dead-channel mistake at 0.8 % instead of 0 %.
+
+The panel channel is therefore the shipped one, and its provenance says
+`inferred-from-observed-points` or `inferred-from-observed-views` -- never `observed`.
