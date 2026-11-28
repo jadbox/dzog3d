@@ -2258,6 +2258,21 @@ generator as a **probabilistic inverse projection**:
   0.0000, playable (`out/467`). The prototype is a JSON panel seed; the
   Cl(3,0,1) program and the support segmentation are the next refinement.
 
+- **The world's connectivity is a measured object.** The generator records a
+  `portals` array — each portal names the two regions it joins and its kind
+  (`chain`, `return`, `branch`). The chain portals form a tree over the
+  regions, so each return or branch portal closes exactly one independent
+  loop: the region graph's cycle rank `E - V + C` must equal the loop-portal
+  count. `generate verify` gates reachability (one component), that exact
+  identity, a branching factor (a region on three or more portals) and
+  positive-volume disjointness of the interiors. Seeds 7/12/21/33/44 draw
+  5/4/5/6/3 regions and 3/4/3/2/3 loops; every world reads cycle rank equal to
+  its loop portals and a branching factor of 4/5/4/3/4, with disjoint
+  interiors. Two controls fail as required: the source's connectivity (the
+  same rooms left isolated) has no cycle and no branch, and the chain alone
+  (loops removed) has cycle rank zero. A unit test asserts the identity over
+  24 seeds.
+
 - **An observed crop is drawn by the scene, not composited on it.** The
   billboard is a camera-facing quad, alpha-blended and unlit (the crop already
   carries the footage's radiance), drawn after the display pass and

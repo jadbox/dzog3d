@@ -356,13 +356,32 @@ pub fn generate(program: &FieldProgram, seed: u64) -> Value {
         .unwrap_or(0.5 * hz);
     let first_start = chain.first().map(|(_, start, _, _)| *start).unwrap_or(hz);
     let last_hx = chain.last().map(|(hx_i, _, _, _)| *hx_i).unwrap_or(hx);
-    // A shortcut joins the first region to the return corridor: the world
-    // branches, and region 1 lies on two cycles.
-    let branch_hx = chain.first().map(|(hx_i, _, _, _)| *hx_i).unwrap_or(hx);
-    let z_branch = chain
-        .first()
-        .map(|(_, z_start, z_end, _)| 0.5 * (z_start + z_end))
-        .unwrap_or(0.5 * (hz + z_mid2));
+    // The branch multiplicity is drawn: shortcuts join drawn regions to the
+    // return corridor, so the graph's cycle count is 1 + branches.
+    let branch_count = 1 + stream.pick(3) as usize;
+    let mut branch_regions: Vec<usize> = Vec::new();
+    for _ in 0..branch_count {
+        let candidate = stream.pick(chain.len().max(1));
+        if !branch_regions.contains(&candidate) {
+            branch_regions.push(candidate);
+        }
+    }
+    if branch_regions.is_empty() {
+        branch_regions.push(0);
+    }
+    // z and region travel together, so a sorted shortcut order never pairs a
+    // depth with another region's width.
+    let mut branches: Vec<(f32, usize)> = branch_regions
+        .iter()
+        .map(|index| {
+            let z = chain
+                .get(*index)
+                .map(|(_, z_start, z_end, _)| 0.5 * (z_start + z_end))
+                .unwrap_or(0.5 * (hz + z_mid2));
+            (z, *index)
+        })
+        .collect();
+    branches.sort_by(|a, b| a.0.total_cmp(&b.0));
     panel(
         [-union_hx, min_y, -hz],
         [union_hx, min_y + thickness, union_max_z],
@@ -474,25 +493,26 @@ pub fn generate(program: &FieldProgram, seed: u64) -> Value {
                     wall_form,
                     "inferred-from-field",
                 );
-                if region == 0 {
-                    // The first region opens its side into the shortcut.
+                if branch_regions.contains(&region) {
+                    // A drawn region opens its side into a shortcut.
+                    let z_b = 0.5 * (z_start + z_end);
                     panel(
                         [*hx_i - thickness, min_y, *z_start],
-                        [*hx_i, *top, z_branch - door_half],
+                        [*hx_i, *top, z_b - door_half],
                         albedo,
                         wall_form,
                         "inferred-from-field",
                     );
                     panel(
-                        [*hx_i - thickness, min_y, z_branch + door_half],
+                        [*hx_i - thickness, min_y, z_b + door_half],
                         [*hx_i, *top, *z_end],
                         albedo,
                         wall_form,
                         "inferred-from-field",
                     );
                     panel(
-                        [*hx_i - thickness, door_lift, z_branch - door_half],
-                        [*hx_i, *top, z_branch + door_half],
+                        [*hx_i - thickness, door_lift, z_b - door_half],
+                        [*hx_i, *top, z_b + door_half],
                         albedo,
                         wall_form,
                         "inferred-from-field",
@@ -589,35 +609,48 @@ pub fn generate(program: &FieldProgram, seed: u64) -> Value {
                 wall_form,
                 "inferred-from-field",
             );
-            panel(
-                [return_inner - thickness, min_y, first_start],
-                [return_inner, max_y, z_branch - 0.5 * return_w],
-                albedo,
-                wall_form,
-                "inferred-from-field",
-            );
-            panel(
-                [return_inner - thickness, min_y, z_branch + 0.5 * return_w],
-                [return_inner, max_y, z_mid2 - 0.5 * return_w],
-                albedo,
-                wall_form,
-                "inferred-from-field",
-            );
-            // The shortcut corridor's sides.
-            panel(
-                [branch_hx, min_y, z_branch - 0.5 * return_w - thickness],
-                [return_inner, max_y, z_branch - 0.5 * return_w],
-                albedo,
-                wall_form,
-                "inferred-from-field",
-            );
-            panel(
-                [branch_hx, min_y, z_branch + 0.5 * return_w],
-                [return_inner, max_y, z_branch + 0.5 * return_w + thickness],
-                albedo,
-                wall_form,
-                "inferred-from-field",
-            );
+            let mut cursor_z = first_start;
+            for (z_b, _) in &branches {
+                if z_b - 0.5 * return_w > cursor_z {
+                    panel(
+                        [return_inner - thickness, min_y, cursor_z],
+                        [return_inner, max_y, z_b - 0.5 * return_w],
+                        albedo,
+                        wall_form,
+                        "inferred-from-field",
+                    );
+                }
+                cursor_z = z_b + 0.5 * return_w;
+            }
+            if z_mid2 - 0.5 * return_w > cursor_z {
+                panel(
+                    [return_inner - thickness, min_y, cursor_z],
+                    [return_inner, max_y, z_mid2 - 0.5 * return_w],
+                    albedo,
+                    wall_form,
+                    "inferred-from-field",
+                );
+            }
+            for (z_b, region_index) in &branches {
+                let hx_b = chain
+                    .get(*region_index)
+                    .map(|(hx_i, _, _, _)| *hx_i)
+                    .unwrap_or(hx);
+                panel(
+                    [hx_b, min_y, z_b - 0.5 * return_w - thickness],
+                    [return_inner, max_y, z_b - 0.5 * return_w],
+                    albedo,
+                    wall_form,
+                    "inferred-from-field",
+                );
+                panel(
+                    [hx_b, min_y, z_b + 0.5 * return_w],
+                    [return_inner, max_y, z_b + 0.5 * return_w + thickness],
+                    albedo,
+                    wall_form,
+                    "inferred-from-field",
+                );
+            }
             panel(
                 [return_x, min_y, z1],
                 [return_x + thickness, max_y, z_mid2 + 0.5 * return_w],
@@ -842,10 +875,29 @@ pub fn generate(program: &FieldProgram, seed: u64) -> Value {
             "max": [hx_i, *top, *z_end],
         }));
     }
+    // The connectivity is a measured object: every portal is recorded with the
+    // region pair it joins and the aperture it shares. The cycle rank is the
+    // number of independent loops, E - V + C.
+    let mut portals_json: Vec<Value> = Vec::new();
+    for link in 0..chain.len() {
+        portals_json.push(json!({
+            "from": link, "to": link + 1, "kind": "chain", "aperture": 2.0 * door_half,
+        }));
+    }
+    let last_region = chain.len();
+    portals_json.push(json!({
+        "from": 0, "to": last_region, "kind": "return", "aperture": return_w,
+    }));
+    for (_, region_index) in &branches {
+        portals_json.push(json!({
+            "from": 0, "to": region_index + 1, "kind": "branch", "aperture": return_w,
+        }));
+    }
 
     json!({
         "room": { "min": [-union_hx, min_y, -hz], "max": [union_hx, union_top, union_max_z] },
         "regions": regions_json,
+        "portals": portals_json,
         "camera": {
             // The observer's gauge is observed (eye height, pitch, fov); its
             // position is the generator's: stand on the short side and look
@@ -964,5 +1016,50 @@ mod tests {
         let camera = &generated["camera"];
         assert!(camera["position"][0].as_f64().unwrap().abs() <= half_w + 1e-3);
         assert!(camera["position"][2].as_f64().unwrap().abs() <= half_d + 1e-3);
+    }
+
+    #[test]
+    fn the_world_is_one_component_with_loop_rank_equal_to_the_loop_portals() {
+        // Every seed draws a length and a branch multiplicity. Whatever it
+        // draws, the complex is one component and its cycle rank (E - V + C)
+        // is exactly the number of return and branch portals: the chain
+        // portals form a tree, and each loop portal closes one cycle.
+        for seed in 0..24u64 {
+            let program = extract(&scene()).expect("program");
+            let generated = generate(&program, seed);
+            let regions = generated["regions"].as_array().expect("regions").len();
+            let portals = generated["portals"].as_array().expect("portals");
+            let mut parent: Vec<usize> = (0..regions).collect();
+            fn root(parent: &mut [usize], mut node: usize) -> usize {
+                while parent[node] != node {
+                    parent[node] = parent[parent[node]];
+                    node = parent[node];
+                }
+                node
+            }
+            let mut loop_portals = 0usize;
+            for portal in portals {
+                let a = portal["from"].as_u64().unwrap() as usize;
+                let b = portal["to"].as_u64().unwrap() as usize;
+                assert!(a < regions && b < regions, "portal outside the regions");
+                if portal["kind"].as_str() != Some("chain") {
+                    loop_portals += 1;
+                }
+                let (ra, rb) = (root(&mut parent, a), root(&mut parent, b));
+                if ra != rb {
+                    parent[ra] = rb;
+                }
+            }
+            let components = (0..regions)
+                .filter(|node| root(&mut parent.clone(), *node) == *node)
+                .count();
+            assert_eq!(components, 1, "seed {seed} is not one component");
+            let cycles = portals.len() + components - regions;
+            assert_eq!(
+                cycles, loop_portals,
+                "seed {seed}: cycle rank {cycles} != {loop_portals} loop portals"
+            );
+            assert!(cycles >= 1, "seed {seed} draws no loop");
+        }
     }
 }

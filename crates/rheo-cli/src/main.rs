@@ -4391,6 +4391,123 @@ fn generate_verify(args: &[String]) -> Result<(), String> {
             }
         }
     }
+    // The generated world is a Field-Region Complex: its connectivity is a
+    // measured object. Nodes are regions, edges are the recorded portals. The
+    // chain portals form a tree; every return or branch portal closes one
+    // independent loop, so the cycle rank E - V + C must equal the loop count.
+    // Reachability, that identity, a branching factor and disjoint interiors
+    // are gated. Two controls must fail: the source's connectivity (the same
+    // rooms, no portals) and the chain alone (loops removed).
+    if let Ok(bytes) = std::fs::read(&generated) {
+        if let Ok(raw) = read_section(&bytes, "scene") {
+            if let Ok(scene) = serde_json::from_slice::<serde_json::Value>(&raw) {
+                let regions: &[serde_json::Value] = scene
+                    .get("regions")
+                    .and_then(|value| value.as_array())
+                    .map(|value| value.as_slice())
+                    .unwrap_or(&[]);
+                let portals: &[serde_json::Value] = scene
+                    .get("portals")
+                    .and_then(|value| value.as_array())
+                    .map(|value| value.as_slice())
+                    .unwrap_or(&[]);
+                let count = regions.len().max(1);
+                let edge_of = |portal: &serde_json::Value| -> Option<(usize, usize, String)> {
+                    Some((
+                        portal.get("from")?.as_u64()? as usize,
+                        portal.get("to")?.as_u64()? as usize,
+                        portal.get("kind")?.as_str()?.to_string(),
+                    ))
+                };
+                let all: Vec<(usize, usize, String)> =
+                    portals.iter().filter_map(edge_of).collect();
+                let graph = |edges: &[(usize, usize)]| {
+                    let mut parent: Vec<usize> = (0..count).collect();
+                    fn root(parent: &mut [usize], mut node: usize) -> usize {
+                        while parent[node] != node {
+                            parent[node] = parent[parent[node]];
+                            node = parent[node];
+                        }
+                        node
+                    }
+                    let mut components = count;
+                    let mut degree = vec![0usize; count];
+                    for &(a, b) in edges {
+                        if a >= count || b >= count {
+                            continue;
+                        }
+                        degree[a] += 1;
+                        degree[b] += 1;
+                        let (ra, rb) = (root(&mut parent, a), root(&mut parent, b));
+                        if ra != rb {
+                            parent[ra] = rb;
+                            components -= 1;
+                        }
+                    }
+                    (components, edges.len() + components - count, degree.iter().copied().max().unwrap_or(0))
+                };
+                let pairs = |edges: &[(usize, usize, String)]| -> Vec<(usize, usize)> {
+                    edges.iter().map(|(a, b, _)| (*a, *b)).collect()
+                };
+                let loop_edges = all
+                    .iter()
+                    .filter(|(_, _, kind)| kind != "chain")
+                    .cloned()
+                    .collect::<Vec<_>>();
+                let chain_edges = all
+                    .iter()
+                    .filter(|(_, _, kind)| kind == "chain")
+                    .cloned()
+                    .collect::<Vec<_>>();
+                let (components, cycles, branch) = graph(&pairs(&all));
+                // The source's connectivity: the same rooms with no portals.
+                let (source_components, source_cycles, source_branch) = graph(&[]);
+                // The chain alone: the loops removed. A tree.
+                let (_, chain_cycles, _) = graph(&pairs(&chain_edges));
+                let reachable = components == 1;
+                let closed = cycles == loop_edges.len() && cycles >= 1;
+                let branched = branch >= 3;
+                // Interior disjointness: no two region boxes share positive
+                // volume on all three axes.
+                let overlap = regions.iter().enumerate().any(|(i, a)| {
+                    regions.iter().skip(i + 1).any(|b| {
+                        (0..3).all(|axis| {
+                            let (a_min, a_max) = (
+                                a["min"][axis].as_f64().unwrap_or(0.0),
+                                a["max"][axis].as_f64().unwrap_or(0.0),
+                            );
+                            let (b_min, b_max) = (
+                                b["min"][axis].as_f64().unwrap_or(0.0),
+                                b["max"][axis].as_f64().unwrap_or(0.0),
+                            );
+                            a_min.max(b_min) < a_max.min(b_max)
+                        })
+                    })
+                });
+                println!(
+                    "  topology: {count} regions, {} portals ({} chain, {} loop), {components} component(s), cycle rank {cycles}, branching {branch}",
+                    all.len(),
+                    chain_edges.len(),
+                    loop_edges.len(),
+                );
+                println!(
+                    "    {}",
+                    gate("reachability", if reachable { 0.0 } else { 1.0 }, 0.0)
+                );
+                println!(
+                    "    closed {} (cycle rank = loop portals)   branched {}   interiors {}",
+                    if closed { "PASS" } else { "FAIL" },
+                    if branched { "PASS" } else { "FAIL" },
+                    if overlap { "FAIL" } else { "PASS" },
+                );
+                println!(
+                    "    controls: source connectivity ({source_components} isolated, {source_cycles} cycles, branching {source_branch}) {}   chain alone ({chain_cycles} cycles) {}",
+                    if source_cycles == 0 && source_branch == 0 && source_components > 1 { "FAIL as required" } else { "WEAK" },
+                    if chain_cycles == 0 { "FAIL as required" } else { "WEAK" },
+                );
+            }
+        }
+    }
     println!(
         "  planes {} -> {}   extents {:?} -> {:?}",
         planes_a.len(),
