@@ -1001,3 +1001,12 @@ after the interaction. That is movement, an object and a state change in one cli
 `out/545_wolf3d_guard_humanoid.png` is the body at the pose the cue measured.
 
 Suites: 83 play, 301 field, 194 render tests pass.
+
+**VLM, verbatim, on a three-panel sheet** (`out/545` then the loop at frame 12 and 36):
+
+> Panel 1: **A humanoid enemy stands in the room.**
+> Panel 2: **Yes, a white object lies on the floor.**
+> Panel 3: **No, the object is gone.**
+
+That is the claim of this section checked by an instrument that was not told the answer:
+a humanoid, an object, and its removal, in one clip.
