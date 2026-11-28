@@ -2328,7 +2328,15 @@ generator as a **probabilistic inverse projection**:
   texture continuation rather than a smooth solve. It adds detail without the
   low-frequency banding that made the Laplace fill exceed the contrast limit;
   five seeds read coherence 0.584-0.635 against 0.564 and distance 0.211-0.296,
-  every statistic within 0.12.
+  every statistic within 0.12. A colour-extended surfel dump and a fill from the
+  nearest surfel's colour were also built: the fused surfel radiance is
+  *smoother* than the sharp texture copy, so it raised coherence (0.607-0.674)
+  and the distance (0.233-0.334) and was rejected. The fill must keep the
+  observed high frequency, and a fused surfel colour does not.
+  The level itself is an accepted, measured trade-off: the fused surface wins
+  MAE (19.10 against 19.22) and SSIM (0.411 against 0.382); the three-view warp
+  wins edge IoU (0.275 against 0.206) and MS-SSIM (0.455 against 0.445). No
+  display enhancement closes that gap without losing the other face.
   The bot-traversal gate flood-fills free space on the observer's own eye
   plane, built from the scene's panels; a cell is a square, so a wall thinner
   than the grid step still blocks. Every region is reachable and every portal
