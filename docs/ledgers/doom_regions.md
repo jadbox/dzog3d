@@ -231,3 +231,37 @@ texture (edge continuity 0.924) and the generated room is smooth. The atlas is t
 thing meant to supply that structure, and on this capture it can only supply HUD
 pixels. That closes the loop: the material path is correct in mechanism and blocked
 by the missing mask, not by the generator.
+
+## The mask cannot be recovered from any Doom source on disk (measured)
+
+The last hope was a rotation-dominant capture, where a pose-warped residual should
+separate the screen-locked strip. There *is* one on disk:
+
+| evidence | cams | rotation / frame (median) | translation / frame (median) |
+| --- | --- | --- | --- |
+| `doom_norm_evidence` | 43 | **4.30 deg** | **0.00** |
+| `doom_evidence` | 18 | 7.68 deg | 1.37 |
+| `doom2_evidence` | 7 | 11.17 deg | 0.13 |
+| `doom48` | 48 | 0.02 deg | 0.00 |
+| `doom_rooms2` | 4 | 0.77 deg | 0.32 |
+
+`doom_norm` is rotation-dominant by a factor of 275,000 to one. Its frames live in
+`doom_full` (854x480, intrinsics-matched). The pose-warped residual on its 21 fit
+views:
+
+```
+world (top 78 %)  21.6
+bottom band       22.3      <- the strip is NOT more static
+residual > 25: 27.3 % of the frame, 24 % of the mass in the bottom band
+```
+
+So the strip fails the residual test even under rotation-dominant motion. The
+reason is visible in the numbers: the residual is dominated by *photometric*
+differences between decoded frames, and Doom's HUD is **animated** (the face,
+the counters, the viewmodel's idle cycle), so it is not screen-stable in the way
+Q1's held weapon was. The Q1 overlay works because its weapon is static geometry;
+Doom's status bar is not.
+
+**Conclusion:** no Doom source on disk can yield the screen-locked mask. Either a
+capture with a *non-animated* HUD/viewmodel is needed, or an authored exclusion
+band. That is a decision only the operator can take.
