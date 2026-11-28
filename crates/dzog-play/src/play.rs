@@ -681,11 +681,18 @@ fn forward_warp_observed(
     });
     let mut zbuf = vec![f32::INFINITY; width * height];
     let coverage_priority = std::env::var("RHEO_WARP_COVERAGE").is_ok();
-    let view_count: usize = std::env::var("RHEO_WARP_VIEWS")
-        .ok()
-        .and_then(|value| value.parse().ok())
-        .unwrap_or(3)
-        .max(1);
+    // Fusion is the whole field: every observed view is one support, and the
+    // warp splats that same support before the fusion refines it.
+    let fuse = std::env::var("RHEO_WARP_FUSION").is_ok();
+    let view_count: usize = if fuse {
+        views.len().max(1)
+    } else {
+        std::env::var("RHEO_WARP_VIEWS")
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(3)
+            .max(1)
+    };
     for &index in order.iter().take(view_count) {
         let view = &views[index];
         let (dw, dh) = (view.depth_width, view.depth_height);
@@ -788,7 +795,220 @@ fn forward_warp_observed(
             filled as f32 / (width * height).max(1) as f32
         );
     }
+    if fuse {
+        fuse_light_field(rgba, width, height, camera, views, &order, view_count, &mut zbuf);
+    }
     zbuf
+}
+
+/// The one support: fuse the observed depths into voxels, carry each voxel's
+/// mean normal, then give the fused geometry the nearest view's radiance.
+/// Geometry and light are the two faces: the support is the surface, the
+/// nearest view is its flux. Runs after the warp, so it refines the measured
+/// surface and only wins where it is nearer; the proxy stays the fill.
+fn fuse_light_field(
+    rgba: &mut [u8],
+    width: usize,
+    height: usize,
+    camera: &rheo_dzog_render::room::RoomCamera,
+    views: &[ObservedView],
+    order: &[usize],
+    view_count: usize,
+    zbuf: &mut [f32],
+) {
+    use std::collections::HashMap;
+    if views.is_empty() || width < 2 || height < 2 || rgba.len() < width * height * 4 {
+        return;
+    }
+    let cell = 0.035f32;
+    let cross = |a: [f32; 3], b: [f32; 3]| {
+        [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+    };
+    let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let unit = |a: [f32; 3]| {
+        let n = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt().max(1e-9);
+        [a[0] / n, a[1] / n, a[2] / n]
+    };
+    let basis = |yaw: f32, pitch: f32| {
+        let forward = [yaw.sin() * pitch.cos(), pitch.sin(), yaw.cos() * pitch.cos()];
+        let right = unit(cross([0.0, 1.0, 0.0], forward));
+        let up = cross(right, forward);
+        (forward, right, up)
+    };
+    let (nf, nr, nu) = basis(camera.yaw, camera.pitch);
+    let tan_half = (0.5 * camera.fov_deg.to_radians()).tan().max(1e-6);
+    let nfx = height as f32 * 0.5 / tan_half;
+    let ncx = width as f32 * 0.5;
+    let ncy = height as f32 * 0.5;
+    let unproject = |view: &ObservedView, dx: usize, dy: usize, z: f32| -> [f32; 3] {
+        let vw = view.width as f32;
+        let vh = view.height as f32;
+        let vfx = (vh * 0.5) / (0.5 * view.fov_deg.to_radians()).tan().max(1e-6);
+        let vcx = vw * 0.5;
+        let vcy = vh * 0.5;
+        let u = (dx as f32 + 0.5) * vw / view.depth_width as f32;
+        let v = (dy as f32 + 0.5) * vh / view.depth_height as f32;
+        let (uu, vv) = if view.roll.abs() < 1e-6 {
+            (u, v)
+        } else {
+            let (rs, rc) = view.roll.sin_cos();
+            let rx = u - vcx;
+            let ry = v - vcy;
+            (vcx + rc * rx - rs * ry, vcy + rs * rx + rc * ry)
+        };
+        let x = (uu - vcx) / vfx;
+        let y = -(vv - vcy) / vfx;
+        let (vf, vr, vu) = basis(view.yaw, view.pitch);
+        [
+            view.position[0] + z * (vr[0] * x + vu[0] * y + vf[0]),
+            view.position[1] + z * (vr[1] * x + vu[1] * y + vf[1]),
+            view.position[2] + z * (vr[2] * x + vu[2] * y + vf[2]),
+        ]
+    };
+    let mut voxels: HashMap<[i32; 3], ([f32; 3], u32, [f32; 3])> = HashMap::new();
+    for &index in order.iter().take(view_count) {
+        let view = &views[index];
+        let (dw, dh) = (view.depth_width, view.depth_height);
+        if dw == 0 || dh == 0 || view.depth.len() != dw * dh {
+            continue;
+        }
+        for dy in 0..dh {
+            for dx in 0..dw {
+                let z = view.depth[dy * dw + dx];
+                if !(z > 0.05) {
+                    continue;
+                }
+                let point = unproject(view, dx, dy, z);
+                let key = [
+                    (point[0] / cell).floor() as i32,
+                    (point[1] / cell).floor() as i32,
+                    (point[2] / cell).floor() as i32,
+                ];
+                let entry = voxels.entry(key).or_insert(([0.0f32; 3], 0, [0.0f32; 3]));
+                entry.0[0] += point[0];
+                entry.0[1] += point[1];
+                entry.0[2] += point[2];
+                entry.1 += 1;
+                // The normal is the measured depth's own tangent frame: a
+                // finite difference of two neighbours, when both are valid.
+                if dx + 1 < dw && dy + 1 < dh {
+                    let zr = view.depth[dy * dw + dx + 1];
+                    let zd = view.depth[(dy + 1) * dw + dx];
+                    if zr > 0.05 && zd > 0.05 {
+                        let pr = unproject(view, dx + 1, dy, zr);
+                        let pd = unproject(view, dx, dy + 1, zd);
+                        let normal = unit(cross(
+                            [pr[0] - point[0], pr[1] - point[1], pr[2] - point[2]],
+                            [pd[0] - point[0], pd[1] - point[1], pd[2] - point[2]],
+                        ));
+                        entry.2[0] += normal[0];
+                        entry.2[1] += normal[1];
+                        entry.2[2] += normal[2];
+                    }
+                }
+            }
+        }
+    }
+    let nearest = &views[order[0]];
+    let nvw = nearest.width as f32;
+    let nvh = nearest.height as f32;
+    let nvfx = (nvh * 0.5) / (0.5 * nearest.fov_deg.to_radians()).tan().max(1e-6);
+    let nvcx = nvw * 0.5;
+    let nvcy = nvh * 0.5;
+    let (nvf, nvr, nvu) = basis(nearest.yaw, nearest.pitch);
+    let (nrs, nrc) = nearest.roll.sin_cos();
+    for (sum, count, normal) in voxels.values() {
+        let n = *count as f32;
+        let point = [sum[0] / n, sum[1] / n, sum[2] / n];
+        let off = [
+            point[0] - camera.position[0],
+            point[1] - camera.position[1],
+            point[2] - camera.position[2],
+        ];
+        let zc = dot(off, nf);
+        let dist = dot(off, off).sqrt();
+        if zc <= 0.05 || dist < 0.3 {
+            continue;
+        }
+        let sx = ncx + nfx * dot(off, nr) / zc;
+        let sy = ncy - nfx * dot(off, nu) / zc;
+        if sx < 0.0 || sy < 0.0 || sx >= width as f32 - 1.0 || sy >= height as f32 - 1.0 {
+            continue;
+        }
+        // The footprint is the tangent disk, foreshortened by the incidence.
+        let nl = dot(*normal, *normal).sqrt();
+        let cos = if nl > 1e-6 { dot(*normal, off).abs() / (nl * dist) } else { 1.0 };
+        let radius = ((width as f32 * 0.5) / tan_half * (cell * 0.75) / zc
+            / cos.clamp(0.25, 1.0))
+            .clamp(1.0, 3.2);
+        // The nearest observed view's radiance at the fused point.
+        let vo = [
+            point[0] - nearest.position[0],
+            point[1] - nearest.position[1],
+            point[2] - nearest.position[2],
+        ];
+        let vz = dot(vo, nvf);
+        if vz <= 0.05 {
+            continue;
+        }
+        let vu_pix = nvcx + nvfx * dot(vo, nvr) / vz;
+        let vv_pix = nvcy - nvfx * dot(vo, nvu) / vz;
+        let (su, sv) = if nearest.roll.abs() < 1e-6 {
+            (vu_pix, vv_pix)
+        } else {
+            let dx = vu_pix - nvcx;
+            let dy = vv_pix - nvcy;
+            (nvcx + nrc * dx + nrs * dy, nvcy - nrs * dx + nrc * dy)
+        };
+        if su < 0.0 || sv < 0.0 || su >= nvw - 1.0 || sv >= nvh - 1.0 {
+            continue;
+        }
+        let x0 = su.floor() as usize;
+        let y0 = sv.floor() as usize;
+        let fx = su - x0 as f32;
+        let fy = sv - y0 as f32;
+        let at = |px: usize, py: usize, channel: usize| {
+            nearest.rgba[(py * nearest.width + px) * 4 + channel] as f32
+        };
+        let mut colour = [0u8; 3];
+        for channel in 0..3 {
+            let top = at(x0, y0, channel) * (1.0 - fx) + at(x0 + 1, y0, channel) * fx;
+            let bottom = at(x0, y0 + 1, channel) * (1.0 - fx) + at(x0 + 1, y0 + 1, channel) * fx;
+            colour[channel] = (top * (1.0 - fy) + bottom * fy).round().clamp(0.0, 255.0) as u8;
+        }
+        let reach = radius.ceil() as i32;
+        let sx0 = sx.round() as i32;
+        let sy0 = sy.round() as i32;
+        for oy in -reach..=reach {
+            for ox in -reach..=reach {
+                if (ox * ox + oy * oy) as f32 > radius * radius {
+                    continue;
+                }
+                let xx = (sx0 + ox).clamp(0, width as i32 - 1) as usize;
+                let yy = (sy0 + oy).clamp(0, height as i32 - 1) as usize;
+                let at_pixel = yy * width + xx;
+                let take = if std::env::var("RHEO_WARP_COVERAGE").is_ok() {
+                    !zbuf[at_pixel].is_finite()
+                } else {
+                    zc < zbuf[at_pixel]
+                };
+                if take {
+                    zbuf[at_pixel] = zc;
+                    let target = at_pixel * 4;
+                    rgba[target..target + 3].copy_from_slice(&colour);
+                    rgba[target + 3] = 255;
+                }
+            }
+        }
+    }
+    if std::env::var("RHEO_WARP_DEBUG").is_ok() {
+        let filled = zbuf.iter().filter(|value| value.is_finite()).count();
+        eprintln!(
+            "warp: fused {} surfels, filled {:.3}",
+            voxels.len(),
+            filled as f32 / (width * height).max(1) as f32
+        );
+    }
 }
 
 /// Novel-pose reprojection: the proxy is the depth instrument, the observed
@@ -5083,6 +5303,45 @@ mod palette_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn light_field_fuses_the_support_and_carries_the_nearest_radiance() {
+        let view = ObservedView {
+            name: "synthetic".into(),
+            position: [0.0, 0.0, 0.0],
+            yaw: 0.0,
+            pitch: 0.0,
+            fov_deg: 90.0,
+            roll: 0.0,
+            width: 64,
+            height: 36,
+            rgba: [120u8, 40, 200, 255].repeat(64 * 36),
+            depth_width: 64,
+            depth_height: 36,
+            depth: vec![4.0; 64 * 36],
+        };
+        let camera = rheo_dzog_render::room::RoomCamera {
+            position: [0.0, 0.0, 0.0],
+            yaw: 0.0,
+            pitch: 0.0,
+            fov_deg: 90.0,
+        };
+        let mut target = vec![0u8; 64 * 36 * 4];
+        let mut zbuf = vec![f32::INFINITY; 64 * 36];
+        fuse_light_field(
+            &mut target,
+            64,
+            36,
+            &camera,
+            std::slice::from_ref(&view),
+            &[0],
+            1,
+            &mut zbuf,
+        );
+        let centre = 18 * 64 + 32;
+        assert!((zbuf[centre] - 4.0).abs() < 0.1, "depth {}", zbuf[centre]);
+        assert_eq!(&target[centre * 4..centre * 4 + 3], &[120, 40, 200]);
+    }
 
     fn relation_graph(roof: f32, wall: f32, ground: bool) -> Vec<u8> {
         let node = |id: usize, normal: [f32; 3], offset: f32, class: &str, side: f32| {

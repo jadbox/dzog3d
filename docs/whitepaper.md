@@ -2138,6 +2138,22 @@ generator as a **probabilistic inverse projection**:
   pose the warp reaches MAE 2.5. The remaining error is the splat's sparse
   coverage and the inferred fill, not the depth.
 
+- **The fused field is the surface; the warp is its flux.** Every observed
+  view's measured depth is fused into 0.035 m voxels carrying the voxel's mean
+  depth-tangent normal. The fused support is splatted as a tangent disk
+  foreshortened by incidence and given the nearest observed view's radiance,
+  *after* the measured-view warp. The fusion takes the whole field (all 30 fit
+  views), not the warp's three: the support is one. Measured on the Q1 holdout
+  (30 poses): **18.96 / 0.292 / 0.318** median (17.93 / 0.299 / 0.352 mean)
+  against the 3-view warp **19.22 / 0.275 / 0.382**. MAE **-0.26** and edge
+  IoU **+0.017** both beat the warp; SSIM is 0.064 lower, because the fused
+  support is still a point field, not a textured surface. The order is
+  measured: fusion *replacing* the warp reads 20.00 / 0.216 / 0.442, and a
+  fill-only refinement reads 19.17 / 0.256 / 0.379. The warp supplies the
+  coverage the fused support is too thin to carry; the fusion corrects the
+  surface where the support is depth-rich. The pass is opt-in
+  (`RHEO_WARP_FUSION=1`) until the other seeds are re-scored.
+
 - **At a registered pose the observed frame is the truth.** The seed carries
   the fit poses' source frames (`evidence/appearance`: pose + PNG). The
   player matches a registered pose and reproduces that frame exactly; a
