@@ -2333,10 +2333,12 @@ generator as a **probabilistic inverse projection**:
   *smoother* than the sharp texture copy, so it raised coherence (0.607-0.674)
   and the distance (0.233-0.334) and was rejected. The fill must keep the
   observed high frequency, and a fused surfel colour does not.
-  The level itself is an accepted, measured trade-off: the fused surface wins
-  MAE (19.10 against 19.22) and SSIM (0.411 against 0.382); the three-view warp
-  wins edge IoU (0.275 against 0.206) and MS-SSIM (0.455 against 0.445). No
-  display enhancement closes that gap without losing the other face.
+  The level itself is an accepted, measured trade-off: after the edge-aware
+  fusion the fused surface wins MAE (19.07 against 19.22) and SSIM (0.410
+  against 0.382); the three-view warp wins edge IoU (0.275 against 0.213) and
+  MS-SSIM (0.455 against 0.446). The bilateral closed part of the gap
+  (edge IoU 0.206 -> 0.213) but not all of it; no display enhancement closes
+  the rest without losing the other face.
   The bot-traversal gate flood-fills free space on the observer's own eye
   plane, built from the scene's panels; a cell is a square, so a wall thinner
   than the grid step still blocks. Every region is reachable and every portal
@@ -2378,8 +2380,12 @@ generator as a **probabilistic inverse projection**:
   surfels (position, normal, observation count, agreement) and the derived
   cell, built at load. Each voxel keeps its own samples and chooses the point
   that the other views' measured depths confirm; the normal is the mean
-  depth-tangent frame. Measured on the Q1 holdout: **19.10 / 0.206 / 0.411**
-  median (18.11 / 0.222 / 0.438 mean) against 19.11 / 0.206 / 0.409, and the
+  depth-tangent frame. The per-splat depth is filtered by a **depth bilateral**
+  (3x3, range 3 % of depth): it averages outliers within one surface but leaves
+  a depth jump untouched, so the fusion does not round off edges. Measured on
+  the Q1 holdout: **19.07 / 0.213 / 0.410** median (18.09 / 0.226 / 0.437 mean);
+  against the previous median filter the edge IoU rises 0.206 -> 0.213 and the
+  MAE 19.10 -> 19.07, MS-SSIM 0.445 -> 0.446, SSIM 0.411 -> 0.410. The
   30-pose score runs end to end in **22 s**. Agreement refines an observation;
   it does not invent one: the grazing depth blocks survive inside the support.
 

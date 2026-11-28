@@ -1267,31 +1267,38 @@ fn fuse_light_field(
             }
         }
     }
-    // The support is a surface, not a spray: a 3x3 median removes the
-    // per-splat depth outliers before the flux is sampled. Edges survive
-    // because the median keeps the local order.
+    // The support is a surface, not a spray. A depth bilateral filter removes
+    // the per-splat outliers *within* a surface while leaving a discontinuity
+    // (a depth jump) untouched, so the fusion does not round off edges.
     let mut smooth = fused_depth.clone();
     for yy in 0..height {
         for xx in 0..width {
-            let mut window = [0.0f32; 9];
-            let mut count = 0;
+            let centre = fused_depth[yy * width + xx];
+            if !centre.is_finite() {
+                continue;
+            }
+            let sigma_r = 0.03 * centre;
+            let inv_r = 1.0 / (2.0 * sigma_r * sigma_r).max(1e-9);
+            let mut sum = 0.0f32;
+            let mut weight_sum = 0.0f32;
             for oy in -1i32..=1 {
                 for ox in -1i32..=1 {
                     let sx = (xx as i32 + ox).clamp(0, width as i32 - 1) as usize;
                     let sy = (yy as i32 + oy).clamp(0, height as i32 - 1) as usize;
                     let value = fused_depth[sy * width + sx];
-                    if value.is_finite() {
-                        window[count] = value;
-                        count += 1;
+                    if !value.is_finite() {
+                        continue;
                     }
+                    let spatial = (-(ox * ox + oy * oy) as f32 * 0.5).exp();
+                    let range = (-(value - centre) * (value - centre) * inv_r).exp();
+                    let weight = spatial * range;
+                    sum += value * weight;
+                    weight_sum += weight;
                 }
             }
-            if count == 0 {
-                continue;
+            if weight_sum > 0.0 {
+                smooth[yy * width + xx] = sum / weight_sum;
             }
-            let slice = &mut window[..count];
-            slice.sort_by(f32::total_cmp);
-            smooth[yy * width + xx] = slice[count / 2];
         }
     }
     fused_depth = smooth;
