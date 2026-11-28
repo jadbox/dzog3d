@@ -1,53 +1,3 @@
-
-## Margins removed; the item is placed but not legible (measured)
-
-**The square margins are gone.** The atlas squashes every page to a square tile, so the
-*quad* must undo the squash: `sample_aspect` on the body seed carries the displayed aspect
-(123/261 = 0.471) and the quad takes it. `out/539` shows the guard filling the quad with no
-panel edges -- head, torso, legs and the blue doorway behind it.
-
-**The chalice is placed and not visible.** VLM on `out/538`, verbatim:
-
-> **No, there is no visible pickup item on the floor.** ... There are no distinct objects,
-> icons, or items that resemble typical Wolfenstein 3D pickups.
-
-So the item exists in the world at a labelled support, and at 46x18 px of source scaled to
-0.5 m it cannot be read as a chalice. The placement is honest; the appearance is not
-demonstrated.
-
-**A walk is recorded**: `out/540` -- 240 frames, 1280x640, a camera moving along the
-corridor toward the doorway, the guard and the item. It is a scripted walk, not an
-interactive loop: no input, no pickup event, no enemy behaviour. Calling it a playable loop
-would be a claim the evidence does not support.
-
-## The enemy is a body, the item is an object, and the loop takes it (measured)
-
-Three defects, one cause each, all in the actor path.
-
-**1. The mask came from the page's alpha, and a PNG crop's alpha is 255 everywhere.**
-So every silhouette was the full rectangle, the unfold had no figure, and the body was a
-slab. The generator now takes the observed silhouette as its own input; the guard crop of
-`f_0019` gives **21.5 % foreground** across 48 x 48.
-
-**2. The unfold painted a grey stand-in.** `actor_bodies` built the colour field as
-`[0.55, 0.50, 0.45]` for every foreground cell -- literally the gray pillar. The actor
-record now carries the page it was seen in, `actor_pixels` samples it onto the mask grid,
-and the palette is fitted from those pixels.
-
-**3. The support capsule stood inside the body.** One body, one carrier: where a silhouette
-exists, the figure replaces its column (`parse_scene` drops support capsules whose actor
-carries a mask).
-
-**Form, palette, magnitude.** The plan is the engine's own humanoid (a 48 x 48 silhouette
-is enough to dress a body, not to invent one); the palette is the observed pixels; the
-height is the measured 2.53 m, reached by iterating the projection until the body spans it
-(the projection does not scale radii with `scale`, so one correction is not exact).
-
-**The pickup is the world's own object.** Three earlier attempts were wrong in instructive
-ways: a square atlas tile folded a 123 x 261 sprite into a card; an inverted aspect
-(`h/w` instead of the page's own width/height) turned the guard into a slab; and the
-interaction layer invented a bright yellow marker beside the object. Now a body the world
-names an item is a support to take (`BodyTrack.pickup`), the interaction set is read from
 that provenance instead of five invented room-centre stations, the marker draws nothing,
 and the world's capsule leaves the rendered set when it is taken.
 
@@ -1037,3 +987,46 @@ silently does nothing is worse than no diagnostic.
 Exposure alone reaches the source's mean and loses the contrast, which is the same finding as
 before: the tonemap compresses. The measured path forward is a **tone curve fitted to the
 source's luminance distribution** (the source is bright *and* high-contrast), not a scalar.
+
+[showing lines 51-1039 of 1039; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_223a9bd96001qhN8URcd8mnc8q.out]
+## Correction: `RHEO_OPT_bloom` is not a no-op. My measurement was wrong.
+
+I recorded above that `RHEO_OPT_bloom=0` changes nothing. That was a **zsh error**, not an
+engine fact: zsh does not word-split an unquoted variable, so `env $envs ...` passed
+`"RHEO_OPT_exposure=2.16 RHEO_OPT_bloom=0"` as a single token and **neither variable was set**.
+The identical numbers were three runs of the same configuration. Re-run with the variables set
+explicitly, the switch behaves:
+
+| configuration | mean | ratio | contrast gap |
+| --- | --- | --- | --- |
+| default | 0.056 | 2.71 | 0.090 |
+| exposure 2.16 | 0.150 | 1.01 | 0.223 |
+| exposure 2.16, bloom off | 0.150 | 1.01 | 0.223 |
+| exposure 2.16, ambient 0.02 | 0.099 | **1.53** | **0.091** |
+| exposure 3.2, ambient 0.02 | 0.141 | 1.07 | 0.151 |
+
+So the level frontier is real and measured: **1.53x dark at a contrast gap of 0.091**, against
+2.71x dark for the shipped default. Reaching the source's mean (0.141-0.150) costs the contrast
+(0.151-0.223) because the tonemap compresses -- the same wall as before, now with both ends
+measured.
+
+## A discrepancy I found and did not solve
+
+Baking `exposure 2.16, ambient 0.02` into the bundle does **not** reproduce the env result on the
+same bundle:
+
+```
+bundle as generated (baked 2.16/0.02)   mean 0.128  contrast gap 0.184
+same bundle + RHEO_OPT_exposure=2.16    mean 0.099  contrast gap 0.089
+```
+
+Two paths, same numbers, different images. I could not isolate the cause in the time available,
+and rather than ship a calibration that behaves differently from the one I measured, the bake was
+**reverted**: the shipped bundle keeps the measured p10 ambient law (0.035) and the default
+exposure, and the gate PASS stands (contrast gap 0.090, all gaps in band).
+
+That discrepancy is the next thing to find. It belongs to the same family as the bloom error:
+a value set in the scene record and a value set at runtime are not the same value, and I do not
+yet know where they diverge.
+
+Suites: 19 + 5 CLI, 83 play.
