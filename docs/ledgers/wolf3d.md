@@ -1,33 +1,3 @@
-
-**C. Builds must be cheap.** This turn's fix is exactly that: the deferred-secondary pipeline
-compiles in 167 ms instead of hanging, `demo3d --fixture` completes in 15.6 s instead of never,
-and a shader edit now costs ~0.9 s to render. Cold compile is no longer a tax on iteration.
-
-[showing lines 67-1056 of 1056; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_223903db1001wY4iFaue8QRiaR.out]
-## The item is a billboard now -- and the footage cannot identify it (measured)
-
-The item was never a colour problem, it was the primitive: a support capsule has no form to
-read. The engine already has the right one -- `style.billboards` with `BILLBOARD_SHADER`, a
-camera-facing quad carrying an observed crop. Three pieces were missing and are now in:
-
-1. **The style record had no home.** `load_style` read only a `style` section, and the
-   generator wrote none. It now falls back to `scene.style`, so a generated bundle carries its
-   style beside the level it dresses.
-2. **The generator never emitted a sprite.** A body the world names an item, carrying a page,
-   is now emitted as a billboard and **not** as a capsule -- one body, one carrier, the same law
-   that took the support column out of the guard.
-3. **The sprite had no size law.** It took the body's height (0.5 m), which stretched a 48 x 22
-   crop into a 1.09 m smear. A sprite's size is the angle it subtended in the frame that saw it,
-   at its distance: `height_px / 450 * 2 tan(51.1/2) * distance`. For this clip:
-
-```
-sprite 0.326 x 0.150 m, px 48x22
-```
-
-Measured on the bundle: 1 capsule (the guard), 1 billboard (the item).
-
-**Then it disappears.** At its true size the sprite is ~28 x 13 px at 1.35 m, and its own
-colour is `[0.171, 0.336, 0.360]` -- the floor's colour is `[0.17, 0.24, 0.30]`. A teal sprite
 on a teal floor at 28 px is not an object, it is a smudge.
 
 **The pixel-only test, which is the honest one:** the 48 x 22 crop the engine now draws,
@@ -1061,5 +1031,34 @@ cannot divide out the light already baked into it.
 
 So the page lever is closed until the radiance/reflectance split is handled -- and that is a
 material law, not a scale.
+
+Suites: 83 play, 19 + 5 CLI.
+
+[showing lines 31-1065 of 1065; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_223ee06fe001fxvFMQhl9RSsMi.out]
+## Level polish: the aperture now opens into the level (verified)
+
+The door had been cut into the room's *boundary*, so opening it revealed nothing. Two changes,
+both measured on a still aimed at the aperture from 4.2 m:
+
+1. **An aperture belongs in an interior wall.** The selection now rejects any panel within 0.5 m
+   of the generated room's own bounds -- and reads those bounds from the *generated* room, not
+   the seed's box, which is a different box and was why the first attempt still chose the
+   boundary.
+2. **A leaf is a slab, not a row of capsules.** Nine capsules merge into a rounded lozenge that
+   reads as a red pill; the leaf is now a panel the frame loop places in the aperture, lifting
+   clear when the door is opened.
+
+```
+aperture: 1.2 m cut into a 5.2 m interior wall at [9.37, 0.0, 0.0]
+```
+
+`out/583_wolf3d_doorway.png` is that aperture from 4.2 m: a 1.2 m opening in the brick wall with
+a **corridor and a second brick wall beyond it**. The level now has two spaces joined by a
+doorway, which is what a Wolfenstein level is made of, and it is the first geometry in this work
+that is a *passage* rather than a decorated box.
+
+**Not yet right:** the leaf's colour is the style default (dark red), and at 13 m in the lamp
+light it does not read as a door. That is the next polish -- and it is a colour with no
+observation behind it, so it will be labelled an inference either way.
 
 Suites: 83 play, 19 + 5 CLI.

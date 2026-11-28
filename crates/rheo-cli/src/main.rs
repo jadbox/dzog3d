@@ -6210,6 +6210,15 @@ fn generate_field(args: &[String]) -> Result<(), String> {
     // two, so the opening is a real boundary the field can pass through. The door
     // leaf is a relation on that boundary, and the session opens it.
     if std::env::var("RHEO_NO_DOOR").is_err() {
+        // The generated room's own bounds, read before the panels are borrowed: the
+        // seed's box is a different box, and a wall is "interior" only in the room
+        // that will be drawn.
+        let room_min = [0, 1, 2].map(|axis| {
+            generated["room"]["min"][axis].as_f64().unwrap_or(0.0) as f32
+        });
+        let room_max = [0, 1, 2].map(|axis| {
+            generated["room"]["max"][axis].as_f64().unwrap_or(0.0) as f32
+        });
         if let Some(panels) = generated.get_mut("panels").and_then(|p| p.as_array_mut()) {
             // A doorway belongs in the room the observer is in: among the walls wide
             // enough to cut, take the nearest one.
@@ -6230,6 +6239,14 @@ fn generate_field(args: &[String]) -> Result<(), String> {
                 }
                 let long = if thin == 0 { size[2] } else { size[0] };
                 if long < 3.0 {
+                    continue;
+                }
+                // An aperture in the room's own boundary opens onto nothing. A door
+                // belongs in an interior wall, so what is behind it is still world.
+                let plane = 0.5
+                    * (panel["min"][thin].as_f64().unwrap_or(0.0)
+                        + panel["max"][thin].as_f64().unwrap_or(0.0)) as f32;
+                if (plane - room_min[thin]).abs() < 0.5 || (plane - room_max[thin]).abs() < 0.5 {
                     continue;
                 }
                 let centre = [0, 1, 2].map(|axis| {

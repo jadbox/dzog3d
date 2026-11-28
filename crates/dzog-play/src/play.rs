@@ -292,7 +292,7 @@ pub struct PlayOverlay {
 /// The world's door relations: an aperture, and the leaf that closes it. The
 /// generator cuts the opening in a wall and names its support; the session is what
 /// opens it.
-pub fn load_doors(path: &Path) -> Vec<([f32; 3], f32)> {
+pub fn load_doors(path: &Path) -> Vec<([f32; 3], f32, u32)> {
     let Ok(bytes) = std::fs::read(path) else {
         return Vec::new();
     };
@@ -315,7 +315,8 @@ pub fn load_doors(path: &Path) -> Vec<([f32; 3], f32)> {
                     }
                     let position = [0, 1, 2].map(|axis| at[axis].as_f64().unwrap_or(0.0) as f32);
                     let span = door.get("span")?.as_f64()? as f32;
-                    Some((position, span))
+                    let axis = door.get("axis").and_then(|v| v.as_u64()).unwrap_or(2) as u32;
+                    Some((position, span, axis))
                 })
                 .collect()
         })
@@ -3840,7 +3841,9 @@ impl Interactable {
         // A pickup is not a second object beside the world's own: the world placed
         // it, and taking it removes that capsule. A door and a switch are state
         // the world does not carry on its own, so they are projected here.
-        if self.action == ActionKind::Pickup {
+        if matches!(self.action, ActionKind::Pickup | ActionKind::Door) {
+            // A pickup is the world's own object; a door is a leaf the frame loop
+            // places as a slab in its aperture. Neither is a row of capsules.
             return Vec::new();
         }
         if self.action != ActionKind::Door {
@@ -5336,7 +5339,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
     // A door is a relation on an aperture the world cut, not a prop: the session
     // finds it by its support and opens the leaf the aperture carries.
     if let Some(set) = interactables.as_mut() {
-        for (position, span) in load_doors(&options.bundle) {
+        for (position, span, _axis) in load_doors(&options.bundle) {
             set.push(Interactable {
                 position,
                 radius: 1.8,
@@ -5434,10 +5437,43 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
     let mut previous_enemy_health = i32::MAX;
     // The taken supports, so a sprite can leave with the thing it depicts.
     let mut taken_supports: Vec<[f32; 3]> = Vec::new();
+    // The world's door leaves, read once: a leaf is a slab in an aperture.
+    let door_leaves = load_doors(&options.bundle);
     let mut roll = 0.0f32;
     for frame in 0..total_frames {
         let frame_start = std::time::Instant::now();
         let mut scene = authored.clone();
+        // A leaf fills its aperture and lifts clear when opened. It is a slab of
+        // the world -- a panel -- not a row of capsules, which reads as a pill.
+        for (position, span, axis) in &door_leaves {
+            let open = interactables.as_ref().is_some_and(|set| {
+                set.iter().any(|object| {
+                    object.action == ActionKind::Door
+                        && object.state % 2 == 1
+                        && (object.position[0] - position[0]).abs() < 0.01
+                        && (object.position[2] - position[2]).abs() < 0.01
+                })
+            });
+            let lift = if open { 2.6 } else { 0.0 };
+            let thin = *axis as usize;
+            let across = if thin == 0 { 2 } else { 0 };
+            let mut min = [0.0f32; 3];
+            let mut max = [0.0f32; 3];
+            min[1] = position[1] + lift;
+            max[1] = position[1] + lift + 2.2;
+            min[thin] = position[thin] - 0.04;
+            max[thin] = position[thin] + 0.04;
+            min[across] = position[across] - 0.5 * span;
+            max[across] = position[across] + 0.5 * span;
+            scene.panels.push(rheo_dzog_render::room::Panel::new(
+                min,
+                max,
+                rheo_dzog_render::room::PanelKind::Plain,
+                style.door,
+                [style.door[0] * 0.7, style.door[1] * 0.7, style.door[2] * 0.7],
+                0.0,
+            ));
+        }
         let mut learned_actor = None;
         if let Some((_, episode)) = learned.as_ref() {
             let lf = &episode.frames[frame as usize];
