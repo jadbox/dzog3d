@@ -6125,10 +6125,34 @@ fn generate_field(args: &[String]) -> Result<(), String> {
                     panel["form"] = serde_json::json!(3);
                     panel["form_scale"] = serde_json::json!(cycles);
                     panel["form_depth"] = serde_json::json!(0.5);
+                    // A brick wall is laid in courses: the form is directional,
+                    // and that directionality is what the joint strength reads.
+                    panel["form_anisotropy"] = serde_json::json!(1.0);
                 }
             }
         }
     }
+    // A joint is a recess: it reads darker than the brick it lays. The form is a
+    // brick and the material's accent is its mortar, so a wall with no accent has
+    // no courses whatever its pitch -- the contrast a wall needs lives here.
+    if let Some(panels) = generated.get_mut("panels").and_then(|p| p.as_array_mut()) {
+        for panel in panels.iter_mut() {
+            if panel["form"].as_u64() != Some(3) || panel["accent"].is_array() {
+                continue;
+            }
+            let albedo = [
+                panel["albedo"][0].as_f64().unwrap_or(0.5) as f32,
+                panel["albedo"][1].as_f64().unwrap_or(0.5) as f32,
+                panel["albedo"][2].as_f64().unwrap_or(0.5) as f32,
+            ];
+            panel["accent"] = serde_json::json!([
+                albedo[0] * 0.55,
+                albedo[1] * 0.55,
+                albedo[2] * 0.55
+            ]);
+        }
+    }
+
     let scene_bytes = serde_json::to_vec(&generated).map_err(|error| error.to_string())?;
     let mut payloads: Vec<Vec<u8>> = Vec::with_capacity(names.len());
     for (name, _) in &names {

@@ -2490,6 +2490,12 @@ fn panel_from_json(panel: &PanelJson, pages: &[PageJson]) -> Panel {
         scale: panel.form_scale,
         anisotropy: panel.form_anisotropy,
     };
+    // A brick *form* is the brick *pattern*: the courses are one law, reached by
+    // one entry. The form record then only carries its pitch, depth and
+    // directionality, and the shader keeps a single call site for it.
+    if panel.form == rheo_dzog_render::material::MaterialForm::BRICK {
+        authored.material.pattern = rheo_dzog_render::material::MaterialForm::BRICK;
+    }
     authored.material.metallic = panel.metallic;
     authored.material.evidence = f32::from(panel.style_provenance.as_deref() == Some("observed"));
     // A page is looked up by name when the reference is a string, or read inline

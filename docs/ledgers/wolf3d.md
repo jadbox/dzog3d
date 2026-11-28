@@ -1,61 +1,3 @@
-`347x77 at [0.31,0.83,0.67,1.00]`, and QwenVL on the composited crop says:
-
-> - The player's held weapon is not visible.
-> - The lower center shows HUD elements and a wall/floor texture.
-
-The composite works -- 3,703 pixels change, MAE against the source frame 54.5 -> 52.5 --
-but what it composites is the HUD. The extractor selects the largest stable
-bottom-anchored component, and in Wolf3D that is the status bar, which sits below the
-pistol. The pistol is missed by one region rule: bound the search above the status
-bar (whose height is measurable -- the full-width, static bottom strip).
-
-Neither result is a surprise in hindsight, and both close a path: more views will not
-raise coverage, and the overlay needs the band above the HUD to find the weapon.
-
-## The placed body now carries an observed colour
-
-`--bodies` gained a `color` field, and the guard's colour was measured from its own
-pixels rather than authored: the grounded region `[432,216,480,252]` with the teal door
-background rejected (border median, furthest 30 % kept):
-
-```
-guard mean colour, all pixels     [0.065, 0.400, 0.454]   (the door)
-guard mean colour, body pixels    [0.153, 0.336, 0.379]   519 px
-```
-
-Placed with `provenance: "inference: doorway-distance, observed-colour"`, the body is a
-blue figure in the room instead of a grey pillar -- 5,069 pixels change against the grey
-build (`out/525` versus `out/524`). It is still a capsule: the appearance is a colour,
-not a silhouette, and the guard's 26x24 px crop cannot dress a body.
-
-## The status-bar bound: four detectors, four failures (measured)
-
-Bounding the overlay above the HUD was tried four ways on this capture:
-
-| rule | result |
-| --- | --- |
-| temporal luma stability of rows | status-bar rows 28-35 luma std against a 24.8 median -- the HUD *animates* (score, health, face) |
-| strongest full-width horizontal edge | span 0.10 at row 278, and 0.00 across the lower half: the 3x upscale smooths the bevel |
-| exactly constant pixels | 0.4 % of the frame, spread over the top two thirds, not a bottom band |
-| row-wise low-std band (0.6 x median) | a 6-pixel band at the very bottom, 1 % of height |
-
-So the status bar cannot be located by these statistics either. The remaining options are
-an authored band (a display convention, not a measurement) or a capture whose HUD
-differs from its playfield in a way these statistics can see.
-
-## The authored band finds the pistol (measured)
-
-`RHEO_HUD_BAND` (default 0.17) bounds the overlay search above the status strip. It is
-explicitly a *display convention*, not a measurement -- four statistical detectors were
-tried first and all failed, because this HUD animates.
-
-```
-candidate: count 38014 bbox [148,247,864,373] coverage 0.088 plausible true
-           largest Some((26510, [412, 271, 710, 373], 0.872))
-overlay: 112x128 rect [0.45,0.71,0.56,0.99] coverage 2.2%
-```
-
-Gate, same pose, channel ablated:
 
 | build | MAE in the overlay rect vs source f_0072 |
 | --- | --- |
@@ -1079,3 +1021,60 @@ of 6.4 cycles/m and a course height -- instead of scattering blocks. That is a g
 one lever the numbers still point at.
 
 Suites: 19 + 5 CLI, 83 play, 301 field, 194 render.
+
+[showing lines 59-1081 of 1081; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_22367b8c3001Jz8i9r4d4OKnC3.out]
+## Brick courses: the law existed, nothing reached it (measured)
+
+The brick law (`brick_color`) was already in the shader, keyed on the *pattern* channel
+(`kind == 3`). Every wall carried `form: 3` instead -- the *form* channel, whose only handled
+kinds were 5, 6, 7 and 9. So every wall fell through to the generic pattern: the mosaic.
+
+Two routes were tried.
+
+**Route A, rejected by measurement.** A branch in `synth_material_color` that calls
+`brick_color` for `form 3`. It renders correctly but the shader compiler blows up:
+
+```
+shader at HEAD + mapping     1.4 s render
++ second brick call site     > 120 s, 194 s CPU at 98 %, no frame
+```
+Called once it is a function; called twice in the same entry it becomes a compile-time
+explosion. Not shipped.
+
+**Route B, shipped.** A brick *form* is a brick *pattern*: one line in the panel-to-material
+conversion sets `pattern = BRICK` when the form is brick. The law keeps one entry, the shader
+is untouched, and the render is 1.4 s.
+
+**The mortar was missing.** `accent` was null on all 50 panels, and `accent` is the mortar in
+`brick_color` (`mix(brick * 0.66, accent, deep)`). A brick wall with no accent has courses of
+one tone. A joint is a recess: it reads darker than the brick it lays, so a brick-form panel
+takes `accent = albedo * 0.55`. Measured:
+
+| | before | after mortar |
+| --- | --- | --- |
+| distance | 1.1006 | **1.0934** |
+| contrast gap | 0.514 | **0.504** |
+| chroma_r gap | 0.131 | **0.129** |
+| chroma_b gap | 0.170 | **0.168** |
+| coherence gap | 0.183 | 0.181 |
+
+**The wall is laid in staggered courses** -- `out/557_wolf3d_brick_courses.png` (before the
+mortar), `out/558_wolf3d_brick_mortar.png` (after).
+
+**VLM on the mortar build, verbatim:**
+
+> (1) Original: high contrast, blocky blue bricks with sharp edges and uniform colour bands,
+> typical of Wolfenstein 3D's low-res pixel-art style.
+> (2) Close render: **low contrast, blurred**, pixelated texture with muted blue-grey tones.
+> (3) Does the close render now reproduce the original's wall material? **No.**
+
+So the *pattern* is now right -- a brick wall in courses -- and the *edge* is not: the render
+is soft where the source is crisp. That is the next lever, and it is a different one from
+colour: joint contrast and the material's sharpness at close range.
+
+**Coherence did not move** (0.183 vs 0.184) although the wall is visibly coursed. The metric
+is structure-tensor anisotropy: a brick grid presents two orientations at once, so it scores
+*lower* than a scattered mosaic. Coherence is therefore not a proxy for "looks like brick";
+the VLM is, and it now reads courses.
+
+Suites: 83 play, 19 + 5 CLI.
