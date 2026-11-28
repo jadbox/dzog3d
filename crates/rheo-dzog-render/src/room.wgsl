@@ -3251,6 +3251,9 @@ fn shade(
     // A secondary ray pays no shadow rays: the same law, one mode. A separate
     // cheap law drifted from this one (it dropped albedo on transmitted light).
     cast_shadows: bool,
+    // The surface's own 0..1 coordinate: the material is mapped once per face,
+    // not painted by a world-space grid that slides under the camera.
+    panel_uv: vec2<f32>,
 ) -> Shade {
     var albedo = albedo_in;
     // An appearance face that already carries the light it saw (a page, a
@@ -3265,14 +3268,12 @@ fn shade(
     // The per-plane orthographic material bake: floor (0), wall (1), ceiling
     // (2) tiles, sampled by the surface's own orientation. Not a view paste.
     if (camera.field_tex.x > 0.5) {
-        var uv = vec2<f32>(p.x, p.z);
         var tile = 0.0;
         if (n.y < -0.5) {
             tile = 2.0;
         } else if (abs(n.y) > 0.5) {
             tile = 0.0;
         } else {
-            uv = select(vec2<f32>(p.x, p.y), vec2<f32>(p.z, p.y), abs(n.x) > abs(n.z));
             let lum = dot(albedo, vec3<f32>(0.2126, 0.7152, 0.0722));
             if (lum > camera.field_tex.w) {
                 tile = 4.0;
@@ -3282,7 +3283,7 @@ fn shade(
                 tile = 1.0;
             }
         }
-        let tiled = fract(uv * camera.field_tex.y);
+        let tiled = fract(panel_uv * camera.field_tex.y);
         let tile_origin = vec2<f32>(tile, 0.0);
         let atlas_uv = (tile_origin + (tiled * 126.0 + 1.0) / 128.0) / 16.0;
         // Analytic LOD: never sample a texel the pixel cannot resolve, so a
@@ -4503,6 +4504,7 @@ fn surface_split_mode(hit: Hit, rd: vec3<f32>, cheap: bool) -> Shade {
             sheen_tangent,
             observed_light,
             !cheap,
+            hit.tex_uv,
         );
     }
     // Emission is a property of the boundary record, not of one shading kind:
