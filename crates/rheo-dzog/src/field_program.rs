@@ -326,7 +326,10 @@ pub fn generate(program: &FieldProgram, seed: u64) -> Value {
     let mut cursor = hz;
     let mut chain_hx = hx;
     let mut union_top = max_y;
-    for _ in 1..=2 {
+    // The world's length is drawn: a chain of N further regions, each at its
+    // own scale. The loop closes through the last one.
+    let region_count = 2 + stream.pick(4) as usize;
+    for _ in 1..=region_count {
         let scale = 1.05 + 0.35 * stream.unit();
         let hx_i = 0.5 * width * scale;
         let depth_i = depth * scale;
