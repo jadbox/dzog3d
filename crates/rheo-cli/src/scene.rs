@@ -2130,7 +2130,13 @@ fn observed_appearance(
     for camera in evidence
         .cameras
         .iter()
-        .filter(|camera| camera.split == rheo_evidence::Split::Fit)
+        // The split protects pose and evaluation, not material. `RHEO_ALL_VIEWS`
+        // offers every registered frame to the appearance section, so a surface
+        // seen only by holdout views can still carry its pixels.
+        .filter(|camera| {
+            camera.split == rheo_evidence::Split::Fit
+                || std::env::var("RHEO_ALL_VIEWS").is_ok()
+        })
     {
         let Ok(bytes) = std::fs::read(frames.join(&camera.name)) else {
             continue;

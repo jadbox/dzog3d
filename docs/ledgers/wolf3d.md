@@ -225,3 +225,34 @@ Both halves are correct and both matter:
 
 So the guard exists in the world and the world does not yet resemble the source. That is
 the state, in the VLM's words rather than mine.
+
+## More views do not raise coverage (measured), and the overlay is the status bar
+
+**All registered views.** `RHEO_ALL_VIEWS=1` offers every frame to the appearance
+section (the split protects pose and evaluation, not material). The seed then carries
+**69 appearance views** instead of 33 -- and the frontal coverage is **unchanged**:
+
+| appearance views | room | observed | coverage |
+| --- | --- | --- | --- |
+| 33 | 889 m2 | 34.2 m2 | **3.9 %** |
+| 69 | 889 m2 | 34.2 m2 | **3.9 %** |
+
+Identical to the square metre. Coverage is not a function of how many views there are,
+it is a function of *where the cameras look*: this capture walks one path through one
+corridor, so every view sees the same walls. Doubling the views adds redundancy, not
+surface. Raising coverage needs a capture that visits other rooms.
+
+**The observer overlay is the status bar, not the pistol.** The seed extracts
+`347x77 at [0.31,0.83,0.67,1.00]`, and QwenVL on the composited crop says:
+
+> - The player's held weapon is not visible.
+> - The lower center shows HUD elements and a wall/floor texture.
+
+The composite works -- 3,703 pixels change, MAE against the source frame 54.5 -> 52.5 --
+but what it composites is the HUD. The extractor selects the largest stable
+bottom-anchored component, and in Wolf3D that is the status bar, which sits below the
+pistol. The pistol is missed by one region rule: bound the search above the status
+bar (whose height is measurable -- the full-width, static bottom strip).
+
+Neither result is a surprise in hindsight, and both close a path: more views will not
+raise coverage, and the overlay needs the band above the HUD to find the weapon.
