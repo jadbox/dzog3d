@@ -2153,7 +2153,13 @@ generator as a **probabilistic inverse projection**:
   the Q1 holdout (30 poses): **19.11 / 0.206 / 0.409** median (18.14 / 0.220
   / 0.437 mean) against the 3-view warp **19.22 / 0.275 / 0.382**. MAE
   **-0.11** and SSIM **+0.027** beat the warp; edge IoU is 0.069 lower,
-  because a 7.8 cm cell carries the room's form, not its finest trim. At the
+  because a 7.8 cm cell carries the room's form, not its finest trim. Six
+  support refinements have now been measured — a voxel quorum, a
+  visibility-skipped witness, a footprint mip chain, ray triangulation, a
+  multi-view flux, and a witness snap — and all are neutral or negative. The
+  grazing depth blocks are under-observed, not mis-fitted: the missing
+  information is observations, and no statistic over the same observations
+  recovers it. At the
   nearest held-out pose the reconstruction reads 2.48 / 0.905 / 0.968; at a
   registered pose it is exact (0.00 / 1.000 / 1.000). The pass is opt-in
   (`RHEO_WARP_FUSION=1`) until the other seeds are re-scored.
