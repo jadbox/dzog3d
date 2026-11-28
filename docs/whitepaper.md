@@ -2264,8 +2264,16 @@ generator as a **probabilistic inverse projection**:
   structure-tensor coherence and edge continuity with the source, using a
   foreign game and real film as controls: five seeds read 0.596-0.726 against
   Q2's 4.85-5.18 and film's 0.95-1.27, so the generated world is closer to its
-  own source than a foreign game is (source-self 0.0000). The residual is a
-  single statistic: the world renders too red (chroma_r 0.72 against 0.53).
+  own source than a foreign game is (source-self 0.0000). The residual was a
+  single statistic: the world rendered too red (chroma_r 0.72 against 0.53).
+  The cause is a double count: the plane albedo is the *observed radiance*, so
+  it already carries the light's warmth, and the render multiplied it by the
+  same warm light again. Albedo and light are dual faces of one radiance;
+  deconvolving the light from the albedo (`albedo' = albedo / light`) makes the
+  product the observed radiance, not its square. The generated chroma reads
+  0.52-0.57 against the source's 0.53 and the distance falls from 0.596-0.726
+  to 0.321-0.418, while the level holdout stays 19.10 / 0.206 / 0.411. The
+  residual is contrast, 0.16-0.23 high.
   The bot-traversal gate flood-fills free space on the observer's own eye
   plane, built from the scene's panels; a cell is a square, so a wall thinner
   than the grid step still blocks. Every region is reachable and every portal

@@ -289,6 +289,20 @@ pub fn generate(program: &FieldProgram, seed: u64) -> Value {
     for index in (1..wall_albedos.len()).rev() {
         wall_albedos.swap(index, stream.pick(index + 1));
     }
+    // Albedo and light are dual faces of one radiance. The plane albedo is the
+    // observed radiance, which already carries the light's warmth; the render
+    // multiplies by that light again, counting the warmth twice. Deconvolve the
+    // light from the albedo so the product is the observed radiance, not its
+    // square. This is one relation, not a per-level tuning.
+    let light_colour = program.light.as_ref().map(|light| light.color).unwrap_or([1.0; 3]);
+    let deconvolve = |colour: [f32; 3]| -> [f32; 3] {
+        [0, 1, 2].map(|axis| (colour[axis] / light_colour[axis].max(0.05)).min(1.0))
+    };
+    floor_albedo = deconvolve(floor_albedo);
+    ceiling_albedo = deconvolve(ceiling_albedo);
+    for albedo in wall_albedos.iter_mut() {
+        *albedo = deconvolve(*albedo);
+    }
 
     let mut panels = Vec::new();
     let mut panel = |min: [f32; 3],
