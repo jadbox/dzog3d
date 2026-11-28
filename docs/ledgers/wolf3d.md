@@ -1,56 +1,3 @@
-projects most of its far half onto the wall band at the horizon, which is the blue smear.
-
-**Fix.** The room is its own occluder: a surface is visible from an observer only when the
-segment between them crosses no other face. `segment_blocked` tests the segment against
-every panel's AABB and rejects the sample. No depth data required -- just the support.
-
-**Measured, on the same capture:**
-
-| page | before | after |
-| --- | --- | --- |
-| floor (34.5 x 58.8 m) | 9.9 % | **1.4 %** |
-| wall at x = 9.3 (5.2 m) | 19.8 % | **0 %** |
-| wall at z = 27.8 | 5.6 % | 4.2 % |
-| floor at z = 27.8 | 2.4 % | 2.4 % |
-
-So most of the earlier coverage was occluded samples. The real coverage of this capture is
-**1.4-4.2 % per face**, far below the third a page needs, and pages stay declined -- now
-with a number that means something. World scale is necessary for a page and cannot help a
-page that saw a twentieth of its face.
-
-**The colour is still missing, and the VLM names it.** Source against render, verbatim:
-
-> (1) Original: **blue, blocky, textured walls.**
-> (2) Renders: **teal, speckled, textured walls.**
-> (3) Original: **ammo pickup**; Renders: same object, but with different texture.
-> (4) No, renders alter colors, textures, and lighting.
-
-Two facts follow. The form work is right -- both are blocky and textured -- and the *chroma*
-is wrong: the wall albedo is teal where the source is blue. That albedo comes from
-`bake_material_tiles`, which samples class tiles with the *same* projection and no occlusion
-test, so the next step is applying `segment_blocked` there. The item in `f_0001` is an ammo
-pickup, not the chalice of `f_0048`; the placed support is a different observed object and
-must be named for what its frame holds.
-
-Gate, unchanged in kind: contrast gap 0.492, coherence 0.189, distance 1.2577.
-
-Suites: 83 play, 301 field, 194 render tests pass.
-
-[showing lines 65-1092 of 1092; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_223411f13001J7DU0j7a81wj8Q.out]
-## The wall colour came from the faces, not the atlas (measured)
-
-The requested step was occlusion in `bake_material_tiles`. Applied -- and it settles the
-question by falsifying its premise:
-
-```
-bake coverage: class 1 (wall) 0.0%  plane none
-bake coverage: class 3 (wall) 0.0%  plane none
-bake coverage: class 4 (wall) 0.0%  plane none
-```
-
-The wall classes find **no plane at all**, before or after occlusion. The atlas was never the
-wall's colour source; the teal came from the field program's *fitted* albedo. Occlusion is
-now there and correct (class 0 fell 31.5 % -> 14.3 %), but it cannot colour a wall the tile
 bake never sampled.
 
 **What does colour a wall: the face's own mean.** `bake_panel_pages` now accumulates a
@@ -1051,3 +998,55 @@ still the level's comparison frame.
 
 Reflections are working in `demo3d` after the secondary-law split. That is the verification the
 A/B could not give: the effect is judged by the person who saw it go.
+
+[showing lines 54-1053 of 1053; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_223b798630018ruA9KkEetrO4s.out]
+## The baked-vs-env discrepancy: one option was a multiplier (found, fixed)
+
+Same bundle, same numbers, different images. Instrumenting the frame-time camera uniform shows
+what each path actually handed the renderer:
+
+```
+baked  2.16 / 0.02   ->   exposure 2.1600  ambient [0.02, 0.02, 0.02]
+env    2.16 / 0.02   ->   exposure 2.1600  ambient [0.0004, 0.0004, 0.0004]
+```
+
+`RHEO_OPT_ambient` **multiplied** the scene's ambient (`*channel *= scale`) while every other
+float option in the same function **sets** it. `0.02 x 0.02 = 0.0004`. So the env run was not
+a reproduction at all -- it was a much darker fill, which is exactly why it read brighter in
+contrast and darker in mean. One convention now: the ambient is a setter, like its neighbours.
+
+**This invalidates my earlier frontier table**, which was measured through that multiplier.
+Re-measured with correct semantics:
+
+| exposure / ambient | mean | ratio to source | contrast gap |
+| --- | --- | --- | --- |
+| 0.78 / 0.035 (shipped) | 0.055 | 2.73 | **0.103** |
+| 1.4 / 0.02 | 0.085 | 1.78 | 0.137 |
+| 1.8 / 0.02 | 0.108 | 1.40 | 0.171 |
+| 2.0 / 0.012 | 0.108 | 1.40 | 0.156 |
+| 2.16 / 0.008 | 0.110 | 1.38 | 0.148 |
+| 2.6 / 0.006 | 0.126 | 1.20 | 0.164 |
+| 3.0 / 0.004 | 0.139 | 1.09 | 0.174 |
+
+So the corrected answer is **harder** than the earlier one: the *first* 1.8x of level already
+costs the contrast band (0.137 > 0.12), and the only in-band point is the shipped default. The
+source's brightness cannot be reached by exposure and fill at all -- the tonemap compresses as
+soon as the image rises. That is now a measured wall rather than a suspicion, and the next lever
+is the tone curve, not a scalar.
+
+## The gate's "instability" was bundle drift, not noise
+
+Two runs of the same bundle, same poses:
+
+```
+run 1   distance 0.3657
+run 2   distance 0.3657
+```
+
+Deterministic to four decimals. The earlier 0.2145 against 0.357 was **0.2145 on
+`wolf_amb.rheob` and 0.357 on `wolf_ok.rheob`** -- different bundles, because the item changed
+between them. A number that moves when the scene changes is working; a number that moves when
+nothing changes would be a defect. Worth recording as a reading rule: the gate is comparable
+only within one bundle.
+
+Suites: 83 play, 19 + 5 CLI.

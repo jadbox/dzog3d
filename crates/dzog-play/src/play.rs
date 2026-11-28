@@ -5060,11 +5060,12 @@ fn apply_option_env(options: &mut RoomOptions) {
     options.surface_relief_gain = gain("RHEO_OPT_surface_relief_gain", options.surface_relief_gain);
     options.dither = gain("RHEO_OPT_dither", options.dither);
     options.grain = gain("RHEO_OPT_grain", options.grain);
+    // Every other float option is a setter; this one multiplied the scene's own
+    // ambient, so RHEO_OPT_ambient=0.02 on a scene at 0.02 produced 0.0004 and the
+    // same value set two ways gave two different images. One convention: set.
     if let Ok(value) = std::env::var("RHEO_OPT_ambient") {
-        if let Ok(scale) = value.parse::<f32>() {
-            for channel in options.ambient.iter_mut() {
-                *channel *= scale;
-            }
+        if let Ok(level) = value.parse::<f32>() {
+            options.ambient = [level, level, level];
         }
     }
 }

@@ -12052,6 +12052,10 @@ impl RoomRenderer {
             &mut bytes[48..64],
             [up[0], up[1], up[2], scene.options.exposure.max(1.0e-4)],
         );
+        if std::env::var("DZOG_OPT_DEBUG").is_ok() {
+            eprintln!("options: exposure {:.4} ambient {:?} bloom {}",
+                scene.options.exposure, scene.options.ambient, scene.options.bloom);
+        }
         write_vec4(
             &mut bytes[64..80],
             [
