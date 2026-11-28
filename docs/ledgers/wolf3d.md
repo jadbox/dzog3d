@@ -124,3 +124,35 @@ model's box is the limitation there, not the geometry.
 - The cue's tooling is complete (`--flip-up` for the ambiguity, `--camera-height`).
 - Placement is blocked on the up-axis estimate (~32 deg) and on a box that reaches the
   floor. Both are named, measured, and neither is a source-material problem.
+
+## The up axis is not recoverable from a Wolf3D reconstruction (measured)
+
+Two independent geometric cues were measured against the horizon the footage shows
+(y ~ 260 of 450, which is a pitch of **+4.2 deg** for fy 471, cy 225):
+
+| cue | axis | pitch it implies |
+| --- | --- | --- |
+| gravity from accumulated camera up vectors | -- | **+35.8 deg** |
+| least camera-position variance (a level walk) | [0.80, -0.30, -0.51] | **-47.6 deg** |
+| the footage's own horizon | -- | **+4.2 deg** |
+
+The two reconstruction cues disagree with each other by 53 degrees and with the
+footage by 32-52. That is not noise: **Wolf3D has no vertical parallax.** Every wall
+is vertical, the floor and ceiling are horizontal, and the camera never changes height,
+so any rotation about a horizontal axis fits the tie points equally well. The vertical
+direction is simply not constrained by the geometry -- the same reason the room's
+gravity has needed a separate fix (tasks Task 6).
+
+So the up axis must come from the *footage*, and the measurable thing there is the
+horizon, which is the vanishing point of the horizontal lines (wall/floor and
+ceiling/wall boundaries).
+
+**A first detector was tried and failed informatively**: thresholding saturated pixels
+and taking the lowest per column picks the frame's bottom row, because the player's
+weapon is the most saturated object in the lower frame. Zero line points survived the
+filter. The detector needs to bound its search to rows 45-80 % and look for the
+*saturation transition* (wall to floor), not the lowest saturated pixel.
+
+That is the next concrete step, and it is bounded: two lines, their intersection, one
+number -- the horizon y -- which then gives the pitch for the cue and unblocks the
+guard placement.
