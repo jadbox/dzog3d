@@ -4857,7 +4857,20 @@ pub(crate) fn swept_move(
 fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> Result<(), String> {
     let style = load_style(&options.bundle)?;
     let overlay = load_overlay(&options.bundle)?;
-    let observed_field = load_observed_field(&options.bundle);
+    // The appearance section has two jobs: the material bake reads it, the
+    // player consumes it as the observed field. They are separable, and this
+    // switch separates them so the bake can keep the pixels while the render
+    // path stays exactly as measured without them.
+    let observed_field = if std::env::var("RHEO_NO_OBSERVED_FIELD").is_ok() {
+        ObservedField {
+            views: Vec::new(),
+            panels: Vec::new(),
+            surfels: Vec::new(),
+            cell: 0.0,
+        }
+    } else {
+        load_observed_field(&options.bundle)
+    };
     // The field is camera-independent; a dump lets the generator segment the
     // live support outside the player (measurement, not eyesight).
     if let Ok(path) = std::env::var("RHEO_DUMP_SURFELS") {

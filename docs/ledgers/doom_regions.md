@@ -207,3 +207,27 @@ what the OBSV adds to the render path, independently of the atlas.
 
 That is the next isolation: load the seed with the section present but the observed
 field *not* consumed.
+
+## The observed field is exonerated too; the regression is structural (measured)
+
+`RHEO_NO_OBSERVED_FIELD=1` refuses the section at render time (the bake still
+reads it). Result: bit-identical, 182.7 mean luma and gate 0.6725. With the lamp
+also off (`RHEO_NO_LAMP=1`, one light) and the observed field refused: still
+182.7. So no single frames-enabled inference owns the brightening.
+
+The frames build differs from the frame-less one by its **albedo**: the fitted
+panels carry 0.0424 instead of 0.0, and the same light then lands brighter
+(182.7 against a source frame of 76.0). Calibrating exposure moves the gate but
+does not recover it:
+
+| exposure | distance | contrast gap | coherence gap | edge-continuity gap |
+| --- | --- | --- | --- | --- |
+| 0.78 | 0.6725 | 0.315 | 0.192 | 0.136 |
+| 0.50 | 0.6444 | 0.290 | 0.181 | 0.142 |
+| 0.35 | 0.6248 | 0.270 | 0.181 | 0.140 |
+
+The residual is **structure**, not radiance: the source frames are busy wall
+texture (edge continuity 0.924) and the generated room is smooth. The atlas is the
+thing meant to supply that structure, and on this capture it can only supply HUD
+pixels. That closes the loop: the material path is correct in mechanism and blocked
+by the missing mask, not by the generator.
