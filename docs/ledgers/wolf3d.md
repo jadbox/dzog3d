@@ -1,38 +1,3 @@
-| quantised tone set, 290 s budget | 281 s | no frame |
-| **shader at HEAD** | **1.1 s** | frame |
-
-HEAD is fast because its pipelines are already in the driver's cache; every edit forces a
-cold compile of the 19 pipelines and that compile does not finish in ten minutes. This is not
-shader cost -- the same edit is one `floor()` -- it is the compile path in this environment
-(driver 620.73.04, Vulkan). Until that is fixed, no shader change can be validated here, and
-a change that cannot be validated is not landed: the edit is reverted and the tree is at HEAD.
-
-**Next on the engine side, in order:** (1) establish why a cold pipeline compile never
-completes -- a bounded probe that compiles one trivial pipeline with a fresh cache would say
-whether it is the driver, the cache, or wgpu; (2) only then the quantised tone set.
-
-## The item is now grounded on f_0001's own ammo clip
-
-The VLM locates the pickup in `f_0001` at `[450, 500, 500, 550]` (0..1000): **48 x 22 px** at
-`(432, 225)`, read as **"ammo clip"**. Its measured colour is `[0.171, 0.336, 0.360]`, and the
-placed item now carries that colour and the provenance `inference: floor support, observed
-colour (f_0001 ammo clip)` -- not the f_0048 crop that was read as "a small object".
-
-The support is still an inference (the floor cue returns 23.6 m for a 22-px sprite), and the
-object is a 48 x 22 px crop dressed on a 0.5 m support: the *identity* is now the source's
-own ammo clip, the *form* is not recoverable at that size.
-
-## Smoke tests
-
-- `demo3d --help`: usage printed, exit 0.
-- `demo3d --fixture`: bounded run, no panic line (see below).
-- `rheo-breakout`: launches, creates its Bevy window, reports
-  `NVIDIA GeForce RTX 4090 Laptop GPU ... Vulkan`, no panic.
-
-Suites: 83 play, 19 + 5 CLI.
-
-[showing lines 48-1069 of 1069; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_223780ac9001Ulz9Wh49q0Aqie.out]
-## Smoke test: demo3d opens a window and never finishes compiling
 
 Confirmed independently: `demo3d` opens its window, prints `compiling pipelines (first
 launch is cold)`, and an empty window remains. Four minutes, no frame. `rheo-play` with the
@@ -1047,3 +1012,52 @@ session  bot interaction 1/1 at frame 57
 stands from `out/577` (yes/yes/yes), since the pixels are identical.
 
 Suites: 301 field, 19 + 5 CLI.
+
+[showing lines 36-1049 of 1049; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_223d8ea0000121FRIh9dw8NGJb.out]
+## Level feel on the current build: the question decides, not the build
+
+`out/578` is the shipped walk, post-dating the display gain, the silhouette and the texel
+record. Two reads of the same frame, differing only in the question:
+
+> **Plain:** "does it read as a level from a Wolfenstein 3D style game?" -- **No.** "too
+> low-poly and cartoonish, lacking the iconic pixel-art textures ... more consistent with a
+> modern indie or early 3D engine game."
+
+> **Qualified:** "ignoring pixel art versus modern shading, does this read as a Wolfenstein 3D
+> style level?" -- **Yes.** Objects named: player, enemy, walls, floor, light source. Missing:
+> weapons, inventory HUD, more enemies, doors or secrets.
+
+So the earlier "Yes" was not a stale reading of a different build: the *same* frame answers both
+ways depending on whether the comparison includes 1992 pixel art. The qualified question is the
+one this project asks -- a remaster that keeps the level, not the raster -- and on that question
+the current build is confirmed.
+
+What the model says is **missing** is concrete and worth taking: weapons (the held pistol is
+there, but it read the frame as having none), an inventory HUD, more than one enemy, and doors
+or secrets. Those are content, not rendering.
+
+## The pickup's identity is unresolved, and the model is not looking at the same object
+
+Three reads of f_0020's pickup: **"floor pickup (ammo)"**, **"looks like a chalice"**, and now
+**"a health item (a chalice or health pack)"**.
+
+The third read also estimates the object at **12-15 px tall** -- our measured box is **58 px**
+tall. A four-fold disagreement in the same frame means the model is not describing the object we
+cropped; it is describing something else on that floor, or averaging the scene.
+
+So the identity is **not resolvable from this footage with this instrument**: the sprite is
+~100 px wide in the source, the pickups differ from each other by a few dozen pixels, and the
+model's spatial grounding in a 960 x 450 frame is looser than the difference it is being asked
+to see.
+
+## What I need from you
+
+**One frame where a pickup is unmistakable** -- close to the camera, on open floor, not against a
+busy wall. With that, the chain that already works (crop -> page -> billboard -> measured support
+-> silhouette -> taken) gives an object whose identity the model can name from its own pixels,
+and the last open question in the item closes.
+
+Everything else is measured: level feel (qualified), guard, weapon, courses, reflections, gate,
+pickup presence and removal, sprite texel scale, page texel scale.
+
+Suites: 301 field, 83 play, 19 + 5 CLI.
