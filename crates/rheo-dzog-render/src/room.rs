@@ -12270,7 +12270,7 @@ impl RoomRenderer {
             &mut bytes[800..816],
             [
                 if self.field_texture_enabled { 1.0 } else { 0.0 },
-                2.0,
+                1.0,
                 self.field_thresholds[0],
                 self.field_thresholds[1],
             ],

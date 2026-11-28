@@ -268,3 +268,27 @@ central light source. Lighting: single warm ceiling light casting downward glow
 and shadows." Artifacts named: smearing near edges and in dark areas, repeated
 wood grain and brick patterns, banding in the darker areas. The next three
 targets are therefore: tiled repetition, banding, edge smear.
+
+## The tall bricks: a normalized UV is a Cartesian imposition (2026-11-28)
+
+Independent read of `out/498` (Qwen3VL-8B): the brick wall's courses looked
+stretched. The cause was in the producer, not the shader: an inferred panel's
+surface coordinate was normalized 0..1 on **both** axes, so the field page was
+painted through the face's aspect. A 6.0 x 2.9 m wall got a 2.07:1 vertical
+stretch. The procedural brick is world-space and was never stretched; the
+*observed page* was.
+
+One unit of the surface coordinate is now the panel's v extent, so a page covers
+the same metres per unit on both axes on any rectangular face. Checked by a unit
+test (`inferred_panel_uv_is_physical_so_a_page_cannot_stretch`) and by the VLM:
+"the brick wall on the right has normal brick courses -- bricks are wider than
+tall. No wall texture appears vertically stretched or smeared."
+
+With square texels, one page per face is the best measured setting:
+
+| | distance | coherence | slow-pan 2nd difference |
+| --- | --- | --- | --- |
+| 2 pages per face | 0.2838 | 0.5461 | 0.4508 |
+| 1 page per face | **0.2755** | **0.5510** | 0.4608 |
+
+All within the 0.12 statistic band; gate PASS. Artifacts: `out/500`, `out/501`.
