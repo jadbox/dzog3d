@@ -704,3 +704,34 @@ wide at this distance, which is why they read as faded dots rather than speckle.
 
 `RHEO_OPT_grain=<value>` overrides it per run for an A/B, alongside the other
 isolation switches.
+
+## Every Doom source on disk, and why none can place an object (final inventory)
+
+A placement needs three things at once: a registered model, a sane camera, and a
+world object. Measured across every Doom set:
+
+| set | registered | focal (fy, px) | fov | |pitch| med | room | object |
+| --- | --- | --- | --- | --- | --- | --- |
+| `doom_norm` + `doom_full` | 48/48, 40-43 cams | **386** (854x480) | 44 deg | **23 deg** (max 72) | 0.8 x 3.2 x 0.8 m | none (3 VLM reads + numeric sweep) |
+| `doom_evidence` + `doom_full` | 15-18 cams | **64,321** (854x300) | **0.3 deg** | **1.7 deg** | 24.9 x 3.2 x 21.2 m | only screen-locked (12-frame track at fixed pixels) |
+| `doom2_evidence` | 4-7 cams | **51,718** | 0.3 deg | -- | degenerate | none |
+| `doom_rooms2` | 4 cams | -- | 145 deg | 28 deg | 1.0 x 2.9 x 3.4 m | none, appearance empty |
+| `doom_walk` | **no model** (5 attempts) | -- | -- | -- | -- | barrels + enemy grounded on f_049 |
+
+The two sets disagree on opposite axes, and both are unusable:
+
+- the **correctly calibrated** set (`fy` 386, fov 44) is pitched down 23 deg median / 72
+  deg max, so the floor cue's horizon leaves the frame, and its room is 0.8 m wide --
+  degenerate horizontally;
+- the **level** set (`|pitch|` 1.7 deg, horizon in frame) has `fy` = 64,321 px, a 0.3 deg
+  field of view; COLMAP's focal is degenerate, so no projection is trustworthy. Its
+  numeric sweep finds only a 12-frame track at fixed pixels -- the status bar digits --
+  and its scale gives a 642 m room.
+
+`doom_walk`, the only clip with objects, does not register.
+
+**So the assistant is blocked on source material.** The engine side is ready and proven
+(Q1: floor-cue -> `--bodies` -> capsule + actor at 2.58 m / 9.07 m, rendered). What is
+needed is one Doom capture that is simultaneously: registered with a sane focal, near
+level so the horizon is in frame, and containing a standing enemy or floor item --
+ideally with the status bar hidden so the observer channel is unambiguous.
