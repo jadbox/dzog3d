@@ -4421,9 +4421,19 @@ fn surface_split_mode(hit: Hit, rd: vec3<f32>, cheap: bool) -> Shade {
         if (uv_form) {
             h0 = material_form_height(relief_form, hit.tex_uv, hit.p, base_n);
             gradient = material_form_gradient(relief_form, hit.tex_uv, hit.p, base_n);
+            let foot_m = max(fwidth(hit.p.x), max(fwidth(hit.p.y), fwidth(hit.p.z)));
+            let detail = detail_fade(foot_m * 20.0);
+            gradient = gradient * detail;
+            cavity_detail = detail;
         } else if (world_form) {
             h0 = material_form_height(relief_form, hit.tex_uv, hit.p, base_n);
             gradient = material_world_gradient(relief_form, hit.p, base_n);
+            // The form's fine mottle is sub-pixel at distance; fade the tilt
+            // (and cavity) so a moving camera does not shimmer the normal.
+            let foot_m = max(fwidth(hit.p.x), max(fwidth(hit.p.y), fwidth(hit.p.z)));
+            let detail = detail_fade(foot_m * 20.0);
+            gradient = gradient * detail;
+            cavity_detail = detail;
         } else {
             let e = 0.01;
             let bw = brick_width(relief_form);
