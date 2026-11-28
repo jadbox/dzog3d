@@ -4315,7 +4315,6 @@ pub struct RoomRenderer {
     capsule_depth_pipeline: wgpu::RenderPipeline,
     sphere_depth_pipeline: wgpu::RenderPipeline,
     deferred_pipeline: wgpu::RenderPipeline,
-    secondary_module: Option<wgpu::ShaderModule>,
     deferred_secondary_pipeline: Option<wgpu::RenderPipeline>,
     has_secondary_materials: bool,
     mask_pipeline: Option<wgpu::RenderPipeline>,
@@ -8278,7 +8277,6 @@ impl RoomRenderer {
             capsule_depth_pipeline,
             sphere_depth_pipeline,
             deferred_pipeline,
-            secondary_module: None,
             deferred_secondary_pipeline: None,
             has_secondary_materials: false,
             mask_pipeline: None,
@@ -13641,18 +13639,12 @@ impl RoomRenderer {
                     ));
                 }
                 if need_secondary && self.deferred_secondary_pipeline.is_none() {
-                    let secondary_module = self.secondary_module.get_or_insert_with(|| {
-                        let secondary_source = secondary_shader_source(SHADER);
-                        if std::env::var("DZOG_PIPELINE_TIME").is_ok() {
-                            eprintln!("secondary shader {} bytes", secondary_source.len());
-                        }
-                        device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                            label: Some("dzog room secondary shader"),
-                            source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Owned(
-                                secondary_source,
-                            )),
-                        })
-                    });
+                    // A secondary pass shades the same law at one level down: the
+                    // primary-hit path, on the camera the secondary ray gives. It
+                    // is the same module the deferred pass already built, so the
+                    // driver compiles one entry point, not a second module of the
+                    // whole law -- which the NVIDIA compiler cannot finish.
+                    let secondary_module = &self.resolve_module;
                     self.deferred_secondary_pipeline = Some(timed_render(
                         &device,
                         &wgpu::RenderPipelineDescriptor {
@@ -13675,7 +13667,7 @@ impl RoomRenderer {
                             multisample: wgpu::MultisampleState::default(),
                             fragment: Some(wgpu::FragmentState {
                                 module: secondary_module,
-                                entry_point: Some("fs_deferred"),
+                                entry_point: Some("fs_deferred_primary"),
                                 compilation_options: Default::default(),
                                 targets: &[
                                     Some(wgpu::ColorTargetState {

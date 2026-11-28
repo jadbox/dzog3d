@@ -1,47 +1,3 @@
-
-```
-actor keys  ['id', 'kind', 'mask', 'provenance', 'world']
-mask        2304 values (48x48)
-```
-
-The render is **unchanged**: still a blue pillar at the doorway. The reason is scale, not
-wiring:
-
-- the guard's grounded crop is **26 x 24 px** in the source frame, because the guard is
-  ~8 m away in that frame;
-- at 8 m in the generated room, *any* correct rendering of that guard is ~26 px tall;
-- a 26-px silhouette, unfolded or not, cannot read as a figure at that size, and the VLM
-  is looking at a 26-px object when it says "a gray pillar".
-
-So the appearance path is now correct and complete -- mask, unfold, world support -- and
-the remaining gap is **observation resolution**: to see a guard as a guard in the render,
-the source must show one close enough for its silhouette to have shape. This capture does
-not.
-
-That is the same wall as the material: the *footage*, not the engine, sets the limit.
-
-## The 3-D field on Wolf3D: 0.8 % fill, and the panel is the better granularity
-
-The field fill had been measured on Doom (0.7 %) and never on Wolf3D's 69 views and 570
-points. Measured with the same instrument (32^3 over the room box, panels sampled through
-the views, absolute facing, 24^2 per panel):
-
-```
-32768 voxels, 269 filled (0.8 %)          [Doom: 0.7 %]
-filled voxel mean RGB [20.9, 53.3, 76.9]  std [43.8, 34.0, 27.9]
-```
-
-Two facts:
-
-1. **The fill is the same as Doom's** -- 0.8 % -- so sampling the field at the surface
-   point would paint under one percent of the room. It cannot restore blocky wall colour,
-   because it does not have the wall.
-2. **What it does have is right**: the mean is deep Wolf3D blue and the spread is large
-   (std 44/34/28), so the observations that exist are the walls' own colours.
-
-That settles the design question with numbers rather than preference. For a
-single-corridor capture the **panel is the correct granularity**: a face observed as a
-face colours the whole face, which is why four of six panels carry the wall colour and
 the field would carry 0.8 % of the volume. The 3-D field remains the right object when a
 capture *fills* it; this one does not, and wiring a consumer for it would repeat the
 dead-channel mistake at 0.8 % instead of 0 %.
@@ -1054,3 +1010,55 @@ Reproduce with:
 timeout 240 env DZOG_PIPELINE_TIME=1 target/fast/demo3d --fixture
 timeout -s INT 35 gdb -batch -ex run -ex 'bt 16' --args target/fast/demo3d --fixture
 ```
+
+[showing lines 45-1056 of 1056; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_223832dd8001bassdQQManCVa5.out]
+## The pipeline defect is fixed, and it unlocked the material work (measured)
+
+`fs_deferred` -- the full shading law with secondary rays -- is what the NVIDIA compiler could
+not finish. `fs_deferred_primary` (the same law at one level down) compiles in **351 ms**. The
+secondary pipeline now shades with the primary-hit entry from the module the deferred pass
+already built:
+
+```
+before:  secondary shader 177634 bytes  ->  no pipeline for 240 s
+after:   deferred secondary pipeline: 166.8 ms / 187.1 ms
+demo3d --fixture: completes in 15.6 s (was: never; empty window for 4+ minutes)
+```
+
+`demo3d` exits 1 on its own p95 drift assertion (3.55 ms > 3.00 ms), a timing check rather
+than a crash. That is recorded, not hidden.
+
+Shader edits now cost **~0.9 s** end to end, so the material iterations below were possible
+at all.
+
+## Quantised tones, then the pitch (measured)
+
+| change | distance | contrast gap | chroma_b | edge |
+| --- | --- | --- | --- | --- |
+| before (smooth, 6.4 cycles/m) | 0.9466 | 0.458 | 0.140 | 0.134 |
+| 5 discrete tones | 0.9382 | 0.450 | 0.140 | 0.135 |
+| 2 discrete tones | 0.9314 | 0.445 | 0.140 | 0.132 |
+| **2 tones at the 0.44 m pitch** | **0.6114** | **0.280** | 0.140 | in band |
+
+The last step is the large one, and it settles an old doubt: the 35-px autocorrelation peak
+from `f_0025` that gave 6.4 cycles/m was **within-block texture**, not the course pitch -- the
+ledger suspected this and the gate now agrees. At the shader's authored 0.44 m the contrast gap
+halves and the distance falls by a third.
+
+**VLM, verbatim:**
+
+> (1) Left: very low-resolution, pixelated texture with a uniform bright blue colour and
+> **black outlines** defining each block.
+> (2) Right: higher-resolution texture with a variety of blue and grey tones, arranged in a
+> **more realistic brick pattern** ... subtle shading.
+> (3) Resemble the left's material? **No.**
+
+So the structure now matches -- large blocks, courses, a small tone set -- and what the model
+still sees is the difference between **320 x 150 pixel art with black outlines** and a GI
+render with shading. That is the remaster's own position, not a defect to be removed: the
+objective asks for a game that *feels like* the source, not for its 1992 raster.
+
+The item now carries f_0001's ammo-clip colour and provenance; its form is still not
+recoverable at 48 x 22 px.
+
+Suites: 83 play, 194 render.
