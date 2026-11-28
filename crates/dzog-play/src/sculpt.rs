@@ -1717,15 +1717,6 @@ fn eval_dist(p: [f32; 3], g: &FormGenome, a: &RigAnchors) -> f32 {
     eval_holon_field(p, g, a).d
 }
 
-/// 4-tap tetrahedron analytical gradient normal of the SDF.
-fn sdf_normal(p: [f32; 3], g: &FormGenome, a: &RigAnchors, e: f32) -> [f32; 3] {
-    let d0 = eval_dist([p[0] + e, p[1] - e, p[2] - e], g, a);
-    let d1 = eval_dist([p[0] - e, p[1] - e, p[2] + e], g, a);
-    let d2 = eval_dist([p[0] - e, p[1] + e, p[2] - e], g, a);
-    let d3 = eval_dist([p[0] + e, p[1] + e, p[2] + e], g, a);
-    norm([d0 - d1 - d2 + d3, -d0 - d1 + d2 + d3, -d0 + d1 - d2 + d3])
-}
-
 /// Scale 3: 6-tap multi-scale 3-D SDF cavity AO + analytical Laplacian curvature
 /// edge-wear + body-local physical micro-grain (never swims during motion!).
 fn bake_vertex_surface(

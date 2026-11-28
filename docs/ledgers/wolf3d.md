@@ -1,50 +1,3 @@
-but a missing subject is a real finding.
-
-**Source frame `big/f_0001.png`:**
-
-> - Walls: Blue, blocky, textured; floor: plain gray; overall palette: stark, low-res
->   blue and gray.
-> - Central object: A small, glowing green door or portal at the far end of the corridor.
-> - Yes: Strongly resembles Wolfenstein 3D's signature first-person perspective, blocky
->   3D geometry, and minimalist, high-contrast environment.
-
-**Our render `out/528`:**
-
-> - Walls: Light green sides, teal back wall; floor is muted purple-grey.
-> - Central object: A pixelated, blocky pillar or column rising from the floor.
-> - Resembles Wolfenstein 3D? Yes -- minimalist, isometric perspective, pixel art, and
->   HUD elements strongly evoke the classic game's style.
-
-Reading the two together:
-
-| subject | source | render | verdict |
-| --- | --- | --- | --- |
-| genre recognition | yes, "strongly" | yes | **agrees** -- the first time our render has been called Wolf3D-like |
-| walls | blue, **blocky, textured** | teal sides, **flat** | colour agrees, **texture missing** |
-| floor | plain gray | muted purple-grey | roughly agrees |
-| central object | a green door | a pillar | **disagrees** -- the guard capsule reads as a pillar, the doorway is not modelled |
-| palette | stark, high-contrast | muted | disagrees: our render is flatter than the source |
-
-So the baseline converts "does it feel like the source" into four checkable subjects, two
-of which now agree. The gaps it names are exactly the ones the numbers name: no wall
-texture (3.9 % coverage) and no doorway as geometry (the depth of the room is inferred).
-
-## Correction: the doorway is modelled -- my pose was looking at a blank wall
-
-The VLM baseline compared the source ("central object: a small glowing green door") with
-our render ("a pixelated pillar"), and I concluded that no doorway was modelled. That was
-wrong, and the mistake was mine: the hero pose was pointed at a plain wall panel.
-
-Four yaws from the room's interior (`[0, 1.6, 10]`, fov 70) show:
-
-| yaw | view |
-| --- | --- |
-| 0 | ceiling light, mauve floor, beige walls |
-| 90 | a **doorway with a brick frame and lintel**, corridor beyond |
-| 180 | the same doorway seen through, **a teal room beyond and the blue guard standing in it** |
-| 270 | plain wall |
-
-The generator has been building these all along: `door_a`/`door_b`, `door_half`,
 `door_lift`, `door_reveal` and four `portals` between three chained regions.
 
 `out/529` is that frame: a brick-framed lit doorway, a teal room through it, the blue
@@ -1067,3 +1020,40 @@ own ammo clip, the *form* is not recoverable at that size.
   `NVIDIA GeForce RTX 4090 Laptop GPU ... Vulkan`, no panic.
 
 Suites: 83 play, 19 + 5 CLI.
+
+[showing lines 48-1069 of 1069; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_223780ac9001Ulz9Wh49q0Aqie.out]
+## Smoke test: demo3d opens a window and never finishes compiling
+
+Confirmed independently: `demo3d` opens its window, prints `compiling pipelines (first
+launch is cold)`, and an empty window remains. Four minutes, no frame. `rheo-play` with the
+same shader renders in **1.1 s**, so the difference is not the scene: it is the set of
+pipelines each binary creates and whether the driver has them cached.
+
+That makes **cold pipeline compilation the current blocker** -- not a test to be waited out.
+Every shader change needs a new compile, and a compile that does not finish in ten minutes
+blocks all material work (the quantised tone set, the joint contrast, everything the VLM
+asks for).
+
+Two candidate causes, and the discriminator that separates them:
+
+1. **naga, in-process.** One WGSL module is parsed and validated once per pipeline; with ~19
+   pipelines that is 19 passes over a large module on one core. The measurements are
+   consistent with this: 98 % of one core, no GPU wait.
+2. **the driver.** SPIR-V -> SASS under driver 620.73.04 with no cache hit.
+
+A bounded probe decides it: compile the same module to SPIR-V offline (naga on the CPU only,
+no device) and time it. If that is minutes, the fix is to precompile at build time and embed
+SPIR-V (`ShaderSource::SpirV`), which removes the front end from startup entirely. If it is
+seconds, the fix is a persisted `wgpu::PipelineCache` and the driver is at fault.
+
+## Warning cleanup (the debt you saw)
+
+65 warnings on `rheo-cli` + `dzog-play`. The two you quoted are gone:
+
+- `step_brick(dt)` returned a `Result` that was dropped. A brick step that cannot advance is
+  not a frame failure, but it is not nothing: it now reports, and the frame continues.
+- `sdf_normal` had no caller anywhere in the tree: removed.
+
+Remaining categories, in order of count: 19 "variable does not need to be mutable", 6
+"value assigned is never read" (dead stores), and the unused-variable tail. These are next,
+mechanically, now that the compile path is understood to be the real blocker.

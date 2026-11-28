@@ -1851,7 +1851,11 @@ impl Scene {
         }
         self.flying = if stopped { None } else { Some(flying) };
         self.step_wood(dt);
-        self.step_brick(dt);
+        // A brick step that cannot advance is not a frame-wide failure, but it is
+        // not nothing either: say so rather than dropping the error on the floor.
+        if let Err(error) = self.step_brick(dt) {
+            eprintln!("demo3d: brick step: {error}");
+        }
         Ok(())
     }
 
