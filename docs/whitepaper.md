@@ -2337,8 +2337,13 @@ generator as a **probabilistic inverse projection**:
   fusion the fused surface wins MAE (19.07 against 19.22) and SSIM (0.410
   against 0.382); the three-view warp wins edge IoU (0.275 against 0.213) and
   MS-SSIM (0.455 against 0.446). The bilateral closed part of the gap
-  (edge IoU 0.206 -> 0.213) but not all of it; no display enhancement closes
-  the rest without losing the other face.
+  (edge IoU 0.206 -> 0.213) but not all of it. A resolution and sampling sweep
+  confirms the gap is fundamental, not a filter choice: a finer fusion cell adds
+  at most 0.002 edge IoU at a 0.07 MAE cost; a full-resolution bilinear flux
+  raises edge IoU to 0.237 but costs 0.18 MAE, 0.005 SSIM and 0.003 MS-SSIM; an
+  edge-adaptive blend lands between (edge 0.228, MAE 19.18, MS-SSIM 0.444). Each
+  trades one face for the other. The fused surface is smooth and the three-view
+  warp is aliased; edge IoU rewards the aliasing the fusion suppresses.
   The bot-traversal gate flood-fills free space on the observer's own eye
   plane, built from the scene's panels; a cell is a square, so a wall thinner
   than the grid step still blocks. Every region is reachable and every portal
