@@ -4238,6 +4238,43 @@ fn generate_verify(args: &[String]) -> Result<(), String> {
         if novelty > 0.05 { "PASS" } else { "FAIL" },
         added as usize
     );
+    // Every region is held to the source's form, not only the first.
+    if let Ok(bytes) = std::fs::read(&generated) {
+        if let Ok(raw) = read_section(&bytes, "scene") {
+            if let Ok(scene) = serde_json::from_slice::<serde_json::Value>(&raw) {
+                if let Some(regions) = scene.get("regions").and_then(|value| value.as_array()) {
+                    let source_signature = proportions_a;
+                    let mut worst = 0.0f32;
+                    for (index, region) in regions.iter().enumerate() {
+                        let at = |value: &serde_json::Value, axis: usize| {
+                            value[axis].as_f64().unwrap_or(0.0) as f32
+                        };
+                        let extents = [
+                            at(&region["max"], 0) - at(&region["min"], 0),
+                            at(&region["max"], 1) - at(&region["min"], 1),
+                            at(&region["max"], 2) - at(&region["min"], 2),
+                        ];
+                        let signature = rheo_dzog::support_planes::proportion_signature(extents);
+                        let distance = signature
+                            .iter()
+                            .zip(source_signature.iter())
+                            .map(|(a, b)| (a - b).abs())
+                            .fold(0.0f32, f32::max);
+                        worst = worst.max(distance);
+                        println!(
+                            "  region {index}: proportions {distance:.4} {}  extents {:?}",
+                            if distance <= 0.25 { "PASS" } else { "FAIL" },
+                            extents.map(|value| (value * 100.0).round() / 100.0)
+                        );
+                    }
+                    println!(
+                        "  all regions: worst {worst:.4} {}",
+                        if worst <= 0.25 { "PASS" } else { "FAIL" }
+                    );
+                }
+            }
+        }
+    }
     println!(
         "  planes {} -> {}   extents {:?} -> {:?}",
         planes_a.len(),

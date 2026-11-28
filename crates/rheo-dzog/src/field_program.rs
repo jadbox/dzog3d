@@ -313,11 +313,28 @@ pub fn generate(program: &FieldProgram, seed: u64) -> Value {
     // may differ, so the morphism is a translation plus a scale about the
     // shared plane.
     let corridor_len = 0.6 * height;
-    let second_scale = 1.05 + 0.35 * stream.unit();
-    let room2_hx = 0.5 * width * second_scale;
-    let room2_depth = depth * second_scale;
-    let union_hx = hx.max(room2_hx) + thickness;
-    let union_max_z = hz + corridor_len + room2_depth;
+    // A chain of regions, each joined to the previous through a corridor whose
+    // aperture is the shared relation. Two regions beyond the first make a
+    // three-region world; the scale of each is drawn from the stream.
+    let mut chain: Vec<(f32, f32, f32, f32)> = Vec::new();
+    let mut cursor = hz;
+    let mut chain_hx = hx;
+    let mut union_top = max_y;
+    for _ in 1..=2 {
+        let scale = 1.05 + 0.35 * stream.unit();
+        let hx_i = 0.5 * width * scale;
+        let depth_i = depth * scale;
+        let z_start = cursor + corridor_len;
+        let z_end = z_start + depth_i;
+        // The region is a uniform scale of the first: form, not magnitude.
+        let top = min_y + height * (hx_i / hx.max(1e-6));
+        chain.push((hx_i, z_start, z_end, top));
+        chain_hx = chain_hx.max(hx_i);
+        union_top = union_top.max(top);
+        cursor = z_end;
+    }
+    let union_hx = chain_hx + thickness;
+    let union_max_z = cursor;
     panel(
         [-union_hx, min_y, -hz],
         [union_hx, min_y + thickness, union_max_z],
@@ -326,8 +343,16 @@ pub fn generate(program: &FieldProgram, seed: u64) -> Value {
         "inferred-from-field",
     );
     panel(
-        [-union_hx, max_y - thickness, -hz],
-        [union_hx, max_y, union_max_z],
+        [-union_hx, union_top - thickness, -hz],
+        [union_hx, union_top, union_max_z],
+        ceiling_albedo,
+        ceiling_form,
+        "inferred-from-field",
+    );
+    // The main room closes at its own height; the regions close at theirs.
+    panel(
+        [-hx, max_y - thickness, -hz],
+        [hx, max_y, hz],
         ceiling_albedo,
         ceiling_form,
         "inferred-from-field",
@@ -378,80 +403,102 @@ pub fn generate(program: &FieldProgram, seed: u64) -> Value {
                     "inferred-from-field",
                 );
             }
-            // The corridor: a back wall and two closed ends behind the wall.
-            let nz = hz - niche;
-            panel(
-                [a0, min_y, nz - thickness],
-                [b1, max_y, nz],
-                albedo,
-                wall_form,
-                "inferred-from-field",
-            );
-            panel(
-                [a0 - thickness, min_y, nz],
-                [a0, max_y, z1],
-                albedo,
-                wall_form,
-                "inferred-from-field",
-            );
-            panel(
-                [b1, min_y, nz],
-                [b1 + thickness, max_y, z1],
-                albedo,
-                wall_form,
-                "inferred-from-field",
-            );
-            // The corridor continues to the shared portal, then a second
-            // region of a different size unfolds beyond it.
-            let corridor_end = hz + corridor_len;
-            panel(
-                [a0 - thickness, min_y, z1],
-                [a0, max_y, corridor_end],
-                albedo,
-                wall_form,
-                "inferred-from-field",
-            );
-            panel(
-                [b1, min_y, z1],
-                [b1 + thickness, max_y, corridor_end],
-                albedo,
-                wall_form,
-                "inferred-from-field",
-            );
-            // The portal wall: the corridor's aperture is the shared relation;
-            // the second region's wider flanks continue from it.
-            panel(
-                [-room2_hx, min_y, corridor_end - thickness],
-                [a0 - thickness, max_y, corridor_end],
-                albedo,
-                wall_form,
-                "inferred-from-field",
-            );
-            panel(
-                [b1 + thickness, min_y, corridor_end - thickness],
-                [room2_hx, max_y, corridor_end],
-                albedo,
-                wall_form,
-                "inferred-from-field",
-            );
-            let room2_end = corridor_end + room2_depth;
-            for side in 0..2 {
-                let sign = if side == 0 { -1.0 } else { 1.0 };
+            // The corridor chain: each region joins the previous through a
+            // portal whose aperture is the shared relation.
+            let mut previous = z1;
+            for (region, (hx_i, z_start, z_end, top)) in chain.iter().enumerate() {
                 panel(
-                    [sign * room2_hx - thickness.min(0.0), min_y, corridor_end],
-                    [sign * room2_hx + thickness, max_y, room2_end],
+                    [a0 - thickness, min_y, previous],
+                    [a0, max_y, *z_start],
                     albedo,
                     wall_form,
                     "inferred-from-field",
                 );
+                panel(
+                    [b1, min_y, previous],
+                    [b1 + thickness, max_y, *z_start],
+                    albedo,
+                    wall_form,
+                    "inferred-from-field",
+                );
+                // The near portal wall with the shared aperture.
+                panel(
+                    [-hx_i, min_y, z_start - thickness],
+                    [a0 - thickness, *top, *z_start],
+                    albedo,
+                    wall_form,
+                    "inferred-from-field",
+                );
+                panel(
+                    [b1 + thickness, min_y, z_start - thickness],
+                    [*hx_i, *top, *z_start],
+                    albedo,
+                    wall_form,
+                    "inferred-from-field",
+                );
+                panel(
+                    [a0 - thickness, door_lift, z_start - thickness],
+                    [b1 + thickness, *top, *z_start],
+                    albedo,
+                    wall_form,
+                    "inferred-from-field",
+                );
+                panel(
+                    [-hx_i, min_y, *z_start],
+                    [-hx_i + thickness, *top, *z_end],
+                    albedo,
+                    wall_form,
+                    "inferred-from-field",
+                );
+                panel(
+                    [*hx_i - thickness, min_y, *z_start],
+                    [*hx_i, *top, *z_end],
+                    albedo,
+                    wall_form,
+                    "inferred-from-field",
+                );
+                // The region's own ceiling: the cover material relation, and
+                // a uniform scale keeps its form.
+                panel(
+                    [-hx_i, *top - thickness, *z_start],
+                    [*hx_i, *top, *z_end],
+                    ceiling_albedo,
+                    ceiling_form,
+                    "inferred-from-field",
+                );
+                if region + 1 < chain.len() {
+                    panel(
+                        [-hx_i, min_y, z_end - thickness],
+                        [a0 - thickness, *top, *z_end],
+                        albedo,
+                        wall_form,
+                        "inferred-from-field",
+                    );
+                    panel(
+                        [b1 + thickness, min_y, z_end - thickness],
+                        [*hx_i, *top, *z_end],
+                        albedo,
+                        wall_form,
+                        "inferred-from-field",
+                    );
+                    panel(
+                        [a0 - thickness, door_lift, z_end - thickness],
+                        [b1 + thickness, *top, *z_end],
+                        albedo,
+                        wall_form,
+                        "inferred-from-field",
+                    );
+                } else {
+                    panel(
+                        [-hx_i, min_y, z_end - thickness],
+                        [*hx_i, *top, *z_end],
+                        albedo,
+                        wall_form,
+                        "inferred-from-field",
+                    );
+                }
+                previous = *z_end;
             }
-            panel(
-                [-room2_hx, min_y, room2_end - thickness],
-                [room2_hx, max_y, room2_end],
-                albedo,
-                wall_form,
-                "inferred-from-field",
-            );
             continue;
         }
         let along_x = wall < 2;
@@ -626,21 +673,30 @@ pub fn generate(program: &FieldProgram, seed: u64) -> Value {
     // The gluing carries the light relation into the second region: the
     // same emitter, translated with the region.
     if let Some(first) = lights.first().cloned() {
-        let mut second = first;
-        second["position"] = json!([
-            0.0,
-            min_y + 0.75 * height,
-            hz + corridor_len + 0.5 * room2_depth,
-        ]);
-        lights.push(second);
+        for (_, z_start, z_end, _) in &chain {
+            let mut next = first.clone();
+            next["position"] = json!([
+                0.0,
+                min_y + 0.75 * height,
+                0.5 * (z_start + z_end),
+            ]);
+            lights.push(next);
+        }
+    }
+    let mut regions_json = vec![json!({
+        "min": [-hx, min_y, -hz],
+        "max": [hx, max_y, hz],
+    })];
+    for (hx_i, z_start, z_end, top) in &chain {
+        regions_json.push(json!({
+            "min": [-hx_i, min_y, *z_start],
+            "max": [hx_i, *top, *z_end],
+        }));
     }
 
     json!({
-        "room": { "min": [-union_hx, min_y, -hz], "max": [union_hx, max_y, union_max_z] },
-        "regions": [
-            { "min": [-hx, min_y, -hz], "max": [hx, max_y, hz] },
-            { "min": [-room2_hx, min_y, hz + corridor_len], "max": [room2_hx, max_y, union_max_z] }
-        ],
+        "room": { "min": [-union_hx, min_y, -hz], "max": [union_hx, union_top, union_max_z] },
+        "regions": regions_json,
         "camera": {
             // The observer's gauge is observed (eye height, pitch, fov); its
             // position is the generator's: stand on the short side and look
