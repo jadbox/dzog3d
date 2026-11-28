@@ -252,6 +252,11 @@ pub struct BodySeed {
     /// the least an inference may honestly carry.
     #[serde(default)]
     pub color: Option<[f32; 3]>,
+    /// The body's observed pixels: a page the panel channel already knows how to
+    /// carry. A support without an appearance reads as a pillar; its own crop is
+    /// the least an inference may honestly wear.
+    #[serde(default)]
+    pub sample: Option<serde_json::Value>,
 }
 
 /// A standing humanoid is about a quarter as wide as it is tall. The observed
@@ -266,9 +271,9 @@ fn place_bodies(
     position: [f32; 3],
     yaw: f32,
     bodies: &[BodySeed],
-) -> (Vec<Value>, Vec<Value>) {
+) -> (Vec<Value>, Vec<Value>, Vec<Value>) {
     let [min_x, min_y, min_z, max_x, max_y, max_z] = program.room;
-    let (mut capsules, mut actors) = (Vec::new(), Vec::new());
+    let (mut capsules, mut actors, mut pages) = (Vec::new(), Vec::new(), Vec::new());
     for (id, body) in bodies.iter().enumerate() {
         if !(body.height_m > 0.05) || !(body.distance_m > 0.05) {
             continue;
@@ -305,6 +310,38 @@ fn place_bodies(
             "emission": 0.0,
             "body": id,
         }));
+        if let Some(sample) = body.sample.clone() {
+            // The observed page rides the panel channel: a thin quad at the body,
+            // facing the observer, carrying the footage's own pixels.
+            let half = 0.5 * BODY_ASPECT * height * 1.35;
+            let thin = 0.02;
+            // The body is a capsule of radius `radius`; its page must stand in
+            // front of it, or it is enclosed and never seen.
+            let face = [
+                at[0] + forward[0] * (radius + 0.05),
+                at[1],
+                at[2] + forward[2] * (radius + 0.05),
+            ];
+            let along_x = forward[0].abs() > forward[2].abs();
+            let (min, max) = if along_x {
+                (
+                    [face[0] - thin, min_y, face[2] - half],
+                    [face[0] + thin, min_y + height, face[2] + half],
+                )
+            } else {
+                (
+                    [face[0] - half, min_y, face[2] - thin],
+                    [face[0] + half, min_y + height, face[2] + thin],
+                )
+            };
+            pages.push(json!({
+                "min": min,
+                "max": max,
+                "albedo": body.color.unwrap_or([0.55, 0.50, 0.45]),
+                "style_provenance": "observed",
+                "sample": sample,
+            }));
+        }
         actors.push(json!({
             "id": id,
             "kind": body.kind.clone().unwrap_or_else(|| "creature".into()),
@@ -321,7 +358,7 @@ fn place_bodies(
             },
         }));
     }
-    (capsules, actors)
+    (capsules, actors, pages)
 }
 
 pub fn generate(program: &FieldProgram, seed: u64) -> Value {
@@ -1019,7 +1056,7 @@ pub fn generate_with_bodies(program: &FieldProgram, seed: u64, bodies: &[BodySee
     } else {
         0.0
     };
-    let (capsules, actors) = place_bodies(program, eye, eye_yaw, bodies);
+    let (capsules, actors, pages) = place_bodies(program, eye, eye_yaw, bodies);
     // The `grain` option is a *procedural* noise, not the footage's measured residual.
     // Painting it on a generated surface dresses an invention as an observation, and
     // on a flat wall it reads as faded spots. A generated world carries material
@@ -1041,7 +1078,7 @@ pub fn generate_with_bodies(program: &FieldProgram, seed: u64, bodies: &[BodySee
             "pitch": program.camera.pitch,
             "fov_deg": program.camera.fov_deg,
         },
-        "panels": panels,
+        "panels": panels.into_iter().chain(pages).collect::<Vec<_>>(),
         "lights": lights,
         "apertures": [],
         "capsules": capsules,

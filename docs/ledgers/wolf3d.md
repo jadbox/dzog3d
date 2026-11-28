@@ -463,3 +463,30 @@ guard inside it and the pistol in the player's hand. `out/530` is a 120-frame pa
 **The lesson, and it is the same one as the weapon:** a render is judged by the frame it
 shows. A hero pose that faces an unobserved wall makes a world look like a test room, and
 I drew a conclusion about geometry from a picture that did not contain the geometry.
+
+## The body page rides the panel channel -- and a panel is the wrong primitive
+
+`--bodies` now accepts a `sample` page and emits, beside the capsule, a thin quad carrying
+it through the observed-panel channel. Measured: the page is in the scene (one panel with
+a 48x192 sample), the loader parses it, and its pixels appear in the render.
+
+But it appears as a **thin vertical strip**, in every pose tried: a panel is
+*world-oriented*, and a body sprite must *face the observer*. That is not a tuning issue
+-- it is the wrong primitive:
+
+```
+panel     fixed normal, oriented once when the level is built
+sprite    normal follows the camera, every frame
+```
+
+A Wolf3D guard is a billboard. Anything built on a panel will be edge-on from most
+viewpoints, which is exactly what the renders show.
+
+**The right primitive already exists**: the actor mask/unfold path
+(`viewmodel_mask` -> `unfold_hologram` -> a capsule stack), which builds a *body-shaped*
+form from a silhouette and is attached to the actor, not to the world. The capsule-only
+placement is what reads as a "gray pillar"; the unfold is what would give it shoulders,
+a head and legs.
+
+So this attempt is recorded as a dead end rather than repaired: the page channel is
+correct for observed *surfaces* (that is what it is for) and wrong for a *sprite*.
