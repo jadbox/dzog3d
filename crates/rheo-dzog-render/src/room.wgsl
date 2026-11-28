@@ -3285,7 +3285,13 @@ fn shade(
         let tiled = fract(uv * camera.field_tex.y);
         let tile_origin = vec2<f32>(tile, 0.0);
         let atlas_uv = (tile_origin + (tiled * 126.0 + 1.0) / 128.0) / 16.0;
-        let page = textureSampleLevel(observed_textures, samp, atlas_uv, 0.0).rgb;
+        // Analytic LOD: never sample a texel the pixel cannot resolve, so a
+        // moving camera does not shimmer the tiled texture.
+        let dist = length(p - camera.position_time.xyz);
+        let focal = camera.resolution.y * 0.5 / max(camera.forward_tan.w, 1.0e-4);
+        let texels = dist / max(focal, 1.0) * 128.0 * camera.field_tex.y;
+        let lod = clamp(log2(max(texels, 1.0)), 0.0, 7.0);
+        let page = textureSampleLevel(observed_textures, samp, atlas_uv, lod).rgb;
         albedo = clamp(albedo * (0.6 + page * 0.8), vec3<f32>(0.02), vec3<f32>(1.6));
     }
     // The measured grain: the observed radiance's high-frequency residual,

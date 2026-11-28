@@ -6940,7 +6940,7 @@ impl RoomRenderer {
                 height: OBSERVED_ATLAS_SIZE as u32,
                 depth_or_array_layers: 1,
             },
-            mip_level_count: 1,
+            mip_level_count: 8,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             // Raw Q2 texels: the lightmap and the diffuse sample are both
@@ -7382,7 +7382,7 @@ impl RoomRenderer {
             address_mode_w: wgpu::AddressMode::ClampToEdge,
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
-            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
             ..Default::default()
         });
         let residual_tex = device.create_texture(&wgpu::TextureDescriptor {
@@ -8918,6 +8918,64 @@ impl RoomRenderer {
                 depth_or_array_layers: 1,
             },
         );
+        // Mip chain: the field texture is minified under motion, and level 0
+        // alone shimmers. Box-downsample on the CPU and upload each level.
+        let mut level_w = width;
+        let mut level_h = height;
+        let mut current = rgba.to_vec();
+        let mut level = 1u32;
+        while level < 8 && level_w > 1 && level_h > 1 {
+            let nw = (level_w / 2).max(1);
+            let nh = (level_h / 2).max(1);
+            let mut next = vec![0u8; (nw * nh * 4) as usize];
+            for y in 0..nh {
+                for x in 0..nw {
+                    for channel in 0..4 {
+                        let mut sum = 0u32;
+                        for dy in 0..2 {
+                            for dx in 0..2 {
+                                let sx = (x * 2 + dx).min(level_w - 1);
+                                let sy = (y * 2 + dy).min(level_h - 1);
+                                sum += current[((sy * level_w + sx) * 4 + channel) as usize] as u32;
+                            }
+                        }
+                        next[((y * nw + x) * 4 + channel) as usize] = (sum / 4) as u8;
+                    }
+                }
+            }
+            let row_bytes = nw * 4;
+            let padded = ((row_bytes + 255) / 256) * 256;
+            let mut upload = vec![0u8; (padded * nh) as usize];
+            for y in 0..nh {
+                let src = (y * row_bytes) as usize;
+                let dst = (y * padded) as usize;
+                upload[dst..dst + row_bytes as usize]
+                    .copy_from_slice(&next[src..src + row_bytes as usize]);
+            }
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &self.observed_textures,
+                    mip_level: level,
+                    origin: wgpu::Origin3d { x: 0, y: 0, z: 0 },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &upload,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded),
+                    rows_per_image: Some(nh),
+                },
+                wgpu::Extent3d {
+                    width: nw,
+                    height: nh,
+                    depth_or_array_layers: 1,
+                },
+            );
+            current = next;
+            level_w = nw;
+            level_h = nh;
+            level += 1;
+        }
         self.field_texture_enabled = true;
         self.field_thresholds = thresholds;
     }
