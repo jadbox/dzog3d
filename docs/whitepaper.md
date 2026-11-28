@@ -2174,7 +2174,14 @@ generator as a **probabilistic inverse projection**:
   facets — arch walls about 40 degrees off the axes — that the generator's
   axis-aligned box grammar does not produce; the earlier 0.0185 passed
   circularly because both sides used the same fitted boxes. A split grammar
-  that admits oblique and curved facets is the next refinement.
+  that admits oblique and curved facets is the next refinement. The oblique
+  split is now in the program: two intersecting facets admit a plane from
+  their pencil at a seeded dihedral fraction, and the source morphology can be
+  rebuilt from the live segmented planes. The gate reads **plane-relation
+  0.0048 PASS** and proportions 0.0000; the box grammar's 0.1047 is the
+  negative control. The facet complex travels in `program.facets`; the
+  renderable panels remain the AABB proxy until the renderer admits rotated
+  facets.
 
 - **A level is re-seeded from its own relations, not its vertices.** The
   field program carries the level's generative seed: room proportions, the

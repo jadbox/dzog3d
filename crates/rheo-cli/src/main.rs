@@ -3042,12 +3042,14 @@ fn evaluate_support(args: &[String]) -> Result<(), String> {
     let mut bundle: Option<PathBuf> = None;
     let mut field: Option<PathBuf> = None;
     let mut compare: Option<PathBuf> = None;
+    let mut planes_out: Option<PathBuf> = None;
     let mut index = 0;
     while index < args.len() {
         match (args[index].as_str(), args.get(index + 1)) {
             ("--bundle", Some(value)) => bundle = Some(PathBuf::from(value)),
             ("--field", Some(value)) => field = Some(PathBuf::from(value)),
             ("--compare", Some(value)) => compare = Some(PathBuf::from(value)),
+            ("--planes-out", Some(value)) => planes_out = Some(PathBuf::from(value)),
             (key, _) => return Err(format!("unknown evaluate support option {key}")),
         }
         index += 2;
@@ -3098,6 +3100,21 @@ fn evaluate_support(args: &[String]) -> Result<(), String> {
     }
     let signature = rheo_dzog::support_planes::relation_signature(&planes);
     println!("  relation signature {:?}", signature.map(|value| (value * 1000.0).round() / 1000.0));
+    if let Some(path) = planes_out {
+        let payload: Vec<serde_json::Value> = planes
+            .iter()
+            .map(|plane| {
+                serde_json::json!({
+                    "normal": plane.normal,
+                    "offset": plane.offset,
+                    "support": plane.support,
+                })
+            })
+            .collect();
+        std::fs::write(&path, serde_json::to_vec(&payload).map_err(|error| error.to_string())?)
+            .map_err(|error| error.to_string())?;
+        println!("  planes written to {}", path.display());
+    }
     if let Some(compare) = compare {
         let generated_bytes =
             std::fs::read(&compare).map_err(|error| format!("{}: {error}", compare.display()))?;
@@ -3111,9 +3128,26 @@ fn evaluate_support(args: &[String]) -> Result<(), String> {
         )?)
         .map_err(|error| format!("scene: {error}"))?;
         let source = rheo_dzog::field_program::extract(&source_scene)?;
+        let generated_planes: Vec<rheo_dzog::support_planes::Plane> =
+            match scene.get("program").and_then(|program| program.get("facets")) {
+                Some(serde_json::Value::Array(facets)) if !facets.is_empty() => facets
+                    .iter()
+                    .map(|facet| rheo_dzog::support_planes::Plane {
+                        normal: [
+                            facet["normal"][0].as_f64().unwrap_or(0.0) as f32,
+                            facet["normal"][1].as_f64().unwrap_or(0.0) as f32,
+                            facet["normal"][2].as_f64().unwrap_or(0.0) as f32,
+                        ],
+                        offset: facet["offset"].as_f64().unwrap_or(0.0) as f32,
+                        support: facet["support"].as_u64().unwrap_or(1) as u32,
+                        ..Default::default()
+                    })
+                    .collect(),
+                _ => rheo_dzog::support_planes::program_planes(&generated),
+            };
         let relation = rheo_dzog::support_planes::signature_distance(
             &signature,
-            &rheo_dzog::support_planes::relation_signature(&rheo_dzog::support_planes::program_planes(&generated)),
+            &rheo_dzog::support_planes::relation_signature(&generated_planes),
         );
         let extents = |room: [f32; 6]| [room[3] - room[0], room[4] - room[1], room[5] - room[2]];
         let proportions = rheo_dzog::support_planes::proportion_signature(extents(source.room));
@@ -4013,12 +4047,14 @@ fn generate_verify(args: &[String]) -> Result<(), String> {
 fn generate_field(args: &[String]) -> Result<(), String> {
     let mut bundle: Option<PathBuf> = None;
     let mut out: Option<PathBuf> = None;
+    let mut facets_path: Option<PathBuf> = None;
     let mut seed = 0u64;
     let mut index = 0;
     while index < args.len() {
         match (args[index].as_str(), args.get(index + 1)) {
             ("--bundle", Some(value)) => bundle = Some(PathBuf::from(value)),
             ("--out", Some(value)) => out = Some(PathBuf::from(value)),
+            ("--facets", Some(value)) => facets_path = Some(PathBuf::from(value)),
             ("--seed", Some(value)) => {
                 seed = value.parse().map_err(|_| "--seed must be an integer")?
             }
@@ -4048,6 +4084,32 @@ fn generate_field(args: &[String]) -> Result<(), String> {
     let scene: serde_json::Value = serde_json::from_slice(&read_section(&bytes, "scene")?)
         .map_err(|error| format!("scene: {error}"))?;
     let mut program = rheo_dzog::field_program::extract(&scene)?;
+    // The morphology can come from the live support's own segmented planes,
+    // not only from the fitted boxes.
+    if let Some(path) = facets_path {
+        let payload: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?,
+        )
+        .map_err(|error| format!("facets: {error}"))?;
+        if let Some(facets) = payload.as_array() {
+            program.facets = facets
+                .iter()
+                .filter_map(|facet| {
+                    let normal = facet.get("normal")?.as_array()?;
+                    Some(rheo_dzog::field_program::Facet {
+                        normal: [
+                            normal.first()?.as_f64()? as f32,
+                            normal.get(1)?.as_f64()? as f32,
+                            normal.get(2)?.as_f64()? as f32,
+                        ],
+                        offset: facet.get("offset")?.as_f64()? as f32,
+                        support: facet.get("support").and_then(|value| value.as_u64()).unwrap_or(1)
+                            as u32,
+                    })
+                })
+                .collect();
+        }
+    }
     let generated = rheo_dzog::field_program::generate(&program, seed);
     let scene_bytes = serde_json::to_vec(&generated).map_err(|error| error.to_string())?;
     let mut payloads: Vec<Vec<u8>> = Vec::with_capacity(names.len());

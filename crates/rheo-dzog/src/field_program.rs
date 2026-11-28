@@ -22,6 +22,17 @@ pub struct FieldProgram {
     pub camera: CameraSeed,
     /// The exposure/GI options, inherited from the source scene.
     pub options: Value,
+    /// Boundary planes as normalized blades (normal, offset): the morphology
+    /// when it is segmented from the live support rather than the fitted boxes.
+    pub facets: Vec<Facet>,
+}
+
+/// One normalized boundary plane: `normal · x + offset = 0`.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Facet {
+    pub normal: [f32; 3],
+    pub offset: f32,
+    pub support: u32,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -132,6 +143,7 @@ pub fn extract(scene: &Value) -> Result<FieldProgram, String> {
             .get("options")
             .cloned()
             .unwrap_or_else(|| json!({ "exposure": 1.0 })),
+        facets: Vec::new(),
     })
 }
 
@@ -172,6 +184,47 @@ fn plane_kind(plane: &PlaneSeed, room: [f32; 6]) -> usize {
     } else {
         3
     }
+}
+
+/// The oblique split: two intersecting boundary planes admit a plane from the
+/// pencil through their meet line. `t = 0.5` is the dihedral bisector;
+/// `t in (0, 1)` moves along the geodesic between them. This is the
+/// non-axis-aligned facet the box grammar lacks.
+pub fn split_oblique(facets: &[Facet], seed: u64) -> Option<Facet> {
+    if facets.len() < 2 {
+        return None;
+    }
+    let mut stream = Stream(seed ^ 0x0B1C_2D3E);
+    let mut best: Option<(Facet, f32)> = None;
+    for _ in 0..16 {
+        let a = facets[stream.pick(facets.len())];
+        let b = facets[stream.pick(facets.len())];
+        let cosine = (a.normal[0] * b.normal[0]
+            + a.normal[1] * b.normal[1]
+            + a.normal[2] * b.normal[2])
+            .abs();
+        if cosine > 0.7 {
+            continue;
+        }
+        let t = 0.3 + 0.4 * stream.unit();
+        let mut normal = [
+            a.normal[0] - t * b.normal[0],
+            a.normal[1] - t * b.normal[1],
+            a.normal[2] - t * b.normal[2],
+        ];
+        let length = (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2])
+            .sqrt()
+            .max(1e-6);
+        for value in &mut normal {
+            *value /= length;
+        }
+        let offset = (a.offset - t * b.offset) / length;
+        let facet = Facet { normal, offset, support: 1 };
+        if best.as_ref().map_or(true, |(_, angle)| angle < &cosine) {
+            best = Some((facet, cosine));
+        }
+    }
+    best.map(|(facet, _)| facet)
 }
 
 /// Unfold the program into a new scene section. One Split/Bind pair, applied
@@ -313,6 +366,29 @@ pub fn generate(program: &FieldProgram, seed: u64) -> Value {
         }
     }
 
+    // The facet complex: the program's own boundary planes, plus the oblique
+    // split. This is the generative field; the AABB panels remain the render
+    // proxy until the renderer admits rotated facets.
+    let mut facets_json: Vec<Value> = program
+        .facets
+        .iter()
+        .map(|facet| {
+            json!({
+                "normal": facet.normal,
+                "offset": facet.offset,
+                "support": facet.support,
+                "provenance": "inferred-from-field",
+            })
+        })
+        .collect();
+    if let Some(facet) = split_oblique(&program.facets, seed) {
+        facets_json.push(json!({
+            "normal": facet.normal,
+            "offset": facet.offset,
+            "support": facet.support,
+            "provenance": "inferred-from-field",
+        }));
+    }
     let light = program.light.as_ref().map(|light| {
         // The light is one relation with the room: conjugate its offset by the
         // same element, then reflect it through the centre.
@@ -361,6 +437,7 @@ pub fn generate(program: &FieldProgram, seed: u64) -> Value {
             "seed": seed,
             "source_planes": program.planes.len(),
             "source_room": program.room,
+            "facets": facets_json,
             "provenance": "generated-from-field"
         }
     })
