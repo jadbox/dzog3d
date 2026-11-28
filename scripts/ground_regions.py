@@ -46,6 +46,8 @@ def main():
     parser.add_argument("--out", required=True)
     parser.add_argument("--margin", type=float, default=0.12)
     parser.add_argument("--model", default="Qwen3VL-8B-Instruct-Q4_K_M")
+    # A region whose crop does not show its label is rejected, not relabelled.
+    parser.add_argument("--rejected", nargs="*", default=[])
     args = parser.parse_args()
 
     image = Image.open(args.frame).convert("RGB")
@@ -90,6 +92,8 @@ def main():
                 "source_frame": os.path.basename(args.frame),
                 "model": args.model,
                 "provenance": "observed-region (the footage's own pixels)",
+                "verdict": "rejected" if slug(name) in args.rejected
+                or name in args.rejected else "accepted",
             }
         )
         print(f"{name}: {crop} -> {path}")
