@@ -2159,7 +2159,10 @@ generator as a **probabilistic inverse projection**:
   multi-view flux, and a witness snap — and all are neutral or negative. The
   grazing depth blocks are under-observed, not mis-fitted: the missing
   information is observations, and no statistic over the same observations
-  recovers it. At the
+  recovers it. Carrying the source's own high-frequency detail over the fused
+  surface (a full mip chain, the band chosen by incidence) reads 18.91 / 0.191
+  / 0.417: MAE and SSIM improve, edge IoU falls 0.015. The residual is
+  sub-texel alignment of the fused position, not missing detail. At the
   nearest held-out pose the reconstruction reads 2.48 / 0.905 / 0.968; at a
   registered pose it is exact (0.00 / 1.000 / 1.000). The pass is opt-in
   (`RHEO_WARP_FUSION=1`) until the other seeds are re-scored.
