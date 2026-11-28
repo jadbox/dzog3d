@@ -4972,6 +4972,55 @@ fn bake_panel_pages(
         if covered * 20 < (T * T) as usize {
             continue; // under 5 % of the face: a page of holes is not a page
         }
+        // A hole in the page is an unobserved texel. It must not be black (a hole
+        // in the world) and it must not be a neighbour's smear (observed pixels
+        // carried where they do not belong). It is the panel's own fitted albedo:
+        // the surface's material, at the value the fit gave it.
+        loop {
+            let mut changed = false;
+            let known = valid.clone();
+            for y in 0..T as i32 {
+                for x in 0..T as i32 {
+                    let idx = (y as u32 * T + x as u32) as usize;
+                    if valid[idx] {
+                        continue;
+                    }
+                    let mut found = None;
+                    'search: for radius in 1..=T as i32 {
+                        for dy in -radius..=radius {
+                            for dx in -radius..=radius {
+                                let (nx, ny) = (x + dx, y + dy);
+                                if nx < 0 || ny < 0 || nx >= T as i32 || ny >= T as i32 {
+                                    continue;
+                                }
+                                let n = (ny as u32 * T + nx as u32) as usize;
+                                if known[n] {
+                                    found = Some(n);
+                                    break 'search;
+                                }
+                            }
+                        }
+                    }
+                    let fill = [
+                        at(&panel["albedo"], 0),
+                        at(&panel["albedo"], 1),
+                        at(&panel["albedo"], 2),
+                    ];
+                    let _ = found;
+                    for c in 0..3 {
+                        pixels[idx * 4 + c] = (fill[c].clamp(0.0, 1.0) * 255.0) as u8;
+                    }
+                    // Alpha 0 marks a texel whose colour is *reflectance*, not
+                    // observed radiance: the light still applies to it.
+                    pixels[idx * 4 + 3] = 0;
+                    valid[idx] = true;
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
         pages.push((index, pixels, T, T));
         if std::env::var("RHEO_BAKE_COVERAGE").is_ok() {
             eprintln!(
@@ -5607,10 +5656,12 @@ fn generate_field(args: &[String]) -> Result<(), String> {
         let saxis = (0..3).min_by(|a, c| ssize[*a].total_cmp(&ssize[*c])).unwrap_or(1);
         let sroom = &scene["room"];
         let (slow, shigh) = (at(&sroom["min"], saxis), at(&sroom["max"], saxis));
-        // The panel's *centre* on the thinnest axis, not its face: the face
-        // offset is the shell thickness, which scales with the room.
-        let sfrac = (0.5 * (sb[saxis] + sb[saxis + 3]) - slow) / (shigh - slow).max(1.0e-6);
-        let (gmin, gmax) = (at(&generated["room"]["min"], saxis), at(&generated["room"]["max"], saxis));
+        // Match the *plane*, in metres, not a fraction of the room: the generator
+        // extends the corridor, so the same wall sits at the same absolute
+        // coordinate while its fraction of the room changes. Panels on the same
+        // plane along the corridor are the same surface extended.
+        let splane = 0.5 * (sb[saxis] + sb[saxis + 3]);
+        let span = (shigh - slow).abs().max(1.0e-3);
         let Some(panels) = generated.get_mut("panels").and_then(|value| value.as_array_mut()) else { continue };
         let mut attached = 0usize;
         for panel in panels.iter_mut() {
@@ -5623,8 +5674,8 @@ fn generate_field(args: &[String]) -> Result<(), String> {
             if gaxis != saxis {
                 continue;
             }
-            let gfrac = (0.5 * (gb[gaxis] + gb[gaxis + 3]) - gmin) / (gmax - gmin).max(1.0e-6);
-            if (gfrac - sfrac).abs() > 0.05 {
+            let gplane = 0.5 * (gb[gaxis] + gb[gaxis + 3]);
+            if (gplane - splane).abs() > 0.06 * span {
                 continue;
             }
             panel["sample"] = serde_json::json!({

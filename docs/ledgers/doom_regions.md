@@ -624,3 +624,36 @@ reason (HUD pixels) at once.
 
 Source panel 1 (12.9 %) still attaches to 0 generated panels: the x-min wall is baked
 but not matched. That is the next small fix.
+
+## The blotches are the observer overlay, and the page holes are a second defect
+
+`out/510`/`out/511` showed black blotches in mid-frame. Isolated by the switch:
+
+```
+inside the overlay rect [0.41,0.70,0.55,0.85]
+  with the overlay    541 pixels darker than 40, min 0
+  without             0 pixels darker than 40,   min 150
+```
+
+So the blotches are the **observer's overlay** -- the measured screen-locked region,
+which reads as the status bar, composited at its rect. Its black UI pixels paint onto
+the floor. Withheld by default now (`RHEO_OVERLAY=1` enables it for the A/B gate),
+because its identity is still contradictory across VLM reads.
+
+The per-panel page had **its own** defect: unobserved texels were left at RGB 0 and
+became black holes in the world. Three fills were measured:
+
+| fill | black pixels | vs `doom_full` | vs `doom_walk` |
+| --- | --- | --- | --- |
+| none (holes) | 133,823 | 0.2122 | **0.1337** |
+| nearest observed texel | 787 | 0.3192 | 0.3042 |
+| panel albedo, alpha 255 | 787 | 0.3277 | 0.3121 |
+| panel albedo, **alpha 0** (reflectance) | 787 | 0.2999 | 0.2844 |
+
+**Correction to the previous entry.** The 0.1892 / 0.1737 improvement was measured on
+a render that still had black holes *and* the overlay blotches. Black holes happen to
+match the source's dark statistics, so the gate was partly rewarding the defect. With
+both defects fixed (no holes, no overlay) the atlas is **neutral**: 0.2999 / 0.2844
+against 0.2997 / 0.2830 without. The per-panel channel is correct and costs nothing,
+but it does not yet improve the gate, because the observed content is one wall at
+13-17 % and the rest is the fitted albedo.

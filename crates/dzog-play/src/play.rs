@@ -4856,12 +4856,16 @@ pub(crate) fn swept_move(
 
 fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> Result<(), String> {
     let style = load_style(&options.bundle)?;
-    // The observer's face is a measured region, not a requirement: a switch
-    // isolates what it contributes so the composite can be gated.
-    let overlay = if std::env::var("RHEO_NO_OVERLAY").is_ok() {
-        None
-    } else {
+    // The observer's face is measured but its identity is not settled: on Doom
+    // the extractor picks a region that reads as the status bar, whose black UI
+    // paints blotches onto the floor. Withheld by default; `RHEO_OVERLAY=1`
+    // turns it on for the A/B gate.
+    let overlay = if std::env::var("RHEO_OVERLAY").is_ok()
+        && std::env::var("RHEO_NO_OVERLAY").is_err()
+    {
         load_overlay(&options.bundle)?
+    } else {
+        None
     };
     // The appearance section has two jobs: the material bake reads it, the
     // player consumes it as the observed field. They are separable, and this
