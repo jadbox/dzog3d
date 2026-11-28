@@ -920,3 +920,19 @@ So the class atlas accounts for ~19 % and the per-panel pages for **1.4 %**. The
 attach (17 panels) but contribute almost nothing, and changing their resolution from
 48 to 128 changed nothing at all -- which is what a channel that barely reaches the
 surface looks like. The 20 % was the class atlas.
+
+## The page channel is dead, and it is the wrong shape (measured)
+
+A shader probe painted the sampled-page branch magenta and rendered the level seed:
+**0 of 230,400 pixels** took it. The per-panel page never reaches the surface. The
+1.36 % that appeared when pages were toggled was indirect, and the 48 -> 128
+resolution change moving nothing was the same signature.
+
+A page per panel is a Cartesian construction: one bitmap glued to each atom of
+geometry, duplicated per panel (17 copies in the scene JSON, which is what capped its
+resolution), requiring a source-to-generated panel matching rule. Every one of those
+links is a place to fail, and it failed.
+
+The field-based object already exists: **one observed field** over the support, the one
+the holdout reprojects. The design decision and its falsifier are recorded in
+`docs/brainstorming/2026-11-28-material-is-a-field-not-a-page.md`.
