@@ -421,3 +421,15 @@ Still null, and the reason is in the atlas itself: the five tiles are nearly fla
 surfaces of this room *are* uniform -- grey tech wall -- so there is no colour for
 the atlas to add and no structure for it to compete with. A split channel cannot
 invent content the footage does not have.
+
+## Contact-sheet grounding is rejected (measured contradiction)
+
+A 4x4 contact sheet of the first 16 fit frames was offered for object grounding.
+The model answered "#5-#8 enemy, #9-#16 barrel". Cell **#6 is `f_0010.png`**, and the
+same frame read at full resolution one turn earlier returned **"none"**. Two reads
+of the same pixels disagree, and the sheet's answers split exactly along rows
+(#5-#8 = row 2, #9-#16 = rows 3-4), which is the signature of a layout prior rather
+than image content.
+
+So the sheet result is rejected, and object grounding is done per frame at full
+resolution only. Contact sheets are for *candidate finding*, never for evidence.
