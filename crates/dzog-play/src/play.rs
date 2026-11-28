@@ -292,6 +292,20 @@ pub struct PlayOverlay {
 /// The world's door relations: an aperture, and the leaf that closes it. The
 /// generator cuts the opening in a wall and names its support; the session is what
 /// opens it.
+/// A body's capsules are the ones inside its own support's reach.
+///
+/// The level's explicate mesh bakes everything else; a body is not baked, because
+/// it moves and because its surface is the smin field, not a coarse triangle
+/// projection of it. The reach is the figure's own -- a fraction of its measured
+/// height -- so no absolute metre is invented.
+fn belongs_to_body(capsule: &rheo_dzog_render::room::Capsule, supports: &[([f32; 3], f32)]) -> bool {
+    supports.iter().any(|(support, height)| {
+        let reach = 0.35 * height;
+        (capsule.a[0] - support[0]).abs() <= reach
+            && (capsule.a[2] - support[2]).abs() <= reach
+            && capsule.a[1] <= support[1] + height + 0.35 * reach
+    })
+}
 pub fn load_doors(path: &Path) -> Vec<([f32; 3], f32, u32)> {
     let Ok(bytes) = std::fs::read(path) else {
         return Vec::new();
@@ -3186,7 +3200,11 @@ pub fn parse_scene(bytes: &[u8]) -> Result<RoomScene, String> {
             }
             spec.scale = next;
         }
-        let body = enemy_body(position, yaw, 0.0, 0.0, 0.0, 0.0, &spec);
+        let body = if std::env::var("RHEO_ACTOR_NOCAP").is_ok() {
+            Vec::new()
+        } else {
+            enemy_body(position, yaw, 0.0, 0.0, 0.0, 0.0, &spec)
+        };
         if std::env::var("RHEO_ACTOR_DEBUG").is_ok() {
             let top = body.iter().map(|c| c.b[1]).fold(f32::NEG_INFINITY, f32::max);
             let bottom = body.iter().map(|c| c.a[1]).fold(f32::INFINITY, f32::min);
@@ -5288,7 +5306,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
     }
     // The observed crops are drawn by the renderer's own depth-tested pass.
     // Appearance is observed; the support remains a labelled inference.
-    if !style.billboards.is_empty() {
+    if !style.billboards.is_empty() && std::env::var("RHEO_NO_BILLBOARD").is_err() {
         let sprites: Vec<rheo_dzog_render::room::BillboardSprite> = style
             .billboards
             .iter()
@@ -5352,8 +5370,47 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         std::fs::create_dir_all(dir).map_err(|error| format!("{}: {error}", dir.display()))?;
     }
     let facets = load_facets(&options.bundle);
-    let mut complex =
-        FieldComplex::from_scene_sections_with_facets(authored, &facets, 16.0, 24, GI_DIMS)?;
+    // The level's explicate mesh is static geometry. A body is not: it moves, it
+    // is a field, and baking it into the level pages drew it from a coarse
+    // triangle mesh -- the figure the eye saw was the mesh, not the smin field.
+    // The complex therefore sees the level without the bodies; the bodies are
+    // traced analytically from scene.capsules, where their field lives.
+    let supports: Vec<([f32; 3], f32)> = bodies
+        .iter()
+        .filter_map(|body| body.at(0.0).map(|point| (point, body.height)))
+        .collect();
+    let mut static_scene = authored.clone();
+    static_scene.observed = None;
+    static_scene
+        .capsules
+        .retain(|capsule| !belongs_to_body(capsule, &supports));
+    // The bodies are the frame's dynamic section, not the level's pages: the
+    // renderer traces them as their field, which is what a body is.
+    let body_capsules: Vec<rheo_dzog_render::room::Capsule> = authored
+        .capsules
+        .iter()
+        .filter(|capsule| belongs_to_body(capsule, &supports))
+        .cloned()
+        .collect();
+    if std::env::var("RHEO_ACTOR_DEBUG").is_ok() {
+        eprintln!(
+            "  bodies {} supports {:?} capsules {} body capsules {}",
+            bodies.len(),
+            supports
+                .iter()
+                .map(|(p, h)| (p.map(|v| (v * 100.0).round() / 100.0), *h))
+                .collect::<Vec<_>>(),
+            authored.capsules.len(),
+            body_capsules.len()
+        );
+    }
+    let mut complex = FieldComplex::from_scene_sections_with_facets(
+        &static_scene,
+        &facets,
+        16.0,
+        24,
+        GI_DIMS,
+    )?;
     let base_yaw = authored.camera.yaw;
     let still_pose = options.pose.as_ref().map(|path| {
         let text = std::fs::read_to_string(path).expect("pose json");
@@ -5778,6 +5835,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                     0.5,
                 ));
             }
+            dynamic.extend(body_capsules.iter().cloned());
             complex.set_dynamic(&mut level_frame, &dynamic);
         } else if let Some(actor) = actor.as_ref() {
             let mut dynamic = if options.first_person {
@@ -5819,9 +5877,11 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         }
         if let Some(combat) = combat.as_mut() {
                 let (tris, bmin, bmax) = combat.enemy_mesh();
-                level_frame
-                    .field
-                    .set_dynamic_mesh(tris, bmin, bmax, frame as u64 + 1)?;
+                if std::env::var("RHEO_NO_ACTOR_MESH").is_err() {
+                    level_frame
+                        .field
+                        .set_dynamic_mesh(tris, bmin, bmax, frame as u64 + 1)?;
+                }
                 dynamic.extend(combat.projectile_capsules());
                 if options.first_person {
                     dynamic.extend(combat.viewmodel_capsules(actor));
@@ -5829,7 +5889,14 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                     dynamic.extend(combat.weapon_capsules(actor));
                 }
             }
+            dynamic.extend(body_capsules.iter().cloned());
             complex.set_dynamic(&mut level_frame, &dynamic);
+        }
+        // A body is the frame's dynamic section, however the mode reached this
+        // loop: the renderer's implicit sections come from there, not from the
+        // authored scene and not from the level's baked pages.
+        if level_frame.field.dynamic.is_none() && !body_capsules.is_empty() {
+            complex.set_dynamic(&mut level_frame, &body_capsules);
         }
         let observed = complex.observed_geometry_pages(&level_frame);
         scene.observed = Some(observed);

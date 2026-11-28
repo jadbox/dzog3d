@@ -1,79 +1,3 @@
-below the sprite's base: the quad stands on the ground, and from a 1.45 m eye the ground line
-cuts it. At the measured 0.15 m the visible remainder is about two pixels tall, which does not
-survive an 8-bit difference at all.
-
-So the two facts are now settled, and they are not an engine defect:
-
-1. the billboard path is exercised and the sprite is drawn;
-2. the source's 22-px pickup, placed at its measured angular size, is **below the resolution of
-   the frame it is drawn in** at any distance a player takes it from.
-
-## The gaze law, and what it did not fix
-
-The walk never had the item in frame for a second reason: a floor support sits far below a
-level gaze, so a body walking straight at one looks over it. The observer now takes the
-target's elevation, bounded to what a head can do (`look = atan(drop/reach)` clamped, fading in
-within 4 m). That is correct and stays -- but it cannot enlarge a sprite, so the clip still
-shows no pickup.
-
-## Blocked, precisely
-
-The item cannot be demonstrated from this footage. Needed from outside: **one frame where a
-pickup is within ~2 m of the camera**, or **one hand-marked box** around a pickup you know is
-there. With either, the chain is already built end to end: crop -> page -> billboard -> measured
-angular size -> provenance, and the loop becomes readable.
-
-Artefacts: `out/569_wolf3d_pickup_clip.mp4` (the walk; item drawn but sub-pixel).
-
-Suites: 194 render.
-
-[showing lines 49-1031 of 1031; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_223a55ebf001yObntXzhb0MxGO.out]
-## Reflections and caustics: a regression I caused, and its measured cost
-
-Reported from `demo3d`: reflections and caustics are gone. Cause, mine: the deferred-secondary
-pipeline is the pass that shades secondary rays, and its fragment entry is where
-`metal_response` runs -- the function that traces the reflection ray and produces both the
-reflected metal and the caustic that follows it. When the NVIDIA compiler would not finish
-`fs_deferred`, I routed that pipeline to `fs_deferred_primary` to unblock the build. That
-compiled fast and deleted the effect.
-
-Restoring it was tried three ways, each with a hard cap:
-
-| variant | compile result |
-| --- | --- |
-| full law, unchanged | 169 s, 240 s, 637 s -- never finished |
-| full law with the glass branch dead-coded | 240 s -- never finished |
-| primary-hit entry (shipped default) | **260-374 ms**, cold 6.9 s |
-
-So the glass branch is not the driver's problem, and the full law is simply outside what this
-driver completes at this module size.
-
-The two forms are now **one switch**, so the cost is measured rather than folklore:
-
-```
-rheo-play / demo3d              fast path, ~300 ms, no secondary reflection
-DZOG_FULL_SECONDARY=1           full law, reflections + caustics, never compiles here
-```
-
-`demo3d --fixture` completes in 20.8 s on the fast path (it exits 1 on its own p95 drift
-assertion, 11.68 ms against 3.00 -- a timing check, recorded). Suites green: 194 render, 83
-play.
-
-This is a **decision for the owner**, not a thing to guess: the fast path keeps iteration ~1 s
-and loses a reflected metal highlight; the full path has the effect and never reaches a first
-frame here. The engineering way out -- split the secondary law into its own small entry so the
-compiler sees less -- is the next step, and it is real work rather than a switch.
-
-## The level lever, measured and negative
-
-Trying to close the 2.77x darkness without losing contrast:
-
-| configuration | mean | ratio to source | contrast gap |
-| --- | --- | --- | --- |
-| default | 0.056 | 2.71 | 0.090 |
-| exposure 2.16 | 0.150 | 1.01 | **0.223** |
-| exposure 2.16 + bloom off | 0.056 | 2.71 | 0.090 |
-| exposure 2.16 + bloom off + ambient 0.02 | 0.056 | 2.71 | 0.090 |
 
 `RHEO_OPT_bloom=0` has **no effect at all** -- the numbers are identical to three decimals, so
 that switch is not reaching the pass it names. Worth fixing on its own: a diagnostic that
@@ -1082,3 +1006,62 @@ red.
 Artifacts: `out/591_wolf3d_guard_forms.png`, `out/592_wolf3d_guard_field.mp4`.
 
 Suites: 85 play (2 new), 19 + 5 CLI.
+
+[showing lines 77-1084 of 1084; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_2242968ff001jPfG0hV0J6BlXR.out]
+## The body is the field, and a join is a relation (measured)
+
+**What the eye saw was the level's mesh.** A probe that coloured the visible hit
+by kind made every pixel of the frame kind 9 -- observed triangle -- including the
+guard. The level complex is built from the scene *with* the actor bodies in it, so
+each body was baked into the level pages and drawn as its coarse projection. The
+analytic paths (`trace_holon_field`, `implicit_capsule_hit`) were never reached:
+a red `hit.color` in the field path changed nothing, while the palette changed the
+figure and shifting its capsules removed it.
+
+The renderer takes capsules **only** from `PreparedFrame.dynamic`. Three changes
+follow, and they are one law -- one surface, one hit:
+
+1. the level complex is built from the scene **without** the bodies
+   (`belongs_to_body`, a body's own reach: 0.35 x its measured height);
+2. the body capsules are added to the frame's **dynamic section** (the mode used
+   here never called `set_dynamic`, so the frame had no dynamic section at all);
+3. `scene.capsules` stays authoring-only and is cleared as before.
+
+**Acceptance probe passes.** `hit.color = vec3(1,0,0)` in `trace_holon_field`
+inside `trace_holon_field` now turns the whole guard red; with the probe removed
+the same figure is a smooth manifold. The wedge, the facets and the conical head
+were the mesh, not the plan.
+
+**A join is a relation of identity, not a magnitude.** With the field finally
+visible the bodies were "standing marshmallow men": one soft mass with no
+distinctions. Two magnitude rules were tried and rejected -- a fillet of half,
+then a sixth, of the smaller radius; both argue a shape into existence. The law
+that works reads the plan's provenance: a segment whose role matches its parent's
+is the same mass and keeps its authored fillet; a segment whose role differs is a
+*distinction* and its union is hard. Material superposition shares the same
+`smin` weight, so the colour changes exactly at the crease. Measured: the helmet
+rim, the boot tops, the hands and the weapon are distinct; the masses stay smooth.
+Test: `a_join_is_a_relation_of_identity_not_a_magnitude`.
+
+| | baked mesh | field + relational joins |
+| --- | --- | --- |
+| guard's surface | faceted triangles, conical head | smooth manifold |
+| gate mean | 0.155 (0.98x) | **0.162 (0.93x)** |
+| contrast gap | 0.102 | **0.045** |
+| gate | PASS | **PASS** |
+
+VLM on `out/591`: "The enemy figures are **smooth, not faceted**, with rounded,
+egg-like heads that appear to be helmets. They lack distinct facial features,
+wearing a simple white uniform with brown boots. In one render, one figure holds a
+wooden bat-like weapon." On the walk frame: "Yes, it reads as a Wolfenstein 3D
+style level."
+
+**Still wrong, named:** the face has no features (the helmet covers the skull and
+the face capsule does not clear it); the rifle reads as a wooden club (it wears
+`BodyRole::Bone`, a pale material); the uniform is pale against the source's dark
+grey. The learned enemy's mesh is still baked through `set_dynamic_mesh` -- the
+same defect, one actor further out.
+
+Artifacts: `out/591_wolf3d_guard_forms.png`, `out/592_wolf3d_guard_field.mp4`.
+
+Suites: 86 play (1 new), 19 + 5 CLI.

@@ -872,13 +872,18 @@ fn holon_field_dist(p: vec3<f32>, base: u32, count: u32) -> f32 {
         let r1 = c.a.w;
         let r2 = select(r1, c.b.w, c.b.w > 0.0);
         let dc = sd_round_cone(p, c.a.xyz, c.b.xyz, r1, r2);
-        if (k > 0.0) {
-            let h = clamp(0.5 + 0.5 * (d - dc) / k, 0.0, 1.0);
-            d = mix(d, dc, h) - k * h * (1.0 - h);
+        // A fillet is a relation of the parts it joins, not an absolute metre: a
+        // blend wider than half the smaller radius swallows the part whole. The
+        // masses still merge smoothly; a helmet, an eye or a hand keeps its own
+        // boundary, because its radius sets the most it can be rounded by.
+        let kf = k;
+        if (kf > 0.0) {
+            let h = clamp(0.5 + 0.5 * (d - dc) / kf, 0.0, 1.0);
+            d = mix(d, dc, h) - kf * h * (1.0 - h);
             relief = mix(relief, c.form.y, h);
         } else {
             // Negative `blend` carves a smooth hollow (eye sockets, visors, jaws).
-            let kc = -k;
+            let kc = -kf;
             let h = clamp(0.5 - 0.5 * (d + dc) / kc, 0.0, 1.0);
             d = mix(d, -dc, h) + kc * h * (1.0 - h);
         }
@@ -912,15 +917,18 @@ fn holon_field_material(p: vec3<f32>, base: u32, count: u32) -> HolonMaterial {
         let r2 = select(r1, c.b.w, c.b.w > 0.0);
         let dc = sd_round_cone(p, c.a.xyz, c.b.xyz, r1, r2);
         let rough = select(0.55, clamp(c.form.w, 0.05, 1.0), c.form.w > 0.0);
-        if (k > 0.0) {
-            let h = clamp(0.5 + 0.5 * (d - dc) / k, 0.0, 1.0);
-            d = mix(d, dc, h) - k * h * (1.0 - h);
+        // The same fillet law as the distance field, and the same weight: material
+        // and boundary are two faces of one superposition.
+        let kf = k;
+        if (kf > 0.0) {
+            let h = clamp(0.5 + 0.5 * (d - dc) / kf, 0.0, 1.0);
+            d = mix(d, dc, h) - kf * h * (1.0 - h);
             mat.albedo = mix(mat.albedo, c.color.rgb, h);
             mat.emission = mix(mat.emission, c.color.w, h);
             mat.metallic = mix(mat.metallic, clamp(c.form.z, 0.0, 1.0), h);
             mat.roughness = mix(mat.roughness, rough, h);
         } else {
-            let kc = -k;
+            let kc = -kf;
             let h = clamp(0.5 - 0.5 * (d + dc) / kc, 0.0, 1.0);
             d = mix(d, -dc, h) + kc * h * (1.0 - h);
             // Carved interior takes the carve's dark tint cleanly.
@@ -5026,6 +5034,7 @@ fn resolve_shade_out(
 ) -> FsOut {
     var base_color = base_color_in;
     var field_color = field_color_in;
+
     // The channel field at this hit point, not a per-triangle bake.
     if (hit.valid) {
         let terms = residual_appearance(hit.p);
@@ -5134,6 +5143,7 @@ fn fs_deferred_secondary(@builtin(position) frag: vec4<f32>) -> FsOut {
     let split = surface_split(hit, ray.direction);
     var base_color = split.base;
     var field_color = split.field;
+
     if (hit.kind == 9u && hit.synth < 4096u && material_slot(hit.synth) < 256u) {
         let material = synth_materials[material_slot(hit.synth)];
         let metallic = clamp(material.medium.w, 0.0, 1.0);

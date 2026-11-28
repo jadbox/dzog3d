@@ -1308,12 +1308,23 @@ pub fn project_plan(
             } else {
                 segment.radius
             };
+            // A join is a relation of identity, not a magnitude. A part that
+            // continues its parent's role is the same mass, so its authored blend
+            // rounds the seam. A part whose role differs is a *distinction* -- skin
+            // under an armour helmet, a hand out of a sleeve, a boot over a leg --
+            // and the union is hard, so the boundary is a crease the eye reads and
+            // the material changes exactly there. Identity is provenance, not type.
+            let same_identity = segment
+                .parent
+                .filter(|parent| *parent < plan.segments.len())
+                .is_none_or(|parent| plan.segments[parent].role == segment.role);
+            let blend = if same_identity { segment.blend * scale } else { 0.0 };
             Capsule::field(
                 at(a),
                 at(b),
                 segment.radius * scale,
                 r_b * scale,
-                segment.blend * scale,
+                blend,
                 segment.relief * scale,
                 color,
                 emission,
@@ -1428,6 +1439,67 @@ mod tests {
             .iter()
             .map(|s| s.a[0].abs().max(s.b[0].abs()) + s.radius)
             .fold(0.0f32, f32::max)
+    }
+
+
+    #[test]
+    fn a_join_is_a_relation_of_identity_not_a_magnitude() {
+        // Two capsules, one parent: a same-role child keeps its fillet, a
+        // different-role child is a distinction and its union is hard.
+        let plan_of = |child_role: BodyRole| {
+            // An empty plan, not the default humanoid.
+            let mut plan = BodyPlan {
+                segments: Vec::new(),
+            };
+            plan.segments.push(PlanSegment::new(
+                BodyLayer::Mass,
+                BodyRole::Armor,
+                [0.0, 0.0, 0.0],
+                [0.0, 0.5, 0.0],
+                0.2,
+            ));
+            let mut child = PlanSegment::new(
+                BodyLayer::Articulation,
+                child_role,
+                [0.0, 0.5, 0.0],
+                [0.0, 0.9, 0.0],
+                0.08,
+            );
+            child.blend = 0.05;
+            child.parent = Some(0);
+            plan.segments.push(child);
+            plan
+        };
+        let spec = |plan: BodyPlan| CreatureSpec {
+            plan,
+            ..CreatureSpec::default()
+        };
+        let same = project_plan(
+            &spec(plan_of(BodyRole::Armor)).plan,
+            [0.0; 3],
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            &spec(plan_of(BodyRole::Armor)),
+            0.0,
+        );
+        let distinct = {
+            let creature = spec(plan_of(BodyRole::Skin));
+            project_plan(&creature.plan, [0.0; 3], 0.0, 0.0, 0.0, 0.0, 0.0, &creature, 0.0)
+        };
+        assert!(
+            same[1].blend > 0.0,
+            "one mass keeps its fillet: same={:?} distinct={:?}",
+            same.iter().map(|c| c.blend).collect::<Vec<_>>(),
+            distinct.iter().map(|c| c.blend).collect::<Vec<_>>()
+        );
+        assert!(
+            distinct[1].blend == 0.0,
+            "a different role is a distinction: {}",
+            distinct[1].blend
+        );
     }
 
     #[test]
