@@ -954,3 +954,50 @@ demonstrated.
 corridor toward the doorway, the guard and the item. It is a scripted walk, not an
 interactive loop: no input, no pickup event, no enemy behaviour. Calling it a playable loop
 would be a claim the evidence does not support.
+
+## The enemy is a body, the item is an object, and the loop takes it (measured)
+
+Three defects, one cause each, all in the actor path.
+
+**1. The mask came from the page's alpha, and a PNG crop's alpha is 255 everywhere.**
+So every silhouette was the full rectangle, the unfold had no figure, and the body was a
+slab. The generator now takes the observed silhouette as its own input; the guard crop of
+`f_0019` gives **21.5 % foreground** across 48 x 48.
+
+**2. The unfold painted a grey stand-in.** `actor_bodies` built the colour field as
+`[0.55, 0.50, 0.45]` for every foreground cell -- literally the gray pillar. The actor
+record now carries the page it was seen in, `actor_pixels` samples it onto the mask grid,
+and the palette is fitted from those pixels.
+
+**3. The support capsule stood inside the body.** One body, one carrier: where a silhouette
+exists, the figure replaces its column (`parse_scene` drops support capsules whose actor
+carries a mask).
+
+**Form, palette, magnitude.** The plan is the engine's own humanoid (a 48 x 48 silhouette
+is enough to dress a body, not to invent one); the palette is the observed pixels; the
+height is the measured 2.53 m, reached by iterating the projection until the body spans it
+(the projection does not scale radii with `scale`, so one correction is not exact).
+
+**The pickup is the world's own object.** Three earlier attempts were wrong in instructive
+ways: a square atlas tile folded a 123 x 261 sprite into a card; an inverted aspect
+(`h/w` instead of the page's own width/height) turned the guard into a slab; and the
+interaction layer invented a bright yellow marker beside the object. Now a body the world
+names an item is a support to take (`BodyTrack.pickup`), the interaction set is read from
+that provenance instead of five invented room-centre stations, the marker draws nothing,
+and the world's capsule leaves the rendered set when it is taken.
+
+**The loop, measured:**
+
+```
+session: interactable 0 Pickup at [-3.42, 0.0, 0.0] radius 1.20
+session: bot interaction 1/1 at frame 34
+session: actor final -4.28, distance 2.33 m, interactions 1
+```
+
+`out/544_wolf3d_pickup_loop.mp4` -- 210 frames, 1120x560, AV1: the body walks from the
+authored observer to the item, the item is on the floor in front of it, and it is gone
+after the interaction. That is movement, an object and a state change in one clip.
+
+`out/545_wolf3d_guard_humanoid.png` is the body at the pose the cue measured.
+
+Suites: 83 play, 301 field, 194 render tests pass.

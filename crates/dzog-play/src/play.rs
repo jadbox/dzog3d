@@ -269,6 +269,7 @@ fn parse_bodies(bytes: &[u8]) -> Result<Vec<BodyTrack>, String> {
             capsule,
             height: world.height.max(0.05),
             floor: world.support.as_deref() != Some("surface"),
+            pickup: actor.kind.as_deref() == Some("item"),
             track,
         });
     }
@@ -2174,6 +2175,36 @@ struct ActorJson {
     /// The confirmed 3-D body: its support and the observed world track.
     #[serde(default)]
     world: Option<ActorWorldJson>,
+    /// The observed pixels the body wore: `{width, height, rgba}`. The unfold
+    /// fits its palette from these, so a body is dressed in what was seen
+    /// rather than in a grey that stands in for it.
+    #[serde(default)]
+    sample: Option<serde_json::Value>,
+}
+
+/// The body's own pixels on the mask's grid. The page is the observation; the
+/// grid is the unfold's quantum. Without a page there is no colour to fit, and
+/// the caller falls back to a stand-in.
+fn actor_pixels(actor: &ActorJson, side: u32) -> Option<Vec<[f32; 3]>> {
+    let page = actor.sample.as_ref()?;
+    let width = page.get("width")?.as_u64()? as usize;
+    let height = page.get("height")?.as_u64()? as usize;
+    let rgba = page.get("rgba")?.as_array()?;
+    if width == 0 || height == 0 {
+        return None;
+    }
+    let side = side as usize;
+    let mut rgb = Vec::with_capacity(side * side);
+    for y in 0..side {
+        for x in 0..side {
+            let sx = x * width / side;
+            let sy = y * height / side;
+            let at = (sy * width + sx) * 4;
+            let channel = |i: usize| rgba.get(at + i)?.as_u64().map(|v| v as f32 / 255.0);
+            rgb.push([channel(0)?, channel(1)?, channel(2)?]);
+        }
+    }
+    Some(rgb)
 }
 
 #[derive(serde::Deserialize, Default)]
@@ -2200,6 +2231,8 @@ pub struct BodyTrack {
     capsule: usize,
     height: f32,
     floor: bool,
+    /// The world named this body an item: a support to take, not a stander.
+    pickup: bool,
     track: Vec<(f32, [f32; 3])>,
 }
 
@@ -2627,12 +2660,13 @@ fn actor_bodies(
             continue;
         }
         let mask = actor.mask.clone();
-        // The mask carries the silhouette; the colour is the mask's own
-        // foreground grey, a labelled stand-in for the sampled pixels.
-        let rgb: Vec<[f32; 3]> = mask
-            .iter()
-            .map(|m| if *m > 0.5 { [0.55, 0.50, 0.45] } else { [0.10, 0.10, 0.12] })
-            .collect();
+        // The colour is the body's own pixels when the world carries them, and a
+        // labelled grey stand-in otherwise.
+        let rgb = actor_pixels(actor, side).unwrap_or_else(|| {
+            mask.iter()
+                .map(|m| if *m > 0.5 { [0.55, 0.50, 0.45] } else { [0.10, 0.10, 0.12] })
+                .collect()
+        });
         let input = HologramInput {
             grid_w: side,
             grid_h: side,
@@ -2807,6 +2841,15 @@ pub fn parse_scene(bytes: &[u8]) -> Result<RoomScene, String> {
             ..Default::default()
         })
         .collect();
+    // One body, one carrier. A silhouette is unfolded into a figure; its support
+    // capsule would then stand inside that figure as a column, so the figure
+    // replaces it. A body with no silhouette keeps its column as its appearance.
+    let unfolded: std::collections::HashSet<usize> = json
+        .actors
+        .iter()
+        .filter(|actor| !actor.mask.is_empty())
+        .map(|actor| actor.id)
+        .collect();
     let mut scene = RoomScene {
         residual: None,
         observed: None,
@@ -2846,6 +2889,7 @@ pub fn parse_scene(bytes: &[u8]) -> Result<RoomScene, String> {
         capsules: json
             .capsules
             .iter()
+            .filter(|capsule| !capsule.body.is_some_and(|id| unfolded.contains(&id)))
             .map(|capsule| {
                 rheo_dzog_render::room::Capsule::new(
                     capsule.a,
@@ -2954,10 +2998,11 @@ pub fn parse_scene(bytes: &[u8]) -> Result<RoomScene, String> {
         if side < 8 || (side * side) as usize != mask.len() {
             continue;
         }
-        let rgb: Vec<[f32; 3]> = mask
-            .iter()
-            .map(|m| if *m > 0.5 { [0.55, 0.50, 0.45] } else { [0.10, 0.10, 0.12] })
-            .collect();
+        let rgb = actor_pixels(actor, side).unwrap_or_else(|| {
+            mask.iter()
+                .map(|m| if *m > 0.5 { [0.55, 0.50, 0.45] } else { [0.10, 0.10, 0.12] })
+                .collect()
+        });
         let input = HologramInput {
             grid_w: side,
             grid_h: side,
@@ -2974,9 +3019,52 @@ pub fn parse_scene(bytes: &[u8]) -> Result<RoomScene, String> {
         let dx = scene.camera.position[0] - position[0];
         let dz = scene.camera.position[2] - position[2];
         let yaw = dx.atan2(dz);
-        scene
-            .capsules
-            .extend(enemy_body(position, yaw, 0.0, 0.0, 0.0, 0.0, &result.spec));
+        // Form is the engine's humanoid, the palette is the observation, and the
+        // magnitude is the measurement: a 48 by 48 silhouette is enough to dress a
+        // body and not enough to invent one, and a remaster may improve the form
+        // while keeping what was seen. The plan is a shape at its own unit height,
+        // so it is scaled until the body it projects spans the height the cue
+        // measured -- no prior is needed to know by how much.
+        let mut spec = result.spec;
+        spec.plan = crate::body::default_creature_plan();
+        let spans = |spec: &crate::body::CreatureSpec| {
+            let parts = enemy_body(position, yaw, 0.0, 0.0, 0.0, 0.0, spec);
+            let top = parts
+                .iter()
+                .map(|c| c.a[1].max(c.b[1]) + c.radius)
+                .fold(f32::NEG_INFINITY, f32::max);
+            let bottom = parts
+                .iter()
+                .map(|c| c.a[1].min(c.b[1]) - c.radius)
+                .fold(f32::INFINITY, f32::min);
+            top - bottom
+        };
+        // A fixed point, not a tuned constant: the projection does not scale
+        // every length by `scale` alike (radii are metres), so one correction is
+        // not exact. Iterate until the projected body is the measured height.
+        for _ in 0..8 {
+            let span = spans(&spec);
+            if span <= 0.05 || world.height <= 0.05 {
+                break;
+            }
+            let next = (spec.scale * world.height / span).clamp(0.25, 4.0);
+            if (next - spec.scale).abs() < 1e-3 {
+                break;
+            }
+            spec.scale = next;
+        }
+        let body = enemy_body(position, yaw, 0.0, 0.0, 0.0, 0.0, &spec);
+        if std::env::var("RHEO_ACTOR_DEBUG").is_ok() {
+            let top = body.iter().map(|c| c.b[1]).fold(f32::NEG_INFINITY, f32::max);
+            let bottom = body.iter().map(|c| c.a[1]).fold(f32::INFINITY, f32::min);
+            eprintln!(
+                "actor: {} capsules at {:?}, y {bottom:.2}..{top:.2}, scale {:.2}",
+                body.len(),
+                position,
+                spec.scale
+            );
+        }
+        scene.capsules.extend(body);
     }
     scene.validate()?;
     Ok(scene)
@@ -3451,6 +3539,9 @@ fn panel_contains(
     })
 }
 
+/// How far a body reaches for a support: one arm's length.
+const PICKUP_REACH: f32 = 1.2;
+
 /// Authored scene points may name an upper level; snap them to the highest
 /// surface within this reach of the room floor.
 const SURFACE_REACH: f32 = 2.0;
@@ -3530,7 +3621,40 @@ pub struct Interactable {
 }
 
 impl Interactable {
+    /// The interaction set is the world's own supports. A body the world names an
+    /// item is a thing to take, at its own support; a world that names none has
+    /// nothing to take, and the observer's generic devices stand in only then.
+    pub fn from_supports(supports: &[[f32; 3]]) -> Option<Vec<Self>> {
+        if supports.is_empty() {
+            return None;
+        }
+        Some(
+            supports
+                .iter()
+                .map(|position| Self {
+                    position: [position[0], position[1], position[2]],
+                    radius: PICKUP_REACH,
+                    action: ActionKind::Pickup,
+                    state: 0,
+                    span: 0.0,
+                })
+                .collect(),
+        )
+    }
+
+    /// The world's supports when it names any, otherwise the observer's devices.
+    pub fn for_world(scene: &RoomScene, supports: &[[f32; 3]]) -> Vec<Self> {
+        Self::from_supports(supports).unwrap_or_else(|| Self::generic_interactables(scene))
+    }
+
+    /// A world with no named support gets the observer's own devices.
     pub fn spawn_all(scene: &RoomScene) -> Vec<Self> {
+        Self::for_world(scene, &[])
+    }
+
+    /// The observer's own devices for a world that names no support: a switch, a
+    /// cycle, a second switch, a pickup and a door, at room-relative stations.
+    fn generic_interactables(scene: &RoomScene) -> Vec<Self> {
         let cx = 0.5 * (scene.room_min[0] + scene.room_max[0]);
         let cz = 0.5 * (scene.room_min[2] + scene.room_max[2]);
         let floor = scene.room_min[1];
@@ -3639,6 +3763,12 @@ impl Interactable {
     /// A door leaf is a row of slats, not one rod. It slides sideways when
     /// open; the collision plane is the same interactable state.
     pub fn capsules(&self, base: [f32; 3], motion: DoorMotion) -> Vec<Capsule> {
+        // A pickup is not a second object beside the world's own: the world placed
+        // it, and taking it removes that capsule. A door and a switch are state
+        // the world does not carry on its own, so they are projected here.
+        if self.action == ActionKind::Pickup {
+            return Vec::new();
+        }
         if self.action != ActionKind::Door {
             return vec![self.capsule()];
         }
@@ -5097,12 +5227,32 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         })
         .unwrap_or_default();
     let mut actor = options.session.then(|| SessionActor::spawn(authored));
+    // A body the world names an item is a support to take, at its own position.
+    let supports: Vec<[f32; 3]> = bodies
+        .iter()
+        .filter(|body| body.pickup)
+        .filter_map(|body| body.track.first().map(|(_, point)| *point))
+        .map(|point| [point[0], authored.room_min[1], point[2]])
+        .collect();
     let mut interactables = if options.mission {
         Some(Interactable::spawn_mission(authored, &anchors))
     } else {
         (options.session && !options.combat && !options.learned)
-            .then(|| Interactable::spawn_all(authored))
+            .then(|| Interactable::for_world(authored, &supports))
     };
+    if std::env::var("RHEO_SESSION_DEBUG").is_ok() {
+        for (index, object) in interactables.iter().flatten().enumerate() {
+            eprintln!(
+                "session: interactable {index} {:?} at {:?} radius {:.2}",
+                object.action, object.position, object.radius
+            );
+        }
+        eprintln!(
+            "session: actor at {:?} yaw {:.2}",
+            actor.as_ref().map(|a| a.position),
+            actor.as_ref().map_or(0.0, |a| a.yaw)
+        );
+    }
     let mut interactions = 0u32;
     let mut bot = (options.session && options.bot)
         .then(|| SessionBot::new(interactables.as_ref().map_or(0, Vec::len)));
@@ -5364,7 +5514,23 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                         .flat_map(|object| object.capsules(style.door, style.door_motion)),
                 );
             }
-            dynamic.extend(props.iter().cloned());
+            let taken: Vec<[f32; 3]> = interactables.as_ref().map_or_else(Vec::new, |set| {
+                set.iter()
+                    .filter(|object| object.action == ActionKind::Pickup && object.active())
+                    .map(|object| object.position)
+                    .collect()
+            });
+            dynamic.extend(
+                props
+                    .iter()
+                    .filter(|capsule| {
+                        !taken.iter().any(|support| {
+                            (support[0] - capsule.a[0]).abs() < 1.0e-3
+                                && (support[2] - capsule.a[2]).abs() < 1.0e-3
+                        })
+                    })
+                    .cloned(),
+            );
             if let Some(combat) = combat.as_ref() {
             let hit = combat.enemy_health < previous_enemy_health;
             previous_enemy_health = combat.enemy_health;

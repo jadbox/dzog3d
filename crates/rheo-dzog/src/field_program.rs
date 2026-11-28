@@ -262,6 +262,12 @@ pub struct BodySeed {
     /// shown with square margins.
     #[serde(default)]
     pub sample_aspect: Option<f32>,
+    /// The observed silhouette, row-major side x side. It names the figure the
+    /// page was cut around, so a body is not the box the crop came from; the
+    /// form it is dressed on is the engine's humanoid and the palette is the
+    /// page's own pixels.
+    #[serde(default)]
+    pub mask: Option<Vec<f32>>,
 }
 
 /// A standing humanoid is about a quarter as wide as it is tall. The observed
@@ -315,7 +321,10 @@ fn place_bodies(
             "emission": 0.0,
             "body": id,
         }));
-        if let Some(sample) = body.sample.clone() {
+        // One body, one appearance carrier. A body with a silhouette is drawn as
+        // a body wearing the page's palette; only a body with no silhouette needs
+        // a page quad, and a page quad beside a body is a card.
+        if let Some(sample) = body.sample.clone().filter(|_| body.mask.is_none()) {
             // The observed page rides the panel channel: a thin quad at the body,
             // facing the observer, carrying the footage's own pixels.
             // The page's own aspect sets the quad: a tall silhouette must not be
@@ -361,9 +370,9 @@ fn place_bodies(
                 "sample": sample,
             }));
         }
-        // A body with an observed page also carries its silhouette: the mask is
-        // what the renderer unfolds into a body, and the page is what it wore.
-        let mask: Option<Vec<f32>> = body.sample.as_ref().and_then(|sample| {
+        // A body with an observed page also carries its silhouette and the pixels
+        // it wore: the mask names the figure, the page carries the palette.
+        let mask: Option<Vec<f32>> = body.mask.clone().or_else(|| body.sample.as_ref().and_then(|sample| {
             let width = sample.get("width")?.as_u64()? as usize;
             let height = sample.get("height")?.as_u64()? as usize;
             let rgba = sample.get("rgba")?.as_array()?;
@@ -378,12 +387,17 @@ fn place_bodies(
                 }
             }
             Some(grid)
-        });
+        }));
         actors.push(json!({
             "id": id,
-            "mask": mask,
+            // An absent silhouette is an empty one, not null: the reader's
+            // contract is a sequence, and "no silhouette" is zero of them.
+            "mask": mask.unwrap_or_default(),
             "kind": body.kind.clone().unwrap_or_else(|| "creature".into()),
             "provenance": provenance,
+            // The body wears the pixels it was observed in; without them the
+            // unfold has only a silhouette and must invent a grey for it.
+            "sample": body.sample,
             "world": {
                 "height": height,
                 "measured_height": body.height_m,
@@ -1163,6 +1177,7 @@ mod tests {
             distance_m: 8.0,
             kind: Some("creature".into()),
             provenance: None,
+            ..Default::default()
         };
         let generated = generate_with_bodies(&program, 7, &[body]);
         let capsules = generated["capsules"].as_array().expect("capsules");
