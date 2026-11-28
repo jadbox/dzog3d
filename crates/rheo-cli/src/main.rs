@@ -5519,11 +5519,15 @@ fn generate_field(args: &[String]) -> Result<(), String> {
     // Per-panel pages: every panel the views faced gets its own page on the
     // channel that reaches hit.tex (`Panel.sample`), so a second wall is not
     // discarded by the one-plate-per-class rule.
-    // The per-panel page channel is removed: a probe showed 0 of 230,400 pixels ever
-    // sampled it, and a page per panel is a Cartesian glue (one bitmap per atom of
-    // geometry). Material must come from the one observed field. See
-    // docs/brainstorming/2026-11-28-material-is-a-field-not-a-page.md.
-    let pages: Vec<(usize, Vec<u8>, u32, u32)> = Vec::new();
+    // A page per observed panel, on the channel that reaches `hit.tex`. The earlier
+    // "dead channel" reading came from an invalid probe (`sky_params.y > 100.5` on a
+    // 0/1 flag), not from the channel: a body page renders today (the guard's does).
+    // The producer is the same projection law as the panel colour and the field.
+    let pages = if std::env::var("RHEO_MATERIAL_ATLAS").is_ok() {
+        bake_panel_pages(&scene, &bytes)
+    } else {
+        Vec::new()
+    };
     // The atlas *is* the source's reflectance. A shell fitted from planes with no
     // observed colour carries a default grey; bind each panel to the mean of the
     // tile the footage filled, so the generated level wears the source's own

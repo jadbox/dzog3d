@@ -599,3 +599,52 @@ That is the non-atomist answer in miniature: the support is *one* thing seen thr
 carriers -- reconstructed points and camera pixels -- and the material is the union of
 what either observed, at the granularity of the face. Removing either carrier would make
 the foundation simpler and worse.
+
+## The page channel was never dead -- the probe was wrong (correction)
+
+The per-panel page producer had been removed on the strength of a probe that painted the
+sampled branch magenta and measured **0 of 230,400 pixels**. That probe was invalid:
+
+```
+if (camera.sky_params.y > 100.5) { return magenta; }
+```
+
+`sky_params.y` is a 0/1 flag, so the branch could never run. The channel was fine all
+along, and the proof was standing in the render: the guard's own page (placed through
+`--bodies`) *appears* -- as the thin strip at the doorway -- which is the sampled path
+compiling and executing.
+
+Re-attached, the producer bakes three wall pages:
+
+```
+page: panel 0 axis 1  9.8% of the face   -> 1 generated panel
+page: panel 2 axis 0 19.7% of the face   -> 14 generated panels
+page: panel 4 axis 2  5.6% of the face   -> 9 generated panels
+```
+
+## What the pages actually do (measured, and not all good)
+
+Same doorway pose, before and after: 275,591 pixels change, mean 133.8 -> 120.9.
+
+| gap | without pages | with pages |
+| --- | --- | --- |
+| chroma_b | 0.213 | **0.144** |
+| coherence | 0.122 | **0.389** |
+| contrast | 0.568 | 0.538 |
+| distance | 1.1387 | **1.2679** |
+
+Two structural gaps roughly halve -- the pages *do* bring the footage's colour and its
+edge structure onto the walls -- and the distance metric worsens anyway. `out/531` shows
+why: the pages are 128x128 stretched over faces tens of metres wide, so the wall reads as
+a **teal smear** with a hard-edged cyan patch where a page's border lands. The gate's
+distance is dominated by contrast, and a smear against a busy source scores worse than a
+flat wall does.
+
+Raising the page resolution is not available: the sample is inline in each panel, copied
+per generated panel -- 14 copies for one wall -- so 128 is already the practical ceiling.
+The proper channel is a shared texture index (`hit.tex`), which the renderer has for
+observed panels.
+
+**So the pages stay behind `RHEO_MATERIAL_ATLAS` and are not the default**: they improve
+two structural statistics and worsen fidelity, and the reason is the inline-sample
+representation, not the projection.
