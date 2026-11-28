@@ -492,3 +492,25 @@ or the generator -- it is that this capture sees one wall.
 This is the recorded limit. A capture must observe more of the room before the
 material path can be judged; re-running it on this one will keep producing the same
 six numbers.
+
+## doom_walk still refuses SfM, cropped or not (measured)
+
+The reviewer's path needed a model for the clip where the VLM grounded boxes
+(barrels `[47,209,101,310]`, enemy `[94,249,203,334]` on `f_049`). Five attempts
+now:
+
+| selection | size | result |
+| --- | --- | --- |
+| every 3rd | 854x480 | no good initial image pair |
+| first 60 consecutive | 854x480 | no good initial image pair |
+| 60..130 every 2nd (courtyard) | 854x480 | no good initial image pair |
+| first 80, HUD cropped | 854x300 | no good initial image pair |
+| (working reference) `h5_sfm/doom_frames` | 854x300 | 48/48 registered |
+
+Cropping to 854x300 was chosen because that is the geometry of the set that *does*
+register, so the failure is not the frame size. It is Doom's repeating wall texture:
+COLMAP finds matches everywhere and no unique pair. The operator flagged this at the
+start; it is now five measurements.
+
+So the boxes on `f_049` cannot be lifted to a metric seed. The object placement path
+needs a clip that both registers and contains an object -- no such clip is on disk.
