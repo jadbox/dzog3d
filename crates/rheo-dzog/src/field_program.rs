@@ -338,50 +338,55 @@ pub fn generate(program: &FieldProgram, seed: u64) -> Value {
     let mut wall_panels: Vec<[f32; 3]> = Vec::new();
     for wall in 0..4 {
         if wall == 3 {
-            // The far wall is split around the opening; the gap reveals the
-            // niche rather than a closed face.
+            // The far wall opens twice: a corridor runs behind it between two
+            // doorways, so the room -> corridor -> room cycle is a closed loop
+            // with flat holonomy by construction. The second portal is door B.
             let albedo = wall_albedos[3 % wall_albedos.len()];
             let (z0, z1) = (hz - thickness, hz);
-            panel(
-                [-hx, min_y, z0],
-                [door_centre - door_half, max_y, z1],
-                albedo,
-                wall_form,
-                "inferred-from-field",
-            );
-            panel(
-                [door_centre + door_half, min_y, z0],
-                [hx, max_y, z1],
-                albedo,
-                wall_form,
-                "inferred-from-field",
-            );
-            panel(
-                [door_centre - door_half, door_lift, z0],
-                [door_centre + door_half, max_y, z1],
-                albedo,
-                wall_form,
-                "inferred-from-field",
-            );
-            // The second region: a niche behind the opening.
+            let door_a = door_centre;
+            let door_b = (door_a + (0.35 + 0.2 * stream.unit()) * width)
+                .clamp(-hx + door_half + 2.0 * thickness, hx - door_half - 2.0 * thickness);
+            let (a0, a1) = (door_a - door_half, door_a + door_half);
+            let (b0, b1) = (door_b - door_half, door_b + door_half);
+            for (min_x, max_x) in [(-hx, a0), (a1, b0), (b1, hx)] {
+                if max_x - min_x > thickness {
+                    panel(
+                        [min_x, min_y, z0],
+                        [max_x, max_y, z1],
+                        albedo,
+                        wall_form,
+                        "inferred-from-field",
+                    );
+                }
+            }
+            for (l0, l1) in [(a0, a1), (b0, b1)] {
+                panel(
+                    [l0, door_lift, z0],
+                    [l1, max_y, z1],
+                    albedo,
+                    wall_form,
+                    "inferred-from-field",
+                );
+            }
+            // The corridor: a back wall and two closed ends behind the wall.
             let nz = hz - niche;
             panel(
-                [door_centre - door_half, min_y, nz - thickness],
-                [door_centre + door_half, max_y, nz],
+                [a0, min_y, nz - thickness],
+                [b1, max_y, nz],
                 albedo,
                 wall_form,
                 "inferred-from-field",
             );
             panel(
-                [door_centre - door_half - thickness, min_y, nz],
-                [door_centre - door_half, max_y, z1],
+                [a0 - thickness, min_y, nz],
+                [a0, max_y, z1],
                 albedo,
                 wall_form,
                 "inferred-from-field",
             );
             panel(
-                [door_centre + door_half, min_y, nz],
-                [door_centre + door_half + thickness, max_y, z1],
+                [b1, min_y, nz],
+                [b1 + thickness, max_y, z1],
                 albedo,
                 wall_form,
                 "inferred-from-field",
@@ -643,6 +648,26 @@ mod tests {
                 assert!(max <= room_max[axis].as_f64().unwrap() + 1e-4);
             }
         }
+        // The far wall opens twice and a corridor closes behind it: the
+        // room -> corridor -> room cycle is a loop.
+        let hz = room_max[2].as_f64().unwrap() as f32;
+        let panels_json = generated["panels"].as_array().expect("panels");
+        let far: Vec<&Value> = panels_json
+            .iter()
+            .filter(|panel| panel["max"][2].as_f64().unwrap() as f32 >= hz - 1.0e-3)
+            .collect();
+        let full_height: Vec<&&Value> = far
+            .iter()
+            .filter(|panel| (panel["min"][1].as_f64().unwrap() as f32) <= 1.0e-3)
+            .collect();
+        assert!(full_height.len() >= 3, "far flanks {}", full_height.len());
+        assert!(far.len() >= 5, "far segments {}", far.len());
+        assert!(
+            panels_json
+                .iter()
+                .any(|panel| (panel["max"][2].as_f64().unwrap() as f32) < hz - 0.05),
+            "the corridor's back wall is missing"
+        );
         // The light keeps its colour and stays inside the conjugated room.
         let light = &generated["lights"][0];
         assert!((light["color"][1].as_f64().unwrap() - 0.6).abs() < 1e-4);

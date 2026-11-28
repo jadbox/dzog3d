@@ -2222,7 +2222,10 @@ generator as a **probabilistic inverse projection**:
   threshold into space rather than a frame on a closed face. The live gate
   reads plane-relation 0.0457, proportions 0.0000; novelty 0.2938 / IQR
   0.2329. A plane is unbounded; an opening needs a boundary in the plane, and
-  a portal needs a region beyond it.
+  a portal needs a region beyond it. The generated far wall now opens twice,
+  with a corridor behind it joining the two portals: room -> corridor -> room
+  is a closed cycle whose holonomy is flat by construction, and a unit test
+  asserts both openings and the corridor's back wall.
 
 - **A level is re-seeded from its own relations, not its vertices.** The
   field program carries the level's generative seed: room proportions, the
