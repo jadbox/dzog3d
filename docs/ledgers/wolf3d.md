@@ -403,3 +403,38 @@ busy one. Colour is no longer the main deficiency; structure is.
 
 `out/528` is the render: deep teal far wall, tan sides, mauve floor, the blue body and
 the pistol.
+
+## A VLM baseline: the same question, source versus render
+
+`scripts/vlm_compare.py` asks the model the same question about the source frame and the
+render, so a description can be judged against the thing it is supposed to be. Advisory,
+but a missing subject is a real finding.
+
+**Source frame `big/f_0001.png`:**
+
+> - Walls: Blue, blocky, textured; floor: plain gray; overall palette: stark, low-res
+>   blue and gray.
+> - Central object: A small, glowing green door or portal at the far end of the corridor.
+> - Yes: Strongly resembles Wolfenstein 3D's signature first-person perspective, blocky
+>   3D geometry, and minimalist, high-contrast environment.
+
+**Our render `out/528`:**
+
+> - Walls: Light green sides, teal back wall; floor is muted purple-grey.
+> - Central object: A pixelated, blocky pillar or column rising from the floor.
+> - Resembles Wolfenstein 3D? Yes -- minimalist, isometric perspective, pixel art, and
+>   HUD elements strongly evoke the classic game's style.
+
+Reading the two together:
+
+| subject | source | render | verdict |
+| --- | --- | --- | --- |
+| genre recognition | yes, "strongly" | yes | **agrees** -- the first time our render has been called Wolf3D-like |
+| walls | blue, **blocky, textured** | teal sides, **flat** | colour agrees, **texture missing** |
+| floor | plain gray | muted purple-grey | roughly agrees |
+| central object | a green door | a pillar | **disagrees** -- the guard capsule reads as a pillar, the doorway is not modelled |
+| palette | stark, high-contrast | muted | disagrees: our render is flatter than the source |
+
+So the baseline converts "does it feel like the source" into four checkable subjects, two
+of which now agree. The gaps it names are exactly the ones the numbers name: no wall
+texture (3.9 % coverage) and no doorway as geometry (the depth of the room is inferred).
