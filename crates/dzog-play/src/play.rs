@@ -479,12 +479,34 @@ fn parse_dense(bytes: &[u8]) -> Vec<(String, usize, usize, Vec<f32>)> {
 pub struct ObservedField {
     pub views: Vec<ObservedView>,
     pub panels: Vec<([f32; 3], [f32; 3])>,
+    /// The fused support: camera-independent, refined once at load.
+    pub surfels: Vec<Surfel>,
+    /// The support cell, derived from the depth grid (one texel at the median
+    /// depth). Zero when the seed carries no measured depth.
+    pub cell: f32,
+}
+
+/// One surface element of the fused field. Geometry is the only cached face;
+/// the radiance stays the nearest view's flux, sampled per observer.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Surfel {
+    pub position: [f32; 3],
+    pub normal: [f32; 3],
+    /// How many observations made this voxel.
+    pub count: u32,
+    /// How many views agree with the chosen point (its own view included).
+    pub agreement: u32,
 }
 
 /// Load the observed views and the seed's fitted panel boxes. A seed without
 /// the section is unchanged: the proxy render is the only face.
 pub fn load_observed_field(path: &Path) -> ObservedField {
-    let empty = ObservedField { views: Vec::new(), panels: Vec::new() };
+    let empty = ObservedField {
+        views: Vec::new(),
+        panels: Vec::new(),
+        surfels: Vec::new(),
+        cell: 0.0,
+    };
     let Ok(bytes) = std::fs::read(path) else {
         return empty;
     };
@@ -523,7 +545,224 @@ pub fn load_observed_field(path: &Path) -> ObservedField {
             Some(out)
         })
         .unwrap_or_default();
-    ObservedField { views, panels }
+    let (surfels, cell) = build_surfels(&views);
+    ObservedField {
+        views,
+        panels,
+        surfels,
+        cell,
+    }
+}
+
+/// Fuse every observed view's measured depth into one support, then refine
+/// each voxel by cross-view agreement: the chosen point is the sample the
+/// other views' own measured depths confirm. A voxel seen by one view is a
+/// claim; a point confirmed by several is a surface. The support is
+/// camera-independent, so it is built once and carried by the seed's field.
+fn build_surfels(views: &[ObservedView]) -> (Vec<Surfel>, f32) {
+    let cross = |a: [f32; 3], b: [f32; 3]| {
+        [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+    };
+    let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let unit = |a: [f32; 3]| {
+        let n = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt().max(1e-9);
+        [a[0] / n, a[1] / n, a[2] / n]
+    };
+    let basis = |yaw: f32, pitch: f32| {
+        let forward = [yaw.sin() * pitch.cos(), pitch.sin(), yaw.cos() * pitch.cos()];
+        let right = unit(cross([0.0, 1.0, 0.0], forward));
+        let up = cross(right, forward);
+        (forward, right, up)
+    };
+    struct ViewProj<'a> {
+        view: &'a ObservedView,
+        forward: [f32; 3],
+        right: [f32; 3],
+        up: [f32; 3],
+        fx: f32,
+        cx: f32,
+        cy: f32,
+        roll_sin: f32,
+        roll_cos: f32,
+    }
+    let proj: Vec<ViewProj> = views
+        .iter()
+        .filter(|view| {
+            view.depth_width > 0
+                && view.depth_height > 0
+                && view.depth.len() == view.depth_width * view.depth_height
+        })
+        .map(|view| {
+            let (forward, right, up) = basis(view.yaw, view.pitch);
+            let (roll_sin, roll_cos) = view.roll.sin_cos();
+            ViewProj {
+                view,
+                forward,
+                right,
+                up,
+                fx: (view.height as f32 * 0.5)
+                    / (0.5 * view.fov_deg.to_radians()).tan().max(1e-6),
+                cx: view.width as f32 * 0.5,
+                cy: view.height as f32 * 0.5,
+                roll_sin,
+                roll_cos,
+            }
+        })
+        .collect();
+    if proj.is_empty() {
+        return (Vec::new(), 0.0);
+    }
+    // The support cell is the measurement's own resolution: one depth texel at
+    // the median depth. Derived, never tuned.
+    let mut samples: Vec<f32> = proj
+        .iter()
+        .flat_map(|view| view.view.depth.iter().step_by(32).copied())
+        .filter(|z| *z > 0.05)
+        .collect();
+    if samples.is_empty() {
+        return (Vec::new(), 0.0);
+    }
+    samples.sort_by(f32::total_cmp);
+    let median_depth = samples[samples.len() / 2];
+    let dh = proj[0].view.depth_height.max(1) as f32;
+    let tan_half = (0.5 * proj[0].view.fov_deg.to_radians()).tan();
+    let cell = (median_depth * 2.0 * tan_half / dh).clamp(0.02, 0.25);
+
+    let unproject = |view: &ObservedView, dx: usize, dy: usize, z: f32| -> [f32; 3] {
+        let vw = view.width as f32;
+        let vh = view.height as f32;
+        let vfx = (vh * 0.5) / (0.5 * view.fov_deg.to_radians()).tan().max(1e-6);
+        let vcx = vw * 0.5;
+        let vcy = vh * 0.5;
+        let u = (dx as f32 + 0.5) * vw / view.depth_width as f32;
+        let v = (dy as f32 + 0.5) * vh / view.depth_height as f32;
+        let (uu, vv) = if view.roll.abs() < 1e-6 {
+            (u, v)
+        } else {
+            let (rs, rc) = view.roll.sin_cos();
+            let rx = u - vcx;
+            let ry = v - vcy;
+            (vcx + rc * rx - rs * ry, vcy + rs * rx + rc * ry)
+        };
+        let x = (uu - vcx) / vfx;
+        let y = -(vv - vcy) / vfx;
+        let (vf, vr, vu) = basis(view.yaw, view.pitch);
+        [
+            view.position[0] + z * (vr[0] * x + vu[0] * y + vf[0]),
+            view.position[1] + z * (vr[1] * x + vu[1] * y + vf[1]),
+            view.position[2] + z * (vr[2] * x + vu[2] * y + vf[2]),
+        ]
+    };
+
+    struct Voxel {
+        count: u32,
+        points: [[f32; 3]; 4],
+        normal: [f32; 3],
+    }
+    let mut voxels: std::collections::HashMap<[i32; 3], Voxel> =
+        std::collections::HashMap::new();
+    for view in views {
+        let (dw, dhv) = (view.depth_width, view.depth_height);
+        if dw == 0 || dhv == 0 || view.depth.len() != dw * dhv {
+            continue;
+        }
+        for dy in 0..dhv {
+            for dx in 0..dw {
+                let z = view.depth[dy * dw + dx];
+                if !(z > 0.05) {
+                    continue;
+                }
+                let point = unproject(view, dx, dy, z);
+                let key = [
+                    (point[0] / cell).floor() as i32,
+                    (point[1] / cell).floor() as i32,
+                    (point[2] / cell).floor() as i32,
+                ];
+                let entry = voxels.entry(key).or_insert(Voxel {
+                    count: 0,
+                    points: [[0.0f32; 3]; 4],
+                    normal: [0.0f32; 3],
+                });
+                if (entry.count as usize) < 4 {
+                    entry.points[entry.count as usize] = point;
+                }
+                entry.count += 1;
+                if dx + 1 < dw && dy + 1 < dhv {
+                    let zr = view.depth[dy * dw + dx + 1];
+                    let zd = view.depth[(dy + 1) * dw + dx];
+                    if zr > 0.05 && zd > 0.05 {
+                        let pr = unproject(view, dx + 1, dy, zr);
+                        let pd = unproject(view, dx, dy + 1, zd);
+                        let normal = unit(cross(
+                            [pr[0] - point[0], pr[1] - point[1], pr[2] - point[2]],
+                            [pd[0] - point[0], pd[1] - point[1], pd[2] - point[2]],
+                        ));
+                        entry.normal[0] += normal[0];
+                        entry.normal[1] += normal[1];
+                        entry.normal[2] += normal[2];
+                    }
+                }
+            }
+        }
+    }
+
+    let agrees = |point: [f32; 3], view: &ViewProj| -> bool {
+        let vo = [
+            point[0] - view.view.position[0],
+            point[1] - view.view.position[1],
+            point[2] - view.view.position[2],
+        ];
+        let vz = dot(vo, view.forward);
+        if vz <= 0.05 {
+            return false;
+        }
+        let u = view.cx + view.fx * dot(vo, view.right) / vz;
+        let v = view.cy - view.fx * dot(vo, view.up) / vz;
+        let (su, sv) = if view.view.roll.abs() < 1e-6 {
+            (u, v)
+        } else {
+            let dx = u - view.cx;
+            let dy = v - view.cy;
+            (
+                view.cx + view.roll_cos * dx + view.roll_sin * dy,
+                view.cy - view.roll_sin * dx + view.roll_cos * dy,
+            )
+        };
+        if su < 0.0 || sv < 0.0 || su >= view.view.width as f32 - 1.0 || sv >= view.view.height as f32 - 1.0
+        {
+            return false;
+        }
+        let (dw, dhv) = (view.view.depth_width, view.view.depth_height);
+        let dx = ((su * dw as f32 / view.view.width as f32) as usize).min(dw - 1);
+        let dy = ((sv * dhv as f32 / view.view.height as f32) as usize).min(dhv - 1);
+        let witness = view.view.depth[dy * dw + dx];
+        witness > 0.05 && (witness - vz).abs() <= 0.03 * vz + 2.0 * cell
+    };
+
+    let mut surfels = Vec::with_capacity(voxels.len());
+    for voxel in voxels.values() {
+        let n = (voxel.count as usize).min(4);
+        let mut best = 0usize;
+        let mut best_agreement = 0u32;
+        for (index, point) in voxel.points[..n].iter().enumerate() {
+            let agreement = proj
+                .iter()
+                .filter(|view| agrees(*point, view))
+                .count() as u32;
+            if agreement > best_agreement {
+                best_agreement = agreement;
+                best = index;
+            }
+        }
+        let normal = unit(voxel.normal);
+        surfels.push(Surfel {
+            position: voxel.points[best],
+            normal,
+            count: voxel.count,
+            agreement: best_agreement,
+        });
+    }
+    (surfels, cell)
 }
 
 /// Forward warp from measured per-view depth. Each valid depth texel is a
@@ -536,6 +775,8 @@ fn forward_warp_observed(
     height: usize,
     camera: &rheo_dzog_render::room::RoomCamera,
     views: &[ObservedView],
+    surfels: &[Surfel],
+    cell: f32,
 ) -> Vec<f32> {
     if width < 2 || height < 2 || rgba.len() < width * height * 4 {
         return Vec::new();
@@ -687,7 +928,7 @@ fn forward_warp_observed(
         );
     }
     if fuse {
-        fuse_light_field(rgba, width, height, camera, views, &order, order.len(), &mut zbuf);
+        fuse_light_field(rgba, width, height, camera, views, surfels, cell, &mut zbuf);
     }
     zbuf
 }
@@ -703,11 +944,10 @@ fn fuse_light_field(
     height: usize,
     camera: &rheo_dzog_render::room::RoomCamera,
     views: &[ObservedView],
-    order: &[usize],
-    view_count: usize,
+    surfels: &[Surfel],
+    cell: f32,
     zbuf: &mut [f32],
 ) {
-    use std::collections::HashMap;
     if views.is_empty() || width < 2 || height < 2 || rgba.len() < width * height * 4 {
         return;
     }
@@ -755,65 +995,24 @@ fn fuse_light_field(
             view.position[2] + z * (vr[2] * x + vu[2] * y + vf[2]),
         ]
     };
-    // The fusion resolves its own surface order; the warp is the fill.
+    // The support is camera-independent: it was fused and refined once at
+    // load. This pass only projects it; the warp is the fill.
     let mut fused_depth = vec![f32::INFINITY; width * height];
+    let mut order: Vec<usize> = (0..views.len()).collect();
+    order.sort_by(|&a, &b| {
+        let da = [
+            views[a].position[0] - camera.position[0],
+            views[a].position[1] - camera.position[1],
+            views[a].position[2] - camera.position[2],
+        ];
+        let db = [
+            views[b].position[0] - camera.position[0],
+            views[b].position[1] - camera.position[1],
+            views[b].position[2] - camera.position[2],
+        ];
+        dot(da, da).total_cmp(&dot(db, db))
+    });
     let nearest = &views[order[0]];
-    // The support cell is the measurement's own resolution: one depth texel at
-    // the median depth. A finer cell fuses nothing (each sample sits alone); a
-    // coarser one loses the surface. Derived, never tuned.
-    let dh = nearest.depth_height.max(1) as f32;
-    let mut samples: Vec<f32> = nearest.depth.iter().step_by(8).copied().filter(|z| *z > 0.05).collect();
-    if samples.is_empty() {
-        return;
-    }
-    samples.sort_by(f32::total_cmp);
-    let median_depth = samples[samples.len() / 2];
-    let tan_half = (0.5 * nearest.fov_deg.to_radians()).tan();
-    let cell = (median_depth * 2.0 * tan_half / dh).clamp(0.02, 0.25);
-    let mut voxels: HashMap<[i32; 3], ([f32; 3], u32, [f32; 3])> = HashMap::new();
-    for &index in order.iter().take(view_count) {
-        let view = &views[index];
-        let (dw, dh) = (view.depth_width, view.depth_height);
-        if dw == 0 || dh == 0 || view.depth.len() != dw * dh {
-            continue;
-        }
-        for dy in 0..dh {
-            for dx in 0..dw {
-                let z = view.depth[dy * dw + dx];
-                if !(z > 0.05) {
-                    continue;
-                }
-                let point = unproject(view, dx, dy, z);
-                let key = [
-                    (point[0] / cell).floor() as i32,
-                    (point[1] / cell).floor() as i32,
-                    (point[2] / cell).floor() as i32,
-                ];
-                let entry = voxels.entry(key).or_insert(([0.0f32; 3], 0, [0.0f32; 3]));
-                entry.0[0] += point[0];
-                entry.0[1] += point[1];
-                entry.0[2] += point[2];
-                entry.1 += 1;
-                // The normal is the measured depth's own tangent frame: a
-                // finite difference of two neighbours, when both are valid.
-                if dx + 1 < dw && dy + 1 < dh {
-                    let zr = view.depth[dy * dw + dx + 1];
-                    let zd = view.depth[(dy + 1) * dw + dx];
-                    if zr > 0.05 && zd > 0.05 {
-                        let pr = unproject(view, dx + 1, dy, zr);
-                        let pd = unproject(view, dx, dy + 1, zd);
-                        let normal = unit(cross(
-                            [pr[0] - point[0], pr[1] - point[1], pr[2] - point[2]],
-                            [pd[0] - point[0], pd[1] - point[1], pd[2] - point[2]],
-                        ));
-                        entry.2[0] += normal[0];
-                        entry.2[1] += normal[1];
-                        entry.2[2] += normal[2];
-                    }
-                }
-            }
-        }
-    }
     let nvw = nearest.width as f32;
     let nvh = nearest.height as f32;
     let nvfx = (nvh * 0.5) / (0.5 * nearest.fov_deg.to_radians()).tan().max(1e-6);
@@ -821,29 +1020,9 @@ fn fuse_light_field(
     let nvcy = nvh * 0.5;
     let (nvf, nvr, nvu) = basis(nearest.yaw, nearest.pitch);
     let (nrs, nrc) = nearest.roll.sin_cos();
-    // The surfel's footprint is a few source pixels, so the source is sampled
-    // at a mip matched to it. A point grid reprojecting full-resolution
-    // texture aliases into stipple; the mip is the band the support can carry.
-    let (mw, mh) = ((nearest.width / 2).max(1), (nearest.height / 2).max(1));
-    let mut mip = vec![0u8; mw * mh * 3];
-    for my in 0..mh {
-        for mx in 0..mw {
-            for channel in 0..3 {
-                let mut sum = 0u32;
-                for sy in 0..2 {
-                    for sx in 0..2 {
-                        let px = (2 * mx + sx).min(nearest.width - 1);
-                        let py = (2 * my + sy).min(nearest.height - 1);
-                        sum += nearest.rgba[(py * nearest.width + px) * 4 + channel] as u32;
-                    }
-                }
-                mip[(my * mw + mx) * 3 + channel] = (sum / 4) as u8;
-            }
-        }
-    }
-    for (sum, count, normal) in voxels.values() {
-        let n = *count as f32;
-        let point = [sum[0] / n, sum[1] / n, sum[2] / n];
+    for surfel in surfels {
+        let point = surfel.position;
+        let normal = &surfel.normal;
         let off = [
             point[0] - camera.position[0],
             point[1] - camera.position[1],
@@ -951,6 +1130,26 @@ fn fuse_light_field(
         }
     }
     fused_depth = smooth;
+    // The source is sampled at the band the point grid can carry: a 2x2 box
+    // mip. Full-resolution sampling aliases into stipple (measured: edge IoU
+    // 0.049); a coarser band loses the texture (0.171).
+    let (mw, mh) = ((nearest.width / 2).max(1), (nearest.height / 2).max(1));
+    let mut mip = vec![0u8; mw * mh * 3];
+    for my in 0..mh {
+        for mx in 0..mw {
+            for channel in 0..3 {
+                let mut sum = 0u32;
+                for sy in 0..2 {
+                    for sx in 0..2 {
+                        let px = (2 * mx + sx).min(nearest.width - 1);
+                        let py = (2 * my + sy).min(nearest.height - 1);
+                        sum += nearest.rgba[(py * nearest.width + px) * 4 + channel] as u32;
+                    }
+                }
+                mip[(my * mw + mx) * 3 + channel] = (sum / 4) as u8;
+            }
+        }
+    }
     // One flux for the whole fused surface: every covered pixel is unprojected
     // through its own depth and sampled from the nearest view. The colour is
     // then a continuous function of the destination pixel, not a mosaic of
@@ -1118,7 +1317,7 @@ fn fuse_light_field(
         let fused = fused_depth.iter().filter(|value| value.is_finite()).count();
         eprintln!(
             "warp: fused {} surfels, filled {:.3}, support {:.3}",
-            voxels.len(),
+            surfels.len(),
             filled as f32 / (width * height).max(1) as f32,
             fused as f32 / (width * height).max(1) as f32
         );
@@ -1138,6 +1337,8 @@ fn reproject_observed(
     panels: &[([f32; 3], [f32; 3])],
     camera: &rheo_dzog_render::room::RoomCamera,
     views: &[ObservedView],
+    surfels: &[Surfel],
+    cell: f32,
 ) -> Option<Vec<f32>> {
     if views.is_empty() || width < 2 || height < 2 {
         return None;
@@ -1152,7 +1353,7 @@ fn reproject_observed(
             && view.depth_height > 0
             && view.depth.len() == view.depth_width * view.depth_height
     }) {
-        return Some(forward_warp_observed(rgba, width, height, camera, views));
+        return Some(forward_warp_observed(rgba, width, height, camera, views, surfels, cell));
     }
     if panels.is_empty() {
         return None;
@@ -5008,6 +5209,8 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                 &observed_field.panels,
                 &scene.camera,
                 observed_views,
+                &observed_field.surfels,
+                observed_field.cell,
             );
         }
         if roll.abs() > 1.0e-5 {
@@ -5447,6 +5650,7 @@ mod tests {
             pitch: 0.0,
             fov_deg: 90.0,
         };
+        let (surfels, cell) = build_surfels(std::slice::from_ref(&view));
         let mut target = vec![0u8; 64 * 36 * 4];
         let mut zbuf = vec![f32::INFINITY; 64 * 36];
         fuse_light_field(
@@ -5455,8 +5659,8 @@ mod tests {
             36,
             &camera,
             std::slice::from_ref(&view),
-            &[0],
-            1,
+            &surfels,
+            cell,
             &mut zbuf,
         );
         let centre = 18 * 64 + 32;

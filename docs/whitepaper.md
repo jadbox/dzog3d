@@ -2170,6 +2170,16 @@ generator as a **probabilistic inverse projection**:
   the crop stands on the plinth (`out/465`). The appearance is observed; the
   support is a labelled inference, not a measured body.
 
+- **The support is one, built once.** The fused support is
+  camera-independent, so the field carries it: `ObservedField` stores the
+  surfels (position, normal, observation count, agreement) and the derived
+  cell, built at load. Each voxel keeps its own samples and chooses the point
+  that the other views' measured depths confirm; the normal is the mean
+  depth-tangent frame. Measured on the Q1 holdout: **19.10 / 0.206 / 0.411**
+  median (18.11 / 0.222 / 0.438 mean) against 19.11 / 0.206 / 0.409, and the
+  30-pose score runs end to end in **22 s**. Agreement refines an observation;
+  it does not invent one: the grazing depth blocks survive inside the support.
+
 - **The inferred face is the observed field continued.** Where the fused
   support has no surface, the fill is not a borrowed page from another
   surface: it is a coarse Laplace solve with the observed colours fixed
