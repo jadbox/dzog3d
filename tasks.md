@@ -262,6 +262,7 @@ has a static camera, so motion cannot separate it from a static body.
 
 | # | task | gate |
 |---|---|---|
+| 7.22 | **DONE 2026-11-28.** Generated-world glimmer localised and band-limited: the per-pixel second difference shows brick **faces stable, every joint bright**; SSAA 2-4x, a 4x native render, TAA, shadows, chart-GI and dither are all neutral (0.431-0.481), relief off is -28 % (0.328), and one shifted still reproduces the sequence (0.483 vs 0.481). The material's LOD was faded by `fwidth` (a 2x2 quad, i.e. the sample grid); replaced with the camera aperture `|p-eye|/(f·cos)` -> **0.481 to 0.458**, gate PASS (0.576/0.626/0.297) | residual is joint-level sampling: soften the joint profile or raise display samples |
 | 7.1 | **DONE 2026-11-26.** The OW actor seed (2 capsules) scored **44.44 / 0.444** against **42.10 / 0.455** without them: the bodies are projections and cost fidelity | refused; the OW canonical stands |
 | 7.2 | **DONE 2026-11-26.** `entity_appearance.py` + the translation witness: the hit samples' observers are static in both captures, so the floor lifts are projections, not bodies. #0 is a smooth bright projection (edge 1.0, 41 colours), #3 a hero-select UI emblem (edge 7.8, 91 colours) | the earlier body counts are corrected to 0; no animation |
 | 7.4 | **DONE 2026-11-26.** The lift intersects the first room surface when the floor does not answer; the two Q2 pickups lift with 9/8 surface samples and camera span 0.49/0.77 m -> **2 bodies** | witness passes; sizes inflated by the support distance |
