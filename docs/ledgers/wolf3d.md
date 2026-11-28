@@ -1,51 +1,3 @@
-
-The next pipeline in the source after `secondary mask` is
-**`dzog room deferred secondary`**. That single entry point is the stall.
-
-This corrects my earlier reading in two ways that matter:
-
-1. It is **not** a general compile path cost. Nine of ten pipelines compile in milliseconds.
-2. `HEAD` renders in 1.1 s only because the driver has that one pipeline **cached**. Any
-   shader edit re-keys the cache and lands back on the pathological compile -- which is why
-   every edit stalled, including ones that changed nothing the pipeline uses.
-
-So the material work is blocked by one entry point, and the fix is to make that entry point
-small: the deferred secondary variant carries the whole shading law (light loop, GI, shadow
-taps) and the NVIDIA compiler cannot finish it at this size. The next step is to shrink that
-variant -- split it, or compile it with the light loop count bounded -- and verify with
-`DZOG_PIPELINE_TIME=1` that it prints its time instead of hanging.
-
-Reproduce with:
-
-```
-timeout 240 env DZOG_PIPELINE_TIME=1 target/fast/demo3d --fixture
-timeout -s INT 35 gdb -batch -ex run -ex 'bt 16' --args target/fast/demo3d --fixture
-```
-
-[showing lines 45-1056 of 1056; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_223832dd8001bassdQQManCVa5.out]
-## The pipeline defect is fixed, and it unlocked the material work (measured)
-
-`fs_deferred` -- the full shading law with secondary rays -- is what the NVIDIA compiler could
-not finish. `fs_deferred_primary` (the same law at one level down) compiles in **351 ms**. The
-secondary pipeline now shades with the primary-hit entry from the module the deferred pass
-already built:
-
-```
-before:  secondary shader 177634 bytes  ->  no pipeline for 240 s
-after:   deferred secondary pipeline: 166.8 ms / 187.1 ms
-demo3d --fixture: completes in 15.6 s (was: never; empty window for 4+ minutes)
-```
-
-`demo3d` exits 1 on its own p95 drift assertion (3.55 ms > 3.00 ms), a timing check rather
-than a crash. That is recorded, not hidden.
-
-Shader edits now cost **~0.9 s** end to end, so the material iterations below were possible
-at all.
-
-## Quantised tones, then the pitch (measured)
-
-| change | distance | contrast gap | chroma_b | edge |
-| --- | --- | --- | --- | --- |
 | before (smooth, 6.4 cycles/m) | 0.9466 | 0.458 | 0.140 | 0.134 |
 | 5 discrete tones | 0.9382 | 0.450 | 0.140 | 0.135 |
 | 2 discrete tones | 0.9314 | 0.445 | 0.140 | 0.132 |
@@ -1052,3 +1004,35 @@ Artifact for the owner: `out/579_pickup_candidates.png`, both candidates at 6x w
 measurements, so the next frame can be compared like for like.
 
 Suites unchanged: 301 field, 83 play, 19 + 5 CLI.
+
+[showing lines 49-1054 of 1054; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_223de7617001Ap26EPfXEA268l.out]
+## Content the model named missing, added without new footage (measured)
+
+The VLM's own list was: weapons visible, an inventory HUD, more than one enemy, doors or
+secrets. Two of those are now in, and both were checked by the model reading the frame back:
+
+**A second enemy.** A second creature seed at 6.5 m with a 1.6 m lateral offset, same measured
+support law, same dressed body. `out/580_wolf3d_two_guards.mp4`.
+
+**An inventory slot.** The status bar carried `NONE` where a carried thing should be; it now
+carries a count. The model read the bar back verbatim:
+
+> **HP 3/3   ENEMY 3/3   AMMO 0   ITEMS 0   NONE   FREE   1.9m**
+
+and counted the room independently:
+
+> (2) **Two humanoid enemies are visible** -- one large, central figure, and a smaller one to the
+> right.
+
+So the HUD is legible to the instrument that judges the frame, and the enemy count is a fact the
+model can see rather than one the engine asserts.
+
+**Not done: the door relation.** The generated world has doorway *openings* (four portals, brick
+framed) but no door leaf to open, so a `Door` interactable has nothing to act on. That is a
+generator relation, not a HUD or a count, and it is the next content item.
+
+**Also not done, and not claimed:** the qualified level-feel read on this build was cut off by
+the model before its first line, so the standing `Yes` remains the one on `out/578`. I am not
+treating a truncated answer as a confirmation.
+
+Suites: 83 play, 19 + 5 CLI.

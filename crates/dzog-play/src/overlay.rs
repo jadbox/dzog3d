@@ -323,6 +323,9 @@ pub struct HudStatus {
     pub enemy_max: i32,
     pub ammo: i32,
     pub weapon: String,
+    /// What the body carries: the pickups it has taken. An inventory slot the
+    /// frame can read, rather than an absence the eye has to interpret.
+    pub items: u32,
     pub mission: String,
     pub distance: f32,
     pub style: HudStyle,
@@ -477,12 +480,13 @@ fn rasterize_compact(status: &HudStatus) -> Vec<u8> {
         return pixels;
     };
     let line = format!(
-        "HP {}/{}   ENEMY {}/{}   AMMO {}   {}   {}   {:.1}m",
+        "HP {}/{}   ENEMY {}/{}   AMMO {}   ITEMS {}   {}   {}   {:.1}m",
         status.hp,
         status.hp_max,
         status.enemy,
         status.enemy_max,
         status.ammo,
+        status.items,
         status.weapon,
         status.mission,
         status.distance
@@ -717,8 +721,8 @@ fn rasterize_bar(status: &HudStatus, full: bool) -> Vec<u8> {
         &mut pixels,
         &font,
         &format!(
-            "ENEMY {}/{}   AMMO {}",
-            status.enemy, status.enemy_max, status.ammo
+            "ENEMY {}/{}   AMMO {}   ITEMS {}",
+            status.enemy, status.enemy_max, status.ammo, status.items
         ),
         center_x,
         (bar + 20) as f32,
@@ -954,6 +958,7 @@ mod tests {
             enemy_max: 3,
             ammo: 25,
             weapon: "SHOTGUN".into(),
+            items: 0,
             mission: "EXIT OPEN".into(),
             distance: 4.2,
             style,
@@ -1005,6 +1010,7 @@ mod tests {
             enemy_max: 3,
             ammo: 50,
             weapon: "PISTOL".into(),
+            items: 0,
             mission: "EXIT OPEN".into(),
             distance: 1.2,
             style,
@@ -1045,6 +1051,7 @@ mod tests {
             enemy_max: 3,
             ammo: 2,
             weapon: "PULSE".into(),
+            items: 0,
             mission: "EXIT OPEN".into(),
             distance: 22.2,
             style: HudStyle::default(),

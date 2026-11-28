@@ -5727,6 +5727,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             enemy,
             enemy_max,
             ammo,
+            items: interactions,
             weapon,
             mission: mission_text,
             distance: actor.as_ref().map_or(0.0, |actor| actor.distance),
