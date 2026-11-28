@@ -427,6 +427,31 @@ fn value_noise2(p: vec2<f32>) -> f32 {
     return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
 
+fn hash31(p: vec3<f32>) -> f32 {
+    var q = fract(p * 0.1031);
+    q += dot(q, q.yzx + 33.33);
+    return fract((q.x + q.y) * q.z);
+}
+
+/// 3-D value noise: the measured grain is isotropic, so it must not align to a
+/// wall's axes. Trilinear smoothstep weights, eight hashes.
+fn value_noise3(p: vec3<f32>) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let u = f * f * (3.0 - 2.0 * f);
+    let c000 = hash31(i + vec3<f32>(0.0, 0.0, 0.0));
+    let c100 = hash31(i + vec3<f32>(1.0, 0.0, 0.0));
+    let c010 = hash31(i + vec3<f32>(0.0, 1.0, 0.0));
+    let c110 = hash31(i + vec3<f32>(1.0, 1.0, 0.0));
+    let c001 = hash31(i + vec3<f32>(0.0, 0.0, 1.0));
+    let c101 = hash31(i + vec3<f32>(1.0, 0.0, 1.0));
+    let c011 = hash31(i + vec3<f32>(0.0, 1.0, 1.0));
+    let c111 = hash31(i + vec3<f32>(1.0, 1.0, 1.0));
+    let x0 = mix(mix(c000, c100, u.x), mix(c010, c110, u.x), u.y);
+    let x1 = mix(mix(c001, c101, u.x), mix(c011, c111, u.x), u.y);
+    return mix(x0, x1, u.z);
+}
+
 fn room_aperture(p: vec3<f32>) -> bool {
     let count = u32(camera.field_params.w);
     if (count <= 1u) {
@@ -3213,7 +3238,7 @@ fn sky_flux(p: vec3<f32>, n: vec3<f32>, observed_light: bool) -> vec3<f32> {
 }
 
 fn shade(
-    albedo: vec3<f32>,
+    albedo_in: vec3<f32>,
     p: vec3<f32>,
     n: vec3<f32>,
     rd: vec3<f32>,
@@ -3226,6 +3251,7 @@ fn shade(
     // cheap law drifted from this one (it dropped albedo on transmitted light).
     cast_shadows: bool,
 ) -> Shade {
+    var albedo = albedo_in;
     // An appearance face that already carries the light it saw (a page, a
     // lightmap sample) *is* the radiance. The one generative pair is not applied
     // twice: the face's alpha named which side of the pair the record holds.
@@ -3235,6 +3261,12 @@ fn shade(
         return Shade(albedo, vec3<f32>(0.0));
     }
     var base = camera.ambient.rgb;
+    // The measured grain: the observed radiance's high-frequency residual,
+    // carried onto the reflectance surface as a neutral tonal texture.
+    if (camera.ambient.w > 0.0) {
+        let grain = value_noise3(p * 22.0) - 0.5;
+        albedo = clamp(albedo * (1.0 + camera.ambient.w * grain), vec3<f32>(0.02), vec3<f32>(1.5));
+    }
     var field = ambient_field(p, n, albedo);
     var specular = vec3<f32>(0.0);
     var specular_field = vec3<f32>(0.0);

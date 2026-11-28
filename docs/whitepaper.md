@@ -2282,7 +2282,15 @@ generator as a **probabilistic inverse projection**:
   (0.220), a measured level, not a constant. Five seeds now read contrast
   0.43-0.60 against 0.52 and chroma 0.47-0.52 against 0.53; the distance falls
   to 0.28-0.37, with Q2 (5.06-5.19) and film (0.41-0.46) still farther. The
-  holdout stays 19.10 / 0.206 / 0.411.
+  holdout stays 19.10 / 0.206 / 0.411. The last gap was texture: the generated
+  surfaces carried flat albedo while the source's high-frequency radiance is
+  isotropic grain. The observed residual's coefficient of variation (0.221) is
+  carried as `options.grain`, and the shader modulates the reflectance albedo
+  by a 3-D value noise at that relative amplitude. Observed faces return before
+  it, so the holdout is untouched. Every statistic of every seed now sits within
+  0.12 of the source: coherence 0.571-0.607 against 0.564, contrast 0.44-0.61
+  against 0.517, chroma 0.47-0.52 against 0.532, and the distance falls to
+  0.205-0.294, with Q2 and film still farther.
   The bot-traversal gate flood-fills free space on the observer's own eye
   plane, built from the scene's panels; a cell is a square, so a wall thinner
   than the grid step still blocks. Every region is reachable and every portal

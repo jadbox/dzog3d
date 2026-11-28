@@ -4757,17 +4757,21 @@ fn generate_verify(args: &[String]) -> Result<(), String> {
 /// (proportions, boundary planes, materials, light, observer), not vertices;
 /// the unfold repeats one Split/Bind pair with a seed. Every generated field is
 /// marked inferred-from-field.
-/// The observed radiance's lit level, carried as the neutral ambient fill.
-/// The seed's own observed views are the source: the p90 luminance is the
-/// level the surfaces are lit to, so it is the fill a re-lit surface needs.
-fn observed_ambient(bytes: &[u8]) -> Option<[f32; 3]> {
+/// The observed radiance's appearance, carried onto the reflectance surface:
+/// the p90 luminance is the neutral fill the surfaces are lit to, and the
+/// high-frequency residual's coefficient of variation is the grain amplitude.
+/// Both are measured from the seed's own observed views, not set by hand.
+fn observed_appearance(bytes: &[u8]) -> Option<([f32; 3], f32)> {
     let raw = read_section(bytes, "evidence/appearance").ok()?;
     if raw.len() < 8 || &raw[0..4] != b"OBSV" {
         return None;
     }
     let count = u32::from_le_bytes(raw[4..8].try_into().ok()?) as usize;
     let mut offset = 8usize;
-    let mut values: Vec<f32> = Vec::new();
+    let mut luminance: Vec<f32> = Vec::new();
+    let mut residual_sum = 0.0f64;
+    let mut residual_sq = 0.0f64;
+    let mut residual_n = 0u64;
     for _ in 0..count {
         if offset + 32 > raw.len() {
             return None;
@@ -4784,27 +4788,51 @@ fn observed_ambient(bytes: &[u8]) -> Option<[f32; 3]> {
             return None;
         }
         if let Ok(image) = image::load_from_memory(&raw[png_start..png_start + length]) {
-            let rgb = image.to_rgb8();
-            // A strided sample keeps the statistic cheap and unbiased.
-            for y in (0..rgb.height()).step_by(8) {
-                for x in (0..rgb.width()).step_by(8) {
-                    let pixel = rgb.get_pixel(x, y);
-                    values.push(
-                        0.299 * pixel[0] as f32 / 255.0
-                            + 0.587 * pixel[1] as f32 / 255.0
-                            + 0.114 * pixel[2] as f32 / 255.0,
-                    );
+            let small = image::imageops::resize(
+                &image.to_rgb8(),
+                160,
+                90,
+                image::imageops::FilterType::Triangle,
+            );
+            let lum: Vec<f32> = small
+                .pixels()
+                .map(|pixel| {
+                    0.299 * pixel[0] as f32 / 255.0
+                        + 0.587 * pixel[1] as f32 / 255.0
+                        + 0.114 * pixel[2] as f32 / 255.0
+                })
+                .collect();
+            // The grain is the residual over a 5x5 box mean: the high-frequency
+            // part of the observed radiance.
+            for y in 3..87 {
+                for x in 3..157 {
+                    let mut sum = 0.0f32;
+                    for dy in 0..5 {
+                        for dx in 0..5 {
+                            sum += lum[(y + dy - 2) * 160 + (x + dx - 2)];
+                        }
+                    }
+                    let residual = lum[y * 160 + x] - sum / 25.0;
+                    residual_sum += residual as f64;
+                    residual_sq += (residual * residual) as f64;
+                    residual_n += 1;
                 }
             }
+            luminance.extend(lum);
         }
         offset = png_start + length;
     }
-    if values.is_empty() {
+    if luminance.is_empty() || residual_n == 0 {
         return None;
     }
-    values.sort_by(f32::total_cmp);
-    let level = values[(values.len() * 90 / 100).min(values.len() - 1)];
-    Some([level, level, level])
+    luminance.sort_by(f32::total_cmp);
+    let level = luminance[(luminance.len() * 90 / 100).min(luminance.len() - 1)];
+    let mean = luminance.iter().map(|value| *value as f64).sum::<f64>() / luminance.len() as f64;
+    let variance = (residual_sq / residual_n as f64
+        - (residual_sum / residual_n as f64).powi(2))
+    .max(0.0);
+    let grain = (variance.sqrt() / mean.max(1.0e-3)) as f32;
+    Some(([level, level, level], grain))
 }
 
 fn generate_field(args: &[String]) -> Result<(), String> {
@@ -4849,9 +4877,10 @@ fn generate_field(args: &[String]) -> Result<(), String> {
     let mut program = rheo_dzog::field_program::extract(&scene)?;
     // The fill is measured, not set: the seed's observed radiance carries the
     // level its surfaces are lit to.
-    if let Some(ambient) = observed_ambient(&bytes) {
+    if let Some((ambient, grain)) = observed_appearance(&bytes) {
         if program.options.is_object() {
             program.options["ambient"] = serde_json::json!(ambient);
+            program.options["grain"] = serde_json::json!(grain);
         }
     }
     // The morphology can come from the live support's own segmented planes,

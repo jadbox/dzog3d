@@ -1448,6 +1448,8 @@ pub struct RoomOptions {
     /// Additive ambient base on the reflectance path. The observed radiance's
     /// achromatic level, carried as the fill. Observed faces bypass it.
     pub ambient: [f32; 3],
+    /// High-frequency grain amplitude carried from the observed radiance.
+    pub grain: f32,
     /// Relative energy threshold that terminates the GI cascade.
     pub gi_threshold: f32,
     /// Diagnostic gain for the field contribution. `1` is the full frame; `0`
@@ -1553,6 +1555,7 @@ impl Default for RoomOptions {
             volumetric: true,
             gi_albedo: 0.6,
             ambient: [0.025, 0.025, 0.03],
+            grain: 0.0,
             gi_threshold: 0.002,
             field_gain: 1.0,
             fxaa: true,
@@ -12163,7 +12166,7 @@ impl RoomRenderer {
                 scene.options.ambient[0],
                 scene.options.ambient[1],
                 scene.options.ambient[2],
-                0.0,
+                scene.options.grain,
             ],
         );
         let (local_min, local_max, local_dims) = match &scene.local_scatter {
