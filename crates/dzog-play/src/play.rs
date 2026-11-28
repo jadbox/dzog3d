@@ -5057,6 +5057,7 @@ fn apply_option_env(options: &mut RoomOptions) {
     options.bloom_threshold = gain("RHEO_OPT_bloom_threshold", options.bloom_threshold);
     options.field_gain = gain("RHEO_OPT_field_gain", options.field_gain);
     options.exposure = gain("RHEO_OPT_exposure", options.exposure);
+    options.display_gain = gain("RHEO_OPT_display_gain", options.display_gain);
     options.surface_relief_gain = gain("RHEO_OPT_surface_relief_gain", options.surface_relief_gain);
     options.dither = gain("RHEO_OPT_dither", options.dither);
     options.grain = gain("RHEO_OPT_grain", options.grain);

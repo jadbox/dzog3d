@@ -1515,6 +1515,10 @@ pub struct RoomOptions {
     /// Camera exposure before the one filmic display curve. A presentation
     /// parameter, like fov; the field remains linear.
     pub exposure: f32,
+    /// Display gain applied after the filmic curve, in LDR space. A scalar before
+    /// the curve changes the contrast ratio because the curve is non-linear; this
+    /// one scales the encoded image, so mean and spread move together.
+    pub display_gain: f32,
     /// Display glare over exposed radiance. The scene target stays linear;
     /// this is a presentation response, not a light or a transport pass.
     pub bloom: bool,
@@ -1578,6 +1582,7 @@ impl Default for RoomOptions {
             holon_pack: None,
             terrain_dust: true,
             exposure: 0.75,
+            display_gain: 1.0,
             bloom: true,
             bloom_threshold: 1.0,
             bloom_strength: 0.35,
@@ -14119,7 +14124,7 @@ impl RoomRenderer {
                     (width as f32).to_le_bytes(),
                     (height as f32).to_le_bytes(),
                     ldr_fxaa_flag.to_le_bytes(),
-                    0.0f32.to_le_bytes(),
+                    scene.options.display_gain.max(0.0).to_le_bytes(),
                 ]
                 .concat(),
             );

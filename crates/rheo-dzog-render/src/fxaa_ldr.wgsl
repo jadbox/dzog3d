@@ -23,7 +23,10 @@ fn vs(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
 fn fs(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     let uv = frag.xy / info.size.xy;
     let texel = 1.0 / info.size.xy;
-    let rgbM = textureSample(src, samp, uv).rgb;
+    // The display gain is the one scalar that moves brightness without moving the
+    // contrast ratio: it multiplies the encoded image, not the linear radiance the
+    // filmic curve compresses.
+    let rgbM = textureSample(src, samp, uv).rgb * max(info.size.w, 0.0);
     if (info.size.z < 0.5) {
         return vec4<f32>(rgbM, 1.0);
     }

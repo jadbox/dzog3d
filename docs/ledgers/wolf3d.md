@@ -1,48 +1,3 @@
-bake never sampled.
-
-**What does colour a wall: the face's own mean.** `bake_panel_pages` now accumulates a
-per-face mean of the texels that face was actually seen in, under two rules learned from
-failure:
-
-- **border texels do not vote.** A face's last texel may be its neighbour -- quantisation
-  puts a wall's edge into the floor's last row. The page may use those texels; the face's
-  colour may not. Without this the 34 x 58 m floor measured blue [0.178, 0.341, 0.571].
-- **a grazing face does not take a colour.** A floor seen at 5 degrees is a sliver of its
-  neighbour. Only a vertical face stood in front of takes its mean from a view.
-
-Result on this capture: **two faces** carry `albedo_provenance: observed-mean`,
-`[0.158, 0.238, 0.299]` and `[0.292, 0.358, 0.536]` -- the source's blue. `out/550` is the
-wall they belong to: blue brick courses, the source's own material.
-
-**VLM, verbatim:**
-
-> (2) Reconstruction at top-right: the wall colour is a **mottled, pixelated blue-grey,
-> resembling a brick or tile pattern.**
-> (3) Two bottom frames: walls with a textured, speckled **teal or greenish-blue** pattern.
-> (4) Does the reconstruction now reproduce the original's wall material? **No.**
-
-So the observed face is blue and the walk's faces are not: the walls the walk looks at were
-seen at 0 % after occlusion, and an unobserved face keeps its fitted teal. The colour law
-works; this capture simply does not observe the walls the player walks toward.
-
-Gate: contrast gap 0.485 (was 0.492), coherence 0.187, distance **1.2453** (was 1.2577).
-
-The next colour source is already measured and not yet placed: the seed's **570 world
-points with their colours** are a direct 3-D observation, immune to projection ambiguity, and
-they are not carried into the scene JSON yet.
-
-Suites: 19 + 5 CLI, 83 play, 301 field, 194 render.
-
-[showing lines 54-1078 of 1078; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_22346a8330013tK28CeE2AW2WZ.out]
-## The point cloud is a floor cloud; the walls take their family's colour (measured)
-
-The 570 coloured world points are now carried in the scene JSON (`points`, six floats each).
-Where they lie is the whole story:
-
-| face | points within 0.2 m |
-| --- | --- |
-| floor (34.5 x 58.8 m) | **206** |
-| every vertical face | **0-1** |
 | vertical faces with at least 4 | **0** |
 
 So the SfM cloud is a *floor* cloud. The requested step works exactly where the data is and
@@ -1050,3 +1005,50 @@ nothing changes would be a defect. Worth recording as a reading rule: the gate i
 only within one bundle.
 
 Suites: 83 play, 19 + 5 CLI.
+
+[showing lines 46-1052 of 1052; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_223bc51ef001XhhRJPgvImbp2b.out]
+## The level lever: the display pass I found is inert (negative, measured)
+
+A tone curve must act **after** the filmic map, because a scalar before it moves the contrast
+ratio -- which the corrected frontier already showed. The one pass that runs on "an already
+tonemapped LDR support" is `fxaa_ldr`, so the gain went there: a spare uniform lane
+(`info.size.w`), an `display_gain` option, and a setter (`RHEO_OPT_display_gain`).
+
+```
+gain 2.76   mean 0.055   ratio 2.73   contrast gap 0.103   (unchanged)
+gain 8.00   mean 0.055   ratio 2.73   contrast gap 0.103   (unchanged)
+```
+
+A gain of eight changes nothing, so **that pass does not produce the final image on this path**.
+The display stage is not named anywhere in the shader sources (no `tonemap`, no `filmic`, no sRGB
+encode), and the still path bypasses the LDR FXAA pass. So the tone curve is blocked on locating
+the real display stage, not on the curve itself.
+
+The gain is wired and defaults to 1.0, so it is inert rather than harmful; the recorded finding
+is that the candidate stage is the wrong one.
+
+## The approach is measured, and VLM framing failed twice
+
+The pickup's visibility window was found objectively by diffing the same walk with and without
+the item:
+
+```
+item drawn in frames 0..17, peak at frame 11 (3456 px)
+bbox   frame 0   63 x 31 px
+       frame 6   76 x 33 px
+       frame 12  94 x 40 px
+```
+
+It grows, then vanishes at frame 18. That is approach and pickup, measured rather than read.
+
+The VLM read on a stacked crop sheet said the object **shrinks** from top to bottom. That is my
+instrument again: each crop was a different pixel size, so the three panels are not at one scale.
+A sheet that normalises scale is needed before that question is put to the model -- otherwise it
+is answering about my layout.
+
+## The object's identity is now uncertain, honestly
+
+Two reads of the same f_0020 sprite: earlier *"floor pickup (ammo)"*, now *"looks like a chalice"*.
+Both are the model's guess at 96 x 58 px of a 1992 pickup. What the record can say is that it is a
+small saturated floor sprite of the source's own pixels, measured at 4.65 m, drawn at
+0.938 x 0.563 m, seen growing and then taken. Its *name* is not resolved by this footage.
