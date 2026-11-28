@@ -844,3 +844,25 @@ tall tile or a billboard, not a square panel.
 So the remaining appearance gap has one cause, measured: **a square texture tile for a
 non-square sprite.** Either the atlas needs per-page dimensions, or the body needs the
 actor billboard primitive. The support itself is now correct and measured.
+
+## The page's orientation, measured -- and my probe was not asymmetric enough
+
+The guard's page rendered rotated 90 degrees. Three guesses (as-is, vertical flip,
+180-degree rotation) all failed, so a marker probe was built: a page with a red square in
+one corner, rendered to see where it lands.
+
+```
+red bbox x 301..449, y 106..254    quad x ~300..600, y ~100..330
+-> the image's top-left lands at the quad's top-left
+```
+
+That reading said "identity" -- **and it was useless**, because the marker was a *square*.
+A square is invariant under 90-degree rotation, so the probe could not distinguish identity
+from a transpose. A bar (64 x 32) would have answered it immediately.
+
+The sprite is nevertheless demonstrably transposed: rotating the page 90 degrees puts the
+figure **upright** -- a pale guard with its head at the top, standing against the blue
+doorway, filling the quad. `out/535` is that frame.
+
+**Two lessons, both cheap:** an instrument must break the symmetry it is meant to detect,
+and a blurred sprite gives no feedback about which way is up -- only a marker does.
