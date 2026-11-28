@@ -5018,6 +5018,7 @@ fn bake_material_tiles(scene: &serde_json::Value, bytes: &[u8]) -> Option<(Vec<u
     }
     // Pass 2: bake each class tile, each texel from its most frontal view.
     let mut tiles = vec![[[0f32; 3]; T * T]; 5];
+    let mut valid = vec![[false; T * T]; 5];
     for class in 0..5 {
         let Some(plane) = planes[class].as_ref() else { continue; };
         for iv in 0..T {
@@ -5042,20 +5043,58 @@ fn bake_material_tiles(scene: &serde_json::Value, bytes: &[u8]) -> Option<(Vec<u
                     }
                 }
                 let idx = iv * T + iu;
-                match frontal {
-                    Some((_, rgb)) => {
-                        for channel in 0..3 {
-                            tiles[class][idx][channel] = rgb[channel] as f32 / 255.0;
-                        }
+                if let Some((_, rgb)) = frontal {
+                    for channel in 0..3 {
+                        tiles[class][idx][channel] = rgb[channel] as f32 / 255.0;
                     }
-                    None => {
-                        for channel in 0..3 {
-                            tiles[class][idx][channel] = plane.albedo[channel];
+                    valid[class][idx] = true;
+                }
+            }
+        }
+    }
+    // Where no frontal sample exists, continue the observed texels by copying
+    // the nearest valid one: a texture continuation, not a smooth solve, so it
+    // adds detail rather than a low-frequency ramp that bands.
+    for class in 0..5 {
+        let mut known = valid[class];
+        let mut out = tiles[class];
+        if !known.iter().any(|value| *value) {
+            for idx in 0..T * T {
+                for channel in 0..3 {
+                    out[idx][channel] = 0.5;
+                }
+            }
+            tiles[class] = out;
+            continue;
+        }
+        loop {
+            let mut changed = false;
+            for y in 0..T {
+                for x in 0..T {
+                    let idx = y * T + x;
+                    if known[idx] {
+                        continue;
+                    }
+                    for (dx, dy) in [(1i32, 0i32), (-1, 0), (0, 1), (0, -1)] {
+                        let nx = x as i32 + dx;
+                        let ny = y as i32 + dy;
+                        if nx >= 0 && ny >= 0 && nx < T as i32 && ny < T as i32 {
+                            let neighbour = (ny as usize) * T + nx as usize;
+                            if known[neighbour] {
+                                out[idx] = out[neighbour];
+                                known[idx] = true;
+                                changed = true;
+                                break;
+                            }
                         }
                     }
                 }
             }
+            if !changed {
+                break;
+            }
         }
+        tiles[class] = out;
     }
     // Seamless by cross-fading opposite edges (no mirror symmetry).
     let band = 16usize;

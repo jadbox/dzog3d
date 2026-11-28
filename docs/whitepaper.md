@@ -2323,8 +2323,12 @@ generator as a **probabilistic inverse projection**:
   SSIM and MS-SSIM, still short of the three-view's 0.275; and filling the
   bake's flat fallback with a Laplace solve removes the flat albedo but bands
   into low-frequency contrast (two seeds exceed the contrast limit). The flat
-  material albedo is the lesser artifact; a fill must carry texture, not a
-  smooth solve.
+  material albedo. The flat fallback is now removed: where no frontal sample
+  exists, the bake copies the **nearest observed texel** across the tile, a
+  texture continuation rather than a smooth solve. It adds detail without the
+  low-frequency banding that made the Laplace fill exceed the contrast limit;
+  five seeds read coherence 0.584-0.635 against 0.564 and distance 0.211-0.296,
+  every statistic within 0.12.
   The bot-traversal gate flood-fills free space on the observer's own eye
   plane, built from the scene's panels; a cell is a square, so a wall thinner
   than the grid step still blocks. Every region is reachable and every portal
