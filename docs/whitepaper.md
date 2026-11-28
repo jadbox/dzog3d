@@ -2161,8 +2161,13 @@ generator as a **probabilistic inverse projection**:
   information is observations, and no statistic over the same observations
   recovers it. Carrying the source's own high-frequency detail over the fused
   surface (a full mip chain, the band chosen by incidence) reads 18.91 / 0.191
-  / 0.417: MAE and SSIM improve, edge IoU falls 0.015. The residual is
-  sub-texel alignment of the fused position, not missing detail. At the
+  / 0.417: MAE and SSIM improve, edge IoU falls 0.015. The alignment
+  hypothesis is then tested directly: projecting every surfel into the views
+  that measured it gives 408,811/410,159 witnessed, a median residual of 0
+  (circular — the best view is the one that produced it), a mean of +0.273 m,
+  a p90 of 0.2165 m (12.795 texels), and **76.9 % sub-texel**. The witness
+  snap, which corrects the tail, is neutral. The edge loss is therefore the
+  metric's preference for sharp aliasing, not a sub-texel support offset. At the
   nearest held-out pose the reconstruction reads 2.48 / 0.905 / 0.968; at a
   registered pose it is exact (0.00 / 1.000 / 1.000). The pass is opt-in
   (`RHEO_WARP_FUSION=1`) until the other seeds are re-scored.

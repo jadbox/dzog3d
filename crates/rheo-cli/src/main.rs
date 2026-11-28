@@ -70,6 +70,7 @@ fn evaluate(args: &[String]) -> Result<(), String> {
         [verb, rest @ ..] if verb == "ba-covariance" => evaluate_ba_covariance(rest),
         [verb, rest @ ..] if verb == "floor" => evaluate_floor(rest),
         [verb, rest @ ..] if verb == "floor-cue" => evaluate_floor_cue(rest),
+        [verb, rest @ ..] if verb == "residual" => evaluate_residual(rest),
         [verb, rest @ ..] if verb == "support" => evaluate_support(rest),
         [verb, rest @ ..] if verb == "primitives" => evaluate_primitives(rest),
         [verb, rest @ ..] if verb == "stable-primitives" => evaluate_stable_primitives(rest),
@@ -3032,6 +3033,121 @@ fn evaluate_floor_cue(args: &[String]) -> Result<(), String> {
         "provenance": "known-size-camera-height"
     });
     println!("{report}");
+    Ok(())
+}
+
+/// The per-pose fused-position residual: each surfel is projected into the
+/// views that measured it and its depth compared with the view's own depth.
+/// A sub-texel residual means the edge loss is not an alignment error.
+fn evaluate_residual(args: &[String]) -> Result<(), String> {
+    let mut bundle: Option<PathBuf> = None;
+    let mut field: Option<PathBuf> = None;
+    let mut index = 0;
+    while index < args.len() {
+        match (args[index].as_str(), args.get(index + 1)) {
+            ("--bundle", Some(value)) => bundle = Some(PathBuf::from(value)),
+            ("--field", Some(value)) => field = Some(PathBuf::from(value)),
+            (key, _) => return Err(format!("unknown evaluate residual option {key}")),
+        }
+        index += 2;
+    }
+    let bundle = bundle.ok_or("evaluate residual needs --bundle")?;
+    let field = field.ok_or("evaluate residual needs --field")?;
+    let bytes = std::fs::read(&field).map_err(|error| error.to_string())?;
+    if bytes.len() < 12 || &bytes[0..4] != b"SURF" {
+        return Err("residual: not a SURF dump".into());
+    }
+    let count = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
+    let views = parse_depth_views(&bundle)?;
+    let mut residuals: Vec<f32> = Vec::with_capacity(count);
+    let mut pixels: Vec<f32> = Vec::with_capacity(count);
+    let mut best_of = |point: [f32; 3]| -> Option<(f32, f32)> {
+        let mut best: Option<(f32, f32)> = None;
+        for view in &views {
+            if view.depth_width == 0 || view.depth.is_empty() {
+                continue;
+            }
+            let (forward, right, up) = (
+                [
+                    view.yaw.sin() * view.pitch.cos(),
+                    view.pitch.sin(),
+                    view.yaw.cos() * view.pitch.cos(),
+                ],
+                [view.yaw.cos(), 0.0, -view.yaw.sin()],
+                [0.0; 3],
+            );
+            let _ = up;
+            let rel = [
+                point[0] - view.position[0],
+                point[1] - view.position[1],
+                point[2] - view.position[2],
+            ];
+            let vz = rel[0] * forward[0] + rel[1] * forward[1] + rel[2] * forward[2];
+            if vz <= 0.05 {
+                continue;
+            }
+            let fx = (view.height as f32 * 0.5)
+                / (0.5 * view.fov_deg.to_radians()).tan().max(1e-6);
+            let cx = view.width as f32 * 0.5;
+            let cy = view.height as f32 * 0.5;
+            let u = cx + fx * (rel[0] * right[0] + rel[1] * right[1] + rel[2] * right[2]) / vz;
+            let up_vector = [
+                right[1] * forward[2] - right[2] * forward[1],
+                right[2] * forward[0] - right[0] * forward[2],
+                right[0] * forward[1] - right[1] * forward[0],
+            ];
+            let v = cy - fx * (rel[0] * up_vector[0] + rel[1] * up_vector[1] + rel[2] * up_vector[2]) / vz;
+            if u < 0.0 || v < 0.0 || u >= view.width as f32 - 1.0 || v >= view.height as f32 - 1.0 {
+                continue;
+            }
+            let (dw, dh) = (view.depth_width, view.depth_height);
+            let dx = ((u * dw as f32 / view.width as f32) as usize).min(dw - 1);
+            let dy = ((v * dh as f32 / view.height as f32) as usize).min(dh - 1);
+            let measured = view.depth[dy * dw + dx];
+            if !(measured > 0.05) {
+                continue;
+            }
+            let residual = vz - measured;
+            let texels = residual.abs() * fx / vz;
+            if best.map_or(true, |(value, _)| residual.abs() < value.abs()) {
+                best = Some((residual, texels));
+            }
+        }
+        best
+    };
+    for index in 0..count {
+        let at = 12 + index * 32;
+        let f = |offset: usize| f32::from_le_bytes(bytes[at + offset..at + offset + 4].try_into().unwrap());
+        if let Some((residual, texels)) = best_of([f(0), f(4), f(8)]) {
+            residuals.push(residual);
+            pixels.push(texels);
+        }
+    }
+    residuals.sort_by(f32::total_cmp);
+    pixels.sort_by(f32::total_cmp);
+    let median = |values: &[f32]| values[values.len() / 2];
+    let quantile = |values: &[f32], q: f32| values[((values.len() - 1) as f32 * q) as usize];
+    let mean = residuals.iter().map(|value| *value).sum::<f32>() / residuals.len().max(1) as f32;
+    let sub_texel = pixels.iter().filter(|value| **value < 0.5).count() as f32 / pixels.len().max(1) as f32;
+    let mut absolute: Vec<f32> = residuals.iter().map(|value| value.abs()).collect();
+    absolute.sort_by(f32::total_cmp);
+    println!(
+        "residual: {} surfels witnessed ({} measured)",
+        residuals.len(),
+        count
+    );
+    println!(
+        "  depth residual  median {:+.4} m  mean {:+.4}  p90 |{:.4}| m",
+        median(&residuals),
+        mean,
+        quantile(&absolute, 0.9),
+    );
+    println!(
+        "  texel residual  median {:.3} px  p90 {:.3} px  sub-texel {:.1}%",
+        median(&pixels),
+        quantile(&pixels, 0.9),
+        sub_texel * 100.0
+    );
     Ok(())
 }
 
