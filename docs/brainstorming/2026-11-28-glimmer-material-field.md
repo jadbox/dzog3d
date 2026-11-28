@@ -1,0 +1,137 @@
+# The glimmer: material is a field, not a grid
+
+Date: 2026-11-28
+
+## Context (numbers)
+
+- `out/497` (empty flat cube, slow pan): no glimmer. Temporal second difference
+  0.118; static 0.0000.
+- `out/496` (generated world tour): heavy glimmer. Empty cube stable, brick world
+  flickers — the glimmer scales with the **material's detail**.
+- Same cube, only the material kind changed, slow pan, second difference (zero for
+  smooth motion):
+
+  ```
+  kind 0 plank      0.118
+  kind 3 brick      0.481
+  kind 6 concrete   0.172
+  kind 7 stone      0.233
+  ```
+- `--ssaa 2/3` does not reduce it (0.481 -> 0.485 -> 0.459): not aliasing.
+- Freezing `detail_fade` to 1 (no screen-derivative LOD) makes it **worse**
+  (0.481 -> 0.782): the fwidth fades are anti-aliasing, already halving it.
+- Per-panel field mapping (Plan A step 1-2) removed the 1 m world grid and held
+  the gate, but the brick glimmer stayed at ~0.55. Demoting the procedural brick
+  darkened the world and regressed the gate.
+- The per-panel bake now in `out/496` treats each face as an atom with its own
+  mapping. That is the Cartesian move the user flags.
+
+## Topics
+
+1. What kind of thing is a surface's material?
+2. Why is a uniform cube glimmer-free and a brick world not?
+3. Is the per-face bake a fix or an atomism?
+
+## The conversation
+
+**Carmack.** The number is the whole story: 0.118 plank, 0.481 brick, 0.782 with
+the fwidth fades frozen. The glimmer is the brick's **detail** moving under the
+camera, and the fwidth fades are already doing half the work; freezing them makes
+it worse. Supersampling does nothing, so it is not aliasing. So the levers are
+exactly two: show **less detail**, or show detail that is **coherent with the
+surface** so it does not read as noise. Cutting the detail is cheap and loses the
+look. The honest target is a material whose detail is the footage's own, carried
+on the surface.
+
+**Hiley.** Then start from what a material is. A material is not a picture glued
+on a face; it is the **radiance the surface unfolds from the field**, a relation
+between the support and the light it has seen. The brick is a *procedure*: a grid
+of cells, each a different shade, sampled by world position. That grid is a
+Cartesian imposition — atoms (bricks) laid in a container (the wall) — and it
+glimmers because it is a synthetic order that does not belong to the surface. A
+uniform cube has no imposed order and so has nothing to glimmer. The per-face
+bake is the same error one level up: it makes each face an atom with its own UV,
+instead of sampling one field at a point.
+
+**Carmack.** Concretely: one field, sampled at each surface point. The engine
+already has it — the observed radiance on the surfels, the same field the holdout
+reprojects. For the generated world, sample that field at the generated surface
+point, per point, at the surface's own scale. Then the detail is the footage's,
+coherent, and there is no tile, no per-face UV, no procedural cell grid to
+glimmer. The cost is coverage: the chain extends past the source volume, so the
+field must be defined where the source was never observed.
+
+**Hiley.** That cost is the real question, and it is honest. Where the field is
+observed, carry it. Where it is not, that is *inferred*, and its inference must be
+labelled, not dressed as observed detail. The glimmer comes from painting
+*invented* high-frequency detail (procedural cells) onto surfaces. The field-first
+answer: observed detail where observed, a **low-frequency inferred continuation**
+elsewhere — never a synthetic cell grid masquerading as material. Form, not
+magnitude: the inference is the *shape* of the field, not a denser fake texture.
+
+**Carmack.** So the design is: a single radiance field over the support; the
+material at a generated point is the field sampled there; where the point maps to
+no observation, the field is a smooth (low-frequency) inference, explicitly
+labelled. The procedural brick is deleted, not tuned. The per-face UV is deleted.
+The fwidth fades stay only as the pixel's own anti-aliasing, not as the material's
+definition. That is one law and no grid.
+
+**Hiley.** And it is idempotent: the same surface point gives the same radiance
+for every observer, which is what a camera must be. The glimmer was the observer
+changing the material (world-tiled cells re-sampled, and per-face maps), so the
+appearance depended on who looked. Under one field, the observer only integrates
+the field over its aperture; the material does not change.
+
+## Critique
+
+- **Carmack is right** that it is detail, that ssaa/freezing are dead ends, and
+  that the two levers are detail amount or coherent detail.
+- **Carmack's risk**: "delete the procedural brick" darkens the world (measured:
+  mean 58, gate distance 0.346) because the observed bake is dim and blurry. The
+  field must be strong enough to carry the detail before the brick is deleted.
+- **Hiley is right** that the per-face bake and the procedural grid are both
+  Cartesian impositions, and that the field is the non-atomist object.
+- **Hiley's risk**: "inferred continuation" can become invention. The unobserved
+  chain must be a *low-frequency* inference, labelled, not synthetic high
+  frequency.
+- **Both must respect the gate**: the earlier full field (demoted procedural) lost
+  fidelity because the bake was too weak; the bake must improve first.
+
+## What changes
+
+1. **Stop mapping per face and stop the procedural grid.** The material is one
+   radiance field over the support; sample it at the generated surface point.
+2. **Strengthen the observed field** (a brighter, sharper per-surface bake) so it
+   can carry the brick detail before the procedural brick is removed.
+3. **Infer only low frequency** where the field is unobserved, and label it.
+
+## The falsifier
+
+Render the generated world with the material sampled from the observed field at
+each surface point, procedural brick removed, and the bake brightened enough that
+the render gate's distance is no worse than the current 0.297. Measure the
+temporal second difference over the slow pan: pass if it falls toward the uniform
+floor (~0.12-0.17); fail if the distance or contrast regresses first, which would
+mean the bake is not yet strong enough to carry the material.
+
+## Executive overview
+
+**Problem.** The generated world glimmers because it paints synthetic brick detail
+(a world-tiled procedural grid) and now per-face maps onto the surfaces. A uniform
+cube does not glimmer because it has no imposed order. The glimmer is the detail
+moving, and supersampling/LOD tricks are falsified.
+
+**What the conversation changed.** It rejected the per-face bake as the same
+atomism as the brick grid, and set the real object: the material is **one observed
+radiance field over the support**, sampled per surface point, idempotent in the
+observer. Procedural cells and per-face UVs are deleted, not tuned.
+
+**Learned.** The glimmer is a *representation* artifact, not a temporal or
+aliasing bug: a synthetic order painted on a surface. The cure is to carry the
+surface's own observed field, and to infer only low frequency where it was never
+observed.
+
+**Order of work.** (1) Strengthen the bake so the observed field can carry the
+brick (measured against the gate). (2) Sample the field per surface point; delete
+the per-face UV and the procedural brick. (3) Low-frequency labelled inference for
+the unobserved chain. Each step gated.
