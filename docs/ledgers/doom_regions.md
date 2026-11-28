@@ -297,3 +297,43 @@ Two results:
 
 The room here is 0.8 x 3.2 x 0.8 m -- the cloud is degenerate horizontally -- so the
 atlas has almost nothing to bake. Coverage, not mechanism, is still the limit.
+
+## Correction: the Doom overlay is a HUD region, and it is not composited
+
+Independent read of the extracted overlay (Qwen3VL, crop only):
+
+> "(b) part of the status bar / HUD. The visible shapes include a dark,
+> rectangular area with horizontal white lines or bars, which is characteristic of
+> the Doom HUD elements like health, armor, or ammo indicators."
+
+So the 121x72 region the extractor found on the norm seed is the **status bar**, not
+the player's weapon. The earlier description of `out/508` / `out/509` as a
+"viewmodel" is wrong and corrected here.
+
+The weapon gate, run the way Q1's was (same seed, channel ablated):
+
+```
+MAE inside the overlay rect, against source frame f_0006
+  with overlay   87.75
+  without        87.75
+  changed pixels 0 of 8568
+```
+
+The overlay contributes **nothing**. The composite is guarded by
+`if observed.is_none()`, and this seed carries `evidence/appearance`, so the
+observed field is present and the observer's face is skipped entirely. The two
+channels are mutually exclusive in the current code, which is a defect: the
+observed field is the *level's* appearance and the overlay is the *observer's*, and
+they should not compete.
+
+## What that means for the weapon
+
+Doom's held weapon has not been recovered. Two measured reasons:
+
+1. the screen-locked detector selects the status bar (large, stable, high-contrast)
+   rather than the weapon, which sits partly over the same band;
+2. even when an overlay exists, the observed field suppresses it.
+
+Fixing (2) is a small change -- compose both, the overlay after the field. Fixing
+(1) needs the weapon to be separable from the status bar, which the current
+stability rule does not do.

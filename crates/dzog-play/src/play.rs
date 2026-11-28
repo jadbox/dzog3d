@@ -4856,7 +4856,13 @@ pub(crate) fn swept_move(
 
 fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> Result<(), String> {
     let style = load_style(&options.bundle)?;
-    let overlay = load_overlay(&options.bundle)?;
+    // The observer's face is a measured region, not a requirement: a switch
+    // isolates what it contributes so the composite can be gated.
+    let overlay = if std::env::var("RHEO_NO_OVERLAY").is_ok() {
+        None
+    } else {
+        load_overlay(&options.bundle)?
+    };
     // The appearance section has two jobs: the material bake reads it, the
     // player consumes it as the observed field. They are separable, and this
     // switch separates them so the bake can keep the pixels while the render
