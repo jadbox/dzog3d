@@ -27,6 +27,7 @@ pub mod destruction;
 pub mod equations;
 pub mod event;
 pub mod field;
+pub mod field_program;
 pub mod fit;
 pub mod flow;
 pub mod form;

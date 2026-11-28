@@ -1,0 +1,390 @@
+//! Field program: the generative seed extracted from an observed level, and
+//! its lawful unfold into a new level.
+//!
+//! The program carries relations, not vertices: the room's proportions, the
+//! boundary planes and their materials, the light relation, the observer. The
+//! unfold repeats the one generative pair — split a region, bind a material —
+//! with a seed. It composes no game branch and invents no measurement: every
+//! generated field is marked `inferred-from-field`.
+
+use serde_json::{json, Value};
+
+/// The generative seed of a level.
+#[derive(Clone, Debug, Default)]
+pub struct FieldProgram {
+    /// Room bounds `[min_x, min_y, min_z, max_x, max_y, max_z]`.
+    pub room: [f32; 6],
+    /// Boundary planes with the material bound to them.
+    pub planes: Vec<PlaneSeed>,
+    /// The light relation, if the level has one.
+    pub light: Option<LightSeed>,
+    /// The observer's own face: eye height, gaze, field of view.
+    pub camera: CameraSeed,
+    /// The exposure/GI options, inherited from the source scene.
+    pub options: Value,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct PlaneSeed {
+    pub min: [f32; 3],
+    pub max: [f32; 3],
+    pub albedo: [f32; 3],
+    pub form: u32,
+    pub form_depth: f32,
+    pub form_scale: f32,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct LightSeed {
+    pub position: [f32; 3],
+    pub color: [f32; 3],
+    pub intensity: f32,
+    pub radius: f32,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct CameraSeed {
+    pub eye_height: f32,
+    pub yaw: f32,
+    pub pitch: f32,
+    pub fov_deg: f32,
+}
+
+fn at(value: Option<&Value>, index: usize) -> f32 {
+    value
+        .and_then(|value| value.as_array())
+        .and_then(|array| array.get(index))
+        .and_then(|value| value.as_f64())
+        .unwrap_or(0.0) as f32
+}
+
+fn number(value: Option<&Value>, fallback: f32) -> f32 {
+    value
+        .and_then(|value| value.as_f64())
+        .unwrap_or(fallback as f64) as f32
+}
+
+fn vec3(value: Option<&Value>, fallback: [f32; 3]) -> [f32; 3] {
+    let Some(array) = value.and_then(|value| value.as_array()) else {
+        return fallback;
+    };
+    if array.len() < 3 {
+        return fallback;
+    }
+    [
+        array[0].as_f64().unwrap_or(0.0) as f32,
+        array[1].as_f64().unwrap_or(0.0) as f32,
+        array[2].as_f64().unwrap_or(0.0) as f32,
+    ]
+}
+
+/// Read the generative relations out of a scene section.
+pub fn extract(scene: &Value) -> Result<FieldProgram, String> {
+    let room = &scene["room"];
+    let min = vec3(room.get("min"), [0.0; 3]);
+    let max = vec3(room.get("max"), [1.0; 3]);
+    let mut planes = Vec::new();
+    if let Some(panels) = scene.get("panels").and_then(|value| value.as_array()) {
+        for panel in panels {
+            planes.push(PlaneSeed {
+                min: vec3(panel.get("min"), [0.0; 3]),
+                max: vec3(panel.get("max"), [1.0; 3]),
+                albedo: vec3(panel.get("albedo"), [0.5; 3]),
+                form: panel.get("form").and_then(|value| value.as_u64()).unwrap_or(0) as u32,
+                form_depth: number(panel.get("form_depth"), 0.0),
+                form_scale: number(panel.get("form_scale"), 0.0),
+            });
+        }
+    }
+    if planes.is_empty() {
+        return Err("field program: the scene has no boundary planes".into());
+    }
+    let light = scene
+        .get("lights")
+        .and_then(|value| value.as_array())
+        .and_then(|lights| lights.first())
+        .map(|light| LightSeed {
+            position: vec3(light.get("position"), [0.0; 3]),
+            color: vec3(light.get("color"), [1.0; 3]),
+            intensity: number(light.get("intensity"), 0.0),
+            radius: number(light.get("radius"), 0.0),
+        });
+    let camera = scene.get("camera");
+    let camera = CameraSeed {
+        eye_height: at(camera.and_then(|value| value.get("position")), 1) - min[1],
+        yaw: number(camera.and_then(|value| value.get("yaw")), 0.0),
+        pitch: number(camera.and_then(|value| value.get("pitch")), 0.0),
+        fov_deg: camera
+            .and_then(|value| value.get("fov_deg"))
+            .and_then(|value| value.as_f64())
+            .unwrap_or(70.0) as f32,
+    };
+    Ok(FieldProgram {
+        room: [min[0], min[1], min[2], max[0], max[1], max[2]],
+        planes,
+        light,
+        camera,
+        options: scene
+            .get("options")
+            .cloned()
+            .unwrap_or_else(|| json!({ "exposure": 1.0 })),
+    })
+}
+
+/// Deterministic seed stream; no dependency, no per-game constant.
+struct Stream(u64);
+
+impl Stream {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    fn unit(&mut self) -> f32 {
+        (self.next() >> 40) as f32 / (1u64 << 24) as f32
+    }
+
+    fn pick(&mut self, count: usize) -> usize {
+        (self.next() % count.max(1) as u64) as usize
+    }
+}
+
+/// The plane a panel lies on: 0 floor, 1 ceiling, 2..5 walls.
+fn plane_kind(plane: &PlaneSeed, room: [f32; 6]) -> usize {
+    let extents = [plane.max[0] - plane.min[0], plane.max[1] - plane.min[1], plane.max[2] - plane.min[2]];
+    let thin = (0..3).min_by(|a, b| extents[*a].total_cmp(&extents[*b])).unwrap_or(1);
+    if thin == 1 {
+        let centre = 0.5 * (plane.min[1] + plane.max[1]);
+        if (centre - room[1]).abs() < (centre - room[4]).abs() {
+            0
+        } else {
+            1
+        }
+    } else if thin == 0 {
+        2
+    } else {
+        3
+    }
+}
+
+/// Unfold the program into a new scene section. One Split/Bind pair, applied
+/// to the measured room: the proportions are the source's (possibly mirrored),
+/// one wall is split into two bays at the golden relation, a material is bound
+/// to every boundary, and the light is reflected through the room centre.
+pub fn generate(program: &FieldProgram, seed: u64) -> Value {
+    let [min_x, min_y, min_z, max_x, max_y, max_z] = program.room;
+    let mut stream = Stream(seed);
+    let height = (max_y - min_y).max(0.1);
+    let mut width = (max_x - min_x).max(0.1);
+    let mut depth = (max_z - min_z).max(0.1);
+    // Form, not magnitude: the horizontal relation may be mirrored.
+    if stream.next() & 1 == 1 {
+        std::mem::swap(&mut width, &mut depth);
+    }
+    let (hx, hz) = (0.5 * width, 0.5 * depth);
+    let thickness = 0.01 * width.min(depth).max(0.02);
+
+    // Materials by relation: the source's plane kinds keep their palette.
+    let mut floor_albedo = [0.5f32; 3];
+    let mut ceiling_albedo = [0.5f32; 3];
+    let mut wall_albedos = Vec::new();
+    for plane in &program.planes {
+        match plane_kind(plane, program.room) {
+            0 => floor_albedo = plane.albedo,
+            1 => ceiling_albedo = plane.albedo,
+            _ => wall_albedos.push(plane.albedo),
+        }
+    }
+    if wall_albedos.is_empty() {
+        wall_albedos.push([0.5; 3]);
+    }
+    // Bind: permute the wall materials; the seed composes, it does not invent.
+    for index in (1..wall_albedos.len()).rev() {
+        wall_albedos.swap(index, stream.pick(index + 1));
+    }
+
+    let mut panels = Vec::new();
+    let mut panel = |min: [f32; 3], max: [f32; 3], albedo: [f32; 3], provenance: &str| {
+        panels.push(json!({
+            "min": min,
+            "max": max,
+            "albedo": albedo,
+            "form": 0,
+            "form_depth": 0.0,
+            "form_scale": 0.0,
+            "provenance": provenance,
+        }));
+    };
+    // Boundaries lie inside the room box: the shell is the room's own skin.
+    panel(
+        [-hx, min_y, -hz],
+        [hx, min_y + thickness, hz],
+        floor_albedo,
+        "inferred-from-field",
+    );
+    panel(
+        [-hx, max_y - thickness, -hz],
+        [hx, max_y, hz],
+        ceiling_albedo,
+        "inferred-from-field",
+    );
+    // Split one x wall into two bays at the golden relation; the second bay's
+    // material is the same, weathered. One Split/Bind pair.
+    let split = stream.pick(2);
+    let golden = 0.5 * (5.0f32.sqrt() - 1.0);
+    let wall = |index: usize| wall_albedos[index % wall_albedos.len()];
+    for side in 0..2 {
+        let (x0, x1) = if side == 0 {
+            (-hx, -hx + thickness)
+        } else {
+            (hx - thickness, hx)
+        };
+        let albedo = wall(side);
+        if split == side {
+            let cut = -hz + golden * depth;
+            let mut bay = albedo;
+            let weather = 1.0 + 0.05 * (stream.unit() - 0.5);
+            for channel in 0..3 {
+                bay[channel] = (bay[channel] * weather).clamp(0.0, 1.0);
+            }
+            panel(
+                [x0, min_y, -hz],
+                [x1, max_y, cut],
+                albedo,
+                "inferred-from-field",
+            );
+            panel(
+                [x0, min_y, cut],
+                [x1, max_y, hz],
+                bay,
+                "inferred-from-field",
+            );
+        } else {
+            panel(
+                [x0, min_y, -hz],
+                [x1, max_y, hz],
+                albedo,
+                "inferred-from-field",
+            );
+        }
+    }
+    for (side, albedo) in wall_albedos.iter().enumerate().take(2) {
+        let (z0, z1) = if side == 0 {
+            (-hz, -hz + thickness)
+        } else {
+            (hz - thickness, hz)
+        };
+        panel(
+            [-hx, min_y, z0],
+            [hx, max_y, z1],
+            *albedo,
+            "inferred-from-field",
+        );
+    }
+
+    let source_centre = [
+        0.5 * (min_x + max_x),
+        0.5 * (min_z + max_z),
+    ];
+    let light = program.light.as_ref().map(|light| {
+        // Reflect the light's offset through the room centre: the same
+        // relation, the other side.
+        json!({
+            "position": [
+                -(light.position[0] - source_centre[0]),
+                min_y + (light.position[1] - min_y),
+                -(light.position[2] - source_centre[1]),
+            ],
+            "color": light.color,
+            "intensity": light.intensity,
+            "radius": light.radius,
+        })
+    });
+    let lights = light.map(|light| vec![light]).unwrap_or_default();
+
+    json!({
+        "room": { "min": [-hx, min_y, -hz], "max": [hx, max_y, hz] },
+        "camera": {
+            "position": [0.0, min_y + program.camera.eye_height, -hz + 0.15 * depth],
+            "yaw": 0.0,
+            "pitch": program.camera.pitch,
+            "fov_deg": program.camera.fov_deg,
+        },
+        "panels": panels,
+        "lights": lights,
+        "apertures": [],
+        "capsules": [],
+        "actors": [],
+        "light_color": program.light.as_ref().map(|light| light.color).unwrap_or([1.0; 3]),
+        "light_color_provenance": "inferred-from-field",
+        "style_provenance": "inferred-from-field",
+        "options": program.options,
+        "program": {
+            "seed": seed,
+            "source_planes": program.planes.len(),
+            "source_room": program.room,
+            "provenance": "generated-from-field"
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scene() -> Value {
+        json!({
+            "room": { "min": [-4.0, 0.0, -2.0], "max": [4.0, 3.0, 2.0] },
+            "camera": { "position": [0.0, 1.6, -1.5], "yaw": 0.0, "pitch": 0.0, "fov_deg": 90.0 },
+            "panels": [
+                { "min": [-4.0, -0.1, -2.0], "max": [4.0, 0.0, 2.0], "albedo": [0.2, 0.1, 0.05] },
+                { "min": [-4.0, 3.0, -2.0], "max": [4.0, 3.1, 2.0], "albedo": [0.3, 0.2, 0.1] },
+                { "min": [-4.0, 0.0, -2.0], "max": [-3.9, 3.0, 2.0], "albedo": [0.5, 0.1, 0.1] },
+                { "min": [3.9, 0.0, -2.0], "max": [4.0, 3.0, 2.0], "albedo": [0.5, 0.1, 0.1] },
+                { "min": [-4.0, 0.0, -2.0], "max": [4.0, 3.0, -1.9], "albedo": [0.4, 0.3, 0.2] },
+                { "min": [-4.0, 0.0, 1.9], "max": [4.0, 3.0, 2.0], "albedo": [0.4, 0.3, 0.2] }
+            ],
+            "lights": [{ "position": [1.0, 2.5, 0.0], "color": [1.0, 0.6, 0.3], "intensity": 4.0, "radius": 5.0 }]
+        })
+    }
+
+    #[test]
+    fn the_program_extracts_relations_and_unfolds_a_new_level() {
+        let program = extract(&scene()).expect("program");
+        assert_eq!(program.planes.len(), 6);
+        assert!((program.camera.eye_height - 1.6).abs() < 1e-4);
+        let generated = generate(&program, 7);
+        let panels = generated["panels"].as_array().expect("panels");
+        assert!(panels.len() >= 6, "the split adds a bay");
+        let floor = &panels[0];
+        assert_eq!(floor["provenance"], "inferred-from-field");
+        // The measured floor material is bound to the floor.
+        assert!((floor["albedo"][0].as_f64().unwrap() - 0.2).abs() < 1e-4);
+        // The room keeps the source height; the horizontal relation may mirror.
+        let room = &generated["room"];
+        let height = room["max"][1].as_f64().unwrap() - room["min"][1].as_f64().unwrap();
+        assert!((height - 3.0).abs() < 1e-4);
+        let width = room["max"][0].as_f64().unwrap() - room["min"][0].as_f64().unwrap();
+        let depth = room["max"][2].as_f64().unwrap() - room["min"][2].as_f64().unwrap();
+        assert!( (width - 8.0).abs() < 1e-4 || (width - 4.0).abs() < 1e-4, "width {width}" );
+        assert!( (depth - 8.0).abs() < 1e-4 || (depth - 4.0).abs() < 1e-4, "depth {depth}" );
+        // Every boundary lies inside the room box: the shell is the room's skin.
+        let room_min = &generated["room"]["min"];
+        let room_max = &generated["room"]["max"];
+        for panel in panels {
+            for axis in 0..3 {
+                let min = panel["min"][axis].as_f64().unwrap();
+                let max = panel["max"][axis].as_f64().unwrap();
+                assert!(min >= room_min[axis].as_f64().unwrap() - 1e-4);
+                assert!(max <= room_max[axis].as_f64().unwrap() + 1e-4);
+            }
+        }
+        // The light keeps its colour and is reflected to the other side.
+        let light = &generated["lights"][0];
+        assert!((light["color"][1].as_f64().unwrap() - 0.6).abs() < 1e-4);
+        assert!(light["position"][0].as_f64().unwrap() < 0.0);
+    }
+}

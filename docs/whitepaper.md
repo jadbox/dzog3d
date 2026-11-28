@@ -2158,6 +2158,18 @@ generator as a **probabilistic inverse projection**:
   registered pose it is exact (0.00 / 1.000 / 1.000). The pass is opt-in
   (`RHEO_WARP_FUSION=1`) until the other seeds are re-scored.
 
+- **A level is re-seeded from its own relations, not its vertices.** The
+  field program carries the level's generative seed: room proportions, the
+  boundary planes with their materials, the light relation, the observer. The
+  unfold applies one Split/Bind pair — mirror the horizontal extents, permute
+  the wall materials, split a wall at the golden relation, reflect the light
+  through the room centre — with a seed. The source's observed pixels are
+  dropped: a generated level must not wear another room's appearance.
+  Measured on the Q1 source: 6.60 x 2.10 x 3.74 -> 3.74 x 2.10 x 6.60, seven
+  panels, floor albedo distance 0.0000, palette 0.0000-0.0007, light chroma
+  0.0000, playable (`out/467`). The prototype is a JSON panel seed; the
+  Cl(3,0,1) program and the support segmentation are the next refinement.
+
 - **An observed crop is drawn by the scene, not composited on it.** The
   billboard is a camera-facing quad, alpha-blended and unlit (the crop already
   carries the footage's radiance), drawn after the display pass and

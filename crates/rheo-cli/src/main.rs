@@ -29,6 +29,7 @@ fn run(args: &[String]) -> Result<(), String> {
         [command, rest @ ..] if command == "bundle" => bundle(rest),
         [command, rest @ ..] if command == "theme" => theme_command(rest),
         [command, rest @ ..] if command == "scene" => scene_command(rest),
+        [command, rest @ ..] if command == "generate" => generate(rest),
         [command, rest @ ..] if command == "ingest" => ingest(rest),
         [command, rest @ ..] if command == "evaluate" => evaluate(rest),
         [command, ..] if command == "--help" || command == "-h" => {
@@ -3697,6 +3698,164 @@ fn ingest_evidence(args: &[String]) -> Result<(), String> {
         out.display(),
         evidence.cameras.len(),
         evidence.points.len()
+    );
+    Ok(())
+}
+
+fn generate(args: &[String]) -> Result<(), String> {
+    match args {
+        [verb, rest @ ..] if verb == "field" => generate_field(rest),
+        _ => Err("usage: rheo generate field --bundle <rheob> --seed <n> --out <rheob>".into()),
+    }
+}
+
+/// Re-seed a level from its own field program. The program carries relations
+/// (proportions, boundary planes, materials, light, observer), not vertices;
+/// the unfold repeats one Split/Bind pair with a seed. Every generated field is
+/// marked inferred-from-field.
+fn generate_field(args: &[String]) -> Result<(), String> {
+    let mut bundle: Option<PathBuf> = None;
+    let mut out: Option<PathBuf> = None;
+    let mut seed = 0u64;
+    let mut index = 0;
+    while index < args.len() {
+        match (args[index].as_str(), args.get(index + 1)) {
+            ("--bundle", Some(value)) => bundle = Some(PathBuf::from(value)),
+            ("--out", Some(value)) => out = Some(PathBuf::from(value)),
+            ("--seed", Some(value)) => {
+                seed = value.parse().map_err(|_| "--seed must be an integer")?
+            }
+            (key, _) => return Err(format!("unknown generate field option {key}")),
+        }
+        index += 2;
+    }
+    let bundle = bundle.ok_or("generate field needs --bundle")?;
+    let out = out.ok_or("generate field needs --out")?;
+    let bytes = std::fs::read(&bundle).map_err(|error| format!("{}: {error}", bundle.display()))?;
+    let mut manifest = read_manifest(&bytes)?;
+    // The source's observed pixels belong to the source level; a generated
+    // level must not wear another room's appearance.
+    let source_faces = ["evidence/appearance", "evidence/dense", "overlay"];
+    let names: Vec<(String, String)> = manifest["sections"]
+        .as_array()
+        .ok_or("manifest: no sections")?
+        .iter()
+        .filter_map(|section| {
+            let name = section.get("name")?.as_str()?.to_string();
+            if source_faces.contains(&name.as_str()) {
+                return None;
+            }
+            Some((name, section.get("role")?.as_str()?.to_string()))
+        })
+        .collect();
+    let scene: serde_json::Value = serde_json::from_slice(&read_section(&bytes, "scene")?)
+        .map_err(|error| format!("scene: {error}"))?;
+    let program = rheo_dzog::field_program::extract(&scene)?;
+    let generated = rheo_dzog::field_program::generate(&program, seed);
+    let scene_bytes = serde_json::to_vec(&generated).map_err(|error| error.to_string())?;
+    let mut payloads: Vec<Vec<u8>> = Vec::with_capacity(names.len());
+    for (name, _) in &names {
+        if name == "scene" {
+            payloads.push(scene_bytes.clone());
+        } else {
+            payloads.push(read_section(&bytes, name)?);
+        }
+    }
+    let sections: Vec<BundleSection<'_>> = names
+        .iter()
+        .zip(payloads.iter())
+        .map(|((name, role), bytes)| BundleSection { name, role, bytes })
+        .collect();
+    if let Some(object) = manifest.as_object_mut() {
+        let name = object
+            .get("name")
+            .and_then(|value| value.as_str())
+            .unwrap_or("field")
+            .to_string();
+        object.insert("name".into(), serde_json::Value::from(format!("{name}-gen-{seed}")));
+    }
+    let generated_bytes = write_seed_bundle(manifest, &sections)?;
+    std::fs::write(&out, &generated_bytes).map_err(|error| error.to_string())?;
+
+    let source_room = program.room;
+    let generated_room = &generated["room"];
+    let axis = |value: &serde_json::Value, index: usize| {
+        value
+            .as_array()
+            .and_then(|array| array.get(index))
+            .and_then(|value| value.as_f64())
+            .unwrap_or(0.0) as f32
+    };
+    let source_extents = [
+        source_room[3] - source_room[0],
+        source_room[4] - source_room[1],
+        source_room[5] - source_room[2],
+    ];
+    let generated_extents: Vec<f32> = (0..3)
+        .map(|index| axis(&generated_room["max"], index) - axis(&generated_room["min"], index))
+        .collect();
+    let source_floor = program
+        .planes
+        .iter()
+        .find(|plane| (plane.min[1] - source_room[1]).abs() < 1e-4)
+        .map(|plane| plane.albedo)
+        .unwrap_or([0.0; 3]);
+    let floor = &generated["panels"][0]["albedo"];
+    let floor_distance = ((floor[0].as_f64().unwrap_or(0.0) as f32 - source_floor[0]).powi(2)
+        + (floor[1].as_f64().unwrap_or(0.0) as f32 - source_floor[1]).powi(2)
+        + (floor[2].as_f64().unwrap_or(0.0) as f32 - source_floor[2]).powi(2))
+    .sqrt();
+    let light_color_distance = program
+        .light
+        .as_ref()
+        .map(|light| {
+            let generated = &generated["lights"][0]["color"];
+            ((generated[0].as_f64().unwrap_or(0.0) as f32 - light.color[0]).powi(2)
+                + (generated[1].as_f64().unwrap_or(0.0) as f32 - light.color[1]).powi(2)
+                + (generated[2].as_f64().unwrap_or(0.0) as f32 - light.color[2]).powi(2))
+            .sqrt()
+        })
+        .unwrap_or(0.0);
+    println!(
+        "wrote {} ({} bytes)  seed {}  planes {} -> {}",
+        out.display(),
+        generated_bytes.len(),
+        seed,
+        program.planes.len(),
+        generated["panels"].as_array().map(|panels| panels.len()).unwrap_or(0)
+    );
+    // Every generated material stays in the source's palette envelope.
+    let palette: Vec<[f32; 3]> = program.planes.iter().map(|plane| plane.albedo).collect();
+    let palette_distance = generated["panels"]
+        .as_array()
+        .map(|panels| {
+            panels
+                .iter()
+                .map(|panel| {
+                    let albedo = &panel["albedo"];
+                    palette
+                        .iter()
+                        .map(|source| {
+                            ((axis(albedo, 0) - source[0]).powi(2)
+                                + (axis(albedo, 1) - source[1]).powi(2)
+                                + (axis(albedo, 2) - source[2]).powi(2))
+                            .sqrt()
+                        })
+                        .fold(f32::INFINITY, f32::min)
+                })
+                .fold(0.0f32, f32::max)
+        })
+        .unwrap_or(0.0);
+    println!(
+        "field program: extents {:?} -> {:?}  floor albedo {:.4}  palette {:.4}  light chroma {:.4}  provenance inferred-from-field",
+        source_extents.map(|value| (value * 100.0).round() / 100.0),
+        generated_extents
+            .iter()
+            .map(|value| (value * 100.0).round() / 100.0)
+            .collect::<Vec<_>>(),
+        floor_distance,
+        palette_distance,
+        light_color_distance
     );
     Ok(())
 }
