@@ -45,6 +45,7 @@ pub struct LightSeed {
 
 #[derive(Clone, Debug, Default)]
 pub struct CameraSeed {
+    pub position: [f32; 3],
     pub eye_height: f32,
     pub yaw: f32,
     pub pitch: f32,
@@ -113,6 +114,7 @@ pub fn extract(scene: &Value) -> Result<FieldProgram, String> {
         });
     let camera = scene.get("camera");
     let camera = CameraSeed {
+        position: vec3(camera.and_then(|value| value.get("position")), [0.0; 3]),
         eye_height: at(camera.and_then(|value| value.get("position")), 1) - min[1],
         yaw: number(camera.and_then(|value| value.get("yaw")), 0.0),
         pitch: number(camera.and_then(|value| value.get("pitch")), 0.0),
@@ -182,10 +184,21 @@ pub fn generate(program: &FieldProgram, seed: u64) -> Value {
     let height = (max_y - min_y).max(0.1);
     let mut width = (max_x - min_x).max(0.1);
     let mut depth = (max_z - min_z).max(0.1);
-    // Form, not magnitude: the horizontal relation may be mirrored.
-    if stream.next() & 1 == 1 {
+    // Form, not magnitude: the horizontal relation may be quarter-turned.
+    // The same element conjugates the whole level — planes, light and
+    // observer — so no part is left in the source's axes.
+    let turned = stream.next() & 1 == 1;
+    if turned {
         std::mem::swap(&mut width, &mut depth);
     }
+    let conjure = |x: f32, z: f32| -> (f32, f32) {
+        if turned {
+            (z, -x)
+        } else {
+            (x, z)
+        }
+    };
+    let source_centre_xy = (0.5 * (min_x + max_x), 0.5 * (min_z + max_z));
     let (hx, hz) = (0.5 * width, 0.5 * depth);
     let thickness = 0.01 * width.min(depth).max(0.02);
 
@@ -300,25 +313,18 @@ pub fn generate(program: &FieldProgram, seed: u64) -> Value {
         }
     }
 
-    let source_centre = [
-        0.5 * (min_x + max_x),
-        0.5 * (min_z + max_z),
-    ];
     let light = program.light.as_ref().map(|light| {
-        // Reflect the light's offset through the room centre: the same
-        // relation, the other side. The seed may quarter-turn the relation so
-        // the source's light lands on a different boundary.
-        let turn = stream.next() & 1 == 1;
-        let (ox, oz) = (
-            light.position[0] - source_centre[0],
-            light.position[2] - source_centre[1],
+        // The light is one relation with the room: conjugate its offset by the
+        // same element, then reflect it through the centre.
+        let (ox, oz) = conjure(
+            light.position[0] - source_centre_xy.0,
+            light.position[2] - source_centre_xy.1,
         );
-        let (rx, rz) = if turn { (-oz, ox) } else { (-ox, -oz) };
         json!({
             "position": [
-                rx,
+                -ox,
                 min_y + (light.position[1] - min_y),
-                rz,
+                -oz,
             ],
             "color": light.color,
             "intensity": light.intensity,
@@ -330,8 +336,15 @@ pub fn generate(program: &FieldProgram, seed: u64) -> Value {
     json!({
         "room": { "min": [-hx, min_y, -hz], "max": [hx, max_y, hz] },
         "camera": {
-            "position": [0.0, min_y + program.camera.eye_height, -hz + 0.15 * depth],
-            "yaw": 0.0,
+            // The observer's gauge is observed (eye height, pitch, fov); its
+            // position is the generator's: stand on the short side and look
+            // along the long axis, so the region is seen.
+            "position": if width >= depth {
+                [-hx + 0.15 * width, min_y + program.camera.eye_height, 0.0]
+            } else {
+                [0.0, min_y + program.camera.eye_height, -hz + 0.15 * depth]
+            },
+            "yaw": if width >= depth { std::f32::consts::FRAC_PI_2 } else { 0.0 },
             "pitch": program.camera.pitch,
             "fov_deg": program.camera.fov_deg,
         },
@@ -404,9 +417,16 @@ mod tests {
                 assert!(max <= room_max[axis].as_f64().unwrap() + 1e-4);
             }
         }
-        // The light keeps its colour and is reflected to the other side.
+        // The light keeps its colour and stays inside the conjugated room.
         let light = &generated["lights"][0];
         assert!((light["color"][1].as_f64().unwrap() - 0.6).abs() < 1e-4);
-        assert!(light["position"][0].as_f64().unwrap() < 0.0);
+        let half_w = 0.5 * (room_max[0].as_f64().unwrap() - room_min[0].as_f64().unwrap());
+        let half_d = 0.5 * (room_max[2].as_f64().unwrap() - room_min[2].as_f64().unwrap());
+        assert!(light["position"][0].as_f64().unwrap().abs() <= half_w + 1e-3);
+        assert!(light["position"][2].as_f64().unwrap().abs() <= half_d + 1e-3);
+        // The observer is conjugated too and remains inside.
+        let camera = &generated["camera"];
+        assert!(camera["position"][0].as_f64().unwrap().abs() <= half_w + 1e-3);
+        assert!(camera["position"][2].as_f64().unwrap().abs() <= half_d + 1e-3);
     }
 }
