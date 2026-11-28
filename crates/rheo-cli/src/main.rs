@@ -4854,6 +4854,9 @@ fn bake_material_tiles(scene: &serde_json::Value, bytes: &[u8]) -> Option<(Vec<u
         width: usize,
         height: usize,
         rgb: image::RgbImage,
+        depth_width: usize,
+        depth_height: usize,
+        depth: Vec<f32>,
     }
     impl View {
         /// Project a world point; returns image coordinates and the facing
@@ -4887,7 +4890,48 @@ fn bake_material_tiles(scene: &serde_json::Value, bytes: &[u8]) -> Option<(Vec<u
                 return None;
             }
             let cosine = facing / (rel[0] * rel[0] + rel[1] * rel[1] + rel[2] * rel[2]).sqrt().max(1e-6);
+            // Occlusion: a *measured* witness that disagrees with the point's
+            // own depth is a different, nearer surface. A hole is unknown, not
+            // occluded, so it is accepted.
+            if self.depth_width > 0 && self.depth_height > 0 {
+                let dx = ((u * self.depth_width as f32 / self.width as f32) as usize)
+                    .min(self.depth_width - 1);
+                let dy = ((v * self.depth_height as f32 / self.height as f32) as usize)
+                    .min(self.depth_height - 1);
+                let witness = self.depth[dy * self.depth_width + dx];
+                if witness > 0.05 && (witness - vz).abs() > 0.10 * vz + 0.30 {
+                    return None;
+                }
+            }
             Some((u, v, cosine))
+        }
+    }
+    let mut depths: std::collections::HashMap<String, (usize, usize, Vec<f32>)> =
+        std::collections::HashMap::new();
+    if let Ok(dense) = read_section(bytes, "evidence/dense") {
+        if dense.len() >= 8 && &dense[0..4] == b"DNSV" {
+            let dcount = u32::from_le_bytes(dense[4..8].try_into().unwrap()) as usize;
+            let mut at = 8usize;
+            for _ in 0..dcount {
+                if at + 4 > dense.len() { break; }
+                let n = u32::from_le_bytes(dense[at..at + 4].try_into().unwrap()) as usize;
+                at += 4;
+                if at + n + 8 > dense.len() { break; }
+                let name = String::from_utf8_lossy(&dense[at..at + n]).to_string();
+                at += n;
+                let dw = u32::from_le_bytes(dense[at..at + 4].try_into().unwrap()) as usize;
+                let dh = u32::from_le_bytes(dense[at + 4..at + 8].try_into().unwrap()) as usize;
+                at += 8;
+                let cells = dw * dh;
+                if at + cells * 4 > dense.len() { break; }
+                let mut depth = Vec::with_capacity(cells);
+                for i in 0..cells {
+                    let o = at + i * 4;
+                    depth.push(f32::from_le_bytes(dense[o..o + 4].try_into().unwrap()));
+                }
+                at += cells * 4;
+                depths.insert(name, (dw, dh, depth));
+            }
         }
     }
     let count = u32::from_le_bytes(raw[4..8].try_into().ok()?) as usize;
@@ -4916,6 +4960,11 @@ fn bake_material_tiles(scene: &serde_json::Value, bytes: &[u8]) -> Option<(Vec<u
             break;
         }
         if let Ok(image) = image::load_from_memory(&raw[png_start..png_start + length]) {
+            let name = String::from_utf8_lossy(&raw[name_start..name_start + name_len]).to_string();
+            let (depth_width, depth_height, depth) = depths
+                .get(&name)
+                .cloned()
+                .unwrap_or((0, 0, Vec::new()));
             views.push(View {
                 position,
                 yaw,
@@ -4924,6 +4973,9 @@ fn bake_material_tiles(scene: &serde_json::Value, bytes: &[u8]) -> Option<(Vec<u
                 width,
                 height,
                 rgb: image.to_rgb8(),
+                depth_width,
+                depth_height,
+                depth,
             });
         }
         offset = png_start + length;
