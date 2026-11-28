@@ -62,3 +62,36 @@ replica is not there yet.
 - The enemy, corpse and pickups visible in `f_0001` are not placed. The capture does
   contain them; the floor cue and `--bodies` are the path, and this seed is level
   enough for the cue for the first time.
+
+## Regions grounded, and the floor cue blocked by the pitch sign (measured)
+
+Qwen3VL on `big/f_0001.png` (960x450, the frame the model covers):
+
+| region | model box | pixels |
+| --- | --- | --- |
+| guard | [450,480,500,560] | [432,216,480,252] |
+| player weapon | [460,700,540,950] | [442,315,518,427] |
+
+`out/522` is the annotated source with both boxes and their crops; the guard is the
+small figure in the teal doorway, the weapon the pistol at the bottom centre.
+
+`rheo evaluate floor-cue --frame f_0001.png --bbox 432,216,480,252`:
+
+```
+floor-cue: bbox bottom 252.0 is at/above the horizon 564.9; no floor contact
+```
+
+The horizon lands at y = 564.9 in a **450**-pixel frame -- outside it. The extracted
+pitch for every camera in this set is **+12..+24 deg**, and the cue places the horizon
+*below* the frame for a camera looking up. Wolf3D's player looks slightly *down*, so
+the sign is inverted for this capture: the same global up-axis ambiguity recorded as
+Task 6 in `tasks.md`, now with a concrete failure.
+
+Placement is therefore blocked on the sign, not on the source. The engine side is ready
+(`floor-cue` -> `--bodies` -> capsule + actor, proven on Q1 at 2.58 m / 9.07 m).
+
+## Artifacts
+
+- `out/520` still: the coloured generated world (teal floor, warm walls, two doorways)
+- `out/522` annotated source: guard and weapon grounded
+- `out/523` 180-frame tour of the coloured world (1280x600)
