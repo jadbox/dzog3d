@@ -155,3 +155,31 @@ bake sample only visible surface**, by matching the dense depth to the appearanc
 views (name/order/scale) and testing occlusion. Only then can the field carry the
 brick and the procedural grid be removed. Falsifier unchanged: glimmer toward the
 uniform floor with the gate holding, after a clean, visible-only bake.
+
+## Dense-depth calibration (measured)
+
+- `evidence/appearance` (OBSV, 30 views, 960x540) and `evidence/dense` (DNSV, 30
+  views, 240x135) match by **name and order** (30/30). Depth is in metres
+  (median 5.0, max 53), valid on 69% of pixels (31% holes).
+- Visibility test with the correct semantics — reject only a *measured* witness
+  that disagrees, accept a hole — cleans the occluded smears: the tiles are now
+  clean material, no garbage rooms (`d7e7435`). Gate holds (contrast 0.627,
+  coherence 0.546, distance 0.325; controls 5.0 / 0.56).
+- **Coverage is the limit.** A frontal gate (cosine >= 0.5) leaves ~40% of texels
+  unobserved (filled flat). Lowering it to 0.15 fills to 14% but the tiles become
+  **streaky**: a plane patch baked from a perspective view stretches at any
+  grazing angle, even when the surface is correct. So the smear is grazing
+  stretch, not only occlusion, and the frontal gate is load-bearing.
+
+## Conclusion
+
+The observed-field bake cannot carry the brick from 30 views: frontal-only leaves
+40% grey, grazing fills with stretch. The perfect field-first solution needs a
+**proper multi-view texture bake** (per-surfel, front-facing, fused across dense
+views — the MVS texture-atlas problem), not a per-plane patch projection. The
+glimmer persists because the procedural brick supplies the detail the bake cannot.
+
+**Next concrete step:** a per-surfel front-facing texture bake — unproject the
+visible surfels, keep only samples whose surface is front-on to their view, and
+splat into the material tile — so coverage is real surface, not a stretched
+patch. Falsifier: grey < 10%, no grazing streaks, gate distance <= 0.33.
