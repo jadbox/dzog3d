@@ -860,3 +860,37 @@ other has a small enough room to cover -- and neither has an object.
 **Measured limit, final:** for a Doom replica with enemy, item and material, a capture
 is needed that observes several surfaces from differing angles *and* holds a standing
 enemy or floor item. Everything else the engine can do with this footage has been done.
+
+## The page reaches the wall; resolution is the remaining engine gap (measured)
+
+The plane matcher now matches by **side** -- axis plus which face -- because the
+generator may extend a corridor (same metres, different fraction) or scale a room
+(same side, different metres). Neither metres nor fraction is invariant; the side is.
+
+```
+page: panel 3 axis 2 24.7% of the face
+page: source panel 3 -> 17 generated panel(s)     (was 0)
+```
+
+Measured against the same build without the atlas, one eye-level frame:
+
+| threshold | pixels differing | share of frame |
+| --- | --- | --- |
+| > 8 | 82,187 | **20.0 %** |
+| > 16 | 10,517 | 2.6 % |
+| > 32 | 1,875 | 0.5 % |
+
+So **20 % of the rendered frame is source-derived** -- the observed wall is on screen
+and carries the footage. But the mean only moves 155.0 -> 149.8, because the page is a
+**48x48 image stretched over a 117 m2 face: about 6 texels per metre**. The source wall
+is low-contrast to begin with, and at 6 texels/m its detail is gone.
+
+That is the remaining engine-side gap, named precisely: **page resolution**. The
+`Panel.sample` record is *inline* in the scene JSON, so it is copied once per panel --
+17 copies for this wall -- which is why 48 was chosen. Raising it to 256 would multiply
+the bundle by ~30. The proper channel is a shared texture index (`hit.tex`), which the
+renderer already has for observed panels; the inline sample is what caps resolution.
+
+Gate on this build: 0.9171 against `doom_frames` (the world is a 43 x 6.3 x 79 m
+space rendered from a 20 m wall; the gate's radiance statistics are dominated by the
+room's scale, not the page).

@@ -5656,12 +5656,13 @@ fn generate_field(args: &[String]) -> Result<(), String> {
         let saxis = (0..3).min_by(|a, c| ssize[*a].total_cmp(&ssize[*c])).unwrap_or(1);
         let sroom = &scene["room"];
         let (slow, shigh) = (at(&sroom["min"], saxis), at(&sroom["max"], saxis));
-        // Match the *plane*, in metres, not a fraction of the room: the generator
-        // extends the corridor, so the same wall sits at the same absolute
-        // coordinate while its fraction of the room changes. Panels on the same
-        // plane along the corridor are the same surface extended.
+        // Match the *side* of the room: the axis plus which face. The generator may
+        // extend a corridor (same metres, different fraction) or scale a room (same
+        // side, different metres), so neither metres nor fraction is stable -- the
+        // side is invariant under both. A shell has one panel per side.
         let splane = 0.5 * (sb[saxis] + sb[saxis + 3]);
-        let span = (shigh - slow).abs().max(1.0e-3);
+        let side = if splane < 0.5 * (slow + shigh) { -1.0 } else { 1.0 };
+        let (glo, ghi) = (at(&generated["room"]["min"], saxis), at(&generated["room"]["max"], saxis));
         let Some(panels) = generated.get_mut("panels").and_then(|value| value.as_array_mut()) else { continue };
         let mut attached = 0usize;
         for panel in panels.iter_mut() {
@@ -5675,7 +5676,8 @@ fn generate_field(args: &[String]) -> Result<(), String> {
                 continue;
             }
             let gplane = 0.5 * (gb[gaxis] + gb[gaxis + 3]);
-            if (gplane - splane).abs() > 0.06 * span {
+            let gside = if gplane < 0.5 * (glo + ghi) { -1.0 } else { 1.0 };
+            if gside != side {
                 continue;
             }
             panel["sample"] = serde_json::json!({
