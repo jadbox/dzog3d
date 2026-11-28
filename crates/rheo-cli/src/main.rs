@@ -4887,6 +4887,24 @@ fn bake_panel_pages(
         return Vec::new();
     };
     let at = |value: &serde_json::Value, axis: usize| value[axis].as_f64().unwrap_or(0.0) as f32;
+    // Every face, so a sample can be tested for what stands between it and the
+    // observer.
+    let faces: Vec<(usize, [f32; 3], [f32; 3])> = scene["panels"]
+        .as_array()
+        .map(|panels| {
+            panels
+                .iter()
+                .enumerate()
+                .map(|(index, panel)| {
+                    (
+                        index,
+                        [at(&panel["min"], 0), at(&panel["min"], 1), at(&panel["min"], 2)],
+                        [at(&panel["max"], 0), at(&panel["max"], 1), at(&panel["max"], 2)],
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     let mut pages = Vec::new();
     for (index, panel) in scene["panels"]
         .as_array()
@@ -4922,7 +4940,9 @@ fn bake_panel_pages(
                 let mut weight = 0f32;
                 for view in &views {
                     if let Some((u, v, cosine)) = view.project(p, normal) {
-                        if cosine >= 0.5 {
+                        if cosine >= 0.5
+                            && !segment_blocked(view.position(), p, &faces, index)
+                        {
                             let pixel = view.image.get_pixel(u, v);
                             if pixel[3] >= 128 {
                                 for c in 0..3 {
@@ -4953,9 +4973,23 @@ fn bake_panel_pages(
         // A page is a view of a patch. Stretched over a face it observed less than
         // a third of, it is a smear wearing the name of a material: the face keeps
         // its fitted albedo and its form instead.
-        const PAGE_MIN_COVERAGE: usize = 3;
-        if covered * PAGE_MIN_COVERAGE < (T * T) as usize {
+        let min = std::env::var("RHEO_PAGE_MIN")
+            .ok()
+            .and_then(|v| v.parse::<f32>().ok())
+            .unwrap_or(1.0 / 3.0);
+        if (covered as f32) < min * (T * T) as f32 {
             continue;
+        }
+        if let Ok(dir) = std::env::var("RHEO_PAGE_DUMP") {
+            let _ = std::fs::create_dir_all(&dir);
+            let file = format!("{dir}/page_{index:02}.png");
+            let _ = image::save_buffer(
+                &file,
+                &pixels,
+                T,
+                T,
+                image::ColorType::Rgba8,
+            );
         }
         pages.push((index, pixels, T, T));
         if std::env::var("RHEO_BAKE_COVERAGE").is_ok() {
@@ -4963,6 +4997,53 @@ fn bake_panel_pages(
         }
     }
     pages
+}
+
+/// Does the segment from -> to meet any face other than skip before to?
+/// The room is its own occluder: a surface is visible from an observer only when
+/// the segment between them crosses no other surface. This is the occlusion the
+/// bake needs and no depth map supplies.
+fn segment_blocked(
+    from: [f32; 3],
+    to: [f32; 3],
+    faces: &[(usize, [f32; 3], [f32; 3])],
+    skip: usize,
+) -> bool {
+    let direction = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
+    for (index, min, max) in faces {
+        if *index == skip {
+            continue;
+        }
+        let (mut near, mut far) = (0.0f32, 1.0f32);
+        let mut parallel = false;
+        for axis in 0..3 {
+            if direction[axis].abs() < 1.0e-6 {
+                if from[axis] < min[axis] || from[axis] > max[axis] {
+                    parallel = true;
+                    break;
+                }
+                continue;
+            }
+            let inverse = 1.0 / direction[axis];
+            let (mut t0, mut t1) = (
+                (min[axis] - from[axis]) * inverse,
+                (max[axis] - from[axis]) * inverse,
+            );
+            if t0 > t1 {
+                std::mem::swap(&mut t0, &mut t1);
+            }
+            near = near.max(t0);
+            far = far.min(t1);
+            if near > far {
+                parallel = true;
+                break;
+            }
+        }
+        if !parallel && near < far && near < 0.999 {
+            return true;
+        }
+    }
+    false
 }
 
 fn bake_material_tiles(scene: &serde_json::Value, bytes: &[u8]) -> Option<(Vec<u8>, [f32; 3], [f32; 3], [f32; 3])> {
@@ -5023,7 +5104,11 @@ fn bake_material_tiles(scene: &serde_json::Value, bytes: &[u8]) -> Option<(Vec<u
                 let dy = ((v * self.depth_height as f32 / self.height as f32) as usize)
                     .min(self.depth_height - 1);
                 let witness = self.depth[dy * self.depth_width + dx];
-                if witness > 0.05 && (witness - vz).abs() > 0.10 * vz + 0.30 {
+                // A witness is the surface the observer actually met. The tolerance
+                // is a surface's own thickness, not a tenth of the depth: at 5 m the
+                // old 0.8 m let a floor point behind a wall take the wall's pixels,
+                // which is how brickwork ended up on the floor.
+                if witness > 0.05 && (witness - vz).abs() > 0.02 * vz + 0.05 {
                     return None;
                 }
             }

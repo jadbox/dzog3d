@@ -1,23 +1,3 @@
-# Wolfenstein 3D: source, seed and first generated world
-
-Switched from Doom to Wolf3D because its textures are distinct (blue block, wood,
-teal door) rather than Doom's grey, and the capture shows an enemy, a corpse, pickups
-and the pistol in one place.
-
-## Source
-
-| set | frames | size | SfM |
-| --- | --- | --- | --- |
-| `h5_sfm/wolf_full` | 60 | 320x200 | **no initial pair** |
-| `h5_sfm/wolf_frames` | 72 | 320x150 | **no initial pair** |
-| `wolf_frames` upscaled 3x | 72 | 960x450 | **72/72 registered, 570 points** |
-
-320x150 is below COLMAP's feature density; a 3x upscale registers 72/72 in 0.38 min.
-
-## Seed
-
-```
-room [-1.60, 0.00, -14.42] .. [17.30, 4.43, 1.03]   18.9 x 4.43 x 15.5 m
 camera [0.81, 1.60, -0.46]  yaw 0.767  pitch -0.679  fov 51.1
 69 cameras, 570 points, 33 appearance views
 sun inferred (az 324, el 40, holdout gain 0.07), lamp inferred from a floor pool
@@ -1060,5 +1040,53 @@ Recorded because a VLM read is evidence, including when it contradicts the state
 observer's position, a teal wall and a beige wall, a dressed guard ahead, an object on the
 floor to the right, and an empty floor after the interaction.
 `out/549_wolf3d_wall_pan.mp4` -- a pan across the brick wall and its doorway.
+
+Suites: 83 play, 301 field, 194 render tests pass.
+
+[showing lines 21-1064 of 1064; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_2233b929a001jXWAKlDidMPfiM.out]
+## The pages were never a scaling problem: the bake had no occlusion (measured)
+
+The reviewer's prescription was per-page world scale. I measured the page before building
+it. `RHEO_PAGE_DUMP` writes each baked page, and the floor's page shows **brickwork** in its
+observed patch: wall pixels were landing on the floor.
+
+**Cause.** `bake_panel_pages` sampled any view that *framed* a point. The occlusion test it
+does have needs `evidence/dense` depth maps, and the generated seed bundle has none -- so
+every occluded point took the colour of whatever stood in front of it. The 34 x 58 m floor
+projects most of its far half onto the wall band at the horizon, which is the blue smear.
+
+**Fix.** The room is its own occluder: a surface is visible from an observer only when the
+segment between them crosses no other face. `segment_blocked` tests the segment against
+every panel's AABB and rejects the sample. No depth data required -- just the support.
+
+**Measured, on the same capture:**
+
+| page | before | after |
+| --- | --- | --- |
+| floor (34.5 x 58.8 m) | 9.9 % | **1.4 %** |
+| wall at x = 9.3 (5.2 m) | 19.8 % | **0 %** |
+| wall at z = 27.8 | 5.6 % | 4.2 % |
+| floor at z = 27.8 | 2.4 % | 2.4 % |
+
+So most of the earlier coverage was occluded samples. The real coverage of this capture is
+**1.4-4.2 % per face**, far below the third a page needs, and pages stay declined -- now
+with a number that means something. World scale is necessary for a page and cannot help a
+page that saw a twentieth of its face.
+
+**The colour is still missing, and the VLM names it.** Source against render, verbatim:
+
+> (1) Original: **blue, blocky, textured walls.**
+> (2) Renders: **teal, speckled, textured walls.**
+> (3) Original: **ammo pickup**; Renders: same object, but with different texture.
+> (4) No, renders alter colors, textures, and lighting.
+
+Two facts follow. The form work is right -- both are blocky and textured -- and the *chroma*
+is wrong: the wall albedo is teal where the source is blue. That albedo comes from
+`bake_material_tiles`, which samples class tiles with the *same* projection and no occlusion
+test, so the next step is applying `segment_blocked` there. The item in `f_0001` is an ammo
+pickup, not the chalice of `f_0048`; the placed support is a different observed object and
+must be named for what its frame holds.
+
+Gate, unchanged in kind: contrast gap 0.492, coherence 0.189, distance 1.2577.
 
 Suites: 83 play, 301 field, 194 render tests pass.

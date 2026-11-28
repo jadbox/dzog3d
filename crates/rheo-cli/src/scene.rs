@@ -1343,6 +1343,11 @@ pub struct AppearanceView {
 }
 
 impl AppearanceView {
+    /// Where the observation was made: the eye a visibility test casts from.
+    pub fn position(&self) -> [f32; 3] {
+        self.position
+    }
+
     pub fn project(&self, p: [f32; 3], normal: [f32; 3]) -> Option<(u32, u32, f32)> {
         let (sy, cy) = self.yaw.sin_cos();
         let (sp, cp) = self.pitch.sin_cos();
