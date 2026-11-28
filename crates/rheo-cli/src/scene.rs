@@ -37,6 +37,9 @@ pub struct ObservedScene {
     /// packed as the `OBSV` section. The material bake reads this and nothing
     /// else; a seed without it has structure and no source pixels.
     pub observed_appearance: Option<Vec<u8>>,
+    /// The observed points in the world frame with their colour: the only material
+    /// evidence a seed has for a surface it did not observe pixel-for-pixel.
+    pub world_points: Vec<([f32; 3], [f32; 3])>,
     /// The space is roofed only when a supported horizontal plane clears the
     /// observer's head. An awning the observer cannot stand under is not a roof
     /// of the space; the generator already has an open family for this case.
@@ -1234,8 +1237,24 @@ pub fn build(
     // The observer's own body, measured from the frames: a screen-locked
     // lower-middle silhouette is the held object, not a world surface.
     let overlay = frames.and_then(|dir| extract_observer_overlay(dir, &camera_frame));
+    let world_points: Vec<([f32; 3], [f32; 3])> = evidence
+        .points
+        .iter()
+        .map(|point| {
+            let q = apply(&align, point.xyz);
+            (
+                [q[0] * scale, (q[1] - y0) * scale, q[2] * scale],
+                [
+                    point.rgb[0] as f32 / 255.0,
+                    point.rgb[1] as f32 / 255.0,
+                    point.rgb[2] as f32 / 255.0,
+                ],
+            )
+        })
+        .collect();
     Ok(ObservedScene {
         observed_appearance,
+        world_points,
         props: props
             .iter()
             .map(|(a, b, radius)| {
@@ -1412,6 +1431,38 @@ fn room_panels(scene: &ObservedScene) -> Vec<serde_json::Value> {
     // inferred. It sits one finish quantum in front of the slab behind it, and
     // its pixels are the observation — a seed that carried them and never
     // emitted them showed grey walls where the footage had a wall.
+    // The slabs were grey by construction, while the provenance said
+    // "inferred-from-observed". Make the claim true: a slab's colour is the mean of
+    // the observed points that lie on it. A slab with none stays grey, and its
+    // provenance is the fit's, not the footage's.
+    for panel in panels.iter_mut() {
+        let b = [
+            panel["min"][0].as_f64().unwrap_or(0.0) as f32,
+            panel["min"][1].as_f64().unwrap_or(0.0) as f32,
+            panel["min"][2].as_f64().unwrap_or(0.0) as f32,
+            panel["max"][0].as_f64().unwrap_or(0.0) as f32,
+            panel["max"][1].as_f64().unwrap_or(0.0) as f32,
+            panel["max"][2].as_f64().unwrap_or(0.0) as f32,
+        ];
+        let size = [b[3] - b[0], b[4] - b[1], b[5] - b[2]];
+        let axis = (0..3).min_by(|a, c| size[*a].total_cmp(&size[*c])).unwrap_or(1);
+        let plane = 0.5 * (b[axis] + b[axis + 3]);
+        let (u_ax, v_ax) = ((axis + 1) % 3, (axis + 2) % 3);
+        let reach = 0.12 * size.iter().copied().fold(0.0, f32::max).max(0.5);
+        let mut sum = [0f32; 3];
+        let mut count = 0f32;
+        for (point, rgb) in &scene.world_points {
+            if (point[axis] - plane).abs() > reach { continue; }
+            if point[u_ax] < b[u_ax] - reach || point[u_ax] > b[u_ax + 3] + reach { continue; }
+            if point[v_ax] < b[v_ax] - reach || point[v_ax] > b[v_ax + 3] + reach { continue; }
+            for c in 0..3 { sum[c] += rgb[c]; }
+            count += 1.0;
+        }
+        if count >= 4.0 {
+            panel["albedo"] = serde_json::json!([sum[0] / count, sum[1] / count, sum[2] / count]);
+            panel["style_provenance"] = serde_json::json!("inferred-from-observed-points");
+        }
+    }
     for panel in &scene.observed_panels {
         panels.push(serde_json::json!({
             "min": panel.min,
@@ -2887,6 +2938,7 @@ pub fn from_panels(seed: &rheo_ingest::panel::PanelSeed) -> ObservedScene {
 
     let mut scene = ObservedScene {
         observed_appearance: None,
+        world_points: Vec::new(),
         room_min,
         room_max,
         camera_position,

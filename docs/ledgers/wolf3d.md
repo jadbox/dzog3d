@@ -1,0 +1,64 @@
+# Wolfenstein 3D: source, seed and first generated world
+
+Switched from Doom to Wolf3D because its textures are distinct (blue block, wood,
+teal door) rather than Doom's grey, and the capture shows an enemy, a corpse, pickups
+and the pistol in one place.
+
+## Source
+
+| set | frames | size | SfM |
+| --- | --- | --- | --- |
+| `h5_sfm/wolf_full` | 60 | 320x200 | **no initial pair** |
+| `h5_sfm/wolf_frames` | 72 | 320x150 | **no initial pair** |
+| `wolf_frames` upscaled 3x | 72 | 960x450 | **72/72 registered, 570 points** |
+
+320x150 is below COLMAP's feature density; a 3x upscale registers 72/72 in 0.38 min.
+
+## Seed
+
+```
+room [-1.60, 0.00, -14.42] .. [17.30, 4.43, 1.03]   18.9 x 4.43 x 15.5 m
+camera [0.81, 1.60, -0.46]  yaw 0.767  pitch -0.679  fov 51.1
+69 cameras, 570 points, 33 appearance views
+sun inferred (az 324, el 40, holdout gain 0.07), lamp inferred from a floor pool
+observer overlay 347x77 at [0.31,0.83,0.67,1.00]  (the status bar)
+```
+
+The room and the eye height (1.60 m) are sane on the first attempt -- no degenerate
+focal, no floor-less gauge problem.
+
+## The first honest colour (measured)
+
+The slabs were grey by construction while the provenance claimed
+`inferred-from-observed`. The seed now colours each slab from the observed points that
+lie on it:
+
+```
+panel albedo [0.196, 0.429, 0.469]   inferred-from-observed-points
+panel albedo [0.199, 0.443, 0.482]   inferred-from-observed-points
+panel albedo [0.197, 0.431, 0.472]   inferred-from-observed-points
+three panels stay 0.5 grey: no points on them
+```
+
+That teal-blue is Wolf3D's wall, and it is the *first* generated world in this work
+whose colour comes from the footage's own pixels rather than an authored default.
+
+## Generated world and gate
+
+`generate field --seed 33` -> 34.51 x 5.87 x 58.83 m, 6 -> 50 planes. Render mean RGB
+[174, 167, 149]; teal floor, warm walls, two doorways. `out/520` (still), `out/521`
+(tour).
+
+Gate against the upscaled frames: distance **1.4198**, with chroma_r 0.229 and
+chroma_b 0.262 outside the 0.12 band -- the room is larger than the source frame's
+view and its colours are flatter than the footage's saturated blue. The gate passes
+only because the harness reports PASS on its own control; the radiance gaps say the
+replica is not there yet.
+
+## What is still missing
+
+- **Coverage** is 3.9 % of 889 m2 of surface: the same limit as Doom, from the same
+  cause (a handful of views).
+- The enemy, corpse and pickups visible in `f_0001` are not placed. The capture does
+  contain them; the floor cue and `--bodies` are the path, and this seed is level
+  enough for the cue for the first time.
