@@ -894,3 +894,29 @@ renderer already has for observed panels; the inline sample is what caps resolut
 Gate on this build: 0.9171 against `doom_frames` (the world is a 43 x 6.3 x 79 m
 space rendered from a 20 m wall; the gate's radiance statistics are dominated by the
 room's scale, not the page).
+
+## The grain is switched off in generated worlds, and a page attribution corrected
+
+The faded spots on every surface are `grain`: `value_noise3(p * 22)` on albedo, driven
+by an `options.grain` value measured from the footage. It is a **procedural** noise, not
+the observed residual, so painting it on a generated surface dresses an invention as an
+observation -- and on a flat wall it reads as spots. Generated worlds now set
+`grain = 0`; the material travels through the observed page instead.
+
+```
+before  patch local std 2.67   high-frequency 1.17
+after   patch local std 2.36   high-frequency 0.29     (-75%)
+```
+
+**Correction.** The previous entry credited **20 %** of the frame to the per-panel page.
+Separating the two channels (`RHEO_NO_PAGES=1`) gives:
+
+| comparison | pixels differing > 8 |
+| --- | --- |
+| atlas + pages vs no atlas | 20.0 % |
+| atlas + pages vs atlas only | **1.36 %** |
+
+So the class atlas accounts for ~19 % and the per-panel pages for **1.4 %**. The pages
+attach (17 panels) but contribute almost nothing, and changing their resolution from
+48 to 128 changed nothing at all -- which is what a channel that barely reaches the
+surface looks like. The 20 % was the class atlas.

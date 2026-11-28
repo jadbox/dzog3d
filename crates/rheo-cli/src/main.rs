@@ -4851,7 +4851,7 @@ fn bake_panel_pages(
     scene: &serde_json::Value,
     bytes: &[u8],
 ) -> Vec<(usize, Vec<u8>, u32, u32)> {
-    const T: u32 = 48;
+    const T: u32 = 128;
     let Ok(raw) = read_section(bytes, "evidence/appearance") else {
         return Vec::new();
     };
@@ -5592,7 +5592,9 @@ fn generate_field(args: &[String]) -> Result<(), String> {
     // Per-panel pages: every panel the views faced gets its own page on the
     // channel that reaches hit.tex (`Panel.sample`), so a second wall is not
     // discarded by the one-plate-per-class rule.
-    let pages = if std::env::var("RHEO_MATERIAL_ATLAS").is_ok() {
+    let pages = if std::env::var("RHEO_MATERIAL_ATLAS").is_ok()
+        && std::env::var("RHEO_NO_PAGES").is_err()
+    {
         bake_panel_pages(&scene, &bytes)
     } else {
         Vec::new()

@@ -1015,6 +1015,14 @@ pub fn generate_with_bodies(program: &FieldProgram, seed: u64, bodies: &[BodySee
         0.0
     };
     let (capsules, actors) = place_bodies(program, eye, eye_yaw, bodies);
+    // The `grain` option is a *procedural* noise, not the footage's measured residual.
+    // Painting it on a generated surface dresses an invention as an observation, and
+    // on a flat wall it reads as faded spots. A generated world carries material
+    // through the observed page, not through noise.
+    let mut generated_options = program.options.clone();
+    if let Some(object) = generated_options.as_object_mut() {
+        object.insert("grain".into(), serde_json::json!(0.0));
+    }
     json!({
         "room": { "min": [-union_hx, min_y, -hz], "max": [union_hx, union_top, union_max_z] },
         "regions": regions_json,
@@ -1036,7 +1044,7 @@ pub fn generate_with_bodies(program: &FieldProgram, seed: u64, bodies: &[BodySee
         "light_color": program.light.as_ref().map(|light| light.color).unwrap_or([1.0; 3]),
         "light_color_provenance": "inferred-from-field",
         "style_provenance": "inferred-from-field",
-        "options": program.options,
+        "options": generated_options,
         "program": {
             "seed": seed,
             "source_planes": program.planes.len(),
