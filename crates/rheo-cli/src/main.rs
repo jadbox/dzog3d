@@ -6941,10 +6941,14 @@ fn scene_from_evidence(args: &[String]) -> Result<(), String> {
     let mut frames_path: Option<PathBuf> = None;
     let mut actors_path: Option<PathBuf> = None;
     let mut local = false;
+    let mut fov_override: Option<f32> = None;
     let mut index = 0;
     while index < args.len() {
         match (args[index].as_str(), args.get(index + 1).cloned()) {
             ("--evidence", Some(v)) => evidence_path = Some(PathBuf::from(v)),
+            // A degenerate focal is ambiguous; the operator can state the
+            // capture's field of view, which is normal photogrammetry practice.
+            ("--fov", Some(v)) => fov_override = Some(v.parse().map_err(|_| "--fov must be a number")?),
             ("--primitives", Some(v)) => planes_path = Some(PathBuf::from(v)),
             ("--out", Some(v)) => out = Some(PathBuf::from(v)),
             ("--trim", Some(v)) => trim = v.parse().map_err(|_| "--trim must be a number")?,
@@ -6969,6 +6973,20 @@ fn scene_from_evidence(args: &[String]) -> Result<(), String> {
     let text = std::fs::read_to_string(&evidence_path)
         .map_err(|e| format!("{}: {e}", evidence_path.display()))?;
     let mut evidence = rheo_evidence::Evidence::from_json(&text)?;
+    if let Some(fov) = fov_override {
+        let k = evidence.intrinsics.get_or_insert(rheo_evidence::CameraIntrinsics {
+            width: 0,
+            height: 0,
+            fx: 1.0,
+            fy: 1.0,
+            cx: 0.0,
+            cy: 0.0,
+        });
+        // One supplied fov is the truth about the lens; both axes follow it.
+        k.fy = k.height as f32 / (2.0 * (fov.to_radians() * 0.5).tan());
+        k.fx = k.fy;
+        eprintln!("scene: fov supplied by the operator: {fov:.1} deg");
+    }
     let pruned = scene::prune_outlier_observers(&mut evidence);
     if !pruned.is_empty() {
         eprintln!(

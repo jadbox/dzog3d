@@ -767,3 +767,30 @@ The seed is then usable, and sane:
 So the earlier "blocked on source" conclusion was wrong for this set: the level,
 registered, near-level capture existed all along; only its focal needed the physical
 bound. `FOV_BOUND = [20, 140]` is now applied to every seed.
+
+## Focal repaired; the sparse set exposes a second gauge defect (measured)
+
+`--fov` lets the operator state the lens when the calibration is ambiguous (normal
+photogrammetry practice). With `--fov 44` -- the fov that both well-calibrated Doom
+sets read -- the level seed builds:
+
+```
+room [-16.26, 0.00, -19.36] .. [8.61, 3.20, 1.81]     camera [4.36, 0.05, 0.44]
+yaw 1.687  pitch -0.022  fov 44.0                      15 cameras, 207 points
+generated world 40.17 x 4.24 x 77.12 m
+```
+
+**The camera stands 0.05 m above its own floor**, so every render from it is a
+floor-level view (mean 151, std 26, a flat wall). The gauge sets
+`scale = EYE_HEIGHT / observer_h` with `observer_h = max(cam_median - y0, 0.5 span)`,
+and on a 207-point cloud the recovered floor sits 5 cm below the eye *after* scaling —
+the cloud is too sparse to put the floor where the observer stands.
+
+So this set is now correctly *calibrated* and correctly *sized* (24.9 x 3.2 x 21.2 m)
+but not correctly *grounded*: sparse points, no floor pool, 207 in total. It registers
+and is level; it cannot say where the floor is.
+
+That is the honest state of the level set: `fov` repaired, room sane, camera height
+wrong by 1.55 m. The next engine step is a floor estimate that does not depend on the
+lowest quantile of a sparse cloud -- but with 207 points there may not be a floor in
+the data to find.
