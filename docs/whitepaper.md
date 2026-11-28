@@ -2294,8 +2294,15 @@ generator as a **probabilistic inverse projection**:
   texture by cropping a view patch and projecting it planar was tried and
   rejected: the crop streaks and repeats view features, and a floor needs a
   different UV than a wall. A view patch is not a material; the lawful carry is
-  a per-plane orthographic bake with per-orientation UVs, not a planar crop. The
-  measured grain remains the shipped texture until that bake exists.
+  a per-plane orthographic bake with per-orientation UVs, not a planar crop.
+  That bake now exists: `bake_material_tiles` projects a 0.5 m patch at each
+  observed plane's centre through the views that face it, into floor, wall and
+  ceiling tiles, mirror-tiled and normalised to unit mean. The shader samples
+  the tile by the surface's own orientation (floor/ceiling in xz, walls in zy or
+  xy), so a floor never wears a wall's projection. Five seeds now read
+  coherence 0.543-0.560 against 0.564 (the value noise read 0.651), with every
+  statistic within 0.12 and the distance 0.197-0.313; the holdout stays
+  19.10 / 0.206 / 0.411 because observed faces return before the texture.
   The bot-traversal gate flood-fills free space on the observer's own eye
   plane, built from the scene's panels; a cell is a square, so a wall thinner
   than the grid step still blocks. Every region is reachable and every portal

@@ -4457,6 +4457,8 @@ pub struct RoomRenderer {
     material_tile_map: Vec<u32>,
     /// Tile-only map, before the slot is packed into the high bits.
     material_tile_base: Vec<u32>,
+    /// A baked observed material atlas is resident (tiles 0-2).
+    field_texture_enabled: bool,
     textures_active: usize,
     textures_evicted: usize,
     textures_uploaded: usize,
@@ -6752,7 +6754,7 @@ impl RoomRenderer {
         });
         let camera = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("dzog room camera"),
-            size: 800,
+            size: 816,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -8408,6 +8410,7 @@ impl RoomRenderer {
             tile_clock: 0,
             material_tile_map: Vec::new(),
             material_tile_base: Vec::new(),
+            field_texture_enabled: false,
             textures_active: 0,
             textures_evicted: 0,
             textures_uploaded: 0,
@@ -8881,6 +8884,38 @@ impl RoomRenderer {
 
     pub fn update(&mut self, queue: &wgpu::Queue, scene: &RoomScene) -> Result<(), String> {
         self.update_inner(queue, scene, None)
+    }
+
+    /// Upload the baked per-plane material atlas (384x128: floor, wall, ceiling)
+    /// into atlas tiles 0-2 and enable the surface-local sample. The generated
+    /// level has no observed geometry; this is its carried appearance.
+    pub fn set_field_texture(&mut self, queue: &wgpu::Queue, rgba: &[u8]) {
+        let tile = OBSERVED_TEXTURE_SIZE as u32;
+        let width = tile * 3;
+        let height = tile;
+        if rgba.len() != (width * height * 4) as usize {
+            return;
+        }
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.observed_textures,
+                mip_level: 0,
+                origin: wgpu::Origin3d { x: 0, y: 0, z: 0 },
+                aspect: wgpu::TextureAspect::All,
+            },
+            rgba,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(width * 4),
+                rows_per_image: Some(height),
+            },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+        self.field_texture_enabled = true;
     }
 
     /// Consume the one active set prepared by `FieldScene`; the renderer does
@@ -11919,7 +11954,7 @@ impl RoomRenderer {
         } else {
             [0.0, 0.0]
         };
-        let mut bytes = [0u8; 800];
+        let mut bytes = [0u8; 816];
         write_vec4(
             &mut bytes[0..16],
             [
@@ -12167,6 +12202,15 @@ impl RoomRenderer {
                 scene.options.ambient[1],
                 scene.options.ambient[2],
                 scene.options.grain,
+            ],
+        );
+        write_vec4(
+            &mut bytes[800..816],
+            [
+                if self.field_texture_enabled { 1.0 } else { 0.0 },
+                1.0,
+                0.0,
+                0.0,
             ],
         );
         let (local_min, local_max, local_dims) = match &scene.local_scatter {

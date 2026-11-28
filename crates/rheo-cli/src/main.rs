@@ -4835,6 +4835,219 @@ fn observed_appearance(bytes: &[u8]) -> Option<([f32; 3], f32)> {
     Some(([level, level, level], grain))
 }
 
+/// Bake the per-plane orthographic material atlas: a 0.5 m patch at each
+/// observed plane's centre, projected through the views that face it, into
+/// floor (0), wall (1) and ceiling (2) tiles. Mirror-tiled so it repeats
+/// seamlessly; normalised to unit mean. This is the source's own material,
+/// flattened to its plane, not a cropped frame.
+fn bake_material_tiles(scene: &serde_json::Value, bytes: &[u8]) -> Option<Vec<u8>> {
+    let raw = read_section(bytes, "evidence/appearance").ok()?;
+    if raw.len() < 8 || &raw[0..4] != b"OBSV" {
+        return None;
+    }
+    struct View {
+        position: [f32; 3],
+        yaw: f32,
+        pitch: f32,
+        fov: f32,
+        width: usize,
+        height: usize,
+        rgb: image::RgbImage,
+    }
+    let count = u32::from_le_bytes(raw[4..8].try_into().ok()?) as usize;
+    let mut views: Vec<View> = Vec::new();
+    let mut offset = 8usize;
+    for _ in 0..count {
+        if offset + 32 > raw.len() {
+            break;
+        }
+        let f = |at: usize| f32::from_le_bytes(raw[at..at + 4].try_into().unwrap());
+        let position = [f(offset), f(offset + 4), f(offset + 8)];
+        let yaw = f(offset + 12);
+        let pitch = f(offset + 16);
+        let fov = f(offset + 20);
+        let name_len = u32::from_le_bytes(raw[offset + 28..offset + 32].try_into().ok()?) as usize;
+        let name_start = offset + 32;
+        if name_start + name_len + 12 > raw.len() {
+            break;
+        }
+        let width_at = name_start + name_len;
+        let width = u32::from_le_bytes(raw[width_at..width_at + 4].try_into().ok()?) as usize;
+        let height = u32::from_le_bytes(raw[width_at + 4..width_at + 8].try_into().ok()?) as usize;
+        let length = u32::from_le_bytes(raw[width_at + 8..width_at + 12].try_into().ok()?) as usize;
+        let png_start = width_at + 12;
+        if png_start + length > raw.len() {
+            break;
+        }
+        if let Ok(image) = image::load_from_memory(&raw[png_start..png_start + length]) {
+            views.push(View {
+                position,
+                yaw,
+                pitch,
+                fov,
+                width,
+                height,
+                rgb: image.to_rgb8(),
+            });
+        }
+        offset = png_start + length;
+    }
+    if views.is_empty() {
+        return None;
+    }
+    let room = &scene["room"];
+    let at = |value: &serde_json::Value, axis: usize| value[axis].as_f64().unwrap_or(0.0) as f32;
+    let rmin = [at(&room["min"], 0), at(&room["min"], 1), at(&room["min"], 2)];
+    let rmax = [at(&room["max"], 0), at(&room["max"], 1), at(&room["max"], 2)];
+    const T: usize = 64;
+    const PATCH: f32 = 0.5;
+    let mut sums = vec![[[0.0f64; 3]; T * T]; 3];
+    let mut counts = vec![[0u32; T * T]; 3];
+    for panel in scene["panels"].as_array()? {
+        let b = [
+            at(&panel["min"], 0),
+            at(&panel["min"], 1),
+            at(&panel["min"], 2),
+            at(&panel["max"], 0),
+            at(&panel["max"], 1),
+            at(&panel["max"], 2),
+        ];
+        let size = [b[3] - b[0], b[4] - b[1], b[5] - b[2]];
+        let mut axis = 0usize;
+        if size[1] < size[axis] {
+            axis = 1;
+        }
+        if size[2] < size[axis] {
+            axis = 2;
+        }
+        let centre_y = 0.5 * (b[1] + b[4]);
+        let (centre, u_dir, v_dir, normal, class) = if axis == 1 {
+            let class = if (centre_y - rmin[1]) < (rmax[1] - centre_y) {
+                0
+            } else {
+                2
+            };
+            (
+                [
+                    0.5 * (b[0] + b[3]),
+                    centre_y,
+                    0.5 * (b[2] + b[5]),
+                ],
+                [1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0],
+                [0.0, 1.0, 0.0],
+                class,
+            )
+        } else if axis == 0 {
+            (
+                [
+                    0.5 * (b[0] + b[3]),
+                    0.5 * (b[1] + b[4]),
+                    0.5 * (b[2] + b[5]),
+                ],
+                [0.0, 0.0, 1.0],
+                [0.0, 1.0, 0.0],
+                [1.0, 0.0, 0.0],
+                1,
+            )
+        } else {
+            (
+                [
+                    0.5 * (b[0] + b[3]),
+                    0.5 * (b[1] + b[4]),
+                    0.5 * (b[2] + b[5]),
+                ],
+                [1.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [0.0, 0.0, 1.0],
+                1,
+            )
+        };
+        for iv in 0..T {
+            for iu in 0..T {
+                let s0 = (iu as f32 + 0.5) / T as f32 - 0.5;
+                let t0 = (iv as f32 + 0.5) / T as f32 - 0.5;
+                let p = [
+                    centre[0] + u_dir[0] * s0 * PATCH + v_dir[0] * t0 * PATCH,
+                    centre[1] + u_dir[1] * s0 * PATCH + v_dir[1] * t0 * PATCH,
+                    centre[2] + u_dir[2] * s0 * PATCH + v_dir[2] * t0 * PATCH,
+                ];
+                let idx = iv * T + iu;
+                for view in &views {
+                    let (sy, cy) = view.yaw.sin_cos();
+                    let (sp, cp) = view.pitch.sin_cos();
+                    let forward = [sy * cp, sp, cy * cp];
+                    let right = [cy, 0.0, -sy];
+                    let up = [
+                        forward[1] * right[2] - forward[2] * right[1],
+                        forward[2] * right[0] - forward[0] * right[2],
+                        forward[0] * right[1] - forward[1] * right[0],
+                    ];
+                    let rel = [
+                        p[0] - view.position[0],
+                        p[1] - view.position[1],
+                        p[2] - view.position[2],
+                    ];
+                    let vz = rel[0] * forward[0] + rel[1] * forward[1] + rel[2] * forward[2];
+                    let facing = -(normal[0] * rel[0] + normal[1] * rel[1] + normal[2] * rel[2]);
+                    if vz < 0.2 || facing <= 0.05 {
+                        continue;
+                    }
+                    let fx = (view.height as f32 * 0.5) / (0.5 * view.fov.to_radians()).tan().max(1e-6);
+                    let cx = view.width as f32 * 0.5;
+                    let cy = view.height as f32 * 0.5;
+                    let u = cx + fx * (rel[0] * right[0] + rel[1] * right[1] + rel[2] * right[2]) / vz;
+                    let v = cy - fx * (rel[0] * up[0] + rel[1] * up[1] + rel[2] * up[2]) / vz;
+                    if u < 0.0 || v < 0.0 || u >= view.width as f32 - 1.0 || v >= view.height as f32 - 1.0 {
+                        continue;
+                    }
+                    let pixel = view.rgb.get_pixel(u as u32, v as u32);
+                    for channel in 0..3 {
+                        sums[class][idx][channel] += pixel[channel] as f64 / 255.0;
+                    }
+                    counts[class][idx] += 1;
+                }
+            }
+        }
+    }
+    let mut out = image::RgbImage::new(384, 128);
+    for class in 0..3 {
+        let mut avg = [[0f32; 3]; T * T];
+        for idx in 0..T * T {
+            let n = counts[class][idx].max(1) as f64;
+            for channel in 0..3 {
+                avg[idx][channel] = (sums[class][idx][channel] / n) as f32;
+            }
+        }
+        let mut mean = [0f64; 3];
+        for idx in 0..T * T {
+            for channel in 0..3 {
+                mean[channel] += avg[idx][channel] as f64;
+            }
+        }
+        for channel in 0..3 {
+            mean[channel] = (mean[channel] / (T * T) as f64).max(1.0e-3);
+        }
+        for y in 0..128usize {
+            for x in 0..128usize {
+                let sx = if x < 64 { x } else { 127 - x };
+                let sy = if y < 64 { y } else { 127 - y };
+                let v = avg[sy * T + sx];
+                let mut rgb = [0u8; 3];
+                for channel in 0..3 {
+                    let value = (v[channel] as f64 / mean[channel] * 0.5).clamp(0.0, 1.0);
+                    rgb[channel] = (value * 255.0) as u8;
+                }
+                out.put_pixel((class * 128 + x) as u32, y as u32, image::Rgb(rgb));
+            }
+        }
+    }
+    let mut png = Vec::new();
+    out.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .ok()?;
+    Some(png)
+}
+
 fn generate_field(args: &[String]) -> Result<(), String> {
     let mut bundle: Option<PathBuf> = None;
     let mut out: Option<PathBuf> = None;
@@ -4919,11 +5132,19 @@ fn generate_field(args: &[String]) -> Result<(), String> {
             payloads.push(read_section(&bytes, name)?);
         }
     }
-    let sections: Vec<BundleSection<'_>> = names
+    let mut sections: Vec<BundleSection<'_>> = names
         .iter()
         .zip(payloads.iter())
         .map(|((name, role), bytes)| BundleSection { name, role, bytes })
         .collect();
+    let material_png = bake_material_tiles(&scene, &bytes);
+    if let Some(png) = material_png.as_ref() {
+        sections.push(BundleSection {
+            name: "field_texture",
+            role: "observed",
+            bytes: png,
+        });
+    }
     if let Some(object) = manifest.as_object_mut() {
         let name = object
             .get("name")

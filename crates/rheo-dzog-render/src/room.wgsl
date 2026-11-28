@@ -49,6 +49,7 @@ struct Camera {
     moment_params: vec4<f32>, // x, grade-1 moment enabled
     sky_params: vec4<f32>,    // x, sky emitter enabled; y, reserved
     ambient: vec4<f32>,       // rgb additive ambient base, w reserved
+    field_tex: vec4<f32>,     // x enabled, y tiling scale
 };
 
 struct ObservedTri {
@@ -3261,6 +3262,23 @@ fn shade(
         return Shade(albedo, vec3<f32>(0.0));
     }
     var base = camera.ambient.rgb;
+    // The per-plane orthographic material bake: floor (0), wall (1), ceiling
+    // (2) tiles, sampled by the surface's own orientation. Not a view paste.
+    if (camera.field_tex.x > 0.5) {
+        var uv = vec2<f32>(p.x, p.z);
+        var tile = 0.0;
+        if (n.y < -0.5) {
+            tile = 2.0;
+        } else if (abs(n.y) <= 0.5) {
+            tile = 1.0;
+            uv = select(vec2<f32>(p.x, p.y), vec2<f32>(p.z, p.y), abs(n.x) > abs(n.z));
+        }
+        let tiled = fract(uv * camera.field_tex.y);
+        let tile_origin = vec2<f32>(tile, 0.0);
+        let atlas_uv = (tile_origin + (tiled * 126.0 + 1.0) / 128.0) / 16.0;
+        let page = textureSampleLevel(observed_textures, samp, atlas_uv, 0.0).rgb;
+        albedo = clamp(albedo * page * 2.0, vec3<f32>(0.02), vec3<f32>(1.6));
+    }
     // The measured grain: the observed radiance's high-frequency residual,
     // carried onto the reflectance surface as a neutral tonal texture.
     if (camera.ambient.w > 0.0) {

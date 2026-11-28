@@ -290,6 +290,15 @@ pub struct PlayOverlay {
 
 /// Load the overlay section, if the seed carries one. A seed without it (every
 /// world-only reconstruction) is unchanged.
+/// The baked per-plane material atlas (floor, wall, ceiling tiles).
+fn load_field_texture(path: &Path) -> Option<Vec<u8>> {
+    let bytes = std::fs::read(path).ok()?;
+    let png = read_section(&bytes, "field_texture").ok()?;
+    let image = image::load_from_memory(&png).ok()?.to_rgba8();
+    let image = image::imageops::resize(&image, 384, 128, image::imageops::FilterType::Triangle);
+    Some(image.into_raw())
+}
+
 pub fn load_overlay(path: &Path) -> Result<Option<PlayOverlay>, String> {
     let bytes = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
     let Some(png) = read_section(&bytes, "overlay").ok() else {
@@ -4753,6 +4762,10 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         env_dims("RHEO_DIMS_local", LOCAL_DIMS),
     )?;
     renderer.set_gi_period(gi_period);
+    // The observed material atlas, carried onto the generated surfaces.
+    if let Some(texture) = load_field_texture(&options.bundle) {
+        renderer.set_field_texture(&queue, &texture);
+    }
     // The observed crops are drawn by the renderer's own depth-tested pass.
     // Appearance is observed; the support remains a labelled inference.
     if !style.billboards.is_empty() {
