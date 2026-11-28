@@ -4886,7 +4886,8 @@ fn bake_material_tiles(scene: &serde_json::Value, bytes: &[u8]) -> Option<(Vec<u
             if u < 0.0 || v < 0.0 || u >= self.width as f32 - 1.0 || v >= self.height as f32 - 1.0 {
                 return None;
             }
-            Some((u, v, facing / vz))
+            let cosine = facing / (rel[0] * rel[0] + rel[1] * rel[1] + rel[2] * rel[2]).sqrt().max(1e-6);
+            Some((u, v, cosine))
         }
     }
     let count = u32::from_le_bytes(raw[4..8].try_into().ok()?) as usize;
@@ -5030,10 +5031,13 @@ fn bake_material_tiles(scene: &serde_json::Value, bytes: &[u8]) -> Option<(Vec<u
                 ];
                 let mut frontal: Option<(f32, [u8; 3])> = None;
                 for view in &views {
-                    if let Some((u, v, weight)) = view.project(p, plane.normal) {
-                        if frontal.map_or(true, |(best_weight, _)| weight > best_weight) {
+                    if let Some((u, v, cosine)) = view.project(p, plane.normal) {
+                        // Only a frontal sample is accepted; a grazing sample
+                        // would smear. Where none exists the material albedo
+                        // stands, which is flat, not streaked.
+                        if cosine >= 0.5 && frontal.map_or(true, |(best, _)| cosine > best) {
                             let pixel = view.rgb.get_pixel(u as u32, v as u32);
-                            frontal = Some((weight, [pixel[0], pixel[1], pixel[2]]));
+                            frontal = Some((cosine, [pixel[0], pixel[1], pixel[2]]));
                         }
                     }
                 }
