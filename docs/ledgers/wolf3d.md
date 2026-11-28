@@ -866,3 +866,32 @@ doorway, filling the quad. `out/535` is that frame.
 
 **Two lessons, both cheap:** an instrument must break the symmetry it is meant to detect,
 and a blurred sprite gives no feedback about which way is up -- only a marker does.
+
+## The enemy reads as a guard -- VLM, verbatim
+
+After the page was transposed and padded to a square tile (`out/535`, `out/537`):
+
+> **(1) It appears to be a guard or enemy.** The object is positioned centrally, has a
+> vaguely humanoid shape with a head and torso, and is rendered with a pixelated,
+> low-resolution texture characteristic of Wolfenstein 3D's enemies... **rather than a
+> structural element like a pillar.**
+> (2) ... the HUD at the bottom also confirms this, showing "ENEMY 3/3".
+
+That is the first time the placed enemy has been read as a guard rather than a pillar --
+and it took the measured support (4.57 m, 2.53 m from `f_0019`'s 123x261 silhouette), the
+square-padded tile, and the 90-degree transpose.
+
+## Artifacts (the run's visual record)
+
+| file | what it shows |
+| --- | --- |
+| `out/528` | panels coloured from observed points/views |
+| `out/529` | brick-framed doorway with the teal room beyond |
+| `out/530` | doorway tour (120 frames) |
+| `out/531` | wall pages at 128 px (teal smear) |
+| `out/532` | wall pages at 512 px (identical -- resolution was never the limit) |
+| `out/533` | **brick form at the measured pitch -- VLM: "textured brick ... strongly resembles Wolfenstein 3D"** |
+| `out/534` | guard page, first placement attempts |
+| `out/535` | guard page transposed and padded -- VLM: "a guard or enemy ... not a pillar" |
+| `out/536` | **brick + guard tour, 180 frames at 1280x640** |
+| `out/537` | **hero still: guard through the doorway, pistol in hand, brick walls** |
