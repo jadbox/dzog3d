@@ -648,3 +648,35 @@ observed panels.
 **So the pages stay behind `RHEO_MATERIAL_ATLAS` and are not the default**: they improve
 two structural statistics and worsen fidelity, and the reason is the inline-sample
 representation, not the projection.
+
+## Named pages remove the duplication; resolution was never the limit (measured)
+
+The inline sample was duplicated per wearing panel (14 copies for one wall), which capped
+the page at 128 px. The scene now carries a `pages` array -- one record per page -- and a
+panel's `sample` is either that record inline or its **name**. Measured on the Wolf3D
+build:
+
+```
+page: panel 0 axis 1  9.9% of the face   ->  1 generated panel
+page: panel 2 axis 0 19.8%               -> 14 generated panels
+page: panel 4 axis 2  5.6%               ->  9 generated panels
+
+pages 3   panels with a sample 24   sample ref "page-0"   bundle 209 KB at 512 px
+```
+
+The channel is now correct: **three bitmaps for twenty-four wearers**, and the size is
+paid once.
+
+**And the render is unchanged**: 512 px is indistinguishable from 128 px, and the gate is
+identical (1.2679 -> 1.2685). So resolution was not the limit. `out/532` shows why: the
+page is itself a **teal smear**, because the views that fill it are few and oblique -- the
+same 3.9 % coverage, seen from one walking line. Enlarging a blurred average does not
+sharpen it.
+
+That closes the page question with three measured answers: the channel works, the
+representation no longer duplicates, and the content is limited by observation, not by
+texels.
+
+Pages remain behind `RHEO_MATERIAL_ATLAS` (they improve chroma_b 0.213 -> 0.144 and
+coherence 0.122 -> 0.390 while worsening distance 1.1387 -> 1.2685, because a smear scores
+worse than a flat wall on a contrast-dominated metric).

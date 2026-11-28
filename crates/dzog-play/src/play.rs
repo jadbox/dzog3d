@@ -2112,6 +2112,8 @@ struct SceneJson {
     #[serde(default)]
     lights: Vec<LightJson>,
     #[serde(default)]
+    pages: Vec<PageJson>,
+    #[serde(default)]
     panels: Vec<PanelJson>,
     /// Coarse rises. The scene lift cuts each into the fewest lawful treads.
     #[serde(default)]
@@ -2366,11 +2368,24 @@ struct PanelJson {
     /// Observed appearance: the footage's own RGBA8 pixels for this panel.
     /// Absent keeps appearance as a fitted form.
     #[serde(default)]
-    sample: Option<SampleJson>,
+    /// Either an inline `{width,height,rgba}` record or the name of a page in
+    /// `SceneJson::pages` -- one record, many wearers.
+    sample: Option<serde_json::Value>,
 }
 
 #[derive(serde::Deserialize)]
 struct SampleJson {
+    width: usize,
+    height: usize,
+    rgba: Vec<u8>,
+}
+
+/// An observed page recorded **once** in the scene and referenced by name from any
+/// panel that wears it. Inline per-panel samples duplicate the bitmap once per panel
+/// (14 copies for one wall), which is what capped the page at 128 px.
+#[derive(Deserialize)]
+struct PageJson {
+    name: String,
     width: usize,
     height: usize,
     rgba: Vec<u8>,
@@ -2408,7 +2423,7 @@ fn plain_pattern() -> u32 {
     2
 }
 
-fn panel_from_json(panel: &PanelJson) -> Panel {
+fn panel_from_json(panel: &PanelJson, pages: &[PageJson]) -> Panel {
     let mut authored = Panel::new(
         panel.min,
         panel.max,
@@ -2444,16 +2459,29 @@ fn panel_from_json(panel: &PanelJson) -> Panel {
     };
     authored.material.metallic = panel.metallic;
     authored.material.evidence = f32::from(panel.style_provenance.as_deref() == Some("observed"));
-    if let Some(sample) = &panel.sample {
-        if sample.width > 0
-            && sample.height > 0
-            && sample.rgba.len() == sample.width * sample.height * 4
+    // A page is looked up by name when the reference is a string, or read inline
+    // when it is an object. One record, many wearers.
+    if let Some(reference) = &panel.sample {
+        let sample = match reference {
+            serde_json::Value::String(name) => pages.iter().find(|page| &page.name == name),
+            _ => None,
+        };
+        let inline = match reference {
+            serde_json::Value::Object(_) => serde_json::from_value::<SampleJson>(reference.clone()).ok(),
+            _ => None,
+        };
+        if let Some(sample) = sample
+            .map(|page| (page.width, page.height, &page.rgba))
+            .or_else(|| inline.as_ref().map(|s| (s.width, s.height, &s.rgba)))
         {
-            authored.sample = Some(rheo_dzog_render::room::ObservedSample {
-                width: sample.width,
-                height: sample.height,
-                rgba: std::sync::Arc::new(sample.rgba.clone()),
-            });
+            let (width, height, rgba) = sample;
+            if width > 0 && height > 0 && rgba.len() == width * height * 4 {
+                authored.sample = Some(rheo_dzog_render::room::ObservedSample {
+                    width,
+                    height,
+                    rgba: std::sync::Arc::new(rgba.clone()),
+                });
+            }
         }
     }
     if let Some(roughness) = panel.roughness {
@@ -2690,7 +2718,11 @@ fn actor_bodies(
 pub fn parse_scene(bytes: &[u8]) -> Result<RoomScene, String> {
     let json: SceneJson =
         serde_json::from_slice(bytes).map_err(|error| format!("scene: {error}"))?;
-    let mut panels: Vec<Panel> = json.panels.iter().map(panel_from_json).collect();
+    let mut panels: Vec<Panel> = json
+        .panels
+        .iter()
+        .map(|panel| panel_from_json(panel, &json.pages))
+        .collect();
     layer_coplanar(&mut panels, json.room.min, json.room.max);
     for terrace in &json.terraces {
         let dx = terrace.end[0] - terrace.start[0];
@@ -2760,7 +2792,7 @@ pub fn parse_scene(bytes: &[u8]) -> Result<RoomScene, String> {
                 roughness: None,
                 style_provenance: None,
                 sample: None,
-            }));
+            }, &json.pages));
         }
     }
     let lights = json

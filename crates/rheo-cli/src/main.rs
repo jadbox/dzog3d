@@ -4877,7 +4877,9 @@ fn bake_panel_pages(
     scene: &serde_json::Value,
     bytes: &[u8],
 ) -> Vec<(usize, Vec<u8>, u32, u32)> {
-    const T: u32 = 128;
+    // 512 px over a face: one record, many wearers, so the size costs the bundle
+    // once instead of once per panel.
+    const T: u32 = 512;
     let Ok(raw) = read_section(bytes, "evidence/appearance") else {
         return Vec::new();
     };
@@ -5573,11 +5575,13 @@ fn generate_field(args: &[String]) -> Result<(), String> {
             }
         }
     }
+    let mut page_records: Vec<serde_json::Value> = Vec::new();
+    let mut page_names: Vec<(usize, String)> = Vec::new();
     // Attach each observed page to the generated panels on the same plane. The
     // plane is matched in each room's own normalized frame, because the generator
     // scales the room and a raw coordinate would miss.
-    for (index, pixels, width_px, height_px) in pages {
-        let Some(source) = scene["panels"].get(index) else { continue };
+    for (source_index, pixels, width_px, height_px) in pages {
+        let Some(source) = scene["panels"].get(source_index) else { continue };
         let at = |value: &serde_json::Value, axis: usize| value[axis].as_f64().unwrap_or(0.0) as f32;
         let sb = [
             at(&source["min"], 0), at(&source["min"], 1), at(&source["min"], 2),
@@ -5611,16 +5615,30 @@ fn generate_field(args: &[String]) -> Result<(), String> {
             if gside != side {
                 continue;
             }
-            panel["sample"] = serde_json::json!({
-                "width": width_px,
-                "height": height_px,
-                "rgba": pixels,
-            });
+            // One page record per source page, referenced by name: the bitmap is
+            // written once, not once per wearing panel.
+            if !page_names.iter().any(|(index, _)| *index == source_index) {
+                let name = format!("page-{}", page_names.len());
+                page_records.push(serde_json::json!({
+                    "name": name,
+                    "width": width_px,
+                    "height": height_px,
+                    "rgba": pixels,
+                }));
+                page_names.push((source_index, name));
+            }
+            panel["sample"] = serde_json::json!(
+                page_names
+                    .iter()
+                    .find(|(index, _)| *index == source_index)
+                    .map(|(_, name)| name.clone())
+                    .unwrap_or_default()
+            );
             panel["sample_provenance"] = serde_json::json!("observed-page");
             attached += 1;
         }
         if std::env::var("RHEO_BAKE_COVERAGE").is_ok() {
-            eprintln!("page: source panel {index} -> {attached} generated panel(s)");
+            eprintln!("page: source panel {source_index} -> {attached} generated panel(s)");
         }
     }
     // The observer's face is a record, not only a section: its rect, coverage and
@@ -5628,6 +5646,9 @@ fn generate_field(args: &[String]) -> Result<(), String> {
     // PNG with nowhere to put it.
     if let Some(overlay) = scene.get("overlay") {
         generated["overlay"] = overlay.clone();
+    }
+    if !page_records.is_empty() {
+        generated["pages"] = serde_json::Value::Array(page_records);
     }
     let scene_bytes = serde_json::to_vec(&generated).map_err(|error| error.to_string())?;
     let mut payloads: Vec<Vec<u8>> = Vec::with_capacity(names.len());
