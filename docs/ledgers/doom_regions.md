@@ -403,3 +403,21 @@ readings are recorded; the contextual one is the one that matches the geometry.
 Grounded frame `doom_full/f_0010` for enemies, items, barrels and doors: the model
 reports **none**. The frames the SfM registered do not contain a grounded object, so
 the floor-cue + `--bodies` path has nothing to place from this capture.
+
+## The split material channel is implemented, and it is still null (measured)
+
+The page is now read three mips coarser than the pixel (`lod + 3`), so the atlas
+supplies colour while the procedural relief supplies structure -- the reviewer's
+split. Gated on the norm seed:
+
+| build | vs `doom_full` | vs `doom_walk` |
+| --- | --- | --- |
+| no atlas | 0.2997 | 0.2830 |
+| atlas, pixel detail | 0.2991 | -- |
+| **atlas, split channel** | **0.3029** | **0.2871** |
+
+Still null, and the reason is in the atlas itself: the five tiles are nearly flat
+(one carries the wall at std 16, the rest are the 0.5 continuation). The observed
+surfaces of this room *are* uniform -- grey tech wall -- so there is no colour for
+the atlas to add and no structure for it to compete with. A split channel cannot
+invent content the footage does not have.

@@ -3316,7 +3316,11 @@ fn shade(
         let focal = camera.resolution.y * 0.5 / max(camera.forward_tan.w, 1.0e-4);
         let texels = dist / max(focal, 1.0) * 128.0 * camera.field_tex.y;
         let lod = clamp(log2(max(texels, 1.0)), 0.0, 7.0);
-        let page = textureSampleLevel(observed_textures, samp, atlas_uv, lod).rgb;
+        // Split channel: the page carries *colour*, the procedural form carries
+        // structure. The page is read three mips coarser than the pixel, so its
+        // own high frequencies (film grain, edges, the HUD that slipped into the
+        // bake) cannot compete with the relief that knows where the joints are.
+        let page = textureSampleLevel(observed_textures, samp, atlas_uv, lod + 3.0).rgb;
         albedo = clamp(albedo * (0.6 + page * 0.8), vec3<f32>(0.02), vec3<f32>(1.6));
     }
     // The measured grain: the observed radiance's high-frequency residual,
