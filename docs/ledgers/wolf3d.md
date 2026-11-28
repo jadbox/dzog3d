@@ -1,57 +1,3 @@
-face 33  3.3 x 5.9 x 0.2   33.4%      face 49  4.7 x 4.4 x 0.2   32.0%
-face 29  9.7 x 2.8 x 0.2   25.8%      face 25  0.2 x 2.8 x 2.2   23.7%
-face 21  9.7 x 2.8 x 0.2   19.7%      face 46  4.1 x 4.4 x 0.2   18.3%
-face 34  9.7 x 3.6 x 0.2   13.6%      face 45  4.1 x 4.4 x 0.2   12.0%
-```
-
-**Fifteen faces clear 5 %; several clear a third.** The earlier 0-4.2 % was an artefact of
-my own occlusion test: `segment_blocked` was run against **all fifty faces**, and in a
-generated room the small interior panels intersect almost any segment. The room's shell --
-the six largest faces -- is the right occluder. That is the correction this turn.
-
-**The colours are still wrong, and the VLM says so.** Sampling 33 % of a face gives a
-median of `[0.0, 0.85, 1.0]` -- saturated cyan -- because the pixels those faces see are the
-doorway's and the sky's, not wall brick. The mean gave the same, so it is not an outlier
-problem. Which build is closer:
-
-> (1) Original: **deep blue**
-> (2) Middle: **light blue**
-> (3) Bottom: beige; **middle is closer to original**
-
-Middle is the family build, bottom the per-face build. The face build does pass chroma_r
-(it drops out of the over-0.12 list) and improves distance to 1.0876 -- and whitens the
-walls. The gate has rewarded a defect before; the VLM names identity. So:
-
-- the per-face bake stays, as a **diagnostic** (`RHEO_FACE_COLOUR`), with its coverage table
-  printed under `RHEO_BAKE_COVERAGE`;
-- the shipped wall colour is the **family chromaticity of the seed's measured wall faces**,
-  applied to generated faces by orientation. No index is mapped to an index: the two wall
-  means are aggregated into one wall chromaticity, and every vertical face takes it at its
-  own fitted level.
-
-| | family (shipped) | per-face (diagnostic) |
-| --- | --- | --- |
-| distance | 1.1024 | **1.0876** |
-| chroma_r gap | 0.131 | **<= 0.12** |
-| chroma_b gap | **0.170** | 0.188 |
-| contrast gap | 0.513 | 0.463 |
-| coherence gap | 0.184 | 0.169 |
-
-`out/554_wolf3d_walk_face.mp4` -- the shipped walk, 90 frames, 1/1 interaction at frame 36.
-
-Suites: 19 + 5 CLI, 83 play, 301 field, 194 render.
-
-[showing lines 58-1079 of 1079; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_2234d7967001bTZZrPnFDJR3qY.out]
-## Attributing the gap: overlay, sun and lamp, isolated (measured)
-
-Three isolation switches did not exist in the tree; they do now (`RHEO_NO_OVERLAY`,
-`RHEO_NO_SUN`, `RHEO_NO_LAMP`), each removing exactly one light path. The gate is
-deterministic: three identical runs give identical numbers to three decimals, so a
-difference between configurations is a difference.
-
-Source: contrast 0.631, coherence 0.522.
-
-| configuration | contrast gap | coherence gap | distance |
 | --- | --- | --- | --- |
 | baseline | 0.513 | 0.184 | 1.1024 |
 | overlay off | 0.513 | 0.184 | 1.1024 |
@@ -1059,3 +1005,39 @@ sprite stays drawn after it is taken. The support leaves; the picture remains. T
 fix, and it is the last thing between this and a pickup that visibly disappears.
 
 Suites: 83 play, 19 + 5 CLI.
+
+[showing lines 55-1061 of 1061; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_223c8622b001SZfq212tIfzOu7.out]
+## The sprite leaves with its support (measured)
+
+`set_billboards` was called once, before the loop, so a taken pickup's picture stayed on the
+floor. The frame loop now recomputes the visible sprite set whenever the taken supports change
+and re-uploads it:
+
+```rust
+let taken: Vec<[f32; 3]> = interactables ... filter(action == Pickup && active()) ... map(position);
+if taken != taken_supports { ... filter board.position against taken ... set_billboards(...) }
+```
+
+**VLM on four consecutive frames, verbatim:**
+
+> top-left: yes  (and *the player is closest to the pickup object in the top-left frame*)
+> top-right: no
+> bottom-left: no
+> bottom-right: no
+
+With the measured control: the same walk, with and without the item, grows the sprite's screen
+box **63 x 31 -> 76 x 33 -> 94 x 40 px** before it disappears. So the sequence is: approaching
+(measured growth), present and closest, then **taken and gone** -- read by the model and measured
+by the scene.
+
+`out/575_wolf3d_approach_to_pickup.mp4` -- 45 frames, 1120 x 560, trimmed to end at the pickup
+(no departure frames). `out/574_wolf3d_pickup_taken.mp4` is the 70-frame version that includes
+the frames after.
+
+**One honest blemish in the close-up:** at 0.5 m the sprite is a magnified card, because the
+crop carries the source's own background and it is upscaled ~10x. The billboard is the right
+primitive; drawing it that close exposes the crop's edges. A sprite scale that respects the
+source's pixel size (per-page world scale) is the fix, and it is the same work item as the
+page world scale.
+
+Suites: 83 play.

@@ -5386,6 +5386,8 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
     let total_frames = total_frames + warmup;
     let mut mover_trace: Vec<(u32, [f32; 3], bool)> = Vec::new();
     let mut previous_enemy_health = i32::MAX;
+    // The taken supports, so a sprite can leave with the thing it depicts.
+    let mut taken_supports: Vec<[f32; 3]> = Vec::new();
     let mut roll = 0.0f32;
     for frame in 0..total_frames {
         let frame_start = std::time::Instant::now();
@@ -5638,6 +5640,40 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         scene.spheres.clear();
         scene.capsules.clear();
         renderer.update_with_frame(&queue, &scene, &level_frame.field)?;
+        // A sprite is an appearance; its support is what the world can take. Once
+        // the support is taken the picture goes with it -- otherwise the object is
+        // picked up and stays visible, which is a lie the frame tells.
+        if !style.billboards.is_empty() {
+            let taken: Vec<[f32; 3]> = interactables.as_ref().map_or_else(Vec::new, |set| {
+                set.iter()
+                    .filter(|object| object.action == ActionKind::Pickup && object.active())
+                    .map(|object| object.position)
+                    .collect()
+            });
+            if taken != taken_supports {
+                taken_supports = taken;
+                let sprites: Vec<rheo_dzog_render::room::BillboardSprite> = style
+                    .billboards
+                    .iter()
+                    .filter(|board| {
+                        !taken_supports.iter().any(|support| {
+                            (support[0] - board.position[0]).abs() < 0.05
+                                && (support[2] - board.position[2]).abs() < 0.05
+                        })
+                    })
+                    .map(|b| rheo_dzog_render::room::BillboardSprite {
+                        position: b.position,
+                        up: b.up,
+                        width: b.width,
+                        height: b.height,
+                        width_px: b.width_px,
+                        height_px: b.height_px,
+                        rgba: b.rgba.clone(),
+                    })
+                    .collect();
+                renderer.set_billboards(&device, &queue, &sprites);
+            }
+        }
         let report = renderer.render(&device, &queue, &view, render_w, render_h, &scene)?;
         if page_stats {
             eprintln!(
