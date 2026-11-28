@@ -412,6 +412,7 @@ pub fn generate(program: &FieldProgram, seed: u64) -> Value {
     };
     let mut composed: Vec<Facet> = shell.clone();
     // The wall that faces the observer (the smallest vertical component).
+    let mut lintel_bounds: Option<[f32; 4]> = None;
     if let Some(wall) = shell
         .iter()
         .min_by(|a, b| a.normal[1].abs().total_cmp(&b.normal[1].abs()))
@@ -431,41 +432,29 @@ pub fn generate(program: &FieldProgram, seed: u64) -> Value {
         let extent = width.max(depth);
         let centre_s = 0.4 * extent * (stream.unit() - 0.5);
         let half = (0.25 * pitch).min(0.2 * extent);
-        let lift = 0.5 * height;
-        let point = |s: f32, h: f32| {
-            [
-                -wall.offset * wall.normal[0] + s * tangent[0] + h * up[0],
-                -wall.offset * wall.normal[1] + s * tangent[1] + h * up[1],
-                -wall.offset * wall.normal[2] + s * tangent[2] + h * up[2],
-            ]
-        };
-        let left = point(centre_s - half, lift);
-        let right = point(centre_s + half, lift);
-        // Jambs: planes perpendicular to the wall through the opening edges.
-        let jamb_left = Facet {
-            normal: tangent,
-            offset: -(tangent[0] * left[0] + tangent[1] * left[1] + tangent[2] * left[2]),
-            support: 1,
-        };
-        let jamb_right = Facet {
-            normal: [-tangent[0], -tangent[1], -tangent[2]],
-            offset: right[0] * tangent[0] + right[1] * tangent[1] + right[2] * tangent[2],
-            support: 1,
-        };
-        // Lintel: a horizontal plane over the opening at the room's height
-        // relation, not a hand-set metre.
+        // The lintel is a *bounded* horizontal patch over the opening: its
+        // in-plane bounds are the door width and the wall's reveal, so it
+        // frames a doorway instead of slicing the room.
+        let wall_point = [
+            -wall.offset * wall.normal[0],
+            -wall.offset * wall.normal[1],
+            -wall.offset * wall.normal[2],
+        ];
+        let lift = min_y + 0.65 * height;
+        let reveal = 0.15 * height.min(pitch.max(0.2));
         let lintel = Facet {
             normal: [0.0, 1.0, 0.0],
-            offset: -(min_y + 0.65 * height),
+            offset: -lift,
             support: 1,
         };
-        // Rim: a trim band parallel to the floor, one twelfth of the height.
-        let rim = Facet {
-            normal: [0.0, 1.0, 0.0],
-            offset: -(min_y + 0.08 * height),
-            support: 1,
-        };
-        composed.extend([jamb_left, jamb_right, lintel, rim]);
+        // The canonical lintel frame is u = x, v = -z.
+        lintel_bounds = Some([
+            wall_point[0] + centre_s - half,
+            wall_point[0] + centre_s + half,
+            -wall_point[2] - reveal,
+            -wall_point[2] + reveal,
+        ]);
+        composed.push(lintel);
     }
     let rotate_normal = |normal: [f32; 3]| -> [f32; 3] {
         if turned {
@@ -483,13 +472,22 @@ pub fn generate(program: &FieldProgram, seed: u64) -> Value {
     }
     let facets_json: Vec<Value> = facet_world
         .iter()
-        .map(|(normal, offset, support)| {
-            json!({
+        .enumerate()
+        .map(|(index, (normal, offset, support))| {
+            let mut entry = json!({
                 "normal": normal,
                 "offset": offset,
                 "support": support,
                 "provenance": "inferred-from-field",
-            })
+            });
+            if let Some(bounds) = lintel_bounds {
+                if index == facet_world.len() - 1 && facet_world.len() > shell.len() {
+                    // The last facet is the bounded lintel; its bounds are the
+                    // door width and the wall reveal in the canonical frame.
+                    entry["bounds"] = json!(bounds);
+                }
+            }
+            entry
         })
         .collect();
     let light = program.light.as_ref().map(|light| {

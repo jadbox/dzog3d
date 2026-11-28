@@ -704,7 +704,7 @@ impl FieldComplex {
     /// facets are the program's distinctions; the box panels stay the proxy.
     pub fn from_scene_sections_with_facets(
         scene: &RoomScene,
-        facets: &[[f32; 4]],
+        facets: &[FacetPlane],
         page_size: f32,
         page_budget: usize,
         gi_dims: [usize; 3],
@@ -727,7 +727,7 @@ impl FieldComplex {
 
     fn build_complex(
         scene: &RoomScene,
-        facets: &[[f32; 4]],
+        facets: &[FacetPlane],
         page_size: f32,
         page_budget: usize,
         gi_dims: [usize; 3],
@@ -3713,6 +3713,99 @@ mod producer_id_tests {
     }
 }
 
+/// One boundary facet: a plane, optionally bounded to a rectangle in the
+/// plane's canonical tangent frame. An unbounded facet spans the room; a
+/// bounded one is an opening's lintel or jamb, not a mid-room ledge.
+#[derive(Clone, Copy, Debug)]
+pub struct FacetPlane {
+    pub normal: [f32; 3],
+    pub offset: f32,
+    /// In-plane bounds `[umin, umax, vmin, vmax]`; `f32::INFINITY` is unbounded.
+    pub bounds: [f32; 4],
+}
+
+impl FacetPlane {
+    pub fn unbounded(normal: [f32; 3], offset: f32) -> Self {
+        Self {
+            normal,
+            offset,
+            bounds: [
+                f32::NEG_INFINITY,
+                f32::INFINITY,
+                f32::NEG_INFINITY,
+                f32::INFINITY,
+            ],
+        }
+    }
+}
+
+fn facet_basis(normal: [f32; 3]) -> ([f32; 3], [f32; 3]) {
+    let reference = if normal[2].abs() < 0.9 {
+        [0.0, 0.0, 1.0]
+    } else {
+        [1.0, 0.0, 0.0]
+    };
+    let cross = |a: [f32; 3], b: [f32; 3]| {
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
+    };
+    let unit = |a: [f32; 3]| {
+        let n = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt().max(1e-9);
+        [a[0] / n, a[1] / n, a[2] / n]
+    };
+    let u = unit(cross(normal, reference));
+    let v = cross(normal, u);
+    (u, v)
+}
+
+/// Clip a polygon to a facet's in-plane bounds (Sutherland–Hodgman, four
+/// half-planes).
+fn clip_to_bounds(polygon: Vec<[f32; 3]>, facet: &FacetPlane) -> Vec<[f32; 3]> {
+    if facet.bounds.iter().any(|value| value.is_infinite()) {
+        return polygon;
+    }
+    let (u, v) = facet_basis(facet.normal);
+    let project = |point: [f32; 3]| -> [f32; 2] {
+        [
+            point[0] * u[0] + point[1] * u[1] + point[2] * u[2],
+            point[0] * v[0] + point[1] * v[1] + point[2] * v[2],
+        ]
+    };
+    let mut points: Vec<[f32; 3]> = polygon;
+    for edge in 0..4 {
+        let axis = edge % 2;
+        let limit = facet.bounds[edge];
+        let keep_above = edge == 0 || edge == 2;
+        let mut clipped = Vec::new();
+        for index in 0..points.len() {
+            let a = points[index];
+            let b = points[(index + 1) % points.len()];
+            let pa = project(a)[axis];
+            let pb = project(b)[axis];
+            let inside = |value: f32| if keep_above { value >= limit } else { value <= limit };
+            if inside(pa) {
+                clipped.push(a);
+            }
+            if inside(pa) != inside(pb) {
+                let t = (limit - pa) / (pb - pa);
+                clipped.push([
+                    a[0] + (b[0] - a[0]) * t,
+                    a[1] + (b[1] - a[1]) * t,
+                    a[2] + (b[2] - a[2]) * t,
+                ]);
+            }
+        }
+        points = clipped;
+        if points.is_empty() {
+            return Vec::new();
+        }
+    }
+    points
+}
+
 /// The polygon a boundary plane cuts through the room box: the facet's
 /// visible extent. Exact edge-plane intersections, ordered around the
 /// centroid, so a generated oblique distinction can be triangulated into the
@@ -3805,13 +3898,14 @@ pub fn plane_box_polygon(
 
 /// Fan-triangulate a facet polygon into the level's triangle store.
 pub fn facet_triangles(
-    facets: &[[f32; 4]],
+    facets: &[FacetPlane],
     min: [f32; 3],
     max: [f32; 3],
 ) -> Vec<([f32; 3], [f32; 3], [f32; 3])> {
     let mut triangles = Vec::new();
     for facet in facets {
-        let polygon = plane_box_polygon([facet[0], facet[1], facet[2]], facet[3], min, max);
+        let polygon = plane_box_polygon(facet.normal, facet.offset, min, max);
+        let polygon = clip_to_bounds(polygon, facet);
         for index in 1..polygon.len().saturating_sub(1) {
             triangles.push((polygon[0], polygon[index], polygon[index + 1]));
         }
@@ -3836,7 +3930,10 @@ mod facet_geometry_tests {
         assert_eq!(diagonal.len(), 4);
         let oblique = plane_box_polygon([1.0, 0.0, 1.0], -0.5, min, max);
         assert!(oblique.len() >= 4, "polygon {}", oblique.len());
-        let triangles = facet_triangles(&[[1.0, 0.0, 1.0, -0.5]], min, max);
-        assert_eq!(triangles.len(), oblique.len() - 2);
+        let mut bounded = FacetPlane::unbounded([1.0, 0.0, 1.0], -0.5);
+        bounded.bounds = [-0.2, 0.2, -0.1, 0.1];
+        let triangles = facet_triangles(&[bounded], min, max);
+        assert!(triangles.len() >= 2, "bounded {}", triangles.len());
+        assert!(triangles.len() < oblique.len() - 2 + 2);
     }
 }

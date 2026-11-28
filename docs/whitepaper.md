@@ -2198,8 +2198,11 @@ generator as a **probabilistic inverse projection**:
   an overlay: a six-plane orientation-diverse shell, an aperture (two jambs and
   a lintel) at the measured pitch, and a rim — ten facets. The live gate reads
   plane-relation 0.0440 and proportions 0.0000; novelty 0.2727 / IQR 0.2544.
-  The render exposes the limit of an unbounded plane: a lintel or rim slices
-  the whole room, so apertures need per-facet bounds or bounded AABB panels.
+  A facet now carries in-plane bounds and the builder clips its polygon to
+  them; the lintel is bounded to the door width and the wall reveal, so the
+  aperture frames an opening instead of slicing the room. The live gate reads
+  plane-relation 0.0414, proportions 0.0000; novelty 0.4553 / IQR 0.4299. A
+  plane is unbounded; an opening needs a boundary in the plane.
 
 - **A level is re-seeded from its own relations, not its vertices.** The
   field program carries the level's generative seed: room proportions, the

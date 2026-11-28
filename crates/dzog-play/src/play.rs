@@ -500,7 +500,7 @@ pub struct Surfel {
 
 /// The generator's facet complex from the scene's program: boundary planes
 /// `[nx, ny, nz, d]` that the level build clips into the triangle store.
-fn load_facets(bundle: &Path) -> Vec<[f32; 4]> {
+fn load_facets(bundle: &Path) -> Vec<rheo_dzog_render::level::FacetPlane> {
     let Ok(bytes) = std::fs::read(bundle) else {
         return Vec::new();
     };
@@ -519,12 +519,33 @@ fn load_facets(bundle: &Path) -> Vec<[f32; 4]> {
                 .iter()
                 .filter_map(|facet| {
                     let normal = facet.get("normal")?.as_array()?;
-                    Some([
-                        normal.first()?.as_f64()? as f32,
-                        normal.get(1)?.as_f64()? as f32,
-                        normal.get(2)?.as_f64()? as f32,
-                        facet.get("offset")?.as_f64()? as f32,
-                    ])
+                    let bounds = facet
+                        .get("bounds")
+                        .and_then(|bounds| bounds.as_array())
+                        .filter(|bounds| bounds.len() == 4)
+                        .map(|bounds| {
+                            [
+                                bounds[0].as_f64().unwrap_or(f64::NEG_INFINITY) as f32,
+                                bounds[1].as_f64().unwrap_or(f64::INFINITY) as f32,
+                                bounds[2].as_f64().unwrap_or(f64::NEG_INFINITY) as f32,
+                                bounds[3].as_f64().unwrap_or(f64::INFINITY) as f32,
+                            ]
+                        })
+                        .unwrap_or([
+                            f32::NEG_INFINITY,
+                            f32::INFINITY,
+                            f32::NEG_INFINITY,
+                            f32::INFINITY,
+                        ]);
+                    Some(rheo_dzog_render::level::FacetPlane {
+                        normal: [
+                            normal.first()?.as_f64()? as f32,
+                            normal.get(1)?.as_f64()? as f32,
+                            normal.get(2)?.as_f64()? as f32,
+                        ],
+                        offset: facet.get("offset")?.as_f64()? as f32,
+                        bounds,
+                    })
                 })
                 .collect()
         })
