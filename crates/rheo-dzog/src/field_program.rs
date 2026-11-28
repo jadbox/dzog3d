@@ -356,6 +356,13 @@ pub fn generate(program: &FieldProgram, seed: u64) -> Value {
         .unwrap_or(0.5 * hz);
     let first_start = chain.first().map(|(_, start, _, _)| *start).unwrap_or(hz);
     let last_hx = chain.last().map(|(hx_i, _, _, _)| *hx_i).unwrap_or(hx);
+    // A shortcut joins the first region to the return corridor: the world
+    // branches, and region 1 lies on two cycles.
+    let branch_hx = chain.first().map(|(hx_i, _, _, _)| *hx_i).unwrap_or(hx);
+    let z_branch = chain
+        .first()
+        .map(|(_, z_start, z_end, _)| 0.5 * (z_start + z_end))
+        .unwrap_or(0.5 * (hz + z_mid2));
     panel(
         [-union_hx, min_y, -hz],
         [union_hx, min_y + thickness, union_max_z],
@@ -467,7 +474,30 @@ pub fn generate(program: &FieldProgram, seed: u64) -> Value {
                     wall_form,
                     "inferred-from-field",
                 );
-                if region + 1 == chain.len() {
+                if region == 0 {
+                    // The first region opens its side into the shortcut.
+                    panel(
+                        [*hx_i - thickness, min_y, *z_start],
+                        [*hx_i, *top, z_branch - door_half],
+                        albedo,
+                        wall_form,
+                        "inferred-from-field",
+                    );
+                    panel(
+                        [*hx_i - thickness, min_y, z_branch + door_half],
+                        [*hx_i, *top, *z_end],
+                        albedo,
+                        wall_form,
+                        "inferred-from-field",
+                    );
+                    panel(
+                        [*hx_i - thickness, door_lift, z_branch - door_half],
+                        [*hx_i, *top, z_branch + door_half],
+                        albedo,
+                        wall_form,
+                        "inferred-from-field",
+                    );
+                } else if region + 1 == chain.len() {
                     // The last region opens its side into the return stub.
                     let z_mid = 0.5 * (z_start + z_end);
                     panel(
@@ -561,7 +591,29 @@ pub fn generate(program: &FieldProgram, seed: u64) -> Value {
             );
             panel(
                 [return_inner - thickness, min_y, first_start],
+                [return_inner, max_y, z_branch - 0.5 * return_w],
+                albedo,
+                wall_form,
+                "inferred-from-field",
+            );
+            panel(
+                [return_inner - thickness, min_y, z_branch + 0.5 * return_w],
                 [return_inner, max_y, z_mid2 - 0.5 * return_w],
+                albedo,
+                wall_form,
+                "inferred-from-field",
+            );
+            // The shortcut corridor's sides.
+            panel(
+                [branch_hx, min_y, z_branch - 0.5 * return_w - thickness],
+                [return_inner, max_y, z_branch - 0.5 * return_w],
+                albedo,
+                wall_form,
+                "inferred-from-field",
+            );
+            panel(
+                [branch_hx, min_y, z_branch + 0.5 * return_w],
+                [return_inner, max_y, z_branch + 0.5 * return_w + thickness],
                 albedo,
                 wall_form,
                 "inferred-from-field",
