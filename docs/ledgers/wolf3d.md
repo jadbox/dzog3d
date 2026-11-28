@@ -1,25 +1,3 @@
-orange/brown, and a plain rod has no shape to read. The model is matching against its prior
-of the Wolf3D HUD icon, not against the pixels. So the item is still **not** demonstrated --
-what changed is that the target object is now the source's ammo clip in colour and provenance,
-and the primitive is still wrong: a support capsule has no form. The fix is the engine's
-billboard path (`style.billboards`, `BILLBOARD_SHADER`, already present), which draws an
-observed crop as a camera-facing sprite -- the primitive Wolf3D items actually are.
-
-## Foundations for the next ten games
-
-Three priorities were set, and they change what counts as progress:
-
-**A. Observation and generators must be robust.** The fragile parts are now named: the
-projection law with geometric occlusion (`segment_blocked`), the coverage gate that refuses a
-page over a twentieth of a face, per-face colour from points/means with border and grazing
-rules, and the `form`->`pattern` mapping that reaches an existing law instead of duplicating
-it. Each was found by a failure and is recorded with the failure.
-
-**B. Generators work online.** Most of the material is already bundle data -- albedo, accent,
-pitch (`form_scale`), form kind, anisotropy, pages, bodies, supports -- so a bundle can be
-re-tuned and re-rendered in ~1 s without a rebuild. Two things remain compile-time: the brick
-**tone count** (a shader constant today) and the **light paths**. Those must move into the
-material record next; the tone count belongs in the material's reserved `extra` slot.
 
 **C. Builds must be cheap.** This turn's fix is exactly that: the deferred-secondary pipeline
 compiles in 167 ms instead of hanging, `demo3d --fixture` completes in 15.6 s instead of never,
@@ -1046,5 +1024,42 @@ screen), and the region used for the item most consistent with a guard's body.
 **What I need:** one frame where a pickup is unmistakable -- close to the camera, on open floor,
 not against a busy wall -- or the same box on a frame you know holds one. With either, the item is
 placed, silhouetted, measured, taken and named in one pass.
+
+Suites: 83 play, 19 + 5 CLI.
+
+[showing lines 23-1050 of 1050; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_223e7677b00125xyGCCPzcMiPm.out]
+## Two footage-free levers tested, both closed with a number
+
+**The display curve.** The residual was 1.11x dark at a contrast gap of 0.119, and the gap grows
+with gain because the top end clips. Two shoulder shapes were built and measured in encoded
+space, where a gain is contrast-preserving by construction:
+
+| shape | gain | mean | contrast gap |
+| --- | --- | --- | --- |
+| clip (shipped) | 2.45 | 0.137 | **0.113** |
+| exponential lift | 2.45 | 0.160 | 0.187 |
+| cubic roll-off | 2.60 | 0.143 | 0.136 |
+| cubic roll-off | 3.40 | 0.183 | 0.157 |
+
+Both shoulders are **worse than the hard clip**. Compressing the top end removes exactly the
+spread the contrast ratio measures, so a curve cannot buy brightness here: the render's own
+dynamic range is narrower than the source's at the same mean, which is a lighting-distribution
+fact, not a tone-curve one. Reverted to the clip; measured after the revert: mean 0.137
+(1.10x), contrast gap 0.113, gate PASS.
+
+**Pages, forced on.** With the coverage gate opened and the atlas enabled:
+
+```
+mean 0.586   (0.26x the source -- 3.9x too bright)
+chroma_r 0.175   chroma_b 0.206   coherence 0.152   distance 0.7085
+```
+
+Pages are not a tiling problem either: a page carries the **radiance** it saw, and the renderer
+then lights it as a **reflectance**. That is the same confusion that tinted the floor cyan from
+observed points, at four times the magnitude. Tiling can repeat a patch at its own scale; it
+cannot divide out the light already baked into it.
+
+So the page lever is closed until the radiance/reflectance split is handled -- and that is a
+material law, not a scale.
 
 Suites: 83 play, 19 + 5 CLI.

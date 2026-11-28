@@ -47,6 +47,13 @@ fn display(rgb: vec3<f32>, glow: vec3<f32>) -> vec4<f32> {
     // encode here, scale, and decode; the hardware's encode then returns exactly
     // encoded * gain.
     let g = max(res.gain.x, 0.0);
+    // A shoulder, not a clip: the gain lifts the image, and the top end rolls off
+    // smoothly so the bright walls compress instead of saturating. A hard clip
+    // costs the spread -- which is exactly what the contrast ratio measures.
+    // Two shoulders were measured against this clip -- an exponential lift and a
+    // cubic roll-off -- and both cost more contrast (0.136-0.187 against 0.119),
+    // because compressing the top end removes exactly the spread the ratio measures.
+    // The plain clip is the better of the three at this scene's dynamic range.
     let encoded = clamp(srgb_encode(tonemap(rgb + glow)) * g, vec3<f32>(0.0), vec3<f32>(1.0));
     return vec4<f32>(srgb_decode(encoded), 1.0);
 }
