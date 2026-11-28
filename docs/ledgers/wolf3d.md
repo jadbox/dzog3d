@@ -714,3 +714,43 @@ error this ledger keeps recording.
 transform, take the distance to the wall it faces, convert the 35-px pitch to metres, then
 set `form = brick` and `form_scale = 1/pitch_m` on the wall panels and compare against the
 source.
+
+## The frame transform is recorded -- and its first honest use fails a sanity check
+
+The seed kept `frame_rotation`, `frame_scale`, `frame_origin` internally and never wrote
+them into the scene, so no measurement taken in a source frame could be converted. That is
+now fixed; the seed records:
+
+```
+frame_scale  0.1753
+frame_origin [0.0, -2.5216, 0.0]
+frame_rotation [[-0.00,0.334,0.943],[0.020,0.943,-0.334],[-1.000,0.019,-0.007]]
+```
+
+Converting `f_0025`'s camera into the seed frame and taking the distance to the wall it
+faces:
+
+```
+f_0025 in the seed frame: pos [-0.71, 7.09, -0.17]  forward [0.65, -0.50, 0.57]
+distance to the wall it faces: 2.11 m
+  28 px pitch -> 0.125 m -> form_scale 7.99 cycles/m
+  35 px pitch -> 0.157 m -> form_scale 6.39 cycles/m
+```
+
+**Both fail the check I set before computing them:**
+
+- a Wolf3D wall block is ~0.4-1.0 m; 0.125-0.157 m is three to eight times too small --
+  the 28-35 px autocorrelation peak is within-block texture, not the block pitch; and
+- the camera lands at **y = 7.09 m in a 4.43 m room**, above the ceiling. The seed's own
+  camera sits at 1.60 m, so the transform does not place a *different* camera correctly:
+  the y convention (or the origin's frame) is inconsistent.
+
+So the form is still not set. What changed is that the pipeline now records what a
+conversion needs, and the first honest attempt shows the conversion is wrong in a way that
+a sanity check catches -- a camera above its own ceiling is not a measurement, it is a bug
+in the transform.
+
+**Next step, precisely:** reconcile the y convention. Check the seed camera under its own
+transform (it must return 1.60 m), then f_0025 (it must land between 0 and 4.43). Only then
+is the block pitch convertible, and the 28-35 px peak should be re-measured at a coarser
+lag, since it is evidently texture rather than course pitch.

@@ -2381,6 +2381,13 @@ pub fn seed_sections(scene: &ObservedScene) -> Vec<(&'static str, Vec<u8>)> {
     }
     let scene_json = serde_json::json!({
         "room": {"min": scene.room_min, "max": scene.room_max},
+        // The frame transform is the relation between the reconstruction's own
+        // coordinates and the seed's: `world = scale * (R p - origin)` on y. A
+        // measurement taken in a source frame (a brick pitch, an object's depth)
+        // is only convertible with it, so the seed must not throw it away.
+        "frame_rotation": scene.frame_rotation,
+        "frame_scale": scene.frame_scale,
+        "frame_origin": scene.frame_origin,
         "camera": {
             "position": scene.camera_position,
             "yaw": scene.camera_yaw,
