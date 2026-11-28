@@ -366,12 +366,107 @@ pub fn generate(program: &FieldProgram, seed: u64) -> Value {
         }
     }
 
-    // The facet complex: the program's own boundary planes, plus the oblique
-    // split. This is the generative field; the AABB panels remain the render
-    // proxy until the renderer admits rotated facets.
-    // The facets arrive in the source frame; conjugate them into the
-    // generated room's frame with the same element as the light and observer,
-    // so the distinction and the room share one clock.
+    // The facet complex is a split hierarchy, not an overlay: the source's
+    // dominant distinctions form the shell; one wall admits an aperture (two
+    // jambs and a lintel) composed at the measured pitch; a rim band closes
+    // the structure. Every element is a relation, none is a copied plane soup.
+    let mut ranked: Vec<Facet> = program.facets.clone();
+    ranked.sort_by(|a, b| b.support.cmp(&a.support));
+    // Distinct orientations, not six layers of the same wall: the shell is a
+    // grammar of distinctions, so a candidate must differ from every chosen
+    // one by more than a fifth of a right angle.
+    let mut shell: Vec<Facet> = Vec::new();
+    for facet in ranked {
+        if shell.len() == 6 {
+            break;
+        }
+        let distinct = shell.iter().all(|chosen| {
+            (facet.normal[0] * chosen.normal[0]
+                + facet.normal[1] * chosen.normal[1]
+                + facet.normal[2] * chosen.normal[2])
+                .abs()
+                < 0.90
+        });
+        if distinct {
+            shell.push(facet);
+        }
+    }
+    // The pitch: the median spacing of parallel offsets among the shell.
+    let mut spacings = Vec::new();
+    for (index, a) in shell.iter().enumerate() {
+        for b in shell.iter().skip(index + 1) {
+            let cosine = (a.normal[0] * b.normal[0]
+                + a.normal[1] * b.normal[1]
+                + a.normal[2] * b.normal[2])
+                .abs();
+            if cosine > 0.98 {
+                spacings.push((a.offset - b.offset).abs());
+            }
+        }
+    }
+    spacings.sort_by(f32::total_cmp);
+    let pitch = if spacings.is_empty() {
+        0.5 * height
+    } else {
+        spacings[spacings.len() / 2]
+    };
+    let mut composed: Vec<Facet> = shell.clone();
+    // The wall that faces the observer (the smallest vertical component).
+    if let Some(wall) = shell
+        .iter()
+        .min_by(|a, b| a.normal[1].abs().total_cmp(&b.normal[1].abs()))
+    {
+        let up = [0.0f32, 1.0, 0.0];
+        let tangent = {
+            let cross = [
+                wall.normal[1] * up[2] - wall.normal[2] * up[1],
+                wall.normal[2] * up[0] - wall.normal[0] * up[2],
+                wall.normal[0] * up[1] - wall.normal[1] * up[0],
+            ];
+            let n = (cross[0] * cross[0] + cross[1] * cross[1] + cross[2] * cross[2])
+                .sqrt()
+                .max(1e-6);
+            [cross[0] / n, cross[1] / n, cross[2] / n]
+        };
+        let extent = width.max(depth);
+        let centre_s = 0.4 * extent * (stream.unit() - 0.5);
+        let half = (0.25 * pitch).min(0.2 * extent);
+        let lift = 0.5 * height;
+        let point = |s: f32, h: f32| {
+            [
+                -wall.offset * wall.normal[0] + s * tangent[0] + h * up[0],
+                -wall.offset * wall.normal[1] + s * tangent[1] + h * up[1],
+                -wall.offset * wall.normal[2] + s * tangent[2] + h * up[2],
+            ]
+        };
+        let left = point(centre_s - half, lift);
+        let right = point(centre_s + half, lift);
+        // Jambs: planes perpendicular to the wall through the opening edges.
+        let jamb_left = Facet {
+            normal: tangent,
+            offset: -(tangent[0] * left[0] + tangent[1] * left[1] + tangent[2] * left[2]),
+            support: 1,
+        };
+        let jamb_right = Facet {
+            normal: [-tangent[0], -tangent[1], -tangent[2]],
+            offset: right[0] * tangent[0] + right[1] * tangent[1] + right[2] * tangent[2],
+            support: 1,
+        };
+        // Lintel: a horizontal plane over the opening at the room's height
+        // relation, not a hand-set metre.
+        let lintel = Facet {
+            normal: [0.0, 1.0, 0.0],
+            offset: -(min_y + 0.65 * height),
+            support: 1,
+        };
+        // Rim: a trim band parallel to the floor, one twelfth of the height.
+        let rim = Facet {
+            normal: [0.0, 1.0, 0.0],
+            offset: -(min_y + 0.08 * height),
+            support: 1,
+        };
+        composed.extend([jamb_left, jamb_right, lintel, rim]);
+    }
     let rotate_normal = |normal: [f32; 3]| -> [f32; 3] {
         if turned {
             [normal[2], normal[1], -normal[0]]
@@ -380,13 +475,7 @@ pub fn generate(program: &FieldProgram, seed: u64) -> Value {
         }
     };
     let mut facet_world = Vec::new();
-    for facet in &program.facets {
-        let normal = rotate_normal(facet.normal);
-        let offset = facet.offset + facet.normal[0] * source_centre_xy.0
-            + facet.normal[2] * source_centre_xy.1;
-        facet_world.push((normal, offset, facet.support));
-    }
-    if let Some(facet) = split_oblique(&program.facets, seed) {
+    for facet in &composed {
         let normal = rotate_normal(facet.normal);
         let offset = facet.offset + facet.normal[0] * source_centre_xy.0
             + facet.normal[2] * source_centre_xy.1;

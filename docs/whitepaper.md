@@ -2194,7 +2194,12 @@ generator as a **probabilistic inverse projection**:
   gravity-preserving symmetries (yaw rotations and the mirror) and normalized
   by height: seeds 7/12/21/33/44 read a median **0.2967** and an inter-seed
   IQR of **0.3627**; a copy reads **0.0000**. A cross-family control still
-  requires a second seed schema.
+  requires a second seed schema. The facet set is now a split hierarchy, not
+  an overlay: a six-plane orientation-diverse shell, an aperture (two jambs and
+  a lintel) at the measured pitch, and a rim — ten facets. The live gate reads
+  plane-relation 0.0440 and proportions 0.0000; novelty 0.2727 / IQR 0.2544.
+  The render exposes the limit of an unbounded plane: a lintel or rim slices
+  the whole room, so apertures need per-facet bounds or bounded AABB panels.
 
 - **A level is re-seeded from its own relations, not its vertices.** The
   field program carries the level's generative seed: room proportions, the
