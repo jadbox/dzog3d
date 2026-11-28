@@ -820,3 +820,43 @@ if it could.
 
 Both numbers are recorded. The geometric fix stands on its own evidence: a camera at
 5 cm is impossible for a standing observer, and the render shows it.
+
+## Frame pairing matters, and neither set can carry a replica (measured)
+
+The two evidence sets are calibrated for **different frame sizes**, and pairing them
+wrong silently invalidates every projection:
+
+| evidence | intrinsics | matching frames |
+| --- | --- | --- |
+| `doom_norm_evidence` | 854x480 | `h5_sfm/doom_full` |
+| `doom_evidence` | 854x300 | `h5_sfm/doom_frames` |
+
+The level seed was rebuilt with its own frames (`--fov 44 --frames doom_frames`):
+room 24.87 x 4.74 x 21.17 m, eye 1.60 m, generated world 43.25 x 6.27 x 78.96 m.
+
+Object search on its 18 frames, numeric, non-screen-locked colour:
+
+```
+red     total px/frame   0 0 0 0 0 0 222663 4442 ...   (one flood, not a track)
+yellow  two blobs in f_0022 only, none afterwards
+green/blue  nothing above threshold
+```
+
+Plus four full-resolution VLM reads (`f_0004`, `f_0010`, `f_0016`, `f_0028`): **none**.
+So the level set contains no coloured world object either.
+
+Surface coverage, measured the same way for both sets:
+
+| set | cameras | room area | frontally observed | coverage |
+| --- | --- | --- | --- | --- |
+| `doom_norm` (steep) | 21 | 10.9 m2 | 0.7 m2 | **6.3 %** |
+| `doom_evidence` (level) | 9 fit | 962.7 m2 | 23.6 m2 | **2.4 %** |
+
+The level set is geometrically right and has *less* coverage (its room is 25 x 21 m of
+surface, and one wall gets 20 %). Coverage cannot be raised from the data: it is what
+the cameras saw. The two sets are complementary failures -- one has the camera, the
+other has a small enough room to cover -- and neither has an object.
+
+**Measured limit, final:** for a Doom replica with enemy, item and material, a capture
+is needed that observes several surfaces from differing angles *and* holds a standing
+enemy or floor item. Everything else the engine can do with this footage has been done.
