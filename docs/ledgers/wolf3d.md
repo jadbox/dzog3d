@@ -318,3 +318,28 @@ centre, which is Wolf3D's pistol. A crop-only QwenVL read disagreed ("no ... onl
 player's torso and head"), so the identity is being re-read on the full frame before it
 is called verified -- a crop can lose the context that makes a small sprite legible,
 which is the same lesson as the Doom weapon read.
+
+## The pistol is composed, and the VLM does not call it a weapon
+
+Full-frame read of `out/526`, verbatim:
+
+> - No, there is no first-person held weapon visible at the bottom center; instead, a
+>   pixelated character (the player) is shown from a third-person perspective.
+> - The room is a simple, empty corridor with beige walls and a greenish floor. A single
+>   pixelated character stands in the center, facing forward.
+
+So the region *is* the pistol sprite -- it is the source's own pixels at the right place,
+and it improves MAE by 25.5 -- but the model reads it as a **figure**, not a weapon. Two
+causes, both real:
+
+1. the sprite is composited in a room that has no weapon-holding context: no gunmetal
+   tones elsewhere, no HUD frame, so the black-over-orange shape reads as a small person;
+2. the original Wolf3D pistol is *at the bottom centre only*, and in this capture it is
+   partly behind the room's own object.
+
+**Therefore the player weapon is not verified.** The channel is measured and correct
+(MAE 34.9 against 60.4), the identity is not. It cannot be called placed on this evidence.
+
+This is the third time a VLM read has corrected a claim I was about to make (Doom's
+Shambler, the status-bar-as-weapon, and now the pistol-as-figure). The pattern is
+consistent: a sprite in an unmatched room is read by its *context*, not its pixels.
