@@ -356,7 +356,15 @@ const DUST_GAIN: f32 = 0.35;
 /// The surface-relief projection: the height relation's gradient tilts the
 /// normal; its low cells darken the crevice.
 const RELIEF_GAIN: f32 = 0.5;
-const CAVITY_GAIN: f32 = 0.22;
+const CAVITY_GAIN: f32 = 0.12;
+
+/// Ambient occlusion is a *visibility*, not a tint. Applied to albedo at full
+/// strength it double-counts the field's own occlusion and reads as dirt in
+/// every crevice. Blend it toward open, so a cavity darkens without staining.
+const AO_BLEND: f32 = 0.75;
+fn soften_ao(ao: f32) -> f32 {
+    return mix(1.0, clamp(ao, 0.0, 1.0), AO_BLEND);
+}
 const DUST_TINT: vec3<f32> = vec3<f32>(0.62, 0.56, 0.44);
 /// Display exposure before the filmic curve. The field values are linear; the
 /// curve is presentation, not transport. The camera uniform carries the
@@ -1003,7 +1011,7 @@ fn trace_holon_field(
             let ao1 = clamp(holon_field_dist(p + n * 0.032, base, count) / 0.032, 0.0, 1.0);
             let ao2 = clamp(holon_field_dist(p + n * 0.085, base, count) / 0.085, 0.0, 1.0);
             let ao3 = clamp(holon_field_dist(p + n * 0.180, base, count) / 0.180, 0.0, 1.0);
-            hit.ao = clamp(0.24 + 0.76 * (0.45 * ao1 + 0.35 * ao2 + 0.20 * ao3), 0.22, 1.0);
+            hit.ao = clamp(0.24 + 0.76 * (0.45 * ao1 + 0.35 * ao2 + 0.20 * ao3), 0.45, 1.0);
             return hit;
         }
         t += max(d * 0.85, 0.002);
@@ -2024,6 +2032,10 @@ fn gi_at_surface(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     // the solid surface cell carries neither.
     let q = p + n * cell * 1.5;
     var field = gi_at(q);
+    // AO is blended in, not stepped: a crease owns the boundary cell, but it also
+    // sees the open field a little further out. Blending the two distances lifts
+    // the crease while leaving an open surface (near == far) unchanged.
+    field = mix(field, gi_at(p + n * cell * 3.5), AO_BLEND);
     // Grade-1 term: the moment points toward the brighter hemisphere. A
     // surface facing it receives more of that tint; a perpendicular surface is
     // unchanged. Off by default; dense cascade only.
@@ -4377,7 +4389,7 @@ fn surface_split_mode(hit: Hit, rd: vec3<f32>, cheap: bool) -> Shade {
             // for holographic field bodies; rigid capsules have ao == 1.0.
             let fresnel = pow(1.0 - clamp(dot(normal, -rd), 0.0, 1.0), 3.0);
             let metal_rim = hit.metallic * (0.25 + 0.75 * fresnel) * 0.45;
-            albedo = (hit.color * hit.ao) + hit.color * metal_rim;
+            albedo = (hit.color * soften_ao(hit.ao)) + hit.color * metal_rim;
         }
     } else if (hit.kind == 9u) {
         light = observed_lightmap(hit);
@@ -4479,7 +4491,7 @@ fn surface_split_mode(hit: Hit, rd: vec3<f32>, cheap: bool) -> Shade {
         let tilt = gradient * inverseSqrt(dot(gradient, gradient) + 1.0);
         normal = normalize(base_n - tilt * RELIEF_GAIN * relief_gain * depth);
         let cavity = (1.0 - smoothstep(0.0, 0.55, h0)) * cavity_detail;
-        albedo = albedo * (1.0 - CAVITY_GAIN * relief_gain * cavity * depth);
+        albedo = albedo * soften_ao(1.0 - CAVITY_GAIN * relief_gain * cavity * depth);
     }
     // The form's anisotropy is the strand tangent's weight. The tangent is
     // the UV-u direction projected on the boundary, shared with the relief.

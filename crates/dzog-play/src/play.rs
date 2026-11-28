@@ -4821,6 +4821,13 @@ fn apply_option_env(options: &mut RoomOptions) {
     options.exposure = gain("RHEO_OPT_exposure", options.exposure);
     options.surface_relief_gain = gain("RHEO_OPT_surface_relief_gain", options.surface_relief_gain);
     options.dither = gain("RHEO_OPT_dither", options.dither);
+    if let Ok(value) = std::env::var("RHEO_OPT_ambient") {
+        if let Ok(scale) = value.parse::<f32>() {
+            for channel in options.ambient.iter_mut() {
+                *channel *= scale;
+            }
+        }
+    }
 }
 
 pub(crate) fn swept_move(

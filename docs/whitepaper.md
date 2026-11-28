@@ -817,6 +817,17 @@ ray/segment test a lamp shadow uses (`opaque_occlusion_dir`). `L` is the
 | sun | delta on the clock's direction | none |
 | sky | constant over the hemisphere (`0.6 zenith + 0.4 horizon`) | none |
 | **shadowed ambient / AO** | `L = 1` | none — it *is* the integral |
+
+**AO is a visibility, not a tint.** Ambient occlusion is never multiplied into
+albedo at full strength: that double-counts the field's own occlusion and reads
+as dirt in every crease. It enters through one blend toward the open field
+(`AO_BLEND = 0.75`), applied to the relief cavity, the self-field cavity of a body,
+and the ambient sample itself — which is read at two distances along the normal
+and mixed, so a crease owns its boundary cell and still sees a little of the open
+field. Measured on the generated Q1 room: the shadowed corner lifts 40.8 -> 50.8
+luma (+24 %) while the lit floor moves 58.3 -> 62.2, the shadow/lit ratio moves
+0.295 -> 0.276 toward the source's 0.246, and the render-gate distance improves
+0.288 -> 0.283.
 | GI / bounce | the support's own outgoing radiance | the one field |
 | caustic | `V` through transmissive support | transport, not a term |
 
