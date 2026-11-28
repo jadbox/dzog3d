@@ -333,6 +333,7 @@ fn place_bodies(
         // quad: a support capsule has no form to read, however exact its colour.
         // One body, one carrier -- an item with a page is a billboard, not a
         // capsule with a picture beside it.
+        let mut sprite = false;
         if body.kind.as_deref() == Some("item") {
             if let Some(sample) = body.sample.as_ref() {
                 let width_px = sample.get("width").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
@@ -354,6 +355,18 @@ fn place_bodies(
                     } else {
                         measured
                     };
+                    // The sprite is the appearance; the support is what the world can
+                    // take. A billboard with no support is a picture you cannot pick up,
+                    // so the support stays -- hairline thin, behind the sprite.
+                    if !sprite { capsules.push(json!({
+                        "a": [at[0], min_y, at[2]],
+                        "b": [at[0], min_y + 0.02, at[2]],
+                        "radius": 0.02,
+                        "color": body.color.unwrap_or([0.55, 0.50, 0.45]),
+                        "emission": 0.0,
+                        "body": id,
+                    }));
+                    sprite = true;
                     billboards.push(json!({
                         "position": at,
                         "up": [0.0, 1.0, 0.0],
@@ -364,7 +377,6 @@ fn place_bodies(
                         "rgba": rgba,
                         "provenance": format!("{provenance}; observed sprite"),
                     }));
-                    continue;
                 }
             }
         }
@@ -375,7 +387,7 @@ fn place_bodies(
             "color": body.color.unwrap_or([0.55, 0.50, 0.45]),
             "emission": 0.0,
             "body": id,
-        }));
+        })); }
         // One body, one appearance carrier. A body with a silhouette is drawn as
         // a body wearing the page's palette; only a body with no silhouette needs
         // a page quad, and a page quad beside a body is a card.

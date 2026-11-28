@@ -1,55 +1,3 @@
-| vertical faces with at least 4 | **0** |
-
-So the SfM cloud is a *floor* cloud. The requested step works exactly where the data is and
-has nothing to say about walls.
-
-**Two rules came out of using it.** An observed colour is radiance -- the surface *and* the
-light on it -- while an albedo is the surface alone. Applied raw, the 206 floor points gave
-a cyan floor, because the room is lit blue. `chroma_at_level` keeps the observed hue at the
-level already fitted for that face, so the light is not counted twice.
-
-**What colours the walls.** Two vertical faces carry an observed mean
-(`[0.417,0.628,0.787]`, `[0.488,0.596,0.894]`). A face with no observation now inherits the
-observed chromaticity of its orientation family at its own fitted level, labelled
-`inferred-from-observed-family` -- 47 faces. One material, many faces; the inference is
-named.
-
-**Gate, on this build:**
-
-| | before | after |
-| --- | --- | --- |
-| distance | 1.2453 | **1.0902** |
-| chroma_r gap | 0.215 | **0.136** |
-| chroma_b gap | 0.254 | **0.173** |
-| contrast gap | 0.489 | 0.506 |
-| coherence gap | 0.189 | 0.180 |
-
-The distance is now better than any earlier build (previous best 1.1387), and the two chroma
-gaps are near the 0.12 band for the first time -- the wall colour was the chroma.
-
-**VLM, verbatim:**
-
-> (1) In the original ... the walls are a **solid, deep blue** with a subtle, repeating
-> grid-like texture.
-> (2) In the reconstructions, the walls are rendered as a **flat, light blue-grey** color
-> with a visible, blocky texture ... a mosaic of small, dark, and light patches.
-
-Blue now, where it was teal; still lighter and more mottled than the source's flat deep blue,
-because the level of each face is the fit's and the hue is one wall's.
-
-`out/553_wolf3d_walk_family.mp4` -- the 90-frame walk on this build.
-
-Suites: 19 + 5 CLI, 83 play, 301 field, 194 render.
-
-[showing lines 52-1078 of 1078; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_2234aeb6c0011l4c7oFeW1hubx.out]
-## Per-face coverage, measured on the faces that render (and why it was 0 %)
-
-The bake was colouring the **seed's six planes** and applying the results to the
-**generated fifty** by index -- an index-to-index mapping that means nothing. Re-run on the
-generated faces, with interior coverage measured per face:
-
-```
-face 28  1.6 x 5.0 x 0.2   35.0%      face 48  4.7 x 4.4 x 0.2   36.1%
 face 33  3.3 x 5.9 x 0.2   33.4%      face 49  4.7 x 4.4 x 0.2   32.0%
 face 29  9.7 x 2.8 x 0.2   25.8%      face 25  0.2 x 2.8 x 2.2   23.7%
 face 21  9.7 x 2.8 x 0.2   19.7%      face 46  4.1 x 4.4 x 0.2   18.3%
@@ -1052,3 +1000,62 @@ Two reads of the same f_0020 sprite: earlier *"floor pickup (ammo)"*, now *"look
 Both are the model's guess at 96 x 58 px of a 1992 pickup. What the record can say is that it is a
 small saturated floor sprite of the source's own pixels, measured at 4.65 m, drawn at
 0.938 x 0.563 m, seen growing and then taken. Its *name* is not resolved by this footage.
+
+[showing lines 53-1054 of 1054; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_223c400c5001oFZbJ1wZgPsooW.out]
+## The display stage is found, the gain is in encoded space, and the level is fixed
+
+`fxaa.wgsl` is the display pass -- *"glare composite, one filmic curve, and compact FXAA"* --
+and it is the **only** pass that runs on this path (the LDR FXAA pass is skipped; instrumented).
+Its gain first went before the curve, then before the sRGB encode, and neither moved the contrast
+ratio correctly. The working form encodes, scales, and decodes, so the hardware's encode returns
+exactly `encoded x gain`:
+
+```wgsl
+let encoded = clamp(srgb_encode(tonemap(rgb + glow)) * gain, 0.0, 1.0);
+return vec4<f32>(srgb_decode(encoded), 1.0);
+```
+
+**Measured on the frontier, shipped value 2.45:**
+
+| gain | mean | ratio to source | contrast gap |
+| --- | --- | --- | --- |
+| 1.00 | 0.055 | 2.73 | 0.103 |
+| **2.45** | **0.136** | **1.11** | **0.119** |
+| 2.60 | 0.144 | 1.05 | 0.122 |
+| 2.76 | 0.153 | 0.99 | 0.125 |
+
+So the level goes from **2.73x dark to 1.11x** while the contrast gap stays inside 0.12. Reaching
+the source's mean exactly costs the band, and that is the tonemap's compression at the top end,
+not a scaling error.
+
+**And the baked path was verified, not assumed** -- the value in the bundle had no effect at
+first, because `display_gain` was added to `RoomOptions` but the scene parser never read it. That
+is the *third* time this family has bitten (ambient multiplier, unset env, missing parse). With
+the parser taught the field, the baked bundle reproduces the env result exactly: mean 0.136,
+gap 0.119, gate PASS.
+
+## A real regression, and a claim of mine that was wrong
+
+Making items billboards removed their capsule -- which was also the **interaction support**. The
+session then fell back to the generic interactables and the bot walked to a station 18 m away. My
+earlier record said the pickup was "visible and then gone after the interaction": it was not
+taken at all. The sprite simply left the frame as the bot walked off.
+
+Fixed in two parts:
+
+- a billboard item keeps a hairline support capsule (`radius 0.02`), so the world can take it;
+- and the sprite branch no longer `continue`s before the **actor record**, which is what
+  `parse_bodies` needs to build a pickup at all.
+
+Measured after the fix:
+
+```
+interactable 0 Pickup at [-1.97, 0.0, 0.70] radius 1.20
+bot interaction 1/1 at frame 57
+```
+
+**Still open, and named:** the billboard itself is not tied to the support's visibility, so the
+sprite stays drawn after it is taken. The support leaves; the picture remains. That is the next
+fix, and it is the last thing between this and a pickup that visibly disappears.
+
+Suites: 83 play, 19 + 5 CLI.

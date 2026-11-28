@@ -6135,6 +6135,16 @@ fn generate_field(args: &[String]) -> Result<(), String> {
         style.insert("billboards".into(), serde_json::Value::Array(billboards));
         generated["style"] = serde_json::Value::Object(style);
     }
+    // Level calibration, applied in display space from a measured law: the render
+    // was 2.73x darker than its source (mean 0.055 against 0.152). A gain before the
+    // filmic curve moves the contrast ratio; after it, in encoded space, it moves
+    // the mean and the spread together. Measured on the frontier:
+    //   1.00  mean 0.055  contrast gap 0.103  (2.73x dark)
+    //   2.45  mean 0.136  contrast gap 0.119  (1.11x dark)  <- kept, both in band
+    //   2.76  mean 0.153  contrast gap 0.125  (0.99x dark)  <- mean exact, out of band
+    if let Some(options) = generated.get_mut("options").and_then(|value| value.as_object_mut()) {
+        options.insert("display_gain".into(), serde_json::json!(2.45));
+    }
     if let Some(overlay) = scene.get("overlay") {
         generated["overlay"] = overlay.clone();
     }

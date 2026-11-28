@@ -3,6 +3,10 @@
 struct Resolution {
     // xy: target size; z: FXAA on/off; w: glare strength.
     size: vec4<f32>,
+    // x: display gain, applied after the curve. A gain before the curve moves the
+    // contrast ratio, because the curve is non-linear; this one scales the encoded
+    // image, so mean and spread move together.
+    gain: vec4<f32>,
 };
 
 @group(0) @binding(0) var src: texture_2d<f32>;
@@ -25,8 +29,26 @@ fn tonemap(x: vec3<f32>) -> vec3<f32> {
     return clamp((v * (a * v + b)) / (v * (c * v + d) + e), vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
+fn srgb_encode(c: vec3<f32>) -> vec3<f32> {
+    let lo = 12.92 * c;
+    let hi = 1.055 * pow(max(c, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.4)) - 0.055;
+    return select(hi, lo, c <= vec3<f32>(0.0031308));
+}
+
+fn srgb_decode(c: vec3<f32>) -> vec3<f32> {
+    let lo = c / 12.92;
+    let hi = pow((c + 0.055) / 1.055, vec3<f32>(2.4));
+    return select(hi, lo, c <= vec3<f32>(0.04045));
+}
+
 fn display(rgb: vec3<f32>, glow: vec3<f32>) -> vec4<f32> {
-    return vec4<f32>(tonemap(rgb + glow), 1.0);
+    // The target is sRGB, so the hardware encodes what this returns. To scale the
+    // *encoded* image -- the only place a gain leaves the contrast ratio alone --
+    // encode here, scale, and decode; the hardware's encode then returns exactly
+    // encoded * gain.
+    let g = max(res.gain.x, 0.0);
+    let encoded = clamp(srgb_encode(tonemap(rgb + glow)) * g, vec3<f32>(0.0), vec3<f32>(1.0));
+    return vec4<f32>(srgb_decode(encoded), 1.0);
 }
 
 /// Ordered 4x4 dither, half an 8-bit step peak-to-peak. A smooth gradient

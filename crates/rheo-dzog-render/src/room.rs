@@ -6462,7 +6462,7 @@ impl RoomRenderer {
         });
         let fxaa_uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("dzog room fxaa uniform"),
-            size: 16,
+            size: 32,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -12868,6 +12868,10 @@ impl RoomRenderer {
                     (height as f32).to_le_bytes(),
                     1.0f32.to_le_bytes(),
                     0.0f32.to_le_bytes(),
+                    scene.options.display_gain.max(0.0).to_le_bytes(),
+                    0.0f32.to_le_bytes(),
+                    0.0f32.to_le_bytes(),
+                    0.0f32.to_le_bytes(),
                 ]
                 .concat(),
             );
@@ -13625,6 +13629,10 @@ impl RoomRenderer {
                     (height as f32).to_le_bytes(),
                     fxaa_flag.to_le_bytes(),
                     bloom_strength.to_le_bytes(),
+                    scene.options.display_gain.max(0.0).to_le_bytes(),
+                    0.0f32.to_le_bytes(),
+                    0.0f32.to_le_bytes(),
+                    0.0f32.to_le_bytes(),
                 ]
                 .concat(),
             );
@@ -14046,6 +14054,9 @@ impl RoomRenderer {
         };
         {
             let bind = self.fxaa_bind.as_ref();
+            if std::env::var("DZOG_DISPLAY_DEBUG").is_ok() {
+                eprintln!("display: fxaa pass runs: {}", bind.is_some());
+            }
             if let Some(bind) = bind {
                 let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("dzog room fxaa pass"),
@@ -14128,6 +14139,9 @@ impl RoomRenderer {
                 ]
                 .concat(),
             );
+            if std::env::var("DZOG_DISPLAY_DEBUG").is_ok() {
+                eprintln!("display: ldr pass runs: {}", self.ldr_fxaa_binds[write].is_some());
+            }
             if let Some(bind) = self.ldr_fxaa_binds[write].as_ref() {
                 let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("dzog room ldr fxaa pass"),
