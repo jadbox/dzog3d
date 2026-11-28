@@ -1,67 +1,3 @@
-camera [0.81, 1.60, -0.46]  yaw 0.767  pitch -0.679  fov 51.1
-69 cameras, 570 points, 33 appearance views
-sun inferred (az 324, el 40, holdout gain 0.07), lamp inferred from a floor pool
-observer overlay 347x77 at [0.31,0.83,0.67,1.00]  (the status bar)
-```
-
-The room and the eye height (1.60 m) are sane on the first attempt -- no degenerate
-focal, no floor-less gauge problem.
-
-## The first honest colour (measured)
-
-The slabs were grey by construction while the provenance claimed
-`inferred-from-observed`. The seed now colours each slab from the observed points that
-lie on it:
-
-```
-panel albedo [0.196, 0.429, 0.469]   inferred-from-observed-points
-panel albedo [0.199, 0.443, 0.482]   inferred-from-observed-points
-panel albedo [0.197, 0.431, 0.472]   inferred-from-observed-points
-three panels stay 0.5 grey: no points on them
-```
-
-That teal-blue is Wolf3D's wall, and it is the *first* generated world in this work
-whose colour comes from the footage's own pixels rather than an authored default.
-
-## Generated world and gate
-
-`generate field --seed 33` -> 34.51 x 5.87 x 58.83 m, 6 -> 50 planes. Render mean RGB
-[174, 167, 149]; teal floor, warm walls, two doorways. `out/520` (still), `out/521`
-(tour).
-
-Gate against the upscaled frames: distance **1.4198**, with chroma_r 0.229 and
-chroma_b 0.262 outside the 0.12 band -- the room is larger than the source frame's
-view and its colours are flatter than the footage's saturated blue. The gate passes
-only because the harness reports PASS on its own control; the radiance gaps say the
-replica is not there yet.
-
-## What is still missing
-
-- **Coverage** is 3.9 % of 889 m2 of surface: the same limit as Doom, from the same
-  cause (a handful of views).
-- The enemy, corpse and pickups visible in `f_0001` are not placed. The capture does
-  contain them; the floor cue and `--bodies` are the path, and this seed is level
-  enough for the cue for the first time.
-
-## Regions grounded, and the floor cue blocked by the pitch sign (measured)
-
-Qwen3VL on `big/f_0001.png` (960x450, the frame the model covers):
-
-| region | model box | pixels |
-| --- | --- | --- |
-| guard | [450,480,500,560] | [432,216,480,252] |
-| player weapon | [460,700,540,950] | [442,315,518,427] |
-
-`out/522` is the annotated source with both boxes and their crops; the guard is the
-small figure in the teal doorway, the weapon the pistol at the bottom centre.
-
-`rheo evaluate floor-cue --frame f_0001.png --bbox 432,216,480,252`:
-
-```
-floor-cue: bbox bottom 252.0 is at/above the horizon 564.9; no floor contact
-```
-
-The horizon lands at y = 564.9 in a **450**-pixel frame -- outside it. The extracted
 pitch for every camera in this set is **+12..+24 deg**, and the cue places the horizon
 *below* the frame for a camera looking up. Wolf3D's player looks slightly *down*, so
 the sign is inverted for this capture: the same global up-axis ambiguity recorded as
@@ -1090,3 +1026,53 @@ must be named for what its frame holds.
 Gate, unchanged in kind: contrast gap 0.492, coherence 0.189, distance 1.2577.
 
 Suites: 83 play, 301 field, 194 render tests pass.
+
+[showing lines 65-1092 of 1092; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_223411f13001J7DU0j7a81wj8Q.out]
+## The wall colour came from the faces, not the atlas (measured)
+
+The requested step was occlusion in `bake_material_tiles`. Applied -- and it settles the
+question by falsifying its premise:
+
+```
+bake coverage: class 1 (wall) 0.0%  plane none
+bake coverage: class 3 (wall) 0.0%  plane none
+bake coverage: class 4 (wall) 0.0%  plane none
+```
+
+The wall classes find **no plane at all**, before or after occlusion. The atlas was never the
+wall's colour source; the teal came from the field program's *fitted* albedo. Occlusion is
+now there and correct (class 0 fell 31.5 % -> 14.3 %), but it cannot colour a wall the tile
+bake never sampled.
+
+**What does colour a wall: the face's own mean.** `bake_panel_pages` now accumulates a
+per-face mean of the texels that face was actually seen in, under two rules learned from
+failure:
+
+- **border texels do not vote.** A face's last texel may be its neighbour -- quantisation
+  puts a wall's edge into the floor's last row. The page may use those texels; the face's
+  colour may not. Without this the 34 x 58 m floor measured blue [0.178, 0.341, 0.571].
+- **a grazing face does not take a colour.** A floor seen at 5 degrees is a sliver of its
+  neighbour. Only a vertical face stood in front of takes its mean from a view.
+
+Result on this capture: **two faces** carry `albedo_provenance: observed-mean`,
+`[0.158, 0.238, 0.299]` and `[0.292, 0.358, 0.536]` -- the source's blue. `out/550` is the
+wall they belong to: blue brick courses, the source's own material.
+
+**VLM, verbatim:**
+
+> (2) Reconstruction at top-right: the wall colour is a **mottled, pixelated blue-grey,
+> resembling a brick or tile pattern.**
+> (3) Two bottom frames: walls with a textured, speckled **teal or greenish-blue** pattern.
+> (4) Does the reconstruction now reproduce the original's wall material? **No.**
+
+So the observed face is blue and the walk's faces are not: the walls the walk looks at were
+seen at 0 % after occlusion, and an unobserved face keeps its fitted teal. The colour law
+works; this capture simply does not observe the walls the player walks toward.
+
+Gate: contrast gap 0.485 (was 0.492), coherence 0.187, distance **1.2453** (was 1.2577).
+
+The next colour source is already measured and not yet placed: the seed's **570 world
+points with their colours** are a direct 3-D observation, immune to projection ambiguity, and
+they are not carried into the scene JSON yet.
+
+Suites: 19 + 5 CLI, 83 play, 301 field, 194 render.

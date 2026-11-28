@@ -4876,15 +4876,17 @@ fn observed_appearance(bytes: &[u8]) -> Option<([f32; 3], f32)> {
 fn bake_panel_pages(
     scene: &serde_json::Value,
     bytes: &[u8],
-) -> Vec<(usize, Vec<u8>, u32, u32)> {
+) -> (Vec<(usize, Vec<u8>, u32, u32)>, Vec<(usize, [f32; 3])>) {
     // 512 px over a face: one record, many wearers, so the size costs the bundle
     // once instead of once per panel.
     const T: u32 = 512;
+    /// The band of a face, in UV, whose samples may be its neighbour's.
+    const BORDER: f32 = 0.04;
     let Ok(raw) = read_section(bytes, "evidence/appearance") else {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     };
     let Some(views) = crate::scene::decode_appearance_views(&raw) else {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     };
     let at = |value: &serde_json::Value, axis: usize| value[axis].as_f64().unwrap_or(0.0) as f32;
     // Every face, so a sample can be tested for what stands between it and the
@@ -4906,6 +4908,7 @@ fn bake_panel_pages(
         })
         .unwrap_or_default();
     let mut pages = Vec::new();
+    let mut colours: Vec<(usize, [f32; 3])> = Vec::new();
     for (index, panel) in scene["panels"]
         .as_array()
         .map(|value| value.as_slice())
@@ -4930,6 +4933,8 @@ fn bake_panel_pages(
         ];
         let mut pixels = vec![0u8; (T * T * 4) as usize];
         let mut covered = 0usize;
+        let mut seen = [0f64; 3];
+        let mut seen_weight = 0f64;
         for iv in 0..T {
             for iu in 0..T {
                 let mut p = [0f32; 3];
@@ -4956,7 +4961,19 @@ fn bake_panel_pages(
                 let idx = (iv * T + iu) as usize;
                 if weight > 0.0 {
                     for c in 0..3 {
-                        pixels[idx * 4 + c] = (sum[c] / weight) as u8;
+                        let value = sum[c] / weight;
+                        pixels[idx * 4 + c] = value as u8;
+                        seen[c] += value as f64;
+                    }
+                    // A texel on the face's border may be its neighbour: pixel
+                    // quantisation puts a wall's edge into the last floor texel.
+                    // It may paint the page, but it may not name the face's colour.
+                    let s_edge = (iu as f32 + 0.5) / T as f32;
+                    let t_edge = (iv as f32 + 0.5) / T as f32;
+                    if (BORDER..1.0 - BORDER).contains(&s_edge)
+                        && (BORDER..1.0 - BORDER).contains(&t_edge)
+                    {
+                        seen_weight += 1.0;
                     }
                     covered += 1;
                 } else {
@@ -4969,6 +4986,13 @@ fn bake_panel_pages(
                 }
                 pixels[idx * 4 + 3] = 255;
             }
+        }
+        // The face's own mean colour, from the texels it was actually seen in. A
+        // page needs a third of a face to be a material; a *colour* needs only that
+        // the face was seen at all, and it is the one measurement a sparse capture
+        // supports.
+        if seen_weight > 0.0 {
+            colours.push((index, [0, 1, 2].map(|c| (seen[c] / seen_weight / 255.0) as f32)));
         }
         // A page is a view of a patch. Stretched over a face it observed less than
         // a third of, it is a smear wearing the name of a material: the face keeps
@@ -4996,7 +5020,7 @@ fn bake_panel_pages(
             eprintln!("page: panel {index} axis {axis} {:.1}% of the face", 100.0 * covered as f32 / (T * T) as f32);
         }
     }
-    pages
+    (pages, colours)
 }
 
 /// Does the segment from -> to meet any face other than skip before to?
@@ -5051,6 +5075,27 @@ fn bake_material_tiles(scene: &serde_json::Value, bytes: &[u8]) -> Option<(Vec<u
     if raw.len() < 8 || &raw[0..4] != b"OBSV" {
         return None;
     }
+    // Every face, so a sample can be tested for what stands between it and the
+    // observer. A class tile is a patch of a real surface, and the same room that
+    // occludes a page occludes a tile.
+    let at = |value: &serde_json::Value, axis: usize| value[axis].as_f64().unwrap_or(0.0) as f32;
+    let faces: Vec<(usize, [f32; 3], [f32; 3])> = scene["panels"]
+        .as_array()
+        .map(|panels| {
+            panels
+                .iter()
+                .enumerate()
+                .map(|(index, panel)| {
+                    (
+                        index,
+                        [at(&panel["min"], 0), at(&panel["min"], 1), at(&panel["min"], 2)],
+                        [at(&panel["max"], 0), at(&panel["max"], 1), at(&panel["max"], 2)],
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
     struct View {
         position: [f32; 3],
         yaw: f32,
@@ -5231,10 +5276,13 @@ fn bake_material_tiles(scene: &serde_json::Value, bytes: &[u8]) -> Option<(Vec<u
         /// face and leave the rest invented.
         patch_u: f32,
         patch_v: f32,
+        /// The panel this plate lies on: the one face the segment test may not
+        /// count as an occluder.
+        panel: usize,
     }
     let mut best = [0f32; 5];
     let mut planes: [Option<Plane>; 5] = [None, None, None, None, None];
-    for panel in scene["panels"].as_array()? {
+    for (panel_index, panel) in scene["panels"].as_array()?.iter().enumerate() {
         let b = [
             at(&panel["min"], 0), at(&panel["min"], 1), at(&panel["min"], 2),
             at(&panel["max"], 0), at(&panel["max"], 1), at(&panel["max"], 2),
@@ -5325,6 +5373,7 @@ fn bake_material_tiles(scene: &serde_json::Value, bytes: &[u8]) -> Option<(Vec<u
                 albedo,
                 patch_u: (2.0 * half_u).max(PATCH),
                 patch_v: (2.0 * half_v).max(PATCH),
+                panel: panel_index,
             });
         }
     }
@@ -5349,7 +5398,9 @@ fn bake_material_tiles(scene: &serde_json::Value, bytes: &[u8]) -> Option<(Vec<u
                 let mut weight = 0f32;
                 for view in &views {
                     if let Some((u, v, cosine)) = view.project(p, plane.normal) {
-                        if cosine >= 0.5 {
+                        if cosine >= 0.5
+                            && !segment_blocked(view.position, p, &faces, plane.panel)
+                        {
                             let pixel = view.rgba.get_pixel(u as u32, v as u32);
                             // Alpha zero is the observer's own screen-locked
                             // face; a surface may not wear the HUD.
@@ -5614,16 +5665,49 @@ fn generate_field(args: &[String]) -> Result<(), String> {
     // "dead channel" reading came from an invalid probe (`sky_params.y > 100.5` on a
     // 0/1 flag), not from the channel: a body page renders today (the guard's does).
     // The producer is the same projection law as the panel colour and the field.
-    let pages = if std::env::var("RHEO_MATERIAL_ATLAS").is_ok() {
-        bake_panel_pages(&scene, &bytes)
-    } else {
-        Vec::new()
-    };
+    // The projection law runs always: its per-face means are a colour measurement,
+    // and a colour needs only that the face was seen -- not the third of it a page
+    // needs. The pages themselves stay behind the experiment switch.
+    let (mut pages, panel_colours) = bake_panel_pages(&scene, &bytes);
+    if std::env::var("RHEO_MATERIAL_ATLAS").is_err() {
+        pages.clear();
+    }
     // The atlas *is* the source's reflectance. A shell fitted from planes with no
     // observed colour carries a default grey; bind each panel to the mean of the
     // tile the footage filled, so the generated level wears the source's own
     // material instead of a placeholder.
     let mut generated = generated;
+    // Every face that was seen wears the mean of what was seen on it. This is the
+    // one colour measurement a sparse capture supports, and it is what turns a
+    // fitted teal wall into the source's own blue.
+    if !panel_colours.is_empty() {
+        if let Some(panels) = generated.get_mut("panels").and_then(|p| p.as_array_mut()) {
+            for (index, colour) in &panel_colours {
+                let Some(panel) = panels.get_mut(*index) else { continue };
+                // A face seen at a grazing angle is a sliver of its neighbour:
+                // its few interior samples are the next surface's, not its own.
+                // Only a face stood in front of takes its colour from the view.
+                let size = [0, 1, 2].map(|axis| {
+                    (panel["max"][axis].as_f64().unwrap_or(0.0)
+                        - panel["min"][axis].as_f64().unwrap_or(0.0)) as f32
+                });
+                let thin = (0..3).min_by(|a, b| size[*a].total_cmp(&size[*b])).unwrap_or(1);
+                if thin == 1 {
+                    continue;
+                }
+                panel["albedo"] = serde_json::json!(colour);
+                panel["albedo_provenance"] = serde_json::json!("observed-mean");
+            }
+        }
+        if std::env::var("RHEO_BAKE_COVERAGE").is_ok() {
+            for (index, colour) in &panel_colours {
+                eprintln!(
+                    "face {index}: observed mean [{:.3}, {:.3}, {:.3}]",
+                    colour[0], colour[1], colour[2]
+                );
+            }
+        }
+    }
     if let Some((png, _, _, _)) = material.as_ref() {
         if let Ok(image) = image::load_from_memory(png) {
             let atlas = image.to_rgb8();
