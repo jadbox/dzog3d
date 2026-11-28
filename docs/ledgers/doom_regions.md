@@ -265,3 +265,35 @@ Doom's status bar is not.
 **Conclusion:** no Doom source on disk can yield the screen-locked mask. Either a
 capture with a *non-animated* HUD/viewmodel is needed, or an authored exclusion
 band. That is a decision only the operator can take.
+
+## The rotation-dominant seed is the better Doom testbed (measured)
+
+`doom_norm_evidence` + `doom_full` (854x480, intrinsics matched) builds a seed with
+**40 cameras**, a working gate, and -- for the first time on Doom -- an extracted
+observer overlay:
+
+```
+scene: observer overlay 121x72 rect [0.41,0.70,0.55,0.85] coverage 0.3% from f_0006.png
+```
+
+That overlay is the measured screen-locked region for this clip (the earlier
+`doom48` clip refused it). The generator previously **dropped** it with the
+level's own observed appearance; it now carries the observer's face into the
+generated level, so the Doom world composites its own viewmodel region.
+
+| build | gate vs `doom_full` | gate vs `doom_walk` |
+| --- | --- | --- |
+| norm seed, no atlas | 0.2997 | 0.2830 |
+| norm seed, atlas | **0.2991** | -- |
+| norm seed, atlas + inheritance | 0.2991 | -- |
+
+Two results:
+
+1. The atlas does **not** regress on this seed (0.2997 -> 0.2991), unlike the
+   `doom48` seed (0.2700 -> 0.4577). The difference is that this seed's material is
+   nearly uniform, so the atlas neither helps nor hurts -- a null result, not a win.
+2. The overlay path works: `out/508` (still) and `out/509` (tour) composite the
+   measured viewmodel region into the generated world.
+
+The room here is 0.8 x 3.2 x 0.8 m -- the cloud is degenerate horizontally -- so the
+atlas has almost nothing to bake. Coverage, not mechanism, is still the limit.

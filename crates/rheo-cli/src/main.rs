@@ -5298,7 +5298,10 @@ fn generate_field(args: &[String]) -> Result<(), String> {
     let mut manifest = read_manifest(&bytes)?;
     // The source's observed pixels belong to the source level; a generated
     // level must not wear another room's appearance.
-    let source_faces = ["evidence/appearance", "evidence/dense", "overlay"];
+    // The level's own observed appearance belongs to the source room. The
+    // *observer's* face does not: a held weapon is carried by whoever holds it,
+    // so the overlay travels into the generated level too.
+    let source_faces = ["evidence/appearance", "evidence/dense"];
     let names: Vec<(String, String)> = manifest["sections"]
         .as_array()
         .ok_or("manifest: no sections")?
