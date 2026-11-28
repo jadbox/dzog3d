@@ -680,3 +680,37 @@ texels.
 Pages remain behind `RHEO_MATERIAL_ATLAS` (they improve chroma_b 0.213 -> 0.144 and
 coherence 0.122 -> 0.390 while worsening distance 1.1387 -> 1.2685, because a smear scores
 worse than a flat wall on a contrast-dominated metric).
+
+## Procedural wall form: the measurement, and why it is not shipped yet
+
+The reviewer's step is right in principle -- restore blockiness from the surface *form* at
+its measured scale rather than from the blurred pages. Three findings:
+
+**1. No panel carries a form.** All 51 generated panels are `form: 0, form_scale: 0.0`.
+So the brick visible on the door frames in earlier renders is the *page*, not procedural
+form. There is nothing to scale up; the form has to be introduced.
+
+**2. The brick pitch is measurable.** Horizontal autocorrelation over fronto-parallel wall
+regions:
+
+| frame | horizontal peak | correlation | vertical peak |
+| --- | --- | --- | --- |
+| `f_0025` | **35 px** | 0.428 | none |
+| `f_0013` | 28 px | 0.636 | 47 px (the door height, not a course) |
+| `f_0001` | none | -- | none |
+
+**3. Converting px to metres needs the same frame's camera in the seed's frame, and I
+almost shipped a number from mismatched frames.** A first conversion produced
+0.189 m / 5.28 cycles/m -- but it used the *seed* camera's distance (2.55 m) with
+`f_0025`'s pixel pitch. The evidence frame and the seed frame differ by an alignment, and
+the seed records that alignment (`frame_rotation`, `frame_scale`, `frame_origin`), so the
+correct conversion is exact and computable -- but it is not the conversion I did.
+
+**So the form is not set this turn.** Setting a wall pattern at a scale derived from two
+different frames would be a wrong number dressed as a measurement, which is the class of
+error this ledger keeps recording.
+
+**Next step, precisely:** place `f_0025`'s camera in the seed frame with the recorded
+transform, take the distance to the wall it faces, convert the 35-px pitch to metres, then
+set `form = brick` and `form_scale = 1/pitch_m` on the wall panels and compare against the
+source.
