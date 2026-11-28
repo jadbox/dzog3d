@@ -342,8 +342,27 @@ fn place_bodies(
                 "sample": sample,
             }));
         }
+        // A body with an observed page also carries its silhouette: the mask is
+        // what the renderer unfolds into a body, and the page is what it wore.
+        let mask: Option<Vec<f32>> = body.sample.as_ref().and_then(|sample| {
+            let width = sample.get("width")?.as_u64()? as usize;
+            let height = sample.get("height")?.as_u64()? as usize;
+            let rgba = sample.get("rgba")?.as_array()?;
+            const SIDE: usize = 48;
+            let mut grid = vec![0.0f32; SIDE * SIDE];
+            for y in 0..SIDE {
+                for x in 0..SIDE {
+                    let sx = x * width / SIDE;
+                    let sy = y * height / SIDE;
+                    let at = (sy * width + sx) * 4 + 3;
+                    grid[y * SIDE + x] = if rgba.get(at)?.as_u64()? > 128 { 1.0 } else { 0.0 };
+                }
+            }
+            Some(grid)
+        });
         actors.push(json!({
             "id": id,
+            "mask": mask,
             "kind": body.kind.clone().unwrap_or_else(|| "creature".into()),
             "provenance": provenance,
             "world": {

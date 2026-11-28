@@ -2909,6 +2909,43 @@ pub fn parse_scene(bytes: &[u8]) -> Result<RoomScene, String> {
                 .extend(enemy_body(*position, yaw, 0.0, 0.0, 0.0, 0.0, spec));
         }
     }
+    // A world actor that carries a silhouette gets the same unfold as a screen
+    // actor: the mask is a body, not a pillow of grey. This is the actor path
+    // applied to a world support -- no world panel, no billboard quad.
+    for actor in &json.actors {
+        let Some(world) = actor.world.as_ref() else { continue };
+        let mask = &actor.mask;
+        if mask.is_empty() {
+            continue;
+        }
+        let side = (mask.len() as f64).sqrt().round() as u32;
+        if side < 8 || (side * side) as usize != mask.len() {
+            continue;
+        }
+        let rgb: Vec<[f32; 3]> = mask
+            .iter()
+            .map(|m| if *m > 0.5 { [0.55, 0.50, 0.45] } else { [0.10, 0.10, 0.12] })
+            .collect();
+        let input = HologramInput {
+            grid_w: side,
+            grid_h: side,
+            aspect: 1.0,
+            mask: mask.clone(),
+            rgb,
+            is_item: actor.kind.as_deref() == Some("item"),
+            depth: None,
+            depth_provenance: None,
+        };
+        let result = unfold_hologram(&input, UnfoldOptions::default());
+        let Some(point) = world.track.first() else { continue };
+        let position = point.position;
+        let dx = scene.camera.position[0] - position[0];
+        let dz = scene.camera.position[2] - position[2];
+        let yaw = dx.atan2(dz);
+        scene
+            .capsules
+            .extend(enemy_body(position, yaw, 0.0, 0.0, 0.0, 0.0, &result.spec));
+    }
     scene.validate()?;
     Ok(scene)
 }

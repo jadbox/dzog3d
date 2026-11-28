@@ -490,3 +490,30 @@ a head and legs.
 
 So this attempt is recorded as a dead end rather than repaired: the page channel is
 correct for observed *surfaces* (that is what it is for) and wrong for a *sprite*.
+
+## The world-actor unfold is wired, and 26 pixels cannot dress a body (measured)
+
+The actor path now reaches a *world* support: `parse_scene` unfolds any world actor that
+carries a mask, exactly as it does a screen-track actor, and `place_bodies` emits that
+mask from the body's observed page (48x48, alpha thresholded).
+
+```
+actor keys  ['id', 'kind', 'mask', 'provenance', 'world']
+mask        2304 values (48x48)
+```
+
+The render is **unchanged**: still a blue pillar at the doorway. The reason is scale, not
+wiring:
+
+- the guard's grounded crop is **26 x 24 px** in the source frame, because the guard is
+  ~8 m away in that frame;
+- at 8 m in the generated room, *any* correct rendering of that guard is ~26 px tall;
+- a 26-px silhouette, unfolded or not, cannot read as a figure at that size, and the VLM
+  is looking at a 26-px object when it says "a gray pillar".
+
+So the appearance path is now correct and complete -- mask, unfold, world support -- and
+the remaining gap is **observation resolution**: to see a guard as a guard in the render,
+the source must show one close enough for its silhouette to have shape. This capture does
+not.
+
+That is the same wall as the material: the *footage*, not the engine, sets the limit.
