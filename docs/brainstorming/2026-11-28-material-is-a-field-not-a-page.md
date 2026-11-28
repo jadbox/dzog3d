@@ -68,3 +68,34 @@ can sample. So the next step has two ends:
 
 That is the smallest real step: one support, one lookup, no per-panel bitmap, no
 matching rule. The falsifier from above stands unchanged.
+
+## The field is the right object, and this capture cannot fill it (measured)
+
+Before wiring the 3-D field, its content was measured: the level seed's panels were
+sampled through its 9 appearance views (front side, cosine >= 0.5, 64^2 per panel) and
+splatted into a 32^3 grid over the room box.
+
+```
+32^3 voxels: 32768 total, 224 filled (0.7%)
+filled voxel mean RGB [66.7 66.5 66.2]  std [27.2 27.2 27.0]
+```
+
+Two facts follow, and they are decisive:
+
+1. **0.7 % fill.** A shader lookup at a generated surface point would find an observed
+   voxel less than one time in a hundred; with interpolation, effectively never. Wiring
+   the field for this capture would ship a correct mechanism with no support -- the same
+   dead-channel failure as the page, one abstraction level up.
+2. **The observed colour is grey**: (67, 67, 66). The Doom wall in this clip *is* a grey
+   tech wall. So a perfect field would still render grey, and "the room looks grey" is
+   partly the source, not a defect.
+
+## Therefore
+
+- Do not wire the field consumer for this capture. The measurement says it cannot help,
+  and the falsifier ("beat 1.4 %") would be met numerically while the image stayed grey.
+- The field remains the right object and the right next feature **for a capture with
+  coverage**: same producer, same lookup, and it pays only where the views fill the grid.
+- What limits the replica is not the material channel any more. It is that this footage
+  observes 0.7 % of the room volume, is pitched steeply or has a broken focal, and holds
+  no enemy or item.
