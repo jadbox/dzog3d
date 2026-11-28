@@ -135,3 +135,23 @@ observed.
 brick (measured against the gate). (2) Sample the field per surface point; delete
 the per-face UV and the procedural brick. (3) Low-frequency labelled inference for
 the unobserved chain. Each step gated.
+
+## Follow-up measurement (bake is the blocker)
+
+Inspected the baked field tiles (unpacked from `tc_33`): they are **not a clean
+material**. They contain whole-room smears, a doorway, big diagonal triangles and
+blank tiles. The bake projects a plane point into a view and samples that pixel
+with no visibility test, so it inherits occluded and off-surface content. That is
+why the field cannot replace the procedural brick.
+
+Added a visibility test using the measured dense depth (`evidence/dense`, DNSV):
+reject a sample whose witness depth disagrees with the projected point. Result:
+the tiles become clean where visible but **~47% flat grey**, because the dense
+depth's view order/scale does not match the appearance views well enough; a loose
+tolerance rejects too much. Reverted rather than ship a half-flat bake.
+
+**The order of work changes:** step 1 is not "brighten the bake" but **make the
+bake sample only visible surface**, by matching the dense depth to the appearance
+views (name/order/scale) and testing occlusion. Only then can the field carry the
+brick and the procedural grid be removed. Falsifier unchanged: glimmer toward the
+uniform floor with the gate holding, after a clean, visible-only bake.
