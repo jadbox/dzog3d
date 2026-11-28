@@ -657,3 +657,29 @@ both defects fixed (no holes, no overlay) the atlas is **neutral**: 0.2999 / 0.2
 against 0.2997 / 0.2830 without. The per-panel channel is correct and costs nothing,
 but it does not yet improve the gate, because the observed content is one wall at
 13-17 % and the rest is the fitted albedo.
+
+## The first Doom object found numerically, and why it cannot be placed (measured)
+
+Per-frame VLM grounding said "none" three times, so the frames were searched
+numerically instead: saturated colour that is *not* screen-locked. A blue blob sits
+at exactly (624, 417) in every view -- screen-locked, a HUD element. A red mass
+**moves** between views (x 481 -> 376 -> 366 -> 363 -> 391), so it is world content.
+Its largest component in `f_0010` is 1,300 px at `[492,283,583,317]` -- a gory mass on
+the floor, saved as `out/512_doom_object_found.png`.
+
+Two metric routes both fail, measured:
+
+| route | result |
+| --- | --- |
+| `rheo evaluate floor-cue` | horizon **-277.7 px** (off-frame): the capture is pitched **-53.3 deg**, so the standing-body model does not apply; it returns a 0.09 m body at 1.04 m |
+| ray to the surface it was seen against | **0.63 m** -- but the seed room is 0.8 m wide, so the object would be 0.9 m wide |
+
+The floor cue needs a near-level camera; a steep downward pan puts the horizon outside
+the frame and the standing prior inverts. The gaze-surface rule gives a distance, but
+the seed's metric scale is degenerate (0.8 x 3.2 x 0.8 m), so the distance is not
+usable either.
+
+**So the object is found and located in the footage, and cannot be placed at a
+trustworthy scale from this capture.** That is the honest end of this path: the
+missing piece is a capture that is both level (horizon in frame) and metrically
+sane.
