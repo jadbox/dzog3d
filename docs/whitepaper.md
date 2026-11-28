@@ -2170,6 +2170,14 @@ generator as a **probabilistic inverse projection**:
   the crop stands on the plinth (`out/465`). The appearance is observed; the
   support is a labelled inference, not a measured body.
 
+- **Edge IoU rewards aliasing; it is not a fidelity target.** Measured on the
+  Q1 holdout: the sharp 3-view warp reads edge IoU **0.275**, the fused
+  surface **0.206**, a footprint-matched mip chain **0.171**, and
+  full-resolution sampling **0.049**. Every smoothing step lowers the metric
+  while MAE and SSIM improve (footprint mip 18.84 / 0.171 / 0.416 against
+  19.11 / 0.206 / 0.409). The metric measures texture sharpness, not
+  geometric fidelity; a generator must not sharpen to chase it.
+
 - **At a registered pose the observed frame is the truth.** The seed carries
   the fit poses' source frames (`evidence/appearance`: pose + PNG). The
   player matches a registered pose and reproduces that frame exactly; a
