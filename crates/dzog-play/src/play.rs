@@ -315,32 +315,72 @@ pub struct PlayOverlay {
 /// Keeping it in JSON makes the generator online -- the loop is edit, run -- and
 /// keeps every extraction, fit and material as data rather than as code that
 /// needs a compiler between two observations.
-/// The one body plan of this run. A plan is data, so the loop is edit -> run,
-/// with no compiler between two observations.
-static ACTOR_PLAN: std::sync::OnceLock<crate::body::BodyPlan> = std::sync::OnceLock::new();
+/// The one body plan of this run, with the file it came from and that file's
+/// timestamp: the online loop watches the plan, so an edit reaches the frame
+/// without a restart.
+struct PlanState {
+    path: std::path::PathBuf,
+    modified: Option<std::time::SystemTime>,
+    plan: crate::body::BodyPlan,
+}
+
+static PLAN: std::sync::Mutex<Option<PlanState>> = std::sync::Mutex::new(None);
+
+fn read_plan(path: &Path) -> Option<(crate::body::BodyPlan, Option<std::time::SystemTime>)> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let plan: crate::body::BodyPlan = match serde_json::from_str(&text) {
+        Ok(plan) => plan,
+        Err(error) => {
+            eprintln!("plan: {error}");
+            return None;
+        }
+    };
+    let modified = std::fs::metadata(path).ok().and_then(|m| m.modified().ok());
+    Some((plan, modified))
+}
 
 /// Load the actor's plan from JSON into the run. Call once, before the scene.
 pub fn set_actor_plan(path: Option<&Path>) {
-    let plan = path.and_then(|path| {
-        let text = std::fs::read_to_string(path).ok()?;
-        match serde_json::from_str::<crate::body::BodyPlan>(&text) {
-            Ok(plan) => Some(plan),
-            Err(error) => {
-                eprintln!("plan: {error}");
-                None
-            }
-        }
-    });
-    if let Some(plan) = plan {
-        let _ = ACTOR_PLAN.set(plan);
+    let Some(path) = path else { return };
+    let Some((plan, modified)) = read_plan(path) else { return };
+    if let Ok(mut slot) = PLAN.lock() {
+        *slot = Some(PlanState {
+            path: path.to_path_buf(),
+            modified,
+            plan,
+        });
     }
 }
 
-fn actor_plan() -> crate::body::BodyPlan {
-    ACTOR_PLAN.get().cloned().unwrap_or_else(|| {
-        crate::body::humanoid_plan(crate::body::HumanoidBuild::guard())
-    })
+/// Re-read the plan when the file changed. Returns true when the form moved,
+/// so the caller can rebuild the body it already placed.
+pub fn poll_actor_plan() -> bool {
+    let Ok(mut slot) = PLAN.lock() else { return false };
+    let Some(state) = slot.as_mut() else { return false };
+    let modified = std::fs::metadata(&state.path).ok().and_then(|m| m.modified().ok());
+    if modified == state.modified {
+        return false;
+    }
+    let Some((plan, modified)) = read_plan(&state.path) else { return false };
+    state.plan = plan;
+    state.modified = modified;
+    true
 }
+
+fn actor_plan() -> crate::body::BodyPlan {
+    PLAN.lock()
+        .ok()
+        .and_then(|slot| slot.as_ref().map(|state| state.plan.clone()))
+        .unwrap_or_else(|| crate::body::humanoid_plan(crate::body::HumanoidBuild::guard()))
+}
+
+/// The spec the actor bodies were built from, so a plan edit can be reprojected
+/// without re-parsing the scene.
+static ACTOR_SPEC: std::sync::Mutex<Option<crate::body::CreatureSpec>> =
+    std::sync::Mutex::new(None);
+
+
+
 /// A body's capsules are the ones inside its own support's reach.
 ///
 /// The level's explicate mesh bakes everything else; a body is not baked, because
@@ -3326,6 +3366,9 @@ pub fn parse_scene(bytes: &[u8]) -> Result<RoomScene, String> {
             }
             spec.scale = next;
         }
+        if let Ok(mut slot) = ACTOR_SPEC.lock() {
+            *slot = Some(spec.clone());
+        }
         let body = if std::env::var("RHEO_ACTOR_NOCAP").is_ok() {
             Vec::new()
         } else {
@@ -5524,7 +5567,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         .retain(|capsule| !belongs_to_body(capsule, &body_supports));
     // The bodies are the frame's dynamic section, not the level's pages: the
     // renderer traces them as their field, which is what a body is.
-    let body_capsules: Vec<rheo_dzog_render::room::Capsule> = authored
+    let mut body_capsules: Vec<rheo_dzog_render::room::Capsule> = authored
         .capsules
         .iter()
         .filter(|capsule| belongs_to_body(capsule, &body_supports))
@@ -5735,6 +5778,28 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
     let door_leaves = load_doors(&options.bundle);
     let mut roll = 0.0f32;
     for frame in 0..total_frames {
+        // The plan is watched: an edit on disk reprojects the body before this
+        // frame is drawn, so the loop needs no restart. The scene, the camera and
+        // the field are untouched -- only the form moved.
+        if poll_actor_plan() {
+            if let Some(spec) = ACTOR_SPEC.lock().ok().and_then(|slot| slot.clone()) {
+                let plan = actor_plan();
+                body_capsules.clear();
+                for (index, (support, _)) in body_supports.iter().enumerate() {
+                    let mut rebuilt = spec.clone();
+                    rebuilt.plan = plan.clone();
+                    body_capsules.extend(enemy_body(
+                        *support,
+                        built_yaws.get(index).copied().unwrap_or(0.0),
+                        0.0,
+                        0.0,
+                        0.0,
+                        0.0,
+                        &rebuilt,
+                    ));
+                }
+            }
+        }
         let frame_start = std::time::Instant::now();
         let mut scene = authored.clone();
         // A leaf fills its aperture and lifts clear when opened. It is a slab of

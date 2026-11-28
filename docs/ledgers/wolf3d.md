@@ -1,45 +1,3 @@
-nothing changes would be a defect. Worth recording as a reading rule: the gate is comparable
-only within one bundle.
-
-Suites: 83 play, 19 + 5 CLI.
-
-[showing lines 46-1052 of 1052; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_223bc51ef001XhhRJPgvImbp2b.out]
-## The level lever: the display pass I found is inert (negative, measured)
-
-A tone curve must act **after** the filmic map, because a scalar before it moves the contrast
-ratio -- which the corrected frontier already showed. The one pass that runs on "an already
-tonemapped LDR support" is `fxaa_ldr`, so the gain went there: a spare uniform lane
-(`info.size.w`), an `display_gain` option, and a setter (`RHEO_OPT_display_gain`).
-
-```
-gain 2.76   mean 0.055   ratio 2.73   contrast gap 0.103   (unchanged)
-gain 8.00   mean 0.055   ratio 2.73   contrast gap 0.103   (unchanged)
-```
-
-A gain of eight changes nothing, so **that pass does not produce the final image on this path**.
-The display stage is not named anywhere in the shader sources (no `tonemap`, no `filmic`, no sRGB
-encode), and the still path bypasses the LDR FXAA pass. So the tone curve is blocked on locating
-the real display stage, not on the curve itself.
-
-The gain is wired and defaults to 1.0, so it is inert rather than harmful; the recorded finding
-is that the candidate stage is the wrong one.
-
-## The approach is measured, and VLM framing failed twice
-
-The pickup's visibility window was found objectively by diffing the same walk with and without
-the item:
-
-```
-item drawn in frames 0..17, peak at frame 11 (3456 px)
-bbox   frame 0   63 x 31 px
-       frame 6   76 x 33 px
-       frame 12  94 x 40 px
-```
-
-It grows, then vanishes at frame 18. That is approach and pickup, measured rather than read.
-
-The VLM read on a stacked crop sheet said the object **shrinks** from top to bottom. That is my
-instrument again: each crop was a different pixel size, so the three panels are not at one scale.
 A sheet that normalises scale is needed before that question is put to the model -- otherwise it
 is answering about my layout.
 
@@ -1008,3 +966,38 @@ Reads, in order:
 
 Gate: PASS, mean 0.151 (1.00x), contrast gap 0.141, distance 0.586. Suites: 86
 play, 19 + 5 CLI. Artifact: `out/593_wolf3d_remaster_silhouette.png`.
+
+[showing lines 43-1010 of 1010; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_22499db15001AlqzecScpnKmxS.out]
+## Remaster pass: the rifle is a field body, cloth is a role, and the plan reloads live
+
+**The weapon is one field body with five parts and its own optics.** Stock, receiver,
+barrel, magazine and sight are segments; the receiver, barrel and sight carry steel
+(metallic 0.55, roughness 0.52), the stock wood (0.0, 0.62), the magazine a dark
+steel. The optics are **data on the segment** (`metallic`/`roughness`), so a plan
+written before they existed still means what it meant ("take the role's value"); a
+test pins the round trip (an omitted optic must read -1, not 0). Carried across the
+body rather than down the lens -- a weapon aimed at the observer foreshortens to a
+blob -- the VLM moved from "wooden baton" to "**pistols**".
+
+**Cloth is a role.** The tunic, sleeves, torso and limbs are `BodyRole::Cloth`
+(14 segments) with cloth optics (metallic 0, roughness 0.78), not metal. The optics
+probe confirms the surface reports the right material at the hit: metallic ~0,
+roughness ~0.78.
+
+**But the response does not read yet, and that is measured, not guessed.** The
+shader now perturbs the shading normal by the material: a 10-20 cm drape with the
+weave riding on it for cloth, a brushed streak for steel. Forcing the normal flat
+changes 43,830 px, so the normal is the one used; the micro-pattern itself still
+leaves the still essentially unchanged (3 px on a 0.055 -> 0.10 amplitude change).
+The VLM still reads "clay or rough, molded plastic". So the *material record* is
+right and the *response function* is the gap: cloth at 2 m needs fold geometry, not
+a normal perturbation on a smooth surface.
+
+**The plan reloads live: no restart.** `poll_actor_plan` watches the plan file's
+mtime each frame and reprojects the bodies from the spec already in memory. Measured
+mid-run, one fixed pose: editing the plan 2 s into a 5.3 s run changed **8,440 px**
+between frame 10 and frame 590, and two post-edit frames are **identical**. The loop
+is now: edit JSON, see the frame.
+
+Gate PASS, mean 0.150 (1.01x), contrast gap 0.143, distance 0.580. Suites: 86 play,
+19 + 5 CLI. Artifacts: `out/594_wolf3d_remaster_rifle.png`.

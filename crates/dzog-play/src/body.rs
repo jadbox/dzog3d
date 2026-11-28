@@ -24,6 +24,9 @@ pub enum BodyRole {
     Dark,
     Bone,
     Armor,
+    /// Woven cloth: the tunic, trousers and sleeves. Optics, not a colour -- a
+    /// garment is a garment whether it is dyed grey or blue.
+    Cloth,
     Eye,
 }
 
@@ -56,8 +59,43 @@ pub struct PlanSegment {
     /// proximal joint, so a limb chain stays connected when it swings.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<usize>,
+    /// Optics of the part, as data. Negative means "take the role's value", so a
+    /// plan written before optics existed still means what it meant: a rifle's
+    /// steel and a tunic's cloth are one field with two material records.
+    #[serde(default = "unset", skip_serializing_if = "is_negative")]
+    pub metallic: f32,
+    #[serde(default = "unset", skip_serializing_if = "is_negative")]
+    pub roughness: f32,
 }
 
+fn is_negative(v: &f32) -> bool {
+    *v < 0.0
+}
+
+/// An omitted optic means "the role decides", not "zero".
+fn unset() -> f32 {
+    -1.0
+}
+
+impl Default for PlanSegment {
+    fn default() -> Self {
+        Self {
+            layer: BodyLayer::Mass,
+            role: BodyRole::Skin,
+            a: [0.0; 3],
+            b: [0.0; 3],
+            radius: 0.0,
+            radius_b: 0.0,
+            blend: 0.0,
+            relief: 0.0,
+            phase: [0.0; 3],
+            attack: [0.0; 3],
+            parent: None,
+            metallic: -1.0,
+            roughness: -1.0,
+        }
+    }
+}
 fn is_zero(v: &f32) -> bool {
     *v == 0.0
 }
@@ -76,6 +114,8 @@ impl PlanSegment {
             phase: [0.0; 3],
             attack: [0.0; 3],
             parent: None,
+            metallic: -1.0,
+            roughness: -1.0,
         }
     }
 }
@@ -399,7 +439,7 @@ pub fn humanoid_plan(build: HumanoidBuild) -> BodyPlan {
     let spike = build.spikes.clamp(0.0, 1.0);
     let clothed = build.clothing >= 0.5;
     let body_role = if clothed {
-        BodyRole::Armor
+        BodyRole::Cloth
     } else {
         BodyRole::Skin
     };
@@ -747,36 +787,85 @@ pub fn humanoid_plan(build: HumanoidBuild) -> BodyPlan {
             let hx_w = sx + 0.10;
             let hy_w = shoulder - 0.56;
             let hz_w = aim_forward + 0.04;
-            push_sculpted(
-                &mut segments,
-                BodyLayer::Armor,
-                BodyRole::Armor,
-                [hx_w, hy_w - 0.035, hz_w - 0.24 * reach],
-                [hx_w, hy_w, hz_w + 0.14 * reach],
-                0.046 * b,
-                0.034 * b,
-                0.010,
-                0.002,
-                Some(hand),
-                [0.0; 3],
-                [0.0, 0.25, 0.0],
-            );
-            // The barrel is metal like the receiver. A bone-coloured barrel is a
-            // wooden bat: the role carries the material, so the role is the gun's.
-            push_sculpted(
-                &mut segments,
-                BodyLayer::Surface,
-                BodyRole::Armor,
-                [hx_w, hy_w + 0.022, hz_w + 0.10 * reach],
-                [hx_w, hy_w + 0.022, hz_w + 0.72 * reach],
-                (0.032 + 0.012 * reach) * b,
-                (0.018 + 0.008 * reach) * b,
-                0.008,
-                0.002,
-                Some(hand),
-                [0.0; 3],
-                [0.0, 0.30, 0.0],
-            );
+            // A rifle is one field body with five parts, not a baton: a wooden
+            // stock, a steel receiver, a long barrel, a magazine and a sight.
+            // Each part carries its own optics as data, so the steel catches the
+            // lamps and the stock does not -- one surface, two materials.
+            let steel = (0.55, 0.52);
+            let wood = (0.00, 0.62);
+            let parts: [([f32; 3], [f32; 3], f32, f32, BodyRole, (f32, f32)); 5] = [
+                (
+                    [0.0, -0.010, -0.26 * reach],
+                    [0.0, -0.020, 0.02 * reach],
+                    (0.030 + 0.014 * reach) * b,
+                    (0.026 + 0.010 * reach) * b,
+                    BodyRole::Dark,
+                    wood,
+                ),
+                (
+                    [0.0, 0.0, 0.02 * reach],
+                    [0.0, 0.0, 0.22 * reach],
+                    (0.034 + 0.010 * reach) * b,
+                    (0.030 + 0.008 * reach) * b,
+                    BodyRole::Armor,
+                    steel,
+                ),
+                (
+                    [0.0, 0.006, 0.22 * reach],
+                    [0.0, 0.006, 0.62 * reach],
+                    (0.016 + 0.006 * reach) * b,
+                    (0.013 + 0.004 * reach) * b,
+                    BodyRole::Armor,
+                    steel,
+                ),
+                (
+                    [0.0, -0.030, 0.12 * reach],
+                    [0.0, -0.110 * reach, 0.14 * reach],
+                    0.020 * b,
+                    0.018 * b,
+                    BodyRole::Dark,
+                    (0.80, 0.42),
+                ),
+                (
+                    [0.0, 0.040, 0.30 * reach],
+                    [0.0, 0.048, 0.34 * reach],
+                    0.010 * b,
+                    0.009 * b,
+                    BodyRole::Armor,
+                    steel,
+                ),
+            ];
+            // The rifle is carried across the body, not aimed down the lens: a
+            // weapon pointing at the observer foreshortens to a blob. The swing
+            // is the pose, the parts are the weapon.
+            let swing = 0.62f32;
+            let (swing_sin, swing_cos) = swing.sin_cos();
+            let turned = |p: [f32; 3]| {
+                [
+                    p[0] * swing_cos + p[2] * swing_sin,
+                    p[1],
+                    -p[0] * swing_sin + p[2] * swing_cos,
+                ]
+            };
+            for (a, b, ra, rb, role, (metallic, roughness)) in parts {
+                let (a, b) = (turned(a), turned(b));
+                let index = push_sculpted(
+                    &mut segments,
+                    BodyLayer::Surface,
+                    role,
+                    [hx_w + a[0], hy_w + a[1], hz_w + a[2]],
+                    [hx_w + b[0], hy_w + b[1], hz_w + b[2]],
+                    ra,
+                    rb,
+                    0.006,
+                    0.0015,
+                    Some(hand),
+                    [0.0; 3],
+                    [0.0, 0.25, 0.0],
+                );
+                segments[index].metallic = metallic;
+                segments[index].roughness = roughness;
+            }
         } else {
             for finger in 0..3 {
                 let x = side * (sx + 0.105 + finger as f32 * 0.013);
@@ -970,7 +1059,7 @@ pub fn humanoid_plan(build: HumanoidBuild) -> BodyPlan {
         push_sculpted(
             &mut segments,
             BodyLayer::Armor,
-            BodyRole::Armor,
+            BodyRole::Cloth,
             [0.0, chest + 0.02, 0.010],
             [0.0, hip - 0.10, 0.020],
             0.190 * b,
@@ -986,7 +1075,7 @@ pub fn humanoid_plan(build: HumanoidBuild) -> BodyPlan {
             push_sculpted(
                 &mut segments,
                 BodyLayer::Armor,
-                BodyRole::Armor,
+                BodyRole::Cloth,
                 [side * sx, shoulder - 0.01, 0.010],
                 [side * (sx + 0.075), shoulder - 0.25, 0.040],
                 0.092 * b,
@@ -1517,6 +1606,7 @@ pub fn project_plan(
                 BodyRole::Dark => dark,
                 BodyRole::Bone => bone,
                 BodyRole::Armor => armor,
+                BodyRole::Cloth => armor,
                 BodyRole::Eye => eye,
             };
             let emission = if segment.role == BodyRole::Eye {
@@ -1524,12 +1614,24 @@ pub fn project_plan(
             } else {
                 0.0
             };
-            let (metallic, roughness) = match segment.role {
+            let (default_metallic, default_roughness) = match segment.role {
                 BodyRole::Skin => (0.0, 0.72),
                 BodyRole::Dark => (0.30, 0.40),
                 BodyRole::Armor => (0.45, 0.36),
+                BodyRole::Cloth => (0.0, 0.78),
                 BodyRole::Bone => (0.15, 0.38),
                 BodyRole::Eye => (0.0, 0.15),
+            };
+            // Data overrides the role; a part may carry its own optics.
+            let metallic = if segment.metallic >= 0.0 {
+                segment.metallic
+            } else {
+                default_metallic
+            };
+            let roughness = if segment.roughness >= 0.0 {
+                segment.roughness
+            } else {
+                default_roughness
             };
             let r_b = if segment.radius_b > 0.0 {
                 segment.radius_b

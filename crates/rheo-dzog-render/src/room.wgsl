@@ -1019,8 +1019,33 @@ fn trace_holon_field(
                     + k2 * holon_field_dist(p + k2 * e, base, count)
                     + k3 * holon_field_dist(p + k3 * e, base, count),
             );
-            hit.n = n;
             let mat = holon_field_material(p, base, count);
+            // A material is its response. Colour alone cannot make cloth: the
+            // albedo is dark and the light is flat, so the weave lives in the
+            // normal -- a tangential perturbation at the weave's own scale,
+            // chosen by the optics the part carries.
+            var nn = n;
+            if (mat.metallic < 0.12 && mat.roughness > 0.55) {
+                // Cloth at two metres is folds, not threads: a 4 cm weave is at
+                // the pixel's own scale and averages away. The drape is 10-20 cm
+                // and the weave rides on it at a tenth of the amplitude.
+                let drape = vec3<f32>(
+                    sin(p.y * 26.0 + p.z * 9.0),
+                    sin(p.x * 21.0 + p.z * 7.0),
+                    sin((p.x + p.y) * 17.0),
+                );
+                let weave = vec3<f32>(
+                    sin(p.y * 120.0),
+                    sin(p.x * 120.0),
+                    sin((p.x + p.y) * 90.0),
+                );
+                let wave = drape + 0.22 * weave;
+                nn = normalize(nn + 0.45 * (wave - dot(wave, nn) * nn));
+            } else if (mat.metallic > 0.60) {
+                let brush = vec3<f32>(0.0, value_noise2(vec2<f32>(p.x * 40.0, p.z * 700.0)) - 0.5, 0.0);
+                nn = normalize(nn + 0.12 * (brush - dot(brush, nn) * nn));
+            }
+            hit.n = nn;
             hit.kind = 6u;
             hit.color = mat.albedo;
             hit.emission = mat.emission;
@@ -4423,6 +4448,29 @@ fn surface_split_mode(hit: Hit, rd: vec3<f32>, cheap: bool) -> Shade {
             let fresnel = pow(1.0 - clamp(dot(normal, -rd), 0.0, 1.0), 3.0);
             let metal_rim = hit.metallic * (0.25 + 0.75 * fresnel) * 0.45;
             albedo = (hit.color * soften_ao(hit.ao)) + hit.color * metal_rim;
+            // A material is its response, not its colour. The optics already on
+            // the field record select the micro-form: low metal and high
+            // roughness is cloth and gets a weave; mid metal is leather and gets
+            // grain; high metal gets a brushed streak. One rule on the material,
+            // no branch on what the object is.
+            let cloth = hit.metallic < 0.12 && hit.roughness > 0.55;
+            let steel = hit.metallic > 0.60;
+            if (cloth) {
+                // Warp and weft at two scales, plus a slub: the pattern has to be
+                // coarser than a pixel at two metres or the surface reads as clay.
+                let warp = sin(hit.p.y * 165.0 + hit.p.z * 40.0);
+                let weft = sin(hit.p.x * 165.0 + hit.p.z * 40.0);
+                let slub = value_noise2(vec2<f32>(hit.p.x * 60.0, hit.p.y * 90.0));
+                albedo *= 1.0 + 0.10 * warp * weft + 0.08 * (slub - 0.5);
+            } else if (steel) {
+                let brush = value_noise2(vec2<f32>(hit.p.x * 30.0, hit.p.z * 900.0));
+                albedo *= 1.0 + 0.07 * (brush - 0.5);
+            } else {
+                let grain = value_noise2(hit.p.xz * 190.0 + hit.p.y * 60.0);
+                albedo *= 1.0 + 0.10 * (grain - 0.5);
+            }
+
+
         }
     } else if (hit.kind == 9u) {
         light = observed_lightmap(hit);

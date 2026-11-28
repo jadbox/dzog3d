@@ -1061,7 +1061,8 @@ pub fn unfold_hologram(input: &HologramInput, options: UnfoldOptions) -> UnfoldR
             phase: [0.0; 3],
             attack: [0.0; 3],
             parent,
-        };
+        ..PlanSegment::default()
+            };
 
         let mut trial = covered.clone();
         rasterize_world_capsule(&mut trial, w, h, world_w, world_h, seg.a, seg.b, seg.radius, seg.radius_b);
@@ -1459,7 +1460,8 @@ fn unfold_mass_spine(
             phase: [0.0; 3],
             attack: [0.0; 3],
             parent,
-        };
+        ..PlanSegment::default()
+            };
         rasterize_world_capsule(covered, w, h, world_w, world_h, seg.a, seg.b, seg.radius, seg.radius_b);
         segments.push(seg);
         parent = Some(segments.len() - 1);
@@ -1639,6 +1641,8 @@ fn unfold_articulation_branches(
                     phase: p_phase,
                     attack: attack_p,
                     parent: Some(attach_parent),
+                
+                    ..PlanSegment::default()
                 };
                 rasterize_world_capsule(
                     covered,
@@ -1665,6 +1669,8 @@ fn unfold_articulation_branches(
                     phase: d_phase,
                     attack: attack_d,
                     parent: Some(prox_idx),
+                
+                    ..PlanSegment::default()
                 };
                 rasterize_world_capsule(
                     covered,
@@ -1691,6 +1697,8 @@ fn unfold_articulation_branches(
                     phase: p_phase,
                     attack: attack_p,
                     parent: Some(attach_parent),
+                
+                    ..PlanSegment::default()
                 };
                 rasterize_world_capsule(covered, w, h, world_w, world_h, seg.a, seg.b, seg.radius, seg.radius_b);
                 segments.push(seg);
@@ -1773,7 +1781,8 @@ fn unfold_markers(
             phase: [0.0; 3],
             attack: [0.0; 3],
             parent,
-        };
+        ..PlanSegment::default()
+            };
         segments.push(marker.clone());
         placed += 1;
         if symmetric && wp[0].abs() > world_w * 0.05 && segments.len() < budget {
