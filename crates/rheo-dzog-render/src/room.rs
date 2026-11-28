@@ -2333,7 +2333,7 @@ fn secondary_shader_source(source: &str) -> String {
     // The glass branch is not what the driver cannot finish: stripping it still
     // exceeded 169 s of compile. Reverted to the unmodified source, which is what
     // the record below describes.
-    shader_source_with(source, &["vs", "fs_deferred"])
+    shader_source_with(source, &["vs", "fs_deferred_secondary"])
 }
 
 /// The transport module: the same shared declarations/helpers plus the compute
@@ -13665,8 +13665,11 @@ impl RoomRenderer {
                     // reflection. DZOG_FULL_SECONDARY=1 selects the full law so the
                     // cost stays measurable instead of being folklore.
                     let full = std::env::var("DZOG_FULL_SECONDARY").is_ok();
-                    let entry = if full { "fs_deferred" } else { "fs_deferred_primary" };
-                    let module: &wgpu::ShaderModule = if full {
+                    let entry = if full { "fs_deferred" } else if std::env::var("DZOG_PRIMARY_SECONDARY").is_ok() { "fs_deferred_primary" } else { "fs_deferred_secondary" };
+                    let module: &wgpu::ShaderModule =
+                        if std::env::var("DZOG_PRIMARY_SECONDARY").is_ok() && !full {
+                            &self.resolve_module
+                        } else {
                         self.secondary_module.get_or_insert_with(|| {
                             let source = secondary_shader_source(SHADER);
                             if std::env::var("DZOG_PIPELINE_TIME").is_ok() {
@@ -13677,9 +13680,7 @@ impl RoomRenderer {
                                 source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Owned(source)),
                             })
                         })
-                    } else {
-                        &self.resolve_module
-                    };
+                        };
                     self.deferred_secondary_pipeline = Some(timed_render(
                         &device,
                         &wgpu::RenderPipelineDescriptor {

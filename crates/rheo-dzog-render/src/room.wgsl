@@ -5119,6 +5119,39 @@ fn sky_miss_out(dir: vec3<f32>) -> FsOut {
     );
 }
 
+/// The secondary pass, one level down the same law. It carries the reflection
+/// term the primary path omits -- metal_response traces the reflected ray, and
+/// the caustic follows that ray -- and leaves out the glass body, which the
+/// NVIDIA compiler cannot finish at this module size. The two paths differ in
+/// exactly those two things, not in their shading.
+@fragment
+fn fs_deferred_secondary(@builtin(position) frag: vec4<f32>) -> FsOut {
+    let ray = primary_ray(frag);
+    if (!ray.hit.valid) {
+        return sky_miss_out(ray.direction);
+    }
+    let hit = ray.hit;
+    let split = surface_split(hit, ray.direction);
+    var base_color = split.base;
+    var field_color = split.field;
+    if (hit.kind == 9u && hit.synth < 4096u && material_slot(hit.synth) < 256u) {
+        let material = synth_materials[material_slot(hit.synth)];
+        let metallic = clamp(material.medium.w, 0.0, 1.0);
+        if (metallic > 0.0 && camera.options.z > 0.5) {
+            base_color = split.base * (1.0 - metallic);
+            field_color = split.field * (1.0 - metallic)
+                + metal_response(
+                    hit,
+                    ray.direction,
+                    material.base.rgb,
+                    metallic,
+                    clamp(material.absorption.w, 0.0, 1.0),
+                ) * metallic;
+        }
+    }
+    return resolve_shade_out(ray.origin, ray.direction, hit, base_color, field_color);
+}
+
 fn shade_primary_hit(ro: vec3<f32>, dir: vec3<f32>, hit_in: Hit) -> FsOut {
     var hit = hit_in;
     if (CONTACT_BEVEL == 1u && hit.valid && hit.kind != 7u && hit.kind != 3u) {

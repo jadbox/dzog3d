@@ -6166,6 +6166,19 @@ fn generate_field(args: &[String]) -> Result<(), String> {
             }
         }
     }
+    // Diagnostic: a polished metal panel, so a reflection term has something to
+    // act on. A world with no metal cannot show a metal reflection at all.
+    if std::env::var("RHEO_METAL_TEST").is_ok() {
+        if let Some(panels) = generated.get_mut("panels").and_then(|p| p.as_array_mut()) {
+            if let Some(panel) = panels.iter_mut().find(|panel| {
+                panel["form"].as_u64() == Some(3)
+            }) {
+                panel["metallic"] = serde_json::json!(0.85);
+                panel["roughness"] = serde_json::json!(0.12);
+            }
+        }
+    }
+
     // A joint is a recess: it reads darker than the brick it lays. The form is a
     // brick and the material's accent is its mortar, so a wall with no accent has
     // no courses whatever its pitch -- the contrast a wall needs lives here.

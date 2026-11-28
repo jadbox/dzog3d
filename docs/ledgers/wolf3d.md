@@ -1,49 +1,3 @@
-that provenance instead of five invented room-centre stations, the marker draws nothing,
-and the world's capsule leaves the rendered set when it is taken.
-
-**The loop, measured:**
-
-```
-session: interactable 0 Pickup at [-3.42, 0.0, 0.0] radius 1.20
-session: bot interaction 1/1 at frame 34
-session: actor final -4.28, distance 2.33 m, interactions 1
-```
-
-`out/544_wolf3d_pickup_loop.mp4` -- 210 frames, 1120x560, AV1: the body walks from the
-authored observer to the item, the item is on the floor in front of it, and it is gone
-after the interaction. That is movement, an object and a state change in one clip.
-
-`out/545_wolf3d_guard_humanoid.png` is the body at the pose the cue measured.
-
-Suites: 83 play, 301 field, 194 render tests pass.
-
-**VLM, verbatim, on a three-panel sheet** (`out/545` then the loop at frame 12 and 36):
-
-> Panel 1: **A humanoid enemy stands in the room.**
-> Panel 2: **Yes, a white object lies on the floor.**
-> Panel 3: **No, the object is gone.**
-
-That is the claim of this section checked by an instrument that was not told the answer:
-a humanoid, an object, and its removal, in one clip.
-
-## Remaster pass: a dressed guard, a level gaze, an item you can see (measured)
-
-Three defects, each measured, each fixed at its cause.
-
-**1. The guard was a horned nude.** `HumanoidBuild::default()` is a demon: `clothing: 0.0`,
-`jaw: 1.0`, `horn: 0.10`. That default was dressing a Wolfenstein guard. The body now takes
-the humanoid build with `clothing: 1`, headgear, no horns, and the **garment takes the
-darkest observed cluster** while the face keeps the mid tone -- cloth is darker than the
-skin it covers, and a pale garment made the figure read as a ghost against the wall.
-
-**2. Every walk stared at the floor.** The session camera inherited the seed's authoring
-pitch: `pitch -0.68 rad` (-39 degrees), the tilted up axis of the capture. A body's gaze is
-level, so `first_person_camera` now sets `pitch: 0` -- the authored pitch is the pose the
-seed was built from, not the direction a player walks. Measured before/after:
-
-```
-camera at [-6.55, 1.77, 0.00] yaw 1.57 pitch -0.68   -> floor fills the frame
-camera at [-6.55, 1.77, 0.00] yaw 1.57 pitch  0.00   -> horizon, walls, guard
 ```
 
 **3. The item was behind the weapon.** Every body was placed on the observer's axis, and the
@@ -1030,3 +984,64 @@ a value set in the scene record and a value set at runtime are not the same valu
 yet know where they diverge.
 
 Suites: 19 + 5 CLI, 83 play.
+
+[showing lines 47-1032 of 1032; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_223af017d001orycYqyVC7Bjrh.out]
+## The secondary law is split, and the reflection is back (measured)
+
+The instruction was to split the deferred-secondary shading into its own small entry:
+primary-hit shading plus `metal_response`, without the glass body. That is what landed.
+
+```wgsl
+@fragment
+fn fs_deferred_secondary(frag) -> FsOut {
+    let ray = primary_ray(frag);
+    if (!ray.hit.valid) { return sky_miss_out(ray.direction); }
+    let hit = ray.hit;
+    let split = surface_split(hit, ray.direction);
+    var base_color = split.base;
+    var field_color = split.field;
+    // the one term the primary path omits, and the caustic that follows it
+    if (hit.kind == 9u && ... metallic > 0.0) {
+        field_color = split.field * (1.0 - metallic)
+            + metal_response(hit, ray.direction, material.base.rgb, metallic, ...) * metallic;
+    }
+    return resolve_shade_out(ray.origin, ray.direction, hit, base_color, field_color);
+}
+```
+
+| measurement | before | after |
+| --- | --- | --- |
+| secondary WGSL module | 178 171 B | **156 895 B** |
+| deferred secondary pipeline | never finished (169-637 s) | **212 ms** |
+| `demo3d --fixture` | empty window | completes in 37.5 s |
+
+The module is now *smaller* than the resolve module the deferred pass already compiles
+(158 804 B), which is the whole reason the driver can finish it.
+
+**The effect is proven by A/B, not asserted.** A diagnostic metal panel
+(`RHEO_METAL_TEST=1`, metallic 0.85, roughness 0.12) rendered twice through the same bundle,
+once with the secondary entry and once with the primary entry (`DZOG_PRIMARY_SECONDARY=1`):
+
+```
+changed pixels 19 821   max difference 24/255   bbox x 0..88  y 0..288
+```
+
+`out/571` (primary path) and `out/570` (split entry) are the pair. The difference is small in
+the dark room at default exposure, and it is exactly the metal panel: the reflection ray is
+being traced again.
+
+## Suite note, twice measured
+
+Two timing assertions are flaky when the suite runs in parallel on one GPU:
+
+| test | under full suite | alone |
+| --- | --- | --- |
+| `deferred_budget_holds_at_1080p` | failed once | 14.08 ms, passes |
+| `shading_budget_holds_at_1080p` | failed once | 13.48 ms, passes |
+
+Recorded rather than tolerated: a p95 budget asserted while 190 other tests share the device
+measures the scheduler, not the shader. The fix is to serialise those two behind a lock or run
+them in a dedicated binary -- noted for the foundation work.
+
+`DZOG_FULL_SECONDARY=1` still selects the full law for comparison; `DZOG_PRIMARY_SECONDARY=1`
+selects the pre-split path. Both switches exist so the cost of each is measurable.
