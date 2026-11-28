@@ -1,39 +1,3 @@
-weapon overlay at the pickup radius, so it is still unread. The next item step is not colour:
-it is a second view, offset so the weapon does not cover the object being taken.
-
-Suites: 83 play, 19 + 5 CLI.
-
-[showing lines 51-1048 of 1048; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_2238a59e50010vUcAPwvvroBT0.out]
-## The coherence gap is closed; the level now reads as Wolf3D (measured + VLM)
-
-Measured with the gate's own functions rather than inferring from what it omits:
-
-| | source | render | gap |
-| --- | --- | --- | --- |
-| **coherence** | 0.522 | **0.529** | **0.007** |
-| edge_continuity | 0.987 | 0.913 | 0.074 |
-| chroma_b | 0.558 | 0.435 | 0.123 |
-| contrast | 0.631 | 0.372 | 0.259 |
-
-Coherence was 0.181 at the mosaic build and is now **0.007** -- the render is marginally *more*
-coherent than the source. Brick courses at the measured pitch did it, and the gate never said
-so because it only prints gaps **over** 0.12.
-
-**VLM, asked about level and feel rather than material pixelation, verbatim:**
-
-> (2) **Yes, the left panel reads as a Wolfenstein 3D style level** -- even with modern
-> shading. You can clearly see: a first-person perspective with a weapon ... brick walls ...
-> a guard.
-
-That is the question the objective actually asks, and the answer is yes.
-
-**The item read, and why it is not yet evidence:**
-
-> (1) The object in the right panel is **an ammo clip** ... a small, pixelated item with a
-> distinct shape and colour (**orange/brown**) that matches the classic Wolfenstein 3D
-> inventory items -- specifically, the "ammo" icon that appears in the HUD.
-
-The identification is right and the justification is wrong: the capsule is **teal**, not
 orange/brown, and a plain rod has no shape to read. The model is matching against its prior
 of the Wolf3D HUD icon, not against the pixels. So the item is still **not** demonstrated --
 what changed is that the target object is now the source's ammo clip in colour and provenance,
@@ -1047,5 +1011,40 @@ only, and reads `ITEMS 1` with the door opened.
 The leaf's colour is the style's default door red and reads very bright under the lamp. It is a
 relation that works, not yet an observed appearance: there is no door in the footage to take a
 colour from, so it stays labelled as an inference.
+
+Suites: 83 play, 19 + 5 CLI.
+
+[showing lines 37-1051 of 1051; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_223e49601001gT5ogwyg5xW2L2.out]
+## The hand-off is now one command (built, tested)
+
+The item cannot be named from this footage, so the next input is the owner's. To make that
+input cheap, the whole chain behind it is a script:
+
+```
+python3 scripts/pickup_from_box.py --frame FRAME.png --box x0,y0,x1,y1
+```
+
+It runs the floor cue on the box, cuts the silhouette from the crop, writes the body record and
+prints what it measured before anything is rendered. Two runs, same frame, boxes of different
+size:
+
+```
+--box 433,372,528,429   support 4.65 m, 0.563 m tall   sprite 95x57 px, 27.0% opaque
+--box 450,380,512,420   support 4.93 m, 0.418 m tall   sprite 62x40 px, 51.1% opaque
+```
+
+So the box alone decides the support and the sprite, and both are reported back for checking. A
+hand-marked box on any registered frame -- or a frame with the pickup drawn on it -- is all that
+is needed.
+
+## Blocked, and asking
+
+The item's identity is the one element the footage cannot supply. The scan is recorded: 72 frames,
+21 wall planes, no nameable pickup among the largest floor-band candidates (door, wall, door,
+screen), and the region used for the item most consistent with a guard's body.
+
+**What I need:** one frame where a pickup is unmistakable -- close to the camera, on open floor,
+not against a busy wall -- or the same box on a frame you know holds one. With either, the item is
+placed, silhouetted, measured, taken and named in one pass.
 
 Suites: 83 play, 19 + 5 CLI.
