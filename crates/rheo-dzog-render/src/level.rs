@@ -330,6 +330,16 @@ fn observed_contrast(scene: &RoomScene) -> Option<f32> {
     Some(contrasts[contrasts.len() / 2])
 }
 
+/// The surface's own coordinate. One unit is the panel's v extent, so the field
+/// page maps with square texels on any rectangular face. A normalized 0..1
+/// stretches the page by the face's aspect on every panel that is not square
+/// -- the tall bricks on the side walls.
+fn panel_uv(size: [f32; 3], axis: usize) -> [[f32; 2]; 4] {
+    let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
+    let aspect = size[u] / size[v].max(1.0e-4);
+    [[0.0, 0.0], [aspect, 0.0], [aspect, 1.0], [0.0, 1.0]]
+}
+
 impl FieldComplex {
     pub fn new(level: Q2Level) -> Result<Self, String> {
         Self::new_with_pages(level, 768.0, 40)
@@ -1039,7 +1049,7 @@ impl FieldComplex {
                             let (w, h) = (sample.width as f32, sample.height as f32);
                             [[w, h], [0.0, h], [0.0, 0.0], [w, 0.0]]
                         }
-                        None => [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
+                        None => panel_uv(size, axis),
                     };
                     quad(corners, uv, normal, material);
                 }
@@ -2256,6 +2266,22 @@ fn length(a: [f32; 3]) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inferred_panel_uv_is_physical_so_a_page_cannot_stretch() {
+        // A side wall 6.0 m along u and 2.9 m along v (normal on z). The page
+        // must cover the same number of metres per uv unit on both axes, or a
+        // square page is painted as tall bricks.
+        let size = [6.0f32, 2.9, 0.1];
+        let uv = panel_uv(size, 2);
+        let per_unit_u = size[0] / uv[1][0];
+        let per_unit_v = size[1] / uv[2][1];
+        assert!(
+            (per_unit_u - per_unit_v).abs() < 1.0e-5,
+            "u {per_unit_u} m/unit vs v {per_unit_v} m/unit"
+        );
+        assert!(uv[1][0] > 1.5, "the wide face must carry more u units");
+    }
 
     #[test]
     fn synthetic_material_is_a_projection_of_the_one_record() {
