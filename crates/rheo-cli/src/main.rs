@@ -5017,6 +5017,9 @@ fn bake_material_tiles(scene: &serde_json::Value, bytes: &[u8]) -> Option<(Vec<u
         v_dir: [f32; 3],
         normal: [f32; 3],
         albedo: [f32; 3],
+        /// Side of the square the tile maps: the panel's short axis, so the tile
+        /// is the observed face rather than a metre of it.
+        patch: f32,
     }
     let mut best = [0f32; 5];
     let mut planes: [Option<Plane>; 5] = [None, None, None, None, None];
@@ -5096,7 +5099,8 @@ fn bake_material_tiles(scene: &serde_json::Value, bytes: &[u8]) -> Option<(Vec<u
         }
         if chosen.1 > best[class] {
             best[class] = chosen.1;
-            planes[class] = Some(Plane { centre: chosen.0, u_dir, v_dir, normal, albedo });
+            let patch = (2.0 * half_u.min(half_v)).clamp(PATCH, 8.0);
+            planes[class] = Some(Plane { centre: chosen.0, u_dir, v_dir, normal, albedo, patch });
         }
     }
     // Pass 2: bake each class tile, each texel from its most frontal view.
@@ -5109,42 +5113,65 @@ fn bake_material_tiles(scene: &serde_json::Value, bytes: &[u8]) -> Option<(Vec<u
                 let s0 = (iu as f32 + 0.5) / T as f32 - 0.5;
                 let t0 = (iv as f32 + 0.5) / T as f32 - 0.5;
                 let p = [
-                    plane.centre[0] + plane.u_dir[0] * s0 * PATCH + plane.v_dir[0] * t0 * PATCH,
-                    plane.centre[1] + plane.u_dir[1] * s0 * PATCH + plane.v_dir[1] * t0 * PATCH,
-                    plane.centre[2] + plane.u_dir[2] * s0 * PATCH + plane.v_dir[2] * t0 * PATCH,
+                    plane.centre[0] + plane.u_dir[0] * s0 * plane.patch + plane.v_dir[0] * t0 * plane.patch,
+                    plane.centre[1] + plane.u_dir[1] * s0 * plane.patch + plane.v_dir[1] * t0 * plane.patch,
+                    plane.centre[2] + plane.u_dir[2] * s0 * plane.patch + plane.v_dir[2] * t0 * plane.patch,
                 ];
-                let mut frontal: Option<(f32, [u8; 3])> = None;
+                // Every frontal view of this texel contributes, weighted by how
+                // frontal it is: one surface, many projections, one mean. A
+                // grazing view would smear, so it never votes.
+                let mut sum = [0f32; 3];
+                let mut weight = 0f32;
                 for view in &views {
                     if let Some((u, v, cosine)) = view.project(p, plane.normal) {
-                        // Only a frontal sample is accepted; a grazing sample
-                        // would smear. Where none exists the material albedo
-                        // stands, which is flat, not streaked.
-                        if cosine >= 0.5 && frontal.map_or(true, |(best, _)| cosine > best) {
+                        if cosine >= 0.5 {
                             let pixel = view.rgb.get_pixel(u as u32, v as u32);
-                            frontal = Some((cosine, [pixel[0], pixel[1], pixel[2]]));
+                            for channel in 0..3 {
+                                sum[channel] += cosine * pixel[channel] as f32 / 255.0;
+                            }
+                            weight += cosine;
                         }
                     }
                 }
                 let idx = iv * T + iu;
-                if let Some((_, rgb)) = frontal {
+                if weight > 0.0 {
                     for channel in 0..3 {
-                        tiles[class][idx][channel] = rgb[channel] as f32 / 255.0;
+                        tiles[class][idx][channel] = sum[channel] / weight;
                     }
                     valid[class][idx] = true;
                 }
             }
         }
     }
+    // A class the footage never faced frontally has no texels of its own. The
+    // material is the *observed* class: one wall seen is enough to say what the
+    // room is built from. Inherit the most-observed tile rather than paint a
+    // placeholder; the record names it as inherited, so it is never called
+    // observed.
+    let observed_class = (0..5)
+        .max_by_key(|class| valid[*class].iter().filter(|value| **value).count())
+        .unwrap_or(0);
+    let has_observation = valid[observed_class].iter().any(|value| *value);
     // Where no frontal sample exists, continue the observed texels by copying
     // the nearest valid one: a texture continuation, not a smooth solve, so it
     // adds detail rather than a low-frequency ramp that bands.
-    for class in 0..5 {
+    // The observed class is finished first, so a class that inherits copies a
+    // filled tile and not a skeleton.
+    let order: Vec<usize> = std::iter::once(observed_class)
+        .chain((0..5).filter(|class| *class != observed_class))
+        .collect();
+    for class in order {
         let mut known = valid[class];
         let mut out = tiles[class];
         if !known.iter().any(|value| *value) {
+            let inherit = has_observation && class != observed_class;
             for idx in 0..T * T {
                 for channel in 0..3 {
-                    out[idx][channel] = 0.5;
+                    out[idx][channel] = if inherit {
+                        tiles[observed_class][idx][channel]
+                    } else {
+                        0.5
+                    };
                 }
             }
             tiles[class] = out;

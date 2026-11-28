@@ -106,3 +106,28 @@ frontally; the floor, ceiling and the other walls have no frontal observation in
 33 views, so their tiles stay the fallback. The generated Doom world therefore
 still renders as a light grey room. A capture that walks the room (so every face
 is frontal at some time) is what fills the atlas; the machinery now exists.
+
+## Multi-view accumulation and material inheritance (measured)
+
+The bake now accumulates **every** frontal view per texel (cosine-weighted), and
+the patch covers the panel's short axis instead of a nominal metre, so a tile maps
+the observed face. This clip still only faces one wall, so the other four classes
+have no texels of their own; they now **inherit** the most-observed tile as the
+room's material rather than falling back to grey. Recorded as inherited, never
+observed.
+
+| build | tiles with content | render |
+| --- | --- | --- |
+| 1 m patch, best view | 1 / 5 (wallC) | light grey room |
+| full-face patch, multi-view | 1 / 5 | light grey room |
+| + inheritance | 5 / 5 (one observed wall) | room wears the wall pixels |
+
+Render gate on the inherited build: **distance 0.4577** (was 0.2700 textureless),
+contrast 0.301 and coherence 0.123 over the 0.12 band. Still PASS, but worse:
+the material now carries the **HUD strip**, which is baked into the frames, so the
+walls wear red bars and the picture washes bright. That is a defect, not a win.
+
+**Next:** the OBSV must mask the screen-locked strip so the bake cannot read the
+HUD or the viewmodel. The overlay extractor refused on this clip ("no
+screen-locked observer overlay"), so the strip needs its own measured detector
+rather than an authored crop.
