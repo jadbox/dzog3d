@@ -5445,6 +5445,28 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         let mut scene = authored.clone();
         // A leaf fills its aperture and lifts clear when opened. It is a slab of
         // the world -- a panel -- not a row of capsules, which reads as a pill.
+        // Its colour is the room's own material, darkened: a door is made of what
+        // the level is made of, not of a hue the footage never showed.
+        let leaf = {
+            let mut sum = [0.0f32; 3];
+            let mut count = 0.0f32;
+            for panel in &authored.panels {
+                let size = [0, 1, 2].map(|axis| panel.max[axis] - panel.min[axis]);
+                let thin = (0..3).min_by(|a, b| size[*a].total_cmp(&size[*b])).unwrap_or(1);
+                if thin == 1 {
+                    continue;
+                }
+                for channel in 0..3 {
+                    sum[channel] += panel.material.albedo[channel];
+                }
+                count += 1.0;
+            }
+            if count > 0.0 {
+                [0, 1, 2].map(|channel| 0.55 * sum[channel] / count)
+            } else {
+                style.door
+            }
+        };
         for (position, span, axis) in &door_leaves {
             let open = interactables.as_ref().is_some_and(|set| {
                 set.iter().any(|object| {
@@ -5469,8 +5491,8 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                 min,
                 max,
                 rheo_dzog_render::room::PanelKind::Plain,
-                style.door,
-                [style.door[0] * 0.7, style.door[1] * 0.7, style.door[2] * 0.7],
+                leaf,
+                [leaf[0] * 0.72, leaf[1] * 0.72, leaf[2] * 0.72],
                 0.0,
             ));
         }

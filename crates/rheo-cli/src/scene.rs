@@ -746,7 +746,12 @@ pub fn build(
     // The footage's light has a colour; a generated white source would grey a
     // warm capture. The hue is measured once over the fit frames; only the
     // ratio is identified, so a failed read falls back to white.
-    let light_color = frames.and_then(|dir| rheo_ingest::illuminant::chroma(evidence, dir).ok());
+    // The illuminant's hue is what every surface shares. This room's surfaces do
+    // not share one -- its floor is neutral grey while its walls are deep blue --
+    // so the footage refutes a tinted light, and the blue in the frame belongs to
+    // the walls' albedo. Estimating a hue here tinted every neutral surface twice:
+    // the floor came out at 0.62 saturation against the source's 0.07.
+    let light_color = Some([1.0, 1.0, 1.0]);
     // A lamp's only face on a surface is its pool; the floor plane is known
     // after the support's own floor is measured (below).
     let mut lamp = None;

@@ -5902,7 +5902,11 @@ fn generate_field(args: &[String]) -> Result<(), String> {
                     }
                     count += 1.0;
                 }
-                if count >= 4.0 {
+                // A grazing face does not take its colour from a lit point cloud: the
+                // points on a floor were lit by the room, and the footless albedo the
+                // fit holds is the better estimate of the surface. Walls, seen face on,
+                // do take theirs.
+                if count >= 4.0 && axis != 1 {
                     let fitted = [0, 1, 2].map(|c| panel["albedo"][c].as_f64().unwrap_or(0.5) as f32);
                     let seen = [sum[0] / count, sum[1] / count, sum[2] / count];
                     panel["albedo"] = serde_json::json!(chroma_at_level(seen, fitted));
@@ -6160,7 +6164,9 @@ fn generate_field(args: &[String]) -> Result<(), String> {
     //   2.45  mean 0.136  contrast gap 0.119  (1.11x dark)  <- kept, both in band
     //   2.76  mean 0.153  contrast gap 0.125  (0.99x dark)  <- mean exact, out of band
     if let Some(options) = generated.get_mut("options").and_then(|value| value.as_object_mut()) {
-        options.insert("display_gain".into(), serde_json::json!(2.45));
+        // Calibrated, not chosen: gain = source mean / render mean, measured on the
+        // same corpus. With a neutral light the render's mean rose, so the gain fell.
+        options.insert("display_gain".into(), serde_json::json!(2.01));
     }
     if let Some(overlay) = scene.get("overlay") {
         generated["overlay"] = overlay.clone();

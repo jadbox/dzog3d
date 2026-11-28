@@ -1,33 +1,3 @@
-on a teal floor at 28 px is not an object, it is a smudge.
-
-**The pixel-only test, which is the honest one:** the 48 x 22 crop the engine now draws,
-upscaled without resampling, read with no context:
-
-> (1) Judging only from these pixels, it depicts a small, blurry, abstract shape -- likely a
-> stylized icon or sprite -- with **no clear recognizable form** due to extreme pixelation.
-> (2) The colour is predominantly a mix of teal and blue.
-
-So the earlier "ammo clip" read was the model's prior, exactly as suspected. **The footage
-does not contain the object**: 22 px tall in a 450-px frame, seen at 8 m, on a floor of its own
-colour.
-
-This is a **source limit, not an engine limit**, and it is the same class as the 26-px guard
-that started this work. What would unblock it: a frame where a pickup is within ~2 m of the
-camera, or one hand-marked box on a pickup the user knows is there. Everything downstream is
-built and waiting: page, billboard, measured size, provenance.
-
-### What the item work did establish
-
-- the billboard path is reachable from a generated bundle (style in the scene record);
-- a sprite's size comes from its measured angle, not a body prior;
-- an item with pixels is never also a capsule;
-- and the engine now refuses to pretend a 22-px patch is an object -- which is what
-  "observed never upgrades" means in practice.
-
-Suites: 301 field, 83 play.
-
-[showing lines 67-1043 of 1043; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_22395e02c001qLfT6qvoJffxql.out]
-## GATE PASS, from a measured ambient (contrast 0.631 vs 0.631)
 
 The lever the VLM named -- edge and contrast -- was the **ambient**, and its value was being
 measured wrong. `observed_appearance` set the fill from the **p90** luminance of the observed
@@ -1060,5 +1030,41 @@ that is a *passage* rather than a decorated box.
 **Not yet right:** the leaf's colour is the style default (dark red), and at 13 m in the lamp
 light it does not read as a door. That is the next polish -- and it is a colour with no
 observation behind it, so it will be labelled an inference either way.
+
+Suites: 83 play, 19 + 5 CLI.
+
+[showing lines 31-1064 of 1064; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_223f365c7001FD4kvpT6c7Llrx.out]
+## Polish: the light's hue belongs to the surface, not to the light (measured)
+
+The floor was **nine times too saturated**: source `[0.425, 0.418, 0.427]` at 0.07, render
+`[0.325, 0.753, 0.862]` at 0.62. Two causes, both the same error at different scales.
+
+**1. The illuminant estimate was the walls' hue.** `rheo_ingest::illuminant::chroma` reads a
+tint from the frame; in this room that is the walls' blue, so every neutral surface was tinted
+twice. The footage refutes a tinted light on its own evidence: its floor is neutral while its
+walls are deep blue, so the surfaces differ and the light is not what makes them differ. The
+light is now neutral, labelled `inferred-from-field`.
+
+**2. A grazing face took its colour from a lit point cloud.** The floor's points were lit by the
+room and were being used as its albedo. Walls, seen face on, still take theirs; horizontal faces
+keep the fitted albedo.
+
+**The display gain is a calibration, not a constant:** neutralising the light raised the render's
+mean, so the gain fell from 2.45 to **2.01** (`source mean / render mean`, measured on the same
+corpus).
+
+| | before | after |
+| --- | --- | --- |
+| mean | 0.137 (1.10x dark) | **0.153 (0.99x)** |
+| contrast gap | 0.113 | **0.071** |
+| distance | 0.373 | 0.447 |
+| gate | PASS | **PASS**, all gaps under 0.12 |
+
+`out/587_wolf3d_polish.png` and `out/588_wolf3d_polish_walk.mp4` are the build. The walls now
+read as lit blue brick with their courses visible; the level's absolute brightness is exact.
+
+**Still wrong, and named:** the floor remains blue `[0.233, 0.349, 0.556]` because its *albedo*
+comes from the generator's fitted palette, which is fitted from a room whose walls are blue. That
+is a material-fit question, not a light one, and it is the next polish.
 
 Suites: 83 play, 19 + 5 CLI.
