@@ -498,3 +498,138 @@ mod tests {
         assert!(proportion_signature([8.0, 3.0, 4.0])[0] > 0.0);
     }
 }
+
+/// Boundary samples on the room box: each plane clipped to the box, its
+/// polygon edges sampled. The support for the structural (Chamfer) distance.
+pub fn boundary_samples(planes: &[Plane], min: [f32; 3], max: [f32; 3], step: f32) -> Vec<[f32; 3]> {
+    let mut samples = Vec::new();
+    let step = step.max(1e-3);
+    for plane in planes {
+        let polygon = plane_box_polygon(plane.normal, plane.offset, min, max);
+        for index in 0..polygon.len() {
+            let a = polygon[index];
+            let b = polygon[(index + 1) % polygon.len()];
+            let length = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2) + (b[2] - a[2]).powi(2))
+                .sqrt();
+            let steps = (length / step).ceil().max(1.0) as usize;
+            for s in 0..=steps {
+                let t = s as f32 / steps as f32;
+                samples.push([
+                    a[0] + (b[0] - a[0]) * t,
+                    a[1] + (b[1] - a[1]) * t,
+                    a[2] + (b[2] - a[2]) * t,
+                ]);
+            }
+        }
+    }
+    samples
+}
+
+fn plane_box_polygon(normal: [f32; 3], offset: f32, min: [f32; 3], max: [f32; 3]) -> Vec<[f32; 3]> {
+    let length = dot(normal, normal).sqrt();
+    if length <= 1.0e-6 {
+        return Vec::new();
+    }
+    let normal = [normal[0] / length, normal[1] / length, normal[2] / length];
+    let offset = offset / length;
+    let mut points: Vec<[f32; 3]> = Vec::new();
+    for axis in 0..3 {
+        let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
+        for i in 0..2 {
+            for j in 0..2 {
+                let mut a = [0.0f32; 3];
+                let mut b = [0.0f32; 3];
+                a[axis] = min[axis];
+                b[axis] = max[axis];
+                a[u] = if i == 0 { min[u] } else { max[u] };
+                b[u] = a[u];
+                a[v] = if j == 0 { min[v] } else { max[v] };
+                b[v] = a[v];
+                let da = dot(normal, a) + offset;
+                let db = dot(normal, b) + offset;
+                if da * db < 0.0 {
+                    let t = da / (da - db);
+                    points.push([
+                        a[0] + (b[0] - a[0]) * t,
+                        a[1] + (b[1] - a[1]) * t,
+                        a[2] + (b[2] - a[2]) * t,
+                    ]);
+                }
+            }
+        }
+    }
+    if points.len() < 3 {
+        return Vec::new();
+    }
+    let centre = points.iter().fold([0.0f32; 3], |sum, p| {
+        [sum[0] + p[0], sum[1] + p[1], sum[2] + p[2]]
+    });
+    let centre = [centre[0] / points.len() as f32, centre[1] / points.len() as f32, centre[2] / points.len() as f32];
+    let reference = if normal[2].abs() < 0.9 { [0.0, 0.0, 1.0] } else { [1.0, 0.0, 0.0] };
+    let basis_u = unit(cross(normal, reference));
+    let basis_v = cross(normal, basis_u);
+    points.sort_by(|a, b| {
+        let angle = |point: &[f32; 3]| {
+            let rel = [point[0] - centre[0], point[1] - centre[1], point[2] - centre[2]];
+            (dot(rel, basis_v)).atan2(dot(rel, basis_u))
+        };
+        angle(a).total_cmp(&angle(b))
+    });
+    points
+}
+
+/// Chamfer distance between two boundary sample sets, quotiented by the
+/// gravity-preserving symmetries (yaw rotations and the mirror), normalized by
+/// the region height. A rotation of the same form is not novelty.
+pub fn structural_distance(
+    a: &[[f32; 3]],
+    b: &[[f32; 3]],
+    centre: [f32; 3],
+    height: f32,
+) -> f32 {
+    if a.is_empty() || b.is_empty() {
+        return f32::INFINITY;
+    }
+    let one_way = |from: &[[f32; 3]], to: &[[f32; 3]]| -> f32 {
+        from.iter()
+            .map(|p| {
+                to.iter()
+                    .map(|q| {
+                        (p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2)
+                    })
+                    .fold(f32::INFINITY, f32::min)
+                    .sqrt()
+            })
+            .sum::<f32>()
+            / from.len() as f32
+    };
+    let mirror: Vec<[f32; 3]> = b
+        .iter()
+        .map(|p| [2.0 * centre[0] - p[0], p[1], p[2]])
+        .collect();
+    let mut best = f32::INFINITY;
+    for step in 0..24 {
+        let angle = step as f32 * std::f32::consts::TAU / 24.0;
+        let (sin, cos) = angle.sin_cos();
+        let transform = |points: &[[f32; 3]]| -> Vec<[f32; 3]> {
+            points
+                .iter()
+                .map(|p| {
+                    let x = p[0] - centre[0];
+                    let z = p[2] - centre[2];
+                    [
+                        centre[0] + cos * x - sin * z,
+                        p[1],
+                        centre[2] + sin * x + cos * z,
+                    ]
+                })
+                .collect()
+        };
+        for source in [b, mirror.as_slice()] {
+            let turned = transform(source);
+            let distance = 0.5 * (one_way(a, &turned) + one_way(&turned, a));
+            best = best.min(distance);
+        }
+    }
+    best / height.max(1e-3)
+}

@@ -3922,8 +3922,173 @@ fn generate(args: &[String]) -> Result<(), String> {
     match args {
         [verb, rest @ ..] if verb == "field" => generate_field(rest),
         [verb, rest @ ..] if verb == "verify" => generate_verify(rest),
+        [verb, rest @ ..] if verb == "novelty" => generate_novelty(rest),
         _ => Err("usage: rheo generate field --bundle <rheob> --seed <n> --out <rheob>".into()),
     }
+}
+
+/// Chamfer structural novelty across seeds, quotiented by the
+/// gravity-preserving symmetries (yaw rotations and mirror). A rotation of the
+/// same form is not novelty; a copy is the control.
+fn generate_novelty(args: &[String]) -> Result<(), String> {
+    let mut source: Option<PathBuf> = None;
+    let mut facets_path: Option<PathBuf> = None;
+    let mut seeds: Vec<u64> = Vec::new();
+    let mut index = 0;
+    while index < args.len() {
+        match (args[index].as_str(), args.get(index + 1)) {
+            ("--source", Some(value)) => source = Some(PathBuf::from(value)),
+            ("--facets", Some(value)) => facets_path = Some(PathBuf::from(value)),
+            ("--seeds", Some(value)) => {
+                seeds = value
+                    .split(',')
+                    .filter_map(|seed| seed.trim().parse().ok())
+                    .collect()
+            }
+            (key, _) => return Err(format!("unknown generate novelty option {key}")),
+        }
+        index += 2;
+    }
+    let source = source.ok_or("generate novelty needs --source")?;
+    let seeds = if seeds.is_empty() { vec![7, 12, 21, 33, 44] } else { seeds };
+    let bytes = std::fs::read(&source).map_err(|error| error.to_string())?;
+    let scene: serde_json::Value = serde_json::from_slice(&read_section(&bytes, "scene")?)
+        .map_err(|error| format!("scene: {error}"))?;
+    let mut program = rheo_dzog::field_program::extract(&scene)?;
+    if let Some(path) = facets_path {
+        let payload: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).map_err(|error| error.to_string())?)
+                .map_err(|error| format!("facets: {error}"))?;
+        if let Some(facets) = payload.as_array() {
+            program.facets = facets
+                .iter()
+                .filter_map(|facet| {
+                    let normal = facet.get("normal")?.as_array()?;
+                    Some(rheo_dzog::field_program::Facet {
+                        normal: [
+                            normal.first()?.as_f64()? as f32,
+                            normal.get(1)?.as_f64()? as f32,
+                            normal.get(2)?.as_f64()? as f32,
+                        ],
+                        offset: facet.get("offset")?.as_f64()? as f32,
+                        support: 1,
+                    })
+                })
+                .collect();
+        }
+    }
+    let room = program.room;
+    let height = (room[4] - room[1]).max(0.1);
+    let centre = [
+        0.5 * (room[0] + room[3]),
+        0.5 * (room[1] + room[4]),
+        0.5 * (room[2] + room[5]),
+    ];
+    let plane_set = |facets: &[rheo_dzog::field_program::Facet]| -> Vec<rheo_dzog::support_planes::Plane> {
+        facets
+            .iter()
+            .map(|facet| rheo_dzog::support_planes::Plane {
+                normal: facet.normal,
+                offset: facet.offset,
+                support: facet.support,
+                ..Default::default()
+            })
+            .collect()
+    };
+    let step = height / 40.0;
+    let source_planes = plane_set(&program.facets);
+    let source_samples = rheo_dzog::support_planes::boundary_samples(
+        &source_planes,
+        [room[0], room[1], room[2]],
+        [room[3], room[4], room[5]],
+        step,
+    );
+    let mut distances = Vec::new();
+    let mut sets: Vec<Vec<[f32; 3]>> = Vec::new();
+    for seed in &seeds {
+        let generated = rheo_dzog::field_program::generate(&program, *seed);
+        let facets: Vec<rheo_dzog::field_program::Facet> = generated["program"]["facets"]
+            .as_array()
+            .map(|facets| {
+                facets
+                    .iter()
+                    .filter_map(|facet| {
+                        let normal = facet.get("normal")?.as_array()?;
+                        Some(rheo_dzog::field_program::Facet {
+                            normal: [
+                                normal.first()?.as_f64()? as f32,
+                                normal.get(1)?.as_f64()? as f32,
+                                normal.get(2)?.as_f64()? as f32,
+                            ],
+                            offset: facet.get("offset")?.as_f64()? as f32,
+                            support: 1,
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let room = &generated["room"];
+        let min = [
+            room["min"][0].as_f64().unwrap_or(0.0) as f32,
+            room["min"][1].as_f64().unwrap_or(0.0) as f32,
+            room["min"][2].as_f64().unwrap_or(0.0) as f32,
+        ];
+        let max = [
+            room["max"][0].as_f64().unwrap_or(0.0) as f32,
+            room["max"][1].as_f64().unwrap_or(0.0) as f32,
+            room["max"][2].as_f64().unwrap_or(0.0) as f32,
+        ];
+        let samples = rheo_dzog::support_planes::boundary_samples(
+            &plane_set(&facets),
+            min,
+            max,
+            step,
+        );
+        let distance = rheo_dzog::support_planes::structural_distance(
+            &samples,
+            &source_samples,
+            centre,
+            height,
+        );
+        println!("  seed {seed:2}  structural {distance:.4}");
+        distances.push(distance);
+        sets.push(samples);
+    }
+    let mut pairwise = Vec::new();
+    for i in 0..sets.len() {
+        for j in i + 1..sets.len() {
+            pairwise.push(rheo_dzog::support_planes::structural_distance(
+                &sets[i], &sets[j], centre, height,
+            ));
+        }
+    }
+    pairwise.sort_by(f32::total_cmp);
+    let median = {
+        let mut sorted = distances.clone();
+        sorted.sort_by(f32::total_cmp);
+        sorted[sorted.len() / 2]
+    };
+    let iqr = if pairwise.is_empty() {
+        0.0
+    } else {
+        pairwise[(pairwise.len() * 3) / 4] - pairwise[pairwise.len() / 4]
+    };
+    let copy = rheo_dzog::support_planes::structural_distance(
+        &source_samples,
+        &source_samples,
+        centre,
+        height,
+    );
+    println!(
+        "novelty: median {median:.4} {} (limit 0.15)   inter-seed IQR {iqr:.4} {} (limit 0.05)",
+        if median > 0.15 { "PASS" } else { "FAIL" },
+        if iqr > 0.05 { "PASS" } else { "FAIL" }
+    );
+    println!(
+        "  control (source vs itself): {copy:.4} {}",
+        if copy > 0.15 { "PASS (bad)" } else { "FAIL as required" }
+    );
+    Ok(())
 }
 
 /// The first measured generative gate: a generated level must sit inside its

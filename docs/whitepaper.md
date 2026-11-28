@@ -2189,7 +2189,12 @@ generator as a **probabilistic inverse projection**:
   inward normal; `rheo-play` parses `program.facets` and the generator
   conjugates the source facets into the generated frame. The generated picture
   now carries the oblique distinctions (`out/471`), and the live gate reads
-  plane-relation 0.0048 and proportions 0.0000.
+  plane-relation 0.0048 and proportions 0.0000. Structural novelty is the
+  Chamfer distance between boundary samples, minimized over the
+  gravity-preserving symmetries (yaw rotations and the mirror) and normalized
+  by height: seeds 7/12/21/33/44 read a median **0.2967** and an inter-seed
+  IQR of **0.3627**; a copy reads **0.0000**. A cross-family control still
+  requires a second seed schema.
 
 - **A level is re-seeded from its own relations, not its vertices.** The
   field program carries the level's generative seed: room proportions, the
