@@ -6544,7 +6544,11 @@ mod tests {
     }
 
     #[test]
-    fn a_door_leaf_has_nine_slats_and_slides() {
+    fn a_door_leaf_is_a_slab_of_the_world_not_a_row_of_capsules() {
+        // A leaf drawn as nine capsules merges into a rounded lozenge at any
+        // distance -- a red pill, not a door. The leaf is placed as a panel in its
+        // aperture by the frame loop (`door_leaves`), so the interaction adds no
+        // geometry of its own.
         let mut door = Interactable {
             position: [0.0, 0.0, 2.0],
             radius: 1.5,
@@ -6553,17 +6557,10 @@ mod tests {
             span: 2.2,
         };
         let cyan = [0.05, 0.55, 0.65];
-        let closed = door.capsules(cyan, DoorMotion::Slide);
-        assert_eq!(closed.len(), 9);
-        assert!((closed[4].a[0]).abs() < 1.0e-6);
-        door.state = 1;
-        let open = door.capsules(cyan, DoorMotion::Slide);
-        let lifted = door.capsules(cyan, DoorMotion::Lift);
-        assert!(
-            lifted[4].a[1] > closed[4].a[1] + 2.0,
-            "a lift door rises into the ceiling"
-        );
-        assert!((open[4].a[0] - 2.86).abs() < 1.0e-4, "{:?}", open[4].a);
+        assert!(door.capsules(cyan, DoorMotion::Slide).is_empty());
+        door.apply();
+        assert_eq!(door.state, 1, "a locked leaf unlocks to one, it does not count up");
+        assert!(door.capsules(cyan, DoorMotion::Lift).is_empty());
     }
 
     #[test]
