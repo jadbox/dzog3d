@@ -895,3 +895,41 @@ square-padded tile, and the 90-degree transpose.
 | `out/535` | guard page transposed and padded -- VLM: "a guard or enemy ... not a pillar" |
 | `out/536` | **brick + guard tour, 180 frames at 1280x640** |
 | `out/537` | **hero still: guard through the doorway, pistol in hand, brick walls** |
+
+## The item: a numeric detector finds pickups the model could not, and one is placed
+
+Six per-frame VLM groundings had returned nothing, so the question was whether the
+pickups were absent or the *question* was wrong. A numeric detector answered it: saturated
+pixels, **not** the blue/teal of the walls, in the floor band, component area 25-600 px.
+
+```
+110 candidate sprites across 45 of 72 frames
+```
+
+The largest candidates, cropped and shown to the model together:
+
+> - **f_0048: Likely a chalice** (yellowish object, possibly glowing).
+> - **f_0065: Probably a chest** (orange/brown structure with vertical lines).
+> - f_0072: wall/floor. f_0045: wall/floor.
+
+So the footage **does** hold pickups; they are 46x18 px, and a per-frame "is there a
+pickup?" question at that size finds nothing. A numerical proposal plus a crop read finds
+two.
+
+**The chalice is placed** (`--bodies`, `kind: item`):
+
+```
+height 0.50 m, distance 8.0 m
+provenance "inference: sprite-on-gaze-surface, observed-page (VLM: chalice)"
+page 128x128, transposed and square-padded as the guard taught
+capsule [1.38, 0, 0] .. [1.38, 0.50, 0]   actor kind "item"
+```
+
+`out/538` is the render. The item exists in the world at a labelled support -- the first
+item placed in any generated world in this work -- and its appearance is a **46x18 px
+sprite scaled to a 0.5 m object**, so it reads as a small coloured object rather than a
+chalice.
+
+The floor cue was tried first and returned 23.6 m (outside the room) because the sprite's
+feet sit 32 px from the horizon; that is why the support is labelled an inference rather
+than a measurement.
