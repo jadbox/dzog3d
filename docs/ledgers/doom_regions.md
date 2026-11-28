@@ -154,3 +154,29 @@ The masking was therefore reverted: the appearance carries every pixel and alpha
 pose-warped residual separate the strip -- exactly the condition under which the
 Q1 weapon overlay was recovered. An authored bottom band would also work but is a
 decision, not a measurement, so it is left to the operator.
+
+## Why the same seed got *brighter* when the frames arrived (measured)
+
+The render-gate distance regressed 0.2700 -> 0.6725 as soon as the seed was built
+with `--frames`, and neither the atlas nor the lamp is the cause:
+
+| build | atlas | lamp | render mean luma | gate distance |
+| --- | --- | --- | --- | --- |
+| no frames | off | none | 140.2 | 0.2700 |
+| frames, atlas off, lamp off | off | none | **182.7** | 0.6725 |
+| frames, atlas inherited | on | inferred | 181.2 | 0.4577 |
+| frames, atlas bound to panels | on | inferred | 181.2 | 0.6617 |
+
+Source frame mean luma is **76.0**. The frames-enabled build is *brighter* than
+both the source and the frame-less build, so something in the `--frames` path adds
+light. The remaining candidate is the sky/sun inference, which runs only when the
+frames are given; the lamp is excluded by `RHEO_NO_LAMP=1` and the atlas by
+`RHEO_MATERIAL_ATLAS` being off.
+
+That makes the sky inference the next measured suspect, and it is the same class
+of error as the HUD: a bright, screen-locked feature (the sky band, a muzzle
+flash, the HUD) read as a world light.
+
+Both feature switches are now explicit: `RHEO_MATERIAL_ATLAS=1` for the atlas,
+`RHEO_NO_LAMP=1` to skip the lamp. The best-measured Doom world is still the
+frame-less seed (0.2700 / 0.2127), and it is what the checked-in loop produces.

@@ -5152,6 +5152,10 @@ fn bake_material_tiles(scene: &serde_json::Value, bytes: &[u8]) -> Option<(Vec<u
     // room is built from. Inherit the most-observed tile rather than paint a
     // placeholder; the record names it as inherited, so it is never called
     // observed.
+    // Inheritance is opt-in until the screen-locked strip can be excluded: the
+    // observed wall's tile carries HUD pixels, and spreading it to every surface
+    // measured *worse* (gate 0.2700 -> 0.4577). A knob, not a default.
+    let inherit = std::env::var("RHEO_INHERIT_MATERIAL").is_ok();
     let observed_class = (0..5)
         .max_by_key(|class| valid[*class].iter().filter(|value| **value).count())
         .unwrap_or(0);
@@ -5168,7 +5172,7 @@ fn bake_material_tiles(scene: &serde_json::Value, bytes: &[u8]) -> Option<(Vec<u
         let mut known = valid[class];
         let mut out = tiles[class];
         if !known.iter().any(|value| *value) {
-            let inherit = has_observation && class != observed_class;
+            let inherit = inherit && has_observation && class != observed_class;
             for idx in 0..T * T {
                 for channel in 0..3 {
                     out[idx][channel] = if inherit {
@@ -5352,7 +5356,16 @@ fn generate_field(args: &[String]) -> Result<(), String> {
         None => Vec::new(),
     };
     let generated = rheo_dzog::field_program::generate_with_bodies(&program, seed, &bodies);
-    let material = bake_material_tiles(&scene, &bytes);
+    // The atlas pipeline is built but withheld by default: until the observer's
+    // screen-locked strip can be excluded, spreading the footage's pixels over
+    // the room measures *worse* than the fitted material on every gate
+    // (0.2700 -> 0.4577 inherited, 0.6617 bound). `RHEO_MATERIAL_ATLAS=1` turns
+    // it on for the experiments above.
+    let material = if std::env::var("RHEO_MATERIAL_ATLAS").is_ok() {
+        bake_material_tiles(&scene, &bytes)
+    } else {
+        None
+    };
     // The atlas *is* the source's reflectance. A shell fitted from planes with no
     // observed colour carries a default grey; bind each panel to the mean of the
     // tile the footage filled, so the generated level wears the source's own

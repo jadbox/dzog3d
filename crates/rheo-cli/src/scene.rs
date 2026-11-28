@@ -958,7 +958,11 @@ pub fn build(
     // support's own floor, not an authored one.
     if let Some(dir) = frames {
         let floor = [gravity[0] * y0, gravity[1] * y0, gravity[2] * y0];
-        lamp = match rheo_ingest::lamp::infer(evidence, dir, floor, gravity) {
+        lamp = match if std::env::var("RHEO_NO_LAMP").is_ok() {
+            Err("lamp inference disabled".to_string())
+        } else {
+            rheo_ingest::lamp::infer(evidence, dir, floor, gravity)
+        }{
             Ok(estimate) => Some(estimate),
             Err(reason) => {
                 // A refusal is a measurement: say why no lamp was inferred.
