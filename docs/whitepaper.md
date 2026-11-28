@@ -2336,7 +2336,10 @@ generator as a **probabilistic inverse projection**:
   The level itself is an accepted, measured trade-off: after the edge-aware
   fusion the fused surface wins MAE (19.07 against 19.22) and SSIM (0.411
   against 0.382); the three-view warp wins edge IoU (0.275 against 0.213) and
-  MS-SSIM (0.455 against 0.448). The bilateral closed part of the gap
+  MS-SSIM (0.455 against 0.448). This is formalized as a reproducible report
+  (`scripts/tradeoff.py`), which runs both faces and prints the winner per
+  metric: the result is 2-2, no face dominates, and it is recorded as an
+  accepted trade-off, not an open defect. The bilateral closed part of the gap
   (edge IoU 0.206 -> 0.213) but not all of it. A resolution and sampling sweep
   confirms the gap is fundamental, not a filter choice: a finer fusion cell adds
   at most 0.002 edge IoU at a 0.07 MAE cost; a full-resolution bilinear flux
