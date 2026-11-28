@@ -343,3 +343,34 @@ causes, both real:
 This is the third time a VLM read has corrected a claim I was about to make (Doom's
 Shambler, the status-bar-as-weapon, and now the pistol-as-figure). The pattern is
 consistent: a sprite in an unmatched room is read by its *context*, not its pixels.
+
+## The player weapon is verified with context
+
+The pistol sprite was read twice. Crop-only: "no weapon... a pixelated character". With
+the room's lower third and the HUD in the crop:
+
+> **(a) the player's held weapon.** You see a pixelated, blocky object at the bottom
+> centre that resembles a gun or weapon being held by the player... The HUD elements
+> (HP, ENEMY, AMMO) further confirm it's a first-person perspective.
+
+So the composite is a **verified** player weapon on this evidence:
+
+| measurement | value |
+| --- | --- |
+| channel | observer overlay, band-bounded above the HUD |
+| gate | MAE in the overlay rect 34.9 with, 60.4 without (-25.5) |
+| identity | confirmed, (a) held weapon, with room + HUD context |
+| artefacts | `out/526` still, `out/527` tour |
+
+The lesson is the same one the Doom weapon taught, and it is now general: **an overlay
+sprite is identified by the frame it sits in, not by its own pixels.** A crop that
+removes the room and the HUD removes the evidence that it is a weapon.
+
+## A pickup was sought and not found
+
+Grounding `big/f_0049.png` for a cross, treasure, ammo, food or corpse returned
+**none**. The orange sprite to the right of the pistol in that frame is the pistol's own
+muzzle flash / hand, not a separate item. So no item is placed: the capture's frames the
+model covers were checked and carry none that the model can ground.
+
+An item needs either a frame where the model sees one, or a human-marked box.
