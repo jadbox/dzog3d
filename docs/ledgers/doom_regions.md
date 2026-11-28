@@ -590,3 +590,37 @@ atlas. That is a bake-side producer plus the panel JSON, not a shader change.
 available from this capture, and it would make one wall of the generated Doom room
 wear the footage instead of grey. Everything else needs a capture that observes more
 than two walls.
+
+## Per-panel pages: the first material change that helps (measured)
+
+`Panel.sample` is the channel that reaches `hit.tex`, and it is per panel. The bake
+now produces one 48x48 page per panel the views faced (cosine >= 0.5, alpha kept) and
+attaches it to the generated panels on the same plane, matched by each room's own
+normalized centre (not the face, whose offset is the shell thickness and scales).
+
+```
+page: panel 1 axis 0 12.9% of the face
+page: panel 3 axis 2 16.6% of the face
+page: source panel 3 -> 2 generated panel(s)
+```
+
+| build | vs `doom_full` | vs `doom_walk` |
+| --- | --- | --- |
+| no atlas | 0.2997 | 0.2830 |
+| class atlas, 1 m patch | 0.2991 | 0.2871 |
+| class atlas, whole face | 0.3047 | 0.2891 |
+| **per-panel pages** | **0.1892** | **0.1737** |
+
+That is a 37 % and 39 % improvement over the frame-less build, and the first time a
+material channel has moved the gate downward at all. The reason is visible in
+`out/510`: the surfaces now carry the footage's own pixels instead of a grey albedo,
+which is what the radiance statistics were asking for.
+
+**The content is still contaminated.** `out/510` shows HUD fragments -- the status
+bar's tanks and lettering -- printed onto the floor, because the page is baked from
+whole frames and the screen-locked strip could not be masked (three detectors,
+falsified). So the gate improves for the right reason (radiance) and the wrong
+reason (HUD pixels) at once.
+
+Source panel 1 (12.9 %) still attaches to 0 generated panels: the x-min wall is baked
+but not matched. That is the next small fix.

@@ -4841,6 +4841,148 @@ fn observed_appearance(bytes: &[u8]) -> Option<([f32; 3], f32)> {
 /// tiles. Each class keeps its sharpest plane; the tile is mirror-tiled and
 /// normalised to unit mean. This is the source material flattened to its
 /// plane, not a crop and not a blur of many views.
+/// One page per panel the footage faced, on the channel that reaches `hit.tex`.
+///
+/// The class atlas keeps one plate per class, so two walls of the same class lose
+/// one of them (measured: 11.6 % of the room's observed surface). `Panel.sample`
+/// is per panel, so every observed panel keeps its own page. The projection is the
+/// same law the atlas uses: in frame, front side, cosine at least 0.5.
+fn bake_panel_pages(
+    scene: &serde_json::Value,
+    bytes: &[u8],
+) -> Vec<(usize, Vec<u8>, u32, u32)> {
+    const T: u32 = 48;
+    let Ok(raw) = read_section(bytes, "evidence/appearance") else {
+        return Vec::new();
+    };
+    if raw.len() < 8 || &raw[0..4] != b"OBSV" {
+        return Vec::new();
+    }
+    struct View {
+        position: [f32; 3],
+        yaw: f32,
+        pitch: f32,
+        fov: f32,
+        width: usize,
+        height: usize,
+        rgba: image::RgbaImage,
+    }
+    impl View {
+        fn project(&self, p: [f32; 3], normal: [f32; 3]) -> Option<(f32, f32, f32)> {
+            let (sy, cy) = self.yaw.sin_cos();
+            let (sp, cp) = self.pitch.sin_cos();
+            let forward = [sy * cp, sp, cy * cp];
+            let right = [cy, 0.0, -sy];
+            let up = [
+                forward[1] * right[2] - forward[2] * right[1],
+                forward[2] * right[0] - forward[0] * right[2],
+                forward[0] * right[1] - forward[1] * right[0],
+            ];
+            let rel = [
+                p[0] - self.position[0],
+                p[1] - self.position[1],
+                p[2] - self.position[2],
+            ];
+            let vz = rel[0] * forward[0] + rel[1] * forward[1] + rel[2] * forward[2];
+            let facing = -(normal[0] * rel[0] + normal[1] * rel[1] + normal[2] * rel[2]);
+            if vz < 0.2 || facing <= 0.05 {
+                return None;
+            }
+            let fx = (self.height as f32 * 0.5) / (0.5 * self.fov.to_radians()).tan().max(1e-6);
+            let u = self.width as f32 * 0.5 + fx * (rel[0] * right[0] + rel[1] * right[1] + rel[2] * right[2]) / vz;
+            let v = self.height as f32 * 0.5 - fx * (rel[0] * up[0] + rel[1] * up[1] + rel[2] * up[2]) / vz;
+            if u < 0.0 || v < 0.0 || u >= self.width as f32 - 1.0 || v >= self.height as f32 - 1.0 {
+                return None;
+            }
+            Some((u, v, facing / (rel[0] * rel[0] + rel[1] * rel[1] + rel[2] * rel[2]).sqrt().max(1e-6)))
+        }
+    }
+    let count = u32::from_le_bytes(raw[4..8].try_into().unwrap()) as usize;
+    let mut views = Vec::new();
+    let mut offset = 8usize;
+    for _ in 0..count {
+        if offset + 32 > raw.len() { break; }
+        let f = |at: usize| f32::from_le_bytes(raw[at..at + 4].try_into().unwrap());
+        let position = [f(offset), f(offset + 4), f(offset + 8)];
+        let yaw = f(offset + 12);
+        let pitch = f(offset + 16);
+        let fov = f(offset + 20);
+        let name_len = u32::from_le_bytes(raw[offset + 28..offset + 32].try_into().unwrap()) as usize;
+        let at = offset + 32 + name_len;
+        if at + 12 > raw.len() { break; }
+        let width = u32::from_le_bytes(raw[at..at + 4].try_into().unwrap()) as usize;
+        let height = u32::from_le_bytes(raw[at + 4..at + 8].try_into().unwrap()) as usize;
+        let length = u32::from_le_bytes(raw[at + 8..at + 12].try_into().unwrap()) as usize;
+        let start = at + 12;
+        if start + length > raw.len() { break; }
+        if let Ok(image) = image::load_from_memory(&raw[start..start + length]) {
+            views.push(View { position, yaw, pitch, fov, width, height, rgba: image.to_rgba8() });
+        }
+        offset = start + length;
+    }
+    if views.is_empty() { return Vec::new(); }
+    let at = |value: &serde_json::Value, axis: usize| value[axis].as_f64().unwrap_or(0.0) as f32;
+    let mut pages = Vec::new();
+    for (index, panel) in scene["panels"].as_array().map(|v| v.as_slice()).unwrap_or(&[]).iter().enumerate() {
+        let b = [
+            at(&panel["min"], 0), at(&panel["min"], 1), at(&panel["min"], 2),
+            at(&panel["max"], 0), at(&panel["max"], 1), at(&panel["max"], 2),
+        ];
+        let size = [b[3] - b[0], b[4] - b[1], b[5] - b[2]];
+        let axis = (0..3).min_by(|a, c| size[*a].total_cmp(&size[*c])).unwrap_or(1);
+        let u_ax = (axis + 1) % 3;
+        let v_ax = (axis + 2) % 3;
+        let mut normal = [0f32; 3];
+        normal[axis] = 1.0;
+        let mut pixels = vec![0u8; (T * T * 4) as usize];
+        let mut valid = vec![false; (T * T) as usize];
+        let mut covered = 0usize;
+        for iv in 0..T {
+            for iu in 0..T {
+                let mut p = [0f32; 3];
+                p[axis] = b[axis + 3];
+                p[u_ax] = b[u_ax] + (iu as f32 + 0.5) / T as f32 * size[u_ax];
+                p[v_ax] = b[v_ax] + (iv as f32 + 0.5) / T as f32 * size[v_ax];
+                let mut sum = [0f32; 3];
+                let mut weight = 0f32;
+                for view in &views {
+                    if let Some((u, v, cosine)) = view.project(p, normal) {
+                        if cosine >= 0.5 {
+                            let pixel = view.rgba.get_pixel(u as u32, v as u32);
+                            if pixel[3] >= 128 {
+                                for c in 0..3 {
+                                    sum[c] += cosine * pixel[c] as f32;
+                                }
+                                weight += cosine;
+                            }
+                        }
+                    }
+                }
+                let idx = (iv * T + iu) as usize;
+                if weight > 0.0 {
+                    for c in 0..3 {
+                        pixels[idx * 4 + c] = (sum[c] / weight) as u8;
+                    }
+                    pixels[idx * 4 + 3] = 255;
+                    valid[idx] = true;
+                    covered += 1;
+                }
+            }
+        }
+        if covered * 20 < (T * T) as usize {
+            continue; // under 5 % of the face: a page of holes is not a page
+        }
+        pages.push((index, pixels, T, T));
+        if std::env::var("RHEO_BAKE_COVERAGE").is_ok() {
+            eprintln!(
+                "page: panel {index} axis {axis} {:.1}% of the face",
+                100.0 * covered as f32 / (T * T) as f32
+            );
+        }
+    }
+    pages
+}
+
 fn bake_material_tiles(scene: &serde_json::Value, bytes: &[u8]) -> Option<(Vec<u8>, [f32; 3], [f32; 3], [f32; 3])> {
     let raw = read_section(bytes, "evidence/appearance").ok()?;
     if raw.len() < 8 || &raw[0..4] != b"OBSV" {
@@ -5398,6 +5540,14 @@ fn generate_field(args: &[String]) -> Result<(), String> {
     } else {
         None
     };
+    // Per-panel pages: every panel the views faced gets its own page on the
+    // channel that reaches hit.tex (`Panel.sample`), so a second wall is not
+    // discarded by the one-plate-per-class rule.
+    let pages = if std::env::var("RHEO_MATERIAL_ATLAS").is_ok() {
+        bake_panel_pages(&scene, &bytes)
+    } else {
+        Vec::new()
+    };
     // The atlas *is* the source's reflectance. A shell fitted from planes with no
     // observed colour carries a default grey; bind each panel to the mean of the
     // tile the footage filled, so the generated level wears the source's own
@@ -5441,6 +5591,52 @@ fn generate_field(args: &[String]) -> Result<(), String> {
                     panel["albedo"] = serde_json::json!(colour);
                 }
             }
+        }
+    }
+    // Attach each observed page to the generated panels on the same plane. The
+    // plane is matched in each room's own normalized frame, because the generator
+    // scales the room and a raw coordinate would miss.
+    for (index, pixels, width_px, height_px) in pages {
+        let Some(source) = scene["panels"].get(index) else { continue };
+        let at = |value: &serde_json::Value, axis: usize| value[axis].as_f64().unwrap_or(0.0) as f32;
+        let sb = [
+            at(&source["min"], 0), at(&source["min"], 1), at(&source["min"], 2),
+            at(&source["max"], 0), at(&source["max"], 1), at(&source["max"], 2),
+        ];
+        let ssize = [sb[3] - sb[0], sb[4] - sb[1], sb[5] - sb[2]];
+        let saxis = (0..3).min_by(|a, c| ssize[*a].total_cmp(&ssize[*c])).unwrap_or(1);
+        let sroom = &scene["room"];
+        let (slow, shigh) = (at(&sroom["min"], saxis), at(&sroom["max"], saxis));
+        // The panel's *centre* on the thinnest axis, not its face: the face
+        // offset is the shell thickness, which scales with the room.
+        let sfrac = (0.5 * (sb[saxis] + sb[saxis + 3]) - slow) / (shigh - slow).max(1.0e-6);
+        let (gmin, gmax) = (at(&generated["room"]["min"], saxis), at(&generated["room"]["max"], saxis));
+        let Some(panels) = generated.get_mut("panels").and_then(|value| value.as_array_mut()) else { continue };
+        let mut attached = 0usize;
+        for panel in panels.iter_mut() {
+            let gb = [
+                at(&panel["min"], 0), at(&panel["min"], 1), at(&panel["min"], 2),
+                at(&panel["max"], 0), at(&panel["max"], 1), at(&panel["max"], 2),
+            ];
+            let gsize = [gb[3] - gb[0], gb[4] - gb[1], gb[5] - gb[2]];
+            let gaxis = (0..3).min_by(|a, c| gsize[*a].total_cmp(&gsize[*c])).unwrap_or(1);
+            if gaxis != saxis {
+                continue;
+            }
+            let gfrac = (0.5 * (gb[gaxis] + gb[gaxis + 3]) - gmin) / (gmax - gmin).max(1.0e-6);
+            if (gfrac - sfrac).abs() > 0.05 {
+                continue;
+            }
+            panel["sample"] = serde_json::json!({
+                "width": width_px,
+                "height": height_px,
+                "rgba": pixels,
+            });
+            panel["sample_provenance"] = serde_json::json!("observed-page");
+            attached += 1;
+        }
+        if std::env::var("RHEO_BAKE_COVERAGE").is_ok() {
+            eprintln!("page: source panel {index} -> {attached} generated panel(s)");
         }
     }
     // The observer's face is a record, not only a section: its rect, coverage and
