@@ -1018,6 +1018,101 @@ fn fuse_light_field(
             rgba[target + 3] = 255;
         }
     }
+    // The observed face does not stop at its boundary: the unobserved pixels
+    // are the same field continued. Solve Laplace on a coarse grid with the
+    // observed colours fixed (Dirichlet) and the proxy's own tone as the
+    // interior prior, then lift it back. No borrowed page, no block.
+    const COARSE: usize = 4;
+    let cw = (width / COARSE).max(1);
+    let ch = (height / COARSE).max(1);
+    let mut grid = vec![[0.0f32; 3]; cw * ch];
+    let mut observed_sum = vec![[0.0f32; 3]; cw * ch];
+    let mut proxy_sum = vec![[0.0f32; 3]; cw * ch];
+    let mut observed_count = vec![0u32; cw * ch];
+    let mut proxy_count = vec![0u32; cw * ch];
+    let mut fixed = vec![false; cw * ch];
+    for y in 0..height {
+        let cy = (y / COARSE).min(ch - 1);
+        for x in 0..width {
+            let cx = (x / COARSE).min(cw - 1);
+            let cell = cy * cw + cx;
+            let at = (y * width + x) * 4;
+            if fused_depth[y * width + x].is_finite() {
+                for channel in 0..3 {
+                    observed_sum[cell][channel] += rgba[at + channel] as f32;
+                }
+                observed_count[cell] += 1;
+            } else {
+                for channel in 0..3 {
+                    proxy_sum[cell][channel] += rgba[at + channel] as f32;
+                }
+                proxy_count[cell] += 1;
+            }
+        }
+    }
+    for cell in 0..cw * ch {
+        if observed_count[cell] > 0 {
+            fixed[cell] = true;
+            for channel in 0..3 {
+                grid[cell][channel] =
+                    observed_sum[cell][channel] / observed_count[cell] as f32;
+            }
+        } else if proxy_count[cell] > 0 {
+            for channel in 0..3 {
+                grid[cell][channel] = proxy_sum[cell][channel] / proxy_count[cell] as f32;
+            }
+        }
+    }
+    for _ in 0..32 {
+        let previous = grid.clone();
+        for y in 0..ch {
+            for x in 0..cw {
+                let cell = y * cw + x;
+                if fixed[cell] {
+                    continue;
+                }
+                let mut sum = [0.0f32; 3];
+                for (dx, dy) in [(1i32, 0i32), (-1, 0), (0, 1), (0, -1)] {
+                    let nx = (x as i32 + dx).clamp(0, cw as i32 - 1) as usize;
+                    let ny = (y as i32 + dy).clamp(0, ch as i32 - 1) as usize;
+                    let neighbour = previous[ny * cw + nx];
+                    for channel in 0..3 {
+                        sum[channel] += neighbour[channel];
+                    }
+                }
+                for channel in 0..3 {
+                    grid[cell][channel] = sum[channel] / 4.0;
+                }
+            }
+        }
+    }
+    for y in 0..height {
+        for x in 0..width {
+            if fused_depth[y * width + x].is_finite() {
+                continue;
+            }
+            let fx = (x as f32 + 0.5) / COARSE as f32 - 0.5;
+            let fy = (y as f32 + 0.5) / COARSE as f32 - 0.5;
+            let x0 = fx.floor().clamp(0.0, cw as f32 - 1.0) as usize;
+            let y0 = fy.floor().clamp(0.0, ch as f32 - 1.0) as usize;
+            let x1 = (x0 + 1).min(cw - 1);
+            let y1 = (y0 + 1).min(ch - 1);
+            let tx = (fx - x0 as f32).clamp(0.0, 1.0);
+            let ty = (fy - y0 as f32).clamp(0.0, 1.0);
+            let a = grid[y0 * cw + x0];
+            let b = grid[y0 * cw + x1];
+            let c = grid[y1 * cw + x0];
+            let d = grid[y1 * cw + x1];
+            let target = (y * width + x) * 4;
+            for channel in 0..3 {
+                let top = a[channel] * (1.0 - tx) + b[channel] * tx;
+                let bottom = c[channel] * (1.0 - tx) + d[channel] * tx;
+                rgba[target + channel] =
+                    (top * (1.0 - ty) + bottom * ty).round().clamp(0.0, 255.0) as u8;
+            }
+            rgba[target + 3] = 255;
+        }
+    }
     if std::env::var("RHEO_WARP_DEBUG").is_ok() {
         let filled = zbuf.iter().filter(|value| value.is_finite()).count();
         let fused = fused_depth.iter().filter(|value| value.is_finite()).count();

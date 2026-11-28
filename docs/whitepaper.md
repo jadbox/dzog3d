@@ -2170,6 +2170,17 @@ generator as a **probabilistic inverse projection**:
   the crop stands on the plinth (`out/465`). The appearance is observed; the
   support is a labelled inference, not a measured body.
 
+- **The inferred face is the observed field continued.** Where the fused
+  support has no surface, the fill is not a borrowed page from another
+  surface: it is a coarse Laplace solve with the observed colours fixed
+  (Dirichlet) and the proxy's own tone as the interior prior, lifted back to
+  full resolution. Measured on the Q1 holdout: **19.06 / 0.206 / 0.412**
+  median (18.12 / 0.220 / 0.439 mean) against **19.11 / 0.206 / 0.409**;
+  every metric improves or holds. Rejecting observations instead (a voxel
+  quorum, a source-visibility witness) loses on every metric — 19.43 /
+  0.195 / 0.405 and 20.30 / 0.141 / 0.424 — because the proxy fill is worse
+  than a wrong measured texel. Removing a part is not unifying the field.
+
 - **Edge IoU rewards aliasing; it is not a fidelity target.** Measured on the
   Q1 holdout: the sharp 3-view warp reads edge IoU **0.275**, the fused
   surface **0.206**, a footprint-matched mip chain **0.171**, and
