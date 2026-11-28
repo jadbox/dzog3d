@@ -817,3 +817,30 @@ surface to be plausible.
 
 That is the motto's own line made real: **form, not magnitude.** The pages carried colour
 and helped chroma; the form carried structure and restored the blockiness.
+
+## The enemy is now placed at a *measured* support (and its page still distorts)
+
+Earlier the guard was placed at an *inferred* doorway distance (8.0 m). `big/f_0019.png`
+has a guard whose full-body box is **123 x 261 px** -- ten times the 26-px guard of
+`f_0001` -- so the cue can measure it at last:
+
+```
+floor-cue --frame f_0019 --bbox 61,171,184,432 --pitch 5.1
+  distance 4.570 m   height 2.532 m   width 1.193 m   horizon 267.0
+provenance known-size-camera-height
+```
+
+So the body is placed at **4.57 m, 2.53 m tall**, with `provenance
+"measured-floor-cue, observed-page"` -- the first enemy in a generated world whose support
+comes from a measurement rather than an inference. The page is the guard's own 123 x 261
+crop.
+
+**The page still does not read as a guard**, and the reason is now narrow and clear: the
+sampled-panel path gives a page a **square atlas tile** (128 x 128), so a 123 x 261 sprite
+is squashed to fit, and its UV is texel-based with a flip in both axes. Three orientations
+were tried (as-is, vertical flip, 180-degree rotation); none reads. A tall sprite needs a
+tall tile or a billboard, not a square panel.
+
+So the remaining appearance gap has one cause, measured: **a square texture tile for a
+non-square sprite.** Either the atlas needs per-page dimensions, or the body needs the
+actor billboard primitive. The support itself is now correct and measured.

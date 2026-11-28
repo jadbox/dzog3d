@@ -313,14 +313,27 @@ fn place_bodies(
         if let Some(sample) = body.sample.clone() {
             // The observed page rides the panel channel: a thin quad at the body,
             // facing the observer, carrying the footage's own pixels.
-            let half = 0.5 * BODY_ASPECT * height * 1.35;
+            // The page's own aspect sets the quad: a tall silhouette must not be
+            // squeezed into a body prior it does not fit.
+            let aspect = body
+                .sample
+                .as_ref()
+                .and_then(|page| {
+                    let w = page.get("width")?.as_f64()?;
+                    let h = page.get("height")?.as_f64()?;
+                    (h > 0.0).then(|| (w / h) as f32)
+                })
+                .unwrap_or(BODY_ASPECT);
+            let half = 0.5 * height * aspect;
             let thin = 0.02;
             // The body is a capsule of radius `radius`; its page must stand in
             // front of it, or it is enclosed and never seen.
+            // The observer stands at the eye and looks along `forward`, so the page
+            // must stand *towards* the eye: at +forward it is behind the capsule.
             let face = [
-                at[0] + forward[0] * (radius + 0.05),
+                at[0] - forward[0] * (radius + 0.05),
                 at[1],
-                at[2] + forward[2] * (radius + 0.05),
+                at[2] - forward[2] * (radius + 0.05),
             ];
             let along_x = forward[0].abs() > forward[2].abs();
             let (min, max) = if along_x {
