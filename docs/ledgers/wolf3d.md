@@ -1,76 +1,3 @@
-    // the one term the primary path omits, and the caustic that follows it
-    if (hit.kind == 9u && ... metallic > 0.0) {
-        field_color = split.field * (1.0 - metallic)
-            + metal_response(hit, ray.direction, material.base.rgb, metallic, ...) * metallic;
-    }
-    return resolve_shade_out(ray.origin, ray.direction, hit, base_color, field_color);
-}
-```
-
-| measurement | before | after |
-| --- | --- | --- |
-| secondary WGSL module | 178 171 B | **156 895 B** |
-| deferred secondary pipeline | never finished (169-637 s) | **212 ms** |
-| `demo3d --fixture` | empty window | completes in 37.5 s |
-
-The module is now *smaller* than the resolve module the deferred pass already compiles
-(158 804 B), which is the whole reason the driver can finish it.
-
-**The effect is proven by A/B, not asserted.** A diagnostic metal panel
-(`RHEO_METAL_TEST=1`, metallic 0.85, roughness 0.12) rendered twice through the same bundle,
-once with the secondary entry and once with the primary entry (`DZOG_PRIMARY_SECONDARY=1`):
-
-```
-changed pixels 19 821   max difference 24/255   bbox x 0..88  y 0..288
-```
-
-`out/571` (primary path) and `out/570` (split entry) are the pair. The difference is small in
-the dark room at default exposure, and it is exactly the metal panel: the reflection ray is
-being traced again.
-
-## Suite note, twice measured
-
-Two timing assertions are flaky when the suite runs in parallel on one GPU:
-
-| test | under full suite | alone |
-| --- | --- | --- |
-| `deferred_budget_holds_at_1080p` | failed once | 14.08 ms, passes |
-| `shading_budget_holds_at_1080p` | failed once | 13.48 ms, passes |
-
-Recorded rather than tolerated: a p95 budget asserted while 190 other tests share the device
-measures the scheduler, not the shader. The fix is to serialise those two behind a lock or run
-them in a dedicated binary -- noted for the foundation work.
-
-`DZOG_FULL_SECONDARY=1` still selects the full law for comparison; `DZOG_PRIMARY_SECONDARY=1`
-selects the pre-split path. Both switches exist so the cost of each is measurable.
-
-[showing lines 45-1047 of 1047; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_223b3b07e002AIgCXHNrzW84DI.out]
-## The item is visible and the pickup is observed (measured + VLM)
-
-The 22-px object in `f_0001` was never going to be an object. The detector was re-run across
-all 72 registered frames for the largest saturated floor sprites, and the model identified the
-best of them:
-
-> f_0020: **floor pickup (ammo)** ... clearest floor pickup: f_0020
-
-`f_0020`'s pickup is **96 x 58 px** -- four times f_0001's object -- and the floor cue measures
-it at **4.65 m, 0.563 m tall, 0.939 m wide** (`known-size-camera-height`). Placed as a
-billboard of its own pixels with the measured-angular-size law, it lands at
-**0.938 x 0.563 m, 95 x 57 px** in the bundle.
-
-**The walk now shows it.** `out/572_wolf3d_pickup_ammo.mp4`, 120 frames: the sprite is on the
-floor ahead at 2.2 m, larger at 0.8 m, and **gone after the interaction** (the HUD counts 1/1).
-
-**VLM, sequence read, verbatim:**
-
-> (2) **There is a pickup object on the floor** -- it appears in the top-left frame (distance
-> 2.2 m) and is visible in the top-right frame (0.8 m). It is **not visible in the bottom
-> frames**.
-> (3) The pickup disappears between the top-right and bottom-left frames.
-
-Its objection to (1) -- "the viewpoint does not approach anything" -- is **my framing, not the
-clip**: the four frames I chose included the frames *after* the pickup, where the bot turns to
-its next target and the distance rises 0.8 -> 1.8 -> 2.4 m. A second read on an approach-only
 sheet (frames 0, 8, 16, 24) came back rambling and truncated, so it is recorded as inconclusive
 rather than used.
 
@@ -1061,3 +988,58 @@ still there -- the same one-surface defect, one actor further out.
 Artifacts: `out/591_wolf3d_guard_forms.png`, `out/592_wolf3d_guard_field.mp4`.
 
 Suites: 86 play, 19 + 5 CLI.
+
+[showing lines 74-1063 of 1063; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_2243cc168001NrMuog70AcHOPg.out]
+## The enemy's ceiling: the observation cannot make a soldier
+
+The instrument is consistent across the last four builds: "cartoonish enemy with a
+large nose", "featureless helmet ... two small yellow eyes", "a stylized,
+cartoonish enemy". The changes landed -- helmet shell, brow, eyes, nose, uniform
+at the footage's grey, bodies facing the observer, the learned enemy no longer
+baked -- and the reading does not move, because what is being read is an
+**invented mannequin**, not the source.
+
+**The measurement that decides it.** The guard in the footage sits at the far
+doorway. A colour threshold around it returns a bbox 48 x 22 px whose width grows
+monotonically to 48 px -- the floor and a muzzle flash, not a figure. The warm
+pixels are not the guard; the figure is 41 px of blur. There is no width profile
+to fit, so the limb lengths remain a labelled prior (human ratios), not an
+observation. This is the refusal law applied to the reference itself: a mask that
+cannot be identified cannot be fitted.
+
+So the next step is not another proportion tweak. Tuning a prior converges to a
+better prior -- which is exactly what the VLM keeps calling "cartoonish".
+
+**What would be revolutionary, and why it is also the faithful thing.** In the
+source, an enemy *is* a sprite: 64 x 64 px of drawn art, seen from the front and
+turned. Our engine already carries observed sprites correctly -- the player's
+weapon is the highest-resolution, unmistakable thing in every frame, and the item
+billboard reads as an object. The same law should carry the enemy: **the enemy's
+explicate face is the source's own art, and the field supplies its support, depth
+and lighting** -- not a substitute anatomy. "Many lawful projections, one
+reconstruction": the sprite is *reconstructed* from every frame that sees it, not
+sculpted from a prior.
+
+The blocker is the asset, and it is one the owner can supply in a minute:
+either the Wolf3D sprite sheet (the guard frames), or a capture with a guard at
+1-2 m. With either, the enemy becomes the source instead of a guess.
+
+Until then, the honest state is: a helmeted humanoid the field draws correctly,
+whose face, proportions and uniform are inference. Labelled as such.
+
+Artifacts: `out/591_wolf3d_guard_forms.png`. Suites: 86 play, 19 + 5 CLI. Gate
+PASS at mean 0.151 (1.01x), contrast gap 0.141, distance 0.584.
+
+### Fixed this pass, and worth keeping
+
+- **A distinction divided by zero.** The relational join law set `blend = 0` for
+  a different-role part, and the shader's `if (k > 0) ... else ...` sent zero into
+  the carve branch, where `h = 0.5 - 0.5*(d+dc)/0`. Zero is a hard union
+  (`min`), not a zero-radius carve. Both the distance and the material functions
+  now branch three ways.
+- **The helmet is a shell.** At 1.10 x the skull it sat inside the head, so the
+  head's skin won the union and the head read as an egg. At 1.30 x with the brim,
+  the helmet reads (VLM: "a gray helmet").
+- **The learned enemy is no longer baked.** `set_dynamic_mesh` is gone from both
+  play paths; the combat enemy is drawn from its own capsules, the same surface
+  law as every body.

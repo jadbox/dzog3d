@@ -881,11 +881,15 @@ fn holon_field_dist(p: vec3<f32>, base: u32, count: u32) -> f32 {
             let h = clamp(0.5 + 0.5 * (d - dc) / kf, 0.0, 1.0);
             d = mix(d, dc, h) - kf * h * (1.0 - h);
             relief = mix(relief, c.form.y, h);
-        } else {
+        } else if (kf < 0.0) {
             // Negative `blend` carves a smooth hollow (eye sockets, visors, jaws).
             let kc = -kf;
             let h = clamp(0.5 - 0.5 * (d + dc) / kc, 0.0, 1.0);
             d = mix(d, -dc, h) + kc * h * (1.0 - h);
+        } else {
+            // Zero is a distinction, not a carve: two identities meet at a hard
+            // boundary. The carve branch would divide by zero here.
+            d = min(d, dc);
         }
     }
     if (relief > 1.0e-5) {
@@ -927,13 +931,21 @@ fn holon_field_material(p: vec3<f32>, base: u32, count: u32) -> HolonMaterial {
             mat.emission = mix(mat.emission, c.color.w, h);
             mat.metallic = mix(mat.metallic, clamp(c.form.z, 0.0, 1.0), h);
             mat.roughness = mix(mat.roughness, rough, h);
-        } else {
+        } else if (kf < 0.0) {
             let kc = -kf;
             let h = clamp(0.5 - 0.5 * (d + dc) / kc, 0.0, 1.0);
             d = mix(d, -dc, h) + kc * h * (1.0 - h);
             // Carved interior takes the carve's dark tint cleanly.
             mat.albedo = mix(mat.albedo, c.color.rgb, h * 0.92);
             mat.roughness = mix(mat.roughness, 0.90, h);
+        } else if (dc < d) {
+            // A distinction: the nearer identity owns the surface, and its
+            // material owns the colour at exactly that boundary.
+            d = dc;
+            mat.albedo = c.color.rgb;
+            mat.emission = c.color.w;
+            mat.metallic = clamp(c.form.z, 0.0, 1.0);
+            mat.roughness = rough;
         }
     }
     // Enfolded micro-tonal variation coupled to the same 3-D gyroid relief

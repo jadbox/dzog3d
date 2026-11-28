@@ -5975,12 +5975,9 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             }
         }
         if let Some(combat) = combat.as_mut() {
-                let (tris, bmin, bmax) = combat.enemy_mesh();
-                if std::env::var("RHEO_NO_ACTOR_MESH").is_err() {
-                    level_frame
-                        .field
-                        .set_dynamic_mesh(tris, bmin, bmax, frame as u64 + 1)?;
-                }
+                // The enemy is its field capsules, like every other body: a baked
+                // mesh is a second surface of the same thing.
+                dynamic.extend(combat.enemy_capsules(scene.camera.position));
                 dynamic.extend(combat.projectile_capsules());
                 if options.first_person {
                     dynamic.extend(combat.viewmodel_capsules(actor));
