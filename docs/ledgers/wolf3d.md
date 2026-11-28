@@ -579,3 +579,23 @@ Three frames, three negatives. The capture's registered views carry no pickup th
 can ground, so an item cannot be placed from this footage. It needs either a frame where
 one is visible or a box marked by hand -- the same conclusion as before, now with three
 measurements behind it.
+
+## The two carriers are complementary, not redundant (measured)
+
+With the views law in place, the obvious elegance question is whether the point-colour
+path is now redundant. Measured by suppressing it:
+
+| carriers | coloured panels |
+| --- | --- |
+| views only | **2 of 6** |
+| points + views | **4 of 6** |
+
+So neither subsumes the other: the views reach the floor and the far wall, the points
+reach the two side walls that no camera faced. `style_provenance` records which carrier
+coloured each panel, so the union is auditable rather than averaged into one opaque
+value.
+
+That is the non-atomist answer in miniature: the support is *one* thing seen through two
+carriers -- reconstructed points and camera pixels -- and the material is the union of
+what either observed, at the granularity of the face. Removing either carrier would make
+the foundation simpler and worse.
