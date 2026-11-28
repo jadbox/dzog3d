@@ -735,3 +735,35 @@ The two sets disagree on opposite axes, and both are unusable:
 needed is one Doom capture that is simultaneously: registered with a sane focal, near
 level so the horizon is in frame, and containing a standing enemy or floor item --
 ideally with the status bar hidden so the observer channel is unambiguous.
+
+## The degenerate focal is repaired, and the set was fine (measured)
+
+`doom_evidence`'s focal implied a **0.3 deg** vertical field of view on a 300-px
+frame (fy 64,321 px). That is a classic focal-length ambiguity: with a near-zero fov
+every point is effectively at infinity, so reprojection is trivially satisfied. It is
+not bad data:
+
+```
+rheo evaluate reprojection --evidence doom_evidence.json
+  holdout: 282 observations, median 0.071 px, mean 0.134 px, p90 0.290 px
+```
+
+A camera's vertical fov is physical -- 20 to 140 degrees for a game capture -- so the
+seed now bounds it and says when the bound was needed:
+
+```
+scene: focal degenerate (fy implies 0.298 deg fov); bounded to 20.0 deg
+```
+
+The seed is then usable, and sane:
+
+| quantity | value |
+| --- | --- |
+| room | **24.87 x 3.20 x 21.17 m** (was 642 m with the raw focal) |
+| camera | level (|pitch| median 1.7 deg, horizon in frame) |
+| generated world | 40.17 x 4.24 x 77.12 m, 5 -> 62 planes |
+| gate vs `doom_full` | 0.4420 |
+
+So the earlier "blocked on source" conclusion was wrong for this set: the level,
+registered, near-level capture existed all along; only its focal needed the physical
+bound. `FOV_BOUND = [20, 140]` is now applied to every seed.

@@ -1158,7 +1158,13 @@ pub fn build(
     //
     // Matching intrinsic pixel `x` requires `tan(fov/2) * aspect == width/(2 fx)`,
     // and with `aspect = width/height` that is exactly `tan(fov/2) = height/(2 fy)`.
-    let fov_deg = evidence
+    // A camera's vertical field of view is a physical thing: no game capture has
+    // one below 20 degrees or above 140. A focal that implies less is a degenerate
+    // calibration (measured on `doom_evidence`: fy 64,321 px on a 300-px frame, a
+    // 0.3-degree fov), and using it makes every projection meaningless. Bound it to
+    // what a camera can be, and say when the bound was needed.
+    const FOV_BOUND: [f32; 2] = [20.0, 140.0];
+    let raw_fov = evidence
         .intrinsics
         .as_ref()
         .map(|k| {
@@ -1166,6 +1172,12 @@ pub fn build(
             (2.0 * half.atan()).to_degrees()
         })
         .unwrap_or(70.0);
+    let fov_deg = raw_fov.clamp(FOV_BOUND[0], FOV_BOUND[1]);
+    if (fov_deg - raw_fov).abs() > 1.0e-3 {
+        eprintln!(
+            "scene: focal degenerate (fy implies {raw_fov:.3} deg fov); bounded to {fov_deg:.1} deg"
+        );
+    }
     // The footage's own pixels, in the seed's frame. Without this section the
     // generated level has structure and no material: the bake reads it and only it.
     let observed_appearance =
