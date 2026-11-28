@@ -231,58 +231,48 @@ pub fn generate(program: &FieldProgram, seed: u64) -> Value {
         ceiling_albedo,
         "inferred-from-field",
     );
-    // Split one x wall into two bays at the golden relation; the second bay's
-    // material is the same, weathered. One Split/Bind pair.
-    let split = stream.pick(2);
-    let golden = 0.5 * (5.0f32.sqrt() - 1.0);
-    let wall = |index: usize| wall_albedos[index % wall_albedos.len()];
-    for side in 0..2 {
-        let (x0, x1) = if side == 0 {
-            (-hx, -hx + thickness)
-        } else {
-            (hx - thickness, hx)
-        };
-        let albedo = wall(side);
-        if split == side {
-            let cut = -hz + golden * depth;
-            let mut bay = albedo;
-            let weather = 1.0 + 0.05 * (stream.unit() - 0.5);
-            for channel in 0..3 {
-                bay[channel] = (bay[channel] * weather).clamp(0.0, 1.0);
+    // One Split/Bind pair on the walls: the seed chooses which wall carries
+    // the bays, and the bay count comes from that wall's own aspect, not a
+    // hand-set pitch. Each bay binds the wall material, weathered.
+    let bay_wall = stream.pick(4);
+    let mut wall_panels: Vec<[f32; 3]> = Vec::new();
+    for wall in 0..4 {
+        let along_x = wall < 2;
+        let length = if along_x { depth } else { width };
+        let bays = ((length / height).round() as usize).max(2);
+        let albedo = wall_albedos[wall % wall_albedos.len()];
+        for bay in 0..bays {
+            let t0 = bay as f32 / bays as f32;
+            let t1 = (bay + 1) as f32 / bays as f32;
+            let mut bound = albedo;
+            if wall == bay_wall {
+                let weather = 1.0 + 0.04 * (stream.unit() - 0.5);
+                for channel in 0..3 {
+                    bound[channel] = (bound[channel] * weather).clamp(0.0, 1.0);
+                }
             }
-            panel(
-                [x0, min_y, -hz],
-                [x1, max_y, cut],
-                albedo,
-                "inferred-from-field",
-            );
-            panel(
-                [x0, min_y, cut],
-                [x1, max_y, hz],
-                bay,
-                "inferred-from-field",
-            );
-        } else {
-            panel(
-                [x0, min_y, -hz],
-                [x1, max_y, hz],
-                albedo,
-                "inferred-from-field",
-            );
+            match wall {
+                0 => {
+                    wall_panels.push([-hx, min_y, -hz + t0 * depth]);
+                    wall_panels.push([-hx + thickness, max_y, -hz + t1 * depth]);
+                }
+                1 => {
+                    wall_panels.push([hx - thickness, min_y, -hz + t0 * depth]);
+                    wall_panels.push([hx, max_y, -hz + t1 * depth]);
+                }
+                2 => {
+                    wall_panels.push([-hx + t0 * width, min_y, -hz]);
+                    wall_panels.push([-hx + t1 * width, max_y, -hz + thickness]);
+                }
+                _ => {
+                    wall_panels.push([-hx + t0 * width, min_y, hz - thickness]);
+                    wall_panels.push([-hx + t1 * width, max_y, hz]);
+                }
+            }
+            let min = wall_panels[wall_panels.len() - 2];
+            let max = wall_panels[wall_panels.len() - 1];
+            panel(min, max, bound, "inferred-from-field");
         }
-    }
-    for (side, albedo) in wall_albedos.iter().enumerate().take(2) {
-        let (z0, z1) = if side == 0 {
-            (-hz, -hz + thickness)
-        } else {
-            (hz - thickness, hz)
-        };
-        panel(
-            [-hx, min_y, z0],
-            [hx, max_y, z1],
-            *albedo,
-            "inferred-from-field",
-        );
     }
 
     let source_centre = [
@@ -291,12 +281,19 @@ pub fn generate(program: &FieldProgram, seed: u64) -> Value {
     ];
     let light = program.light.as_ref().map(|light| {
         // Reflect the light's offset through the room centre: the same
-        // relation, the other side.
+        // relation, the other side. The seed may quarter-turn the relation so
+        // the source's light lands on a different boundary.
+        let turn = stream.next() & 1 == 1;
+        let (ox, oz) = (
+            light.position[0] - source_centre[0],
+            light.position[2] - source_centre[1],
+        );
+        let (rx, rz) = if turn { (-oz, ox) } else { (-ox, -oz) };
         json!({
             "position": [
-                -(light.position[0] - source_centre[0]),
+                rx,
                 min_y + (light.position[1] - min_y),
-                -(light.position[2] - source_centre[1]),
+                rz,
             ],
             "color": light.color,
             "intensity": light.intensity,
