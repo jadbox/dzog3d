@@ -933,3 +933,24 @@ chalice.
 The floor cue was tried first and returned 23.6 m (outside the room) because the sprite's
 feet sit 32 px from the horizon; that is why the support is labelled an inference rather
 than a measurement.
+
+## Margins removed; the item is placed but not legible (measured)
+
+**The square margins are gone.** The atlas squashes every page to a square tile, so the
+*quad* must undo the squash: `sample_aspect` on the body seed carries the displayed aspect
+(123/261 = 0.471) and the quad takes it. `out/539` shows the guard filling the quad with no
+panel edges -- head, torso, legs and the blue doorway behind it.
+
+**The chalice is placed and not visible.** VLM on `out/538`, verbatim:
+
+> **No, there is no visible pickup item on the floor.** ... There are no distinct objects,
+> icons, or items that resemble typical Wolfenstein 3D pickups.
+
+So the item exists in the world at a labelled support, and at 46x18 px of source scaled to
+0.5 m it cannot be read as a chalice. The placement is honest; the appearance is not
+demonstrated.
+
+**A walk is recorded**: `out/540` -- 240 frames, 1280x640, a camera moving along the
+corridor toward the doorway, the guard and the item. It is a scripted walk, not an
+interactive loop: no input, no pickup event, no enemy behaviour. Calling it a playable loop
+would be a claim the evidence does not support.

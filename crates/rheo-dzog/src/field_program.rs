@@ -257,6 +257,11 @@ pub struct BodySeed {
     /// the least an inference may honestly wear.
     #[serde(default)]
     pub sample: Option<serde_json::Value>,
+    /// The aspect the page must be *displayed* at. The atlas squashes every page to a
+    /// square tile, so the quad has to undo that squash; without it a tall sprite is
+    /// shown with square margins.
+    #[serde(default)]
+    pub sample_aspect: Option<f32>,
 }
 
 /// A standing humanoid is about a quarter as wide as it is tall. The observed
@@ -316,12 +321,13 @@ fn place_bodies(
             // The page's own aspect sets the quad: a tall silhouette must not be
             // squeezed into a body prior it does not fit.
             let aspect = body
-                .sample
-                .as_ref()
-                .and_then(|page| {
-                    let w = page.get("width")?.as_f64()?;
-                    let h = page.get("height")?.as_f64()?;
-                    (h > 0.0).then(|| (w / h) as f32)
+                .sample_aspect
+                .or_else(|| {
+                    body.sample.as_ref().and_then(|page| {
+                        let w = page.get("width")?.as_f64()?;
+                        let h = page.get("height")?.as_f64()?;
+                        (h > 0.0).then(|| (w / h) as f32)
+                    })
                 })
                 .unwrap_or(BODY_ASPECT);
             let half = 0.5 * height * aspect;
