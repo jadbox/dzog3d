@@ -1,69 +1,3 @@
-representation, not the projection.
-
-## Named pages remove the duplication; resolution was never the limit (measured)
-
-The inline sample was duplicated per wearing panel (14 copies for one wall), which capped
-the page at 128 px. The scene now carries a `pages` array -- one record per page -- and a
-panel's `sample` is either that record inline or its **name**. Measured on the Wolf3D
-build:
-
-```
-page: panel 0 axis 1  9.9% of the face   ->  1 generated panel
-page: panel 2 axis 0 19.8%               -> 14 generated panels
-page: panel 4 axis 2  5.6%               ->  9 generated panels
-
-pages 3   panels with a sample 24   sample ref "page-0"   bundle 209 KB at 512 px
-```
-
-The channel is now correct: **three bitmaps for twenty-four wearers**, and the size is
-paid once.
-
-**And the render is unchanged**: 512 px is indistinguishable from 128 px, and the gate is
-identical (1.2679 -> 1.2685). So resolution was not the limit. `out/532` shows why: the
-page is itself a **teal smear**, because the views that fill it are few and oblique -- the
-same 3.9 % coverage, seen from one walking line. Enlarging a blurred average does not
-sharpen it.
-
-That closes the page question with three measured answers: the channel works, the
-representation no longer duplicates, and the content is limited by observation, not by
-texels.
-
-Pages remain behind `RHEO_MATERIAL_ATLAS` (they improve chroma_b 0.213 -> 0.144 and
-coherence 0.122 -> 0.390 while worsening distance 1.1387 -> 1.2685, because a smear scores
-worse than a flat wall on a contrast-dominated metric).
-
-## Procedural wall form: the measurement, and why it is not shipped yet
-
-The reviewer's step is right in principle -- restore blockiness from the surface *form* at
-its measured scale rather than from the blurred pages. Three findings:
-
-**1. No panel carries a form.** All 51 generated panels are `form: 0, form_scale: 0.0`.
-So the brick visible on the door frames in earlier renders is the *page*, not procedural
-form. There is nothing to scale up; the form has to be introduced.
-
-**2. The brick pitch is measurable.** Horizontal autocorrelation over fronto-parallel wall
-regions:
-
-| frame | horizontal peak | correlation | vertical peak |
-| --- | --- | --- | --- |
-| `f_0025` | **35 px** | 0.428 | none |
-| `f_0013` | 28 px | 0.636 | 47 px (the door height, not a course) |
-| `f_0001` | none | -- | none |
-
-**3. Converting px to metres needs the same frame's camera in the seed's frame, and I
-almost shipped a number from mismatched frames.** A first conversion produced
-0.189 m / 5.28 cycles/m -- but it used the *seed* camera's distance (2.55 m) with
-`f_0025`'s pixel pitch. The evidence frame and the seed frame differ by an alignment, and
-the seed records that alignment (`frame_rotation`, `frame_scale`, `frame_origin`), so the
-correct conversion is exact and computable -- but it is not the conversion I did.
-
-**So the form is not set this turn.** Setting a wall pattern at a scale derived from two
-different frames would be a wrong number dressed as a measurement, which is the class of
-error this ledger keeps recording.
-
-**Next step, precisely:** place `f_0025`'s camera in the seed frame with the recorded
-transform, take the distance to the wall it faces, convert the 35-px pitch to metres, then
-set `form = brick` and `form_scale = 1/pitch_m` on the wall panels and compare against the
 source.
 
 ## The frame transform is recorded -- and its first honest use fails a sanity check
@@ -1054,3 +988,56 @@ material record next; the tone count belongs in the material's reserved `extra` 
 **C. Builds must be cheap.** This turn's fix is exactly that: the deferred-secondary pipeline
 compiles in 167 ms instead of hanging, `demo3d --fixture` completes in 15.6 s instead of never,
 and a shader edit now costs ~0.9 s to render. Cold compile is no longer a tax on iteration.
+
+[showing lines 67-1056 of 1056; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_223903db1001wY4iFaue8QRiaR.out]
+## The item is a billboard now -- and the footage cannot identify it (measured)
+
+The item was never a colour problem, it was the primitive: a support capsule has no form to
+read. The engine already has the right one -- `style.billboards` with `BILLBOARD_SHADER`, a
+camera-facing quad carrying an observed crop. Three pieces were missing and are now in:
+
+1. **The style record had no home.** `load_style` read only a `style` section, and the
+   generator wrote none. It now falls back to `scene.style`, so a generated bundle carries its
+   style beside the level it dresses.
+2. **The generator never emitted a sprite.** A body the world names an item, carrying a page,
+   is now emitted as a billboard and **not** as a capsule -- one body, one carrier, the same law
+   that took the support column out of the guard.
+3. **The sprite had no size law.** It took the body's height (0.5 m), which stretched a 48 x 22
+   crop into a 1.09 m smear. A sprite's size is the angle it subtended in the frame that saw it,
+   at its distance: `height_px / 450 * 2 tan(51.1/2) * distance`. For this clip:
+
+```
+sprite 0.326 x 0.150 m, px 48x22
+```
+
+Measured on the bundle: 1 capsule (the guard), 1 billboard (the item).
+
+**Then it disappears.** At its true size the sprite is ~28 x 13 px at 1.35 m, and its own
+colour is `[0.171, 0.336, 0.360]` -- the floor's colour is `[0.17, 0.24, 0.30]`. A teal sprite
+on a teal floor at 28 px is not an object, it is a smudge.
+
+**The pixel-only test, which is the honest one:** the 48 x 22 crop the engine now draws,
+upscaled without resampling, read with no context:
+
+> (1) Judging only from these pixels, it depicts a small, blurry, abstract shape -- likely a
+> stylized icon or sprite -- with **no clear recognizable form** due to extreme pixelation.
+> (2) The colour is predominantly a mix of teal and blue.
+
+So the earlier "ammo clip" read was the model's prior, exactly as suspected. **The footage
+does not contain the object**: 22 px tall in a 450-px frame, seen at 8 m, on a floor of its own
+colour.
+
+This is a **source limit, not an engine limit**, and it is the same class as the 26-px guard
+that started this work. What would unblock it: a frame where a pickup is within ~2 m of the
+camera, or one hand-marked box on a pickup the user knows is there. Everything downstream is
+built and waiting: page, billboard, measured size, provenance.
+
+### What the item work did establish
+
+- the billboard path is reachable from a generated bundle (style in the scene record);
+- a sprite's size comes from its measured angle, not a body prior;
+- an item with pixels is never also a capsule;
+- and the engine now refuses to pretend a 22-px patch is an object -- which is what
+  "observed never upgrades" means in practice.
+
+Suites: 301 field, 83 play.

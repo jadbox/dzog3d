@@ -1901,7 +1901,14 @@ struct BillboardJson {
 
 pub fn load_style(path: &Path) -> Result<StyleData, String> {
     let bytes = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
-    let Some(raw) = read_section(&bytes, "style").ok() else {
+    // A style section is optional: a generated bundle carries its style in the
+    // scene record, beside the level it dresses. One place for one relation.
+    let style_bytes = read_section(&bytes, "style").ok().or_else(|| {
+        let scene = read_section(&bytes, "scene").ok()?;
+        let value: serde_json::Value = serde_json::from_slice(&scene).ok()?;
+        value.get("style").map(|style| serde_json::to_vec(style).ok()).flatten()
+    });
+    let Some(raw) = style_bytes else {
         return Ok(StyleData {
             weapons: default_weapons(),
             creature: CreatureSpec::default(),

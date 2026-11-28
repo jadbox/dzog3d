@@ -274,6 +274,11 @@ pub struct BodySeed {
     pub lateral_m: Option<f32>,
 }
 
+/// The frame that saw a sprite: its pixel height and vertical field of view. A
+/// sprite's world size is its angular size at its support, not a body prior.
+const SPRITE_FRAME_PX: f32 = 450.0;
+const SPRITE_FOV_DEG: f32 = 51.1;
+
 /// A standing humanoid is about a quarter as wide as it is tall. The observed
 /// box is wider than the body (it carries the floor and a neighbour), so the
 /// width is an inference with one named prior, not a measurement.
@@ -286,9 +291,10 @@ fn place_bodies(
     position: [f32; 3],
     yaw: f32,
     bodies: &[BodySeed],
-) -> (Vec<Value>, Vec<Value>, Vec<Value>) {
+) -> (Vec<Value>, Vec<Value>, Vec<Value>, Vec<Value>) {
     let [min_x, min_y, min_z, max_x, max_y, max_z] = program.room;
-    let (mut capsules, mut actors, mut pages) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut capsules, mut actors, mut pages, mut billboards) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for (id, body) in bodies.iter().enumerate() {
         if !(body.height_m > 0.05) || !(body.distance_m > 0.05) {
             continue;
@@ -323,6 +329,37 @@ fn place_bodies(
             .provenance
             .clone()
             .unwrap_or_else(|| "inference: known-size-camera-height".into());
+        // An observed item is its own pixels, and a sprite is a camera-facing
+        // quad: a support capsule has no form to read, however exact its colour.
+        // One body, one carrier -- an item with a page is a billboard, not a
+        // capsule with a picture beside it.
+        if body.kind.as_deref() == Some("item") {
+            if let Some(sample) = body.sample.as_ref() {
+                let width_px = sample.get("width").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                let height_px = sample.get("height").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                let rgba = sample.get("rgba").cloned().unwrap_or_default();
+                if width_px > 0 && height_px > 0 {
+                    let aspect = width_px as f32 / height_px as f32;
+                    // A sprite's size is the angle it subtended in the frame that
+                    // saw it, at the distance it stood: the measured pixel height
+                    // over the frame height, through the frame's own field of view.
+                    let angular = height_px as f32 / SPRITE_FRAME_PX
+                        * 2.0 * (0.5 * SPRITE_FOV_DEG.to_radians()).tan();
+                    let sprite_height = (angular * body.distance_m).clamp(0.02, height);
+                    billboards.push(json!({
+                        "position": at,
+                        "up": [0.0, 1.0, 0.0],
+                        "height": sprite_height,
+                        "width": sprite_height * aspect,
+                        "width_px": width_px,
+                        "height_px": height_px,
+                        "rgba": rgba,
+                        "provenance": format!("{provenance}; observed sprite"),
+                    }));
+                    continue;
+                }
+            }
+        }
         capsules.push(json!({
             "a": [at[0], min_y, at[2]],
             "b": [at[0], min_y + height, at[2]],
@@ -420,7 +457,7 @@ fn place_bodies(
             },
         }));
     }
-    (capsules, actors, pages)
+    (capsules, actors, pages, billboards)
 }
 
 pub fn generate(program: &FieldProgram, seed: u64) -> Value {
@@ -1118,7 +1155,7 @@ pub fn generate_with_bodies(program: &FieldProgram, seed: u64, bodies: &[BodySee
     } else {
         0.0
     };
-    let (capsules, actors, pages) = place_bodies(program, eye, eye_yaw, bodies);
+    let (capsules, actors, pages, billboards) = place_bodies(program, eye, eye_yaw, bodies);
     // The `grain` option is a *procedural* noise, not the footage's measured residual.
     // Painting it on a generated surface dresses an invention as an observation, and
     // on a flat wall it reads as faded spots. A generated world carries material
@@ -1145,6 +1182,7 @@ pub fn generate_with_bodies(program: &FieldProgram, seed: u64, bodies: &[BodySee
         "apertures": [],
         "capsules": capsules,
         "actors": actors,
+        "billboards": billboards,
         "light_color": program.light.as_ref().map(|light| light.color).unwrap_or([1.0; 3]),
         "light_color_provenance": "inferred-from-field",
         "style_provenance": "inferred-from-field",

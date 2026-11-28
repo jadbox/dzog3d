@@ -6119,6 +6119,18 @@ fn generate_field(args: &[String]) -> Result<(), String> {
     // The observer's face is a record, not only a section: its rect, coverage and
     // provenance travel with the observer. Without the record the renderer has a
     // PNG with nowhere to put it.
+    // The world's style record travels with the level: an observed sprite is a
+    // billboard the renderer already knows how to draw, and the generator names it.
+    if let Some(billboards) = generated
+        .get("billboards")
+        .and_then(|value| value.as_array())
+        .filter(|list| !list.is_empty())
+        .cloned()
+    {
+        let mut style = serde_json::Map::new();
+        style.insert("billboards".into(), serde_json::Value::Array(billboards));
+        generated["style"] = serde_json::Value::Object(style);
+    }
     if let Some(overlay) = scene.get("overlay") {
         generated["overlay"] = overlay.clone();
     }
