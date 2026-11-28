@@ -333,6 +333,9 @@ fn place_bodies(
         // quad: a support capsule has no form to read, however exact its colour.
         // One body, one carrier -- an item with a page is a billboard, not a
         // capsule with a picture beside it.
+        // An observed item is its own pixels, and a sprite is a camera-facing quad.
+        // The sprite is the appearance; the support is what the world can take, so
+        // an item keeps a hairline support behind its picture.
         let mut sprite = false;
         if body.kind.as_deref() == Some("item") {
             if let Some(sample) = body.sample.as_ref() {
@@ -341,24 +344,18 @@ fn place_bodies(
                 let rgba = sample.get("rgba").cloned().unwrap_or_default();
                 if width_px > 0 && height_px > 0 {
                     let aspect = width_px as f32 / height_px as f32;
-                    // A sprite's size is the angle it subtended in the frame that
-                    // saw it, at the distance it stood: the measured pixel height
-                    // over the frame height, through the frame's own field of view.
+                    // A sprite's size is the angle it subtended in the frame that saw
+                    // it, at the distance it stood: the measured pixel height over the
+                    // frame height, through the frame's own field of view.
                     let angular = height_px as f32 / SPRITE_FRAME_PX
                         * 2.0 * (0.5 * SPRITE_FOV_DEG.to_radians()).tan();
                     let measured = (angular * body.distance_m).clamp(0.02, height);
-                    // Diagnostic: a sprite at its measured angle can be a few pixels
-                    // on screen; this restores the body height to separate "too small
-                    // to see" from "not drawn".
                     let sprite_height = if std::env::var("RHEO_SPRITE_FULL").is_ok() {
                         height
                     } else {
                         measured
                     };
-                    // The sprite is the appearance; the support is what the world can
-                    // take. A billboard with no support is a picture you cannot pick up,
-                    // so the support stays -- hairline thin, behind the sprite.
-                    if !sprite { capsules.push(json!({
+                    capsules.push(json!({
                         "a": [at[0], min_y, at[2]],
                         "b": [at[0], min_y + 0.02, at[2]],
                         "radius": 0.02,
@@ -366,7 +363,6 @@ fn place_bodies(
                         "emission": 0.0,
                         "body": id,
                     }));
-                    sprite = true;
                     billboards.push(json!({
                         "position": at,
                         "up": [0.0, 1.0, 0.0],
@@ -377,17 +373,20 @@ fn place_bodies(
                         "rgba": rgba,
                         "provenance": format!("{provenance}; observed sprite"),
                     }));
+                    sprite = true;
                 }
             }
         }
-        capsules.push(json!({
-            "a": [at[0], min_y, at[2]],
-            "b": [at[0], min_y + height, at[2]],
-            "radius": radius,
-            "color": body.color.unwrap_or([0.55, 0.50, 0.45]),
-            "emission": 0.0,
-            "body": id,
-        })); }
+        if !sprite {
+            capsules.push(json!({
+                "a": [at[0], min_y, at[2]],
+                "b": [at[0], min_y + height, at[2]],
+                "radius": radius,
+                "color": body.color.unwrap_or([0.55, 0.50, 0.45]),
+                "emission": 0.0,
+                "body": id,
+            }));
+        }
         // One body, one appearance carrier. A body with a silhouette is drawn as
         // a body wearing the page's palette; only a body with no silhouette needs
         // a page quad, and a page quad beside a body is a card.
