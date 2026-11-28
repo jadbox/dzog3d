@@ -2385,7 +2385,11 @@ generator as a **probabilistic inverse projection**:
   a depth jump untouched, so the fusion does not round off edges. Measured on
   the Q1 holdout: **19.07 / 0.213 / 0.410** median (18.09 / 0.226 / 0.437 mean);
   against the previous median filter the edge IoU rises 0.206 -> 0.213 and the
-  MAE 19.10 -> 19.07, MS-SSIM 0.445 -> 0.446, SSIM 0.411 -> 0.410. The
+  MAE 19.10 -> 19.07, MS-SSIM 0.445 -> 0.446, SSIM 0.411 -> 0.410. A colour
+  guide from the nearest view's luminance, added to the same bilateral, leaves
+  the holdout bit-identical (19.07 / 0.213 / 0.410): once the depth range term
+  is edge-aware, the colour guide adds nothing measurable, and it was reverted.
+  The
   30-pose score runs end to end in **22 s**. Agreement refines an observation;
   it does not invent one: the grazing depth blocks survive inside the support.
 
