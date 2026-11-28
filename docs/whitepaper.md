@@ -2258,6 +2258,23 @@ generator as a **probabilistic inverse projection**:
   0.0000, playable (`out/467`). The prototype is a JSON panel seed; the
   Cl(3,0,1) program and the support segmentation are the next refinement.
 
+- **The world is gated by images and by walking, not only by counts.** Two
+  gates now look at the explicate face. The rendered-image gate renders
+  free-roam poses of the generated world and compares chromaticity, contrast,
+  structure-tensor coherence and edge continuity with the source, using a
+  foreign game and real film as controls: five seeds read 0.596-0.726 against
+  Q2's 4.85-5.18 and film's 0.95-1.27, so the generated world is closer to its
+  own source than a foreign game is (source-self 0.0000). The residual is a
+  single statistic: the world renders too red (chroma_r 0.72 against 0.53).
+  The bot-traversal gate flood-fills free space on the observer's own eye
+  plane, built from the scene's panels; a cell is a square, so a wall thinner
+  than the grid step still blocks. Every region is reachable and every portal
+  is crossed, and sealing one chain portal splits the world into two
+  components. The gate found a real defect: a lintel at 0.65 of the height
+  (1.37 m) sat below the 1.6 m eye, so the doorway was shorter than its
+  observer. The lintel is now `eye + 0.15 * height` capped at `0.9 * height`,
+  and a unit test asserts it clears the eye over sixteen seeds.
+
 - **The world's connectivity is a measured object.** The generator records a
   `portals` array — each portal names the two regions it joins and its kind
   (`chain`, `return`, `branch`). The chain portals form a tree over the

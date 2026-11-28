@@ -72,6 +72,7 @@ fn evaluate(args: &[String]) -> Result<(), String> {
         [verb, rest @ ..] if verb == "floor-cue" => evaluate_floor_cue(rest),
         [verb, rest @ ..] if verb == "residual" => evaluate_residual(rest),
         [verb, rest @ ..] if verb == "support" => evaluate_support(rest),
+        [verb, rest @ ..] if verb == "traverse" => evaluate_traverse(rest),
         [verb, rest @ ..] if verb == "primitives" => evaluate_primitives(rest),
         [verb, rest @ ..] if verb == "stable-primitives" => evaluate_stable_primitives(rest),
         [verb, rest @ ..] if verb == "mdl-planes" => evaluate_mdl_planes(rest),
@@ -3154,6 +3155,240 @@ fn evaluate_residual(args: &[String]) -> Result<(), String> {
 /// Segment the live fused support into boundary planes and witness each
 /// plane's occupancy from the observers' measured depths. With `--compare`,
 /// run the scale-free generative gate against a generated level.
+/// Free space on one grid. The walkable plane *is* the observer's eye plane: a
+/// cell is a square, not a point, so a wall thinner than the step still blocks
+/// the cells it crosses. A wall blocks; a doorway that clears the eye does not.
+/// The gauge is the observer's own measured height, not a body size.
+struct WalkSpace {
+    step: f32,
+    origin: [f32; 2],
+    nx: usize,
+    nz: usize,
+    walkable: Vec<bool>,
+    component: Vec<usize>,
+    components: usize,
+}
+
+fn build_walk_space(room: [f32; 6], panels: &[[f32; 6]], eye_y: f32) -> WalkSpace {
+    let width = room[3] - room[0];
+    let depth = room[5] - room[2];
+    let step = ((room[4] - room[1]) / 24.0).clamp(0.05, 0.2);
+    let nx = ((width / step).ceil() as usize + 1).max(2);
+    let nz = ((depth / step).ceil() as usize + 1).max(2);
+    let eps = 1.0e-3;
+    let half = 0.5 * step;
+    let mut walkable = vec![false; nx * nz];
+    for i in 0..nx {
+        let x = room[0] + i as f32 * step;
+        for k in 0..nz {
+            let z = room[2] + k as f32 * step;
+            let blocked = panels.iter().any(|panel| {
+                x + half > panel[0] + eps
+                    && x - half < panel[3] - eps
+                    && z + half > panel[2] + eps
+                    && z - half < panel[5] - eps
+                    && eye_y > panel[1] + eps
+                    && eye_y < panel[4] - eps
+            });
+            walkable[k * nx + i] = !blocked;
+        }
+    }
+    let mut component = vec![usize::MAX; nx * nz];
+    let mut components = 0usize;
+    let mut queue = std::collections::VecDeque::new();
+    for start in 0..nx * nz {
+        if !walkable[start] || component[start] != usize::MAX {
+            continue;
+        }
+        component[start] = components;
+        queue.push_back(start);
+        while let Some(cell) = queue.pop_front() {
+            let i = cell % nx;
+            let k = cell / nx;
+            for (di, dk) in [(1i32, 0i32), (-1, 0), (0, 1), (0, -1)] {
+                let ni = i as i32 + di;
+                let nk = k as i32 + dk;
+                if ni < 0 || nk < 0 || ni >= nx as i32 || nk >= nz as i32 {
+                    continue;
+                }
+                let next = nk as usize * nx + ni as usize;
+                if walkable[next] && component[next] == usize::MAX {
+                    component[next] = components;
+                    queue.push_back(next);
+                }
+            }
+        }
+        components += 1;
+    }
+    WalkSpace {
+        step,
+        origin: [room[0], room[2]],
+        nx,
+        nz,
+        walkable,
+        component,
+        components,
+    }
+}
+
+/// The component of the walkable cells inside a region box.
+fn region_component(region: [f32; 6], space: &WalkSpace) -> Option<usize> {
+    for k in 0..space.nz {
+        let z = space.origin[1] + k as f32 * space.step;
+        if z < region[2] || z > region[5] {
+            continue;
+        }
+        for i in 0..space.nx {
+            let x = space.origin[0] + i as f32 * space.step;
+            if x < region[0] || x > region[3] {
+                continue;
+            }
+            let cell = k * space.nx + i;
+            if space.walkable[cell] && space.component[cell] != usize::MAX {
+                return Some(space.component[cell]);
+            }
+        }
+    }
+    None
+}
+
+/// The bot gate. Free space is flood-filled on the observer's eye plane, built
+/// from the scene's own panels. Every region must lie in the component of the
+/// first region and every portal must join two regions of one component. A
+/// control seals one chain portal and must split the world.
+fn evaluate_traverse(args: &[String]) -> Result<(), String> {
+    let mut bundle: Option<PathBuf> = None;
+    let mut index = 0;
+    while index < args.len() {
+        match (args[index].as_str(), args.get(index + 1)) {
+            ("--bundle", Some(value)) => bundle = Some(PathBuf::from(value)),
+            (key, _) => return Err(format!("unknown evaluate traverse option {key}")),
+        }
+        index += 2;
+    }
+    let bundle = bundle.ok_or("evaluate traverse needs --bundle")?;
+    let bytes = std::fs::read(&bundle).map_err(|error| error.to_string())?;
+    let scene: serde_json::Value = serde_json::from_slice(&read_section(&bytes, "scene")?)
+        .map_err(|error| format!("scene: {error}"))?;
+    let vector = |value: &serde_json::Value| -> [f32; 3] {
+        [0, 1, 2].map(|axis| value[axis].as_f64().unwrap_or(0.0) as f32)
+    };
+    let box_of = |value: &serde_json::Value| -> [f32; 6] {
+        let min = vector(&value["min"]);
+        let max = vector(&value["max"]);
+        [min[0], min[1], min[2], max[0], max[1], max[2]]
+    };
+    let room = box_of(&scene["room"]);
+    let regions: Vec<[f32; 6]> = scene["regions"]
+        .as_array()
+        .map(|value| value.iter().map(&box_of).collect())
+        .unwrap_or_default();
+    let panels: Vec<[f32; 6]> = scene["panels"]
+        .as_array()
+        .map(|value| value.iter().map(&box_of).collect())
+        .unwrap_or_default();
+    let portals: Vec<(usize, usize, String)> = scene["portals"]
+        .as_array()
+        .map(|value| {
+            value
+                .iter()
+                .filter_map(|portal| {
+                    Some((
+                        portal["from"].as_u64()? as usize,
+                        portal["to"].as_u64()? as usize,
+                        portal["kind"].as_str()?.to_string(),
+                    ))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    // The observer's own eye plane is the gauge: the camera is the one
+    // observer the scene names, and its height is measured.
+    let eye_y = vector(&scene["camera"]["position"])[1].clamp(room[1] + 0.1, room[4] - 0.05);
+    let space = build_walk_space(room, &panels, eye_y);
+    let walkable_cells = space.walkable.iter().filter(|cell| **cell).count();
+    let seed = regions
+        .first()
+        .and_then(|region| region_component(*region, &space));
+    let reached: Vec<Option<usize>> = regions
+        .iter()
+        .map(|region| region_component(*region, &space))
+        .collect();
+    let reachable = seed.is_some() && reached.iter().all(|value| *value == seed);
+    let crossed = portals.iter().all(|(a, b, _)| {
+        reached.get(*a).copied().flatten().is_some() && reached.get(*a) == reached.get(*b)
+    });
+    // Control: seal one chain portal with a plug across the corridor gap.
+    let control = portals
+        .iter()
+        .find(|(_, _, kind)| kind == "chain")
+        .and_then(|(from, to, _)| {
+            let (a, b) = (regions.get(*from)?, regions.get(*to)?);
+            let (x0, x1) = (a[0].max(b[0]), a[3].min(b[3]));
+            let (z0, z1) = if a[5] < b[2] {
+                (a[5], b[2])
+            } else if b[5] < a[2] {
+                (b[5], a[2])
+            } else {
+                (a[5] - space.step, a[5])
+            };
+            if x1 <= x0 || z1 <= z0 {
+                return None;
+            }
+            let mut sealed = panels.clone();
+            sealed.push([x0, room[1], z0, x1, room[4], z1]);
+            let sealed_space = build_walk_space(room, &sealed, eye_y);
+            let sealed_reached: Vec<Option<usize>> = regions
+                .iter()
+                .map(|region| region_component(*region, &sealed_space))
+                .collect();
+            let sealed_seed = sealed_reached.first().copied().flatten();
+            let split = sealed_seed.is_some()
+                && !sealed_reached.iter().all(|value| *value == sealed_seed);
+            Some((sealed_space.components, split))
+        });
+    println!(
+        "traverse: grid {:.3} m, {} cells, {} walkable, {} component(s)",
+        space.step,
+        space.nx * space.nz,
+        walkable_cells,
+        space.components
+    );
+    println!(
+        "  regions reachable {}/{} {}   portals crossed {}/{} {}",
+        reached
+            .iter()
+            .filter(|value| **value == seed && seed.is_some())
+            .count(),
+        regions.len(),
+        if reachable { "PASS" } else { "FAIL" },
+        portals
+            .iter()
+            .filter(|(a, b, _)| {
+                reached.get(*a).copied().flatten().is_some() && reached.get(*a) == reached.get(*b)
+            })
+            .count(),
+        portals.len(),
+        if crossed { "PASS" } else { "FAIL" },
+    );
+    if !reachable || !crossed {
+        let comps: Vec<String> = reached
+            .iter()
+            .map(|value| value.map(|inner| inner.to_string()).unwrap_or_else(|| "-".into()))
+            .collect();
+        println!("  regions -> components: {comps:?}  (seed {seed:?})");
+    }
+    if let Some((components, split)) = control {
+        println!(
+            "  control (one chain portal sealed): {components} component(s), {}",
+            if split { "FAIL as required" } else { "WEAK (did not split)" }
+        );
+    } else {
+        println!("  control: no chain portal to seal");
+    }
+    Ok(())
+}
+
 fn evaluate_support(args: &[String]) -> Result<(), String> {
     let mut bundle: Option<PathBuf> = None;
     let mut field: Option<PathBuf> = None;

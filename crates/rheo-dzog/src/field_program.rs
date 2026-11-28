@@ -311,7 +311,10 @@ pub fn generate(program: &FieldProgram, seed: u64) -> Value {
     let door_extent = width;
     let door_centre = 0.2 * door_extent * (stream.unit() - 0.5);
     let door_half = (0.25 * height).min(0.25 * width);
-    let door_lift = min_y + 0.65 * height;
+    // The lintel is an observer relation: it must clear the measured eye
+    // height with headroom, and never rise into the last tenth of the room.
+    // A doorway shorter than its observer is not a doorway.
+    let door_lift = min_y + (program.camera.eye_height + 0.15 * height).min(0.9 * height);
     let niche = (0.5 * height).min(0.3 * depth);
     let door_reveal = 0.15 * height.min(0.5 * width);
     // The gluing: a second region of different size joins through the
@@ -1060,6 +1063,29 @@ mod tests {
                 "seed {seed}: cycle rank {cycles} != {loop_portals} loop portals"
             );
             assert!(cycles >= 1, "seed {seed} draws no loop");
+        }
+    }
+
+    #[test]
+    fn every_doorway_lintel_clears_the_observer() {
+        // A doorway shorter than its observer is not a doorway. The lintel of
+        // the first chain portal must sit above the measured eye height, so
+        // the opening below it is walkable.
+        for seed in 0..16u64 {
+            let program = extract(&scene()).expect("program");
+            let generated = generate(&program, seed);
+            let eye = generated["camera"]["position"][1].as_f64().unwrap();
+            let regions = generated["regions"].as_array().expect("regions");
+            let z_start = regions[1]["min"][2].as_f64().unwrap();
+            let top = regions[1]["max"][1].as_f64().unwrap();
+            let lintel = generated["panels"].as_array().expect("panels").iter().any(|panel| {
+                let min_y = panel["min"][1].as_f64().unwrap();
+                let max_y = panel["max"][1].as_f64().unwrap();
+                let min_z = panel["min"][2].as_f64().unwrap();
+                let max_z = panel["max"][2].as_f64().unwrap();
+                min_z < z_start && max_z > z_start && min_y > eye && max_y >= top - 1.0e-3
+            });
+            assert!(lintel, "seed {seed}: no lintel clears the eye height {eye}");
         }
     }
 }
