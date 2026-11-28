@@ -604,11 +604,18 @@ the falsifier. V2.6 is met except V9.
 
 **Delivery sampling and encode.** A recorded clip is a measurement of the
 renderer, so the delivery chain may not destroy what the renderer made. Two
-rules. (1) *One footprint law.* Every procedural term fades by the pixel's own
-footprint at two pixels per cycle: `detail_fade(cycles_per_pixel) =
-1 − smoothstep(0.20, 0.40, c)`. Albedo and relief share it, so a brick joint or
-mottle narrower than a pixel is an area average, not a stipple the camera can
-crawl across. (2) *Encode as a constant.* SVT-AV1's default CRF 35 turned brick
+rules. (1) *One footprint law, and it is the camera's.* Every procedural term
+fades by the pixel's own footprint at two pixels per cycle:
+`detail_fade(cycles_per_pixel) = 1 − smoothstep(0.20, 0.40, c)`. The footprint
+itself is the observer aperture, `pixel_footprint(p, n) = |p − eye| / (f ·
+|cos θ|)` — the camera's angular pixel projected onto the surface — **not**
+`fwidth`. A 2×2 quad difference measures the sampling grid, so a term faded by
+it changes with the sampling rate and its value is itself noise: the material
+then has no appearance of its own, and the joint width wanders per pixel. One
+camera, one aperture; the material is a function of the surface point. Albedo
+and relief share the fade, so a brick joint or mottle narrower than a pixel is
+an area average, not a stipple the camera can crawl across. (2) *Encode as a
+constant.* SVT-AV1's default CRF 35 turned brick
 joints into crawling blocks; the player encodes at **CRF 22, preset 6**, and
 `--ssaa 1..4` area-samples the frame (box filter after the render, HUD and
 palette quantiser after the filter). `--record-video` owns its frame directory

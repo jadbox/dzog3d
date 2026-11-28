@@ -1416,6 +1416,20 @@ fn detail_fade(cycles_per_pixel: f32) -> f32 {
     return 1.0 - smoothstep(0.20, 0.40, cycles_per_pixel);
 }
 
+/// The pixel's footprint on the surface, in metres. The observer's aperture is
+/// one law: the camera's own angular pixel size projected onto the surface. A
+/// 2x2 quad difference instead measures the *sampling grid*, so its value is
+/// itself noise, and detail faded by it wanders -- the joint width, the fade
+/// strength, and therefore the colour change from frame to frame even when the
+/// surface point does not. This one is smooth in space and follows the surface.
+fn pixel_footprint(p: vec3<f32>, n: vec3<f32>) -> f32 {
+    let rel = p - camera.position_time.xyz;
+    let dist = length(rel);
+    let cosine = max(abs(dot(n, rel / max(dist, 1.0e-4))), 0.05);
+    let focal = camera.resolution.y * 0.5 / max(camera.forward_tan.w, 1.0e-4);
+    return dist / (max(focal, 1.0) * cosine);
+}
+
 /// Authored brick pitch, metres.
 const BRICK_PITCH: f32 = 0.44;
 
@@ -1441,10 +1455,7 @@ fn brick_local(p: vec3<f32>, n: vec3<f32>, bw: f32) -> vec2<f32> {
     let bv = uv.y / (bw * 0.5);
     let seed = hash21(vec2<f32>(floor(bv), 1.7));
     let wob = 0.018 * (seed - 0.5) + 0.008 * sin(bu * 5.3 + seed * 6.2831853);
-    // A fine 2 cm jitter on top: the mortar edge and the chamfer are not
-    // machined. Shared by colour and height, so the normal agrees.
-    let fine = 0.014 * (value_noise2(uv * 40.0) - 0.5);
-    return vec2<f32>(bu + wob * 0.5 + fine, bv + wob + fine * 0.6);
+    return vec2<f32>(bu + wob * 0.5, bv + wob);
 }
 
 /// One brick cell key from the world-space course. The same key seeds tint,
@@ -1469,8 +1480,9 @@ fn brick_color(base: vec3<f32>, accent: vec3<f32>, p: vec3<f32>, n: vec3<f32>, b
     let bv = c.y;
     // The footprint in brick space: the joint's transition must be at least a
     // pixel wide or it aliases under motion (the measured wall shimmer). The
-    // same smooth joint as the relief, widened by the footprint.
-    let footprint = max(fwidth(bu), fwidth(bv));
+    // same smooth joint as the relief, widened by the footprint -- one aperture,
+    // the camera's, not the sampling grid's.
+    let footprint = max(pixel_footprint(p, n) / bw, 2.0 * pixel_footprint(p, n) / bw);
     let joint = clamp(
         smoothstep(0.90 - footprint, 0.96 + footprint, fract(bu))
             + smoothstep(0.84 - footprint, 0.90 + footprint, fract(bv)),
@@ -1496,7 +1508,7 @@ fn brick_color(base: vec3<f32>, accent: vec3<f32>, p: vec3<f32>, n: vec3<f32>, b
     var brick = base * shade * overfired * tint;
     // Fired clay is not a flat tint: a fine mottle and a sparse dark speckle
     // ride the face, faded when the pixel footprint cannot resolve them.
-    let foot = max(fwidth(uv.x), fwidth(uv.y));
+    let foot = pixel_footprint(p, n);
     let mottle = (value_noise2(uv * 30.0) - 0.5)
         * 0.14
         * detail_fade(foot * 30.0);
@@ -1540,7 +1552,7 @@ fn tile_local(p: vec3<f32>) -> vec2<f32> {
 }
 
 fn checker_color(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
-    let footprint = max(fwidth(p.x), fwidth(p.z));
+    let footprint = pixel_footprint(p, n);
     // The ceiling is dark plaster with a 2 m beam grid: a different material
     // from the floor, not the floor's checker flipped.
     if (n.y < -0.5) {

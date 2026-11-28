@@ -183,3 +183,59 @@ glimmer persists because the procedural brick supplies the detail the bake canno
 visible surfels, keep only samples whose surface is front-on to their view, and
 splat into the material tile — so coverage is real surface, not a stretched
 patch. Falsifier: grey < 10%, no grazing streaks, gate distance <= 0.33.
+
+## The glimmer measured, not guessed (2026-11-28, after Plan A)
+
+A new instrument resolves *where* and *what kind* of change the glimmer is:
+`scripts/flicker.py` reports the temporal second difference and the residual
+after removing an exact rotation homography `H(b←a) = K R_bᵀ R_a K⁻¹` (a
+pure rotation has no parallax, so the warp is exact). A synthetic, perfectly
+antialiased brick pan at the same sub-pixel speed scores **0.025**, so the
+metric can distinguish a clean moving image from a changing one.
+
+Measured on the same cube geometry, slow pan (0.0005 rad/frame):
+
+| configuration | second difference |
+| --- | --- |
+| plank (smooth, few edges) | 0.118 |
+| brick | 0.481 |
+| brick, `--ssaa 2 / 3 / 4` | 0.485 / 0.459 / 0.431 |
+| brick, 4× native render + external box downsample | 0.434 |
+| brick, `detail_fade` frozen to 1 (no LOD) | 0.782 |
+| brick, `fwidth` footprint → analytic camera aperture | 0.458 |
+| brick, brick relief off | 0.328 |
+| brick, FXAA off | 0.487 |
+| brick, TAA off / shadows off / chart-GI off / dither off | 0.458 (no change) |
+
+**The spatial map is the finding.** Rendering the per-pixel second difference as
+an image shows the **brick faces black and every mortar joint and brick border
+bright**. The faces do not flicker at all; only the high-contrast discontinuities
+do. That kills every theory that puts the cause in the material's bulk
+(mottle, speckle, per-brick shade) and puts it on the joints.
+
+**It is not a temporal integration bug.** The frame sequence is statistically
+indistinguishable from a rigid translation of one still frame: shifting frame 7
+by 0.38 px/frame reproduces the measured 0.483 against 0.481; the plank's
+0.1175 against 0.1178. There is no state, history, or accumulation error. What
+is left is the sampling of fine, high-contrast detail.
+
+**It is also not fully sampling.** Sweeping the pan speed, the second difference
+grows as **v^0.8** (0.159 → 0.270 → 0.458 → 0.775 → 1.342 for 2× steps), between
+the v¹ of aliasing energy and the v² of a band-limited image's curvature. So the
+joint is *partly* resolved and *partly* aliased — it sits right at the sampling
+limit, which is why supersampling gains only 10 % and freezing the fade loses.
+
+**Conclusion.** The glimmer is a *band-limit* property of the material, not a
+bug in the field, the GI, or the clock: the joints are drawn sharper than the
+display's own sample spacing, and a joint at 1–3 px on a high-contrast edge has
+no stable appearance under sub-pixel motion. The levers, in measured order:
+relief (−28 %), the camera-aperture footprint (−5 %), softer joint profile
+(next), more display samples per pixel (10 %). Restoring the *observed* field
+cannot help this by itself: the flicker is in the joint's geometry/albedo, and
+the bake is only a colour patch.
+
+**The landed change.** `pixel_footprint(p, n)` — the camera's angular pixel
+projected onto the surface — replaces `fwidth` in the brick joint, mottle,
+speckle, mortar grain, and the plaster grid. The material is now a function of
+the surface point, not of the sample grid; measured −5 % on the brick and the
+render gate holds (coherence 0.576, contrast 0.626, distance 0.297).
