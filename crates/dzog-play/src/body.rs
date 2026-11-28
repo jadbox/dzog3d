@@ -211,6 +211,102 @@ impl HumanoidBuild {
     }
 }
 
+
+/// Refine an inferred plan's proportions from one observed silhouette.
+///
+/// The anatomy is inference: a single view cannot see a body's depth, its far
+/// limbs, or what is behind it. The silhouette *can* say how wide the body is at
+/// each height, and that is the part of the form the observation actually
+/// carries. So the plan keeps its bones and takes the observed widths:
+///
+/// 1. band the observed mask by height fraction and take each band's half-width;
+/// 2. band the plan the same way and take its own half-width;
+/// 3. scale each band's radii and lateral offsets by the measured ratio.
+///
+/// The ratio is clamped, and a band with no observed pixels keeps the plan's
+/// width, so a fragment of a figure -- or a crop that is not the actor at all --
+/// cannot turn the body into something the observation never showed. Two passes,
+/// because scaling a band moves the profile the next band is compared against.
+///
+/// Returns the measured body height (the plan's own), so the caller can place it.
+pub fn fit_to_silhouette(plan: &mut BodyPlan, mask: &[f32], w: usize, h: usize) -> f32 {
+    const BANDS: usize = 12;
+    /// A silhouette bounds a body's width; it does not license a new topology.
+    const NARROWEST: f32 = 0.75;
+    const WIDEST: f32 = 1.35;
+    let mut height = 0.0f32;
+    let mut measure = |plan: &BodyPlan| {
+        plan.segments
+            .iter()
+            .map(|segment| segment.a[1].max(segment.b[1]) + segment.radius)
+            .fold(0.0f32, f32::max)
+    };
+    height = measure(plan);
+    if height <= 0.05 || w == 0 || h == 0 {
+        return height.max(0.05);
+    }
+    let band = |y: f32| (((y / height) * BANDS as f32) as usize).min(BANDS - 1);
+
+    // The observation's half-width per band, in the plan's own metres. The mask
+    // fills the body box: its width maps to `height * w / h`.
+    let metres_per_px = height / h as f32;
+    let mut observed = [0.0f32; BANDS];
+    let mut support = [false; BANDS];
+    for y in 0..h {
+        let mut lo = usize::MAX;
+        let mut hi = 0usize;
+        for x in 0..w {
+            if mask[y * w + x] >= 0.40 {
+                lo = lo.min(x);
+                hi = hi.max(x);
+            }
+        }
+        if lo > hi {
+            continue;
+        }
+        // Rows are drawn top-down; the plan's y is up.
+        let v = (1.0 - (y as f32 + 0.5) / h as f32) * height;
+        let index = band(v);
+        observed[index] = observed[index].max(0.5 * (hi - lo + 1) as f32 * metres_per_px);
+        support[index] = true;
+    }
+
+    for _ in 0..2 {
+        let mut planned = [0.0f32; BANDS];
+        for segment in &plan.segments {
+            let y = 0.5 * (segment.a[1] + segment.b[1]);
+            let half = segment.a[0].abs().max(segment.b[0].abs()) + segment.radius;
+            let index = band(y);
+            planned[index] = planned[index].max(half);
+        }
+        let mut ratio = [1.0f32; BANDS];
+        for index in 0..BANDS {
+            if support[index] && planned[index] > 1.0e-4 {
+                ratio[index] = (observed[index] / planned[index]).clamp(NARROWEST, WIDEST);
+            }
+        }
+        // A band is a slice of one body; its neighbours' ratios are evidence too.
+        let smooth: [f32; BANDS] = std::array::from_fn(|index| {
+            let lo = ratio[index.saturating_sub(1)];
+            let hi = ratio[(index + 1).min(BANDS - 1)];
+            0.25 * lo + 0.5 * ratio[index] + 0.25 * hi
+        });
+        for segment in plan.segments.iter_mut() {
+            let y = 0.5 * (segment.a[1] + segment.b[1]);
+            let scale = smooth[band(y)];
+            for point in [&mut segment.a, &mut segment.b] {
+                point[0] *= scale;
+                point[2] *= scale;
+            }
+            segment.radius *= scale;
+            if segment.radius_b > 0.0 {
+                segment.radius_b *= scale;
+            }
+        }
+    }
+    height
+}
+
 fn push_bone(
     segments: &mut Vec<PlanSegment>,
     layer: BodyLayer,
@@ -379,14 +475,17 @@ pub fn humanoid_plan(build: HumanoidBuild) -> BodyPlan {
         [0.0, 0.20, 0.0],
         [0.0; 3],
     );
+    // A skull is widest across the ears and narrower at the crown and the jaw.
+    // The reverse -- narrow at the jaw, widest at the top -- is a cone, and a
+    // helmet built over it inherits the cone.
     let head = push_sculpted(
         &mut segments,
         BodyLayer::Mass,
         BodyRole::Skin,
         [0.0, head0, 0.025],
         [0.0, head1, 0.015],
-        build.head * 0.78 * b,
-        build.head * 1.05 * b,
+        build.head * 1.02 * b,
+        build.head * 0.90 * b,
         0.038,
         0.003,
         Some(neck_bone),
@@ -659,35 +758,39 @@ pub fn humanoid_plan(build: HumanoidBuild) -> BodyPlan {
     // 4. Headgear, Armor Plates, Horns, and Spikes (crisp bevel blend).
     if build.headgear > 0.0 {
         let hg = build.headgear.clamp(0.0, 1.0);
+        // A helmet is a dome of the uniform's own material, not a dark taper:
+        // a 1.24 -> 0.96 taper with a crisp blend reads as a pointed cap, which
+        // is a hat, not a helmet. The crown keeps a wide radius and blends wide.
         push_sculpted(
             &mut segments,
             BodyLayer::Armor,
-            BodyRole::Dark,
-            [0.0, head1 - 0.035, 0.0],
-            [0.0, head1 + 0.045 * hg, -0.01],
-            build.head * 1.24 * b,
-            build.head * 0.96 * b,
-            0.018,
+            BodyRole::Armor,
+            [0.0, head1 - 0.055, 0.0],
+            [0.0, head1 + 0.010 * hg, -0.012],
+            build.head * 1.10 * b,
+            build.head * 0.98 * b,
+            0.030,
             armor_relief,
             Some(head),
             [0.0; 3],
             [0.0; 3],
         );
         // Helmet front brim sits strictly ABOVE eye_y so it shades the sockets
-        // without burying the eyes at any scale.
+        // without burying the eyes at any scale. It is the dome's material: one
+        // garment, one colour.
         push_sculpted(
             &mut segments,
             BodyLayer::Armor,
-            BodyRole::Dark,
+            BodyRole::Armor,
             [
-                -head_r * 0.92,
-                eye_y + head_r * 0.34,
+                -head_r * 0.78,
+                eye_y + head_r * 0.44,
                 face_z - head_r * 0.05,
             ],
-            [head_r * 0.92, eye_y + head_r * 0.34, face_z - head_r * 0.05],
-            head_r * (0.18 + 0.10 * hg),
-            head_r * (0.18 + 0.10 * hg),
-            0.012,
+            [head_r * 0.78, eye_y + head_r * 0.44, face_z - head_r * 0.05],
+            head_r * (0.10 + 0.06 * hg),
+            head_r * (0.10 + 0.06 * hg),
+            0.010,
             armor_relief,
             Some(head),
             [0.0; 3],
@@ -1290,6 +1393,87 @@ mod tests {
         } else {
             both as f32 / either as f32
         }
+    }
+
+
+    /// The plan's own orthographic silhouette as a mask. This is the same
+    /// mapping the unfold uses: the grid spans the body's width and height.
+    fn plan_mask(plan: &BodyPlan, w: usize, h: usize) -> Vec<f32> {
+        let height = plan
+            .segments
+            .iter()
+            .map(|s| s.a[1].max(s.b[1]) + s.radius)
+            .fold(0.0f32, f32::max);
+        let width = height * w as f32 / h as f32;
+        let mut mask = vec![0.0f32; w * h];
+        for y in 0..h {
+            let wy = (1.0 - (y as f32 + 0.5) / h as f32) * height;
+            for x in 0..w {
+                let wx = ((x as f32 + 0.5) / w as f32 - 0.5) * width;
+                let inside = plan.segments.iter().any(|s| {
+                    let (lo, hi) = (s.a[1].min(s.b[1]), s.a[1].max(s.b[1]));
+                    wy >= lo - s.radius && wy <= hi + s.radius && wx.abs() <= s.a[0].abs().max(s.b[0].abs()) + s.radius
+                });
+                if inside {
+                    mask[y * w + x] = 1.0;
+                }
+            }
+        }
+        mask
+    }
+
+    /// The widest half-width of the plan at any height, its silhouette's width.
+    fn plan_half_width(plan: &BodyPlan) -> f32 {
+        plan.segments
+            .iter()
+            .map(|s| s.a[0].abs().max(s.b[0].abs()) + s.radius)
+            .fold(0.0f32, f32::max)
+    }
+
+    #[test]
+    fn a_silhouette_sets_the_plan_width_within_its_clamp() {
+        let mut plan = humanoid_plan(HumanoidBuild::guard());
+        let before = plan_half_width(&plan);
+        // A silhouette half the plan's width: the observation says "narrower",
+        // and the clamp says "a silhouette bounds width, it does not license a
+        // new topology".
+        let (w, h) = (48usize, 64usize);
+        let mut mask = plan_mask(&plan, w, h);
+        // Keep exactly half the plan's own width, in the mask's own pixels.
+        let height = plan
+            .segments
+            .iter()
+            .map(|s| s.a[1].max(s.b[1]) + s.radius)
+            .fold(0.0f32, f32::max);
+        let before_px = before / (height / h as f32);
+        let keep = 0.5 * before_px;
+        for y in 0..h {
+            for x in 0..w {
+                let offset = (x as f32 + 0.5) - 0.5 * w as f32;
+                if offset.abs() > keep {
+                    mask[y * w + x] = 0.0;
+                }
+            }
+        }
+        crate::body::fit_to_silhouette(&mut plan, &mask, w, h);
+        let after = plan_half_width(&plan);
+        assert!(
+            after < before * 0.90,
+            "the observed width must narrow the plan: {before:.3} -> {after:.3}"
+        );
+        assert!(
+            after > before * 0.60,
+            "the clamp must keep the body a body: {before:.3} -> {after:.3}"
+        );
+    }
+
+    #[test]
+    fn an_empty_silhouette_leaves_the_plan_alone() {
+        let mut plan = humanoid_plan(HumanoidBuild::guard());
+        let radii: Vec<f32> = plan.segments.iter().map(|s| s.radius).collect();
+        crate::body::fit_to_silhouette(&mut plan, &[0.0; 48 * 64], 48, 64);
+        let after: Vec<f32> = plan.segments.iter().map(|s| s.radius).collect();
+        assert_eq!(radii, after, "no observation means no change");
     }
 
     #[test]

@@ -1288,7 +1288,13 @@ fn extract_palette(
             }
         }
     }
-    let eye_emission = if best_eye_score > 0.45 { 2.6 } else { 0.8 };
+    // A glow is a measured excess, not a role. An eye no brighter than the face
+    // around it is a surface like any other and emits nothing; one that is
+    // brighter emits in proportion to how much brighter it is. A threshold on a
+    // composite score made a guard's eyes blaze like a furnace.
+    let luma = |c: [f32; 3]| 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2];
+    let excess = luma(best_eye) / luma(skin).max(1.0e-3) - 1.0;
+    let eye_emission = 2.6 * excess.clamp(0.0, 1.0);
 
     RolePalette {
         skin,

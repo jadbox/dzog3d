@@ -1,52 +1,3 @@
-tone resolves**, fading toward the brick's mean:
-
-```wgsl
-let resolved = detail_fade(footprint * 2.0);
-let level = floor(hash21(id) * tones) / max(tones - 1.0, 1.0);
-let shade = 0.68 + 0.20 * (level - 0.5) * 2.0 * resolved;
-```
-
-**Measured on the same wall from three distances, the sampled wall region:**
-
-| distance | wall mean |
-| --- | --- |
-| 2.5 m | 0.0326 |
-| 5.0 m | 0.0330 |
-| 10 m | 0.0541 |
-
-2.5 m against 5.0 m differ by **1.2 %**, where the old expression moved the brick mean by 50 %.
-(The 10 m figure includes more lit floor and ceiling in the sampled region at that framing, so it
-is not a like-for-like measure of the brick.)
-
-This is the motto's own line doing real work -- *memory on the one support, not per-object
-timers*: a brick's tone is a property of the brick, and the observer may resolve more or less of
-it but may not change it.
-
-**Suite note:** `deferred_budget_holds_at_1080p` failed once under full parallel load and passes
-alone (p95 14.08 ms) and passes in the suite when uncontended -- a timing assertion, recorded as
-flaky under contention rather than silently tolerated.
-
-Suites: 194 render.
-
-[showing lines 48-1030 of 1030; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_2239c8424001tveowNnaQVBMzX.out]
-## The item is drawn; it is too small to be seen (proven, not inferred)
-
-Aimed exactly at the support (the billboard's own position read from the bundle, not
-remembered), the render is **byte-identical** to the same world without the item. So the sprite
-is either culled or invisible. Instrumenting the path settles which:
-
-```
-$ DZOG_BILLBOARD_DEBUG=1 rheo-play ...   billboards: 1 sprites / billboard pass: draw 6 vertices
-```
-
-It is drawn. Then the size law is the whole story:
-
-| sprite height | changed pixels at 2.27 m |
-| --- | --- |
-| 0.150 m (measured) | **0** |
-| 0.500 m (body height, `RHEO_SPRITE_FULL=1`) | **5 594** |
-
-Even the 0.5 m sprite changes only 5.6 k of 205 k pixels, because the floor occludes everything
 below the sprite's base: the quad stands on the ground, and from a 1.45 m eye the ground line
 cuts it. At the measured 0.15 m the visible remainder is about two pixels tall, which does not
 survive an 8-bit difference at all.
@@ -1065,3 +1016,69 @@ ceiling, doorway:
 > -- **Yes**.
 
 Suites: 83 play, 19 + 5 CLI.
+
+[showing lines 50-1067 of 1067; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_22414942b001CDNUANa4yG01C7.out]
+## The enemy, measured: the observation is the weapon, and the eye is not the field
+
+The guard read as "blocky, obviously made from shades". Chasing that produced four
+measurements and two fixes, and it ends on an engine defect rather than a data one.
+
+**The actor's observed crop is the player's weapon.** Unpacking `scene.bin` and
+viewing the crop: a grey pistol held in an orange hand, with wall behind. Its
+palette (brown hand) and its mask (a piece of the pistol) are the "observed
+silhouette" both guards wear. So the guard's form is a labelled prior and its
+2.53 m height is the floor cue of that crop.
+
+**A silhouette's aspect is its figure's, not its crop's.** The mask is a 48x48
+square crop; measuring it as a square body made every candidate fat and every
+score meaningless. After trimming to the observed bounds and passing
+`aspect = h/w`:
+
+| hypothesis | IoU before | IoU after |
+| --- | --- | --- |
+| HumanoidParametric | 0.225 | **0.496** |
+
+**One view cannot choose topology.** With the aspect fixed the solver ranks:
+FractalHolon 0.868 (IoU 0.805, edge 0.970), MedialUnfold 0.827, Humanoid 0.628,
+Sculpted 0.601, Orb 0.531. Rendered, the FractalHolon is a column with floating
+spheres: a smooth column matches a 48-px blob's *edges* very well. The aggregate
+score is the same failure the floor's `chroma_b` and the item's box were. So the
+form is now **composed, not chosen**:
+
+- anatomy is inference (the humanoid, labelled), because one view cannot see
+  depth, the far limbs, or what stands behind;
+- proportions are observation: `fit_to_silhouette` bands the mask by height,
+  measures the observed half-width per band, and scales the plan's radii and
+  lateral offsets by that ratio, clamped to 0.75-1.35, two passes, and bands with
+  no observed pixels keep the plan. Tests: narrowing is applied and clamped; an
+  empty mask leaves the plan untouched.
+
+On this crop the ratios land inside the clamp, so the guard barely moves: the
+observation adds nothing it can support.
+
+**Fixed alongside:** a tracked actor was placed twice (the screen-projected unfold
+*and* its track), and the unfolded body drew over the figure as a faceted mass;
+now one support, one placement. The guard build also leaked the default demon
+values (spikes 0.5, horn 0.10, jaw 1.0) because only three fields were set; it now
+uses `HumanoidBuild::guard()`. The helmet is the uniform's material (it was
+`Dark`, which made a grey body wear a brown pointed cap) and a cranium is widest
+mid-skull, not at the crown. Eyes emit only their measured excess over the face
+(was `score > 0.45 -> 2.6`), so a guard's eyes no longer blaze white.
+
+**Open, and the reason the enemy still reads as blocks.** The visible capsule
+surface's material is *not* the traced hit's material. Probes that set the traced
+colour red (field path, `trace_holon_field`) and green (rigid path,
+`implicit_capsule_hit`) changed nothing on screen; setting the actor's palette
+magenta changed the whole figure, and shifting the capsules 50 m removed it. A
+sentinel proves cargo embeds the edited WGSL (the string is in the binary, with or
+without touching the crate), so the probes ran and were overridden. The engine's
+one-field `smin` surface is therefore not what the eye sees: some other route
+re-derives the visible surface (material/deferred). Until the visible pass shades
+the field hit itself -- one surface, one hit -- the field's softness cannot reach
+the screen, and the enemy will keep reading as shaded blocks. Reproduce: put
+`hit.color = vec3(1.0, 0.0, 0.0)` in `trace_holon_field`; the guard does not turn
+red.
+
+Artifacts: `out/591_wolf3d_guard_forms.png`, `out/592_wolf3d_guard_field.mp4`.
+
+Suites: 85 play (2 new), 19 + 5 CLI.

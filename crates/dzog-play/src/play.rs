@@ -13,7 +13,7 @@ use rheo_dzog_render::room::{Occupancy,
 use rheo_relations::{PlaneClass, RelationGraph};
 
 use crate::body::{CreatureSpec, enemy_body};
-use crate::unfold::{HologramInput, UnfoldOptions, unfold_hologram};
+use crate::unfold::{HologramInput, UnfoldOptions, solve_hologram, unfold_hologram};
 use crate::learn;
 use crate::nav::{BODY_HEIGHT, STEP_HEIGHT};
 use serde::Deserialize;
@@ -2200,7 +2200,7 @@ struct ObservedJson {
     frame_size: Option<[u32; 2]>,
 }
 
-#[derive(serde::Deserialize, Default)]
+#[derive(Clone, serde::Deserialize, Default)]
 struct ActorJson {
     #[serde(default)]
     id: usize,
@@ -2226,6 +2226,44 @@ struct ActorJson {
 /// The body's own pixels on the mask's grid. The page is the observation; the
 /// grid is the unfold's quantum. Without a page there is no colour to fit, and
 /// the caller falls back to a stand-in.
+/// Trim a square mask (and its colours) to the figure's own bounds.
+///
+/// The crop is square because the crop was cut square; the figure inside it is
+/// not. Every projection is an orthographic mapping of the grid onto a world box,
+/// so a square grid with a tall figure in it measures a fat body. The bounds are
+/// the observation's own aspect, and the same pixels are kept -- nothing is
+/// resampled, so no detail is invented or lost.
+fn trim_to_bounds(
+    mask: &[f32],
+    rgb: &[[f32; 3]],
+    side: usize,
+) -> Option<(Vec<f32>, Vec<[f32; 3]>, u32, u32)> {
+    let (mut x0, mut y0, mut x1, mut y1) = (side, side, 0usize, 0usize);
+    for y in 0..side {
+        for x in 0..side {
+            if mask[y * side + x] >= 0.40 {
+                x0 = x0.min(x);
+                y0 = y0.min(y);
+                x1 = x1.max(x + 1);
+                y1 = y1.max(y + 1);
+            }
+        }
+    }
+    if x1 <= x0 || y1 <= y0 {
+        return None;
+    }
+    let (w, h) = (x1 - x0, y1 - y0);
+    let mut out_mask = Vec::with_capacity(w * h);
+    let mut out_rgb = Vec::with_capacity(w * h);
+    for y in y0..y1 {
+        for x in x0..x1 {
+            out_mask.push(mask[y * side + x]);
+            out_rgb.push(rgb[y * side + x]);
+        }
+    }
+    Some((out_mask, out_rgb, w as u32, h as u32))
+}
+
 fn actor_pixels(actor: &ActorJson, side: u32) -> Option<Vec<[f32; 3]>> {
     let page = actor.sample.as_ref()?;
     let width = page.get("width")?.as_u64()? as usize;
@@ -2248,7 +2286,7 @@ fn actor_pixels(actor: &ActorJson, side: u32) -> Option<Vec<[f32; 3]>> {
     Some(rgb)
 }
 
-#[derive(serde::Deserialize, Default)]
+#[derive(Clone, serde::Deserialize, Default)]
 struct ActorWorldJson {
     #[serde(default)]
     height: f32,
@@ -2258,7 +2296,7 @@ struct ActorWorldJson {
     track: Vec<WorldPointJson>,
 }
 
-#[derive(serde::Deserialize, Default)]
+#[derive(Clone, serde::Deserialize, Default)]
 struct WorldPointJson {
     #[serde(default)]
     t: f32,
@@ -2301,7 +2339,7 @@ impl BodyTrack {
     }
 }
 
-#[derive(serde::Deserialize, Default)]
+#[derive(Clone, serde::Deserialize, Default)]
 struct TrackJson {
     #[serde(default)]
     t: f32,
@@ -2710,7 +2748,8 @@ fn actor_bodies(
         let mask = actor.mask.clone();
         // The colour is the body's own pixels when the world carries them, and a
         // labelled grey stand-in otherwise.
-        let rgb = actor_pixels(actor, side).unwrap_or_else(|| {
+        let observed_pixels = actor_pixels(actor, side);
+        let rgb = observed_pixels.clone().unwrap_or_else(|| {
             mask.iter()
                 .map(|m| if *m > 0.5 { [0.55, 0.50, 0.45] } else { [0.10, 0.10, 0.12] })
                 .collect()
@@ -3024,7 +3063,17 @@ pub fn parse_scene(bytes: &[u8]) -> Result<RoomScene, String> {
             .as_ref()
             .and_then(|observed| observed.frame_size)
             .unwrap_or([320, 200]);
-        let bodies = actor_bodies(&scene, &json.actors, frame_size);
+        // An actor with a world track is placed by its track, and only by it.
+        // The screen-projection path is for actors that have no world support;
+        // running both drew every tracked actor twice, and the second body was
+        // the unfolded silhouette itself -- a faceted mass over the figure.
+        let placed: Vec<ActorJson> = json
+            .actors
+            .iter()
+            .filter(|actor| actor.world.is_none())
+            .cloned()
+            .collect();
+        let bodies = actor_bodies(&scene, &placed, frame_size);
         for (position, spec, _) in &bodies {
             let dx = scene.camera.position[0] - position[0];
             let dz = scene.camera.position[2] - position[2];
@@ -3047,22 +3096,41 @@ pub fn parse_scene(bytes: &[u8]) -> Result<RoomScene, String> {
         if side < 8 || (side * side) as usize != mask.len() {
             continue;
         }
-        let rgb = actor_pixels(actor, side).unwrap_or_else(|| {
+        let observed_pixels = actor_pixels(actor, side);
+        let sampled = observed_pixels.clone().unwrap_or_else(|| {
             mask.iter()
                 .map(|m| if *m > 0.5 { [0.55, 0.50, 0.45] } else { [0.10, 0.10, 0.12] })
                 .collect()
         });
+        // The figure's own bounds give the aspect. A square grid holding a tall
+        // figure projects into a tall box, so without this every body is measured
+        // fat and every hypothesis is scored in the wrong frame.
+        let Some((mask, rgb, grid_w, grid_h)) =
+            trim_to_bounds(mask, &sampled, side as usize)
+        else {
+            continue;
+        };
         let input = HologramInput {
-            grid_w: side,
-            grid_h: side,
-            aspect: 1.0,
-            mask: mask.clone(),
+            grid_w,
+            grid_h,
+            aspect: grid_h as f32 / grid_w as f32,
+            mask,
             rgb,
             is_item: actor.kind.as_deref() == Some("item"),
             depth: None,
             depth_provenance: None,
         };
-        let result = unfold_hologram(&input, UnfoldOptions::default());
+        // The field is not assumed. Five generative hypotheses -- a medial
+        // unfold, a parametric humanoid, an orb, a sculpted holon, a fractal
+        // holon -- are projected against the observed silhouette and scored; the
+        // winner is the actor's form and every loser is recorded. A single-view
+        // mask can only say so much, so what it endorses is kept and what it does
+        // not is not invented on top.
+        let solved = solve_hologram(&input, UnfoldOptions::default());
+        let winner = format!("{:?}", solved.winner);
+        let score = solved.score;
+        let solved_candidates = solved.candidates.clone();
+        let result = solved.result;
         let Some(point) = world.track.first() else { continue };
         let position = point.position;
         let dx = scene.camera.position[0] - position[0];
@@ -3072,25 +3140,26 @@ pub fn parse_scene(bytes: &[u8]) -> Result<RoomScene, String> {
         // and the magnitude is the measurement. The plan is a shape at its own unit
         // height, so it is scaled until the body it projects spans the height the
         // cue measured -- no prior is needed to know by how much.
+        let measured_plan = result.spec.plan.clone();
         let mut spec = result.spec;
-        // A body is dressed from the palette it was seen in. The plan is the
-        // engine's humanoid -- upright, clothed, no horns -- because a silhouette
-        // of a figure standing against a doorway fits a build, not a creature's
-        // anatomy; the clothing, the skin and the armour are the observed colours.
-        // Cloth is darker than the skin it covers, so the uniform takes the
-        // darkest observed cluster and the face keeps the mid tone. A pale
-        // garment made the figure read as a ghost against the wall.
-        spec.armor = spec.dark;
-        spec.plan = crate::body::humanoid_plan(crate::body::HumanoidBuild {
-            clothing: 1.0,
-            headgear: 0.5,
-            hunch: 0.05,
-            armor: 0.0,
-            spikes: 0.0,
-            horn: 0.0,
-            jaw: 0.0,
-            ..Default::default()
-        });
+        // Form is composed, not chosen. The anatomy is inference -- one view
+        // cannot see depth, the far limbs, or what stands behind -- so the plan
+        // is the humanoid. The proportions are observation: the silhouette's own
+        // width at each height refines that plan. A single-view silhouette is a
+        // poor basis for *topology* (a blob scores well) but a good basis for
+        // *width*, which is what it actually measures.
+        spec.plan = crate::body::humanoid_plan(crate::body::HumanoidBuild::guard());
+        let fitted = crate::body::fit_to_silhouette(
+            &mut spec.plan,
+            &input.mask,
+            input.grid_w as usize,
+            input.grid_h as usize,
+        );
+        if std::env::var("RHEO_ACTOR_SOLVE").is_ok() {
+            // A diagnostic: the silhouette's own winning hypothesis, kept so the
+            // measured alternative can be inspected rather than argued about.
+            spec.plan = measured_plan;
+        }
         let spans = |spec: &crate::body::CreatureSpec| {
             let parts = enemy_body(position, yaw, 0.0, 0.0, 0.0, 0.0, spec);
             let top = parts
@@ -3126,6 +3195,31 @@ pub fn parse_scene(bytes: &[u8]) -> Result<RoomScene, String> {
                 body.len(),
                 position,
                 spec.scale
+            );
+            eprintln!(
+                "  winner {winner} score {score:.3} silhouette {:.3} segments {} fitted height {fitted:.2}",
+                result.silhouette_iou, result.segments
+            );
+            let mut candidates = solved_candidates.clone();
+            candidates.sort_by(|a, b| b.score.total_cmp(&a.score));
+            for candidate in &candidates {
+                eprintln!(
+                    "    {:?} score {:.3} iou {:.3} edge {:.3} colour {:.3} segments {}",
+                    candidate.strategy,
+                    candidate.score,
+                    candidate.silhouette_iou,
+                    candidate.edge_iou,
+                    candidate.color_mae,
+                    candidate.segments
+                );
+            }
+            eprintln!(
+                "  pixels {} skin {:?} dark {:?} armor {:?} bone {:?}",
+                if observed_pixels.is_some() { "observed" } else { "fallback" },
+                spec.skin.map(|v| (v * 100.0).round() / 100.0),
+                spec.dark.map(|v| (v * 100.0).round() / 100.0),
+                spec.armor.map(|v| (v * 100.0).round() / 100.0),
+                spec.bone.map(|v| (v * 100.0).round() / 100.0),
             );
         }
         scene.capsules.extend(body);
