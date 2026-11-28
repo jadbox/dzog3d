@@ -2334,9 +2334,9 @@ generator as a **probabilistic inverse projection**:
   and the distance (0.233-0.334) and was rejected. The fill must keep the
   observed high frequency, and a fused surfel colour does not.
   The level itself is an accepted, measured trade-off: after the edge-aware
-  fusion the fused surface wins MAE (19.07 against 19.22) and SSIM (0.410
+  fusion the fused surface wins MAE (19.07 against 19.22) and SSIM (0.411
   against 0.382); the three-view warp wins edge IoU (0.275 against 0.213) and
-  MS-SSIM (0.455 against 0.446). The bilateral closed part of the gap
+  MS-SSIM (0.455 against 0.448). The bilateral closed part of the gap
   (edge IoU 0.206 -> 0.213) but not all of it. A resolution and sampling sweep
   confirms the gap is fundamental, not a filter choice: a finer fusion cell adds
   at most 0.002 edge IoU at a 0.07 MAE cost; a full-resolution bilinear flux
@@ -2390,7 +2390,10 @@ generator as a **probabilistic inverse projection**:
   a depth jump untouched, so the fusion does not round off edges. Measured on
   the Q1 holdout: **19.07 / 0.213 / 0.410** median (18.09 / 0.226 / 0.437 mean);
   against the previous median filter the edge IoU rises 0.206 -> 0.213 and the
-  MAE 19.10 -> 19.07, MS-SSIM 0.445 -> 0.446, SSIM 0.411 -> 0.410. A colour
+  MAE 19.10 -> 19.07, MS-SSIM 0.445 -> 0.446, SSIM 0.411. Each surfel then searches
+  a small along-normal offset for the depth of least cross-view colour variance,
+  so it lands on the photometric surface: MS-SSIM 0.446 -> 0.448, SSIM 0.410 ->
+  0.411, MAE and edge IoU unchanged. A colour
   guide from the nearest view's luminance, added to the same bilateral, leaves
   the holdout bit-identical (19.07 / 0.213 / 0.410): once the depth range term
   is edge-aware, the colour guide adds nothing measurable, and it was reverted.

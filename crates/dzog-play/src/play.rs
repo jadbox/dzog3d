@@ -920,8 +920,103 @@ fn build_surfels(views: &[ObservedView]) -> (Vec<Surfel>, f32) {
             }
         }
         let normal = unit(voxel.normal);
+        // Photometric refinement: the true surface depth is the one where the
+        // views agree in colour. Search a small along-normal offset and keep
+        // the minimum cross-view colour variance, so a surfel lands on the
+        // photometric surface rather than the voxel centre.
+        let sample = |point: [f32; 3], view: &ViewProj| -> Option<([f32; 3], f32)> {
+            let vo = [
+                point[0] - view.view.position[0],
+                point[1] - view.view.position[1],
+                point[2] - view.view.position[2],
+            ];
+            let vz = dot(vo, view.forward);
+            if vz <= 0.05 {
+                return None;
+            }
+            let u = view.cx + view.fx * dot(vo, view.right) / vz;
+            let v = view.cy - view.fx * dot(vo, view.up) / vz;
+            let (su, sv) = if view.view.roll.abs() < 1e-6 {
+                (u, v)
+            } else {
+                let dx = u - view.cx;
+                let dy = v - view.cy;
+                (
+                    view.cx + view.roll_cos * dx + view.roll_sin * dy,
+                    view.cy - view.roll_sin * dx + view.roll_cos * dy,
+                )
+            };
+            if su < 0.0 || sv < 0.0 || su >= view.view.width as f32 - 1.0 || sv >= view.view.height as f32 - 1.0 {
+                return None;
+            }
+            let length = (vo[0] * vo[0] + vo[1] * vo[1] + vo[2] * vo[2]).sqrt().max(1e-6);
+            let cosine = -(normal[0] * vo[0] + normal[1] * vo[1] + normal[2] * vo[2]) / length;
+            if cosine <= 0.3 {
+                return None;
+            }
+            let at = ((sv as usize) * view.view.width + su as usize) * 4;
+            if at + 2 >= view.view.rgba.len() {
+                return None;
+            }
+            Some((
+                [
+                    view.view.rgba[at] as f32 / 255.0,
+                    view.view.rgba[at + 1] as f32 / 255.0,
+                    view.view.rgba[at + 2] as f32 / 255.0,
+                ],
+                cosine,
+            ))
+        };
+        let mut best_variance = f32::INFINITY;
+        let mut best_offset = 0.0f32;
+        for step in -2i32..=2 {
+            let offset = step as f32 * 0.5 * cell;
+            let probe = [
+                voxel.points[best][0] + normal[0] * offset,
+                voxel.points[best][1] + normal[1] * offset,
+                voxel.points[best][2] + normal[2] * offset,
+            ];
+            let mut colours: Vec<[f32; 3]> = Vec::new();
+            for view in &proj {
+                if let Some((colour, _)) = sample(probe, view) {
+                    colours.push(colour);
+                    if colours.len() >= 6 {
+                        break;
+                    }
+                }
+            }
+            if colours.len() < 2 {
+                continue;
+            }
+            let n = colours.len() as f32;
+            let mut mean = [0.0f32; 3];
+            for colour in &colours {
+                for channel in 0..3 {
+                    mean[channel] += colour[channel];
+                }
+            }
+            for channel in 0..3 {
+                mean[channel] /= n;
+            }
+            let mut variance = 0.0f32;
+            for colour in &colours {
+                for channel in 0..3 {
+                    variance += (colour[channel] - mean[channel]) * (colour[channel] - mean[channel]);
+                }
+            }
+            variance /= n;
+            if variance < best_variance {
+                best_variance = variance;
+                best_offset = offset;
+            }
+        }
+        let position = [
+            voxel.points[best][0] + normal[0] * best_offset,
+            voxel.points[best][1] + normal[1] * best_offset,
+            voxel.points[best][2] + normal[2] * best_offset,
+        ];
         surfels.push(Surfel {
-            position: voxel.points[best],
+            position,
             normal,
             count: voxel.count,
             agreement: best_agreement,
