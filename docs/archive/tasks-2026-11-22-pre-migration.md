@@ -85,7 +85,7 @@ record.
 - **Evidence schema:** `ecrs/evidence/1` in `rheo-bundle`; poses, points,
   depth, normals, primitives, covariance, provenance. No OWDP/actors.
 - **Procedural bridge:** `rheo-scene` consumes the evidence record and emits
-  sections; `rheo-generator` remains the family umbrella.
+  sections; `dzog-generators` remains the family umbrella.
 
 **Gate:** film-run SfM/scale reproduced; synthetic primitive recovery within
 tolerance; covariance coverage 68/95% within 5%; runtime within 1.5× the

@@ -1,5 +1,5 @@
 [package]
-name = "rheo-generator"
+name = "dzog-generators"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -20,9 +20,9 @@ winit.workspace = true
 libc = "0.2"
 
 [[bin]]
-name = "rheo-generator-demo"
+name = "dzog-generators-demo"
 path = "src/bin/demo.rs"
 
 [[bin]]
-name = "rheo-generator-walk"
+name = "dzog-generators-walk"
 path = "src/bin/walk.rs"

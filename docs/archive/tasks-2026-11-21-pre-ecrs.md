@@ -23,7 +23,7 @@ checkpoints in `out/`.
 ## Active ladder
 
 1. **GEN — Image-constrained procedural worlds — demo gate met (2026-11-21).**
-   **Crate:** `crates/rheo-generator`; paper
+   **Crate:** `crates/dzog-generators`; paper
    [`docs/generator.md`](./docs/generator.md).
    **Goal:** a reference screenshot constrains a procedural generator graph.
    Generators split regions and bind materials, emitters, and media; the user
@@ -33,7 +33,7 @@ checkpoints in `out/`.
    **Reference:** `/home/jdunlap/Pictures/PXL_20261121_134809284.jpg`
    (corrugated container walkway: ribbed ceiling, window bays, red sign wall,
    concrete slabs, caged lamps).
-   **Demo:** `rheo-generator-demo`. Without `--target` it renders a hidden
+   **Demo:** `dzog-generators-demo`. Without `--target` it renders a hidden
    reference seed through the same generator and recovers it (plumbing
    self-consistency); `--target <photo>` fits a real image.
    **Metric:** `MAE(rgb) + MAE(sobel) + chroma distance` at 320×180; the final
@@ -45,9 +45,9 @@ checkpoints in `out/`.
    **Gate:** fitted metric improves over the neutral seed; deterministic seed
    round-trip (same seed → same scene → same pixels); `target`, `initial`,
    `fitted`, and `compare` images plus an MP4 in `out/`; `cargo test -p
-   rheo-generator` green; no texture asset and no second renderer.
+   dzog-generators` green; no texture asset and no second renderer.
    **Status (2026-11-21): demo gate met.** Command:
-   `target/fast/rheo-generator-demo --target
+   `target/fast/dzog-generators-demo --target
    /home/jdunlap/Pictures/PXL_20261121_134809284.jpg --passes 2`.
    Initial total **0.2854** -> fitted **0.2446** (**+14.30%**, 16 accepted
    moves); rgb **0.1956 -> 0.1623**, edge **0.1140 -> 0.1017**, chroma
@@ -58,7 +58,7 @@ checkpoints in `out/`.
    probe declines a pitch. Crate tests **10/10**. Images/metrics in
    `out/generator/`, `out/generator_self/`, `out/generator_second/`;
    checkpoints **`out/356`**, **`out/358`**, **`out/359`**, **`out/360`**; walk
-   still `out/357_rheo_generator_walk.png`.
+   still `out/357_dzog_generators_walk.png`.
    **Surface pass (2026-11-21):** `MaterialForm::{CORRUGATED, CONCRETE}` are
    world-space height/tone forms (trapezoidal ribs, paint wear, seams, rust,
    aggregate, stains, pits, hairline cracks); the generator binds them to
@@ -71,7 +71,7 @@ checkpoints in `out/`.
    hf proxy for measured pitch. This is an open quality gap, not a gate win.
    **Walk:** `./demo-gen1.sh [--fit]` fits if needed, writes
    `out/generator/fitted_seed.txt` (complete seed), and opens
-   `rheo-generator-walk` on the one complex; WASD/mouse/R/Esc. The walker
+   `dzog-generators-walk` on the one complex; WASD/mouse/R/Esc. The walker
    projects once with `observe_scene`, no per-frame re-observe.
    **Honest gap:** the ceiling and cage remain lower-frequency than the
    photograph; the render is a lawful family, not a copy. The metric certifies
@@ -141,7 +141,7 @@ checkpoints in `out/`.
    ceiling 36.0 vs 111.3). C1 / detail is next; do not call C2 a full surface
    win.
    **C1 (second) — landed 2026-11-21.** `Line2`/`Point2` joins/meets and a
-   Hough + vanishing-point camera solver are in `rheo-generator::camera`. A
+   Hough + vanishing-point camera solver are in `dzog-generators::camera`. A
    synthetic two-pencil 100° case recovers fov within **2°**, yaw 0.50 and
    pitch 0.05; the rendered reference recovers yaw 0.008 / pitch 0.016 against
    the known −0.02 / 0.015 (fov 70 prior). The walkway is **one-point**: the
@@ -702,12 +702,12 @@ checkpoints in `out/`.
    **9 turns**, 60 s at 60 Hz; render **p95 14.76 ms** at 1440×810 with the
    0.75 quality scale (1920×1080 output), 120 frames. Provenance labels:
    geometry/regions `Observed(frame)`, style/light `Inferred(fit)`, observer
-   `Simulated(policy)`. `cargo test -p rheo-generator` **10/10**. **Honest
+   `Simulated(policy)`. `cargo test -p dzog-generators` **10/10**. **Honest
    gap:** the corridor wins the metric on a room frame but reconstructs a
    corridor, not the room; a room grammar is the next required feature. No
    room grammar, page audit, and animated hostile agent are recorded above.
    Command:
-   `rheo-generator-demo --botwalk --seed out/generator-freedoom/fitted_seed.txt
+   `dzog-generators-demo --botwalk --seed out/generator-freedoom/fitted_seed.txt
    --out out/generator-freedoom`.
 
 7. **V2.7 — Remaining watch items — no open engine gate.**

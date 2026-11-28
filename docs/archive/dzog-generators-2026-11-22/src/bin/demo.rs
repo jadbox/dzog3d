@@ -2,9 +2,9 @@
 //! search for the seed that lands on the image.
 //!
 //! Usage:
-//!   cargo run -p rheo-generator --profile fast --bin rheo-generator-demo
-//!   cargo run -p rheo-generator --profile fast --bin rheo-generator-demo -- --target photo.jpg
-//!   cargo run -p rheo-generator --profile fast --bin rheo-generator-demo -- --target photo.jpg --seed fitted_seed.txt
+//!   cargo run -p dzog-generators --profile fast --bin dzog-generators-demo
+//!   cargo run -p dzog-generators --profile fast --bin dzog-generators-demo -- --target photo.jpg
+//!   cargo run -p dzog-generators --profile fast --bin dzog-generators-demo -- --target photo.jpg --seed fitted_seed.txt
 //!
 //! Without `--target`, the demo renders a hidden reference seed through the
 //! same generator and recovers it: a self-consistency gate for the plumbing.
@@ -14,10 +14,10 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use rheo_generator::fit::{describe, fit};
-use rheo_generator::image::Target;
-use rheo_generator::render::Oracle;
-use rheo_generator::seed::CorridorSeed;
+use dzog_generators::fit::{describe, fit};
+use dzog_generators::image::Target;
+use dzog_generators::render::Oracle;
+use dzog_generators::seed::CorridorSeed;
 
 const WIDTH: u32 = 960;
 const HEIGHT: u32 = 540;
@@ -56,7 +56,7 @@ fn main() -> Result<(), String> {
     let out = out.as_path();
     fs::create_dir_all(out).map_err(|error| format!("out dir: {error}"))?;
     if args.iter().any(|arg| arg == "--lift-still") {
-        return rheo_generator::lift::gate_still(out).map(|gate| {
+        return dzog_generators::lift::gate_still(out).map(|gate| {
             println!(
                 "lift still {} projection {:.3} px parallax {:.1}/{:.1} marked {:.1}/{:.1}",
                 gate.regions,
@@ -69,7 +69,7 @@ fn main() -> Result<(), String> {
         });
     }
     if args.iter().any(|arg| arg == "--lift") {
-        return rheo_generator::lift::gate(out).map(|gate| {
+        return dzog_generators::lift::gate(out).map(|gate| {
             println!(
                 "lift {} regions, projection {:.3} px, parallax {:.1}/{:.1} px, edge {:.4}/{:.4}",
                 gate.regions,
@@ -82,38 +82,38 @@ fn main() -> Result<(), String> {
         });
     }
     if args.iter().any(|arg| arg == "--corpus-ecrs") {
-        return rheo_generator::lift::run_corpus(out);
+        return dzog_generators::lift::run_corpus(out);
     }
     if args.iter().any(|arg| arg == "--pavilion") {
-        return rheo_generator::pavilion::run_demo(out);
+        return dzog_generators::pavilion::run_demo(out);
     }
     if args.iter().any(|arg| arg == "--pavilion-still") {
-        return rheo_generator::pavilion::run_still(out);
+        return dzog_generators::pavilion::run_still(out);
     }
     if let Some(index) = args.iter().position(|arg| arg == "--pavilion-holdout") {
         let name = args
             .get(index + 1)
             .cloned()
             .unwrap_or_else(|| "frame_0032.png".to_string());
-        return rheo_generator::pavilion::run_holdout(out, &name);
+        return dzog_generators::pavilion::run_holdout(out, &name);
     }
     if args.iter().any(|arg| arg == "--pavilion-tune") {
-        return rheo_generator::pavilion::tune(out);
+        return dzog_generators::pavilion::tune(out);
     }
     if args.iter().any(|arg| arg == "--home") {
-        return rheo_generator::home::run_demo(out);
+        return dzog_generators::home::run_demo(out);
     }
     if args.iter().any(|arg| arg == "--room") {
         let path = target_arg
             .as_deref()
             .ok_or("--room requires --target <image>")?;
-        return rheo_generator::room::run_demo(path, out);
+        return dzog_generators::room::run_demo(path, out);
     }
     if args.iter().any(|arg| arg == "--room-botwalk") {
         let path = target_arg
             .as_deref()
             .ok_or("--room-botwalk requires --target <image>")?;
-        return rheo_generator::room::run_botwalk(path, out);
+        return dzog_generators::room::run_botwalk(path, out);
     }
     if args.iter().any(|arg| arg == "--botwalk") {
         let path = seed_arg
@@ -121,7 +121,7 @@ fn main() -> Result<(), String> {
             .ok_or("--botwalk requires --seed <fitted_seed.txt>")?;
         let text = fs::read_to_string(path).map_err(|error| format!("seed file: {error}"))?;
         let seed = CorridorSeed::from_encoded(text.trim())?;
-        return rheo_generator::botwalk::run(&seed, out);
+        return dzog_generators::botwalk::run(&seed, out);
     }
 
     let mut oracle = Oracle::new()?;
@@ -159,7 +159,7 @@ fn main() -> Result<(), String> {
     let target = Target::from_rgba(&target_rgba, WIDTH, HEIGHT);
 
     if args.iter().any(|arg| arg == "--regions") {
-        let proposals = rheo_generator::image::propose_regions(&target_rgba, WIDTH, HEIGHT);
+        let proposals = dzog_generators::image::propose_regions(&target_rgba, WIDTH, HEIGHT);
         for (index, region) in proposals.iter().enumerate() {
             println!(
                 "region {index}: bbox [{}, {}, {}, {}] tiles {} class {:?} ridge {:.3} pitch {:.1}px coherence {:.3} fine {:.2} duty {:.2}",
@@ -251,7 +251,7 @@ fn main() -> Result<(), String> {
         initial.hedge[1],
         initial.hedge[2]
     );
-    let probes = rheo_generator::image::surface_probes(
+    let probes = dzog_generators::image::surface_probes(
         &target_rgba,
         WIDTH,
         HEIGHT,
@@ -305,7 +305,7 @@ fn main() -> Result<(), String> {
     }
     let mut proposal = String::new();
     if let Some((start, length, color, side)) =
-        rheo_generator::image::red_segment(&target, &initial)
+        dzog_generators::image::red_segment(&target, &initial)
     {
         initial.sign_start = start;
         initial.sign_length = length;
@@ -323,7 +323,7 @@ fn main() -> Result<(), String> {
         print!("generator proposal red wall: {side_name}\n");
     }
     let mut camera_report = String::new();
-    if let Some(camera) = rheo_generator::camera::estimate_camera(&target_rgba, WIDTH, HEIGHT) {
+    if let Some(camera) = dzog_generators::camera::estimate_camera(&target_rgba, WIDTH, HEIGHT) {
         // A one-point corridor does not determine fov; do not overwrite the
         // photometric camera with an ambiguous line solve. Apply only when a
         // finite orthogonal family was actually observed.
@@ -373,7 +373,7 @@ fn main() -> Result<(), String> {
     let fitted_pixels = oracle.render(&fitted_seed, WIDTH, HEIGHT)?;
     save_rgba(out.join("fitted.png"), &fitted_pixels)?;
     if pursue {
-        let report = rheo_generator::pursuit::pursue(
+        let report = dzog_generators::pursuit::pursue(
             &mut oracle,
             &target,
             &target_rgba,
@@ -382,7 +382,7 @@ fn main() -> Result<(), String> {
             &fitted_seed,
             sections,
         )?;
-        let scene = rheo_generator::build_with_patches(&fitted_seed, &report.patches);
+        let scene = dzog_generators::build_with_patches(&fitted_seed, &report.patches);
         let pursuit_pixels = oracle.render_scene(&scene, WIDTH, HEIGHT)?;
         save_rgba(out.join("pursuit_final.png"), &pursuit_pixels)?;
         let mut compare = image::RgbaImage::new(WIDTH * 3, HEIGHT);

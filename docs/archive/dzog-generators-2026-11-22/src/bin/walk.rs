@@ -10,9 +10,9 @@ use std::time::Instant;
 
 use rheo_dzog_render::level::observe_scene;
 use rheo_dzog_render::room::RoomRenderer;
-use rheo_generator::corridor;
-use rheo_generator::render::{GI_DIMS, LOCAL_DIMS, OPTICS_DIMS, SCATTER_DIMS};
-use rheo_generator::seed::CorridorSeed;
+use dzog_generators::corridor;
+use dzog_generators::render::{GI_DIMS, LOCAL_DIMS, OPTICS_DIMS, SCATTER_DIMS};
+use dzog_generators::seed::CorridorSeed;
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{DeviceEvent, DeviceId, ElementState, WindowEvent};

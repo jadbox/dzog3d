@@ -1,7 +1,7 @@
 # Generator realism through Clifford relations
 
 *2026-11-21. A design session between John Carmack and Basil Hiley, with the
-current `rheo-generator` surface pass as context.*
+current `dzog-generators` surface pass as context.*
 
 ## Context
 

@@ -1,6 +1,6 @@
 # Rheo Generator: worlds folded from a photograph
 
-*Status: design paper for the generator. The `rheo-generator` umbrella was archived on 2026-11-22; active code lives in `rheo-evidence`, `rheo-geometry`, `rheo-relations`, `rheo-metrics`, `rheo-bundle` and `dzog-play`.*
+*Status: design paper for the generator. The `dzog-generators` umbrella was archived on 2026-11-22; active code lives in `rheo-evidence`, `rheo-geometry`, `rheo-relations`, `rheo-metrics`, `rheo-bundle` and `dzog-play`.*
 
 > A photograph is a projection of a world. The generator is the inverse
 > projection: a small grammar of lawful distinctions whose composition, when
@@ -904,7 +904,7 @@ rheo-bench            synthetic ground truth + film-run annotations + harness
 dzog-play             existing Bevy player; absorbs RheoPlay menu/config/load/record
 rheo-cli              thin ingest/bundle/fit/evaluate commands;
                       `theme fit|score` (observed style) and `evaluate sfm-health`
-archived               `docs/archive/rheo-generator-2026-11-22` (M5); modules migrated
+archived               `docs/archive/dzog-generators-2026-11-22` (M5); modules migrated
 rheo-dzog-render      the one renderer
 ```
 
@@ -917,7 +917,7 @@ algebra -> evidence -> geometry -> relations -> inference -> scene/render
 bundle, metrics, player, bench, cli at the edges
 ```
 
-The `rheo-generator` staging crate is archived. Its useful modules were migrated
+The `dzog-generators` staging crate is archived. Its useful modules were migrated
 or superseded by `rheo-evidence`, `rheo-geometry`, `rheo-relations`,
 `rheo-metrics`, `rheo-bundle` and `dzog-play` as their APIs stabilized. The corpus and player depend on the small crates, not on the
 umbrella.

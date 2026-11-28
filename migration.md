@@ -172,7 +172,7 @@ rheo-metrics          RGB/edge IoU, frame parity, NLL, coverage, AUSE, ECE
 rheo-bench            synthetic ground truth + film-run annotations + harness
 dzog-play             existing Bevy player; absorbs RheoPlay menu/config/load/record
 rheo-cli              thin commands: ingest, bundle, fit, evaluate
-archived               `docs/archive/rheo-generator-2026-11-22` (M5)
+archived               `docs/archive/dzog-generators-2026-11-22` (M5)
 rheo-dzog-render      existing renderer
 ```
 
@@ -634,8 +634,8 @@ versions.
 
 ### M5 — Retire the rest (done 2026-11-22)
 
-- Archived `crates/rheo-generator` to
-  `docs/archive/rheo-generator-2026-11-22`; archived `demo-gen1.sh` beside it.
+- Archived `crates/dzog-generators` to
+  `docs/archive/dzog-generators-2026-11-22`; archived `demo-gen1.sh` beside it.
   The workspace no longer includes the umbrella.
 - The failed `rheo`, `rheo-learning`, `rheo-hd` and game modules are absent
   from the workspace; history remains in git. Full workspace test gate is

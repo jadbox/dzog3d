@@ -37,7 +37,7 @@ impl Oracle {
         .map_err(|error| format!("no GPU adapter: {error}"))?;
         let limits = adapter.limits();
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            label: Some("rheo-generator oracle"),
+            label: Some("dzog-generators oracle"),
             required_features: wgpu::Features::empty(),
             required_limits: limits,
             experimental_features: wgpu::ExperimentalFeatures::disabled(),
@@ -235,7 +235,7 @@ impl Oracle {
         height: u32,
     ) -> Result<Vec<u8>, String> {
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("rheo-generator output"),
+            label: Some("dzog-generators output"),
             size: wgpu::Extent3d {
                 width,
                 height,
@@ -253,7 +253,7 @@ impl Oracle {
             .render(&self.device, &self.queue, &view, width, height, scene)?;
         let padded = (width * 4).div_ceil(256) * 256;
         let readback = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("rheo-generator readback"),
+            label: Some("dzog-generators readback"),
             size: u64::from(padded * height),
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
@@ -261,7 +261,7 @@ impl Oracle {
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("rheo-generator copy"),
+                label: Some("dzog-generators copy"),
             });
         encoder.copy_texture_to_buffer(
             wgpu::TexelCopyTextureInfo {

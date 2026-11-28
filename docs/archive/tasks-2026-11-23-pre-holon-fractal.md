@@ -241,8 +241,8 @@ Source snapshot: `implicatemodel` `b2a8a652`. Proposal:
   - Remaining polish: a windowed menu, individual wall panels (the builder
     uses the clipped AABB) and non-+Y gravity. These are presentation limits,
     not active gates.
-- **M5 — Retire the failed stack — done 2026-11-22.** `crates/rheo-generator`
-  moved to `docs/archive/rheo-generator-2026-11-22`; `demo-gen1.sh` archived
+- **M5 — Retire the failed stack — done 2026-11-22.** `crates/dzog-generators`
+  moved to `docs/archive/dzog-generators-2026-11-22`; `demo-gen1.sh` archived
   beside it. The workspace has 14 members, no umbrella; the failed
   `rheo`/`rheo-learning`/`rheo-hd`/game code is absent. History remains in git;
   the full workspace test gate is green after the removal.

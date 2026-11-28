@@ -39,7 +39,7 @@ COLMAP (CUDA) on `film-run.mp4` **2.0–18.0 s at 4 fps**: **64/64** frames
 registered, **19,854** points, **111,415** observations, median reprojection
 **0.466 px**, p95 **1.77 px**. Gauge **0.8369 m/unit** (camera height 1.6 m);
 camera **96.19° h / 64.16° v**; **32 fit / 32 hold-out** frames.
-Evidence record `crates/rheo-generator/evidence/film-run-ecrs.json` (341 KB:
+Evidence record `crates/dzog-generators/evidence/film-run-ecrs.json` (341 KB:
 family, relations, 4,855 structural points, 64 poses, observed albedos);
 loader `ecrs::evidence()`; test `evidence_loads_and_names_provenance`.
 **Gate:** passed. A known point reprojects inside the 0.466 px residual.
@@ -109,7 +109,7 @@ parameters. The 10–18 s gate still decides. **Falsifier:** not triggered.
   lifts to the 3D pavilion and survives a 10.5 m forward walk
   (`out/393_pavilion_ecrs_walk.mp4`) without a sprite cut or a bitmap surface.
 - **Side-view 2D lift: done on a permitted synthetic frame.**
-  `crates/rheo-generator/src/lift.rs` infers colour regions (19), support and a
+  `crates/dzog-generators/src/lift.rs` infers colour regions (19), support and a
   depth order, then lifts each region along its view rays to a frustum-scaled
   slab. No sprite, tile, texture atlas or per-game branch.
   - source projection **0.000 px** (front face round-trips every bbox),
@@ -119,7 +119,7 @@ parameters. The 10–18 s gate still decides. **Falsifier:** not triggered.
   - marked debug parallax **23.50 px** vs plane **0.00 px**,
   - 48-frame free-roam clip `out/394_side_lift.mp4`, compare
     `out/394_side_lift_compare.png`.
-  The frame is `crates/rheo-generator/evidence/side-view-frame.png`; it is
+  The frame is `crates/dzog-generators/evidence/side-view-frame.png`; it is
   synthetic, so no game asset was sampled.
 - **`CORPUS-1` on ECRS: run.** `out/lift/corpus-ecrs.txt`:
   - film-run pavilion: **PASS** (ground p90 0.197 m, posts 0.160 m, right

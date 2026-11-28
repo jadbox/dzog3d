@@ -152,7 +152,7 @@ rheo-algebra
   └─ rheo-dzog
       └─ rheo-dzog-render
           ├─ rheo-section        (new: SectionSet, Patch, agent laws, compile)
-          │    └─ rheo-generator (inversion, fit, pursuit, scene grammars)
+          │    └─ dzog-generators (inversion, fit, pursuit, scene grammars)
           └─ dzog-play           (demo players, authored levels)
 rheo-agent                       (later: policy/perception/state for free agents)
 ```
@@ -163,7 +163,7 @@ Rules:
 - `rheo-section` is CPU-only: no `image`, no `wgpu`, no oracle. It compiles an
   agent program at a clock into sections, and tests can assert the emitted
   lists without a GPU.
-- `rheo-generator` owns the oracle and the inverse problem. It builds agent
+- `dzog-generators` owns the oracle and the inverse problem. It builds agent
   hypotheses from images/video and fits their parameters.
 - `rheo-agent` is a separate, later crate because it has a different consumer:
   the simulation/gameplay loop. It depends on `rheo-section` and algebra, not
@@ -173,6 +173,6 @@ Rules:
   over the same laws, not a new crate or a renderer branch.
 
 **Decision:** do not create `rheo-agents` now. Extract `rheo-section` from
-`rheo-generator` when the agent law table lands; until then the pursuit and
-quality work stays in `rheo-generator`. Two new crates at most: `rheo-section`
+`dzog-generators` when the agent law table lands; until then the pursuit and
+quality work stays in `dzog-generators`. Two new crates at most: `rheo-section`
 now-ish, `rheo-agent` when gameplay policy exists.
