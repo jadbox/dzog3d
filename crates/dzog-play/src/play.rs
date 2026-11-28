@@ -681,19 +681,16 @@ fn forward_warp_observed(
     });
     let mut zbuf = vec![f32::INFINITY; width * height];
     let coverage_priority = std::env::var("RHEO_WARP_COVERAGE").is_ok();
-    // Fusion is the whole field: every observed view is one support, and the
-    // warp splats that same support before the fusion refines it.
+    // Fusion is the whole field: every observed view is one support. The
+    // fused surface is the measured face; the proxy render stays the fill.
     let fuse = std::env::var("RHEO_WARP_FUSION").is_ok();
-    let view_count: usize = if fuse {
-        views.len().max(1)
-    } else {
-        std::env::var("RHEO_WARP_VIEWS")
-            .ok()
-            .and_then(|value| value.parse().ok())
-            .unwrap_or(3)
-            .max(1)
-    };
-    for &index in order.iter().take(view_count) {
+    let view_count: usize = std::env::var("RHEO_WARP_VIEWS")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(3)
+        .max(1);
+    let warp_count = if fuse { 0 } else { view_count };
+    for &index in order.iter().take(warp_count) {
         let view = &views[index];
         let (dw, dh) = (view.depth_width, view.depth_height);
         if dw == 0 || dh == 0 || view.depth.len() != dw * dh {
@@ -791,12 +788,12 @@ fn forward_warp_observed(
         let filled = zbuf.iter().filter(|value| value.is_finite()).count();
         eprintln!(
             "warp: {} views, filled {:.3}",
-            view_count.min(order.len()),
+            warp_count.min(order.len()),
             filled as f32 / (width * height).max(1) as f32
         );
     }
     if fuse {
-        fuse_light_field(rgba, width, height, camera, views, &order, view_count, &mut zbuf);
+        fuse_light_field(rgba, width, height, camera, views, &order, order.len(), &mut zbuf);
     }
     zbuf
 }
@@ -820,7 +817,6 @@ fn fuse_light_field(
     if views.is_empty() || width < 2 || height < 2 || rgba.len() < width * height * 4 {
         return;
     }
-    let cell = 0.035f32;
     let cross = |a: [f32; 3], b: [f32; 3]| {
         [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
     };
@@ -865,6 +861,21 @@ fn fuse_light_field(
             view.position[2] + z * (vr[2] * x + vu[2] * y + vf[2]),
         ]
     };
+    // The fusion resolves its own surface order; the warp is the fill.
+    let mut fused_depth = vec![f32::INFINITY; width * height];
+    let nearest = &views[order[0]];
+    // The support cell is the measurement's own resolution: one depth texel at
+    // the median depth. A finer cell fuses nothing (each sample sits alone); a
+    // coarser one loses the surface. Derived, never tuned.
+    let dh = nearest.depth_height.max(1) as f32;
+    let mut samples: Vec<f32> = nearest.depth.iter().step_by(8).copied().filter(|z| *z > 0.05).collect();
+    if samples.is_empty() {
+        return;
+    }
+    samples.sort_by(f32::total_cmp);
+    let median_depth = samples[samples.len() / 2];
+    let tan_half = (0.5 * nearest.fov_deg.to_radians()).tan();
+    let cell = (median_depth * 2.0 * tan_half / dh).clamp(0.02, 0.25);
     let mut voxels: HashMap<[i32; 3], ([f32; 3], u32, [f32; 3])> = HashMap::new();
     for &index in order.iter().take(view_count) {
         let view = &views[index];
@@ -909,7 +920,6 @@ fn fuse_light_field(
             }
         }
     }
-    let nearest = &views[order[0]];
     let nvw = nearest.width as f32;
     let nvh = nearest.height as f32;
     let nvfx = (nvh * 0.5) / (0.5 * nearest.fov_deg.to_radians()).tan().max(1e-6);
@@ -917,6 +927,26 @@ fn fuse_light_field(
     let nvcy = nvh * 0.5;
     let (nvf, nvr, nvu) = basis(nearest.yaw, nearest.pitch);
     let (nrs, nrc) = nearest.roll.sin_cos();
+    // The surfel's footprint is a few source pixels, so the source is sampled
+    // at a mip matched to it. A point grid reprojecting full-resolution
+    // texture aliases into stipple; the mip is the band the support can carry.
+    let (mw, mh) = ((nearest.width / 2).max(1), (nearest.height / 2).max(1));
+    let mut mip = vec![0u8; mw * mh * 3];
+    for my in 0..mh {
+        for mx in 0..mw {
+            for channel in 0..3 {
+                let mut sum = 0u32;
+                for sy in 0..2 {
+                    for sx in 0..2 {
+                        let px = (2 * mx + sx).min(nearest.width - 1);
+                        let py = (2 * my + sy).min(nearest.height - 1);
+                        sum += nearest.rgba[(py * nearest.width + px) * 4 + channel] as u32;
+                    }
+                }
+                mip[(my * mw + mx) * 3 + channel] = (sum / 4) as u8;
+            }
+        }
+    }
     for (sum, count, normal) in voxels.values() {
         let n = *count as f32;
         let point = [sum[0] / n, sum[1] / n, sum[2] / n];
@@ -935,78 +965,173 @@ fn fuse_light_field(
         if sx < 0.0 || sy < 0.0 || sx >= width as f32 - 1.0 || sy >= height as f32 - 1.0 {
             continue;
         }
-        // The footprint is the tangent disk, foreshortened by the incidence.
+        // The footprint is the surfel's own cell on its tangent plane: a cell
+        // projects as an oriented ellipse, not a screen disk.
         let nl = dot(*normal, *normal).sqrt();
-        let cos = if nl > 1e-6 { dot(*normal, off).abs() / (nl * dist) } else { 1.0 };
-        let radius = ((width as f32 * 0.5) / tan_half * (cell * 0.75) / zc
-            / cos.clamp(0.25, 1.0))
-            .clamp(1.0, 3.2);
-        // The nearest observed view's radiance at the fused point.
-        let vo = [
-            point[0] - nearest.position[0],
-            point[1] - nearest.position[1],
-            point[2] - nearest.position[2],
-        ];
-        let vz = dot(vo, nvf);
-        if vz <= 0.05 {
+        if nl < 1e-6 {
             continue;
         }
-        let vu_pix = nvcx + nvfx * dot(vo, nvr) / vz;
-        let vv_pix = nvcy - nvfx * dot(vo, nvu) / vz;
-        let (su, sv) = if nearest.roll.abs() < 1e-6 {
-            (vu_pix, vv_pix)
+        let n = [normal[0] / nl, normal[1] / nl, normal[2] / nl];
+        let base = if n[0].abs() < n[1].abs() && n[0].abs() < n[2].abs() {
+            [1.0, 0.0, 0.0]
+        } else if n[1].abs() < n[2].abs() {
+            [0.0, 1.0, 0.0]
         } else {
-            let dx = vu_pix - nvcx;
-            let dy = vv_pix - nvcy;
-            (nvcx + nrc * dx + nrs * dy, nvcy - nrs * dx + nrc * dy)
+            [0.0, 0.0, 1.0]
         };
-        if su < 0.0 || sv < 0.0 || su >= nvw - 1.0 || sv >= nvh - 1.0 {
+        let t1 = unit(cross(n, base));
+        let t2 = cross(n, t1);
+        let scale = (width as f32 * 0.5) / tan_half * (cell * 0.7) / zc;
+        let a1 = scale * dot(t1, nr);
+        let a2 = -scale * dot(t1, nu);
+        let b1 = scale * dot(t2, nr);
+        let b2 = -scale * dot(t2, nu);
+        let det = a1 * b2 - a2 * b1;
+        if det.abs() < 1e-4 {
             continue;
         }
-        let x0 = su.floor() as usize;
-        let y0 = sv.floor() as usize;
-        let fx = su - x0 as f32;
-        let fy = sv - y0 as f32;
-        let at = |px: usize, py: usize, channel: usize| {
-            nearest.rgba[(py * nearest.width + px) * 4 + channel] as f32
-        };
-        let mut colour = [0u8; 3];
-        for channel in 0..3 {
-            let top = at(x0, y0, channel) * (1.0 - fx) + at(x0 + 1, y0, channel) * fx;
-            let bottom = at(x0, y0 + 1, channel) * (1.0 - fx) + at(x0 + 1, y0 + 1, channel) * fx;
-            colour[channel] = (top * (1.0 - fy) + bottom * fy).round().clamp(0.0, 255.0) as u8;
-        }
-        let reach = radius.ceil() as i32;
+        let reach = ((a1.abs() + b1.abs()).max(a2.abs() + b2.abs()).ceil() as i32).min(6);
         let sx0 = sx.round() as i32;
         let sy0 = sy.round() as i32;
         for oy in -reach..=reach {
             for ox in -reach..=reach {
-                if (ox * ox + oy * oy) as f32 > radius * radius {
+                let ex = (b2 * ox as f32 - b1 * oy as f32) / det;
+                let ey = (-a2 * ox as f32 + a1 * oy as f32) / det;
+                if ex * ex + ey * ey > 1.0 {
                     continue;
                 }
                 let xx = (sx0 + ox).clamp(0, width as i32 - 1) as usize;
                 let yy = (sy0 + oy).clamp(0, height as i32 - 1) as usize;
                 let at_pixel = yy * width + xx;
-                let take = if std::env::var("RHEO_WARP_COVERAGE").is_ok() {
-                    !zbuf[at_pixel].is_finite()
-                } else {
-                    zc < zbuf[at_pixel]
-                };
-                if take {
-                    zbuf[at_pixel] = zc;
-                    let target = at_pixel * 4;
-                    rgba[target..target + 3].copy_from_slice(&colour);
-                    rgba[target + 3] = 255;
+                // The surfel is a plane, so its depth is resolved per pixel,
+                // not at the centre: a flat depth makes grazing splats fight
+                // every pixel and the field becomes a stipple.
+                let rx = (xx as f32 - ncx) / nfx;
+                let ry = -(yy as f32 - ncy) / nfx;
+                let dir = [
+                    nf[0] + nr[0] * rx + nu[0] * ry,
+                    nf[1] + nr[1] * rx + nu[1] * ry,
+                    nf[2] + nr[2] * rx + nu[2] * ry,
+                ];
+                let denom = dot(n, dir);
+                if denom.abs() < 1e-6 {
+                    continue;
+                }
+                let t = dot(n, [point[0] - camera.position[0], point[1] - camera.position[1], point[2] - camera.position[2]]) / denom;
+                let depth = t * dot(dir, nf);
+                if depth <= 0.05 || depth >= fused_depth[at_pixel] {
+                    continue;
+                }
+                // The support is the surface; its flux is sampled once for the
+                // whole frame (below), so overlapping splats cannot grain it.
+                fused_depth[at_pixel] = depth;
+                zbuf[at_pixel] = depth;
+            }
+        }
+    }
+    // The support is a surface, not a spray: a 3x3 median removes the
+    // per-splat depth outliers before the flux is sampled. Edges survive
+    // because the median keeps the local order.
+    let mut smooth = fused_depth.clone();
+    for yy in 0..height {
+        for xx in 0..width {
+            let mut window = [0.0f32; 9];
+            let mut count = 0;
+            for oy in -1i32..=1 {
+                for ox in -1i32..=1 {
+                    let sx = (xx as i32 + ox).clamp(0, width as i32 - 1) as usize;
+                    let sy = (yy as i32 + oy).clamp(0, height as i32 - 1) as usize;
+                    let value = fused_depth[sy * width + sx];
+                    if value.is_finite() {
+                        window[count] = value;
+                        count += 1;
+                    }
                 }
             }
+            if count == 0 {
+                continue;
+            }
+            let slice = &mut window[..count];
+            slice.sort_by(f32::total_cmp);
+            smooth[yy * width + xx] = slice[count / 2];
+        }
+    }
+    fused_depth = smooth;
+    // One flux for the whole fused surface: every covered pixel is unprojected
+    // through its own depth and sampled from the nearest view. The colour is
+    // then a continuous function of the destination pixel, not a mosaic of
+    // per-surfel samples.
+    for yy in 0..height {
+        for xx in 0..width {
+            let at_pixel = yy * width + xx;
+            let depth = fused_depth[at_pixel];
+            if !depth.is_finite() {
+                continue;
+            }
+            let rx = (xx as f32 - ncx) / nfx;
+            let ry = -(yy as f32 - ncy) / nfx;
+            let dir = [
+                nf[0] + nr[0] * rx + nu[0] * ry,
+                nf[1] + nr[1] * rx + nu[1] * ry,
+                nf[2] + nr[2] * rx + nu[2] * ry,
+            ];
+            let scale = depth / dot(dir, nf);
+            let q = [
+                camera.position[0] + dir[0] * scale,
+                camera.position[1] + dir[1] * scale,
+                camera.position[2] + dir[2] * scale,
+            ];
+            let vo = [
+                q[0] - nearest.position[0],
+                q[1] - nearest.position[1],
+                q[2] - nearest.position[2],
+            ];
+            let vz = dot(vo, nvf);
+            if vz <= 0.05 {
+                continue;
+            }
+            let vu_pix = nvcx + nvfx * dot(vo, nvr) / vz;
+            let vv_pix = nvcy - nvfx * dot(vo, nvu) / vz;
+            let (su, sv) = if nearest.roll.abs() < 1e-6 {
+                (vu_pix, vv_pix)
+            } else {
+                let dx = vu_pix - nvcx;
+                let dy = vv_pix - nvcy;
+                (nvcx + nrc * dx + nrs * dy, nvcy - nrs * dx + nrc * dy)
+            };
+            if su < 0.0 || sv < 0.0 || su >= nvw - 1.0 || sv >= nvh - 1.0 {
+                continue;
+            }
+            let mu = (su * 0.5).min(mw as f32 - 1.001).max(0.0);
+            let mv = (sv * 0.5).min(mh as f32 - 1.001).max(0.0);
+            let x0 = mu.floor() as usize;
+            let y0 = mv.floor() as usize;
+            let fx = mu - x0 as f32;
+            let fy = mv - y0 as f32;
+            let at = |px: usize, py: usize, channel: usize| {
+                mip[(py * mw + px) * 3 + channel] as f32
+            };
+            let mut colour = [0u8; 3];
+            for channel in 0..3 {
+                let top = at(x0, y0, channel) * (1.0 - fx) + at(x0 + 1, y0, channel) * fx;
+                let bottom =
+                    at(x0, y0 + 1, channel) * (1.0 - fx) + at(x0 + 1, y0 + 1, channel) * fx;
+                colour[channel] =
+                    (top * (1.0 - fy) + bottom * fy).round().clamp(0.0, 255.0) as u8;
+            }
+            let target = at_pixel * 4;
+            rgba[target..target + 3].copy_from_slice(&colour);
+            rgba[target + 3] = 255;
         }
     }
     if std::env::var("RHEO_WARP_DEBUG").is_ok() {
         let filled = zbuf.iter().filter(|value| value.is_finite()).count();
+        let fused = fused_depth.iter().filter(|value| value.is_finite()).count();
         eprintln!(
-            "warp: fused {} surfels, filled {:.3}",
+            "warp: fused {} surfels, filled {:.3}, support {:.3}",
             voxels.len(),
-            filled as f32 / (width * height).max(1) as f32
+            filled as f32 / (width * height).max(1) as f32,
+            fused as f32 / (width * height).max(1) as f32
         );
     }
 }
