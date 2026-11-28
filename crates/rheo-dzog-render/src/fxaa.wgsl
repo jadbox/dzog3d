@@ -29,6 +29,28 @@ fn display(rgb: vec3<f32>, glow: vec3<f32>) -> vec4<f32> {
     return vec4<f32>(tonemap(rgb + glow), 1.0);
 }
 
+/// Ordered 4x4 dither, half an 8-bit step peak-to-peak. A smooth gradient
+/// quantized to 8 bits forms bands that sweep as the camera moves; the dither
+/// trades the band for noise the eye cannot see.
+fn bayer4(p: vec2<f32>) -> f32 {
+    var m = array<f32, 16>(
+        0.0, 8.0, 2.0, 10.0,
+        12.0, 4.0, 14.0, 6.0,
+        3.0, 11.0, 1.0, 9.0,
+        15.0, 7.0, 13.0, 5.0,
+    );
+    let x = u32(p.x) & 3u;
+    let y = u32(p.y) & 3u;
+    return m[y * 4u + x] / 16.0 - 0.5;
+}
+
+fn dither(c: vec4<f32>, frag: vec4<f32>) -> vec4<f32> {
+    return vec4<f32>(
+        clamp(c.rgb + vec3<f32>(bayer4(frag.xy) / 255.0), vec3<f32>(0.0), vec3<f32>(1.0)),
+        c.a,
+    );
+}
+
 @vertex
 fn vs(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
     let uv = vec2<f32>(f32((index << 1u) & 2u), f32(index & 2u));
@@ -42,7 +64,7 @@ fn fs(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     let rgbM = textureSample(src, samp, uv).rgb;
     let glow = textureSample(glare, samp, uv).rgb * res.size.w;
     if (res.size.z < 0.5) {
-        return display(rgbM, glow);
+        return dither(display(rgbM, glow), frag);
     }
     let lumaM = luma(rgbM);
     let lumaNW = luma(textureSample(src, samp, uv + vec2<f32>(-1.0, -1.0) * texel).rgb);
@@ -52,7 +74,7 @@ fn fs(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     let lumaMin = min(lumaM, min(min(lumaNW, lumaNE), min(lumaSW, lumaSE)));
     let lumaMax = max(lumaM, max(max(lumaNW, lumaNE), max(lumaSW, lumaSE)));
     if (lumaMax - lumaMin < max(0.0312, lumaMax * 0.125)) {
-        return display(rgbM, glow);
+        return dither(display(rgbM, glow), frag);
     }
     let dir = vec2<f32>(
         -((lumaNW + lumaNE) - (lumaSW + lumaSE)),
@@ -71,7 +93,7 @@ fn fs(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     );
     let lumaB = luma(rgbB);
     if (lumaB < lumaMin || lumaB > lumaMax) {
-        return display(rgbA, glow);
+        return dither(display(rgbA, glow), frag);
     }
-    return display(rgbB, glow);
+    return dither(display(rgbB, glow), frag);
 }
