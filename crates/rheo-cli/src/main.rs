@@ -5147,6 +5147,19 @@ fn bake_material_tiles(scene: &serde_json::Value, bytes: &[u8]) -> Option<(Vec<u
             }
         }
     }
+    if std::env::var("RHEO_BAKE_COVERAGE").is_ok() {
+        // Coverage is the hard limit of a capture: how much of each material
+        // class the footage actually faced. Print it instead of inferring it
+        // from a render that came out grey.
+        for class in 0..5 {
+            let kept = valid[class].iter().filter(|value| **value).count();
+            eprintln!(
+                "bake coverage: class {class} {:>5.1}%  plane {}",
+                if planes[class].is_some() { 100.0 * kept as f32 / (T * T) as f32 } else { 0.0 },
+                if planes[class].is_some() { "found" } else { "none" }
+            );
+        }
+    }
     // A class the footage never faced frontally has no texels of its own. The
     // material is the *observed* class: one wall seen is enough to say what the
     // room is built from. Inherit the most-observed tile rather than paint a

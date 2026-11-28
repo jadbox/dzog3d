@@ -458,3 +458,37 @@ rheo generate field --bodies bodies.json
   the observed angular size preserved; the fit recorded
   provenance "inference: known-size-camera-height"
 ```
+
+## The hard limit of this capture: 6.3 % of the room is frontally observed
+
+Rather than another null render, the coverage was measured directly on the seed's
+own panels and its 21 appearance views, with the same projection the bake uses
+(in frame, on the front side, cosine >= 0.5):
+
+| panel | size (m) | area (m2) | frontal coverage |
+| --- | --- | --- | --- |
+| floor (y max) | 0.80 x 0.06 x 0.80 | 0.64 | **0.0 %** |
+| wall (x min) | 0.06 x 3.20 x 0.80 | 2.56 | **11.6 %** |
+| wall (x max) | 0.06 x 3.20 x 0.80 | 2.56 | **0.0 %** |
+| wall (z min) | 0.80 x 3.20 x 0.06 | 2.56 | **15.3 %** |
+| ceiling (y min) | 0.80 x 0.06 x 0.80 | 0.64 | **0.0 %** |
+
+**Room: 10.9 m2 of surface, 0.7 m2 frontally observed -- 6.3 %.**
+
+The bake agrees, and now says so itself (`RHEO_BAKE_COVERAGE=1`):
+
+```
+bake coverage: class 0   0.0%  plane none
+bake coverage: class 1   0.0%  plane none
+bake coverage: class 2   0.0%  plane none
+bake coverage: class 3   0.0%  plane none
+bake coverage: class 4  32.6%  plane found
+```
+
+One wall, 32.6 % of one patch. That is why every material experiment measured null:
+there is nothing for the atlas to wear. It is not the channel, the bake, the atlas
+or the generator -- it is that this capture sees one wall.
+
+This is the recorded limit. A capture must observe more of the room before the
+material path can be judged; re-running it on this one will keep producing the same
+six numbers.
