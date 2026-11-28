@@ -4867,6 +4867,12 @@ fn observed_appearance(bytes: &[u8]) -> Option<([f32; 3], f32)> {
 /// one of them (measured: 11.6 % of the room's observed surface). `Panel.sample`
 /// is per panel, so every observed panel keeps its own page. The projection is the
 /// same law the atlas uses: in frame, front side, cosine at least 0.5.
+/// One page per panel the footage faced, on the channel that reaches `hit.tex`.
+///
+/// The class atlas keeps one plate per class, so two walls of the same class lose one
+/// of them. `Panel.sample` is per panel, so every observed panel keeps its own page.
+/// The projection is the seed's one law (`scene::AppearanceView::project`): a page, a
+/// panel's mean and the 3-D field all ask the same question and must agree.
 fn bake_panel_pages(
     scene: &serde_json::Value,
     bytes: &[u8],
@@ -4875,87 +4881,34 @@ fn bake_panel_pages(
     let Ok(raw) = read_section(bytes, "evidence/appearance") else {
         return Vec::new();
     };
-    if raw.len() < 8 || &raw[0..4] != b"OBSV" {
+    let Some(views) = crate::scene::decode_appearance_views(&raw) else {
         return Vec::new();
-    }
-    struct View {
-        position: [f32; 3],
-        yaw: f32,
-        pitch: f32,
-        fov: f32,
-        width: usize,
-        height: usize,
-        rgba: image::RgbaImage,
-    }
-    impl View {
-        fn project(&self, p: [f32; 3], normal: [f32; 3]) -> Option<(f32, f32, f32)> {
-            let (sy, cy) = self.yaw.sin_cos();
-            let (sp, cp) = self.pitch.sin_cos();
-            let forward = [sy * cp, sp, cy * cp];
-            let right = [cy, 0.0, -sy];
-            let up = [
-                forward[1] * right[2] - forward[2] * right[1],
-                forward[2] * right[0] - forward[0] * right[2],
-                forward[0] * right[1] - forward[1] * right[0],
-            ];
-            let rel = [
-                p[0] - self.position[0],
-                p[1] - self.position[1],
-                p[2] - self.position[2],
-            ];
-            let vz = rel[0] * forward[0] + rel[1] * forward[1] + rel[2] * forward[2];
-            let facing = -(normal[0] * rel[0] + normal[1] * rel[1] + normal[2] * rel[2]);
-            if vz < 0.2 || facing <= 0.05 {
-                return None;
-            }
-            let fx = (self.height as f32 * 0.5) / (0.5 * self.fov.to_radians()).tan().max(1e-6);
-            let u = self.width as f32 * 0.5 + fx * (rel[0] * right[0] + rel[1] * right[1] + rel[2] * right[2]) / vz;
-            let v = self.height as f32 * 0.5 - fx * (rel[0] * up[0] + rel[1] * up[1] + rel[2] * up[2]) / vz;
-            if u < 0.0 || v < 0.0 || u >= self.width as f32 - 1.0 || v >= self.height as f32 - 1.0 {
-                return None;
-            }
-            Some((u, v, facing / (rel[0] * rel[0] + rel[1] * rel[1] + rel[2] * rel[2]).sqrt().max(1e-6)))
-        }
-    }
-    let count = u32::from_le_bytes(raw[4..8].try_into().unwrap()) as usize;
-    let mut views = Vec::new();
-    let mut offset = 8usize;
-    for _ in 0..count {
-        if offset + 32 > raw.len() { break; }
-        let f = |at: usize| f32::from_le_bytes(raw[at..at + 4].try_into().unwrap());
-        let position = [f(offset), f(offset + 4), f(offset + 8)];
-        let yaw = f(offset + 12);
-        let pitch = f(offset + 16);
-        let fov = f(offset + 20);
-        let name_len = u32::from_le_bytes(raw[offset + 28..offset + 32].try_into().unwrap()) as usize;
-        let at = offset + 32 + name_len;
-        if at + 12 > raw.len() { break; }
-        let width = u32::from_le_bytes(raw[at..at + 4].try_into().unwrap()) as usize;
-        let height = u32::from_le_bytes(raw[at + 4..at + 8].try_into().unwrap()) as usize;
-        let length = u32::from_le_bytes(raw[at + 8..at + 12].try_into().unwrap()) as usize;
-        let start = at + 12;
-        if start + length > raw.len() { break; }
-        if let Ok(image) = image::load_from_memory(&raw[start..start + length]) {
-            views.push(View { position, yaw, pitch, fov, width, height, rgba: image.to_rgba8() });
-        }
-        offset = start + length;
-    }
-    if views.is_empty() { return Vec::new(); }
+    };
     let at = |value: &serde_json::Value, axis: usize| value[axis].as_f64().unwrap_or(0.0) as f32;
     let mut pages = Vec::new();
-    for (index, panel) in scene["panels"].as_array().map(|v| v.as_slice()).unwrap_or(&[]).iter().enumerate() {
+    for (index, panel) in scene["panels"]
+        .as_array()
+        .map(|value| value.as_slice())
+        .unwrap_or(&[])
+        .iter()
+        .enumerate()
+    {
         let b = [
             at(&panel["min"], 0), at(&panel["min"], 1), at(&panel["min"], 2),
             at(&panel["max"], 0), at(&panel["max"], 1), at(&panel["max"], 2),
         ];
         let size = [b[3] - b[0], b[4] - b[1], b[5] - b[2]];
         let axis = (0..3).min_by(|a, c| size[*a].total_cmp(&size[*c])).unwrap_or(1);
-        let u_ax = (axis + 1) % 3;
-        let v_ax = (axis + 2) % 3;
-        let mut normal = [0f32; 3];
+        let (u_ax, v_ax) = ((axis + 1) % 3, (axis + 2) % 3);
+        let mut normal = [0.0f32; 3];
         normal[axis] = 1.0;
+        let albedo = [at(&panel["albedo"], 0), at(&panel["albedo"], 1), at(&panel["albedo"], 2)];
+        let fill = [
+            (albedo[0].clamp(0.0, 1.0) * 255.0) as u8,
+            (albedo[1].clamp(0.0, 1.0) * 255.0) as u8,
+            (albedo[2].clamp(0.0, 1.0) * 255.0) as u8,
+        ];
         let mut pixels = vec![0u8; (T * T * 4) as usize];
-        let mut valid = vec![false; (T * T) as usize];
         let mut covered = 0usize;
         for iv in 0..T {
             for iu in 0..T {
@@ -4968,7 +4921,7 @@ fn bake_panel_pages(
                 for view in &views {
                     if let Some((u, v, cosine)) = view.project(p, normal) {
                         if cosine >= 0.5 {
-                            let pixel = view.rgba.get_pixel(u as u32, v as u32);
+                            let pixel = view.image.get_pixel(u, v);
                             if pixel[3] >= 128 {
                                 for c in 0..3 {
                                     sum[c] += cosine * pixel[c] as f32;
@@ -4983,70 +4936,24 @@ fn bake_panel_pages(
                     for c in 0..3 {
                         pixels[idx * 4 + c] = (sum[c] / weight) as u8;
                     }
-                    pixels[idx * 4 + 3] = 255;
-                    valid[idx] = true;
                     covered += 1;
+                } else {
+                    // An unobserved texel is the panel's own fitted albedo, at alpha 0
+                    // (reflectance, so the light still applies): not black, not a
+                    // neighbour's smear.
+                    for c in 0..3 {
+                        pixels[idx * 4 + c] = fill[c];
+                    }
                 }
+                pixels[idx * 4 + 3] = 255;
             }
         }
         if covered * 20 < (T * T) as usize {
-            continue; // under 5 % of the face: a page of holes is not a page
-        }
-        // A hole in the page is an unobserved texel. It must not be black (a hole
-        // in the world) and it must not be a neighbour's smear (observed pixels
-        // carried where they do not belong). It is the panel's own fitted albedo:
-        // the surface's material, at the value the fit gave it.
-        loop {
-            let mut changed = false;
-            let known = valid.clone();
-            for y in 0..T as i32 {
-                for x in 0..T as i32 {
-                    let idx = (y as u32 * T + x as u32) as usize;
-                    if valid[idx] {
-                        continue;
-                    }
-                    let mut found = None;
-                    'search: for radius in 1..=T as i32 {
-                        for dy in -radius..=radius {
-                            for dx in -radius..=radius {
-                                let (nx, ny) = (x + dx, y + dy);
-                                if nx < 0 || ny < 0 || nx >= T as i32 || ny >= T as i32 {
-                                    continue;
-                                }
-                                let n = (ny as u32 * T + nx as u32) as usize;
-                                if known[n] {
-                                    found = Some(n);
-                                    break 'search;
-                                }
-                            }
-                        }
-                    }
-                    let fill = [
-                        at(&panel["albedo"], 0),
-                        at(&panel["albedo"], 1),
-                        at(&panel["albedo"], 2),
-                    ];
-                    let _ = found;
-                    for c in 0..3 {
-                        pixels[idx * 4 + c] = (fill[c].clamp(0.0, 1.0) * 255.0) as u8;
-                    }
-                    // Alpha 0 marks a texel whose colour is *reflectance*, not
-                    // observed radiance: the light still applies to it.
-                    pixels[idx * 4 + 3] = 0;
-                    valid[idx] = true;
-                    changed = true;
-                }
-            }
-            if !changed {
-                break;
-            }
+            continue;
         }
         pages.push((index, pixels, T, T));
         if std::env::var("RHEO_BAKE_COVERAGE").is_ok() {
-            eprintln!(
-                "page: panel {index} axis {axis} {:.1}% of the face",
-                100.0 * covered as f32 / (T * T) as f32
-            );
+            eprintln!("page: panel {index} axis {axis} {:.1}% of the face", 100.0 * covered as f32 / (T * T) as f32);
         }
     }
     pages

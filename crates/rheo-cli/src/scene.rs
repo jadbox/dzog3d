@@ -1334,16 +1334,16 @@ pub fn build(
 /// With no plane evidence at all, the box is the only boundary and is labelled
 /// inferred, as before.
 /// The appearance views as the material stage needs them: the camera and the pixels.
-struct AppearanceView {
+pub struct AppearanceView {
     position: [f32; 3],
     yaw: f32,
     pitch: f32,
     fov: f32,
-    image: image::RgbaImage,
+    pub image: image::RgbaImage,
 }
 
 impl AppearanceView {
-    fn project(&self, p: [f32; 3], normal: [f32; 3]) -> Option<(u32, u32, f32)> {
+    pub fn project(&self, p: [f32; 3], normal: [f32; 3]) -> Option<(u32, u32, f32)> {
         let (sy, cy) = self.yaw.sin_cos();
         let (sp, cp) = self.pitch.sin_cos();
         let forward = [sy * cp, sp, cy * cp];
@@ -1379,7 +1379,7 @@ impl AppearanceView {
 
 /// Read the `OBSV` section back into views. The section is the seed's record of what
 /// the footage saw; the material stage reads it directly rather than a second copy.
-fn decode_appearance_views(raw: &[u8]) -> Option<Vec<AppearanceView>> {
+pub fn decode_appearance_views(raw: &[u8]) -> Option<Vec<AppearanceView>> {
     if raw.len() < 8 || &raw[0..4] != b"OBSV" {
         return None;
     }

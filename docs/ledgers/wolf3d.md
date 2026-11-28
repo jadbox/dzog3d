@@ -546,3 +546,36 @@ dead-channel mistake at 0.8 % instead of 0 %.
 
 The panel channel is therefore the shipped one, and its provenance says
 `inferred-from-observed-points` or `inferred-from-observed-views` -- never `observed`.
+
+## One projection law for the whole material stage (consolidation)
+
+The material stage had three implementations of the same question -- "what did the
+footage see at this surface point?" -- in the seed's panel colouring, the CLI's page bake
+and the field measurement. That is atomism in the tooling, and it is how the three drifted
+apart (a facing sign here, a coverage floor there).
+
+They are now one law: `scene::AppearanceView::project`, public, with
+`decode_appearance_views` public beside it. The seed's panel colouring and the CLI's page
+bake both call it.
+
+Verified behaviour-preserving: the rebuilt seed gives the **same six panel albedos to
+three decimals** as before the consolidation, including the same two `observed-views`
+values `[0.168,0.229,0.342]` and `[0.002,0.199,0.301]`.
+
+With the class atlas on, the gate is now **1.3631 -> 1.1387**, the best Wolf3D gate so
+far, with chroma gaps down to 0.179 / 0.213.
+
+## The item is absent from every frame grounded
+
+Per-frame grounding at full resolution, each frame on its own:
+
+| frame | answer |
+| --- | --- |
+| `big/f_0049.png` | none |
+| `big/f_0013.png` | none |
+| `big/f_0025.png` | none |
+
+Three frames, three negatives. The capture's registered views carry no pickup the model
+can ground, so an item cannot be placed from this footage. It needs either a frame where
+one is visible or a box marked by hand -- the same conclusion as before, now with three
+measurements behind it.
