@@ -28,6 +28,7 @@ pub mod equations;
 pub mod event;
 pub mod field;
 pub mod field_program;
+pub mod support_planes;
 pub mod fit;
 pub mod flow;
 pub mod form;

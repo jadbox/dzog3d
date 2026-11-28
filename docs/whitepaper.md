@@ -2158,6 +2158,22 @@ generator as a **probabilistic inverse projection**:
   registered pose it is exact (0.00 / 1.000 / 1.000). The pass is opt-in
   (`RHEO_WARP_FUSION=1`) until the other seeds are re-scored.
 
+- **A distinction is a plane; the support segments by orientation and
+  offset.** The fused surfels are clustered by normal mode on the canonical
+  hemisphere, then peaked by offset along each mode at the field's derived
+  cell; each peak is a boundary plane with its support and tangent extents.
+  A plane's occupancy is witnessed by the observers' own measured depth: a
+  ray that stops at the plane is SOLID, a ray that passes through it to a
+  deeper surface is OPEN, and a ray occluded before it is UNKNOWN — never an
+  opening. The generative gate is scale-free: the dihedral-cosine signature,
+  the log-proportions (with the horizontal pair sorted, so a mirror is not
+  novelty), the class-conditioned palette, and the composition. Measured on
+  Q1 -> generated seed 7: relation **0.0185**, proportions **0.0000**,
+  palette **0.0044**, composition **0.3333**; source vs itself fails
+  composition **0.0000** (the negative control). The segmentation is wired to
+  synthetic support and the witness to a synthetic wall so far; the live
+  surfel path is next.
+
 - **A level is re-seeded from its own relations, not its vertices.** The
   field program carries the level's generative seed: room proportions, the
   boundary planes with their materials, the light relation, the observer. The

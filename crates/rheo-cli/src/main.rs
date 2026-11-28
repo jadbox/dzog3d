@@ -3705,8 +3705,123 @@ fn ingest_evidence(args: &[String]) -> Result<(), String> {
 fn generate(args: &[String]) -> Result<(), String> {
     match args {
         [verb, rest @ ..] if verb == "field" => generate_field(rest),
+        [verb, rest @ ..] if verb == "verify" => generate_verify(rest),
         _ => Err("usage: rheo generate field --bundle <rheob> --seed <n> --out <rheob>".into()),
     }
+}
+
+/// The first measured generative gate: a generated level must sit inside its
+/// source's plane-relation and scale-free proportion envelope, and must not be
+/// a copy.
+fn generate_verify(args: &[String]) -> Result<(), String> {
+    let mut source: Option<PathBuf> = None;
+    let mut generated: Option<PathBuf> = None;
+    let mut index = 0;
+    while index < args.len() {
+        match (args[index].as_str(), args.get(index + 1)) {
+            ("--source", Some(value)) => source = Some(PathBuf::from(value)),
+            ("--generated", Some(value)) => generated = Some(PathBuf::from(value)),
+            (key, _) => return Err(format!("unknown generate verify option {key}")),
+        }
+        index += 2;
+    }
+    let source = source.ok_or("generate verify needs --source")?;
+    let generated = generated.ok_or("generate verify needs --generated")?;
+    let program_of = |path: &PathBuf| -> Result<rheo_dzog::field_program::FieldProgram, String> {
+        let bytes = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
+        let scene: serde_json::Value = serde_json::from_slice(&read_section(&bytes, "scene")?)
+            .map_err(|error| format!("scene: {error}"))?;
+        rheo_dzog::field_program::extract(&scene)
+    };
+    let a = program_of(&source)?;
+    let b = program_of(&generated)?;
+    let planes_a = rheo_dzog::support_planes::program_planes(&a);
+    let planes_b = rheo_dzog::support_planes::program_planes(&b);
+    let relation = rheo_dzog::support_planes::signature_distance(
+        &rheo_dzog::support_planes::relation_signature(&planes_a),
+        &rheo_dzog::support_planes::relation_signature(&planes_b),
+    );
+    let extents = |room: [f32; 6]| [room[3] - room[0], room[4] - room[1], room[5] - room[2]];
+    let proportions_a = rheo_dzog::support_planes::proportion_signature(extents(a.room));
+    let proportions_b = rheo_dzog::support_planes::proportion_signature(extents(b.room));
+    let proportion = proportions_a
+        .iter()
+        .zip(proportions_b.iter())
+        .map(|(x, y)| (x - y).abs())
+        .fold(0.0f32, f32::max);
+    // Class-conditioned material: floor, ceiling, walls.
+    let class_albedo = |program: &rheo_dzog::field_program::FieldProgram| {
+        let room = program.room;
+        let mut floor = [0.5f32; 3];
+        let mut ceiling = [0.5f32; 3];
+        let mut walls = Vec::new();
+        for plane in &program.planes {
+            let size = [
+                plane.max[0] - plane.min[0],
+                plane.max[1] - plane.min[1],
+                plane.max[2] - plane.min[2],
+            ];
+            let thin = (0..3)
+                .min_by(|i, j| size[*i].total_cmp(&size[*j]))
+                .unwrap_or(1);
+            if thin == 1 {
+                let mid = 0.5 * (plane.min[1] + plane.max[1]);
+                if (mid - room[1]).abs() < (mid - room[4]).abs() {
+                    floor = plane.albedo;
+                } else {
+                    ceiling = plane.albedo;
+                }
+            } else {
+                walls.push(plane.albedo);
+            }
+        }
+        (floor, ceiling, walls)
+    };
+    let (floor_a, ceiling_a, walls_a) = class_albedo(&a);
+    let (floor_b, ceiling_b, walls_b) = class_albedo(&b);
+    let distance = |x: [f32; 3], y: [f32; 3]| {
+        ((x[0] - y[0]).powi(2) + (x[1] - y[1]).powi(2) + (x[2] - y[2]).powi(2)).sqrt()
+    };
+    let palette = distance(floor_a, floor_b)
+        .max(distance(ceiling_a, ceiling_b))
+        .max(
+            walls_a
+                .iter()
+                .map(|wall| {
+                    walls_b
+                        .iter()
+                        .map(|other| distance(*wall, *other))
+                        .fold(f32::INFINITY, f32::min)
+                })
+                .fold(0.0f32, f32::max),
+        );
+    let gate = |name: &str, value: f32, limit: f32| {
+        format!(
+            "{name} {value:.4} {} (limit {limit:.2})",
+            if value <= limit { "PASS" } else { "FAIL" }
+        )
+    };
+    println!("generate verify: {} vs {}", source.display(), generated.display());
+    println!("  {}", gate("plane-relation", relation, 0.10));
+    println!("  {}", gate("proportions", proportion, 0.25));
+    println!("  {}", gate("palette", palette, 0.10));
+    // Novelty is composition, not symmetry: a mirror of the same form is not
+    // a new level. The added boundary planes are the first composition count.
+    let added = planes_b.len().saturating_sub(planes_a.len()) as f32;
+    let novelty = added / planes_b.len().max(1) as f32;
+    println!(
+        "  composition {novelty:.4} {} ({} added planes; geometric Chamfer quotient not yet measured)",
+        if novelty > 0.05 { "PASS" } else { "FAIL" },
+        added as usize
+    );
+    println!(
+        "  planes {} -> {}   extents {:?} -> {:?}",
+        planes_a.len(),
+        planes_b.len(),
+        extents(a.room).map(|value| (value * 100.0).round() / 100.0),
+        extents(b.room).map(|value| (value * 100.0).round() / 100.0)
+    );
+    Ok(())
 }
 
 /// Re-seed a level from its own field program. The program carries relations
