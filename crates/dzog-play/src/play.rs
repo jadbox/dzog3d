@@ -3019,14 +3019,29 @@ pub fn parse_scene(bytes: &[u8]) -> Result<RoomScene, String> {
         let dx = scene.camera.position[0] - position[0];
         let dz = scene.camera.position[2] - position[2];
         let yaw = dx.atan2(dz);
-        // Form is the engine's humanoid, the palette is the observation, and the
-        // magnitude is the measurement: a 48 by 48 silhouette is enough to dress a
-        // body and not enough to invent one, and a remaster may improve the form
-        // while keeping what was seen. The plan is a shape at its own unit height,
-        // so it is scaled until the body it projects spans the height the cue
-        // measured -- no prior is needed to know by how much.
+        // Form is the build the silhouette fits, the palette is the observation,
+        // and the magnitude is the measurement. The plan is a shape at its own unit
+        // height, so it is scaled until the body it projects spans the height the
+        // cue measured -- no prior is needed to know by how much.
         let mut spec = result.spec;
-        spec.plan = crate::body::default_creature_plan();
+        // A body is dressed from the palette it was seen in. The plan is the
+        // engine's humanoid -- upright, clothed, no horns -- because a silhouette
+        // of a figure standing against a doorway fits a build, not a creature's
+        // anatomy; the clothing, the skin and the armour are the observed colours.
+        // Cloth is darker than the skin it covers, so the uniform takes the
+        // darkest observed cluster and the face keeps the mid tone. A pale
+        // garment made the figure read as a ghost against the wall.
+        spec.armor = spec.dark;
+        spec.plan = crate::body::humanoid_plan(crate::body::HumanoidBuild {
+            clothing: 1.0,
+            headgear: 0.5,
+            hunch: 0.05,
+            armor: 0.0,
+            spikes: 0.0,
+            horn: 0.0,
+            jaw: 0.0,
+            ..Default::default()
+        });
         let spans = |spec: &crate::body::CreatureSpec| {
             let parts = enemy_body(position, yaw, 0.0, 0.0, 0.0, 0.0, spec);
             let top = parts
@@ -3413,7 +3428,10 @@ impl SessionActor {
         RoomCamera {
             position,
             yaw: self.yaw,
-            pitch: scene.camera.pitch,
+            // A body's gaze is level. The authored camera's pitch is the pose the
+            // seed was built from (here -0.68 rad, the tilted up axis of the
+            // capture), not the direction a player walks.
+            pitch: 0.0,
             fov_deg: scene.camera.fov_deg,
         }
     }
@@ -5412,6 +5430,12 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             } else {
                 actor.follow_camera(&scene)
             };
+            if std::env::var("RHEO_SESSION_DEBUG").is_ok() && frame % 30 == 0 {
+                eprintln!(
+                    "session: camera at {:?} yaw {:.2} pitch {:.2}",
+                    scene.camera.position, scene.camera.yaw, scene.camera.pitch
+                );
+            }
         } else if !still_poses.is_empty() {
             // The warmup settles the field at the FIRST pose; the recorded
             // frames are then poses 0..N-1 in order. Indexing by `frame` alone

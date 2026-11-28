@@ -268,6 +268,10 @@ pub struct BodySeed {
     /// page's own pixels.
     #[serde(default)]
     pub mask: Option<Vec<f32>>,
+    /// Lateral offset from the observer's line of sight, in metres. A support is
+    /// where its pixel was, not where the camera axis points.
+    #[serde(default)]
+    pub lateral_m: Option<f32>,
 }
 
 /// A standing humanoid is about a quarter as wide as it is tall. The observed
@@ -292,6 +296,8 @@ fn place_bodies(
         // A region must contain its contents: a body taller than the room is
         // scaled to it, and the scale is recorded, never hidden by a clamp.
         let forward = [yaw.sin(), 0.0, yaw.cos()];
+        let right = [yaw.cos(), 0.0, -yaw.sin()];
+        let lateral = body.lateral_m.unwrap_or(0.0);
         // The body must stand in front of the observer, inside the region along
         // its own line of sight: a distance past the wall is a body behind the
         // wall. The observed *angular* size is the gauge-free invariant, so the
@@ -308,7 +314,11 @@ fn place_bodies(
         let fit = (0.9 * (max_y - min_y) / (angular * distance)).min(1.0);
         let height = angular * distance * fit;
         let radius = 0.5 * BODY_ASPECT * height;
-        let at = [position[0] + forward[0] * distance, min_y, position[2] + forward[2] * distance];
+        let at = [
+            position[0] + forward[0] * distance + right[0] * lateral,
+            min_y,
+            position[2] + forward[2] * distance + right[2] * lateral,
+        ];
         let provenance = body
             .provenance
             .clone()

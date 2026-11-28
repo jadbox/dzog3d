@@ -4950,7 +4950,11 @@ fn bake_panel_pages(
                 pixels[idx * 4 + 3] = 255;
             }
         }
-        if covered * 20 < (T * T) as usize {
+        // A page is a view of a patch. Stretched over a face it observed less than
+        // a third of, it is a smear wearing the name of a material: the face keeps
+        // its fitted albedo and its form instead.
+        const PAGE_MIN_COVERAGE: usize = 3;
+        if covered * PAGE_MIN_COVERAGE < (T * T) as usize {
             continue;
         }
         pages.push((index, pixels, T, T));

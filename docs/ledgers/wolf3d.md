@@ -1010,3 +1010,55 @@ Suites: 83 play, 301 field, 194 render tests pass.
 
 That is the claim of this section checked by an instrument that was not told the answer:
 a humanoid, an object, and its removal, in one clip.
+
+## Remaster pass: a dressed guard, a level gaze, an item you can see (measured)
+
+Three defects, each measured, each fixed at its cause.
+
+**1. The guard was a horned nude.** `HumanoidBuild::default()` is a demon: `clothing: 0.0`,
+`jaw: 1.0`, `horn: 0.10`. That default was dressing a Wolfenstein guard. The body now takes
+the humanoid build with `clothing: 1`, headgear, no horns, and the **garment takes the
+darkest observed cluster** while the face keeps the mid tone -- cloth is darker than the
+skin it covers, and a pale garment made the figure read as a ghost against the wall.
+
+**2. Every walk stared at the floor.** The session camera inherited the seed's authoring
+pitch: `pitch -0.68 rad` (-39 degrees), the tilted up axis of the capture. A body's gaze is
+level, so `first_person_camera` now sets `pitch: 0` -- the authored pitch is the pose the
+seed was built from, not the direction a player walks. Measured before/after:
+
+```
+camera at [-6.55, 1.77, 0.00] yaw 1.57 pitch -0.68   -> floor fills the frame
+camera at [-6.55, 1.77, 0.00] yaw 1.57 pitch  0.00   -> horizon, walls, guard
+```
+
+**3. The item was behind the weapon.** Every body was placed on the observer's axis, and the
+held pistol occupies the lower centre of the frame -- so the one object to take was hidden
+by the thing doing the taking. A support is where its pixel was, not where the camera axis
+points: `lateral_m` offsets it, and the item now stands 0.85 m to the right.
+
+**Pages are declined, by their own measurement.** `RHEO_BAKE_COVERAGE` reads 9.9 %, 19.8 %,
+5.6 % of a face for the three pages this capture offers. Stretched over a face it observed
+a fifth of, a page is a smear wearing the name of a material: the floor turned a flat blue.
+The bake now attaches a page only above a third of a face, so none attach here and the walls
+keep their form at the measured 6.4 cycles/m. The atlas path also moves the inferred albedo
+(floor 0.2806 -> 0.4531) and washes the palette, so the remaster render runs without it.
+
+**VLM, verbatim, on four frames of `out/548`:**
+
+> (1) Walls: teal textured with dark speckles, light beige ceiling.
+> (2) **A humanoid figure in brownish armor, resembling a guard or soldier.**
+> (3) Yes, a small object (possibly a weapon or crate) on the floor to the right; it remains
+> visible in all frames.
+> (4) **Yes, strongly evokes Wolfenstein 3D's pixelated, first-person perspective and enemy
+> design.**
+
+The third line is **wrong**: the item is gone after the interaction, and frame 130 of the
+clip shows an empty floor where it stood; the model mistook the held pistol for the object.
+Recorded because a VLM read is evidence, including when it contradicts the state.
+
+`out/548_wolf3d_pickup_remaster.mp4` -- 90 frames, 1120x560, AV1: the walk from the
+observer's position, a teal wall and a beige wall, a dressed guard ahead, an object on the
+floor to the right, and an empty floor after the interaction.
+`out/549_wolf3d_wall_pan.mp4` -- a pan across the brick wall and its doorway.
+
+Suites: 83 play, 301 field, 194 render tests pass.
