@@ -6206,6 +6206,86 @@ fn generate_field(args: &[String]) -> Result<(), String> {
         }
     }
 
+    // An aperture is a wall split, not a picture of a door: the panel is cut into
+    // two, so the opening is a real boundary the field can pass through. The door
+    // leaf is a relation on that boundary, and the session opens it.
+    if std::env::var("RHEO_NO_DOOR").is_err() {
+        if let Some(panels) = generated.get_mut("panels").and_then(|p| p.as_array_mut()) {
+            // A doorway belongs in the room the observer is in: among the walls wide
+            // enough to cut, take the nearest one.
+            let eye = [
+                scene["camera"]["position"][0].as_f64().unwrap_or(0.0) as f32,
+                scene["camera"]["position"][1].as_f64().unwrap_or(0.0) as f32,
+                scene["camera"]["position"][2].as_f64().unwrap_or(0.0) as f32,
+            ];
+            let mut best: Option<(usize, f32, f32)> = None;
+            for (index, panel) in panels.iter().enumerate() {
+                let size = [0, 1, 2].map(|axis| {
+                    (panel["max"][axis].as_f64().unwrap_or(0.0)
+                        - panel["min"][axis].as_f64().unwrap_or(0.0)) as f32
+                });
+                let thin = (0..3).min_by(|a, b| size[*a].total_cmp(&size[*b])).unwrap_or(1);
+                if thin == 1 || size[1] < 2.0 {
+                    continue;
+                }
+                let long = if thin == 0 { size[2] } else { size[0] };
+                if long < 3.0 {
+                    continue;
+                }
+                let centre = [0, 1, 2].map(|axis| {
+                    0.5 * (panel["min"][axis].as_f64().unwrap_or(0.0)
+                        + panel["max"][axis].as_f64().unwrap_or(0.0)) as f32
+                });
+                let reach = ((centre[0] - eye[0]).powi(2) + (centre[2] - eye[2]).powi(2)).sqrt();
+                if best.map_or(true, |(_, _, near)| reach < near) {
+                    best = Some((index, long, reach));
+                }
+            }
+            if let Some((index, width, _)) = best {
+                const APERTURE: f32 = 1.2;
+                let panel = panels[index].clone();
+                let thin = (0..3)
+                    .min_by(|a, b| {
+                        let sa = panel["max"][*a].as_f64().unwrap_or(0.0)
+                            - panel["min"][*a].as_f64().unwrap_or(0.0);
+                        let sb = panel["max"][*b].as_f64().unwrap_or(0.0)
+                            - panel["min"][*b].as_f64().unwrap_or(0.0);
+                        (sa as f32).total_cmp(&(sb as f32))
+                    })
+                    .unwrap_or(1);
+                let long_axis = if thin == 0 { 2 } else { 0 };
+                let lo = panel["min"][long_axis].as_f64().unwrap_or(0.0) as f32;
+                let hi = panel["max"][long_axis].as_f64().unwrap_or(0.0) as f32;
+                let centre = 0.5 * (lo + hi);
+                let half = 0.5 * APERTURE;
+                let mut left = panel.clone();
+                let mut right = panel.clone();
+                left["max"][long_axis] = serde_json::json!(centre - half);
+                right["min"][long_axis] = serde_json::json!(centre + half);
+                left["provenance"] = serde_json::json!("inferred-from-field; aperture jamb");
+                right["provenance"] = serde_json::json!("inferred-from-field; aperture jamb");
+                panels[index] = left;
+                panels.push(right);
+                let mut position = [0.0f32; 3];
+                for axis in 0..3 {
+                    position[axis] = 0.5 * (panel["min"][axis].as_f64().unwrap_or(0.0)
+                        + panel["max"][axis].as_f64().unwrap_or(0.0)) as f32;
+                }
+                position[long_axis] = centre;
+                position[1] = panel["min"][1].as_f64().unwrap_or(0.0) as f32;
+                generated["doors"] = serde_json::json!([{
+                    "position": position,
+                    "span": APERTURE,
+                    "axis": long_axis,
+                    "provenance": "inferred: aperture cut into the widest wall",
+                }]);
+                if std::env::var("RHEO_BAKE_COVERAGE").is_ok() {
+                    eprintln!("aperture: {:.1} m cut into a {:.1} m wall at {:?}",
+                        APERTURE, width, position);
+                }
+            }
+        }
+    }
     // A joint is a recess: it reads darker than the brick it lays. The form is a
     // brick and the material's accent is its mortar, so a wall with no accent has
     // no courses whatever its pitch -- the contrast a wall needs lives here.

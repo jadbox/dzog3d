@@ -289,6 +289,39 @@ pub struct PlayOverlay {
     pub rgba: Vec<u8>,
 }
 
+/// The world's door relations: an aperture, and the leaf that closes it. The
+/// generator cuts the opening in a wall and names its support; the session is what
+/// opens it.
+pub fn load_doors(path: &Path) -> Vec<([f32; 3], f32)> {
+    let Ok(bytes) = std::fs::read(path) else {
+        return Vec::new();
+    };
+    let Ok(scene) = read_section(&bytes, "scene") else {
+        return Vec::new();
+    };
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&scene) else {
+        return Vec::new();
+    };
+    value
+        .get("doors")
+        .and_then(|doors| doors.as_array())
+        .map(|doors| {
+            doors
+                .iter()
+                .filter_map(|door| {
+                    let at = door.get("position")?.as_array()?;
+                    if at.len() < 3 {
+                        return None;
+                    }
+                    let position = [0, 1, 2].map(|axis| at[axis].as_f64().unwrap_or(0.0) as f32);
+                    let span = door.get("span")?.as_f64()? as f32;
+                    Some((position, span))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// Load the overlay section, if the seed carries one. A seed without it (every
 /// world-only reconstruction) is unchanged.
 /// The baked per-plane material atlas (floor, wall, ceiling tiles).
@@ -5300,6 +5333,19 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             actor.as_ref().map_or(0.0, |a| a.yaw)
         );
     }
+    // A door is a relation on an aperture the world cut, not a prop: the session
+    // finds it by its support and opens the leaf the aperture carries.
+    if let Some(set) = interactables.as_mut() {
+        for (position, span) in load_doors(&options.bundle) {
+            set.push(Interactable {
+                position,
+                radius: 1.8,
+                action: ActionKind::Door,
+                state: 0,
+                span,
+            });
+        }
+    }
     let mut interactions = 0u32;
     let mut bot = (options.session && options.bot)
         .then(|| SessionBot::new(interactables.as_ref().map_or(0, Vec::len)));
@@ -5727,7 +5773,13 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             enemy,
             enemy_max,
             ammo,
-            items: interactions,
+            // What the body carries is what it took, not every relation it touched:
+            // a door opens, an item is taken.
+            items: interactables.as_ref().map_or(0, |set| {
+                set.iter()
+                    .filter(|object| object.action == ActionKind::Pickup && object.active())
+                    .count() as u32
+            }),
             weapon,
             mission: mission_text,
             distance: actor.as_ref().map_or(0.0, |actor| actor.distance),
