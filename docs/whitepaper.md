@@ -2290,7 +2290,12 @@ generator as a **probabilistic inverse projection**:
   it, so the holdout is untouched. Every statistic of every seed now sits within
   0.12 of the source: coherence 0.571-0.607 against 0.564, contrast 0.44-0.61
   against 0.517, chroma 0.47-0.52 against 0.532, and the distance falls to
-  0.205-0.294, with Q2 and film still farther.
+  0.205-0.294, with Q2 and film still farther. Carrying the source's *actual*
+  texture by cropping a view patch and projecting it planar was tried and
+  rejected: the crop streaks and repeats view features, and a floor needs a
+  different UV than a wall. A view patch is not a material; the lawful carry is
+  a per-plane orthographic bake with per-orientation UVs, not a planar crop. The
+  measured grain remains the shipped texture until that bake exists.
   The bot-traversal gate flood-fills free space on the observer's own eye
   plane, built from the scene's panels; a cell is a square, so a wall thinner
   than the grid step still blocks. Every region is reachable and every portal
