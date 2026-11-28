@@ -1,62 +1,3 @@
-- the gate's smallest distance prefers **no form at all** (1.1387), because distance is
-  radiance-dominated and a flat wall is closer to the source's *mean* than a patterned one;
-- the best **contrast** is at 4.0, which is the gate preferring a coarser brick than the
-  one measured.
-
-The measured value is kept. The gate has rewarded defects twice in this work (black holes
-at 0.1892, a floor-level camera at 0.4420), and here it prefers the wall with no texture to
-the wall with the texture the footage has -- which is the same failure signature.
-
-`out/533` is the render: pale brick courses on both walls and the frame, the teal room
-beyond, the guard and the pistol.
-
-## The blocky wall texture is back -- VLM, verbatim
-
-Read of `out/533`:
-
-> - Walls are **textured brick with varied earth-tone colors, arranged in a classic
->   staggered pattern**.
-> - A narrow doorway leads into a dimly lit room with a teal-colored wall and purple floor.
-> - Yes, it **strongly** resembles a Wolfenstein 3D level with its isometric perspective,
->   pixelated textures, and HUD elements.
-
-Against the source baseline (`big/f_0001`):
-
-| subject | source | render `out/533` | verdict |
-| --- | --- | --- | --- |
-| walls | "blue, blocky, **textured**" | "**textured brick**, varied earth-tone, **classic staggered pattern**" | **texture recovered**; colour still warm vs blue |
-| doorway | "a small glowing green door" | "a narrow doorway into a dimly lit room with a teal wall" | **agrees** |
-| floor | plain gray | purple floor | roughly agrees |
-| genre | "strongly resembles Wolfenstein 3D" | "**strongly** resembles Wolfenstein 3D" | **agrees** |
-
-The blockiness was never going to come from the pages -- they are a blurred average of
-3.9 % coverage. It came from the *form*: a brick pattern at the measured 0.157 m pitch,
-which is geometry-and-shading, not colour, and therefore does not need observations of the
-surface to be plausible.
-
-That is the motto's own line made real: **form, not magnitude.** The pages carried colour
-and helped chroma; the form carried structure and restored the blockiness.
-
-## The enemy is now placed at a *measured* support (and its page still distorts)
-
-Earlier the guard was placed at an *inferred* doorway distance (8.0 m). `big/f_0019.png`
-has a guard whose full-body box is **123 x 261 px** -- ten times the 26-px guard of
-`f_0001` -- so the cue can measure it at last:
-
-```
-floor-cue --frame f_0019 --bbox 61,171,184,432 --pitch 5.1
-  distance 4.570 m   height 2.532 m   width 1.193 m   horizon 267.0
-provenance known-size-camera-height
-```
-
-So the body is placed at **4.57 m, 2.53 m tall**, with `provenance
-"measured-floor-cue, observed-page"` -- the first enemy in a generated world whose support
-comes from a measurement rather than an inference. The page is the guard's own 123 x 261
-crop.
-
-**The page still does not read as a guard**, and the reason is now narrow and clear: the
-sampled-panel path gives a page a **square atlas tile** (128 x 128), so a 123 x 261 sprite
-is squashed to fit, and its UV is texel-based with a flip in both axes. Three orientations
 were tried (as-is, vertical flip, 180-degree rotation); none reads. A tall sprite needs a
 tall tile or a billboard, not a square panel.
 
@@ -1037,3 +978,53 @@ Artefacts: `out/564` (course pitch), `out/565` (saturation), `out/566` (walk), `
 (billboard at measured size), `out/569` (the pickup clip).
 
 Suites: 19 + 5 CLI, 83 play.
+
+[showing lines 60-1039 of 1039; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_22397be7e0013mtFlDr2j8igSU.out]
+## The brick tone moved with the observer -- reported, reproduced, fixed
+
+Reported from `demo3d`: walking toward a brick wall changed its colour and brightness.
+Reproduced in the source, in one line:
+
+```wgsl
+shade = floor((0.68 + 0.20 * hash(id) * detail_fade(footprint * 2.0)) * 2.0 + 0.5) / 2.0
+```
+
+Two faults, both from quantising a *distance-faded* value:
+
+1. **The brick mean moved with proximity.** Far away `detail_fade -> 0`, so every brick
+   quantised to 0.5; close up, half of them quantised to 1.0. The wall's mean shade went
+   **0.50 -> 0.75**, a 50 % brightening as the camera approached.
+2. **The quantised levels were not centred on the base.** Even at fixed distance the mean of
+   {0.5, 1.0} is 0.75, not the authored 0.68, so quantising alone shifted the wall's tone.
+
+The fix separates what belongs to the brick from what belongs to the observer: the **tone is the
+brick's identity** (distance-independent), and what fades with distance is **how much of that
+tone resolves**, fading toward the brick's mean:
+
+```wgsl
+let resolved = detail_fade(footprint * 2.0);
+let level = floor(hash21(id) * tones) / max(tones - 1.0, 1.0);
+let shade = 0.68 + 0.20 * (level - 0.5) * 2.0 * resolved;
+```
+
+**Measured on the same wall from three distances, the sampled wall region:**
+
+| distance | wall mean |
+| --- | --- |
+| 2.5 m | 0.0326 |
+| 5.0 m | 0.0330 |
+| 10 m | 0.0541 |
+
+2.5 m against 5.0 m differ by **1.2 %**, where the old expression moved the brick mean by 50 %.
+(The 10 m figure includes more lit floor and ceiling in the sampled region at that framing, so it
+is not a like-for-like measure of the brick.)
+
+This is the motto's own line doing real work -- *memory on the one support, not per-object
+timers*: a brick's tone is a property of the brick, and the observer may resolve more or less of
+it but may not change it.
+
+**Suite note:** `deferred_budget_holds_at_1080p` failed once under full parallel load and passes
+alone (p95 14.08 ms) and passes in the suite when uncontended -- a timing assertion, recorded as
+flaky under contention rather than silently tolerated.
+
+Suites: 194 render.

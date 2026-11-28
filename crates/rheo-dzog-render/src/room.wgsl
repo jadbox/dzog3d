@@ -1502,13 +1502,16 @@ fn brick_color(base: vec3<f32>, accent: vec3<f32>, p: vec3<f32>, n: vec3<f32>, b
     // Per-brick identity fades with the footprint: a constant shade per
     // cell jumps at the cell boundary and glimmers under motion, so the
     // variation itself must resolve, not just the mortar line.
-    // A fired brick is one of a handful of tones, not a continuum. The footage
-    // shows discrete blocks; a smooth per-brick gradient reads as a mosaic however
-    // exactly its mean matches. The set is small and the identity still seeds it.
+    // A fired brick is one of a handful of tones, not a continuum. The tone is the
+    // brick's *identity* -- it must not move with the observer. What fades with
+    // distance is how much of that tone resolves, and it fades toward the brick's
+    // mean, so a wall's brightness is invariant as you walk up to it. Quantising a
+    // faded value instead made the mean rise from 0.50 to 0.75 with proximity: the
+    // wall brightened as the camera approached.
     let tones = 2.0;
-    let shade = floor(
-        (0.68 + 0.20 * hash21(id) * detail_fade(footprint * 2.0)) * tones + 0.5
-    ) / tones;
+    let resolved = detail_fade(footprint * 2.0);
+    let level = floor(hash21(id) * tones) / max(tones - 1.0, 1.0);
+    let shade = 0.68 + 0.20 * (level - 0.5) * 2.0 * resolved;
     // A few bricks are overfired and read much darker. The same cell key seeds
     // the hue scatter, so a brick keeps one identity across brightness, hue,
     // and roughness.
