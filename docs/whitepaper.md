@@ -2318,7 +2318,13 @@ generator as a **probabilistic inverse projection**:
   0.455 for the three-view warp, so the three-view still wins edge IoU and
   MS-SSIM while the fused surface wins MAE and single-scale SSIM. No structural
   metric tested makes the fused surface strictly better; the edge-IoU loss is
-  real at multiple scales.
+  real at multiple scales. Two attempts to close it are measured and rejected:
+  an unsharp-mask sweep raises edge IoU from 0.206 to at most 0.235 but lowers
+  SSIM and MS-SSIM, still short of the three-view's 0.275; and filling the
+  bake's flat fallback with a Laplace solve removes the flat albedo but bands
+  into low-frequency contrast (two seeds exceed the contrast limit). The flat
+  material albedo is the lesser artifact; a fill must carry texture, not a
+  smooth solve.
   The bot-traversal gate flood-fills free space on the observer's own eye
   plane, built from the scene's panels; a cell is a square, so a wall thinner
   than the grid step still blocks. Every region is reachable and every portal
