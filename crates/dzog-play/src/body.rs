@@ -158,9 +158,9 @@ impl HumanoidBuild {
         Self {
             height: 1.82,
             bulk: 0.92,
-            shoulder: 0.23,
+            shoulder: 0.26,
             hip: 0.10,
-            head: 0.125,
+            head: 0.115,
             horn: 0.0,
             hunch: 0.0,
             armor: 0.55,
@@ -385,7 +385,7 @@ fn push_sculpted(
 pub fn humanoid_plan(build: HumanoidBuild) -> BodyPlan {
     let h = build.height;
     let b = build.bulk;
-    let hip = h * 0.50;
+    let hip = h * 0.47;
     let knee = h * 0.27;
     let ankle = h * 0.065;
     let chest = h * 0.72;
@@ -411,7 +411,7 @@ pub fn humanoid_plan(build: HumanoidBuild) -> BodyPlan {
     let body_relief = if clothed { 0.0045 } else { 0.0075 };
     let armor_relief = 0.0055;
     let head_r = build.head * b;
-    let chest_r = 0.195 * b;
+    let chest_r = 0.175 * b;
     let mut segments = Vec::new();
 
     // 1. Sculpted Mass: tapered pelvis -> narrow waist -> broad pectoral chest
@@ -569,10 +569,10 @@ pub fn humanoid_plan(build: HumanoidBuild) -> BodyPlan {
         &mut segments,
         BodyLayer::Surface,
         BodyRole::Skin,
-        [0.0, eye_y - head_r * 0.04, face_z + head_r * 0.22],
-        [0.0, eye_y - head_r * 0.30, face_z + head_r * 0.34],
-        head_r * 0.10,
-        head_r * 0.13,
+        [0.0, eye_y - head_r * 0.04, face_z + head_r * 0.16],
+        [0.0, eye_y - head_r * 0.30, face_z + head_r * 0.26],
+        head_r * 0.070,
+        head_r * 0.090,
         0.012,
         0.002,
         Some(head),
@@ -750,7 +750,7 @@ pub fn humanoid_plan(build: HumanoidBuild) -> BodyPlan {
             push_sculpted(
                 &mut segments,
                 BodyLayer::Armor,
-                BodyRole::Dark,
+                BodyRole::Armor,
                 [hx_w, hy_w - 0.035, hz_w - 0.24 * reach],
                 [hx_w, hy_w, hz_w + 0.14 * reach],
                 0.046 * b,
@@ -863,6 +863,45 @@ pub fn humanoid_plan(build: HumanoidBuild) -> BodyPlan {
             [0.0; 3],
             [0.0; 3],
         );
+        // The rim is a ring, not a front bar: a helmet reads by its edge.
+        for side in [-1.0f32, 1.0] {
+            push_sculpted(
+                &mut segments,
+                BodyLayer::Armor,
+                BodyRole::Armor,
+                [
+                    side * head_r * 0.80,
+                    eye_y + head_r * 0.44,
+                    face_z - head_r * 0.10,
+                ],
+                [
+                    side * head_r * 0.60,
+                    eye_y + head_r * 0.44,
+                    -head_r * 0.62,
+                ],
+                head_r * 0.095,
+                head_r * 0.085,
+                0.010,
+                armor_relief,
+                Some(head),
+                [0.0; 3],
+                [0.0; 3],
+            );
+        }
+        push_sculpted(
+            &mut segments,
+            BodyLayer::Armor,
+            BodyRole::Armor,
+            [-head_r * 0.60, eye_y + head_r * 0.44, -head_r * 0.62],
+            [head_r * 0.60, eye_y + head_r * 0.44, -head_r * 0.62],
+            head_r * 0.085,
+            head_r * 0.085,
+            0.010,
+            armor_relief,
+            Some(head),
+            [0.0; 3],
+            [0.0; 3],
+        );
         if hg > 0.75 {
             for side in [-1.0f32, 1.0] {
                 push_sculpted(
@@ -922,6 +961,44 @@ pub fn humanoid_plan(build: HumanoidBuild) -> BodyPlan {
             [0.0; 3],
         );
     }
+    // Cloth is volume, not paint. A tunic hangs from the shoulders past the
+    // hips, so it is a shell wider than the body with a hem the legs emerge
+    // from; sleeves are a second shell over the upper arms, ending at a cuff.
+    // Without these the figure is a body-coloured suit -- the VLM reads it as
+    // naked, which is exactly what a body-tight uniform is.
+    if clothed {
+        push_sculpted(
+            &mut segments,
+            BodyLayer::Armor,
+            BodyRole::Armor,
+            [0.0, chest + 0.02, 0.010],
+            [0.0, hip - 0.10, 0.020],
+            0.190 * b,
+            0.205 * b,
+            0.030,
+            body_relief,
+            Some(torso),
+            [0.0; 3],
+            [0.0; 3],
+        );
+        for side in [-1.0f32, 1.0] {
+            let shoulder_bone = if side < 0.0 { shoulder_l } else { shoulder_r };
+            push_sculpted(
+                &mut segments,
+                BodyLayer::Armor,
+                BodyRole::Armor,
+                [side * sx, shoulder - 0.01, 0.010],
+                [side * (sx + 0.075), shoulder - 0.25, 0.040],
+                0.092 * b,
+                0.068 * b,
+                0.020,
+                body_relief,
+                Some(shoulder_bone),
+                [0.0; 3],
+                [0.0; 3],
+            );
+        }
+    }
     // 4b. Kit. A figure reads by what it carries, not by its silhouette alone: a
     // collar, webbing, a buckle, pouches and boot cuffs are each a distinction --
     // a different identity from the tunic they sit on -- so each is a hard union
@@ -964,10 +1041,10 @@ pub fn humanoid_plan(build: HumanoidBuild) -> BodyPlan {
                 &mut segments,
                 BodyLayer::Armor,
                 BodyRole::Dark,
-                [side * sx * 0.54, shoulder - 0.06, chest_r * 0.82],
-                [side * sx * 0.54, hip + 0.06, chest_r * 0.62],
-                0.024 * web,
-                0.022 * web,
+                [side * sx * 0.54, shoulder - 0.06, chest_r * 0.70],
+                [side * sx * 0.54, hip + 0.06, chest_r * 0.58],
+                0.013 * web,
+                0.012 * web,
                 0.008,
                 0.001,
                 Some(torso),

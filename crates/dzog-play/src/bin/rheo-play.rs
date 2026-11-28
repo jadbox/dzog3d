@@ -37,6 +37,8 @@ fn parse(args: &[String]) -> Result<PlayOptions, String> {
     while index < args.len() {
         match (args[index].as_str(), args.get(index + 1).cloned()) {
             ("--bundle", Some(value)) => options.bundle = PathBuf::from(value),
+            ("--plan", Some(value)) => options.plan = Some(PathBuf::from(value)),
+            ("--export-plan", Some(value)) => options.export_plan = Some(PathBuf::from(value)),
             ("--play", _) => {
                 options.play = true;
                 index += 1;

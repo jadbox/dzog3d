@@ -116,6 +116,11 @@ pub struct PlayOptions {
     /// case of the one visibility operator). Off by default: a page-carried
     /// seed already carries the sky it saw.
     pub sky_emitter: bool,
+    /// A body plan as data: the actor's form, loaded from JSON. A generator is
+    /// online when its output is data, so the loop is edit -> run, no rebuild.
+    pub plan: Option<PathBuf>,
+    /// Write the default plan here and stop: the editable start of that loop.
+    pub export_plan: Option<PathBuf>,
 }
 
 impl Default for PlayOptions {
@@ -149,15 +154,27 @@ impl Default for PlayOptions {
             temporal: 0.0,
             temporal_clamp: true,
             sky_emitter: false,
+            plan: None,
+            export_plan: None,
         }
     }
 }
 
 /// Run the shell: menu only, or play/render.
 pub fn run(options: &PlayOptions) -> Result<(), String> {
+    // The generator's output as data: the editable start of the online loop.
+    if let Some(path) = options.export_plan.as_ref() {
+        let plan = crate::body::humanoid_plan(crate::body::HumanoidBuild::guard());
+        let text = serde_json::to_string_pretty(&plan)
+            .map_err(|error| format!("plan: {error}"))?;
+        std::fs::write(path, text).map_err(|error| format!("plan: {error}"))?;
+        println!("plan: {}", path.display());
+        return Ok(());
+    }
     if options.bundle.as_os_str().is_empty() {
         return Err("play: --bundle is required".into());
     }
+    set_actor_plan(options.plan.as_deref());
     let (manifest, scene, derived, bodies) = load_scene(&options.bundle)?;
     if !options.play {
         println!(
@@ -292,6 +309,38 @@ pub struct PlayOverlay {
 /// The world's door relations: an aperture, and the leaf that closes it. The
 /// generator cuts the opening in a wall and names its support; the session is what
 /// opens it.
+/// The actor's form, from data when a plan is given, else the engine's build.
+///
+/// A body is a plan: segments with a parent, a layer, a role, radii and blends.
+/// Keeping it in JSON makes the generator online -- the loop is edit, run -- and
+/// keeps every extraction, fit and material as data rather than as code that
+/// needs a compiler between two observations.
+/// The one body plan of this run. A plan is data, so the loop is edit -> run,
+/// with no compiler between two observations.
+static ACTOR_PLAN: std::sync::OnceLock<crate::body::BodyPlan> = std::sync::OnceLock::new();
+
+/// Load the actor's plan from JSON into the run. Call once, before the scene.
+pub fn set_actor_plan(path: Option<&Path>) {
+    let plan = path.and_then(|path| {
+        let text = std::fs::read_to_string(path).ok()?;
+        match serde_json::from_str::<crate::body::BodyPlan>(&text) {
+            Ok(plan) => Some(plan),
+            Err(error) => {
+                eprintln!("plan: {error}");
+                None
+            }
+        }
+    });
+    if let Some(plan) = plan {
+        let _ = ACTOR_PLAN.set(plan);
+    }
+}
+
+fn actor_plan() -> crate::body::BodyPlan {
+    ACTOR_PLAN.get().cloned().unwrap_or_else(|| {
+        crate::body::humanoid_plan(crate::body::HumanoidBuild::guard())
+    })
+}
 /// A body's capsules are the ones inside its own support's reach.
 ///
 /// The level's explicate mesh bakes everything else; a body is not baked, because
@@ -3215,7 +3264,7 @@ pub fn parse_scene(bytes: &[u8]) -> Result<RoomScene, String> {
         // width at each height refines that plan. A single-view silhouette is a
         // poor basis for *topology* (a blob scores well) but a good basis for
         // *width*, which is what it actually measures.
-        spec.plan = crate::body::humanoid_plan(crate::body::HumanoidBuild::guard());
+        spec.plan = actor_plan();
         let inferred = spec.plan.clone();
         let fit = if std::env::var("RHEO_NO_FIT").is_ok() {
             crate::body::SilhouetteFit {

@@ -1,36 +1,3 @@
-  surface quantum) left only 154 of 957 nodes reachable and stalled the bot at
-  the aperture; unifying them recovers 1029/1050 nodes and the mission
-  completes (13.72 m, 3 interactions). The follower is the potential's first
-  descent step, not a far lookahead: a lookahead can orbit a convex corner and
-  its blocked fallback aims through the wall.
-
-- **Light is a relation; direction is identified, magnitude is not.** The
-  seed's sun is inferred from the capture's own sky, not placed by the author.
-  Sky pixels are the rays the reconstruction left empty above the gravity
-  horizon (an empty ray brighter than the frame's median empty ray is the open
-  hemisphere, so the split self-tunes to exposure and weather); the radiance is
-  modelled `L(d) = A + B·max(0, d·l)^k`, with `l, k` chosen by fit-camera
-  variance and certified on holdout cameras against the dome control
-  (`B = 0`, axis `up`). On film-run (40 frames, 20/20 fit/holdout) the lobe
-  explains **0.31** of the holdout sky variance (16.6 -> 13.8 luma) at
-  az 54.5°/el 43.5° in the gravity frame, directional share 0.19; shuffling the
-  camera quaternions among the frames keeps every pixel and drops the gain to
-  **0.03**, and a uniform synthetic sky makes the estimator refuse rather than
-  invent a sun. Direction is scale-free and survives auto-exposure; absolute
-  intensity does not, so the seed carries a presentation intensity plus the
-  measured directional share, labelled `inferred-sky`. The relight lens moves
-  that sun; on the roofed film fragment direct sun reaches no visible surface
-  (0.00% pixels move), which is a **composition** limit of the recovered
-  fragment, not a light-law limit.
-
-  player shell loads a validated procedural bundle, derives a schematic room
-  from its relations when no scene section exists, and records
-  `RoomRenderer` frames directly to PNG/MP4; Bevy is not in the render path.
-  A winit window gives WASD/arrow movement, yaw, play/pause and recording over
-  the same renderer; derived panels are inset 0.05 m and observed pages are
-  cached so camera motion does not flicker the walls. A glyph overlay is drawn
-  as a blended quad over the renderer view; an in-window picker switches
-  validated bundles, and movement uses a swept AABB test so the camera stops at
   the first wall. A session actor capsule spawns on the floor, moves under one
   fixed clock with a third-person follow camera, and records to AV1/AAC. Five
   objects carry `Toggle`/`Cycle`/`Pickup`/`Door` relations selected by
@@ -774,3 +741,28 @@ plan: composition by provenance, not by creature kind.
 The glyph is the same one the level uses. A wall course is a distinction in the
 brick law; a helmet rim is a distinction in the body law; both are the boundary
 where one identity stops, and the field's flux is continuous across neither.
+
+[showing lines 34-776 of 776; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_2248d5b2a0010ShRiuswP8pjjS.out]
+## A body plan is data, and cloth is volume
+
+Two laws for the remaster, both measured this pass.
+
+**The actor's form is data, so the generator is online.** `rheo-play --export-plan`
+writes the body plan -- 45 `PlanSegment`s with parent, layer, role, radii, blends
+and relief -- as JSON; `--plan` loads it. The loop is then edit -> run, with no
+compiler between two observations: editing every radius by 12 % changed **7,355
+pixels of a 204,000-pixel frame** with no rebuild, and one turn of the loop
+(`scripts/plan_iterate.sh`) takes **1.0 s** warm. An incremental build, when code
+does change, is **7.7 s**. Ten source games can be adapted at this cost.
+
+**Cloth is volume, not paint.** A body-tight uniform of one albedo *is* a naked
+figure; the VLM said so ("completely naked except for their helmets and boots").
+The tunic is a shell wider than the body, hanging from the chest past the hips, so
+the legs emerge from a hem; sleeves are a second shell over the upper arms ending
+at a cuff. With them: "a soldier wearing a tunic, boots, and helmet -- the gray
+armor and brown gear clearly indicate a uniformed combatant". The kit -- collar,
+webbing, buckle, pouches, boot cuffs -- is the same law at a smaller scale: each is
+a different role, so each is a hard union and reads as equipment.
+
+The two compose: the plan is the generator's output, the shells are the form's
+distinctions, and the field draws both as one surface.

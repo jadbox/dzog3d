@@ -1,73 +1,3 @@
-sheet (frames 0, 8, 16, 24) came back rambling and truncated, so it is recorded as inconclusive
-rather than used.
-
-**The honest state of the item:**
-
-| claim | evidence |
-| --- | --- |
-| the source holds a pickup that reads as one | VLM on `f_0020`, 96 x 58 px |
-| its support is measured | floor cue: 4.65 m, 0.563 m |
-| the world draws it | billboard 0.938 x 0.563 m, 95 x 57 px |
-| it is visible at 2.2 m and 0.8 m | frames in `out/572` |
-| it is taken and leaves | VLM: not visible after; interaction 1/1 |
-| its form is its own | 95 x 57 source pixels, not invented |
-
-That is the pickup loop, sequence-read. What remains is that **f_0020 and f_0001 are different
-pickups**: the world's item is grounded on the frame that actually shows one, and `f_0001` is
-still the level's comparison frame.
-
-## Confirmed by the owner
-
-Reflections are working in `demo3d` after the secondary-law split. That is the verification the
-A/B could not give: the effect is judged by the person who saw it go.
-
-[showing lines 54-1053 of 1053; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_223b798630018ruA9KkEetrO4s.out]
-## The baked-vs-env discrepancy: one option was a multiplier (found, fixed)
-
-Same bundle, same numbers, different images. Instrumenting the frame-time camera uniform shows
-what each path actually handed the renderer:
-
-```
-baked  2.16 / 0.02   ->   exposure 2.1600  ambient [0.02, 0.02, 0.02]
-env    2.16 / 0.02   ->   exposure 2.1600  ambient [0.0004, 0.0004, 0.0004]
-```
-
-`RHEO_OPT_ambient` **multiplied** the scene's ambient (`*channel *= scale`) while every other
-float option in the same function **sets** it. `0.02 x 0.02 = 0.0004`. So the env run was not
-a reproduction at all -- it was a much darker fill, which is exactly why it read brighter in
-contrast and darker in mean. One convention now: the ambient is a setter, like its neighbours.
-
-**This invalidates my earlier frontier table**, which was measured through that multiplier.
-Re-measured with correct semantics:
-
-| exposure / ambient | mean | ratio to source | contrast gap |
-| --- | --- | --- | --- |
-| 0.78 / 0.035 (shipped) | 0.055 | 2.73 | **0.103** |
-| 1.4 / 0.02 | 0.085 | 1.78 | 0.137 |
-| 1.8 / 0.02 | 0.108 | 1.40 | 0.171 |
-| 2.0 / 0.012 | 0.108 | 1.40 | 0.156 |
-| 2.16 / 0.008 | 0.110 | 1.38 | 0.148 |
-| 2.6 / 0.006 | 0.126 | 1.20 | 0.164 |
-| 3.0 / 0.004 | 0.139 | 1.09 | 0.174 |
-
-So the corrected answer is **harder** than the earlier one: the *first* 1.8x of level already
-costs the contrast band (0.137 > 0.12), and the only in-band point is the shipped default. The
-source's brightness cannot be reached by exposure and fill at all -- the tonemap compresses as
-soon as the image rises. That is now a measured wall rather than a suspicion, and the next lever
-is the tone curve, not a scalar.
-
-## The gate's "instability" was bundle drift, not noise
-
-Two runs of the same bundle, same poses:
-
-```
-run 1   distance 0.3657
-run 2   distance 0.3657
-```
-
-Deterministic to four decimals. The earlier 0.2145 against 0.357 was **0.2145 on
-`wolf_amb.rheob` and 0.357 on `wolf_ok.rheob`** -- different bundles, because the item changed
-between them. A number that moves when the scene changes is working; a number that moves when
 nothing changes would be a defect. Worth recording as a reading rule: the gate is comparable
 only within one bundle.
 
@@ -1043,3 +973,38 @@ PASS at mean 0.151 (1.01x), contrast gap 0.141, distance 0.584.
 - **The learned enemy is no longer baked.** `set_dynamic_mesh` is gone from both
   play paths; the combat enemy is drawn from its own capsules, the same surface
   law as every body.
+
+[showing lines 71-1045 of 1045; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_2248d5b3e0010zWRweE037J2bB.out]
+## Remaster pass: online plan loop, cloth volume, and a soldier the instrument accepts
+
+The goal changed from replica to **remaster**: dzog's GI and shading carrying
+Wolf3D's silhouette, kit and gameplay. Three things landed.
+
+**The plan is data (online generator).** `--export-plan PATH` writes the 45-segment
+body plan as JSON; `--plan PATH` loads it; `scripts/plan_iterate.sh` renders one
+still from a plan in **1.0 s**. Measured response with no compiler: scaling every
+radius by 1.12 changed **7,355 / 204,000 px**. Incremental build when code changes:
+**7.7 s**. This is the loop the ten-source programme needs.
+
+**Cloth is volume.** The uniform was body-tight and read as a naked figure. The
+tunic is now a shell (0.190 -> 0.205 m) from the chest past the hips with a hem;
+sleeves are a second shell over the upper arms ending at a cuff.
+
+**The kit** (collar, webbing, buckle, pouches, boot cuffs) is each a different
+role, so each is a hard union and reads as equipment. Webbing was thinned from
+0.024 to 0.013 m after the VLM read it as an "absurdly oversized suspender".
+
+**The item's billboard was removed from this build.** The crop behind it is the
+player's weapon; the VLM read it as a "tiny, floating child-like figure". An
+invalid observation is worse than none, so the remaster bundle carries the two
+guards only (`bodies_guards.json`). The pickup demo returns when a real item
+frame exists.
+
+Reads, in order:
+| build | VLM |
+| --- | --- |
+| pre-tunic | "completely naked except for their helmets and boots" |
+| tunic + sleeves | "a soldier wearing a tunic, boots, and helmet ... a uniformed combatant" |
+
+Gate: PASS, mean 0.151 (1.00x), contrast gap 0.141, distance 0.586. Suites: 86
+play, 19 + 5 CLI. Artifact: `out/593_wolf3d_remaster_silhouette.png`.
