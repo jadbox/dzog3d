@@ -2225,7 +2225,12 @@ generator as a **probabilistic inverse projection**:
   a portal needs a region beyond it. The generated far wall now opens twice,
   with a corridor behind it joining the two portals: room -> corridor -> room
   is a closed cycle whose holonomy is flat by construction, and a unit test
-  asserts both openings and the corridor's back wall.
+  asserts both openings and the corridor's back wall. A second region of a
+  different size unfolds through the corridor's portal wall, and the light
+  relation is carried into it; a `regions` record lets the gates read the
+  first region rather than the union box. The corridor render still shows a
+  horizontal shelf whose source is not yet isolated: multi-region geometry
+  needs per-region bounds everywhere, not only in the gate.
 
 - **A level is re-seeded from its own relations, not its vertices.** The
   field program carries the level's generative seed: room proportions, the

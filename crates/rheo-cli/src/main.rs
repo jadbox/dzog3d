@@ -3121,13 +3121,39 @@ fn evaluate_support(args: &[String]) -> Result<(), String> {
         let scene: serde_json::Value =
             serde_json::from_slice(&read_section(&generated_bytes, "scene")?)
                 .map_err(|error| format!("scene: {error}"))?;
-        let generated = rheo_dzog::field_program::extract(&scene)?;
+        let mut generated = rheo_dzog::field_program::extract(&scene)?;
+        if let Some(region) = scene.get("regions").and_then(|regions| regions.get(0)) {
+            let at = |value: &serde_json::Value, index: usize| {
+                value[index].as_f64().unwrap_or(0.0) as f32
+            };
+            generated.room = [
+                at(&region["min"], 0),
+                at(&region["min"], 1),
+                at(&region["min"], 2),
+                at(&region["max"], 0),
+                at(&region["max"], 1),
+                at(&region["max"], 2),
+            ];
+        }
         let source_scene: serde_json::Value = serde_json::from_slice(&read_section(
             &std::fs::read(&bundle).map_err(|error| error.to_string())?,
             "scene",
         )?)
         .map_err(|error| format!("scene: {error}"))?;
-        let source = rheo_dzog::field_program::extract(&source_scene)?;
+        let mut source = rheo_dzog::field_program::extract(&source_scene)?;
+        if let Some(region) = source_scene.get("regions").and_then(|regions| regions.get(0)) {
+            let at = |value: &serde_json::Value, index: usize| {
+                value[index].as_f64().unwrap_or(0.0) as f32
+            };
+            source.room = [
+                at(&region["min"], 0),
+                at(&region["min"], 1),
+                at(&region["min"], 2),
+                at(&region["max"], 0),
+                at(&region["max"], 1),
+                at(&region["max"], 2),
+            ];
+        }
         let generated_planes: Vec<rheo_dzog::support_planes::Plane> =
             match scene.get("program").and_then(|program| program.get("facets")) {
                 Some(serde_json::Value::Array(facets)) if !facets.is_empty() => facets
@@ -4027,7 +4053,10 @@ fn generate_novelty(args: &[String]) -> Result<(), String> {
                     .collect()
             })
             .unwrap_or_default();
-        let room = &generated["room"];
+        let room = generated
+            .get("regions")
+            .and_then(|regions| regions.get(0))
+            .unwrap_or(&generated["room"]);
         let min = [
             room["min"][0].as_f64().unwrap_or(0.0) as f32,
             room["min"][1].as_f64().unwrap_or(0.0) as f32,
@@ -4112,7 +4141,21 @@ fn generate_verify(args: &[String]) -> Result<(), String> {
         let bytes = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
         let scene: serde_json::Value = serde_json::from_slice(&read_section(&bytes, "scene")?)
             .map_err(|error| format!("scene: {error}"))?;
-        rheo_dzog::field_program::extract(&scene)
+        let mut program = rheo_dzog::field_program::extract(&scene)?;
+        if let Some(region) = scene.get("regions").and_then(|regions| regions.get(0)) {
+            let at = |value: &serde_json::Value, index: usize| {
+                value[index].as_f64().unwrap_or(0.0) as f32
+            };
+            program.room = [
+                at(&region["min"], 0),
+                at(&region["min"], 1),
+                at(&region["min"], 2),
+                at(&region["max"], 0),
+                at(&region["max"], 1),
+                at(&region["max"], 2),
+            ];
+        }
+        Ok(program)
     };
     let a = program_of(&source)?;
     let b = program_of(&generated)?;

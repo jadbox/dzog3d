@@ -308,16 +308,26 @@ pub fn generate(program: &FieldProgram, seed: u64) -> Value {
         }));
     };
     // Boundaries lie inside the room box: the shell is the room's own skin.
+    // The gluing: a second region of different size joins through the
+    // corridor. The portal keeps the corridor's aperture; the region beyond
+    // may differ, so the morphism is a translation plus a scale about the
+    // shared plane.
+    let corridor_len = 0.6 * height;
+    let second_scale = 1.05 + 0.35 * stream.unit();
+    let room2_hx = 0.5 * width * second_scale;
+    let room2_depth = depth * second_scale;
+    let union_hx = hx.max(room2_hx) + thickness;
+    let union_max_z = hz + corridor_len + room2_depth;
     panel(
-        [-hx, min_y, -hz],
-        [hx, min_y + thickness, hz],
+        [-union_hx, min_y, -hz],
+        [union_hx, min_y + thickness, union_max_z],
         floor_albedo,
         floor_form,
         "inferred-from-field",
     );
     panel(
-        [-hx, max_y - thickness, -hz],
-        [hx, max_y, hz],
+        [-union_hx, max_y - thickness, -hz],
+        [union_hx, max_y, union_max_z],
         ceiling_albedo,
         ceiling_form,
         "inferred-from-field",
@@ -387,6 +397,57 @@ pub fn generate(program: &FieldProgram, seed: u64) -> Value {
             panel(
                 [b1, min_y, nz],
                 [b1 + thickness, max_y, z1],
+                albedo,
+                wall_form,
+                "inferred-from-field",
+            );
+            // The corridor continues to the shared portal, then a second
+            // region of a different size unfolds beyond it.
+            let corridor_end = hz + corridor_len;
+            panel(
+                [a0 - thickness, min_y, z1],
+                [a0, max_y, corridor_end],
+                albedo,
+                wall_form,
+                "inferred-from-field",
+            );
+            panel(
+                [b1, min_y, z1],
+                [b1 + thickness, max_y, corridor_end],
+                albedo,
+                wall_form,
+                "inferred-from-field",
+            );
+            // The portal wall: the corridor's aperture is the shared relation;
+            // the second region's wider flanks continue from it.
+            panel(
+                [-room2_hx, min_y, corridor_end - thickness],
+                [a0 - thickness, max_y, corridor_end],
+                albedo,
+                wall_form,
+                "inferred-from-field",
+            );
+            panel(
+                [b1 + thickness, min_y, corridor_end - thickness],
+                [room2_hx, max_y, corridor_end],
+                albedo,
+                wall_form,
+                "inferred-from-field",
+            );
+            let room2_end = corridor_end + room2_depth;
+            for side in 0..2 {
+                let sign = if side == 0 { -1.0 } else { 1.0 };
+                panel(
+                    [sign * room2_hx - thickness.min(0.0), min_y, corridor_end],
+                    [sign * room2_hx + thickness, max_y, room2_end],
+                    albedo,
+                    wall_form,
+                    "inferred-from-field",
+                );
+            }
+            panel(
+                [-room2_hx, min_y, room2_end - thickness],
+                [room2_hx, max_y, room2_end],
                 albedo,
                 wall_form,
                 "inferred-from-field",
@@ -561,10 +622,25 @@ pub fn generate(program: &FieldProgram, seed: u64) -> Value {
             "radius": light.radius,
         })
     });
-    let lights = light.map(|light| vec![light]).unwrap_or_default();
+    let mut lights = light.map(|light| vec![light]).unwrap_or_default();
+    // The gluing carries the light relation into the second region: the
+    // same emitter, translated with the region.
+    if let Some(first) = lights.first().cloned() {
+        let mut second = first;
+        second["position"] = json!([
+            0.0,
+            min_y + 0.75 * height,
+            hz + corridor_len + 0.5 * room2_depth,
+        ]);
+        lights.push(second);
+    }
 
     json!({
-        "room": { "min": [-hx, min_y, -hz], "max": [hx, max_y, hz] },
+        "room": { "min": [-union_hx, min_y, -hz], "max": [union_hx, max_y, union_max_z] },
+        "regions": [
+            { "min": [-hx, min_y, -hz], "max": [hx, max_y, hz] },
+            { "min": [-room2_hx, min_y, hz + corridor_len], "max": [room2_hx, max_y, union_max_z] }
+        ],
         "camera": {
             // The observer's gauge is observed (eye height, pitch, fov); its
             // position is the generator's: stand on the short side and look
@@ -630,13 +706,17 @@ mod tests {
         // The measured floor material is bound to the floor.
         assert!((floor["albedo"][0].as_f64().unwrap() - 0.2).abs() < 1e-4);
         // The room keeps the source height; the horizontal relation may mirror.
-        let room = &generated["room"];
-        let height = room["max"][1].as_f64().unwrap() - room["min"][1].as_f64().unwrap();
+        // The first region keeps the source's proportions; the union box
+        // extends through the corridor into the second region.
+        let region = &generated["regions"][0];
+        let height = region["max"][1].as_f64().unwrap() - region["min"][1].as_f64().unwrap();
         assert!((height - 3.0).abs() < 1e-4);
-        let width = room["max"][0].as_f64().unwrap() - room["min"][0].as_f64().unwrap();
-        let depth = room["max"][2].as_f64().unwrap() - room["min"][2].as_f64().unwrap();
+        let width = region["max"][0].as_f64().unwrap() - region["min"][0].as_f64().unwrap();
+        let depth = region["max"][2].as_f64().unwrap() - region["min"][2].as_f64().unwrap();
         assert!( (width - 8.0).abs() < 1e-4 || (width - 4.0).abs() < 1e-4, "width {width}" );
         assert!( (depth - 8.0).abs() < 1e-4 || (depth - 4.0).abs() < 1e-4, "depth {depth}" );
+        let room = &generated["room"];
+        assert!(room["max"][2].as_f64().unwrap() > region["max"][2].as_f64().unwrap());
         // Every boundary lies inside the room box: the shell is the room's skin.
         let room_min = &generated["room"]["min"];
         let room_max = &generated["room"]["max"];

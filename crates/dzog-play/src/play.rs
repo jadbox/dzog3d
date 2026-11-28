@@ -510,6 +510,18 @@ fn load_facets(bundle: &Path) -> Vec<rheo_dzog_render::level::FacetPlane> {
     let Ok(scene) = serde_json::from_slice::<serde_json::Value>(&scene) else {
         return Vec::new();
     };
+    // The shell facets belong to the first region; without bounds they would
+    // clip to the union box and slice the corridor and the second region.
+    let region = scene.get("regions").and_then(|regions| regions.get(0));
+    let at = |value: &serde_json::Value, index: usize| {
+        value[index].as_f64().unwrap_or(0.0) as f32
+    };
+    let region_min = region.map(|region| {
+        [at(&region["min"], 0), at(&region["min"], 1), at(&region["min"], 2)]
+    });
+    let region_max = region.map(|region| {
+        [at(&region["max"], 0), at(&region["max"], 1), at(&region["max"], 2)]
+    });
     scene
         .get("program")
         .and_then(|program| program.get("facets"))
@@ -537,15 +549,60 @@ fn load_facets(bundle: &Path) -> Vec<rheo_dzog_render::level::FacetPlane> {
                             f32::NEG_INFINITY,
                             f32::INFINITY,
                         ]);
-                    Some(rheo_dzog_render::level::FacetPlane {
-                        normal: [
-                            normal.first()?.as_f64()? as f32,
-                            normal.get(1)?.as_f64()? as f32,
-                            normal.get(2)?.as_f64()? as f32,
-                        ],
-                        offset: facet.get("offset")?.as_f64()? as f32,
-                        bounds,
-                    })
+                    let normal = [
+                        normal.first()?.as_f64()? as f32,
+                        normal.get(1)?.as_f64()? as f32,
+                        normal.get(2)?.as_f64()? as f32,
+                    ];
+                    let offset = facet.get("offset")?.as_f64()? as f32;
+                    let mut bounds = bounds;
+                    if bounds.iter().any(|value| value.is_infinite()) {
+                        if let (Some(min), Some(max)) = (region_min, region_max) {
+                            let polygon = rheo_dzog_render::level::plane_box_polygon(
+                                normal, offset, min, max,
+                            );
+                            if polygon.len() < 3 {
+                                return None;
+                            }
+                            let reference = if normal[2].abs() < 0.9 {
+                                [0.0, 0.0, 1.0]
+                            } else {
+                                [1.0, 0.0, 0.0]
+                            };
+                            let unit = |value: [f32; 3]| {
+                                let length = (value[0] * value[0]
+                                    + value[1] * value[1]
+                                    + value[2] * value[2])
+                                    .sqrt()
+                                    .max(1e-9);
+                                [value[0] / length, value[1] / length, value[2] / length]
+                            };
+                            let u = unit([
+                                normal[1] * reference[2] - normal[2] * reference[1],
+                                normal[2] * reference[0] - normal[0] * reference[2],
+                                normal[0] * reference[1] - normal[1] * reference[0],
+                            ]);
+                            let v = [
+                                normal[1] * u[2] - normal[2] * u[1],
+                                normal[2] * u[0] - normal[0] * u[2],
+                                normal[0] * u[1] - normal[1] * u[0],
+                            ];
+                            let mut umin = f32::INFINITY;
+                            let mut umax = f32::NEG_INFINITY;
+                            let mut vmin = f32::INFINITY;
+                            let mut vmax = f32::NEG_INFINITY;
+                            for point in polygon {
+                                let pu = point[0] * u[0] + point[1] * u[1] + point[2] * u[2];
+                                let pv = point[0] * v[0] + point[1] * v[1] + point[2] * v[2];
+                                umin = umin.min(pu);
+                                umax = umax.max(pu);
+                                vmin = vmin.min(pv);
+                                vmax = vmax.max(pv);
+                            }
+                            bounds = [umin, umax, vmin, vmax];
+                        }
+                    }
+                    Some(rheo_dzog_render::level::FacetPlane { normal, offset, bounds })
                 })
                 .collect()
         })
