@@ -2727,6 +2727,8 @@ mod tests {
             actors: Vec::new(),
             shell: Vec::new(),
             overlay: None,
+            observed_appearance: None,
+            world_points: Vec::new(),
         };
         let panels = room_panels(&scene);
         assert_eq!(panels.len(), 6);
