@@ -438,3 +438,28 @@ Reading the two together:
 So the baseline converts "does it feel like the source" into four checkable subjects, two
 of which now agree. The gaps it names are exactly the ones the numbers name: no wall
 texture (3.9 % coverage) and no doorway as geometry (the depth of the room is inferred).
+
+## Correction: the doorway is modelled -- my pose was looking at a blank wall
+
+The VLM baseline compared the source ("central object: a small glowing green door") with
+our render ("a pixelated pillar"), and I concluded that no doorway was modelled. That was
+wrong, and the mistake was mine: the hero pose was pointed at a plain wall panel.
+
+Four yaws from the room's interior (`[0, 1.6, 10]`, fov 70) show:
+
+| yaw | view |
+| --- | --- |
+| 0 | ceiling light, mauve floor, beige walls |
+| 90 | a **doorway with a brick frame and lintel**, corridor beyond |
+| 180 | the same doorway seen through, **a teal room beyond and the blue guard standing in it** |
+| 270 | plain wall |
+
+The generator has been building these all along: `door_a`/`door_b`, `door_half`,
+`door_lift`, `door_reveal` and four `portals` between three chained regions.
+
+`out/529` is that frame: a brick-framed lit doorway, a teal room through it, the blue
+guard inside it and the pistol in the player's hand. `out/530` is a 120-frame pan of it.
+
+**The lesson, and it is the same one as the weapon:** a render is judged by the frame it
+shows. A hero pose that faces an unobserved wall makes a world look like a test room, and
+I drew a conclusion about geometry from a picture that did not contain the geometry.
