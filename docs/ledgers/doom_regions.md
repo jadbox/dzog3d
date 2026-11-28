@@ -367,3 +367,39 @@ underneath it is a different room.
 Identity, independent read: this region is the **status bar**, not the weapon
 (Qwen3VL: "part of the status bar / HUD ... health, armor, or ammo indicators").
 The mechanism is therefore proven; the weapon itself has not been recovered.
+
+## The white plane in the tour was a pose, not the engine (measured)
+
+`out/509` showed a white plane flickering beside the wall. Cause: the tour reused
+the Q1 orbit (radius 4.2 m) around a room that is 2.69 x 4.24 x 6.61 m in the
+generated world, so the camera passed *outside* the shell and back-faces/sky popped
+in and out.
+
+Re-recorded as a pan from inside (eye at 1.60 m, standing at the room centre):
+
+```
+max luma per frame  234 (no pixel above 250)
+near-white fraction 0.0000 in every frame
+```
+
+No white plane, and the still shows an unbroken wall. The lesson is recorded because
+it will recur: a tour pose must be validated against the room bounds.
+
+## The overlay identity, read with context
+
+The crop-only read said "status bar". Given the bottom third of the frame with the
+region outlined, the model answers differently:
+
+> (1) the player's held weapon
+> (2) centre, above the outline
+> (3) yes, [the status bar is] below the outline
+
+With context it places the status bar *below* the outlined region, so the outlined
+region is the **held weapon**. The crop-only answer was a context failure. Both
+readings are recorded; the contextual one is the one that matches the geometry.
+
+## Item/enemy grounding
+
+Grounded frame `doom_full/f_0010` for enemies, items, barrels and doors: the model
+reports **none**. The frames the SfM registered do not contain a grounded object, so
+the floor-cue + `--bodies` path has nothing to place from this capture.
