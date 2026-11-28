@@ -5017,9 +5017,11 @@ fn bake_material_tiles(scene: &serde_json::Value, bytes: &[u8]) -> Option<(Vec<u
         v_dir: [f32; 3],
         normal: [f32; 3],
         albedo: [f32; 3],
-        /// Side of the square the tile maps: the panel's short axis, so the tile
-        /// is the observed face rather than a metre of it.
-        patch: f32,
+        /// The tile maps the *whole* panel: one texel is patch_u/T by patch_v/T
+        /// metres. A fixed square would stretch a metre of observed wall over a
+        /// face and leave the rest invented.
+        patch_u: f32,
+        patch_v: f32,
     }
     let mut best = [0f32; 5];
     let mut planes: [Option<Plane>; 5] = [None, None, None, None, None];
@@ -5099,8 +5101,15 @@ fn bake_material_tiles(scene: &serde_json::Value, bytes: &[u8]) -> Option<(Vec<u
         }
         if chosen.1 > best[class] {
             best[class] = chosen.1;
-            let patch = (2.0 * half_u.min(half_v)).clamp(PATCH, 8.0);
-            planes[class] = Some(Plane { centre: chosen.0, u_dir, v_dir, normal, albedo, patch });
+            planes[class] = Some(Plane {
+                centre: chosen.0,
+                u_dir,
+                v_dir,
+                normal,
+                albedo,
+                patch_u: (2.0 * half_u).max(PATCH),
+                patch_v: (2.0 * half_v).max(PATCH),
+            });
         }
     }
     // Pass 2: bake each class tile, each texel from its most frontal view.
@@ -5113,9 +5122,9 @@ fn bake_material_tiles(scene: &serde_json::Value, bytes: &[u8]) -> Option<(Vec<u
                 let s0 = (iu as f32 + 0.5) / T as f32 - 0.5;
                 let t0 = (iv as f32 + 0.5) / T as f32 - 0.5;
                 let p = [
-                    plane.centre[0] + plane.u_dir[0] * s0 * plane.patch + plane.v_dir[0] * t0 * plane.patch,
-                    plane.centre[1] + plane.u_dir[1] * s0 * plane.patch + plane.v_dir[1] * t0 * plane.patch,
-                    plane.centre[2] + plane.u_dir[2] * s0 * plane.patch + plane.v_dir[2] * t0 * plane.patch,
+                    plane.centre[0] + plane.u_dir[0] * s0 * plane.patch_u + plane.v_dir[0] * t0 * plane.patch_v,
+                    plane.centre[1] + plane.u_dir[1] * s0 * plane.patch_u + plane.v_dir[1] * t0 * plane.patch_v,
+                    plane.centre[2] + plane.u_dir[2] * s0 * plane.patch_u + plane.v_dir[2] * t0 * plane.patch_v,
                 ];
                 // Every frontal view of this texel contributes, weighted by how
                 // frontal it is: one surface, many projections, one mean. A

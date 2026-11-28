@@ -531,3 +531,28 @@ clip with the model has no object. Both halves are measured, not assumed.
 parallax) *and* contains a standing enemy or a floor item for a few seconds. The
 engine side is ready and proven on Q1 (`floor-cue` -> `--bodies` -> a capsule and an
 actor at the measured support, rendered and recorded at 2.58 m / 9.07 m).
+
+## The atlas tile now maps the whole face (engine-side limit closed)
+
+The bake used a fixed square patch: one metre of observed wall stretched over a
+2.56 m2 face, with the rest invented by continuation. That was an engine-side
+limit, not a source one. The tile now spans the panel on both axes, so one texel is
+`patch_u/128` by `patch_v/128` metres and the observed region lands at its true
+position and scale.
+
+| build | class-4 coverage | tile std | vs doom_full | vs doom_walk |
+| --- | --- | --- | --- | --- |
+| no atlas | -- | -- | 0.2997 | 0.2830 |
+| 1 m patch | 32.6 % *of a metre* | 16.4 | 0.2991 | 0.2871 |
+| split channel | 32.6 % | 16.4 | 0.3029 | 0.2871 |
+| **whole-face tile** | **13.2 % of the face** | **43.7** | 0.3047 | 0.2891 |
+
+The coverage number *falls* because it is now honest: 13.2 % of the wall face is
+frontally observed, where before it was 32.6 % of a one-metre patch that was then
+stretched over the face. The tile doubles its variance (std 16.4 -> 43.7) because
+the observed region now occupies its true fraction of the face instead of filling it.
+
+The gate is neutral-to-slightly-worse, which is the expected result: the render is a
+grey box either way, and the gate measures broad radiance statistics that a
+partially-observed grey wall does not move. The engine-side limit is closed; the
+remaining limit is 6.3 % room coverage from a single-view capture.
