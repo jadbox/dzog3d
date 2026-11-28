@@ -131,3 +131,26 @@ walls wear red bars and the picture washes bright. That is a defect, not a win.
 HUD or the viewmodel. The overlay extractor refused on this clip ("no
 screen-locked observer overlay"), so the strip needs its own measured detector
 rather than an authored crop.
+
+## The HUD mask is falsified on this capture (measured)
+
+Three detectors, each asked to separate the screen-locked strip from the world
+across the 33 fit views:
+
+| detector | HUD | world | result |
+| --- | --- | --- | --- |
+| temporal luma std | 22.9 | 36.1 | a 0.35 x median threshold masks 10.0 % of the frame, spread uniformly (HUD 10.0 %, world 10.0 %) |
+| pose-warped residual (exact rotation homography) | 18.3 | 24.9 | the world's residual is *larger*: translation dominates this clip |
+| row-wise luma std | rows 21-25 | median row 26.7 | the bottom band never drops below 0.7 x median, so no band exists |
+
+Both temporal stability and pose-compensated residual need a motion the strip does
+not share. This capture pans only slightly and translates a lot, so the world is
+*more* variable than the HUD and *more* residual, which inverts both tests.
+
+The masking was therefore reverted: the appearance carries every pixel and alpha
+255. Masking 10 % of the frame at random would remove detail and hide nothing.
+
+**What would work:** a capture whose observer *pans* (rotation-dominant) makes the
+pose-warped residual separate the strip -- exactly the condition under which the
+Q1 weapon overlay was recovered. An authored bottom band would also work but is a
+decision, not a measurement, so it is left to the operator.

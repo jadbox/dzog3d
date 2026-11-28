@@ -4853,7 +4853,7 @@ fn bake_material_tiles(scene: &serde_json::Value, bytes: &[u8]) -> Option<(Vec<u
         fov: f32,
         width: usize,
         height: usize,
-        rgb: image::RgbImage,
+        rgba: image::RgbaImage,
         depth_width: usize,
         depth_height: usize,
         depth: Vec<f32>,
@@ -4972,7 +4972,7 @@ fn bake_material_tiles(scene: &serde_json::Value, bytes: &[u8]) -> Option<(Vec<u
                 fov,
                 width,
                 height,
-                rgb: image.to_rgb8(),
+                rgba: image.to_rgba8(),
                 depth_width,
                 depth_height,
                 depth,
@@ -5125,11 +5125,15 @@ fn bake_material_tiles(scene: &serde_json::Value, bytes: &[u8]) -> Option<(Vec<u
                 for view in &views {
                     if let Some((u, v, cosine)) = view.project(p, plane.normal) {
                         if cosine >= 0.5 {
-                            let pixel = view.rgb.get_pixel(u as u32, v as u32);
-                            for channel in 0..3 {
-                                sum[channel] += cosine * pixel[channel] as f32 / 255.0;
+                            let pixel = view.rgba.get_pixel(u as u32, v as u32);
+                            // Alpha zero is the observer's own screen-locked
+                            // face; a surface may not wear the HUD.
+                            if pixel[3] >= 128 {
+                                for channel in 0..3 {
+                                    sum[channel] += cosine * pixel[channel] as f32 / 255.0;
+                                }
+                                weight += cosine;
                             }
-                            weight += cosine;
                         }
                     }
                 }

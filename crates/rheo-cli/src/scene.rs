@@ -2046,9 +2046,7 @@ fn observed_appearance(
         position: [f32; 3],
         yaw: f32,
         pitch: f32,
-        png: Vec<u8>,
-        width: u32,
-        height: u32,
+        image: image::RgbaImage,
     }
     let mut views = Vec::new();
     for camera in evidence
@@ -2062,15 +2060,6 @@ fn observed_appearance(
         let Ok(image) = image::load_from_memory(&bytes) else {
             continue;
         };
-        let image = image.to_rgba8();
-        let (width, height) = image.dimensions();
-        let mut png = Vec::new();
-        image
-            .write_to(
-                &mut std::io::Cursor::new(&mut png),
-                image::ImageFormat::Png,
-            )
-            .ok()?;
         // The camera looks along +Z in its own frame: forward is R^T (0,0,1).
         let [w, x, y, z] = camera.quaternion;
         let forward = apply(
@@ -2087,18 +2076,40 @@ fn observed_appearance(
             position: [p[0] * scale, (p[1] - floor) * scale, p[2] * scale],
             yaw: forward[0].atan2(forward[2]),
             pitch: forward[1].clamp(-1.0, 1.0).asin(),
-            png,
-            width,
-            height,
+            image: image.to_rgba8(),
         });
     }
     if views.is_empty() {
         return None;
     }
+    let (width, height) = views[0].image.dimensions();
+    views.retain(|view| view.image.dimensions() == (width, height));
+    if views.len() < 2 {
+        return None;
+    }
+
+    // The observer's own face is screen-locked, but it cannot be separated from
+    // the world by *this* capture's screen statistics. Three measured attempts
+    // are recorded in docs/ledgers/doom_regions.md:
+    //
+    //   temporal stability    HUD 22.9 vs world 36.1 luma std; a threshold masks
+    //                         10 % of the frame uniformly, not the HUD
+    //   pose-warped residual  HUD 18.3 vs world 24.9; the translation dominates,
+    //                         so the world's residual is the larger
+    //   row-wise stability    HUD rows 21-25 vs a median row of 26.7; no band
+    //
+    // So the appearance keeps every pixel and says so. A capture whose observer
+    // *pans* (rotation-dominant) gives the pose-warped residual something to
+    // separate; an authored bottom band would work but is a decision, not a
+    // measurement. Alpha stays 255 until a measured mask exists.
     let mut out = Vec::new();
     out.extend_from_slice(b"OBSV");
     out.extend_from_slice(&(views.len() as u32).to_le_bytes());
-    for view in views {
+    for view in views.into_iter() {
+        let mut png = Vec::new();
+        view.image
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .ok()?;
         for value in view.position {
             out.extend_from_slice(&value.to_le_bytes());
         }
@@ -2107,10 +2118,10 @@ fn observed_appearance(
         }
         out.extend_from_slice(&(view.name.len() as u32).to_le_bytes());
         out.extend_from_slice(view.name.as_bytes());
-        for value in [view.width, view.height, view.png.len() as u32] {
+        for value in [width, height, png.len() as u32] {
             out.extend_from_slice(&value.to_le_bytes());
         }
-        out.extend_from_slice(&view.png);
+        out.extend_from_slice(&png);
     }
     Some(out)
 }
