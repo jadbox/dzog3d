@@ -696,7 +696,20 @@ impl FieldComplex {
         page_budget: usize,
         gi_dims: [usize; 3],
     ) -> Result<Self, String> {
-        Self::from_scene_sections_with_support(scene, page_size, page_budget, gi_dims, None)
+        Self::build_complex(scene, &[], page_size, page_budget, gi_dims, None)
+    }
+
+    /// The same complex with the generator's facet complex: boundary planes
+    /// clipped to the room and triangulated into the one triangle store. The
+    /// facets are the program's distinctions; the box panels stay the proxy.
+    pub fn from_scene_sections_with_facets(
+        scene: &RoomScene,
+        facets: &[[f32; 4]],
+        page_size: f32,
+        page_budget: usize,
+        gi_dims: [usize; 3],
+    ) -> Result<Self, String> {
+        Self::build_complex(scene, facets, page_size, page_budget, gi_dims, None)
     }
 
     /// Project the scene into the one complex, optionally consuming the one
@@ -704,6 +717,17 @@ impl FieldComplex {
     /// not a second triangle voxelization.
     pub fn from_scene_sections_with_support(
         scene: &RoomScene,
+        page_size: f32,
+        page_budget: usize,
+        gi_dims: [usize; 3],
+        support: Option<&FieldSupport>,
+    ) -> Result<Self, String> {
+        Self::build_complex(scene, &[], page_size, page_budget, gi_dims, support)
+    }
+
+    fn build_complex(
+        scene: &RoomScene,
+        facets: &[[f32; 4]],
         page_size: f32,
         page_budget: usize,
         gi_dims: [usize; 3],
@@ -1183,6 +1207,50 @@ impl FieldComplex {
             }
         }
 
+        // The facet complex: the generator's boundary planes, clipped to the
+        // room and triangulated. One material, inward normals; the box panels
+        // remain the proxy where they coincide.
+        if !facets.is_empty() {
+            let section = crate::material::MaterialSection {
+                albedo: [0.30, 0.27, 0.25],
+                accent: [0.30, 0.27, 0.25],
+                pattern: 3,
+                ..Default::default()
+            };
+            let facet_material = add_material(&section, None, None);
+            let centre = [
+                0.5 * (scene.room_min[0] + scene.room_max[0]),
+                0.5 * (scene.room_min[1] + scene.room_max[1]),
+                0.5 * (scene.room_min[2] + scene.room_max[2]),
+            ];
+            for (a, b, c) in facet_triangles(facets, scene.room_min, scene.room_max) {
+                let edge1 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+                let edge2 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+                let mut normal = [
+                    edge1[1] * edge2[2] - edge1[2] * edge2[1],
+                    edge1[2] * edge2[0] - edge1[0] * edge2[2],
+                    edge1[0] * edge2[1] - edge1[1] * edge2[0],
+                ];
+                let length = (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2])
+                    .sqrt()
+                    .max(1e-9);
+                for value in &mut normal {
+                    *value /= length;
+                }
+                let toward = [centre[0] - a[0], centre[1] - a[1], centre[2] - a[2]];
+                if normal[0] * toward[0] + normal[1] * toward[1] + normal[2] * toward[2] < 0.0 {
+                    for value in &mut normal {
+                        *value = -*value;
+                    }
+                }
+                push_triangle(
+                    [a, b, c],
+                    [[0.0; 2]; 3],
+                    normal,
+                    facet_material,
+                );
+            }
+        }
         if triangles.is_empty() {
             return Err("scene has no synthetic sections".into());
         }

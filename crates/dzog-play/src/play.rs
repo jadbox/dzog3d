@@ -498,7 +498,40 @@ pub struct Surfel {
     pub agreement: u32,
 }
 
-/// Write the fused support for the generator: `SURF`, cell, count, then per
+/// The generator's facet complex from the scene's program: boundary planes
+/// `[nx, ny, nz, d]` that the level build clips into the triangle store.
+fn load_facets(bundle: &Path) -> Vec<[f32; 4]> {
+    let Ok(bytes) = std::fs::read(bundle) else {
+        return Vec::new();
+    };
+    let Ok(scene) = read_section(&bytes, "scene") else {
+        return Vec::new();
+    };
+    let Ok(scene) = serde_json::from_slice::<serde_json::Value>(&scene) else {
+        return Vec::new();
+    };
+    scene
+        .get("program")
+        .and_then(|program| program.get("facets"))
+        .and_then(|facets| facets.as_array())
+        .map(|facets| {
+            facets
+                .iter()
+                .filter_map(|facet| {
+                    let normal = facet.get("normal")?.as_array()?;
+                    Some([
+                        normal.first()?.as_f64()? as f32,
+                        normal.get(1)?.as_f64()? as f32,
+                        normal.get(2)?.as_f64()? as f32,
+                        facet.get("offset")?.as_f64()? as f32,
+                    ])
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Write the fused support for the generator:/// Write the fused support for the generator: `SURF`, cell, count, then per
 /// surfel position (3 f32), normal (3 f32), count (u32), agreement (u32).
 fn dump_surfels(path: &Path, field: &ObservedField) -> std::io::Result<()> {
     use std::io::Write;
@@ -4687,7 +4720,9 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
     if let Some(dir) = record_dir.as_ref() {
         std::fs::create_dir_all(dir).map_err(|error| format!("{}: {error}", dir.display()))?;
     }
-    let mut complex = FieldComplex::from_scene_sections(authored, 16.0, 24, GI_DIMS)?;
+    let facets = load_facets(&options.bundle);
+    let mut complex =
+        FieldComplex::from_scene_sections_with_facets(authored, &facets, 16.0, 24, GI_DIMS)?;
     let base_yaw = authored.camera.yaw;
     let still_pose = options.pose.as_ref().map(|path| {
         let text = std::fs::read_to_string(path).expect("pose json");

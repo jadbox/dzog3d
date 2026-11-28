@@ -2184,8 +2184,12 @@ generator as a **probabilistic inverse projection**:
   facets. The render path is a triangle store, not a plane store: the level
   complex triangulates panels, and the holon plane table is shadow-only, so a
   facet is drawn only once it is clipped into triangles. `plane_box_polygon`
-  and `facet_triangles` perform that exact clip and fan; wiring them into the
-  level builder is the next render step.
+  and `facet_triangles` perform that exact clip and fan, and
+  `from_scene_sections_with_facets` adds them to the one triangle store with an
+  inward normal; `rheo-play` parses `program.facets` and the generator
+  conjugates the source facets into the generated frame. The generated picture
+  now carries the oblique distinctions (`out/471`), and the live gate reads
+  plane-relation 0.0048 and proportions 0.0000.
 
 - **A level is re-seeded from its own relations, not its vertices.** The
   field program carries the level's generative seed: room proportions, the

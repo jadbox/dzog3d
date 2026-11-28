@@ -369,26 +369,40 @@ pub fn generate(program: &FieldProgram, seed: u64) -> Value {
     // The facet complex: the program's own boundary planes, plus the oblique
     // split. This is the generative field; the AABB panels remain the render
     // proxy until the renderer admits rotated facets.
-    let mut facets_json: Vec<Value> = program
-        .facets
+    // The facets arrive in the source frame; conjugate them into the
+    // generated room's frame with the same element as the light and observer,
+    // so the distinction and the room share one clock.
+    let rotate_normal = |normal: [f32; 3]| -> [f32; 3] {
+        if turned {
+            [normal[2], normal[1], -normal[0]]
+        } else {
+            normal
+        }
+    };
+    let mut facet_world = Vec::new();
+    for facet in &program.facets {
+        let normal = rotate_normal(facet.normal);
+        let offset = facet.offset + facet.normal[0] * source_centre_xy.0
+            + facet.normal[2] * source_centre_xy.1;
+        facet_world.push((normal, offset, facet.support));
+    }
+    if let Some(facet) = split_oblique(&program.facets, seed) {
+        let normal = rotate_normal(facet.normal);
+        let offset = facet.offset + facet.normal[0] * source_centre_xy.0
+            + facet.normal[2] * source_centre_xy.1;
+        facet_world.push((normal, offset, facet.support));
+    }
+    let facets_json: Vec<Value> = facet_world
         .iter()
-        .map(|facet| {
+        .map(|(normal, offset, support)| {
             json!({
-                "normal": facet.normal,
-                "offset": facet.offset,
-                "support": facet.support,
+                "normal": normal,
+                "offset": offset,
+                "support": support,
                 "provenance": "inferred-from-field",
             })
         })
         .collect();
-    if let Some(facet) = split_oblique(&program.facets, seed) {
-        facets_json.push(json!({
-            "normal": facet.normal,
-            "offset": facet.offset,
-            "support": facet.support,
-            "provenance": "inferred-from-field",
-        }));
-    }
     let light = program.light.as_ref().map(|light| {
         // The light is one relation with the room: conjugate its offset by the
         // same element, then reflect it through the centre.
