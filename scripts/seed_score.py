@@ -106,7 +106,7 @@ def main() -> None:
     rows = []
     for (name, source), png in zip(usable, batch(exposure, "gate")):
         if not png.exists():
-            rows.append((name, float("nan"), float("nan"), float("nan")))
+            rows.append((name, float("nan"), float("nan"), float("nan"), float("nan")))
             continue
         rows.append((name, *M.score_image(source, png)))
 
@@ -114,11 +114,11 @@ def main() -> None:
     with np.errstate(invalid="ignore"):
         med = np.nanmedian(values, axis=0)
         mean = np.nanmean(values, axis=0)
-    print(f"{'pose':>16} {'MAE':>7} {'IoU':>7} {'SSIM':>7}")
-    for name, mae, iou, ssim in rows:
-        print(f"{name:>16} {mae:7.2f} {iou:7.3f} {ssim:7.3f}")
-    print(f"{'median':>16} {med[0]:7.2f} {med[1]:7.3f} {med[2]:7.3f}")
-    print(f"{'mean':>16} {mean[0]:7.2f} {mean[1]:7.3f} {mean[2]:7.3f}")
+    print(f"{'pose':>16} {'MAE':>7} {'IoU':>7} {'SSIM':>7} {'MS-SSIM':>8}")
+    for name, mae, iou, ssim, msssim in rows:
+        print(f"{name:>16} {mae:7.2f} {iou:7.3f} {ssim:7.3f} {msssim:8.3f}")
+    print(f"{'median':>16} {med[0]:7.2f} {med[1]:7.3f} {med[2]:7.3f} {med[3]:8.3f}")
+    print(f"{'mean':>16} {mean[0]:7.2f} {mean[1]:7.3f} {mean[2]:7.3f} {mean[3]:8.3f}")
     print(f"poses {len(rows)}  split {split}  {width}x{height}")
     (work / "score.json").write_text(
         json.dumps(
@@ -130,9 +130,9 @@ def main() -> None:
                 "width": width,
                 "height": height,
                 "exposure": exposure,
-                "median": {"mae": float(med[0]), "iou": float(med[1]), "ssim": float(med[2])},
-                "mean": {"mae": float(mean[0]), "iou": float(mean[1]), "ssim": float(mean[2])},
-                "poses": [{"name": n, "mae": m, "iou": i, "ssim": s} for n, m, i, s in rows],
+                "median": {"mae": float(med[0]), "iou": float(med[1]), "ssim": float(med[2]), "ms_ssim": float(med[3])},
+                "mean": {"mae": float(mean[0]), "iou": float(mean[1]), "ssim": float(mean[2]), "ms_ssim": float(mean[3])},
+                "poses": [{"name": n, "mae": m, "iou": i, "ssim": s, "ms_ssim": q} for n, m, i, s, q in rows],
             },
             indent=1,
         )

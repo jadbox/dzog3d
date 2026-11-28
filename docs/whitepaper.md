@@ -2299,10 +2299,17 @@ generator as a **probabilistic inverse projection**:
   observed plane's centre through the views that face it, into floor, wall and
   ceiling tiles, mirror-tiled and normalised to unit mean. The shader samples
   the tile by the surface's own orientation (floor/ceiling in xz, walls in zy or
-  xy), so a floor never wears a wall's projection. Five seeds now read
-  coherence 0.543-0.560 against 0.564 (the value noise read 0.651), with every
-  statistic within 0.12 and the distance 0.197-0.313; the holdout stays
-  19.10 / 0.206 / 0.411 because observed faces return before the texture.
+  xy), so a floor never wears a wall's projection. The patch is baked from the
+  single view that faces it best, not averaged across views, so the tile keeps
+  the source's brick and stone detail; five seeds read coherence 0.551-0.562
+  against 0.564 (the value noise read 0.651), with every statistic within 0.12
+  and the distance 0.216-0.351; the holdout stays 19.10 / 0.206 / 0.411 because
+  observed faces return before the texture. The level's trade-off is measured,
+  not assumed: multi-scale SSIM (5 scales) is 0.445 for the fused surface and
+  0.455 for the three-view warp, so the three-view still wins edge IoU and
+  MS-SSIM while the fused surface wins MAE and single-scale SSIM. No structural
+  metric tested makes the fused surface strictly better; the edge-IoU loss is
+  real at multiple scales.
   The bot-traversal gate flood-fills free space on the observer's own eye
   plane, built from the scene's panels; a cell is a square, so a wall thinner
   than the grid step still blocks. Every region is reachable and every portal

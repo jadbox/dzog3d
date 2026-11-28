@@ -4836,10 +4836,11 @@ fn observed_appearance(bytes: &[u8]) -> Option<([f32; 3], f32)> {
 }
 
 /// Bake the per-plane orthographic material atlas: a 0.5 m patch at each
-/// observed plane's centre, projected through the views that face it, into
-/// floor (0), wall (1) and ceiling (2) tiles. Mirror-tiled so it repeats
-/// seamlessly; normalised to unit mean. This is the source's own material,
-/// flattened to its plane, not a cropped frame.
+/// observed plane's centre, projected through the *single* view that faces it
+/// best (no cross-view averaging), into floor (0), wall (1) and ceiling (2)
+/// tiles. Each class keeps its sharpest plane; the tile is mirror-tiled and
+/// normalised to unit mean. This is the source material flattened to its
+/// plane, not a crop and not a blur of many views.
 fn bake_material_tiles(scene: &serde_json::Value, bytes: &[u8]) -> Option<Vec<u8>> {
     let raw = read_section(bytes, "evidence/appearance").ok()?;
     if raw.len() < 8 || &raw[0..4] != b"OBSV" {
@@ -4853,6 +4854,40 @@ fn bake_material_tiles(scene: &serde_json::Value, bytes: &[u8]) -> Option<Vec<u8
         width: usize,
         height: usize,
         rgb: image::RgbImage,
+    }
+    impl View {
+        /// Project a world point; returns image coordinates and the facing
+        /// weight (facing / depth) when the point is in frame and in front.
+        fn project(&self, p: [f32; 3], normal: [f32; 3]) -> Option<(f32, f32, f32)> {
+            let (sy, cy) = self.yaw.sin_cos();
+            let (sp, cp) = self.pitch.sin_cos();
+            let forward = [sy * cp, sp, cy * cp];
+            let right = [cy, 0.0, -sy];
+            let up = [
+                forward[1] * right[2] - forward[2] * right[1],
+                forward[2] * right[0] - forward[0] * right[2],
+                forward[0] * right[1] - forward[1] * right[0],
+            ];
+            let rel = [
+                p[0] - self.position[0],
+                p[1] - self.position[1],
+                p[2] - self.position[2],
+            ];
+            let vz = rel[0] * forward[0] + rel[1] * forward[1] + rel[2] * forward[2];
+            let facing = -(normal[0] * rel[0] + normal[1] * rel[1] + normal[2] * rel[2]);
+            if vz < 0.2 || facing <= 0.05 {
+                return None;
+            }
+            let fx = (self.height as f32 * 0.5) / (0.5 * self.fov.to_radians()).tan().max(1e-6);
+            let cx = self.width as f32 * 0.5;
+            let cyy = self.height as f32 * 0.5;
+            let u = cx + fx * (rel[0] * right[0] + rel[1] * right[1] + rel[2] * right[2]) / vz;
+            let v = cyy - fx * (rel[0] * up[0] + rel[1] * up[1] + rel[2] * up[2]) / vz;
+            if u < 0.0 || v < 0.0 || u >= self.width as f32 - 1.0 || v >= self.height as f32 - 1.0 {
+                return None;
+            }
+            Some((u, v, facing / vz))
+        }
     }
     let count = u32::from_le_bytes(raw[4..8].try_into().ok()?) as usize;
     let mut views: Vec<View> = Vec::new();
@@ -4901,8 +4936,9 @@ fn bake_material_tiles(scene: &serde_json::Value, bytes: &[u8]) -> Option<Vec<u8
     let rmax = [at(&room["max"], 0), at(&room["max"], 1), at(&room["max"], 2)];
     const T: usize = 64;
     const PATCH: f32 = 0.5;
-    let mut sums = vec![[[0.0f64; 3]; T * T]; 3];
-    let mut counts = vec![[0u32; T * T]; 3];
+    // The best plane per class, already baked from its single best view.
+    let mut tiles = vec![[[0f32; 3]; T * T]; 3];
+    let mut best = [0f32; 3];
     for panel in scene["panels"].as_array()? {
         let b = [
             at(&panel["min"], 0),
@@ -4928,11 +4964,7 @@ fn bake_material_tiles(scene: &serde_json::Value, bytes: &[u8]) -> Option<Vec<u8
                 2
             };
             (
-                [
-                    0.5 * (b[0] + b[3]),
-                    centre_y,
-                    0.5 * (b[2] + b[5]),
-                ],
+                [0.5 * (b[0] + b[3]), centre_y, 0.5 * (b[2] + b[5])],
                 [1.0, 0.0, 0.0],
                 [0.0, 0.0, 1.0],
                 [0.0, 1.0, 0.0],
@@ -4940,11 +4972,7 @@ fn bake_material_tiles(scene: &serde_json::Value, bytes: &[u8]) -> Option<Vec<u8
             )
         } else if axis == 0 {
             (
-                [
-                    0.5 * (b[0] + b[3]),
-                    0.5 * (b[1] + b[4]),
-                    0.5 * (b[2] + b[5]),
-                ],
+                [0.5 * (b[0] + b[3]), 0.5 * (b[1] + b[4]), 0.5 * (b[2] + b[5])],
                 [0.0, 0.0, 1.0],
                 [0.0, 1.0, 0.0],
                 [1.0, 0.0, 0.0],
@@ -4952,17 +4980,53 @@ fn bake_material_tiles(scene: &serde_json::Value, bytes: &[u8]) -> Option<Vec<u8
             )
         } else {
             (
-                [
-                    0.5 * (b[0] + b[3]),
-                    0.5 * (b[1] + b[4]),
-                    0.5 * (b[2] + b[5]),
-                ],
+                [0.5 * (b[0] + b[3]), 0.5 * (b[1] + b[4]), 0.5 * (b[2] + b[5])],
                 [1.0, 0.0, 0.0],
                 [0.0, 1.0, 0.0],
                 [0.0, 0.0, 1.0],
                 1,
             )
         };
+        let albedo = [
+            at(&panel["albedo"], 0),
+            at(&panel["albedo"], 1),
+            at(&panel["albedo"], 2),
+        ];
+        // Pick the single view that faces this patch best (average facing over
+        // a coarse sample), then bake the whole patch from it: one view, no
+        // cross-view blur.
+        let mut best_view: Option<&View> = None;
+        let mut best_score = 0.0f32;
+        for view in &views {
+            let mut score = 0.0f32;
+            let mut n = 0u32;
+            for iv in 0..8u32 {
+                for iu in 0..8u32 {
+                    let s0 = (iu as f32 + 0.5) / 8.0 - 0.5;
+                    let t0 = (iv as f32 + 0.5) / 8.0 - 0.5;
+                    let p = [
+                        centre[0] + u_dir[0] * s0 * PATCH + v_dir[0] * t0 * PATCH,
+                        centre[1] + u_dir[1] * s0 * PATCH + v_dir[1] * t0 * PATCH,
+                        centre[2] + u_dir[2] * s0 * PATCH + v_dir[2] * t0 * PATCH,
+                    ];
+                    if let Some((_, _, weight)) = view.project(p, normal) {
+                        score += weight;
+                        n += 1;
+                    }
+                }
+            }
+            if n >= 48 && score / n as f32 > best_score {
+                best_score = score / n as f32;
+                best_view = Some(view);
+            }
+        }
+        let Some(view) = best_view else {
+            continue;
+        };
+        if best_score <= best[class] {
+            continue;
+        }
+        best[class] = best_score;
         for iv in 0..T {
             for iu in 0..T {
                 let s0 = (iu as f32 + 0.5) / T as f32 - 0.5;
@@ -4973,56 +5037,28 @@ fn bake_material_tiles(scene: &serde_json::Value, bytes: &[u8]) -> Option<Vec<u8
                     centre[2] + u_dir[2] * s0 * PATCH + v_dir[2] * t0 * PATCH,
                 ];
                 let idx = iv * T + iu;
-                for view in &views {
-                    let (sy, cy) = view.yaw.sin_cos();
-                    let (sp, cp) = view.pitch.sin_cos();
-                    let forward = [sy * cp, sp, cy * cp];
-                    let right = [cy, 0.0, -sy];
-                    let up = [
-                        forward[1] * right[2] - forward[2] * right[1],
-                        forward[2] * right[0] - forward[0] * right[2],
-                        forward[0] * right[1] - forward[1] * right[0],
-                    ];
-                    let rel = [
-                        p[0] - view.position[0],
-                        p[1] - view.position[1],
-                        p[2] - view.position[2],
-                    ];
-                    let vz = rel[0] * forward[0] + rel[1] * forward[1] + rel[2] * forward[2];
-                    let facing = -(normal[0] * rel[0] + normal[1] * rel[1] + normal[2] * rel[2]);
-                    if vz < 0.2 || facing <= 0.05 {
-                        continue;
+                match view.project(p, normal) {
+                    Some((u, v, _)) => {
+                        let pixel = view.rgb.get_pixel(u as u32, v as u32);
+                        for channel in 0..3 {
+                            tiles[class][idx][channel] = pixel[channel] as f32 / 255.0;
+                        }
                     }
-                    let fx = (view.height as f32 * 0.5) / (0.5 * view.fov.to_radians()).tan().max(1e-6);
-                    let cx = view.width as f32 * 0.5;
-                    let cy = view.height as f32 * 0.5;
-                    let u = cx + fx * (rel[0] * right[0] + rel[1] * right[1] + rel[2] * right[2]) / vz;
-                    let v = cy - fx * (rel[0] * up[0] + rel[1] * up[1] + rel[2] * up[2]) / vz;
-                    if u < 0.0 || v < 0.0 || u >= view.width as f32 - 1.0 || v >= view.height as f32 - 1.0 {
-                        continue;
+                    None => {
+                        for channel in 0..3 {
+                            tiles[class][idx][channel] = albedo[channel];
+                        }
                     }
-                    let pixel = view.rgb.get_pixel(u as u32, v as u32);
-                    for channel in 0..3 {
-                        sums[class][idx][channel] += pixel[channel] as f64 / 255.0;
-                    }
-                    counts[class][idx] += 1;
                 }
             }
         }
     }
     let mut out = image::RgbImage::new(384, 128);
     for class in 0..3 {
-        let mut avg = [[0f32; 3]; T * T];
-        for idx in 0..T * T {
-            let n = counts[class][idx].max(1) as f64;
-            for channel in 0..3 {
-                avg[idx][channel] = (sums[class][idx][channel] / n) as f32;
-            }
-        }
         let mut mean = [0f64; 3];
         for idx in 0..T * T {
             for channel in 0..3 {
-                mean[channel] += avg[idx][channel] as f64;
+                mean[channel] += tiles[class][idx][channel] as f64;
             }
         }
         for channel in 0..3 {
@@ -5032,7 +5068,7 @@ fn bake_material_tiles(scene: &serde_json::Value, bytes: &[u8]) -> Option<Vec<u8
             for x in 0..128usize {
                 let sx = if x < 64 { x } else { 127 - x };
                 let sy = if y < 64 { y } else { 127 - y };
-                let v = avg[sy * T + sx];
+                let v = tiles[class][sy * T + sx];
                 let mut rgb = [0u8; 3];
                 for channel in 0..3 {
                     let value = (v[channel] as f64 / mean[channel] * 0.5).clamp(0.0, 1.0);

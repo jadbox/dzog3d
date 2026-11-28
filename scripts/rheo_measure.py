@@ -358,15 +358,70 @@ def render(bundle: Path, pose: dict, out_png: Path, exposure: float,
     return True
 
 
-def score_image(source: Path, render_png: Path) -> tuple[float, float, float]:
-    """(RGB MAE, edge IoU, SSIM) from the engine's own evaluator."""
+def _gaussian(size: int = 11, sigma: float = 1.5) -> np.ndarray:
+    x = np.arange(size) - size // 2
+    kernel = np.exp(-(x * x) / (2.0 * sigma * sigma))
+    return kernel / kernel.sum()
+
+
+def _filter(img: np.ndarray, kernel: np.ndarray) -> np.ndarray:
+    pad = len(kernel) // 2
+    a = np.pad(img, ((0, 0), (pad, pad)), mode="reflect")
+    a = np.apply_along_axis(lambda r: np.convolve(r, kernel, mode="valid"), 1, a)
+    a = np.pad(a, ((pad, pad), (0, 0)), mode="reflect")
+    return np.apply_along_axis(lambda r: np.convolve(r, kernel, mode="valid"), 0, a)
+
+
+def _down(img: np.ndarray) -> np.ndarray:
+    h, w = img.shape
+    h -= h % 2
+    w -= w % 2
+    return 0.25 * (img[0:h:2, 0:w:2] + img[1:h:2, 0:w:2] + img[0:h:2, 1:w:2] + img[1:h:2, 1:w:2])
+
+
+def ms_ssim(a: np.ndarray, b: np.ndarray) -> float:
+    """Standard multi-scale SSIM: contrast-structure at five scales, weighted."""
+    weights = (0.0448, 0.2856, 0.3001, 0.2363, 0.1333)
+    kernel = _gaussian()
+    c1, c2 = 0.01 ** 2, 0.03 ** 2
+    product = 1.0
+    for level, weight in enumerate(weights):
+        mu_a, mu_b = _filter(a, kernel), _filter(b, kernel)
+        saa = _filter(a * a, kernel) - mu_a * mu_a
+        sbb = _filter(b * b, kernel) - mu_b * mu_b
+        sab = _filter(a * b, kernel) - mu_a * mu_b
+        cs = (2.0 * sab + c2) / (saa + sbb + c2)
+        if level == len(weights) - 1:
+            luminance = (2.0 * mu_a * mu_b + c1) / (mu_a * mu_a + mu_b * mu_b + c1)
+            mean = float(np.clip(np.mean(luminance * cs), 0.0, 1.0))
+        else:
+            mean = float(np.clip(np.mean(cs), 0.0, 1.0))
+            a, b = _down(a), _down(b)
+        product *= mean ** weight
+    return float(product)
+
+
+def structure_score(source: Path, render_png: Path) -> float:
+    """Multi-scale SSIM: a structural/perceptual score, not a sharpness count."""
+    a = np.asarray(Image.open(source).convert("L"), dtype=float) / 255.0
+    b = np.asarray(Image.open(render_png).convert("L"), dtype=float) / 255.0
+    if a.shape != b.shape:
+        h = min(a.shape[0], b.shape[0])
+        w = min(a.shape[1], b.shape[1])
+        a, b = a[:h, :w], b[:h, :w]
+    return ms_ssim(a, b)
+
+
+def score_image(source: Path, render_png: Path) -> tuple[float, float, float, float]:
+    """(RGB MAE, edge IoU, SSIM, MS-SSIM)."""
     text = subprocess.run(
         [RHEO, "evaluate", "image", "--source", str(source), "--render", str(render_png)],
         capture_output=True, text=True,
     ).stdout.replace(",", "").split()
     return (float(text[text.index("MAE") + 1]),
             float(text[text.index("IoU") + 1]),
-            float(text[text.index("SSIM") + 1]))
+            float(text[text.index("SSIM") + 1]),
+            structure_score(source, render_png))
 
 
 def mean_luma(path: Path) -> float:
