@@ -412,50 +412,8 @@ pub fn generate(program: &FieldProgram, seed: u64) -> Value {
     };
     let mut composed: Vec<Facet> = shell.clone();
     // The wall that faces the observer (the smallest vertical component).
-    let mut lintel_bounds: Option<[f32; 4]> = None;
-    if let Some(wall) = shell
-        .iter()
-        .min_by(|a, b| a.normal[1].abs().total_cmp(&b.normal[1].abs()))
-    {
-        let up = [0.0f32, 1.0, 0.0];
-        let tangent = {
-            let cross = [
-                wall.normal[1] * up[2] - wall.normal[2] * up[1],
-                wall.normal[2] * up[0] - wall.normal[0] * up[2],
-                wall.normal[0] * up[1] - wall.normal[1] * up[0],
-            ];
-            let n = (cross[0] * cross[0] + cross[1] * cross[1] + cross[2] * cross[2])
-                .sqrt()
-                .max(1e-6);
-            [cross[0] / n, cross[1] / n, cross[2] / n]
-        };
-        let extent = width.max(depth);
-        let centre_s = 0.4 * extent * (stream.unit() - 0.5);
-        let half = (0.25 * pitch).min(0.2 * extent);
-        // The lintel is a *bounded* horizontal patch over the opening: its
-        // in-plane bounds are the door width and the wall's reveal, so it
-        // frames a doorway instead of slicing the room.
-        let wall_point = [
-            -wall.offset * wall.normal[0],
-            -wall.offset * wall.normal[1],
-            -wall.offset * wall.normal[2],
-        ];
-        let lift = min_y + 0.65 * height;
-        let reveal = 0.15 * height.min(pitch.max(0.2));
-        let lintel = Facet {
-            normal: [0.0, 1.0, 0.0],
-            offset: -lift,
-            support: 1,
-        };
-        // The canonical lintel frame is u = x, v = -z.
-        lintel_bounds = Some([
-            wall_point[0] + centre_s - half,
-            wall_point[0] + centre_s + half,
-            -wall_point[2] - reveal,
-            -wall_point[2] + reveal,
-        ]);
-        composed.push(lintel);
-    }
+    let composed_bounds: Vec<Option<[f32; 4]>> = vec![None; composed.len()];
+
     let rotate_normal = |normal: [f32; 3]| -> [f32; 3] {
         if turned {
             [normal[2], normal[1], -normal[0]]
@@ -470,7 +428,47 @@ pub fn generate(program: &FieldProgram, seed: u64) -> Value {
             + facet.normal[2] * source_centre_xy.1;
         facet_world.push((normal, offset, facet.support));
     }
-    let facets_json: Vec<Value> = facet_world
+    // The aperture is composed on the generated room's own far wall at the
+    // measured pitch: the doorway is a local relation, not a copied source
+    // plane. Its three facets carry local bounds, so each frames the opening.
+    let mut aperture: Vec<(Facet, [f32; 4])> = Vec::new();
+    {
+        let along_x = width >= depth;
+        let far = if along_x { hx } else { hz };
+        let extent = width.max(depth);
+        let half = (0.25 * pitch).min(0.3 * extent);
+        let centre = 0.2 * extent * (stream.unit() - 0.5);
+        let reveal = 0.15 * height.min(pitch.max(0.2));
+        let lift = min_y + 0.65 * height;
+        if along_x {
+            aperture.push((
+                Facet { normal: [0.0, 1.0, 0.0], offset: -lift, support: 1 },
+                [centre - half, centre + half, -far - reveal, -far + reveal],
+            ));
+            aperture.push((
+                Facet { normal: [1.0, 0.0, 0.0], offset: -(centre - half), support: 1 },
+                [-lift, -min_y, -far - reveal, -far + reveal],
+            ));
+            aperture.push((
+                Facet { normal: [-1.0, 0.0, 0.0], offset: centre + half, support: 1 },
+                [min_y, lift, -far - reveal, -far + reveal],
+            ));
+        } else {
+            aperture.push((
+                Facet { normal: [0.0, 1.0, 0.0], offset: -lift, support: 1 },
+                [centre - half, centre + half, -far - reveal, -far + reveal],
+            ));
+            aperture.push((
+                Facet { normal: [1.0, 0.0, 0.0], offset: -(centre - half), support: 1 },
+                [-lift, -min_y, -far - reveal, -far + reveal],
+            ));
+            aperture.push((
+                Facet { normal: [-1.0, 0.0, 0.0], offset: centre + half, support: 1 },
+                [min_y, lift, -far - reveal, -far + reveal],
+            ));
+        }
+    }
+    let mut facets_json: Vec<Value> = facet_world
         .iter()
         .enumerate()
         .map(|(index, (normal, offset, support))| {
@@ -480,16 +478,21 @@ pub fn generate(program: &FieldProgram, seed: u64) -> Value {
                 "support": support,
                 "provenance": "inferred-from-field",
             });
-            if let Some(bounds) = lintel_bounds {
-                if index == facet_world.len() - 1 && facet_world.len() > shell.len() {
-                    // The last facet is the bounded lintel; its bounds are the
-                    // door width and the wall reveal in the canonical frame.
-                    entry["bounds"] = json!(bounds);
-                }
+            if let Some(bounds) = composed_bounds.get(index).copied().flatten() {
+                entry["bounds"] = json!(bounds);
             }
             entry
         })
         .collect();
+    for (facet, bounds) in &aperture {
+        facets_json.push(json!({
+            "normal": facet.normal,
+            "offset": facet.offset,
+            "support": facet.support,
+            "bounds": bounds,
+            "provenance": "inferred-from-field",
+        }));
+    }
     let light = program.light.as_ref().map(|light| {
         // The light is one relation with the room: conjugate its offset by the
         // same element, then reflect it through the centre.

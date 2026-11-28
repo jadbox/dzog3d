@@ -2200,9 +2200,12 @@ generator as a **probabilistic inverse projection**:
   plane-relation 0.0440 and proportions 0.0000; novelty 0.2727 / IQR 0.2544.
   A facet now carries in-plane bounds and the builder clips its polygon to
   them; the lintel is bounded to the door width and the wall reveal, so the
-  aperture frames an opening instead of slicing the room. The live gate reads
-  plane-relation 0.0414, proportions 0.0000; novelty 0.4553 / IQR 0.4299. A
-  plane is unbounded; an opening needs a boundary in the plane.
+  aperture frames an opening instead of slicing the room. The aperture is
+  composed on the generated room's own far wall at the measured pitch (lintel
+  plus two jambs), each with local bounds: it is a local relation, not a
+  copied source plane. The live gate reads plane-relation 0.0457, proportions
+  0.0000; novelty 0.2854 / IQR 0.3273. A plane is unbounded; an opening needs
+  a boundary in the plane.
 
 - **A level is re-seeded from its own relations, not its vertices.** The
   field program carries the level's generative seed: room proportions, the
