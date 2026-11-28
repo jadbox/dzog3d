@@ -1,60 +1,3 @@
-
-Rather than dress a 26-px box as a measurement, the guard is placed with provenance:
-
-```
-bodies: [{height_m: 1.80, distance_m: 8.0, kind: creature,
-          provenance: "inference: doorway-distance"}]
-```
-
-`generate field --bodies` emits one capsule (radius 0.225, height 1.80, feet on the
-floor) and one actor at the same support, `capsules[].body == actors[].id`. Rendered:
-`out/524_wolf3d_guard_placed_still.png` -- a standing body in the teal-floored room.
-
-Gate on this build: distance **1.4168** (1.4198 without the body), chroma gaps 0.230 /
-0.262 unchanged. The body moves the gate by 0.003: one capsule in a 34 x 6 x 59 m room
-is not a radiance event, and the gate cannot certify it -- the still is the evidence.
-
-**This is the first enemy ever placed in a generated Wolf3D world**, and it is labelled
-an inference, not an observation.
-
-## QwenVL on the placed body: it is a pillar in a plain room (verbatim)
-
-Independent read of `out/524`:
-
-> - Empty room with plain walls and floor.
-> - One gray pillar stands in center.
-> - Looks like a plain test room, not Wolfenstein 3D.
-
-Both halves are correct and both matter:
-
-1. **The body is a capsule.** It is placed, standing, feet on the floor -- and it reads
-   as a grey pillar, not a guard. `--bodies` places a *support*, not an appearance; the
-   guard's own pixels are a 26x24 crop, far too small to dress a body from.
-2. **The room is plain.** Beige walls, teal floor, no blue block course, no wood, no
-   door frame. The generated world has the room's *proportions* and three of six panels
-   carry an observed colour, but the surface detail that makes Wolf3D recognisable is
-   absent -- 3.9 % frontal coverage cannot supply it.
-
-So the guard exists in the world and the world does not yet resemble the source. That is
-the state, in the VLM's words rather than mine.
-
-## More views do not raise coverage (measured), and the overlay is the status bar
-
-**All registered views.** `RHEO_ALL_VIEWS=1` offers every frame to the appearance
-section (the split protects pose and evaluation, not material). The seed then carries
-**69 appearance views** instead of 33 -- and the frontal coverage is **unchanged**:
-
-| appearance views | room | observed | coverage |
-| --- | --- | --- | --- |
-| 33 | 889 m2 | 34.2 m2 | **3.9 %** |
-| 69 | 889 m2 | 34.2 m2 | **3.9 %** |
-
-Identical to the square metre. Coverage is not a function of how many views there are,
-it is a function of *where the cameras look*: this capture walks one path through one
-corridor, so every view sees the same walls. Doubling the views adds redundancy, not
-surface. Raising coverage needs a capture that visits other rooms.
-
-**The observer overlay is the status bar, not the pistol.** The seed extracts
 `347x77 at [0.31,0.83,0.67,1.00]`, and QwenVL on the composited crop says:
 
 > - The player's held weapon is not visible.
@@ -1075,5 +1018,64 @@ walls. The gate has rewarded a defect before; the VLM names identity. So:
 | coherence gap | 0.184 | 0.169 |
 
 `out/554_wolf3d_walk_face.mp4` -- the shipped walk, 90 frames, 1/1 interaction at frame 36.
+
+Suites: 19 + 5 CLI, 83 play, 301 field, 194 render.
+
+[showing lines 58-1079 of 1079; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_2234d7967001bTZZrPnFDJR3qY.out]
+## Attributing the gap: overlay, sun and lamp, isolated (measured)
+
+Three isolation switches did not exist in the tree; they do now (`RHEO_NO_OVERLAY`,
+`RHEO_NO_SUN`, `RHEO_NO_LAMP`), each removing exactly one light path. The gate is
+deterministic: three identical runs give identical numbers to three decimals, so a
+difference between configurations is a difference.
+
+Source: contrast 0.631, coherence 0.522.
+
+| configuration | contrast gap | coherence gap | distance |
+| --- | --- | --- | --- |
+| baseline | 0.513 | 0.184 | 1.1024 |
+| overlay off | 0.513 | 0.184 | 1.1024 |
+| sun off | 0.513 | 0.184 | 1.1024 |
+| **lamp off** | 0.510 | **0.295** | 1.1910 |
+| lamp + sun off | 0.510 | 0.295 | 1.1910 |
+
+**Overlay: zero.** The gate crops the bottom 35 % of the frame, which is exactly where the
+held weapon is; confirming the crop, not assuming it.
+
+**Sun: zero.** The room is closed -- `sky` is absent from the built bundle, so the switch has
+nothing to remove. A switch that changes nothing is a measurement of the scene, not a null.
+
+**Lamp: +0.111 coherence, and it costs distance.** Removing every lamp raises coherence from
+0.184 to 0.295 and moves distance from 1.1024 to 1.1910. The lamp's pool is a large-scale
+gradient the structure tensor reads as competing orientation.
+
+**Conservative: contrast does not move at all** (0.510-0.531 across every configuration,
+versus a source of 0.631). The contrast gap is therefore **not a light path and not the
+overlay** -- it is the material's own radiance spread.
+
+### The coherence gap is an interaction, not a component
+
+| form | lamp | coherence |
+| --- | --- | --- |
+| on | on | **0.184** |
+| on | off | **0.295** |
+| off | on | 0.200 |
+| off | off | 0.158 |
+
+With the brick form present, removing the lamp *raises* coherence by 0.111; without the
+form, removing the lamp *lowers* it by 0.042. So neither the light nor the form owns the gap:
+the worst case is having **both**, where the lamp's gradient and the form's pattern compete,
+and the best case (0.295) is still 0.227 short of the source.
+
+What the source has that neither configuration has is **strong oriented structure** -- brick
+courses, wall edges. The VLM said it plainly: the original is a "repeating grid", the render
+a "mosaic of small dark and light patches". The form is a pattern of blocks, not laid
+courses, so its gradients point in every direction at once and the structure tensor averages
+them to nothing.
+
+**Next, precisely:** the form must lay courses -- anisotropic, coherent orientation, a pitch
+of 6.4 cycles/m and a course height -- instead of scattering blocks. That is a generator law
+(`form_anisotropy` already exists in the panel record and is 0.0 everywhere), and it is the
+one lever the numbers still point at.
 
 Suites: 19 + 5 CLI, 83 play, 301 field, 194 render.

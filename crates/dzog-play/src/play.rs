@@ -3081,6 +3081,14 @@ pub fn parse_scene(bytes: &[u8]) -> Result<RoomScene, String> {
         }
         scene.capsules.extend(body);
     }
+    // Isolation switches: each removes exactly one light path so a gate gap can be
+    // assigned to a path instead of remaining unattributed. Diagnostics, not tuning.
+    if std::env::var("RHEO_NO_LAMP").is_ok() {
+        scene.lights.clear();
+    }
+    if std::env::var("RHEO_NO_SUN").is_ok() {
+        scene.sky = None;
+    }
     scene.validate()?;
     Ok(scene)
 }
@@ -5081,7 +5089,11 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
     let overlay = if std::env::var("RHEO_OVERLAY").is_ok()
         && std::env::var("RHEO_NO_OVERLAY").is_err()
     {
-        load_overlay(&options.bundle)?
+        if std::env::var("RHEO_NO_OVERLAY").is_ok() {
+            None
+        } else {
+            load_overlay(&options.bundle)?
+        }
     } else {
         None
     };
