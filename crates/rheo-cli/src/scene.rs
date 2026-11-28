@@ -1095,8 +1095,22 @@ pub fn build(
         .unwrap_or(z1);
 
     // Metric gauge: SfM scale is free, so the standing-observer prior fixes it.
-    // The observer's eye height above the recovered floor *is* the unit.
-    let observer_h = (cam_median - y0).max(1.0e-3);
+    // The observer's eye height above the recovered floor *is* the unit. When
+    // the floor is not observed beneath the path the cloud's lower bound is the
+    // room's own bottom, and the eye is half a room above it: a room must hold
+    // its standing observer. The larger of the two is the observer height, so a
+    // measured floor is never overruled and a floorless cloud never divides the
+    // scale by a near-zero distance.
+    const EYE_ABOVE_ROOM: f32 = 0.5;
+    let span = (y1 - y0).max(1.0e-3);
+    let observer_h = (cam_median - y0).max(EYE_ABOVE_ROOM * span).max(1.0e-3);
+    if std::env::var("RHEO_SEED_DEBUG").is_ok() {
+        eprintln!(
+            "seed gauge: y0 {y0:.4} y1 {y1:.4} cam_median {cam_median:.4} observer_h {observer_h:.6} span {span:.4} floor {:?} ceiling {:?}",
+            floor_y.map(|(_, y)| y),
+            ceiling_y.map(|(_, y)| y),
+        );
+    }
     // The sign-independent gauge: the observer height above the physical floor,
     // when a fitted floor plane identifies it. The aligned-frame fallback is
     // only for a seed with no horizontal plane at all.

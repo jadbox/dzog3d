@@ -15,39 +15,68 @@ convention, converted by `scripts/ground_regions.py`. Crops:
 
 The model also marked "doors" as the whole frame, which is not a region.
 
-## The testbed: every existing Doom reconstruction is degenerate
+## The Doom seed and the generated world (measured)
 
-The seed builder needs a metric, upright, bounded point cloud. Measured on the
-four Doom evidence sets on disk, and on a fresh run:
+The 48-frame registered model (`h5_sfm/doom_frames`, 48/48 registered, 4368
+points) builds a **metric, upright seed** after the gauge fallback below:
 
-| evidence | cameras | points | room built | verdict |
+```
+seed gauge: y0 -3.7703 y1 2.7436 cam_median 0.2009 observer_h 3.971253 span 6.5140
+room [-2.27, 0.00, -2.51] .. [5.45, 2.62, 6.01]   camera [0.30, 1.60, 0.72]
+```
+
+`generate field --seed 33` -> room 7.71 x 2.62 x 8.52 m, 5 -> 49 planes,
+`provenance inferred-from-field`. Rendered still and tour: `out/504`.
+
+Render gate, both source sets:
+
+| source frames | coherence | contrast | distance | gate |
 | --- | --- | --- | --- | --- |
-| `doom_rooms2/evidence.json` | 4 | 431 | 1.0 x 2.87 x 3.44 m | scale sane, appearance empty (`floor albedo 0.0000`), renders blank |
-| `h5_sfm/doom_evidence.json` | 18 | 207 | 642 m wide | points span 0.29 x 0.10 x 1.75 while cameras span 1.1e7 |
-| `h5_sfm/doom2_evidence.json` | 7 | 425 | 16 m wide, 2560 m tall | point span zero |
-| `h5_sfm/doom_norm_evidence.json` | 43 | 3171 | 1.2 x 2560 x 1.25 m | half the points at exactly 0, cameras 0.7 units |
-| `doom_test` (fresh, 48 frames) | 36 | 2182 | 15.8 x 1299.5 x 11.3 m | x/z in metres, y exploded: the gravity alignment is wrong |
+| `h5_sfm/doom_frames` (the reconstruction's own) | 0.540 (src 0.655) | 0.283 (src 0.391) | **0.2700** | PASS |
+| `doom_walk/frames` | 0.540 | 0.283 | **0.2127** | PASS |
 
-Fresh SfM attempts (`rheo ingest sfm --images`):
+Every statistic within 0.12 of the source in both runs.
 
-| selection | frames | result |
+**Material is absent, and the reason is measured.** The generated bundle carries
+no `field_texture` / `field_materials` because `bake_material_tiles` reads
+`evidence/appearance` (OBSV), and nothing in the tree writes that section any
+more: `grep -rn OBSV` finds only readers. The Q1 seed predates that writer. So the
+Doom world has correct structure and no source material; its gates are structure
+and radiance *distribution*, not texture identity.
+
+## The gauge fallback (why earlier Doom seeds exploded)
+
+`observer_h = cam_median - y0` divides the scale by the distance from the eye to
+the lowest observed point. When no floor is observed beneath the path, that lower
+bound is the cloud's own bottom, so the difference can be near zero and the scale
+explodes: `doom_norm_evidence` built a 2560 m tall room.
+
+    const EYE_ABOVE_ROOM: f32 = 0.5;
+    let observer_h = (cam_median - y0).max(EYE_ABOVE_ROOM * (y1 - y0)).max(1e-3);
+
+A room must contain its standing observer, so without a measured floor the eye is
+half a room above the bottom of what was observed. Taking the larger value means a
+measured floor is never overruled and a floorless cloud never divides by ~0.
+
+| evidence | before | after |
 | --- | --- | --- |
-| `h5_sfm/doom_frames` | 48, all | 48/48 registered, 2182 points, **degenerate** (above) |
-| `doom_walk` every 3rd | 60 | **no good initial image pair** |
-| `doom_walk` first 60 consecutive | 60 | **no good initial image pair** |
-| `doom_walk` 60..130 every 2nd (courtyard) | 35 | **no good initial image pair** |
+| `doom48` (48 frames) | 7.7 x 2.62 x 8.5 m | unchanged |
+| `h5_sfm/doom_norm_evidence` | **2560 m tall** | 3.20 m tall |
+| `q1long_w30` | 6.6 x 2.25 x 3.74 m | unchanged |
 
-The pattern: Doom's 2.5D geometry and low-resolution textures give COLMAP almost
-no usable baseline (walls are vertical planes, sprites are screen-facing), and
-the gravity fit that the seed uses to make a room upright is the part that
-explodes when it does succeed.
+## Verified crop identities
 
-## What the next step needs
+Independent read of the crops (Qwen3VL, crops only):
 
-A Doom capture with **translation and parallax**, ideally a `--video` so the
-sampling can be dense and consecutive: 20-40 s of walking through a room at
-60 fps, 1280x720 or better, no menu frames. The frame dumps on disk are
-854x480 and mostly a slow pan, which is not enough for a metric seed.
+- **weapon**: "BFG" -- a first-person weapon; the region is measured, the identity
+  is the model's claim, and it is recorded as such.
+- **barrels**: "a barrel -- the side view of a Doom barrel". The box is tight
+  around one barrel's side, which is why it reads as vertical streaks.
 
-Until then the measured-working generator loop is the Quake 1 seed; the Doom
-regions above are captured and labelled but not placed.
+## The SfM limit (user's caution, confirmed)
+
+Doom's repeating wall textures give COLMAP almost no unique features. Three
+selections of `doom_walk` (every 3rd, first 60 consecutive, courtyard every 2nd)
+all returned **No good initial image pair found**. The 48-frame `doom_frames` set
+does register 48/48, which is why it is the Doom testbed; a capture with more
+unique texture and real parallax would reconstruct better.
