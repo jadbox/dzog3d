@@ -3776,7 +3776,8 @@ fn clip_to_bounds(polygon: Vec<[f32; 3]>, facet: &FacetPlane) -> Vec<[f32; 3]> {
     };
     let mut points: Vec<[f32; 3]> = polygon;
     for edge in 0..4 {
-        let axis = edge % 2;
+        // Edges are (u >= umin, u <= umax, v >= vmin, v <= vmax).
+        let axis = edge / 2;
         let limit = facet.bounds[edge];
         let keep_above = edge == 0 || edge == 2;
         let mut clipped = Vec::new();
@@ -3905,7 +3906,20 @@ pub fn facet_triangles(
     let mut triangles = Vec::new();
     for facet in facets {
         let polygon = plane_box_polygon(facet.normal, facet.offset, min, max);
+        let raw = polygon.len();
         let polygon = clip_to_bounds(polygon, facet);
+        if std::env::var("RHEO_FACET_DEBUG").is_ok() {
+            let (mut lx, mut hx) = (f32::INFINITY, f32::NEG_INFINITY);
+            let (mut lz, mut hz) = (f32::INFINITY, f32::NEG_INFINITY);
+            for point in &polygon {
+                lx = lx.min(point[0]); hx = hx.max(point[0]);
+                lz = lz.min(point[2]); hz = hz.max(point[2]);
+            }
+            eprintln!(
+                "facet n [{:+.2},{:+.2},{:+.2}] d {:+.2} bounds {:?} raw {raw} clipped {} x [{lx:.2},{hx:.2}] z [{lz:.2},{hz:.2}]",
+                facet.normal[0], facet.normal[1], facet.normal[2], facet.offset, facet.bounds, polygon.len()
+            );
+        }
         for index in 1..polygon.len().saturating_sub(1) {
             triangles.push((polygon[0], polygon[index], polygon[index + 1]));
         }
@@ -3934,6 +3948,16 @@ mod facet_geometry_tests {
         bounded.bounds = [-0.2, 0.2, -0.1, 0.1];
         let triangles = facet_triangles(&[bounded], min, max);
         assert!(triangles.len() >= 2, "bounded {}", triangles.len());
-        assert!(triangles.len() < oblique.len() - 2 + 2);
+        // Every vertex lies inside the facet's in-plane bounds: the clip
+        // applies each half-plane to its own axis.
+        let (u, v) = facet_basis(bounded.normal);
+        for (a, b, c) in &triangles {
+            for point in [a, b, c] {
+                let pu = point[0] * u[0] + point[1] * u[1] + point[2] * u[2];
+                let pv = point[0] * v[0] + point[1] * v[1] + point[2] * v[2];
+                assert!(pu >= -0.2001 && pu <= 0.2001, "u {pu}");
+                assert!(pv >= -0.1001 && pv <= 0.1001, "v {pv}");
+            }
+        }
     }
 }

@@ -2229,8 +2229,11 @@ generator as a **probabilistic inverse projection**:
   different size unfolds through the corridor's portal wall, and the light
   relation is carried into it; a `regions` record lets the gates read the
   first region rather than the union box. The corridor render still shows a
-  horizontal shelf whose source is not yet isolated: multi-region geometry
-  needs per-region bounds everywhere, not only in the gate.
+  horizontal shelf was traced to the in-plane clip: the four half-planes were
+  mapped to alternating axes (`edge % 2`) instead of u,u,v,v (`edge / 2`), so
+  the upper bounds cut the wrong coordinate. With the axes fixed and the test
+  asserting every vertex inside its bounds, the corridor is clean (`out/476`)
+  and the second region is visible through the portal.
 
 - **A level is re-seeded from its own relations, not its vertices.** The
   field program carries the level's generative seed: room proportions, the

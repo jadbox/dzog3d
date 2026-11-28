@@ -501,6 +501,9 @@ pub struct Surfel {
 /// The generator's facet complex from the scene's program: boundary planes
 /// `[nx, ny, nz, d]` that the level build clips into the triangle store.
 fn load_facets(bundle: &Path) -> Vec<rheo_dzog_render::level::FacetPlane> {
+    if std::env::var("RHEO_NO_FACETS").is_ok() {
+        return Vec::new();
+    }
     let Ok(bytes) = std::fs::read(bundle) else {
         return Vec::new();
     };
@@ -522,6 +525,10 @@ fn load_facets(bundle: &Path) -> Vec<rheo_dzog_render::level::FacetPlane> {
     let region_max = region.map(|region| {
         [at(&region["max"], 0), at(&region["max"], 1), at(&region["max"], 2)]
     });
+    let debug = std::env::var("RHEO_DEBUG_FACETS").is_ok();
+    let limit: Option<usize> = std::env::var("RHEO_FACETS_MAX")
+        .ok()
+        .and_then(|value| value.parse().ok());
     scene
         .get("program")
         .and_then(|program| program.get("facets"))
@@ -602,11 +609,20 @@ fn load_facets(bundle: &Path) -> Vec<rheo_dzog_render::level::FacetPlane> {
                             bounds = [umin, umax, vmin, vmax];
                         }
                     }
+                    if debug {
+                        eprintln!(
+                            "facet n [{:+.2},{:+.2},{:+.2}] d {:+.2} bounds {:?}",
+                            normal[0], normal[1], normal[2], offset, bounds
+                        );
+                    }
                     Some(rheo_dzog_render::level::FacetPlane { normal, offset, bounds })
                 })
-                .collect()
+                .collect::<Vec<rheo_dzog_render::level::FacetPlane>>()
         })
         .unwrap_or_default()
+        .into_iter()
+        .take(limit.unwrap_or(usize::MAX))
+        .collect()
 }
 
 /// Write the fused support for the generator:/// Write the fused support for the generator: `SURF`, cell, count, then per
