@@ -48,6 +48,7 @@ struct Camera {
     light_split: vec4<f32>,   // x, per-pixel key light limit; y, total
     moment_params: vec4<f32>, // x, grade-1 moment enabled
     sky_params: vec4<f32>,    // x, sky emitter enabled; y, reserved
+    ambient: vec4<f32>,       // rgb additive ambient base, w reserved
 };
 
 struct ObservedTri {
@@ -3233,7 +3234,7 @@ fn shade(
     if (observed_light) {
         return Shade(albedo, vec3<f32>(0.0));
     }
-    var base = vec3<f32>(0.025, 0.025, 0.03);
+    var base = camera.ambient.rgb;
     var field = ambient_field(p, n, albedo);
     var specular = vec3<f32>(0.0);
     var specular_field = vec3<f32>(0.0);

@@ -2273,7 +2273,16 @@ generator as a **probabilistic inverse projection**:
   product the observed radiance, not its square. The generated chroma reads
   0.52-0.57 against the source's 0.53 and the distance falls from 0.596-0.726
   to 0.321-0.418, while the level holdout stays 19.10 / 0.206 / 0.411. The
-  residual is contrast, 0.16-0.23 high.
+  residual was contrast, 0.16-0.23 high. It was part sampling and part real:
+  four yaws per sampled region (a walkthrough, not one view per room) removed
+  the sampling share, and the rest scaled with the room (falloff). A per-scene
+  additive ambient on the reflectance path (`RoomOptions.ambient`, one camera
+  uniform slot; observed faces bypass it, so the holdout is untouched) is set
+  to the seed's own observed radiance: the p90 luminance of the observed views
+  (0.220), a measured level, not a constant. Five seeds now read contrast
+  0.43-0.60 against 0.52 and chroma 0.47-0.52 against 0.53; the distance falls
+  to 0.28-0.37, with Q2 (5.06-5.19) and film (0.41-0.46) still farther. The
+  holdout stays 19.10 / 0.206 / 0.411.
   The bot-traversal gate flood-fills free space on the observer's own eye
   plane, built from the scene's panels; a cell is a square, so a wall thinner
   than the grid step still blocks. Every region is reachable and every portal

@@ -4757,6 +4757,56 @@ fn generate_verify(args: &[String]) -> Result<(), String> {
 /// (proportions, boundary planes, materials, light, observer), not vertices;
 /// the unfold repeats one Split/Bind pair with a seed. Every generated field is
 /// marked inferred-from-field.
+/// The observed radiance's lit level, carried as the neutral ambient fill.
+/// The seed's own observed views are the source: the p90 luminance is the
+/// level the surfaces are lit to, so it is the fill a re-lit surface needs.
+fn observed_ambient(bytes: &[u8]) -> Option<[f32; 3]> {
+    let raw = read_section(bytes, "evidence/appearance").ok()?;
+    if raw.len() < 8 || &raw[0..4] != b"OBSV" {
+        return None;
+    }
+    let count = u32::from_le_bytes(raw[4..8].try_into().ok()?) as usize;
+    let mut offset = 8usize;
+    let mut values: Vec<f32> = Vec::new();
+    for _ in 0..count {
+        if offset + 32 > raw.len() {
+            return None;
+        }
+        let name_len = u32::from_le_bytes(raw[offset + 28..offset + 32].try_into().ok()?) as usize;
+        let name_start = offset + 32;
+        if name_start + name_len + 12 > raw.len() {
+            return None;
+        }
+        let length_at = name_start + name_len + 8;
+        let length = u32::from_le_bytes(raw[length_at..length_at + 4].try_into().ok()?) as usize;
+        let png_start = name_start + name_len + 12;
+        if png_start + length > raw.len() {
+            return None;
+        }
+        if let Ok(image) = image::load_from_memory(&raw[png_start..png_start + length]) {
+            let rgb = image.to_rgb8();
+            // A strided sample keeps the statistic cheap and unbiased.
+            for y in (0..rgb.height()).step_by(8) {
+                for x in (0..rgb.width()).step_by(8) {
+                    let pixel = rgb.get_pixel(x, y);
+                    values.push(
+                        0.299 * pixel[0] as f32 / 255.0
+                            + 0.587 * pixel[1] as f32 / 255.0
+                            + 0.114 * pixel[2] as f32 / 255.0,
+                    );
+                }
+            }
+        }
+        offset = png_start + length;
+    }
+    if values.is_empty() {
+        return None;
+    }
+    values.sort_by(f32::total_cmp);
+    let level = values[(values.len() * 90 / 100).min(values.len() - 1)];
+    Some([level, level, level])
+}
+
 fn generate_field(args: &[String]) -> Result<(), String> {
     let mut bundle: Option<PathBuf> = None;
     let mut out: Option<PathBuf> = None;
@@ -4797,6 +4847,13 @@ fn generate_field(args: &[String]) -> Result<(), String> {
     let scene: serde_json::Value = serde_json::from_slice(&read_section(&bytes, "scene")?)
         .map_err(|error| format!("scene: {error}"))?;
     let mut program = rheo_dzog::field_program::extract(&scene)?;
+    // The fill is measured, not set: the seed's observed radiance carries the
+    // level its surfaces are lit to.
+    if let Some(ambient) = observed_ambient(&bytes) {
+        if program.options.is_object() {
+            program.options["ambient"] = serde_json::json!(ambient);
+        }
+    }
     // The morphology can come from the live support's own segmented planes,
     // not only from the fitted boxes.
     if let Some(path) = facets_path {

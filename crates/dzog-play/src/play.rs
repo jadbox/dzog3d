@@ -2154,6 +2154,7 @@ struct CapsuleJson {
 #[derive(Deserialize, Default)]
 struct SceneOptionsJson {
     gi_albedo: Option<f32>,
+    ambient: Option<[f32; 3]>,
     /// Field contribution gain: the switch that actually removes the GI/field
     /// term. `gi_albedo` is only the non-resident-brick fallback colour.
     field_gain: Option<f32>,
@@ -2671,6 +2672,7 @@ pub fn parse_scene(bytes: &[u8]) -> Result<RoomScene, String> {
         options: RoomOptions {
             fxaa: json.options.fxaa.unwrap_or(true),
             gi_albedo: json.options.gi_albedo.unwrap_or(0.7),
+            ambient: json.options.ambient.unwrap_or([0.025, 0.025, 0.03]),
             field_gain: json.options.field_gain.unwrap_or(1.0),
             gi_threshold: 0.002,
             volumetric: json.options.volumetric.unwrap_or(true),

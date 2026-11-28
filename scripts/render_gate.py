@@ -107,22 +107,26 @@ def poses_from(bundle, count, binary, work):
         regions = [scene["room"]]
     chosen = np.linspace(0, len(regions) - 1, min(count, len(regions))).round().astype(int)
     poses = []
+    # Four yaws per sampled region: the source corpus is a walkthrough, so the
+    # generated sample must cover the world the same way, not one view per room.
     for index, region in enumerate(regions):
         if index not in chosen:
             continue
         lo, hi = region["min"], region["max"]
-        poses.append(
-            {
-                "position": [
-                    0.5 * (float(lo[0]) + float(hi[0])),
-                    eye_y,
-                    0.5 * (float(lo[2]) + float(hi[2])),
-                ],
-                "yaw": 0.0 if index + 1 < len(regions) else 3.14159265,
-                "pitch": 0.0,
-                "fov_deg": fov,
-            }
-        )
+        centre = [
+            0.5 * (float(lo[0]) + float(hi[0])),
+            eye_y,
+            0.5 * (float(lo[2]) + float(hi[2])),
+        ]
+        for yaw in (0.0, 1.5707963, 3.14159265, -1.5707963):
+            poses.append(
+                {
+                    "position": centre,
+                    "yaw": yaw,
+                    "pitch": 0.0,
+                    "fov_deg": fov,
+                }
+            )
     return poses
 
 

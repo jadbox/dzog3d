@@ -1445,6 +1445,9 @@ pub struct RoomOptions {
     pub volumetric: bool,
     /// Diffuse albedo for the GI energy cascade. `0` leaves the direct field.
     pub gi_albedo: f32,
+    /// Additive ambient base on the reflectance path. The observed radiance's
+    /// achromatic level, carried as the fill. Observed faces bypass it.
+    pub ambient: [f32; 3],
     /// Relative energy threshold that terminates the GI cascade.
     pub gi_threshold: f32,
     /// Diagnostic gain for the field contribution. `1` is the full frame; `0`
@@ -1549,6 +1552,7 @@ impl Default for RoomOptions {
             relief_reflections: false,
             volumetric: true,
             gi_albedo: 0.6,
+            ambient: [0.025, 0.025, 0.03],
             gi_threshold: 0.002,
             field_gain: 1.0,
             fxaa: true,
@@ -6745,7 +6749,7 @@ impl RoomRenderer {
         });
         let camera = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("dzog room camera"),
-            size: 784,
+            size: 800,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -11912,7 +11916,7 @@ impl RoomRenderer {
         } else {
             [0.0, 0.0]
         };
-        let mut bytes = [0u8; 784];
+        let mut bytes = [0u8; 800];
         write_vec4(
             &mut bytes[0..16],
             [
@@ -12151,6 +12155,15 @@ impl RoomRenderer {
                 if scene.options.sky_debug { 1.0 } else { 0.0 },
                 if scene.options.occupancy.is_some() { 1.0 } else { 0.0 },
                 scene.options.occupancy.as_ref().map_or(0.0, |o| o.cell),
+            ],
+        );
+        write_vec4(
+            &mut bytes[784..800],
+            [
+                scene.options.ambient[0],
+                scene.options.ambient[1],
+                scene.options.ambient[2],
+                0.0,
             ],
         );
         let (local_min, local_max, local_dims) = match &scene.local_scatter {
