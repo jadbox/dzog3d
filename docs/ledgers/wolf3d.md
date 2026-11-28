@@ -374,3 +374,32 @@ muzzle flash / hand, not a separate item. So no item is placed: the capture's fr
 model covers were checked and carry none that the model can ground.
 
 An item needs either a frame where the model sees one, or a human-marked box.
+
+## Slabs are coloured from the views, not only from the points (measured)
+
+The slabs took their colour from the observed *points*, which reached three of six. The
+appearance section already holds the views, so `room_panels` now decodes it and colours
+every slab the cameras saw: project an 8x8 grid over the slab, keep the samples whose
+*facing* (absolute, because a shell panel has two sides) is at least 0.3, and take their
+cosine-weighted mean. A slab with under 5 % coverage keeps the grey and says so.
+
+| panel | before | after | provenance |
+| --- | --- | --- | --- |
+| 0 | [0.500,0.500,0.500] | **[0.168,0.229,0.342]** | inferred-from-observed-views |
+| 1 | [0.199,0.443,0.482] | [0.199,0.443,0.482] | inferred-from-observed-points |
+| 2 | [0.500,0.500,0.500] | **[0.002,0.199,0.301]** | inferred-from-observed-views |
+| 3 | [0.500,0.500,0.500] | [0.500,0.500,0.500] | (no coverage) |
+| 4 | [0.197,0.431,0.472] | [0.197,0.431,0.472] | inferred-from-observed-points |
+| 5 | [0.500,0.500,0.500] | [0.500,0.500,0.500] | (no coverage) |
+
+Four of six panels now carry an observed colour, and the two new ones are **deep
+Wolf3D blue** -- the wall colour the footage actually has, which the point cloud never
+reached.
+
+Gate: distance **1.4168 -> 1.3631**, chroma gaps 0.230/0.262 -> **0.210/0.250**. Both
+still outside the 0.12 band, and now the dominant gaps are contrast (0.105 against 0.631)
+and coherence (0.302 against 0.522): the render is a *flat* room where the footage is a
+busy one. Colour is no longer the main deficiency; structure is.
+
+`out/528` is the render: deep teal far wall, tan sides, mauve floor, the blue body and
+the pistol.

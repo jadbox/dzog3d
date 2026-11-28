@@ -1333,6 +1333,86 @@ pub fn build(
 /// open — the seed emits no wall there, so the sky (or the void) shows through.
 /// With no plane evidence at all, the box is the only boundary and is labelled
 /// inferred, as before.
+/// The appearance views as the material stage needs them: the camera and the pixels.
+struct AppearanceView {
+    position: [f32; 3],
+    yaw: f32,
+    pitch: f32,
+    fov: f32,
+    image: image::RgbaImage,
+}
+
+impl AppearanceView {
+    fn project(&self, p: [f32; 3], normal: [f32; 3]) -> Option<(u32, u32, f32)> {
+        let (sy, cy) = self.yaw.sin_cos();
+        let (sp, cp) = self.pitch.sin_cos();
+        let forward = [sy * cp, sp, cy * cp];
+        let right = [cy, 0.0, -sy];
+        let up = [
+            forward[1] * right[2] - forward[2] * right[1],
+            forward[2] * right[0] - forward[0] * right[2],
+            forward[0] * right[1] - forward[1] * right[0],
+        ];
+        let rel = [
+            p[0] - self.position[0],
+            p[1] - self.position[1],
+            p[2] - self.position[2],
+        ];
+        let vz = rel[0] * forward[0] + rel[1] * forward[1] + rel[2] * forward[2];
+        // A shell panel is a slab: the camera may be on either side of its normal.
+        // The colour is the surface's, so the *absolute* facing is what matters.
+        let facing = (normal[0] * rel[0] + normal[1] * rel[1] + normal[2] * rel[2]).abs();
+        if vz < 0.2 || facing / (rel[0] * rel[0] + rel[1] * rel[1] + rel[2] * rel[2]).sqrt().max(1.0e-6) <= 0.3 {
+            return None;
+        }
+        let (w, h) = (self.image.width() as f32, self.image.height() as f32);
+        let fx = (h * 0.5) / (0.5 * self.fov.to_radians()).tan().max(1.0e-6);
+        let u = w * 0.5 + fx * (rel[0] * right[0] + rel[1] * right[1] + rel[2] * right[2]) / vz;
+        let v = h * 0.5 - fx * (rel[0] * up[0] + rel[1] * up[1] + rel[2] * up[2]) / vz;
+        if u < 0.0 || v < 0.0 || u >= w - 1.0 || v >= h - 1.0 {
+            return None;
+        }
+        let cosine = facing / (rel[0] * rel[0] + rel[1] * rel[1] + rel[2] * rel[2]).sqrt().max(1.0e-6);
+        Some((u as u32, v as u32, cosine))
+    }
+}
+
+/// Read the `OBSV` section back into views. The section is the seed's record of what
+/// the footage saw; the material stage reads it directly rather than a second copy.
+fn decode_appearance_views(raw: &[u8]) -> Option<Vec<AppearanceView>> {
+    if raw.len() < 8 || &raw[0..4] != b"OBSV" {
+        return None;
+    }
+    let count = u32::from_le_bytes(raw[4..8].try_into().ok()?) as usize;
+    let mut views = Vec::new();
+    let mut offset = 8usize;
+    for _ in 0..count {
+        if offset + 32 > raw.len() {
+            break;
+        }
+        let f = |at: usize| f32::from_le_bytes(raw[at..at + 4].try_into().unwrap());
+        let position = [f(offset), f(offset + 4), f(offset + 8)];
+        let yaw = f(offset + 12);
+        let pitch = f(offset + 16);
+        let fov = f(offset + 20);
+        let name_len = u32::from_le_bytes(raw[offset + 28..offset + 32].try_into().ok()?) as usize;
+        let at = offset + 32 + name_len;
+        if at + 12 > raw.len() {
+            break;
+        }
+        let length = u32::from_le_bytes(raw[at + 8..at + 12].try_into().ok()?) as usize;
+        let start = at + 12;
+        if start + length > raw.len() {
+            break;
+        }
+        if let Ok(image) = image::load_from_memory(&raw[start..start + length]) {
+            views.push(AppearanceView { position, yaw, pitch, fov, image: image.to_rgba8() });
+        }
+        offset = start + length;
+    }
+    if views.is_empty() { None } else { Some(views) }
+}
+
 fn room_panels(scene: &ObservedScene) -> Vec<serde_json::Value> {
     let [x0, y0, z0] = scene.room_min;
     let [x1, y1, z1] = scene.room_max;
@@ -1461,6 +1541,66 @@ fn room_panels(scene: &ObservedScene) -> Vec<serde_json::Value> {
         if count >= 4.0 {
             panel["albedo"] = serde_json::json!([sum[0] / count, sum[1] / count, sum[2] / count]);
             panel["style_provenance"] = serde_json::json!("inferred-from-observed-points");
+        }
+    }
+    // A slab with no observed points can still be coloured from the views the
+    // footage gave: project a grid over the slab, keep the frontal samples, and
+    // take their mean. The claim `inferred-from-observed` becomes true for every
+    // panel the cameras actually saw, not only the ones the point cloud reached.
+    if std::env::var("RHEO_PANEL_COLOR_DEBUG").is_ok() {
+        eprintln!("panel colour: appearance section present {}", scene.observed_appearance.is_some());
+    }
+    if let Some(bytes) = scene.observed_appearance.as_ref() {
+        if std::env::var("RHEO_PANEL_COLOR_DEBUG").is_ok() {
+            eprintln!("panel colour: decoded views {:?}", decode_appearance_views(bytes).map(|v| v.len()));
+        }
+        if let Some(views) = decode_appearance_views(bytes) {
+            for panel in panels.iter_mut() {
+                let b = [
+                    panel["min"][0].as_f64().unwrap_or(0.0) as f32,
+                    panel["min"][1].as_f64().unwrap_or(0.0) as f32,
+                    panel["min"][2].as_f64().unwrap_or(0.0) as f32,
+                    panel["max"][0].as_f64().unwrap_or(0.0) as f32,
+                    panel["max"][1].as_f64().unwrap_or(0.0) as f32,
+                    panel["max"][2].as_f64().unwrap_or(0.0) as f32,
+                ];
+                let size = [b[3] - b[0], b[4] - b[1], b[5] - b[2]];
+                let axis = (0..3).min_by(|a, c| size[*a].total_cmp(&size[*c])).unwrap_or(1);
+                let (u_ax, v_ax) = ((axis + 1) % 3, (axis + 2) % 3);
+                let mut normal = [0.0f32; 3];
+                normal[axis] = 1.0;
+                let mut sum = [0f32; 3];
+                let mut weight = 0f32;
+                const T: usize = 8;
+                for iu in 0..T {
+                    for iv in 0..T {
+                        let mut p = [0f32; 3];
+                        p[axis] = b[axis + 3];
+                        p[u_ax] = b[u_ax] + (iu as f32 + 0.5) / T as f32 * size[u_ax];
+                        p[v_ax] = b[v_ax] + (iv as f32 + 0.5) / T as f32 * size[v_ax];
+                        for view in &views {
+                            if let Some((u, v, cosine)) = view.project(p, normal) {
+                                if cosine >= 0.5 {
+                                    let pixel = view.image.get_pixel(u, v);
+                                    if pixel[3] >= 128 {
+                                        for c in 0..3 {
+                                            sum[c] += cosine * pixel[c] as f32 / 255.0;
+                                        }
+                                        weight += cosine;
+                                    }
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+                let seen = weight / 64.0;
+                if seen > 0.05 {
+                    let mean = [sum[0] / weight, sum[1] / weight, sum[2] / weight];
+                    panel["albedo"] = serde_json::json!(mean);
+                    panel["style_provenance"] = serde_json::json!("inferred-from-observed-views");
+                }
+            }
         }
     }
     for panel in &scene.observed_panels {
