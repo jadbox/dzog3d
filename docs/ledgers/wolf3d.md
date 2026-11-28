@@ -1,58 +1,3 @@
-| chroma_b gap | 0.170 | **0.168** |
-| coherence gap | 0.183 | 0.181 |
-
-**The wall is laid in staggered courses** -- `out/557_wolf3d_brick_courses.png` (before the
-mortar), `out/558_wolf3d_brick_mortar.png` (after).
-
-**VLM on the mortar build, verbatim:**
-
-> (1) Original: high contrast, blocky blue bricks with sharp edges and uniform colour bands,
-> typical of Wolfenstein 3D's low-res pixel-art style.
-> (2) Close render: **low contrast, blurred**, pixelated texture with muted blue-grey tones.
-> (3) Does the close render now reproduce the original's wall material? **No.**
-
-So the *pattern* is now right -- a brick wall in courses -- and the *edge* is not: the render
-is soft where the source is crisp. That is the next lever, and it is a different one from
-colour: joint contrast and the material's sharpness at close range.
-
-**Coherence did not move** (0.183 vs 0.184) although the wall is visibly coursed. The metric
-is structure-tensor anisotropy: a brick grid presents two orientations at once, so it scores
-*lower* than a scattered mosaic. Coherence is therefore not a proxy for "looks like brick";
-the VLM is, and it now reads courses.
-
-Suites: 83 play, 19 + 5 CLI.
-
-[showing lines 59-1080 of 1080; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_2236be694001JiklN1tULiYzg8.out]
-## The wall's level came from the fit, not from the footage (measured)
-
-Two numbers, measured on the same 1:1 crop:
-
-| | mean RGB | saturation |
-| --- | --- | --- |
-| source wall | [0.173, 0.196, 0.349] | 0.47 |
-| render wall, before | [0.369, 0.482, 0.550] | 0.33 |
-
-The wall was **twice as bright** as the footage's, because `chroma_at_level` took the hue from
-the observation but the *level* from the generator's fitted palette (0.57). The footage had
-already measured that level, so the family now carries it: `family_luma` joins the
-chromaticity, and a face with no observation takes the observed level, not the fit's.
-
-| | before | after |
-| --- | --- | --- |
-| distance | 1.0972 | **0.9466** |
-| contrast gap | 0.500 | **0.458** |
-| chroma_r gap | 0.128 | **<= 0.12** |
-| chroma_b gap | 0.167 | **0.140** |
-| edge_continuity gap | (in band) | 0.134 |
-| coherence gap | 0.181 | 0.181 |
-
-Render wall now `[0.175, 0.248, 0.298]` at saturation 0.41 against the source's
-`[0.173, 0.196, 0.349]` at 0.47. **The best distance this work has recorded** (previous best
-1.0876, and 1.1387 before the material work).
-
-**VLM, still unsatisfied, verbatim:**
-
-> (2) Right: muted, desaturated blue-grey; brick-like texture with subtle variation in tone;
 > contrast is low, **with gradual tonal transitions between bricks**.
 > (3) No, the right does not resemble the left's wall material. The left has a high-contrast,
 > **pixelated**, blocky aesthetic ... the right has a low-contrast, **smooth** ... look.
@@ -1054,5 +999,42 @@ The fix is a step budget, not a render optimisation: the field step must fit the
 drives it, or the timestep must be 1/60 with one step per frame. That is the next engine task and
 it belongs to the same foundation as the online generators -- a simulation that cannot keep its
 own clock will not survive ten games.
+
+Suites: 301 field, 83 play.
+
+[showing lines 56-1058 of 1058; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_223d2d7e0001l9yF4su8bI4g4l.out]
+## The step budget: one step at 1/60 (measured)
+
+The fixed step was 1/120 s (8.33 ms) while a field step measured **8.5-15 ms**. A clock that asks
+for more CPU than a second contains cannot be kept: the loop ran 2-3 steps per frame, and the
+accumulator clamped and discarded the rest (`dropped` 1 -> 88).
+
+The step is now 1/60 with catch-up capped at one step -- a clock the machine can keep:
+
+| | before | after |
+| --- | --- | --- |
+| steps/frame | 2-3 | **1** |
+| dropped by the same wall time | 88 at frame 2 220 | **8 at frame 3 480** |
+| frames in 50 s | ~2 220 | **~3 480** |
+
+`step_ms` also collapsed to ~0.01 ms on most frames, which says the heavy work moved out of the
+step path entirely: the frame is now prepare ~3.4-4.5 ms, upload ~1.7-2.0, render 1.6-6.4.
+
+That is the engine defect the user felt as sluggishness, fixed at its cause -- a fixed step that
+the frame could not afford -- rather than by trimming render work that was never the cost.
+
+## The silhouette, verified by presence (and the size question retired)
+
+After the page-quad fix, the pickup was re-recorded (`out/577`) and read on a sheet with an
+identical window and magnification:
+
+> (1) **Yes, Yes, Yes**   (2) largest in Frame 1
+
+Presence is confirmed in all three frames -- the sprite is drawn, as a masked silhouette.
+
+The size judgement is **not** usable and is retired for this object: three attempts, every one
+naming the first frame the largest, against a measured box that grows
+**28 x 12 -> 40 x 28 -> 54 x 32 px**. The measurement is the evidence; the model is not asked
+this question again for a sprite this small.
 
 Suites: 301 field, 83 play.

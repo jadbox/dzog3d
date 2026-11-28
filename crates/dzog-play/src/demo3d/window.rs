@@ -13,7 +13,12 @@ use winit::window::{CursorGrabMode, Window, WindowId};
 use super::scene::Scene;
 use rheo_dzog_render::room::RoomRenderer;
 
-const DT: f64 = 1.0 / 120.0;
+/// The fixed step. It must be a step the machine can actually take: measured at
+/// 8.5-15 ms per field step, a 1/120 s clock (8.33 ms) asks for more CPU than a
+/// second contains, so the loop ran 2-3 steps per frame and dropped the rest --
+/// 88 dropped frames by frame 2220. One step at 1/60 fits the frame that drives
+/// it, and the clock is then the clock the engine can keep.
+const DT: f64 = 1.0 / 60.0;
 
 pub fn run() -> Result<(), String> {
     let event_loop = EventLoop::new().map_err(|error| format!("event loop: {error}"))?;
@@ -202,7 +207,7 @@ impl WindowState {
         // the accumulated time. The field still advances on the one clock.
         let mut steps = 0u32;
         let step_start = Instant::now();
-        while self.accumulator >= DT && steps < 4 {
+        while self.accumulator >= DT && steps < 2 {
             let forward = f32::from(self.keys.forward) - f32::from(self.keys.back);
             let strafe = f32::from(self.keys.right) - f32::from(self.keys.left);
             super::scene::move_camera(&mut self.scene.camera, forward, strafe, 4.0, DT as f32);
