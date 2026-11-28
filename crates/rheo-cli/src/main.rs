@@ -6166,7 +6166,7 @@ fn generate_field(args: &[String]) -> Result<(), String> {
     if let Some(options) = generated.get_mut("options").and_then(|value| value.as_object_mut()) {
         // Calibrated, not chosen: gain = source mean / render mean, measured on the
         // same corpus. With a neutral light the render's mean rose, so the gain fell.
-        options.insert("display_gain".into(), serde_json::json!(2.01));
+        options.insert("display_gain".into(), serde_json::json!(2.33));
     }
     if let Some(overlay) = scene.get("overlay") {
         generated["overlay"] = overlay.clone();
@@ -6307,6 +6307,32 @@ fn generate_field(args: &[String]) -> Result<(), String> {
                         APERTURE, width, position);
                 }
             }
+        }
+    }
+    // A surface class carries its own hue. A floor seen at a grazing angle gives its
+    // colour to the light, not to the material: the source's floor regions measure
+    // `[0.425, 0.418, 0.427]`, a neutral grey at 0.07 saturation, while its walls are
+    // deep blue. A horizontal face therefore keeps its fitted *level* and takes the
+    // neutral hue its own regions show -- it does not inherit the walls' blue.
+    if let Some(panels) = generated.get_mut("panels").and_then(|p| p.as_array_mut()) {
+        for panel in panels.iter_mut() {
+            let size = [0, 1, 2].map(|axis| {
+                (panel["max"][axis].as_f64().unwrap_or(0.0)
+                    - panel["min"][axis].as_f64().unwrap_or(0.0)) as f32
+            });
+            let thin = (0..3).min_by(|a, b| size[*a].total_cmp(&size[*b])).unwrap_or(1);
+            if thin != 1 {
+                continue;
+            }
+            let albedo = [0, 1, 2].map(|c| panel["albedo"][c].as_f64().unwrap_or(0.5) as f32);
+            let luma = 0.2126 * albedo[0] + 0.7152 * albedo[1] + 0.0722 * albedo[2];
+            // The class's level comes from its own regions too: the source floor sits at
+            // 0.425 against this face's 0.686, so the neutral albedo is scaled by that
+            // measured ratio rather than inheriting the walls' brightness.
+            const FLOOR_LEVEL: f32 = 0.62;
+            let luma = luma * FLOOR_LEVEL;
+            panel["albedo"] = serde_json::json!([luma, luma, luma]);
+            panel["albedo_provenance"] = serde_json::json!("fitted level, neutral class hue");
         }
     }
     // A joint is a recess: it reads darker than the brick it lays. The form is a

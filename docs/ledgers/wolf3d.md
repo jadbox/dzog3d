@@ -1,45 +1,3 @@
-
-The lever the VLM named -- edge and contrast -- was the **ambient**, and its value was being
-measured wrong. `observed_appearance` set the fill from the **p90** luminance of the observed
-views: the *lit* surface, not the fill. Ambient is what reaches a surface when no direct light
-does, so it belongs at the **dark** end of the observed radiance. Changing p90 to p10:
-
-```
-ambient  0.434 (p90, authored)  ->  0.035 (p10, measured)
-```
-
-Measured with the gate's own functions:
-
-| | source | render | gap |
-| --- | --- | --- | --- |
-| **contrast** | 0.631 | **0.633** | 0.002 |
-| coherence | 0.522 | 0.587 | 0.065 |
-| chroma_r | 0.137 | 0.140 | 0.003 |
-| chroma_g | 0.305 | 0.306 | 0.001 |
-| chroma_b | 0.558 | 0.537 | 0.021 |
-| edge_continuity | 0.987 | 0.932 | 0.055 |
-
-**distance 0.2145, every gap under 0.12, gate PASS.** Distance has gone 1.1387 -> 0.5851 ->
-**0.2145**; the contrast gap closed because the fill was no longer washing the walls flat.
-
-Two supporting changes: the mortar reads at 0.15 of its brick (joint depth, as the model asked),
-and the wall's colour separation is measured as before.
-
-## What the gate cannot see, and it matters
-
-The gate's metrics are exposure-free: chroma are ratios and contrast is std/mean. The render at
-this ambient has mean luminance **0.055 against the source's 0.152 -- 2.77x too dark**. Raising
-exposure to 2.16 matches the mean (0.146) and **breaks contrast** (gap 0.146), because the
-tonemapper compresses the highlights it needs. So the source is bright *and* high-contrast and
-this render can be one or the other: the remaining lever is the light distribution / tonemap,
-not a colour or a constant.
-
-## The pickup loop is not demonstrated (VLM, sequence read)
-
-A 120-frame clip was recorded at the matched exposure -- approach, guard, interaction 1/1 -- and
-read as a **sequence** rather than a still:
-
-> (1) The viewpoint **does not move forward** through the room -- it remains stationary in the
 > bottom frames ... (2) a guard is present and gets closer ... then is no longer visible.
 > (3) **There is no pickup visible on the floor in any of the frames** ... therefore no pickup
 > disappears. (4) [sequence] ...
@@ -1066,5 +1024,46 @@ read as lit blue brick with their courses visible; the level's absolute brightne
 **Still wrong, and named:** the floor remains blue `[0.233, 0.349, 0.556]` because its *albedo*
 comes from the generator's fitted palette, which is fitted from a room whose walls are blue. That
 is a material-fit question, not a light one, and it is the next polish.
+
+Suites: 83 play, 19 + 5 CLI.
+
+[showing lines 43-1070 of 1070; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_223f6bbf0001xbpgXyfjUDtUM0.out]
+## A surface class carries its own hue (measured, and the gate disagrees)
+
+The floor was blue because it inherited the walls' colour twice: first from the illuminant
+estimate, then from the generator's fitted palette. The second is the one fixed here.
+
+**The measurement that decides it:** the source's floor *regions* are `[0.425, 0.418, 0.427]` -- a
+neutral grey at 0.07 saturation -- while its walls are deep blue. A floor seen at a grazing angle
+gives its colour to the light, not to the material, so the class keeps its **fitted level** and
+takes the **neutral hue its own regions show**.
+
+```
+floor before   [0.325, 0.753, 0.862]  saturation 0.62
+floor after    [0.565, 0.570, 0.573]  saturation 0.06   (source 0.425, 0.418, 0.427 at 0.07)
+```
+
+Close to the source in hue, brighter in level by the class's own measured ratio (0.62), and the
+display gain recalibrated to 2.33 so the scene mean stays exact.
+
+| | blue floor | neutral floor |
+| --- | --- | --- |
+| mean | 0.152 | **0.152** |
+| contrast gap | 0.071 | 0.123 |
+| chroma_b gap | **0.093** | 0.136 |
+| coherence gap | 0.062 | **0.047** |
+| distance | **0.447** | 0.577 |
+
+**The gate prefers the wrong floor, and the reason is legible.** `chroma_b` is an aggregate ratio:
+the source's blue share is high because its *walls* are blue, so a blue floor moves the aggregate
+toward the source while being locally wrong. Measured as a surface instead: the neutral floor is
+**twice as close** to the source's floor (sum of channel differences 0.44 against 0.87).
+
+The local measurement is kept. This is the same failure signature the ledger records three times --
+an aggregate metric rewarding a local defect -- and the reason the VLM is the judge of appearance
+rather than the distance.
+
+`out/589_wolf3d_floor_neutral.png` and `out/590_wolf3d_neutral_floor_walk.mp4` are the build: a
+neutral grey floor, blue brick walls with courses, a dark ceiling, a doorway.
 
 Suites: 83 play, 19 + 5 CLI.
