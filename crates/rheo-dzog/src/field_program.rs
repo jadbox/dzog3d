@@ -279,6 +279,50 @@ pub struct BodySeed {
 const SPRITE_FRAME_PX: f32 = 450.0;
 const SPRITE_FOV_DEG: f32 = 51.1;
 
+/// A page's alpha is its coverage: the figure is what differs from the surface the
+/// crop was cut against. The border is the background estimate -- a median, so one
+/// lit edge does not move it.
+fn silhouette_rgba(rgba: &[Value], width: usize, height: usize) -> Vec<Value> {
+    let pixel = |x: usize, y: usize| -> [f32; 3] {
+        let at = (y * width + x) * 4;
+        [0, 1, 2].map(|c| rgba.get(at + c).and_then(|v| v.as_f64()).unwrap_or(0.0) as f32)
+    };
+    let mut border: Vec<[f32; 3]> = Vec::new();
+    for x in 0..width {
+        border.push(pixel(x, 0));
+        border.push(pixel(x, height.saturating_sub(1)));
+    }
+    for y in 0..height {
+        border.push(pixel(0, y));
+        border.push(pixel(width.saturating_sub(1), y));
+    }
+    let median = |channel: usize| {
+        let mut values: Vec<f32> = border.iter().map(|c| c[channel]).collect();
+        values.sort_by(f32::total_cmp);
+        values.get(values.len() / 2).copied().unwrap_or(0.0)
+    };
+    let background = [median(0), median(1), median(2)];
+    let distance: Vec<f32> = (0..height)
+        .flat_map(|y| (0..width).map(move |x| (x, y)))
+        .map(|(x, y)| {
+            let c = pixel(x, y);
+            ((c[0] - background[0]).powi(2)
+                + (c[1] - background[1]).powi(2)
+                + (c[2] - background[2]).powi(2))
+                .sqrt()
+        })
+        .collect();
+    let mut sorted = distance.clone();
+    sorted.sort_by(f32::total_cmp);
+    let cut = sorted.get(sorted.len() / 3).copied().unwrap_or(0.0).max(6.0);
+    let mut out = rgba.to_vec();
+    for (index, d) in distance.iter().enumerate() {
+        let alpha = ((d - cut) / cut).clamp(0.0, 1.0);
+        out[index * 4 + 3] = json!((alpha * 255.0).round() as u64);
+    }
+    out
+}
+
 /// A standing humanoid is about a quarter as wide as it is tall. The observed
 /// box is wider than the body (it carries the floor and a neighbour), so the
 /// width is an inference with one named prior, not a measurement.
@@ -363,6 +407,11 @@ fn place_bodies(
                         "emission": 0.0,
                         "body": id,
                     }));
+                    // A sprite's alpha is its silhouette. The observed crop carries
+                    // the surface it stood on; painting that rectangle makes an object
+                    // into a card. Background is what the border is: a pixel belongs to
+                    // the figure only where it differs from it.
+                    let rgba = silhouette_rgba(rgba.as_array().map(|v| v.as_slice()).unwrap_or(&[]), width_px, height_px);
                     billboards.push(json!({
                         "position": at,
                         "up": [0.0, 1.0, 0.0],
@@ -371,7 +420,7 @@ fn place_bodies(
                         "width_px": width_px,
                         "height_px": height_px,
                         "rgba": rgba,
-                        "provenance": format!("{provenance}; observed sprite"),
+                        "provenance": format!("{provenance}; observed sprite, silhouette"),
                     }));
                     sprite = true;
                 }

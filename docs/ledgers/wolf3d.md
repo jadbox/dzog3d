@@ -1,40 +1,3 @@
-| --- | --- | --- | --- |
-| baseline | 0.513 | 0.184 | 1.1024 |
-| overlay off | 0.513 | 0.184 | 1.1024 |
-| sun off | 0.513 | 0.184 | 1.1024 |
-| **lamp off** | 0.510 | **0.295** | 1.1910 |
-| lamp + sun off | 0.510 | 0.295 | 1.1910 |
-
-**Overlay: zero.** The gate crops the bottom 35 % of the frame, which is exactly where the
-held weapon is; confirming the crop, not assuming it.
-
-**Sun: zero.** The room is closed -- `sky` is absent from the built bundle, so the switch has
-nothing to remove. A switch that changes nothing is a measurement of the scene, not a null.
-
-**Lamp: +0.111 coherence, and it costs distance.** Removing every lamp raises coherence from
-0.184 to 0.295 and moves distance from 1.1024 to 1.1910. The lamp's pool is a large-scale
-gradient the structure tensor reads as competing orientation.
-
-**Conservative: contrast does not move at all** (0.510-0.531 across every configuration,
-versus a source of 0.631). The contrast gap is therefore **not a light path and not the
-overlay** -- it is the material's own radiance spread.
-
-### The coherence gap is an interaction, not a component
-
-| form | lamp | coherence |
-| --- | --- | --- |
-| on | on | **0.184** |
-| on | off | **0.295** |
-| off | on | 0.200 |
-| off | off | 0.158 |
-
-With the brick form present, removing the lamp *raises* coherence by 0.111; without the
-form, removing the lamp *lowers* it by 0.042. So neither the light nor the form owns the gap:
-the worst case is having **both**, where the lamp's gradient and the form's pattern compete,
-and the best case (0.295) is still 0.227 short of the source.
-
-What the source has that neither configuration has is **strong oriented structure** -- brick
-courses, wall edges. The VLM said it plainly: the original is a "repeating grid", the render
 a "mosaic of small dark and light patches". The form is a pattern of blocks, not laid
 courses, so its gradients point in every direction at once and the structure tensor averages
 them to nothing.
@@ -1041,3 +1004,48 @@ source's pixel size (per-page world scale) is the fix, and it is the same work i
 page world scale.
 
 Suites: 83 play.
+
+[showing lines 38-1043 of 1043; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_223cb498d0019c0eQX8S74qeu1.out]
+## The sprite card is neither scale nor data: the billboard pass paints alpha 0
+
+The reviewer's prescription was per-page world scale. I measured before building it, and the
+close-up card is not a scale error: a 0.56 m object at 0.5 m legitimately fills the frame. What
+makes it a card is that the sprite paints its rectangle.
+
+So the sprite now carries a silhouette -- *a page's alpha is its coverage*: the background is the
+median of the crop's border, and a pixel belongs to the figure only where it differs from it.
+
+```
+f_0020 sprite: 95 x 57 px, opaque 30.2%   (was 100%)
+```
+
+**Then a controlled probe.** A deliberately hollow sprite -- 64 x 64, every pixel red with
+**alpha 0**, a green disc in the middle -- rendered at the item's support:
+
+```
+bundle alpha: opaque 24.5%, first pixel rgb [255, 0, 0] alpha 0
+render:       green 3036 px   red 2316 px
+```
+
+The transparent red is drawn. The data is correct in the bundle, the shader discards
+`alpha < 0.01`, and the pipeline declares `ALPHA_BLENDING` -- and the rectangle still paints. So
+the defect is in the billboard pass itself: the texture it samples is not carrying the alpha the
+bundle recorded, or the blend is not the one declared. That is a renderer bug with a precise
+reproducer now in the record, and it is the last thing between the sprite and an object.
+
+**What this settles:** the card is not a world-scale problem, and adding page world scale would
+not have fixed it. Building the prescribed fix first would have hidden the real defect behind a
+second variable -- which is exactly the failure mode this ledger keeps recording.
+
+### Where the item stands
+
+| claim | state |
+| --- | --- |
+| source pickup read as an object | VLM on f_0020, 96 x 58 px |
+| support measured | 4.65 m, 0.563 m |
+| drawn as a billboard of its own pixels | yes, 95 x 57 |
+| silhouette authored | yes, 30.2% opaque |
+| silhouette rendered | **no** -- controlled probe shows alpha 0 painted |
+| taken, and it leaves | VLM yes/no/no/no; visibility tied to the support |
+
+Suites: 301 field, 83 play.
