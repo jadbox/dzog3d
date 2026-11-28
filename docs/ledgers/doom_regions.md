@@ -683,3 +683,24 @@ usable either.
 trustworthy scale from this capture.** That is the honest end of this path: the
 missing piece is a capture that is both level (horizon in frame) and metrically
 sane.
+
+## The faint dots on the wall are the measured grain (intentional)
+
+Asked whether the light faded dots in `out/511` are intentional: yes. They are the
+`grain` option, the footage's high-frequency radiance residual carried onto the
+surface as a neutral tonal texture (`value_noise3(p * 22)` on albedo). The Doom seed
+measures **0.122** (Q1 measured 0.22).
+
+Measured on a flat wall patch (120x160 px):
+
+| grain | patch mean | local std | 3x3 high-frequency |
+| --- | --- | --- | --- |
+| 0.122 | 154.0 | **1.55** | 0.30 |
+| 0.0 | 153.6 | 0.85 | 0.29 |
+
+So it doubles the wall's local variance (0.85 -> 1.55, about 0.6 % of full scale) with
+almost no per-pixel energy: the features are the noise's ~4.5 cm blobs, several pixels
+wide at this distance, which is why they read as faded dots rather than speckle.
+
+`RHEO_OPT_grain=<value>` overrides it per run for an A/B, alongside the other
+isolation switches.
