@@ -2963,6 +2963,9 @@ fn evaluate_floor_cue(args: &[String]) -> Result<(), String> {
     // A cube-corner capture cannot resolve it; the operator can, and the cue's own
     // horizon is the check: a level camera puts it near the principal point.
     let mut flip_up = false;
+    // A footage-measured pitch (the horizon's vanishing point) beats a reconstructed
+    // one on a capture with no vertical parallax; when given, it is the pitch.
+    let mut pitch_override: Option<f32> = None;
     let mut index = 0;
     while index < args.len() {
         match (args[index].as_str(), args.get(index + 1).cloned()) {
@@ -2978,6 +2981,9 @@ fn evaluate_floor_cue(args: &[String]) -> Result<(), String> {
                     return Err("--bbox must be x0,y0,x1,y1".into());
                 }
                 bbox = Some([values[0], values[1], values[2], values[3]]);
+            }
+            ("--pitch", Some(v)) => {
+                pitch_override = Some(v.parse().map_err(|_| "--pitch must be degrees")?)
             }
             ("--flip-up", _) => {
                 flip_up = true;
@@ -3015,9 +3021,13 @@ fn evaluate_floor_cue(args: &[String]) -> Result<(), String> {
     let forward = [
         rotation[0][2], rotation[1][2], rotation[2][2],
     ];
-    let pitch = (forward[0] * up[0] + forward[1] * up[1] + forward[2] * up[2])
+    let reconstructed = (forward[0] * up[0] + forward[1] * up[1] + forward[2] * up[2])
         .clamp(-1.0, 1.0)
         .asin();
+    let pitch = match pitch_override {
+        Some(degrees) => degrees.to_radians(),
+        None => reconstructed,
+    };
     // Looking up moves the horizon down in a y-down image.
     let horizon = intrinsics.cy + intrinsics.fy * pitch.tan();
     let feet = y1;

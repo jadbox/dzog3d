@@ -156,3 +156,51 @@ filter. The detector needs to bound its search to rows 45-80 % and look for the
 That is the next concrete step, and it is bounded: two lines, their intersection, one
 number -- the horizon y -- which then gives the pitch for the cue and unblocks the
 guard placement.
+
+## The horizon, from the footage (measured), and the guard placed
+
+A bounded vanishing-line detector on `big/f_0001.png` (search rows 42-86 %, saturation
+drop from wall to floor, two robust line fits, intersection):
+
+```
+boundary points 447
+left  y = -0.3184 x + 394.1   (108 points)
+right y =  0.0845 x + 233.0   ( 80 points)
+vanishing point (400, 267) -> horizon y 267 of 450
+pitch from horizon: 5.1 deg  (fy 470.7, cy 225)
+```
+
+**5.1 deg**, against the 4.2 deg read from the wall/floor line by hand and against
++35.8 (gravity) and -47.6 (least camera variance). The footage settles what the
+geometry cannot.
+
+`floor-cue --pitch <deg>` now takes that measured pitch, and the cue reports the
+correct horizon for the first time:
+
+```
+floor-cue --frame f_0001 --bbox 432,216,480,252 --pitch 5.1
+  floor-cue: bbox bottom 252.0 is at/above the horizon 267.0; no floor contact
+```
+
+The box is a head-and-torso at 26x24 px; its bottom is 15 px *above* the horizon, which
+no floor-standing body can be. At that size the cue is past its precision.
+
+## The guard is placed, as a labelled inference
+
+Rather than dress a 26-px box as a measurement, the guard is placed with provenance:
+
+```
+bodies: [{height_m: 1.80, distance_m: 8.0, kind: creature,
+          provenance: "inference: doorway-distance"}]
+```
+
+`generate field --bodies` emits one capsule (radius 0.225, height 1.80, feet on the
+floor) and one actor at the same support, `capsules[].body == actors[].id`. Rendered:
+`out/524_wolf3d_guard_placed_still.png` -- a standing body in the teal-floored room.
+
+Gate on this build: distance **1.4168** (1.4198 without the body), chroma gaps 0.230 /
+0.262 unchanged. The body moves the gate by 0.003: one capsule in a 34 x 6 x 59 m room
+is not a radiance event, and the gate cannot certify it -- the still is the evidence.
+
+**This is the first enemy ever placed in a generated Wolf3D world**, and it is labelled
+an inference, not an observation.
