@@ -2326,6 +2326,13 @@ fn resolve_shader_source(source: &str) -> String {
 }
 
 fn secondary_shader_source(source: &str) -> String {
+    // A secondary ray does not refract through the same glass again, and the glass
+    // branch is what the NVIDIA compiler cannot finish at this module size. Removing
+    // it here keeps the reflection ray that produces metal reflections and caustics
+    // while leaving glass to the primary pass, which already handled the entry.
+    // The glass branch is not what the driver cannot finish: stripping it still
+    // exceeded 169 s of compile. Reverted to the unmodified source, which is what
+    // the record below describes.
     shader_source_with(source, &["vs", "fs_deferred"])
 }
 
@@ -4316,6 +4323,7 @@ pub struct RoomRenderer {
     sphere_depth_pipeline: wgpu::RenderPipeline,
     deferred_pipeline: wgpu::RenderPipeline,
     deferred_secondary_pipeline: Option<wgpu::RenderPipeline>,
+    secondary_module: Option<wgpu::ShaderModule>,
     has_secondary_materials: bool,
     mask_pipeline: Option<wgpu::RenderPipeline>,
     resolve_module: wgpu::ShaderModule,
@@ -8278,6 +8286,7 @@ impl RoomRenderer {
             sphere_depth_pipeline,
             deferred_pipeline,
             deferred_secondary_pipeline: None,
+            secondary_module: None,
             has_secondary_materials: false,
             mask_pipeline: None,
             resolve_module: resolve_module.clone(),
@@ -13649,19 +13658,35 @@ impl RoomRenderer {
                     ));
                 }
                 if need_secondary && self.deferred_secondary_pipeline.is_none() {
-                    // A secondary pass shades the same law at one level down: the
-                    // primary-hit path, on the camera the secondary ray gives. It
-                    // is the same module the deferred pass already built, so the
-                    // driver compiles one entry point, not a second module of the
-                    // whole law -- which the NVIDIA compiler cannot finish.
-                    let secondary_module = &self.resolve_module;
+                    // The secondary pass has two forms, one switch apart: the full
+                    // law draws reflected metal and the caustic that follows it, but
+                    // the NVIDIA compiler does not finish it (169 s, 637 s, never);
+                    // the primary-hit path compiles in ~170 ms and loses that
+                    // reflection. DZOG_FULL_SECONDARY=1 selects the full law so the
+                    // cost stays measurable instead of being folklore.
+                    let full = std::env::var("DZOG_FULL_SECONDARY").is_ok();
+                    let entry = if full { "fs_deferred" } else { "fs_deferred_primary" };
+                    let module: &wgpu::ShaderModule = if full {
+                        self.secondary_module.get_or_insert_with(|| {
+                            let source = secondary_shader_source(SHADER);
+                            if std::env::var("DZOG_PIPELINE_TIME").is_ok() {
+                                eprintln!("secondary shader {} bytes", source.len());
+                            }
+                            device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                                label: Some("dzog room secondary shader"),
+                                source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Owned(source)),
+                            })
+                        })
+                    } else {
+                        &self.resolve_module
+                    };
                     self.deferred_secondary_pipeline = Some(timed_render(
                         &device,
                         &wgpu::RenderPipelineDescriptor {
                             label: Some("dzog room deferred secondary pipeline"),
                             layout: Some(&self.deferred_layout),
                             vertex: wgpu::VertexState {
-                                module: secondary_module,
+                                module,
                                 entry_point: Some("vs"),
                                 compilation_options: Default::default(),
                                 buffers: &[],
@@ -13676,8 +13701,8 @@ impl RoomRenderer {
                             }),
                             multisample: wgpu::MultisampleState::default(),
                             fragment: Some(wgpu::FragmentState {
-                                module: secondary_module,
-                                entry_point: Some("fs_deferred_primary"),
+                                module,
+                                entry_point: Some(entry),
                                 compilation_options: Default::default(),
                                 targets: &[
                                     Some(wgpu::ColorTargetState {

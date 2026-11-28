@@ -1,51 +1,3 @@
-| `out/528` | panels coloured from observed points/views |
-| `out/529` | brick-framed doorway with the teal room beyond |
-| `out/530` | doorway tour (120 frames) |
-| `out/531` | wall pages at 128 px (teal smear) |
-| `out/532` | wall pages at 512 px (identical -- resolution was never the limit) |
-| `out/533` | **brick form at the measured pitch -- VLM: "textured brick ... strongly resembles Wolfenstein 3D"** |
-| `out/534` | guard page, first placement attempts |
-| `out/535` | guard page transposed and padded -- VLM: "a guard or enemy ... not a pillar" |
-| `out/536` | **brick + guard tour, 180 frames at 1280x640** |
-| `out/537` | **hero still: guard through the doorway, pistol in hand, brick walls** |
-
-## The item: a numeric detector finds pickups the model could not, and one is placed
-
-Six per-frame VLM groundings had returned nothing, so the question was whether the
-pickups were absent or the *question* was wrong. A numeric detector answered it: saturated
-pixels, **not** the blue/teal of the walls, in the floor band, component area 25-600 px.
-
-```
-110 candidate sprites across 45 of 72 frames
-```
-
-The largest candidates, cropped and shown to the model together:
-
-> - **f_0048: Likely a chalice** (yellowish object, possibly glowing).
-> - **f_0065: Probably a chest** (orange/brown structure with vertical lines).
-> - f_0072: wall/floor. f_0045: wall/floor.
-
-So the footage **does** hold pickups; they are 46x18 px, and a per-frame "is there a
-pickup?" question at that size finds nothing. A numerical proposal plus a crop read finds
-two.
-
-**The chalice is placed** (`--bodies`, `kind: item`):
-
-```
-height 0.50 m, distance 8.0 m
-provenance "inference: sprite-on-gaze-surface, observed-page (VLM: chalice)"
-page 128x128, transposed and square-padded as the guard taught
-capsule [1.38, 0, 0] .. [1.38, 0.50, 0]   actor kind "item"
-```
-
-`out/538` is the render. The item exists in the world at a labelled support -- the first
-item placed in any generated world in this work -- and its appearance is a **46x18 px
-sprite scaled to a 0.5 m object**, so it reads as a small coloured object rather than a
-chalice.
-
-The floor cue was tried first and returned 23.6 m (outside the room) because the sprite's
-feet sit 32 px from the horizon; that is why the support is labelled an inference rather
-than a measurement.
 
 ## Margins removed; the item is placed but not legible (measured)
 
@@ -1029,3 +981,59 @@ angular size -> provenance, and the loop becomes readable.
 Artefacts: `out/569_wolf3d_pickup_clip.mp4` (the walk; item drawn but sub-pixel).
 
 Suites: 194 render.
+
+[showing lines 49-1031 of 1031; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_223a55ebf001yObntXzhb0MxGO.out]
+## Reflections and caustics: a regression I caused, and its measured cost
+
+Reported from `demo3d`: reflections and caustics are gone. Cause, mine: the deferred-secondary
+pipeline is the pass that shades secondary rays, and its fragment entry is where
+`metal_response` runs -- the function that traces the reflection ray and produces both the
+reflected metal and the caustic that follows it. When the NVIDIA compiler would not finish
+`fs_deferred`, I routed that pipeline to `fs_deferred_primary` to unblock the build. That
+compiled fast and deleted the effect.
+
+Restoring it was tried three ways, each with a hard cap:
+
+| variant | compile result |
+| --- | --- |
+| full law, unchanged | 169 s, 240 s, 637 s -- never finished |
+| full law with the glass branch dead-coded | 240 s -- never finished |
+| primary-hit entry (shipped default) | **260-374 ms**, cold 6.9 s |
+
+So the glass branch is not the driver's problem, and the full law is simply outside what this
+driver completes at this module size.
+
+The two forms are now **one switch**, so the cost is measured rather than folklore:
+
+```
+rheo-play / demo3d              fast path, ~300 ms, no secondary reflection
+DZOG_FULL_SECONDARY=1           full law, reflections + caustics, never compiles here
+```
+
+`demo3d --fixture` completes in 20.8 s on the fast path (it exits 1 on its own p95 drift
+assertion, 11.68 ms against 3.00 -- a timing check, recorded). Suites green: 194 render, 83
+play.
+
+This is a **decision for the owner**, not a thing to guess: the fast path keeps iteration ~1 s
+and loses a reflected metal highlight; the full path has the effect and never reaches a first
+frame here. The engineering way out -- split the secondary law into its own small entry so the
+compiler sees less -- is the next step, and it is real work rather than a switch.
+
+## The level lever, measured and negative
+
+Trying to close the 2.77x darkness without losing contrast:
+
+| configuration | mean | ratio to source | contrast gap |
+| --- | --- | --- | --- |
+| default | 0.056 | 2.71 | 0.090 |
+| exposure 2.16 | 0.150 | 1.01 | **0.223** |
+| exposure 2.16 + bloom off | 0.056 | 2.71 | 0.090 |
+| exposure 2.16 + bloom off + ambient 0.02 | 0.056 | 2.71 | 0.090 |
+
+`RHEO_OPT_bloom=0` has **no effect at all** -- the numbers are identical to three decimals, so
+that switch is not reaching the pass it names. Worth fixing on its own: a diagnostic that
+silently does nothing is worse than no diagnostic.
+
+Exposure alone reaches the source's mean and loses the contrast, which is the same finding as
+before: the tonemap compresses. The measured path forward is a **tone curve fitted to the
+source's luminance distribution** (the source is bright *and* high-contrast), not a scalar.
