@@ -1,41 +1,3 @@
-> bottom frames ... (2) a guard is present and gets closer ... then is no longer visible.
-> (3) **There is no pickup visible on the floor in any of the frames** ... therefore no pickup
-> disappears. (4) [sequence] ...
-
-So the loop is not shown. The bot moves, the HUD counts a real interaction (`FREE 1.1 m` at the
-pickup frame), and the guard comes and goes -- but **the item is never visible**. It is a
-0.33 x 0.15 m billboard of a teal crop on a teal floor, and at the moment of pickup it sits
-where the held weapon is drawn.
-
-That is the honest state: the level, the guard, the weapon and the wall material are
-VLM-confirmed; the loop cannot be until a pickup is visible at the distance a player takes it
-from, and the source's 22-px pickup does not provide one.
-
-Artefacts: `out/564` (course pitch), `out/565` (saturation), `out/566` (walk), `out/568`
-(billboard at measured size), `out/569` (the pickup clip).
-
-Suites: 19 + 5 CLI, 83 play.
-
-[showing lines 60-1039 of 1039; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_22397be7e0013mtFlDr2j8igSU.out]
-## The brick tone moved with the observer -- reported, reproduced, fixed
-
-Reported from `demo3d`: walking toward a brick wall changed its colour and brightness.
-Reproduced in the source, in one line:
-
-```wgsl
-shade = floor((0.68 + 0.20 * hash(id) * detail_fade(footprint * 2.0)) * 2.0 + 0.5) / 2.0
-```
-
-Two faults, both from quantising a *distance-faded* value:
-
-1. **The brick mean moved with proximity.** Far away `detail_fade -> 0`, so every brick
-   quantised to 0.5; close up, half of them quantised to 1.0. The wall's mean shade went
-   **0.50 -> 0.75**, a 50 % brightening as the camera approached.
-2. **The quantised levels were not centred on the base.** Even at fixed distance the mean of
-   {0.5, 1.0} is 0.75, not the authored 0.68, so quantising alone shifted the wall's tone.
-
-The fix separates what belongs to the brick from what belongs to the observer: the **tone is the
-brick's identity** (distance-independent), and what fades with distance is **how much of that
 tone resolves**, fading toward the brick's mean:
 
 ```wgsl
@@ -1065,5 +1027,41 @@ rather than the distance.
 
 `out/589_wolf3d_floor_neutral.png` and `out/590_wolf3d_neutral_floor_walk.mp4` are the build: a
 neutral grey floor, blue brick walls with courses, a dark ceiling, a doorway.
+
+Suites: 83 play, 19 + 5 CLI.
+
+[showing lines 39-1069 of 1069; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_223f82c97001ywePbEnLwEQRie.out]
+## Polish, measured: the floor has no pattern, and the guard's phase is blocked on a spec
+
+**The floor.** Autocorrelation over the source's floor regions, both frames:
+
+| region | horizontal peak | vertical peak |
+| --- | --- | --- |
+| f_0001 floor | 62 px at **0.154** | 46 px at 0.004 |
+| f_0020 floor | 42 px at 0.176 | 52 px at 0.236 |
+
+Nothing above 0.24. The source floor is a **plain neutral surface with a gradient**, not a tiled
+one: what reads as texture there is shading, not a pattern. So adding a plate or tile form would
+be inventing detail the footage does not carry -- the same error as a form scale the measurement
+does not support. The floor stays plain, and its remaining work is ambient shading, not geometry.
+
+**The guard.** He stands still because the session passes `phase = 0` to `enemy_body`, and that is
+a structural block, not a missing call: the body's `CreatureSpec` -- the unfolded plan and the
+observed palette -- is computed inside `parse_scene` and dies there. `BodyTrack` carries the
+capsule index, height, floor flag and track, but not the spec, so nothing downstream can rebuild
+the pose with a phase.
+
+The minimal clean fix, recorded rather than half-built: the spec belongs on `BodyTrack`, and the
+frame loop then replaces the static body's capsules with a phase-posed rebuild. Rebuilding from
+`style.creature` instead would compile, but it would dress the guard in the default palette and
+throw away the observed one -- a regression that looks like progress.
+
+## The build, read again
+
+`out/589_wolf3d_floor_neutral.png` -- neutral grey floor, blue brick walls with courses, dark
+ceiling, doorway:
+
+> "Ignoring pixel art versus modern shading: does this read as a Wolfenstein 3D style level?"
+> -- **Yes**.
 
 Suites: 83 play, 19 + 5 CLI.
