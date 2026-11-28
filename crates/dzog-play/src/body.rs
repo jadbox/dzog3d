@@ -922,6 +922,90 @@ pub fn humanoid_plan(build: HumanoidBuild) -> BodyPlan {
             [0.0; 3],
         );
     }
+    // 4b. Kit. A figure reads by what it carries, not by its silhouette alone: a
+    // collar, webbing, a buckle, pouches and boot cuffs are each a distinction --
+    // a different identity from the tunic they sit on -- so each is a hard union
+    // and reads as equipment rather than as more clay.
+    if clothed {
+        let web = build.bulk;
+        // Stand collar around the neck.
+        push_sculpted(
+            &mut segments,
+            BodyLayer::Armor,
+            BodyRole::Dark,
+            [-0.125 * b, neck - 0.030, 0.020],
+            [0.125 * b, neck - 0.030, 0.020],
+            0.042 * web,
+            0.042 * web,
+            0.010,
+            0.0015,
+            Some(torso),
+            [0.0; 3],
+            [0.0; 3],
+        );
+        // Belt buckle, proud of the belt.
+        push_sculpted(
+            &mut segments,
+            BodyLayer::Surface,
+            BodyRole::Bone,
+            [0.0, hip + 0.02, 0.135 * b],
+            [0.0, hip + 0.02, 0.150 * b],
+            0.030 * web,
+            0.026 * web,
+            0.010,
+            0.001,
+            Some(pelvis),
+            [0.0; 3],
+            [0.0; 3],
+        );
+        for side in [-1.0f32, 1.0] {
+            // Webbing strap from the shoulder to the belt.
+            push_sculpted(
+                &mut segments,
+                BodyLayer::Armor,
+                BodyRole::Dark,
+                [side * sx * 0.54, shoulder - 0.06, chest_r * 0.82],
+                [side * sx * 0.54, hip + 0.06, chest_r * 0.62],
+                0.024 * web,
+                0.022 * web,
+                0.008,
+                0.001,
+                Some(torso),
+                [0.0; 3],
+                [0.0; 3],
+            );
+            // Belt pouch on the hip.
+            push_sculpted(
+                &mut segments,
+                BodyLayer::Armor,
+                BodyRole::Dark,
+                [side * hx * 1.35, hip - 0.02, 0.105 * b],
+                [side * hx * 1.35, hip - 0.11, 0.120 * b],
+                0.048 * web,
+                0.042 * web,
+                0.012,
+                0.0015,
+                Some(pelvis),
+                [0.0; 3],
+                [0.0; 3],
+            );
+            // Boot cuff: the boot's top edge, wider than the leg.
+            push_sculpted(
+                &mut segments,
+                BodyLayer::Surface,
+                BodyRole::Dark,
+                [side * 0.14, ankle + 0.105, 0.020],
+                [side * 0.14, ankle + 0.135, 0.025],
+                0.058 * web,
+                0.056 * web,
+                0.008,
+                0.001,
+                Some(pelvis),
+                [0.0; 3],
+                [0.0; 3],
+            );
+        }
+    }
     for side in [-1.0f32, 1.0] {
         if build.horn > 0.0 {
             push_sculpted(
