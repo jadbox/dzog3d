@@ -2193,8 +2193,11 @@ generator as a **probabilistic inverse projection**:
   Chamfer distance between boundary samples, minimized over the
   gravity-preserving symmetries (yaw rotations and the mirror) and normalized
   by height: seeds 7/12/21/33/44 read a median **0.2967** and an inter-seed
-  IQR of **0.3627**; a copy reads **0.0000**. A cross-family control still
-  requires a second seed schema. The facet set is now a split hierarchy, not
+  IQR of **0.3627**; a copy reads **0.0000**. The cross-family control now
+  uses the Q2 seed: in-family Q1 -> generated passes all four gates; Q2 ->
+  Q1-generated fails proportions (0.6287) and palette (0.8065) while the
+  plane-relation signature passes (0.0296). A histogram of dihedral cosines is
+  family-blind between box families; the gate is the conjunction. The facet set is now a split hierarchy, not
   an overlay: a six-plane orientation-diverse shell, an aperture (two jambs and
   a lintel) at the measured pitch, and a rim — ten facets. The live gate reads
   plane-relation 0.0440 and proportions 0.0000; novelty 0.2727 / IQR 0.2544.
