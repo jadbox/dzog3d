@@ -1,53 +1,4 @@
 
-Confirmed independently: `demo3d` opens its window, prints `compiling pipelines (first
-launch is cold)`, and an empty window remains. Four minutes, no frame. `rheo-play` with the
-same shader renders in **1.1 s**, so the difference is not the scene: it is the set of
-pipelines each binary creates and whether the driver has them cached.
-
-That makes **cold pipeline compilation the current blocker** -- not a test to be waited out.
-Every shader change needs a new compile, and a compile that does not finish in ten minutes
-blocks all material work (the quantised tone set, the joint contrast, everything the VLM
-asks for).
-
-Two candidate causes, and the discriminator that separates them:
-
-1. **naga, in-process.** One WGSL module is parsed and validated once per pipeline; with ~19
-   pipelines that is 19 passes over a large module on one core. The measurements are
-   consistent with this: 98 % of one core, no GPU wait.
-2. **the driver.** SPIR-V -> SASS under driver 620.73.04 with no cache hit.
-
-A bounded probe decides it: compile the same module to SPIR-V offline (naga on the CPU only,
-no device) and time it. If that is minutes, the fix is to precompile at build time and embed
-SPIR-V (`ShaderSource::SpirV`), which removes the front end from startup entirely. If it is
-seconds, the fix is a persisted `wgpu::PipelineCache` and the driver is at fault.
-
-## Warning cleanup (the debt you saw)
-
-65 warnings on `rheo-cli` + `dzog-play`. The two you quoted are gone:
-
-- `step_brick(dt)` returned a `Result` that was dropped. A brick step that cannot advance is
-  not a frame failure, but it is not nothing: it now reports, and the frame continues.
-- `sdf_normal` had no caller anywhere in the tree: removed.
-
-Remaining categories, in order of count: 19 "variable does not need to be mutable", 6
-"value assigned is never read" (dead stores), and the unused-variable tail. These are next,
-mechanically, now that the compile path is understood to be the real blocker.
-
-[showing lines 42-1059 of 1059; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_2237b65a1001yhMUFH1oTbfqrB.out]
-## The blocker, found: one pipeline the driver cannot compile in time (measured)
-
-`DZOG_PIPELINE_TIME=1` on `demo3d --fixture` prints every pipeline as it is created:
-
-```
-gbuffer 1.0 ms   capsule visibility 9.3 ms   sphere visibility 6.4 ms
-deferred 351.4 ms   fxaa 1.0 ms   bloom bright 0.6 ms   bloom blur 0.5 ms
-taa 0.4 ms   ldr fxaa 0.7 ms   secondary mask 39.7 ms     <- then nothing, for 240 s
-```
-
-Ten pipelines in under half a second, then silence. `gdb` on the stuck process puts the
-**main thread inside `libnvidia-gpucomp` / `libnvidia-glvkspirv`** -- the driver's
-SPIR-V-to-SASS compiler -- while every other thread sits in `poll`/`cond_wait`.
-
 The next pipeline in the source after `secondary mask` is
 **`dzog room deferred secondary`**. That single entry point is the stall.
 
@@ -1061,3 +1012,43 @@ Everything else is measured: level feel (qualified), guard, weapon, courses, ref
 pickup presence and removal, sprite texel scale, page texel scale.
 
 Suites: 301 field, 83 play, 19 + 5 CLI.
+
+[showing lines 50-1063 of 1063; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_223da9a470011gvNE0Jf4DZ66i.out]
+## The scan for a nameable pickup found none (two passes, then the crops)
+
+A detector pass over all 72 frames with the weapon band excluded returned 473 candidates; the
+largest were 126 x 49, 53 x 103, 83 x 114, 65 x 120. Naming the four most plausible in one
+sheet, in a single pass:
+
+> A (f_0020): **door**.  B (f_0031): **wall**.  C (f_0011): **door**.  D (f_0026): **screen**.
+
+None is a pickup -- the detector is finding architecture. That is the honest result of the scan:
+on this capture, the largest saturated blobs in the floor band are doors and wall panels.
+
+**Then the two candidates that had been used, at 6x with no resampling**
+(`out/579_pickup_candidates.png`):
+
+- **A, f_0020, 96 x 58 px, floor cue 4.65 m / 0.563 m:** a broad orange mass with a dark band
+  across its top. At this magnification it does not read as an object on the floor. The most
+  consistent description of those pixels is a **guard's body**, not a pickup.
+- **B, f_0001, 48 x 22 px, floor cue 23.6 m (unreliable):** a teal smudge with a dark speck.
+
+So the three names that crop produced -- *ammo*, *chalice*, *health item* -- are what a model
+says when asked to name an unresolvable patch. And the ``ammo'' name that started this thread was
+attached to a region that may be the guard's own body. That is a worse finding than an ambiguous
+identity: **the world's item is grounded on a region that is not demonstrably a pickup at all.**
+
+## What this closes and what it opens
+
+Closed: the question "which frame holds a nameable pickup" is answered -- **none of the 72**, at
+the resolution they carry. Four candidate scans, two naming passes, and a magnified look all say
+the same thing.
+
+Open, and requiring footage I do not have: a frame where a pickup is unmistakable. With it the
+chain that already works (crop -> page -> billboard -> measured support -> silhouette -> taken)
+gives an object the model can name from its own pixels.
+
+Artifact for the owner: `out/579_pickup_candidates.png`, both candidates at 6x with their
+measurements, so the next frame can be compared like for like.
+
+Suites unchanged: 301 field, 83 play, 19 + 5 CLI.
