@@ -419,6 +419,10 @@ fn place_bodies(
                         "width": sprite_height * aspect,
                         "width_px": width_px,
                         "height_px": height_px,
+                        // The sprite's own scale, named: metres per source texel.
+                        // Its size follows from this and its pixel count, so a
+                        // sprite is never stretched to fit a support prior.
+                        "texel_m": sprite_height / height_px as f32,
                         "rgba": rgba,
                         "provenance": format!("{provenance}; observed sprite, silhouette"),
                     }));

@@ -6114,6 +6114,23 @@ fn generate_field(args: &[String]) -> Result<(), String> {
                     .unwrap_or_default()
             );
             panel["sample_provenance"] = serde_json::json!("observed-page");
+            // A page is a patch of a surface, so it has a physical texel size: the
+            // face it was measured on, divided by the page's own pixels. Without
+            // this a patch stretched over a bigger face has no honest scale, and
+            // with it the repeat is the patch's own size -- the same law that gives
+            // a sprite its texel size.
+            {
+                let size = [0, 1, 2].map(|axis| {
+                    (panel["max"][axis].as_f64().unwrap_or(0.0)
+                        - panel["min"][axis].as_f64().unwrap_or(0.0)) as f32
+                });
+                let thin = (0..3).min_by(|a, b| size[*a].total_cmp(&size[*b])).unwrap_or(1);
+                let (u_ax, v_ax) = ((thin + 1) % 3, (thin + 2) % 3);
+                panel["sample_texel_m"] = serde_json::json!([
+                    size[u_ax] / 512.0,
+                    size[v_ax] / 512.0
+                ]);
+            }
             attached += 1;
         }
         if std::env::var("RHEO_BAKE_COVERAGE").is_ok() {

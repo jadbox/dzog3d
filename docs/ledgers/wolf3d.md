@@ -1,35 +1,3 @@
-> contrast is low, **with gradual tonal transitions between bricks**.
-> (3) No, the right does not resemble the left's wall material. The left has a high-contrast,
-> **pixelated**, blocky aesthetic ... the right has a low-contrast, **smooth** ... look.
-
-The numbers and the model now disagree in a specific, informative way: the mean and the
-saturation agree to within a few percent, and what the model calls "desaturated" is what it
-also calls "smooth" and "gradual" -- **quantisation, not level**. The source is pixel art
-with a handful of tones and hard block edges; the render carries continuous per-brick shading
-(0.68 + 0.20 * hash) and antialiased joints. That is the next lever, and it is a different
-law from colour: a material's tonal set, not its mean.
-
-**Measurement correction, again mine:** the earlier "blurred" reading came from my own sheet,
-which resized a 580 x 360 crop down to 560 x 280. At 1:1 the wall is crisp; the crop is the
-instrument and it was mismeasuring.
-
-**Binaries:** `demo3d` and `rheo-breakout` were rebuilt at 13:26, after the shader was
-returned to HEAD at 13:13, so the rejected call-site route is in no binary. `git diff` on the
-shader is empty.
-
-Suites: 83 play, 19 + 5 CLI.
-
-[showing lines 50-1074 of 1074; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_22374ff34001tJaXHdDycq2c2I.out]
-## Blocked: this environment cannot compile a new shader (measured)
-
-The tonal quantisation the VLM asks for needs one edit inside `brick_color`. Four attempts,
-all of them CPU-bound at 98 %, none produced a frame:
-
-| edit | wall time | result |
-| --- | --- | --- |
-| joint gain on the brick call | 194 s | no frame |
-| joint gain, warm-up run | 637 s | no frame |
-| quantised tone set (5 tones) | 88 s | no frame |
 | quantised tone set, 290 s budget | 281 s | no frame |
 | **shader at HEAD** | **1.1 s** | frame |
 
@@ -1038,3 +1006,44 @@ naming the first frame the largest, against a measured box that grows
 this question again for a sprite this small.
 
 Suites: 301 field, 83 play.
+
+[showing lines 33-1040 of 1040; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_223d53c4a0014zij3RZyWwAgD7.out]
+## World scale: measured, recorded, and it corrects a premise
+
+The prescription was to give a sprite its own texel size so it stops being stretched. Measured
+first: **it was never stretched.**
+
+```
+f_0020 sprite   95 px across 0.938 m   ->  0.00988 m per texel
+at 0.5 m, 50 deg fov, 560 px vertical  ->  one texel = 11.9 screen px
+at 2.0 m                               ->  one texel =  3.0 screen px
+```
+
+A 0.94 m object half a metre from the eye covers the frame, and its texels are 12 screen pixels
+wide. That is perspective, not a scale defect -- and the card that looked like stretching was
+the page quad drawn over the billboard, fixed last turn.
+
+**What was missing is the scale made explicit**, and it is now in the record for both carriers:
+
+| carrier | record | value on this capture |
+| --- | --- | --- |
+| billboard | `texel_m` = height / height_px | **0.00988 m/px** |
+| page | `sample_texel_m` = face extent / 512 per axis | **0.1149 x 0.0674 m/texel** |
+
+The page figure is the finding: on a 34.5 x 58.8 m face, a 512-px page has an **11.5 cm texel**.
+Sharing one page across faces would repeat it at that size, which is why the earlier stretched
+page read as a smear -- the scale was not the tuning, it was the explanation. Pages on this
+capture remain declined by coverage, so the page scale is recorded and inert; the number now
+says *why* it must stay inert until a capture sees a face properly.
+
+**Nothing else moved, and that is expected:** `texel_m` is provenance, not a render input.
+
+```
+gate     PASS   mean 0.136 (1.11x dark)   contrast gap 0.119   distance 0.369   (unchanged)
+session  bot interaction 1/1 at frame 57
+```
+
+`out/578_wolf3d_texel_scale.mp4` is the approach on this build. The silhouette presence read
+stands from `out/577` (yes/yes/yes), since the pixels are identical.
+
+Suites: 301 field, 19 + 5 CLI.
