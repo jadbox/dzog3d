@@ -5650,6 +5650,28 @@ fn generate_field(args: &[String]) -> Result<(), String> {
     if !page_records.is_empty() {
         generated["pages"] = serde_json::Value::Array(page_records);
     }
+    // The wall's own blockiness is *form*, not colour: the measured brick pitch is
+    // 6.4 cycles/m (0.157 m, from f_0025's 35-px period at 2.11 m through fy 471).
+    // Set on vertical panels only: a floor is not brick.
+    if let Ok(scale) = std::env::var("RHEO_WALL_FORM") {
+        if let Ok(cycles) = scale.parse::<f32>() {
+            if let Some(panels) = generated.get_mut("panels").and_then(|v| v.as_array_mut()) {
+                for panel in panels.iter_mut() {
+                    let size = [0, 1, 2].map(|axis| {
+                        (panel["max"][axis].as_f64().unwrap_or(0.0)
+                            - panel["min"][axis].as_f64().unwrap_or(0.0)) as f32
+                    });
+                    let thin = (0..3).min_by(|a, b| size[*a].total_cmp(&size[*b])).unwrap_or(1);
+                    if thin == 1 {
+                        continue;
+                    }
+                    panel["form"] = serde_json::json!(3);
+                    panel["form_scale"] = serde_json::json!(cycles);
+                    panel["form_depth"] = serde_json::json!(0.5);
+                }
+            }
+        }
+    }
     let scene_bytes = serde_json::to_vec(&generated).map_err(|error| error.to_string())?;
     let mut payloads: Vec<Vec<u8>> = Vec::with_capacity(names.len());
     for (name, _) in &names {

@@ -754,3 +754,39 @@ in the transform.
 transform (it must return 1.60 m), then f_0025 (it must land between 0 and 4.43). Only then
 is the block pitch convertible, and the 28-35 px peak should be re-measured at a coarser
 lag, since it is evidently texture rather than course pitch.
+
+## Wall form: brick at the measured pitch, and what it changes (measured)
+
+All 51 panels were `form: 0`. `RHEO_WALL_FORM=<cycles/m>` now sets brick form on vertical
+panels only (a floor is not brick). The measured pitch:
+
+- `f_0025`'s horizontal autocorrelation gives a **35 px** period;
+- 2.11 m to the wall it faces, fy 471 -> **0.157 m** -> **6.4 cycles/m**.
+
+My earlier sanity bound (0.4-1.0 m) was wrong: that is a Wolf3D *wall block*, and the
+visible pattern is the wall *texture's* brick, which is 0.10-0.20 m. The pitch is a ratio
+and does not depend on the tilted up axis, so the camera-height anomaly does not affect it.
+
+45 of 51 panels now carry brick (6 left: floors and ceilings).
+
+| form_scale | contrast gap | coherence gap | distance |
+| --- | --- | --- | --- |
+| none | 0.526 | 0.221 | **1.1387** |
+| 4.0 cycles/m (0.25 m) | **0.469** | 0.138 | 1.1619 |
+| **6.4 (0.157 m, measured)** | 0.499 | **0.197** | 1.2743 |
+| 10.0 (0.10 m) | 0.504 | 0.199 | 1.3307 |
+
+Two readings, and they disagree in the way this ledger keeps finding:
+
+- the **measured** 6.4 cycles/m gives the best coherence and a mid contrast;
+- the gate's smallest distance prefers **no form at all** (1.1387), because distance is
+  radiance-dominated and a flat wall is closer to the source's *mean* than a patterned one;
+- the best **contrast** is at 4.0, which is the gate preferring a coarser brick than the
+  one measured.
+
+The measured value is kept. The gate has rewarded defects twice in this work (black holes
+at 0.1892, a floor-level camera at 0.4420), and here it prefers the wall with no texture to
+the wall with the texture the footage has -- which is the same failure signature.
+
+`out/533` is the render: pale brick courses on both walls and the frame, the teal room
+beyond, the guard and the pistol.
