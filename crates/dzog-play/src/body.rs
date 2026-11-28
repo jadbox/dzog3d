@@ -212,6 +212,14 @@ impl HumanoidBuild {
 }
 
 
+/// What a silhouette fit measured, and whether the anatomy could bend to it.
+pub struct SilhouetteFit {
+    pub height: f32,
+    /// Bands the mask supported, and how many of those demanded more than the
+    /// anatomy allows. A majority means the mask is not this body.
+    pub bands: usize,
+    pub clamped: usize,
+}
 /// Refine an inferred plan's proportions from one observed silhouette.
 ///
 /// The anatomy is inference: a single view cannot see a body's depth, its far
@@ -229,7 +237,7 @@ impl HumanoidBuild {
 /// because scaling a band moves the profile the next band is compared against.
 ///
 /// Returns the measured body height (the plan's own), so the caller can place it.
-pub fn fit_to_silhouette(plan: &mut BodyPlan, mask: &[f32], w: usize, h: usize) -> f32 {
+pub fn fit_to_silhouette(plan: &mut BodyPlan, mask: &[f32], w: usize, h: usize) -> SilhouetteFit {
     const BANDS: usize = 12;
     /// A silhouette bounds a body's width; it does not license a new topology.
     const NARROWEST: f32 = 0.75;
@@ -243,7 +251,11 @@ pub fn fit_to_silhouette(plan: &mut BodyPlan, mask: &[f32], w: usize, h: usize) 
     };
     height = measure(plan);
     if height <= 0.05 || w == 0 || h == 0 {
-        return height.max(0.05);
+        return SilhouetteFit {
+            height: height.max(0.05),
+            bands: 0,
+            clamped: 0,
+        };
     }
     let band = |y: f32| (((y / height) * BANDS as f32) as usize).min(BANDS - 1);
 
@@ -271,6 +283,11 @@ pub fn fit_to_silhouette(plan: &mut BodyPlan, mask: &[f32], w: usize, h: usize) 
         support[index] = true;
     }
 
+    // The clamp bounds the TOTAL move, not each pass. A per-pass clamp compounds:
+    // two passes of 1.35 inflate a head by 1.82, which is how a figure became a
+    // marshmallow. `applied` is the scale the plan has already taken.
+    let mut applied = [1.0f32; BANDS];
+    let mut clamped = [false; BANDS];
     for _ in 0..2 {
         let mut planned = [0.0f32; BANDS];
         for segment in &plan.segments {
@@ -279,17 +296,22 @@ pub fn fit_to_silhouette(plan: &mut BodyPlan, mask: &[f32], w: usize, h: usize) 
             let index = band(y);
             planned[index] = planned[index].max(half);
         }
-        let mut ratio = [1.0f32; BANDS];
+        let mut step = [1.0f32; BANDS];
         for index in 0..BANDS {
-            if support[index] && planned[index] > 1.0e-4 {
-                ratio[index] = (observed[index] / planned[index]).clamp(NARROWEST, WIDEST);
+            if !support[index] || planned[index] <= 1.0e-4 {
+                continue;
             }
+            let want = applied[index] * observed[index] / planned[index];
+            let target = want.clamp(NARROWEST, WIDEST);
+            clamped[index] |= (want - target).abs() > 1.0e-4;
+            step[index] = target / applied[index];
+            applied[index] = target;
         }
         // A band is a slice of one body; its neighbours' ratios are evidence too.
         let smooth: [f32; BANDS] = std::array::from_fn(|index| {
-            let lo = ratio[index.saturating_sub(1)];
-            let hi = ratio[(index + 1).min(BANDS - 1)];
-            0.25 * lo + 0.5 * ratio[index] + 0.25 * hi
+            let lo = step[index.saturating_sub(1)];
+            let hi = step[(index + 1).min(BANDS - 1)];
+            0.25 * lo + 0.5 * step[index] + 0.25 * hi
         });
         for segment in plan.segments.iter_mut() {
             let y = 0.5 * (segment.a[1] + segment.b[1]);
@@ -304,7 +326,11 @@ pub fn fit_to_silhouette(plan: &mut BodyPlan, mask: &[f32], w: usize, h: usize) 
             }
         }
     }
-    height
+    SilhouetteFit {
+        height,
+        bands: support.iter().filter(|s| **s).count(),
+        clamped: (0..BANDS).filter(|index| support[*index] && clamped[*index]).count(),
+    }
 }
 
 fn push_bone(
@@ -495,20 +521,43 @@ pub fn humanoid_plan(build: HumanoidBuild) -> BodyPlan {
     let face_z = 0.02 + head_r * 0.92;
     let eye_y = head1 - head_r * 0.62;
     let eye_x = head_r * 0.36;
+    // The face stands clear of the helmet. A face plate flush with the helmet's
+    // radius is a helmet with no face: the shell wins the union, and the figure
+    // reads as an egg. The plate is pushed out in front of the shell.
     push_sculpted(
         &mut segments,
-        BodyLayer::Mass,
+        BodyLayer::Surface,
         BodyRole::Skin,
         [
-            -head_r * 0.62,
-            eye_y + head_r * 0.28,
-            face_z - head_r * 0.25,
+            -head_r * 0.58,
+            eye_y + head_r * 0.20,
+            face_z + head_r * 0.10,
         ],
-        [head_r * 0.62, eye_y + head_r * 0.28, face_z - head_r * 0.25],
+        [head_r * 0.58, eye_y + head_r * 0.20, face_z + head_r * 0.10],
+        head_r * 0.34,
         head_r * 0.30,
-        head_r * 0.30,
-        0.028,
+        0.026,
         0.004,
+        Some(head),
+        [0.0; 3],
+        [0.0; 3],
+    );
+    // A brow ridge above the eyes: one line across the face is what makes a
+    // face read at game distance, more than a drawn mouth.
+    push_sculpted(
+        &mut segments,
+        BodyLayer::Surface,
+        BodyRole::Skin,
+        [
+            -head_r * 0.40,
+            eye_y + head_r * 0.42,
+            face_z + head_r * 0.14,
+        ],
+        [head_r * 0.40, eye_y + head_r * 0.42, face_z + head_r * 0.14],
+        head_r * 0.14,
+        head_r * 0.14,
+        0.014,
+        0.002,
         Some(head),
         [0.0; 3],
         [0.0; 3],
@@ -521,11 +570,11 @@ pub fn humanoid_plan(build: HumanoidBuild) -> BodyPlan {
             &mut segments,
             BodyLayer::Surface,
             BodyRole::Dark,
-            [side * eye_x, eye_y, face_z],
-            [side * eye_x, eye_y, face_z + head_r * 0.34],
-            head_r * 0.24,
-            head_r * 0.29,
-            -0.018,
+            [side * eye_x, eye_y, face_z - head_r * 0.10],
+            [side * eye_x, eye_y, face_z + head_r * 0.46],
+            head_r * 0.30,
+            head_r * 0.34,
+            -0.022,
             0.0,
             Some(head),
             [0.0; 3],
@@ -696,10 +745,12 @@ pub fn humanoid_plan(build: HumanoidBuild) -> BodyPlan {
                 [0.0; 3],
                 [0.0, 0.25, 0.0],
             );
+            // The barrel is metal like the receiver. A bone-coloured barrel is a
+            // wooden bat: the role carries the material, so the role is the gun's.
             push_sculpted(
                 &mut segments,
                 BodyLayer::Surface,
-                BodyRole::Bone,
+                BodyRole::Armor,
                 [hx_w, hy_w + 0.022, hz_w + 0.10 * reach],
                 [hx_w, hy_w + 0.022, hz_w + 0.72 * reach],
                 (0.032 + 0.012 * reach) * b,

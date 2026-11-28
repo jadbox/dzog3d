@@ -1,70 +1,3 @@
-
-`RHEO_OPT_bloom=0` has **no effect at all** -- the numbers are identical to three decimals, so
-that switch is not reaching the pass it names. Worth fixing on its own: a diagnostic that
-silently does nothing is worse than no diagnostic.
-
-Exposure alone reaches the source's mean and loses the contrast, which is the same finding as
-before: the tonemap compresses. The measured path forward is a **tone curve fitted to the
-source's luminance distribution** (the source is bright *and* high-contrast), not a scalar.
-
-[showing lines 51-1039 of 1039; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_223a9bd96001qhN8URcd8mnc8q.out]
-## Correction: `RHEO_OPT_bloom` is not a no-op. My measurement was wrong.
-
-I recorded above that `RHEO_OPT_bloom=0` changes nothing. That was a **zsh error**, not an
-engine fact: zsh does not word-split an unquoted variable, so `env $envs ...` passed
-`"RHEO_OPT_exposure=2.16 RHEO_OPT_bloom=0"` as a single token and **neither variable was set**.
-The identical numbers were three runs of the same configuration. Re-run with the variables set
-explicitly, the switch behaves:
-
-| configuration | mean | ratio | contrast gap |
-| --- | --- | --- | --- |
-| default | 0.056 | 2.71 | 0.090 |
-| exposure 2.16 | 0.150 | 1.01 | 0.223 |
-| exposure 2.16, bloom off | 0.150 | 1.01 | 0.223 |
-| exposure 2.16, ambient 0.02 | 0.099 | **1.53** | **0.091** |
-| exposure 3.2, ambient 0.02 | 0.141 | 1.07 | 0.151 |
-
-So the level frontier is real and measured: **1.53x dark at a contrast gap of 0.091**, against
-2.71x dark for the shipped default. Reaching the source's mean (0.141-0.150) costs the contrast
-(0.151-0.223) because the tonemap compresses -- the same wall as before, now with both ends
-measured.
-
-## A discrepancy I found and did not solve
-
-Baking `exposure 2.16, ambient 0.02` into the bundle does **not** reproduce the env result on the
-same bundle:
-
-```
-bundle as generated (baked 2.16/0.02)   mean 0.128  contrast gap 0.184
-same bundle + RHEO_OPT_exposure=2.16    mean 0.099  contrast gap 0.089
-```
-
-Two paths, same numbers, different images. I could not isolate the cause in the time available,
-and rather than ship a calibration that behaves differently from the one I measured, the bake was
-**reverted**: the shipped bundle keeps the measured p10 ambient law (0.035) and the default
-exposure, and the gate PASS stands (contrast gap 0.090, all gaps in band).
-
-That discrepancy is the next thing to find. It belongs to the same family as the bloom error:
-a value set in the scene record and a value set at runtime are not the same value, and I do not
-yet know where they diverge.
-
-Suites: 19 + 5 CLI, 83 play.
-
-[showing lines 47-1032 of 1032; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_223af017d001orycYqyVC7Bjrh.out]
-## The secondary law is split, and the reflection is back (measured)
-
-The instruction was to split the deferred-secondary shading into its own small entry:
-primary-hit shading plus `metal_response`, without the glass body. That is what landed.
-
-```wgsl
-@fragment
-fn fs_deferred_secondary(frag) -> FsOut {
-    let ray = primary_ray(frag);
-    if (!ray.hit.valid) { return sky_miss_out(ray.direction); }
-    let hit = ray.hit;
-    let split = surface_split(hit, ray.direction);
-    var base_color = split.base;
-    var field_color = split.field;
     // the one term the primary path omits, and the caustic that follows it
     if (hit.kind == 9u && ... metallic > 0.0) {
         field_color = split.field * (1.0 - metallic)
@@ -1065,3 +998,66 @@ same defect, one actor further out.
 Artifacts: `out/591_wolf3d_guard_forms.png`, `out/592_wolf3d_guard_field.mp4`.
 
 Suites: 86 play (1 new), 19 + 5 CLI.
+
+[showing lines 68-1067 of 1067; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_224357a960018AwvryryEpEP5Z.out]
+## The marshmallow was the fit compounding; a body now faces its observer
+
+**The proportion fit was the marshmallow.** `fit_to_silhouette` clamped each of
+its two passes to [0.75, 1.35], so a band could take 1.35 twice -- a head inflated
+by 1.82 -- and the mask it was fitting was the player's weapon crop. Measured by
+disabling the fit: fitted (left) is a big-headed, fat-limbed blob; unfitted is a
+slender figure with human proportions. Two fixes, both laws:
+
+1. **The clamp bounds the total move, not each pass.** Applied scale is tracked
+   per band; the target is `applied * observed / planned` clamped once.
+2. **A disagreement is refused, not averaged.** `SilhouetteFit` reports the bands
+   the mask supports and the bands that demanded more than the anatomy allows; a
+   majority of clamped bands means the mask is not this body, so the inferred plan
+   is kept and the refusal is printed. Observed never upgrades.
+
+**A body faces its observer.** The actor's yaw was set once from the seed camera,
+so a posed camera saw the body's side and the face was never in view. A body
+observed from one side can only present that side, so each body is turned about
+its support to the observer each frame (`faced_bodies`). Measured: the same
+close-up before was a smooth helmet with a lump at the right; after, two eyes on a
+broad face. VLM: "the enemy has **visible eyes** but no helmet."
+
+**The observed palette is radiance, not reflectance.** The crop was already lit
+when it was photographed, so using its colours as albedo lit the figure twice: the
+uniform rendered at 0.75 display against the footage's own 0.39. The conversion is
+that relation in the display curve (0.24), applied to every role. VLM before:
+"simple white uniform"; after: "a grey uniform with brown boots".
+
+**The rifle's barrel was `BodyRole::Bone`** -- a pale, wood-coloured role, which
+the VLM read as a "wooden bat". It is metal now (Armor), and reads as a thin bar.
+
+**The face plate was `BodyLayer::Mass`,** which the connectivity law reads as a
+limb and rejects 0.164 m from its parent joint. It is a surface feature of the
+skull, so it is `Surface`; the plan is connected again.
+
+| | marshmallow | now |
+| --- | --- | --- |
+| head | inflated by the compounding clamp | plan's own width |
+| face | never faced the camera | eyes visible to the VLM |
+| uniform | 0.75 display (white) | 0.39 relation (grey) |
+| weapon | pale wood | metal |
+| gate mean | 0.162 (0.93x) | **0.151 (1.01x)** |
+| contrast gap | 0.045 | 0.141 |
+| gate | PASS | **PASS** |
+
+**The contrast gap rose (0.045 -> 0.141) and that is a real trade:** a uniform at
+the footage's own grey is darker than the prior's, so the corpus contrast falls
+away from the source's. Absolute brightness is now exact (1.01x). The aggregate
+disagrees with the observed surface again; the surface is kept and the number is
+recorded.
+
+**Still wrong, per the instrument:** on the two-figure still the VLM reads "no
+visible face ... unusually long torso and short limbs ... goggles ... a baton".
+At close range it sees the eyes; at gameplay distance it does not. The face is
+therefore solved as geometry and not yet as *legibility*, and the limb lengths are
+the next measured target. The learned enemy's baked `set_dynamic_mesh` is also
+still there -- the same one-surface defect, one actor further out.
+
+Artifacts: `out/591_wolf3d_guard_forms.png`, `out/592_wolf3d_guard_field.mp4`.
+
+Suites: 86 play, 19 + 5 CLI.

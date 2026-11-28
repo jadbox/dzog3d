@@ -306,6 +306,42 @@ fn belongs_to_body(capsule: &rheo_dzog_render::room::Capsule, supports: &[([f32;
             && capsule.a[1] <= support[1] + height + 0.35 * reach
     })
 }
+/// Turn each body to face the observer. A body was observed from one side; a
+/// single view cannot say what is behind it, so the realised field presents the
+/// side the observation saw. The rotation is the relation between the seed
+/// camera (which set the body's yaw) and the observer now.
+fn faced_bodies(
+    capsules: &[rheo_dzog_render::room::Capsule],
+    supports: &[([f32; 3], f32)],
+    built: &[f32],
+    eye: [f32; 3],
+) -> Vec<rheo_dzog_render::room::Capsule> {
+    capsules
+        .iter()
+        .map(|capsule| {
+            let Some(index) = supports
+                .iter()
+                .position(|(support, height)| {
+                    belongs_to_body(capsule, &[(*support, *height)])
+                })
+            else {
+                return capsule.clone();
+            };
+            let support = supports[index].0;
+            let desired = (eye[0] - support[0]).atan2(eye[2] - support[2]);
+            let (sin, cos) = (desired - built[index]).sin_cos();
+            let turn = |p: [f32; 3]| {
+                let dx = p[0] - support[0];
+                let dz = p[2] - support[2];
+                [support[0] + dx * cos + dz * sin, p[1], support[2] - dx * sin + dz * cos]
+            };
+            let mut turned = capsule.clone();
+            turned.a = turn(capsule.a);
+            turned.b = turn(capsule.b);
+            turned
+        })
+        .collect()
+}
 pub fn load_doors(path: &Path) -> Vec<([f32; 3], f32, u32)> {
     let Ok(bytes) = std::fs::read(path) else {
         return Vec::new();
@@ -3156,6 +3192,23 @@ pub fn parse_scene(bytes: &[u8]) -> Result<RoomScene, String> {
         // cue measured -- no prior is needed to know by how much.
         let measured_plan = result.spec.plan.clone();
         let mut spec = result.spec;
+        // An observed palette is radiance, not reflectance: the crop was already
+        // lit when it was photographed. Using it as albedo lights the figure a
+        // second time -- the uniform rendered at 0.75 display where the footage's
+        // own grey is 0.39. The factor is that relation, taken in the display
+        // curve the renderer applies (gain 2.33, encode), not a taste.
+        const RADIANCE_TO_ALBEDO: f32 = 0.24;
+        for channel in [
+            &mut spec.skin,
+            &mut spec.dark,
+            &mut spec.bone,
+            &mut spec.armor,
+            &mut spec.eye,
+        ] {
+            for value in channel.iter_mut() {
+                *value *= RADIANCE_TO_ALBEDO;
+            }
+        }
         // Form is composed, not chosen. The anatomy is inference -- one view
         // cannot see depth, the far limbs, or what stands behind -- so the plan
         // is the humanoid. The proportions are observation: the silhouette's own
@@ -3163,12 +3216,36 @@ pub fn parse_scene(bytes: &[u8]) -> Result<RoomScene, String> {
         // poor basis for *topology* (a blob scores well) but a good basis for
         // *width*, which is what it actually measures.
         spec.plan = crate::body::humanoid_plan(crate::body::HumanoidBuild::guard());
-        let fitted = crate::body::fit_to_silhouette(
-            &mut spec.plan,
-            &input.mask,
-            input.grid_w as usize,
-            input.grid_h as usize,
-        );
+        let inferred = spec.plan.clone();
+        let fit = if std::env::var("RHEO_NO_FIT").is_ok() {
+            crate::body::SilhouetteFit {
+                height: 0.0,
+                bands: 0,
+                clamped: 0,
+            }
+        } else {
+            crate::body::fit_to_silhouette(
+                &mut spec.plan,
+                &input.mask,
+                input.grid_w as usize,
+                input.grid_h as usize,
+            )
+        };
+        // A mask that demands more than the anatomy can bend is not this body's
+        // silhouette. The fit is refused, not averaged: the anatomy is inference
+        // and the disagreement is reported, so a crop of something else cannot
+        // dress itself as the actor.
+        let mut fitted = fit.height;
+        if fit.bands > 0 && fit.clamped * 2 > fit.bands {
+            spec.plan = inferred;
+            fitted = 0.0;
+            if std::env::var("RHEO_ACTOR_DEBUG").is_ok() {
+                eprintln!(
+                    "  silhouette refused: {}/{} bands beyond the anatomy",
+                    fit.clamped, fit.bands
+                );
+            }
+        }
         if std::env::var("RHEO_ACTOR_SOLVE").is_ok() {
             // A diagnostic: the silhouette's own winning hypothesis, kept so the
             // measured alternative can be inspected rather than argued about.
@@ -3205,6 +3282,18 @@ pub fn parse_scene(bytes: &[u8]) -> Result<RoomScene, String> {
         } else {
             enemy_body(position, yaw, 0.0, 0.0, 0.0, 0.0, &spec)
         };
+        if std::env::var("RHEO_HEAD_DEBUG").is_ok() {
+            for capsule in body.iter().filter(|c| c.a[1] > 1.9 || c.b[1] > 1.9) {
+                eprintln!(
+                    "  head capsule a {:?} r {:.3} b {:?} rb {:.3} blend {:.3}",
+                    capsule.a.map(|v| (v * 1000.0).round() / 1000.0),
+                    capsule.radius,
+                    capsule.b.map(|v| (v * 1000.0).round() / 1000.0),
+                    capsule.radius_b,
+                    capsule.blend
+                );
+            }
+        }
         if std::env::var("RHEO_ACTOR_DEBUG").is_ok() {
             let top = body.iter().map(|c| c.b[1]).fold(f32::NEG_INFINITY, f32::max);
             let bottom = body.iter().map(|c| c.a[1]).fold(f32::INFINITY, f32::min);
@@ -5375,7 +5464,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
     // triangle mesh -- the figure the eye saw was the mesh, not the smin field.
     // The complex therefore sees the level without the bodies; the bodies are
     // traced analytically from scene.capsules, where their field lives.
-    let supports: Vec<([f32; 3], f32)> = bodies
+    let body_supports: Vec<([f32; 3], f32)> = bodies
         .iter()
         .filter_map(|body| body.at(0.0).map(|point| (point, body.height)))
         .collect();
@@ -5383,20 +5472,25 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
     static_scene.observed = None;
     static_scene
         .capsules
-        .retain(|capsule| !belongs_to_body(capsule, &supports));
+        .retain(|capsule| !belongs_to_body(capsule, &body_supports));
     // The bodies are the frame's dynamic section, not the level's pages: the
     // renderer traces them as their field, which is what a body is.
     let body_capsules: Vec<rheo_dzog_render::room::Capsule> = authored
         .capsules
         .iter()
-        .filter(|capsule| belongs_to_body(capsule, &supports))
+        .filter(|capsule| belongs_to_body(capsule, &body_supports))
         .cloned()
+        .collect();
+    let seed_eye = authored.camera.position;
+    let built_yaws: Vec<f32> = body_supports
+        .iter()
+        .map(|(support, _)| (seed_eye[0] - support[0]).atan2(seed_eye[2] - support[2]))
         .collect();
     if std::env::var("RHEO_ACTOR_DEBUG").is_ok() {
         eprintln!(
             "  bodies {} supports {:?} capsules {} body capsules {}",
             bodies.len(),
-            supports
+            body_supports
                 .iter()
                 .map(|(p, h)| (p.map(|v| (v * 100.0).round() / 100.0), *h))
                 .collect::<Vec<_>>(),
@@ -5835,7 +5929,12 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                     0.5,
                 ));
             }
-            dynamic.extend(body_capsules.iter().cloned());
+            dynamic.extend(faced_bodies(
+                &body_capsules,
+                &body_supports,
+                &built_yaws,
+                scene.camera.position,
+            ));
             complex.set_dynamic(&mut level_frame, &dynamic);
         } else if let Some(actor) = actor.as_ref() {
             let mut dynamic = if options.first_person {
@@ -5889,14 +5988,25 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                     dynamic.extend(combat.weapon_capsules(actor));
                 }
             }
-            dynamic.extend(body_capsules.iter().cloned());
+            dynamic.extend(faced_bodies(
+                &body_capsules,
+                &body_supports,
+                &built_yaws,
+                scene.camera.position,
+            ));
             complex.set_dynamic(&mut level_frame, &dynamic);
         }
         // A body is the frame's dynamic section, however the mode reached this
         // loop: the renderer's implicit sections come from there, not from the
         // authored scene and not from the level's baked pages.
         if level_frame.field.dynamic.is_none() && !body_capsules.is_empty() {
-            complex.set_dynamic(&mut level_frame, &body_capsules);
+            let faced = faced_bodies(
+                &body_capsules,
+                &body_supports,
+                &built_yaws,
+                scene.camera.position,
+            );
+            complex.set_dynamic(&mut level_frame, &faced);
         }
         let observed = complex.observed_geometry_pages(&level_frame);
         scene.observed = Some(observed);
