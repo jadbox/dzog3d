@@ -247,6 +247,11 @@ pub struct BodySeed {
     pub kind: Option<String>,
     #[serde(default)]
     pub provenance: Option<String>,
+    /// The body's own colour, measured from the footage's pixels in its region.
+    /// A support without an appearance reads as a pillar; an observed colour is
+    /// the least an inference may honestly carry.
+    #[serde(default)]
+    pub color: Option<[f32; 3]>,
 }
 
 /// A standing humanoid is about a quarter as wide as it is tall. The observed
@@ -296,7 +301,7 @@ fn place_bodies(
             "a": [at[0], min_y, at[2]],
             "b": [at[0], min_y + height, at[2]],
             "radius": radius,
-            "color": [0.55, 0.50, 0.45],
+            "color": body.color.unwrap_or([0.55, 0.50, 0.45]),
             "emission": 0.0,
             "body": id,
         }));

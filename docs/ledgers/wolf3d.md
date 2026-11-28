@@ -256,3 +256,34 @@ bar (whose height is measurable -- the full-width, static bottom strip).
 
 Neither result is a surprise in hindsight, and both close a path: more views will not
 raise coverage, and the overlay needs the band above the HUD to find the weapon.
+
+## The placed body now carries an observed colour
+
+`--bodies` gained a `color` field, and the guard's colour was measured from its own
+pixels rather than authored: the grounded region `[432,216,480,252]` with the teal door
+background rejected (border median, furthest 30 % kept):
+
+```
+guard mean colour, all pixels     [0.065, 0.400, 0.454]   (the door)
+guard mean colour, body pixels    [0.153, 0.336, 0.379]   519 px
+```
+
+Placed with `provenance: "inference: doorway-distance, observed-colour"`, the body is a
+blue figure in the room instead of a grey pillar -- 5,069 pixels change against the grey
+build (`out/525` versus `out/524`). It is still a capsule: the appearance is a colour,
+not a silhouette, and the guard's 26x24 px crop cannot dress a body.
+
+## The status-bar bound: four detectors, four failures (measured)
+
+Bounding the overlay above the HUD was tried four ways on this capture:
+
+| rule | result |
+| --- | --- |
+| temporal luma stability of rows | status-bar rows 28-35 luma std against a 24.8 median -- the HUD *animates* (score, health, face) |
+| strongest full-width horizontal edge | span 0.10 at row 278, and 0.00 across the lower half: the 3x upscale smooths the bevel |
+| exactly constant pixels | 0.4 % of the frame, spread over the top two thirds, not a bottom band |
+| row-wise low-std band (0.6 x median) | a 6-pixel band at the very bottom, 1 % of height |
+
+So the status bar cannot be located by these statistics either. The remaining options are
+an authored band (a display convention, not a measurement) or a capture whose HUD
+differs from its playfield in a way these statistics can see.
