@@ -794,3 +794,29 @@ That is the honest state of the level set: `fov` repaired, room sane, camera hei
 wrong by 1.55 m. The next engine step is a floor estimate that does not depend on the
 lowest quantile of a sparse cloud -- but with 207 points there may not be a floor in
 the data to find.
+
+## The sparse-cloud eye height is repaired, and the gate disagrees with it
+
+On the level set the cloud has nothing below the observer, so the lowest quantile is
+the camera itself and the old gauge put the eye at **0.05 m**. The rule now: a room
+holds its standing observer, so with no measured floor the eye is half the room and
+the *measured ceiling* sets the offset.
+
+```
+before   room 24.87 x 3.20 x 21.17   camera y 0.05
+after    room 24.87 x 4.74 x 21.17   camera y 1.60
+         generated world 43.25 x 6.27 x 78.96 m
+```
+
+`out/513` is a proper eye-level room -- a large space, a doorway on the left, a
+ceiling light -- not the floor-level slice of a flat wall.
+
+**And the gate gets worse: 0.4420 -> 1.1322.** The floor-level camera scored better
+because a grey floor filling the frame resembles the source's dark statistics; the
+correct eye-level view does not. This is the second time the gate has rewarded a
+defect (the first was black page holes at 0.1892). The gate is a radiance-statistics
+gate, not a geometry gate; it cannot certify `-camera height-` and must not be read as
+if it could.
+
+Both numbers are recorded. The geometric fix stands on its own evidence: a camera at
+5 cm is impossible for a standing observer, and the render shows it.

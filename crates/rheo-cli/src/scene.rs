@@ -1125,13 +1125,22 @@ pub fn build(
     // when a fitted floor plane identifies it. The aligned-frame fallback is
     // only for a seed with no horizontal plane at all.
     let scale = EYE_HEIGHT_M / observer_h;
-    let height = ((y1 - y0) * scale).max(EYE_HEIGHT_M);
+    // When the cloud has nothing below the observer there is no floor to stand on,
+    // only a ceiling above it. A room holds its standing observer, so the eye is
+    // half the room: the measured ceiling sets the offset and the floor follows.
+    let floor_observed = floor_y.is_some() || (cam_median - y0) > 0.25 * (y1 - y0);
+    let (height, eye_m) = if floor_observed {
+        (((y1 - y0) * scale).max(EYE_HEIGHT_M), (cam_median - y0) * scale)
+    } else {
+        let height = (EYE_HEIGHT_M + (y1 - cam_median) * scale).max(2.0 * EYE_HEIGHT_M);
+        (height, EYE_HEIGHT_M)
+    };
     // Floor at y = 0: a room is described from its floor, not the SfM origin.
     let room_min = [x0 * scale, 0.0, z0 * scale];
     let room_max = [x1 * scale, height, z1 * scale];
     let mut position = [
         camera_position[0] * scale,
-        (camera_position[1] - y0) * scale,
+        eye_m,
         camera_position[2] * scale,
     ];
     // The room must contain the whole observer path, not just the seed camera:
