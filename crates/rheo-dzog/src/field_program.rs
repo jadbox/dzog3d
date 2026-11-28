@@ -345,7 +345,15 @@ fn place_bodies(
                     // over the frame height, through the frame's own field of view.
                     let angular = height_px as f32 / SPRITE_FRAME_PX
                         * 2.0 * (0.5 * SPRITE_FOV_DEG.to_radians()).tan();
-                    let sprite_height = (angular * body.distance_m).clamp(0.02, height);
+                    let measured = (angular * body.distance_m).clamp(0.02, height);
+                    // Diagnostic: a sprite at its measured angle can be a few pixels
+                    // on screen; this restores the body height to separate "too small
+                    // to see" from "not drawn".
+                    let sprite_height = if std::env::var("RHEO_SPRITE_FULL").is_ok() {
+                        height
+                    } else {
+                        measured
+                    };
                     billboards.push(json!({
                         "position": at,
                         "up": [0.0, 1.0, 0.0],

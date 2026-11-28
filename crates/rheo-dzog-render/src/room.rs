@@ -11770,6 +11770,16 @@ impl RoomRenderer {
         self.billboards = sprites.to_vec();
         self.billboard_bind = None;
         self.billboard_vertex_count = 0;
+        if std::env::var("DZOG_BILLBOARD_DEBUG").is_ok() {
+            eprintln!("billboards: {} sprites", sprites.len());
+            for sprite in sprites {
+                eprintln!(
+                    "  at {:?} w {:.3} h {:.3} px {}x{} rgba {}",
+                    sprite.position, sprite.width, sprite.height,
+                    sprite.width_px, sprite.height_px, sprite.rgba.len()
+                );
+            }
+        }
         if sprites.is_empty() {
             return;
         }
@@ -14250,6 +14260,9 @@ impl RoomRenderer {
                 pass.set_pipeline(pipeline);
                 pass.set_bind_group(0, bind, &[]);
                 pass.set_vertex_buffer(0, vertices.slice(..));
+                if std::env::var("DZOG_BILLBOARD_DEBUG").is_ok() {
+                    eprintln!("billboard pass: draw {} vertices", self.billboard_vertex_count);
+                }
                 pass.draw(0..self.billboard_vertex_count, 0..1);
             }
         }

@@ -1,50 +1,3 @@
-were tried (as-is, vertical flip, 180-degree rotation); none reads. A tall sprite needs a
-tall tile or a billboard, not a square panel.
-
-So the remaining appearance gap has one cause, measured: **a square texture tile for a
-non-square sprite.** Either the atlas needs per-page dimensions, or the body needs the
-actor billboard primitive. The support itself is now correct and measured.
-
-## The page's orientation, measured -- and my probe was not asymmetric enough
-
-The guard's page rendered rotated 90 degrees. Three guesses (as-is, vertical flip,
-180-degree rotation) all failed, so a marker probe was built: a page with a red square in
-one corner, rendered to see where it lands.
-
-```
-red bbox x 301..449, y 106..254    quad x ~300..600, y ~100..330
--> the image's top-left lands at the quad's top-left
-```
-
-That reading said "identity" -- **and it was useless**, because the marker was a *square*.
-A square is invariant under 90-degree rotation, so the probe could not distinguish identity
-from a transpose. A bar (64 x 32) would have answered it immediately.
-
-The sprite is nevertheless demonstrably transposed: rotating the page 90 degrees puts the
-figure **upright** -- a pale guard with its head at the top, standing against the blue
-doorway, filling the quad. `out/535` is that frame.
-
-**Two lessons, both cheap:** an instrument must break the symmetry it is meant to detect,
-and a blurred sprite gives no feedback about which way is up -- only a marker does.
-
-## The enemy reads as a guard -- VLM, verbatim
-
-After the page was transposed and padded to a square tile (`out/535`, `out/537`):
-
-> **(1) It appears to be a guard or enemy.** The object is positioned centrally, has a
-> vaguely humanoid shape with a head and torso, and is rendered with a pixelated,
-> low-resolution texture characteristic of Wolfenstein 3D's enemies... **rather than a
-> structural element like a pillar.**
-> (2) ... the HUD at the bottom also confirms this, showing "ENEMY 3/3".
-
-That is the first time the placed enemy has been read as a guard rather than a pillar --
-and it took the measured support (4.57 m, 2.53 m from `f_0019`'s 123x261 silhouette), the
-square-padded tile, and the 90-degree transpose.
-
-## Artifacts (the run's visual record)
-
-| file | what it shows |
-| --- | --- |
 | `out/528` | panels coloured from observed points/views |
 | `out/529` | brick-framed doorway with the teal room beyond |
 | `out/530` | doorway tour (120 frames) |
@@ -1026,5 +979,53 @@ it but may not change it.
 **Suite note:** `deferred_budget_holds_at_1080p` failed once under full parallel load and passes
 alone (p95 14.08 ms) and passes in the suite when uncontended -- a timing assertion, recorded as
 flaky under contention rather than silently tolerated.
+
+Suites: 194 render.
+
+[showing lines 48-1030 of 1030; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_2239c8424001tveowNnaQVBMzX.out]
+## The item is drawn; it is too small to be seen (proven, not inferred)
+
+Aimed exactly at the support (the billboard's own position read from the bundle, not
+remembered), the render is **byte-identical** to the same world without the item. So the sprite
+is either culled or invisible. Instrumenting the path settles which:
+
+```
+$ DZOG_BILLBOARD_DEBUG=1 rheo-play ...   billboards: 1 sprites / billboard pass: draw 6 vertices
+```
+
+It is drawn. Then the size law is the whole story:
+
+| sprite height | changed pixels at 2.27 m |
+| --- | --- |
+| 0.150 m (measured) | **0** |
+| 0.500 m (body height, `RHEO_SPRITE_FULL=1`) | **5 594** |
+
+Even the 0.5 m sprite changes only 5.6 k of 205 k pixels, because the floor occludes everything
+below the sprite's base: the quad stands on the ground, and from a 1.45 m eye the ground line
+cuts it. At the measured 0.15 m the visible remainder is about two pixels tall, which does not
+survive an 8-bit difference at all.
+
+So the two facts are now settled, and they are not an engine defect:
+
+1. the billboard path is exercised and the sprite is drawn;
+2. the source's 22-px pickup, placed at its measured angular size, is **below the resolution of
+   the frame it is drawn in** at any distance a player takes it from.
+
+## The gaze law, and what it did not fix
+
+The walk never had the item in frame for a second reason: a floor support sits far below a
+level gaze, so a body walking straight at one looks over it. The observer now takes the
+target's elevation, bounded to what a head can do (`look = atan(drop/reach)` clamped, fading in
+within 4 m). That is correct and stays -- but it cannot enlarge a sprite, so the clip still
+shows no pickup.
+
+## Blocked, precisely
+
+The item cannot be demonstrated from this footage. Needed from outside: **one frame where a
+pickup is within ~2 m of the camera**, or **one hand-marked box** around a pickup you know is
+there. With either, the chain is already built end to end: crop -> page -> billboard -> measured
+angular size -> provenance, and the loop becomes readable.
+
+Artefacts: `out/569_wolf3d_pickup_clip.mp4` (the walk; item drawn but sub-pixel).
 
 Suites: 194 render.

@@ -5455,6 +5455,32 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             } else {
                 actor.follow_camera(&scene)
             };
+            // An observer looks at what it is approaching. A floor support sits
+            // below a level gaze, so a body walking straight at one never sees it:
+            // the gaze takes the target's elevation, bounded to what a head can do.
+            if options.first_person {
+                if let Some(target) = interactables
+                    .as_ref()
+                    .and_then(|set| {
+                        set.iter()
+                            .filter(|object| !object.active() && object.action == ActionKind::Pickup)
+                            .min_by(|a, b| {
+                                let da = (a.position[0] - actor.position[0]).hypot(a.position[2] - actor.position[2]);
+                                let db = (b.position[0] - actor.position[0]).hypot(b.position[2] - actor.position[2]);
+                                da.total_cmp(&db)
+                            })
+                    })
+                {
+                    let dx = target.position[0] - actor.position[0];
+                    let dz = target.position[2] - actor.position[2];
+                    let reach = dx.hypot(dz).max(0.2);
+                    let drop = target.position[1] - (actor.position[1] + 1.6);
+                    let look = (drop / reach).atan().clamp(-0.9, 0.2);
+                    // A body looks where it is going; it does not stare at its feet.
+                    let near = (1.0 - (reach / 4.0).clamp(0.0, 1.0)).max(0.0);
+                    scene.camera.pitch = look * near;
+                }
+            }
             if std::env::var("RHEO_SESSION_DEBUG").is_ok() && frame % 30 == 0 {
                 eprintln!(
                     "session: camera at {:?} yaw {:.2} pitch {:.2}",
