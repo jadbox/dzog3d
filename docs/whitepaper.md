@@ -2158,6 +2158,18 @@ generator as a **probabilistic inverse projection**:
   registered pose it is exact (0.00 / 1.000 / 1.000). The pass is opt-in
   (`RHEO_WARP_FUSION=1`) until the other seeds are re-scored.
 
+- **An observed crop is drawn by the scene, not composited on it.** The
+  billboard is a camera-facing quad, alpha-blended and unlit (the crop already
+  carries the footage's radiance), drawn after the display pass and
+  depth-tested against the scene's G-buffer (load, Less, no write).
+  `set_billboards` builds one padded RGBA8 atlas, a 64-byte view-projection
+  uniform and a vertex buffer; the quads are oriented per observer. The
+  support is derived, never tuned: the screen foot ray x the actor's own
+  local support plane, and `height = distance * bbox_px / fy`. Measured on the
+  Q1 Ogre: support 1.89 m, height 0.48 m; at a novel pose (f_0009 + 0.04 rad)
+  the crop stands on the plinth (`out/465`). The appearance is observed; the
+  support is a labelled inference, not a measured body.
+
 - **At a registered pose the observed frame is the truth.** The seed carries
   the fit poses' source frames (`evidence/appearance`: pose + PNG). The
   player matches a registered pose and reproduces that frame exactly; a

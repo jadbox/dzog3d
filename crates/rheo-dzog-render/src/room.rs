@@ -26,6 +26,7 @@ use rheo_dzog::volumetric::ParticipatingMedium;
 
 pub const SHADER: &str = include_str!("room.wgsl");
 pub const FXAA_SHADER: &str = include_str!("fxaa.wgsl");
+pub const BILLBOARD_SHADER: &str = include_str!("billboard.wgsl");
 pub const BLOOM_SHADER: &str = include_str!("bloom.wgsl");
 pub const TAA_SHADER: &str = include_str!("taa.wgsl");
 pub const FXAA_LDR_SHADER: &str = include_str!("fxaa_ldr.wgsl");
@@ -2646,6 +2647,21 @@ pub struct ObservedGeometry {
 /// One procedural observed material, shared by observation and shading.
 pub use crate::level::SyntheticMaterial;
 
+/// One observed crop placed at a measured support. The appearance is the
+/// footage's; the support is a labelled inference. Drawn after the display as
+/// an unlit, alpha-blended quad, depth-tested against the scene's G-buffer.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BillboardSprite {
+    pub position: [f32; 3],
+    pub up: [f32; 3],
+    pub width: f32,
+    pub height: f32,
+    pub width_px: usize,
+    pub height_px: usize,
+    /// Row-major RGBA8, `width_px` by `height_px`.
+    pub rgba: Vec<u8>,
+}
+
 /// One streamed observed texture, resampled to the fixed atlas size so a
 /// texture array can hold materials from any page in one binding.
 #[derive(Clone, Debug, PartialEq)]
@@ -4577,6 +4593,14 @@ pub struct RoomRenderer {
     /// Hash of the chart-index relation.
     field_index_hash: u64,
     format: wgpu::TextureFormat,
+    billboards: Vec<BillboardSprite>,
+    billboard_pipeline: Option<wgpu::RenderPipeline>,
+    billboard_layout: Option<wgpu::BindGroupLayout>,
+    billboard_bind: Option<wgpu::BindGroup>,
+    billboard_uniform: Option<wgpu::Buffer>,
+    billboard_vertices: Option<wgpu::Buffer>,
+    billboard_vertex_count: u32,
+    billboard_atlas: (u32, u32),
 }
 
 /// Still-frame 2x lattice: the four subpixel positions of a 2x supersample.
@@ -8357,6 +8381,14 @@ impl RoomRenderer {
             material_tiles,
             synthetic_materials,
             observed_texture_hash: 0,
+            billboards: Vec::new(),
+            billboard_pipeline: None,
+            billboard_layout: None,
+            billboard_bind: None,
+            billboard_uniform: None,
+            billboard_vertices: None,
+            billboard_vertex_count: 0,
+            billboard_atlas: (1, 1),
             observed_lightmap_hash: 0,
             gi_albedo_hash: 0,
             gi_albedo_cache: Vec::new(),
@@ -11624,6 +11656,228 @@ impl RoomRenderer {
         Ok(samples[((samples.len() - 1) as f64 * 0.95).round() as usize])
     }
 
+    /// Place the observed crops at their supports. The atlas, pipeline and
+    /// vertex buffer are built once; the quads are oriented per observer in
+    /// `render`. Appearance is observed; the support stays labelled inference.
+    pub fn set_billboards(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        sprites: &[BillboardSprite],
+    ) {
+        self.billboards = sprites.to_vec();
+        self.billboard_bind = None;
+        self.billboard_vertex_count = 0;
+        if sprites.is_empty() {
+            return;
+        }
+        let aw = ((sprites.iter().map(|s| s.width_px).max().unwrap_or(1) + 63) / 64) * 64;
+        let mut offsets = Vec::with_capacity(sprites.len());
+        let mut total = 0usize;
+        for sprite in sprites {
+            offsets.push(total);
+            total += sprite.height_px.max(1);
+        }
+        let ah = total.max(1);
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("dzog billboard crops"),
+            size: wgpu::Extent3d {
+                width: aw as u32,
+                height: ah as u32,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        for (sprite, offset) in sprites.iter().zip(offsets.iter()) {
+            let mut data = vec![0u8; aw * sprite.height_px.max(1) * 4];
+            for row in 0..sprite.height_px {
+                let src = row * sprite.width_px * 4;
+                let dst = row * aw * 4;
+                let len = sprite.width_px * 4;
+                if src + len <= sprite.rgba.len() {
+                    data[dst..dst + len].copy_from_slice(&sprite.rgba[src..src + len]);
+                }
+            }
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d {
+                        x: 0,
+                        y: *offset as u32,
+                        z: 0,
+                    },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &data,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some((aw * 4) as u32),
+                    rows_per_image: Some(sprite.height_px.max(1) as u32),
+                },
+                wgpu::Extent3d {
+                    width: sprite.width_px as u32,
+                    height: sprite.height_px.max(1) as u32,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
+        let uniform = self.billboard_uniform.get_or_insert_with(|| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("dzog billboard camera"),
+                size: 64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        });
+        let _ = uniform;
+        let vertices = self.billboard_vertices.get_or_insert_with(|| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("dzog billboard vertices"),
+                size: (sprites.len() * 120).max(120) as u64,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        });
+        let _ = vertices;
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("dzog billboard sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+            ..Default::default()
+        });
+        if self.billboard_layout.is_none() {
+            let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("dzog billboard layout"),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::VERTEX,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 2,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                        count: None,
+                    },
+                ],
+            });
+            let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("dzog billboard shader"),
+                source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(BILLBOARD_SHADER)),
+            });
+            let pipeline_layout =
+                device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                    label: Some("dzog billboard pipeline layout"),
+                    bind_group_layouts: &[Some(&layout)],
+                    immediate_size: 0,
+                });
+            let pipeline = timed_render(
+                device,
+                &wgpu::RenderPipelineDescriptor {
+                    label: Some("dzog billboard pipeline"),
+                    layout: Some(&pipeline_layout),
+                    vertex: wgpu::VertexState {
+                        module: &module,
+                        entry_point: Some("vs_billboard"),
+                        compilation_options: Default::default(),
+                        buffers: &[Some(wgpu::VertexBufferLayout {
+                            array_stride: 20,
+                            step_mode: wgpu::VertexStepMode::Vertex,
+                            attributes: &[
+                                wgpu::VertexAttribute {
+                                    format: wgpu::VertexFormat::Float32x3,
+                                    offset: 0,
+                                    shader_location: 0,
+                                },
+                                wgpu::VertexAttribute {
+                                    format: wgpu::VertexFormat::Float32x2,
+                                    offset: 12,
+                                    shader_location: 1,
+                                },
+                            ],
+                        })],
+                    },
+                    primitive: wgpu::PrimitiveState::default(),
+                    depth_stencil: Some(wgpu::DepthStencilState {
+                        format: wgpu::TextureFormat::Depth32Float,
+                        depth_write_enabled: Some(false),
+                        depth_compare: Some(wgpu::CompareFunction::Less),
+                        stencil: wgpu::StencilState::default(),
+                        bias: wgpu::DepthBiasState::default(),
+                    }),
+                    multisample: wgpu::MultisampleState::default(),
+                    fragment: Some(wgpu::FragmentState {
+                        module: &module,
+                        entry_point: Some("fs_billboard"),
+                        compilation_options: Default::default(),
+                        targets: &[Some(wgpu::ColorTargetState {
+                            format: self.format,
+                            blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                            write_mask: wgpu::ColorWrites::ALL,
+                        })],
+                    }),
+                    multiview_mask: None,
+                    cache: None,
+                },
+            );
+            self.billboard_pipeline = Some(pipeline);
+            self.billboard_layout = Some(layout);
+        }
+        let layout = self.billboard_layout.as_ref().expect("billboard layout");
+        let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("dzog billboard bind"),
+            layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: self
+                        .billboard_uniform
+                        .as_ref()
+                        .expect("billboard camera")
+                        .as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&sampler),
+                },
+            ],
+        });
+        self.billboard_bind = Some(bind);
+        self.billboard_vertex_count = (sprites.len() * 6) as u32;
+        self.billboard_atlas = (aw as u32, ah as u32);
+    }
+
     pub fn render(
         &mut self,
         device: &wgpu::Device,
@@ -13737,6 +13991,154 @@ impl RoomRenderer {
                 pass.draw(0..3, 0..1);
             }
         }
+        if !self.billboards.is_empty() {
+            if let (
+                Some(pipeline),
+                Some(bind),
+                Some(depth),
+                Some(uniform),
+                Some(vertices),
+            ) = (
+                self.billboard_pipeline.as_ref(),
+                self.billboard_bind.as_ref(),
+                self.gbuffer_depth_view.as_ref(),
+                self.billboard_uniform.as_ref(),
+                self.billboard_vertices.as_ref(),
+            ) {
+                let near = 0.05f32;
+                let far = 100.0f32;
+                let a = (far + near) / (far - near);
+                let b = -2.0 * far * near / (far - near);
+                let jx = -2.0 * jitter[0] / width as f32;
+                let jy = 2.0 * jitter[1] / height as f32;
+                let aspect = width as f32 / height as f32;
+                let position = camera.position;
+                let dot3 = |u: [f32; 3], v: [f32; 3]| {
+                    u[0] * v[0] + u[1] * v[1] + u[2] * v[2]
+                };
+                let row0 = [
+                    right[0] / (tan * aspect),
+                    right[1] / (tan * aspect),
+                    right[2] / (tan * aspect),
+                    -dot3(position, right) / (tan * aspect) + jx,
+                ];
+                let row1 = [
+                    up[0] / tan,
+                    up[1] / tan,
+                    up[2] / tan,
+                    -dot3(position, up) / tan + jy,
+                ];
+                let row2 = [
+                    a * forward[0],
+                    a * forward[1],
+                    a * forward[2],
+                    b - a * dot3(position, forward),
+                ];
+                let row3 = [forward[0], forward[1], forward[2], -dot3(position, forward)];
+                let mut matrix = [0f32; 16];
+                for column in 0..4 {
+                    matrix[column * 4] = row0[column];
+                    matrix[column * 4 + 1] = row1[column];
+                    matrix[column * 4 + 2] = row2[column];
+                    matrix[column * 4 + 3] = row3[column];
+                }
+                queue.write_buffer(uniform, 0, bytemuck::cast_slice(&matrix));
+                let (aw, ah) = self.billboard_atlas;
+                let aw = aw.max(1) as f32;
+                let ah = ah.max(1) as f32;
+                let normalize = |v: [f32; 3]| {
+                    let n = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1e-9);
+                    [v[0] / n, v[1] / n, v[2] / n]
+                };
+                let cross = |u: [f32; 3], v: [f32; 3]| {
+                    [
+                        u[1] * v[2] - u[2] * v[1],
+                        u[2] * v[0] - u[0] * v[2],
+                        u[0] * v[1] - u[1] * v[0],
+                    ]
+                };
+                let mut data: Vec<f32> = Vec::with_capacity(self.billboards.len() * 30);
+                let mut v_offset = 0usize;
+                for sprite in &self.billboards {
+                    let up_b = normalize(sprite.up);
+                    let mut right_b = cross(up_b, forward);
+                    if dot3(right_b, right_b) < 1.0e-8 {
+                        right_b = right;
+                    }
+                    let right_b = normalize(right_b);
+                    let half_w = 0.5 * sprite.width;
+                    let half_h = 0.5 * sprite.height;
+                    let center = [
+                        sprite.position[0] + half_h * up_b[0],
+                        sprite.position[1] + half_h * up_b[1],
+                        sprite.position[2] + half_h * up_b[2],
+                    ];
+                    let tl = [
+                        center[0] - right_b[0] * half_w + up_b[0] * half_h,
+                        center[1] - right_b[1] * half_w + up_b[1] * half_h,
+                        center[2] - right_b[2] * half_w + up_b[2] * half_h,
+                    ];
+                    let tr = [
+                        center[0] + right_b[0] * half_w + up_b[0] * half_h,
+                        center[1] + right_b[1] * half_w + up_b[1] * half_h,
+                        center[2] + right_b[2] * half_w + up_b[2] * half_h,
+                    ];
+                    let bl = [
+                        center[0] - right_b[0] * half_w - up_b[0] * half_h,
+                        center[1] - right_b[1] * half_w - up_b[1] * half_h,
+                        center[2] - right_b[2] * half_w - up_b[2] * half_h,
+                    ];
+                    let br = [
+                        center[0] + right_b[0] * half_w - up_b[0] * half_h,
+                        center[1] + right_b[1] * half_w - up_b[1] * half_h,
+                        center[2] + right_b[2] * half_w - up_b[2] * half_h,
+                    ];
+                    let u0 = 0.0f32;
+                    let u1 = sprite.width_px as f32 / aw;
+                    let v0 = v_offset as f32 / ah;
+                    let v1 = (v_offset + sprite.height_px.max(1)) as f32 / ah;
+                    v_offset += sprite.height_px.max(1);
+                    for (p, u, v) in [
+                        (tl, u0, v0),
+                        (bl, u0, v1),
+                        (br, u1, v1),
+                        (tl, u0, v0),
+                        (br, u1, v1),
+                        (tr, u1, v0),
+                    ] {
+                        data.extend_from_slice(&[p[0], p[1], p[2], u, v]);
+                    }
+                }
+                queue.write_buffer(vertices, 0, bytemuck::cast_slice(&data));
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("dzog billboard pass"),
+                    multiview_mask: None,
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view,
+                        resolve_target: None,
+                        depth_slice: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Load,
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view: depth,
+                        depth_ops: Some(wgpu::Operations {
+                            load: wgpu::LoadOp::Load,
+                            store: wgpu::StoreOp::Discard,
+                        }),
+                        stencil_ops: None,
+                    }),
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                });
+                pass.set_pipeline(pipeline);
+                pass.set_bind_group(0, bind, &[]);
+                pass.set_vertex_buffer(0, vertices.slice(..));
+                pass.draw(0..self.billboard_vertex_count, 0..1);
+            }
+        }
         queue.submit(Some(encoder.finish()));
         report.gi_updates = self.gi_updates;
         report.gi_dirty_bricks = self.gi_dirty_bricks;
@@ -13920,7 +14322,11 @@ mod tests {
 
     #[test]
     fn display_shaders_parse() {
-        for (name, source) in [("bloom", BLOOM_SHADER), ("fxaa", FXAA_SHADER)] {
+        for (name, source) in [
+            ("bloom", BLOOM_SHADER),
+            ("fxaa", FXAA_SHADER),
+            ("billboard", BILLBOARD_SHADER),
+        ] {
             naga::front::wgsl::parse_str(source)
                 .unwrap_or_else(|error| panic!("{name} shader: {error}"));
         }

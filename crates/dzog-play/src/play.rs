@@ -526,112 +526,6 @@ pub fn load_observed_field(path: &Path) -> ObservedField {
     ObservedField { views, panels }
 }
 
-/// Composite the observed crops as camera-facing billboards at their measured
-/// supports. The appearance is the footage's crop; the position is
-/// `inferred-support`. Each billboard is depth-tested against the measured
-/// depth where the warp wrote one (a nearer observed surface occludes it).
-fn composite_billboards(
-    rgba: &mut [u8],
-    width: usize,
-    height: usize,
-    camera: &rheo_dzog_render::room::RoomCamera,
-    billboards: &[Billboard],
-    depth: Option<&[f32]>,
-) {
-    if width < 2 || height < 2 || rgba.len() < width * height * 4 {
-        return;
-    }
-    let cross = |a: [f32; 3], b: [f32; 3]| {
-        [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
-    };
-    let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-    let unit = |a: [f32; 3]| {
-        let n = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt().max(1e-9);
-        [a[0] / n, a[1] / n, a[2] / n]
-    };
-    let forward = [
-        camera.yaw.sin() * camera.pitch.cos(),
-        camera.pitch.sin(),
-        camera.yaw.cos() * camera.pitch.cos(),
-    ];
-    let right = unit(cross([0.0, 1.0, 0.0], forward));
-    let up_cam = cross(right, forward);
-    let tan = (0.5 * camera.fov_deg.to_radians()).tan().max(1e-6);
-    let fx = height as f32 * 0.5 / tan;
-    let cx = width as f32 * 0.5;
-    let cy = height as f32 * 0.5;
-    for billboard in billboards {
-        let up = unit(billboard.up);
-        let center = [
-            billboard.position[0] + 0.5 * billboard.height * up[0],
-            billboard.position[1] + 0.5 * billboard.height * up[1],
-            billboard.position[2] + 0.5 * billboard.height * up[2],
-        ];
-        let off = [
-            center[0] - camera.position[0],
-            center[1] - camera.position[1],
-            center[2] - camera.position[2],
-        ];
-        let z = dot(off, forward);
-        if z <= 0.05 {
-            continue;
-        }
-        let u = cx + fx * dot(off, right) / z;
-        let v = cy - fx * dot(off, up_cam) / z;
-        let h_px = fx * billboard.height / z;
-        let w_px = fx * billboard.width / z;
-        if h_px < 1.0 || w_px < 1.0 {
-            continue;
-        }
-        let left = u - 0.5 * w_px;
-        let top = v - 0.5 * h_px;
-        let x0 = left.floor().max(0.0) as usize;
-        let x1 = (left + w_px).ceil().min(width as f32) as usize;
-        let y0 = top.floor().max(0.0) as usize;
-        let y1 = (top + h_px).ceil().min(height as f32) as usize;
-        for y in y0..y1 {
-            let sv = (y as f32 + 0.5 - top) / h_px;
-            if !(0.0..1.0).contains(&sv) {
-                continue;
-            }
-            let sy = (sv * billboard.height_px as f32) as usize;
-            if sy >= billboard.height_px {
-                continue;
-            }
-            for x in x0..x1 {
-                let su = (x as f32 + 0.5 - left) / w_px;
-                if !(0.0..1.0).contains(&su) {
-                    continue;
-                }
-                let sx = (su * billboard.width_px as f32) as usize;
-                if sx >= billboard.width_px {
-                    continue;
-                }
-                let source = (sy * billboard.width_px + sx) * 4;
-                let alpha = billboard.rgba[source + 3] as f32 / 255.0;
-                if alpha <= 0.01 {
-                    continue;
-                }
-                if let Some(depth) = depth {
-                    let at = y * width + x;
-                    if at < depth.len() && depth[at].is_finite() && depth[at] < z - 0.05 {
-                        continue;
-                    }
-                }
-                let target = (y * width + x) * 4;
-                for channel in 0..3 {
-                    let over = billboard.rgba[source + channel] as f32;
-                    let under = rgba[target + channel] as f32;
-                    rgba[target + channel] = (over * alpha + under * (1.0 - alpha))
-                        .round()
-                        .clamp(0.0, 255.0) as u8;
-                }
-                rgba[target + 3] = 255;
-            }
-        }
-    }
-}
-
 /// Forward warp from measured per-view depth. Each valid depth texel is a
 /// measured 3-D point; its observed colour is splatted into the novel camera
 /// with a z-buffer. The `rgba` already holds the proxy render, which stays as
@@ -4407,6 +4301,24 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         env_dims("RHEO_DIMS_local", LOCAL_DIMS),
     )?;
     renderer.set_gi_period(gi_period);
+    // The observed crops are drawn by the renderer's own depth-tested pass.
+    // Appearance is observed; the support remains a labelled inference.
+    if !style.billboards.is_empty() {
+        let sprites: Vec<rheo_dzog_render::room::BillboardSprite> = style
+            .billboards
+            .iter()
+            .map(|b| rheo_dzog_render::room::BillboardSprite {
+                position: b.position,
+                up: b.up,
+                width: b.width,
+                height: b.height,
+                width_px: b.width_px,
+                height_px: b.height_px,
+                rgba: b.rgba.clone(),
+            })
+            .collect();
+        renderer.set_billboards(&device, &queue, &sprites);
+    }
     // Diagnostic: per-frame page residency. A non-zero `pending` or `stale`
     // count under motion means a surface is sampling a fallback page.
     let page_stats = std::env::var("RHEO_PAGE_STATS").is_ok();
@@ -4993,25 +4905,14 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         let observed = observed_views
             .iter()
             .find(|view| view.matches(&scene.camera));
-        let mut warp_depth: Option<Vec<f32>> = None;
         if observed.is_none() && !observed_views.is_empty() {
-            warp_depth = reproject_observed(
+            reproject_observed(
                 &mut rgba,
                 options.width as usize,
                 options.height as usize,
                 &observed_field.panels,
                 &scene.camera,
                 observed_views,
-            );
-        }
-        if !style.billboards.is_empty() {
-            composite_billboards(
-                &mut rgba,
-                options.width as usize,
-                options.height as usize,
-                &scene.camera,
-                &style.billboards,
-                warp_depth.as_deref(),
             );
         }
         if roll.abs() > 1.0e-5 {
