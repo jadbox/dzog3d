@@ -308,6 +308,12 @@ pub fn generate(program: &FieldProgram, seed: u64) -> Value {
         }));
     };
     // Boundaries lie inside the room box: the shell is the room's own skin.
+    let door_extent = width;
+    let door_centre = 0.2 * door_extent * (stream.unit() - 0.5);
+    let door_half = (0.25 * height).min(0.25 * width);
+    let door_lift = min_y + 0.65 * height;
+    let niche = (0.5 * height).min(0.3 * depth);
+    let door_reveal = 0.15 * height.min(0.5 * width);
     // The gluing: a second region of different size joins through the
     // corridor. The portal keeps the corridor's aperture; the region beyond
     // may differ, so the morphism is a translation plus a scale about the
@@ -333,8 +339,20 @@ pub fn generate(program: &FieldProgram, seed: u64) -> Value {
         union_top = union_top.max(top);
         cursor = z_end;
     }
-    let union_hx = chain_hx + thickness;
+    // The loop closes through a return path outside the chain: the junction
+    // corridor opens +x into a passage, which meets a return corridor running
+    // +z to the last region's side door. One aperture width, one relation.
+    let return_w = 2.0 * door_half;
+    let return_inner = chain_hx + thickness + return_w;
+    let return_x = return_inner + return_w;
+    let union_hx = return_x + thickness;
     let union_max_z = cursor;
+    let z_mid2 = chain
+        .last()
+        .map(|(_, z_start, z_end, _)| 0.5 * (z_start + z_end))
+        .unwrap_or(0.5 * hz);
+    let first_start = chain.first().map(|(_, start, _, _)| *start).unwrap_or(hz);
+    let last_hx = chain.last().map(|(hx_i, _, _, _)| *hx_i).unwrap_or(hx);
     panel(
         [-union_hx, min_y, -hz],
         [union_hx, min_y + thickness, union_max_z],
@@ -364,12 +382,6 @@ pub fn generate(program: &FieldProgram, seed: u64) -> Value {
     // The doorway is composed on the far wall (z+) so the observer faces it:
     // two flanks, a lintel, and a niche behind the opening. The niche is the
     // second region; the aperture is its threshold.
-    let door_extent = width;
-    let door_centre = 0.2 * door_extent * (stream.unit() - 0.5);
-    let door_half = (0.25 * height).min(0.25 * width);
-    let door_lift = min_y + 0.65 * height;
-    let niche = (0.5 * height).min(0.3 * depth);
-    let door_reveal = 0.15 * height.min(0.5 * width);
     let mut wall_panels: Vec<[f32; 3]> = Vec::new();
     for wall in 0..4 {
         if wall == 3 {
@@ -414,13 +426,15 @@ pub fn generate(program: &FieldProgram, seed: u64) -> Value {
                     wall_form,
                     "inferred-from-field",
                 );
-                panel(
-                    [b1, min_y, previous],
-                    [b1 + thickness, max_y, *z_start],
-                    albedo,
-                    wall_form,
-                    "inferred-from-field",
-                );
+                if region > 0 {
+                    panel(
+                        [b1, min_y, previous],
+                        [b1 + thickness, max_y, *z_start],
+                        albedo,
+                        wall_form,
+                        "inferred-from-field",
+                    );
+                }
                 // The near portal wall with the shared aperture.
                 panel(
                     [-hx_i, min_y, z_start - thickness],
@@ -450,13 +464,39 @@ pub fn generate(program: &FieldProgram, seed: u64) -> Value {
                     wall_form,
                     "inferred-from-field",
                 );
-                panel(
-                    [*hx_i - thickness, min_y, *z_start],
-                    [*hx_i, *top, *z_end],
-                    albedo,
-                    wall_form,
-                    "inferred-from-field",
-                );
+                if region + 1 == chain.len() {
+                    // The last region opens its side into the return stub.
+                    let z_mid = 0.5 * (z_start + z_end);
+                    panel(
+                        [*hx_i - thickness, min_y, *z_start],
+                        [*hx_i, *top, z_mid - door_half],
+                        albedo,
+                        wall_form,
+                        "inferred-from-field",
+                    );
+                    panel(
+                        [*hx_i - thickness, min_y, z_mid + door_half],
+                        [*hx_i, *top, *z_end],
+                        albedo,
+                        wall_form,
+                        "inferred-from-field",
+                    );
+                    panel(
+                        [*hx_i - thickness, door_lift, z_mid - door_half],
+                        [*hx_i, *top, z_mid + door_half],
+                        albedo,
+                        wall_form,
+                        "inferred-from-field",
+                    );
+                } else {
+                    panel(
+                        [*hx_i - thickness, min_y, *z_start],
+                        [*hx_i, *top, *z_end],
+                        albedo,
+                        wall_form,
+                        "inferred-from-field",
+                    );
+                }
                 // The region's own ceiling: the cover material relation, and
                 // a uniform scale keeps its form.
                 panel(
@@ -499,6 +539,51 @@ pub fn generate(program: &FieldProgram, seed: u64) -> Value {
                 }
                 previous = *z_end;
             }
+            // The return passage continues the junction corridor's far and
+            // near walls in +x; the return corridor runs from it to the last
+            // region's side door.
+            panel(
+                [b1, min_y, z1 - thickness],
+                [return_inner, max_y, z1],
+                albedo,
+                wall_form,
+                "inferred-from-field",
+            );
+            panel(
+                [b1, min_y, first_start - thickness],
+                [return_inner, max_y, first_start],
+                albedo,
+                wall_form,
+                "inferred-from-field",
+            );
+            panel(
+                [return_inner - thickness, min_y, first_start],
+                [return_inner, max_y, z_mid2 - 0.5 * return_w],
+                albedo,
+                wall_form,
+                "inferred-from-field",
+            );
+            panel(
+                [return_x, min_y, z1],
+                [return_x + thickness, max_y, z_mid2 + 0.5 * return_w],
+                albedo,
+                wall_form,
+                "inferred-from-field",
+            );
+            panel(
+                [last_hx, min_y, z_mid2 - 0.5 * return_w - thickness],
+                [return_x + thickness, max_y, z_mid2 - 0.5 * return_w],
+                albedo,
+                wall_form,
+                "inferred-from-field",
+            );
+            panel(
+                [last_hx, min_y, z_mid2 + 0.5 * return_w],
+                [return_x + thickness, max_y, z_mid2 + 0.5 * return_w + thickness],
+                albedo,
+                wall_form,
+                "inferred-from-field",
+            );
             continue;
         }
         let along_x = wall < 2;
@@ -673,6 +758,15 @@ pub fn generate(program: &FieldProgram, seed: u64) -> Value {
     // The gluing carries the light relation into the second region: the
     // same emitter, translated with the region.
     if let Some(first) = lights.first().cloned() {
+        // The return corridor is part of the loop: the light relation travels
+        // with it too.
+        let mut back = first.clone();
+        back["position"] = json!([
+            0.5 * (return_inner + return_inner + return_w),
+            min_y + 0.75 * height,
+            0.5 * (hz - 0.5 * height + z_mid2),
+        ]);
+        lights.push(back);
         for (_, z_start, z_end, _) in &chain {
             let mut next = first.clone();
             next["position"] = json!([
