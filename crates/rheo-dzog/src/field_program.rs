@@ -231,7 +231,99 @@ pub fn split_oblique(facets: &[Facet], seed: u64) -> Option<Facet> {
 /// to the measured room: the proportions are the source's (possibly mirrored),
 /// one wall is split into two bays at the golden relation, a material is bound
 /// to every boundary, and the light is reflected through the room centre.
+/// An observed body offered to the generated world.
+///
+/// The footage measured an angular height and a floor contact, not a world
+/// point: the observer's baseline was too short to separate rotation from
+/// translation. What survives is the *size class* and the *distance* the floor
+/// cue infers from the eye-height horizon. The body is therefore placed on the
+/// generated observer's own gaze at that distance, and the record says so:
+/// `inference: known-size-camera-height`. It is never called observed.
+#[derive(Clone, Debug, Default, serde::Deserialize)]
+pub struct BodySeed {
+    pub height_m: f32,
+    pub distance_m: f32,
+    #[serde(default)]
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub provenance: Option<String>,
+}
+
+/// A standing humanoid is about a quarter as wide as it is tall. The observed
+/// box is wider than the body (it carries the floor and a neighbour), so the
+/// width is an inference with one named prior, not a measurement.
+const BODY_ASPECT: f32 = 0.25;
+
+/// One body becomes one capsule and one actor with a world track, the two
+/// records the player animates (`capsules[].body == actors[].id`).
+fn place_bodies(
+    program: &FieldProgram,
+    position: [f32; 3],
+    yaw: f32,
+    bodies: &[BodySeed],
+) -> (Vec<Value>, Vec<Value>) {
+    let [min_x, min_y, min_z, max_x, max_y, max_z] = program.room;
+    let (mut capsules, mut actors) = (Vec::new(), Vec::new());
+    for (id, body) in bodies.iter().enumerate() {
+        if !(body.height_m > 0.05) || !(body.distance_m > 0.05) {
+            continue;
+        }
+        // A region must contain its contents: a body taller than the room is
+        // scaled to it, and the scale is recorded, never hidden by a clamp.
+        let forward = [yaw.sin(), 0.0, yaw.cos()];
+        // The body must stand in front of the observer, inside the region along
+        // its own line of sight: a distance past the wall is a body behind the
+        // wall. The observed *angular* size is the gauge-free invariant, so the
+        // height follows the distance that actually fits.
+        let reach = if forward[0].abs() > forward[2].abs() {
+            if forward[0] > 0.0 { max_x - position[0] } else { position[0] - min_x }
+        } else if forward[2] > 0.0 {
+            max_z - position[2]
+        } else {
+            position[2] - min_z
+        };
+        let distance = body.distance_m.min(0.8 * reach.max(0.0)).max(0.1);
+        let angular = body.height_m / body.distance_m;
+        let fit = (0.9 * (max_y - min_y) / (angular * distance)).min(1.0);
+        let height = angular * distance * fit;
+        let radius = 0.5 * BODY_ASPECT * height;
+        let at = [position[0] + forward[0] * distance, min_y, position[2] + forward[2] * distance];
+        let provenance = body
+            .provenance
+            .clone()
+            .unwrap_or_else(|| "inference: known-size-camera-height".into());
+        capsules.push(json!({
+            "a": [at[0], min_y, at[2]],
+            "b": [at[0], min_y + height, at[2]],
+            "radius": radius,
+            "color": [0.55, 0.50, 0.45],
+            "emission": 0.0,
+            "body": id,
+        }));
+        actors.push(json!({
+            "id": id,
+            "kind": body.kind.clone().unwrap_or_else(|| "creature".into()),
+            "provenance": provenance,
+            "world": {
+                "height": height,
+                "measured_height": body.height_m,
+                "fit": fit,
+                "support": provenance,
+                "track": [
+                    {"t": 0.0, "position": [at[0], min_y, at[2]]},
+                    {"t": 1.0, "position": [at[0], min_y, at[2]]},
+                ],
+            },
+        }));
+    }
+    (capsules, actors)
+}
+
 pub fn generate(program: &FieldProgram, seed: u64) -> Value {
+    generate_with_bodies(program, seed, &[])
+}
+
+pub fn generate_with_bodies(program: &FieldProgram, seed: u64, bodies: &[BodySeed]) -> Value {
     let [min_x, min_y, min_z, max_x, max_y, max_z] = program.room;
     let mut stream = Stream(seed);
     let height = (max_y - min_y).max(0.1);
@@ -911,6 +1003,18 @@ pub fn generate(program: &FieldProgram, seed: u64) -> Value {
         }));
     }
 
+    // The observer stands the same way for the bodies as for the render.
+    let eye = if width >= depth {
+        [-hx + 0.15 * width, min_y + program.camera.eye_height, 0.0]
+    } else {
+        [0.0, min_y + program.camera.eye_height, -hz + 0.15 * depth]
+    };
+    let eye_yaw = if width >= depth {
+        std::f32::consts::FRAC_PI_2
+    } else {
+        0.0
+    };
+    let (capsules, actors) = place_bodies(program, eye, eye_yaw, bodies);
     json!({
         "room": { "min": [-union_hx, min_y, -hz], "max": [union_hx, union_top, union_max_z] },
         "regions": regions_json,
@@ -919,20 +1023,16 @@ pub fn generate(program: &FieldProgram, seed: u64) -> Value {
             // The observer's gauge is observed (eye height, pitch, fov); its
             // position is the generator's: stand on the short side and look
             // along the long axis, so the region is seen.
-            "position": if width >= depth {
-                [-hx + 0.15 * width, min_y + program.camera.eye_height, 0.0]
-            } else {
-                [0.0, min_y + program.camera.eye_height, -hz + 0.15 * depth]
-            },
-            "yaw": if width >= depth { std::f32::consts::FRAC_PI_2 } else { 0.0 },
+            "position": eye,
+            "yaw": eye_yaw,
             "pitch": program.camera.pitch,
             "fov_deg": program.camera.fov_deg,
         },
         "panels": panels,
         "lights": lights,
         "apertures": [],
-        "capsules": [],
-        "actors": [],
+        "capsules": capsules,
+        "actors": actors,
         "light_color": program.light.as_ref().map(|light| light.color).unwrap_or([1.0; 3]),
         "light_color_provenance": "inferred-from-field",
         "style_provenance": "inferred-from-field",
@@ -965,6 +1065,39 @@ mod tests {
             ],
             "lights": [{ "position": [1.0, 2.5, 0.0], "color": [1.0, 0.6, 0.3], "intensity": 4.0, "radius": 5.0 }]
         })
+    }
+
+    #[test]
+    fn an_observed_body_is_one_capsule_and_one_actor_at_its_measured_support() {
+        let program = extract(&scene()).expect("program");
+        let body = BodySeed {
+            height_m: 1.8,
+            distance_m: 8.0,
+            kind: Some("creature".into()),
+            provenance: None,
+        };
+        let generated = generate_with_bodies(&program, 7, &[body]);
+        let capsules = generated["capsules"].as_array().expect("capsules");
+        let actors = generated["actors"].as_array().expect("actors");
+        assert_eq!((capsules.len(), actors.len()), (1, 1));
+        // The two records are one body: the player animates the capsule the
+        // actor names, so the id must agree.
+        assert_eq!(capsules[0]["body"].as_u64(), Some(0));
+        assert_eq!(actors[0]["id"].as_u64(), Some(0));
+        // The body stands on the floor and is never taller than the room.
+        let floor = program.room[1];
+        let top = capsules[0]["b"][1].as_f64().expect("top") as f32;
+        let bottom = capsules[0]["a"][1].as_f64().expect("bottom") as f32;
+        assert!((bottom - floor).abs() < 1e-4, "feet on the floor");
+        assert!(top <= program.room[4] + 1e-3, "inside the room");
+        // A body taller than the room is scaled and the scale is recorded.
+        let tall = BodySeed { height_m: 40.0, distance_m: 8.0, ..Default::default() };
+        let scaled = generate_with_bodies(&program, 7, &[tall]);
+        let world = &scaled["actors"][0]["world"];
+        assert!(world["fit"].as_f64().unwrap() < 1.0);
+        assert!((world["measured_height"].as_f64().unwrap() - 40.0).abs() < 1e-3);
+        // The record carries the inference label, never "observed".
+        assert_eq!(world["support"], "inference: known-size-camera-height");
     }
 
     #[test]

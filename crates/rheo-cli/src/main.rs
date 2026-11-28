@@ -5209,12 +5209,16 @@ fn generate_field(args: &[String]) -> Result<(), String> {
     let mut out: Option<PathBuf> = None;
     let mut facets_path: Option<PathBuf> = None;
     let mut seed = 0u64;
+    let mut bodies_path: Option<PathBuf> = None;
     let mut index = 0;
     while index < args.len() {
         match (args[index].as_str(), args.get(index + 1)) {
             ("--bundle", Some(value)) => bundle = Some(PathBuf::from(value)),
             ("--out", Some(value)) => out = Some(PathBuf::from(value)),
             ("--facets", Some(value)) => facets_path = Some(PathBuf::from(value)),
+            // Bodies the footage measured (a size class and a distance), placed
+            // on the generated observer's gaze and labelled as inferences.
+            ("--bodies", Some(value)) => bodies_path = Some(PathBuf::from(value)),
             ("--seed", Some(value)) => {
                 seed = value.parse().map_err(|_| "--seed must be an integer")?
             }
@@ -5278,7 +5282,14 @@ fn generate_field(args: &[String]) -> Result<(), String> {
                 .collect();
         }
     }
-    let generated = rheo_dzog::field_program::generate(&program, seed);
+    let bodies: Vec<rheo_dzog::field_program::BodySeed> = match &bodies_path {
+        Some(path) => {
+            let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+            serde_json::from_str(&text).map_err(|e| format!("bodies: {e}"))?
+        }
+        None => Vec::new(),
+    };
+    let generated = rheo_dzog::field_program::generate_with_bodies(&program, seed, &bodies);
     let scene_bytes = serde_json::to_vec(&generated).map_err(|error| error.to_string())?;
     let mut payloads: Vec<Vec<u8>> = Vec::with_capacity(names.len());
     for (name, _) in &names {
