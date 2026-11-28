@@ -1,47 +1,3 @@
-```
-
-**3. The item was behind the weapon.** Every body was placed on the observer's axis, and the
-held pistol occupies the lower centre of the frame -- so the one object to take was hidden
-by the thing doing the taking. A support is where its pixel was, not where the camera axis
-points: `lateral_m` offsets it, and the item now stands 0.85 m to the right.
-
-**Pages are declined, by their own measurement.** `RHEO_BAKE_COVERAGE` reads 9.9 %, 19.8 %,
-5.6 % of a face for the three pages this capture offers. Stretched over a face it observed
-a fifth of, a page is a smear wearing the name of a material: the floor turned a flat blue.
-The bake now attaches a page only above a third of a face, so none attach here and the walls
-keep their form at the measured 6.4 cycles/m. The atlas path also moves the inferred albedo
-(floor 0.2806 -> 0.4531) and washes the palette, so the remaster render runs without it.
-
-**VLM, verbatim, on four frames of `out/548`:**
-
-> (1) Walls: teal textured with dark speckles, light beige ceiling.
-> (2) **A humanoid figure in brownish armor, resembling a guard or soldier.**
-> (3) Yes, a small object (possibly a weapon or crate) on the floor to the right; it remains
-> visible in all frames.
-> (4) **Yes, strongly evokes Wolfenstein 3D's pixelated, first-person perspective and enemy
-> design.**
-
-The third line is **wrong**: the item is gone after the interaction, and frame 130 of the
-clip shows an empty floor where it stood; the model mistook the held pistol for the object.
-Recorded because a VLM read is evidence, including when it contradicts the state.
-
-`out/548_wolf3d_pickup_remaster.mp4` -- 90 frames, 1120x560, AV1: the walk from the
-observer's position, a teal wall and a beige wall, a dressed guard ahead, an object on the
-floor to the right, and an empty floor after the interaction.
-`out/549_wolf3d_wall_pan.mp4` -- a pan across the brick wall and its doorway.
-
-Suites: 83 play, 301 field, 194 render tests pass.
-
-[showing lines 21-1064 of 1064; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_2233b929a001jXWAKlDidMPfiM.out]
-## The pages were never a scaling problem: the bake had no occlusion (measured)
-
-The reviewer's prescription was per-page world scale. I measured the page before building
-it. `RHEO_PAGE_DUMP` writes each baked page, and the floor's page shows **brickwork** in its
-observed patch: wall pixels were landing on the floor.
-
-**Cause.** `bake_panel_pages` sampled any view that *framed* a point. The occlusion test it
-does have needs `evidence/dense` depth maps, and the generated seed bundle has none -- so
-every occluded point took the colour of whatever stood in front of it. The 34 x 58 m floor
 projects most of its far half onto the wall band at the horizon, which is the blue smear.
 
 **Fix.** The room is its own occluder: a surface is visible from an observer only when the
@@ -1045,3 +1001,53 @@ them in a dedicated binary -- noted for the foundation work.
 
 `DZOG_FULL_SECONDARY=1` still selects the full law for comparison; `DZOG_PRIMARY_SECONDARY=1`
 selects the pre-split path. Both switches exist so the cost of each is measurable.
+
+[showing lines 45-1047 of 1047; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_223b3b07e002AIgCXHNrzW84DI.out]
+## The item is visible and the pickup is observed (measured + VLM)
+
+The 22-px object in `f_0001` was never going to be an object. The detector was re-run across
+all 72 registered frames for the largest saturated floor sprites, and the model identified the
+best of them:
+
+> f_0020: **floor pickup (ammo)** ... clearest floor pickup: f_0020
+
+`f_0020`'s pickup is **96 x 58 px** -- four times f_0001's object -- and the floor cue measures
+it at **4.65 m, 0.563 m tall, 0.939 m wide** (`known-size-camera-height`). Placed as a
+billboard of its own pixels with the measured-angular-size law, it lands at
+**0.938 x 0.563 m, 95 x 57 px** in the bundle.
+
+**The walk now shows it.** `out/572_wolf3d_pickup_ammo.mp4`, 120 frames: the sprite is on the
+floor ahead at 2.2 m, larger at 0.8 m, and **gone after the interaction** (the HUD counts 1/1).
+
+**VLM, sequence read, verbatim:**
+
+> (2) **There is a pickup object on the floor** -- it appears in the top-left frame (distance
+> 2.2 m) and is visible in the top-right frame (0.8 m). It is **not visible in the bottom
+> frames**.
+> (3) The pickup disappears between the top-right and bottom-left frames.
+
+Its objection to (1) -- "the viewpoint does not approach anything" -- is **my framing, not the
+clip**: the four frames I chose included the frames *after* the pickup, where the bot turns to
+its next target and the distance rises 0.8 -> 1.8 -> 2.4 m. A second read on an approach-only
+sheet (frames 0, 8, 16, 24) came back rambling and truncated, so it is recorded as inconclusive
+rather than used.
+
+**The honest state of the item:**
+
+| claim | evidence |
+| --- | --- |
+| the source holds a pickup that reads as one | VLM on `f_0020`, 96 x 58 px |
+| its support is measured | floor cue: 4.65 m, 0.563 m |
+| the world draws it | billboard 0.938 x 0.563 m, 95 x 57 px |
+| it is visible at 2.2 m and 0.8 m | frames in `out/572` |
+| it is taken and leaves | VLM: not visible after; interaction 1/1 |
+| its form is its own | 95 x 57 source pixels, not invented |
+
+That is the pickup loop, sequence-read. What remains is that **f_0020 and f_0001 are different
+pickups**: the world's item is grounded on the frame that actually shows one, and `f_0001` is
+still the level's comparison frame.
+
+## Confirmed by the owner
+
+Reflections are working in `demo3d` after the secondary-law split. That is the verification the
+A/B could not give: the effect is judged by the person who saw it go.
