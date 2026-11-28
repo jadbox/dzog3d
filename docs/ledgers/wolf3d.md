@@ -1,44 +1,3 @@
-`door_lift`, `door_reveal` and four `portals` between three chained regions.
-
-`out/529` is that frame: a brick-framed lit doorway, a teal room through it, the blue
-guard inside it and the pistol in the player's hand. `out/530` is a 120-frame pan of it.
-
-**The lesson, and it is the same one as the weapon:** a render is judged by the frame it
-shows. A hero pose that faces an unobserved wall makes a world look like a test room, and
-I drew a conclusion about geometry from a picture that did not contain the geometry.
-
-## The body page rides the panel channel -- and a panel is the wrong primitive
-
-`--bodies` now accepts a `sample` page and emits, beside the capsule, a thin quad carrying
-it through the observed-panel channel. Measured: the page is in the scene (one panel with
-a 48x192 sample), the loader parses it, and its pixels appear in the render.
-
-But it appears as a **thin vertical strip**, in every pose tried: a panel is
-*world-oriented*, and a body sprite must *face the observer*. That is not a tuning issue
--- it is the wrong primitive:
-
-```
-panel     fixed normal, oriented once when the level is built
-sprite    normal follows the camera, every frame
-```
-
-A Wolf3D guard is a billboard. Anything built on a panel will be edge-on from most
-viewpoints, which is exactly what the renders show.
-
-**The right primitive already exists**: the actor mask/unfold path
-(`viewmodel_mask` -> `unfold_hologram` -> a capsule stack), which builds a *body-shaped*
-form from a silhouette and is attached to the actor, not to the world. The capsule-only
-placement is what reads as a "gray pillar"; the unfold is what would give it shoulders,
-a head and legs.
-
-So this attempt is recorded as a dead end rather than repaired: the page channel is
-correct for observed *surfaces* (that is what it is for) and wrong for a *sprite*.
-
-## The world-actor unfold is wired, and 26 pixels cannot dress a body (measured)
-
-The actor path now reaches a *world* support: `parse_scene` unfolds any world actor that
-carries a mask, exactly as it does a screen-track actor, and `place_bodies` emits that
-mask from the body's observed page (48x48, alpha thresholded).
 
 ```
 actor keys  ['id', 'kind', 'mask', 'provenance', 'world']
@@ -1057,3 +1016,41 @@ seconds, the fix is a persisted `wgpu::PipelineCache` and the driver is at fault
 Remaining categories, in order of count: 19 "variable does not need to be mutable", 6
 "value assigned is never read" (dead stores), and the unused-variable tail. These are next,
 mechanically, now that the compile path is understood to be the real blocker.
+
+[showing lines 42-1059 of 1059; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_2237b65a1001yhMUFH1oTbfqrB.out]
+## The blocker, found: one pipeline the driver cannot compile in time (measured)
+
+`DZOG_PIPELINE_TIME=1` on `demo3d --fixture` prints every pipeline as it is created:
+
+```
+gbuffer 1.0 ms   capsule visibility 9.3 ms   sphere visibility 6.4 ms
+deferred 351.4 ms   fxaa 1.0 ms   bloom bright 0.6 ms   bloom blur 0.5 ms
+taa 0.4 ms   ldr fxaa 0.7 ms   secondary mask 39.7 ms     <- then nothing, for 240 s
+```
+
+Ten pipelines in under half a second, then silence. `gdb` on the stuck process puts the
+**main thread inside `libnvidia-gpucomp` / `libnvidia-glvkspirv`** -- the driver's
+SPIR-V-to-SASS compiler -- while every other thread sits in `poll`/`cond_wait`.
+
+The next pipeline in the source after `secondary mask` is
+**`dzog room deferred secondary`**. That single entry point is the stall.
+
+This corrects my earlier reading in two ways that matter:
+
+1. It is **not** a general compile path cost. Nine of ten pipelines compile in milliseconds.
+2. `HEAD` renders in 1.1 s only because the driver has that one pipeline **cached**. Any
+   shader edit re-keys the cache and lands back on the pathological compile -- which is why
+   every edit stalled, including ones that changed nothing the pipeline uses.
+
+So the material work is blocked by one entry point, and the fix is to make that entry point
+small: the deferred secondary variant carries the whole shading law (light loop, GI, shadow
+taps) and the NVIDIA compiler cannot finish it at this size. The next step is to shrink that
+variant -- split it, or compile it with the light loop count bounded -- and verify with
+`DZOG_PIPELINE_TIME=1` that it prints its time instead of hanging.
+
+Reproduce with:
+
+```
+timeout 240 env DZOG_PIPELINE_TIME=1 target/fast/demo3d --fixture
+timeout -s INT 35 gdb -batch -ex run -ex 'bt 16' --args target/fast/demo3d --fixture
+```
