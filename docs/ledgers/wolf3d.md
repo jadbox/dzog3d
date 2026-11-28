@@ -204,3 +204,24 @@ is not a radiance event, and the gate cannot certify it -- the still is the evid
 
 **This is the first enemy ever placed in a generated Wolf3D world**, and it is labelled
 an inference, not an observation.
+
+## QwenVL on the placed body: it is a pillar in a plain room (verbatim)
+
+Independent read of `out/524`:
+
+> - Empty room with plain walls and floor.
+> - One gray pillar stands in center.
+> - Looks like a plain test room, not Wolfenstein 3D.
+
+Both halves are correct and both matter:
+
+1. **The body is a capsule.** It is placed, standing, feet on the floor -- and it reads
+   as a grey pillar, not a guard. `--bodies` places a *support*, not an appearance; the
+   guard's own pixels are a 26x24 crop, far too small to dress a body from.
+2. **The room is plain.** Beige walls, teal floor, no blue block course, no wood, no
+   door frame. The generated world has the room's *proportions* and three of six panels
+   carry an observed colour, but the surface detail that makes Wolf3D recognisable is
+   absent -- 3.9 % frontal coverage cannot supply it.
+
+So the guard exists in the world and the world does not yet resemble the source. That is
+the state, in the VLM's words rather than mine.
