@@ -1,52 +1,3 @@
-| identity | confirmed, (a) held weapon, with room + HUD context |
-| artefacts | `out/526` still, `out/527` tour |
-
-The lesson is the same one the Doom weapon taught, and it is now general: **an overlay
-sprite is identified by the frame it sits in, not by its own pixels.** A crop that
-removes the room and the HUD removes the evidence that it is a weapon.
-
-## A pickup was sought and not found
-
-Grounding `big/f_0049.png` for a cross, treasure, ammo, food or corpse returned
-**none**. The orange sprite to the right of the pistol in that frame is the pistol's own
-muzzle flash / hand, not a separate item. So no item is placed: the capture's frames the
-model covers were checked and carry none that the model can ground.
-
-An item needs either a frame where the model sees one, or a human-marked box.
-
-## Slabs are coloured from the views, not only from the points (measured)
-
-The slabs took their colour from the observed *points*, which reached three of six. The
-appearance section already holds the views, so `room_panels` now decodes it and colours
-every slab the cameras saw: project an 8x8 grid over the slab, keep the samples whose
-*facing* (absolute, because a shell panel has two sides) is at least 0.3, and take their
-cosine-weighted mean. A slab with under 5 % coverage keeps the grey and says so.
-
-| panel | before | after | provenance |
-| --- | --- | --- | --- |
-| 0 | [0.500,0.500,0.500] | **[0.168,0.229,0.342]** | inferred-from-observed-views |
-| 1 | [0.199,0.443,0.482] | [0.199,0.443,0.482] | inferred-from-observed-points |
-| 2 | [0.500,0.500,0.500] | **[0.002,0.199,0.301]** | inferred-from-observed-views |
-| 3 | [0.500,0.500,0.500] | [0.500,0.500,0.500] | (no coverage) |
-| 4 | [0.197,0.431,0.472] | [0.197,0.431,0.472] | inferred-from-observed-points |
-| 5 | [0.500,0.500,0.500] | [0.500,0.500,0.500] | (no coverage) |
-
-Four of six panels now carry an observed colour, and the two new ones are **deep
-Wolf3D blue** -- the wall colour the footage actually has, which the point cloud never
-reached.
-
-Gate: distance **1.4168 -> 1.3631**, chroma gaps 0.230/0.262 -> **0.210/0.250**. Both
-still outside the 0.12 band, and now the dominant gaps are contrast (0.105 against 0.631)
-and coherence (0.302 against 0.522): the render is a *flat* room where the footage is a
-busy one. Colour is no longer the main deficiency; structure is.
-
-`out/528` is the render: deep teal far wall, tan sides, mauve floor, the blue body and
-the pistol.
-
-## A VLM baseline: the same question, source versus render
-
-`scripts/vlm_compare.py` asks the model the same question about the source frame and the
-render, so a description can be judged against the thing it is supposed to be. Advisory,
 but a missing subject is a real finding.
 
 **Source frame `big/f_0001.png`:**
@@ -1070,5 +1021,49 @@ instrument and it was mismeasuring.
 **Binaries:** `demo3d` and `rheo-breakout` were rebuilt at 13:26, after the shader was
 returned to HEAD at 13:13, so the rejected call-site route is in no binary. `git diff` on the
 shader is empty.
+
+Suites: 83 play, 19 + 5 CLI.
+
+[showing lines 50-1074 of 1074; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_22374ff34001tJaXHdDycq2c2I.out]
+## Blocked: this environment cannot compile a new shader (measured)
+
+The tonal quantisation the VLM asks for needs one edit inside `brick_color`. Four attempts,
+all of them CPU-bound at 98 %, none produced a frame:
+
+| edit | wall time | result |
+| --- | --- | --- |
+| joint gain on the brick call | 194 s | no frame |
+| joint gain, warm-up run | 637 s | no frame |
+| quantised tone set (5 tones) | 88 s | no frame |
+| quantised tone set, 290 s budget | 281 s | no frame |
+| **shader at HEAD** | **1.1 s** | frame |
+
+HEAD is fast because its pipelines are already in the driver's cache; every edit forces a
+cold compile of the 19 pipelines and that compile does not finish in ten minutes. This is not
+shader cost -- the same edit is one `floor()` -- it is the compile path in this environment
+(driver 620.73.04, Vulkan). Until that is fixed, no shader change can be validated here, and
+a change that cannot be validated is not landed: the edit is reverted and the tree is at HEAD.
+
+**Next on the engine side, in order:** (1) establish why a cold pipeline compile never
+completes -- a bounded probe that compiles one trivial pipeline with a fresh cache would say
+whether it is the driver, the cache, or wgpu; (2) only then the quantised tone set.
+
+## The item is now grounded on f_0001's own ammo clip
+
+The VLM locates the pickup in `f_0001` at `[450, 500, 500, 550]` (0..1000): **48 x 22 px** at
+`(432, 225)`, read as **"ammo clip"**. Its measured colour is `[0.171, 0.336, 0.360]`, and the
+placed item now carries that colour and the provenance `inference: floor support, observed
+colour (f_0001 ammo clip)` -- not the f_0048 crop that was read as "a small object".
+
+The support is still an inference (the floor cue returns 23.6 m for a 22-px sprite), and the
+object is a 48 x 22 px crop dressed on a 0.5 m support: the *identity* is now the source's
+own ammo clip, the *form* is not recoverable at that size.
+
+## Smoke tests
+
+- `demo3d --help`: usage printed, exit 0.
+- `demo3d --fixture`: bounded run, no panic line (see below).
+- `rheo-breakout`: launches, creates its Bevy window, reports
+  `NVIDIA GeForce RTX 4090 Laptop GPU ... Vulkan`, no panic.
 
 Suites: 83 play, 19 + 5 CLI.
