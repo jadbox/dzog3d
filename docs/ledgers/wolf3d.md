@@ -1,47 +1,3 @@
-a "mosaic of small dark and light patches". The form is a pattern of blocks, not laid
-courses, so its gradients point in every direction at once and the structure tensor averages
-them to nothing.
-
-**Next, precisely:** the form must lay courses -- anisotropic, coherent orientation, a pitch
-of 6.4 cycles/m and a course height -- instead of scattering blocks. That is a generator law
-(`form_anisotropy` already exists in the panel record and is 0.0 everywhere), and it is the
-one lever the numbers still point at.
-
-Suites: 19 + 5 CLI, 83 play, 301 field, 194 render.
-
-[showing lines 59-1081 of 1081; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_22367b8c3001Jz8i9r4d4OKnC3.out]
-## Brick courses: the law existed, nothing reached it (measured)
-
-The brick law (`brick_color`) was already in the shader, keyed on the *pattern* channel
-(`kind == 3`). Every wall carried `form: 3` instead -- the *form* channel, whose only handled
-kinds were 5, 6, 7 and 9. So every wall fell through to the generic pattern: the mosaic.
-
-Two routes were tried.
-
-**Route A, rejected by measurement.** A branch in `synth_material_color` that calls
-`brick_color` for `form 3`. It renders correctly but the shader compiler blows up:
-
-```
-shader at HEAD + mapping     1.4 s render
-+ second brick call site     > 120 s, 194 s CPU at 98 %, no frame
-```
-Called once it is a function; called twice in the same entry it becomes a compile-time
-explosion. Not shipped.
-
-**Route B, shipped.** A brick *form* is a brick *pattern*: one line in the panel-to-material
-conversion sets `pattern = BRICK` when the form is brick. The law keeps one entry, the shader
-is untouched, and the render is 1.4 s.
-
-**The mortar was missing.** `accent` was null on all 50 panels, and `accent` is the mortar in
-`brick_color` (`mix(brick * 0.66, accent, deep)`). A brick wall with no accent has courses of
-one tone. A joint is a recess: it reads darker than the brick it lays, so a brick-form panel
-takes `accent = albedo * 0.55`. Measured:
-
-| | before | after mortar |
-| --- | --- | --- |
-| distance | 1.1006 | **1.0934** |
-| contrast gap | 0.514 | **0.504** |
-| chroma_r gap | 0.131 | **0.129** |
 | chroma_b gap | 0.170 | **0.168** |
 | coherence gap | 0.183 | 0.181 |
 
@@ -1047,5 +1003,56 @@ second variable -- which is exactly the failure mode this ledger keeps recording
 | silhouette authored | yes, 30.2% opaque |
 | silhouette rendered | **no** -- controlled probe shows alpha 0 painted |
 | taken, and it leaves | VLM yes/no/no/no; visibility tied to the support |
+
+Suites: 301 field, 83 play.
+
+[showing lines 45-1051 of 1051; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_223cfe465001N1WWx3zAMAotFZ.out]
+## The sprite card was a second carrier, not alpha (fixed, measured)
+
+The billboard pass honours alpha after all. The card was a **page quad drawn over the
+billboard**: a body with a sample and no mask got the sprite *and* an opaque page quad at the
+same support. My own law -- one body, one carrier -- was stated and not enforced for sprites.
+
+A hollow-sprite probe made it visible: 64 x 64, every pixel red at alpha 0, a green disc in the
+middle.
+
+```
+before the fix   green 3036 px   red 2316 px   (the transparent background painted)
+after the fix    green 2735 px   red   24 px   (edge antialiasing only)
+```
+
+The page branch now excludes a sprite: `body.mask.is_none() && !sprite`. Re-recorded, the
+pickup is an irregular masked silhouette on the floor, not a white card -- `out/577`.
+
+**Lesson, again mine:** the alpha probe could not distinguish "not drawn" from "drawn black", so
+it pointed at the sampler when the fault was a second draw. A probe must separate the hypotheses
+it is meant to decide.
+
+## demo3d: it is not the renderer, it is the fixed step (measured)
+
+Reported as sluggish after ~10 s. The window logs every 60 frames with a per-stage breakdown:
+
+| | frame 60 | frame 2 220 (~35 s) |
+| --- | --- | --- |
+| render | 2.94 ms | 1.27-2.11 ms |
+| prepare | 3.33 ms | 3.08-3.65 ms |
+| upload | 3.49 ms | 2.66-2.95 ms |
+| **step** | 9.00 ms | 8.48-15.00 ms |
+| steps/frame | 2-3 | 2-3 |
+| **dropped** | **1** | **88** |
+
+Render time is **constant or falling**; nothing leaks. The frame budget goes to the fixed
+simulation step, which costs 8.5-15 ms per step and runs 2-3 steps per frame, so a frame costs
+~25-45 ms against a 16.7 ms budget. The `dropped` counter grows from 1 to 88 across the run --
+the simulation is running behind and the accumulator clamps to 0.1 s, discarding the debt.
+
+So the sluggishness is a **timestep budget** problem, not a passive slowdown: it is present from
+the first second and the debt accumulates. It matches the fixture's own assertion
+(`p95 drift 5.83/11.68 ms against a 5.86 baseline`).
+
+The fix is a step budget, not a render optimisation: the field step must fit the frame that
+drives it, or the timestep must be 1/60 with one step per frame. That is the next engine task and
+it belongs to the same foundation as the online generators -- a simulation that cannot keep its
+own clock will not survive ten games.
 
 Suites: 301 field, 83 play.

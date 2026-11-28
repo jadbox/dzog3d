@@ -439,7 +439,14 @@ fn place_bodies(
         // One body, one appearance carrier. A body with a silhouette is drawn as
         // a body wearing the page's palette; only a body with no silhouette needs
         // a page quad, and a page quad beside a body is a card.
-        if let Some(sample) = body.sample.clone().filter(|_| body.mask.is_none()) {
+        // One body, one carrier. A sprite already carries the page as its own
+        // quad; a second, opaque page quad at the same support draws the crop's
+        // background over it, and the sprite becomes a card.
+        if let Some(sample) = body
+            .sample
+            .clone()
+            .filter(|_| body.mask.is_none() && !sprite)
+        {
             // The observed page rides the panel channel: a thin quad at the body,
             // facing the observer, carrying the footage's own pixels.
             // The page's own aspect sets the quad: a tall silhouette must not be
