@@ -44,3 +44,27 @@ On the level seed, the fraction of the frame whose radiance comes from the obser
 field must rise above the 1.4 % the page achieved -- and the eye-level still must show
 the footage's own wall, doorframe and floor tones rather than uniform grey -- while the
 room stays at 24.87 x 4.74 x 21.17 m with the eye at 1.60 m.
+
+## Step 1 done: the page channel is deleted
+
+`generate field` no longer bakes or attaches per-panel pages. Verified on the level
+seed: **0 of 53 generated panels carry a `sample`**, and the room is unchanged
+(43.25 x 6.27 x 78.96 m from 24.87 x 4.74 x 21.17 m, eye 1.60 m). The edge-level
+still is unchanged in mean and spread, as it must be: the channel never contributed.
+
+## Step 2, the integration point (next concrete work)
+
+The field is not in the bundle yet. The seed's scene carries panels; the coloured
+points that *are* the observed radiance field are not stored in a form the renderer
+can sample. So the next step has two ends:
+
+1. **producer**: write the seed's coloured points into a coarse 3-D colour field
+   section (`material_field`, e.g. 32^3 RGB8 over the room box), labelled
+   `inferred-continuation` -- this is the low-frequency continuation the moto allows,
+   and the only material a single-view capture can honestly supply;
+2. **consumer**: sample that field at the generated surface point in `shade`, blending
+   toward it by a distance kernel, and keep the fitted albedo where the field has no
+   observation.
+
+That is the smallest real step: one support, one lookup, no per-panel bitmap, no
+matching rule. The falsifier from above stands unchanged.
