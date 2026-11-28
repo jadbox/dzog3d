@@ -1,53 +1,3 @@
-what either observed, at the granularity of the face. Removing either carrier would make
-the foundation simpler and worse.
-
-## The page channel was never dead -- the probe was wrong (correction)
-
-The per-panel page producer had been removed on the strength of a probe that painted the
-sampled branch magenta and measured **0 of 230,400 pixels**. That probe was invalid:
-
-```
-if (camera.sky_params.y > 100.5) { return magenta; }
-```
-
-`sky_params.y` is a 0/1 flag, so the branch could never run. The channel was fine all
-along, and the proof was standing in the render: the guard's own page (placed through
-`--bodies`) *appears* -- as the thin strip at the doorway -- which is the sampled path
-compiling and executing.
-
-Re-attached, the producer bakes three wall pages:
-
-```
-page: panel 0 axis 1  9.8% of the face   -> 1 generated panel
-page: panel 2 axis 0 19.7% of the face   -> 14 generated panels
-page: panel 4 axis 2  5.6% of the face   -> 9 generated panels
-```
-
-## What the pages actually do (measured, and not all good)
-
-Same doorway pose, before and after: 275,591 pixels change, mean 133.8 -> 120.9.
-
-| gap | without pages | with pages |
-| --- | --- | --- |
-| chroma_b | 0.213 | **0.144** |
-| coherence | 0.122 | **0.389** |
-| contrast | 0.568 | 0.538 |
-| distance | 1.1387 | **1.2679** |
-
-Two structural gaps roughly halve -- the pages *do* bring the footage's colour and its
-edge structure onto the walls -- and the distance metric worsens anyway. `out/531` shows
-why: the pages are 128x128 stretched over faces tens of metres wide, so the wall reads as
-a **teal smear** with a hard-edged cyan patch where a page's border lands. The gate's
-distance is dominated by contrast, and a smear against a busy source scores worse than a
-flat wall does.
-
-Raising the page resolution is not available: the sample is inline in each panel, copied
-per generated panel -- 14 copies for one wall -- so 128 is already the practical ceiling.
-The proper channel is a shared texture index (`hit.tex`), which the renderer has for
-observed panels.
-
-**So the pages stay behind `RHEO_MATERIAL_ATLAS` and are not the default**: they improve
-two structural statistics and worsen fidelity, and the reason is the inline-sample
 representation, not the projection.
 
 ## Named pages remove the duplication; resolution was never the limit (measured)
@@ -1046,3 +996,61 @@ weapon overlay at the pickup radius, so it is still unread. The next item step i
 it is a second view, offset so the weapon does not cover the object being taken.
 
 Suites: 83 play, 19 + 5 CLI.
+
+[showing lines 51-1048 of 1048; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_2238a59e50010vUcAPwvvroBT0.out]
+## The coherence gap is closed; the level now reads as Wolf3D (measured + VLM)
+
+Measured with the gate's own functions rather than inferring from what it omits:
+
+| | source | render | gap |
+| --- | --- | --- | --- |
+| **coherence** | 0.522 | **0.529** | **0.007** |
+| edge_continuity | 0.987 | 0.913 | 0.074 |
+| chroma_b | 0.558 | 0.435 | 0.123 |
+| contrast | 0.631 | 0.372 | 0.259 |
+
+Coherence was 0.181 at the mosaic build and is now **0.007** -- the render is marginally *more*
+coherent than the source. Brick courses at the measured pitch did it, and the gate never said
+so because it only prints gaps **over** 0.12.
+
+**VLM, asked about level and feel rather than material pixelation, verbatim:**
+
+> (2) **Yes, the left panel reads as a Wolfenstein 3D style level** -- even with modern
+> shading. You can clearly see: a first-person perspective with a weapon ... brick walls ...
+> a guard.
+
+That is the question the objective actually asks, and the answer is yes.
+
+**The item read, and why it is not yet evidence:**
+
+> (1) The object in the right panel is **an ammo clip** ... a small, pixelated item with a
+> distinct shape and colour (**orange/brown**) that matches the classic Wolfenstein 3D
+> inventory items -- specifically, the "ammo" icon that appears in the HUD.
+
+The identification is right and the justification is wrong: the capsule is **teal**, not
+orange/brown, and a plain rod has no shape to read. The model is matching against its prior
+of the Wolf3D HUD icon, not against the pixels. So the item is still **not** demonstrated --
+what changed is that the target object is now the source's ammo clip in colour and provenance,
+and the primitive is still wrong: a support capsule has no form. The fix is the engine's
+billboard path (`style.billboards`, `BILLBOARD_SHADER`, already present), which draws an
+observed crop as a camera-facing sprite -- the primitive Wolf3D items actually are.
+
+## Foundations for the next ten games
+
+Three priorities were set, and they change what counts as progress:
+
+**A. Observation and generators must be robust.** The fragile parts are now named: the
+projection law with geometric occlusion (`segment_blocked`), the coverage gate that refuses a
+page over a twentieth of a face, per-face colour from points/means with border and grazing
+rules, and the `form`->`pattern` mapping that reaches an existing law instead of duplicating
+it. Each was found by a failure and is recorded with the failure.
+
+**B. Generators work online.** Most of the material is already bundle data -- albedo, accent,
+pitch (`form_scale`), form kind, anisotropy, pages, bodies, supports -- so a bundle can be
+re-tuned and re-rendered in ~1 s without a rebuild. Two things remain compile-time: the brick
+**tone count** (a shader constant today) and the **light paths**. Those must move into the
+material record next; the tone count belongs in the material's reserved `extra` slot.
+
+**C. Builds must be cheap.** This turn's fix is exactly that: the deferred-secondary pipeline
+compiles in 167 ms instead of hanging, `demo3d --fixture` completes in 15.6 s instead of never,
+and a shader edit now costs ~0.9 s to render. Cold compile is no longer a tax on iteration.
