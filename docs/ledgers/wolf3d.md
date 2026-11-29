@@ -1,46 +1,3 @@
-
-[showing lines 33-1040 of 1040; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_223d53c4a0014zij3RZyWwAgD7.out]
-## World scale: measured, recorded, and it corrects a premise
-
-The prescription was to give a sprite its own texel size so it stops being stretched. Measured
-first: **it was never stretched.**
-
-```
-f_0020 sprite   95 px across 0.938 m   ->  0.00988 m per texel
-at 0.5 m, 50 deg fov, 560 px vertical  ->  one texel = 11.9 screen px
-at 2.0 m                               ->  one texel =  3.0 screen px
-```
-
-A 0.94 m object half a metre from the eye covers the frame, and its texels are 12 screen pixels
-wide. That is perspective, not a scale defect -- and the card that looked like stretching was
-the page quad drawn over the billboard, fixed last turn.
-
-**What was missing is the scale made explicit**, and it is now in the record for both carriers:
-
-| carrier | record | value on this capture |
-| --- | --- | --- |
-| billboard | `texel_m` = height / height_px | **0.00988 m/px** |
-| page | `sample_texel_m` = face extent / 512 per axis | **0.1149 x 0.0674 m/texel** |
-
-The page figure is the finding: on a 34.5 x 58.8 m face, a 512-px page has an **11.5 cm texel**.
-Sharing one page across faces would repeat it at that size, which is why the earlier stretched
-page read as a smear -- the scale was not the tuning, it was the explanation. Pages on this
-capture remain declined by coverage, so the page scale is recorded and inert; the number now
-says *why* it must stay inert until a capture sees a face properly.
-
-**Nothing else moved, and that is expected:** `texel_m` is provenance, not a render input.
-
-```
-gate     PASS   mean 0.136 (1.11x dark)   contrast gap 0.119   distance 0.369   (unchanged)
-session  bot interaction 1/1 at frame 57
-```
-
-`out/578_wolf3d_texel_scale.mp4` is the approach on this build. The silhouette presence read
-stands from `out/577` (yes/yes/yes), since the pixels are identical.
-
-Suites: 301 field, 19 + 5 CLI.
-
-[showing lines 36-1049 of 1049; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_223d8ea0000121FRIh9dw8NGJb.out]
 ## Level feel on the current build: the question decides, not the build
 
 `out/578` is the shipped walk, post-dating the display gain, the silhouette and the texel
@@ -977,3 +934,17 @@ observed actors beyond game one.
 
 Gate PASS, mean 0.150 (1.01x), contrast gap 0.138, distance 0.576. Suites: 86 play,
 19 + 5 CLI. Artifact: `out/599_wolf3d_one_rule.png`.
+
+[showing lines 44-979 of 979; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_224b378f30012E6pn2iNagt9u4.out]
+### The three classes, same prompt both sides
+
+| surface | source | engine |
+| --- | --- | --- |
+| brick | "deep, saturated blue ... block-like pattern" | "staggered brick pattern in deep blues, grays, and blacks" |
+| floor | "plain, solid gray ... smooth concrete or painted tile" | "dark grey, smooth ... concrete or stone with a subtle sheen" |
+| ceiling | "dark gray ... smooth, non-reflective ... drywall" | "dark, uniform black ... matte ... painted drywall" |
+
+All three agree on **material**; the bias the instrument names is **level**: our
+floor sits a little darker, our ceiling reads black where the source is dark grey.
+That is the class-level calibration, not the rule -- the rule put the right pattern
+on all three, and the palette/lighting term is the next measured adjustment.
