@@ -196,7 +196,7 @@ struct Hit {
 
 @group(0) @binding(0) var<uniform> camera: Camera;
 @group(0) @binding(1) var<storage, read> lights: array<Light>;
-@group(0) @binding(3) var<uniform> capsules: array<Capsule, 256>;
+@group(0) @binding(3) var<uniform> capsules: array<Capsule, 1024>;
 @group(0) @binding(4) var gi_tex: texture_3d<f32>;
 @group(0) @binding(6) var observed_textures: texture_2d<f32>;
 @group(0) @binding(7) var samp: sampler;

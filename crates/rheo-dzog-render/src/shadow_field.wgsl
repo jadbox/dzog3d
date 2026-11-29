@@ -46,7 +46,7 @@ struct SectionTable {
     instances: array<SectionInstance, 128>,
 };
 
-@group(0) @binding(1) var<uniform> capsules: array<Capsule, 256>;
+@group(0) @binding(1) var<uniform> capsules: array<Capsule, 1024>;
 @group(0) @binding(2) var<storage, read> section_table: SectionTable;
 @group(0) @binding(3) var<storage, read_write> visibility: array<u32>;
 
